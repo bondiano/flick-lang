@@ -368,7 +368,7 @@ let next light where ensure (fun l -> l != light) =
 scale : Float -> Float
 let scale x where ensure (fun y -> y == x) = x
 
-effectful : Int ->{} Int
+effectful : Int ->{IO} Int
 let effectful x where ensure (fun y -> y == x) = x
 
 constrained : Eq a => a -> a -> Bool

@@ -25,6 +25,10 @@ const concurrency = (c: Data): number | "unbounded" | undefined => {
 
 const VALIDATION = /*#__PURE__*/ tag("Effect.Collections.ValidationError.ValidationError");
 
+export const flickDie = (message: string): never => {
+  // oxlint-disable-next-line no-throw-literal -- Flick `Effect.die` carries the string message directly as its defect
+  throw message;
+};
 export const flickNever = (): Effect.Effect<never> => Effect.never;
 export const flickYieldNow = (): Effect.Effect<void> => Effect.yieldNow;
 export const flickFiberId = (): Effect.Effect<number> => Effect.fiberId;

@@ -1,6 +1,6 @@
 ---
 title: "Сервисы, слои и хост"
-source_hash: "a4cf5d6885349bbe"
+source_hash: "9ed95acb4dc4693a"
 ---
 
 Сервис — набор операций, реализацию которых программа находит там, где
@@ -362,7 +362,7 @@ import Host
 mode : Unit ->{Host.Environment} Option String
 let mode () = Host.Environment.env "MODE"
 
-selected : Unit ->{} Option String
+selected : Unit -> Option String
 let selected () =
   let environment =
     Layer.succeed Host.Environment { env = fun _ -> Some "test"; vars = fun () -> [] }
@@ -430,25 +430,24 @@ let selected () =
 
 ### Чего не обещает пустая строка
 
-Строка называет обращения к хосту, которые проходят через сервисы `Host`. От
-кода, который писали не вы, она не изолирует: часть кода обращается к хосту,
-что бы ни говорила его строка:
-
-- привязка `foreign` принимается на доверии: `now : Unit ->{} Float`,
-  привязанная к `Date.now`, читает часы при пустой строке;
-- `Host.raw_*` и сделанные из них живые слои — обычные значения: любая функция
-  может вызвать первые или предоставить вторые, какой бы ни была её строка:
+Строка называет обращения к хосту через сервисы `Host` и запечатанные
+встроенные эффекты (`Alloc ⊆ State ⊆ IO`). Живые слои `Host` несут `IO` во
+входной строке (`Host.console : Layer {IO} none {Host.Console}`), а `Host.raw_*`
+и неаннотированные привязки `foreign` требуют `IO`, поэтому ни один из них не
+может выполняться внутри чистой функции `->`:
 
 ```flick
 import Host
 import Platform
 
-printed_anyway : Unit ->{} Unit
-let printed_anyway () =
-  provide Host.console { Platform.stdout_line "no row names this" }
+printed_with_io : Unit ->{IO} Unit
+let printed_with_io () =
+  provide Host.console { Platform.stdout_line "requires IO" }
 ```
 
-Проверяйте привязки `foreign` и использование слоёв `Host` так же, как любой
+Тем не менее привязка `foreign pure` принимается чекером на доверии: пометка
+нечистой функции хоста как `foreign pure` обходит строку `IO`. Проверяйте
+привязки `foreign pure` и использование `IO` / слоёв `Host` так же, как любой
 доверенный код.
 
 ### Чтение времени и ожидание

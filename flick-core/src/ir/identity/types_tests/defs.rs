@@ -7,8 +7,8 @@ use flick_ir::Lang;
 use crate::iface::{Decl, Entity, Export, Namespace};
 use crate::types::{
     Abi, Body, Builtin, Ctor, Effects, Elem, Form, Fun, Fundep, Index, Instance, Kind, Lit,
-    ModuleNominalKind, ModuleRequirement, ModuleSignature, Op, OpClass, Operation, Ownership, Pat,
-    Row, Scope, Term, Type, TypeDef, Variance,
+    ModuleNominalKind, ModuleRequirement, ModuleSignature, Op, OpClass, Operation, Ownership,
+    ParamName, Pat, Row, Scope, Term, Type, TypeDef, Variance,
 };
 
 use super::super::{
@@ -38,6 +38,7 @@ fn existential_dict_and_implicit_kind_binders_alpha_canonicalize() {
             )],
             constraints: vec![],
             body: Box::new(Type::Fun {
+                param_name: ParamName::none(),
                 param: Box::new(Type::Record(Row::closed(vec![(
                     Elem::named("$exists:K.Field"),
                     Type::con(&format!("$exists:{binder_name}"), "Token"),

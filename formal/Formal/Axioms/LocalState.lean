@@ -38,3 +38,11 @@ Imported by `Formal.Axioms` so `lake build --wfail` verifies every
 /-- info: 'Flick.LocalState.counter_fresh' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.LocalState.counter_fresh
+
+/-- info: 'Flick.LocalState.field_loan_freezes_view' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.LocalState.field_loan_freezes_view
+
+/-- info: 'Flick.LocalState.field_loan_local' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.LocalState.field_loan_local

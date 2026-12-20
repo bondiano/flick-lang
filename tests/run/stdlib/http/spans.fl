@@ -24,7 +24,7 @@ ok : Http.ServerResponse.Options
 let ok = Http.ServerResponse.defaults
 
 /// The kind and the attributes of the span `seen` holds.
-spanned : Ref (Option Tracer.Span) ->{} String
+spanned : Ref (Option Tracer.Span) ->{IO} String
 let spanned seen =
   match Ref.get seen with
   | Some span -> show (Tracer.span_kind span) ++ " " ++ show (Tracer.attributes span)
@@ -41,7 +41,7 @@ let get url =
   |> Http.ClientRequest.set_header "x-request-id" "r2"
   |> Http.ClientRequest.set_header "authorization" "Bearer t"
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   let seen = Ref.make None
   let request =
@@ -50,13 +50,13 @@ let main () =
     |> Http.ClientRequest.set_header "authorization" "Bearer t"
     |> Http.ClientRequest.set_header "x-request-id" "r1"
     |> Http.ServerRequest.from_client_request
-  served : Http.Middleware.Handler none none
+  served : Http.Middleware.Handler {IO} none
   let served _ =
     Ref.set seen (Tracer.parent_span ())
     Http.ServerResponse.text "fine" ok
   let _ = Http.Middleware.tracer served request
   Platform.stdout_line ("server ok: " ++ spanned seen)
-  failing : Http.Middleware.Handler none {Boom}
+  failing : Http.Middleware.Handler {IO} {Boom}
   let failing _ =
     Ref.set seen (Tracer.parent_span ())
     Fail.fail Boom
@@ -69,7 +69,7 @@ let main () =
       })
   with
   | Boom -> Platform.stdout_line ("server failed: " ++ spanned seen)
-  transport : ClientRequest -> Http.Url.Url ->{; HttpClientError} ClientResponse
+  transport : ClientRequest -> Http.Url.Url ->{IO; HttpClientError} ClientResponse
   let transport r _ =
     Ref.set seen (Tracer.parent_span ())
     let status = if String.contains "/gone" (Http.ClientRequest.url r) then 404 else 200

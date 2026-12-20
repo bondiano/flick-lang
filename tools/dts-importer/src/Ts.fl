@@ -22,7 +22,7 @@ type Declaration
 type alias PackageId = { name : String; version : String; subModuleName : String }
 
 /// The declarations `import "pkg"` finds from the file `from`.
-resolve : String -> String ->{} Option Resolution
+resolve : String -> String ->{IO} Option Resolution
 foreign resolve from "./ts.mjs" "resolve"
   arity 2
   nullable
@@ -35,7 +35,7 @@ foreign pure resolved_package from "./ts.mjs" "resolvedPackage"
   nullable
 
 /// The program of one root file, with NodeNext resolution.
-program : String ->{} Program
+program : String ->{IO} Program
 foreign program from "./ts.mjs" "program"
 
 checker : Program -> Checker
@@ -194,6 +194,6 @@ sha256 : String -> String
 foreign pure sha256 from "./ts.mjs" "sha256"
 
 /// Runs the command with the arguments; its stdout is discarded.
-exec : String -> List String ->{} Unit
+exec : String -> List String ->{IO} Unit
 foreign exec from "./ts.mjs" "exec"
   arity 2

@@ -9,7 +9,7 @@ use super::Checker;
 use super::bindings::LetParts;
 use super::lazy::lazy;
 use super::mutation::Binding;
-use super::ty::{Effects, Type};
+use super::ty::Type;
 use super::typing::Ref;
 use crate::diagnostics::codes;
 use crate::source::Span;
@@ -41,10 +41,8 @@ impl Checker<'_> {
             }
             None => Type::Error,
         };
-        // the declaration keeps the runtime stage of `lazy { … }`, though it
-        // lowers to a variable of the function, not to a cell
-        let cell = Effects::new(Type::empty_row(), Type::empty_row());
-        self.call_effects(&cell, self.span(decl));
+        // A `let lazy` is a local SSA thunk of its function: creation allocates
+        // no shared cell (`Alloc`), and `await name` runs its body's own rows.
         self.typing.lazy_lets.insert(decl.range());
         self.push_local(name, at, ty);
         if let Some(local) = self.cx.locals.last_mut() {

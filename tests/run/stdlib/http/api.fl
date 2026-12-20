@@ -137,10 +137,10 @@ let files =
 find : List User -> String -> Option User
 let find all id = List.find (_.id == id) all
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let store = Ref.make [{ id = "1"; name = "Ada" }]
-  let handlers : { users : Handlers none } = {
+  let handlers : { users : Handlers {State} } = {
     users = {
       get_user = fun request ->
         match find (Ref.get store) request.path.id with

@@ -21,19 +21,19 @@ import Http.Router
 import Http.Method
 import Platform
 
-ran : Unit ->{} Unit
+ran : Unit ->{IO} Unit
 foreign ran from "./auth.mjs" "ran"
   arity 0
 
-runs : Unit ->{} Float
+runs : Unit ->{IO} Float
 foreign runs from "./auth.mjs" "runs_"
   arity 0
 
 /// Who calls.
 service Session =
-  user : Unit ->{} String
+  user : Unit -> String
 
-whoami : Unit ->{Server.Server, Session; Server.Unauthorized} String
+whoami : Unit ->{IO, Server.Server, Session; Server.Unauthorized} String
 server fn whoami () =
   ran ()
   Session.user ()
@@ -84,7 +84,7 @@ let visited base cookie =
     (Http.Client.execute
       (Http.ClientRequest.set_header "cookie" cookie (Http.ClientRequest.get (base ++ "/page"))))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () = provide (Layer.merge
   Server.node
   (Layer.merge Http.FetchClient.layer Http.Server.layer_services)) {

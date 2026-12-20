@@ -7,15 +7,15 @@ import Platform
 import Ref
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 service Counter =
-  next : Unit ->{} Float
+  next : Unit -> Float
 
 greeter_impl : Greeter.Impl
 let greeter_impl = { greet = ("hello, " ++) }
 
-counter_impl : Ref Float -> Counter.Impl
+counter_impl : Ref Float -> ServiceImplIn {State} {Counter}
 let counter_impl cell = { next = fun () -> Ref.modify cell (_1 + 1, _1 + 1) }
 
 welcome : String ->{Greeter, Counter} String
@@ -23,7 +23,7 @@ let welcome name =
   let n = Counter.next ()
   Greeter.greet name ++ " #" ++ show n
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   let cell = Ref.make 0
   let layer =

@@ -142,23 +142,23 @@ let tests = [
         let runs = Ref.make 0
         let skipped = Ref.make 0
         let fee = 200
-        base : Eff none none Int
+        base : Eff {State} none Int
         let base = task {
           Ref.increment runs
           2500
         }
-        after_err : Eff none none Int
+        after_err : Eff {State} none Int
         let after_err = task {
           Ref.increment skipped
           1
         }
-        let ok_action : ComposeT (ReaderT String) (ExceptT String) (Eff none none) Int =
+        let ok_action : ComposeT (ReaderT String) (ExceptT String) (Eff {State} none) Int =
           compose_captured (+ fee) base
         let ok_out = await (run_except (run_reader (run_compose ok_action) "us"))
         let err_action : ComposeT
           (ReaderT String)
           (ComposeT (WriterT (List String)) (ExceptT String))
-          (Eff none none)
+          (Eff {State} none)
           Int = do {
           _ <- ComposeT (lift (ComposeT (lift (throw_e "abort"))))
           add_fee 1 after_err

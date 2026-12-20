@@ -5,7 +5,7 @@
 use super::super::expr::mono;
 use super::super::generalize::Inst;
 use super::super::{Check, Checker, error};
-use crate::syntax::{Name, Term};
+use crate::syntax::{Const, Head, Name, Storage, StorageOwner, Term};
 use crate::types::{Row, Stage, Type, Var};
 
 impl Checker<'_> {
@@ -56,17 +56,68 @@ impl Checker<'_> {
         Ok(t)
     }
 
-    pub(in crate::check) fn borrow_block(
+    /// A callback loan of `cell` in the region named `name`.
+    pub(in crate::check) fn loan(
         &mut self,
         name: &Name,
         exclusive: bool,
         cell: &Term,
         callback: &Term,
     ) -> Check<Type> {
+        let (receiver, frozen) = self.lent_receiver(cell, exclusive)?;
+        if let Some(index) = frozen {
+            self.frozen_blocks.push(index);
+        }
+        let result = self.borrow_block(name, exclusive, &receiver, callback);
+        if frozen.is_some() {
+            self.frozen_blocks.pop();
+        }
+        result
+    }
+
+    /// The receiver of a loan, and the block it freezes. A field of a view,
+    /// `lo.inner`, is lent in place: its value goes into the loan alone, and
+    /// an exclusive loan of it steps the view's region, whose block stays
+    /// frozen until the callback returns.
+    fn lent_receiver(&mut self, cell: &Term, exclusive: bool) -> Check<(Type, Option<usize>)> {
         let receiver = self.infer(cell)?;
+        let Term::App(load, _) = cell else {
+            return Ok((receiver, None));
+        };
+        let Term::Apply(
+            Head::Const(Const::Storage(Storage::Load(StorageOwner::Local(s), _))),
+            given,
+        ) = &**load
+        else {
+            return Ok((receiver, None));
+        };
+        if !given.is_empty() {
+            return Ok((receiver, None));
+        }
+        let receiver = match receiver {
+            Type::Captured(inner, _) => (*inner).clone(),
+            other => other,
+        };
+        if !exclusive {
+            return Ok((receiver, None));
+        }
+        let region = self.storage_region(s)?;
+        self.local_step(region.clone())?;
+        let region = self.resolve(&region);
+        let frozen = (self.local_blocks.iter()).rposition(|(t, _, _)| self.resolve(t) == region);
+        Ok((receiver, frozen))
+    }
+
+    fn borrow_block(
+        &mut self,
+        name: &Name,
+        exclusive: bool,
+        receiver: &Type,
+        callback: &Term,
+    ) -> Check<Type> {
         let row = self.fresh();
         self.unify(
-            &receiver,
+            receiver,
             &Type::app(Type::con("Prelude", "Owned"), row.clone()),
         )?;
         self.level += 1;

@@ -45,6 +45,7 @@ fn normal(p: &Pat) -> P {
         ),
         Pat::Record(fs) => P::Record(fs.iter().map(|(l, p)| (l.clone(), normal(p))).collect()),
         Pat::Or(ps) => P::Or(ps.iter().map(normal).collect()),
+        Pat::As(inner, _) => normal(inner),
     }
 }
 
@@ -88,6 +89,11 @@ impl Checker<'_> {
     }
 
     fn bind_pattern(&mut self, p: &Pat, t: &Type, out: &mut Vec<(Name, Type)>) -> Check<()> {
+        if let Pat::As(inner, x) = p {
+            self.bind_pattern(inner, t, out)?;
+            out.push((x.clone(), t.clone()));
+            return Ok(());
+        }
         // data with hidden storage: `C` is its hidden row, which its fields
         // take as the core's (Pat-Adt) does (`con_fields`), not (Proj)
         if !matches!(p, Pat::Var(_) | Pat::Wild)
@@ -179,6 +185,7 @@ impl Checker<'_> {
                 out.extend(first.unwrap_or_default());
                 Ok(())
             }
+            Pat::As(..) => unreachable!("handled before projection"),
         }
     }
 

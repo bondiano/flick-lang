@@ -182,9 +182,9 @@ Exit.value : Exit e a -> Option a
 Exit.failure : Exit e a -> Option (Failure e)
 Failure.primary : Failure e -> Option (Errors e)
 Failure.raw_cause : Failure e -> RawCause
-Failure.inspect : Failure e ->{} CauseReport
+Failure.inspect : Failure e -> CauseReport
 Failure.rethrow : Failure e ->{; e} a
-RawCause.inspect : RawCause ->{} CauseReport
+RawCause.inspect : RawCause -> CauseReport
 ```
 
 A task may hold what the caller's scopes own (`^c`): the combinators run it

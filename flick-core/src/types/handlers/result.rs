@@ -10,23 +10,17 @@ impl Checker<'_> {
         {
             return Type::Error;
         }
-        if let Some(reason) = self
-            .cx
-            .stage
-            .pure
-            .clone()
-            .or_else(|| self.cx.stage.only_sync.map(str::to_owned))
-        {
+        if let Some(reason) = self.cx.stage.only_sync {
             self.error(
                 codes::E001,
                 span,
                 format!("`result {{ … }}` is a runtime typed-error boundary, but {reason}"),
             );
         }
-        if self.runtime_allowed(span) {
-            let empty = Type::empty_row();
-            self.perform(&empty, &empty, span);
+        if self.cx.stage.pure.is_some() {
+            self.cx.stage.storage.at_once = true;
         }
+        let _ = self.runtime_allowed(span);
         if body.is_some_and(|b| b.nodes().next().is_none()) {
             self.error(
                 codes::T019,
@@ -52,11 +46,16 @@ impl Checker<'_> {
         let (subrows_before, outer_services) =
             (self.cx.subrows.len(), self.cx.stage.services.clone());
         let outer = mem::replace(&mut self.cx.stage, stage);
+        let perf_mark = self.cx.performed.len();
         let actual_value = match (body, shape.value.as_ref()) {
             (Some(body), Some(val_exp)) => self.check_value(body, val_exp),
             (Some(body), None) => self.infer(body),
             (None, _) => Type::Error,
         };
+        let body_performed = self.cx.performed.split_off(perf_mark);
+        for (svcs, _) in body_performed {
+            self.cx.performed.push((svcs, Type::empty_row()));
+        }
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.stage.runtime |= inner.runtime;
         self.cx.stage.calls = inner.calls;

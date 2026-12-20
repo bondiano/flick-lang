@@ -10,12 +10,12 @@ import Ref
 twice : ~(Eff r e Int)^c ->{r; e} Int
 let twice job = await job + await job
 
-bump : Ref Int ->{} Int
+bump : Ref Int ->{State} Int
 let bump cell =
   Ref.set cell (Ref.get cell + 1)
   Ref.get cell
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let cell = Ref.make 0
   let direct = twice (bump cell)

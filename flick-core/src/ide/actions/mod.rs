@@ -137,6 +137,8 @@ mod extract_tests;
 #[cfg(test)]
 mod function_clauses_tests;
 #[cfg(test)]
+mod grouped_import_tests;
+#[cfg(test)]
 mod lexical_tests;
 #[cfg(test)]
 mod optional_path_tests;

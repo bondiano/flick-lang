@@ -335,16 +335,18 @@ pub fn module_syntax(tree: &Node, text: &str, file: FileId) -> ModuleSyntax {
                         .cloned(),
                 });
             }
-            K::ImportDecl => imports.push(Import {
-                module: name,
-                span,
-                alias: node
-                    .child_tokens()
-                    .find(|t| t.kind == K::Con)
-                    .map(|t| t.text(text).to_owned()),
-                exposing: exposing.map_or_default(|e| items(e, text, file)),
-                plugins: exposing.map_or_default(|e| plugins(e, text, file)),
-            }),
+            K::ImportDecl => {
+                for entry in import_entries(node, text) {
+                    let (start, end) = entry.path.range();
+                    imports.push(Import {
+                        module: entry.module,
+                        span: Span::new(file, start, end),
+                        alias: entry.alias,
+                        exposing: entry.exposing.map_or_default(|e| items(e, text, file)),
+                        plugins: entry.exposing.map_or_default(|e| plugins(e, text, file)),
+                    });
+                }
+            }
             _ => {}
         }
     }

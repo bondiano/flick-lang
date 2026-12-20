@@ -8,6 +8,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::fields;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Elem;
+use crate::types::effects::sealed;
 use crate::types::env::Form;
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
@@ -16,6 +17,21 @@ use crate::types::ty::{Effects, Row, Shape, Type, Written};
 use crate::types::{Checker, ty};
 
 impl Checker<'_> {
+    /// Converts an arrow's `EffectAnnot` and drops statically empty rows under
+    /// unified effects (`a ->{} b == a -> b`), keeping `Effects` off `arrow`'s
+    /// recursive stack frame.
+    #[inline(never)]
+    pub(super) fn arrow_effects(&mut self, node: &Node, free: Free) -> Option<Box<Effects>> {
+        let diags_before = self.diagnostics.len();
+        let effects = self.effects(node, free);
+        let keep = self.diagnostics.len() > diags_before
+            || effects.sync
+            || effects.provides.is_some()
+            || !sealed::is_empty_effect_row(&self.store, &effects.services)
+            || !sealed::is_empty_effect_row(&self.store, &effects.errors);
+        keep.then(|| Box::new(effects))
+    }
+
     /// The annotation of a runtime arrow, including a single named set.
     pub(super) fn effects(&mut self, node: &Node, free: Free) -> Effects {
         let mut rows = node.nodes().filter(|n| n.kind == K::Row);
@@ -50,7 +66,7 @@ impl Checker<'_> {
 
     /// Where `node`, an effect annotation, is written, for a fix that adds
     /// to its services; none for `none` and `r1 + r2`.
-    fn row_written(&self, node: &Node) -> Written {
+    pub(in crate::types) fn row_written(&self, node: &Node) -> Written {
         let Some(brace) = node.child_tokens().find(|t| t.kind == K::LBrace) else {
             // An invalid shorthand already has a diagnostic of its own.
             return Written(

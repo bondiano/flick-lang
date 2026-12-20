@@ -100,7 +100,7 @@ impl Checker<'_> {
                 self.env.value(&entity).map(|s| self.whnf(s))
             };
             let is_fun = |t: Option<Type>, from: &Type, to: &Type| {
-                matches!(t, Some(Type::Fun { param, effects: None, result })
+                matches!(t, Some(Type::Fun { param, effects: None, result , .. })
                     if self.whnf(&param) == *from && self.whnf(&result) == *to)
             };
             let opaque = matches!(

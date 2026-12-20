@@ -56,7 +56,7 @@ let item = Codec.general (Codec.json Item.schema)
 
 /// A log on stdout, to show what reaches it; `write`'s row is closed, so it
 /// prints through the trusted host adapter.
-stdout_log : Layer none none {Log}
+stdout_log : Layer {IO} none {Log}
 let stdout_log =
   Layer.succeed Log {
     write = fun level message -> Host.raw_stdout_line ("log " ++ level ++ ": " ++ message)
@@ -113,7 +113,7 @@ let whoami request =
 
 /// The client's address and the host the handler sees, without the port
 /// the system picked.
-seen : ServerRequest ->{} ServerResponse
+seen : ServerRequest -> ServerResponse
 let seen request =
   let host = Option.with_default "" (Http.Headers.get "host" (Http.ServerRequest.headers request))
   let shown = if String.starts_with "127.0.0.1:" host then "127.0.0.1" else host
@@ -150,7 +150,7 @@ let upload_one request =
 
 /// Holds the request until the scope of the server closes; its finalizer
 /// runs before the server is closed.
-slow : Deferred.Deferred none Unit -> ServerRequest ->{Host.Console, Async} ServerResponse
+slow : Deferred.Deferred none Unit -> ServerRequest ->{State, Host.Console, Async} ServerResponse
 let slow started _ = scope {
   Resource.acquire_release (task { line "slow" "acquired" }) (fun _ -> line "slow" "finalizer")
   let _ = Deferred.succeed () started
@@ -177,7 +177,7 @@ let status_of url =
 
 exercise :
   String ->
-  String ->{Host.Console, Async, Http.Client.HttpClient; HttpClientError, SchemaError, Http.Body.HttpBodyError}
+  String ->{Alloc, Host.Console, Async, Http.Client.HttpClient; HttpClientError, SchemaError, Http.Body.HttpBodyError}
   Unit
 let exercise base dir =
   line "hello" (status_of (base ++ "/hello/ann"))
@@ -240,7 +240,7 @@ let exercise base dir =
       ++ show (Http.Headers.has "etag" (Http.ClientResponse.headers sent)))
 
 serve_all :
-  String ->{Host.Console, Async, Log, Http.Client.HttpClient, Http.Platform.HttpPlatform; HttpClientError, SchemaError, Http.Body.HttpBodyError, Http.ServerError.ServeError, PlatformError.PlatformError}
+  String ->{IO, Host.Console, Async, Log, Http.Client.HttpClient, Http.Platform.HttpPlatform; HttpClientError, SchemaError, Http.Body.HttpBodyError, Http.ServerError.ServeError, PlatformError.PlatformError}
   Unit
 let serve_all dir =
   let started : Deferred.Deferred none Unit = Deferred.make ()
@@ -248,7 +248,7 @@ let serve_all dir =
     let (base, pending) = scope {
       let static_route = Http.StaticServer.route (Http.StaticServer.static_options dir) "/static"
       app :
-        ServerRequest ->{Host.Console, Async, Log, Http.Platform.HttpPlatform; Http.ServerError.HttpServerError, SchemaError, Http.Body.HttpBodyError, Http.Cookies.CookiesError, Boom, Http.Multipart.MultipartError, PlatformError.PlatformError}
+        ServerRequest ->{State, Host.Console, Async, Log, Http.Platform.HttpPlatform; Http.ServerError.HttpServerError, SchemaError, Http.Body.HttpBodyError, Http.Cookies.CookiesError, Boom, Http.Multipart.MultipartError, PlatformError.PlatformError}
         ServerResponse
       let app =
         Http.Router.router Http.Router.config [
@@ -304,7 +304,7 @@ let serve_all dir =
     | e -> line "after close" (describe e)
   }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () = provide (Layer.merge
   (Layer.merge Http.FetchClient.layer stdout_log)
   (Layer.merge Http.Server.layer_services FileSystem.node)) {

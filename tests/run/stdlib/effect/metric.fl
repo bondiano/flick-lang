@@ -32,7 +32,7 @@ let describe state =
   | Metric.SummaryValue s -> "summary " ++ show s.count
 
 /// How many child fibers the runtime metrics counted.
-started : Unit ->{} Float
+started : Unit ->{IO} Float
 let started () =
   let counts =
     List.filter_map
@@ -44,7 +44,7 @@ let started () =
       (Metric.snapshot ())
   List.sum counts
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   requests |> Metric.update 1
   requests |> Metric.update 2

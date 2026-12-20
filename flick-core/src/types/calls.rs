@@ -121,7 +121,7 @@ impl Checker<'_> {
                 if let super::env::Found::Entity(e) = self.env.find(Namespace::Type, name) {
                     self.record_name(span, Ref::ServiceTag(format!("{}.{}", e.module, e.name)));
                 }
-                self.service_tag(name).unwrap_or_else(|| {
+                self.service_tag(name, span).unwrap_or_else(|| {
                     self.error_guess(
                         codes::T001,
                         span,

@@ -63,7 +63,7 @@ fn row_needs(r: &Type, s: u32) -> bool {
 }
 
 /// `services` that also need `atoms` live.
-pub(super) fn add_live(services: &Type, atoms: Norm) -> Type {
+pub(in crate::types) fn add_live(services: &Type, atoms: Norm) -> Type {
     if atoms.entries.is_empty() && atoms.tails.is_empty() {
         return services.clone();
     }
@@ -83,7 +83,7 @@ pub(super) fn add_live(services: &Type, atoms: Norm) -> Type {
     }
 }
 
-pub(super) fn merge(into: &mut Norm, atoms: Norm) {
+pub(in crate::types) fn merge(into: &mut Norm, atoms: Norm) {
     into.entries.extend(atoms.entries);
     Row::sort_entries(&mut into.entries);
     into.entries.dedup_by(|a, b| a.0 == b.0);
@@ -103,7 +103,7 @@ impl Checker<'_> {
     /// What of the capture row `captures` a stage needs alive: its regions
     /// and capture rows, and what is not known yet. A type variable is no
     /// use of what it stands for: generic code cannot take it apart.
-    pub(super) fn live_atoms(&self, captures: &Type, kinds: &[(String, Kind)]) -> Norm {
+    pub(in crate::types) fn live_atoms(&self, captures: &Type, kinds: &[(String, Kind)]) -> Norm {
         let mut all = Norm::default();
         self.capture_row(captures, &mut all);
         let region = |t: &Type| {
@@ -119,7 +119,7 @@ impl Checker<'_> {
     }
 
     /// The regions the service row `services` needs live.
-    pub(super) fn live_in(&self, services: &Norm) -> Norm {
+    pub(in crate::types) fn live_in(&self, services: &Norm) -> Norm {
         let mut out = Norm::default();
         for (label, ty) in &services.entries {
             if matches!(label, Elem::Live) {
@@ -131,7 +131,7 @@ impl Checker<'_> {
 
     /// What `function` or a task needs live to be used: what its qualifier
     /// holds, but the region of `resume` in arms that run at this stage.
-    fn qualifier_live(&self, t: &Type) -> Option<Norm> {
+    pub(in crate::types) fn qualifier_live(&self, t: &Type) -> Option<Norm> {
         self.atoms_live(&self.whnf_captured(t).1?)
     }
 
@@ -203,9 +203,6 @@ impl Checker<'_> {
     /// The stage of a function or a `task` checked against `expected`: what
     /// its qualifier holds may be live in it.
     pub(in crate::types) fn live_bound(&self, stage: &mut Stage, expected: Option<&Type>) {
-        if stage.pure.is_some() {
-            return;
-        }
         if let Some(atoms) = expected.and_then(|e| self.expected_live(e)) {
             stage.services = add_live(&stage.services, atoms);
         }
@@ -265,6 +262,7 @@ impl Checker<'_> {
                 captures: captures.clone(),
             },
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
@@ -286,6 +284,7 @@ impl Checker<'_> {
                     })
                 });
                 Type::Fun {
+                    param_name: param_name.clone(),
                     param: Box::new(param),
                     effects,
                     result: Box::new(self.elide(result, &held, kinds, path)),

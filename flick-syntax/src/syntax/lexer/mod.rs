@@ -431,8 +431,14 @@ impl Lexer<'_> {
             b',' => (1, K::Comma),
             b';' => (1, K::Semi),
             b':' => (1, K::Colon),
-            b'/' => (1, K::Slash),
-            b'%' => (1, K::Percent),
+            b'/' => match self.peek(1) {
+                b'=' => (2, K::SlashEq),
+                _ => (1, K::Slash),
+            },
+            b'%' => match self.peek(1) {
+                b'=' => (2, K::PercentEq),
+                _ => (1, K::Percent),
+            },
             b'^' => (1, K::Caret),
             b'$' => (1, K::Dollar),
             b'?' => (1, K::Question),
@@ -451,6 +457,7 @@ impl Lexer<'_> {
             },
             b'-' => match self.peek(1) {
                 b'>' => (2, K::Arrow),
+                b'=' => (2, K::MinusEq),
                 _ => (1, K::Minus),
             },
             b'|' => match self.peek(1) {
@@ -475,12 +482,15 @@ impl Lexer<'_> {
                 b'=' => (2, K::NotEq),
                 _ => (1, K::Bang),
             },
-            b'+' => match self.peek(1) {
-                b'+' => (2, K::PlusPlus),
+            b'+' => match (self.peek(1), self.peek(2)) {
+                (b'+', b'=') => (3, K::PlusPlusEq),
+                (b'+', _) => (2, K::PlusPlus),
+                (b'=', _) => (2, K::PlusEq),
                 _ => (1, K::Plus),
             },
             b'*' => match self.peek(1) {
                 b'*' => (2, K::StarStar),
+                b'=' => (2, K::StarEq),
                 _ => (1, K::Star),
             },
             _ => return None,

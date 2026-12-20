@@ -71,7 +71,10 @@ impl Checker<'_> {
             ),
             Type::Errors(row) => Type::Errors(self.import_traced_row(row, metas)),
             Type::Caps(caps) => Type::Caps(self.import_traced_caps(caps, metas)),
-            Type::Impl(row) => Type::Impl(self.import_traced_row(row, metas)),
+            Type::Impl(ri, row) => Type::Impl(
+                self.import_traced_row(ri, metas),
+                self.import_traced_row(row, metas),
+            ),
             Type::Tag(row) => Type::Tag(self.import_traced_row(row, metas)),
             Type::Env(row) => Type::Env(self.import_traced_row(row, metas)),
             Type::Dict(path, types) => Type::Dict(

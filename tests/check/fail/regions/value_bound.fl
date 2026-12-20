@@ -8,10 +8,10 @@ import Resource
 
 type Raw
 
-make_raw : String ->{} Raw
+make_raw : String ->{IO} Raw
 foreign effect make_raw from "./conn.js" "make"
 
-close_raw : forall c. Raw^c ->{} Unit
+close_raw : forall c. Raw^c ->{IO} Unit
 foreign effect close_raw from "./conn.js" "close"
   retention call
 
@@ -26,7 +26,7 @@ let shown path = scope {
 
 type Holder = Holder Raw
 
-held : Unit ->{} Unit
+held : Unit ->{IO} Unit
 let held () = scope {
   let conn = Resource.acquire_release (task { make_raw "db" }) close_raw
   free (Holder conn)

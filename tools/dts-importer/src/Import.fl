@@ -53,7 +53,7 @@ let named_type exported globals (name, site) =
       (at globals)
 
 /// The JSON of the package's value exports, from its declarations `file`.
-surface : Request -> Ts.Resolution -> String ->{Path.Path; AppError} String
+surface : Request -> Ts.Resolution -> String ->{IO, Path.Path; AppError} String
 let surface request resolved file =
   let program = Ts.program file
   let checker = Ts.checker program
@@ -105,7 +105,7 @@ let surface request resolved file =
 run :
   String ->
   String ->
-  String ->{Async, FileSystem.FileSystem, Path.Path; AppError, PlatformError.PlatformError}
+  String ->{IO, Async, FileSystem.FileSystem, Path.Path; AppError, PlatformError.PlatformError}
   Unit
 let run root name out =
   // resolve from where the project's packages really are: through a linked

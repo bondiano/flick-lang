@@ -65,7 +65,7 @@ inductive BInstr where
   | unboxBorrow (dst obj : Nat)
   | unboxConsume (dst obj : Nat)
   | project (dst obj field : Nat)
-  | record (dst : Nat) (fields : List (Nat × Nat))
+  | record (dst : Nat) (fields : List (Nat × Nat)) (rep : ValueRep)
   | field (site dst obj label : Nat)
   | fieldSlot (dst obj label slot : Nat)
   | update (dst obj : Nat) (fields : List (Nat × Nat))

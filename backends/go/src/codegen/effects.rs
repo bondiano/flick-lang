@@ -48,16 +48,12 @@ impl<'a> Gen<'a> {
     /// whose owner it is.
     pub(super) fn within(&mut self, owner: &str, inner: &Expr) -> Code<'a> {
         let a = self.a;
-        let fb = self.fiber.expect("`Within` runs where a fiber is in scope");
+        let fb = self.fiber_doc();
         let saved = (self.fiber.replace("fbw"), self.context.replace("fbw"));
         let (stmts, v) = self.block(|g| g.expr(inner));
         (self.fiber, self.context) = saved;
         let r = self.temp();
-        let region = call(
-            a,
-            "flickrt.Within",
-            [a.text(fb), names::local(owner).to_doc(a)],
-        );
+        let region = call(a, "flickrt.Within", [fb, names::local(owner).to_doc(a)]);
         let stmts = [
             StmtItem::from(statement(a, docvec![a, "fbw := ", region])),
             StmtItem::Guard("fbw"),
@@ -73,15 +69,11 @@ impl<'a> Gen<'a> {
 
     pub(super) fn discard_within(&mut self, owner: &str, inner: &Expr) {
         let a = self.a;
-        let fb = self.fiber.expect("`Within` runs where a fiber is in scope");
+        let fb = self.fiber_doc();
         let saved = (self.fiber.replace("fbw"), self.context.replace("fbw"));
         let (stmts, ()) = self.block(|g| g.discard(inner));
         (self.fiber, self.context) = saved;
-        let region = call(
-            a,
-            "flickrt.Within",
-            [a.text(fb), names::local(owner).to_doc(a)],
-        );
+        let region = call(a, "flickrt.Within", [fb, names::local(owner).to_doc(a)]);
         let stmts = [
             StmtItem::from(statement(a, docvec![a, "fbw := ", region])),
             StmtItem::Guard("fbw"),
@@ -98,8 +90,8 @@ impl<'a> Gen<'a> {
     pub(super) fn with_owner_evidence(&mut self, owner: &Expr, inner: &Expr) -> Code<'a> {
         let a = self.a;
         let owner = self.expr(owner);
-        let fb = self.fiber.expect("owner evidence brackets an execution");
-        let region = call(a, "flickrt.WithOwnerEvidence", [a.text(fb), owner.doc]);
+        let fb = self.fiber_doc();
+        let region = call(a, "flickrt.WithOwnerEvidence", [fb, owner.doc]);
         let saved = (self.fiber.replace("fbe"), self.context.replace("fbe"));
         let (stmts, value) = self.block(|g| g.expr(inner));
         (self.fiber, self.context) = saved;
@@ -122,8 +114,8 @@ impl<'a> Gen<'a> {
     pub(super) fn discard_with_owner_evidence(&mut self, owner: &Expr, inner: &Expr) {
         let a = self.a;
         let owner = self.expr(owner);
-        let fb = self.fiber.expect("owner evidence brackets an execution");
-        let region = call(a, "flickrt.WithOwnerEvidence", [a.text(fb), owner.doc]);
+        let fb = self.fiber_doc();
+        let region = call(a, "flickrt.WithOwnerEvidence", [fb, owner.doc]);
         let saved = (self.fiber.replace("fbe"), self.context.replace("fbe"));
         let (stmts, ()) = self.block(|g| g.discard(inner));
         (self.fiber, self.context) = saved;
@@ -144,8 +136,8 @@ impl<'a> Gen<'a> {
         let a = self.a;
         let body = self.task(body);
         let handler = self.error_handler(arms);
-        let fb = self.fiber.expect("a `try` with arms runs in a fiber");
-        Code::call(call(a, "flickrt.Try", [a.text(fb), body.doc, handler]))
+        let fb = self.fiber_doc();
+        Code::call(call(a, "flickrt.Try", [fb, body.doc, handler]))
     }
 
     /// The handler of the typed errors of `arms`: a Go function of the fiber

@@ -1,5 +1,6 @@
 use super::*;
 use crate::types::Ownership;
+use crate::types::ParamName;
 use crate::types::ty::{Effects, Row};
 
 fn row(tail: Type) -> Row {
@@ -23,6 +24,7 @@ fn evidence_keeps_first_root_order_and_last_kind_in_preorder() {
     let ty = Type::Tuple(vec![
         first.clone(),
         Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(second.clone()),
             effects: Some(Box::new(Effects::new(
                 Type::Union(Box::new(first.clone()), Box::new(second.clone())),
@@ -52,6 +54,7 @@ fn evidence_keeps_first_root_order_and_last_kind_in_preorder() {
 fn a_root_in_both_effect_rows_keeps_the_service_kind() {
     let [service, shared, error] = [5, 9, 2].map(Type::meta);
     let ty = Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(Type::Var("a".into())),
         effects: Some(Box::new(Effects::new(
             Type::Union(Box::new(service), Box::new(shared.clone())),
@@ -79,6 +82,7 @@ fn evidence_from_application_prefixes_and_shared_effect_rows_is_stable() {
     let app = Type::apps(head.clone(), [shared.clone(), nested.clone(), unresolved]);
     let ty = Type::Tuple(vec![
         Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(shared.clone()),
             effects: Some(Box::new(Effects::new(shared.clone(), shared))),
             result: Box::new(plain),

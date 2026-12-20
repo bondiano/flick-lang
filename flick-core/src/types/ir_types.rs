@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use flick_ir::{Constraint, IrType, Quantified, Stage, TypeInterner, TypeRef};
+use flick_ir::{Constraint, IrType, Quantified, TypeInterner, TypeRef};
 
 use super::Checker;
 use super::env::Form;
@@ -272,6 +272,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                 param,
                 effects,
                 result,
+                ..
             } => self.convert_fun(param, effects.as_deref(), result, depth),
             Type::Tuple(items) => {
                 let ir_items: Option<Vec<TypeRef>> =
@@ -335,11 +336,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         }
         let ir_param = self.convert(param, depth + 1)?;
         let ir_result = self.convert(result, depth + 1)?;
-        let stage = match effects {
-            None => Stage::Pure,
-            Some(eff) if eff.sync => Stage::Sync,
-            Some(_) => Stage::Runtime,
-        };
+        let stage = self.checker.resolved_stage(effects);
         Some(self.interner.fun(ir_param, stage, ir_result))
     }
 
@@ -355,6 +352,10 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             self.convert_storage_named(ty, module, name, args, depth)
         {
             return converted;
+        }
+        if lang::is(Lang::ServiceImplIn, module, name) {
+            let si = lang::item(Lang::ServiceImpl);
+            return Some(self.interner.named(&si.module, &si.name, Vec::new()));
         }
         if lang::is(Lang::Once, module, name)
             && let [inner] = args

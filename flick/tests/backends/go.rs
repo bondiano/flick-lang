@@ -105,7 +105,7 @@ fn official_go_component_builds_runs_and_tests_with_independent_results() {
     }
 
     let published = fs::read(root.join("dist/go/main/go.mod")).expect("published module");
-    let unsupported = "module App exposing (main)\n\nimport Host\nimport Platform\nnow : Unit ->{} Float\nforeign now from global \"Date.now\"\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (now ()))\n";
+    let unsupported = "module App exposing (main)\n\nimport Host\nimport Platform\nnow : Unit ->{IO} Float\nforeign now from global \"Date.now\"\nmain : Unit ->{IO, Host.Console} Unit\nlet main () = Platform.stdout_line (show (now ()))\n";
     fs::write(root.join("src/App.fl"), unsupported).expect("unsupported source");
     let refused = flick_in(&root, &["build", "--offline", "--diagnostics", "json"]);
     assert_eq!(refused.status.code(), Some(1), "{refused:?}");
@@ -295,9 +295,9 @@ fn cross_target_go_override_in_js_project_invalidates_cache_on_go_file_edit() {
     let main = concat!(
         "module App exposing (main)\n\n",
         "import Host\nimport Platform\n\n",
-        "say : Unit ->{} String\n",
+        "say : Unit ->{IO} String\n",
         "foreign say from \"./native.mjs\" \"say\"\n\n",
-        "main : Unit ->{Host.Console} Unit\n",
+        "main : Unit ->{IO, Host.Console} Unit\n",
         "let main () = Platform.stdout_line (say ())\n",
     );
     let go_v1 = "package main\n\nimport \"flick.app/flickrt\"\n\nfunc say(_ *flickrt.Fiber, _ flickrt.Value) flickrt.Value { return \"go-v1\" }\n";

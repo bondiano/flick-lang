@@ -19,10 +19,10 @@ pub(super) fn stmt(p: &mut Parser) {
         K::LetKw => decl::let_decl(p),
         K::Ident if at_use(p) => use_stmt(p),
         K::Ident if p.nth(1) == K::Colon => decl::signature(p),
-        K::Ident if p.nth(1) == K::Eq => assign_stmt(p),
+        K::Ident if p.nth(1).is_assign_op() => assign_stmt(p),
         _ => {
             if let Some(target) = expr(p)
-                && p.at(K::Eq)
+                && p.current().is_assign_op()
                 && p.kind_of(target) == Some(K::FieldExpr)
             {
                 let assignment = p.precede(target);

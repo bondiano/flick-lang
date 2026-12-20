@@ -206,9 +206,10 @@ impl Instr {
                     object: ms(*object),
                     fields: map_named(fields, ms),
                 },
-                Self::Record { dst, fields } => Self::Record {
+                Self::Record { dst, fields, rep } => Self::Record {
                     dst: ms(*dst),
                     fields: map_named(fields, ms),
+                    rep: *rep,
                 },
                 Self::MatchBranch { object, pattern, then_pc, else_pc } => Self::MatchBranch {
                     object: ms(*object),
@@ -317,12 +318,14 @@ impl Instr {
                     none_pc: mp(*none_pc),
                 },
                 Self::StringCharCodeAtBranch {
+                    kind,
                     dst,
                     index,
                     string,
                     some_pc,
                     none_pc,
                 } => Self::StringCharCodeAtBranch {
+                    kind: *kind,
                     dst: dst.map(ms),
                     index: ms(*index),
                     string: ms(*string),

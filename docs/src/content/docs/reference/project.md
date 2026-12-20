@@ -41,6 +41,7 @@ allow = ["FLICK-T021"]
 no-let-assert = true
 short-functions = "require"
 provider-lists = "require"
+require-signatures = "exported"
 unused-proof-premises = false
 max-function-lines = 60
 max-nesting = 4
@@ -71,6 +72,7 @@ max-params = 4
 | `lint.no-let-assert` | Reject `let assert` in blocks (`FLICK-T027`) in `flick check`, `build`, `test` and the editor. Set to `false` to allow [pattern assertions](../types/#patterns) for internal invariants. | `true` |
 | `lint.short-functions` | `"require"` makes a `fun`, a section, an application hole or a composition with a shorter unambiguous equivalent form (the function itself, an accessor, an operator, a partial application, an operator section, a simple application hole or a simple anonymous section, excluding numbered placeholders and complex bodies) an error with a safe fix (`FLICK-T097`), `"warn"` a warning, `"off"` reports nothing | `"require"` |
 | `lint.provider-lists` | `"require"` makes a `provide` block whose body is only another `provide` block an error with a safe fix that writes their providers as one list, outer ones first (`FLICK-T141`); `"warn"` a warning, `"off"` reports nothing | `"require"` |
+| `lint.require-signatures` | `"exported"` requires signatures (`FLICK-T004`) on exported functions, entry points (`main`, `tests`), `foreign` declarations, and `@native` overrides while inferring private top-level functions and local `let rec`; `"all"` also requires signatures on every top-level function and local `let rec` | `"exported"` |
 | `lint.unused-proof-premises` | `true` warns about unused premises in checked proofs (`FLICK-T092`), in `flick prove` and the editor | `false` |
 | `lint.max-function-lines` | lines of a function body past which `FLICK-T036` warns | `60` |
 | `lint.max-nesting` | how deep `if`, `match`, `fun`, `do`, `task` and `for` nest before `FLICK-T037` warns | `4` |
@@ -166,6 +168,7 @@ Errors in the configuration exit with code `2`:
 | `sql.dialect` names no dialect; the message lists the known ones | `FLICK-P023` |
 | `lint.allow` names an unknown code | `FLICK-P005` |
 | `lint.short-functions` or `lint.provider-lists` is not `"require"`, `"warn"` or `"off"` | `FLICK-P005` |
+| `lint.require-signatures` is not `"exported"` or `"all"` | `FLICK-P005` |
 
 ### Environments, host packages, and `when` conditions
 

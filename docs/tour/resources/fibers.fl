@@ -8,7 +8,7 @@ import Effect
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 main : Unit ->{Host.Console, Async} Unit

@@ -17,10 +17,10 @@ flag : Unit ->{Store Int} Bool
 let flag () = read ()
 
 /// Under a cell the instance stays the one `a` was substituted with.
-keep : Ref (Unit ->{Store a} Int) -> (Unit ->{Store a} Int) ->{} Unit
+keep : Ref (Unit ->{Store a} Int) -> (Unit ->{Store a} Int) ->{State} Unit
 let keep cell work = Ref.set cell work
 
-crossed : Ref (Unit ->{Store Int} Int) -> (Unit ->{Store Bool} Int) ->{} Unit
+crossed : Ref (Unit ->{Store Int} Int) -> (Unit ->{Store Bool} Int) ->{State} Unit
 let crossed cell work = keep cell work
 
 /// So it does under data that uses its parameter both ways.
@@ -108,4 +108,4 @@ let asks () = apart (fun () -> Store.get () + 1)
 //~ FLICK-E002 @74:6-74:18 the signature of `leaks` does not allow service `Store Bool`, which its body needs
 //~ FLICK-E019 @79:3-79:6 `r` may hold `Store` at other arguments, and `Store Int` here would answer for it
 //~ FLICK-T003 @89:36-89:48 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`
-//~ FLICK-E002 @98:32-98:44 the expected type `Unit ->{} Int` does not allow service `Store Int`, which this needs
+//~ FLICK-E002 @98:32-98:44 the expected type `Unit -> Int` does not allow service `Store Int`, which this needs

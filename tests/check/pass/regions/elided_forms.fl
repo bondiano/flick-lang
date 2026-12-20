@@ -11,27 +11,27 @@ import Resource
 
 type Raw
 
-make_conn : String ->{} Raw
+make_conn : String ->{IO} Raw
 foreign effect make_conn from "./conn.js" "make"
 
-close_conn : Raw^c ->{} Unit
+close_conn : Raw^c ->{IO} Unit
 foreign effect close_conn from "./conn.js" "close"
   retention call
 
-ping : Raw^c ->{} String
+ping : Raw^c ->{IO} String
 foreign effect ping from "./conn.js" "ping"
   retention call
 
-elided : String ->{Scope s} (Unit ->{} String)^{s}
+elided : String ->{IO, Scope s} (Unit ->{IO} String)^{s}
 let elided name =
   let c = Resource.acquire_release (task { make_conn name }) close_conn
   fun () -> ping c
 
-both : Unit ->{} String
+both : Unit ->{IO} String
 let both () = scope s {
-  written_local : (Unit ->{} String)^{s}
+  written_local : (Unit ->{IO} String)^{s}
   let written_local = elided "a"
-  elided_local : Unit ->{} String
+  elided_local : Unit ->{IO} String
   let elided_local = elided "b"
   written_local () ++ elided_local ()
 }

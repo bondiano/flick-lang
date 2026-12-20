@@ -100,69 +100,69 @@ let boot model =
   with
   | JsError _ -> ()
 
-schedule_render : Unit ->{} Unit
+schedule_render : Unit ->{IO} Unit
 let schedule_render () = notify "sn-render"
 
-schedule_debounced : Unit ->{} Unit
+schedule_debounced : Unit ->{IO} Unit
 let schedule_debounced () =
   notify "sn-render"
   notify "sn-analyze"
 
-schedule_immediate : Unit ->{} Unit
+schedule_immediate : Unit ->{IO} Unit
 let schedule_immediate () =
   notify "sn-render"
   notify "sn-analyze-now"
 
-set_code : Atom.Writable Model -> String ->{Atom.Write} Unit
+set_code : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let set_code model code =
-  update model ({ ..._; code = code; notice = "" })
+  update model ({ ..._; code; notice = "" })
   schedule_debounced ()
 
-set_filename : Atom.Writable Model -> String ->{Atom.Write} Unit
+set_filename : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let set_filename model filename =
-  update model ({ ..._; filename = filename })
+  update model ({ ..._; filename })
   schedule_render ()
 
-set_font : Atom.Writable Model -> String ->{Atom.Write} Unit
+set_font : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let set_font model font_id =
-  update model ({ ..._; font_id = font_id })
+  update model ({ ..._; font_id })
   schedule_render ()
 
-set_font_size : Atom.Writable Model -> String ->{Atom.Write} Unit
+set_font_size : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let set_font_size model raw =
   let cur = Atom.current model
   let next = parse_int_clamped raw cur.font_size 11 24
   update model ({ ..._; font_size = next })
   schedule_render ()
 
-toggle_ligatures : Atom.Writable Model ->{Atom.Write} Unit
+toggle_ligatures : Atom.Writable Model ->{IO, Atom.Write} Unit
 let toggle_ligatures model =
   update model ({ ..._1; ligatures = not _1.ligatures })
   schedule_render ()
 
-set_theme : Atom.Writable Model -> String ->{Atom.Write} Unit
+set_theme : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let set_theme model theme_id =
-  update model ({ ..._; theme_id = theme_id })
+  update model ({ ..._; theme_id })
   schedule_render ()
 
-set_background : Atom.Writable Model -> String ->{Atom.Write} Unit
+set_background : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let set_background model bg_id =
   update model ({ ..._; background_id = bg_id })
   schedule_render ()
 
-set_custom_bg : Atom.Writable Model -> String ->{Atom.Write} Unit
+set_custom_bg : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let set_custom_bg model color =
   update model ({ ..._; background_id = "custom"; custom_bg = color })
   schedule_render ()
 
-set_width : Atom.Writable Model -> String ->{Atom.Write} Unit
+set_width : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let set_width model raw =
   let cur = Atom.current model
   let next = parse_int_clamped raw cur.width 360 2400
   update model ({ ..._; width = next })
   schedule_render ()
 
-fit_width : Atom.Writable Model ->{Atom.Write} Unit
+fit_width : Atom.Writable Model ->{IO, Atom.Write} Unit
 let fit_width model =
   update model (fun m -> {
     ...m
@@ -171,7 +171,7 @@ let fit_width model =
   })
   schedule_render ()
 
-set_padding : Atom.Writable Model -> String -> Bool ->{Atom.Write} Unit
+set_padding : Atom.Writable Model -> String -> Bool ->{IO, Atom.Write} Unit
 let set_padding model raw bump =
   let cur = Atom.current model
   let next = parse_int_clamped raw cur.padding 0 180
@@ -182,32 +182,32 @@ let set_padding model raw bump =
   })
   schedule_render ()
 
-toggle_line_numbers : Atom.Writable Model ->{Atom.Write} Unit
+toggle_line_numbers : Atom.Writable Model ->{IO, Atom.Write} Unit
 let toggle_line_numbers model =
   update model ({ ..._1; show_line_numbers = not _1.show_line_numbers })
   schedule_render ()
 
-toggle_window_bar : Atom.Writable Model ->{Atom.Write} Unit
+toggle_window_bar : Atom.Writable Model ->{IO, Atom.Write} Unit
 let toggle_window_bar model =
   update model ({ ..._1; show_window_bar = not _1.show_window_bar })
   schedule_render ()
 
-toggle_errors : Atom.Writable Model ->{Atom.Write} Unit
+toggle_errors : Atom.Writable Model ->{IO, Atom.Write} Unit
 let toggle_errors model =
   update model ({ ..._1; show_errors = not _1.show_errors })
   schedule_immediate ()
 
-toggle_inlay_hints : Atom.Writable Model ->{Atom.Write} Unit
+toggle_inlay_hints : Atom.Writable Model ->{IO, Atom.Write} Unit
 let toggle_inlay_hints model =
   update model ({ ..._1; show_inlay_hints = not _1.show_inlay_hints })
   schedule_immediate ()
 
-set_scale : Atom.Writable Model -> Int ->{Atom.Write} Unit
+set_scale : Atom.Writable Model -> Int ->{IO, Atom.Write} Unit
 let set_scale model scale =
-  update model ({ ..._; scale = scale })
+  update model ({ ..._; scale })
   schedule_render ()
 
-apply_preset : Atom.Writable Model -> Preset ->{Atom.Write} Unit
+apply_preset : Atom.Writable Model -> Preset ->{IO, Atom.Write} Unit
 let apply_preset model preset =
   update model (fun m -> {
     ...m
@@ -219,7 +219,7 @@ let apply_preset model preset =
   })
   schedule_immediate ()
 
-format_source : Atom.Writable Model ->{Async, Atom.Write} Unit
+format_source : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let format_source model =
   let m = Atom.current model
   if m.formatting then

@@ -4,16 +4,16 @@
 module App.ProvideOwner exposing (..)
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
-report : Failure e ->{} Unit
+report : Failure e -> Unit
 let report _ = ()
 
 greeter : Layer none none {Greeter}
 let greeter = Layer.succeed Greeter { greet = identity }
 
 // the owner's scope is inside the `provide`
-inner_owner : Unit ->{} Unit
+inner_owner : Unit -> Unit
 let inner_owner () = provide greeter {
   scope s {
     ignore (Fiber.spawn s report (task { ignore (Greeter.greet "child") }))
@@ -31,7 +31,7 @@ let from_caller () = scope s {
 given : Fiber.Provided {Greeter} s => Fiber.Owner s ->{Greeter} Unit
 let given owner = ignore (Fiber.spawn owner report (task { ignore (Greeter.greet "child") }))
 
-uses_given : Unit ->{} Unit
+uses_given : Unit -> Unit
 let uses_given () = provide greeter { scope s { given s } }
 
 // a task passes the obligation on to where it runs

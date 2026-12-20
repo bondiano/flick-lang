@@ -13,9 +13,9 @@ use super::{Gen, Program, SIZE, mono, unit};
 use crate::syntax::{Name, Term};
 use crate::types::{Row, Scheme, Stage, Type};
 
-/// `->{}`.
+/// `->{IO}`.
 fn empty() -> Stage {
-    Stage::Runtime(Row::none(), Row::none())
+    Stage::Runtime(Row::io(), Row::none())
 }
 
 /// `Unit ->{} Unit`.

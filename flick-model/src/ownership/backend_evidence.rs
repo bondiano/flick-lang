@@ -97,7 +97,7 @@ pub fn verify_claim(
                 Some(MoveState::Moved | MoveState::MaybeMoved) => {
                     Err("non-duplicable move claimed on an already moved binding".into())
                 }
-                Some(MoveState::Borrowed { .. }) => {
+                Some(MoveState::Borrowed { .. } | MoveState::Lending { .. }) => {
                     Err("non-duplicable move claimed while binding is actively borrowed".into())
                 }
                 None => Err("stale move claim references unknown binding".into()),
@@ -118,6 +118,9 @@ pub fn verify_claim(
                 })
             ) {
                 return Err("exclusive write rejected: active read-only loan".into());
+            }
+            if matches!(env.state(binding_id), Some(MoveState::Lending { .. })) {
+                return Err("exclusive write rejected: a field of the binding is lent".into());
             }
             if let OwnershipSite::Storage {
                 op:
@@ -143,10 +146,12 @@ pub fn verify_claim(
             }
             if matches!(
                 env.state(binding_id),
-                Some(MoveState::Borrowed {
-                    exclusive: true,
-                    ..
-                })
+                Some(
+                    MoveState::Borrowed {
+                        exclusive: true,
+                        ..
+                    } | MoveState::Lending { .. }
+                )
             ) {
                 return Err("read-only loan conflicts with active exclusive borrow".into());
             }

@@ -337,7 +337,8 @@ pub fn substitute(t: &Type, map: &[(Name, Type)]) -> Type {
 pub(crate) fn row_var(t: &Type, n: &Name) -> bool {
     let named = Var::Named(n.clone());
     let rows: Vec<&Row> = match t {
-        Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => vec![r],
+        Type::Errors(r) | Type::Tag(r) | Type::Env(r) => vec![r],
+        Type::Impl(ri, r) => vec![ri, r],
         Type::Eff(r, e, _) | Type::EffOf(r, e) | Type::Fun(_, Stage::Runtime(r, e), _) => {
             vec![r, e]
         }

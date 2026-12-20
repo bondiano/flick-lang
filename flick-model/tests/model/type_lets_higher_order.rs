@@ -148,7 +148,7 @@ open_file : Fiber.Owner s ->{Scope s} File s
 foreign effect open_file from "./test.js" "open"
   retention call
 
-hold : File s -> Verdict b ->{} Pick b (fun _ -> File s)
+hold : File s -> Verdict b ->{IO} Pick b (fun _ -> File s)
 foreign effect hold from "./test.js" "hold"
   retention call
 "#;

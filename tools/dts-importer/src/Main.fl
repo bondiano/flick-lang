@@ -15,7 +15,7 @@ import App
 
 import_command :
   Cli.Command
-    {Host.Console, Async, FileSystem.FileSystem, Path.Path}
+    {IO, Host.Console, Async, FileSystem.FileSystem, Path.Path}
     {AppError, PlatformError.PlatformError}
 let import_command = cli "import" {
   description "Writes the shapes of the value exports of an installed package to a file, as JSON"
@@ -30,7 +30,7 @@ let import_command = cli "import" {
 
 surface_command :
   Cli.Command
-    {Host.Console, Async, FileSystem.FileSystem, Path.Path}
+    {IO, Host.Console, Async, FileSystem.FileSystem, Path.Path}
     {AppError, PlatformError.PlatformError}
 let surface_command = cli "surface" {
   description "Prints the snapshot of an installed Effect's surface, as packages/effect-ts/coverage/snapshot.json holds it"
@@ -41,7 +41,7 @@ let surface_command = cli "surface" {
 
 bump_command :
   Cli.Command
-    {Host.Console, Async, FileSystem.FileSystem, Path.Path}
+    {IO, Host.Console, Async, FileSystem.FileSystem, Path.Path}
     {AppError, PlatformError.PlatformError}
 let bump_command = cli "bump" {
   description "Moves the repository to another Effect release: snapshot, report, pins"
@@ -56,7 +56,7 @@ let bump_command = cli "bump" {
 
 tool :
   Cli.Command
-    {Host.Console, Async, FileSystem.FileSystem, Path.Path}
+    {IO, Host.Console, Async, FileSystem.FileSystem, Path.Path}
     {AppError, PlatformError.PlatformError}
 let tool = cli "dts-importer" {
   description "Reads TypeScript declarations for Flick"
@@ -67,15 +67,15 @@ let tool = cli "dts-importer" {
 
 /// Runs the task with the Node.js services, a platform error failing the app.
 with_node :
-  (Unit ->{Host.Environment, Host.Arguments, Host.Console, Async, FileSystem.FileSystem, Path.Path; AppError, PlatformError.PlatformError}
+  (Unit ->{IO, Host.Environment, Host.Arguments, Host.Console, Async, FileSystem.FileSystem, Path.Path; AppError, PlatformError.PlatformError}
     Unit) ->
-  Unit ->{Host.Environment, Host.Arguments, Host.Console, Async; AppError}
+  Unit ->{IO, Host.Environment, Host.Arguments, Host.Console, Async; AppError}
   Unit
 let with_node act () =
   try provide FileSystem.node, Path.layer { act () } with
   | PlatformError.PlatformError reason -> App.fail (show reason)
 
-main : Unit ->{Host.Environment, Host.Arguments, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Environment, Host.Arguments, Host.Console, Async; AppError} Unit
 let main () =
   with_node
     (fun () ->

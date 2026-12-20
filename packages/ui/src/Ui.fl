@@ -279,7 +279,7 @@ foreign pure component from "flick:ui/react" "uiComponent"
 mount_with :
   Renderer ->
   (Failure none ->{r} Unit)^c ->
-  Ui^c ->{Async, Atom.Registry, Atom.Write, ...Host.BrowserLive | r}
+  Ui^c ->{IO, Async, Atom.Registry, Atom.Write, ...Host.BrowserLive | r}
   Never
 foreign effect mount_with from "flick:ui/react" "uiMountWith"
   retention call
@@ -392,7 +392,7 @@ foreign pure stateful from "flick:ui/react" "uiStateful"
 /// caller of `Ui.Dom.mount` provides the root.
 mounted :
   Fiber.Outlives c s =>
-  (Eff {Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c -> (Lifecycle s)^c
+  (Eff {IO, Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c -> (Lifecycle s)^c
 foreign pure mounted from "flick:ui/react" "uiMounted"
   retention call
 
@@ -403,7 +403,7 @@ foreign pure mounted from "flick:ui/react" "uiMounted"
 /// instance.
 on_mount :
   Fiber.Outlives c s =>
-  (Eff {Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c ->{Setup s} Unit
+  (Eff {IO, Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c ->{Setup s} Unit
 let on_mount work = Setup.start (mounted work)
 
 /// `run` of what `read` reads as work of an instance of region `s`, again
@@ -411,7 +411,7 @@ let on_mount work = Setup.start (mounted work)
 watched :
   Fiber.Outlives c s =>
   (Unit ->{Atom.Read} a)^c ->
-  (a -> (Eff {Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c)^c ->
+  (a -> (Eff {IO, Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c)^c ->
   (Lifecycle s)^c
 foreign pure watched from "flick:ui/react" "uiWatched"
   retention call
@@ -424,7 +424,7 @@ foreign pure watched from "flick:ui/react" "uiWatched"
 watch :
   Fiber.Outlives c s =>
   (Unit ->{Atom.Read} a)^c ->
-  (a -> (Eff {Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c)^c ->{Setup s}
+  (a -> (Eff {IO, Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c)^c ->{Setup s}
   Unit
 let watch read run = Setup.start (watched read run)
 

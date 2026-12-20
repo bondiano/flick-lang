@@ -123,7 +123,7 @@ let opts = {
   disablePropagation = false
 }
 
-main : Unit ->{Async} Unit
+main : Unit ->{IO, Async} Unit
 let main () =
   let c = Metric.counter "sw_c" { description = None; attributes = []; incremental = true }
   Tracer.with_span "top" opts (task {

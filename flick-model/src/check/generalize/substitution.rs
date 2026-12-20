@@ -147,7 +147,7 @@ pub(crate) fn substitute(t: &Type, map: &HashMap<Name, Inst>) -> Type {
         Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| substitute(t, map)).collect()),
         Type::Errors(r) => Type::Errors(substitute_row(r, map)),
         Type::Caps(c) => Type::Caps(substitute_caps(c, map)),
-        Type::Impl(r) => Type::Impl(substitute_row(r, map)),
+        Type::Impl(ri, r) => Type::Impl(substitute_row(ri, map), substitute_row(r, map)),
         Type::Tag(r) => Type::Tag(substitute_row(r, map)),
         Type::Dict(c, ts) => Type::Dict(c.clone(), ts.iter().map(|t| substitute(t, map)).collect()),
         Type::Stuck(f, ts) => Type::Stuck(

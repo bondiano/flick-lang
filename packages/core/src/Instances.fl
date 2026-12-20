@@ -546,7 +546,7 @@ instance Monad (Eff r e) =
 instance Awaitable (Eff r e a) r e a =
   let await = await_eff
 
-instance Awaitable (Lazy r e a) r e a =
+instance Awaitable (Lazy r e a) {State | r} e a =
   let await = lazy_force
 
 instance Alternative Option =

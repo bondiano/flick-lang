@@ -61,6 +61,7 @@ fn minimal_valid_prepared() -> Prepared {
         scalar_try_callees: BTreeMap::new(),
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
+        c_structs: Vec::new(),
         flat_tables: FlatPreparedTables::default(),
     }
 }
@@ -319,6 +320,7 @@ fn push_handler_and_record_corpus(cases: &mut Vec<(&'static str, Prepared)>) {
         with_first_instr(Instr::Record {
             dst: 0,
             fields: vec![("x".into(), 0), ("x".into(), 1)],
+            rep: ValueRep::Cell,
         }),
     ));
     cases.push((
@@ -485,6 +487,7 @@ fn clone_prepared(src: &Prepared) -> Prepared {
         scalar_try_callees: src.scalar_try_callees.clone(),
         pure_unit_arms: src.pure_unit_arms.clone(),
         binary_closures: src.binary_closures.clone(),
+        c_structs: src.c_structs.clone(),
         flat_tables: src.flat_tables.clone(),
     }
 }

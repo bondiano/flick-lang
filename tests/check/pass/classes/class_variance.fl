@@ -14,10 +14,10 @@ type Proxy a = Proxy
 type File (s : Region)
 
 service Clock =
-  now : Unit ->{} Int
+  now : Unit -> Int
 
 service Files =
-  read_f : forall s. File s ->{} Int
+  read_f : forall s. File s -> Int
 
 type Hold a = Hold (Unit ->{Files} a)
 
@@ -108,7 +108,7 @@ instance MapOut (Unit ->{Async} Unit) Int =
   let map_out _ = 1
 
 // 1. Producer-only (`+`): pure box serves scoped and runtime boxes.
-default_box_scoped : Unit ->{} Int
+default_box_scoped : Unit -> Int
 let default_box_scoped () = scope s {
   let b : (Box ((Unit -> Int)^{s}))^{s} = default
   match b with
@@ -125,10 +125,10 @@ let default_fn_async = default
 describe_pure : String
 let describe_pure = describe (fun () -> ())
 
-describe_empty_rt : (Unit ->{} Unit) -> String
+describe_empty_rt : (Unit -> Unit) -> String
 let describe_empty_rt f = describe f
 
-run_narrower_rt : (Unit ->{} Int) ->{Clock} Int
+run_narrower_rt : (Unit -> Int) ->{Clock} Int
 let run_narrower_rt f = run_clock f
 
 // Covariant data under `-`: Box (Unit -> Unit) <= Box (Unit ->{Async} Unit).

@@ -254,6 +254,13 @@ impl FlatHeap {
                         .ok_or_else(|| Error::MissingNamedField(field.as_str().to_owned()))?;
                     fields[slot]
                 }
+                Some(ColdObject::CStruct(data)) => {
+                    let slot = data
+                        .shape()
+                        .and_then(|shape| shape.get().slot_of(field))
+                        .ok_or_else(|| Error::MissingNamedField(field.as_str().to_owned()))?;
+                    data.field(slot).ok_or(Error::ExpectedRecord)?
+                }
                 _ => return Err(Error::ExpectedRecord),
             };
             return self.dup(child);

@@ -159,9 +159,9 @@ impl Gen<'_> {
         let mut needed = services.clone();
         needed.elems.insert(service(name), Rc::from([]));
         let body = self.term(cx, t, &Stage::Runtime(needed, errors.clone()), s, true);
-        // what the operation does runs on its own stage, `->{}`, and what
+        // what the operation does runs on its own ambient stage `->{IO}`, and what
         // the layer builds holds no region
-        let empty = Stage::Runtime(Row::none(), Row::none());
+        let empty = Stage::Runtime(Row::io(), Row::none());
         let cx = &visible(cx, &BTreeSet::new());
         let op = if name == "Log" {
             let line: Name = "line".into();

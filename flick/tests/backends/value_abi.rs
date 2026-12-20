@@ -52,7 +52,7 @@ module App exposing (Handle, ok_call, main)
 type Handle
 unboxed type UserId = UserId Int
 
-ok_call : Handle -> UserId -> Float -> String -> (Int -> Unit) ->{} Bool
+ok_call : Handle -> UserId -> Float -> String -> (Int -> Unit) ->{IO} Bool
 foreign ok_call from \"./native.c\" \"ok_call\"
   arity 5
   callback 4 data 0

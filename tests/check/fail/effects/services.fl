@@ -15,7 +15,7 @@ type error Broken = Broken (Ref Float)
 
 type error Hidden = Hidden { value : Unknown }
 
-type error Thunk = Thunk (Unit ->{} Float)
+type error Thunk = Thunk (Unit ->{Clock} Float)
 
 type Job = Job (Eff none none Unit)
 
@@ -56,22 +56,22 @@ service Store a =
 
 // an instance stays the one a variable is substituted with: under a cell,
 // and at each use of a polymorphic argument
-keep : Ref (Unit ->{Store a} Int) -> (Unit ->{Store a} Int) ->{} Unit
+keep : Ref (Unit ->{Store a} Int) -> (Unit ->{Store a} Int) ->{State} Unit
 let keep cell work = Ref.set cell work
 
-crossed : Ref (Unit ->{Store Int} Int) -> (Unit ->{Store Bool} Int) ->{} Unit
+crossed : Ref (Unit ->{Store Int} Int) -> (Unit ->{Store Bool} Int) ->{State} Unit
 let crossed cell work = keep cell work
 
 ranked : (forall a. Unit ->{Store a} a) ->{Store Int} Int
 let ranked work = if work () then 1 else 0
 
-//~ FLICK-E006 @12:3-12:16 service operation `value` must be a runtime function: running it looks its handl
+//~ FLICK-E006 @12:3-12:16 service operation `value` must be a function: running it looks its handler up
 //~ FLICK-E005 @14:21-14:39 the payload of error `Broken` holds `Ref Float`, a live value; an error carries
 //~ FLICK-E005 @16:21-16:47 the payload of error `Hidden` holds `Unknown`, a live value; an error carries da
-//~ FLICK-E005 @18:20-18:43 the payload of error `Thunk` holds `Unit ->{} Float`, a live value; an error ca
+//~ FLICK-E005 @18:20-18:48 the payload of error `Thunk` holds `Unit ->{Clock} Float`, a live value; an error ca
 //~ FLICK-E005 @22:21-22:31 the payload of error `Failed` holds `Eff none none Unit`, a live value; an error
 //~ FLICK-E004 @33:16-33:51 both layers build `Clock`: a merged environment has one implementation of each s
-//~ FLICK-T003 @36:46-36:47 expected `Unit ->{} Float`, found `Int`
+//~ FLICK-T003 @36:46-36:47 expected `Unit ->{_} Float`, found `Int`
 //~ FLICK-E003 @50:43-50:55 this argument runs a runtime call before `with_users` is applied, although `with
 //~ FLICK-E005 @52:19-52:42 the payload of error `Late` holds `Ref Float`, a live value; an error carries d
 //~ FLICK-T003 @63:35-63:39 expected `Store Int`, found `Store Bool`: `Bool` is not `Int`

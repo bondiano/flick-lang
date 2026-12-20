@@ -74,12 +74,14 @@ impl Lowering<'_> {
 
     pub(super) fn translate_record(
         fields: &[(String, Local)],
+        rep: ValueRep,
         dst: usize,
         tokens: &mut Tokens,
     ) -> Instr {
         Instr::Record {
             dst,
             fields: tokens.take_fields(fields),
+            rep,
         }
     }
 

@@ -6,7 +6,7 @@ import HashMap
 import EqHash
 import Ref
 
-increment : Ref Float ->{} Float
+increment : Ref Float ->{State} Float
 let increment counter =
   Ref.modify counter (fun current ->
     let next = current + 1

@@ -17,14 +17,14 @@ foreign pure peek from "./file.js" "peek"
   retention call
 ```
 
-Give the function a stage, an effect row (`->{}` when it performs none), and
-declare it `foreign effect`. Each call then needs the region live, and a
-closure that calls it cannot leave its `scope`:
+Give the function an effectful stage (`->{IO}` or `->{State}`), and declare it
+`foreign effect`. Each call then needs the region live, and a closure that calls
+it cannot leave its `scope`:
 
 ```flick
 type File (s : Region)
 
-peek : File s ->{} Int
+peek : File s ->{IO} Int
 foreign effect peek from "./file.js" "peek"
   retention call
 ```

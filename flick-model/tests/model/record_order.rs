@@ -325,7 +325,7 @@ import JsonPatch
 import Json
 import Platform
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{Alloc, Host.Console} Unit
 let main () =
   let r1 = { z = 1; a = "hi" }
   let r2 = { a = "hi"; z = 1 }

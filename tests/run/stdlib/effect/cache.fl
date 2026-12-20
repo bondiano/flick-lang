@@ -25,11 +25,11 @@ let hour = Result.with_default Duration.zero (Duration.millis 3600000)
 
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 /// A resource named `name`, released with a log line by its scope.
-acquire : String ->{Scope s} String
+acquire : String ->{IO, Scope s} String
 let acquire name =
   Resource.acquire_release
     (task {
@@ -38,10 +38,10 @@ let acquire name =
     })
     (fun n -> say ("release " ++ n))
 
-caches : Unit ->{Async; Missing} Unit
+caches : Unit ->{IO, Async; Missing} Unit
 let caches () =
   let lookups = Ref.make 0
-  lookup : Key ->{; Missing} Float
+  lookup : Key ->{State; Missing} Float
   let lookup key =
     Ref.update lookups (+ 1)
     if key.n < 0 then
@@ -89,7 +89,7 @@ let caches () =
   let second = Cache.get 2 short
   say ("make_with: " ++ show (first, second, Cache.size short, Cache.keys short))
 
-scoped : Unit ->{Async; Missing} Unit
+scoped : Unit ->{IO, Async; Missing} Unit
 let scoped () =
   scope s {
     let cache : ScopedCache.ScopedCache s String none String =
@@ -135,7 +135,7 @@ let scoped () =
   }
   say "scoped ref closed"
 
-counted : Unit ->{Async; RcMap.ExceededCapacity} Unit
+counted : Unit ->{IO, Async; RcMap.ExceededCapacity} Unit
 let counted () =
   scope s {
     let shared : RcRef.RcRef s none String =
@@ -176,7 +176,7 @@ let counted () =
   }
   say ("rc map: " ++ full)
 
-pools : Unit ->{Async} Unit
+pools : Unit ->{IO, Async} Unit
 let pools () =
   let made = Ref.make 0
   let item = task {
@@ -220,7 +220,7 @@ let pools () =
     say (Pool.use ("usage pool: " ++) usage)
   }
 
-resources : Unit ->{Async; Missing} Unit
+resources : Unit ->{IO, Async; Missing} Unit
 let resources () =
   let version = Ref.make 0
   scope s {
@@ -245,7 +245,7 @@ let resources () =
     say (failed ++ ", still " ++ Resource.use res identity)
   }
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () =
   try
     caches ()

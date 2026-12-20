@@ -23,7 +23,7 @@ let press name = {
   key = { name; ctrl = false; meta = false; shift = false }
 }
 
-terminal : Ref (List Terminal.UserInput) -> Layer none none {Tty}
+terminal : Ref (List Terminal.UserInput) -> Layer {State} none {Tty}
 let terminal script =
   Layer.succeed Tty {
     read_key = fun () ->
@@ -37,7 +37,7 @@ let terminal script =
     rows = fun () -> 30
   }
 
-run_scripted : Tier -> List Terminal.UserInput ->{Async; Terminal.QuitError} ReleasePlan
+run_scripted : Tier -> List Terminal.UserInput ->{State, Async; Terminal.QuitError} ReleasePlan
 let run_scripted tier keys =
   let script = Ref.make keys
   provide (terminal script) { Interpreters.interactive tier }

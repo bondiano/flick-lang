@@ -19,21 +19,21 @@ let wrap_sink_narrows w = w
 
 wrap_sink_widens : WrapSink (Float -> Float) -> WrapSink (Float ->{Async} Float)
 let wrap_sink_widens w = w
-//                       ^ FLICK-T003 expected `WrapSink (Float ->{Async} Float)`, found `WrapSink (Float -> Float)`
+//                       ^ FLICK-E002 the expected type `Float -> Float` does not allow service `Async`, which this needs
 
 wrap_secret_sink_narrows : WrapSecretSink (Float ->{Async} Float) -> WrapSecretSink (Float -> Float)
 let wrap_secret_sink_narrows w = w
 
 wrap_secret_sink_widens : WrapSecretSink (Float -> Float) -> WrapSecretSink (Float ->{Async} Float)
 let wrap_secret_sink_widens w = w
-//                              ^ FLICK-T003 expected `WrapSecretSink (Float ->{Async} Float)`, found `WrapSecretSink (Float -> Float)`
+//                              ^ FLICK-E002 the expected type `Float -> Float` does not allow service `Async`, which this needs
 
 a_wrap_sink_narrows : AWrapSink (Float ->{Async} Float) -> AWrapSink (Float -> Float)
 let a_wrap_sink_narrows w = w
 
 a_wrap_sink_widens : AWrapSink (Float -> Float) -> AWrapSink (Float ->{Async} Float)
 let a_wrap_sink_widens w = w
-//                         ^ FLICK-T003 expected `AWrapSink (Float ->{Async} Float)`, found `AWrapSink (Float -> Float)`
+//                         ^ FLICK-E002 the expected type `Float -> Float` does not allow service `Async`, which this needs
 
 wrap_phantom_widens : WrapPhantom (Float -> Float) -> WrapPhantom (Float ->{Async} Float)
 let wrap_phantom_widens w = w
@@ -55,4 +55,4 @@ let wrap_contra_phantom_narrows w = w
 
 wrap_contra_phantom_widens : WrapContraPhantom (Float -> Float) -> WrapContraPhantom (Float ->{Async} Float)
 let wrap_contra_phantom_widens w = w
-//                                 ^ FLICK-T003 expected `WrapContraPhantom (Float ->{Async} Float)`, found `WrapContraPhantom (Float -> Float)`
+//                                 ^ FLICK-E002 the expected type `Float -> Float` does not allow service `Async`, which this needs

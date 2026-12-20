@@ -3,6 +3,8 @@
 
 use std::mem;
 
+#[cfg(feature = "release-opt")]
+use flick_backend_support::operands::movable;
 use flick_pretty::docvec;
 
 use super::doc::{After, Before, Form, Head, Js, Stmt, array, block_js, call};
@@ -37,6 +39,20 @@ impl<'d> Gen<'_, 'd> {
             out.push(js);
         }
         out
+    }
+
+    /// [`ordered`](Self::ordered) for code that reads the operands in another
+    /// order than written: an operand is spilled unless it, or every operand
+    /// after it, is [`movable`], so effects and defects keep the written order.
+    #[cfg(feature = "release-opt")]
+    pub(super) fn ordered_spilled(&mut self, exprs: &[&Expr]) -> Vec<Js<'d>> {
+        let mut js = self.ordered(exprs);
+        for i in 0..exprs.len().saturating_sub(1) {
+            if !movable(exprs[i]) && !exprs[i + 1..].iter().all(|e| movable(e)) {
+                js[i] = self.spill(js[i]);
+            }
+        }
+        js
     }
 
     /// `js` as a constant unless it is atomic.
@@ -291,7 +307,7 @@ impl<'d> Gen<'_, 'd> {
     }
 
     fn try_expr(&mut self, body: &Expr, arms: &[Arm]) -> Js<'d> {
-        if !self.generator && !self.sync {
+        if arms.is_empty() && !self.generator && !self.sync {
             return self.expr(body);
         }
         if self.kernel && !self.generator {

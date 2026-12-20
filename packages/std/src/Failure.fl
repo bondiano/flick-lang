@@ -11,8 +11,8 @@ raw_cause : Failure e -> RawCause
 foreign pure raw_cause from "flick:rt" "failureRawCause"
 
 /// An inert report; building it runs no code of a payload.
-inspect : Failure e ->{} CauseReport
-foreign effect inspect from "flick:rt" "failureInspect"
+inspect : Failure e -> CauseReport
+foreign pure inspect from "flick:rt" "failureInspectPure"
 
 /// Fails with the original cause, unchanged.
 rethrow : Failure e ->{; e} a

@@ -135,6 +135,16 @@ fn matches(p: &Pat, v: &V, binds: &mut Vec<(String, V)>) -> bool {
             }
             hit
         }),
+        (Pat::As(inner, x), v) => {
+            let mut own = Vec::new();
+            if matches(inner, v, &mut own) {
+                binds.extend(own);
+                binds.push((x.clone(), v.clone()));
+                true
+            } else {
+                false
+            }
+        }
         _ => false,
     }
 }
@@ -536,6 +546,38 @@ fn large_tagged_match(variants: usize, bind_fields: bool) -> Vec<Arm> {
             arm(c(&format!("V{i}"), fields), false)
         })
         .collect()
+}
+
+#[test]
+fn as_patterns_agree_with_sequential_matching() {
+    let as_p = |p: Pat, name: &str| Pat::As(Box::new(p), name.into());
+    let arms = vec![
+        arm(
+            as_p(
+                c(
+                    "Some",
+                    vec![as_p(Pat::Tuple(vec![bind("a"), bind("b")]), "p")],
+                ),
+                "whole",
+            ),
+            false,
+        ),
+        arm(
+            as_p(
+                Pat::Or(vec![c("A", vec![bind("x")]), c("B", vec![bind("x")])]),
+                "whole",
+            ),
+            false,
+        ),
+        arm(as_p(Pat::Wild, "fallback"), false),
+    ];
+    let values = vec![
+        V::Con("Some", vec![V::Tuple(vec![V::Int(1), V::Int(2)])]),
+        V::Con("A", vec![V::Int(3)]),
+        V::Con("B", vec![V::Int(4)]),
+        V::Con("None", vec![]),
+    ];
+    agrees(&arms, &values);
 }
 
 #[test]

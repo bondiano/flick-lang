@@ -53,7 +53,7 @@ let ws p = "ws://127.0.0.1:" ++ port_ p ++ "/rpc"
 over : Rpc.Serialization -> Rpc.Transport -> Rpc.CallOptions
 let over serialization transport = { serialization = serialization; transport = transport }
 
-main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Environment, Host.Console, Async; AppError} Unit
 let main () =
   numbers_over "http ndjson" Rpc.call_defaults (http "P0")
   numbers_over "http binary" (over Rpc.binary Rpc.http) (http "P1")

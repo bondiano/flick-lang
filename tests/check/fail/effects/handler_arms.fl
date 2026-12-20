@@ -31,7 +31,7 @@ let guarded body =
 zero : Unit ->{} Int
 let zero () = 0
 
-escaped : (Unit ->{Emit Int; none} Int) ->{} Int
+escaped : (Unit ->{Emit Int; none} Int) ->{State} Int
 let escaped body =
   let cell = Ref.make zero
   try body () with
@@ -216,7 +216,7 @@ let abort_race_success () =
   | Throw.throw s -> s
 //~ FLICK-E017 @213:13-213:25 `Detached {Throw}` does not hold: effect
 
-abort_cached : Unit ->{} String
+abort_cached : Unit ->{Alloc} String
 let abort_cached () =
   try
     let cached = Effect.cached (task { Throw.throw "cached" })
@@ -237,7 +237,7 @@ let abort_for_each () =
 
 /// A `Lazy` may use `abort`, because it forces in the forcing fiber; forcing it
 /// in a detached child without handling `Throw` inside the child is still `E017`.
-abort_lazy_in_parallel : Unit ->{Async} String
+abort_lazy_in_parallel : Unit ->{Async, State} String
 let abort_lazy_in_parallel () =
   try
     let l : Lazy {Throw} none Int = lazy { Throw.throw "lazy" }
@@ -245,8 +245,8 @@ let abort_lazy_in_parallel () =
     "ok"
   with
   | Throw.throw s -> s
-//~ FLICK-E017 @244:13-244:21 `Detached {Throw}` does not hold: effect
-//~ FLICK-G002 @39:18-39:24 this uses region `resume`, which the expected type `Unit ->{} Int` does not keep live
+//~ FLICK-E017 @244:13-244:21 `Detached {Throw, State}` does not hold: effect
+//~ FLICK-G002 @39:18-39:24 this uses region `resume`, which the expected type `Unit ->{State} Int` does not keep live
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).

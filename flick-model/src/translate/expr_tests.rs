@@ -274,7 +274,7 @@ fn shared_loans_come_from_the_ownership_evidence() {
     use crate::run;
     use crate::syntax::Path as ModelPath;
 
-    let source = "module App.Main exposing (f)\n\ntype alias Counter = { id : Int; mut count : Int }\n\nf : Owned Counter -> Owned Counter ->{} Int\nlet f c d = borrow_owned c (fun a -> borrow_read d (a.count + _.id))\n";
+    let source = "module App.Main exposing (f)\n\ntype alias Counter = { id : Int; mut count : Int }\n\nf : Owned Counter -> Owned Counter ->{State} Int\nlet f c d = borrow_owned c (fun a -> borrow_read d (a.count + _.id))\n";
     let modules = run::compile_source(source).expect("source checks");
     let main = modules
         .iter()

@@ -10,7 +10,7 @@ use super::expr::mono;
 use super::generalize::{Inst, rigid_inst, substitute, substitute_caps};
 use super::{Check, Checker, error};
 use crate::syntax::{GETTER, Name, Path, Term};
-use crate::types::{Fields, Kind, Row, Scheme, Type, Var};
+use crate::types::{Fields, Kind, Row, Scheme, Stage, Type, Var};
 use crate::variance::occurs;
 
 /// Capture-avoiding substitution of class parameters into a quantified
@@ -184,16 +184,20 @@ impl Checker<'_> {
         }
     }
 
-    /// `S.Impl` as the closed record of the operations of `S`, a field of
-    /// a polymorphic one a `∀`: flick-core's alias `S.Impl` (§1.6).
-    pub(super) fn implementation(&self, r: &Row) -> Check<Fields> {
+    /// `ServiceImplIn ri r` as the closed record of the operations of `S`,
+    /// with ambient effects `ri` added to each operation's final arrow.
+    pub(super) fn implementation_in(&self, ri: &Row, r: &Row) -> Check<Fields> {
         let s = self.service(r)?;
         let args = self.zonk_row(r).elems[&s].clone();
+        let ri = self.zonk_row(ri);
         let ops = self.decls.services.get(&s).map_or_default(Vec::as_slice);
         let fields = ops
             .iter()
             .map(|(l, op)| {
-                let op = at_args(op, &args);
+                let mut op = at_args(op, &args);
+                if !ri.is_none() {
+                    op.body = add_ambient_to_last_arrow(&op.body, &ri);
+                }
                 let t = if op.vars.is_empty() {
                     op.body.clone()
                 } else {
@@ -208,7 +212,38 @@ impl Checker<'_> {
             tail: None,
         })
     }
+}
 
+pub(super) fn add_ambient_to_last_arrow(ty: &Type, ri: &Row) -> Type {
+    match ty {
+        Type::Fun(p, s, r) => match &**r {
+            Type::Fun(..) | Type::Captured(..) | Type::Bounded(..) => Type::Fun(
+                p.clone(),
+                s.clone(),
+                Rc::new(add_ambient_to_last_arrow(r, ri)),
+            ),
+            _ => {
+                let stage = match s {
+                    Stage::Pure => Stage::Runtime(ri.clone(), Row::none()),
+                    Stage::Runtime(svcs, errs) => {
+                        let merged = svcs.sum(ri).unwrap_or_else(|| svcs.clone());
+                        Stage::Runtime(merged, errs.clone())
+                    }
+                };
+                Type::Fun(p.clone(), stage, r.clone())
+            }
+        },
+        Type::Captured(inner, c) => {
+            Type::Captured(Rc::new(add_ambient_to_last_arrow(inner, ri)), c.clone())
+        }
+        Type::Bounded(inner, c) => {
+            Type::Bounded(Rc::new(add_ambient_to_last_arrow(inner, ri)), c.clone())
+        }
+        other => other.clone(),
+    }
+}
+
+impl Checker<'_> {
     /// A record checked as `C.Dict τ̄`: each method and superclass.
     pub(super) fn dictionary(
         &mut self,

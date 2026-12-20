@@ -16,7 +16,7 @@ type error OpenError = OpenError Path
 service FileSystem =
   open_scoped : forall s. Path ->{Scope s; OpenError} File s
 
-groups : Path ->{FileSystem; OpenError} Unit
+groups : Path ->{State, FileSystem; OpenError} Unit
 let groups path = scope outer {
   let options = { propagateInterruption = false; startImmediately = false }
   let keyed = { onlyIfMissing = false; propagateInterruption = false; startImmediately = false }

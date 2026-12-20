@@ -28,12 +28,12 @@ module Ref exposing (
 )
 
 /// A fresh cell holding `value`.
-make : a^c ->{} Ref (a^c)
+make : a^c ->{Alloc} Ref (a^c)
 foreign make from "flick:rt" "refMake"
   retention call
 
 /// The current contents.
-get : (Ref a)^c ->{} a^c
+get : (Ref a)^c ->{State} a^c
 foreign get from "flick:rt" "refGet"
   retention call
 
@@ -43,12 +43,12 @@ same : Ref a -> Ref a -> Bool
 foreign pure same from "flick:rt" "refSame"
 
 /// Replaces the contents.
-set : (Ref a)^c -> a^c ->{} Unit
+set : (Ref a)^c -> a^c ->{State} Unit
 foreign set from "flick:rt" "refSet"
   retention call
 
 /// `f` gives the result and the new contents, in one step.
-modify : (Ref a)^c -> (a^c -> (b^x, a^c))^d ->{} b^x
+modify : (Ref a)^c -> (a^c -> (b^x, a^c))^d ->{State} b^x
 foreign modify from "flick:rt" "refModify"
   retention call
 
@@ -60,23 +60,23 @@ let or_old old next =
   | None -> old
 
 /// Replaces the contents, giving the previous ones.
-get_and_set : (Ref a)^c -> a^c ->{} a^c
+get_and_set : (Ref a)^c -> a^c ->{State} a^c
 let get_and_set ref value = modify ref (fun old -> (old, value))
 
 /// Applies `f` to the contents, giving the previous ones.
-get_and_update : (Ref a)^c -> (a^c -> a^c)^d ->{} a^c
+get_and_update : (Ref a)^c -> (a^c -> a^c)^d ->{State} a^c
 let get_and_update ref f = modify ref (fun old -> (old, f old))
 
 /// Applies `f` where it gives `Some`, giving the previous contents.
-get_and_update_some : (Ref a)^c -> (a^c -> (Option a)^c)^d ->{} a^c
+get_and_update_some : (Ref a)^c -> (a^c -> (Option a)^c)^d ->{State} a^c
 let get_and_update_some ref f = modify ref (fun old -> (old, or_old old (f old)))
 
 /// Replaces the contents, giving the new ones.
-set_and_get : (Ref a)^c -> a^c ->{} a^c
+set_and_get : (Ref a)^c -> a^c ->{State} a^c
 let set_and_get ref value = modify ref (fun _ -> (value, value))
 
 /// `modify` where `f` may leave the contents as they are with `None`.
-modify_some : (Ref a)^c -> (a^c -> (b^x, (Option a)^c))^d ->{} b^x
+modify_some : (Ref a)^c -> (a^c -> (b^x, (Option a)^c))^d ->{State} b^x
 let modify_some ref f =
   modify ref (fun old ->
     let (result, next) = f old
@@ -84,11 +84,11 @@ let modify_some ref f =
   )
 
 /// Applies `f` to the contents.
-update : (Ref a)^c -> (a^c -> a^c)^d ->{} Unit
+update : (Ref a)^c -> (a^c -> a^c)^d ->{State} Unit
 let update ref f = modify ref (fun old -> ((), f old))
 
 /// Applies `f` to the contents, giving the new ones.
-update_and_get : (Ref a)^c -> (a^c -> a^c)^d ->{} a^c
+update_and_get : (Ref a)^c -> (a^c -> a^c)^d ->{State} a^c
 let update_and_get ref f =
   modify ref (fun old ->
     let next = f old
@@ -96,11 +96,11 @@ let update_and_get ref f =
   )
 
 /// Applies `f` where it gives `Some`.
-update_some : (Ref a)^c -> (a^c -> (Option a)^c)^d ->{} Unit
+update_some : (Ref a)^c -> (a^c -> (Option a)^c)^d ->{State} Unit
 let update_some ref f = modify ref (fun old -> ((), or_old old (f old)))
 
 /// Applies `f` where it gives `Some`, giving the contents after.
-update_some_and_get : (Ref a)^c -> (a^c -> (Option a)^c)^d ->{} a^c
+update_some_and_get : (Ref a)^c -> (a^c -> (Option a)^c)^d ->{State} a^c
 let update_some_and_get ref f =
   modify ref (fun old ->
     let next = or_old old (f old)
@@ -108,34 +108,34 @@ let update_some_and_get ref f =
   )
 
 /// Sets the contents to `next` only if they equal `expected`; whether it did.
-compare_and_set : Eq a => (Ref a)^c -> a^c -> a^c ->{} Bool
+compare_and_set : Eq a => (Ref a)^c -> a^c -> a^c ->{State} Bool
 let compare_and_set ref expected next =
   modify ref (fun a -> if a == expected then (true, next) else (false, a))
 
 /// Adds one.
-increment : Ref Float ->{} Unit
+increment : Ref Float ->{State} Unit
 let increment ref = update ref (fun n -> n + 1)
 
 /// Subtracts one.
-decrement : Ref Float ->{} Unit
+decrement : Ref Float ->{State} Unit
 let decrement ref = update ref (fun n -> n - 1)
 
 /// Adds one, giving the new count.
-increment_and_get : Ref Float ->{} Float
+increment_and_get : Ref Float ->{State} Float
 let increment_and_get ref = update_and_get ref (fun n -> n + 1)
 
 /// Subtracts one, giving the new count.
-decrement_and_get : Ref Float ->{} Float
+decrement_and_get : Ref Float ->{State} Float
 let decrement_and_get ref = update_and_get ref (fun n -> n - 1)
 
 /// Adds one, giving the count before.
-get_and_increment : Ref Float ->{} Float
+get_and_increment : Ref Float ->{State} Float
 let get_and_increment ref = get_and_update ref (fun n -> n + 1)
 
 /// Subtracts one, giving the count before.
-get_and_decrement : Ref Float ->{} Float
+get_and_decrement : Ref Float ->{State} Float
 let get_and_decrement ref = get_and_update ref (fun n -> n - 1)
 
 /// Negates the flag.
-toggle : Ref Bool ->{} Unit
+toggle : Ref Bool ->{State} Unit
 let toggle ref = update ref not

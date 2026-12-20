@@ -29,7 +29,7 @@ fn local_block_keeps_the_ordinary_runtime_stage() {
         infer(&e)
             .expect("external allocation retains its runtime stage")
             .1,
-        rt()
+        Stage::Runtime(Row::alloc(), Row::none())
     );
 }
 
@@ -290,7 +290,7 @@ fn exclusive_storage_wraps_owned_and_rejects_local_escapes() {
     let e = let_("c", owned, let_("_", write, read));
     assert_eq!(
         infer(&e).expect("Owned read/write checks"),
-        (ty("Int"), rt())
+        (ty("Int"), Stage::Runtime(Row::state(), Row::none()))
     );
 
     // Pure field projection reads plain slots of confined storage, not mutable slots.
@@ -311,7 +311,7 @@ fn exclusive_storage_wraps_owned_and_rejects_local_escapes() {
     );
     assert_eq!(
         infer(&ok).expect("plain slot projects"),
-        (ty("String"), rt())
+        (ty("String"), Stage::Runtime(Row::alloc(), Row::none()))
     );
     let bad = let_("c", confined, Term::Field(Rc::new(var("c")), "n".into()));
     assert!(infer(&bad).is_err());
@@ -397,7 +397,7 @@ fn exclusive_storage_holds_no_shared_mutable_storage() {
     rejected_by(check(&Term::lam("_", int(0)), &signature), "Owned");
 }
 
-fn owned_counter() -> Term {
+pub(super) fn owned_counter() -> Term {
     konst(
         Const::Storage(Storage::Alloc(
             StorageOwner::Exclusive,
@@ -439,7 +439,7 @@ fn borrow_rejects_a_returned_closure_over_its_view() {
     assert_eq!(t, ty("Int"));
 }
 
-fn load(region: &str, view: &str) -> Term {
+pub(super) fn load(region: &str, view: &str) -> Term {
     konst(
         Const::Storage(Storage::Load(
             StorageOwner::Local(region.into()),
@@ -449,7 +449,7 @@ fn load(region: &str, view: &str) -> Term {
     )
 }
 
-fn store(region: &str, view: &str, value: Term) -> Term {
+pub(super) fn store(region: &str, view: &str, value: Term) -> Term {
     konst(
         Const::Storage(Storage::Store(
             StorageOwner::Local(region.into()),

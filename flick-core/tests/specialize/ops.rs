@@ -335,5 +335,12 @@ pub(crate) fn match_pat(pat: &SpecPat, val: &Val, env: &mut Env) -> bool {
             true
         }
         SpecPat::Or(alts) => alts.iter().any(|a| match_pat(a, val, env)),
+        SpecPat::As(inner, name) => {
+            if !match_pat(inner, val, env) {
+                return false;
+            }
+            env.locals.insert(name.clone(), val.clone());
+            true
+        }
     }
 }

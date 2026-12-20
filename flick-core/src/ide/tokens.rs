@@ -232,13 +232,18 @@ fn optional_marks(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
     }
 }
 
-/// The labels of the fields record types write.
+/// The labels of the fields record types write, and the parameter names of
+/// `(name : T) -> R` arrows.
 fn written_labels(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
     for child in node.nodes() {
         if child.kind == K::RecordTypeField
             && let Some(t) = child.child_tokens().find(|t| t.kind == K::Ident)
         {
             out.push((t.start, t.end, PROPERTY));
+        } else if child.kind == K::NamedParamType
+            && let Some(t) = child.child_tokens().find(|t| t.kind == K::Ident)
+        {
+            out.push((t.start, t.end, PARAMETER));
         }
         written_labels(child, out);
     }
@@ -340,11 +345,19 @@ fn contextual_keywords(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
 fn heads(tree: &Node, out: &mut Vec<(u32, u32, u32)>) {
     let mut blocks = Vec::new();
     blocks_under(tree, &mut blocks);
-    let exposed = (tree.nodes())
-        .filter(|n| n.kind == K::ImportDecl)
-        .flat_map(|i| i.nodes().filter(|n| n.kind == K::Exposing))
-        .flat_map(Node::nodes)
-        .filter(|item| item.has_token(K::PluginKw));
+    let mut exposed = Vec::new();
+    for decl in tree.nodes().filter(|n| n.kind == K::ImportDecl) {
+        for exp in decl.nodes().filter(|n| n.kind == K::Exposing) {
+            exposed.extend(exp.nodes().filter(|item| item.has_token(K::PluginKw)));
+        }
+        for group in decl.nodes().filter(|n| n.kind == K::ImportGroup) {
+            for item in group.nodes().filter(|n| n.kind == K::ImportItem) {
+                for exp in item.nodes().filter(|n| n.kind == K::Exposing) {
+                    exposed.extend(exp.nodes().filter(|i| i.has_token(K::PluginKw)));
+                }
+            }
+        }
+    }
     for node in blocks.into_iter().chain(exposed) {
         if let Some(head) = node.child_tokens().find(|t| t.kind == K::Ident) {
             out.push((head.start, head.end, MACRO));

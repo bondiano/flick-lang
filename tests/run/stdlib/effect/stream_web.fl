@@ -8,11 +8,11 @@ import JsError
 import Platform
 
 /// An async iterable and a readable stream of the values.
-readable : List JsValue ->{} JsValue
+readable : List JsValue ->{IO} JsValue
 foreign readable from "./streams.mjs" "readable"
 
 /// An event target that dispatches `abort` after the milliseconds.
-aborting : Float ->{} JsValue
+aborting : Float ->{IO} JsValue
 foreign aborting from global "AbortSignal.timeout"
 
 js_number : Float -> JsValue
@@ -21,7 +21,7 @@ foreign pure js_number from global "Number"
 js_text : JsValue -> String
 foreign pure js_text from global "String"
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   let values = [js_number 1, js_number 2]
   let read = Stream.from_readable_stream JsError.from_js (readable values)

@@ -16,20 +16,20 @@ type Subscription (s : Region) a
 type alias Bounds = { capacity : Int; replay : Option Int }
 
 /// A hub whose `publish` waits while it is full.
-bounded : Bounds ->{} PubSub a
+bounded : Bounds ->{Alloc} PubSub a
 foreign effect bounded from "flick:PubSub" "flickBounded"
 
 /// A hub that drops new messages while it is full.
-dropping : Bounds ->{} PubSub a
+dropping : Bounds ->{Alloc} PubSub a
 foreign effect dropping from "flick:PubSub" "flickDropping"
 
 /// A hub that drops the oldest message to make room.
-sliding : Bounds ->{} PubSub a
+sliding : Bounds ->{Alloc} PubSub a
 foreign effect sliding from "flick:PubSub" "flickSliding"
 
 /// A hub without a bound, replaying the last `replay` messages to a new
 /// subscriber.
-unbounded : { replay : Option Int } ->{} PubSub a
+unbounded : { replay : Option Int } ->{Alloc} PubSub a
 foreign effect unbounded from "flick:PubSub" "flickUnbounded"
 
 /// The capacity of the hub.
@@ -37,31 +37,31 @@ capacity : PubSub a -> Int
 foreign pure capacity from "flick:PubSub" "capacity"
 
 /// The number of messages not yet taken by every subscriber.
-size : PubSub a ->{} Int
+size : PubSub a ->{State} Int
 foreign effect size from "flick:PubSub" "size"
 
 /// Whether the hub is at its capacity.
-is_full : PubSub a ->{} Bool
+is_full : PubSub a ->{State} Bool
 foreign effect is_full from "flick:PubSub" "isFull"
 
 /// Whether the hub holds no messages.
-is_empty : PubSub a ->{} Bool
+is_empty : PubSub a ->{State} Bool
 foreign effect is_empty from "flick:PubSub" "isEmpty"
 
 /// Shuts the hub down: publishing stops and waiting subscribers are
 /// interrupted.
-shutdown : PubSub a ->{} Unit
+shutdown : PubSub a ->{State} Unit
 foreign effect shutdown from "flick:PubSub" "shutdown"
 
 /// Ends the hub with the final message `value`: later publishes are
 /// refused, and every subscriber, also a later one, gets `value` after what
 /// is buffered. Whether this call ended the hub.
-end : a -> PubSub a ->{} Bool
+end : a -> PubSub a ->{State} Bool
 foreign effect end from "flick:PubSub" "end"
   arity 1
 
 /// Whether the hub was shut down.
-is_shutdown : PubSub a ->{} Bool
+is_shutdown : PubSub a ->{State} Bool
 foreign effect is_shutdown from "flick:PubSub" "isShutdown"
 
 /// Waits until the hub is shut down.
@@ -84,28 +84,28 @@ subscribe : PubSub a ->{Scope s} Subscription s a
 foreign effect subscribe from "flick:PubSub" "subscribe"
 
 /// The next message, waiting for one.
-take : Subscription s a ->{} a
+take : Subscription s a ->{State} a
 foreign effect take from "flick:PubSub" "take"
   retention call
 
 /// Every message there is, waiting for at least one.
-take_all : Subscription s a ->{} NonEmpty.NonEmpty a
+take_all : Subscription s a ->{State} NonEmpty.NonEmpty a
 foreign effect take_all from "flick:PubSub" "takeAll"
   retention call
 
 /// At most `max` of the messages there are, without waiting.
-take_up_to : Int -> Subscription s a ->{} List a
+take_up_to : Int -> Subscription s a ->{State} List a
 foreign effect take_up_to from "flick:PubSub" "takeUpTo"
   arity 1
   retention call
 
 /// At least `min` and at most `max` messages, waiting for `min`.
-take_between : Int -> Int -> Subscription s a ->{} List a
+take_between : Int -> Int -> Subscription s a ->{State} List a
 foreign effect take_between from "flick:PubSub" "takeBetween"
   arity 2
   retention call
 
 /// The number of messages waiting for the subscriber.
-remaining : Subscription s a ->{} Int
+remaining : Subscription s a ->{State} Int
 foreign effect remaining from "flick:PubSub" "remaining"
   retention call

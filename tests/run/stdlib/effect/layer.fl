@@ -12,10 +12,10 @@ import Layer.Trace
 import Ref
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 service Config =
-  prefix : Unit ->{} String
+  prefix : Unit -> String
 
 type error BootError = BootError String
 
@@ -49,7 +49,7 @@ let recovered =
   )
   |> Layer.catch (fun _ -> fallback)
 
-counting : Ref Float -> Layer none none {Config}
+counting : Ref Float -> Layer {State} none {Config}
 let counting count =
   Layer.effect
     Config
@@ -61,10 +61,10 @@ let counting count =
 level : Context.Reference String
 let level = Context.reference "App.level" (fun () -> "default")
 
-show_level : Unit ->{Host.Console} Unit
+show_level : Unit ->{IO, Host.Console} Unit
 let show_level () = Platform.stdout_line ("level " ++ Context.read level)
 
-contexts : Unit ->{Host.Console} Unit
+contexts : Unit ->{IO, Host.Console} Unit
 let contexts () =
   let tag = Config
   let c : Context.Context {Config} = Context.make tag { prefix = fun () -> "ctx" }
@@ -144,7 +144,7 @@ let layers () =
   let died = List.map (fun exit -> Option.is_some (Exit.failure exit)) exits
   Platform.stdout_line ("or_die died " ++ show died)
 
-shared : Unit ->{Host.Console} Unit
+shared : Unit ->{State, Host.Console} Unit
 let shared () =
   let count = Ref.make 0
   let once = counting count
@@ -184,11 +184,11 @@ let finalizers () =
       (task { Layer.launch (Layer.effect_discard (task { Platform.stdout_line "launched" })) })
   Platform.stdout_line ("launch interrupted " ++ show (Option.is_none launched))
 
-failed_build_cleanup : Unit ->{Host.Console} Unit
+failed_build_cleanup : Unit ->{State, Host.Console} Unit
 let failed_build_cleanup () =
   let released = Ref.make 0
   let zero = Ref.make 0
-  broken : Layer none {BootError} none
+  broken : Layer {State} {BootError} none
   let broken =
     Layer.from_build (fun _ ->
       Scope.add_finalizer
@@ -235,13 +235,13 @@ let span_options = {
     )
 }
 
-current_span : Unit ->{} String
+current_span : Unit ->{IO} String
 let current_span () =
   match Tracer.parent_span () with
   | Some span -> show (Tracer.span_name span)
   | None -> "no span"
 
-traced : Layer none none {Config}
+traced : Layer {IO} none {Config}
 let traced =
   Layer.effect
     Config
@@ -250,7 +250,7 @@ let traced =
       { prefix = fun () -> name }
     })
 
-traced_id : Layer none none {Config}
+traced_id : Layer {IO} none {Config}
 let traced_id =
   Layer.effect
     Config
@@ -259,7 +259,7 @@ let traced_id =
       { prefix = fun () -> id }
     })
 
-traces : Unit ->{Host.Console, Async} Unit
+traces : Unit ->{IO, Host.Console, Async} Unit
 let traces () =
   provide Layer.Trace.span "boot" span_options { Platform.stdout_line ("span " ++ current_span ()) }
   provide Layer.Trace.with_span "build" span_options traced {
@@ -274,7 +274,7 @@ let traces () =
     Platform.stdout_line ("with_parent_span " ++ Config.prefix ())
   }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   contexts ()
   try layers () with

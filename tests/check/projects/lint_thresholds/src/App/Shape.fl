@@ -39,7 +39,7 @@ let odd = sql {
   select r.width
 }
 
-send : String -> String ->{} Unit
+send : String -> String ->{IO} Unit
 foreign effect send from "./send.js" "send"
 //~ FLICK-T039 @43:16-43:20 `send` takes 2 parameters, more than 1
 

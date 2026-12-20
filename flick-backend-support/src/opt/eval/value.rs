@@ -518,6 +518,7 @@ pub(super) fn walk_pat<'a>(root: &'a Pat, f: &mut dyn FnMut(&'a Pat)) {
                     stack.push(p);
                 }
             }
+            Pat::As(inner, _) => stack.push(inner),
         }
     }
 }

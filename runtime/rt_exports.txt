@@ -900,6 +900,7 @@
 @flick-lang/runtime/rt atomMutation
 @flick-lang/runtime/rt atomOnServer
 @flick-lang/runtime/rt atomPending
+@flick-lang/runtime/rt atomPendingPure
 @flick-lang/runtime/rt atomQuery
 @flick-lang/runtime/rt atomQueryStream
 @flick-lang/runtime/rt atomRoute
@@ -1025,6 +1026,7 @@
 @flick-lang/runtime/rt exitFailure
 @flick-lang/runtime/rt exitValue
 @flick-lang/runtime/rt failureInspect
+@flick-lang/runtime/rt failureInspectPure
 @flick-lang/runtime/rt failurePrimary
 @flick-lang/runtime/rt failureRawCause
 @flick-lang/runtime/rt failureRethrow
@@ -1220,6 +1222,7 @@
 @flick-lang/runtime/rt raceFirst
 @flick-lang/runtime/rt raceSuccess
 @flick-lang/runtime/rt rawCauseInspect
+@flick-lang/runtime/rt rawCauseInspectPure
 @flick-lang/runtime/rt readOwnerEvidence
 @flick-lang/runtime/rt recordExtend
 @flick-lang/runtime/rt recordGet

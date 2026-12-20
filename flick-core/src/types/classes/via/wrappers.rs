@@ -186,6 +186,7 @@ impl Checker<'_> {
             param,
             effects: None,
             result,
+            ..
         } = body
         else {
             return Err(PeelStop::NotSingleField(name.to_owned()));

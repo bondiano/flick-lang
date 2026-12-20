@@ -70,7 +70,7 @@ let describe result =
   | Arbitrary.Exhausted r -> "exhausted after " ++ show r.discards ++ " discards"
   | Arbitrary.ReplayMismatch reason -> "replay mismatch " ++ reason
 
-below_five : Float ->{} Bool
+below_five : Float -> Bool
 let below_five = (< 5)
 
 small : Float ->{; TooBig} Bool

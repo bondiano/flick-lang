@@ -108,13 +108,13 @@ let next_element texts =
 // repeated calls to an effectful predicate can return different values
 refined type Positive = Int where fun n -> n > 0
 
-take_flag : Ref Bool ->{} Bool
+take_flag : Ref Bool ->{State} Bool
 let take_flag flag =
   let previous = Ref.get flag
   Ref.set flag (not previous)
   previous
 
-repeated_effectful : Ref Bool -> Int ->{} Option Positive
+repeated_effectful : Ref Bool -> Int ->{State} Option Positive
 let repeated_effectful flag n =
   if take_flag flag then
     if not (take_flag flag) || n > 0 then Some (Positive.prove n) else None
@@ -122,7 +122,7 @@ let repeated_effectful flag n =
   else
     None
 
-repeated_ref_get : Ref Bool -> Int ->{} Option Positive
+repeated_ref_get : Ref Bool -> Int ->{State} Option Positive
 let repeated_ref_get flag n =
   if Ref.get flag then
     Ref.set flag false

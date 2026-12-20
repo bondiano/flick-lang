@@ -191,6 +191,7 @@ fn subst_pat(pat: &mut Pat, subst: &[(&str, &TypeRef)], interner: &mut TypeInter
                 subst_pat(p, subst, interner);
             }
         }
+        Pat::As(inner, _) => subst_pat(inner, subst, interner),
     }
 }
 
@@ -451,6 +452,7 @@ fn pat_type_vars_bound<'a>(pat: &'a Pat, bound: &mut Vec<&'a str>) -> bool {
         Pat::Con(con, items) => {
             con_type_vars_bound(con, bound) && items.iter().all(|p| pat_type_vars_bound(p, bound))
         }
+        Pat::As(inner, _) => pat_type_vars_bound(inner, bound),
     }
 }
 

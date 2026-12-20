@@ -8,18 +8,18 @@ import Resource
 
 type Raw
 
-make_conn : String ->{} Raw
+make_conn : String ->{IO} Raw
 foreign effect make_conn from "./conn.js" "make"
 
-close_conn : Raw^c ->{} Unit
+close_conn : Raw^c ->{IO} Unit
 foreign effect close_conn from "./conn.js" "close"
   retention call
 
-ping : Raw^c ->{} String
+ping : Raw^c ->{IO} String
 foreign effect ping from "./conn.js" "ping"
   retention call
 
-leaked_by_use : Unit ->{} Raw
+leaked_by_use : Unit ->{IO} Raw
 let leaked_by_use () = scope {
   let pool = Pool.make {
     acquire = task { Resource.acquire_release (task { make_conn "a" }) close_conn }
@@ -31,7 +31,7 @@ let leaked_by_use () = scope {
 //                   ^ FLICK-T007 the type variable `t` would escape
 }
 
-after_release : Unit ->{} String
+after_release : Unit ->{IO} String
 let after_release () = ping (leaked_by_use ())
 
 // The functions these cases check keep their long form, which

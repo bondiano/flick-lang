@@ -33,6 +33,8 @@ pub enum Type {
     /// `a -> b` when `effects` is `None`, `a ->{r; e} b` otherwise; an empty
     /// row never makes a runtime arrow pure.
     Fun {
+        #[serde(default, skip_serializing_if = "ParamName::is_none")]
+        param_name: ParamName,
         param: Box<Type>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effects: Option<Box<Effects>>,
@@ -195,6 +197,11 @@ pub struct Effects {
     /// equality; omitted from interfaces unless present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provides: Option<Type>,
+    /// Meta root ID if this effect row was widened from a pure arrow (`->`)
+    /// by `widen_fun`; collapses back to `Stage::Pure` after `solve_rows` when
+    /// both rows remain closed-empty and never unified with a non-widened row.
+    #[serde(skip)]
+    pub widened_from_pure: Option<u32>,
     /// Where the row is written, for a fix that adds to it.
     #[serde(skip)]
     pub written: Written,
@@ -294,6 +301,7 @@ impl Effects {
             sync,
             direct: false,
             provides: None,
+            widened_from_pure: None,
             written: Written::default(),
         }
     }
@@ -520,43 +528,24 @@ impl Type {
 
     pub fn pure_fun(param: Type, result: Type) -> Type {
         Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(param),
             effects: None,
             result: Box::new(result),
         }
     }
 
+    pub fn fun(param: Type, effects: Option<Box<Effects>>, result: Type) -> Type {
+        Type::Fun {
+            param_name: ParamName::none(),
+            param: Box::new(param),
+            effects,
+            result: Box::new(result),
+        }
+    }
+
     pub fn empty_row() -> Type {
         Type::Row(Row::default())
-    }
-
-    /// Where this row is written, when it is a row written as a type.
-    pub fn written(&self) -> Written {
-        match self {
-            Type::Row(r) => r.written.clone(),
-            _ => Written::default(),
-        }
-    }
-
-    /// The function head without collecting the arguments.
-    pub(in crate::types) fn application_head(&self) -> &Type {
-        let mut ty = self;
-        while let Type::App { head, .. } = ty {
-            ty = head;
-        }
-        ty
-    }
-
-    /// The head constructor and arguments of an application.
-    pub fn spine(&self) -> (&Type, Vec<&Type>) {
-        let mut args = Vec::new();
-        let mut head = self;
-        while let Type::App { head: h, arg } = head {
-            args.push(&**arg);
-            head = h;
-        }
-        args.reverse();
-        (head, args)
     }
 }
 
@@ -566,6 +555,9 @@ impl Type {}
 
 mod elided;
 pub use elided::Elided;
+
+mod param_name;
+pub use param_name::ParamName;
 
 mod index;
 mod index_serde;

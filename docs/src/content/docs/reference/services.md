@@ -348,7 +348,7 @@ import Host
 mode : Unit ->{Host.Environment} Option String
 let mode () = Host.Environment.env "MODE"
 
-selected : Unit ->{} Option String
+selected : Unit -> Option String
 let selected () =
   let environment =
     Layer.succeed Host.Environment { env = fun _ -> Some "test"; vars = fun () -> [] }
@@ -412,26 +412,25 @@ and in the editor what an environment cannot provide, is follow-up work ([T2, #4
 
 ### What an empty row does not promise
 
-A row names the host access that goes through the `Host` services. It is not a
-sandbox against code you did not write, since some code reaches the host
-whatever its row says:
-
-- a `foreign` binding is taken on trust: `now : Unit ->{} Float` bound to
-  `Date.now` reads the clock with an empty row;
-- `Host.raw_*` and the live layers made of them are ordinary values: any
-  function may call the first or provide the second, whatever its own row:
+A row names the host access that goes through the `Host` services and sealed
+ambient effects (`Alloc ⊆ State ⊆ IO`). Live `Host` layers carry `IO` in their
+input row (`Host.console : Layer {IO} none {Host.Console}`), and `Host.raw_*`
+and unannotated `foreign` bindings require `IO`, so none of them can run inside
+a pure `->` function:
 
 ```flick
 import Host
 import Platform
 
-printed_anyway : Unit ->{} Unit
-let printed_anyway () =
-  provide Host.console { Platform.stdout_line "no row names this" }
+printed_with_io : Unit ->{IO} Unit
+let printed_with_io () =
+  provide Host.console { Platform.stdout_line "requires IO" }
 ```
 
-Review foreign bindings and the uses of the `Host` layers as you review any
-trusted code.
+However, a `foreign pure` binding is still taken on trust by the type checker:
+marking an impure host function as `foreign pure` bypasses the `IO` row.
+Review `foreign pure` bindings and uses of `IO` / `Host` layers as you review
+any trusted code.
 
 ### Reading the time and waiting
 

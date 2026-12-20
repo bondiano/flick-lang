@@ -5,7 +5,7 @@ module App.RefWrittenLater exposing (..)
 
 import Ref
 
-read_later : a -> a^{} -> a ->{} (Eff none none Unit)^{}
+read_later : a -> a^{} -> a ->{State} (Eff {State} none Unit)^{}
 let read_later exemplar empty full =
   ignore exemplar
   let ref = Ref.make empty

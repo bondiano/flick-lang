@@ -7,10 +7,10 @@ import Resource
 
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
-open_res : String ->{Scope s} String
+open_res : String ->{IO, Scope s} String
 let open_res name =
   Resource.acquire_release
     (task {
@@ -20,9 +20,9 @@ let open_res name =
     (fun n -> say ("release " ++ n))
 
 /// Acquires into the caller's region from inside a scope of its own.
-keep : String ->{Scope s} String
+keep : String ->{IO, Scope s} String
 let keep name =
-  acquire : Unit ->{Scope s} String
+  acquire : Unit ->{IO, Scope s} String
   let acquire () = open_res name
   scope {
     let _ = open_res "local"
@@ -31,9 +31,9 @@ let keep name =
     kept
   }
 
-main : Unit ->{; AppError} Unit
+main : Unit ->{IO; AppError} Unit
 let main () = scope outer {
-  acquire : Unit ->{Scope outer} String
+  acquire : Unit ->{IO, Scope outer} String
   let acquire () = open_res "outer"
   scope inner {
     let _ = open_res "inner"

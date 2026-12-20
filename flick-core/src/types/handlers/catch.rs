@@ -6,6 +6,9 @@ impl Checker<'_> {
         let ty = expected.cloned().unwrap_or_else(|| self.fresh());
         let arms: Vec<&Node> = node.nodes().filter(|n| n.kind == K::MatchArm).collect();
         let span = self.keyword_span(node, K::CatchKw);
+        if self.cx.stage.pure.is_some() {
+            self.cx.stage.storage.at_once = true;
+        }
         let raised = self.store.fresh_error_row();
         let mut stage = self.cx.stage.clone();
         (
@@ -15,8 +18,13 @@ impl Checker<'_> {
             stage.returns,
         ) = (raised.clone(), None, false, None);
         let outer = mem::replace(&mut self.cx.stage, stage);
+        let perf_mark = self.cx.performed.len();
         if let Some(body) = node.nodes().next() {
             self.check(body, &ty);
+        }
+        let body_performed = self.cx.performed.split_off(perf_mark);
+        for (svcs, _) in body_performed {
+            self.cx.performed.push((svcs, Type::empty_row()));
         }
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.stage.runtime |= inner.runtime;
@@ -26,12 +34,15 @@ impl Checker<'_> {
         self.cx.catch_arm += 1;
         for arm in &arms {
             if !self.reject_catch_arm(node, arm, &raised, &ty, &mut errors) {
-                self.error_arm(arm, &raised, &ty, &mut errors);
+                self.error_arm(arm, &raised, &ty, &mut errors, ErrorArmMode::Catch);
             }
         }
         self.cx.catch_arm -= 1;
         self.cx.stage.returns = returns;
-        if !errors.all && self.cx.stage.pure.is_none() {
+        if !errors.all {
+            let handled_err: Vec<Elem> = errors.handled.iter().map(|(l, _)| l.clone()).collect();
+            let residual_err = without(raised.clone(), &handled_err);
+            self.cx.performed.push((Type::empty_row(), residual_err));
             self.unhandled_errors(&raised, errors.handled, span);
         }
         ty
@@ -60,40 +71,62 @@ impl Checker<'_> {
         let Some(pattern) = arm_pattern(arm) else {
             return false;
         };
-        if let Some((qualifier, name)) = operation_path(pattern, self.text) {
-            let err_span = self.span(pattern);
-            self.push_catch_try_diagnostic(
-                node,
-                err_span,
-                format!(
-                    "`catch` handles typed errors only; for `{qualifier}.{name}`, use `try … with`"
-                ),
-            );
+        let mut rejected_fail = false;
+        if let Some(inner_pat) = failed_pattern(pattern, self.text) {
+            self.emit_catch_fail_diagnostic(pattern, inner_pat);
+            rejected_fail = true;
+        }
+        let outer = failed_pattern(pattern, self.text).unwrap_or(pattern);
+        let (core_pat, _) = unwrap_as_outer(outer);
+        let alts = or_alternatives(core_pat);
+        let mut op_count = 0;
+        for alt in &alts {
+            if let Some(inner_pat) = failed_pattern(alt, self.text) {
+                self.emit_catch_fail_diagnostic(alt, inner_pat);
+                rejected_fail = true;
+                continue;
+            }
+            if let Some((qualifier, name)) = operation_path(alt, self.text) {
+                op_count += 1;
+                let err_span = self.span(alt);
+                self.push_catch_try_diagnostic(
+                    node,
+                    err_span,
+                    format!(
+                        "`catch` handles typed errors only; for `{qualifier}.{name}`, use `try … with`"
+                    ),
+                );
+            }
+        }
+        if op_count > 0 && op_count == alts.len() {
             self.unknown_operation_arm(arm, ty);
             return true;
         }
-        if let Some(inner_pat) = failed_pattern(pattern, self.text) {
-            let err_span = self.span(pattern);
-            let direct = unwrap_paren_pat(inner_pat).text(self.text);
-            let diagnostic = Diagnostic::error(
-                codes::E007,
-                "`catch` takes a direct error pattern, not `Fail.fail …`: write the error pattern directly, or use `try … with`",
-                err_span,
-            )
-            .with_fix(|| {
-                (
-                    format!("replace with `{direct}`"),
-                    vec![Edit {
-                        span: err_span,
-                        replacement: direct,
-                    }],
-                )
-            });
-            self.diagnostics.push(diagnostic);
-            self.error_arm(arm, raised, ty, errors);
+        if rejected_fail || op_count > 0 {
+            self.error_arm(arm, raised, ty, errors, ErrorArmMode::Catch);
             return true;
         }
         false
+    }
+
+    fn emit_catch_fail_diagnostic(&mut self, fail_node: &Node, inner_pat: &Node) {
+        let err_span = self.span(fail_node);
+        let direct = unwrap_paren_pat(inner_pat).text(self.text);
+        let diagnostic = Diagnostic::error(
+            codes::E007,
+            "`catch` takes a direct error pattern, not `Fail.fail …`: write the error pattern directly, or use `try … with`",
+            err_span,
+        )
+        .with_fix(|| {
+            (
+                format!("replace with `{direct}`"),
+                vec![Edit {
+                    span: err_span,
+                    replacement: direct,
+                }],
+            )
+        });
+        self.diagnostics.push(diagnostic);
     }
 
     fn push_catch_try_diagnostic(

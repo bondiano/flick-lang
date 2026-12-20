@@ -14,6 +14,8 @@ bootstrap/inline_pack_nominals
 bootstrap/packed_module
 bootstrap/stderr
 codegen/apply_order
+codegen/as_patterns
+codegen/compound_assign
 codegen/applicative_do
 codegen/bigints
 codegen/fixed_width
@@ -108,10 +110,12 @@ codegen/local_storage_order
 codegen/memory_layout
 codegen/storage_modes_and_writes
 codegen/owned_loans
+codegen/owned_field_loans
 codegen/owned_nested_loans
 codegen/match_graph
 codegen/numbers
 codegen/numeric_classes
+codegen/operand_order
 codegen/orelse
 codegen/patterns
 codegen/question
@@ -123,6 +127,7 @@ codegen/repeated_superclass
 codegen/shadowed_globals
 codegen/sort_primitives_and_custom_ord
 codegen/stage_order
+codegen/string_operand_order
 codegen/strings_utf16
 codegen/task_twice
 codegen/transient_sessions
@@ -168,6 +173,7 @@ effect/host_root
 codegen/service_dictionary
 codegen/service_place
 codegen/provider_lists
+codegen/private_recursion
 codegen/scope_run
 codegen/service_child
 codegen/service_reprovide
@@ -391,6 +397,7 @@ codegen/known_lists
 codegen/known_projections
 runtime/control_kernel
 
+codegen/multi_error_or
 codegen/nested_record_update
 codegen/optional_fields_default
 codegen/record_punning

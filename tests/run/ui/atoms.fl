@@ -11,11 +11,11 @@ import RawCause
 import Failure
 import Ui.Dom
 
-setup : Unit ->{} Unit
+setup : Unit ->{IO} Unit
 foreign setup from "./dom.mjs" "setup"
   arity 0
 
-click : String ->{} Unit
+click : String ->{IO} Unit
 foreign click from "./dom.mjs" "click"
   arity 1
 
@@ -23,7 +23,7 @@ settle : Unit ->{Async} Unit
 foreign settle from "./dom.mjs" "settle"
   arity 0
 
-text : Unit ->{} String
+text : Unit ->{IO} String
 foreign text from "./dom.mjs" "text"
   arity 0
 
@@ -64,7 +64,7 @@ report : Failure e ->{Host.Console} Unit
 let report failure =
   Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   setup ()
   match Ui.Dom.container "app" with

@@ -101,6 +101,12 @@ impl Checker<'_> {
                 r.elems.insert(scope_service(), Rc::from([owner]));
                 Some(Stage::Runtime(r, e))
             }
+            Some(Stage::Pure) => {
+                let mut r = Row::none();
+                r.elems
+                    .insert(scope_service(), Rc::from([Type::Var(region.clone())]));
+                Some(Stage::Runtime(r, Row::none()))
+            }
             bound => bound,
         };
         let outer_bound = mem::replace(&mut self.stage_bound, bound);
@@ -260,7 +266,11 @@ impl Checker<'_> {
                     .for_each(|t| self.free_regions_into(t, out));
             }
             Type::Caps(c) => caps(c, out),
-            Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
+            Type::Errors(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
+            Type::Impl(ri, r) => {
+                row(ri, out);
+                row(r, out);
+            }
             Type::Forall(s) => {
                 let mut inner = BTreeSet::new();
                 self.free_regions_into(&s.body, &mut inner);
@@ -447,7 +457,11 @@ pub(in crate::check) fn names_into(t: &Type, out: &mut BTreeSet<Name>) {
                 .for_each(|t| names_into(t, out));
         }
         Type::Caps(c) => caps(c, out),
-        Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
+        Type::Errors(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
+        Type::Impl(ri, r) => {
+            row(ri, out);
+            row(r, out);
+        }
         Type::Forall(s) => {
             names_into(&s.body, out);
             for t in s.overlays.iter().flatten() {

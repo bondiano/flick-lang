@@ -13,20 +13,20 @@ type error Oops = Oops String
 
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
-ping : Deferred.Deferred none Unit ->{} Unit
+ping : Deferred.Deferred none Unit ->{State} Unit
 let ping d = ignore (Deferred.succeed () d)
 
 /// A child still running as its owner closes tries to start a sibling.
-spawn_in_closing : Unit ->{Async} Unit
+spawn_in_closing : Unit ->{IO, Async} Unit
 let spawn_in_closing () = scope owner {
   let started : Deferred.Deferred none Unit = Deferred.make ()
-  sup : Failure none ->{} Unit
+  sup : Failure none ->{IO} Unit
   let sup f = say ("supervised, a defect: " ++ show (Cause.has_dies f))
   let _child =
     Fiber.spawn
@@ -49,7 +49,7 @@ let spawn_in_closing () = scope owner {
 }
 
 /// So does a finalizer, in C5.
-spawn_in_finalizer : Unit ->{Async} Unit
+spawn_in_finalizer : Unit ->{IO, Async} Unit
 let spawn_in_finalizer () =
   let ex : Exit none Unit =
     Effect.exit
@@ -66,7 +66,7 @@ let spawn_in_finalizer () =
   say ("the scope failed with a defect: " ++ show (Exit.has_dies ex))
 
 /// Added before C5 by a running child: it joins the stack, on top.
-added_in_closing : Unit ->{Async} Unit
+added_in_closing : Unit ->{IO, Async} Unit
 let added_in_closing () = scope owner {
   let started : Deferred.Deferred none Unit = Deferred.make ()
   Scope.add_finalizer (task { say "added by the body, runs last" })
@@ -90,7 +90,7 @@ let added_in_closing () = scope owner {
 }
 
 /// Added in C5: it runs at once, inside the finalizer that added it.
-added_in_finalizer : Unit ->{; Oops} Unit
+added_in_finalizer : Unit ->{IO; Oops} Unit
 let added_in_finalizer () = scope {
   Scope.add_finalizer (task { say "added first, runs last" })
   Scope.add_finalizer
@@ -104,7 +104,7 @@ let added_in_finalizer () = scope {
   Fail.fail (Oops "the body's")
 }
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () =
   spawn_in_closing ()
   say "--"

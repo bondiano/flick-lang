@@ -144,6 +144,7 @@ fn pat_binds_name(pat: &Pat, name: &str) -> bool {
             .chain(rest.as_deref())
             .any(|p| pat_binds_name(p, name)),
         Pat::Record(fields) => fields.iter().any(|(_, p)| pat_binds_name(p, name)),
+        Pat::As(inner, bound) => bound == name || pat_binds_name(inner, name),
         Pat::Wild | Pat::Lit(_) => false,
     }
 }
@@ -165,6 +166,10 @@ fn collect_pat_bindings(pat: &Pat, out: &mut Vec<String>) {
             for (_, p) in fields {
                 collect_pat_bindings(p, out);
             }
+        }
+        Pat::As(inner, name) => {
+            collect_pat_bindings(inner, out);
+            out.push(name.clone());
         }
         Pat::Wild | Pat::Lit(_) => {}
     }

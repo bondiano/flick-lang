@@ -407,6 +407,11 @@ pub(super) fn match_pat<'a>(
                     false
                 }
             }
+            Pat::As(inner, name) => {
+                binds.push((rc_str(name), v.clone()));
+                push_pat_work(&mut work, choices.len(), inner, v, budget)?;
+                true
+            }
         };
 
         if !matched {

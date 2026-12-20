@@ -7,9 +7,7 @@ use std::mem;
 use flick_core::ir::{EnumLit, JsClass, Lit, Pat, Rep};
 
 pub use super::record_update::{update, update_labels};
-use super::{
-    Data, Error, Heap, ObjectId, ObjectToken, Value, charge_fuel_u64 as charge, tagged_boundary,
-};
+use super::{Data, Error, Heap, ObjectId, Value, charge_fuel_u64 as charge, tagged_boundary};
 use crate::accounting::FuelCounter;
 use crate::bigint_norm;
 
@@ -179,6 +177,11 @@ fn select<'p>(
                 });
                 work.push(Work::EndOr);
                 work.push(Work::Check(&alternatives[0], place));
+                true
+            }
+            Work::Check(Pat::As(inner, name), place) => {
+                bindings.push((name.as_str(), place.clone()));
+                work.push(Work::Check(inner, place));
                 true
             }
             Work::Check(pattern, place) => check(heap, root, pattern, &place, fuel, &mut work)?,
@@ -418,7 +421,9 @@ fn check<'p>(
             tagged_children(items, source, place, 0, fuel, work)?;
             Ok(true)
         }
-        Pat::Wild | Pat::Bind(_) | Pat::Or(_) => unreachable!("selection-only forms"),
+        Pat::Wild | Pat::Bind(_) | Pat::Or(_) | Pat::As(..) => {
+            unreachable!("selection-only forms")
+        }
     }
 }
 
@@ -574,54 +579,9 @@ fn literal_matches(
     }
 }
 
-fn materialize(
-    heap: &mut Heap,
-    root: &Value,
-    place: &Place,
-    fuel: &mut u64,
-    scratch: &mut Vec<Value>,
-) -> Result<(), Error> {
-    if place.agg_path.is_empty()
-        && let BasePlace::Tail { object, start, end } = place.base
-    {
-        let Data::Tagged {
-            tag,
-            ordinary_fields,
-            fields,
-            ..
-        } = &heap.object(object)?.data
-        else {
-            return Err(Error::PatternKind("list"));
-        };
-        tagged_boundary(tag, *ordinary_fields, fields.len())?;
-        if tag != "$list" || end > fields.len() || start > end {
-            return Err(Error::PatternKind("list"));
-        }
-        charge(fuel, 1)?;
-        let len = end - start;
-        let tail = if len == 0 {
-            heap.allocate(Data::Tagged {
-                tag: "$list".into(),
-                ordinary_fields: 0,
-                fields: Vec::new(),
-                layout: None,
-            })
-        } else {
-            let backing = heap.dup(&Value::Object(ObjectToken { id: object }))?;
-            heap.allocate(Data::ListSlice {
-                backing,
-                offset: start,
-                len,
-            })
-        };
-        scratch.push(tail);
-    } else {
-        charge(fuel, 1)?;
-        let value = actual(heap, root, place)?.representation();
-        scratch.push(heap.dup(&value)?);
-    }
-    Ok(())
-}
+#[path = "patterns_materialize.rs"]
+mod materialize_mod;
+use materialize_mod::materialize;
 
 #[cfg(test)]
 #[path = "patterns_tests.rs"]

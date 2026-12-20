@@ -150,6 +150,42 @@ theorem shared_loan_alone_pure (t : Nat) (accesses : List Access)
   obtain ⟨_, hs, _⟩ := h a ha
   simp at hs
 
+/-- What the callback of an exclusive loan of a field of a view in region
+`v` may step: its own region `t`, and the regions of the loans around it
+other than `v`, whose view stays frozen while its field is lent. -/
+def FieldCallback (t v : Nat) (enclosing : List Nat) (effects : List Effect) : Prop :=
+  ∀ x ∈ effects, x = .state t ∨ ∃ s ∈ enclosing, s ≠ v ∧ x = .state s
+
+/-- The callback of a loan of a field never steps the region of its view. -/
+theorem field_loan_freezes_view (t v : Nat) (enclosing : List Nat) (effects : List Effect)
+    (hne : t ≠ v) (h : FieldCallback t v enclosing effects) : .state v ∉ effects := by
+  intro hmem
+  rcases h _ hmem with own | ⟨s, _, ne, heq⟩
+  · cases own
+    exact hne rfl
+  · cases heq
+    exact ne rfl
+
+/-- Ending a loan of a field leaves steps on the enclosing regions other than
+its view's. With the loan's own step on the view's region, everything is a
+local step of the enclosing callback. -/
+theorem field_loan_local (t v : Nat) (enclosing : List Nat) (effects : List Effect)
+    (hv : v ∈ enclosing) (h : FieldCallback t v enclosing effects) :
+    (∀ x ∈ discharge t effects, ∃ s ∈ enclosing, s ≠ v ∧ x = .state s) ∧
+    ∀ x ∈ Effect.state v :: discharge t effects, ∃ s ∈ enclosing, x = .state s := by
+  have left : ∀ x ∈ discharge t effects, ∃ s ∈ enclosing, s ≠ v ∧ x = .state s := by
+    intro x hx
+    obtain ⟨mem, notOwn⟩ := (mem_discharge t x effects).mp hx
+    rcases h x mem with own | outer
+    · exact absurd own notOwn
+    · exact outer
+  refine ⟨left, ?_⟩
+  intro x hx
+  rcases List.mem_cons.mp hx with rfl | rest
+  · exact ⟨v, hv, rfl⟩
+  · obtain ⟨s, hs, _, rfl⟩ := left x rest
+    exact ⟨s, hs, rfl⟩
+
 /-- The effects of a body whose row variable `r` is instantiated with `rs`. -/
 def inst (r : Nat) (rs : List Effect) : List Effect → List Effect
   | [] => []

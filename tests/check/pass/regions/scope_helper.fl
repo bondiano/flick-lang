@@ -10,18 +10,18 @@ type File (s : Region)
 
 service Files =
   open_scoped : forall s. String ->{Scope s} File s
-  read_all : forall s. File s ->{} String
+  read_all : forall s. File s -> String
 
 first_line : String ->{Scope s, Files} String
 let first_line path = Files.read_all (Files.open_scoped path)
 
-group : Unit ->{Scope s, Async} FiberSet.FiberSet s none Unit
+group : Unit ->{State, Scope s, Async} FiberSet.FiberSet s none Unit
 let group () =
   let set : FiberSet.FiberSet s none Unit = FiberSet.make ()
   let _ = FiberSet.run { propagateInterruption = false; startImmediately = true } (task { () }) set
   set
 
-read_both : Unit ->{Async, Files} String
+read_both : Unit ->{State, Async, Files} String
 let read_both () = scope {
   let _ = group ()
   first_line "x"

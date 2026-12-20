@@ -40,7 +40,7 @@ is `FLICK-R021` until you start the REPL in a project that declares it.
 | `--eval <phrase>` | Evaluates a phrase non-interactively (repeatable). Uses a 60-second default per-phrase timeout unless changed with `:set timeout`. |
 | `--keep-going` | Continues evaluating remaining `--eval` or piped phrases after an error instead of stopping on the first failure; still exits with code `1` when any phrase failed. |
 | `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; automatically loads project modules on the VM target and scopes history per canonical project root. |
-| `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt, printing each accepted project revision (`rev N`) and ignoring unchanged saves. |
+| `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt, printing each accepted project revision (`rev N`) and ignoring unchanged saves. With `--listen`, saved project files reload the shared session and editors follow its watches through `watch/changed`. |
 | `--replay <file>` | Runs a [transcript](#replaying-transcripts) in a fresh temporary project and checks its expectations; exits `1` naming the first step that misses one. |
 | `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
 | `--connect [<path>\|tcp]` | Attaches a streaming terminal or one-shot client to a running `flick repl --listen` server; streams broadcast `output`, `=> <value> : <type>` results, `file:line:col` diagnostics, and `[<backend>]` state updates, and forwards `Ctrl-C` (`SIGINT`) as a non-blocking `interrupt` RPC without closing the terminal. |
@@ -452,8 +452,10 @@ backends:
 - **Editor protocol (`--listen` / `--connect`) and clients**: serves one shared
   project session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`,
   `eval`, `evalBuffer`, `checkBuffer`, `phraseAt`, `complete`, `typeAt`/`hover`,
-  `inspect`, `interrupt`, `restart`, `setBackend`, `history`, `shutdown`;
-  `inspect` also answers the kinds `deps`, `dependents` and `impact`),
+  `inspect`, `interrupt`, `restart`, `setBackend`, `history`, `shutdown`,
+  and `watch/add`, `watch/list`, `watch/remove` with `watch/changed`
+  notifications; `inspect` also answers the kinds `deps`, `dependents` and
+  `impact`),
   evaluating both declarations and bare expressions in order with exact file
   spans; `checkBuffer` checks an unsaved project file against the accepted
   revision without running it. First-party

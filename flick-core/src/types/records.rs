@@ -304,7 +304,7 @@ impl Checker<'_> {
 /// or a punned bare identifier (`NameExpr`).
 pub(in crate::types) fn braced_record_entry(stmt: &Node) -> Option<(Token, &Node)> {
     match stmt.kind {
-        K::AssignStmt => {
+        K::AssignStmt if stmt.has_token(K::Eq) => {
             let target = stmt.nodes().next().filter(|t| {
                 t.kind == K::NameExpr
                     && !t.has_token(K::Dot)

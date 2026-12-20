@@ -55,7 +55,7 @@ let escaped prefix =
   match values with | [first, second] -> first "!" ++ "|" ++ second "?" | _ -> "bad"
 order : Int -> List Int
 let order target = flat_map_list (if _1 < target then [_1] else if _1 == target then [Int.unsafe_div 1 0] else [Int.unsafe_rem 1 0]) [0, 1, 2]
-identity : Unit ->{} Bool
+identity : Unit ->{State} Bool
 let identity () =
   let cell = Ref.make "kept"
   let values = flat_map_list ([_1, _1]) [cell]
@@ -64,17 +64,17 @@ let identity () =
     Ref.set first "changed"
     Ref.same first cell && Ref.same second cell && Ref.get cell == "changed"
   | _ -> false
-argument : String -> List String ->{} List String
+argument : String -> List String ->{IO} List String
 let argument label values =
   Host.raw_stdout_line label
   values
 factory : Unit -> (String -> List String)
 let factory () = ([_1, _1])
-eager : Unit ->{} List String
+eager : Unit ->{IO} List String
 let eager () = flat_map_list (factory ()) (argument "input" ["x", "y"])
 factory_bad : Unit -> (String -> List String)
 let factory_bad () = if Int.unsafe_div 1 0 == 0 then ([_]) else fun _ -> []
-eager_fault : Unit ->{} List String
+eager_fault : Unit ->{IO} List String
 let eager_fault () = flat_map_list (factory_bad ()) (argument "unreachable" [])
 "#;
 fn assert_strings(heap: &Heap, value: &Value, expected: &[&str]) {
@@ -316,7 +316,7 @@ fn tuple_input_and_opaque_tuple_rows_share_the_exact_readonly_array_adapter() {
 }
 const HOLDING: &str = r#"
 import Arena
-holding : Unit ->{} Int
+holding : Unit ->{Alloc} Int
 let holding () =
   let retained = scope s {
     let view = Arena.alloc (Arena.make ()) "retired"

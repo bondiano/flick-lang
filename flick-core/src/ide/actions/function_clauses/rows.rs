@@ -163,7 +163,8 @@ impl Row<'_> {
             let group = parent == Some(K::ConPat)
                 && piece != "_"
                 && pattern.is_some_and(|p| {
-                    p.kind == K::OrPat || (p.kind == K::ConPat && p.nodes().next().is_some())
+                    matches!(p.kind, K::OrPat | K::AsPat)
+                        || (p.kind == K::ConPat && p.nodes().next().is_some())
                 });
             if group {
                 out.push('(');

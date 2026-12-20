@@ -174,9 +174,7 @@ fn flat_text(levels: &[Level<'_>], head: &Node, text: &str) -> Option<String> {
             binders.push(*written);
         }
         for p in &level.premises {
-            for t in p.tokens().into_iter().filter(|t| t.kind == K::Ident) {
-                names.insert(t.text(text));
-            }
+            collect_premise_names(p, text, &mut names);
             premises.push((slice(p, text), p.kind));
         }
     }
@@ -193,4 +191,17 @@ fn flat_text(levels: &[Level<'_>], head: &Node, text: &str) -> Option<String> {
             format!("forall {binders}. ({}) => {head}", written.join(", "))
         }
     })
+}
+
+fn collect_premise_names<'a>(node: &Node, text: &'a str, names: &mut HashSet<&'a str>) {
+    if node.kind != K::NamedParamType && node.kind != K::RecordTypeField {
+        for token in node.child_tokens() {
+            if token.kind == K::Ident {
+                names.insert(token.text(text));
+            }
+        }
+    }
+    for child in node.nodes() {
+        collect_premise_names(child, text, names);
+    }
 }

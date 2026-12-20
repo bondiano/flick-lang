@@ -63,6 +63,7 @@ impl Checker<'_> {
                 param,
                 effects: None,
                 result,
+                ..
             } = self.instantiate(&scheme, span)
             && head(&self.whnf(&param)) == Some(of)
         {

@@ -119,6 +119,7 @@ pub enum CompiledFlatPat {
     Record(Vec<(FieldId, CompiledFlatPat)>),
     Con(CompiledFlatCon, Vec<CompiledFlatPat>),
     Or(Vec<CompiledFlatPat>),
+    As(Box<CompiledFlatPat>, String),
 }
 
 impl CompiledFlatPat {
@@ -164,6 +165,7 @@ impl CompiledFlatPat {
                 )
             }
             Pat::Or(alts) => Self::Or(alts.iter().map(Self::compile).collect()),
+            Pat::As(inner, name) => Self::As(Box::new(Self::compile(inner)), name.clone()),
         }
     }
 }
@@ -405,6 +407,11 @@ fn select<'p>(
                 work.push(Work::Check(&alternatives[0], place));
                 true
             }
+            Work::Check(CompiledFlatPat::As(inner, name), place) => {
+                bindings.push((name.as_str(), place.clone()));
+                work.push(Work::Check(inner, place));
+                true
+            }
             Work::Check(pat, place) => check(flat, root, pat, &place, fuel, &mut work)?,
         };
         if !matched && !retry(&mut choices, &mut work, &mut bindings, fuel)? {
@@ -466,6 +473,12 @@ fn read_slot(flat: &FlatHeap, ptr: u32, w0: u64, index: usize) -> Result<FlatVal
                     object: ObjectId::from_raw(flat.identity as usize, ptr as usize, 0),
                     field: index,
                 }),
+            Some(ColdObject::CStruct(data)) => {
+                data.field(index).ok_or_else(|| Error::MissingField {
+                    object: ObjectId::from_raw(flat.identity as usize, ptr as usize, 0),
+                    field: index,
+                })
+            }
             _ => Err(Error::ExpectedObject),
         }
     }
@@ -523,6 +536,11 @@ pub(super) fn tagged_fields_info(
                     fields,
                 },
             ) => Ok((*tag, *ordinary_fields, fields.len())),
+            Some(ColdObject::CStruct(data)) => Ok((
+                data.tag().ok_or(Error::ExpectedObject)?,
+                data.len(),
+                data.len(),
+            )),
             _ => Err(Error::ExpectedObject),
         }
     }

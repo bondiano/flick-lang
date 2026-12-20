@@ -1,0 +1,62 @@
+// Boundaries that still require signatures under default
+// `[lint] require-signatures = "exported"`.
+module App.PrivateSignaturesFail exposing (pub_fn, poly_rec)
+
+import Ref
+
+service Log =
+  write : String ->{} Unit
+
+type Expr a =
+  | IntLit Int : Expr Int
+  | BoolLit Bool : Expr Bool
+
+let pub_fn a b = a + b
+//~ FLICK-T004 @14:1-14:23 function `pub_fn` needs a signature right above its `let`
+
+let main () = ()
+//~ FLICK-T004 @17:1-17:17 function `main` needs a signature right above its `let`
+
+let tests () = ()
+//~ FLICK-T004 @20:1-20:18 function `tests` needs a signature right above its `let`
+
+foreign pure ext_id from global "Number"
+//~ FLICK-T004 @23:1-23:41 foreign `ext_id` needs a signature right above it
+
+let priv_native a b = a + b
+  @native "Math.max" when js
+//~ FLICK-T004 @26:1-26:16 function `priv_native` with `@native` overrides needs a signature right above it
+
+let priv_gadt e =
+  match e with
+  | IntLit n -> n
+  | BoolLit b -> if b then 1 else 0
+//~ FLICK-T057 @32:5-32:13
+//~ FLICK-T057 @33:5-33:14
+
+poly_rec : a -> Int
+let rec poly_rec x = poly_rec [x]
+//~ FLICK-T015 @38:22-38:30 `poly_rec` is used at type `List a -> Int`
+
+let rec priv_poly_rec x = priv_poly_rec [x]
+//~ FLICK-T016 @41:1-41:44
+
+let rec bad_val = 1
+//~ FLICK-T012 @44:1-44:20 `bad_val` would be evaluated while it is being defined
+
+let inline_priv : Int -> Int = (+ 1)
+//~ FLICK-T005 @47:1-47:37 write the type of function `inline_priv` as a signature above the `let`
+
+rec {
+  pure_even : Int -> Bool
+  let pure_even n = if n == 0 then true else eff_odd (n - 1)
+
+  let eff_odd n =
+    Log.write (show n)
+    if n == 0 then false else pure_even (n - 1)
+}
+//~ FLICK-E001 @52:46-52:61 this expression requires service `Log`, but `pure_even` is pure
+
+let unresolved = Ref.make []
+//~ FLICK-E001 @60:18-60:29
+//~ FLICK-T013 @60:1-60:29 the type of `unresolved` is not fully known

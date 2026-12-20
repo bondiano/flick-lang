@@ -29,7 +29,7 @@ bin_ab : Unit ->{Log} Int
 let bin_ab () = Log.emit \"first\" + Log.emit \"second\"
 bin_ba : Unit ->{Log} Int
 let bin_ba () = Log.emit \"second\" + Log.emit \"first\"
-make_fn : String ->{Log} (Int ->{} Int)
+make_fn : String ->{Log} (Int ->{Log} Int)
 let make_fn tag =
   ignore (Log.emit tag)
   fun x -> x

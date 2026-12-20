@@ -49,11 +49,13 @@ impl Checker<'_> {
                     param: p1,
                     effects: e1,
                     result: r1,
+                    ..
                 },
                 Type::Fun {
                     param: p2,
                     effects: e2,
                     result: r2,
+                    ..
                 },
             ) => {
                 let stage_m = self.match_stage_dir(
@@ -239,7 +241,7 @@ impl Checker<'_> {
             })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn match_stage_dir(
         &mut self,
         head_vars: &[Binder],
@@ -318,6 +320,54 @@ impl Checker<'_> {
                     })
                     .and(|| {
                         self.match_row_dir(head_vars, &x.errors, &y.errors, Dir::Sup, false, bounds)
+                    })
+            }
+            (Dir::Eq, None, Some(y)) if !y.sync => {
+                let empty = Type::empty_row();
+                self.match_row_dir(head_vars, &empty, &y.services, Dir::Eq, true, bounds)
+                    .and(|| {
+                        self.match_row_dir(head_vars, &empty, &y.errors, Dir::Eq, false, bounds)
+                    })
+            }
+            (Dir::Eq, Some(x), None) if !x.sync => {
+                let empty = Type::empty_row();
+                self.match_row_dir(head_vars, &x.services, &empty, Dir::Eq, true, bounds)
+                    .and(|| {
+                        self.match_row_dir(head_vars, &x.errors, &empty, Dir::Eq, false, bounds)
+                    })
+            }
+            (Dir::Sub, Some(x), None) if !x.sync => {
+                let empty = Type::empty_row();
+                let mut x_live = live_caps_in_row(self, &x.services);
+                merge_norm(&mut x_live, p_caps);
+                let live_ok = if norm_is_empty(&x_live) {
+                    Match::Yes
+                } else {
+                    norm_within(&x_live, t_caps)
+                };
+                live_ok
+                    .and(|| {
+                        self.match_row_dir(head_vars, &x.services, &empty, Dir::Sub, true, bounds)
+                    })
+                    .and(|| {
+                        self.match_row_dir(head_vars, &x.errors, &empty, Dir::Sub, false, bounds)
+                    })
+            }
+            (Dir::Sup, None, Some(y)) if !y.sync => {
+                let empty = Type::empty_row();
+                let mut y_live = live_caps_in_row(self, &y.services);
+                merge_norm(&mut y_live, t_caps);
+                let live_ok = if norm_is_empty(&y_live) {
+                    Match::Yes
+                } else {
+                    norm_within(&y_live, p_caps)
+                };
+                live_ok
+                    .and(|| {
+                        self.match_row_dir(head_vars, &empty, &y.services, Dir::Sup, true, bounds)
+                    })
+                    .and(|| {
+                        self.match_row_dir(head_vars, &empty, &y.errors, Dir::Sup, false, bounds)
                     })
             }
             _ => Match::No,
@@ -440,62 +490,6 @@ impl Checker<'_> {
                     }
                 }
             }
-        }
-        res
-    }
-
-    fn match_row_sup(
-        &mut self,
-        head_vars: &[Binder],
-        p_norm: &Norm,
-        t_norm: &Norm,
-        t_open: bool,
-        p_head_var: Option<String>,
-        bounds: &mut VarBounds,
-    ) -> Match {
-        let mut res = Match::Yes;
-        let mut missing_entries = Vec::new();
-        for (l, t_ty) in &t_norm.entries {
-            match p_norm.entries.iter().find(|(pl, _)| pl == l) {
-                Some((_, p_ty)) => {
-                    res = res.and(|| self.collect_match(head_vars, p_ty, t_ty, Dir::Eq, bounds));
-                }
-                None if p_head_var.is_some() => missing_entries.push((l.clone(), t_ty.clone())),
-                None => return Match::No,
-            }
-        }
-        if t_open {
-            return Match::Unknown;
-        }
-        let mut missing_tails = Vec::new();
-        for tt in &t_norm.tails {
-            if !p_norm.tails.contains(tt) {
-                if p_head_var.is_some() {
-                    missing_tails.push(tt.clone());
-                } else {
-                    return Match::No;
-                }
-            }
-        }
-        if let Some(v) = p_head_var {
-            let needed = Norm {
-                entries: missing_entries,
-                tails: missing_tails,
-            }
-            .into_type();
-            bounds
-                .rows
-                .entry(v)
-                .and_modify(|existing| {
-                    *existing = self
-                        .store
-                        .normalize(&Type::Union(
-                            Box::new(existing.clone()),
-                            Box::new(needed.clone()),
-                        ))
-                        .into_type();
-                })
-                .or_insert(needed);
         }
         res
     }

@@ -56,7 +56,7 @@ let offsets xs = mut {
 }
 
 // A runtime arrow: the block discharges `mut s`; `Ref.set` stays a step.
-record_into : Ref Int ->{} Int
+record_into : Ref Int ->{State} Int
 let record_into r = mut {
   let c = counter 0
   increment c
@@ -132,7 +132,7 @@ let snapshot_reader n = mut {
   fun () -> v
 }
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   let r = Ref.make 0
   Platform.stdout_line (show (answer ()))

@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: "f50dff8bb730f2ca"
+source_hash: "bccf481a89cb9335"
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -43,6 +43,7 @@ allow = ["FLICK-T021"]
 no-let-assert = true
 short-functions = "require"
 provider-lists = "require"
+require-signatures = "exported"
 unused-proof-premises = false
 max-function-lines = 60
 max-nesting = 4
@@ -73,6 +74,7 @@ max-params = 4
 | `lint.no-let-assert` | Запрещает `let assert` в блоках (`FLICK-T027`) в `flick check`, `build`, `test` и редакторе. Значение `false` разрешает [проверку образца](../types/#образцы) для внутренних инвариантов. | `true` |
 | `lint.short-functions` | `"require"` делает `fun`, секцию, дырку применения или композицию, у которой есть однозначно более короткая равносильная форма (сама функция, аксессор, оператор, частичное применение, секция оператора, простая дырка применения или простая анонимная секция, без принуждения к нумерованным плейсхолдерам и сложным телам), ошибкой с безопасным исправлением (`FLICK-T097`), `"warn"` — предупреждением, `"off"` ничего не сообщает | `"require"` |
 | `lint.provider-lists` | `"require"` делает блок `provide`, тело которого — только другой блок `provide`, ошибкой с безопасным исправлением, которое записывает их провайдеры одним списком, внешние первыми (`FLICK-T141`); `"warn"` — предупреждением, `"off"` ничего не сообщает | `"require"` |
+| `lint.require-signatures` | `"exported"` требует сигнатуры (`FLICK-T004`) у экспортированных функций, точек входа (`main`, `tests`), объявлений `foreign` и функций с `@native`, выводя типы приватных функций верхнего уровня и локальных `let rec`; `"all"` дополнительно требует сигнатуру у каждой функции верхнего уровня и локальной `let rec` | `"exported"` |
 | `lint.unused-proof-premises` | `true` включает предупреждение о неиспользуемых посылках проверенных доказательств (`FLICK-T092`) в `flick prove` и редакторе | `false` |
 | `lint.max-function-lines` | сколько строк может занимать тело функции, дальше — `FLICK-T036` | `60` |
 | `lint.max-nesting` | насколько глубоко вкладываются `if`, `match`, `fun`, `do`, `task` и `for`, дальше — `FLICK-T037` | `4` |
@@ -168,6 +170,7 @@ max-params = 4
 | `sql.dialect` содержит неизвестное имя диалекта; в сообщении перечислены известные имена | `FLICK-P023` |
 | `lint.allow` содержит неизвестный код | `FLICK-P005` |
 | `lint.short-functions` или `lint.provider-lists` — не `"require"`, `"warn"` и не `"off"` | `FLICK-P005` |
+| `lint.require-signatures` — не `"exported"` и не `"all"` | `FLICK-P005` |
 
 ### Окружения, хост-пакеты и условия `when`
 

@@ -59,6 +59,10 @@ pub(crate) fn apply_passes(prepared: Prepared, plugins: &Linked) -> Result<Prepa
                 });
             }
             let output = decode_bytecode(&first).map_err(invalid)?;
+            // the layouts come from the validated program, not from a pass
+            if output.c_structs != current.c_structs {
+                return Err(invalid("it changed the C struct layouts".to_owned()));
+            }
             verify_bytecode(&output).map_err(|e| invalid(e.to_string()))?;
             current = output;
         }

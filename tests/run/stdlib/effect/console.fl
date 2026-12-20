@@ -20,7 +20,7 @@ let levels = [
 ]
 
 /// A console that keeps what it is told, with the stream, in order.
-recording : Ref (List String) -> Layer none none {Host.Console}
+recording : Ref (List String) -> Layer {State} none {Host.Console}
 let recording lines =
   Layer.succeed Host.Console {
     stdout_line = fun text -> Ref.update lines (++ ["out " ++ text])
@@ -28,7 +28,7 @@ let recording lines =
     stdout_write = fun text -> Ref.update lines (++ ["write " ++ text])
   }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   Console.log "log"
   Console.info "info"

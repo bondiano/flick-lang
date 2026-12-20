@@ -109,14 +109,7 @@ impl Ide<'_> {
             let i = at.iter().rposition(|n| n.range() == (start, end))?;
             let parent = at[i.checked_sub(1)?];
             if parent.kind == K::AssignStmt {
-                let assigned = only_expression(parent.nodes().find(|n| n.kind == K::Block)?)?;
-                one_line(text, assigned)?;
-                let (from, to) = assigned.range();
-                // a read of the variable itself becomes an application
-                let atomic = ATOMIC.contains(&assigned.kind) && !uses.contains(&(from, to));
-                let mut set = applied(file, &format!("Ref.set {name}"), from, to, atomic);
-                set[0].span.start = start;
-                edits.extend(set);
+                rewrite_assign(file, text, name, start, parent, &uses, &mut edits)?;
             } else if LOOSE.contains(&parent.kind) {
                 edits.push(edit(file, start, end, format!("Ref.get {name}")));
             } else {
@@ -148,6 +141,49 @@ impl Ide<'_> {
 
 /// The module of `Ref.make`, `Ref.get` and `Ref.set`.
 const REF: &str = "Ref";
+
+/// Rewrites `x = rhs` or `x op= rhs` into `Ref.set x …`.
+fn rewrite_assign(
+    file: FileId,
+    text: &str,
+    name: &str,
+    start: u32,
+    parent: &Node,
+    uses: &[(u32, u32)],
+    edits: &mut Vec<Edit>,
+) -> Option<()> {
+    let assigned = only_expression(parent.nodes().find(|n| n.kind == K::Block)?)?;
+    one_line(text, assigned)?;
+    let (from, to) = assigned.range();
+    // a read of the variable itself becomes an application
+    let atomic = ATOMIC.contains(&assigned.kind) && !uses.contains(&(from, to));
+    let compound = parent.child_tokens().find_map(|t| {
+        Some(match t.kind {
+            K::PlusEq => "+",
+            K::MinusEq => "-",
+            K::StarEq => "*",
+            K::SlashEq => "/",
+            K::PercentEq => "%",
+            K::PlusPlusEq => "++",
+            _ => return None,
+        })
+    });
+    if let Some(op) = compound {
+        let prefix = if atomic {
+            format!("Ref.set {name} (Ref.get {name} {op} ")
+        } else {
+            format!("Ref.set {name} (Ref.get {name} {op} (")
+        };
+        let suffix = if atomic { ")" } else { "))" };
+        edits.push(edit(file, start, from, prefix));
+        edits.push(edit(file, to, to, suffix));
+    } else {
+        let mut set = applied(file, &format!("Ref.set {name}"), from, to, atomic);
+        set[0].span.start = start;
+        edits.extend(set);
+    }
+    Some(())
+}
 
 /// The text of `node`, when it is on one line: parentheses around more
 /// lines could move them out of their layout.

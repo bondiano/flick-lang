@@ -151,6 +151,7 @@ fn collect_pat_refs(pat: &Pat, out: &mut Vec<String>) {
                 collect_pat_refs(item, out);
             }
         }
+        Pat::As(inner, _) => collect_pat_refs(inner, out),
         Pat::Bind(_) | Pat::Wild | Pat::Lit(_) => {}
     }
 }

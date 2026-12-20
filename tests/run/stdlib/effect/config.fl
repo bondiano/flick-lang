@@ -44,7 +44,7 @@ let env =
   ]
 
 /// The value read from `env`, or the failure's message.
-read : Config.Config a -> (a -> String) ->{} String
+read : Config.Config a -> (a -> String) -> String
 let read config describe =
   try describe (Config.parse env config) with
   | Config.ConfigError message -> "error: " ++ message

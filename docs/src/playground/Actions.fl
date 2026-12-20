@@ -91,11 +91,11 @@ foreign offered_packages from "./compiler.ts" "offeredPackages"
   arity 0
   catch JsError.from_js
 
-select_packages : List String ->{} Unit
+select_packages : List String ->{IO} Unit
 foreign select_packages from "./compiler.ts" "selectPackages"
   arity 1
 
-set_compiler_channel : String ->{} Unit
+set_compiler_channel : String ->{IO} Unit
 foreign set_compiler_channel from "./compiler.ts" "setCompilerChannel"
   arity 1
 
@@ -132,11 +132,11 @@ foreign mount_editor from "./editor.ts" "mountEditor"
   arity 2
   catch JsError.from_js
 
-editor_text : Unit ->{} String
+editor_text : Unit ->{IO} String
 foreign editor_text from "./editor.ts" "editorText"
   arity 0
 
-set_editor_text : String ->{} Unit
+set_editor_text : String ->{IO} Unit
 foreign set_editor_text from "./editor.ts" "setEditorText"
   arity 1
 
@@ -145,11 +145,11 @@ foreign restore_draft from "./drafts.ts" "restoreSource"
   arity 0
   catch JsError.from_js
 
-save_draft : String -> List String ->{} Unit
+save_draft : String -> List String ->{IO} Unit
 foreign save_draft from "./drafts.ts" "saveDraft"
   arity 2
 
-clear_draft : Unit ->{} Unit
+clear_draft : Unit ->{IO} Unit
 foreign clear_draft from "./drafts.ts" "clearDraft"
   arity 0
 
@@ -163,7 +163,7 @@ foreign open_repl_session from "./drafts.ts" "openReplSession"
   arity 3
   catch JsError.from_js
 
-download_source : String ->{} Unit
+download_source : String ->{IO} Unit
 foreign download_source from "./drafts.ts" "downloadSource"
   arity 1
 
@@ -172,25 +172,25 @@ foreign evaluate_lesson from "./lesson.ts" "checkLesson"
   arity 1
   catch JsError.from_js
 
-mark_diagnostics : String -> List Diagnostic ->{} Unit
+mark_diagnostics : String -> List Diagnostic ->{IO} Unit
 foreign mark_diagnostics from "./editor.ts" "markDiagnostics"
   arity 2
 
 /// Focuses the editor; false when it is not open.
-focus_editor : Unit ->{} Bool
+focus_editor : Unit ->{IO} Bool
 foreign focus_editor from "./editor.ts" "focusEditor"
   arity 0
 
-refresh_editor_ide : Unit ->{} Unit
+refresh_editor_ide : Unit ->{IO} Unit
 foreign refresh_editor_ide from "./editor.ts" "refreshEditorIde"
   arity 0
 
 /// Removes the preview a run of a program with an interface left open.
-close_preview : Unit ->{} Unit
+close_preview : Unit ->{IO} Unit
 foreign close_preview from "./compiler.ts" "closePreview"
   arity 0
 
-take_preview_messages : Unit ->{} List State.Line
+take_preview_messages : Unit ->{IO} List State.Line
 foreign take_preview_messages from "./compiler.ts" "takePreviewMessages"
   arity 0
 
@@ -238,7 +238,7 @@ let paint_generated model =
     with
     | JsError failure -> syntax_failure model failure.message
 
-adopt_source : Atom.Writable Model ->{Atom.Write} Unit
+adopt_source : Atom.Writable Model ->{IO, Atom.Write} Unit
 let adopt_source model =
   let m = Atom.current model
   // A later example selection may not have committed its textarea yet.
@@ -275,7 +275,7 @@ let prepare_highlighting model =
   | JsError failure -> syntax_failure model failure.message
 
 /// Opens CodeMirror on the source; the native field stays when it cannot load.
-prepare_editor : Atom.Writable Model -> String ->{Async, Atom.Write} Unit
+prepare_editor : Atom.Writable Model -> String ->{IO, Async, Atom.Write} Unit
 let prepare_editor model label =
   let loaded =
     try Ok (load_editor ()) with
@@ -297,7 +297,7 @@ let prepare_editor model label =
 
 /// Checks the source after an edit, which is quick, and emits it only when a
 /// tab shows what the compiler writes and that is not known yet.
-refresh : Atom.Writable Model ->{Async, Atom.Write} Unit
+refresh : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let refresh model =
   let m = Atom.current model
   if m.version == "" then
@@ -328,7 +328,7 @@ let refresh model =
 
 /// Runs a lesson once typing pauses: an edit starts a new check under `latest`,
 /// which cancels this wait.
-autorun : Atom.Writable Model ->{Async, Atom.Write} Unit
+autorun : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let autorun model =
   if (Atom.current model).autorun then
     Effect.sleep (Result.with_default Duration.zero (Duration.millis 600))
@@ -345,7 +345,7 @@ let can_run m =
 
 /// Presses Run for a clean source that has not run yet, unless a tab of the
 /// compiler's output is open; while a run is on, the end of that run asks again.
-rerun : Atom.Writable Model ->{Atom.Write} Unit
+rerun : Atom.Writable Model ->{IO, Atom.Write} Unit
 let rerun model =
   let m = Atom.current model
   let fresh = is_stale m
@@ -354,13 +354,13 @@ let rerun model =
     update model ({ ..._; silent_run = true })
     notify "fp-run"
 
-set_run_mode : Atom.Writable Model -> RunMode ->{Atom.Write} Unit
+set_run_mode : Atom.Writable Model -> RunMode ->{IO, Atom.Write} Unit
 let set_run_mode model mode =
   update model ({ ..._; run_mode = mode; tab = Output; silent_run = false })
   let cur = Atom.current model
   if can_run cur && (cur.autorun || cur.execution.status != "") then notify "fp-run"
 
-set_test_filter : Atom.Writable Model -> String ->{Atom.Write} Unit
+set_test_filter : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let set_test_filter model filter =
   update model ({ ..._; test_filter = filter })
   let cur = Atom.current model
@@ -438,12 +438,12 @@ let select_test model full_name =
   update model ({ ..._; selected_test = next; selected_test_tokens = [] })
   if next != "" then paint_selected_test model
 
-run_all_tests : Atom.Writable Model ->{Atom.Write} Unit
+run_all_tests : Atom.Writable Model ->{IO, Atom.Write} Unit
 let run_all_tests model =
   update model ({ ..._; run_mode = Tests; tab = Output; silent_run = false })
   notify "fp-run"
 
-run_single_test : Atom.Writable Model -> String ->{Atom.Write} Unit
+run_single_test : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let run_single_test model full_name =
   update
     model
@@ -451,7 +451,7 @@ let run_single_test model full_name =
   notify "fp-run"
 
 /// Emits the current source for the current profile.
-emit : Atom.Writable Model ->{Async, Atom.Write} Unit
+emit : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let emit model =
   let m = Atom.current model
   update model ({ ..._; checking = true })
@@ -477,7 +477,7 @@ let emit model =
       mark_diagnostics m.source emitted.diagnostics
       paint_generated model
 
-load_compiler : Atom.Writable Model ->{Async, Atom.Write} Unit
+load_compiler : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let load_compiler model =
   let target = (Atom.current model).compiler
   update model (fun m -> {
@@ -510,7 +510,7 @@ let load_compiler model =
       update model ({ ..._; loading = false; version = ""; load_error = failure.message })
 
 /// Switches between `main` and the latest tagged release compiler (`vX.Y.Z`).
-switch_compiler : Atom.Writable Model -> Compiler ->{Async, Atom.Write} Unit
+switch_compiler : Atom.Writable Model -> Compiler ->{IO, Async, Atom.Write} Unit
 let switch_compiler model target =
   let m = Atom.current model
   if m.compiler == target || not m.allow_release || m.release_tag == "" then
@@ -561,7 +561,7 @@ let switch_compiler model target =
       if (Atom.current model).compiler == target then
         update model ({ ..._; loading = false; version = ""; load_error = failure.message })
 
-edit : Atom.Writable Model -> String ->{Atom.Write} Unit
+edit : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let edit model source =
   update model ({ ..._; source; lesson_result = "" })
   save_draft source (Atom.current model).packages
@@ -569,14 +569,14 @@ let edit model source =
 
 /// Makes `packages` the official packages the source sees, for its check,
 /// the editor, what the compiler writes and a run alike.
-use_packages : Atom.Writable Model -> List String ->{Atom.Write} Unit
+use_packages : Atom.Writable Model -> List String ->{IO, Atom.Write} Unit
 let use_packages model packages =
   select_packages packages
   update model ({ ..._; packages; ran_source = "" })
 
 /// Adds the official package `name` to the selection, or takes it out, and
 /// checks the source again.
-toggle_package : Atom.Writable Model -> String ->{Atom.Write} Unit
+toggle_package : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let toggle_package model name =
   let m = Atom.current model
   let packages =
@@ -589,16 +589,16 @@ let toggle_package model name =
   notify "fp-compile"
 
 /// Takes in what the reader typed into the editor.
-edited : Atom.Writable Model ->{Atom.Write} Unit
+edited : Atom.Writable Model ->{IO, Atom.Write} Unit
 let edited model = edit model (editor_text ())
 
 /// Puts `source` in both the editor and the model.
-replace : Atom.Writable Model -> String ->{Atom.Write} Unit
+replace : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let replace model source =
   set_editor_text source
   edit model source
 
-restore_source : Atom.Writable Model ->{Async, Atom.Write} Unit
+restore_source : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let restore_source model =
   let cur = Atom.current model
   if cur.allow_release && cur.release_tag != "" && compiler_in_address () == "release" then
@@ -668,10 +668,10 @@ let share model =
         "Не удалось создать ссылку в этом браузере."
   update model ({ ..._; storage_notice = message })
 
-download : Atom.Writable Model ->{Atom.Write} Unit
+download : Atom.Writable Model ->{IO, Atom.Write} Unit
 let download model = download_source (Atom.current model).source
 
-discard_draft : Atom.Writable Model ->{Atom.Write} Unit
+discard_draft : Atom.Writable Model ->{IO, Atom.Write} Unit
 let discard_draft model =
   clear_draft ()
   let source = first_source (Atom.current model).examples
@@ -685,16 +685,16 @@ let discard_draft model =
   })
   notify "fp-compile"
 
-complete_lesson : Unit ->{} Unit
+complete_lesson : Unit ->{IO} Unit
 foreign complete_lesson from "./dom.ts" "completeLesson"
   arity 0
 
-reveal_output : Unit ->{} Unit
+reveal_output : Unit ->{IO} Unit
 foreign reveal_output from "./dom.ts" "revealOutput"
   arity 0
 
 /// Checks the answer to the question first, then the code.
-check_lesson : Atom.Writable Model ->{Async, Atom.Write} Unit
+check_lesson : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let check_lesson model =
   let m = Atom.current model
   if m.lesson_answer >= 0 && m.lesson_choice != m.lesson_answer then
@@ -710,7 +710,7 @@ let check_lesson model =
   else
     check_code model
 
-check_code : Atom.Writable Model ->{Async, Atom.Write} Unit
+check_code : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let check_code model =
   let m = Atom.current model
   update model ({ ..._; lesson_checking = true; lesson_result = "" })
@@ -754,18 +754,18 @@ let reveal_lesson_hint model =
 choose_answer : Atom.Writable Model -> Int ->{Atom.Write} Unit
 let choose_answer model choice = update model ({ ..._; lesson_choice = choice; lesson_result = "" })
 
-show_lesson_solution : Atom.Writable Model ->{Atom.Write} Unit
+show_lesson_solution : Atom.Writable Model ->{IO, Atom.Write} Unit
 let show_lesson_solution model =
   replace model (Atom.current model).lesson_solution
   update model ({ ..._; lesson_result = "" })
 
-reset_lesson : Atom.Writable Model ->{Atom.Write} Unit
+reset_lesson : Atom.Writable Model ->{IO, Atom.Write} Unit
 let reset_lesson model =
   use_packages model (first_packages (Atom.current model).examples)
   replace model (first_source (Atom.current model).examples)
   update model ({ ..._; lesson_result = ""; lesson_hints_shown = 0; lesson_choice = -1 })
 
-choose : Atom.Writable Model -> Example ->{Atom.Write} Unit
+choose : Atom.Writable Model -> Example ->{IO, Atom.Write} Unit
 let choose model example =
   close_preview ()
   update model (fun m ->
@@ -812,7 +812,7 @@ let explain model key code =
       update model ({ ..._; explanation = text })
 
 /// Formats the source as `flick fmt` does; a source that does not parse stays.
-format : Atom.Writable Model ->{Async, Atom.Write} Unit
+format : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let format model =
   let m = Atom.current model
   try
@@ -822,7 +822,7 @@ let format model =
   | JsError failure -> update model ({ ..._; compile_error = failure.message })
 
 // `latest` on the same button aborts and joins the worker before this Stop action.
-run_program : Atom.Writable Model ->{Async, Atom.Write} Unit
+run_program : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let run_program model =
   let m = Atom.current model
   if m.running then
@@ -865,7 +865,7 @@ let run_program model =
     if current.autorun && is_stale current then notify "fp-compile"
 
 /// Receives output and failures after a preview has mounted.
-runtime_messages : Atom.Writable Model ->{Atom.Write} Unit
+runtime_messages : Atom.Writable Model ->{IO, Atom.Write} Unit
 let runtime_messages model =
   if (Atom.current model).execution.status == "preview" then
     let messages = take_preview_messages ()

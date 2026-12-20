@@ -6,14 +6,14 @@ import PubSub
 import Stream
 
 /// Each element plus the next value of a subscription.
-summed : PubSub.PubSub Int ->{} List Int
+summed : PubSub.PubSub Int ->{State} List Int
 let summed hub = scope {
   let sub = PubSub.subscribe hub
   Stream.run_collect (Stream.map_effect (PubSub.take sub +) (Stream.range 1 2))
 }
 
 /// A pipeline of several builders over the same scoped value.
-filtered : PubSub.PubSub Int ->{} List Int
+filtered : PubSub.PubSub Int ->{State} List Int
 let filtered hub = scope {
   let sub = PubSub.subscribe hub
   Stream.range 1 5

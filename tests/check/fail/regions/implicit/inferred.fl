@@ -59,7 +59,7 @@ let offsets xs =
 //~ FLICK-E001 @51:7-51:14
 //~ FLICK-E001 @54:9-54:19
 
-record_into : Ref Int ->{} Int
+record_into : Ref Int ->{State} Int
 let record_into r =
   let c = counter 0
   increment c
@@ -152,7 +152,6 @@ let capped_uncaught start =
   c.value
 //~ FLICK-E001 @150:11-150:24
 //~ FLICK-E001 @151:3-151:9
-//~ FLICK-E002 @151:3-151:9
 //~ FLICK-E001 @152:3-152:10
 
 peek : Ref Int -> Int
@@ -160,10 +159,10 @@ let peek r =
   let c = counter 0
   c.value = Ref.get r
   c.value
-//~ FLICK-E001 @160:11-160:20
-//~ FLICK-E001 @161:3-161:22
-//~ FLICK-E001 @161:13-161:22
-//~ FLICK-E001 @162:3-162:10
+//~ FLICK-E001 @159:11-159:20
+//~ FLICK-E001 @160:3-160:22
+//~ FLICK-E001 @160:13-160:22
+//~ FLICK-E001 @161:3-161:10
 
 // A top-level function needs a signature, so no rule changes what a
 // top-level `let` generalizes to.
@@ -171,5 +170,5 @@ let fresh_top () =
   let c = counter 1
   increment c
   c.value
-//~ FLICK-T004 @170:1-173:10
-//~ FLICK-T013 @170:1-173:10
+//~ FLICK-T004 @169:1-172:10
+//~ FLICK-T013 @169:1-172:10

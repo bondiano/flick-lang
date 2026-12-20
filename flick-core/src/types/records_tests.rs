@@ -102,11 +102,11 @@ let result =
 fn a_spread_releases_an_overwritten_scoped_field_but_keeps_retained_captures() {
     let definitions = r"module Probe exposing (result)
 type Handle (s : Region) = Handle
-read_handle : Handle s ->{} Int
+read_handle : Handle s ->{IO} Int
 let read_handle _ = 1
 ";
     let replaced = format!(
-        "{definitions}\nresult : Handle s -> {{ run : Unit ->{{}} Int }}\nlet result handle =\n  let base = {{ run = fun () -> read_handle handle }}\n  let cleaned = {{ ...base; run = fun () -> 0 }}\n  cleaned\n"
+        "{definitions}\nresult : Handle s -> {{ run : Unit ->{{IO}} Int }}\nlet result handle =\n  let base = {{ run = fun () -> read_handle handle }}\n  let cleaned = {{ ...base; run = fun () -> 0 }}\n  cleaned\n"
     );
     let diagnostics = check(&replaced);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");

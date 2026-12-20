@@ -7,12 +7,12 @@ import Host
 import Platform
 import Ref
 
-bump : Ref Int ->{} Int
+bump : Ref Int ->{State} Int
 let bump cell =
   Ref.set cell (Ref.get cell + 1)
   Ref.get cell
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{State, Host.Console, Async} Unit
 let main () =
   let cell = Ref.make 0
   let kept = Effect.or_die (bump cell)

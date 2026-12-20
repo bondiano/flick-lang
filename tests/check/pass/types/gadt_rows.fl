@@ -3,7 +3,7 @@ module App.GadtRows exposing (..)
 import Scope
 
 service Db =
-  get : Int ->{} Int
+  get : Int -> Int
 
 type error Missing = Missing
 
@@ -84,7 +84,7 @@ let without_db proof work =
   | Subtracted -> await work
 
 service Store a =
-  get : Unit ->{} a
+  get : Unit -> a
 
 type Both (r : ServiceRow) (s : ServiceRow) (t : ServiceRow) (u : ServiceRow) =
   | Both : Both r {Store Int | r} t {Store String | t}
@@ -101,7 +101,7 @@ let right_instance proof =
 
 // Local handlers transform the requirements before the enclosing signature
 // is checked; the equations still belong only to the constructor branch.
-handled_error : ErrorTask {Missing} ->{} Int
+handled_error : ErrorTask {Missing} -> Int
 let handled_error packed =
   try
     match packed with
@@ -109,7 +109,7 @@ let handled_error packed =
   with
   | Missing -> -1
 
-provided_packed : Packed {Db} ->{} Int
+provided_packed : Packed {Db} -> Int
 let provided_packed packed = provide (Layer.succeed Db { get = identity }) {
   match packed with
   | Packed work -> await work
@@ -125,7 +125,7 @@ let recover_saved packed =
 type Scoped (r : ServiceRow) =
   | Scoped (Eff q none Unit) : Scoped {Scope s | q}
 
-scoped_residual : Unit ->{} Unit
+scoped_residual : Unit -> Unit
 let scoped_residual () = scope s {
   let packed : Scoped {Scope s} = Scoped (task { Scope.add_finalizer (task { () }) })
   match packed with
@@ -154,7 +154,7 @@ let correlated pair =
   | (Includes, Need value) -> value
 
 service Log =
-  write : Unit ->{} Unit
+  write : Unit -> Unit
 
 // Each occurrence has its own hidden residual, even though the constructor
 // names it `rest` in both columns. The two outer indices remain independent.
