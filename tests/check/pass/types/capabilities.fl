@@ -1,0 +1,89 @@
+// The positive half of the storage capability matrix: `DeepImmutable`,
+// `Share` and `Send` derived from every field, constructor payload and type
+// argument a value reaches.
+module App.Capabilities exposing (..)
+
+import OrderedMap exposing (OrderedMap)
+
+need_send : forall (affine a). Send a => a -> Unit
+let need_send _ = ()
+
+need_share : Share a => a -> Unit
+let need_share _ = ()
+
+need_frozen : forall (affine a). DeepImmutable a => a -> Unit
+let need_frozen _ = ()
+
+type Tree a = Leaf | Node (Tree a) a (Tree a)
+
+type Box a = Box a
+
+type alias Point = { x : Int; y : Int }
+
+type alias Hits = { atomic hits : Int; name : String }
+
+type alias Counter = { id : Int; mut count : Int }
+
+type alias Holder = { tag : String; inner : Owned Counter }
+
+affine type Token = Token Int
+
+// An immutable tree of eligible leaves has all three.
+frozen_tree : Tree Point -> Unit
+let frozen_tree tree =
+  need_frozen tree
+  need_share tree
+  need_send tree
+
+// A recursive type that holds another instance of itself.
+type Rose a = Rose a (List (Rose a)) (Tree (Rose Int))
+
+frozen_rose : Rose String -> Unit
+let frozen_rose rose =
+  need_frozen rose
+  need_share rose
+
+// The same wrapper at an immutable payload.
+frozen_box : Box (Option (Result String Int)) -> Unit
+let frozen_box box = need_frozen box
+
+// Atomic fields with a `Share` payload: several owners may update them.
+shared_hits : Hits -> Unit
+let shared_hits hits =
+  need_share hits
+  need_send hits
+
+// An exclusive owner moves with its mutable fields.
+sent_owner : Owned Counter -> Unit
+let sent_owner counter = need_send counter
+
+// A record holding an owner moves too, but is not shared.
+sent_holder : Holder -> Unit
+let sent_holder holder = need_send holder
+
+// An immutable affine value reaches no storage and moves.
+frozen_token : Token -> Unit
+let frozen_token token = need_send token
+
+frozen_token_again : Token -> Unit
+let frozen_token_again token = need_frozen token
+
+// An imported opaque type has the contract its module derived.
+frozen_map : OrderedMap String (List Int) -> Unit
+let frozen_map map =
+  need_frozen map
+  need_share map
+
+// A given implies the weaker capabilities.
+sent_shared : Share a => a -> Unit
+let sent_shared x = need_send x
+
+shared_frozen : DeepImmutable a => a -> Unit
+let shared_frozen x = need_share x
+
+sent_frozen : forall (affine a). DeepImmutable a => a -> Unit
+let sent_frozen x = need_send x
+
+// A given for a part covers that part in a larger value.
+shared_pair : Share a => a -> Unit
+let shared_pair x = need_share (x, Box x, [x])

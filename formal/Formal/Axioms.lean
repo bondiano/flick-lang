@@ -44,6 +44,7 @@ import Formal.Axioms.QuantHeld
 import Formal.Axioms.ListFuse
 import Formal.Axioms.Transient
 import Formal.Axioms.LocalState
+import Formal.Axioms.Capabilities
 import Formal.Axioms.UnifiedEffects
 import Formal.HotSwap
 import Formal.Ownership

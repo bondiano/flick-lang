@@ -216,6 +216,7 @@ fn inferred_witness_kind_is_closed_before_json_and_reopens_in_a_fresh_consumer()
                 stores: false,
                 waits: Vec::new(),
                 ownership: Ownership::Unrestricted,
+                capabilities: Vec::new(),
             }),
             blocked: None,
             at: None,

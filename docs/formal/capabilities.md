@@ -1,0 +1,113 @@
+# Sealed Storage Capabilities
+
+This document specifies how the checker derives the sealed classes `Send`,
+`Share` and `DeepImmutable`, its executable model in
+`flick-model/src/ownership/capabilities.rs`, and its Lean 4 mechanization in
+`formal/Formal/Capabilities.lean` (definitions and implications) and
+`formal/Formal/CapabilitiesSound.lean` (soundness). The user-facing rules are in the
+[ownership reference](../src/content/docs/reference/ownership.md#storage-capabilities-send-share-deepimmutable).
+
+## 1. What each capability means
+
+Each capability is a property of everything a value reaches:
+
+| Capability | Lean / model predicate | A value has it when |
+| - | - | - |
+| `DeepImmutable` | `Frozen` / `frozen` | nothing reachable is a `Ref` or `Local` cell, an `Owned` owner, a function or computation, or a `mut` or `atomic` slot |
+| `Share` | `Shareable` / `shareable` | nothing reachable is a cell, an owner, a function, a value of an `affine` or `linear` type, or a `mut` slot, and each `atomic` slot holds a shareable value |
+| `Send` | `Sendable` / `sendable` | nothing reachable is a cell or a function; a `mut` slot is reached only as a direct field of an `Owned` record, which moves with its owner, and each `atomic` slot holds a shareable value |
+
+`Dup`, as a given, means that nothing reachable is an owner or a value of an
+`affine` or `linear` type (`Duplicable`).
+
+## 2. The derivation
+
+`derive` mirrors `flick-core/src/types/classes/capability.rs`:
+
+- Scalars hold every class; a function, a computation (`Eff`, `Lazy`, `Seq`)
+  or a cell holds none.
+- A record or tuple holds a class when each field does. A `mut` field holds
+  only `Send`, and only as a direct field of an `Owned` record; an `atomic`
+  field holds `Send` and `Share` when its payload is `Share`, and never
+  `DeepImmutable`.
+- `Owned` holds only `Send`; a value of an `affine` or `linear` type never
+  holds `Share`.
+- A type variable holds what the signature's givens imply: `Share` or
+  `DeepImmutable` implies `Send`, and `DeepImmutable` with `Dup` implies
+  `Share`.
+- A named type whose constructors are visible holds a class when every field
+  of every constructor does, with its arguments substituted. While it is
+  unfolded, the same type under the same class is assumed to hold.
+- A named type whose constructors are not visible, such as an opaque type of
+  another module, holds a class only through the contract its module
+  published: the contract names what each argument must have.
+
+The checker gives up, and reports a missing capability, when a derivation
+nests deeper than its depth budget or unfolds more named types than its
+unfold budget. A type whose argument grows on each level, such as
+`Nest a = Done | More a (Nest (List a))`, needs a new type at each level and
+always reaches the budget. The fuel of `derive` stands for both budgets:
+running out fails and never succeeds.
+
+**Contracts.** At export, the checker publishes a contract for each opaque
+type from its representation (`derived_contracts`): a class is published when
+the representation has it while each storage-capable parameter has the
+weakest class that suffices: `Send`, else `Share`, else `DeepImmutable` for
+`Send`; `Share` for `Share`; `DeepImmutable` for `DeepImmutable`. A type
+without a body publishes nothing, so it has no capability, apart from the
+language's own types the checker lists (scalars, `String`, `FuncRef`,
+`ServiceTag`, and `List` and `Redacted` of arguments that have the class).
+
+**No declared evidence.** `instance`, `deriving` and `via` for a capability
+are rejected (`FLICK-C012`), and a contract is never written by hand.
+
+## 3. What is proved in Lean 4
+
+The two Lean files, pinned in `formal/Formal/Axioms.lean` with no `sorry`
+and no axioms beyond `propext` and `Quot.sound`, prove:
+
+1. **Soundness (`sound`, `closed_sound`):** if `derive` accepts a class for a
+   type, every value of the type has the class as defined in section 1, for
+   any substitution of the type's variables whose givens hold. This holds when
+   every contract in the environment was derived by its module
+   (`ContractsValid`). Values are finite, so the assumption made for a
+   recursive type is discharged by induction on the size of the value: a
+   recursive occurrence is always a strictly smaller value. A contract is
+   used at the same value it describes, and its derivation unfolds the
+   type's constructors at once, so it too needs only smaller values.
+2. **Implications (`Shareable.sendable`, `Frozen.sendable`,
+   `Frozen.shareable_of_dup`):** the implications between capabilities that
+   the derivation uses for givens hold of values.
+3. **No forged contracts (`forged_contract_unsound`):** a contract that its
+   module did not derive can make `derive` accept a type with a value that
+   lacks the class, so the hypothesis `ContractsValid` cannot be dropped.
+
+## 4. Executable model
+
+`flick-model/src/ownership/capabilities.rs` implements the same types,
+values, predicates and derivation, and `derive_contracts` publishes
+contracts as the checker does. Its tests check the derivation matrix
+(recursive types, the same wrapper at two payloads, mixed `atomic` and `mut`
+records, owners, `affine` values, functions, growing payloads and opaque
+types with and without contracts), the contracts derived from
+representations, the implications from givens, the forged contract, and two
+`proptest` properties over generated types and their values: each derived
+class holds of every value, and the implications between capabilities hold.
+
+## 5. Assumptions and proof gaps
+
+A model proof is not a proof of the Rust compiler. The following remain
+outside the Lean files and are covered by checker tests
+(`tests/check/{pass,fail}/types/capabilities*.fl`,
+`tests/check/projects/capabilities`) instead:
+
+- **Rust checker correspondence:** the checker is not extracted from Lean.
+  Its named types are applied types; the model's monomorphic constructor
+  lists stand for the instantiated constructors the checker unfolds.
+- **Kinds:** only parameters of kind `Type` appear in contracts; arguments of
+  other kinds (rows, symbols, numbers) hold no storage, and the model has
+  none.
+- **Functions and packed modules:** they hold no capability yet, because
+  their types do not show what they capture.
+- **Runtime behavior:** the predicates describe what a value reaches, not
+  how a backend shares or moves it.

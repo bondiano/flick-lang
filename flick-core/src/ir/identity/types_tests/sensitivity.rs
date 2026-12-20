@@ -336,6 +336,7 @@ fn distinguishes_typedef_stores_ownership_variance_native_and_waits() {
         stores: false,
         waits: vec![],
         ownership: Ownership::Unrestricted,
+        capabilities: Vec::new(),
     };
     let variants = [
         TypeDef {
