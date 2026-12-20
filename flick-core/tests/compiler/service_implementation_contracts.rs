@@ -90,6 +90,19 @@ fn the_completed_implementation_record_is_enforced_not_an_error_wildcard() {
 }
 
 #[test]
+fn a_record_of_pure_functions_implements_a_service_of_pure_operations() {
+    // the service's implementation record and the handler name one pure arrow
+    let (diagnostics, _) = compile(
+        "module Probe exposing (packed)\nservice Clock =\n  tick : Unit -> Int\ntype module S =\n  handler : Clock.Impl\nmodule Good exposing (handler) =\n  handler : { tick : Unit -> Int }\n  let handler = { tick = fun () -> 42 }\npacked : Module S\nlet packed = pack Good as S\n",
+    );
+    let errors: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
 fn implementation_headers_preserve_service_parameter_kinds_and_alias_saturation() {
     for (application, code) in [("Store.Impl", codes::T002), ("Store.Impl Int", codes::T002)] {
         let text = format!(

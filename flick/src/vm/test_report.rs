@@ -12,6 +12,7 @@ use crate::args::{Color, GlobalArguments, Reporter};
 pub(super) struct ReportItem {
     pub(super) name: String,
     pub(super) status: &'static str,
+    pub(super) place: Option<String>,
     pub(super) kind: Option<&'static str>,
     pub(super) message: Option<String>,
 }
@@ -26,6 +27,7 @@ pub(super) fn push_suite_results(
             skipped.push(ReportItem {
                 name: case.name,
                 status: "skipped",
+                place: None,
                 kind: None,
                 message: None,
             });
@@ -33,6 +35,7 @@ pub(super) fn push_suite_results(
             ran.push(ReportItem {
                 name: case.name,
                 status: "passed",
+                place: None,
                 kind: None,
                 message: None,
             });
@@ -41,6 +44,7 @@ pub(super) fn push_suite_results(
             ran.push(ReportItem {
                 name: case.name,
                 status: "failed",
+                place: case.place,
                 kind: Some(kind),
                 message: Some(message),
             });
@@ -104,6 +108,10 @@ pub(super) fn render_report(
                 let name_json = serde_json::to_string(&item.name).expect("string json");
                 let status_json = serde_json::to_string(item.status).expect("status json");
                 let _ = write!(out, "{{\"name\":{name_json},\"status\":{status_json}");
+                if let Some(place) = &item.place {
+                    let place_json = serde_json::to_string(place).expect("place json");
+                    let _ = write!(out, ",\"place\":{place_json}");
+                }
                 if let Some(kind) = item.kind {
                     let kind_json = serde_json::to_string(kind).expect("kind json");
                     let _ = write!(out, ",\"kind\":{kind_json}");
@@ -139,6 +147,9 @@ pub(super) fn render_report(
                     item.name
                 );
                 if item.status == "failed" {
+                    if let Some(place) = &item.place {
+                        let _ = writeln!(out, "    {dim}{place}{reset}");
+                    }
                     let kind = item.kind.unwrap_or("failure");
                     let msg = item
                         .message

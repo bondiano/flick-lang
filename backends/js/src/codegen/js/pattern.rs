@@ -29,6 +29,14 @@ impl Test<'_> {
     }
 }
 
+/// How a JS `match` arm delivers its body.
+#[derive(Clone, Copy)]
+pub(super) enum MatchOut<'m> {
+    Return,
+    Assign(&'m str, &'m str),
+    Discard(&'m str),
+}
+
 impl<'d> Gen<'_, 'd> {
     /// A condition written out in full.
     pub(super) fn cond(&self, text: &str) -> Js<'d> {
@@ -264,8 +272,29 @@ impl<'d> Gen<'_, 'd> {
         if label.is_some() {
             self.temps += 1;
         }
-        let into = result.zip(label.as_deref());
-        let (mut out, decided) = self.block(|g| g.decide(subject, arms, into));
+        let out_mode = match (result, label.as_deref()) {
+            (Some(r), Some(l)) => MatchOut::Assign(r, l),
+            _ => MatchOut::Return,
+        };
+        self.arms_mode(subject, arms, out_mode, label.as_deref());
+    }
+
+    /// The arms of a `match` on `subject` in discard/statement position.
+    pub(super) fn arms_discard(&mut self, subject: &str, arms: &[Arm]) {
+        self.temps += 1;
+        let label = format!("$m{}", self.temps);
+        let out_mode = MatchOut::Discard(&label);
+        self.arms_mode(subject, arms, out_mode, Some(&label));
+    }
+
+    fn arms_mode(
+        &mut self,
+        subject: &str,
+        arms: &[Arm],
+        out_mode: MatchOut<'_>,
+        label: Option<&str>,
+    ) {
+        let (mut out, decided) = self.block(|g| g.decide(subject, arms, out_mode));
         if !decided {
             let release = self.options.release;
             for (i, arm) in arms.iter().enumerate() {
@@ -280,7 +309,7 @@ impl<'d> Gen<'_, 'd> {
                         &arm.body,
                         last,
                         |g, body| {
-                            g.arm_body(body, into, end);
+                            g.arm_body(body, out_mode, end);
                         },
                     );
                 });

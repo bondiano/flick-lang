@@ -168,13 +168,8 @@ impl<'p> Generator<'p> {
                 });
             let span = item.map(|item| item.span);
             let f = &foreign.foreign;
-            let fail = || CodegenError {
-                span,
-                message: format!(
-                    "unsupported Wasm seed foreign binding `{}.{}`",
-                    foreign.module, foreign.name
-                ),
-            };
+            let label = format!("{}.{}", foreign.module, foreign.name);
+            let fail = || CodegenError::foreign(span, &label, f.binding.module_export());
             if f.mode == flick_ir::ForeignMode::Effect
                 && f.arity == 1
                 && f.adapter.words.is_empty()

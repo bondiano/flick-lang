@@ -11,7 +11,7 @@ import TourLesson from "../../../../components/TourLesson.astro";
 
 `Resource.own` передаёт области исключительное владение значением с
 экземпляром `Close`. `close_exit` фиксирует транзакцию при успехе и откатывает
-её иначе. `Resource.make` и `Scope.defer` тоже получают `Exit`.
+её в остальных случаях. `Resource.make` и `Scope.defer` тоже получают `Exit`.
 
 `check (-3)` завершается ошибкой. Освобождение идёт в обратном порядке:
 flush, close, rollback, затем обработчик выводит `handled -3`.

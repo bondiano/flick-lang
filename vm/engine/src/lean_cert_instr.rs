@@ -474,6 +474,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         Instr::LocalArray { dst, op, args } => {
             intrinsic(ids, ctor, *dst, Intrinsic::LocalArray(*op), args)
         }
+        Instr::Arena { dst, op, args } => intrinsic(ids, ctor, *dst, Intrinsic::Arena(*op), args),
         Instr::LayerOp { dst, op, args } => intrinsic(ids, ctor, *dst, Intrinsic::Layer(*op), args),
         Instr::Recovery { dst, selected } => format!(".{ctor} {dst} {}", opt(*selected)),
         Instr::FromResult { dst, src } => {
@@ -513,6 +514,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         | Instr::StringCharCodeAtBranch { .. }
         | Instr::CompareOrdBranch { .. }
         | Instr::SeqNextBranch { .. }
+        | Instr::HamtGetBranch { .. }
         | Instr::SwitchTag(_) => {
             unreachable!("handled by lean_cert_instr_opt")
         }

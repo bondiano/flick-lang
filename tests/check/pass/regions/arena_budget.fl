@@ -1,0 +1,72 @@
+// Budgeted arenas: requests, buffer reads and writes in the owner's scope and
+// in nested scopes, and views and buffers held after their region closes.
+module App.ArenaBudget exposing (..)
+
+import Arena
+import Buffer
+import UInt8
+
+type alias Bytes1 s = Arena.Buffer s Buffer.Managed 1 UInt8
+
+layout : Arena.Layout UInt8 1
+let layout = { element = Arena.u8; align = 1; capacity = Buffer.one }
+
+placed : Int ->{Scope s} Option (Arena.Placed s Buffer.Managed)
+let placed bytes =
+  match (Arena.allocator Arena.managed_memory, Arena.budget bytes) with
+  | (Ok source, Some limit) -> Result.to_option (Arena.make_in source limit)
+  | _ -> None
+
+bytes1 : Arena.Placed s Buffer.Managed ->{State, Scope s} Option (Bytes1 s)
+let bytes1 arena = Result.to_option (Arena.buffer_in arena layout 7)
+
+// write then read through a bounded index
+bump : Bytes1 s ->{State, Scope s} UInt8
+let bump b =
+  match Buffer.fin Buffer.one 0 with
+  | None -> 0
+  | Some i ->
+    Arena.write i 9 b
+    Arena.read i b
+
+// an outer arena's buffer is read and written in an inner scope
+nested : Unit ->{State} Int
+let nested () = scope {
+  match placed 64 with
+  | None -> 0
+  | Some arena ->
+    match bytes1 arena with
+    | None -> 0
+    | Some b ->
+      let inner = scope { UInt8.to_int (bump b) }
+      inner + Arena.remaining arena
+}
+
+// a slot holds a value; its nested data is not placed
+slot : Unit ->{State} String
+let slot () = scope {
+  match placed 64 with
+  | None -> ""
+  | Some arena ->
+    match Arena.place arena "kept" with
+    | Ok view -> Arena.get view
+    | Err (_, back) -> back
+}
+
+// holding a buffer or an arena after its region closes is not a use
+held : Unit ->{State} (Unit ->{} Unit)
+let held () = scope {
+  match placed 64 with
+  | None -> fun () -> ()
+  | Some arena ->
+    match bytes1 arena with
+    | None -> fun () -> ignore arena
+    | Some b -> fun () -> ignore (arena, b)
+}
+
+// the default arena is unchanged
+default_arena : Unit ->{State} String
+let default_arena () = scope {
+  let arena = Arena.make ()
+  Arena.get (Arena.alloc arena "default")
+}

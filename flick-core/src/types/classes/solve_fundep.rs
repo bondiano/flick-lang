@@ -353,35 +353,10 @@ impl Checker<'_> {
         if improvements.is_empty() {
             return None;
         }
+        // Every level of a derivation that improves by a dependency holds
+        // this trial's frame, so the unification runs in a helper.
         match self.inference_trial(|this| {
-            for imp in improvements {
-                let mut candidate = imp.subst.clone();
-                let unbound_counts = count_unbound_vars(&imp.patterns, imp.bound_vars, &imp.subst);
-                for (&j, pattern) in imp.columns.iter().zip(&imp.patterns) {
-                    let Some(arg) = args.get(j) else {
-                        return Err(ImproveTrial::NoChange);
-                    };
-                    if let Type::Var(v) = pattern
-                        && unbound_counts.get(v.as_str()).copied() == Some(1)
-                    {
-                        continue;
-                    }
-                    for v in vars(pattern) {
-                        if let Some(binder) = imp.bound_vars.iter().find(|b| b.name == v)
-                            && !candidate.iter().any(|(n, _)| *n == v)
-                        {
-                            candidate.push((v, this.store.fresh_of(&binder.kind)));
-                        }
-                    }
-                    let target = pattern.substitute(&candidate);
-                    this.unify(arg, &target)
-                        .map_err(|_| ImproveTrial::NoChange)?;
-                }
-            }
-            let refined = this.canon(c);
-            if refined == *c {
-                return Err(ImproveTrial::NoChange);
-            }
+            let refined = this.refine_by_improvements(c, args, improvements)?;
             let outcome = this.entail(&refined, givens, chain);
             match outcome {
                 Outcome::Solved(_) | Outcome::Stuck => Ok(outcome),
@@ -393,6 +368,47 @@ impl Checker<'_> {
             Ok(outcome) | Err(ImproveTrial::Rollback(outcome)) => Some(outcome),
             Err(ImproveTrial::NoChange) => None,
         }
+    }
+
+    /// Unifies the constraint's arguments with what the improvements
+    /// determine, returning the refined constraint, or `NoChange` when that
+    /// fails or refines nothing.
+    #[inline(never)]
+    fn refine_by_improvements(
+        &mut self,
+        c: &Type,
+        args: &[Type],
+        improvements: &[FdImprovement<'_>],
+    ) -> Result<Type, ImproveTrial> {
+        for imp in improvements {
+            let mut candidate = imp.subst.clone();
+            let unbound_counts = count_unbound_vars(&imp.patterns, imp.bound_vars, &imp.subst);
+            for (&j, pattern) in imp.columns.iter().zip(&imp.patterns) {
+                let Some(arg) = args.get(j) else {
+                    return Err(ImproveTrial::NoChange);
+                };
+                if let Type::Var(v) = pattern
+                    && unbound_counts.get(v.as_str()).copied() == Some(1)
+                {
+                    continue;
+                }
+                for v in vars(pattern) {
+                    if let Some(binder) = imp.bound_vars.iter().find(|b| b.name == v)
+                        && !candidate.iter().any(|(n, _)| *n == v)
+                    {
+                        candidate.push((v, self.store.fresh_of(&binder.kind)));
+                    }
+                }
+                let target = pattern.substitute(&candidate);
+                self.unify(arg, &target)
+                    .map_err(|_| ImproveTrial::NoChange)?;
+            }
+        }
+        let refined = self.canon(c);
+        if refined == *c {
+            return Err(ImproveTrial::NoChange);
+        }
+        Ok(refined)
     }
 
     fn build_fd_candidate<'a>(

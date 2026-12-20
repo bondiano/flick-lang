@@ -23,6 +23,7 @@ pub(super) struct Lambda2 {
 
 pub(super) enum Function2 {
     Lambda(Box<Lambda2>),
+    Global(Box<Expr>, Option<TypeRef>, Option<TypeRef>),
     Bound(String, Option<TypeRef>, Option<TypeRef>, Option<TypeRef>),
 }
 
@@ -37,7 +38,6 @@ impl Function2 {
                 body: body.clone(),
             }));
         }
-        let name = fresh_name(fresh);
         let fn_ty = f.ty.clone();
         let mid_ty = match fn_ty.as_deref() {
             Some(IrType::Fun { result, .. }) => Some(result.clone()),
@@ -47,6 +47,10 @@ impl Function2 {
             Some(IrType::Fun { result, .. }) => Some(result.clone()),
             _ => None,
         };
+        if matches!(f.kind, ExprKind::Global { .. }) {
+            return Self::Global(Box::new(f), mid_ty, res_ty);
+        }
+        let name = fresh_name(fresh);
         let bt = fn_ty.clone().map_or_default(|t| vec![(name.clone(), t)]);
         hoisted.push(Stmt::let_typed(Pat::Bind(name.clone()), bt, f));
         Self::Bound(name, fn_ty, mid_ty, res_ty)
@@ -65,6 +69,30 @@ impl Function2 {
                     ExprKind::Block(stmts, Box::new(inner.body.clone())),
                     span,
                     res_ty,
+                )
+            }
+            Self::Global(g, mid_ty, res_ty) => {
+                let mut f = (**g).clone();
+                f.span = span;
+                let app1 = Expr::with_ty(
+                    ExprKind::App {
+                        func: Box::new(f),
+                        arg: Box::new(acc),
+                        stage: Stage::Pure,
+                        arg_first: false,
+                    },
+                    span,
+                    mid_ty.clone(),
+                );
+                Expr::with_ty(
+                    ExprKind::App {
+                        func: Box::new(app1),
+                        arg: Box::new(elem),
+                        stage: Stage::Pure,
+                        arg_first: false,
+                    },
+                    span,
+                    res_ty.clone(),
                 )
             }
             Self::Bound(name, fn_ty, mid_ty, res_ty) => {
@@ -113,7 +141,7 @@ fn pat_param_ty(p: &Param) -> Option<TypeRef> {
     }
 }
 
-pub(super) fn two_param_lambda(f: &Expr) -> Option<(&Param, &Param, &Expr)> {
+pub(super) fn two_param_irrefutable(f: &Expr) -> Option<(&Param, &Param, &Expr)> {
     let ExprKind::Lambda { params, body } = &f.kind else {
         return None;
     };
@@ -121,13 +149,13 @@ pub(super) fn two_param_lambda(f: &Expr) -> Option<(&Param, &Param, &Expr)> {
         [p1, p2]
             if p1.stage == Stage::Pure
                 && p2.stage == Stage::Pure
-                && simple(&p1.pat)
-                && simple(&p2.pat)
+                && p1.pat.irrefutable()
+                && p2.pat.irrefutable()
                 && !exits(body) =>
         {
             Some((p1, p2, body))
         }
-        [p1] if p1.stage == Stage::Pure && simple(&p1.pat) => {
+        [p1] if p1.stage == Stage::Pure && p1.pat.irrefutable() => {
             let ExprKind::Lambda {
                 params: inner_params,
                 body: inner_body,
@@ -138,11 +166,16 @@ pub(super) fn two_param_lambda(f: &Expr) -> Option<(&Param, &Param, &Expr)> {
             let [p2] = &inner_params[..] else {
                 return None;
             };
-            (p2.stage == Stage::Pure && simple(&p2.pat) && !exits(inner_body))
+            (p2.stage == Stage::Pure && p2.pat.irrefutable() && !exits(inner_body))
                 .then_some((p1, p2, inner_body))
         }
         _ => None,
     }
+}
+
+pub(super) fn two_param_lambda(f: &Expr) -> Option<(&Param, &Param, &Expr)> {
+    let (p1, p2, body) = two_param_irrefutable(f)?;
+    (simple(&p1.pat) && simple(&p2.pat)).then_some((p1, p2, body))
 }
 
 pub(super) fn expr_total(e: &Expr) -> bool {
@@ -202,12 +235,19 @@ pub(super) fn lambda1_total(f: &Expr) -> bool {
     matches!(
         &f.kind,
         ExprKind::Lambda { params, body }
-            if params.len() == 1 && params[0].stage == Stage::Pure && expr_total(body)
+            if params.len() == 1
+                && params[0].stage == Stage::Pure
+                && params[0].pat.irrefutable()
+                && expr_total(body)
     )
 }
 
 pub(super) fn lambda2_total(f: &Expr) -> bool {
-    two_param_lambda(f).is_some_and(|(_, _, body)| expr_total(body))
+    two_param_irrefutable(f).is_some_and(|(_, _, body)| expr_total(body))
+}
+
+pub(super) fn lambda2_total_with(f: &Expr, lang: &Known<'_>) -> bool {
+    lambda2_total(f) || super::zip::is_total_binary_global(f, lang)
 }
 
 pub(super) fn generated_total_ok(e: &Expr) -> bool {

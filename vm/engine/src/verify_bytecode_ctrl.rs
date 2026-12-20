@@ -120,6 +120,7 @@ pub(super) fn verify_control_and_call_instr(
     pc: usize,
     instr: &Instr,
 ) -> Result<(), BytecodeVerifyError> {
+    let arity = |expected, actual, label: &str| check_arity(func_idx, pc, expected, actual, label);
     match instr {
         Instr::HostService { op, args, .. } => check_arity(
             func_idx,
@@ -153,20 +154,13 @@ pub(super) fn verify_control_and_call_instr(
             pc,
             "local array operation requires its dedicated opcode",
         )),
-        Instr::LocalArray { op, args, .. } => check_arity(
-            func_idx,
-            pc,
-            op.arity(),
-            args.len(),
-            &format!("local array op {op:?}"),
-        ),
-        Instr::LayerOp { op, args, .. } => check_arity(
-            func_idx,
-            pc,
-            op.arity(),
-            args.len(),
-            &format!("layer op {op:?}"),
-        ),
+        Instr::LocalArray { op, args, .. } => {
+            arity(op.arity(), args.len(), &format!("local array op {op:?}"))
+        }
+        Instr::Arena { op, args, .. } => arity(op.arity(), args.len(), &format!("arena op {op:?}")),
+        Instr::LayerOp { op, args, .. } => {
+            arity(op.arity(), args.len(), &format!("layer op {op:?}"))
+        }
         Instr::Cli { op, args, .. } => check_arity(
             func_idx,
             pc,

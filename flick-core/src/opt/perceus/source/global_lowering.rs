@@ -71,6 +71,27 @@ impl Lower<'_> {
         }
     }
 
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::unused_self,
+            reason = "list_fuse context is native-only because flick-backend-support is gated off wasm32"
+        )
+    )]
+    fn maybe_fuse_list(&mut self, owner: &Name, expr: &Expr) -> Option<Expr> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.list_fuse
+                .as_mut()
+                .and_then(|ctx| ctx.fuse_expr(owner, expr))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (owner, expr);
+            None
+        }
+    }
+
     fn global(&mut self, name: &Name, span: Option<Span>) -> Result<(), LowerError> {
         if self.initializers.contains_key(name) {
             return Ok(());
@@ -105,6 +126,8 @@ impl Lower<'_> {
             .is_fallback_function(&name.module, &name.name);
         let value_result = match &item.kind {
             ItemKind::Value { dicts, body, .. } => {
+                let fused = self.maybe_fuse_list(name, body);
+                let body = fused.as_ref().unwrap_or(body);
                 if dicts.is_empty() {
                     if loops::contains_direct_unwrap(body) {
                         self.function_boundary(body, &Env::new(), &mut block, item.span)
@@ -121,9 +144,19 @@ impl Lower<'_> {
             }
             ItemKind::Foreign(value) => self.foreign(value, name, item.span, &mut block),
             ItemKind::Instance { info, methods } => {
+                let mut fused_methods: Option<Vec<(String, Expr)>> = None;
+                for (idx, (m_name, m_body)) in methods.iter().enumerate() {
+                    if let Some(rewritten) = self.maybe_fuse_list(name, m_body) {
+                        let list = fused_methods.get_or_insert_with(|| methods.clone());
+                        list[idx] = (m_name.clone(), rewritten);
+                    }
+                }
+                let methods = fused_methods.as_deref().unwrap_or(methods);
                 self.instance(info, methods, &[], &mut block, item.span)
             }
             ItemKind::Destructure { pattern, body, .. } => {
+                let fused = self.maybe_fuse_list(name, body);
+                let body = fused.as_ref().unwrap_or(body);
                 self.global_destructure(name, pattern, body, item.span, &mut block)
             }
             ItemKind::Constructor(_) | ItemKind::Service { .. } => {
@@ -355,10 +388,12 @@ fn record_block_op_spans(
 /// The host's environment and arguments are allocated afresh by their
 /// intrinsic in Flick's representation: a host result copy or shape
 /// conversion has nothing left to do.
+/// An intrinsic that builds its result, so its shape needs no adapter.
 fn fresh_result(kind: Intrinsic) -> bool {
     matches!(
         kind,
         Intrinsic::Host(HostPrimitive::Env | HostPrimitive::Vars | HostPrimitive::Args)
+            | Intrinsic::Arena(_)
     )
 }
 
@@ -368,6 +403,7 @@ fn writes(kind: Intrinsic) -> bool {
         kind,
         Intrinsic::PrintLine
             | Intrinsic::RefSet
+            | Intrinsic::Arena(ArenaIntrinsic::Write)
             | Intrinsic::Host(HostPrimitive::StderrLine | HostPrimitive::StdoutWrite)
     )
 }
@@ -382,6 +418,7 @@ pub(super) fn foreign_intrinsic_adapter_valid(value: &Foreign, kind: Intrinsic) 
             | Intrinsic::RefModify
             | Intrinsic::ArenaAlloc
             | Intrinsic::ArenaGet
+            | Intrinsic::Arena(_)
             | Intrinsic::ScopeRun
     );
     let callback = match kind {

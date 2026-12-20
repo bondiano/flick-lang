@@ -153,13 +153,14 @@ fn match_type_inner(
     }
 }
 
-/// An instance head names no `Live`, and under typing-by-use a qualifier on a
-/// purely non-runtime arrow carries no runtime use obligation: neither decides
-/// which instance applies for a repeated polymorphic head variable.
+/// An instance head names no `Live`, under typing-by-use a qualifier on a
+/// purely non-runtime arrow carries no runtime use obligation, and the two
+/// forms of a pure arrow are one type: none decides which instance applies
+/// for a repeated polymorphic head variable.
 fn same_but_live(bound: &Type, target: &Type) -> bool {
-    let b = strip_pure_fun_caps(&strip_live(bound));
-    let t = strip_pure_fun_caps(&strip_live(target));
-    (b != *bound || t != *target) && b == t
+    let b = strip_pure_fun_caps(&strip_live(bound)).with_canonical_pure_arrows();
+    let t = strip_pure_fun_caps(&strip_live(target)).with_canonical_pure_arrows();
+    b == t
 }
 
 fn is_pure_fun(ty: &Type) -> bool {

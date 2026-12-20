@@ -13,7 +13,7 @@ use super::error::{
 use super::host::HostRegistry;
 use super::signature::{collect_image_host_bindings, decompose_function_type};
 use super::value::EmbedValue;
-use crate::image::{LoadReport, VmImage};
+use crate::image::{HeapInventory, LoadReport, VmImage};
 use crate::reference::{HostMode, SuspendedSessionEval, list_pending_embed_host_tasks};
 use crate::sandbox::{CapabilitySet, ResourceLimits, SandboxConfig, verify_image_bytes};
 use crate::session::VmSession;
@@ -139,6 +139,20 @@ impl EmbeddedVm {
 
     /// Verifies, validates host-binding signatures, and links `image` into this VM.
     pub fn load_image(&mut self, image: &VmImage) -> Result<LoadReport, EmbedError> {
+        self.load(image, None)
+    }
+
+    /// [`Self::load_image`] for the export `entry`: the capabilities checked
+    /// are those `entry` reaches, not those of the image's `main`.
+    pub fn load_image_for_entry(
+        &mut self,
+        image: &VmImage,
+        entry: &Name,
+    ) -> Result<LoadReport, EmbedError> {
+        self.load(image, Some(entry))
+    }
+
+    fn load(&mut self, image: &VmImage, entry: Option<&Name>) -> Result<LoadReport, EmbedError> {
         if self.active_call.is_some() {
             return Err(EmbedError::HostError(
                 "cannot load an image while a call is in progress".to_owned(),
@@ -146,7 +160,11 @@ impl EmbeddedVm {
         }
         let host_bindings = collect_image_host_bindings(image, &self.session.modules);
         self.host_registry.validate_image_bindings(&host_bindings)?;
-        let report = self.session.load_image(image).map_err(EmbedError::from)?;
+        let report = match entry {
+            Some(entry) => self.session.load_image_for_entry(image, entry),
+            None => self.session.load_image(image),
+        }
+        .map_err(EmbedError::from)?;
         self.host_registry.add_required_bindings(host_bindings);
         Ok(report)
     }
@@ -224,6 +242,12 @@ impl EmbeddedVm {
             return_type: sig.return_type,
             returns_eff: sig.returns_eff,
         })
+    }
+
+    /// The live heap slots of this VM, by module.
+    #[must_use]
+    pub fn heap_inventory(&self) -> HeapInventory {
+        self.session.heap_inventory()
     }
 
     /// Abandons any active call, releases all persistent heap roots, and

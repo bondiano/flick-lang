@@ -12,6 +12,7 @@ import {
   runTests,
   testAfterAll,
   testAfterEach,
+  testAt,
   testBeforeAll,
   testBeforeEach,
   testEffect,
@@ -159,5 +160,49 @@ test("a hook out of its suite's time is interrupted, reported, and the run goes 
     ["M > after", "passed", undefined, undefined, undefined],
   ]);
   assert.deepEqual(log, ["after_all setup", "b", "after"]);
+});
+
+test("testAt reports declaration place on failed tests only on Effect, including suite cleanup failures", async () => {
+  const modules: Parameters<typeof runTests>[0] = [
+    [
+      "App.PlaceTest",
+      [
+        testAt("App.PlaceTest:10", testPure("passes", () => PASS)),
+        testSkip(testAt("App.PlaceTest:11", testPure("skipped", () => PASS))),
+        testAt("App.PlaceTest:12", testEffect("asserts", Effect.fail(assertionFailed("expected 5, got 4")))),
+        testGroup("cleanup", [
+          testAfterAll(Effect.die(new Error("release broke"))),
+          testAt("App.PlaceTest:14", testEffect("after_pass", Effect.void)),
+        ]),
+      ],
+    ],
+  ];
+  let rawJson = "";
+  let human = "";
+  const before = process.exitCode;
+  try {
+    await runTests(modules, { reporter: "json", seed: 7, write: (text) => void (rawJson += text) });
+    await runTests(modules, { reporter: "human", seed: 7, color: false, write: (text) => void (human += text) });
+  } finally {
+    process.exitCode = before;
+  }
+  const parsed: unknown = JSON.parse(rawJson);
+  assert.ok(isResults(parsed));
+  assert.equal("place" in (parsed.tests[0] ?? {}), false);
+  assert.equal("place" in (parsed.tests[3] ?? {}), false);
+  assert.equal(parsed.tests[1]?.place, "App.PlaceTest:12");
+  assert.equal(parsed.tests[2]?.place, "App.PlaceTest:14");
+  assert.ok(
+    rawJson.includes('"status":"failed","place":"App.PlaceTest:12","kind":"assertion"'),
+    rawJson,
+  );
+  assert.ok(
+    rawJson.includes('"status":"failed","place":"App.PlaceTest:14","kind":"cleanup"'),
+    rawJson,
+  );
+  assert.ok(human.includes("    App.PlaceTest:12\n    assertion: expected 5, got 4\n"), human);
+  assert.ok(human.includes("    App.PlaceTest:14\n    cleanup: "), human);
+  assert.equal(human.includes("App.PlaceTest:10"), false);
+  assert.equal(human.includes("App.PlaceTest:11"), false);
 });
 

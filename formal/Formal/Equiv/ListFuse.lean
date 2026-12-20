@@ -1,4 +1,5 @@
 import Formal.Equiv.ListFuse.Equiv
+import Formal.Equiv.ListFuse.Zip
 
 /-!
 # Contextual equivalence: fusing `List.map`, `List.filter`, and `List.fold_left`

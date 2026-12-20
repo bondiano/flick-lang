@@ -8,6 +8,7 @@
 //! Built from the syntax tree and the checker's [`Typing`](crate::types::Typing)
 //! by [`lower`]; printed for tests by [`print`].
 
+pub(crate) mod builtins;
 mod exports;
 pub mod identity;
 mod lower;

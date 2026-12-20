@@ -220,6 +220,11 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
       cases s
       dsimp only [stepFused, stepOpt, State.getIter, State.setIter, State.halt, actionWithFuel]
       repeat' (first | rfl | split)
+  | hamtGetBranch dst key map somePc nonePc fallbackPc =>
+      dsimp only [stepFused, stepOpt]
+      cases takeLocals fr [key, map] with
+      | none => cases s; rfl
+      | some p => cases dst <;> cases s <;> rfl
   | switchTag obj arms defaultPc =>
       dsimp only [stepFused, stepOpt]
       cases fr.getLocal obj with

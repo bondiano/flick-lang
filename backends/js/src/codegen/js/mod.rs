@@ -66,6 +66,8 @@ mod items_instance;
 mod kernel;
 mod labels;
 mod lift;
+#[cfg(feature = "release-opt")]
+mod list_get_match;
 mod literal;
 mod local_array;
 #[cfg(feature = "release-opt")]
@@ -303,6 +305,10 @@ struct Gen<'a, 'd> {
     /// Validated per-module ownership, loan, and exclusivity plan in release (`#1678`).
     #[cfg(feature = "release-opt")]
     ownership_plan: ModuleOwnershipPlan,
+    /// Active single-level `ControlLoop` frames emitting direct JS `break`/`continue`.
+    direct_loops: Vec<control::DirectLoopFrame>,
+    /// Nesting depth of emitted JS `switch` statements (which intercept unlabeled `break`).
+    switch_depth: usize,
 }
 
 impl Gen<'_, '_> {

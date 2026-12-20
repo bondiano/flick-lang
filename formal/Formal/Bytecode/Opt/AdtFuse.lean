@@ -196,6 +196,8 @@ theorem adtFuse_sim (bp : BProgram) : PassSim bp (optimizeAdtFuse bp) := by
                               cases cand with
                               | someFold _ _ _ _ _ _ =>
                                   dsimp only [AdtFuseSpec] at hspec; simp [hspec, AdtFuseCand.rest]
+                              | projDropFold _ _ _ _ _ _ =>
+                                  rcases hspec with ⟨hcode, _⟩; simp [hcode, AdtFuseCand.rest]
                               | noneFold _ _ _ _ _ =>
                                   dsimp only [AdtFuseSpec] at hspec; simp [hspec, AdtFuseCand.rest]
                               | boolFold _ _ _ _ _ =>
@@ -207,6 +209,9 @@ theorem adtFuse_sim (bp : BProgram) : PassSim bp (optimizeAdtFuse bp) := by
                               | someFold _ _ _ _ _ _ =>
                                   dsimp only [AdtFuseSpec] at hspec
                                   simp [optimizeAdtFuseFn, hcand, hspec]
+                              | projDropFold _ _ _ _ _ _ =>
+                                  rcases hspec with ⟨hcode, _⟩
+                                  simp [optimizeAdtFuseFn, hcand, hcode]
                               | noneFold _ _ _ _ _ =>
                                   dsimp only [AdtFuseSpec] at hspec
                                   simp [optimizeAdtFuseFn, hcand, hspec]

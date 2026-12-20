@@ -8,6 +8,20 @@ break programs.
 
 ### Language and libraries
 
+- **Budgeted arenas.** `Arena.make_in` reserves a byte budget from an
+  explicit `Arena.allocator` of a location (`Arena.managed_memory`,
+  `Arena.linear_memory`, `Arena.internal_ram` or `Arena.external_ram`).
+  `Arena.place` keeps a value in a slot and `Arena.buffer_in` builds a
+  mutable buffer of fixed-width scalars with `Arena.read`, `Arena.write` and
+  `Arena.copy_out`. Each request costs its padding, its payload and a
+  16-byte slot record on every target; a request that does not fit fails
+  with `Exhausted` and changes nothing. Requests, reads and writes need
+  `State`, as `Ref.set` does. The VM, JavaScript and Go allocate in
+  managed memory. A build for JavaScript or Go refuses another location
+  with `FLICK-T133` at its witness, the VM refuses it at run time with
+  `Unsupported`, and direct Wasm refuses arenas with `FLICK-P012`. The IR
+  moves to 0.31.0 for the new arena intrinsics, so backend components built
+  for 0.30.0 are refused.
 - **Provider lists.** `[lint] provider-lists` (`FLICK-T141`, an error by
   default) reports a `provide` block whose body is only another `provide`
   block. Its safe fix writes the providers as one list,
@@ -36,6 +50,12 @@ break programs.
   that finds an object damaged moves it to `cas/v1/quarantine`, where it is
   kept for a week, and fails with `FLICK-P012`, which now says to build again
   with `--store`.
+- **Pinned code by hash.** `flick build --target vm --store` also pins each
+  value an entry's module exports that has closed code and prints its
+  `<group>:<member>` reference. `flick run --target vm --store <dir> --code
+  <ref> -- <args>` loads that code into a fresh VM from the store alone and
+  calls it with Flick literals, after its whole closure resolves and the image
+  keeps the contract its program pins; an old reference keeps its old code.
 - **Remote content store.** `FLICK_STORE_REMOTE_POLICY` names an operator's
   JSON file with an HTTPS `endpoint`, a `namespace`, the object kinds to
   `upload` (none by default) and an optional `token_env`. Pinned VM programs

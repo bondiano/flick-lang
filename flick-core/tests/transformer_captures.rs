@@ -493,7 +493,7 @@ fn a_task_that_reads_a_cell_uses_nothing_it_holds() {
         let source = format!(
             r"module App.RefCapacity exposing (..)
 import Ref
-unsafe : forall c a. a^c -> a^{{}} ->{{}} (Eff none none Unit)^{{}}
+unsafe : forall c a. a^c -> a^{{}} ->{{State}} (Eff {{State}} none Unit)^{{}}
 let unsafe full empty =
   let ref = Ref.make empty
   {alias}Ref.set {receiver} full

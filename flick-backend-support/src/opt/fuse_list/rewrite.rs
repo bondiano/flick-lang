@@ -1,13 +1,15 @@
 //! Preparing fused `List` combinator segments and re-wrapping unfused steps.
 
-use super::recognize::{Function2, is_named_lang, some_ctor};
+use super::recognize::{is_named_lang, some_ctor};
 use super::rewrite_driver::{
     DriverCtx, emit_gen_driver, emit_other_driver, emit_range_driver, init_done_var,
 };
+use super::zip::{StepFn1, StepFn2, has_pair_lambda1, rewrap_zip, rewrap_zip_with};
+use super::zip_emit::{emit_zip_driver, emit_zip_with_driver};
 use super::{Producer, Step, StepKind};
 use crate::Known;
 use crate::ir::{Constructor, Expr, ExprKind, IrType, Lang, Lit, Pat, Span, Stage, Stmt, TypeRef};
-use crate::opt::fuse::{Function, fresh_name, yields};
+use crate::opt::fuse::{fresh_name, yields};
 
 pub(super) struct ChainTypes {
     pub(super) int: Option<TypeRef>,
@@ -65,10 +67,10 @@ impl ChainTypes {
 }
 
 pub(super) enum PreparedStep {
-    Map(Function),
-    Filter(Function),
+    Map(StepFn1),
+    Filter(StepFn1),
     FilterMap {
-        func: Function,
+        func: StepFn1,
         some_con: Constructor,
         out_elem_ty: Option<TypeRef>,
     },
@@ -76,7 +78,7 @@ pub(super) enum PreparedStep {
         rem_var: String,
     },
     FoldLeft {
-        func: Function2,
+        func: StepFn2,
         acc_var: String,
         acc_ty: Option<TypeRef>,
     },
@@ -89,15 +91,15 @@ pub(super) enum PreparedStep {
         add_method: Option<Expr>,
     },
     All {
-        pred: Function,
+        pred: StepFn1,
         acc_var: String,
     },
     Any {
-        pred: Function,
+        pred: StepFn1,
         acc_var: String,
     },
     CountBy {
-        pred: Function,
+        pred: StepFn1,
         count_var: String,
     },
 }
@@ -133,6 +135,8 @@ pub(super) fn wrap_unfused_step(prod: Producer, step: &Step, lang: &Known<'_>) -
                 step.span,
             )
         }
+        Producer::Zip(z) => rewrap_zip(*z, lang),
+        Producer::ZipWith(zw) => rewrap_zip_with(*zw, lang),
         Producer::Gen(g) | Producer::Other(g) => g,
     };
     let s = Step {
@@ -297,110 +301,114 @@ fn prepare_sum_step(
     }
 }
 
+fn push_state_var(
+    st: &mut PrepState,
+    fresh: &mut usize,
+    ty: Option<TypeRef>,
+    value: Expr,
+    is_result: bool,
+) -> String {
+    let var = fresh_name(fresh);
+    st.state_vars.push(Stmt::Var {
+        name: var.clone(),
+        ty: ty.clone(),
+        value,
+    });
+    if is_result {
+        st.result_var = Some((var.clone(), ty));
+    }
+    var
+}
+
 fn prepare_step(
     mut step: Step,
     inline_ok: bool,
+    allow_pair: bool,
     fresh: &mut usize,
     lang: &Known<'_>,
     tys: &ChainTypes,
     st: &mut PrepState,
 ) -> PreparedStep {
+    let mut fn1 = |arg| StepFn1::of(arg, inline_ok, allow_pair, fresh, &mut st.pre_stmts);
     match step.kind {
-        StepKind::Map => {
-            let f = step.args.remove(0);
-            PreparedStep::Map(Function::of(f, inline_ok, fresh, &mut st.pre_stmts))
-        }
-        StepKind::Filter => {
-            let p = step.args.remove(0);
-            PreparedStep::Filter(Function::of(p, inline_ok, fresh, &mut st.pre_stmts))
-        }
-        StepKind::FilterMap => {
-            let f = step.args.remove(0);
-            let some_con = some_ctor(lang, step.elem_out_ty.as_ref()).expect("checked");
-            PreparedStep::FilterMap {
-                func: Function::of(f, inline_ok, fresh, &mut st.pre_stmts),
-                some_con,
-                out_elem_ty: step.elem_out_ty.clone(),
-            }
-        }
+        StepKind::Map => PreparedStep::Map(fn1(step.args.remove(0))),
+        StepKind::Filter => PreparedStep::Filter(fn1(step.args.remove(0))),
+        StepKind::FilterMap => PreparedStep::FilterMap {
+            func: fn1(step.args.remove(0)),
+            some_con: some_ctor(lang, step.elem_out_ty.as_ref()).expect("checked"),
+            out_elem_ty: step.elem_out_ty.clone(),
+        },
         StepKind::Take => {
             st.has_short_circuit = true;
             let n_expr = hoist_non_atom(step.args.remove(0), fresh, &mut st.pre_stmts);
-            let rem_var = fresh_name(fresh);
-            st.state_vars.push(Stmt::Var {
-                name: rem_var.clone(),
-                ty: tys.int.clone(),
-                value: n_expr,
-            });
+            let rem_var = push_state_var(st, fresh, tys.int.clone(), n_expr, false);
             st.rem_vars.push(rem_var.clone());
             PreparedStep::Take { rem_var }
         }
         StepKind::FoldLeft => {
             let f = step.args.remove(0);
             let init = step.args.remove(0);
-            let func = Function2::of(f, inline_ok, fresh, &mut st.pre_stmts);
+            let func = StepFn2::of(f, inline_ok, allow_pair, fresh, &mut st.pre_stmts);
             let init_ty = step.out_ty.clone().or_else(|| init.ty.clone());
             let init_val = hoist_non_atom(init, fresh, &mut st.pre_stmts);
-            let acc_var = fresh_name(fresh);
-            st.state_vars.push(Stmt::Var {
-                name: acc_var.clone(),
-                ty: init_ty.clone(),
-                value: init_val,
-            });
-            st.result_var = Some((acc_var.clone(), init_ty.clone()));
+            let acc_var = push_state_var(st, fresh, init_ty.clone(), init_val, true);
             PreparedStep::FoldLeft {
                 func,
                 acc_var,
                 acc_ty: init_ty,
             }
         }
-        StepKind::Length => {
-            let count_var = fresh_name(fresh);
-            st.state_vars.push(Stmt::Var {
-                name: count_var.clone(),
-                ty: tys.int.clone(),
-                value: tys.int_expr(0, step.span),
-            });
-            st.result_var = Some((count_var.clone(), tys.int.clone()));
-            PreparedStep::Length { count_var }
-        }
+        StepKind::Length => PreparedStep::Length {
+            count_var: push_state_var(st, fresh, tys.int.clone(), tys.int_expr(0, step.span), true),
+        },
         StepKind::Sum => prepare_sum_step(step, fresh, lang, tys, st),
         StepKind::All => {
             st.has_short_circuit = true;
-            let pred = Function::of(step.args.remove(0), inline_ok, fresh, &mut st.pre_stmts);
-            let acc_var = fresh_name(fresh);
-            st.state_vars.push(Stmt::Var {
-                name: acc_var.clone(),
-                ty: tys.bool_ty.clone(),
-                value: tys.bool_expr(true, step.span),
-            });
-            st.result_var = Some((acc_var.clone(), tys.bool_ty.clone()));
+            let pred = fn1(step.args.remove(0));
+            let acc_var = push_state_var(
+                st,
+                fresh,
+                tys.bool_ty.clone(),
+                tys.bool_expr(true, step.span),
+                true,
+            );
             PreparedStep::All { pred, acc_var }
         }
         StepKind::Any => {
             st.has_short_circuit = true;
-            let pred = Function::of(step.args.remove(0), inline_ok, fresh, &mut st.pre_stmts);
-            let acc_var = fresh_name(fresh);
-            st.state_vars.push(Stmt::Var {
-                name: acc_var.clone(),
-                ty: tys.bool_ty.clone(),
-                value: tys.bool_expr(false, step.span),
-            });
-            st.result_var = Some((acc_var.clone(), tys.bool_ty.clone()));
+            let pred = fn1(step.args.remove(0));
+            let acc_var = push_state_var(
+                st,
+                fresh,
+                tys.bool_ty.clone(),
+                tys.bool_expr(false, step.span),
+                true,
+            );
             PreparedStep::Any { pred, acc_var }
         }
         StepKind::CountBy => {
-            let pred = Function::of(step.args.remove(0), inline_ok, fresh, &mut st.pre_stmts);
-            let count_var = fresh_name(fresh);
-            st.state_vars.push(Stmt::Var {
-                name: count_var.clone(),
-                ty: tys.int.clone(),
-                value: tys.int_expr(0, step.span),
-            });
-            st.result_var = Some((count_var.clone(), tys.int.clone()));
+            let pred = fn1(step.args.remove(0));
+            let count_var =
+                push_state_var(st, fresh, tys.int.clone(), tys.int_expr(0, step.span), true);
             PreparedStep::CountBy { pred, count_var }
         }
     }
+}
+
+fn pair_step_flags(is_zip: bool, steps: &[Step]) -> Vec<bool> {
+    let mut flags = Vec::with_capacity(steps.len());
+    let mut in_pair = is_zip;
+    for step in steps {
+        flags.push(in_pair);
+        if in_pair {
+            in_pair = match step.kind {
+                StepKind::Take => true,
+                StepKind::Filter => has_pair_lambda1(&step.args[0]),
+                _ => false,
+            };
+        }
+    }
+    flags
 }
 
 pub(super) fn emit_fused_segment(
@@ -419,6 +427,7 @@ pub(super) fn emit_fused_segment(
         }
         _ => true,
     };
+    let pair_flags = pair_step_flags(matches!(producer, Producer::Zip(_)), &steps);
 
     let mut st = PrepState {
         pre_stmts: Vec::new(),
@@ -429,8 +438,11 @@ pub(super) fn emit_fused_segment(
     };
     let mut prepared: Vec<PreparedStep> = steps
         .into_iter()
+        .zip(pair_flags)
         .rev()
-        .map(|step| prepare_step(step, inline_ok, fresh, lang, &tys, &mut st))
+        .map(|(step, allow_pair)| {
+            prepare_step(step, inline_ok, allow_pair, fresh, lang, &tys, &mut st)
+        })
         .collect();
     prepared.reverse();
 
@@ -451,6 +463,8 @@ pub(super) fn emit_fused_segment(
         Producer::Range { start, until } => {
             emit_range_driver(*start, *until, &ctx, fresh, &mut st.pre_stmts)
         }
+        Producer::Zip(z) => emit_zip_driver(*z, &ctx, fresh, &mut st.pre_stmts),
+        Producer::ZipWith(zw) => emit_zip_with_driver(*zw, &ctx, fresh, &mut st.pre_stmts),
         Producer::Other(src) => emit_other_driver(src, &ctx, fresh, &mut st.pre_stmts),
         Producer::Gen(gen_expr) => emit_gen_driver(gen_expr, &ctx, fresh),
     };
