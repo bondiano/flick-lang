@@ -133,3 +133,151 @@ pub struct TryCallOp {
     pub sel_captures: Vec<usize>,
     pub hit_pc: usize,
 }
+
+/// Checked string-indexing variant lowered into `Instr::StringCharCodeAtBranch`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub enum StringReadKind {
+    /// `String.char_code_at`: non-negative UTF-16 code unit (`Int`).
+    #[default]
+    CharCodeAt,
+    /// `String.code_point_at`: non-negative Unicode scalar/surrogate code point (`Int`).
+    CodePointAt,
+    /// `String.char_at`: non-negative single UTF-16 code-unit `String`.
+    CharAt,
+    /// `String.at`: signed (negative-from-end) single UTF-16 code-unit `String`.
+    At,
+}
+
+impl StringReadKind {
+    #[must_use]
+    pub const fn fusion_tag(self) -> &'static str {
+        match self {
+            Self::CharCodeAt => "str-char-code-at",
+            Self::CodePointAt => "str-code-point-at",
+            Self::CharAt => "str-char-at",
+            Self::At => "str-at",
+        }
+    }
+}
+
+/// Toggleable Engine bytecode preparation passes (`#981`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct PrepareOpts {
+    pub fuse: bool,
+    pub closed_dict_pool: bool,
+    pub closure_spec: bool,
+    pub short_apply: bool,
+    pub owned_proj: bool,
+    pub scalar_handlers: bool,
+    pub try_unit_arm: bool,
+    pub direct_calls: bool,
+    pub scalarize_calls: bool,
+    pub join_calls: bool,
+    pub adt_fuse: bool,
+    pub list_get_fuse: bool,
+    pub seq_next_fuse: bool,
+    pub dict_spec: bool,
+    pub match_unpack: bool,
+    pub hamt_get_fuse: bool,
+    pub switch_tag: bool,
+    pub tagged_sum_returns: bool,
+}
+
+impl Default for PrepareOpts {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl PrepareOpts {
+    /// Enables intra-block fusion and all bytecode preparation optimizations.
+    #[must_use]
+    pub const fn all() -> Self {
+        Self {
+            fuse: true,
+            closed_dict_pool: true,
+            closure_spec: true,
+            short_apply: true,
+            owned_proj: true,
+            scalar_handlers: true,
+            try_unit_arm: true,
+            direct_calls: true,
+            scalarize_calls: true,
+            join_calls: true,
+            adt_fuse: true,
+            list_get_fuse: true,
+            seq_next_fuse: true,
+            dict_spec: true,
+            match_unpack: true,
+            hamt_get_fuse: true,
+            switch_tag: true,
+            tagged_sum_returns: true,
+        }
+    }
+
+    /// Disables fusion and all bytecode preparation passes (`prepare_base`).
+    #[must_use]
+    pub const fn base() -> Self {
+        Self {
+            fuse: false,
+            closed_dict_pool: false,
+            closure_spec: false,
+            short_apply: false,
+            owned_proj: false,
+            scalar_handlers: false,
+            try_unit_arm: false,
+            direct_calls: false,
+            scalarize_calls: false,
+            join_calls: false,
+            adt_fuse: false,
+            list_get_fuse: false,
+            seq_next_fuse: false,
+            dict_spec: false,
+            match_unpack: false,
+            hamt_get_fuse: false,
+            switch_tag: false,
+            tagged_sum_returns: false,
+        }
+    }
+
+    /// Enables baseline intra-block fusion only, with all `#981` passes off.
+    #[must_use]
+    pub const fn fused_only() -> Self {
+        Self {
+            fuse: true,
+            ..Self::base()
+        }
+    }
+}
+
+/// Summary statistics for a prepared Engine bytecode image.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PreparedStats {
+    pub functions: usize,
+    pub instructions: usize,
+    pub fused_compute: usize,
+    pub fused_compare_branch: usize,
+    pub fused_update_cell: usize,
+    pub fused_match_flag: usize,
+    pub fused_tail_calls: usize,
+    pub dict_pool: usize,
+    pub load_pool: usize,
+    pub closure_spec: usize,
+    pub spec_functions: usize,
+    pub guard_inlined: usize,
+    pub unpack_owned: usize,
+    pub perform_scalar: usize,
+    pub try_call: usize,
+    pub perform_unit_memo: usize,
+    pub call_direct: usize,
+    pub tail_call_direct: usize,
+    pub return_multi: usize,
+    pub list_get_branch: usize,
+    pub string_char_code_at_branch: usize,
+    pub compare_ord_branch: usize,
+    pub seq_next_branch: usize,
+    pub hamt_get_branch: usize,
+    pub switch_tag: usize,
+}

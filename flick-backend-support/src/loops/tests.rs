@@ -159,6 +159,146 @@ fn multi_level_continue_clears_intervening_loop_but_retains_target_flag() {
     );
 }
 
+fn find_control_loop_body<'a>(e: &'a Expr, target_id: &str) -> Option<&'a Expr> {
+    if let ExprKind::ControlLoop { id, body, .. } = &e.kind
+        && id == target_id
+    {
+        return Some(body);
+    }
+    let mut found = None;
+    e.each_child(&mut |c| {
+        if found.is_none() {
+            found = find_control_loop_body(c, target_id);
+        }
+    });
+    found
+}
+
+#[test]
+fn direct_loop_accepts_structured_exits_and_rejects_expr_and_condition_exits() {
+    let span = Span::new(FileId::new(0), 0, 0);
+    let unit_break = Expr::new(
+        ExprKind::LoopExit {
+            id: "$loop".into(),
+            value: Some(Box::new(unit(span))),
+        },
+        span,
+    );
+    let cont = Expr::new(
+        ExprKind::LoopExit {
+            id: "$loop".into(),
+            value: None,
+        },
+        span,
+    );
+    let val_break = Expr::new(
+        ExprKind::LoopExit {
+            id: "$loop".into(),
+            value: Some(Box::new(Expr::new(ExprKind::Lit(Lit::Int(42)), span))),
+        },
+        span,
+    );
+
+    let body = Expr::new(
+        ExprKind::Block(
+            vec![Stmt::Expr(Expr::new(
+                ExprKind::If(
+                    Box::new(boolean(true, span)),
+                    Box::new(unit_break.clone()),
+                    Box::new(cont),
+                ),
+                span,
+            ))],
+            Box::new(unit(span)),
+        ),
+        span,
+    );
+    assert_eq!(
+        direct_loop("$loop", None, &body, false),
+        Some(DirectLoop {
+            has_value_break: false
+        })
+    );
+    assert_eq!(
+        direct_loop("$loop", Some(&boolean(true, span)), &body, false),
+        Some(DirectLoop {
+            has_value_break: false
+        })
+    );
+    assert_eq!(direct_loop("$loop", None, &body, true), None);
+    assert_eq!(
+        direct_loop("$loop", None, &val_break, false),
+        Some(DirectLoop {
+            has_value_break: true
+        })
+    );
+    assert_eq!(
+        direct_loop("$loop", Some(&boolean(true, span)), &val_break, false),
+        None
+    );
+
+    let expr_pos = Expr::new(
+        ExprKind::Block(
+            vec![Stmt::let_bind(Pat::Bind("x".into()), val_break)],
+            Box::new(unit(span)),
+        ),
+        span,
+    );
+    assert_eq!(direct_loop("$loop", None, &expr_pos, false), None);
+    assert_eq!(
+        direct_loop("$loop", Some(&unit_break), &unit(span), false),
+        None
+    );
+}
+
+#[test]
+fn direct_loop_handles_nested_single_level_and_rejects_multi_level_exits() {
+    let span = Span::new(FileId::new(0), 0, 0);
+    let inner_only = Expr::new(
+        ExprKind::ControlLoop {
+            id: "$inner".into(),
+            condition: None,
+            body: Box::new(Expr::new(
+                ExprKind::LoopExit {
+                    id: "$inner".into(),
+                    value: Some(Box::new(unit(span))),
+                },
+                span,
+            )),
+            iterable: false,
+        },
+        span,
+    );
+    assert_eq!(
+        direct_loop("$loop", None, &inner_only, false),
+        Some(DirectLoop {
+            has_value_break: false
+        })
+    );
+
+    let outer_break = Expr::new(
+        ExprKind::LoopExit {
+            id: "$loop".into(),
+            value: Some(Box::new(unit(span))),
+        },
+        span,
+    );
+    let multi = Expr::new(
+        ExprKind::ControlLoop {
+            id: "$inner".into(),
+            condition: None,
+            body: Box::new(outer_break),
+            iterable: false,
+        },
+        span,
+    );
+    assert_eq!(direct_loop("$loop", None, &multi, false), None);
+    let known = Known::of(&[]);
+    let lowered_outer = lower(&known, "$loop", None, &multi, false, span);
+    let inner_after = find_control_loop_body(&lowered_outer, "$inner").expect("inner retained");
+    assert_eq!(direct_loop("$inner", None, inner_after, false), None);
+}
+
 #[test]
 fn break_value_can_exit_an_outer_loop_before_the_inner_break() {
     fn has_outer_exit(e: &Expr) -> bool {

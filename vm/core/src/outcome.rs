@@ -46,6 +46,7 @@ pub struct ExecutionReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestCaseResult {
     pub name: String,
+    pub place: Option<String>,
     pub passed: bool,
     pub skipped: bool,
     pub message: Option<String>,

@@ -374,6 +374,17 @@ def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr
           .pure .op_seq_next
             ({ sBase with heap := sBase.heap.dropVal dropFuelConst v }.halt (.fault .typeError))
       | none => .pure .op_seq_next (sBase.halt (.fault .invalidLocal))
+  | .hamtGetBranch dst key map somePc _nonePc _fallbackPc =>
+      match takeLocals f [key, map] with
+      | none => .pure .intrinsic_pure ({ s with frames := f :: rest }.halt (.fault .invalidLocal))
+      | some (vs, f1) =>
+          let h1 := s.heap.dropVals dropFuelConst vs
+          let (h2, res) := h1.alloc (.tagged 0 1 [.bool true] none)
+          let h3 := h2.dropVal dropFuelConst res
+          let f2 := match dst with
+            | some d => (jump f1 somePc).setLocal d .unit
+            | none => jump f1 somePc
+          .pure .intrinsic_pure { s with heap := h3, frames := f2 :: rest }
   | .switchTag obj arms defaultPc =>
       match f.getLocal obj with
       | some _ =>

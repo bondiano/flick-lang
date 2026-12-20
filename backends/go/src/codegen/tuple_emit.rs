@@ -16,7 +16,7 @@ use super::slot_ops::{
     tuple_slot_box_expr, tuple_slot_cmp_expr, tuple_slot_eq_expr, tuple_slot_equal_with_expr,
     tuple_slot_hash_expr, tuple_slot_show_expr, tuple_slot_unbox_expr,
 };
-use super::tuple::{OrdCon, TupleShape, ord_con_of};
+use super::tuple::{OrdCon, TupleShape, TupleSlot, ord_con_of};
 use crate::inline::uses_package_ident;
 
 /// Emits `tuple_types.go` declaring every reached concrete tuple value struct.
@@ -208,8 +208,7 @@ impl<'a> Gen<'a> {
         };
         self.register_tuple(&shape);
         let exprs: Vec<&Expr> = items.iter().collect();
-        let wants: Vec<Option<GoType>> =
-            shape.fields.iter().map(|s| Some(s.to_go_type())).collect();
+        let wants: Vec<Option<GoType>> = shape.fields.iter().map(TupleSlot::to_go_type).collect();
         let go = self.ordered_into(&exprs, &wants);
         let ty = a.alloc_str(&shape.go_type());
         let fields = go

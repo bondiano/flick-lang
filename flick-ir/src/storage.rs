@@ -3,9 +3,11 @@
 //! interning preserve both the owner and every slot mode through polymorphic calls.
 
 mod evidence;
+mod locations;
 mod requirements;
 
 pub use evidence::*;
+pub use locations::ARENA_MODULE;
 
 use serde::{Deserialize, Serialize};
 

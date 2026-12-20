@@ -19,8 +19,9 @@ use super::tuple::is_ordering_type;
 /// Maximum number of constructors supported by a `uint8` discriminant.
 const MAX_ADT_VARIANTS: usize = 255;
 
-/// Maximum estimated 64-bit Go struct size (in bytes) for passing an ADT by value.
-const MAX_ADT_BYTES: usize = 64;
+/// Maximum estimated 64-bit Go struct size (in bytes) for passing an ADT by value;
+/// larger non-recursive closed ADTs promote to `AdtRepr::PtrTagged`.
+const MAX_ADT_BYTES: usize = 128;
 
 fn check_template<'a>(
     lang: &Known,
@@ -38,7 +39,7 @@ fn check_template<'a>(
     }
     let is_result = lang.is(Lang::Result, module, name);
     let info = decls.get(&(module, name))?;
-    if !is_result && !own::is_owned_adt_type(info.own, module, name) {
+    if !is_result && (info.native_repr || !own::is_owned_adt_type(info.own, module, name)) {
         return None;
     }
     let decl = info.decl;
@@ -64,7 +65,13 @@ fn check_template<'a>(
 
 /// Checks whether `(start_mod, start_name)` reaches itself through constructor
 /// field types in `decls` (direct or mutual recursion across modules).
-fn is_recursive_decl(decls: &TypeDecls, start_mod: &str, start_name: &str) -> bool {
+pub(super) fn is_recursive_decl(decls: &TypeDecls, start_mod: &str, start_name: &str) -> bool {
+    decls.cached_is_recursive(start_mod, start_name, || {
+        is_recursive_decl_uncached(decls, start_mod, start_name)
+    })
+}
+
+fn is_recursive_decl_uncached(decls: &TypeDecls, start_mod: &str, start_name: &str) -> bool {
     fn walk_type(
         decls: &TypeDecls<'_>,
         ty: &IrType,
@@ -251,10 +258,22 @@ impl AdtShape {
         ty: Option<&IrType>,
         depth: usize,
     ) -> Option<AdtShape> {
+        let raw_ty = ty?;
+        decls.cached_adt(raw_ty, depth, || {
+            Self::of_depth_uncached(lang, decls, raw_ty, depth)
+        })
+    }
+
+    fn of_depth_uncached(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: &IrType,
+        depth: usize,
+    ) -> Option<AdtShape> {
         if depth > MAX_LAYOUT_DEPTH {
             return None;
         }
-        let unfolded = unfold_head(decls, ty?).ok()?;
+        let unfolded = unfold_head(decls, ty).ok()?;
         let IrType::Named { module, name, args } = &*unfolded else {
             return None;
         };
@@ -270,24 +289,24 @@ impl AdtShape {
         }
 
         if !is_recursive {
-            return Self::build_variants(
-                lang,
-                decls,
-                module,
-                name,
-                decl,
-                package,
-                is_result,
-                &AdtRepr::Value,
-                args,
-                depth,
-            )
-            .map(|(variants, slots)| AdtShape {
+            let (variants, slots) = Self::build_variants(
+                lang, decls, module, name, decl, package, is_result, args, depth,
+            )?;
+            let has_disc = variants.len() > 1;
+            let (size, _) = struct_size_align(&slots, has_disc);
+            let repr = if size <= MAX_ADT_BYTES {
+                AdtRepr::Value
+            } else {
+                AdtRepr::PtrTagged {
+                    type_hash: concrete_type_hash(decls, module, name, args),
+                }
+            };
+            return Some(AdtShape {
                 module: module.clone(),
                 name: name.clone(),
                 parameterized: !decl.params.is_empty(),
                 is_result,
-                repr: AdtRepr::Value,
+                repr,
                 variants,
                 slots,
                 group: None,
@@ -314,7 +333,6 @@ impl AdtShape {
         decl: &TypeDecl,
         package: Option<&str>,
         is_result: bool,
-        repr: &AdtRepr,
         args: &[TypeRef],
         depth: usize,
     ) -> Option<(Vec<AdtVariant>, Vec<AdtSlot>)> {
@@ -342,12 +360,7 @@ impl AdtShape {
             raw_variants.push((ctor.name.clone(), tag, field_slots));
         }
 
-        let is_pointer = !matches!(repr, AdtRepr::Value);
-        let has_disc = match repr {
-            AdtRepr::Value | AdtRepr::PtrTagged { .. } => raw_variants.len() > 1,
-            AdtRepr::PtrNil { .. } => false,
-        };
-        let slots = pool_adt_slots(&raw_variants, is_pointer, has_disc)?;
+        let slots = pool_adt_slots(&raw_variants);
 
         let mut variants = Vec::with_capacity(raw_variants.len());
         for (vname, tag, fslots) in raw_variants {
@@ -378,11 +391,7 @@ impl AdtShape {
     }
 }
 
-fn pool_adt_slots(
-    raw_variants: &[(String, String, Vec<AdtSlot>)],
-    is_pointer: bool,
-    has_discriminant: bool,
-) -> Option<Vec<AdtSlot>> {
+fn pool_adt_slots(raw_variants: &[(String, String, Vec<AdtSlot>)]) -> Vec<AdtSlot> {
     let mut max_counts: BTreeMap<AdtSlot, usize> = BTreeMap::new();
     for (_, _, fslots) in raw_variants {
         let mut per_variant: BTreeMap<AdtSlot, usize> = BTreeMap::new();
@@ -403,8 +412,7 @@ fn pool_adt_slots(
         }
     }
     slots.sort_by(|a, b| a.layout_rank().cmp(&b.layout_rank()).then_with(|| a.cmp(b)));
-    let (size, _) = struct_size_align(&slots, has_discriminant);
-    (is_pointer || size <= MAX_ADT_BYTES).then_some(slots)
+    slots
 }
 
 impl<'a> Gen<'a> {

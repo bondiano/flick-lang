@@ -1,4 +1,4 @@
-import Formal.Bytecode.Opt.AdtFuse.Preservation
+import Formal.Bytecode.Opt.AdtFuse.ProjDrop
 
 /-!
 # Entry Macro-Step Lemma for Fused `Option` Combinator Chains (`#2115`)
@@ -46,6 +46,8 @@ theorem adtFuse_entry_macro {bp : BProgram}
   obtain ⟨hspec, _⟩ := adtFuseCandidate_spec hcand
 
   cases cand with
+  | projDropFold _ _ _ _ _ _ =>
+      exact adtFuse_entry_macro_projDrop hcan hs hrest_s hnt hm hfr hpc hfn hcand
   | someFold a0 v0 opt tag dst restCode =>
       dsimp only [AdtFuseSpec] at hspec
       have hins0 : bp.instrAt code 0 = some (.literal a0 v0) := by

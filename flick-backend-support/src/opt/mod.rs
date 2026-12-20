@@ -41,7 +41,7 @@ mod eta;
 pub mod eval;
 mod fold;
 mod fuse;
-mod fuse_list;
+pub mod fuse_list;
 mod inline;
 mod known;
 mod lazy;

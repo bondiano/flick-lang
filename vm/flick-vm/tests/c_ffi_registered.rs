@@ -19,25 +19,25 @@ const BINDINGS: &str = r#"module App.Main exposing (main)
 import Host
 import Platform
 
-sample_on : FuncRef (Int -> Int) ->{} Unit
+sample_on : FuncRef (Int -> Int) ->{IO} Unit
 foreign sample_on from "./flick_test_ffi_sample" "sample_on"
   keep 0
 
-sample_on_scoped : FuncRef (Int -> Int) ->{} Unit
+sample_on_scoped : FuncRef (Int -> Int) ->{IO} Unit
 foreign sample_on_scoped from "./flick_test_ffi_sample" "sample_on"
 
-sample_fire : Int ->{} Int
+sample_fire : Int ->{IO} Int
 foreign sample_fire from "./flick_test_ffi_sample" "sample_fire"
 
-sample_off : FuncRef (Int -> Int) ->{} Unit
+sample_off : FuncRef (Int -> Int) ->{IO} Unit
 foreign sample_off from "./flick_test_ffi_sample" "sample_off"
   release 0
 
-sample_off_forgetful : FuncRef (Int -> Int) ->{} Unit
+sample_off_forgetful : FuncRef (Int -> Int) ->{IO} Unit
 foreign sample_off_forgetful from "./flick_test_ffi_sample" "sample_off_forgetful"
   release 0
 
-sample_reset : Unit ->{} Unit
+sample_reset : Unit ->{IO} Unit
 foreign sample_reset from "./flick_test_ffi_sample" "sample_reset"
 
 step : Int -> Int
@@ -50,7 +50,7 @@ fn a_kept_callback_runs_until_it_is_released_on_every_tier() {
     let _c = lock_c_state();
     let lowered = compile_sample_source(&format!(
         r"{BINDINGS}
-main : Unit ->{{}} Int
+main : Unit ->{{IO}} Int
 let main () =
   let _ = sample_reset ()
   let idle = sample_fire 1 == -1
@@ -96,7 +96,7 @@ fn assert_fails_before_user_code_continues(main: &str, expected: &[&str]) {
 fn a_call_after_release_fails_naming_both_bindings() {
     let _c = lock_c_state();
     assert_fails_before_user_code_continues(
-        r#"main : Unit ->{Host.Console} Int
+        r#"main : Unit ->{IO, Host.Console} Int
 let main () =
   let _ = sample_reset ()
   let _ = sample_on step
@@ -117,7 +117,7 @@ let main () =
 fn a_call_after_a_call_scoped_callback_returned_fails_naming_its_binding() {
     let _c = lock_c_state();
     assert_fails_before_user_code_continues(
-        r#"main : Unit ->{Host.Console} Int
+        r#"main : Unit ->{IO, Host.Console} Int
 let main () =
   let _ = sample_reset ()
   let _ = sample_on_scoped step
@@ -144,11 +144,11 @@ fn a_wrong_keep_or_release_fails_before_main_naming_its_binding() {
     ] {
         let lowered = compile_sample_source(&format!(
             r#"{BINDINGS}
-sample_bad : FuncRef (Int -> Int) -> Int ->{{}} Unit
+sample_bad : FuncRef (Int -> Int) -> Int ->{{IO}} Unit
 foreign sample_bad from "./flick_test_ffi_sample" "sample_on"
   {word}
 
-main : Unit ->{{}} Int
+main : Unit ->{{IO}} Int
 let main () =
   let _ = sample_bad step 1
   0

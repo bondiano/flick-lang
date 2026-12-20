@@ -15,6 +15,7 @@ use flick_core::ir::Lit;
 use flick_core::ir::memory::{self, CellLayout, Local, ValueRep};
 use regex_automata::meta::Regex;
 
+use crate::arena_block::ArenaBlock;
 use crate::causes::{self, CauseToken, DefectSpec};
 use crate::cli_data::{CliMultiplicity, CliSpec};
 use crate::dict_labels::DictLabelId;
@@ -488,6 +489,7 @@ include!("heap/allocation.rs");
 include!("heap/strings.rs");
 include!("heap/aggregates.rs");
 include!("heap/ownership.rs");
+include!("heap/arena_blocks.rs");
 include!("heap/reuse.rs");
 include!("heap/list_append.rs");
 include!("heap/image_support.rs");

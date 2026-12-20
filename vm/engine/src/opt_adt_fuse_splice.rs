@@ -24,9 +24,23 @@ const MAX_CALLBACK_INSTRS: usize = 32;
 const MAX_CONSUMER_SCAN: usize = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum StdCombinator {
-    Consumer,
-    Transformer,
+enum AdtFamily {
+    Option,
+    Result,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StdCombinator {
+    Consumer(AdtFamily),
+    Transformer(AdtFamily),
+}
+
+impl StdCombinator {
+    fn family(self) -> AdtFamily {
+        match self {
+            Self::Consumer(f) | Self::Transformer(f) => f,
+        }
+    }
 }
 
 fn guard_globals_static_ok(prepared: &Prepared, guards: &[(usize, usize)]) -> bool {
@@ -42,18 +56,20 @@ fn guard_globals_static_ok(prepared: &Prepared, guards: &[(usize, usize)]) -> bo
     })
 }
 
-fn std_option_combinator(prepared: &Prepared, op: &DirectCallOp) -> Option<StdCombinator> {
+fn std_adt_combinator(prepared: &Prepared, op: &DirectCallOp) -> Option<StdCombinator> {
     if op.guard_globals.len() != 1 || !guard_globals_static_ok(prepared, &op.guard_globals) {
         return None;
     }
     let g_idx = op.guard_globals[0].0;
     let name = prepared.global_names.get(g_idx)?;
-    if name.module != "Option" {
-        return None;
-    }
-    match name.name.as_str() {
-        "with_default" | "is_some" | "is_none" => Some(StdCombinator::Consumer),
-        "map" | "filter" | "bind" => Some(StdCombinator::Transformer),
+    match (name.module.as_str(), name.name.as_str()) {
+        ("Option", "with_default" | "is_some" | "is_none") => {
+            Some(StdCombinator::Consumer(AdtFamily::Option))
+        }
+        ("Option", "map" | "filter" | "bind") => {
+            Some(StdCombinator::Transformer(AdtFamily::Option))
+        }
+        ("Result", "map") => Some(StdCombinator::Transformer(AdtFamily::Result)),
         _ => None,
     }
 }
@@ -73,13 +89,17 @@ fn callee_has_disallowed_ops(func: &CompiledFunction) -> bool {
     })
 }
 
-fn is_option_or_wild_pat(pat: &Pat) -> bool {
+fn is_family_or_wild_pat(pat: &Pat, family: AdtFamily) -> bool {
+    let ty_name = match family {
+        AdtFamily::Option => "Option",
+        AdtFamily::Result => "Result",
+    };
     matches!(pat, Pat::Wild)
         || matches!(
             pat,
             Pat::Con(con, _)
                 if con.module == "Prelude"
-                    && con.ty == "Option"
+                    && con.ty == ty_name
                     && matches!(con.rep, Rep::Tagged)
         )
 }
@@ -109,12 +129,17 @@ fn span_touches_slot(instrs: &[Instr], start: usize, end: usize, slot: usize) ->
 
 /// Returns `true` when `dst` produced at `hit_pc` flows directly (possibly across
 /// straight-line eager-default prefix instructions for pipes) into a `Match` /
-/// `MatchBranch` on `Option` or another standard `Option` combinator call.
+/// `MatchBranch` on `family` or another standard combinator call of `family`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "flat straight-line consumer scan across optional pipe prefix"
+)]
 fn result_has_immediate_consumer(
     prepared: &Prepared,
     caller: &CompiledFunction,
     hit_pc: usize,
     dst: usize,
+    family: AdtFamily,
     jump_targets: &BTreeSet<usize>,
     target_counts: &[usize],
     fallback_pcs: &[bool],
@@ -135,9 +160,9 @@ fn result_has_immediate_consumer(
             }
             | Instr::MatchBranch {
                 object, pattern, ..
-            } if *object == dst && is_option_or_wild_pat(pattern) => return true,
+            } if *object == dst && is_family_or_wild_pat(pattern, family) => return true,
             Instr::CallDirect(op) | Instr::TailCallDirect(op) if op.args.contains(&dst) => {
-                return std_option_combinator(prepared, op).is_some();
+                return std_adt_combinator(prepared, op).is_some_and(|c| c.family() == family);
             }
             Instr::CallDirect(op)
                 if op.hit_pc > q
@@ -233,7 +258,7 @@ fn plan_combinator_splices(
             && !global_inits.contains(&op.code)
             && !reachable[op.code][op.code]
             && !reachable[op.code][caller_code]
-            && let Some(kind) = std_option_combinator(prepared, op)
+            && let Some(kind) = std_adt_combinator(prepared, op)
         {
             let target_fn = &prepared.functions[op.code];
             let dst = op.dsts[0];
@@ -244,14 +269,15 @@ fn plan_combinator_splices(
             let is_tail = is_tail_direct || swallows_return;
 
             let admitted = match kind {
-                StdCombinator::Consumer => true,
-                StdCombinator::Transformer => {
+                StdCombinator::Consumer(_) => true,
+                StdCombinator::Transformer(family) => {
                     !is_tail
                         && result_has_immediate_consumer(
                             prepared,
                             caller,
                             op.hit_pc,
                             dst,
+                            family,
                             &jump_targets,
                             &target_counts,
                             &fallback_pcs,

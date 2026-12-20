@@ -235,19 +235,19 @@ import List
 import Platform
 import Ref
 
-read : List (Ref Int) -> Int ->{{}} Int
+read : List (Ref Int) -> Int ->{{State}} Int
 let read cells i =
   match List.get i cells with
   | Some c -> Ref.get c
   | None -> 0
 
-write : List (Ref Int) -> Int -> Int ->{{}} Unit
+write : List (Ref Int) -> Int -> Int ->{{State}} Unit
 let write cells i v =
   match List.get i cells with
   | Some c -> Ref.set c v
   | None -> ()
 
-bump : List (Ref Int) -> Int -> Int ->{{}} Int
+bump : List (Ref Int) -> Int -> Int ->{{State}} Int
 let bump cells n size =
   let mut k = 0
   let mut total = 0
@@ -266,7 +266,7 @@ let bump cells n size =
     k = k + 1
   total
 
-main : Unit ->{{Host.Console}} Unit
+main : Unit ->{{State, Alloc, Host.Console}} Unit
 let main () =
   let cells = List.map_effect (fun _ -> Ref.make 0) (List.range 0 4096)
   Platform.stdout_line (show (bump cells {n} 4096))
@@ -314,7 +314,7 @@ import List
 import Platform
 import Ref
 
-bump_all : List (Ref Int) -> Int ->{{}} Int
+bump_all : List (Ref Int) -> Int ->{{State}} Int
 let bump_all cells n =
   let mut i = 0
   while i < 2000 do
@@ -326,7 +326,7 @@ let bump_all cells n =
   | Some c -> Ref.get c
   | None -> 0
 
-main : Unit ->{{Host.Console}} Unit
+main : Unit ->{{State, Alloc, Host.Console}} Unit
 let main () =
   let cells = List.map_effect (fun _ -> Ref.make 0) (List.repeat {n} 0)
   Platform.stdout_line (show (bump_all cells {n}))
@@ -451,10 +451,10 @@ import Host
 import Platform
 import Ref
 
-maybe_read : Ref Int -> Int ->{} Int
+maybe_read : Ref Int -> Int ->{State} Int
 let maybe_read = (if _2 == 0 then 0 else Ref.get _1)
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Alloc, Host.Console} Unit
 let main () =
   let c = Ref.make 7
   let mut i = 0

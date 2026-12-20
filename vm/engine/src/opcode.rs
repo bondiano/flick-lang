@@ -3,8 +3,8 @@
 use std::mem;
 
 use flick_core::ir::memory::{
-    AsyncIntrinsic, CellLayout, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
-    ListCallbackIntrinsic, LocalArrayIntrinsic, ValueRep,
+    ArenaIntrinsic, AsyncIntrinsic, CellLayout, CliIntrinsic, HostServiceIntrinsic, Intrinsic,
+    LayerIntrinsic, ListCallbackIntrinsic, LocalArrayIntrinsic, ValueRep,
 };
 use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
@@ -508,6 +508,12 @@ pub enum Instr {
         op: LocalArrayIntrinsic,
         args: Vec<usize>,
     },
+    /// A budgeted arena operation, which needs the current owner.
+    Arena {
+        dst: usize,
+        op: ArenaIntrinsic,
+        args: Vec<usize>,
+    },
     LayerOp {
         dst: usize,
         op: LayerIntrinsic,
@@ -649,6 +655,21 @@ pub enum Instr {
     SeqNextBranch {
         dst: Option<usize>,
         iterator: usize,
+        some_pc: usize,
+        none_pc: usize,
+        fallback_pc: usize,
+    },
+    /// Fused canonical primitive-key `HashMap.get` + immediate `Option`
+    /// consumer branch (`#2116`): when `map` is a `$Map` carrying
+    /// `$PrimWitness`, looks up `key` directly in the HAMT, drops `key` and
+    /// `map`, optionally duplicates and stores the found value into `dst`
+    /// (skipping `dup` when `dst` is `None`), and jumps to `some_pc` or
+    /// `none_pc`. For custom witnesses or guard-fail, jumps untouched to
+    /// `fallback_pc`.
+    HamtGetBranch {
+        dst: Option<usize>,
+        key: usize,
+        map: usize,
         some_pc: usize,
         none_pc: usize,
         fallback_pc: usize,

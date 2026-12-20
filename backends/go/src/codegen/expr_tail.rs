@@ -25,7 +25,7 @@ impl<'a> Gen<'a> {
                 self.emit(if_else(self.a, test, then, other));
             }
             ExprKind::Match(scrutinee, arms) => {
-                if self.specialized && self.try_schema_json_match_tail(scrutinee, arms) {
+                if self.try_special_match_tail(scrutinee, arms) {
                     return;
                 }
                 let s = self.expr_typed(scrutinee);

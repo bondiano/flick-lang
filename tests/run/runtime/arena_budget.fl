@@ -1,0 +1,119 @@
+// A budgeted arena charges padding, payload and a 16-byte slot record per
+// request. A refused request leaves contents and the remaining budget alone.
+module App.Main exposing (main)
+
+import Arena exposing (Failure(..))
+import Buffer
+import Host
+import Platform
+
+type alias Bytes3 s = Arena.Buffer s Buffer.Managed 3 UInt8
+
+describe : Failure -> String
+let describe failure =
+  match failure with
+  | Unsupported reason -> "unsupported: " ++ reason
+  | InvalidLayout -> "invalid layout"
+  | Overflow -> "overflow"
+  | Exhausted { requested; remaining } ->
+    "exhausted: requested " ++ show requested ++ ", remaining " ++ show remaining
+
+placed : Int ->{Scope s} Result Failure (Arena.Placed s Buffer.Managed)
+let placed bytes =
+  match (Arena.allocator Arena.managed_memory, Arena.budget bytes) with
+  | (Ok source, Some limit) -> Arena.make_in source limit
+  | (Err failure, _) -> Err failure
+  | (_, None) -> Err InvalidLayout
+
+three : Size3
+let three = Buffer.next (Buffer.next Buffer.one)
+
+type alias Size3 = Buffer.Size 3
+
+bytes3 : Arena.Placed s Buffer.Managed ->{State, Scope s} Result Failure (Bytes3 s)
+let bytes3 arena = Arena.buffer_in arena { element = Arena.u8; align = 1; capacity = three } 7
+
+word :
+  Arena.Placed s Buffer.Managed ->{State, Scope s}
+  Result Failure (Arena.Buffer s Buffer.Managed 1 UInt32)
+let word arena =
+  Arena.buffer_in arena { element = Arena.u32; align = 4; capacity = Buffer.one } 70000
+
+contents : Bytes3 s ->{State, Scope s} String
+let contents b = show (Arena.copy_out b)
+
+// 3 bytes and a slot leave 21 of 40: the word needs 1 byte of padding, 4 of
+// payload and 16 for its slot, an exact fit. With 39 bytes it is one short.
+fit : Int ->{State, Host.Console} Unit
+let fit bytes = scope {
+  match placed bytes with
+  | Err failure -> Platform.stdout_line (describe failure)
+  | Ok arena ->
+    match bytes3 arena with
+    | Err failure -> Platform.stdout_line (describe failure)
+    | Ok b ->
+      match Buffer.fin three 1 with
+      | Some i -> Arena.write i 9 b
+      | None -> ()
+      Platform.stdout_line
+        ("budget " ++ show bytes ++ ": remaining " ++ show (Arena.remaining arena))
+      match word arena with
+      | Ok w ->
+        match Buffer.fin Buffer.one 0 with
+        | Some i -> Platform.stdout_line ("word " ++ show (Arena.read i w))
+        | None -> ()
+      | Err failure -> Platform.stdout_line (describe failure)
+      Platform.stdout_line
+        ("contents " ++ contents b ++ ", remaining " ++ show (Arena.remaining arena))
+      match Arena.place arena "slot" with
+      | Ok view -> Platform.stdout_line ("placed " ++ Arena.get view)
+      | Err (failure, back) -> Platform.stdout_line (describe failure ++ ", kept " ++ back)
+}
+
+layouts : Unit ->{State, Host.Console} Unit
+let layouts () = scope {
+  match placed 64 with
+  | Err failure -> Platform.stdout_line (describe failure)
+  | Ok arena ->
+    let attempt align =
+      match Arena.buffer_in arena { element = Arena.u32; align; capacity = Buffer.one } 1 with
+      | Ok _ -> "align " ++ show align ++ ": ok"
+      | Err failure -> "align " ++ show align ++ ": " ++ describe failure
+    Platform.stdout_line (attempt 2)
+    Platform.stdout_line (attempt 3)
+    Platform.stdout_line (attempt 8)
+    Platform.stdout_line (huge arena)
+    Platform.stdout_line ("remaining " ++ show (Arena.remaining arena))
+}
+
+sixteen : Buffer.Size n -> Buffer.Size (Buffer.Twice (Buffer.Twice (Buffer.Twice (Buffer.Twice n))))
+let sixteen b = Buffer.double (Buffer.double (Buffer.double (Buffer.double b)))
+
+// 2^28 elements of 8 bytes exceed the largest budget an Int can describe.
+huge : Arena.Placed s Buffer.Managed ->{State, Scope s} String
+let huge arena =
+  let bound = sixteen (sixteen (sixteen (sixteen (sixteen (sixteen (sixteen Buffer.one))))))
+  match Arena.buffer_in arena { element = Arena.i64; align = 8; capacity = bound } 0 with
+  | Ok _ -> "huge: ok"
+  | Err failure -> "huge: " ++ describe failure
+
+widths : Unit ->{Host.Console} Unit
+let widths () =
+  Platform.stdout_line
+    (show [
+      Arena.width Arena.u8,
+      Arena.width Arena.u16,
+      Arena.width Arena.u32,
+      Arena.width Arena.i32,
+      Arena.width Arena.i64,
+      Arena.width Arena.f32,
+      Arena.width Arena.f64,
+    ])
+
+main : Unit ->{State, Host.Console; AppError} Unit
+let main () =
+  widths ()
+  fit 40
+  fit 39
+  layouts ()
+  Platform.stdout_line (show (Option.is_none (Arena.budget 0)))

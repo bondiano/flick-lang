@@ -25,6 +25,7 @@ let cartesian_with ys f xs =
   @native "flick:Array" "flickCartesianWith" when js || go || vm
     retention call
 
+@lang list_zip_with
 /// `xs |> zip_with ys f`: `f` of the elements at each index of both, as
 /// long as the shorter one.
 zip_with : List b -> (a -> b -> d)^c -> (List a -> List d)^c

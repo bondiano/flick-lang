@@ -27,6 +27,7 @@ export {
   genOneOf,
   genPair,
   genString,
+  testAt,
   testGroup,
   testOnly,
   testProperty,
@@ -321,13 +322,28 @@ const outcome = (exit: Exit): Problem | undefined => {
   return { kind: "failure", message: describeCause(cause) };
 };
 
+const failedResult = (
+  name: string,
+  place: string | undefined,
+  kind: NonNullable<TestResult["kind"]>,
+  message: string,
+  cleanup?: string,
+): TestResult => ({
+  name,
+  status: "failed",
+  ...(place ? { place } : {}),
+  kind,
+  message,
+  ...(cleanup !== undefined ? { cleanup } : {}),
+});
+
 /** The result of a test whose body ended with `exit` and its cleanup with `cleanup`. */
-const resultOf = (name: string, { exit, cleanup, defects }: OwnedExits): TestResult => {
+const resultOf = (name: string, place: string | undefined, { exit, cleanup, defects }: OwnedExits): TestResult => {
   // a supervisor that failed during the test fails it, as it fails a program
   const body = outcome(defects.reduce((out, cause) => failed(out.cause === undefined ? cause : combine(out.cause, cause)), exit));
-  if (cleanup.cause === undefined) return body ? { name, status: "failed", ...body } : { name, status: "passed" };
+  if (cleanup.cause === undefined) return body ? failedResult(name, place, body.kind, body.message) : { name, status: "passed" };
   const why = describeCause(cleanup.cause);
-  return { name, status: "failed", ...(body ?? { kind: "cleanup", message: why }), cleanup: why };
+  return failedResult(name, place, body?.kind ?? "cleanup", body?.message ?? why, why);
 };
 
 /** Runs one test, then closes the suites it ends, and gives its result to `done`. */
@@ -342,7 +358,7 @@ function* runOne({ name, test, suites, timeout }: Named, seed: number, runs: Map
       : () => Core.checks(test, seed);
   const owned = yield ownedExits(() => runCase(body, mine, timeout, ctx));
   if (!(owned instanceof OwnedExits)) throw new TypeError("not the exits of a test");
-  const r = resultOf(name, owned);
+  const r = resultOf(name, test.place, owned);
   let why: string | undefined;
   for (const run of mine.toReversed()) {
     run.remaining--;
@@ -351,7 +367,13 @@ function* runOne({ name, test, suites, timeout }: Named, seed: number, runs: Map
     if (closed.cause !== undefined) why = describeCause(closed.cause);
   }
   // the release of a suite fails the test that ended it
-  done(why === undefined ? r : { ...r, status: "failed", ...(r.status === "passed" ? { kind: "cleanup", message: why } : {}), cleanup: why });
+  done(
+    why === undefined
+      ? r
+      : r.status === "passed"
+        ? failedResult(name, test.place, "cleanup", why, why)
+        : failedResult(name, test.place, r.kind ?? "failure", r.message ?? "", why),
+  );
   return undefined;
 }
 

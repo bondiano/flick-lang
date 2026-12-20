@@ -178,13 +178,13 @@ import Ref
 
 type error Oops = Oops Int
 
-risky : Ref (List String) -> Int ->{; Oops} Int
+risky : Ref (List String) -> Int ->{State; Oops} Int
 let risky log n = scope {
   Scope.add_finalizer (task { Ref.set log (Ref.get log ++ ["finalized"]) })
   if n > 0 then Fail.fail (Oops n) else n
 }
 
-run : Unit ->{} List String
+run : Unit ->{State} List String
 let run () =
   let log = Ref.make []
   let n =

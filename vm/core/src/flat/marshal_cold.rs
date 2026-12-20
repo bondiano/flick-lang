@@ -43,8 +43,9 @@ pub(crate) fn import_cold_object(
         Data::Arena {
             execution,
             contents,
+            block,
         } => {
-            let (aid, flat_arena) = flat.alloc_arena(*execution);
+            let (aid, flat_arena) = flat.alloc_placed_arena(*execution, block.clone());
             state.seen.insert(id, flat_arena);
             let items = import_val_slice(cold, flat, contents, state)?;
             let ptr = flat.check_id(aid)?;

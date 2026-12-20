@@ -18,6 +18,7 @@ use flick_core::types::Constructor;
 use super::opcode::{CompiledFunction, Instr, Prepared};
 use super::opt_adt_fuse_clean::{
     cancel_dead_literal_drops, collapse_dead_drop_reuse, elide_dead_closures,
+    promote_project_drop_to_owned,
 };
 use super::opt_adt_fuse_filter::fold_filter_dup_match;
 use super::opt_adt_fuse_splice::{inline_known_callbacks, splice_std_option_calls};
@@ -60,6 +61,9 @@ pub(super) fn optimize_adt_fuse(prepared: &mut Prepared, session_mode: bool) {
                 changed = true;
             }
             if collapse_dead_drop_reuse(func) {
+                changed = true;
+            }
+            if promote_project_drop_to_owned(func) {
                 changed = true;
             }
             if cancel_dead_literal_drops(func) {

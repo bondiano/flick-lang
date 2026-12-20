@@ -306,9 +306,10 @@ impl Machine<'_, '_> {
         fuel_per_test: u64,
     ) -> Result<TestCaseResult, Error> {
         let name = discovered.meta.name;
+        let place = discovered.meta.place;
         let timeout_ms = discovered.meta.timeout_ms;
         let node = &discovered.node;
-        match discovered.kind {
+        let mut res = match discovered.kind {
             test_helpers::LeafKind::Pure => {
                 let body = self.heap.project(node, 1)?;
                 self.exec_pure_test(name, body, fuel_per_test, timeout_ms)
@@ -326,7 +327,11 @@ impl Machine<'_, '_> {
                 let check_fn = self.heap.project(node, 2)?;
                 self.exec_property_test(name, gen_fn, check_fn, seed, fuel_per_test, timeout_ms)
             }
+        }?;
+        if !res.passed && !res.skipped {
+            res.place = place;
         }
+        Ok(res)
     }
 
     fn host_monotonic_ns(&mut self) -> Option<u128> {
@@ -478,6 +483,7 @@ impl Machine<'_, '_> {
                 self.heap.drop_value(val)?;
                 Ok(TestCaseResult {
                     name,
+                    place: None,
                     passed: true,
                     skipped: false,
                     message: None,
@@ -488,6 +494,7 @@ impl Machine<'_, '_> {
                 self.heap.drop_cause(cause)?;
                 Ok(TestCaseResult {
                     name,
+                    place: None,
                     passed: false,
                     skipped: false,
                     message: Some(msg),

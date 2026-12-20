@@ -177,6 +177,11 @@ impl Instr {
                 list: right,
                 ..
             }
+            | Self::HamtGetBranch {
+                key: left,
+                map: right,
+                ..
+            }
             | Self::StringCharCodeAtBranch {
                 index: left,
                 string: right,
@@ -223,6 +228,7 @@ impl Instr {
             | Self::GenerateStrict { args, .. }
             | Self::AsyncOp { args, .. }
             | Self::LocalArray { args, .. }
+            | Self::Arena { args, .. }
             | Self::LayerOp { args, .. }
             | Self::ReturnMulti { values: args } => {
                 for &slot in args {
@@ -476,6 +482,7 @@ impl Instr {
             | Self::LayerRun { dst, .. }
             | Self::AsyncOp { dst, .. }
             | Self::LocalArray { dst, .. }
+            | Self::Arena { dst, .. }
             | Self::LayerOp { dst, .. }
             | Self::Recovery { dst, .. }
             | Self::FromResult { dst, .. } => Some(*dst),
@@ -490,7 +497,8 @@ impl Instr {
             }
             Self::ListGetBranch { dst, .. }
             | Self::StringCharCodeAtBranch { dst, .. }
-            | Self::SeqNextBranch { dst, .. } => *dst,
+            | Self::SeqNextBranch { dst, .. }
+            | Self::HamtGetBranch { dst, .. } => *dst,
             #[cfg(not(target_arch = "wasm32"))]
             Self::NativeFfi { dst, .. } => Some(*dst),
             #[cfg(feature = "vm-plugins")]

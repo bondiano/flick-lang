@@ -76,6 +76,7 @@ impl Machine<'_, '_> {
                 )?;
                 self.primitive_result(binding, value)?;
             }
+            Intrinsic::Arena(op) => self.arena_block_intrinsic(op, binding)?,
             Intrinsic::Async(op) => self.async_intrinsic(op, binding)?,
             Intrinsic::Layer(op) => self.layer_std_intrinsic(op, binding)?,
             Intrinsic::Try => {
