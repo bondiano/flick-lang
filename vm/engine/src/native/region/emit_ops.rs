@@ -209,7 +209,7 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
             dicts,
             ..
         } => emit_construct(em, *dst, *tag, fields, dicts, ValueRep::Cell),
-        Instr::Record { dst, fields } | Instr::ReuseRecord { dst, fields, .. } => {
+        Instr::Record { dst, fields, .. } | Instr::ReuseRecord { dst, fields, .. } => {
             emit_record(em, *dst, fields);
         }
         Instr::BoxAggregate { dst, value, .. } => {

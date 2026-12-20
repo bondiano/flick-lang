@@ -1271,9 +1271,29 @@ without committing to a target-specific physical ABI layout:
   are aligned, inside the struct and apart, a tag or type has one layout,
   and each operation matches its layout's tag, labels and field count.
   Structs with counted fields (strings, bytes, handles, pointers, callbacks)
-  keep the ordinary cell. The Reference and the Engine keep tagged objects for
-  C structs; the Lean machine gives `cStruct` the same steps as `cell`
-  (`Formal/MemoryMachine/Syntax.lean`).
+  keep the ordinary cell. The Reference keeps an ordinary tagged object or
+  record for a C struct; the Lean machine gives `cStruct` the same steps as
+  `cell` (`Formal/MemoryMachine/Syntax.lean`). The Engine stores the C bytes
+  (`vm/core/src/flat/c_struct.rs`): a tagged or record header over a cold
+  payload holding the self-describing layout, the little-endian bytes, and
+  the heap objects of fields a register holds boxed (`Int64`, `UInt64`, a
+  `Float` whose NaN bits collide with the value tags, nested structs), which
+  the struct owns so that field reads stay borrowed. Reads decode the
+  bytes; equality, ordering and display compare fields, never padding;
+  export gives the Reference cell; `drop_reuse` gives a null token. Native
+  regions do not build C structs and bail out when they meet one. In Lean,
+  `FlatPayload.cStruct` models that payload (`Formal/FlatHeap/CStruct.lean`)
+  and `SlotSim` relates it to the Reference's tagged cell or record field by
+  field, with each boxed `Int64` or nested struct agreeing with its bytes.
+  `Formal/FlatHeap/CBytes.lean` proves the little-endian and two's
+  complement encodings round-trip for every scalar `CField` (floats as their
+  IEEE bits), that writes to disjoint byte ranges do not disturb each other,
+  and that writes to padding change no field. `Formal/FlatHeap/CStructSim.lean`
+  proves that constructing a C struct (both forms) preserves `FlatSim` and
+  that projecting a field gives a value related to the Reference's. The Lean
+  value model has no floats or small fixed-width integers, so the
+  simulation covers `Bool`, `Int32`, `Int64` and nested fields; the
+  encodings of the rest are proved on their own.
 - **Explicit abstract lowering (`AggregatePolicy`)**:
   `perceus::lower_with_aggregates` and `perceus::lower_roots_with_aggregates`
   lower caller-selected types/constructors as `ValueRep::Aggregate` and attach

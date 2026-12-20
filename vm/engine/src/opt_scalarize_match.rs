@@ -189,8 +189,10 @@ fn find_ret_agg_ctor(
                 tag,
                 fields,
                 dicts,
+                rep,
                 ..
             } if *dst == ret_slot
+                && rep.c_struct().is_none()
                 && dicts.is_empty()
                 && (2..=MAX_SCALAR_AGG_FIELDS).contains(&fields.len()) =>
             {
@@ -215,8 +217,11 @@ fn find_ret_agg_ctor(
                     fields.clone(),
                 ));
             }
-            Instr::Record { dst, fields }
-                if *dst == ret_slot && (2..=MAX_SCALAR_AGG_FIELDS).contains(&fields.len()) =>
+            // the caller rebuilds a scalarized return as a cell, so a C struct keeps its own
+            Instr::Record { dst, fields, rep }
+                if *dst == ret_slot
+                    && rep.is_cell()
+                    && (2..=MAX_SCALAR_AGG_FIELDS).contains(&fields.len()) =>
             {
                 let mut pairs: Vec<(String, usize)> = fields.clone();
                 for i in 1..pairs.len() {

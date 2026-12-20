@@ -173,6 +173,10 @@ pub(crate) fn is_deeply_immutable_value(heap: &FlatHeap, val: FlatVal, depth: us
     let Ok(ptr) = heap.check_ptr(val) else {
         return false;
     };
+    // plain data, and nested structs of plain data
+    if heap.c_struct(val).is_some() {
+        return true;
+    }
     let w0 = heap.word0(ptr);
     let w1 = heap.word1(ptr);
     let cold_payload = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
