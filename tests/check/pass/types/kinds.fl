@@ -11,7 +11,7 @@ kind Nullability = NonNull | Nullable
 type Js (n : Nullability) a
 
 service Clock =
-  now : Unit ->{} Float
+  now : Unit -> Float
 
 type error Timeout
 

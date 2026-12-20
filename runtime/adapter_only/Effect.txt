@@ -1,5 +1,4 @@
 Effect.Collections.filter
-Effect.Collections.filter_map
 Effect.Collections.filter_map_effect
 Effect.Collections.filter_map_or_else
 Effect.Collections.filter_map_or_fail

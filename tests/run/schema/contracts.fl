@@ -84,7 +84,7 @@ let main () =
     match Email.parse "ada@example.com" with
     | Ok e -> e
     | Err _ -> App.fail "not an email"
-  let profile = { email = email; secret = secret; session = session }
+  let profile = { email; secret; session }
   Platform.stdout_line (outcome (Codec.encode_result (Codec.json Profile.schema) profile))
   Platform.stdout_line (outcome (Codec.encode_result profile_json profile))
   Platform.stdout_line (outcome (Codec.encode_result scoped_session profile))

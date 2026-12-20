@@ -4,7 +4,7 @@
 fn pure_stage() {
     let make = Term::lam("x", konst(Const::RefMake, vec![var("x")]));
     let to = |s| mono(Type::fun(ty("Int"), s, Type::Ref(Rc::new(ty("Int")))));
-    assert!(check(&make, &to(rt())).is_ok());
+    assert!(check(&make, &to(Stage::Runtime(Row::alloc(), Row::none()))).is_ok());
     rejected_by(check(&make, &to(Stage::Pure)), "⊑");
     rejected_by(
         check(
@@ -15,14 +15,15 @@ fn pure_stage() {
     );
 }
 
-/// ≤-Fun: a pure function is lifted where a runtime one is expected, not
+/// ≤-Fun: a pure function is lifted where an effectful one is expected, not
 /// the other way round.
 #[test]
 fn sub_lifts_a_pure_function() {
+    let state = Stage::Runtime(Row::state(), Row::none());
     let call = |f: Term, s: Stage| {
         let g = mono(Type::fun(
             Type::fun(ty("Int"), s, ty("Int")),
-            rt(),
+            state.clone(),
             ty("Int"),
         ));
         let_(
@@ -36,7 +37,7 @@ fn sub_lifts_a_pure_function() {
             ),
         )
     };
-    assert!(infer(&call(Term::lam("x", var("x")), rt())).is_ok());
+    assert!(infer(&call(Term::lam("x", var("x")), state.clone())).is_ok());
     let runtime = Term::lam(
         "x",
         konst(Const::RefGet, vec![konst(Const::RefMake, vec![var("x")])]),
@@ -221,7 +222,7 @@ fn or_pattern_alternatives_are_equal() {
     assert!(infer(&match_(Term::bool(true), vec![arm(bools, int(1))])).is_ok());
     rejected_by(
         infer(&run(Pat::Or(Rc::from([alt("Loud"), alt("Quiet")])))),
-        "≡",
+        "⊆",
     );
 }
 
@@ -370,4 +371,55 @@ fn a_term_of_an_error_has_the_errors_of_its_row() {
     let a_to = |t: Type| Type::fun(ty("Unit"), Stage::Pure, t);
     let of = mono(Type::fun(a_to(Type::con(T, "A")), Stage::Pure, a_to(both)));
     assert!(check(&widen, &of).is_err());
+}
+
+/// Multi-error or-patterns in `try` remove every covered error label, reject
+/// mismatched binder types across alternatives, and reject non-error patterns.
+#[test]
+fn try_multi_error_or_pattern_removes_all_covered_errors() {
+    let body = match_(
+        Term::bool(true),
+        vec![
+            arm(Pat::Lit(Lit::Bool(true)), raise(a_err())),
+            arm(Pat::Wild, raise(b_err())),
+        ],
+    );
+    let wildcard_or = Pat::Or(Rc::from([
+        Pat::Con(con("A", "A", 1), Rc::from([Pat::Wild])),
+        Pat::Con(con("B", "B", 1), Rc::from([Pat::Wild])),
+    ]));
+    let handled = task(Term::Try(
+        Rc::new(body.clone()),
+        Rc::from([arm(wildcard_or, int(0))]),
+    ));
+    assert!(check(&handled, &mono(eff(ty("Int")))).is_ok());
+
+    // `A` carries `Float` while `B` carries `String`: shared binder must fail unification.
+    let mismatched_binder = Pat::Or(Rc::from([
+        Pat::Con(con("A", "A", 1), Rc::from([Pat::Var("msg".into())])),
+        Pat::Con(con("B", "B", 1), Rc::from([Pat::Var("msg".into())])),
+    ]));
+    rejected_by(
+        check(
+            &task(Term::Try(
+                Rc::new(body.clone()),
+                Rc::from([arm(mismatched_binder, int(0))]),
+            )),
+            &mono(eff(ty("Int"))),
+        ),
+        "≡",
+    );
+
+    // A non-error pattern mixed into an error or-pattern is rejected (`FLICK-E007`).
+    let mixed = Pat::Or(Rc::from([
+        Pat::Con(con("A", "A", 1), Rc::from([Pat::Wild])),
+        Pat::Lit(Lit::Int(0)),
+    ]));
+    rejected_by(
+        check(
+            &task(Term::Try(Rc::new(body), Rc::from([arm(mixed, int(0))]))),
+            &mono(eff(ty("Int"))),
+        ),
+        "Try",
+    );
 }

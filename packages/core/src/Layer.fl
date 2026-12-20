@@ -13,8 +13,9 @@ type Context (r : ServiceRow)
 /// once, and its services are shared by every layer that needs them.
 type MemoMap
 
+@lang layer_succeed
 /// The service of `tag` implemented by `impl`.
-succeed : ServiceTag r -> ServiceImpl r -> Layer none none r
+succeed : ServiceTag r -> ServiceImplIn ri r -> Layer ri none r
 foreign pure succeed from "flick:rt" "layerSucceed"
 
 @lang layer_merge
@@ -35,7 +36,7 @@ succeed_context : Context r -> Layer none none r
 foreign pure succeed_context from "flick:Layer" "succeedContext"
 
 /// The service `make` returns, called when the layer is built.
-sync : ServiceTag r -> (Unit -> ServiceImpl r) -> Layer none none r
+sync : ServiceTag r -> (Unit -> ServiceImplIn ri r) -> Layer ri none r
 foreign pure sync from "flick:Layer" "sync"
   arity 1
 
@@ -45,7 +46,7 @@ foreign pure sync_context from "flick:Layer" "syncContext"
 
 /// The service `make` computes when the layer is built; what it acquires
 /// is released with the owner of the `provide`.
-effect : ServiceTag r -> Eff ri e (ServiceImpl r) -> Layer ri e r
+effect : ServiceTag r -> Eff ri e (ServiceImplIn ri2 r) -> Layer (ri + ri2) e r
 foreign pure effect from "flick:Layer" "effect"
   arity 1
 
@@ -149,16 +150,16 @@ foreign effect build_with_memo_map from "flick:Layer" "flickBuildWithMemoMap"
   arity 1
 
 /// A new, empty memo map.
-make_memo_map : Unit ->{} MemoMap
+make_memo_map : Unit ->{Alloc} MemoMap
 foreign effect make_memo_map from "flick:Layer" "flickMakeMemoMap"
 
 /// A memo map that sees what `parent` built; what it builds itself stays
 /// its own.
-fork_memo_map : MemoMap ->{} MemoMap
+fork_memo_map : MemoMap ->{Alloc} MemoMap
 foreign effect fork_memo_map from "flick:Layer" "forkMemoMap"
 
 /// The memo map of the layer being built, forked, or a new one.
-current_memo_map : Unit ->{} MemoMap
+current_memo_map : Unit ->{State} MemoMap
 foreign effect current_memo_map from "flick:Layer" "flickCurrentMemoMap"
 
 /// A layer whose build is `f`: it gets the memo map of the build and runs

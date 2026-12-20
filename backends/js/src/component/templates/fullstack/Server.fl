@@ -31,7 +31,7 @@ let check headers =
       Fail.fail Server.Unauthorized
   | None -> Fail.fail Server.Unauthorized
 
-main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Environment, Host.Console, Async; AppError} Unit
 let main () =
   let port = Option.with_default 3000 (Option.bind String.to_number (Platform.env "PORT"))
   let store = Layer.succeed App.Store.Store (App.Store.memory ())
@@ -49,7 +49,7 @@ let main () =
             Http.Router.route (Some Http.Method.POST) Server.path functions,
           ]
         let listening =
-          Http.Server.serve { host = "127.0.0.1"; port = port; gracefulShutdownTimeout = None } app
+          Http.Server.serve { host = "127.0.0.1"; port; gracefulShutdownTimeout = None } app
         Platform.stdout_line
           ("listening on " ++ Http.Server.format_address (Http.Server.address listening))
         Deferred.await_ (Deferred.make ())

@@ -112,7 +112,7 @@ fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart
     use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
 
     let engine = SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
-    let hub = SessionHub::start(engine);
+    let hub = SessionHub::start(engine, None);
     let (tx, rx) = mpsc::channel::<Value>();
     let cid = hub.register_client(tx.clone());
 
@@ -131,6 +131,7 @@ fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart
 
     // 1. describe
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 1, "method": "describe"}),
         &tx,
     );
@@ -140,6 +141,7 @@ fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart
 
     // 2. unknown method returns JSON-RPC -32601 without crashing
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 2, "method": "repl/noSuchMethod"}),
         &tx,
     );
@@ -147,14 +149,14 @@ fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart
     assert_eq!(resp["error"]["code"].as_i64(), Some(-32601));
 
     // 3. eval definition + non-data let! (Ref) + plain-data let!
-    hub.handle_message(
+    hub.handle_message(None,
         &json!({"jsonrpc": "2.0", "id": 3, "method": "repl/eval", "params": {"text": "import Ref\nlet shared_val = 40"}}),
         &tx,
     );
     let (resp, _) = recv_for(3);
     assert_eq!(resp["result"]["ok"].as_bool(), Some(true));
 
-    hub.handle_message(
+    hub.handle_message(None,
         &json!({"jsonrpc": "2.0", "id": 4, "method": "eval", "params": {"text": "let! cell = Ref.make 1"}}),
         &tx,
     );
@@ -162,7 +164,7 @@ fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart
     assert_eq!(resp["result"]["ok"].as_bool(), Some(true));
 
     // 4. complete & typeAt
-    hub.handle_message(
+    hub.handle_message(None,
         &json!({"jsonrpc": "2.0", "id": 5, "method": "repl/complete", "params": {"text": "shared_", "offset": 7}}),
         &tx,
     );
@@ -176,7 +178,7 @@ fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart
         "expected shared_val completion: {resp}"
     );
 
-    hub.handle_message(
+    hub.handle_message(None,
         &json!({"jsonrpc": "2.0", "id": 6, "method": "repl/typeAt", "params": {"text": "shared_val + 2", "offset": 3}}),
         &tx,
     );
@@ -191,7 +193,7 @@ fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart
     );
 
     // 5. inspect (:t)
-    hub.handle_message(
+    hub.handle_message(None,
         &json!({"jsonrpc": "2.0", "id": 7, "method": "repl/inspect", "params": {"kind": "type", "target": "shared_val"}}),
         &tx,
     );
@@ -200,6 +202,7 @@ fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart
 
     // 6. restart restores under #1016 policy and broadcasts `state` with lostBindings=["cell"]
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 8, "method": "restart"}),
         &tx,
     );
@@ -217,6 +220,7 @@ fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart
 
     // 7. history
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 9, "method": "history"}),
         &tx,
     );
@@ -239,7 +243,7 @@ let double x =
 
 double 21
 ";
-    hub.handle_message(
+    hub.handle_message(None,
         &json!({"jsonrpc": "2.0", "id": 10, "method": "phraseAt", "params": {"text": sample, "line": 4}}),
         &tx,
     );
@@ -256,6 +260,7 @@ double 21
     assert_eq!(resp["result"]["range"]["end"]["line"].as_u64(), Some(6));
 
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 11, "method": "evalBuffer", "params": {"text": sample}}),
         &tx,
     );
@@ -391,7 +396,7 @@ fn tcp_unauthenticated_client_receives_no_broadcasts_until_authenticated() {
     use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
 
     let engine = SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
-    let hub = SessionHub::start(engine);
+    let hub = SessionHub::start(engine, None);
     let token = Arc::new(generate_bearer_token());
 
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback tcp");
@@ -596,7 +601,7 @@ fn rpc_complete_and_hover_with_non_char_boundary_offset_preserve_live_session() 
     use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
 
     let engine = SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
-    let hub = SessionHub::start(engine);
+    let hub = SessionHub::start(engine, None);
     let (tx, rx) = mpsc::channel::<Value>();
     let cid = hub.register_client(tx.clone());
 
@@ -613,6 +618,7 @@ fn rpc_complete_and_hover_with_non_char_boundary_offset_preserve_live_session() 
 
     // Establish live session binding.
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 1, "method": "eval", "params": {"text": "let x = 123"}}),
         &tx,
     );
@@ -629,6 +635,7 @@ fn rpc_complete_and_hover_with_non_char_boundary_offset_preserve_live_session() 
         (7, "typeAt", 999),
     ] {
         hub.handle_message(
+            None,
             &json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -646,6 +653,7 @@ fn rpc_complete_and_hover_with_non_char_boundary_offset_preserve_live_session() 
 
     // Worker must still be healthy and retain earlier live binding `x`.
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 8, "method": "eval", "params": {"text": "x + 1"}}),
         &tx,
     );
@@ -714,7 +722,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
 
     let engine = SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
-    let hub = SessionHub::start(engine);
+    let hub = SessionHub::start(engine, None);
     let (tx, rx) = mpsc::channel::<Value>();
     let cid = hub.register_client(tx.clone());
 
@@ -730,6 +738,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     };
 
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 1, "method": "eval", "params": {"text": "let alpha = 41"}}),
         &tx,
     );
@@ -737,7 +746,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
 
     // inspect ls / :ls / env / :env
     for (id, kind) in [(2, "ls"), (3, ":ls"), (4, "env"), (5, ":env")] {
-        hub.handle_message(
+        hub.handle_message(None,
             &json!({"jsonrpc": "2.0", "id": id, "method": "inspect", "params": {"kind": kind, "target": ""}}),
             &tx,
         );
@@ -759,6 +768,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     // inspect help / :help / :h / :?
     for (id, kind) in [(6, "help"), (7, ":help"), (8, ":h"), (9, ":?")] {
         hub.handle_message(
+            None,
             &json!({"jsonrpc": "2.0", "id": id, "method": "inspect", "params": {"kind": kind}}),
             &tx,
         );
@@ -778,6 +788,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     // inspect backends / :backend
     for (id, kind) in [(10, "backends"), (11, ":backend")] {
         hub.handle_message(
+            None,
             &json!({"jsonrpc": "2.0", "id": id, "method": "inspect", "params": {"kind": kind}}),
             &tx,
         );
@@ -797,7 +808,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     }
 
     // Colon commands dispatched via eval: :redef, :jobs, :module, :reload, :time
-    hub.handle_message(
+    hub.handle_message(None,
         &json!({"jsonrpc": "2.0", "id": 12, "method": "eval", "params": {"text": ":redef let alpha = 99"}}),
         &tx,
     );
@@ -805,6 +816,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
 
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 13, "method": "eval", "params": {"text": "alpha + 1"}}),
         &tx,
     );
@@ -816,6 +828,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     );
 
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 14, "method": "eval", "params": {"text": ":jobs"}}),
         &tx,
     );
@@ -830,6 +843,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     );
 
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 15, "method": "eval", "params": {"text": ":module"}}),
         &tx,
     );
@@ -837,6 +851,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
 
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 16, "method": "eval", "params": {"text": ":reload"}}),
         &tx,
     );
@@ -849,6 +864,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     );
 
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 17, "method": "eval", "params": {"text": ":time 1 + 1"}}),
         &tx,
     );
@@ -857,12 +873,14 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
 
     // Ensure a failed colon command after a failed Flick eval does NOT leak stale diagnostics.
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 18, "method": "eval", "params": {"text": "1 + \"oops\""}}),
         &tx,
     );
     assert_eq!(recv_for(18)["result"]["ok"].as_bool(), Some(false));
 
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 19, "method": "eval", "params": {"text": ":tui"}}),
         &tx,
     );
@@ -877,6 +895,7 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     );
 
     hub.handle_message(
+        None,
         &json!({"jsonrpc": "2.0", "id": 20, "method": "eval", "params": {"text": ":bogus"}}),
         &tx,
     );

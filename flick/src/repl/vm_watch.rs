@@ -22,12 +22,13 @@ use flick_vm::session::{EvalOutcome, PrintableEvalOutcome};
 use serde_json::{Value, json};
 
 use super::engine::ReloadOutcome;
+use super::engine_types::extract_structured_diags;
 use super::output::{accelerate_list_range, truncate_value_output};
 use super::vm_engine::VmReplEngine;
 use super::vm_errors;
 use super::vm_project::register_compiled_module_types;
 use super::watch_trace;
-use super::watches::{Attempt, WatchOp, WatchReply, WatchSet, WatchStatus};
+use super::watches::{Attempt, WatchFailure, WatchOp, WatchReply, WatchSet, WatchStatus};
 use crate::vm::lower;
 
 /// Default wall-clock budget of one watch calculation. A refresh after a
@@ -89,7 +90,7 @@ impl VmReplEngine {
                 self.watch.covers.remove(&id);
                 WatchReply::Removed(id)
             }
-            WatchOp::Remove(id) => WatchReply::Refused(format!("no watch #{id}")),
+            WatchOp::Remove(id) => WatchReply::Refused(format!("no watch #{id}").into()),
         }
     }
 
@@ -266,9 +267,9 @@ impl VmReplEngine {
         expr: &str,
         interrupt: &Arc<AtomicBool>,
         prints: &mut RevisionPrints,
-    ) -> Result<(Attempt, Option<WatchCover>), String> {
+    ) -> Result<(Attempt, Option<WatchCover>), WatchFailure> {
         if let Some(reason) = &together.refusals[at] {
-            return Err(format!("cannot watch `{expr}`: {reason}"));
+            return Err(format!("cannot watch `{expr}`: {reason}").into());
         }
         let watch = &together.views.watches[at];
         let run = WatchRun {
@@ -291,16 +292,19 @@ impl VmReplEngine {
         expr: &str,
         interrupt: &Arc<AtomicBool>,
         prints: &mut RevisionPrints,
-    ) -> Result<(Attempt, Option<WatchCover>), String> {
+    ) -> Result<(Attempt, Option<WatchCover>), WatchFailure> {
         let color = self.print_options.color;
         let started = Instant::now();
         self.watch.checks += 1;
         let view = self
             .session
             .check_view(expr, None)
-            .map_err(|d| vm_errors::render_diagnostics(&self.session, &d, color))?;
+            .map_err(|d| WatchFailure {
+                message: vm_errors::render_diagnostics(&self.session, &d, color),
+                diagnostics: extract_structured_diags(&d),
+            })?;
         if let Some(reason) = self.session.watch_refusal(&view) {
-            return Err(format!("cannot watch `{expr}`: {reason}"));
+            return Err(format!("cannot watch `{expr}`: {reason}").into());
         }
         watch_trace::phase("watch-check", started, || Value::Null);
         let started = Instant::now();
@@ -393,15 +397,18 @@ impl VmReplEngine {
             PrintableEvalOutcome::Other(EvalOutcome::LimitExceeded {
                 kind: LimitKind::WallTime,
                 ..
-            }) => Attempt::Failed(format!(
-                "stopped after {} ms, the time a watch calculation gets",
-                self.watch.budget_ms
-            )),
-            PrintableEvalOutcome::Other(other) => Attempt::Failed(describe(other)),
+            }) => Attempt::Failed(
+                format!(
+                    "stopped after {} ms, the time a watch calculation gets",
+                    self.watch.budget_ms
+                )
+                .into(),
+            ),
+            PrintableEvalOutcome::Other(other) => Attempt::Failed(describe(other).into()),
         };
         watch_trace::phase("watch-finish", started, || Value::Null);
         Ok(match (attempt, leaked) {
-            (Attempt::Value { .. }, Some(leak)) => Attempt::Failed(leak),
+            (Attempt::Value { .. }, Some(leak)) => Attempt::Failed(leak.into()),
             (attempt, _) => attempt,
         })
     }

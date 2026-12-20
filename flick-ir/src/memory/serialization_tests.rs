@@ -122,8 +122,7 @@ fn pattern_and_update_operations_round_trip() {
         },
         Operation::Update {
             object: 1,
-            fields: vec![("x".into(), 2), ("x".into(), 3)],
-        },
+            fields: vec![("x".into(), 2), ("x".into(), 3)]},
         Operation::Intrinsic {
             kind: Intrinsic::MatchFail,
             args: vec![],

@@ -10,17 +10,17 @@ import Ref
 
 type Raw
 
-make_conn : Unit ->{} Raw
+make_conn : Unit ->{IO} Raw
 foreign effect make_conn from "./conn.js" "make"
 
-close_conn : Raw^c ->{} Unit
+close_conn : Raw^c ->{IO} Unit
 foreign effect close_conn from "./conn.js" "close"
   retention call
 
-conn : Unit ->{Scope s} Raw^{s}
+conn : Unit ->{Scope s, IO} Raw^{s}
 let conn () = Resource.acquire_release (task { make_conn () }) close_conn
 
-rc_ref : Unit ->{} Unit
+rc_ref : Unit ->{IO} Unit
 let rc_ref () = scope {
   let cell = Ref.make None
   let _ref = RcRef.make {
@@ -34,7 +34,7 @@ let rc_ref () = scope {
   ()
 }
 
-rc_map : Unit ->{} Unit
+rc_map : Unit ->{IO} Unit
 let rc_map () = scope {
   let cell = Ref.make None
   let _map = RcMap.make {
@@ -48,7 +48,7 @@ let rc_map () = scope {
   ()
 }
 
-pool : Unit ->{} Unit
+pool : Unit ->{IO} Unit
 let pool () = scope {
   let cell = Ref.make None
   let _pool = Pool.make {

@@ -81,8 +81,15 @@ let greet maybe_user =
 ## Variables
 
 `let mut name = value` declares a variable of the function whose block holds
-it, and `name = value`, a statement of type `Unit`, assigns it. A read sees
-the last value assigned before it; a value read earlier stays as it was.
+it, and `name = value`, a statement of type `Unit`, assigns it. Compound
+assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `++=`) updates a `let mut` variable
+or a mutable local-storage field (`rec.field += value`) in place. On a field
+target, the receiver expression is evaluated once before reading the current
+field value and evaluating the right-hand side; if the right-hand side fails,
+the target is left unchanged. Compound assignment is rejected on `atomic`
+storage fields (which are non-atomic read-modify-writes) and on `let lazy mut`
+bindings (`FLICK-T069`). A read sees the last value assigned before it; a value
+read earlier stays as it was.
 
 ```flick
 clamp : Int -> Int -> Int -> Int
@@ -166,10 +173,14 @@ recurse; a value that would be evaluated while it is defined is `FLICK-T012`.
 
 A recursive function may call itself at another type only when its
 signature starts with a `forall` that binds all its variables; otherwise
-that call is `FLICK-T015`. The members of a `rec` group call each other at
-their own types without one, whatever their variables are named: `odd_len`
-of `List b -> Bool` called from `even_len` of `List a -> Bool` on a
-`List a` is the same type.
+that call is `FLICK-T015` (or a type mismatch when inferred without a
+signature). Private `let rec` bindings, local `let rec` helpers, and private
+members of a `rec { … }` group may omit their signatures under the default
+`[lint] require-signatures = "exported"`, and their monomorphic recursive types
+and effect stages are inferred together before generalization. The members of a
+`rec` group call each other at their own types without `forall`, whatever their
+variables are named: `odd_len` of `List b -> Bool` called from `even_len` of
+`List a -> Bool` on a `List a` is the same type.
 
 ```flick
 type Nested a = Flat a | Nest (Nested (List a))
@@ -198,11 +209,11 @@ of a known service can still be generalized.
 ```flick
 import Ref
 
-make_empty : forall a. Unit ->{} Ref (Option a)
+make_empty : forall a. Unit ->{Alloc} Ref (Option a)
 let make_empty () =
   Ref.make None
 
-fresh_cell : forall a. Eff none none (Ref (Option a))
+fresh_cell : forall a. Eff {Alloc} none (Ref (Option a))
 let fresh_cell =
   task { Ref.make None }
 ```

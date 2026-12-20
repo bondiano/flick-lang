@@ -21,7 +21,7 @@ def isPreScalar : BInstr → Bool
   | .tryCall .. | .performUnitMemo ..
   | .callDirect .. | .tailCallDirect .. | .returnMulti ..
   | .listGetBranch .. | .stringCharCodeAtBranch .. | .compareOrdBranch ..
-  | .seqNextBranch .. => false
+  | .seqNextBranch .. | .hamtGetBranch .. | .switchTag .. => false
   | _ => true
 
 def canOptimizeScalar (bp : BProgram) : Bool :=

@@ -93,4 +93,4 @@ trackErrors *EffectTrackErrors
 flickTrackDefects *EffectTrackDefects
 trackDuration *EffectTrackDuration
 # for the defects `observe` tracks; the rest of `Effect.Core` is group E's
-die *EffectDie
+die EffectDiePure

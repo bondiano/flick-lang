@@ -102,7 +102,7 @@ let seg_btn active disabled label act =
     }
     (Ui.button
       {
-        disabled = disabled
+        disabled
         on_click = Ui.Event.exhaust (fun _ -> task { act () })
       }
       [Ui.text label])

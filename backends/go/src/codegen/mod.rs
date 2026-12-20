@@ -19,19 +19,24 @@ mod adt_ops_emit;
 mod adt_ptr;
 #[cfg(test)]
 mod adt_ptr_tests;
+mod adt_slot;
 mod apply;
 mod arith;
 mod bigint;
 mod call;
 mod closures;
 mod compile;
+mod const_inline;
 mod cost;
 mod decide;
 mod decide_place;
+mod decide_switch;
+mod decide_tree;
 mod derive_ops;
 mod direct;
 mod effects;
 mod expr;
+mod expr_tail;
 mod file_emit;
 mod foreign;
 mod foreign_global;
@@ -87,6 +92,7 @@ mod loops;
 mod main_file;
 pub(crate) mod names;
 mod once;
+mod operands;
 mod opt_builtin;
 mod opt_repr;
 mod order;
@@ -119,6 +125,7 @@ mod single_fiber;
 mod slot_ops;
 mod slot_opt_derive;
 mod slot_opt_ops;
+mod sources;
 mod stmt;
 mod storage;
 mod stream_fuse;
@@ -132,6 +139,7 @@ mod trie_ops;
 mod trie_ops_cb;
 mod tuple;
 mod tuple_emit;
+mod tuple_subst;
 mod typed;
 
 pub(crate) use adt_derive::{DerivedInstances, derived_instances};
@@ -150,6 +158,7 @@ pub use runtime::{
 };
 pub(crate) use scalar_ops::is_scalar_method_head;
 pub use shape::Types;
+pub use sources::{go_sources, go_sources_release};
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -316,6 +325,11 @@ struct Gen<'a> {
     scalar_refs: HashMap<String, arith::Native>,
     /// Whether emission is currently inside a Go `for` loop body.
     in_go_loop: bool,
+    /// Active single-level `ControlLoop` frames emitting direct Go `break`/`continue`.
+    direct_loops: Vec<stmt::DirectLoopFrame<'a>>,
+    /// Nesting depth of Go `for` / `switch` statements that intercept unlabeled
+    /// `break` or `continue` (match `for` loops, Go `switch`, direct loops).
+    break_barrier_depth: usize,
 }
 
 impl<'a> Gen<'a> {
@@ -379,6 +393,8 @@ impl<'a> Gen<'a> {
             active_sessions: HashMap::new(),
             scalar_refs: HashMap::new(),
             in_go_loop: false,
+            direct_loops: Vec::new(),
+            break_barrier_depth: 0,
         }
     }
 
@@ -406,6 +422,16 @@ impl<'a> Gen<'a> {
     fn context_name(&self) -> &'static str {
         self.uses_context.set(true);
         self.context.unwrap_or("nil")
+    }
+
+    /// The fiber in scope, or a fresh local fiber derived from the hidden
+    /// execution context when a pure function runs a pure-residual runtime op
+    /// (such as `Effect.exit`, `Layer.run`, `Scope.run`, or a closed `try`).
+    fn fiber_doc(&self) -> Document<'a> {
+        match self.fiber {
+            Some(fb) => self.a.text(fb),
+            None => layout::call(self.a, "flickrt.LocalStateContext", [self.context()]),
+        }
     }
 
     /// A Go string literal of `text`.

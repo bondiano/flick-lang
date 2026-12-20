@@ -234,8 +234,11 @@ pub(super) fn collect_match(
                 })
             }),
         (Type::Ref(x), Type::Ref(y)) => collect_match(decls, head_vars, x, y, Dir::Eq, bounds),
+        (Type::Impl(ri1, r1), Type::Impl(ri2, r2)) => {
+            match_row(decls, head_vars, ri1, ri2, Dir::Eq, bounds)
+                .and(|| match_row(decls, head_vars, r1, r2, Dir::Eq, bounds))
+        }
         (Type::Errors(r1), Type::Errors(r2))
-        | (Type::Impl(r1), Type::Impl(r2))
         | (Type::Tag(r1), Type::Tag(r2))
         | (Type::Env(r1), Type::Env(r2)) => match_row(decls, head_vars, r1, r2, Dir::Eq, bounds),
         _ if p_bare == t_bare => TriMatch::Yes,

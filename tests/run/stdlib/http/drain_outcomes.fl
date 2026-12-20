@@ -14,7 +14,7 @@ import Ref
 
 type error Oops = Oops
 
-start : String ->{} JsValue
+start : String ->{IO} JsValue
 foreign start from "./raw.mjs" "start"
 
 wait : JsValue ->{Async} String
@@ -36,7 +36,9 @@ let api =
 
 /// The slow handler; `started` tells the client side it is running.
 handle :
-  Deferred.Deferred {} Unit -> HttpApi.Request Unit Unit Unit Unit ->{Host.Console, Async} Unit
+  Deferred.Deferred {} Unit ->
+  HttpApi.Request Unit Unit Unit Unit ->{State, Host.Console, Async}
+  Unit
 let handle started _ = scope {
   Resource.acquire_release
     (task {
@@ -53,7 +55,7 @@ let handle started _ = scope {
 serving :
   Ref (Option JsValue) ->
   Deferred.Deferred {} Unit ->
-  Eff {Host.Console, Async} {Oops} Unit ->{Host.Console, Async; Oops, HttpApi.ServeError}
+  Eff {Host.Console, Async} {Oops} Unit ->{IO, Host.Console, Async; Oops, HttpApi.ServeError}
   Unit
 let serving request closing ending = scope s {
   let options = { host = "127.0.0.1"; port = 0; openapi = None; swagger = None; scalar = None }
@@ -67,14 +69,14 @@ let serving request closing ending = scope s {
 }
 
 /// The response of the request in flight, once the server has closed.
-answered : Ref (Option JsValue) ->{Host.Console, Async} Unit
+answered : Ref (Option JsValue) ->{State, Host.Console, Async} Unit
 let answered request =
   say "closed"
   match Ref.get request with
   | Some r -> say ("response " ++ wait r)
   | None -> say "no request"
 
-outcome : String -> Eff {Host.Console, Async} {Oops} Unit ->{Host.Console, Async} Unit
+outcome : String -> Eff {Host.Console, Async} {Oops} Unit ->{IO, Host.Console, Async} Unit
 let outcome name ending =
   say ("== " ++ name)
   let request = Ref.make None
@@ -83,7 +85,7 @@ let outcome name ending =
   if not (Exit.is_success ended) then say "the scope did not succeed"
   answered request
 
-interrupted : Unit ->{Host.Console, Async} Unit
+interrupted : Unit ->{IO, Host.Console, Async} Unit
 let interrupted () =
   say "== interruption"
   let request = Ref.make None
@@ -103,7 +105,7 @@ let interrupted () =
   }
   answered request
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   outcome "success" (task { () })
   outcome "typed error" (task { Fail.fail Oops })

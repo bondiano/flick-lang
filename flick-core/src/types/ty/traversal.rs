@@ -1,3 +1,45 @@
+impl Row {
+    /// Optional field labels as a sorted, deduplicated slice.
+    pub fn optional_slice(&self) -> &[Elem] {
+        self.optional.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether any field in this row is declared optional.
+    pub fn has_optional(&self) -> bool {
+        self.optional.as_deref().is_some_and(|v| !v.is_empty())
+    }
+
+    /// Whether `label` is declared optional (`label? : T`) in this row.
+    pub fn is_optional(&self, label: &(impl Label + ?Sized)) -> bool {
+        self.optional_slice()
+            .binary_search_by(|l| label.against(l))
+            .is_ok()
+    }
+
+    /// If `label` is declared optional in this row and `ty` is `Option T`, returns `Some(T)`.
+    pub fn optional_payload<'a>(&self, label: &Elem, ty: &'a Type) -> Option<&'a Type> {
+        match ty {
+            Type::App { head, arg } if self.is_optional(label) && head.is_lang(Lang::Option) => {
+                Some(arg)
+            }
+            _ => None,
+        }
+    }
+
+    /// Normalizes optional field markers: sorts, deduplicates, and collapses
+    /// empty vectors to `None`.
+    pub fn box_optional(mut optional: Vec<Elem>) -> Option<Box<Vec<Elem>>> {
+        if optional.is_empty() {
+            return None;
+        }
+        if optional.len() >= 2 {
+            optional.sort();
+            optional.dedup();
+        }
+        Some(Box::new(optional))
+    }
+}
+
 impl Type {
     /// Applies `f` to every direct child type.
     #[must_use]
@@ -5,15 +47,18 @@ impl Type {
         let row = |row: &Row, f: &mut dyn FnMut(&Type) -> Type| Row {
             entries: row.entries.iter().map(|(l, t)| (l.clone(), f(t))).collect(),
             tail: row.tail.as_ref().map(|t| Box::new(f(t))),
-            written: row.written,
+            optional: row.optional.clone(),
+            written: row.written.clone(),
         };
         match self {
             Type::App { head, arg } => Type::app(f(head), f(arg)),
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
             } => Type::Fun {
+                param_name: param_name.clone(),
                 param: Box::new(f(param)),
                 effects: effects.as_ref().map(|e| {
                     Box::new(Effects {
@@ -22,7 +67,8 @@ impl Type {
                         sync: e.sync,
                         direct: e.direct,
                         provides: e.provides.as_ref().map(&mut *f),
-                        written: e.written,
+                        widened_from_pure: e.widened_from_pure,
+                        written: e.written.clone(),
                     })
                 }),
                 result: Box::new(f(result)),
@@ -96,6 +142,7 @@ impl Type {
                 param,
                 effects,
                 result,
+                ..
             } => {
                 f(param);
                 if let Some(e) = effects {
@@ -377,5 +424,36 @@ fn free_variable(ty: &Type, name: &str) -> bool {
             ty.for_each_child(&mut |child| found = found || free_variable(child, name));
             found
         }
+    }
+}
+
+impl Type {
+    /// Where this row is written, when it is a row written as a type.
+    pub fn written(&self) -> Written {
+        match self {
+            Type::Row(r) => r.written.clone(),
+            _ => Written::default(),
+        }
+    }
+
+    /// The function head without collecting the arguments.
+    pub(in crate::types) fn application_head(&self) -> &Type {
+        let mut ty = self;
+        while let Type::App { head, .. } = ty {
+            ty = head;
+        }
+        ty
+    }
+
+    /// The head constructor and arguments of an application.
+    pub fn spine(&self) -> (&Type, Vec<&Type>) {
+        let mut args = Vec::new();
+        let mut head = self;
+        while let Type::App { head: h, arg } = head {
+            args.push(&**arg);
+            head = h;
+        }
+        args.reverse();
+        (head, args)
     }
 }

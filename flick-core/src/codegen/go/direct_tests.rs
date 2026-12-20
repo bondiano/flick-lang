@@ -11,16 +11,20 @@ const WEIGHT: &str = "module App exposing (main)\n\nimport Host\nimport Platform
 
 #[test]
 fn a_method_of_a_known_instance_is_a_function_called_directly() {
-    let go = app(&format!(
-        "{WEIGHT}type Chain = End | Step Chain\n  deriving Show\n\n\
-         type Wide = Wide String String String String String\n  deriving Show\n\n\
-         main : Unit ->{{Host.Console; AppError}} Unit\n\
-         let main () = Platform.stdout_line (show (weight Green) ++ show Red ++ show (Step End) ++ show (Wide \"a\" \"b\" \"c\" \"d\" \"e\") ++ show () ++ show LT)\n"
-    ));
-    // a method written in the instance, a derived one on an erased ADT, a
-    // derived one on a by-value closed ADT, a derived one on a recursive
-    // pointer ADT, a non-scalar core one, and scalar/Ordering core ones
-    // lowered straight to typed runtime helpers
+    let go = app(
+        "module App exposing (main)\n\nimport EqHash\nimport HashMap\nimport Host\nimport Platform\n\n\
+         type Color = Red | Green\n  deriving Show\n\n\
+         class Weight a =\n  weight : a -> Int\n  label : a -> String\n  let label x = show (weight x)\n\n\
+         instance Weight Color =\n  let weight c =\n    match c with\n    | Red -> 1\n    | Green -> 2\n\n\
+         type Chain = End | Step Chain\n  deriving Show\n\n\
+         type Wide = Wide (HashMap.HashMap EqHash.Canonical String Int) String\n  deriving Show\n\n\
+         main : Unit ->{Host.Console; AppError} Unit\n\
+         let main () = Platform.stdout_line (show (weight Green) ++ show Red ++ show (Step End) ++ show (Wide HashMap.empty \"a\") ++ show () ++ show LT)\n",
+    );
+    // a method written in the instance, a derived one on a Value-slot ADT
+    // (falling back to compiled Flick Show), a derived one on a by-value
+    // closed ADT, a derived one on a recursive pointer ADT, a non-scalar core
+    // one, and scalar/Ordering core ones lowered straight to typed helpers
     let written = "F_App__Weight_x20_Color_x24_weight";
     assert!(
         go.contains(&format!(
@@ -39,12 +43,10 @@ fn a_method_of_a_known_instance_is_a_function_called_directly() {
         go.contains("Show_AR_App__Chain(&AR_App__Chain{f0: (*AR_App__Chain)(nil)})"),
         "{go}"
     );
-    // oversized erased ADT derived `Show` calls its direct Go function
+    // ADT with a boxed `Value` slot calls its direct Go derived `Show` function
     let flat = go.replace(char::is_whitespace, "");
     assert!(
-        flat.contains(
-            "F_App__Show_x20_Wide_x24_show(fb,New_T_App__Wide(\"a\",\"b\",\"c\",\"d\",\"e\")"
-        ),
+        flat.contains("F_App__Show_x20_Wide_x24_show(fb,New_T_App__Wide("),
         "{go}"
     );
     // non-scalar core instance method still calls its direct Go function

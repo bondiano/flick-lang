@@ -178,6 +178,7 @@ fn children<'a>(ty: &'a Type, pending: &mut Vec<&'a Type>) {
             param,
             effects,
             result,
+            ..
         } => {
             pending.extend([param.as_ref(), result.as_ref()]);
             if let Some(effects) = effects {

@@ -18,6 +18,7 @@ import {
   testAdjust,
   testAfterAll,
   testAfterEach,
+  testAt,
   testBeforeAll,
   testBeforeEach,
   testClock,
@@ -302,5 +303,56 @@ test("a hook out of its suite's time is interrupted, reported, and the run goes 
     ["M > after", "passed", undefined, undefined, undefined],
   ]);
   assert.deepEqual(log, ["after_all setup", "b", "after"]);
+});
+
+test("testAt reports declaration place on failed tests only, including suite cleanup failures", async () => {
+  const brokenLayer = new Layer(() => {
+    addFinalizer(() => {
+      throw new Error("release broke");
+    });
+    return [];
+  });
+  const modules: Parameters<typeof runTests>[0] = [
+    [
+      "App.PlaceTest",
+      [
+        testAt("App.PlaceTest:10", testPure("passes", () => PASS)),
+        testSkip(testAt("App.PlaceTest:11", testPure("skipped", () => failed("never")))),
+        testAt("App.PlaceTest:12", testPure("asserts", () => failed("expected 5, got 4"))),
+        testAt("App.PlaceTest:13", testEffect("typed", () => raise(fail("boom")))),
+        testAt("App.PlaceTest:14", testProperty("prop", genInt(0, 9), () => failed("bad"))),
+        testSuite("cleanup", brokenLayer, [testAt("App.PlaceTest:16", testEffect("after_pass", () => undefined))]),
+      ],
+    ],
+  ];
+  let rawJson = "";
+  let human = "";
+  const before = process.exitCode;
+  try {
+    await runTests(modules, { reporter: "json", seed: 7, write: (text) => void (rawJson += text) });
+    await runTests(modules, { reporter: "human", seed: 7, color: false, write: (text) => void (human += text) });
+  } finally {
+    process.exitCode = before;
+  }
+  const parsed: unknown = JSON.parse(rawJson);
+  assert.ok(isReport(parsed), rawJson);
+  assert.equal("place" in (parsed.tests[0] ?? {}), false);
+  assert.equal("place" in (parsed.tests[5] ?? {}), false);
+  assert.equal(parsed.tests[1]?.place, "App.PlaceTest:12");
+  assert.equal(parsed.tests[2]?.place, "App.PlaceTest:13");
+  assert.equal(parsed.tests[3]?.place, "App.PlaceTest:14");
+  assert.equal(parsed.tests[4]?.place, "App.PlaceTest:16");
+  assert.ok(
+    rawJson.includes('"status":"failed","place":"App.PlaceTest:12","kind":"assertion"'),
+    rawJson,
+  );
+  assert.ok(
+    rawJson.includes('"status":"failed","place":"App.PlaceTest:16","kind":"cleanup"'),
+    rawJson,
+  );
+  assert.ok(human.includes("    App.PlaceTest:12\n    assertion: expected 5, got 4\n"), human);
+  assert.ok(human.includes("    App.PlaceTest:16\n    cleanup: "), human);
+  assert.equal(human.includes("App.PlaceTest:10"), false);
+  assert.equal(human.includes("App.PlaceTest:11"), false);
 });
 

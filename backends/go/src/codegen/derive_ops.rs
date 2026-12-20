@@ -87,12 +87,13 @@ pub(super) fn target_of_go_type(gt: &GoType) -> Option<TypedTarget> {
         GoType::Ordering => Some(TypedTarget::Ordering),
         GoType::Opt(r) if !r.contains_value() => Some(TypedTarget::Opt(r.clone())),
         GoType::Record(r) if !r.contains_value() => Some(TypedTarget::Record(r.clone())),
-        GoType::Adt(s) => Some(TypedTarget::Adt(s.clone())),
+        GoType::Adt(s) if !s.contains_value() => Some(TypedTarget::Adt(s.clone())),
         GoType::Tuple(t) if !t.contains_value() => Some(TypedTarget::Tuple(t.clone())),
         GoType::List(elem) if !elem.contains_value() => Some(TypedTarget::List(elem.clone())),
         GoType::Scalar(_)
         | GoType::Opt(_)
         | GoType::Record(_)
+        | GoType::Adt(_)
         | GoType::Tuple(_)
         | GoType::List(_)
         | GoType::Fun(_) => None,

@@ -212,4 +212,70 @@ impl<'a> Printer<'a> {
         let head = self.tok(keyword);
         self.arm_part(head, condition)
     }
+
+    /// `p1 | p2 | …`: stays on one line when it fits, or breaks before each
+    /// `|` indented under the arm.
+    pub fn or_pat(&mut self, n: &'a Node) -> Doc<'a> {
+        let a = self.a;
+        let parts: Vec<&Element> = n
+            .children
+            .iter()
+            .filter(|e| !matches!(e, Element::Token(t) if t.kind.is_trivia()))
+            .collect();
+        let Some(Element::Node(first)) = parts.first() else {
+            return self.generic(n);
+        };
+        let mut rest = Vec::new();
+        let mut forced = false;
+        let mut i = 1;
+        while i < parts.len() {
+            match parts[i] {
+                Element::Token(pipe) if pipe.kind == K::Pipe => {
+                    let pipe_doc = self.tok(*pipe);
+                    if let Some(Element::Node(next)) = parts.get(i + 1) {
+                        let start = pipe.start;
+                        let trailing = self.comments.trailing(start, None);
+                        let leading = self.comments.leading(start);
+                        let next_doc = self.node(next);
+                        if trailing.is_none() && leading.is_empty() {
+                            rest.push(docvec![a, a.break_("", " "), pipe_doc, " ", next_doc]);
+                        } else {
+                            forced = true;
+                            let trailing = trailing.map_or(a.empty(), |c| docvec![a, " ", c]);
+                            let comments = if leading.is_empty() {
+                                a.empty()
+                            } else {
+                                self.comment_lines(&leading)
+                            };
+                            rest.push(docvec![
+                                a,
+                                trailing,
+                                a.line(),
+                                comments,
+                                pipe_doc,
+                                " ",
+                                next_doc
+                            ]);
+                        }
+                        i += 2;
+                    } else {
+                        rest.push(docvec![a, " ", pipe_doc]);
+                        i += 1;
+                    }
+                }
+                Element::Token(t) => {
+                    rest.push(docvec![a, " ", self.tok(*t)]);
+                    i += 1;
+                }
+                Element::Node(c) => {
+                    rest.push(docvec![a, " ", self.node(c)]);
+                    i += 1;
+                }
+            }
+        }
+        let head = self.node(first);
+        let tail = a.concat(rest).nest_if_broken(a, INDENT);
+        let doc = docvec![a, head, tail].group(a);
+        if forced { doc.force_break(a) } else { doc }
+    }
 }

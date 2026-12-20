@@ -104,11 +104,7 @@ pub(super) fn convert_type(ty: &Type) -> CoreType {
                     Some(Box::new(CoreEffects::new(convert_row(s), convert_row(e))))
                 }
             };
-            CoreType::Fun {
-                param: Box::new(convert_type(param)),
-                effects,
-                result: Box::new(convert_type(result)),
-            }
+            CoreType::fun(convert_type(param), effects, convert_type(result))
         }
         Type::Captured(inner, caps) => {
             if caps.is_empty() {

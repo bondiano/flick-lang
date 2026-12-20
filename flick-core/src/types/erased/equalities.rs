@@ -59,7 +59,8 @@ impl Checker<'_> {
         };
         let bare = self.whnf(inner);
         let mut out = Vec::new();
-        collect_var_equalities(&ctor_vars, &built_ty, &bare, &mut out);
+        let mut seen = HashMap::new();
+        collect_var_equalities(&ctor_vars, &built_ty, &bare, &mut seen, &mut out);
         out
     }
 
@@ -68,10 +69,12 @@ impl Checker<'_> {
             return;
         };
         let bare = self.whnf(inner);
+        let mut seen = HashMap::new();
         collect_skolem_equalities(
             &ctor_vars,
             &built_ty,
             &bare,
+            &mut seen,
             &mut self.typing.erased.skolems,
         );
     }
@@ -115,20 +118,33 @@ fn collect_skolem_equalities(
     ctor_vars: &HashSet<String>,
     ctor_ty: &Type,
     query: &Type,
+    seen: &mut HashMap<String, Type>,
     out: &mut HashMap<u32, Type>,
 ) {
     match (ctor_ty, query) {
-        (Type::Var(v), _) if ctor_vars.contains(v) => {}
+        (Type::Var(v), _) if ctor_vars.contains(v) => {
+            if let Some(prev) = seen.get(v) {
+                if prev != query {
+                    if let Type::Skolem(id) = query {
+                        out.entry(*id).or_insert_with(|| prev.clone());
+                    } else if let Type::Skolem(id) = prev {
+                        out.entry(*id).or_insert_with(|| query.clone());
+                    }
+                }
+            } else {
+                seen.insert(v.clone(), query.clone());
+            }
+        }
         (_, Type::Skolem(id)) if !mentions_any_var(ctor_ty, ctor_vars) => {
             out.entry(*id).or_insert_with(|| ctor_ty.clone());
         }
         (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
-            collect_skolem_equalities(ctor_vars, h1, h2, out);
-            collect_skolem_equalities(ctor_vars, a1, a2, out);
+            collect_skolem_equalities(ctor_vars, h1, h2, seen, out);
+            collect_skolem_equalities(ctor_vars, a1, a2, seen, out);
         }
         (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => {
             for (x, y) in xs.iter().zip(ys) {
-                collect_skolem_equalities(ctor_vars, x, y, out);
+                collect_skolem_equalities(ctor_vars, x, y, seen, out);
             }
         }
         _ => {}
@@ -140,22 +156,39 @@ fn collect_var_equalities(
     ctor_vars: &HashSet<String>,
     ctor_ty: &Type,
     query: &Type,
+    seen: &mut HashMap<String, Type>,
     out: &mut Vec<(String, Type)>,
 ) {
     match (ctor_ty, query) {
-        (Type::Var(v), _) if ctor_vars.contains(v) => {}
+        (Type::Var(v), _) if ctor_vars.contains(v) => {
+            if let Some(prev) = seen.get(v) {
+                if prev != query {
+                    if let Type::Var(name) = query {
+                        if !out.iter().any(|(n, _)| n == name) {
+                            out.push((name.clone(), prev.clone()));
+                        }
+                    } else if let Type::Var(name) = prev
+                        && !out.iter().any(|(n, _)| n == name)
+                    {
+                        out.push((name.clone(), query.clone()));
+                    }
+                }
+            } else {
+                seen.insert(v.clone(), query.clone());
+            }
+        }
         (_, Type::Var(name)) if !mentions_any_var(ctor_ty, ctor_vars) => {
             if !out.iter().any(|(n, _)| n == name) {
                 out.push((name.clone(), ctor_ty.clone()));
             }
         }
         (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
-            collect_var_equalities(ctor_vars, h1, h2, out);
-            collect_var_equalities(ctor_vars, a1, a2, out);
+            collect_var_equalities(ctor_vars, h1, h2, seen, out);
+            collect_var_equalities(ctor_vars, a1, a2, seen, out);
         }
         (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => {
             for (x, y) in xs.iter().zip(ys) {
-                collect_var_equalities(ctor_vars, x, y, out);
+                collect_var_equalities(ctor_vars, x, y, seen, out);
             }
         }
         _ => {}

@@ -112,6 +112,16 @@ impl Checker<'_> {
     }
 
     #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
+    pub(in crate::types) fn record_data_lift_target(&mut self, at: Range, ty: &Type) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.skip_ir_types {
+            self.typing.pending_data_lift_targets.push((at, ty.clone()));
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (at, ty);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
     pub(in crate::types) fn record_ir_local_scheme(&mut self, at: Range, scheme: &Type) {
         #[cfg(not(target_arch = "wasm32"))]
         if !self.skip_ir_types {
@@ -171,6 +181,7 @@ impl Typing {
         use std::mem;
         let _ = mem::take(&mut self.ir_values);
         let _ = mem::take(&mut self.ir_coercion_targets);
+        let _ = mem::take(&mut self.ir_data_lift_targets);
         let _ = mem::take(&mut self.ir_type_args);
         let _ = mem::take(&mut self.ir_con_fields);
         let _ = mem::take(&mut self.ir_type_decls);
@@ -179,6 +190,7 @@ impl Typing {
         let _ = mem::take(&mut self.ir_ctor_fields);
         let _ = mem::take(&mut self.pending_ir_values);
         let _ = mem::take(&mut self.pending_coercion_targets);
+        let _ = mem::take(&mut self.pending_data_lift_targets);
         let _ = mem::take(&mut self.pending_type_args);
         let _ = mem::take(&mut self.pending_con_uses);
         let _ = mem::take(&mut self.pending_ir_local_schemes);

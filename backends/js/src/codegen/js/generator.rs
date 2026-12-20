@@ -181,6 +181,16 @@ impl<'d> Gen<'_, 'd> {
                 };
                 self.buf.push(stmt);
             }
+            ExprKind::Match(scrutinee, arms) => {
+                let s = self.expr(scrutinee);
+                let s = self.subject(s);
+                self.arms_discard(&s, arms);
+            }
+            ExprKind::Ignore(inner) => self.discard(inner),
+            ExprKind::ControlLoop { .. } => self.control_loop_discard(e),
+            ExprKind::LoopExit { id, value } => {
+                self.emit_direct_loop_exit(id, value.as_deref());
+            }
             ExprKind::Block(stmts, result) => {
                 for stmt in stmts {
                     self.stmt(stmt);

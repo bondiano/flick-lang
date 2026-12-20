@@ -70,6 +70,10 @@ impl Lower<'_> {
                     self.pattern(pattern, value, env, block, span)?;
                 }
             }
+            Pat::As(inner, name) if inner.irrefutable() => {
+                self.pattern(inner, value, env, block, span)?;
+                env.insert(name.clone(), value);
+            }
             Pat::Record(fields) => {
                 for (field, pattern) in fields {
                     let value = block.emit(
@@ -183,6 +187,11 @@ impl Lower<'_> {
             let rep = self
                 .aggregates
                 .constructor_rep(constructor, expr_ty, self.current_in_fallback);
+            #[cfg(not(target_arch = "wasm32"))]
+            let rep = self
+                .c_structs
+                .value_rep(&constructor.module, &constructor.ty)
+                .unwrap_or(rep);
             let layout = if rep.is_cell() {
                 self.aggregates
                     .constructor_cell_layout(constructor, expr_ty, &tag)

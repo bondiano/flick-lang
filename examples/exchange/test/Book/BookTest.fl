@@ -6,13 +6,13 @@ import Book.Book as Book exposing (Book)
 import Book.Order exposing (Side(..), Price(..), Command(..), Reason(..), Event(..))
 
 limit : Int -> Side -> Int -> Int -> Command
-let limit id side price qty = Place { id = id; side = side; price = Limit price; qty = qty }
+let limit id side price qty = Place { id; side; price = Limit price; qty }
 
 market : Int -> Side -> Int -> Command
-let market id side qty = Place { id = id; side = side; price = Market; qty = qty }
+let market id side qty = Place { id; side; price = Market; qty }
 
 trade : Int -> Int -> Int -> Int -> Event
-let trade taker maker price qty = Traded { taker = taker; maker = maker; price = price; qty = qty }
+let trade taker maker price qty = Traded { taker; maker; price; qty }
 
 /// The book after the commands, from an empty one, and the events of the
 /// last of them.

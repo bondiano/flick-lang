@@ -259,6 +259,37 @@ pub(super) fn try_verify_opt_instr(
             }
             Ok(true)
         }
+        Instr::SwitchTag(op) => {
+            if op.arms.is_empty() {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    "switch_tag requires at least one arm".to_owned(),
+                ));
+            }
+            let mut seen_tags = BTreeSet::new();
+            for arm in &op.arms {
+                if arm.tag >= prepared.tags.len() {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!(
+                            "switch_tag tag {} out of bounds (tags: {})",
+                            arm.tag,
+                            prepared.tags.len()
+                        ),
+                    ));
+                }
+                if !seen_tags.insert(arm.tag) {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("switch_tag duplicate tag {}", arm.tag),
+                    ));
+                }
+            }
+            Ok(true)
+        }
         _ => Ok(false),
     }
 }

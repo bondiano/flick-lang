@@ -1,6 +1,6 @@
 ---
 title: "Типизированные RPC"
-source_hash: 11c8c47637e65973
+source_hash: "e44fac5af55d1145"
 ---
 
 Опишите процедуру один раз и используйте это описание по обе стороны
@@ -217,7 +217,7 @@ let main () =
 # hello : ServerRequest ->{RouteContext} ServerResponse
 # let hello _ = Http.ServerResponse.text "hello" Http.ServerResponse.defaults
 #
-serve_both : Http.Server.ServeOptions -> Handlers none ->{Host.Console, Async, 
+serve_both : Http.Server.ServeOptions -> Handlers none ->{Alloc, Host.Console, Async,
   Http.Platform.HttpPlatform,
   Http.Etag.Generator;
   Http.ServerError.ServeError

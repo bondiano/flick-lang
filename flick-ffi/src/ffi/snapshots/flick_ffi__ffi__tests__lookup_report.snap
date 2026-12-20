@@ -4,15 +4,15 @@ expression: generated.report(&lookup_surface())
 ---
 lookup-lib@1.0.0 (lookup-lib/index.d.ts)
   supported    lookup — String ->{Async; JsError} Option String
-  supported    next_id — Unit ->{} Float
-  supported    parse_1 — String ->{} Float
-  supported    parse_2 — String -> Float ->{} Float
+  supported    next_id — Unit ->{IO} Float
+  supported    parse_1 — String ->{IO} Float
+  supported    parse_2 — String -> Float ->{IO} Float
   unsupported  to_date — parameter `value`: the union `string | number` has no single Flick type; pick one member in a reviewed binding
-  supported    describe — JsValue ->{} String
+  supported    describe — JsValue ->{IO} String
                  note: optional parameter `options: { depth?: number }` is left out
-  supported    each — forall t. List t -> (t -> Unit) ->{} Unit
+  supported    each — forall t. List t -> (t -> Unit) ->{IO} Unit
   unsupported  make — type parameter `T` appears in no parameter, so nothing ties it to a value
-  supported    join — String -> List String ->{} String
+  supported    join — String -> List String ->{IO} String
   unsupported  client — a class: its constructor and methods are bound by hand; functions see its instances as an opaque type
   unsupported  version — a value, not a function: bind it by hand
 7 supported, 0 need a policy, 4 unsupported

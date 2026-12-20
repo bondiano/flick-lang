@@ -16,7 +16,7 @@ type alias Part = { text : String; hit : Bool }
 type alias Hit = { title : List Part; excerpt : List Part; url : String }
 type alias Model = { ru : Bool; query : String; hits : List Hit; problem : String }
 
-is_russian : Unit ->{} Bool
+is_russian : Unit ->{IO} Bool
 foreign is_russian from "./browser.ts" "isRussian"
   arity 0
 
@@ -29,7 +29,7 @@ locale_prefix : Bool -> String
 foreign pure locale_prefix from "./browser.ts" "localePrefix"
   arity 1
 
-close_search : Unit ->{} Unit
+close_search : Unit ->{IO} Unit
 foreign close_search from "./browser.ts" "closeSearch"
   arity 0
 
@@ -37,7 +37,7 @@ find : Atom.Writable Model -> String ->{Async, Atom.Write} Unit
 let find model query =
   let m = Atom.current model
   if String.trim query == "" then
-    Atom.set model { ...m; query = query; hits = []; problem = "" }
+    Atom.set model { ...m; query; hits = []; problem = "" }
   else
     let found =
       try Ok (search query) with
@@ -52,8 +52,8 @@ let find model query =
             ++ " "
             ++ failure.message)
     match found with
-    | Ok hits -> Atom.set model { ...m; query = query; hits = hits; problem = "" }
-    | Err problem -> Atom.set model { ...m; query = query; hits = []; problem = problem }
+    | Ok hits -> Atom.set model { ...m; query; hits; problem = "" }
+    | Err problem -> Atom.set model { ...m; query; hits = []; problem }
 
 part : Part -> Ui
 let part piece =
@@ -141,13 +141,13 @@ let view model m =
 report : Failure e ->{Host.Console} Unit
 let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let ru = is_russian ()
   match Ui.Dom.container "flick-search-root" with
   | None -> App.fail "Missing search container"
   | Some root ->
-    let model = Atom.make { ru = ru; query = ""; hits = []; problem = "" }
+    let model = Atom.make { ru; query = ""; hits = []; problem = "" }
     provide Atom.layer {
       ignore (Ui.Dom.mount
         root

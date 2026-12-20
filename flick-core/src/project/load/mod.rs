@@ -428,6 +428,8 @@ fn run_in(
         let interface = loader.privates.get(&c.name).unwrap_or(&c.interface);
         let mut exports = ir::exports(&c.ir, interface);
         exports.host.clone_from(&c.ir.exports.host);
+        #[cfg(not(target_arch = "wasm32"))]
+        ir::keep_lowered_evidence(&mut exports, &c.ir);
         if exports != c.ir.exports {
             let cache = loader.cache.as_deref_mut();
             ModuleCache::edit_ir(cache, &c.path, &mut c.ir, |ir| ir.exports = exports);

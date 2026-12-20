@@ -14,7 +14,8 @@ use super::package_tests::{DiskHost, TempDir, compile_project, graph, write_grap
 use super::vectors::hex;
 use super::{
     ContentStore, DecodeLimits, DirectoryHost, ProgramBuild, ProgramError, ProgramManifest,
-    SemanticRef, VerifiedObject, parse_root, publish_program, resolve_program, root_text,
+    SemanticRef, VerifiedObject, code_text, parse_code, parse_root, publish_program,
+    resolve_program, root_text,
 };
 use crate::project::program_manifest;
 
@@ -72,6 +73,24 @@ fn a_program_pins_packages_modules_in_initialization_order_and_its_entry() {
     let root = manifest.hash().expect("a root");
     assert_eq!(parse_root(&root_text(root)), Some(root));
     assert_eq!(parse_root(&root_text(root)[1..]), None);
+
+    let code = entry.code.expect("closed code");
+    let text = code_text(code);
+    assert_eq!(parse_code(&text), Some(code));
+    let (group, _) = text.split_once(':').expect("a member");
+    for other in [
+        &text[1..],
+        group,
+        &format!("{group}:"),
+        &format!("{group}:+0"),
+    ] {
+        assert_eq!(parse_code(other), None, "{other}");
+    }
+    assert_eq!(
+        parse_code(&format!("{}:0", root_text(root))),
+        None,
+        "a root names no code"
+    );
 }
 
 #[test]

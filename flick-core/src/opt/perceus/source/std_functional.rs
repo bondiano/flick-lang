@@ -22,9 +22,9 @@ impl Lower<'_> {
         let (from, bind) = value.binding.module_export()?;
         let stages = value.stages.len();
 
-        // `Redacted` uses `ForeignMode::Sync`.
-        if value.mode == ForeignMode::Sync {
-            let expr = redacted_template(from, bind, stages, span)?;
+        if matches!(value.mode, ForeignMode::Sync | ForeignMode::Pure)
+            && let Some(expr) = redacted_template(from, bind, stages, span)
+        {
             return Some(self.expr(&expr, &Env::new(), block));
         }
         if value.mode != ForeignMode::Pure {

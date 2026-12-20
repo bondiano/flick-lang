@@ -20,12 +20,12 @@ type error Boom = Boom Int
   deriving Show
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 ms1000 : Duration.Duration
 let ms1000 = Result.with_default Duration.zero (Duration.millis 1000)
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet failure = ()
 
 flags : Failure e -> String
@@ -83,7 +83,7 @@ let fibers () = scope s {
   Platform.stdout_line ("interrupt_all: " ++ show (List.map ended (Fiber.await_all [f, g, h])))
 }
 
-sets : Unit ->{Host.Console, Async} Unit
+sets : Unit ->{State, Host.Console, Async} Unit
 let sets () =
   let run_options = { propagateInterruption = false; startImmediately = false }
   let joined = scope s {
@@ -148,7 +148,7 @@ let sets () =
     Platform.stdout_line ("handle join: " ++ failed)
   }
 
-races : Unit ->{Host.Console, Async; Boom} Unit
+races : Unit ->{IO, Host.Console, Async; Boom} Unit
 let races () =
   Platform.stdout_line
     ("race_all: " ++ show (Effect.race_all [after ms1000 "slow", after ms1 "fast"]))
@@ -171,7 +171,7 @@ let races () =
   await invalidate
   Platform.stdout_line ("cached_invalidate_with_ttl: " ++ show (before, await cached))
 
-scheduling : Unit ->{Host.Console} Unit
+scheduling : Unit ->{IO, Host.Console} Unit
 let scheduling () =
   let mine = Scheduler.make_mixed ()
   let used = Scheduler.with_scheduler mine (task { Scheduler.current () })
@@ -184,7 +184,7 @@ let scheduling () =
     ("with_prevent_scheduler_yield: "
       ++ show (Scheduler.with_prevent_scheduler_yield true (task { 1 + 1 })))
 
-plans : Unit ->{Host.Console, Async; Boom} Unit
+plans : Unit ->{IO, Host.Console, Async; Boom} Unit
 let plans () =
   let english = Layer.succeed Greeter { greet = ("hello " ++) }
   let failing = Layer.succeed Greeter { greet = fun n -> "" }
@@ -199,7 +199,7 @@ let plans () =
           (ExecutionPlan.with_schedule Schedule.forever (ExecutionPlan.step english))))
   let plan = ExecutionPlan.merge (NonEmpty.cons first [second])
   let events = Ref.make []
-  record : ExecutionPlan.Event {Boom} ->{} Unit
+  record : ExecutionPlan.Event {Boom} ->{State} Unit
   let record event =
     let text =
       match event with
@@ -219,7 +219,7 @@ let plans () =
   Platform.stdout_line ("with_execution_plan: " ++ greeted)
   Platform.stdout_line ("events: " ++ show (Ref.get events))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   fibers ()
   sets ()

@@ -445,7 +445,7 @@ impl<'a> Gen<'a> {
                 return None;
             }
             let exp = match &shape {
-                Some(s) => ExpectedGo::Exact(Some(s.fields[i].to_go_type())),
+                Some(s) => ExpectedGo::Exact(s.fields[i].to_go_type()),
                 None => ExpectedGo::Any,
             };
             out.push(self.resolve_schema_rec(args[0], &exp, depth + 1, visiting)?);

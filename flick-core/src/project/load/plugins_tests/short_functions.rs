@@ -103,14 +103,6 @@ fn each_family_is_fixed_to_its_shortest_form() {
             "f : Item -> Float\nlet f = (_.price * 0.9)\n",
         ),
         (
-            "f : Int -> Int -> Int\nlet f = fun a b -> b - a\n",
-            "f : Int -> Int -> Int\nlet f = (_2 - _1)\n",
-        ),
-        (
-            "f : Int -> Int\nlet f = fun x -> x * x\n",
-            "f : Int -> Int\nlet f = (_1 * _1)\n",
-        ),
-        (
             "f : Int -> (Int, Int)\nlet f = fun x -> (x, 0)\n",
             "f : Int -> (Int, Int)\nlet f = (_, 0)\n",
         ),
@@ -149,6 +141,23 @@ fn what_would_change_a_binding_an_owner_or_a_comment_is_kept() {
         "f : Int -> Int\nlet f = fun x -> x /* why */ + 1\n",
         "f : Int -> Int\nlet f = fun x -> 1\n",
         "f : Int -> Lazy Int\nlet f = fun x -> lazy (x + 1)\n",
+        // numbered placeholders stay opt-in: reordered or repeated parameters keep named `fun`
+        "f : Int -> Int -> Int\nlet f = fun a b -> b - a\n",
+        "f : Int -> Int\nlet f = fun x -> x * x\n",
+        "f : Int -> List Int -> Bool\nlet f = fun x xs -> x == 0 || List.contains x xs\n",
+        // complex bodies keep named `fun`
+        "f : Item -> Item\nlet f = fun m -> { ...m; price = m.price + 1.0 }\n",
+        "f : Item -> Item\nlet f = fun m -> { ...m; price = 0.0 }\n",
+        "f : Float -> Item\nlet f = fun p -> { price = p; name = \"\" }\n",
+        "f : Int -> Int\nlet f = fun x -> if x > 0 then x else 0\n",
+        "f : Bool -> Int\nlet f = fun b -> if b then 1 else 0\n",
+        "f : Int -> Int\nlet f = fun x -> x * 2 + 1\n",
+        "f : Int -> Bool -> Bool\nlet f = fun x flag -> x > 0 && flag\n",
+        "f : Bool -> Int -> Bool\nlet f flag = fun x -> x > 0 && flag\n",
+        "f : Bool -> Bool -> Bool\nlet f flag = fun b -> not b && flag\n",
+        // hand-written numbered sections remain valid with no T097 error
+        "f : Int -> Int\nlet f = (_1 * _1)\n",
+        "f : Item -> Item\nlet f = ({ ..._1; price = _1.price + 1.0 })\n",
     ] {
         let reports = run(kept, ShortFunctions::Require);
         assert!(
@@ -213,10 +222,6 @@ fn a_private_or_local_declaration_takes_its_shorter_form() {
             "/// One more.\ninc : Int -> Int\nlet inc = (+ 1)\n\n",
         ),
         (
-            "sub : Int -> Int -> Int\nlet sub a b = b - a\n\n",
-            "sub : Int -> Int -> Int\nlet sub = (_2 - _1)\n\n",
-        ),
-        (
             "outer : Int -> Int\nlet outer n =\n  let twice x = x * 2\n  twice n\n\n",
             "outer : Int -> Int\nlet outer n =\n  let twice = (* 2)\n  twice n\n\n",
         ),
@@ -225,6 +230,7 @@ fn a_private_or_local_declaration_takes_its_shorter_form() {
         assert_eq!(out, module(want), "{source}");
     }
     for kept in [
+        "sub : Int -> Int -> Int\nlet sub a b = b - a\n\n",
         "rec_inc : Int -> Int\nlet rec rec_inc x = if x > 9 then x else rec_inc (x + 1)\n\n",
         "typed : Int -> Int\nlet typed x : Int = x + 1\n\n",
         "pair : (Int, Int) -> Int\nlet pair (a, b) = a + b\n\n",
@@ -323,8 +329,8 @@ fn a_forwarding_function_is_the_call_it_makes() {
         ),
         // lifted to the runtime arrow the `fun` has, the call is no reference
         (
-            "f : Int -> Int ->{} Int\nlet f = fun x -> add x\n",
-            "f : Int -> Int ->{} Int\nlet f = add _\n",
+            "f : Int -> Int ->{IO} Int\nlet f = fun x -> add x\n",
+            "f : Int -> Int ->{IO} Int\nlet f = add _\n",
         ),
         // a composition of an accessor and a section of a value
         (
@@ -358,7 +364,7 @@ fn what_would_run_at_another_time_keeps_its_form() {
         "f : Float -> Float\nlet f = (10.0 /)\n",
         "f : Float -> Float\nlet f = fun x -> (/) (rate ()) x\n",
         // the call is lifted to the runtime arrow its hole has
-        "f : Int -> Int ->{} Int\nlet f = add _\n",
+        "f : Int -> Int ->{IO} Int\nlet f = add _\n",
         // `Email.prove` is only applied: no reference, and a hole is the `fun`
         "f : String -> Option Email\nlet f = fun s -> if Email.check s then Some (Email.prove s) else None\n",
         // the parameter used inside an argument

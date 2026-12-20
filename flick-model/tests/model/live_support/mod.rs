@@ -71,10 +71,10 @@ pub fn open_in(s: &str, body: Term) -> Term {
     )
 }
 
-/// `fun u -> e` of `Unit ->{} Unit`.
+/// `fun u -> e` of `Unit ->{IO} Unit`.
 pub fn thunk_program(e: Term) -> Program {
     let unit = Type::con("Prelude", "Unit");
-    let empty = Stage::Runtime(Row::none(), Row::none());
+    let empty = Stage::Runtime(Row::io(), Row::none());
     Program {
         scheme: Scheme::new(Vec::new(), Type::fun(unit.clone(), empty, unit)),
         term: Term::lam("u", e),

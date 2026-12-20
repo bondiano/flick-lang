@@ -8,7 +8,7 @@ use toml::Spanned;
 
 use crate::diagnostics::{Code, Diagnostic, codes};
 use crate::source::{FileId, Span};
-use crate::types::{ShortFunctions, Thresholds};
+use crate::types::{RequireSignatures, ShortFunctions, Thresholds};
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +27,7 @@ pub(super) struct RawLint {
     max_params_by_function: BTreeMap<String, Spanned<i64>>,
     short_functions: Option<Spanned<String>>,
     provider_lists: Option<Spanned<String>>,
+    require_signatures: Option<Spanned<String>>,
 }
 
 /// The codes `allow` names, the limits of `max-params-by-function` and the
@@ -110,6 +111,19 @@ pub(super) fn settings(
             "provider-lists",
             defaults.provider_lists,
         )?,
+        require_signatures: match &lint.require_signatures {
+            None => defaults.require_signatures,
+            Some(mode) => match mode.get_ref().as_str() {
+                "exported" => RequireSignatures::Exported,
+                "all" => RequireSignatures::All,
+                other => {
+                    let message = format!(
+                        "`[lint] require-signatures` is \"exported\" or \"all\", not \"{other}\""
+                    );
+                    return Err(Diagnostic::error(codes::P005, message, span(mode.span())));
+                }
+            },
+        },
     };
     Ok((allow, max_params_by_function, thresholds))
 }

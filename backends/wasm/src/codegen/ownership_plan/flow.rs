@@ -71,13 +71,7 @@ impl Graph {
                     .collect::<Result<_>>()?;
                 self.consume(values)
             }
-            E::Record { fields, .. } => {
-                let fields = fields
-                    .iter()
-                    .map(|(name, value)| Ok((name.clone(), self.expr(value, env)?)))
-                    .collect::<Result<_>>()?;
-                self.emit(Operation::Record { fields })
-            }
+            E::Record { fields, .. } => self.record(fields, env),
             E::FieldByLabel { record, label } | E::FieldOffset { record, label, .. } => {
                 let object = self.expr(record, env)?;
                 self.emit(Operation::Field {
@@ -109,6 +103,17 @@ impl Graph {
             // across a target expression with an unknown ownership contract.
             _ => self.consume(env.values().map(|b| b.local).collect()),
         }
+    }
+
+    fn record(&mut self, fields: &[(String, SpecExpr)], env: &Env) -> Result<Local> {
+        let fields = fields
+            .iter()
+            .map(|(name, value)| Ok((name.clone(), self.expr(value, env)?)))
+            .collect::<Result<_>>()?;
+        self.emit(Operation::Record {
+            fields,
+            rep: ValueRep::Cell,
+        })
     }
 
     fn read(&mut self, e: &SpecExpr, name: &str, env: &Env) -> Result<Local> {
@@ -313,6 +318,18 @@ impl Graph {
                 if let Some(first) = alts.first() {
                     self.pattern(first, object, env, false)?;
                 }
+            }
+            SpecPat::As(inner, name) => {
+                let mut inner_names = Vec::new();
+                super::super::pattern::binders(inner, &mut inner_names);
+                self.pattern(inner, object, env, false)?;
+                env.insert(
+                    name.clone(),
+                    Binding {
+                        local: object,
+                        movable: own && inner_names.is_empty(),
+                    },
+                );
             }
             SpecPat::Tuple(items) | SpecPat::Con { args: items, .. } => {
                 for (field, p) in items.iter().enumerate() {

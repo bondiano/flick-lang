@@ -16,7 +16,7 @@ use super::tuple::TupleSlot;
 
 pub(super) fn adt_slot_box_expr(expr: &str, slot: &AdtSlot) -> String {
     match slot {
-        AdtSlot::Scalar(_) | AdtSlot::Record(_) => expr.to_owned(),
+        AdtSlot::Value | AdtSlot::Scalar(_) | AdtSlot::Record(_) => expr.to_owned(),
         AdtSlot::Ordering => format!("flickrt.BoxOrdering({expr})"),
         AdtSlot::Unit => "flickrt.Unit".to_owned(),
         AdtSlot::Adt(a) => format!("{}({expr})", a.box_fn()),
@@ -28,6 +28,7 @@ pub(super) fn adt_slot_box_expr(expr: &str, slot: &AdtSlot) -> String {
 
 pub(super) fn adt_slot_unbox_expr(expr: &str, slot: &AdtSlot) -> String {
     match slot {
+        AdtSlot::Value => expr.to_owned(),
         AdtSlot::Scalar(n) => format!("flickrt.Field{}({expr})", n.name()),
         AdtSlot::Ordering => format!("flickrt.FieldOrdering({expr})"),
         AdtSlot::Record(r) => format!("{}({expr})", r.unbox_fn()),
@@ -44,6 +45,7 @@ pub(super) fn adt_slot_eq_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> String {
         return format!("{lhs} == {rhs}");
     }
     match slot {
+        AdtSlot::Value => format!("flickrt.Equals({lhs}, {rhs})"),
         AdtSlot::Scalar(Native::Float) => format!("flickrt.EqFloat({lhs}, {rhs})"),
         AdtSlot::Scalar(Native::Float32) => format!("flickrt.EqFloat32({lhs}, {rhs})"),
         AdtSlot::Scalar(Native::BigInt) => format!("flickrt.EqBigInt({lhs}, {rhs})"),
@@ -51,7 +53,17 @@ pub(super) fn adt_slot_eq_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> String {
         AdtSlot::Adt(a) => format!("{}({lhs}, {rhs})", a.eq_fn()),
         AdtSlot::Tuple(t) => format!("{}({lhs}, {rhs})", t.eq_fn()),
         AdtSlot::Opt(r) => opt_eq_expr(lhs, rhs, r),
-        AdtSlot::List(elem) => list_eq_expr(lhs, rhs, elem),
+        AdtSlot::List(elem) => {
+            if elem.contains_value() {
+                format!(
+                    "flickrt.Equals({}, {})",
+                    list_box_expr(lhs, elem),
+                    list_box_expr(rhs, elem)
+                )
+            } else {
+                list_eq_expr(lhs, rhs, elem)
+            }
+        }
         _ => format!("{lhs} == {rhs}"),
     }
 }
@@ -61,6 +73,7 @@ pub(super) fn adt_slot_equal_with_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> 
         return format!("{lhs} == {rhs}");
     }
     match slot {
+        AdtSlot::Value => format!("flickrt.EqualWith({lhs}, {rhs}, strictZero)"),
         AdtSlot::Scalar(Native::Float) => format!("flickrt.EqualFloat({lhs}, {rhs}, strictZero)"),
         AdtSlot::Scalar(Native::Float32) => {
             format!("flickrt.EqualFloat32({lhs}, {rhs}, strictZero)")
@@ -70,7 +83,17 @@ pub(super) fn adt_slot_equal_with_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> 
         AdtSlot::Adt(a) => format!("{}({lhs}, {rhs}, strictZero)", a.equal_with_fn()),
         AdtSlot::Tuple(t) => format!("{}({lhs}, {rhs}, strictZero)", t.equal_with_fn()),
         AdtSlot::Opt(r) => opt_equal_with_expr(lhs, rhs, r),
-        AdtSlot::List(elem) => list_equal_with_expr(lhs, rhs, elem),
+        AdtSlot::List(elem) => {
+            if elem.contains_value() {
+                format!(
+                    "flickrt.EqualWith({}, {}, strictZero)",
+                    list_box_expr(lhs, elem),
+                    list_box_expr(rhs, elem)
+                )
+            } else {
+                list_equal_with_expr(lhs, rhs, elem)
+            }
+        }
         _ => format!("{lhs} == {rhs}"),
     }
 }
@@ -93,6 +116,7 @@ pub(super) fn record_inline_equal_with(lhs: &str, rhs: &str, rec: &RecordShape) 
 
 pub(super) fn adt_slot_cmp_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> String {
     match slot {
+        AdtSlot::Value => unreachable!("Value slots use compiled Flick Ord dictionaries"),
         AdtSlot::Scalar(n) => format!("flickrt.Ord{}({lhs}, {rhs})", n.name()),
         AdtSlot::Ordering => format!("flickrt.OrdOrdering({lhs}, {rhs})"),
         AdtSlot::Record(r) => format!("{}({lhs}, {rhs})", r.cmp_fn()),
@@ -106,6 +130,7 @@ pub(super) fn adt_slot_cmp_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> String 
 
 pub(super) fn adt_slot_hash_expr(expr: &str, slot: &AdtSlot) -> String {
     match slot {
+        AdtSlot::Value => unreachable!("Value slots use compiled Flick Hash dictionaries"),
         AdtSlot::Scalar(n) => format!("flickrt.Hash{}({expr})", n.name()),
         AdtSlot::Ordering => format!("flickrt.HashOrdering({expr})"),
         AdtSlot::Record(r) => format!("{}({expr})", r.hash_fn()),
@@ -119,6 +144,7 @@ pub(super) fn adt_slot_hash_expr(expr: &str, slot: &AdtSlot) -> String {
 
 pub(super) fn adt_slot_show_expr(expr: &str, slot: &AdtSlot) -> String {
     match slot {
+        AdtSlot::Value => unreachable!("Value slots use compiled Flick Show dictionaries"),
         AdtSlot::Scalar(n) => format!("flickrt.Show{}({expr})", n.name()),
         AdtSlot::Ordering => format!("flickrt.ShowOrdering({expr})"),
         AdtSlot::Record(r) => format!("{}({expr})", r.show_fn()),
@@ -212,7 +238,7 @@ pub(super) fn record_slot_equal_with_expr(lhs: &str, rhs: &str, slot: &RecordSlo
 
 pub(super) fn tuple_slot_box_expr(expr: &str, slot: &TupleSlot) -> String {
     match slot {
-        TupleSlot::Scalar(_) | TupleSlot::Record(_) => expr.to_owned(),
+        TupleSlot::Value | TupleSlot::Scalar(_) | TupleSlot::Record(_) => expr.to_owned(),
         TupleSlot::Ordering => format!("flickrt.BoxOrdering({expr})"),
         TupleSlot::Opt(r) => opt_box_expr(expr, r),
         TupleSlot::Adt(a) => format!("{}({expr})", a.box_fn()),
@@ -223,6 +249,7 @@ pub(super) fn tuple_slot_box_expr(expr: &str, slot: &TupleSlot) -> String {
 
 pub(super) fn tuple_slot_unbox_expr(expr: &str, slot: &TupleSlot) -> String {
     match slot {
+        TupleSlot::Value => expr.to_owned(),
         TupleSlot::Scalar(n) => format!("flickrt.Field{}({expr})", n.name()),
         TupleSlot::Ordering => format!("flickrt.FieldOrdering({expr})"),
         TupleSlot::Opt(r) => opt_unbox_expr(expr, r),
@@ -238,6 +265,7 @@ pub(super) fn tuple_slot_eq_expr(lhs: &str, rhs: &str, slot: &TupleSlot) -> Stri
         return format!("{lhs} == {rhs}");
     }
     match slot {
+        TupleSlot::Value => format!("flickrt.Equals({lhs}, {rhs})"),
         TupleSlot::Scalar(Native::Float) => format!("flickrt.EqFloat({lhs}, {rhs})"),
         TupleSlot::Scalar(Native::Float32) => format!("flickrt.EqFloat32({lhs}, {rhs})"),
         TupleSlot::Scalar(Native::BigInt) => format!("flickrt.EqBigInt({lhs}, {rhs})"),
@@ -265,6 +293,7 @@ pub(super) fn tuple_slot_equal_with_expr(lhs: &str, rhs: &str, slot: &TupleSlot)
         return format!("{lhs} == {rhs}");
     }
     match slot {
+        TupleSlot::Value => format!("flickrt.EqualWith({lhs}, {rhs}, strictZero)"),
         TupleSlot::Scalar(Native::Float) => format!("flickrt.EqualFloat({lhs}, {rhs}, strictZero)"),
         TupleSlot::Scalar(Native::Float32) => {
             format!("flickrt.EqualFloat32({lhs}, {rhs}, strictZero)")
@@ -291,6 +320,7 @@ pub(super) fn tuple_slot_equal_with_expr(lhs: &str, rhs: &str, slot: &TupleSlot)
 
 pub(super) fn tuple_slot_cmp_expr(lhs: &str, rhs: &str, slot: &TupleSlot) -> String {
     match slot {
+        TupleSlot::Value => unreachable!("Value slots use compiled Flick Ord dictionaries"),
         TupleSlot::Scalar(n) => format!("flickrt.Ord{}({lhs}, {rhs})", n.name()),
         TupleSlot::Ordering => format!("flickrt.OrdOrdering({lhs}, {rhs})"),
         TupleSlot::Opt(r) => opt_cmp_expr(lhs, rhs, r),
@@ -303,6 +333,7 @@ pub(super) fn tuple_slot_cmp_expr(lhs: &str, rhs: &str, slot: &TupleSlot) -> Str
 
 pub(super) fn tuple_slot_hash_expr(expr: &str, slot: &TupleSlot) -> String {
     match slot {
+        TupleSlot::Value => unreachable!("Value slots use compiled Flick Hash dictionaries"),
         TupleSlot::Scalar(n) => format!("flickrt.Hash{}({expr})", n.name()),
         TupleSlot::Ordering => format!("flickrt.HashOrdering({expr})"),
         TupleSlot::Opt(r) => opt_hash_expr(expr, r),
@@ -315,6 +346,7 @@ pub(super) fn tuple_slot_hash_expr(expr: &str, slot: &TupleSlot) -> String {
 
 pub(super) fn tuple_slot_show_expr(expr: &str, slot: &TupleSlot) -> String {
     match slot {
+        TupleSlot::Value => unreachable!("Value slots use compiled Flick Show dictionaries"),
         TupleSlot::Scalar(n) => format!("flickrt.Show{}({expr})", n.name()),
         TupleSlot::Ordering => format!("flickrt.ShowOrdering({expr})"),
         TupleSlot::Opt(r) => opt_show_expr(expr, r),

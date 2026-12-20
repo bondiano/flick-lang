@@ -82,7 +82,7 @@ let widen () =
   let value : Callback^c = free
   value
 
-make_cell : Unit ->{} Ref (Option (Callback^{}))
+make_cell : Unit ->{Alloc} Ref (Option (Callback^{}))
 let make_cell () =
   let cell : Ref (Option (Callback^{})) = Ref.make None
   cell
@@ -379,18 +379,18 @@ import Host
 import Platform
 import Ref
 
-fallback : Ref Int ->{} { value : Int }
+fallback : Ref Int ->{State} { value : Int }
 let fallback calls =
   Ref.update calls (+ 1)
   { value = 2 }
 
-pick : Ref Int -> Option Int ->{} Int
+pick : Ref Int -> Option Int ->{State} Int
 let pick calls opt =
   match opt with
   | Some x -> x
   | None -> (fallback calls).value
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let calls = Ref.make 0
   let a = pick calls (Some 1)

@@ -12,7 +12,7 @@ import Platform
 mix_twice : Int -> Int -> Int
 let mix_twice a b = hot_mix (hot_mix a b) (hot_area { width = 2; height = b - 4 })
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   let stage = "unprepared"
   let greeting = host_greet "vm"

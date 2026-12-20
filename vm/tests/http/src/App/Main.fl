@@ -7,7 +7,7 @@ import Http.Server
 import Http.ServerError
 import App
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   try provide Http.Server.layer_services { App.Routes.serve_until_closed () } with
   | Http.ServerError.ServeError message -> App.fail message

@@ -277,6 +277,7 @@ fn optimize_inner(
         preserve_types,
         ctx.inline_cost.specialize_prim_classes(),
     );
+    specialize::pure_effects::specialize_pure_effects(module, ctx.definitions, preserve_types);
     let budget = ctx.inline_cost.budget();
     let mut state = RoundState {
         fresh,
@@ -344,6 +345,7 @@ fn finalize_module(
         }
     }
     let _ = scalarize_private_scratch_slots(module);
+    specialize::pure_effects::strip_pure_at_once(module);
     dead::unused_items(module, ctx.exported);
     #[cfg(feature = "typed-ir")]
     variant_sroa::hoist_constants(module, preserve_types);

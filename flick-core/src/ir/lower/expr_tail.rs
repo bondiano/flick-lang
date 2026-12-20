@@ -450,6 +450,14 @@ impl Lower<'_> {
             }
             None => value,
         };
+        let value = match self.typing.data_lifts.get(&key).cloned() {
+            Some(data_lift) => {
+                let span = value.span;
+                let target = self.ir_data_lift_target(key);
+                self.apply_data_lift(value, &data_lift, span, target)
+            }
+            None => value,
+        };
         self.apply_coercion(key, value)
     }
 

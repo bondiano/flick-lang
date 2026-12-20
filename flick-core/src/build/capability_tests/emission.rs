@@ -194,7 +194,7 @@ let main () = ignore (Stream.run_collect (Stream.map (+ 1) (Stream.range 1 5)))
 import PubSub
 import Stream
 
-main : Unit ->{} Unit
+main : Unit ->{Alloc} Unit
 let main () =
   let hub : PubSub.PubSub Int = PubSub.unbounded { replay = None }
   ignore (Stream.run_collect (Stream.take 1 (Stream.from_pubsub hub)))

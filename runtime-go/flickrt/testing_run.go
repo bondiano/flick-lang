@@ -299,7 +299,7 @@ func runOne(fb *Fiber, t named, seed int64, runs map[*test]*suiteRun) testResult
 	// the suite's release fails the test that ended it
 	if failed := leave(t.suites, runs); failed != "" {
 		if result.Status == "passed" {
-			result.Kind, result.Message = "cleanup", failed
+			result.Place, result.Kind, result.Message = t.test.place, "cleanup", failed
 		}
 		result.Status, result.Cleanup = "failed", failed
 	}
@@ -378,5 +378,5 @@ func runLeaf(fb *Fiber, t named, seed int64, runs map[*test]*suiteRun) testResul
 	case kind == "":
 		kind, text = "cleanup", cleanup
 	}
-	return testResult{Name: t.name, Status: "failed", Kind: kind, Message: text, Cleanup: cleanup}
+	return testResult{Name: t.name, Status: "failed", Place: t.test.place, Kind: kind, Message: text, Cleanup: cleanup}
 }

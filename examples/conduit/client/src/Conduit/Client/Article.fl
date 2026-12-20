@@ -191,7 +191,7 @@ module Comments exposing (thread) =
       match Paths.CommentId.parse (Int.to_string id) with
       | Ok comment_id ->
         try
-          let path = { slug = slug_of slug; comment_id = comment_id }
+          let path = { slug = slug_of slug; comment_id }
           Atom.mutation
             ["comments"]
             (Session.call _ Api.Articles.endpoints.delete_comment)
@@ -262,7 +262,7 @@ module Comments exposing (thread) =
   let card reading comment = ui {
     keyed
       Int.to_string comment.id
-      render comment_card { slug = reading.slug; reader = reading.reader; comment = comment }
+      render comment_card { slug = reading.slug; reader = reading.reader; comment }
   }
 
   /// The comments of the article, oldest first, under the comment form.
@@ -272,10 +272,10 @@ module Comments exposing (thread) =
       let reader = Session.signed_in ()
       let cards =
         match Atom.get (Atom.at comments key) with
-        | Atom.Loaded body -> List.map (card { slug = slug; reader = reader }) body.comments
+        | Atom.Loaded body -> List.map (card { slug; reader }) body.comments
         | Atom.Loading -> []
         | Atom.Failed _ -> [text "The comments cannot be loaded."]
-      fragment ([render comment_form { slug = slug; reader = reader }] ++ cards)
+      fragment ([render comment_form { slug; reader }] ++ cards)
   }
 
 /// The article page of a loaded article.
@@ -302,8 +302,7 @@ component page (slug : String) = ui {
   let key = Key (Atom.value Session.token) slug
   let state = Atom.get (Atom.at articles key)
   match state with
-  | Atom.Loaded body ->
-    render shown { article = body.article; reader = Session.signed_in (); key = key }
+  | Atom.Loaded body -> render shown { article = body.article; reader = Session.signed_in (); key }
   | Atom.Loading ->
     div { class_name = "article-page" }
       div { class_name = "container page" } (text "Loading article...")

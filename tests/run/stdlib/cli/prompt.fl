@@ -14,7 +14,7 @@ import Queue
 import Ref
 
 key : String -> Terminal.UserInput
-let key name = { input = None; key = { name = name; ctrl = false; meta = false; shift = false } }
+let key name = { input = None; key = { name; ctrl = false; meta = false; shift = false } }
 
 typed : String -> List Terminal.UserInput
 let typed text =
@@ -34,7 +34,7 @@ let step token =
     typed token
 
 /// The next key of the script; with none left it waits a moment and quits.
-next_key : Ref (List Terminal.UserInput) ->{Async; Terminal.QuitError} Terminal.UserInput
+next_key : Ref (List Terminal.UserInput) ->{State, Async; Terminal.QuitError} Terminal.UserInput
 let next_key keys =
   let pending = Ref.get keys
   match List.head pending with
@@ -46,7 +46,7 @@ let next_key keys =
     Fail.fail Terminal.QuitError
 
 /// A terminal that plays `keys` and keeps what is drawn.
-scripted : Ref (List Terminal.UserInput) -> Ref (List String) -> Layer none none {Cli.Prompt.Tty}
+scripted : Ref (List Terminal.UserInput) -> Ref (List String) -> Layer {State} none {Cli.Prompt.Tty}
 let scripted keys frames =
   Layer.succeed Tty {
     read_key = fun () -> next_key keys
@@ -64,8 +64,8 @@ let not_empty value = if value == "" then Err "required" else Ok value
 
 choice : String -> a -> Cli.Prompt.SelectChoice a
 let choice title value = {
-  title = title
-  value = value
+  title
+  value
   description = None
   disabled = false
   selected = false
@@ -135,7 +135,7 @@ let date_options start = {
 }
 
 /// The default theme with another prefix and no colors.
-plain_theme : Unit ->{} Cli.Prompt.Theme
+plain_theme : Unit ->{IO} Cli.Prompt.Theme
 let plain_theme () = { ...(Cli.Prompt.default_theme ()); prefix = ">>"; colors = false }
 
 only_directories : Cli.Prompt.PathType
@@ -235,7 +235,7 @@ let questions () =
   Platform.stdout_line ("map/flat_map " ++ chained)
   Platform.stdout_line ("custom " ++ show (Cli.Prompt.run (Cli.Prompt.custom 0 counter)))
 
-main : Unit ->{Host.Clock, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Console, Async; AppError} Unit
 let main () =
   // `<name>` is the key of that name, other text is typed
   let script =

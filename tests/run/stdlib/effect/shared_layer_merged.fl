@@ -9,21 +9,21 @@ import Effect
 import Ref
 
 service Base =
-  base : Unit ->{} String
+  base : Unit -> String
 
 service Left =
-  left : Unit ->{} String
+  left : Unit -> String
 
 service Right =
-  right : Unit ->{} String
+  right : Unit -> String
 
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 /// Tells how many consumers it has outlived, from `released`, as it goes.
-base_layer : Ref Float -> Layer {Async, Scope s} none {Base}
+base_layer : Ref Float -> Layer {IO, State, Async, Scope s} none {Base}
 let base_layer released =
   Layer.effect
     Base
@@ -36,7 +36,7 @@ let base_layer released =
       { base = fun () -> "base" }
     })
 
-left_layer : Ref Float -> Layer {Base, Scope s} none {Left}
+left_layer : Ref Float -> Layer {State, Base, Scope s} none {Left}
 let left_layer released =
   Layer.effect
     Left
@@ -46,7 +46,7 @@ let left_layer released =
       { left = fun () -> "left of " ++ b }
     })
 
-right_layer : Ref Float -> Layer {Base, Scope s} none {Right}
+right_layer : Ref Float -> Layer {State, Base, Scope s} none {Right}
 let right_layer released =
   Layer.effect
     Right
@@ -56,7 +56,7 @@ let right_layer released =
       { right = fun () -> "right of " ++ b }
     })
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () = scope {
   let released = Ref.make 0
   let base = base_layer released

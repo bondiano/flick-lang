@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "02030620139bd1f3"
+source_hash: "868f20c4b10f6bd0"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -139,7 +139,7 @@ let examples =
 ### Операторы и пунктуация
 
 ```text
-( ) [ ] { } , ; : . .. ..< = -> <- => | ^ _ ? @
+( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => | ^ _ ? @
 |> <| orelse >> << || && == != < <= > >= ++ + - * / % ** not
 ```
 
@@ -408,8 +408,12 @@ false in when for yield do break continue
      строки и у любого внешнего блока в фигурных скобках.
      Любая другая строка завершает инструкцию;
    - после `then` и `else` `{` открывает блок инструкций в фигурных
-     скобках, как после `do` и `loop`; запись на этом месте пишется в
-     круглых скобках (`FLICK-T074`).
+     скобках, когда обновляет переменные `let mut` или выполняет инструкции,
+     как после `do` и `loop`. Однозначные обновления со спредом
+     (`{ ...item; done = true }`) и литералы записей, метки которых не
+     совпадают с `let mut` в области видимости, работают напрямую без скобок;
+     при совпадении имени поля с `let mut` в контексте записи заключите
+     запись в круглые скобки (`FLICK-T074`).
 3. Строка в столбце блока продолжает инструкцию, если начинается
    с инфиксного оператора, кроме `-`, с `|`, `then`, `else`, `with`, `catch`, `where`
    или с закрывающего разделителя. Поэтому конвейеры `|>` и `<|`, ветви
@@ -486,7 +490,9 @@ file        = [module_header] { import } { decl | module_application }
 module_header = ["private"] "module" ModulePath { module_params } [":" contract] ["exposing" exposing]
 module_params = "(" Con ":" contract { "," Con ":" contract } ")"   // параметризованный модуль
 contract    = ModulePath | module_params "->" contract ["with" "type" …]
-import      = "import" ModulePath ["as" Con] ["exposing" exposing]
+import      = "import" ModulePath (import_group | ["as" Con] ["exposing" exposing])
+import_group = "." "{" import_item { "," import_item } [","] "}"
+import_item = ModulePath ["as" Con] ["exposing" exposing]
 exposing    = "(" item { "," item } [","] ")"
 item        = name | Con | Con "(..)" | ".." | "plugin" name   // см. plugins.md
             | "module" ModulePath   // только в заголовке модуля, см. modules.md
@@ -733,7 +739,8 @@ let describe = fun
 type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // свидетель `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
-            | ["~" | "erased"] union ["->" [effects] type] // right associative; `~` marks a suspended parameter, `erased` an erased witness parameter
+            | ["~" | "erased"] (named_param | union) ["->" [effects] type] // правоассоциативна; `~` помечает отложенный параметр, `erased` — стираемый свидетель
+named_param = "(" name ":" type ")"            // необязательное имя параметра слева от `->`
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
@@ -752,13 +759,19 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | ["-"] number | char | "[" [type { "," type }] "]"   // индексы
             | "{" slot { (";" | line break) slot } ["|" union] "}"
             | "{" [services] [";" [row]] "}"       // строка сервисов и её ошибки
-slot        = { attr } ["mut" | "atomic"] field ":" type
+slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
 ```
 
-- `a -> b` — чистая функция. `a ->{r; e} b` — эффектная функция, которой
-  нужны сервисы `r` и которая может завершиться с ошибками `e`.
-  `a ->{} b` — эффектная функция с двумя пустыми строками; такая стрелка
-  не совпадает с `->` (см. [Спецификацию](../../spec/),
+- Параметр функциональной стрелки может нести необязательное документационное
+  имя: `(needle : String) -> (haystack : String) -> Bool`,
+  `~(action : Eff {Log} {} Int) ->{Log} Int` или
+  `erased (proof : Eq a b) -> a -> b`. Имя не связывает переменную типа и
+  игнорируется при проверке равенства типов.
+- `a -> b` и `a ->{} b` (`a ->{none; none} b`) — один и тот же тип чистой
+  функции (`flick fmt` приводит пустые строки к `->`). `a ->{r; e} b` с
+  непустыми сервисами `r` или ошибками `e` (включая запечатанную встроенную
+  иерархию `Alloc ⊆ State ⊆ IO`) — эффектная функция
+  (см. [Спецификацию](../../spec/),
   [Значения вычислений и их выполнение](../../spec/02-computations/)).
   Если между `-> {` есть пробел, это стрелка к типу записи. Запись вплотную
   к стрелке, `->{ x : Int }`, — это `FLICK-S007`, а строка с пробелом,
@@ -928,9 +941,10 @@ save_with :
 ```text
 block       = statement { line break statement }
 statement   = "let" pattern "=" block "else" block
-            | "let" ["lazy"] ["mut"] … | signature | name "=" block
+            | "let" ["lazy"] ["mut"] … | signature | (name | expr "." name) assign_op block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
+assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
 expr        = "fun" atom_pattern { atom_pattern } "->" block
             | "fun" fun_clause { fun_clause }
             | [label [":"]] "loop" "{" block "}"
@@ -970,7 +984,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
 section_op  = "+" | "-" | "*" | "/" | "%" | "**" | "++" | "==" | "!=" | "<" | "<=" | ">" | ">="
 operand     = expr                              // связывается сильнее section_op, который становится корнем выражения после подстановки операнда
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // на строке головы
-record_entry = field "=" block | "..." expr
+record_entry = field "=" block | name | "..." expr
 accessor    = step { step }                     // без пробелов внутри
 do_stmt     = bind { "and" bind } | "if" expr | statement
 bind        = or_pattern "<-" expr
@@ -1245,7 +1259,8 @@ let deploy =
 ## Образцы
 
 ```text
-or_pattern   = pattern { "|" pattern }
+or_pattern   = as_pattern { "|" as_pattern }
+as_pattern   = pattern { "as" name }
 pattern      = Con { "." Con } { atom_pattern } | atom_pattern
 atom_pattern = "_" | name | Con | ["-"] Float | ["-"] BigInt | String | "true" | "false"
              | "()" | "(" or_pattern ")" | "(" or_pattern ":" type ")"
@@ -1254,6 +1269,15 @@ atom_pattern = "_" | name | Con | ["-"] Float | ["-"] BigInt | String | "true" |
 list_item    = or_pattern | "..." (name | "_")
              | "{" field ["=" or_pattern] { ";" | line break … } "}"
 ```
+
+As-образец `p as x` сопоставляет `p` и одновременно связывает `x` со всем
+совпавшим значением без повторного вычисления разбираемого выражения.
+Оператор `as` связывает сильнее `|` и слабее применения конструктора:
+`Some x as opt` читается как `(Some x) as opt`, `A | B as x` — как
+`A | (B as x)`, а `(A | B) as x` связывает весь or-образец. В `let`,
+`let ... else`, `let assert`, `do` и `for` верхнеуровневый `as`-образец
+работает напрямую (`let Some x as opt = …`), а в параметрах `fun` его нужно
+заключать в скобки так же, как конструкторы (`fun (Some x as opt) -> …`).
 
 Поле образца записи без `= pattern` связывает переменную с именем поля.
 `...rest` может стоять только последним в образце списка и связывает
@@ -1265,6 +1289,10 @@ list_item    = or_pattern | "..." (name | "_")
 Условие `when e` относится ко всей ветви.
 Внутри образца ветви `|` в начале строки продолжает список альтернатив;
 после `->` он начинает следующую ветвь.
+В `try … with` и `catch` образец с `|` может объединять разные конструкторы
+`type error` (`| NotFound p | Forbidden p -> …`), унифицируя типы общих
+переменных по альтернативам; операции эффектов нельзя объединять через `|`
+(`FLICK-E007`).
 
 ```flick
 # type alias Point = { x : Float; y : Float }
@@ -1353,9 +1381,11 @@ let for_sid sid incoming =
 при затенении переменной типа или при комментарии. Остальные изменения — разделители,
 которые ничего не меняют: `;` между инструкциями становится переводом строки,
 как и `;` между полями многострочной записи, в многострочной конструкции в скобках
-добавляется завершающая `,`, многострочный список вариантов начинается с `|`, а пустые строки
+добавляется завершающая `,`, многострочный список вариантов начинается с `|`,
+простое поле `{ x = x }` (без квалификатора, не зарезервированное слово и без
+комментариев между `=` и именем) сокращается до `{ x }`, а пустые строки
 эффектной стрелки сокращаются без изменения типа: `->{none; E}` становится
-`->{; E}`, `->{R; none}` — `->{R}`, а `->{none; none}` — `->{}`.
+`->{; E}`, `->{R; none}` — `->{R}`, а `->{none; none}` и `->{}` — `->`.
 Запись `Eff none none a` остаётся без изменений. Вызов в круглых скобках и тот
 же вызов на отдельной строке под вызовом, аргументом которого он является, —
 одна и та же программа, как их читает правило 8. Форматтер повторно разбирает каждое

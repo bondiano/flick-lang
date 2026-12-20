@@ -19,23 +19,23 @@ type Tab = Favorites
 type Page = Home | Profile String (Option Tab)
   deriving Eq, Show, Schema, Url
 
-open : String ->{} Unit
+open : String ->{IO} Unit
 foreign open from "./navigate.mjs" "open"
   arity 1
 
-click : String -> Bool ->{} String
+click : String -> Bool ->{IO} String
 foreign click from "./navigate.mjs" "click"
   arity 2
 
-submit : String ->{} String
+submit : String ->{IO} String
 foreign submit from "./navigate.mjs" "submit"
   arity 1
 
-path : Unit ->{} String
+path : Unit ->{IO} String
 foreign path from "./navigate.mjs" "path"
   arity 0
 
-href : String ->{} String
+href : String ->{IO} String
 foreign href from "./navigate.mjs" "href"
   arity 1
 
@@ -43,11 +43,11 @@ settle : Unit ->{Async} Unit
 foreign settle from "./navigate.mjs" "settle"
   arity 0
 
-text : Unit ->{} String
+text : Unit ->{IO} String
 foreign text from "./navigate.mjs" "text"
   arity 0
 
-close : Unit ->{} Unit
+close : Unit ->{IO} Unit
 foreign close from "./navigate.mjs" "close"
   arity 0
 
@@ -73,7 +73,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
 avatar : Ui
 let avatar =
   match Ui.safe_url "/default-avatar.svg" with
-  | Some src -> Ui.image { src = src; alt = "ada"; class_name = "user-pic" }
+  | Some src -> Ui.image { src; alt = "ada"; class_name = "user-pic" }
   | None -> Ui.empty
 
 view : Ui.View Unit
@@ -103,7 +103,7 @@ report : Failure e ->{Host.Console} Unit
 let report failure =
   Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   Platform.stdout_line (Ui.Server.to_html (Ui.render view ()))
   open "http://localhost/"

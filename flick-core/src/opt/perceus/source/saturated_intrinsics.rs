@@ -121,6 +121,13 @@ impl Lower<'_> {
             Some(("flick:String", "charCodeAt" | "flickCharCodeAt")) => {
                 Intrinsic::String(StringIntrinsic::CharCodeAt)
             }
+            Some(("flick:String", "codePointAt" | "flickCodePointAt")) => {
+                Intrinsic::String(StringIntrinsic::CodePointAt)
+            }
+            Some(("flick:String", "charAt" | "flickCharAt")) => {
+                Intrinsic::String(StringIntrinsic::CharAt)
+            }
+            Some(("flick:String", "at" | "flickAt")) => Intrinsic::String(StringIntrinsic::At),
             _ => return Ok(None),
         };
         let (l0, l1) = if *arg1_first {

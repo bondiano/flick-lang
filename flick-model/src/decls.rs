@@ -9,6 +9,7 @@ mod kinds;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use flick_core::iface::{Decl, Interface, Namespace};
+use flick_core::ir::{Expr, ExprKind};
 use flick_core::types::{self as fc, Form, default_method};
 
 use crate::syntax::{Name, Path};
@@ -367,6 +368,50 @@ impl Decls {
         let body = premises.into_iter().rev().fold(result, |next, premise| {
             Type::fun(premise, Stage::Pure, next)
         });
+        self.instances
+            .insert(instance(&info.module, &info.name), Scheme::new(vars, body));
+    }
+
+    /// Scheme for a compiler-synthesized structural `Default` instance.
+    pub(crate) fn add_default_shape(
+        &mut self,
+        info: &fc::InstanceInfo,
+        methods: &[(String, Expr)],
+    ) {
+        let Some((_, expr)) = methods.iter().find(|(n, _)| n == "default") else {
+            return;
+        };
+        let class = Path::new(&info.class.0, &info.class.1);
+        let (mut vars, mut premises) = (Vec::new(), Vec::new());
+        let mut next_ty = |prefix: &str, i: usize| {
+            let b: Name = format!("{prefix}{i}").into();
+            vars.push((b.clone(), Kind::Type));
+            let ty = Type::Var(Var::Named(b));
+            premises.push(Type::Dict(class.clone(), [ty.clone()].into()));
+            ty
+        };
+        let target = match &expr.kind {
+            ExprKind::Tuple(items) => {
+                Type::Tuple((0..items.len()).map(|i| next_ty("e", i)).collect())
+            }
+            ExprKind::Record(entries) => {
+                let mut fields = BTreeMap::new();
+                for (i, (label, _)) in entries.iter().enumerate() {
+                    fields.insert(label.as_str().into(), next_ty("f", i));
+                }
+                Type::Record(Fields {
+                    fields,
+                    tail: None,
+                    excluded: BTreeSet::new(),
+                })
+            }
+            _ => return,
+        };
+        let result = Type::Dict(class, [target].into());
+        let body = premises
+            .into_iter()
+            .rev()
+            .fold(result, |next, p| Type::fun(p, Stage::Pure, next));
         self.instances
             .insert(instance(&info.module, &info.name), Scheme::new(vars, body));
     }

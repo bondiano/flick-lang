@@ -82,8 +82,10 @@ export const eventsListen = <A, R, R2>(
 ): Effect.Effect<Listener<A>, never, R | R2> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<R | R2>();
+    const asEff = <T, E2, R3>(v: T | Effect.Effect<T, E2, R3>): Effect.Effect<T, E2, R3> =>
+      Effect.isEffect(v) ? v : Effect.succeed(v);
     const supervise = (cause: Cause.Cause<unknown>): void => {
-      const run = Effect.exit(Effect.suspend(() => within(owner, supervisor(new Failure(cause)))));
+      const run = Effect.exit(Effect.suspend(() => within(owner, asEff(supervisor(new Failure(cause))))));
       const fiber = runChild(owner, context, run);
       fiber.addObserver((exit) => {
         if (Exit.isSuccess(exit) && Exit.isFailure(exit.value)) owner.defects.push(exit.value.cause);
@@ -100,7 +102,7 @@ export const eventsListen = <A, R, R2>(
           state.wake = undefined;
           continue;
         }
-        const exit = yield* Effect.exit(Effect.suspend(() => within(owner, handler(next.event))));
+        const exit = yield* Effect.exit(Effect.suspend(() => within(owner, asEff(handler(next.event)))));
         if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) supervise(exit.cause);
       }
     });

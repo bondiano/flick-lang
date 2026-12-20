@@ -21,27 +21,27 @@ refined type Name = String where Checks.non_empty
 type alias Signup = { name : Name; age : Float; nick : Option String }
   deriving Schema, Form
 
-setup : Unit ->{} Unit
+setup : Unit ->{IO} Unit
 foreign setup from "./form.mjs" "setup"
   arity 0
 
-type_into : String -> String ->{} Unit
+type_into : String -> String ->{IO} Unit
 foreign type_into from "./form.mjs" "type"
   arity 2
 
-click : String ->{} Unit
+click : String ->{IO} Unit
 foreign click from "./form.mjs" "click"
   arity 1
 
-describe : String ->{} String
+describe : String ->{IO} String
 foreign describe from "./form.mjs" "describe"
   arity 1
 
-focused : Unit ->{} String
+focused : Unit ->{IO} String
 foreign focused from "./form.mjs" "focused"
   arity 0
 
-log : String ->{} Unit
+log : String ->{IO} Unit
 foreign log from "./form.mjs" "log"
   arity 1
 
@@ -87,7 +87,7 @@ report : Failure e ->{Host.Console} Unit
 let report failure =
   Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   setup ()
   let name = Form.id signup Signup.fields.name

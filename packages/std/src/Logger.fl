@@ -52,7 +52,7 @@ type PrettyMode = Auto | Browser | Tty
 type alias PrettyConsoleOptions = { colors : Bool; formatDate : Option (Float -> String) }
 
 /// How `batched` collects: the window of a batch and what runs on it.
-type alias BatchOptions o = { window : Duration.Duration; flush : List o ->{} Unit }
+type alias BatchOptions o = { window : Duration.Duration; flush : List o ->{IO} Unit }
 
 /// How `to_file` opens the file and how long it gathers lines before a write.
 type alias FileOptions = {
@@ -167,11 +167,11 @@ foreign effect with_log_to_stderr from "flick:Logger" "flickWithLogToStderr"
   retention call
 
 /// Writes a message with the given level through the runtime logger.
-write_effect : String -> String ->{} Unit
+write_effect : String -> String ->{IO} Unit
 foreign effect write_effect from "flick:Logger" "flickLogWrite"
   arity 2
 
 /// The `Log` service through the installed loggers: `Log.info` logs at
 /// `info`, and so on.
-effect_log : Layer none none {Log}
+effect_log : Layer {IO} none {Log}
 let effect_log = Layer.succeed Log { write = write_effect }

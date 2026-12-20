@@ -141,6 +141,15 @@ impl<'a> Gen<'a> {
             }
             Pat::Con(c, args) => self.tagged(c, args, subject, subject_ty, t),
             Pat::Or(alternatives) => self.test_or(alternatives, subject, subject_ty.as_ref(), t),
+            Pat::As(inner, name) => {
+                self.test(inner, subject, subject_ty.clone(), t);
+                t.binds.push((
+                    a.alloc_str(name),
+                    a.alloc_str(&names::local(name)),
+                    subject,
+                    subject_ty,
+                ));
+            }
         }
     }
 
@@ -378,6 +387,9 @@ impl<'a> Gen<'a> {
         let a = self.a;
         let mut out = Vec::new();
         let in_tail = matches!(out_mode, ArmOut::Return);
+        if out_mode.uses_loop() {
+            self.break_barrier_depth += 1;
+        }
         for arm in arms {
             let (stmts, ()) = self.block(|g| {
                 g.arm_in(
@@ -394,6 +406,7 @@ impl<'a> Gen<'a> {
             out.extend(stmts);
         }
         if out_mode.uses_loop() {
+            self.break_barrier_depth -= 1;
             out.push(statement(a, "flickrt.NoMatch()").into());
             self.emit(docvec![a, "for ", block(a, out)]);
         } else {

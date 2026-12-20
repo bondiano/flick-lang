@@ -266,8 +266,8 @@ impl<'a> Gen<'a> {
         }
         let out_gt = GoType::List(pair_box);
         self.register_go_type(&out_gt);
-        let ta = pair_tup.fields[0].to_go_type();
-        let tb = pair_tup.fields[1].to_go_type();
+        let ta = pair_tup.fields[0].to_go_type()?;
+        let tb = pair_tup.fields[1].to_go_type()?;
         let v = self.eval_list_args(
             args,
             piped,
@@ -432,8 +432,8 @@ impl<'a> Gen<'a> {
         if out_tup.fields.len() != 2 {
             return None;
         }
-        let s_ty = out_tup.fields[0].to_go_type();
-        let GoType::List(elem_b) = out_tup.fields[1].to_go_type() else {
+        let s_ty = out_tup.fields[0].to_go_type()?;
+        let Some(GoType::List(elem_b)) = out_tup.fields[1].to_go_type() else {
             return None;
         };
         let (init_expr, _) = *args.first()?;
@@ -443,8 +443,8 @@ impl<'a> Gen<'a> {
         }
         let step_tup = self.tuple_shape_of(cb_return_ty(cb_expr, 2))?;
         if step_tup.fields.len() != 2
-            || step_tup.fields[0].to_go_type() != s_ty
-            || step_tup.fields[1].to_go_type() != *elem_b
+            || step_tup.fields[0].to_go_type().as_ref() != Some(&s_ty)
+            || step_tup.fields[1].to_go_type().as_ref() != Some(elem_b.as_ref())
         {
             return None;
         }

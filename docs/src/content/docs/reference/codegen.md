@@ -903,6 +903,12 @@ project must also let the backend run it: `[tools]` `"flick/go" = ["go"]`
 in `flick.toml`, or `--allow-tool go` for a file built outside a project
 (`FLICK-P029` otherwise). It is built without cgo by default, so no C compiler is
 needed either; pass `--cgo` (or `[target.go] cgo = true`) to build with `CGO_ENABLED=1`.
+Pass `--sources-only` (or set `[target.go] sources-only = true`) to
+`flick build --target go` to emit the Go module sources without invoking
+`go build` or requiring `go` on `PATH` or in `[tools]`: apps write
+`go/<entry>/` (with `main.go`) without producing `flick-<entry>`, and
+libraries or standalone files without a `main` entry write every own module
+and its reached runtime files to `go/lib/` with `init.go` (`flickInit()`).
 
 ### Value ABI (`flick/go`)
 
@@ -971,8 +977,17 @@ IR 0.28 adds the optional `inline` of `ItemKind::Value`: the `@inline` hint of
 the function, `prefer`, `always` or `never`, kept by every copy specialization
 makes of it. A value without a hint omits the field. A backend may ignore it.
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.28.0"`),
-checked against the `ir` version range (`[0.28.0, 0.29.0)`) in its descriptor.
+IR 0.29 adds `Pat::As` for as-patterns (`p as x`).
+
+IR 0.30 adds the optional contravariant `param` lift on `Lift::Stage` so
+higher-order functions with unified pure/empty-row arrows adapt callback
+parameters across `Pure` and `Runtime` stages, and pairs with portable
+pure-stage specialization (`pure_effects`) so effect-polymorphic helpers called
+with pure callbacks execute as direct `Stage::Pure` calls with zero runtime
+overhead.
+
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.30.0"`),
+checked against the `ir` version range (`[0.30.0, 0.31.0)`) in its descriptor.
 The program holds the project's modules and the built-in modules they reach
 (transitively through imports, IR references, entry runners, test roots,
 `Program.lang` owners, and root handlers for reached services), and every

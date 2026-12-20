@@ -57,17 +57,17 @@ let described x = describe x
 find : String ->{; NotFound} Float
 let find name = if name == "one" then 1 else from_result (Err (NotFound name))
 
-broken : Float ->{} Float
+broken : Float ->{IO} Float
 let broken n = n + crash ()
 
-crash : Unit ->{} Float
+crash : Unit ->{IO} Float
 foreign crash from "./crash.mjs" "crash"
   arity 0
 
 later : Float -> Eff none none Float
 let later n = task { n + 1 }
 
-waiting : Float ->{Async;} Float
+waiting : Float ->{IO, Async} Float
 let waiting n =
   scope {
     ignore (Resource.acquire_release (task { n }) (fun _ -> cleanup ()))

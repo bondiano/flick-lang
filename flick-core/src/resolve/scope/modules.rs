@@ -8,6 +8,9 @@ use super::Scope;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::resolve::Interface;
 use crate::resolve::syntax::Import;
+use crate::source::Span;
+use crate::syntax::cst::Node;
+use crate::syntax::kind::SyntaxKind as K;
 
 /// The modules the interfaces of `imports` expose as `module M`, by path:
 /// the interface of each and the imports that bring it.
@@ -98,15 +101,25 @@ impl Scope<'_> {
                 }
                 continue;
             }
-            let (message, fix) = if let Some(alias) =
-                imports().find_map(|i| (i.module == *path).then_some(i.alias.as_ref()).flatten())
+            let (message, fix) = if let Some(imported) =
+                imports().find(|i| i.module == *path && i.alias.is_some())
             {
-                (
-                    format!(
-                        "cannot export module `{path}`: it is imported as `{alias}`, and importers reach a module by its path"
-                    ),
-                    format!("import it without `as`: `import {path}`"),
-                )
+                let alias = imported.alias.as_deref().unwrap_or("");
+                if in_import_group(self.module.tree, imported.span) {
+                    (
+                        format!(
+                            "cannot export module `{path}`: grouped imports bind the short qualifier `{alias}`, and importers reach a module by its path"
+                        ),
+                        format!("import it directly: `import {path}`"),
+                    )
+                } else {
+                    (
+                        format!(
+                            "cannot export module `{path}`: it is imported as `{alias}`, and importers reach a module by its path"
+                        ),
+                        format!("import it without `as`: `import {path}`"),
+                    )
+                }
             } else if let Some(aliased) = imports().find(|i| i.alias.as_ref() == Some(path)) {
                 let module = &aliased.module;
                 (
@@ -127,4 +140,13 @@ impl Scope<'_> {
         }
         out
     }
+}
+
+fn in_import_group(tree: &Node, span: Span) -> bool {
+    tree.nodes().any(|decl| {
+        decl.kind == K::ImportDecl
+            && decl.range().0 <= span.start
+            && span.end <= decl.range().1
+            && decl.nodes().any(|n| n.kind == K::ImportGroup)
+    })
 }

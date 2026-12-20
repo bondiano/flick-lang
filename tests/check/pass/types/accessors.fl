@@ -31,7 +31,7 @@ let piped_map users = users |> List.map .address.city
 // a local accessor is generic over the type of the field; over the other
 // fields of the record too, which `records_tests.rs` of the checker shows:
 // the model takes records as exact
-values : Unit ->{} (Int, String, Bool)
+values : Unit -> (Int, String, Bool)
 let values () =
   let get = .value
   (get { value = 1 }, get { value = "a" }, get { value = true })
@@ -65,7 +65,7 @@ made : (Unit -> Log) -> String
 let made make = (make ()).echo
 
 // a local accessor is generic over the other fields of a record too
-others : Unit ->{} (Int, Bool)
+others : Unit -> (Int, Bool)
 let others () =
   let get = .value
   (get { value = 1 }, get { value = true; other = 2 })

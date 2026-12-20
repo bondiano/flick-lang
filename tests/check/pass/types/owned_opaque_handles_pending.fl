@@ -8,7 +8,7 @@ module App.OwnedOpaqueHandlesPending exposing (..)
 import ScopedRef
 import SynchronizedRef
 
-pack_synchronized_ref : Unit ->{Async} Int
+pack_synchronized_ref : Unit ->{State, Async} Int
 let pack_synchronized_ref () =
   let r = SynchronizedRef.make 1
   let alias = r
@@ -16,7 +16,7 @@ let pack_synchronized_ref () =
   let _ = SynchronizedRef.get_and_set 5 alias
   SynchronizedRef.get owner.cell
 
-pack_scoped_ref : Unit ->{} Int
+pack_scoped_ref : Unit ->{Alloc} Int
 let pack_scoped_ref () = scope s {
   let r = ScopedRef.make (fun () -> 1)
   let alias = r

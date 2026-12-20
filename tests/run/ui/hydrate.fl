@@ -14,19 +14,19 @@ import Failure
 import Ui.Server
 import Ui.Dom
 
-serve : String -> String ->{} Unit
+serve : String -> String ->{IO} Unit
 foreign serve from "./dom.mjs" "serve"
   arity 2
 
-complaints : Unit ->{} String
+complaints : Unit ->{IO} String
 foreign complaints from "./dom.mjs" "complaints"
   arity 0
 
-state_left : Unit ->{} Bool
+state_left : Unit ->{IO} Bool
 foreign state_left from "./dom.mjs" "stateLeft"
   arity 0
 
-click : String ->{} Unit
+click : String ->{IO} Unit
 foreign click from "./dom.mjs" "click"
   arity 1
 
@@ -34,7 +34,7 @@ settle : Unit ->{Async} Unit
 foreign settle from "./dom.mjs" "settle"
   arity 0
 
-text : Unit ->{} String
+text : Unit ->{IO} String
 foreign text from "./dom.mjs" "text"
   arity 0
 
@@ -59,7 +59,7 @@ report : Failure e ->{Host.Console} Unit
 let report failure =
   Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let (markup, state) = provide Atom.layer {
     Atom.set count 5

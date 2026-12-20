@@ -153,7 +153,7 @@ let prompt_chooser q = task {
   let select_prompt =
     Cli.Prompt.select {
       message = Some (Question.prompt q)
-      choices = choices
+      choices
       maxPerPage = Some 6
     }
   Cli.Prompt.run select_prompt

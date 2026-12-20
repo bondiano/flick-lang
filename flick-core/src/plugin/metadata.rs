@@ -6,14 +6,12 @@
 use std::collections::HashSet;
 
 use flick_plugin::{AttributeSpec, HeadSpec, PluginMetadata};
+use fln_literals::{is_valid_con, is_valid_ident, is_valid_module_name};
 
 use super::first_party;
 use crate::diagnostics::codes::{self, Code};
 use crate::iface;
-use crate::source::FileId;
 use crate::syntax::HeadCatalog;
-use crate::syntax::kind::SyntaxKind;
-use crate::syntax::lexer::lex;
 use crate::types::is_reserved_core_attribute;
 
 /// A single validation problem in a plugin's [`PluginMetadata`].
@@ -201,7 +199,7 @@ fn validate_head<'a>(
         });
         return;
     }
-    if !is_valid_head_ident(&spec.head) {
+    if !is_valid_ident(&spec.head) {
         issues.push(MetadataIssue {
             code: codes::P036,
             message: format!(
@@ -231,7 +229,7 @@ fn validate_head<'a>(
             ),
         });
     }
-    if !is_module_path(&spec.module) {
+    if !is_valid_module_name(&spec.module) {
         issues.push(MetadataIssue {
             code: codes::P036,
             message: format!(
@@ -271,18 +269,6 @@ fn validate_head<'a>(
     }
 }
 
-/// Whether `name` is a valid lowercase identifier that is not a Flick keyword.
-fn is_valid_head_ident(name: &str) -> bool {
-    if !is_valid_word(name) {
-        return false;
-    }
-    let (tokens, diagnostics) = lex(name, FileId::default());
-    if !diagnostics.is_empty() {
-        return false;
-    }
-    matches!(tokens.as_slice(), [tok] if tok.kind == SyntaxKind::Ident)
-}
-
 /// Whether `word` is a non-empty lowercase/underscore ASCII word (keywords like
 /// `type` or `fn` are allowed as declaration second-words such as `refined type`).
 fn is_valid_word(word: &str) -> bool {
@@ -290,18 +276,9 @@ fn is_valid_word(word: &str) -> bool {
         && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// Whether `path` is a non-empty dot-separated capitalized module path.
-fn is_module_path(path: &str) -> bool {
-    !path.is_empty()
-        && path.split('.').all(|seg| {
-            seg.starts_with(|c: char| c.is_ascii_uppercase())
-                && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        })
-}
-
 /// Whether `name` is a qualified type/class name (`Module.Class` or `A.B.Class`).
 fn is_qualified_type(name: &str) -> bool {
-    name.contains('.') && is_module_path(name)
+    name.contains('.') && is_valid_module_name(name)
 }
 
 /// Whether `watched` names what a plugin is told of: a value of a module
@@ -315,15 +292,7 @@ pub fn is_watched(watched: &str) -> bool {
     let Some((module, name)) = watched.rsplit_once('.') else {
         return false;
     };
-    let value = |n: &str| {
-        n.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-            && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    };
-    let part = |p: &str| {
-        p.starts_with(|c: char| c.is_ascii_uppercase())
-            && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    };
-    (value(name) || part(name)) && (module == "*" || module.split('.').all(part))
+    (is_valid_word(name) || is_valid_con(name)) && (module == "*" || is_valid_module_name(module))
 }
 
 #[cfg(test)]

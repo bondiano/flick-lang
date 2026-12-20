@@ -94,12 +94,12 @@ suite "transformer behavior" {
 
   test "MaybeT over Eff stays cold and skips effects after Nothing" {
     let seen = Ref.make []
-    counted : Float -> Eff none none Float
+    counted : Float -> Eff {State} none Float
     let counted n = task {
       Ref.update seen (++ [n])
       n
     }
-    action : MaybeT (Eff none none) Float
+    action : MaybeT (Eff {State} none) Float
     let action = do {
       first <- lift (counted 1)
       _ <- MaybeT.from_option (None : Option Unit)

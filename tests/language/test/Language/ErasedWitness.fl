@@ -56,7 +56,7 @@ module AscOrd exposing (Item, Eq(..), Ord(..), eq_dict, ord_dict) =
   let eq_dict = Eq.dictionary { eq = (==) }
 
   ord_dict : Ord.Dict Item
-  let ord_dict = Ord.dictionary { Eq = eq_dict; compare = compare }
+  let ord_dict = Ord.dictionary { Eq = eq_dict; compare }
 
 module DescOrd exposing (Item, Eq(..), Ord(..), eq_dict, ord_dict) =
   import Prelude exposing (Eq(..), Ord(..))

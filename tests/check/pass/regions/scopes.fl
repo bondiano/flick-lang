@@ -41,11 +41,11 @@ let callbacks path = scope {
   let read () = FileSystem.read_all file
   let later = [task { read () }, task { FileSystem.read_all file }]
   let (first, second) = open_two path
-  let record = { read = read; file = first }
+  let record = { read; file = first }
   record.read ()
 }
 
-named : Path ->{FileSystem; OpenError, ReadError} String
+named : Path ->{State, FileSystem; OpenError, ReadError} String
 let named path = scope outer {
   let config = FileSystem.open_scoped path
   scope inner {
@@ -85,7 +85,7 @@ spawn_given :
 let spawn_given owner work = ignore (Fiber.spawn owner report work)
 
 // a cell made empty takes a resource of its scope later (`docs/formal/regions.md#a-cell-created-empty-accepts-a-resource-of-its-scope`)
-empty_cell : Path ->{FileSystem; OpenError, ReadError} String
+empty_cell : Path ->{State, FileSystem; OpenError, ReadError} String
 let empty_cell path = scope inner {
   let cell = Ref.make None
   Ref.set cell (Some (FileSystem.open_scoped path))

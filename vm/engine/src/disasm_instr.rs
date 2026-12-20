@@ -154,7 +154,10 @@ fn format_data_instr(prepared: &Prepared, instr: &Instr) -> Option<String> {
         Instr::ProjectOwned { dst, object, field } => {
             format!("{mn} r{dst}, r{object}.{field} ; [fused: project-owned]")
         }
-        Instr::Record { dst, fields } => format!("{mn} r{dst}, {{{}}}", fmt_named(fields)),
+        Instr::Record { dst, fields, rep } => match rep.c_struct() {
+            Some(layout) => format!("{mn} r{dst}, {{{}}} ; c struct {layout}", fmt_named(fields)),
+            None => format!("{mn} r{dst}, {{{}}}", fmt_named(fields)),
+        },
         Instr::Field {
             dst, object, field, ..
         } => format!("{mn} r{dst}, r{object}.{field}"),

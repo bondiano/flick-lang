@@ -15,6 +15,9 @@ pub mod phrase;
 #[cfg(test)]
 mod tests;
 pub mod transport;
+#[cfg(all(test, feature = "vm"))]
+mod watch_tests;
+mod watches;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -25,6 +28,7 @@ use sha2::{Digest, Sha256};
 
 use super::engine::ReplEngine;
 use super::history::find_project_root;
+use super::watch::build_watch_roots;
 
 /// Wire protocol version reported by `describe` and discovery files.
 pub const PROTOCOL_VERSION: &str = "flick-repl/0.1";
@@ -110,32 +114,42 @@ pub fn default_discovery_path(project_root: &Path) -> PathBuf {
 }
 
 /// Runs `flick repl --listen [TARGET]` serving `engine` over the selected transport.
-pub fn serve_listen<E>(engine: E, target: &ListenTarget, project_root: &Path) -> io::Result<()>
+/// Serves `engine` on `target`; with `watch`, edits under the project and
+/// the session's loaded files reload it (`flick repl --listen --watch`).
+pub fn serve_listen<E>(
+    engine: E,
+    target: &ListenTarget,
+    project_root: &Path,
+    watch: bool,
+) -> io::Result<()>
 where
     E: ReplEngine + Send + 'static,
 {
+    // shortcut: the roots are fixed at start, so files a client `:load`s
+    // later are not followed; refresh them after each eval if clients need it
+    let roots = watch.then(|| build_watch_roots(Some(project_root), engine.tracked_watch_paths()));
     match target {
-        ListenTarget::Stdio => transport::serve_stdio(engine),
+        ListenTarget::Stdio => transport::serve_stdio(engine, roots),
         ListenTarget::Auto => {
             #[cfg(unix)]
             {
                 let sock = default_socket_path(project_root);
-                transport::serve_unix(engine, &sock)
+                transport::serve_unix(engine, &sock, roots)
             }
             #[cfg(not(unix))]
             {
                 let disc = default_discovery_path(project_root);
-                transport::serve_tcp(engine, "127.0.0.1:0", &disc)
+                transport::serve_tcp(engine, "127.0.0.1:0", &disc, roots)
             }
         }
         ListenTarget::Unix(path) => {
             #[cfg(unix)]
             {
-                transport::serve_unix(engine, path)
+                transport::serve_unix(engine, path, roots)
             }
             #[cfg(not(unix))]
             {
-                let _ = (engine, path);
+                let _ = (engine, path, roots);
                 Err(io::Error::new(
                     io::ErrorKind::Unsupported,
                     "Unix domain sockets are not supported on this platform; use `--listen tcp` or `--listen stdio`",
@@ -144,7 +158,7 @@ where
         }
         ListenTarget::Tcp(addr) => {
             let disc = default_discovery_path(project_root);
-            transport::serve_tcp(engine, addr, &disc)
+            transport::serve_tcp(engine, addr, &disc, roots)
         }
     }
 }

@@ -68,7 +68,7 @@ let apply () =
         panic!("{diagnostics:?}");
     };
     assert_eq!(inferred.code, codes::T003, "{inferred:?}");
-    assert_eq!(explicit.code, codes::T003, "{explicit:?}");
+    assert_eq!(explicit.code, codes::E002, "{explicit:?}");
     assert!(
         inferred
             .fixes

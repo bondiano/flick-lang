@@ -29,6 +29,7 @@ pub(super) fn is_irrefutable_pat(pat: &Pat) -> bool {
         Pat::Wild | Pat::Bind(_) | Pat::Lit(Lit::Unit) => true,
         Pat::Tuple(items) => items.iter().all(is_irrefutable_pat),
         Pat::Record(fields) => fields.iter().all(|(_, p)| is_irrefutable_pat(p)),
+        Pat::As(inner, _) => is_irrefutable_pat(inner),
         Pat::Lit(_) | Pat::List(..) | Pat::Con(..) | Pat::Or(_) => false,
     }
 }

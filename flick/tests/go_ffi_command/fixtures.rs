@@ -14,7 +14,7 @@ import Ffi.Strings.Generated as S
 import Host
 import Platform
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () =
   let upper = S.to_upper "flick-go"
   let cut = match S.cut_prefix "hello:world" "hello:" with
@@ -35,7 +35,7 @@ import Ffi.Math.Generated as M
 import Host
 import Platform
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () =
   let h = M.hypot 3.0 4.0
   let a = M.abs (0.0 - 7.5)
@@ -201,7 +201,7 @@ import Ffi.Fix.Generated exposing (GoError(..))
 import Host
 import Platform
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   let a = G.add 10 G.answer
   let b = Option.with_default "" (Bytes.decode_utf8 (G.echo_bytes (Bytes.encode_utf8 "bytes-ok")))
@@ -238,18 +238,18 @@ pub(super) fn assert_fixture_v1_report(report: &str) {
     for expected in [
         "supported    add — Int -> Int -> Int",
         "supported    answer — Int",
-        "supported    echo_bytes — Bytes ->{} Bytes",
-        "supported    sum_all — List Int ->{} Int",
-        "supported    lookup — String ->{} Option String",
-        "supported    maybe_double — Option Int ->{} Option Int",
-        "supported    divide — Int -> Int ->{; GoError} Int",
-        "supported    check_positive — Int ->{; GoError} Unit",
+        "supported    echo_bytes — Bytes ->{IO} Bytes",
+        "supported    sum_all — List Int ->{IO} Int",
+        "supported    lookup — String ->{IO} Option String",
+        "supported    maybe_double — Option Int ->{IO} Option Int",
+        "supported    divide — Int -> Int ->{IO; GoError} Int",
+        "supported    check_positive — Int ->{IO; GoError} Unit",
         "supported    wait_echo — Int -> String ->{Async; GoError} String",
-        "supported    new_counter — Int ->{} Counter",
-        "supported    counter_add — Counter -> Int ->{} Int",
-        "supported    counter_value — Counter ->{} Int",
-        "supported    new_greeter — String ->{} Greeter",
-        "supported    greeter_greet — Greeter -> String ->{} String",
+        "supported    new_counter — Int ->{IO} Counter",
+        "supported    counter_add — Counter -> Int ->{IO} Int",
+        "supported    counter_value — Counter ->{IO} Int",
+        "supported    new_greeter — String ->{IO} Greeter",
+        "supported    greeter_greet — Greeter -> String ->{IO} String",
     ] {
         assert!(
             report.contains(expected),
@@ -281,11 +281,11 @@ pub(super) fn reviewed_fixture_source(
     format!(
         "module Ffi.Fix exposing (divide, check_positive)\n\n\
          import Ffi.Fix.Generated exposing (GoError, from_go_error)\n\n\
-         divide : Int -> Int ->{{; GoError}} Int\n\
+         divide : Int -> Int ->{{IO; GoError}} Int\n\
          foreign divide from \"example.com/flicktest/fix\" \"Divide\"\n  \
          arity 2\n{}  \
          reviewed \"{divide_prov}\"\n\n\
-         check_positive : Int ->{{; GoError}} Unit\n\
+         check_positive : Int ->{{IO; GoError}} Unit\n\
          foreign check_positive from \"example.com/flicktest/fix\" \"CheckPositive\"\n  \
          arity 1\n  \
          catch from_go_error\n  \

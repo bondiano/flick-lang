@@ -35,7 +35,7 @@ let rec consume left acc q =
     | Some v -> consume (left - 1) (acc + v) q
     | None -> acc
 
-handoff : Int -> Bool ->{Host.Console, Async; Broken} Unit
+handoff : Int -> Bool ->{Alloc, Host.Console, Async; Broken} Unit
 let handoff capacity batched =
   let n = 5000
   let q : Queue.Queue {Broken} Int = Queue.bounded capacity
@@ -48,7 +48,7 @@ let handoff capacity batched =
   let how = if batched then "offer_all" else "offer"
   Platform.stdout_line ("bounded " ++ show capacity ++ ", " ++ how ++ ": sum " ++ show total)
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{Alloc, Host.Console, Async} Unit
 let main () =
   try
     handoff 1 false

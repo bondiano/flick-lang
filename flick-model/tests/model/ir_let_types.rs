@@ -43,7 +43,7 @@ import Host
 acquire : String ->{Scope s} String
 let acquire = identity
 
-main : Unit ->{Async; RcMap.ExceededCapacity} Unit
+main : Unit ->{IO, Async; RcMap.ExceededCapacity} Unit
 let main () =
   let full = scope s {
     let map : RcMap.RcMap s String none String =
@@ -74,10 +74,10 @@ import Host
 acquire : String ->{Scope s} String
 let acquire = identity
 
-next_cap : Unit ->{} Int
+next_cap : Unit -> Int
 let next_cap () = 4
 
-main : Unit ->{Async; RcMap.ExceededCapacity} Unit
+main : Unit ->{IO, Async; RcMap.ExceededCapacity} Unit
 let main () =
   let full = scope s {
     let map : RcMap.RcMap s String none String =
@@ -143,7 +143,7 @@ let wrap_poly f x =
   let step = f
   step x
 
-nested_scopes : Unit ->{} String
+nested_scopes : Unit -> String
 let nested_scopes () = scope s {
   outer_acq : Unit ->{Scope s} String
   let outer_acq () = open_res "outer"
@@ -162,10 +162,10 @@ let local_constrained n =
   let render = show _
   render n ++ render true
 
-local_rec_capture : Unit ->{} Unit
+local_rec_capture : Unit ->{IO} Unit
 let local_rec_capture () = scope s {
   let h = open_res "held"
-  go : Int ->{} Unit
+  go : Int ->{IO} Unit
   let rec go n =
     if n <= 0 then ()
     else

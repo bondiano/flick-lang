@@ -84,9 +84,59 @@ mod tests {
     }
 
     #[test]
+    fn format_fln_preserves_literal_styles() {
+        let input = "{\n  hex   =   0xFF\n  oct   =   0o755\n  bin   =   0b1010_0101\n  sep   =   1_000_000\n  big   =   10_000n\n  sci   =   1.5e-3\n  f32v  =   0.1f32\n  raw   =   r#\"keep \"quotes\"\"#\n  multi =   \"\"\"\n    hello\n      world\n    \"\"\"\n}\n";
+        let formatted = format_fln(FileId::default(), "literals.fln", input).expect("valid fln");
+        for snippet in [
+            "hex = 0xFF",
+            "oct = 0o755",
+            "bin = 0b1010_0101",
+            "sep = 1_000_000",
+            "big = 10_000n",
+            "sci = 1.5e-3",
+            "f32v = 0.1f32",
+            "raw = r#\"keep \"quotes\"\"#",
+            "\"\"\"\n",
+        ] {
+            assert!(
+                formatted.contains(snippet),
+                "expected `{snippet}` in:\n{formatted}"
+            );
+        }
+        let again = format_fln(FileId::default(), "literals.fln", &formatted).expect("idempotent");
+        assert_eq!(again, formatted);
+    }
+
+    #[test]
+    fn format_fln_preserves_char_literals_and_comments() {
+        let input = "{\n  letter = 'a'\n  quote  = '\"' // comment after quote char\n  esc    = '\\n'\n  emoji  = '\\u{1F680}'\n  pair   = (\n    1, // first\n    2, // second\n  )\n}\n";
+        let formatted = format_fln(FileId::default(), "chars.fln", input).expect("valid fln");
+        for snippet in [
+            "letter = 'a'",
+            "quote = '\"' // comment after quote char",
+            "esc = '\\n'",
+            "emoji = '\\u{1F680}'",
+            "1, // first",
+            "2, // second",
+        ] {
+            assert!(
+                formatted.contains(snippet),
+                "expected `{snippet}` in:\n{formatted}"
+            );
+        }
+        let again = format_fln(FileId::default(), "chars.fln", &formatted).expect("idempotent");
+        assert_eq!(again, formatted);
+    }
+
+    #[test]
     fn format_fln_reports_syntax_errors_with_s007() {
-        let errs = format_fln(FileId::default(), "bad.fln", "{ a = [ }").expect_err("invalid fln");
-        assert!(!errs.is_empty());
-        assert!(errs.iter().all(|d| d.code == codes::S007));
+        for bad in ["{ a = [ }", "{ x = 1e9999 }", "{ x = 1e50f32 }"] {
+            let errs = format_fln(FileId::default(), "bad.fln", bad).expect_err("invalid fln");
+            assert!(!errs.is_empty(), "{bad}");
+            assert!(
+                errs.iter().all(|d| d.code == codes::S007),
+                "{bad}: {errs:?}"
+            );
+        }
     }
 }

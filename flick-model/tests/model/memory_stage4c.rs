@@ -88,7 +88,7 @@ type error Boom = Boom
 quiet : Failure e ->{} Unit
 let quiet _ = ()
 
-main : Unit ->{Async} Unit
+main : Unit ->{Alloc, Async} Unit
 let main () =
   let r = TxRef.make 0
   let _ =

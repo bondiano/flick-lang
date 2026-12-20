@@ -6,7 +6,7 @@ type File (s : Region)
 
 service Files =
   open_scoped : forall s. String ->{Scope s} File s
-  size : forall s. File s ->{} Int
+  size : forall s. File s -> Int
 
 leak : String ->{Files} Eff {Files} none Int
 let leak path = scope {

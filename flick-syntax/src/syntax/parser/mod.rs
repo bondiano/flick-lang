@@ -219,17 +219,11 @@ pub(crate) struct Parser<'t> {
 /// Token kinds that continue the construct even at the column of the block.
 fn continues(kind: SyntaxKind) -> bool {
     (kind.is_binary_op() && kind != K::Minus)
+        || kind.is_assign_op()
         || kind.is_closer()
         || matches!(
             kind,
-            K::Pipe
-                | K::ThenKw
-                | K::ElseKw
-                | K::WithKw
-                | K::CatchKw
-                | K::YieldKw
-                | K::WhereKw
-                | K::Eq
+            K::Pipe | K::ThenKw | K::ElseKw | K::WithKw | K::CatchKw | K::YieldKw | K::WhereKw
         )
 }
 
@@ -593,6 +587,8 @@ mod plugin_tests;
 mod proof_tests;
 #[cfg(test)]
 mod provide_tests;
+#[cfg(test)]
+mod record_punning_tests;
 #[cfg(test)]
 mod result_tests;
 #[cfg(test)]

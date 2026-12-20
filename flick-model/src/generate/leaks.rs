@@ -60,7 +60,7 @@ pub fn leak_used(path: usize) -> Option<Program> {
             use_after(path, x).expect("a path with a use")
         })
     };
-    let empty = Stage::Runtime(Row::none(), Row::none());
+    let empty = Stage::Runtime(Row::io(), Row::none());
     Some(Program {
         scheme: mono(Type::fun(unit(), empty, unit())),
         term: Term::lam("u", body),

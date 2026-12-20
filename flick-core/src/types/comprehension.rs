@@ -61,6 +61,7 @@ impl Checker<'_> {
         let mark = self.cx.locals.len();
         let uses = self.uses_mark();
         let saved = mem::take(&mut self.cx.runtime);
+        let perf_mark = self.cx.performed.len();
         let (reason, sync_reason) = if strict {
             (
                 "a `[for …]` list is built from pure clauses: bind the result of a runtime call with `let` before it",
@@ -78,7 +79,15 @@ impl Checker<'_> {
             stage.only_sync = Some(sync_reason);
             stage
         } else {
-            Stage::pure(reason)
+            let mut stage = Stage::pure(reason);
+            self.sites.push(Site::Pure {
+                name: None,
+                reason: reason.to_owned(),
+                in_mut: false,
+                arrow: None,
+            });
+            stage.site = self.sites.len() - 1;
+            stage
         };
         let outer = mem::replace(&mut self.cx.stage, stage);
         // a lazy sequence runs its body when iterated; `[for …]` runs it now
@@ -121,6 +130,7 @@ impl Checker<'_> {
         }
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.runtime = saved;
+        self.cx.performed.truncate(perf_mark);
         let mut held = self.held_since(uses, mark);
         let mut region = None;
         if inner.only_sync.is_some() && inner.calls > 0 {

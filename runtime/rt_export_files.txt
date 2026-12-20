@@ -20,6 +20,7 @@ atomLocal @flick-lang/runtime/rt/atoms/atom
 atomMutation @flick-lang/runtime/rt/atoms/atom
 atomOnServer @flick-lang/runtime/rt/atoms/atom
 atomPending @flick-lang/runtime/rt/atoms/services
+atomPendingPure @flick-lang/runtime/rt/atoms/services
 atomQuery @flick-lang/runtime/rt/atoms/atom
 atomQueryStream @flick-lang/runtime/rt/atoms/atom
 atomRoute @flick-lang/runtime/rt/atoms/atom
@@ -145,6 +146,7 @@ eventsQueue @flick-lang/runtime/rt/events
 exitFailure @flick-lang/runtime/rt/outcome
 exitValue @flick-lang/runtime/rt/outcome
 failureInspect @flick-lang/runtime/rt/outcome
+failureInspectPure @flick-lang/runtime/rt/outcome
 failurePrimary @flick-lang/runtime/rt/outcome
 failureRawCause @flick-lang/runtime/rt/outcome
 failureRethrow @flick-lang/runtime/rt/outcome
@@ -340,6 +342,7 @@ promiseFacade @flick-lang/runtime/rt/facade
 raceFirst @flick-lang/runtime/rt/concurrency
 raceSuccess @flick-lang/runtime/rt/concurrency
 rawCauseInspect @flick-lang/runtime/rt/outcome
+rawCauseInspectPure @flick-lang/runtime/rt/outcome
 readOwnerEvidence @flick-lang/runtime/rt/fiber
 recordExtend @flick-lang/runtime/rt/builtins
 recordGet @flick-lang/runtime/rt/builtins
@@ -498,6 +501,7 @@ syncOperation @flick-lang/runtime/core/stubs
 testAdjust @flick-lang/runtime/rt/testing
 testAfterAll @flick-lang/runtime/rt/testing
 testAfterEach @flick-lang/runtime/rt/testing
+testAt @flick-lang/runtime/core/testing
 testBeforeAll @flick-lang/runtime/rt/testing
 testBeforeEach @flick-lang/runtime/rt/testing
 testClock @flick-lang/runtime/rt/testing

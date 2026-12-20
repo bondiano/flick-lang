@@ -317,7 +317,7 @@ impl Checker<'_> {
             {
                 self.note_compared(super::typing::range(op.span), num);
             }
-            if op.op == "++" && ty.spine().0.is_lang(Lang::List) {
+            if op.domain == Domain::Concat && ty.spine().0.is_lang(Lang::List) {
                 self.typing
                     .list_concat
                     .insert(super::typing::range(op.span));

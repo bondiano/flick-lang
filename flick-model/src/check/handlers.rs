@@ -9,6 +9,7 @@ use std::rc::Rc;
 use flick_ir::StorageFieldMode;
 
 use super::expr::{mono, prelude};
+use super::handlers_errors::result_of;
 use super::regions::add_live;
 use super::{Check, Checker, error};
 use crate::subst::matches;
@@ -76,14 +77,38 @@ impl Checker<'_> {
     }
 
     /// `⊢ p : θ ⇒ Δ`, `Γ, Δ ⊢ g : Bool`, `Γ, Δ ⊢ e : τ'`.
-    fn arm(&mut self, arm: &Arm, scrutinee: &Type, result: &Type) -> Check<()> {
+    pub(super) fn arm(&mut self, arm: &Arm, scrutinee: &Type, result: &Type) -> Check<()> {
+        self.arm_in_scope(arm, result, |this| this.pattern(&arm.pat, scrutinee))
+    }
+
+    pub(super) fn arm_with_bound(
+        &mut self,
+        arm: &Arm,
+        bound: Vec<(Name, Type)>,
+        result: &Type,
+    ) -> Check<()> {
+        self.arm_in_scope(arm, result, |_| Ok(bound))
+    }
+
+    fn arm_in_scope(
+        &mut self,
+        arm: &Arm,
+        result: &Type,
+        bind: impl FnOnce(&mut Self) -> Check<Vec<(Name, Type)>>,
+    ) -> Check<()> {
         // what the arm learns of the rigid variables holds in it only
         let learned = self.equalities.len();
         let rows = self.row_equalities.len();
         let caps = self.cap_equalities.len();
         let outlives = self.regions.facts.len();
         let outer = mem::replace(&mut self.stage, Stage::Pure);
-        let mut checked = self.arm_under(arm, scrutinee, result);
+        let mut checked = bind(self).and_then(|bound| {
+            // only the pattern of a `match` arm tells the rows it meets
+            let error_rows = self.error_rows.take();
+            let res = self.arm_body(arm, bound, result);
+            self.error_rows = error_rows;
+            res
+        });
         let mut inner = mem::replace(&mut self.stage, outer);
         let learned_facts = self.equalities.len() != learned
             || self.row_equalities.len() != rows
@@ -102,15 +127,6 @@ impl Checker<'_> {
         self.regions.facts.truncate(outlives);
         checked?;
         self.perform(&inner)
-    }
-
-    fn arm_under(&mut self, arm: &Arm, scrutinee: &Type, result: &Type) -> Check<()> {
-        let bound = self.pattern(&arm.pat, scrutinee)?;
-        // only the pattern of a `match` arm tells the rows it meets
-        let rows = self.error_rows.take();
-        let checked = self.arm_body(arm, bound, result);
-        self.error_rows = rows;
-        checked
     }
 
     fn arm_body(&mut self, arm: &Arm, bound: Vec<(Name, Type)>, result: &Type) -> Check<()> {
@@ -226,52 +242,6 @@ impl Checker<'_> {
         Ok(t)
     }
 
-    /// The arms of a `try`, or of a handler for its body's errors, at the
-    /// result `t`: what of `raised` no arm without `when` covers, and the
-    /// rows the arms `x` and `_` take the errors at.
-    pub(super) fn error_arms(
-        &mut self,
-        arms: &[Arm],
-        raised: &Row,
-        t: &Type,
-    ) -> Check<(Row, Vec<Row>)> {
-        let mut handled = Row::none();
-        let mut all = false;
-        let mut caught = Vec::new();
-        for arm in arms {
-            let theta = match strip(&arm.pat) {
-                Pat::Var(_) | Pat::Wild => {
-                    all |= arm.guard.is_none();
-                    let row = self.caught_row();
-                    caught.push(row.clone());
-                    Type::Errors(row)
-                }
-                Pat::Con(c, _) if self.decls.errors.contains(&c.ty) => {
-                    let ctor = self.constructor(&c.ty.module, &c.name)?;
-                    let e = result_of(ctor);
-                    if arm.guard.is_none()
-                        && self.exhaustive(&e, &[&arm.pat])?
-                        && let Some((name, args)) = self.error_of(&e)
-                    {
-                        handled.elems.insert(name, args);
-                    }
-                    e
-                }
-                _ => return error("Try", "a handler pattern is not an error (`FLICK-E007`)"),
-            };
-            self.arm(arm, &theta, t)?;
-        }
-        for row in &caught {
-            self.within(raised, row)?;
-        }
-        let rest = if all {
-            Row::none()
-        } else {
-            self.minus(raised, &handled)?
-        };
-        Ok((rest, caught))
-    }
-
     /// (Provide): the layer is built around the body, whose services it
     /// does not give pass outwards; `R⟨rᵢ; εₗ⟩` is always a step.
     pub(super) fn provide(
@@ -331,7 +301,8 @@ impl Checker<'_> {
                 self.sum(&r, services)?,
                 self.sum(&e, errors)?,
             ))),
-            bound => Ok(bound),
+            Some(Stage::Pure) => Ok(Some(Stage::Runtime(services.clone(), errors.clone()))),
+            None => Ok(None),
         }
     }
 
@@ -343,6 +314,7 @@ impl Checker<'_> {
                     true
                 }
                 Pat::Or(ps) => ps.iter().all(|p| constructors(p, found)),
+                Pat::As(inner, _) => constructors(inner, found),
                 _ => false,
             }
         }
@@ -453,20 +425,4 @@ impl Checker<'_> {
             ),
         }
     }
-}
-
-/// The pattern under the alternatives and names of an or-pattern.
-fn strip(p: &Pat) -> &Pat {
-    match p {
-        Pat::Or(ps) => ps.first().map_or(p, strip),
-        _ => p,
-    }
-}
-
-/// `T ᾱ` of `τ₁ →P … →P T ᾱ`.
-fn result_of(mut t: Type) -> Type {
-    while let Type::Fun(_, _, r) = t {
-        t = (*r).clone();
-    }
-    t
 }

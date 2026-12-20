@@ -15,19 +15,19 @@ type Subscription (s : Region) a
 
 /// A new hub that holds at most `capacity` elements a subscriber has not
 /// taken; a publish to a full one waits.
-bounded : Int ->{} TxPubSub a
+bounded : Int ->{Alloc} TxPubSub a
 foreign effect bounded from "flick:TxPubSub" "bounded"
 
 /// A new bounded hub that drops what a full one is given.
-dropping : Int ->{} TxPubSub a
+dropping : Int ->{Alloc} TxPubSub a
 foreign effect dropping from "flick:TxPubSub" "dropping"
 
 /// A new bounded hub that drops the oldest element when it is full.
-sliding : Int ->{} TxPubSub a
+sliding : Int ->{Alloc} TxPubSub a
 foreign effect sliding from "flick:TxPubSub" "sliding"
 
 /// A new hub without a bound.
-unbounded : Unit ->{} TxPubSub a
+unbounded : Unit ->{Alloc} TxPubSub a
 foreign effect unbounded from "flick:TxPubSub" "unbounded"
   arity 0
 

@@ -31,19 +31,15 @@ pub fn pair_ty(a: Type, b: Type) -> Type {
 }
 
 pub fn pure_fun(param: Type, result: Type) -> Type {
-    Type::Fun {
-        param: Box::new(param),
-        effects: None,
-        result: Box::new(result),
-    }
+    Type::pure_fun(param, result)
 }
 
 pub fn rt_fun(param: Type, services: Type, errors: Type, result: Type) -> Type {
-    Type::Fun {
-        param: Box::new(param),
-        effects: Some(Box::new(Effects::new(services, errors))),
-        result: Box::new(result),
-    }
+    Type::fun(
+        param,
+        Some(Box::new(Effects::new(services, errors))),
+        result,
+    )
 }
 
 pub fn named_row(module: &str, name: &str) -> Type {

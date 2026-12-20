@@ -32,7 +32,7 @@ let sink_narrows s = s
 
 sink_widens : Sink (Float -> Float) -> Sink (Float ->{Async} Float)
 let sink_widens s = s
-//                  ^ FLICK-T003 expected `Sink (Float ->{Async} Float)`, found `Sink (Float -> Float)`
+//                  ^ FLICK-E002 the expected type `Float -> Float` does not allow service `Async`, which this needs
 
 // Opaque invariant ADT stays invariant.
 cell_widens : Cell (Float -> Float) -> Cell (Float ->{Async} Float)

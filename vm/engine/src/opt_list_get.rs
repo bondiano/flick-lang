@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use flick_core::ir::memory::{Intrinsic, ListIntrinsic, MemorySpan, StringIntrinsic};
 use flick_core::ir::{Pat, Rep};
 
-use super::opcode::{CompiledFunction, Instr, Prepared};
+use super::opcode::{CompiledFunction, Instr, Prepared, StringReadKind};
 use super::opt_join_calls::thread_jumps;
 use super::opt_list_get_inline::splice_direct_list_get_calls;
 use super::opt_pc::{
@@ -72,7 +72,7 @@ pub(super) fn is_none_pat(pat: &Pat) -> bool {
 #[derive(Clone, Copy)]
 enum CheckedReadKind {
     ListGet,
-    StringCharCodeAt,
+    StringRead(StringReadKind),
 }
 
 struct FusedPlan {
@@ -103,6 +103,32 @@ pub(super) fn scan_drop_opt_prefix(
             drops.push(*src);
         }
         pc += 1;
+    }
+    None
+}
+
+fn scan_some_branch_prefix(
+    instrs: &[Instr],
+    mut pc: usize,
+    opt: usize,
+) -> Option<(Option<usize>, Vec<usize>, usize)> {
+    let mut drops = Vec::new();
+    while let Some(ins) = instrs.get(pc) {
+        match *ins {
+            Instr::Drop { src } if src == opt => return Some((None, drops, pc + 1)),
+            Instr::Drop { src } => {
+                drops.push(src);
+                pc += 1;
+            }
+            Instr::ProjectOwned {
+                dst,
+                object,
+                field: 0,
+            } if object == opt && !drops.contains(&dst) => {
+                return Some((Some(dst), drops, pc + 1));
+            }
+            _ => return None,
+        }
     }
     None
 }
@@ -232,9 +258,25 @@ fn scan_else_some_arm(instrs: &[Instr], mut pc: usize, opt: usize) -> Option<Els
                 pattern,
                 then_pc: some_arm,
                 ..
-            } if *object == opt
-                && (is_some_wild(pattern) || matches!(pattern.as_ref(), Pat::Wild)) =>
-            {
+            } if *object == opt && is_some_wild(pattern) => {
+                let (dst, mut more, body_pc) = scan_some_branch_prefix(instrs, *some_arm, opt)?;
+                drops.append(&mut more);
+                if dst.is_some_and(|d| drops.contains(&d)) {
+                    return None;
+                }
+                return Some(ElseSomeArm {
+                    dst,
+                    drops,
+                    body_pc,
+                    extra_dead: [None, None],
+                });
+            }
+            Instr::MatchBranch {
+                object,
+                pattern,
+                then_pc: some_arm,
+                ..
+            } if *object == opt && matches!(pattern.as_ref(), Pat::Wild) => {
                 let (mut more, body_pc) = scan_drop_opt_prefix(instrs, *some_arm, opt, None)?;
                 drops.append(&mut more);
                 return Some(ElseSomeArm {
@@ -293,9 +335,18 @@ fn match_list_get_site(
         } => (*dst, CheckedReadKind::ListGet, args),
         Instr::Primitive {
             dst,
-            kind: Intrinsic::String(StringIntrinsic::CharCodeAt),
+            kind: Intrinsic::String(op),
             args,
-        } => (*dst, CheckedReadKind::StringCharCodeAt, args),
+        } => {
+            let rk = match op {
+                StringIntrinsic::CharCodeAt => StringReadKind::CharCodeAt,
+                StringIntrinsic::CodePointAt => StringReadKind::CodePointAt,
+                StringIntrinsic::CharAt => StringReadKind::CharAt,
+                StringIntrinsic::At => StringReadKind::At,
+                _ => return None,
+            };
+            (*dst, CheckedReadKind::StringRead(rk), args)
+        }
         _ => return None,
     };
     let &[index, source] = args.as_slice() else {
@@ -357,17 +408,18 @@ fn match_list_get_site(
                 [Some(*m), Some(flag)],
             )
         }
-        // Shape 1b: `match List.get i xs with | Some _ -> ... | None/_ -> ...`
+        // Shape 1b: `match List.get i xs with | Some _ / Some v (ProjectOwned) -> ... | None/_ -> ...`
         Instr::MatchBranch {
             object,
             pattern,
             then_pc: some_start,
             else_pc: else_start,
         } if *object == opt && is_some_wild(pattern) => {
-            let (some_drops, some_body_pc) = scan_drop_opt_prefix(instrs, *some_start, opt, None)?;
+            let (v_dst, some_drops, some_body_pc) =
+                scan_some_branch_prefix(instrs, *some_start, opt)?;
             let (none_drops, none_body_pc) = scan_else_none_arm(instrs, *else_start, opt, None)?;
             (
-                None,
+                v_dst,
                 some_drops,
                 some_body_pc,
                 none_drops,
@@ -461,7 +513,8 @@ fn build_fused_branch(plan: &FusedPlan) -> Instr {
             some_pc: plan.some_body_pc,
             none_pc: plan.none_body_pc,
         },
-        CheckedReadKind::StringCharCodeAt => Instr::StringCharCodeAtBranch {
+        CheckedReadKind::StringRead(kind) => Instr::StringCharCodeAtBranch {
+            kind,
             dst: plan.dst,
             index: plan.index,
             string: plan.source,

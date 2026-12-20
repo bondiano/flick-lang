@@ -17,30 +17,30 @@ keep_field : (Errors e)^c -> { run : (Unit -> Unit)^c }
 let keep_field x = { run = fun () -> ignore x }
 
 // the closure `keep` returns holds `s`, which the stage shows
-hide : File s ->{} (Unit -> Unit)
+hide : File s -> (Unit -> Unit)
 let hide file =
   try Fail.fail (Wrapped file) with
   | err -> keep err
 
-hide_shown : File s ->{} Unit -> Unit
+hide_shown : File s -> Unit -> Unit
 let hide_shown file = hide file
 
-hide_field : File s ->{} { run : (Unit -> Unit)^{s} }
+hide_field : File s -> { run : (Unit -> Unit)^{s} }
 let hide_field file =
   try Fail.fail (Wrapped file) with
   | err -> keep_field err
 
 // a local without a signature over a row not known yet, and one generalized
 // over it: what the row becomes is held
-show_local : File s ->{} { run : (Unit -> Unit)^{s} }
+show_local : File s -> { run : (Unit -> Unit)^{s} }
 let show_local file =
   let k = { keep = fun y -> fun () -> ignore (Exit.fail y) }
   try Fail.fail (Wrapped file) with
   | err -> { run = k.keep err }
 
-show_generic : File s ->{} { run : (Unit -> Unit)^{s}; other : Unit -> Unit }
+show_generic : File s -> { run : (Unit -> Unit)^{s}; other : Unit -> Unit }
 let show_generic file =
-  let k = { keep = keep }
+  let k = { keep }
   let run =
     try Fail.fail (Wrapped file) with
     | err -> { run = k.keep err }
@@ -51,7 +51,7 @@ let show_generic file =
 
 // the errors `err` stands for are `e` and a row not known yet: a cell of
 // what `keep err` holds takes it again
-keep_cell : (Unit ->{; e} Unit) ->{} Unit
+keep_cell : (Unit ->{; e} Unit) ->{State} Unit
 let keep_cell act =
   try act () with
   | err ->

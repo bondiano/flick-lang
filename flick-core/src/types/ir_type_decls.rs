@@ -10,7 +10,9 @@ use super::Checker;
 use super::env::Form;
 use super::gadt::scheme::built;
 pub(super) use super::ir_type_decl_helpers::collect_free_vars;
-use super::ir_type_decl_helpers::{fun_params, variant_record_labels_written};
+use super::ir_type_decl_helpers::{
+    fun_params, lower_adt_lift_fields, variant_record_labels_written,
+};
 use super::ir_types::{IrTypeLower, is_layout_kind, kind_params, peel_scheme};
 use super::kinds::Kind;
 use super::options::ModuleLookup;
@@ -36,6 +38,7 @@ impl Checker<'_> {
         let pending_cons = mem::take(&mut typing.pending_con_uses);
         let pending_locals = mem::take(&mut typing.pending_ir_local_schemes);
         let pending_coercions = mem::take(&mut typing.pending_coercion_targets);
+        let pending_data_lifts = mem::take(&mut typing.pending_data_lift_targets);
 
         let mut lower = IrTypeLower::with_lookup(self, ir_lookup);
         let mut waiting = Vec::new();
@@ -60,6 +63,27 @@ impl Checker<'_> {
         for (at, ty) in &pending_coercions {
             if let Some(ir_ty) = lower.lower(ty) {
                 typing.ir_coercion_targets.insert(*at, ir_ty);
+            }
+        }
+        for (at, ty) in &pending_data_lifts {
+            if let Some(ir_ty) = lower.lower(ty) {
+                typing.ir_data_lift_targets.insert(*at, ir_ty);
+            }
+        }
+        for dl in typing
+            .data_lifts
+            .values_mut()
+            .chain(typing.hole_body_data_lifts.values_mut())
+        {
+            lower_adt_lift_fields(&mut lower, dl);
+        }
+        for coercion in &mut typing.dict_coercions {
+            for method in &mut coercion.methods {
+                method.source_ir = lower.lower(&method.source_ty);
+                method.target_ir = lower.lower(&method.target_ty);
+                if let Some(dl) = &mut method.lift {
+                    lower_adt_lift_fields(&mut lower, dl);
+                }
             }
         }
         for (at, args) in &pending_args {

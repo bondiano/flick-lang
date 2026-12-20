@@ -7,30 +7,30 @@ import Js exposing (SnapshotError(..))
 import Host
 import Platform
 
-getter : Unit ->{} JsValue
+getter : Unit ->{IO} JsValue
 foreign getter from "./bindings.mjs" "getter"
   arity 0
 
-with_function : Unit ->{} JsValue
+with_function : Unit ->{IO} JsValue
 foreign with_function from "./bindings.mjs" "withFunction"
   arity 0
 
-cyclic : Unit ->{} JsValue
+cyclic : Unit ->{IO} JsValue
 foreign cyclic from "./bindings.mjs" "cyclic"
   arity 0
 
-shared : Unit ->{} JsValue
+shared : Unit ->{IO} JsValue
 foreign shared from "./bindings.mjs" "shared"
   arity 0
 
-trap : Unit ->{} JsValue
+trap : Unit ->{IO} JsValue
 foreign trap from "./bindings.mjs" "trap"
   arity 0
 
-deep : Float ->{} JsValue
+deep : Float ->{IO} JsValue
 foreign deep from "./bindings.mjs" "deep"
 
-outcome : JsValue ->{} String
+outcome : JsValue -> String
 let outcome value =
   try
     ignore (Js.snapshot_with 8 50 value)
@@ -38,7 +38,7 @@ let outcome value =
   with
   | SnapshotError reason -> "refused: " ++ reason
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line (outcome (getter ()))
   Platform.stdout_line (outcome (with_function ()))

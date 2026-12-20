@@ -377,7 +377,7 @@ let result () =
 fn mutable_record_spread_lowers_to_per_slot_loads_atomic_seqcst_and_alloc() {
     let source = r"module App exposing (update)
 type alias Mixed = { name : String; mut count : Int; atomic ticks : Int }
-update : Owned Mixed ->{} Owned Mixed
+update : Owned Mixed ->{Alloc} Owned Mixed
 let update orig = { ...orig; count = 2 }
 ";
     let mut module = lower_text("App", source).expect("lowers");

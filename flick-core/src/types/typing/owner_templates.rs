@@ -165,6 +165,7 @@ impl Extract<'_, '_> {
             param,
             effects: None,
             result,
+            ..
         } = &ty
             && matches!(param.as_ref(), Type::Erased(_))
         {

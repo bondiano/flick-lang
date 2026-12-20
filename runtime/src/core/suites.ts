@@ -9,6 +9,7 @@ export type FailureKind = "assertion" | "defect" | "interrupted" | "failure" | "
 export interface TestResult {
   readonly name: string;
   readonly status: "passed" | "failed" | "skipped";
+  readonly place?: string;
   readonly kind?: FailureKind;
   readonly message?: string;
   readonly cleanup?: string;
@@ -92,6 +93,9 @@ const humanResult = (
   const duration = Math.max(0, Math.floor(elapsedMs));
   let text = `  ${marker} ${dim}[${completed}/${total}]${reset} ${result.name}  ${dim}(${duration} ms)${reset}\n`;
   if (result.status === "failed") {
+    if (result.place) {
+      text += `    ${dim}${result.place}${reset}\n`;
+    }
     text += `    ${`${result.kind ?? "failure"}: ${result.message ?? ""}`.replaceAll("\n", "\n    ")}\n`;
     if (result.cleanup && result.kind !== "cleanup") {
       text += `    ${`and cleanup failed: ${result.cleanup}`.replaceAll("\n", "\n    ")}\n`;

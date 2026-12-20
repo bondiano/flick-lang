@@ -76,7 +76,7 @@ let no_parts = {
 /// The time zone a program runs in; `layer_current_zone` provides it.
 service CurrentTimeZone =
   /// Reads the time zone supplied by the current service.
-  current_zone : Unit ->{} TimeZone
+  current_zone : Unit -> TimeZone
 
 /// Parses an ISO date-time; a string without an offset is read as UTC.
 make : String -> Result DateTimeError DateTime
@@ -163,7 +163,7 @@ zone_make_named_effect : String ->{; DateTimeError} TimeZone
 let zone_make_named_effect id = from_result (zone_make_named id)
 
 /// The zone of the machine the program runs on.
-zone_make_local : Unit ->{} TimeZone
+zone_make_local : Unit ->{IO} TimeZone
 foreign zone_make_local from "flick:DateTime" "zoneMakeLocal"
   arity 0
 
@@ -188,7 +188,7 @@ layer_current_zone_named : String -> Result DateTimeError (Layer none none {Curr
 let layer_current_zone_named id = Result.map layer_current_zone (zone_make_named id)
 
 /// Provides the zone of the machine the program runs on.
-layer_current_zone_local : Layer none none {CurrentTimeZone}
+layer_current_zone_local : Layer {IO} none {CurrentTimeZone}
 let layer_current_zone_local = Layer.succeed CurrentTimeZone { current_zone = zone_make_local }
 
 /// The milliseconds since 1970-01-01 UTC.

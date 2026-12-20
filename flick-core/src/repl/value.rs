@@ -457,10 +457,12 @@ fn subst_type(ty: &Type, subst: &BTreeMap<String, Type>) -> Type {
         Type::Record(row) => Type::Record(subst_row(row, subst)),
         Type::Row(row) => Type::Row(subst_row(row, subst)),
         Type::Fun {
+            param_name,
             param,
             effects,
             result,
         } => Type::Fun {
+            param_name: param_name.clone(),
             param: Box::new(subst_type(param, subst)),
             effects: effects.clone(),
             result: Box::new(subst_type(result, subst)),
@@ -513,6 +515,7 @@ fn subst_row(row: &Row, subst: &BTreeMap<String, Type>) -> Row {
             .map(|(e, t)| (e.clone(), subst_type(t, subst)))
             .collect(),
         tail: row.tail.as_ref().map(|t| Box::new(subst_type(t, subst))),
-        written: row.written,
+        optional: row.optional.clone(),
+        written: row.written.clone(),
     }
 }

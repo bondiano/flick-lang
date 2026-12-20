@@ -17,12 +17,12 @@ foreign effect make from "flick:rt" "arenaMake"
 
 /// Keeps `value` strongly until the arena closes and returns a view.
 /// Dropping the last view does not release this slot early.
-alloc : Arena s -> a^c ->{} Value s (a^c)
+alloc : Arena s -> a^c ->{Alloc} Value s (a^c)
 foreign alloc from "flick:rt" "arenaAlloc"
   retention call
 
 /// Reads an ordinary immutable value. The returned value has its own
 /// lifetime; it is not a borrowed pointer into the arena's backing storage.
-get : Value s (a^c) ->{} a^c
+get : Value s (a^c) ->{State} a^c
 foreign get from "flick:rt" "arenaGet"
   retention call

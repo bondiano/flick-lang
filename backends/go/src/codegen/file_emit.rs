@@ -188,12 +188,20 @@ impl<'a> Gen<'a> {
     }
 }
 
+/// Entry file emitted for the compiled Go module.
+pub(super) enum EntryFile<'a> {
+    /// Executable program entry (`main.go`) calling `flickrt.Main`.
+    Main(Document<'a>),
+    /// Source-only library entry (`init.go`) calling module initializers via `flickInit`.
+    Init(Vec<Document<'a>>),
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finish_output<'a>(
     a: &'a DocumentArena<'a>,
     modules: &[&Module],
     reached: &HashSet<(usize, usize)>,
-    run: Document<'a>,
+    entry_file: EntryFile<'a>,
     mut files: Vec<(String, String)>,
     sources: BTreeMap<String, String>,
     mut type_shapes: TypeShapes,
@@ -205,10 +213,16 @@ pub(super) fn finish_output<'a>(
 ) -> Output {
     let packages = main_file::packages(modules, reached);
     let zones = main_file::zones(modules, reached);
-    files.push((
-        "main.go".to_owned(),
-        main_file::main_go(a, run, &packages, zones),
-    ));
+    match entry_file {
+        EntryFile::Main(run) => files.push((
+            "main.go".to_owned(),
+            main_file::main_go(a, run, &packages, zones),
+        )),
+        EntryFile::Init(inits) => files.push((
+            "init.go".to_owned(),
+            main_file::init_go(a, inits, &packages, zones),
+        )),
+    }
     for text in sources.values() {
         go_imports.extend(imported_packages(text));
     }
@@ -221,6 +235,33 @@ pub(super) fn finish_output<'a>(
         packages,
         go_imports,
         list_conversions,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn init_calls<'a>(
+    a: &'a DocumentArena<'a>,
+    modules: &[&Module],
+    shapes: &HashMap<Key, Shape>,
+    index: &HashMap<Key, (usize, usize)>,
+    reached: &HashSet<(usize, usize)>,
+    skipped_instance_dicts: &HashSet<(usize, usize)>,
+    item_initializers: bool,
+    roots: &[String],
+    deps: &HashMap<String, BTreeSet<String>>,
+    has_init: &HashSet<String>,
+) -> Vec<Document<'a>> {
+    if item_initializers {
+        initialization_order(modules, index, reached)
+            .into_iter()
+            .filter(|&(m, i)| {
+                !skipped_instance_dicts.contains(&(m, i))
+                    && has_initializer(&modules[m].name, &modules[m].items[i].kind, shapes)
+            })
+            .map(|(m, i)| statement(a, docvec![a, names::item_init(&modules[m].name, i), "()"]))
+            .collect()
+    } else {
+        module_inits(a, roots, deps, |m| has_init.contains(m))
     }
 }
 
@@ -238,18 +279,18 @@ pub(super) fn main_run_call<'a>(
     has_init: &HashSet<String>,
     start: Document<'a>,
 ) -> Document<'a> {
-    let inits: Vec<_> = if item_initializers {
-        initialization_order(modules, index, reached)
-            .into_iter()
-            .filter(|&(m, i)| {
-                !skipped_instance_dicts.contains(&(m, i))
-                    && has_initializer(&modules[m].name, &modules[m].items[i].kind, shapes)
-            })
-            .map(|(m, i)| statement(a, docvec![a, names::item_init(&modules[m].name, i), "()"]))
-            .collect()
-    } else {
-        module_inits(a, roots, deps, |m| has_init.contains(m))
-    };
+    let inits = init_calls(
+        a,
+        modules,
+        shapes,
+        index,
+        reached,
+        skipped_instance_dicts,
+        item_initializers,
+        roots,
+        deps,
+        has_init,
+    );
     let run = block(a, inits.into_iter().chain([statement(a, start)]));
     call(
         a,

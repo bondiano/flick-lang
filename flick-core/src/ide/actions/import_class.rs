@@ -7,8 +7,7 @@ use super::super::{Ide, tree};
 use super::{Action, edit};
 use crate::diagnostics::codes;
 use crate::iface::{Decl, Namespace};
-use crate::resolve::import_line_edit;
-use crate::resolve::{ItemKind, module_syntax};
+use crate::resolve::{ItemKind, import_entries, import_line_edit, module_syntax};
 use crate::source::FileId;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::builtins;
@@ -75,21 +74,19 @@ impl Ide<'_> {
                 {
                     continue;
                 }
-                let Some(decl) = m.tree.nodes().find(|n| {
-                    n.kind == K::ImportDecl
-                        && n.range().0 <= import.span.start
-                        && import.span.end <= n.range().1
-                }) else {
+                let Some(owner_end) = m
+                    .tree
+                    .nodes()
+                    .filter(|n| n.kind == K::ImportDecl)
+                    .flat_map(|n| import_entries(n, text))
+                    .find(|e| e.path.range() == (import.span.start, import.span.end))
+                    .map(|e| e.owner().range().1)
+                else {
                     continue;
                 };
                 match import.exposing.last() {
                     Some(last) => edit(file, last.span.end, last.span.end, format!(", {name}")),
-                    None => edit(
-                        file,
-                        decl.range().1,
-                        decl.range().1,
-                        format!(" exposing ({name})"),
-                    ),
+                    None => edit(file, owner_end, owner_end, format!(" exposing ({name})")),
                 }
             } else {
                 import_line_edit(&m.tree, file, &format!("import {module} exposing ({name})"))

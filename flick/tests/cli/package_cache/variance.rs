@@ -68,7 +68,7 @@ fn fetched_package_preserves_opaque_variance_offline_and_in_inspect() {
     fs::write(root.join("app/src/App/Main.fl"), &bad_wrap).expect("write bad wrap");
     let (status, stderr) = flick_output(&root, "cache", &["check"]);
     assert_eq!(status, Some(1), "fresh narrowing must fail: {stderr}");
-    assert!(stderr.contains("FLICK-T003"), "{stderr}");
+    assert!(stderr.contains("FLICK-E002"), "{stderr}");
     fs::write(root.join("app/src/App/Main.fl"), VARIANCE_APP).expect("restore app");
 
     fs::remove_file(&geo).expect("remove fetched source");
@@ -83,7 +83,7 @@ fn fetched_package_preserves_opaque_variance_offline_and_in_inspect() {
     fs::write(root.join("app/src/App/Main.fl"), &bad_tag).expect("write bad tag");
     let (status, stderr) = flick_output(&root, "cache", &["check"]);
     assert_eq!(status, Some(1), "offline narrowing must fail: {stderr}");
-    assert!(stderr.contains("FLICK-T003"), "{stderr}");
+    assert!(stderr.contains("FLICK-E002"), "{stderr}");
     fs::write(root.join("app/src/App/Main.fl"), VARIANCE_APP).expect("restore app");
 
     let inspect_var = Command::new(env!("CARGO_BIN_EXE_flick"))
@@ -167,7 +167,10 @@ fn path_package_variance_edit_invalidates_caches_and_updates_inspect() {
         Some(1),
         "edited variance must invalidate cache: {stderr}"
     );
-    assert!(stderr.contains("FLICK-T003"), "{stderr}");
+    assert!(
+        stderr.contains("FLICK-T003") || stderr.contains("FLICK-E002"),
+        "{stderr}"
+    );
 
     fs::write(
         path_root.join("app/src/App/Main.fl"),

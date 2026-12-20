@@ -185,7 +185,7 @@ fn dict_matches_opt_inner(
         OptRepr::Flag(OptPayload::String) => AdtSlot::Scalar(Native::String),
         OptRepr::Flag(OptPayload::BigInt) => AdtSlot::Scalar(Native::BigInt),
         OptRepr::Flag(OptPayload::Ordering) => AdtSlot::Ordering,
-        OptRepr::Flag(OptPayload::Adt(a)) => AdtSlot::Adt(a.clone()),
+        OptRepr::Flag(OptPayload::Adt(a)) if !a.contains_value() => AdtSlot::Adt(a.clone()),
         OptRepr::Flag(OptPayload::Record(r)) if !r.contains_value() => {
             AdtSlot::Record((**r).clone())
         }
@@ -254,11 +254,12 @@ fn adt_slot_of_go_type(gt: &GoType) -> Option<AdtSlot> {
         GoType::Ordering => Some(AdtSlot::Ordering),
         GoType::Opt(r) if !r.contains_value() => Some(AdtSlot::Opt(r.clone())),
         GoType::Record(r) if !r.contains_value() => Some(AdtSlot::Record(r.clone())),
-        GoType::Adt(a) => Some(AdtSlot::Adt(Box::new(a.clone()))),
+        GoType::Adt(a) if !a.contains_value() => Some(AdtSlot::Adt(Box::new(a.clone()))),
         GoType::Tuple(t) if !t.contains_value() => Some(AdtSlot::Tuple(Box::new(t.clone()))),
         GoType::List(elem) if !elem.contains_value() => Some(AdtSlot::List(elem.clone())),
         GoType::Opt(_)
         | GoType::Record(_)
+        | GoType::Adt(_)
         | GoType::Tuple(_)
         | GoType::List(_)
         | GoType::Fun(_) => None,
@@ -313,11 +314,12 @@ fn dict_matches_record_inner(
             RecordSlot::Scalar(n) => AdtSlot::Scalar(*n),
             RecordSlot::Ordering => AdtSlot::Ordering,
             RecordSlot::Record(r) if !r.contains_value() => AdtSlot::Record(r.clone()),
-            RecordSlot::Adt(a) => AdtSlot::Adt(Box::new(a.clone())),
+            RecordSlot::Adt(a) if !a.contains_value() => AdtSlot::Adt(Box::new(a.clone())),
             RecordSlot::Tuple(t) if !t.contains_value() => AdtSlot::Tuple(Box::new(t.clone())),
             RecordSlot::List(elem) if !elem.contains_value() => AdtSlot::List(elem.clone()),
             RecordSlot::Value
             | RecordSlot::Record(_)
+            | RecordSlot::Adt(_)
             | RecordSlot::Tuple(_)
             | RecordSlot::List(_) => return false,
         };
@@ -370,10 +372,15 @@ fn dict_matches_tuple_inner(
             TupleSlot::Ordering => AdtSlot::Ordering,
             TupleSlot::Opt(r) if !r.contains_value() => AdtSlot::Opt(r.clone()),
             TupleSlot::Record(r) if !r.contains_value() => AdtSlot::Record(r.clone()),
-            TupleSlot::Adt(a) => AdtSlot::Adt(a.clone()),
+            TupleSlot::Adt(a) if !a.contains_value() => AdtSlot::Adt(a.clone()),
             TupleSlot::Tuple(t) if !t.contains_value() => AdtSlot::Tuple(t.clone()),
             TupleSlot::List(elem) if !elem.contains_value() => AdtSlot::List(elem.clone()),
-            TupleSlot::Opt(_) | TupleSlot::Record(_) | TupleSlot::Tuple(_) | TupleSlot::List(_) => {
+            TupleSlot::Value
+            | TupleSlot::Opt(_)
+            | TupleSlot::Record(_)
+            | TupleSlot::Adt(_)
+            | TupleSlot::Tuple(_)
+            | TupleSlot::List(_) => {
                 return false;
             }
         };
@@ -394,6 +401,7 @@ fn dict_matches_slot(
     group: Option<&Arc<PtrAdtGroup>>,
 ) -> bool {
     match slot {
+        AdtSlot::Value => false,
         AdtSlot::Scalar(n) => {
             let Some(resolved) = resolve_dict(dict, class, lang, derived) else {
                 return false;

@@ -45,7 +45,7 @@ let name_of id =
   with
   | JsError { message } -> message
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   Platform.stdout_line (name_of "1")
   Platform.stdout_line (name_of "2")
@@ -315,7 +315,7 @@ fn identity_binding(
             "module App.Main exposing (main)\n\n\
              import Ffi.{part}.Generated as Generated\n\
              import Ffi.Reviewed as Reviewed\nimport Host\nimport Platform\n\n\
-             main : Unit ->{{Host.Console; AppError}} Unit\n\
+             main : Unit ->{{IO, Host.Console; AppError}} Unit\n\
              let main () = Platform.stdout_line (show (Generated.answer (), Reviewed.answer ()))\n"
         ),
     )
@@ -323,7 +323,7 @@ fn identity_binding(
     let wrong = format!("{module_specifier}@{version} intentionally-wrong-fingerprint");
     let reviewed = format!(
         "module Ffi.Reviewed exposing (answer)\n\n\
-         answer : Unit ->{{}} Float\n\
+         answer : Unit ->{{IO}} Float\n\
          foreign answer from \"{module_specifier}\" \"answer\"\n  arity 0\n  reviewed \"{wrong}\"\n"
     );
     let reviewed_path = dir.join("src/Ffi/Reviewed.fl");

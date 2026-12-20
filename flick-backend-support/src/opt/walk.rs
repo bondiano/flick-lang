@@ -143,6 +143,7 @@ fn pat_size(p: &Pat) -> usize {
                 .sum::<usize>()
         }
         Pat::Record(fields) => 1 + fields.iter().map(|(_, p)| pat_size(p)).sum::<usize>(),
+        Pat::As(inner, _) => pat_size(inner),
     }
 }
 
@@ -466,6 +467,12 @@ fn apply_pat(p: &mut Pat, names: &HashMap<String, String>) {
         Pat::Record(fields) => {
             for (_, f) in fields {
                 apply_pat(f, names);
+            }
+        }
+        Pat::As(inner, name) => {
+            apply_pat(inner, names);
+            if let Some(to) = names.get(name.as_str()) {
+                name.clone_from(to);
             }
         }
     }

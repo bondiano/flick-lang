@@ -29,6 +29,14 @@ impl Test<'_> {
     }
 }
 
+/// How a JS `match` arm delivers its body.
+#[derive(Clone, Copy)]
+pub(super) enum MatchOut<'m> {
+    Return,
+    Assign(&'m str, &'m str),
+    Discard(&'m str),
+}
+
 impl<'d> Gen<'_, 'd> {
     /// A condition written out in full.
     pub(super) fn cond(&self, text: &str) -> Js<'d> {
@@ -71,31 +79,7 @@ impl<'d> Gen<'_, 'd> {
                     self.test(item, &format!("{subject}[{i}]"), t);
                 }
             }
-            Pat::List(items, rest) => {
-                // a walked list starts at its offset (see `view`)
-                let view = self.views.get(subject).cloned();
-                let at = |n: usize| match &view {
-                    Some((offset, _)) if n == 0 => offset.clone(),
-                    Some((offset, _)) => format!("{offset} + {n}"),
-                    None => n.to_string(),
-                };
-                let op = if rest.is_some() { ">=" } else { "===" };
-                t.conds
-                    .push(self.cond(&format!("{subject}.length {op} {}", at(items.len()))));
-                for (i, item) in items.iter().enumerate() {
-                    self.test(item, &format!("{subject}[{}]", at(i)), t);
-                }
-                match (rest.as_deref(), &view) {
-                    // a jump moves the offset there instead
-                    (Some(Pat::Bind(r)), Some((_, pos))) => {
-                        self.rests.insert(r.clone(), (*pos, at(items.len())));
-                    }
-                    (Some(rest), _) => {
-                        self.test(rest, &format!("{subject}.slice({})", at(items.len())), t);
-                    }
-                    (None, _) => {}
-                }
-            }
+            Pat::List(items, rest) => self.test_list(items, rest.as_deref(), subject, t),
             Pat::Record(fields) => {
                 for (label, p) in fields {
                     let path = if names::is_property(label) {
@@ -152,6 +136,36 @@ impl<'d> Gen<'_, 'd> {
                 }
             }
             Pat::Or(alternatives) => self.alternatives(alternatives, subject, t),
+            Pat::As(inner, name) => {
+                self.test(inner, subject, t);
+                t.binds.push((names::ident(name), subject.to_owned()));
+            }
+        }
+    }
+
+    fn test_list(&mut self, items: &[Pat], rest: Option<&Pat>, subject: &str, t: &mut Test<'d>) {
+        // a walked list starts at its offset (see `view`)
+        let view = self.views.get(subject).cloned();
+        let at = |n: usize| match &view {
+            Some((offset, _)) if n == 0 => offset.clone(),
+            Some((offset, _)) => format!("{offset} + {n}"),
+            None => n.to_string(),
+        };
+        let op = if rest.is_some() { ">=" } else { "===" };
+        t.conds
+            .push(self.cond(&format!("{subject}.length {op} {}", at(items.len()))));
+        for (i, item) in items.iter().enumerate() {
+            self.test(item, &format!("{subject}[{}]", at(i)), t);
+        }
+        match (rest, &view) {
+            // a jump moves the offset there instead
+            (Some(Pat::Bind(r)), Some((_, pos))) => {
+                self.rests.insert(r.clone(), (*pos, at(items.len())));
+            }
+            (Some(rest), _) => {
+                self.test(rest, &format!("{subject}.slice({})", at(items.len())), t);
+            }
+            (None, _) => {}
         }
     }
 
@@ -258,8 +272,29 @@ impl<'d> Gen<'_, 'd> {
         if label.is_some() {
             self.temps += 1;
         }
-        let into = result.zip(label.as_deref());
-        let (mut out, decided) = self.block(|g| g.decide(subject, arms, into));
+        let out_mode = match (result, label.as_deref()) {
+            (Some(r), Some(l)) => MatchOut::Assign(r, l),
+            _ => MatchOut::Return,
+        };
+        self.arms_mode(subject, arms, out_mode, label.as_deref());
+    }
+
+    /// The arms of a `match` on `subject` in discard/statement position.
+    pub(super) fn arms_discard(&mut self, subject: &str, arms: &[Arm]) {
+        self.temps += 1;
+        let label = format!("$m{}", self.temps);
+        let out_mode = MatchOut::Discard(&label);
+        self.arms_mode(subject, arms, out_mode, Some(&label));
+    }
+
+    fn arms_mode(
+        &mut self,
+        subject: &str,
+        arms: &[Arm],
+        out_mode: MatchOut<'_>,
+        label: Option<&str>,
+    ) {
+        let (mut out, decided) = self.block(|g| g.decide(subject, arms, out_mode));
         if !decided {
             let release = self.options.release;
             for (i, arm) in arms.iter().enumerate() {
@@ -274,7 +309,7 @@ impl<'d> Gen<'_, 'd> {
                         &arm.body,
                         last,
                         |g, body| {
-                            g.arm_body(body, into, end);
+                            g.arm_body(body, out_mode, end);
                         },
                     );
                 });

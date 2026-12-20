@@ -13,11 +13,11 @@ import BigInt
 /// What to list: `slug` picks one article, `feed` the authors a user
 /// follows; the others are the API's filters.
 type alias Filter = {
-  slug : Option String
-  tag : Option String
-  author : Option String
-  favorited : Option String
-  feed : Option BigInt
+  slug? : String
+  tag? : String
+  author? : String
+  favorited? : String
+  feed? : BigInt
 }
 
 /// An article with its author, its favorites and what the reader does.
@@ -40,10 +40,6 @@ type alias Row = {
 
 /// What an author writes of an article.
 type alias Fields = { title : String; description : String; body : String }
-
-/// Every article.
-everything : Filter
-let everything = { slug = None; tag = None; author = None; favorited = None; feed = None }
 
 /// The ids of the articles `f` keeps: what `rows` lists and `total` counts.
 matching : Filter -> Sql.Template Pg {} { id : BigInt }
@@ -129,7 +125,7 @@ let page reader f at =
 
 /// The article of `slug`, as `reader` sees it.
 find : Option BigInt -> String ->{Async, Database} Option Row
-let find reader slug = Db.first (rows reader { ...everything; slug = Some slug } 1 0)
+let find reader slug = Db.first (rows reader { slug = Some slug } 1 0)
 
 /// The tags of an article, in the order its author gave them.
 tags_of : BigInt ->{Async, Database} List String

@@ -1,10 +1,14 @@
 //! Widening closed (or rigid-tailed) service and error rows in covariant
 //! positions when a value fixes an open type variable under subsumption.
 
+use std::mem;
+
 use super::solve;
+use crate::types::Elem;
 use crate::types::infer::eff;
 use crate::types::lang::Lang;
-use crate::types::ty::{Effects, Row, Type, Written};
+use crate::types::ty::{Effects, Row, Stage, Type, Written};
+use crate::types::typing::DataLift;
 use crate::types::unify::Unified;
 use crate::types::variance::Variance;
 use crate::types::{Checker, Kind};
@@ -80,10 +84,11 @@ impl Checker<'_> {
                 captures,
             }),
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
-            } => self.widen_fun(param, effects, result, bound_live, added),
+            } => self.widen_fun(param_name, param, effects, result, bound_live, added),
             Type::Tuple(items) => self.widen_tuple(items, added),
             Type::Record(row) if row.tail.is_none() => self.widen_record(row, added),
             other @ Type::App { .. } => self.widen_app(other, bound_live, added),
@@ -93,6 +98,7 @@ impl Checker<'_> {
 
     fn widen_fun(
         &mut self,
+        param_name: super::super::ParamName,
         param: Box<Type>,
         effects: Option<Box<Effects>>,
         result: Box<Type>,
@@ -101,7 +107,27 @@ impl Checker<'_> {
     ) -> Option<Type> {
         let next_result = self.widen_at(&result, false, added);
         let next_effects = match effects.as_deref() {
-            None => None,
+            None if matches!(&*param, Type::Erased(_)) => None,
+            None => {
+                let services = self.store.fresh_widened_row(&Kind::ServiceRow);
+                let errors = self.store.fresh_widened_row(&Kind::ErrorRow);
+                let widened_from_pure = services.inference_meta_root();
+                added.push(services.clone());
+                added.push(errors.clone());
+                Some(Box::new(Effects {
+                    services: if bound_live {
+                        self.with_live_row(&services)
+                    } else {
+                        services
+                    },
+                    errors,
+                    sync: false,
+                    direct: false,
+                    provides: None,
+                    widened_from_pure,
+                    written: Written::default(),
+                }))
+            }
             Some(e) if e.sync => bound_live.then(|| {
                 Box::new(Effects {
                     services: self.with_live_row(&clear_written(&e.services)),
@@ -109,6 +135,7 @@ impl Checker<'_> {
                     sync: true,
                     direct: e.direct,
                     provides: e.provides.as_ref().map(clear_written),
+                    widened_from_pure: None,
                     written: Written::default(),
                 })
             }),
@@ -126,6 +153,7 @@ impl Checker<'_> {
                         sync: false,
                         direct: false,
                         provides: e.provides.as_ref().map(clear_written),
+                        widened_from_pure: e.widened_from_pure,
                         written: Written::default(),
                     }))
                 } else {
@@ -145,6 +173,7 @@ impl Checker<'_> {
             })
         });
         Some(Type::Fun {
+            param_name,
             param,
             effects,
             result: Box::new(next_result.unwrap_or(*result)),
@@ -182,6 +211,7 @@ impl Checker<'_> {
             Type::Record(Row {
                 entries,
                 tail: None,
+                optional: row.optional,
                 written: Written::default(),
             })
         })
@@ -299,16 +329,102 @@ impl Checker<'_> {
         norm.tails.push(tail);
         Some(norm.into_type())
     }
+
+    /// Whether `row` is a closed empty effect row (ignoring `Elem::Live`).
+    pub(in crate::types) fn is_closed_empty_effect_row(&self, row: &Type) -> bool {
+        let norm = self.store.normalize(row);
+        norm.tails.is_empty() && norm.entries.iter().all(|(l, _)| matches!(l, Elem::Live))
+    }
+
+    pub(in crate::types) fn is_forced_runtime(&self, id: u32) -> bool {
+        self.typing.forced_runtime.contains(&id) || self.cx.forced_runtime.contains(&id)
+    }
+
+    /// Settled IR stage of an arrow: a `widened_from_pure` arrow whose rows
+    /// stayed closed-empty (and never unified with a non-widened runtime
+    /// arrow) collapses back to `Stage::Pure`.
+    pub(in crate::types) fn resolved_stage(&self, effects: Option<&Effects>) -> Stage {
+        match effects {
+            None => Stage::Pure,
+            Some(e)
+                if e.widened_from_pure
+                    .is_some_and(|id| !self.is_forced_runtime(id))
+                    && self.is_closed_empty_effect_row(&e.services)
+                    && self.is_closed_empty_effect_row(&e.errors) =>
+            {
+                Stage::Pure
+            }
+            Some(e) if e.sync => Stage::Sync,
+            Some(_) => Stage::Runtime,
+        }
+    }
+
+    /// Settles deferred lifts, calls, stages, and pure-stage `at_once`
+    /// markers once `close_rows` has closed unused widened-from-pure rows.
+    pub(in crate::types) fn settle_widened(&mut self) {
+        self.typing
+            .forced_runtime
+            .extend(self.cx.forced_runtime.drain(..));
+        for (at, eff) in mem::take(&mut self.typing.pending_widened_calls) {
+            match self.resolved_stage(Some(&eff)) {
+                Stage::Pure => {}
+                Stage::Sync => {
+                    self.typing.sync.insert(at);
+                }
+                Stage::Runtime => {
+                    self.typing.runtime.insert(at);
+                }
+            }
+        }
+        for (at, idx, eff) in mem::take(&mut self.typing.pending_widened_stages) {
+            let stage = self.resolved_stage(Some(&eff));
+            if let Some(modes) = self.typing.stages.get_mut(&at)
+                && let Some(slot) = modes.get_mut(idx)
+            {
+                *slot = stage;
+            }
+        }
+        for (at, effs) in mem::take(&mut self.typing.pending_widened_at_once) {
+            if effs
+                .iter()
+                .any(|e| self.resolved_stage(Some(e)) == Stage::Runtime)
+            {
+                self.typing.storage_at_once.insert(at);
+            }
+        }
+        for (at, actual, expected, hole_body) in mem::take(&mut self.typing.pending_lifts) {
+            match self.plan_lift(&actual, &expected) {
+                Some(DataLift::Direct(lift)) => {
+                    if hole_body {
+                        self.typing.hole_body_lifts.insert(at, lift);
+                    } else {
+                        self.typing.lifts.insert(at, lift);
+                    }
+                }
+                Some(data_lift) => {
+                    if hole_body {
+                        self.typing.hole_body_data_lifts.insert(at, data_lift);
+                    } else {
+                        self.typing.data_lifts.insert(at, data_lift);
+                        self.record_data_lift_target(at, &expected);
+                    }
+                }
+                None => {}
+            }
+        }
+    }
 }
 
 /// `t` without `Written` source-edit provenance on its rows and arrows.
 pub(in crate::types) fn clear_written(t: &Type) -> Type {
     match t {
         Type::Fun {
+            param_name,
             param,
             effects,
             result,
         } => Type::Fun {
+            param_name: param_name.clone(),
             param: Box::new(clear_written(param)),
             effects: effects.as_ref().map(|e| {
                 Box::new(Effects {
@@ -317,6 +433,7 @@ pub(in crate::types) fn clear_written(t: &Type) -> Type {
                     sync: e.sync,
                     direct: e.direct,
                     provides: e.provides.as_ref().map(clear_written),
+                    widened_from_pure: e.widened_from_pure,
                     written: Written::default(),
                 })
             }),
@@ -329,6 +446,7 @@ pub(in crate::types) fn clear_written(t: &Type) -> Type {
                 .map(|(l, t)| (l.clone(), clear_written(t)))
                 .collect(),
             tail: row.tail.as_ref().map(|t| Box::new(clear_written(t))),
+            optional: row.optional.clone(),
             written: Written::default(),
         }),
         _ => t.map_children(&mut clear_written),

@@ -3,8 +3,8 @@ source: flick/tests/ffi_command.rs
 expression: text(&out.stdout)
 ---
 lookup-lib@1.0.0 (lookup-lib/index.d.ts)
-  supported    each — forall t. List t -> (t -> Unit) ->{} Unit
+  supported    each — forall t. List t -> (t -> Unit) ->{IO} Unit
   supported    lookup — String ->{Async; JsError} Option String
-  supported    next_id — Unit ->{} Float
+  supported    next_id — Unit ->{IO} Float
   unsupported  to_date — parameter `value`: the union `string | number` has no single Flick type; pick one member in a reviewed binding
 3 supported, 0 need a policy, 1 unsupported

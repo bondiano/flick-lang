@@ -13,22 +13,22 @@ type TxQueue a (e : ErrorRow)
 
 /// A new queue of at most `capacity` elements; an offer to a full one
 /// waits.
-bounded : Int ->{} TxQueue a e
+bounded : Int ->{Alloc} TxQueue a e
 foreign effect bounded from "flick:TxQueue" "bounded"
 
 /// A new queue without a bound.
-unbounded : Unit ->{} TxQueue a e
+unbounded : Unit ->{Alloc} TxQueue a e
 foreign effect unbounded from "flick:TxQueue" "unbounded"
   arity 0
 
 /// A new queue of at most `capacity` elements; an offer to a full one
 /// drops the new element.
-dropping : Int ->{} TxQueue a e
+dropping : Int ->{Alloc} TxQueue a e
 foreign effect dropping from "flick:TxQueue" "dropping"
 
 /// A new queue of at most `capacity` elements; an offer to a full one
 /// drops the oldest element.
-sliding : Int ->{} TxQueue a e
+sliding : Int ->{Alloc} TxQueue a e
 foreign effect sliding from "flick:TxQueue" "sliding"
 
 /// Adds the element, waiting while a bounded queue is full; false when

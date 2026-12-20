@@ -33,6 +33,8 @@ pub enum Type {
     /// `a -> b` when `effects` is `None`, `a ->{r; e} b` otherwise; an empty
     /// row never makes a runtime arrow pure.
     Fun {
+        #[serde(default, skip_serializing_if = "ParamName::is_none")]
+        param_name: ParamName,
         param: Box<Type>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effects: Option<Box<Effects>>,
@@ -195,6 +197,11 @@ pub struct Effects {
     /// equality; omitted from interfaces unless present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provides: Option<Type>,
+    /// Meta root ID if this effect row was widened from a pure arrow (`->`)
+    /// by `widen_fun`; collapses back to `Stage::Pure` after `solve_rows` when
+    /// both rows remain closed-empty and never unified with a non-widened row.
+    #[serde(skip)]
+    pub widened_from_pure: Option<u32>,
     /// Where the row is written, for a fix that adds to it.
     #[serde(skip)]
     pub written: Written,
@@ -218,8 +225,8 @@ impl Hash for Effects {
 
 /// Where to edit an effect row and what is already there.
 /// No part of the type: every two are equal.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Written(pub Option<(Span, Shape)>);
+#[derive(Debug, Clone, Default)]
+pub struct Written(pub Option<Box<(Span, Shape)>>);
 
 impl PartialEq for Written {
     fn eq(&self, _: &Written) -> bool {
@@ -255,9 +262,19 @@ pub enum Shape {
 }
 
 impl Written {
+    /// Constructs a written location.
+    pub fn some(span: Span, shape: Shape) -> Self {
+        Self(Some(Box::new((span, shape))))
+    }
+
+    /// Returns the written span and shape, if present.
+    pub fn get(&self) -> Option<(Span, Shape)> {
+        self.0.as_deref().copied()
+    }
+
     /// The text that adds `services` to the row, with where it goes.
-    pub fn adding(self, services: &str, source: &str) -> Option<(Span, String)> {
-        let (at, shape) = self.0?;
+    pub fn adding(&self, services: &str, source: &str) -> Option<(Span, String)> {
+        let (at, shape) = self.get()?;
         let text = match shape {
             Shape::Empty | Shape::NoServices | Shape::EmptyRow | Shape::NoneInBraces => {
                 services.to_owned()
@@ -284,6 +301,7 @@ impl Effects {
             sync,
             direct: false,
             provides: None,
+            widened_from_pure: None,
             written: Written::default(),
         }
     }
@@ -334,6 +352,9 @@ pub struct Row {
     pub entries: Vec<(Elem, Type)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<Box<Type>>,
+    /// Optional field labels (`field? : T`); `None` when empty, sorted/deduped when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional: Option<Box<Vec<Elem>>>,
     /// Where the row is written as a type, `none` or `{…}`, for a fix that
     /// adds to it.
     #[serde(skip)]
@@ -507,43 +528,24 @@ impl Type {
 
     pub fn pure_fun(param: Type, result: Type) -> Type {
         Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(param),
             effects: None,
             result: Box::new(result),
         }
     }
 
+    pub fn fun(param: Type, effects: Option<Box<Effects>>, result: Type) -> Type {
+        Type::Fun {
+            param_name: ParamName::none(),
+            param: Box::new(param),
+            effects,
+            result: Box::new(result),
+        }
+    }
+
     pub fn empty_row() -> Type {
         Type::Row(Row::default())
-    }
-
-    /// Where this row is written, when it is a row written as a type.
-    pub fn written(&self) -> Written {
-        match self {
-            Type::Row(r) => r.written,
-            _ => Written::default(),
-        }
-    }
-
-    /// The function head without collecting the arguments.
-    pub(in crate::types) fn application_head(&self) -> &Type {
-        let mut ty = self;
-        while let Type::App { head, .. } = ty {
-            ty = head;
-        }
-        ty
-    }
-
-    /// The head constructor and arguments of an application.
-    pub fn spine(&self) -> (&Type, Vec<&Type>) {
-        let mut args = Vec::new();
-        let mut head = self;
-        while let Type::App { head: h, arg } = head {
-            args.push(&**arg);
-            head = h;
-        }
-        args.reverse();
-        (head, args)
     }
 }
 
@@ -553,6 +555,9 @@ impl Type {}
 
 mod elided;
 pub use elided::Elided;
+
+mod param_name;
+pub use param_name::ParamName;
 
 mod index;
 mod index_serde;

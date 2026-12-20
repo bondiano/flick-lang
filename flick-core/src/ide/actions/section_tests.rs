@@ -156,3 +156,70 @@ fn a_section_over_several_lines_keeps_its_layout_as_a_function() {
         "{fixed}"
     );
 }
+
+#[test]
+fn a_named_fun_excluded_from_t097_can_be_shortened_manually_and_expanded_back() {
+    let source = "module App.Main exposing (..)
+
+import List
+
+type alias Model = { a : Int; label : String }
+
+swap_sub : Int -> Int -> Int
+let swap_sub = fun a b -> b - a
+
+bump_a : List Model -> List Model
+let bump_a ms = List.map (fun m -> { ...m; a = m.a + 1 }) ms
+
+clamp : List Int -> List Int
+let clamp xs = List.map (fun x -> if x > 0 then x else 0) xs
+
+branch : List Bool -> List Int
+let branch bs = List.map (fun b -> if b then 1 else 0) bs
+
+compound : List Int -> List Int
+let compound xs = List.map (fun x -> x * 2 + 1) xs
+";
+    for (needle, want) in [
+        ("fun a b -> b - a", "let swap_sub = (_2 - _1)"),
+        (
+            "fun m -> { ...m; a = m.a + 1 }",
+            "List.map ({ ..._1; a = _1.a + 1 }) ms",
+        ),
+        (
+            "fun x -> if x > 0 then x else 0",
+            "List.map (if _1 > 0 then _1 else 0) xs",
+        ),
+        (
+            "fun b -> if b then 1 else 0",
+            "List.map (if _ then 1 else 0) bs",
+        ),
+        ("fun x -> x * 2 + 1", "List.map (_ * 2 + 1) xs"),
+    ] {
+        let (f, text) = main(source);
+        let at = f.at("App.Main", needle, 0);
+        let shorten =
+            action(&f, at, at, "shorten to section").unwrap_or_else(|| panic!("shorten {needle}"));
+        assert_eq!(shorten.kind, "refactor.rewrite");
+        let shortened = applied(&text, &shorten);
+        assert!(shortened.contains(want), "{needle}: {shortened}");
+        let checked = main(&shortened).0;
+        let errors: Vec<_> = (checked.ide().analysis.diagnostics.iter())
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "{shortened}\n{errors:?}");
+
+        // And expanding the resulting section converts it cleanly back to a `fun`.
+        let open = want.find('(').expect("section has opening paren");
+        let section_at =
+            checked.at("App.Main", want, 0) + u32::try_from(open).expect("fits in u32") + 1;
+        let expand = action(&checked, section_at, section_at, "write `")
+            .unwrap_or_else(|| panic!("expand {want}"));
+        let roundtrip = applied(&shortened, &expand);
+        let rechecked = main(&roundtrip).0;
+        let errors: Vec<_> = (rechecked.ide().analysis.diagnostics.iter())
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "{roundtrip}\n{errors:?}");
+    }
+}

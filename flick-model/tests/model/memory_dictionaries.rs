@@ -419,7 +419,13 @@ fn structural_views_reject_wrong_arity_and_nonstructural_shapes() {
         function(
             &[0, 1],
             vec![
-                let_(2, Operation::Record { fields: vec![] }),
+                let_(
+                    2,
+                    Operation::Record {
+                        fields: vec![],
+                        rep: ValueRep::Cell,
+                    },
+                ),
                 method(3, 2, "value"),
             ],
             3,

@@ -1,5 +1,8 @@
 impl Lower<'_> {
     pub(super) fn block(&mut self, node: &Node) -> Expr {
+        if self.typing.braced_records.contains(&node.range()) {
+            return self.braced_record(node);
+        }
         let span = self.span(node);
         let mark = self.scope.len();
         let statements: Vec<&Node> = node.nodes().collect();
@@ -8,6 +11,45 @@ impl Lower<'_> {
         let block = self.statements(&statements, span, siblings.as_ref());
         self.scope.truncate(mark);
         block
+    }
+
+    /// Lowers a braced `if` branch (`then { a = 1; b }`) that the checker
+    /// classified as an unambiguous record literal.
+    fn braced_record(&mut self, node: &Node) -> Expr {
+        let span = self.span(node);
+        let fields: Vec<(String, Expr)> = node
+            .nodes()
+            .filter_map(|stmt| match stmt.kind {
+                K::AssignStmt => {
+                    let target = stmt.nodes().next()?;
+                    let label = target
+                        .child_tokens()
+                        .find(|t| t.kind == K::Ident)?
+                        .text(self.text)
+                        .to_owned();
+                    let value = stmt.nodes().nth(1)?;
+                    Some((label, self.expr(value)))
+                }
+                K::NameExpr => {
+                    let label = stmt
+                        .child_tokens()
+                        .find(|t| t.kind == K::Ident)?
+                        .text(self.text)
+                        .to_owned();
+                    Some((label, self.expr(stmt)))
+                }
+                _ => None,
+            })
+            .collect();
+        if let Some(owner) = self.typing.storage_accesses.get(&node.range()).cloned() {
+            let (labels, operands) = fields.into_iter().unzip();
+            let op = flick_ir::StorageOp::Alloc { owner, labels };
+            return self.storage_expr(op, operands, node);
+        }
+        let mut fields = fields;
+        self.append_omitted_optional_fields(node, &mut fields, span);
+        let ty = self.ir_type(node.range());
+        Expr::with_ty(ExprKind::Record(fields), span, ty)
     }
 
     /// The statements of a block; a `let assert` takes the ones after it.
@@ -192,19 +234,13 @@ impl Lower<'_> {
         }
     }
 
-    /// `name = value` of the `let mut` variable `name` in scope.
+    /// `name = value` or `name op= value` (and mutable field targets).
     fn assign(&mut self, node: &Node) -> Stmt {
         let mut children = node.nodes();
         let target = children.next();
+        let compound = node.child_tokens().find_map(|t| t.kind.compound_base_op());
         if let Some(target) = target.filter(|t| t.kind == K::FieldExpr) {
-            let receiver = self.expr(target.nodes().next().expect("checked field receiver"));
-            let value = self.expr(children.next().expect("checked assignment value"));
-            let field = self.token_text(target, K::Ident).expect("checked field");
-            let owner = self.typing.storage_accesses[&node.range()].clone();
-            let op = flick_ir::StorageOp::Store { owner, field };
-            let mut store = self.storage_expr(op, vec![receiver, value], node);
-            store.ty = super::types::lang_bare(Lang::Unit);
-            return Stmt::Expr(store);
+            return self.assign_field(node, target, children.next(), compound);
         }
         let token = target.and_then(|t| t.child_tokens().find(|t| t.kind == K::Ident));
         let unique = token
@@ -217,11 +253,99 @@ impl Lower<'_> {
             Some(value) => self.expr(value),
             None => Expr::new(ExprKind::Lit(Lit::Unit), self.span(node)),
         };
+        if let Some(base_op) = compound {
+            let span = self.span(node);
+            let target_span = target.map_or(span, |t| self.span(t));
+            let op_ty = target
+                .and_then(|t| self.ir_type(t.range()))
+                .or_else(|| value.ty.clone());
+            let lhs = Expr::with_ty(ExprKind::Var(unique.clone()), target_span, op_ty.clone());
+            let combined = self.compound_binary(node.range(), base_op, lhs, value, op_ty, span);
+            return Stmt::Assign(unique, combined);
+        }
         let value = if self.typing.lazy_sets.contains(&node.range()) {
             super::lazy::written(value)
         } else {
             value
         };
         Stmt::Assign(unique, value)
+    }
+
+    fn assign_field(
+        &mut self,
+        node: &Node,
+        target: &Node,
+        value_node: Option<&Node>,
+        compound: Option<K>,
+    ) -> Stmt {
+        let receiver = self.expr(target.nodes().next().expect("checked field receiver"));
+        let field = self.token_text(target, K::Ident).expect("checked field");
+        let owner = self.typing.storage_accesses[&node.range()].clone();
+        let unit_ty = super::types::lang_bare(Lang::Unit);
+        let Some(base_op) = compound else {
+            let value = self.expr(value_node.expect("checked assignment value"));
+            let op = flick_ir::StorageOp::Store { owner, field };
+            let mut store = self.storage_expr(op, vec![receiver, value], node);
+            store.ty = unit_ty;
+            return Stmt::Expr(store);
+        };
+        // Evaluate receiver once, load old value, evaluate RHS, compute result, then store.
+        let span = self.span(node);
+        let recv_ty = receiver.ty.clone();
+        let recv_name = self.hidden("$recv");
+        let recv_bt = recv_ty
+            .clone()
+            .map_or_default(|t| vec![(recv_name.clone(), t)]);
+        let bind_recv = Stmt::let_typed(Pat::Bind(recv_name.clone()), recv_bt, receiver);
+
+        let op_ty = self.ir_type(target.range());
+        let load_op = flick_ir::StorageOp::Load {
+            owner: owner.clone(),
+            field: field.clone(),
+        };
+        let load_recv = Expr::with_ty(ExprKind::Local(recv_name.clone()), span, recv_ty.clone());
+        let mut load = self.storage_expr(load_op, vec![load_recv], node);
+        load.ty.clone_from(&op_ty);
+        let old_name = self.hidden("$old");
+        let old_bt = op_ty
+            .clone()
+            .map_or_default(|t| vec![(old_name.clone(), t)]);
+        let bind_old = Stmt::let_typed(Pat::Bind(old_name.clone()), old_bt, load);
+
+        let rhs = self.expr(value_node.expect("checked assignment value"));
+        let op_ty = op_ty.or_else(|| rhs.ty.clone());
+        let lhs = Expr::with_ty(ExprKind::Local(old_name), span, op_ty.clone());
+        let combined = self.compound_binary(node.range(), base_op, lhs, rhs, op_ty, span);
+
+        let store_recv = Expr::with_ty(ExprKind::Local(recv_name), span, recv_ty);
+        let store_op = flick_ir::StorageOp::Store { owner, field };
+        let mut store = self.storage_expr(store_op, vec![store_recv, combined], node);
+        store.ty.clone_from(&unit_ty);
+        let block = Expr::with_ty(
+            ExprKind::Block(vec![bind_recv, bind_old], Box::new(store)),
+            span,
+            unit_ty,
+        );
+        Stmt::Expr(block)
+    }
+
+    fn compound_binary(
+        &mut self,
+        key: Range,
+        base_op: K,
+        lhs: Expr,
+        rhs: Expr,
+        ty: Option<flick_ir::TypeRef>,
+        span: Span,
+    ) -> Expr {
+        if let Some(generic) = self.generic_binary(key, base_op, &lhs, &rhs, ty.clone(), span) {
+            return generic;
+        }
+        let op = match base_op {
+            K::PlusPlus if self.typing.list_concat.contains(&key) => BinOp::ListConcat,
+            K::PlusPlus => BinOp::Concat,
+            k => BinOp::Arith(arith_of(k).unwrap_or(Arith::Add), self.num(key)),
+        };
+        Expr::with_ty(ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span, ty)
     }
 }

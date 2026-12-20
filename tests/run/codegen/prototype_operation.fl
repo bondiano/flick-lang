@@ -5,7 +5,7 @@ import Host
 import Platform
 
 effect Proto =
-  __proto__ : Unit ->{} Int
+  __proto__ : Unit -> Int
 
 main : Unit ->{Host.Console} Unit
 let main () =

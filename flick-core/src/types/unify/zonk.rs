@@ -111,6 +111,7 @@ impl Store {
         self.zonk_row_with(row, &mut None)
     }
 
+    #[inline(never)]
     fn zonk_row_with(&self, row: &Row, seen: &mut EnvCache) -> Row {
         let mut entries: Vec<(Elem, Type)> = row
             .entries
@@ -121,16 +122,27 @@ impl Store {
             })
             .collect();
         let mut tail = row.tail.as_ref().map(|t| self.zonk_with(t, seen));
-        while let Some(Type::Row(inner)) = tail {
-            entries.extend(inner.entries);
-            tail = inner.tail.map(|t| *t);
-        }
+        let optional = if matches!(tail, Some(Type::Row(_))) {
+            let mut optional: Vec<Elem> = row.optional_slice().to_vec();
+            while let Some(Type::Row(inner)) = tail {
+                entries.extend(inner.entries);
+                if let Some(inner_opt) = inner.optional {
+                    optional.extend(*inner_opt);
+                }
+                tail = inner.tail.map(|t| *t);
+            }
+            Row::box_optional(optional)
+        } else {
+            row.optional.clone()
+        };
         Row::sort_entries(&mut entries);
         entries.dedup();
+        super::super::effects::sealed::absorb_sealed(&mut entries);
         Row {
             entries,
             tail: tail.map(Box::new),
-            written: row.written,
+            optional,
+            written: row.written.clone(),
         }
     }
 

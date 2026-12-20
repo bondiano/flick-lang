@@ -10,18 +10,18 @@ type error Boom = Boom Int
   deriving Eq, Show
 
 effect Emit a =
-  control emit : a ->{} Unit
+  control emit : a -> Unit
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-abandon_first : (Unit ->{Emit Int} String) ->{} String
+abandon_first : (Unit ->{Emit Int} String) -> String
 let abandon_first body =
   try body () with
   | Emit.emit x -> "abandoned:" ++ show x
   | return s -> "returned:" ++ s
 
-collect_and_resume : (Unit ->{Emit Int} String) ->{} (List Int, String)
+collect_and_resume : (Unit ->{Emit Int} String) -> (List Int, String)
 let collect_and_resume body =
   try body () with
   | Emit.emit x ->

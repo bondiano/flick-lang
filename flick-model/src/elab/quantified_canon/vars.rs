@@ -71,7 +71,11 @@ pub(in crate::elab) fn collect_free_vars(t: &Type, bound: &HashSet<Name>, out: &
             collect_row_vars(e, bound, out);
             collect_row_vars(o, bound, out);
         }
-        Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => {
+        Type::Errors(r) | Type::Tag(r) | Type::Env(r) => {
+            collect_row_vars(r, bound, out);
+        }
+        Type::Impl(ri, r) => {
+            collect_row_vars(ri, bound, out);
             collect_row_vars(r, bound, out);
         }
         Type::Caps(c) => collect_caps_vars(c, bound, out),
@@ -346,7 +350,11 @@ fn discover_rigid(t: &Type, bound: &HashSet<Name>, order: &mut Vec<Name>) {
             discover_row_elems(e, bound, order);
             discover_row_elems(o, bound, order);
         }
-        Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => {
+        Type::Errors(r) | Type::Tag(r) | Type::Env(r) => {
+            discover_row_elems(r, bound, order);
+        }
+        Type::Impl(ri, r) => {
+            discover_row_elems(ri, bound, order);
             discover_row_elems(r, bound, order);
         }
         Type::Ref(x)
@@ -419,7 +427,11 @@ fn discover_sets(t: &Type, bound: &HashSet<Name>, order: &mut Vec<Name>) {
             discover_row_sets(e, bound, order);
             discover_row_sets(o, bound, order);
         }
-        Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => {
+        Type::Errors(r) | Type::Tag(r) | Type::Env(r) => {
+            discover_row_sets(r, bound, order);
+        }
+        Type::Impl(ri, r) => {
+            discover_row_sets(ri, bound, order);
             discover_row_sets(r, bound, order);
         }
         Type::Caps(c) => discover_caps_sets(c, bound, order),

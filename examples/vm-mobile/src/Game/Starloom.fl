@@ -50,7 +50,7 @@ let chart level =
   }
 
 start : Int -> Model
-let start level = { level = level; trail = []; missed = false; finger = None }
+let start level = { level; trail = []; missed = false; finger = None }
 
 init : Unit -> Model
 let init () = start 1

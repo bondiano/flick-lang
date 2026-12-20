@@ -122,7 +122,7 @@ fn cross_target_override_tracks_foreign_files_and_invalidates_cache() {
                 "src/App/Lib.fl",
                 concat!(
                     "module App.Lib exposing (greet)\n\n",
-                    "greet : Unit ->{} String\n",
+                    "greet : Unit ->{IO} String\n",
                     "foreign greet from \"./helper.mjs\" \"greet\"\n",
                 ),
             ),

@@ -155,19 +155,17 @@ fn a_declaration_the_rewrite_cannot_keep_stays_as_written() {
         let source = module(kept);
         assert_eq!(shortened(&source), source);
     }
-    // without a signature the declaration asks for one, in either form
-    let unsigned = module(
-        "negate_all : List Int -> List Int\nlet negate_all xs = List.map negate xs\n\nlet negate x = 0 - x\n\n",
-    );
-    let short = shortened(&unsigned);
+    // without a signature an exported declaration asks for one, in either form
+    let unsigned = "module App.Main exposing (main, negate)\n\nnegate_all : List Int -> List Int\nlet negate_all xs = List.map negate xs\n\nlet negate x = 0 - x\n\nmain : Unit -> Int\nlet main () = 0\n";
+    let short = shortened(unsigned);
     assert_ne!(short, unsigned);
     let t004 = |s: &str| {
         (diagnostics(s, ShortFunctions::Warn).iter())
             .filter(|d| d.code == codes::T004)
             .count()
     };
-    assert_eq!(t004(&short), t004(&unsigned));
-    assert_eq!(t004(&unsigned), 1);
+    assert_eq!(t004(&short), t004(unsigned));
+    assert_eq!(t004(unsigned), 1);
 }
 
 /// A class method and a service operation are named alone, since each finds

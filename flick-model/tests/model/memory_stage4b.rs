@@ -81,7 +81,7 @@ import Queue
 import Resource
 import Pool
 
-main : Unit ->{Async} Unit
+main : Unit ->{State, Async} Unit
 let main () =
   scope s {
     let q : Queue.Queue none String = Queue.bounded 2

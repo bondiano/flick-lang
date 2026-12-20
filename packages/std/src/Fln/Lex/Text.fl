@@ -46,8 +46,8 @@ let make_cursor text line col = {
   src = text
   len = String.length text
   pos = 0
-  line = line
-  col = col
+  line
+  col
 }
 
 slice_cursor : Int -> Int -> Cursor -> String
@@ -176,7 +176,51 @@ let reserved_keywords = [
 is_reserved_keyword : String -> Bool
 let is_reserved_keyword w =
   match w with
-  | "_" | "as" | "assert" | "await" | "break" | "class" | "continue" | "deriving" | "do" | "else" | "error" | "exposing" | "false" | "for" | "forall" | "foreign" | "from" | "fun" | "if" | "ignore" | "import" | "in" | "instance" | "kind" | "lazy" | "let" | "match" | "module" | "mut" | "none" | "not" | "opaque" | "provide" | "rec" | "scope" | "service" | "task" | "then" | "true" | "try" | "type" | "when" | "where" | "with" | "yield" ->
+  | "_"
+    | "as"
+    | "assert"
+    | "await"
+    | "break"
+    | "class"
+    | "continue"
+    | "deriving"
+    | "do"
+    | "else"
+    | "error"
+    | "exposing"
+    | "false"
+    | "for"
+    | "forall"
+    | "foreign"
+    | "from"
+    | "fun"
+    | "if"
+    | "ignore"
+    | "import"
+    | "in"
+    | "instance"
+    | "kind"
+    | "lazy"
+    | "let"
+    | "match"
+    | "module"
+    | "mut"
+    | "none"
+    | "not"
+    | "opaque"
+    | "provide"
+    | "rec"
+    | "scope"
+    | "service"
+    | "task"
+    | "then"
+    | "true"
+    | "try"
+    | "type"
+    | "when"
+    | "where"
+    | "with"
+    | "yield" ->
     true
   | _ -> false
 

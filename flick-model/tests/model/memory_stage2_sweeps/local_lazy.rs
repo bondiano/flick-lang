@@ -45,20 +45,20 @@ type Box =
 type error Boom = Boom String
 
 effect Stop =
-  abort stop : forall a. String ->{} a
+  abort stop : forall a. String -> a
 
-make_box : Int ->{} Box
+make_box : Int ->{IO} Box
 let make_box n =
   Host.raw_stdout_line "mk"
   Box n
 
-read_box : Box ->{} Int
+read_box : Box -> Int
 let read_box b =
   match b with
   | Box n -> n
   | Empty -> 0
 
-reclaim_capture : Unit ->{Async} Int
+reclaim_capture : Unit ->{IO, Async} Int
 let reclaim_capture () =
   let c1 = make_box 10
   let c2 = make_box 20
@@ -72,7 +72,7 @@ let reclaim_capture () =
   }
   await l + await l
 
-outcomes : Unit ->{Async} String
+outcomes : Unit ->{IO, Async} String
 let outcomes () =
   let ok_cell = lazy {
     Host.raw_stdout_line "ok"
@@ -144,9 +144,9 @@ let outcomes () =
     ++ "|" ++ d1 ++ "," ++ d2
     ++ "|" ++ show (Exit.has_interrupts i1) ++ "," ++ i2 ++ "," ++ i3
 
-cycle : Unit ->{Async} Int
+cycle : Unit ->{State, Async} Int
 let cycle () =
-  let cell : Ref (Option (Lazy {Async} none Int)) = Ref.make None
+  let cell : Ref (Option (Lazy {State, Async} none Int)) = Ref.make None
   let l = lazy_make_local (task {
     match Ref.get cell with
     | Some x -> await x
@@ -155,7 +155,7 @@ let cycle () =
   Ref.set cell (Some l)
   await l
 
-try_compound_reset : Unit ->{Async} String
+try_compound_reset : Unit ->{IO, Async} String
 let try_compound_reset () =
   let runs = Ref.make 0
   let l = lazy {
@@ -179,7 +179,7 @@ let try_compound_reset () =
     | Boom s -> s
   a ++ "," ++ b ++ "," ++ c
 
-catch_defect_compound_reset : Unit ->{Async} String
+catch_defect_compound_reset : Unit ->{IO, Async} String
 let catch_defect_compound_reset () =
   let runs = Ref.make 0
   let l = lazy_make_local (task {
@@ -197,7 +197,7 @@ let catch_defect_compound_reset () =
   let c = await l
   a ++ "," ++ b ++ "," ++ c
 
-ensuring_reset : Unit ->{Async} String
+ensuring_reset : Unit ->{IO, Async} String
 let ensuring_reset () =
   let runs = Ref.make 0
   let l = lazy_make_local (task {

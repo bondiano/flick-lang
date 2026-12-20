@@ -55,6 +55,7 @@ pub fn methods(
             "Eq" => "eq",
             "Ord" => "compare",
             "Hash" => "hash",
+            "Default" => "default",
             _ => "show",
         };
         return vec![(name.into(), method(&dicts[0], name))];
@@ -70,6 +71,7 @@ pub fn methods(
         "Eq" => vec![("eq".into(), eq(&variants))],
         "Ord" => vec![("compare".into(), compare(&variants))],
         "Hash" => vec![("hash".into(), hash(&variants))],
+        "Default" => vec![("default".into(), default_val(&variants))],
         other => vec![(
             "hash".into(),
             Term::Stuck(format!("a derived `{other}`").into()),
@@ -187,6 +189,16 @@ fn compare(variants: &[Variant]) -> Term {
     Term::lam(
         "$a",
         Term::lam("$b", Term::Match(Rc::new(pair), arms.into())),
+    )
+}
+
+fn default_val(variants: &[Variant]) -> Term {
+    let [(c, dicts)] = variants else {
+        return Term::unit();
+    };
+    Term::apps(
+        Term::konst_con(con(c)),
+        dicts.iter().map(|d| method(d, "default")),
     )
 }
 

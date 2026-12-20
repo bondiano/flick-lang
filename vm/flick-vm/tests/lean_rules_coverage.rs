@@ -82,7 +82,10 @@ fn all_operation_samples() -> Vec<Operation> {
             field: 0,
             rep: ValueRep::Cell,
         },
-        Operation::Record { fields: vec![] },
+        Operation::Record {
+            fields: vec![],
+            rep: ValueRep::Cell,
+        },
         Operation::Field {
             object: 0,
             field: "x".into(),

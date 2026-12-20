@@ -11,17 +11,17 @@ import FiberSet
 
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
-ping : Deferred.Deferred none Unit ->{} Unit
+ping : Deferred.Deferred none Unit ->{State} Unit
 let ping d = ignore (Deferred.succeed () d)
 
 flags : { propagateInterruption : Bool; startImmediately : Bool }
 let flags = { propagateInterruption = false; startImmediately = true }
 
 /// Waits to be stopped, then says `name` stopped; opens `started` first.
-until_stopped : String -> Deferred.Deferred none Unit -> Eff {Async} none Unit
+until_stopped : String -> Deferred.Deferred none Unit -> Eff {IO, State, Async} none Unit
 let until_stopped name started = task {
   Effect.ensuring
     (task { say (name ++ " stopped") })
@@ -32,7 +32,7 @@ let until_stopped name started = task {
 }
 
 /// A group with one child waiting to be stopped, started when this returns.
-group : String ->{Scope s, Async} FiberSet.FiberSet s none Unit
+group : String ->{IO, Scope s, Async} FiberSet.FiberSet s none Unit
 let group name =
   let set : FiberSet.FiberSet s none Unit = FiberSet.make ()
   let started : Deferred.Deferred none Unit = Deferred.make ()
@@ -40,11 +40,11 @@ let group name =
   Deferred.await_ started
   set
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 /// Groups stop in order of addition, then the children, then the finalizers.
-in_order : Unit ->{Async} Unit
+in_order : Unit ->{IO, Async} Unit
 let in_order () = scope owner {
   Scope.add_finalizer (task { say "finalizer added first" })
   let started : Deferred.Deferred none Unit = Deferred.make ()
@@ -57,7 +57,7 @@ let in_order () = scope owner {
 }
 
 /// Once its hook ran, a group admits no work: the body does not run.
-closed_group : Unit ->{Async} Unit
+closed_group : Unit ->{IO, Async} Unit
 let closed_group () = scope owner {
   let set = group "stopped first"
   let started : Deferred.Deferred none Unit = Deferred.make ()
@@ -82,7 +82,7 @@ let closed_group () = scope owner {
   say "body done"
 }
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () =
   in_order ()
   say "--"

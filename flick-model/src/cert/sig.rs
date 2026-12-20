@@ -16,7 +16,7 @@ use crate::decls::Decls;
 use crate::generate::fixture_module;
 use crate::syntax::{Name, Path, Prim};
 use crate::translate::lean::elide::{Env, Types, hides, ty};
-use crate::types::{Caps, Kind, Scheme, Stage, Type, Var};
+use crate::types::{Caps, Kind, Row, Scheme, Stage, Type, Var};
 use crate::variance::Sign;
 
 /// A constructor of the core: its variables, fields and type.
@@ -121,8 +121,12 @@ fn ops(schemes: &[(Name, Scheme)], params: usize, types: &Rc<Types>) -> Option<V
         .iter()
         .map(|(name, s)| {
             let t = bare(&s.body);
-            let Type::Fun(a, Stage::Runtime(r, e), b) = t else {
+            let Type::Fun(a, stage, b) = t else {
                 return None;
+            };
+            let is_empty = match stage {
+                Stage::Pure => true,
+                Stage::Runtime(r, e) => r.is_none() && e.is_none(),
             };
             let none = Env {
                 vars: s.vars.iter().map(|(v, _)| v.to_string()).collect(),
@@ -130,11 +134,16 @@ fn ops(schemes: &[(Name, Scheme)], params: usize, types: &Rc<Types>) -> Option<V
                 ..Env::default()
             };
             let own = s.vars.iter().all(|(_, k)| *k != Kind::Captures);
-            (s.vars.len() == params && own && r.is_none() && e.is_none()).then_some(())?;
+            (s.vars.len() == params && own && is_empty).then_some(())?;
+            let rt_ty = Type::fun(
+                (**a).clone(),
+                Stage::Runtime(Row::none(), Row::none()),
+                (**b).clone(),
+            );
             Some(Op {
                 name: name.clone(),
                 vars: s.vars.iter().map(|(v, _)| v.clone()).collect(),
-                ty: t.clone(),
+                ty: rt_ty,
                 a: ty(bare(a), &none).ok()?,
                 b: ty(bare(b), &none).ok()?,
             })

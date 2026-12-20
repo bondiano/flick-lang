@@ -58,6 +58,6 @@ merge : NonEmpty.NonEmpty (ExecutionPlan p r e i) -> ExecutionPlan p r e i
 foreign pure merge from "flick:ExecutionPlan" "flickMerge"
 
 /// The attempt the current task runs as, inside a plan.
-current_metadata : Unit ->{} Metadata
+current_metadata : Unit ->{IO} Metadata
 foreign effect current_metadata from "flick:ExecutionPlan" "flickCurrentMetadata"
   arity 0

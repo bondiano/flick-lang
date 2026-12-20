@@ -104,7 +104,7 @@ fn for_clause(p: &mut Parser) {
         K::LetKw => decl::let_decl(p),
         _ => {
             let m = p.start();
-            pattern::pattern(p);
+            pattern::as_pattern(p);
             p.expect(K::LArrow);
             expr(p);
             p.complete(m, K::BindStmt);
@@ -142,7 +142,7 @@ fn do_stmt(p: &mut Parser) {
 
 fn bind_stmt(p: &mut Parser) -> Done {
     let m = p.start();
-    pattern::pattern(p);
+    pattern::as_pattern(p);
     p.expect(K::LArrow);
     expr(p);
     p.complete(m, K::BindStmt)
@@ -191,6 +191,7 @@ pub(super) fn pattern_arrow_ahead(p: &Parser, start: usize, mode: ArrowPatternMo
             | K::Con
             | K::Dot
             | K::Underscore
+            | K::AsKw
             | K::Number
             | K::BigInt
             | K::String
@@ -220,7 +221,8 @@ fn then_ahead(p: &Parser) -> bool {
         match p.toks[i].kind {
             K::Eof => return false,
             K::LParen | K::LBracket | K::LBrace => depth += 1,
-            K::RParen | K::RBracket | K::RBrace | K::Semi | K::Eq if depth == 0 => return false,
+            K::RParen | K::RBracket | K::RBrace | K::Semi if depth == 0 => return false,
+            k if depth == 0 && k.is_assign_op() => return false,
             K::RParen | K::RBracket | K::RBrace => depth -= 1,
             K::IfKw if depth == 0 => nested_if += 1,
             K::ThenKw if depth == 0 => {

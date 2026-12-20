@@ -7,6 +7,7 @@ mod common;
 
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -172,8 +173,8 @@ let tests = [
             "seed": 7, "passed": 1, "failed": 2,
             "tests": [
                 {"name": "App.MainTest > adds", "status": "passed"},
-                {"name": "App.MainTest > small", "status": "failed", "kind": "assertion", "message": "too big (case 1: 7)"},
-                {"name": "App.MainTest > typed", "status": "failed", "kind": "assertion", "message": "expected \"a\", got \"b\""}
+                {"name": "App.MainTest > small", "status": "failed", "place": "App.MainTest:9", "kind": "assertion", "message": "too big (case 1: 7)"},
+                {"name": "App.MainTest > typed", "status": "failed", "place": "App.MainTest:10", "kind": "assertion", "message": "expected \"a\", got \"b\""}
             ]
         })
     );
@@ -243,10 +244,113 @@ let tests = [
         serde_json::from_slice(&js.stdout).expect("Node JSON report");
     let go_report: serde_json::Value = serde_json::from_slice(&go.stdout).expect("Go JSON report");
     assert_eq!(go_report, js_report);
+    assert_eq!(js_report["tests"][0]["place"], "App.MainTest:14");
+    assert_eq!(js_report["tests"][1]["place"], "App.MainTest:15");
+    assert_eq!(js_report["tests"][7]["place"], "App.MainTest:24");
     assert_eq!(
         js_report["tests"][7]["message"],
         "no (case 0: [\"<function>\"])"
     );
+}
+
+const PLACE_MANUAL: &str = "\
+module App.PlaceTest exposing (tests)
+
+import Gen
+import Layer
+import Test
+
+tests : List Test.Test
+let tests = [
+  Test.test \"ok\" (fun () -> Test.equal 1 1),
+  Test.skip (Test.test \"skipped\" (fun () -> Test.equal 1 2)),
+  Test.test \"pure_fail\" (fun () -> Test.equal 5 4),
+  Test.effect_test \"effect_fail\" (task { Test.check (Test.equal \"a\" \"b\") }),
+  Test.group \"nested\" [
+    Test.property \"prop_fail\" (Gen.int 0 9) (fun n -> Test.is_true \"too big\" (n < 0)),
+  ],
+]
+";
+
+const PLACE_SUITE: &str = "\
+module App.SuitePlaceTest exposing (tests)
+
+import Layer
+import Test
+
+tests : List Test.Test
+let tests = [
+  Test.suite \"svc\" Layer.empty [
+    Test.it \"suite_ok\" (task { Test.check (Test.equal 1 1) }),
+    Test.it \"suite_fail\" (task { Test.check (Test.equal 2 3) }),
+  ],
+]
+";
+
+const PLACE_BLOCK: &str = "\
+module App.BlockPlaceTest
+
+import Test exposing (expect, to)
+
+suite \"outer\" {
+  suite \"inner\" {
+    test \"block_fail\" {
+      expect 4 |> to.equal 5
+    }
+  }
+}
+";
+
+fn run_failing_json_test(dir: &Path, target: &str, runtime: Option<&str>) -> serde_json::Value {
+    let mut args = vec!["test", "--target", target];
+    if let Some(rt) = runtime {
+        args.extend(["--runtime", rt]);
+    }
+    args.extend(["--seed", "7", "--reporter", "json"]);
+    let out = flick_in(dir, &args);
+    assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+    serde_json::from_slice(&out.stdout).expect("JSON report")
+}
+
+/// Failing `Test.test`, `Test.effect_test`, `Test.property`, `Test.suite`/`Test.it`,
+/// and nested `suite`/`test` blocks report the same declaration `Module:line`
+/// across JS (`rt` and `effect`), Go, and VM (for the VM-supported module).
+#[test]
+#[ignore = "needs Go and Node"]
+fn declaration_place_matches_across_vm_js_and_go() {
+    let main_fl = "module App.Main exposing (main)\n\nmain : Unit ->{} Unit\nlet main () = ()\n";
+    let vm_dir = project(
+        "place_parity_vm_js_go",
+        &[
+            ("flick.toml", &format!("{APP}test-dir = \"test\"\n")),
+            ("src/App/Main.fl", main_fl),
+            ("test/App/PlaceTest.fl", PLACE_MANUAL),
+            ("test/App/BlockPlaceTest.fl", PLACE_BLOCK),
+        ],
+    );
+    let vm_json = run_failing_json_test(&vm_dir, "vm", None);
+    let js_rt = run_failing_json_test(&vm_dir, "js", Some("rt"));
+    let js_eff = run_failing_json_test(&vm_dir, "js", Some("effect"));
+    let go_json = run_failing_json_test(&vm_dir, "go", None);
+    assert_eq!(js_rt, vm_json, "JS rt vs VM");
+    assert_eq!(js_eff, vm_json, "JS effect vs VM");
+    assert_eq!(go_json, vm_json, "Go vs VM");
+
+    let suite_dir = project(
+        "place_parity_suite_js_go",
+        &[
+            ("flick.toml", &format!("{APP}test-dir = \"test\"\n")),
+            ("src/App/Main.fl", main_fl),
+            ("test/App/SuitePlaceTest.fl", PLACE_SUITE),
+        ],
+    );
+    let suite_rt = run_failing_json_test(&suite_dir, "js", Some("rt"));
+    let suite_eff = run_failing_json_test(&suite_dir, "js", Some("effect"));
+    let suite_go = run_failing_json_test(&suite_dir, "go", None);
+    assert_eq!(suite_eff, suite_rt, "suite effect vs rt");
+    assert_eq!(suite_go, suite_rt, "suite go vs rt");
+    assert!(suite_rt["tests"][0].get("place").is_none());
+    assert_eq!(suite_rt["tests"][1]["place"], "App.SuitePlaceTest:10");
 }
 
 #[test]

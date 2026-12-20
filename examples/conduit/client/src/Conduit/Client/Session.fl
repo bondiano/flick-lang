@@ -24,7 +24,7 @@ let asking jwt = { path = (); query = (); headers = credentials jwt; payload = (
 
 /// A request of `jwt` with a path and a payload.
 at : Option String -> p -> b -> HttpApi.Request p Unit Credentials b
-let at jwt path payload = { path = path; query = (); headers = credentials jwt; payload = payload }
+let at jwt path payload = { path; query = (); headers = credentials jwt; payload }
 
 /// Sends `request` to `endpoint` of the API on this page's origin.
 call :

@@ -18,6 +18,7 @@ use crate::types::{Instance, ModuleSignature, Type, TypeDef};
 mod abi;
 mod certificate;
 mod invariant;
+mod strip;
 mod template;
 pub use abi::{Abi, ConstructorAbi, Data, Dictionary, Summary, Target};
 pub use certificate::{Certificate, certificates};
@@ -28,7 +29,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 53;
+pub const IFACE_VERSION: u32 = 55;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -293,6 +294,7 @@ pub fn fingerprint(interface: &Interface) -> Result<String, String> {
             Arc::make_mut(body).strip_spans();
         }
     }
+    strip::strip_param_names(&mut bare);
     let json = serde_json::to_string(&bare).map_err(|error| publication_error(&bare, &error))?;
     let hash = json.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
