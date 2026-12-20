@@ -20,7 +20,7 @@ const GAME_SCORE_SRC: &str = r#"
 module Game.Score exposing (apply_turn, constant_val, double_sum)
 
 turn_bonus : () ->{} Int
-foreign turn_bonus from "host" "turn_bonus"
+foreign pure turn_bonus from "host" "turn_bonus"
 
 constant_val : Int
 let constant_val = 7
