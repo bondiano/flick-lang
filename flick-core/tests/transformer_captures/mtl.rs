@@ -158,6 +158,31 @@ let inside () =
 }
 
 #[test]
+fn a_written_pure_callback_finds_the_writer_instance() {
+    // `f` is written `->`; the instance's `w` is bound to it and to `Log`
+    accepts(
+        "f : Unit -> Float\nlet f = fun () -> 1\n\
+         action : WriterT Log Identity Unit\nlet action = tell [f]\n",
+    );
+}
+
+#[test]
+fn a_pure_callback_under_a_capture_row_finds_the_writer_instance() {
+    accepts(
+        r"inside : Unit ->{Files; OpenError} Float
+let inside () =
+  scope resource {
+    let handle = Files.open_scoped ()
+    output : WriterT (HeldLog {resource}) Identity Unit
+    let output = tell [fun () -> touch handle]
+    ignore output
+    0
+  }
+",
+    );
+}
+
+#[test]
 fn writer_output_of_pure_callbacks_may_leave() {
     for (result, projection) in [
         ("WriterT Log Identity Unit", "action"),
