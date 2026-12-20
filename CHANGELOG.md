@@ -35,6 +35,24 @@ break programs.
   before keeping it, and send only the listed kinds. A damaged answer is a
   miss, a server that does not answer within five seconds is not asked again
   in that run, and without the policy, or with `--offline`, nothing is sent.
+- **Browser source pane and watches.** **Source** in the browser REPL opens
+  a pane holding one module, `Scratch`: a save that checks becomes the next
+  accepted revision, phrases use it after `import Scratch`, and a save that
+  does not check leaves the accepted revision as it was. A re-save that
+  breaks committed phrases is refused with the terminal's hot-reload report
+  until **Save anyway** reloads the session, replaying its declarations and
+  losing `let!` bindings. `:watch`, `:watches` and `:unwatch` pin
+  expressions over it, computed in a fresh VM after every accepted save,
+  with the terminal's line format and purity rules.
+
+### Breaking
+
+- **Browser share links and autosave.** A share link and the autosaved
+  session now carry the source pane's text and watches; neither has a
+  version. Links made before this change no longer open, and a session
+  autosaved before it is not restored. A link or reload brings the pane back
+  unsaved: nothing in it runs until **Save**, and phrases from the first one
+  that uses `Scratch` wait for **Run**.
 
 ## 0.4.0 — 2026-12-19
 

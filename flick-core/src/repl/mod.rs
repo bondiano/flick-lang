@@ -66,7 +66,7 @@ use std::sync::Arc;
 pub use affected_tests::AffectedTests;
 pub use analysis::HandlerStyle;
 use analysis::inspect_task;
-pub use buffer_check::{BufferDiagnostic, CheckedBuffer};
+pub use buffer_check::{BufferDiagnostic, CheckedBuffer, SaveRefusal, SavedBuffer};
 use check::PhraseOwn;
 pub use commands::{AcceptedBg, AcceptedHandle, AcceptedProvide};
 pub use debug_lookup::DebugSource;

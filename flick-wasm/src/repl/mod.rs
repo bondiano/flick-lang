@@ -23,6 +23,9 @@ mod queries;
 mod session_state;
 #[cfg(test)]
 mod session_state_tests;
+mod source_watches;
+#[cfg(test)]
+mod source_watches_tests;
 #[cfg(test)]
 mod tests;
 mod wire_value;

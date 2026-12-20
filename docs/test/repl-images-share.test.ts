@@ -62,16 +62,19 @@ test("the web REPL accepts only v2 headers even when a v1 image has the same has
   assert.equal(readImageHeaderHashes(bytes), null);
 });
 
-test("share link codec round-trips compressed phrases + backend and rejects binary images or invalid hashes", async () => {
+test("share link codec round-trips phrases, backend, packages and the source pane, and rejects anything else", async () => {
   const phrases = [
     "let double x = x * 2",
     "double 21",
     'let! msg = task { "Привет, Flick!" }',
   ];
+  const source = "module Scratch exposing (..)\n\nprice : Int -> Int\nlet price n = n * 2\n";
   const url = await buildReplShareUrl("https://flick.example/flick-lang/repl/", {
     backend: "js",
     phrases,
     packages: ["std", "http"],
+    source,
+    watches: ["Scratch.price 21"],
   });
   const parsedUrl = new URL(url);
   assert.ok(parsedUrl.hash.startsWith(`#${SHARE_PARAM}=`));
@@ -85,19 +88,25 @@ test("share link codec round-trips compressed phrases + backend and rejects bina
       backend: "js",
       phrases,
       packages: ["std", "http"],
+      source,
+      watches: ["Scratch.price 21"],
     },
   });
 
-  // A link from before the package picker selects `std`; a malformed selection is no link.
-  const legacy = gzipSync(Buffer.from(JSON.stringify({ v: 1, backend: "vm", phrases: ["1 + 1"] })))
-    .toString("base64url");
-  assert.deepEqual(await decodeReplShareHash(`#session=${legacy}`), {
-    status: "ok",
-    session: { backend: "vm", phrases: ["1 + 1"], packages: ["std"] },
-  });
-  const malformed = gzipSync(Buffer.from(JSON.stringify({ v: 1, backend: "vm", phrases: [], packages: "http" })))
-    .toString("base64url");
-  assert.deepEqual(await decodeReplShareHash(`#session=${malformed}`), { status: "invalid" });
+  // An older link, or one missing or misshaping a field, is no link.
+  const complete = { backend: "vm", phrases: ["1 + 1"], packages: ["std"], source: "", watches: [] };
+  const encoded = (payload: unknown): string => gzipSync(Buffer.from(JSON.stringify(payload))).toString("base64url");
+  for (const payload of [
+    { v: 1, backend: "vm", phrases: ["1 + 1"] },
+    { v: 1, backend: "vm", phrases: ["1 + 1"], packages: ["std"] },
+    { ...complete, backend: undefined },
+    { ...complete, packages: "http" },
+    { ...complete, source: undefined },
+    { ...complete, watches: [1] },
+  ]) {
+    assert.deepEqual(await decodeReplShareHash(`#session=${encoded(payload)}`), { status: "invalid" }, JSON.stringify(payload));
+  }
+  assert.deepEqual(await decodeReplShareHash(`#session=${encoded(complete)}`), { status: "ok", session: complete });
 
   // Empty or unrelated hash returns status: "none".
   assert.deepEqual(await decodeReplShareHash(""), { status: "none" });
@@ -108,35 +117,25 @@ test("share link codec round-trips compressed phrases + backend and rejects bina
   assert.deepEqual(await decodeReplShareHash("#session=YWJjZA"), { status: "invalid" });
 
   // Embedded image payload in JSON is explicitly rejected.
-  const badPayload = gzipSync(
-    Buffer.from(JSON.stringify({ v: 1, backend: "vm", phrases: ["1 + 1"], imageBytes: [1, 2, 3] })),
-  )
-    .toString("base64")
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-  assert.deepEqual(await decodeReplShareHash(`#session=${badPayload}`), { status: "invalid" });
-
-  // Wrong schema version is rejected.
-  const wrongVersion = gzipSync(Buffer.from(JSON.stringify({ v: 99, backend: "vm", phrases: [] })))
-    .toString("base64")
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-  assert.deepEqual(await decodeReplShareHash(`#session=${wrongVersion}`), { status: "invalid" });
+  assert.deepEqual(await decodeReplShareHash(`#session=${encoded({ ...complete, imageBytes: [1, 2, 3] })}`), {
+    status: "invalid",
+  });
 
   // Oversized input is rejected on both encode and decode.
   const huge = "x".repeat(MAX_SHARE_BYTES + 1024);
-  await assert.rejects(() => encodeReplSharePayload({ backend: "vm", phrases: [huge], packages: ["std"] }), RangeError);
+  await assert.rejects(
+    () => encodeReplSharePayload({ backend: "vm", phrases: [huge], packages: ["std"], source: "", watches: [] }),
+    RangeError,
+  );
   assert.deepEqual(await decodeReplShareHash(`#session=${"a".repeat(MAX_SHARE_BYTES + 10)}`), {
     status: "too-large",
   });
 
   // Hash helper matches URL hash.
-  const hashOnly = await buildReplShareHash({ backend: "vm", phrases: ["1 + 2"], packages: [] });
+  const hashOnly = await buildReplShareHash({ backend: "vm", phrases: ["1 + 2"], packages: [], source: "", watches: [] });
   assert.deepEqual(await decodeReplShareHash(hashOnly), {
     status: "ok",
-    session: { backend: "vm", phrases: ["1 + 2"], packages: [] },
+    session: { backend: "vm", phrases: ["1 + 2"], packages: [], source: "", watches: [] },
   });
 });
 
@@ -444,6 +443,7 @@ test("ReplSessionHost saves/loads named images, refuses version/hash mismatches 
   const savedAuto = await host.saveAutosaveSession(
     [{ id: 1, input: "let! c = Ref.make 0", backend: "vm", tag: "let_bang", formatted: "", value_text: "", display_type: "", foldable: false, fold_summary: "", fold_full: "", stdout: "", stderr: "", message: "bound c" }],
     ["let! c = Ref.make 0", "let inc x = x + 1"],
+    { source: "", watches: [] },
   );
   assert.equal(savedAuto, true);
   vmExecuted.length = 0;
@@ -493,7 +493,7 @@ test("ReplSessionHost saves/loads named images, refuses version/hash mismatches 
   jsExecuted.length = 0;
   await hostJs.submit("let! c = Ref.make 0");
   await hostJs.submit("let double x = x * 2");
-  await hostJs.saveAutosaveSession([], ["let! c = Ref.make 0", "let double x = x * 2"]);
+  await hostJs.saveAutosaveSession([], ["let! c = Ref.make 0", "let double x = x * 2"], { source: "", watches: [] });
   hostJs.dispose();
 
   jsExecuted.length = 0;
@@ -729,7 +729,7 @@ test("compiled wasm ReplSession + ReplVmSession round-trip live Ref state and ph
   vm2.shutdown();
 });
 
-test("an autosaved session comes back seeing the packages it selected; one from before the picker sees std", async () => {
+test("an autosaved session comes back with its packages and unsaved source pane; an older record is no session", async () => {
   const selections: Array<ReadonlyArray<string>> = [];
   const makeVmWorker = (): WorkerPort<VmWorkerRequest, VmWorkerEvent> => {
     const port: WorkerPort<VmWorkerRequest, VmWorkerEvent> = {
@@ -761,20 +761,33 @@ test("an autosaved session comes back seeing the packages it selected; one from 
   assert.deepEqual(await first.offeredPackages(), ["std", "stream", "http"]);
   assert.deepEqual(first.packages, ["std"]);
   assert.deepEqual(await first.selectPackages(["std", "http"]), ["std", "stream", "http"]);
-  assert.equal(await first.saveAutosaveSession([cell], ["1 + 1"]), true);
+  const pane = { source: "module Scratch exposing (..)\n", watches: ["Scratch.price 21"] };
+  assert.equal(await first.saveAutosaveSession([cell], ["1 + 1"], pane), true);
   first.dispose();
 
   const second = new ReplSessionHost({ storage, createVmWorker: makeVmWorker });
-  await second.restoreAutosavedSession("en");
+  const restored = await second.restoreAutosavedSession("en");
   assert.deepEqual(second.packages, ["std", "stream", "http"]);
+  assert.ok(restored.kind === "restored_fallback");
+  assert.deepEqual(restored.pane, pane);
   second.dispose();
+
+  // a pane alone is a session worth restoring
+  await first.clearAutosavedSession();
+  const paneOnly = new ReplSessionHost({ storage, createVmWorker: makeVmWorker });
+  assert.equal(await paneOnly.saveAutosaveSession([], [], pane), true);
+  const fromPane = await paneOnly.restoreAutosavedSession("en");
+  assert.ok(fromPane.kind === "restored_fallback");
+  assert.deepEqual(fromPane.pane, pane);
+  paneOnly.dispose();
 
   const loaded = await storage.loadAutosave();
   assert.ok(loaded.ok && loaded.value !== null);
-  const { packages: _, ...legacy } = loaded.value;
-  await storage.saveAutosave(legacy);
+  const { packages: _, source: __, ...older } = loaded.value;
+  await storage.saveAutosave(older as typeof loaded.value);
+  assert.deepEqual(await storage.loadAutosave(), { ok: true, value: null });
   const third = new ReplSessionHost({ storage, createVmWorker: makeVmWorker });
-  await third.restoreAutosavedSession("en");
+  assert.equal((await third.restoreAutosavedSession("en")).kind, "empty");
   assert.deepEqual(third.packages, ["std"]);
   third.dispose();
 });
