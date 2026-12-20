@@ -17,6 +17,9 @@ theorem scalarArmNum_optimizeAdtFuseFn (bf : BFunction) :
       obtain ⟨hspec, _⟩ := adtFuseCandidate_spec h
       cases c with
       | someFold => unfold scalarArmNum; dsimp only; rw [hspec]; rfl
+      | projDropFold =>
+          rcases hspec with ⟨hcode, _⟩
+          unfold scalarArmNum; dsimp only; rw [hcode]; rfl
       | noneFold => unfold scalarArmNum; dsimp only; rw [hspec]; rfl
       | boolFold =>
           rcases hspec with ⟨hcode, _⟩
@@ -71,6 +74,9 @@ theorem unitMemoArm_optimizeAdtFuseFn (bf : BFunction) :
       obtain ⟨hspec, _⟩ := adtFuseCandidate_spec h
       cases c with
       | someFold => unfold unitMemoArm; dsimp only; rw [hspec]; rfl
+      | projDropFold =>
+          rcases hspec with ⟨hcode, _⟩
+          unfold unitMemoArm; dsimp only; rw [hcode]; rfl
       | noneFold => unfold unitMemoArm; dsimp only; rw [hspec]; rfl
       | boolFold =>
           rcases hspec with ⟨hcode, _⟩
@@ -125,6 +131,7 @@ theorem tryBodyForwardOk_optimizeAdtFuseFn (bf : BFunction) (calleeCode : CodeId
       obtain ⟨hspec, _⟩ := adtFuseCandidate_spec h
       cases c with
       | someFold => dsimp only [AdtFuseSpec] at hspec; simp [tryBodyForwardOk, hspec]
+      | projDropFold => rcases hspec with ⟨hcode, _⟩; simp [tryBodyForwardOk, hcode]
       | noneFold => dsimp only [AdtFuseSpec] at hspec; simp [tryBodyForwardOk, hspec]
       | boolFold => rcases hspec with ⟨hcode, _⟩; simp [tryBodyForwardOk, hcode]
 
