@@ -19,6 +19,7 @@ mod adt_ops_emit;
 mod adt_ptr;
 #[cfg(test)]
 mod adt_ptr_tests;
+mod adt_slot;
 mod apply;
 mod arith;
 mod bigint;
@@ -136,6 +137,7 @@ mod trie_ops;
 mod trie_ops_cb;
 mod tuple;
 mod tuple_emit;
+mod tuple_subst;
 mod typed;
 
 pub(crate) use adt_derive::{DerivedInstances, derived_instances};

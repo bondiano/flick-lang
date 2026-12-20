@@ -32,7 +32,7 @@ impl<'a> Gen<'a> {
         let list_gt = GoType::List(Box::new(GoType::Tuple(tup.clone())));
         self.register_go_type(&list_gt);
         let k_slot_gt = tup.fields[0].to_go_type();
-        let kind = classify_hash_key(Some(&k_slot_gt));
+        let kind = classify_hash_key(k_slot_gt.as_ref());
         let unpack = self.pair_unpack_doc(&tup, &kind);
         let v = self.eval_list_args(args, piped, &[None, Some(list_gt)]);
         let fb = self.context();
@@ -85,7 +85,7 @@ impl<'a> Gen<'a> {
         let list_gt = GoType::List(Box::new(GoType::Tuple(tup.clone())));
         self.register_go_type(&list_gt);
         let k_slot_gt = tup.fields[0].to_go_type();
-        let kind = classify_hash_key(Some(&k_slot_gt));
+        let kind = classify_hash_key(k_slot_gt.as_ref());
         let unpack = self.pair_unpack_doc(&tup, &kind);
         let v = self.eval_list_args(args, piped, &[Some(list_gt), None]);
         let fb = self.context();
@@ -127,14 +127,14 @@ impl<'a> Gen<'a> {
         let val_go = if matches!(kind, HashKeyKind::Dynamic) {
             None
         } else {
-            map_val_go_type(Some(&v_slot_gt))
+            map_val_go_type(v_slot_gt.as_ref())
         };
-        let (k_out, k_expr) = match kind {
-            HashKeyKind::Dynamic => (
+        let (k_out, k_expr) = match (kind, &k_slot_gt) {
+            (HashKeyKind::Dynamic, _) | (_, None) => (
                 "flickrt.Value".to_owned(),
                 tuple_slot_box_expr("p.f0", &tup.fields[0]),
             ),
-            _ => (k_slot_gt.go_type(), "p.f0".to_owned()),
+            (_, Some(kg)) => (kg.go_type(), "p.f0".to_owned()),
         };
         let (v_out, v_expr) = match &val_go {
             Some(vg) => (vg.go_type(), "p.f1".to_owned()),
