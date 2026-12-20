@@ -76,7 +76,7 @@ let balances_of = sql params {
 /// Binding is pure; `Database.query` encodes, runs and decodes.
 load_balances : UserId ->{Async, Database; EncodeError, DbError, DecodeError} List BalanceRow
 let load_balances user_id =
-  let query = Sql.bind balances_of { user_id = user_id }
+  let query = Sql.bind balances_of { user_id }
   Database.query query
 
 /// The same call kept for later as an `Eff` value.
@@ -244,7 +244,7 @@ let run () =
 refused : BigInt ->{Async, Database; EncodeError, DbError, DecodeError} String
 let refused account =
   let negative = BigDecimal.from_integer (-100n)
-  try show (Database.query (Sql.bind deposit { account = account; amount = negative })) with
+  try show (Database.query (Sql.bind deposit { account; amount = negative })) with
   | DbError e -> "DbError " ++ e.code ++ " " ++ show e.constraint
 
 main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit

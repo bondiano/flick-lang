@@ -16,7 +16,7 @@ ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
 
 /// Fails with `Flaky n` on the first `failures` calls, counting them.
-flaky : Ref Float -> Float -> Eff none {Flaky} String
+flaky : Ref Float -> Float -> Eff {State} {Flaky} String
 let flaky calls failures = task {
   let n = Ref.get calls + 1
   Ref.set calls n
@@ -41,7 +41,7 @@ limited : Schedule.Schedule r e i o -> Schedule.Schedule r e i o
 let limited = Schedule.up_to { duration = None; times = Some 2 } _
 
 /// How many times `schedule` runs a task that counts its runs.
-count : Schedule.Schedule none none Float o ->{Async} Float
+count : Schedule.Schedule none none Float o ->{State, Async} Float
 let count schedule =
   let calls = Ref.make 0
   let _ =
@@ -53,7 +53,7 @@ let count schedule =
       })
   Ref.get calls
 
-delays : Schedule.Schedule none none Float Duration.Duration ->{Async} List String
+delays : Schedule.Schedule none none Float Duration.Duration ->{State, Async} List String
 let delays schedule =
   let seen = Ref.make []
   let traced =
@@ -61,7 +61,7 @@ let delays schedule =
   let _ = Effect.repeat (Schedule.up_to { duration = None; times = Some 3 } traced) (task { 0 })
   Ref.get seen
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   Platform.stdout_line ("recurs 2: " ++ show (count (Schedule.recurs 2)))
   Platform.stdout_line ("once: " ++ show (count (Schedule.map (fun _ -> 0) Schedule.once)))

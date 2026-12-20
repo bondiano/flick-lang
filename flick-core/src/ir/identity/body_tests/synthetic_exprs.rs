@@ -309,6 +309,7 @@ fn misc_ir_expressions_and_abort_handler_canonicalize() {
             mk_expr(ExprKind::Lift(
                 Box::new(mk_lit_int(0)),
                 Lift::Eff(Box::new(Lift::Stage {
+                    param: None,
                     from: Stage::Pure,
                     to: Stage::Runtime,
                     result: None,

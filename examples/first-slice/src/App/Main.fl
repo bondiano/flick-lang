@@ -23,5 +23,5 @@ let program () =
   Platform.stdout_line both
   Platform.stdout_line (describe "u3")
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () = provide Layer.merge users_live log_live { program () }

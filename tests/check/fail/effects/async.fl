@@ -18,7 +18,7 @@ let each f () = f ()
 /// A function that waits is no callback that runs at once.
 passed : Unit ->{} Unit
 let passed () = each wait ()
-//~ FLICK-E002 @20:22-20:26 the expected type `Unit ->{} Unit` does not allow service `Async`
+//~ FLICK-E002 @20:22-20:26 the expected type `Unit -> Unit` does not allow service `Async`
 
 /// `Async` is the scheduler's, which no record replaces.
 replaced : (Unit ->{Async} Unit) ->{} Unit

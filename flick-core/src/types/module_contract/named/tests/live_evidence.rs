@@ -29,6 +29,7 @@ fn paired_semantic_label_root_follows_late_solution_but_literal_twin_does_not() 
                         ty: Type::Record(Row {
                             entries: Vec::new(),
                             tail: Some(Box::new(raw.clone())),
+                            optional: None,
                             written: Written::default(),
                         }),
                     }],
@@ -49,6 +50,7 @@ fn paired_semantic_label_root_follows_late_solution_but_literal_twin_does_not() 
                     requirements: vec![R::Value {
                         name: "value".into(),
                         ty: Type::Fun {
+                            param_name: ParamName::none(),
                             param: Box::new(Type::Tuple(Vec::new())),
                             effects: Some(Box::new(Effects::new(Type::empty_row(), raw))),
                             result: Box::new(Type::Tuple(Vec::new())),
@@ -394,7 +396,8 @@ fn paired_external_constructor_kind_rejects_aborted_target_before_resolution() {
             native: None,
             stores: false,
             waits: Vec::new(),
-         ownership: Ownership::Unrestricted, };
+            ownership: Ownership::Unrestricted,
+        };
         checker.env.define_type("Wrapper", wrapper(stale.clone()));
         checker.env.define_type(
             "Dependent",
@@ -456,13 +459,9 @@ fn paired_late_type_dependency_cannot_escape_a_thinned_telescope() {
                 .expect("A scope");
             checker.store.enter_context(outer);
             let root = checker.store.fresh_of(&Kind::Type);
-            checker.env.define_type(
-                "Fixed",
-                TypeDef::of(
-                    Kind::Type,
-                    Form::NOMINAL,
-                ),
-            );
+            checker
+                .env
+                .define_type("Fixed", TypeDef::of(Kind::Type, Form::NOMINAL));
             checker.env.define_type(
                 "Dependent",
                 TypeDef::of(

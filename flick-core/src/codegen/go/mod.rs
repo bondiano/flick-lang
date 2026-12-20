@@ -15,6 +15,8 @@ mod decide_tests;
 #[cfg(test)]
 mod direct_tests;
 #[cfg(test)]
+mod eval_order_tests;
+#[cfg(test)]
 pub(crate) mod fixture_tests;
 #[cfg(test)]
 mod foreign_pkg_tests;
@@ -59,6 +61,8 @@ mod schema_json_tests;
 #[cfg(test)]
 mod small_inlines_tests;
 #[cfg(test)]
+mod sources_tests;
+#[cfg(test)]
 mod specialize_fallback_tests;
 #[cfg(test)]
 mod specialize_tests;
@@ -76,3 +80,5 @@ mod tuple_ordering_tests;
 mod typed_tests;
 #[cfg(test)]
 mod untyped_list_tests;
+#[cfg(test)]
+mod value_slot_tests;

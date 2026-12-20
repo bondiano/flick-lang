@@ -522,6 +522,10 @@ pub(super) fn bind(pat: &Pat, scope: &mut Vec<String>) {
             }
         }
         Pat::Record(fields) => fields.iter().for_each(|(_, p)| bind(p, scope)),
+        Pat::As(inner, name) => {
+            bind(inner, scope);
+            scope.push(name.clone());
+        }
         Pat::Wild | Pat::Lit(_) => {}
     }
 }

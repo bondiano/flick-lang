@@ -53,7 +53,8 @@ impl Heap {
         }
         fields.extend(dicts);
         match rep {
-            ValueRep::Cell => self.try_allocate(Data::Tagged {
+            // the Reference keeps a C struct as a tagged object
+            ValueRep::Cell | ValueRep::CStruct(_) => self.try_allocate(Data::Tagged {
                 tag: tag.to_owned(),
                 ordinary_fields,
                 fields,

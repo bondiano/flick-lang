@@ -8,7 +8,7 @@ import Tx
 type TxRef a
 
 /// A new cell holding `initial`.
-make : a ->{} TxRef a
+make : a ->{Alloc} TxRef a
 foreign effect make from "flick:TxRef" "make"
 
 /// The value the transaction sees.

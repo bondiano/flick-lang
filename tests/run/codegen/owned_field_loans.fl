@@ -1,0 +1,62 @@
+// Loans of a field of a view at run time: the field's owner is lent in
+// place, three levels deep, beside a loan of another owner; a shared loan
+// of a field reads its view; every write is seen once the loans close.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias Leaf = { id : Int; mut count : Int }
+type alias Counter = { id : Int; mut count : Int; deeper : Owned Leaf }
+type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+
+make_holder : Int ->{Alloc} Owned Holder
+let make_holder n =
+  let leaf : Owned Leaf = { id = n + 2; count = 0 }
+  let counter : Owned Counter = { id = n + 1; count = 0; deeper = leaf }
+  { tag = n; seen = 0; inner = counter }
+
+make_leaf : Int ->{Alloc} Owned Leaf
+let make_leaf n = { id = n; count = 0 }
+
+hundreds : Local s Leaf ->{mut s} Int
+let hundreds leaf = leaf.count * 100
+
+main : Unit ->{State, Host.Console} Unit
+let main () =
+  let h = make_holder 1
+  let d = make_leaf 5
+  // the outer view is written again once the field's loan has closed
+  let one =
+    borrow_owned h (fun lo ->
+      let k =
+        borrow_owned lo.inner (fun li ->
+          li.count = li.count + 10
+          li.count + li.id
+        )
+      lo.seen = k
+      lo.seen + lo.tag
+    )
+  Platform.stdout_line (show one)
+  // three levels of fields, beside a loan of another owner
+  let two =
+    borrow_owned d (fun dv ->
+      borrow_owned h (fun lo ->
+        borrow_owned lo.inner (fun li ->
+          dv.count = dv.count + li.count
+          borrow_owned li.deeper (fun leaf ->
+            leaf.count = dv.count + leaf.id
+            leaf.count
+          )
+        )
+      )
+    )
+  Platform.stdout_line (show two)
+  // a shared loan of a field reads the view around it
+  let three = borrow_owned h (fun lo -> borrow_read lo.inner (_.id + lo.seen))
+  let four = borrow_read h (borrow_read _.inner (borrow_read _.deeper .id))
+  let five = borrow_owned h (borrow_owned _.inner (borrow_owned _.deeper (hundreds _)))
+  ignore h
+  let six = borrow_owned d hundreds
+  ignore d
+  Platform.stdout_line (show three ++ " " ++ show four ++ " " ++ show five ++ " " ++ show six)

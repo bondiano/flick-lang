@@ -12,7 +12,7 @@ fn a_library_declaration_edit_invalidates_the_published_foreign_bytes() {
                 ),
                 (
                     "app/src/Main.fl",
-                    "module Main exposing (inc)\nimport Library\ninc : Int ->{} Int\nlet inc n = Library.inc n\n",
+                    "module Main exposing (inc)\nimport Library\ninc : Int ->{IO} Int\nlet inc n = Library.inc n\n",
                 ),
                 (
                     "library/flick.toml",
@@ -20,7 +20,7 @@ fn a_library_declaration_edit_invalidates_the_published_foreign_bytes() {
                 ),
                 (
                     "library/src/Library.fl",
-                    "module Library exposing (inc)\ninc : Int ->{} Int\nforeign inc from \"./helper.mjs\" \"inc\"\n",
+                    "module Library exposing (inc)\ninc : Int ->{IO} Int\nforeign inc from \"./helper.mjs\" \"inc\"\n",
                 ),
                 (
                     "library/src/helper.mjs",

@@ -245,7 +245,7 @@ fn invalidate_touched_slots(instr: &Instr, known: &mut KnownBlockMap) {
             }
             known.remove(dst);
         }
-        Instr::Record { dst, fields } => {
+        Instr::Record { dst, fields, .. } => {
             for (_, s) in fields {
                 known.remove(s);
             }

@@ -10,10 +10,10 @@ type error Oops = Oops String
 
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
-acquire : String ->{Scope s} String
+acquire : String ->{IO, Scope s} String
 let acquire name =
   Resource.acquire_release
     (task {
@@ -22,7 +22,7 @@ let acquire name =
     })
     (fun n -> say ("release " ++ n))
 
-succeeding : Unit ->{} Float
+succeeding : Unit ->{IO} Float
 let succeeding () = scope {
   let a = acquire "a"
   Scope.add_finalizer (task { say "finalizer" })
@@ -31,7 +31,7 @@ let succeeding () = scope {
   42
 }
 
-failing : Unit ->{; Oops} Float
+failing : Unit ->{IO; Oops} Float
 let failing () = scope {
   let _c = acquire "c"
   Scope.add_finalizer_exit (fun cause ->
@@ -40,7 +40,7 @@ let failing () = scope {
   Fail.fail (Oops "body failed")
 }
 
-nested : Unit ->{} Unit
+nested : Unit ->{IO} Unit
 let nested () = scope {
   let _outer = acquire "outer"
   scope {
@@ -50,7 +50,7 @@ let nested () = scope {
   say "outer body"
 }
 
-bracketed : Unit ->{; Oops} String
+bracketed : Unit ->{IO; Oops} String
 let bracketed () =
   Resource.bracket
     (task {
@@ -60,7 +60,7 @@ let bracketed () =
     (fun f -> Fail.fail (Oops ("use of " ++ f)))
     (fun f -> say ("bracket release " ++ f))
 
-main : Unit ->{; AppError} Unit
+main : Unit ->{IO; AppError} Unit
 let main () =
   say (show (succeeding ()))
   let caught =

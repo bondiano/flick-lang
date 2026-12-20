@@ -274,6 +274,24 @@ pub enum Migration {
     /// Declare official standard-library packages in `flick.toml` and insert
     /// missing `import` lines for modules outside `Std.Prelude`.
     ExplicitStd(ExplicitStdArguments),
+    /// Migrate sources to unified effects (`a ->{} b == a -> b` and sealed
+    /// `Alloc`/`State`/`IO` effects); only prints the plan without `--write`.
+    UnifiedEffects(UnifiedEffectsArguments),
+}
+
+#[derive(Args)]
+pub struct UnifiedEffectsArguments {
+    /// Files, or directories to search for `.fl` files; by default the
+    /// project's source and test roots.
+    pub paths: Vec<String>,
+
+    /// Write the edits.
+    #[arg(long)]
+    pub write: bool,
+
+    /// Print the outcome as JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args)]

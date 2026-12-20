@@ -181,13 +181,37 @@ pub fn root_text(root: ManifestHash) -> String {
 /// The root [`root_text`] printed, or `None` for other text.
 #[must_use]
 pub fn parse_root(text: &str) -> Option<ManifestHash> {
+    ManifestHash::from_wire(&wire(text)?).ok()
+}
+
+/// The text a code reference is printed and passed as: its group as
+/// [`root_text`] prints a root, a colon and the member's index.
+#[must_use]
+pub fn code_text(code: CodeRef) -> String {
+    format!("{}:{}", SemanticRef::from(code.group), code.member)
+}
+
+/// The code reference [`code_text`] printed, or `None` for other text.
+#[must_use]
+pub fn parse_code(text: &str) -> Option<CodeRef> {
+    let (group, member) = text.split_once(':')?;
+    if member.is_empty() || !member.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(CodeRef {
+        group: CodeHash::from_wire(&wire(group)?).ok()?,
+        member: member.parse().ok()?,
+    })
+}
+
+/// The 36-byte wire address `text` spells in hexadecimal.
+fn wire(text: &str) -> Option<Vec<u8>> {
     if text.len() != 72 || !text.is_ascii() {
         return None;
     }
-    let wire: Vec<u8> = (0..36)
+    (0..36)
         .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok())
-        .collect::<Option<_>>()?;
-    ManifestHash::from_wire(&wire).ok()
+        .collect()
 }
 
 /// Where a program's closure holds a reference.

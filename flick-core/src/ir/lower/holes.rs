@@ -68,11 +68,19 @@ impl Lower<'_> {
         )
     }
 
-    fn adapt_hole_body(&self, key: Range, mut value: Expr) -> Expr {
+    fn adapt_hole_body(&mut self, key: Range, mut value: Expr) -> Expr {
         if let Some(lift) = self.typing.hole_body_lifts.get(&key).cloned() {
             let span = value.span;
             let lifted = value.ty.as_ref().map(|t| apply_lift_type(t, &lift));
             value = Expr::with_ty(ExprKind::Lift(Box::new(value), lift), span, lifted);
+        }
+        if let Some(data_lift) = self.typing.hole_body_data_lifts.get(&key).cloned() {
+            let span = value.span;
+            let target = match self.ir_type(key).as_deref() {
+                Some(IrType::Fun { result, .. }) => Some(result.clone()),
+                _ => None,
+            };
+            value = self.apply_data_lift(value, &data_lift, span, target);
         }
         if let Some(coercion) = self.typing.hole_body_coercions.get(&key).cloned() {
             let span = value.span;

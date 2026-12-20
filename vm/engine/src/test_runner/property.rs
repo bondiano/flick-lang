@@ -54,6 +54,7 @@ impl Machine<'_, '_> {
         drop_res?;
         Ok(TestCaseResult {
             name,
+            place: None,
             passed: failure_msg.is_none(),
             skipped: false,
             message: failure_msg,

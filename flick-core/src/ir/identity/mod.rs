@@ -53,6 +53,8 @@ mod store;
 #[cfg(feature = "native-project")]
 mod store_directory;
 #[cfg(feature = "native-project")]
+mod store_layered;
+#[cfg(feature = "native-project")]
 mod types;
 #[cfg(feature = "native-project")]
 pub use action::{
@@ -112,8 +114,8 @@ pub use package::{
 #[cfg(feature = "native-project")]
 pub use program::{
     Entrypoint, PROGRAM_MANIFEST_DOMAIN, PROGRAM_MANIFEST_SCHEMA, ProgramBuild, ProgramClosure,
-    ProgramError, ProgramManifest, ProgramPlace, parse_root, publish_program, resolve_program,
-    root_text,
+    ProgramError, ProgramManifest, ProgramPlace, code_text, parse_code, parse_root,
+    publish_program, resolve_program, root_text,
 };
 #[cfg(feature = "native-project")]
 pub use provenance::{
@@ -134,6 +136,8 @@ pub use store::{
 };
 #[cfg(feature = "native-project")]
 pub use store_directory::DirectoryHost;
+#[cfg(feature = "native-project")]
+pub use store_layered::LayeredHost;
 #[cfg(feature = "native-project")]
 pub use types::{
     CanonicalInterface, CanonicalType, NonCanonical, canonical_export,
@@ -254,6 +258,9 @@ mod store_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod store_directory_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod store_layered_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod manifest_tests;

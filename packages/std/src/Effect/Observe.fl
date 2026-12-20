@@ -10,35 +10,35 @@ import Metric
 import Tracer
 
 /// Logs the message at the current log level (`References`).
-log : String ->{} Unit
+log : String ->{IO} Unit
 foreign effect log from "flick:Effect" "log"
 
 /// Logs the message at the level `Fatal`.
-log_fatal : String ->{} Unit
+log_fatal : String ->{IO} Unit
 foreign effect log_fatal from "flick:Effect" "logFatal"
 
 /// Logs the message at the level `Error`.
-log_error : String ->{} Unit
+log_error : String ->{IO} Unit
 foreign effect log_error from "flick:Effect" "logError"
 
 /// Logs the message at the level `Warn`.
-log_warning : String ->{} Unit
+log_warning : String ->{IO} Unit
 foreign effect log_warning from "flick:Effect" "logWarning"
 
 /// Logs the message at the level `Info`.
-log_info : String ->{} Unit
+log_info : String ->{IO} Unit
 foreign effect log_info from "flick:Effect" "logInfo"
 
 /// Logs the message at the level `Debug`.
-log_debug : String ->{} Unit
+log_debug : String ->{IO} Unit
 foreign effect log_debug from "flick:Effect" "logDebug"
 
 /// Logs the message at the level `Trace`.
-log_trace : String ->{} Unit
+log_trace : String ->{IO} Unit
 foreign effect log_trace from "flick:Effect" "logTrace"
 
 /// Logs the message at the level.
-log_with_level : LogLevel.LogLevel -> String ->{} Unit
+log_with_level : LogLevel.LogLevel -> String ->{IO} Unit
 foreign effect log_with_level from "flick:Effect" "flickLogWithLevel"
 
 /// Runs `task` with the logger added to the current ones.
@@ -65,7 +65,7 @@ foreign effect with_log_span from "flick:Effect" "withLogSpan"
   retention call
 
 /// The current tracer.
-tracer : Unit ->{} Tracer.Tracer
+tracer : Unit ->{IO} Tracer.Tracer
 foreign effect tracer from "flick:Effect" "flickTracer"
   arity 0
 
@@ -76,7 +76,7 @@ foreign effect annotate_spans from "flick:Effect" "annotateSpans"
   retention call
 
 /// Sets the attribute on the current span, if there is one.
-annotate_current_span : String -> String ->{} Unit
+annotate_current_span : String -> String ->{IO} Unit
 foreign effect annotate_current_span from "flick:Effect" "annotateCurrentSpan"
 
 /// The span the current task runs in.
@@ -90,7 +90,7 @@ foreign effect current_parent_span from "flick:Effect" "flickCurrentParentSpan"
   arity 0
 
 /// The links the spans of the current task get.
-span_links : Unit ->{} List Tracer.SpanLink
+span_links : Unit ->{IO} List Tracer.SpanLink
 foreign effect span_links from "flick:Effect" "flickSpanLinksNow"
   arity 0
 
@@ -101,7 +101,7 @@ foreign effect link_spans from "flick:Effect" "flickLinkSpans"
   retention call
 
 /// A new running span; the caller ends it (`Tracer`).
-make_span : String -> Tracer.SpanOptions ->{} Tracer.Span
+make_span : String -> Tracer.SpanOptions ->{IO} Tracer.Span
 foreign effect make_span from "flick:Effect" "flickMakeSpan"
 
 /// A new span that ends when the innermost `scope` (or the one of region

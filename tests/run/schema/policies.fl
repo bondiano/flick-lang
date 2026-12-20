@@ -50,7 +50,7 @@ base : String
 let base =
   "\"required\": \"r\", \"nullable\": null, \"nullish\": null, \"tagged\": {\"_tag\": \"None\"}"
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   let calls = Ref.make 0
   let wire = row_json calls

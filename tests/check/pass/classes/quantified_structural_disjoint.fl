@@ -20,7 +20,7 @@ make_box : a -> CovBox a
 let make_box x = CovBox (1, x)
 
 service Other =
-  ping : Unit ->{} Unit
+  ping : Unit -> Unit
 
 class (forall a. Eq a => Eq (a, Tag Int)) => PairTagEq m =
   pair_tag : m -> String

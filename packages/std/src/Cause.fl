@@ -132,12 +132,12 @@ filter_interruptors : Failure e -> Result (Failure e) (List Float)
 foreign pure filter_interruptors from "flick:Cause" "flickFilterInterruptors"
 
 /// A readable report of every reason, with stack traces.
-pretty : Failure e ->{} String
-foreign pretty from "flick:Cause" "flickPretty"
+pretty : Failure e -> String
+foreign pure pretty from "flick:Cause" "flickPretty"
 
 /// `name: message` of each reason as an error.
-pretty_errors : Failure e ->{} List String
-foreign pretty_errors from "flick:Cause" "flickPrettyErrors"
+pretty_errors : Failure e -> List String
+foreign pure pretty_errors from "flick:Cause" "flickPrettyErrors"
 
 /// The stack frame annotated on the failure, if any.
 stack_trace : Failure e -> Option StackFrame
@@ -162,8 +162,8 @@ frame_name : StackFrame -> String
 foreign pure frame_name from "flick:Cause" "flickFrameName"
 
 /// The JS stack of the frame, if it was captured.
-frame_stack : StackFrame ->{} Option String
-foreign frame_stack from "flick:Cause" "flickFrameStack"
+frame_stack : StackFrame -> Option String
+foreign pure frame_stack from "flick:Cause" "flickFrameStack"
 
 /// The frame around this one.
 frame_parent : StackFrame -> Option StackFrame

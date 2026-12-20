@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   METRICS,
+  SUITES,
   assertChecksum,
   benchCounterValues,
   budgetOn,
@@ -9,6 +10,7 @@ import {
   expectedMtlChecksum,
   expectedNumericChecksum,
   expectedValidationChecksum,
+  parsePerfArgs,
   parseVmStats,
   peakRss,
   phaseMillis,
@@ -210,4 +212,15 @@ test("VM counter budgets enforce zero-tolerance exact regressions in both direct
   assert.deepEqual(improved.errors, []);
   assert.ok(improved.notes.some((n) => n.includes("vm.bench.numeric.dispatches")));
   assert.ok(improved.notes.some((n) => n.includes("vm.bench.numeric.native_calls")));
+});
+
+test("suite selection parses cleanly and scopes report() to that suite's metrics only", () => {
+  assert.equal(parsePerfArgs(["target/release/flick"]).suite, "all");
+  assert.equal(parsePerfArgs(["target/release/flick", "--suite", "vm"]).suite, "vm");
+  assert.throws(() => parsePerfArgs(["target/release/flick", "--suite", "nope"]), /unknown suite/);
+
+  const vmValues = Object.fromEntries(SUITES.vm.map((m) => [m, 10]));
+  const vmResult = report(vmValues, budgets, [], "", SUITES.vm);
+  assert.deepEqual(vmResult.errors, []);
+  assert.equal(vmResult.rows.length, SUITES.vm.length);
 });

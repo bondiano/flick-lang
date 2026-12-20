@@ -123,10 +123,22 @@ impl OptRepr {
         ty: Option<&IrType>,
         depth: usize,
     ) -> Option<OptRepr> {
+        let raw_ty = ty?;
+        decls.cached_opt(raw_ty, depth, || {
+            Self::of_depth_uncached(lang, decls, raw_ty, depth)
+        })
+    }
+
+    fn of_depth_uncached(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: &IrType,
+        depth: usize,
+    ) -> Option<OptRepr> {
         if depth > MAX_LAYOUT_DEPTH {
             return None;
         }
-        let unfolded = unfold_head(decls, ty?).ok()?;
+        let unfolded = unfold_head(decls, ty).ok()?;
         let IrType::Named { module, name, args } = &*unfolded else {
             return None;
         };
@@ -222,6 +234,8 @@ impl OptRepr {
                 }
                 if let Some(adt) = AdtShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
                     && adt.is_pointer()
+                    && (!adt.parameterized
+                        || super::adt_gen::is_recursive_decl(decls, module, name))
                 {
                     return Some(OptRepr::Flag(OptPayload::Adt(Box::new(adt))));
                 }
@@ -300,9 +314,9 @@ impl OptRepr {
                 | OptPayload::Float
                 | OptPayload::String
                 | OptPayload::BigInt
-                | OptPayload::Ordering
-                | OptPayload::Adt(_),
+                | OptPayload::Ordering,
             ) => false,
+            OptRepr::Flag(OptPayload::Adt(a)) => a.contains_value(),
             OptRepr::Flag(OptPayload::Record(r)) => r.contains_value(),
             OptRepr::Flag(OptPayload::Tuple(t)) => t.contains_value(),
             OptRepr::Flag(OptPayload::List(elem)) => elem.contains_value(),

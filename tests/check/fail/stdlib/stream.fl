@@ -21,7 +21,7 @@ let broadcast source = scope {
 }
 
 /// A stream whose callback holds a scoped value holds its region too.
-leaked : PubSub.PubSub Int ->{} Stream.Stream none none Int
+leaked : PubSub.PubSub Int ->{State} Stream.Stream {State} none Int
 let leaked hub = scope {
   let sub = PubSub.subscribe hub
   Stream.map_effect (PubSub.take sub +) (Stream.range 1 2)

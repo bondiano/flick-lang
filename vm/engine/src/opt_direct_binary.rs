@@ -11,13 +11,58 @@ use flick_core::ir::memory::{CodeId, MemorySpan};
 
 use super::block_table::compute_block_lengths;
 use super::opcode::{Instr, PoolNodeKind, Prepared};
-use super::opt_direct_body::{analyze_curried_chain, synthesize_direct_function};
-use super::opt_direct_call::{match_curried_call_site, register_synth_function};
+use super::opt_direct_body::{
+    analyze_curried_chain, is_hoistable_arg_instr, synthesize_direct_function,
+};
+use super::opt_direct_call::match_curried_call_site;
 use super::opt_pc::{
     collect_jump_targets, compute_fallback_pcs, is_block_end, rewrite_with_pc_map,
 };
 use super::opt_scalar_pass::match_static_global_closure;
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
+use super::opt_synth::{
+    MAX_BINARY_CLOSURE_FUNCTIONS, MAX_DIRECT_FUNCTIONS, can_synth, register_synth_function,
+};
+
+/// Collects globals whose initializer is a pure captureless closure
+/// (`[Closure { captures: [] }, Return]`), safe to hoist outside `session_mode`.
+pub(super) fn collect_static_closure_globals(
+    prepared: &Prepared,
+    session_mode: bool,
+) -> BTreeSet<usize> {
+    let mut set = BTreeSet::new();
+    if session_mode {
+        return set;
+    }
+    for g in 0..prepared.globals.len() {
+        if match_static_global_closure(prepared, g).is_some() {
+            set.insert(g);
+        }
+    }
+    set
+}
+
+pub(super) fn is_hoistable_arg(instr: &Instr, static_globals: &BTreeSet<usize>) -> bool {
+    is_hoistable_arg_instr(instr)
+        || matches!(instr, Instr::Global { global, .. } if static_globals.contains(global))
+}
+
+pub(super) fn synth_chain_entry(
+    prepared: &mut Prepared,
+    chain: &super::opt_direct_body::CurriedChain,
+    session_mode: bool,
+    next_ir: &mut CodeId,
+    created: &mut usize,
+) -> Option<usize> {
+    if *created >= MAX_DIRECT_FUNCTIONS || !can_synth(prepared, 1) {
+        return None;
+    }
+    let direct_code = prepared.functions.len();
+    let direct_fn = synthesize_direct_function(prepared, chain, direct_code)?;
+    register_synth_function(prepared, direct_fn, chain.leaf_code, session_mode, next_ir);
+    *created += 1;
+    Some(direct_code)
+}
 
 /// Registers direct 2-argument entry points for curried `(entry_code, outer_caps)`
 /// comparator closures when `prepared` executes [`Instr::ListSortBy`].
@@ -58,6 +103,7 @@ pub(super) fn populate_binary_closures(
         }
     }
 
+    let mut binary_created = 0usize;
     for (entry_code, outer_caps) in candidates {
         if prepared
             .binary_closures
@@ -76,6 +122,9 @@ pub(super) fn populate_binary_closures(
                 .insert((entry_code, outer_caps), direct_code);
             continue;
         }
+        if binary_created >= MAX_BINARY_CLOSURE_FUNCTIONS || !can_synth(prepared, 1) {
+            break;
+        }
         let Some(chain) = analyze_curried_chain(prepared, entry_code, outer_caps) else {
             continue;
         };
@@ -90,6 +139,7 @@ pub(super) fn populate_binary_closures(
             continue;
         }
         register_synth_function(prepared, direct_fn, chain.leaf_code, session_mode, next_ir);
+        binary_created += 1;
         prepared
             .binary_closures
             .insert((entry_code, outer_caps), direct_code);
@@ -169,6 +219,7 @@ fn match_pool_binary_call(
     if apply_pc == 0 || jump_targets.contains(&apply_pc) {
         return None;
     }
+    let empty = BTreeSet::new();
     let (end_pc, hoisted_pcs, _chain_pcs, args, result_dst, true) = match_curried_call_site(
         &func.instructions,
         apply_pc - 1,
@@ -177,6 +228,7 @@ fn match_pool_binary_call(
         2,
         jump_targets,
         fallback_pcs,
+        &empty,
     )?
     else {
         return None;

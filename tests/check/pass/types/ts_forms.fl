@@ -10,7 +10,7 @@ type Later a
 
 @ts none
 service Hidden =
-  peek : Unit ->{} Float
+  peek : Unit -> Float
 
 at : Moment -> Later Moment -> Moment
 let at moment _ = moment

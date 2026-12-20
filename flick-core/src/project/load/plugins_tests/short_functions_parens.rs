@@ -176,10 +176,6 @@ fn every_family_in_argument_position_rechecks_cleanly() {
             "f : List Item -> List Float\nlet f items = List.map (.price >> (* 0.9)) items\n",
             "f : List Item -> List Float\nlet f items = List.map (_.price * 0.9) items\n",
         ),
-        (
-            "f : List Int -> List Int\nlet f xs = List.map (fun x -> x * x) xs\n",
-            "f : List Int -> List Int\nlet f xs = List.map (_1 * _1) xs\n",
-        ),
     ] {
         let (written, want) = (format!("{CALLED}{written}"), format!("{CALLED}{want}"));
         let out = fixed(&written);

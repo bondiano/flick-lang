@@ -80,19 +80,18 @@ let sleeping =
 
 put : BigInt -> BigInt ->{Async, Database; EncodeError, DbError, DecodeError} Unit
 let put account amount =
-  ignore (Database.query
-    (Sql.bind deposit { account = account; amount = BigDecimal.from_integer amount }))
+  ignore (Database.query (Sql.bind deposit { account; amount = BigDecimal.from_integer amount }))
 
 balance : BigInt ->{Async, Database; EncodeError, DbError, DecodeError} String
 let balance account =
-  match Database.query (Sql.bind balance_of { account = account }) with
+  match Database.query (Sql.bind balance_of { account }) with
   | [row] -> show row.balance
   | _ -> "missing"
 
 /// An account of a new user, holding 10.
 account : String ->{Async, Database; EncodeError, DbError, DecodeError} BigInt
 let account name =
-  match Database.query (Sql.bind add_user { name = name }) with
+  match Database.query (Sql.bind add_user { name }) with
   | [user] ->
     match
       Database.query

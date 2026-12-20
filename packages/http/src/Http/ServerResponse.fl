@@ -78,6 +78,16 @@ stream_text_async : Stream {Async} e String -> Options -> ServerResponse
 foreign pure stream_text_async from "flick:http/HttpServerResponse" "flickStreamText"
   arity 2
 
+/// A byte stream that may perform host IO (`Alloc`/`State`/`IO`) and suspend.
+stream_io : Stream {IO, Async} e (List Int) -> Options -> ServerResponse
+foreign pure stream_io from "flick:http/HttpServerResponse" "flickStream"
+  arity 2
+
+/// A text stream that may perform host IO (`Alloc`/`State`/`IO`) and suspend.
+stream_text_io : Stream {IO, Async} e String -> Options -> ServerResponse
+foreign pure stream_text_io from "flick:http/HttpServerResponse" "flickStreamText"
+  arity 2
+
 /// A `text/html` body of the markup.
 html : String -> ServerResponse
 foreign pure html from "flick:http/HttpServerResponse" "html"
@@ -214,7 +224,7 @@ foreign pure from_client_response from "flick:http/HttpServerResponse" "fromClie
 
 /// The response a server answers a failure with: the status of a
 /// `HttpServerError`, 499 for an interruption by the client, 500 otherwise.
-cause_response : Failure e ->{} ServerResponse
+cause_response : Failure e ->{IO} ServerResponse
 foreign effect cause_response from "flick:http/HttpServerResponse" "flickCauseResponse"
 
 /// Answers the request with a WebSocket: the connection of a request that
@@ -227,7 +237,7 @@ foreign effect websocket from "flick:http/HttpWebSocket" "flickWebsocket"
   retention call
 
 /// The response of a handler's exit: its value, or `cause_response`.
-exit_response : Exit e ServerResponse ->{} ServerResponse
+exit_response : Exit e ServerResponse ->{IO} ServerResponse
 let exit_response exit =
   match (Exit.value exit, Exit.failure exit) with
   | (Some response, _) -> response

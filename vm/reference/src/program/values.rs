@@ -93,7 +93,7 @@ impl Machine<'_, '_> {
                     matches!(operation, Operation::Task { .. }),
                 )?;
             }
-            Operation::Record { fields } => self.record(binding, fields)?,
+            Operation::Record { fields, .. } => self.record(binding, fields)?,
             Operation::Construct { .. }
             | Operation::ConstructWithDicts { .. }
             | Operation::BoxAggregate { .. }
@@ -230,7 +230,7 @@ impl Machine<'_, '_> {
                 rep,
                 ..
             } => {
-                if rep.is_aggregate() {
+                if !rep.is_cell() {
                     return Err(Error::AggregateReuseCandidate);
                 }
                 self.heap.admit_reuse_candidate(peek(locals, *object)?)?;
@@ -245,7 +245,7 @@ impl Machine<'_, '_> {
                 rep,
                 ..
             } => {
-                if rep.is_aggregate() {
+                if !rep.is_cell() {
                     return Err(Error::AggregateReuseCandidate);
                 }
                 self.heap.admit_reuse_candidate(peek(locals, *object)?)?;

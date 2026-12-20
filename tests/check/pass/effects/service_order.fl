@@ -7,32 +7,32 @@ import Ref
 
 type Handle (s : Region) = Handle
 
-read_handle : Handle s ->{} String
+read_handle : Handle s -> String
 let read_handle _ = ""
 
 service Log =
-  line : String ->{} Unit
+  line : String -> Unit
 
 service Clock =
-  now : Unit ->{} Int
+  now : Unit -> Int
 
 type error Boom = Boom
 
 type error Other = Other
 
-keep2 : List a -> a ->{} List a
+keep2 : List a -> a -> List a
 let keep2 xs x =
   match xs with
   | [y, ..._] -> [x, y]
   | [] -> [x]
 
-keep2_bounded : List (a^c) -> a^c ->{} List (a^c)
+keep2_bounded : List (a^c) -> a^c -> List (a^c)
 let keep2_bounded xs x =
   match xs with
   | [y, ..._] -> [x, y]
   | [] -> [x]
 
-quiet : Unit ->{} Unit
+quiet : Unit -> Unit
 let quiet () = ()
 
 only_log : Unit ->{Log} Unit
@@ -47,13 +47,13 @@ let fails_boom () = Fail.fail Boom
 fails_other : Unit ->{; Other} Unit
 let fails_other () = Fail.fail Other
 
-curried : Int -> Unit ->{} Unit
+curried : Int -> Unit -> Unit
 let curried _ () = ()
 
 ready : Eff none none Unit
 let ready = task { () }
 
-quiet_list : List (Unit ->{} Unit)
+quiet_list : List (Unit -> Unit)
 let quiet_list = [quiet]
 
 // Plain `keep2`: closure first and closure last.
@@ -130,7 +130,7 @@ let list_logged_first () =
 // Local signed function with a closed row.
 local_quiet_first : Bool ->{Log} Unit
 let local_quiet_first b =
-  q : Unit ->{} Unit
+  q : Unit -> Unit
   let q () = ()
   let f = if b then q else (fun () -> Log.line "x")
   f ()
@@ -207,7 +207,7 @@ let wrapped_record b =
   r.run ()
 
 // Unannotated `Ref.make quiet` widened by a later `Ref.set`, called where `Log` is allowed.
-unannotated_ref : Unit ->{Log} Unit
+unannotated_ref : Unit ->{State, Log} Unit
 let unannotated_ref () =
   let cell = Ref.make quiet
   Ref.set cell (fun () -> Log.line "x")
@@ -217,7 +217,7 @@ let unannotated_ref () =
 // Both a service and a region in the same bounded `keep2`.
 service_and_region : Handle s ->{Log} String
 let service_and_region h =
-  fresh : Unit ->{} String
+  fresh : Unit -> String
   let fresh () = ""
   match
     keep2_bounded [fresh] (fun () ->
@@ -231,16 +231,16 @@ let service_and_region h =
 // An outer-scope function/task whose service row is already an open inference
 // meta while its error row is closed still receives `Live ?uses` under a value
 // bound inside an inner `scope s`.
-open_fn : Unit ->{} (Unit ->{r} String)
+open_fn : Unit -> (Unit ->{r} String)
 let open_fn () = fun () -> ""
 
-open_task : Unit ->{} Eff r none String
+open_task : Unit -> Eff r none String
 let open_task () = task { "" }
 
 open_handle : Unit ->{Scope s} Handle s
 let open_handle () = Handle
 
-outer_open_fn_in_scope : Unit ->{} String
+outer_open_fn_in_scope : Unit -> String
 let outer_open_fn_in_scope () =
   let k = open_fn ()
   scope s {
@@ -250,7 +250,7 @@ let outer_open_fn_in_scope () =
     | [] -> ""
   }
 
-outer_open_task_in_scope : Unit ->{} String
+outer_open_task_in_scope : Unit -> String
 let outer_open_task_in_scope () =
   let t = open_task ()
   scope s {
@@ -325,12 +325,12 @@ let idle_task () = task { () }
 later_without_log : Layer none none {Log} -> Eff s none Unit -> Unit ->{-Log | s} Unit
 let later_without_log layer t () = provide layer { await t }
 
-aligned_widened_first : Layer none none {Log} ->{} Bool
+aligned_widened_first : Layer none none {Log} ->{Alloc} Bool
 let aligned_widened_first layer =
   let cell = Ref.make only_clock
   Ref.same cell (Ref.make (later_without_log layer (idle_task ())))
 
-aligned_without_first : Layer none none {Log} ->{} Bool
+aligned_without_first : Layer none none {Log} ->{Alloc} Bool
 let aligned_without_first layer =
   Ref.same (Ref.make (later_without_log layer (idle_task ()))) (Ref.make only_clock)
 
@@ -339,7 +339,7 @@ let aligned_without_first layer =
 type Packed (r : ServiceRow) =
   | Packed (Eff s none Unit) : Packed {Log | s}
 
-gadt_mid_function_keeps_widened_cell : Unit ->{Log} Unit
+gadt_mid_function_keeps_widened_cell : Unit ->{State, Log} Unit
 let gadt_mid_function_keeps_widened_cell () =
   let cell = Ref.make quiet
   let packed : Packed {Log} = Packed (task { Log.line "x" })

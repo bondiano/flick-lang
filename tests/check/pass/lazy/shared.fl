@@ -7,11 +7,11 @@ type error Missing = Missing
 service Users =
   find : Int ->{; Missing} String
 
-lookup : Int ->{Users} Lazy {Users} {Missing} String
+lookup : Int ->{Alloc, Users} Lazy {Users} {Missing} String
 let lookup id = lazy { Users.find id }
 
-shown : Lazy {Users} {Missing} String ->{Users; Missing} String
+shown : Lazy {Users} {Missing} String ->{State, Users; Missing} String
 let shown name = await name
 
-either : Lazy {} {} Int ->{} Int
+either : Lazy {} {} Int ->{State} Int
 let either l = await (lazy { await l + 1 })

@@ -11,11 +11,11 @@ open_file : String ->{Scope s} File s
 foreign effect open_file from "./files.js" "open"
   retention call
 
-read_file : File s ->{} String
+read_file : File s ->{IO} String
 foreign read_file from "./files.js" "read"
   retention call
 
-leak : Unit ->{} Cli.Command {Host.Console} none
+leak : Unit ->{IO} Cli.Command {Host.Console, IO} none
 let leak () = scope {
   let file = open_file "config"
   cli "show" {

@@ -260,6 +260,7 @@ fn collect_pat_modules(pat: &Pat, out: &mut BTreeSet<String>) {
                 collect_pat_modules(p, out);
             }
         }
+        Pat::As(inner, _) => collect_pat_modules(inner, out),
         Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => {}
     }
 }

@@ -19,11 +19,11 @@ type error Refused = Refused String
 
 type alias User = { id : Float; name : String }
 
-setup : Unit ->{} Unit
+setup : Unit ->{IO} Unit
 foreign setup from "./dom.mjs" "setup"
   arity 0
 
-choose : String ->{} Unit
+choose : String ->{IO} Unit
 foreign choose from "./dom.mjs" "choose"
   arity 1
 
@@ -31,21 +31,21 @@ settle : Unit ->{Async} Unit
 foreign settle from "./dom.mjs" "settle"
   arity 0
 
-text : Unit ->{} String
+text : Unit ->{IO} String
 foreign text from "./dom.mjs" "text"
   arity 0
 
-markup : Unit ->{} String
+markup : Unit ->{IO} String
 foreign markup from "./dom.mjs" "markup"
   arity 0
 
-open_raw : String ->{} String
+open_raw : String ->{IO} String
 foreign effect open_raw from "../runtime/resources.mjs" "open"
 
 write_on_release : String ->{Async} Unit
 foreign write_on_release from "./dom.mjs" "writeOnRelease"
 
-release : Unit ->{} Unit
+release : Unit ->{IO} Unit
 foreign release from "./dom.mjs" "release"
   arity 0
 
@@ -86,7 +86,7 @@ let directory model log selected = ui {
         "People"
         (picker "People" {
           items = people
-          selected = selected
+          selected
           key = fun (user : User) -> user.name
           render_item = fun (user : User) -> text user.name
           on_change =
@@ -106,13 +106,13 @@ let report failure =
 // tree is unmounted, though the write of the task it interrupted is still
 // pending. Only now that write may finish, and the scope waits for it
 // before it releases the log.
-closed : Failure e ->{Host.Console} Unit
+closed : Failure e ->{IO, Host.Console} Unit
 let closed failure =
   Platform.stdout_line
     ("root closed: " ++ RawCause.describe (Failure.inspect failure) ++ ", page [" ++ text () ++ "]")
   release ()
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   setup ()
   let model = Atom.make None

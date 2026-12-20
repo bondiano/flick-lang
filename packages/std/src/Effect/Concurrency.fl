@@ -6,7 +6,7 @@ import Duration
 import ExecutionPlan
 
 /// Interrupts the current fiber.
-interrupt : Unit ->{} a
+interrupt : Unit ->{IO} a
 foreign effect interrupt from "flick:Effect" "flickInterrupt"
   arity 0
 
@@ -46,22 +46,22 @@ foreign effect race_all_first from "flick:Effect" "raceAllFirst"
   retention call
 
 /// The id of the current fiber.
-fiber_id : Unit ->{} Float
+fiber_id : Unit ->{IO} Float
 foreign effect fiber_id from "flick:Effect" "flickFiberId"
   arity 0
 
 /// A task that runs `task` the first time and gives its outcome each time.
-cached : Detached r => Eff r e a ->{} Eff r e a
+cached : Detached r => Eff r e a ->{Alloc} Eff r e a
 foreign effect cached from "flick:Effect" "cached"
 
 /// `cached`, running `task` again once the duration has passed.
-cached_with_ttl : Detached r => Duration.Duration -> Eff r e a ->{} Eff r e a
+cached_with_ttl : Detached r => Duration.Duration -> Eff r e a ->{Alloc} Eff r e a
 foreign effect cached_with_ttl from "flick:Effect" "cachedWithTTL"
   arity 1
 
 /// `cached_with_ttl`, and a task that forgets the cached outcome.
 cached_invalidate_with_ttl :
-  Detached r => Duration.Duration -> Eff r e a ->{} (Eff r e a, Eff none none Unit)
+  Detached r => Duration.Duration -> Eff r e a ->{Alloc} (Eff r e a, Eff none none Unit)
 foreign effect cached_invalidate_with_ttl from "flick:Effect" "cachedInvalidateWithTTL"
   arity 1
 
@@ -70,8 +70,8 @@ foreign effect cached_invalidate_with_ttl from "flick:Effect" "cachedInvalidateW
 /// each attempt.
 with_execution_plan :
   ExecutionPlan.ExecutionPlan p r2 e2 (Errors e) ->
-  (ExecutionPlan.Event e ->{r} Unit)^c ->
-  (Eff (p + r) e a)^c ->{Async | r + r2; e + e2}
+  (ExecutionPlan.Event e ->{r3} Unit)^c ->
+  (Eff (p + r) e a)^c ->{Async | r + r2 + r3; e + e2}
   a
 foreign effect with_execution_plan from "flick:Effect" "flickWithExecutionPlan"
   arity 1

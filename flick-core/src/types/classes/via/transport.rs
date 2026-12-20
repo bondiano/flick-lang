@@ -106,6 +106,7 @@ impl Checker<'_> {
                 param,
                 effects,
                 result,
+                ..
             } => {
                 if let Some(eff) = effects
                     && (mentions_var(&eff.services, class_param)
@@ -280,6 +281,7 @@ fn mentions_var(ty: &Type, var: &str) -> bool {
             param,
             effects,
             result,
+            ..
         } => {
             mentions_var(param, var)
                 || mentions_var(result, var)

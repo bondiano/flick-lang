@@ -1,0 +1,96 @@
+// Runtime behavior of compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `++=`) (#2281).
+module App.Main exposing (..)
+
+import Console
+import Host
+import Numeric exposing (Numeric)
+
+type error Boom = Boom
+
+type alias Cell = { mut total : Int; mut text : String; mut items : List Int }
+
+type alias OwnedCell = { mut value : Int }
+
+add_generic : Numeric a => a -> a -> a
+let add_generic x d =
+  let mut acc = x
+  acc += d
+  acc *= d
+  acc
+
+fail_int : Unit ->{; Boom} Int
+let fail_int () = Fail.fail Boom
+
+run_locals : Unit ->{Host.Console} Unit
+let run_locals () =
+  let mut n = 10
+  n += 5
+  n -= 3
+  n *= 4
+  n /= 6
+  n %= 5
+  let mut f = 1.5
+  f += 2.25
+  let mut b = 10n
+  b *= 3n
+  let mut s = "hi"
+  s ++= "!"
+  let mut xs = [1, 2]
+  xs ++= [3, 4]
+  let g = add_generic 2 3
+  Console.log
+    (show n
+      ++ ","
+      ++ show f
+      ++ ","
+      ++ show (b == 30n)
+      ++ ","
+      ++ s
+      ++ ","
+      ++ show (List.length xs)
+      ++ ","
+      ++ show g)
+
+run_storage : Unit ->{State, Host.Console} Unit
+let run_storage () =
+  let result = mut s {
+    let cell : Local s Cell = { total = 5; text = "a"; items = [10] }
+    let mut evals = 0
+    let mut rhs_evals = 0
+    // Receiver expression must be evaluated exactly once.
+    (
+      if evals == 0 then
+        evals += 1
+        cell
+      else
+        cell
+    ).total +=
+      if rhs_evals == 0 then
+        rhs_evals += 1
+        7
+      else
+        0
+    cell.text ++= "bc"
+    cell.items ++= [20, 30]
+    (cell.total, cell.text, List.length cell.items, evals, rhs_evals)
+  }
+  let (total, text, len, evals, rhs_evals) = result
+  Console.log
+    (show total ++ "," ++ text ++ "," ++ show len ++ "," ++ show evals ++ "," ++ show rhs_evals)
+
+  let owned : Owned OwnedCell = { value = 10 }
+  owned.value += 5
+  owned.value *= 2
+  // Failing RHS leaves target unchanged.
+  let after_fail =
+    try
+      owned.value += fail_int ()
+      owned.value
+    with
+    | Boom -> owned.value
+  Console.log (show after_fail)
+
+main : Unit ->{State, Host.Console} Unit
+let main () =
+  run_locals ()
+  run_storage ()

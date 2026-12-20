@@ -24,6 +24,9 @@ use crate::{builtins, fetch, saved, toolchain};
 mod objects;
 mod remote;
 
+#[cfg(feature = "vm")]
+pub(crate) use remote::{agent as remote_agent, plain_endpoint};
+
 static REMOTE: OnceLock<remote::Remote> = OnceLock::new();
 
 pub(crate) fn configure_replica(offline: bool) {

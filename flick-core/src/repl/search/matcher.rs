@@ -119,6 +119,7 @@ pub(super) fn decompose_signature(ty: &Type) -> DecomposedSig {
                 param,
                 effects,
                 result,
+                ..
             } => {
                 if let Some(eff) = effects {
                     any_effectful = true;

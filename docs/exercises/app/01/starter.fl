@@ -8,7 +8,7 @@ module Books exposing (Book, add, finish, pages_left) =
   type alias Book = { title : String; pages : Int; read : Bool }
 
   add : String -> Int -> List Book -> List Book
-  let add title pages books = books ++ [{ title = title; pages = pages; read = false }]
+  let add title pages books = books ++ [{ title; pages; read = false }]
 
   finish : String -> List Book -> List Book
   let finish title books =
@@ -18,9 +18,9 @@ module Books exposing (Book, add, finish, pages_left) =
   let pages_left books = List.sum [for book <- books; if not book.read yield book.pages]
 
 service Shelf =
-  add : String -> Int ->{} Unit
-  finish : String ->{} Unit
-  books : Unit ->{} List Books.Book
+  add : String -> Int -> Unit
+  finish : String -> Unit
+  books : Unit -> List Books.Book
 
 memory : Ref (List Books.Book) -> Layer {} none {Shelf}
 let memory store =
@@ -33,7 +33,7 @@ let memory store =
 summary : Int -> String
 let summary pages = if pages == 0 then "all read" else "\{pages} pages to go"
 
-pages_left : Unit ->{} Int
+pages_left : Unit -> Int
 let pages_left () = Books.pages_left (Shelf.books ())
 
 main : Unit ->{Host.Console} Unit

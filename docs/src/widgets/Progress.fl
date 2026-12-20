@@ -55,42 +55,42 @@ type alias RailInput = {
 }
 
 /// Whether this browser completed the exercise stored under `key`.
-completed : String ->{} Bool
+completed : String ->{IO} Bool
 foreign completed from "./browser.ts" "exerciseDone"
   arity 1
 
 /// Whether this browser has opened the tour lesson `id`.
-tour_visited : String ->{} Bool
+tour_visited : String ->{IO} Bool
 foreign tour_visited from "./browser.ts" "tourVisited"
   arity 1
 
 /// The last tour lesson opened in this browser, or `""`.
-tour_last : Unit ->{} String
+tour_last : Unit ->{IO} String
 foreign tour_last from "./browser.ts" "tourLast"
   arity 0
 
 /// Records that the visitor opened tour lesson `id`.
-record_tour_visit : String ->{} Unit
+record_tour_visit : String ->{IO} Unit
 foreign record_tour_visit from "./browser.ts" "recordTourVisit"
   arity 1
 
 /// Projects completed and next exercise state onto the SSR course syllabus.
-sync_course_board : List String -> String ->{} Unit
+sync_course_board : List String -> String ->{IO} Unit
 foreign sync_course_board from "./browser.ts" "syncCourseBoard"
   arity 2
 
 /// Projects visited lessons, solved exercises and last stop onto the SSR tour syllabus.
-sync_tour_board : List String -> List String -> String ->{} Unit
+sync_tour_board : List String -> List String -> String ->{IO} Unit
 foreign sync_tour_board from "./browser.ts" "syncTourBoard"
   arity 3
 
 /// Projects live completion and visited state onto the top lesson rail and syllabus drawer.
-sync_lesson_stepper : List String -> List String -> String ->{} Unit
+sync_lesson_stepper : List String -> List String -> String ->{IO} Unit
 foreign sync_lesson_stepper from "./browser.ts" "syncLessonStepper"
   arity 3
 
 /// Watches for an exercise completing on the current page and refreshes the stepper pill.
-watch_lesson_done : Unit ->{} Unit
+watch_lesson_done : Unit ->{IO} Unit
 foreign watch_lesson_done from "./browser.ts" "watchLessonDone"
   arity 0
 
@@ -331,7 +331,7 @@ let tour_view input progress =
 report : Failure e ->{Host.Console} Unit
 let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
 
-mount : Input ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+mount : Input ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let mount input =
   match Ui.Dom.container input.id with
   | None -> App.fail "Missing course progress container"
@@ -353,7 +353,7 @@ let mount input =
         (Ui.render (Ui.view (fun () -> course_view input finished)) ()))
     }
 
-mount_tour : TourInput ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+mount_tour : TourInput ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let mount_tour input =
   match Ui.Dom.container input.id with
   | None -> App.fail "Missing tour progress container"
@@ -365,7 +365,7 @@ let mount_tour input =
       if ex_done then done_keys = done_keys ++ [entry.exercise_key]
       if ex_done || tour_visited entry.id then seen = seen ++ [entry.id]
     }
-    let progress = { seen_ids = seen; done_keys = done_keys; last_id = tour_last () }
+    let progress = { seen_ids = seen; done_keys; last_id = tour_last () }
     sync_tour_board progress.seen_ids progress.done_keys progress.last_id
     provide Atom.layer {
       ignore (Ui.Dom.mount
@@ -374,7 +374,7 @@ let mount_tour input =
         (Ui.render (Ui.view (fun () -> tour_view input progress)) ()))
     }
 
-mount_rail : RailInput ->{} Unit
+mount_rail : RailInput ->{IO} Unit
 let mount_rail input =
   if input.tour_id != "" then record_tour_visit input.tour_id
   let mut done_keys = []

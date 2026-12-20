@@ -7,14 +7,14 @@ import Ref
 
 type Raw
 
-make_raw : Unit ->{} Raw
+make_raw : Unit ->{IO} Raw
 foreign effect make_raw from "./resource.js" "make"
 
-release : Raw^c ->{} Unit
+release : Raw^c ->{IO} Unit
 foreign effect release from "./resource.js" "release"
   retention call
 
-stashed : Unit ->{} Unit
+stashed : Unit ->{IO} Unit
 let stashed () = scope {
   let cell = Ref.make None
   let _shared = RcRef.make {

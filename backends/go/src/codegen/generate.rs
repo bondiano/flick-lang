@@ -367,7 +367,12 @@ impl<'a> Gen<'a> {
                 self.emit_block_stmts(stmts, result);
                 self.discard(result);
             }
-            ExprKind::Ignore(inner) => self.discard(inner),
+            ExprKind::Ignore(inner) => {
+                if inner.span != e.span {
+                    self.line(inner.span);
+                }
+                self.discard(inner);
+            }
             ExprKind::Loop { .. } | ExprKind::ControlLoop { .. } => {
                 self.loop_expr(e);
             }

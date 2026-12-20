@@ -94,7 +94,7 @@ theorem loop_elab {φ Γ Δ cs e} (h : LoopOk S φ Γ Δ cs e) :
     | R r e =>
       -- `Seq.each_loop` at `c := ∅`: its later stage `R⟨Live ∅ + r; e⟩` applies at `R⟨r; e⟩`
       have hf := elab_const (Γ := Γ) (Δ := Δ) (φ := .R r e) (S.hEach (.R r e))
-        (ts := [a, r, e, .cnil, d]) rfl
+        (ts := [r, e, a, .cnil, d]) rfl
         (τ := arrP (.arr (.R r e) a (.con S.unit) .cnil)
           (.arr (.R (.run (.cun .cnil .cnil) r) e) (appQ (.con S.seq) d a) (.con S.unit) .cnil)) rfl
       exact ⟨_, .app (.app hf (.lam hk) (.inl rfl)) hi (Stage.applies_live_cnil r e)⟩

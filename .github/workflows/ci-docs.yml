@@ -4,13 +4,87 @@ on:
   workflow_call:
 
 jobs:
-  # Build once with fresh WASM. The workspace checks and site build can take
-  # over 40 minutes, leaving too little of an hour for the browser suite.
+  # Build once, reusing the cached playground WASM whenever compiler/VM/std
+  # inputs are unchanged, then hand off the built site to sharded browser tests.
   build:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
+      - name: Cache playground WASM
+        id: wasm-cache
+        uses: actions/cache@v6
+        with:
+          path: docs/src/playground/wasm
+          key: >-
+            playground-wasm-${{ runner.os }}-${{ hashFiles(
+              'Cargo.toml',
+              'Cargo.lock',
+              '.cargo/config.toml',
+              'rust-toolchain.toml',
+              'flake.nix',
+              'flake.lock',
+              'justfile',
+              'tools/wasm-dedup/**',
+              'backends/js/package/component.wasm',
+              'backends/js/package/backend.json',
+              'flick-wasm/Cargo.toml',
+              'flick-wasm/src/**',
+              'vm/wasm/Cargo.toml',
+              'vm/wasm/src/**',
+              'vm/core/Cargo.toml',
+              'vm/core/src/**',
+              'vm/stdlib/Cargo.toml',
+              'vm/stdlib/src/**',
+              'vm/kernel/Cargo.toml',
+              'vm/kernel/src/**',
+              'vm/reference/Cargo.toml',
+              'vm/reference/src/**',
+              'vm/engine/Cargo.toml',
+              'vm/engine/src/**',
+              'vm/flick-vm/Cargo.toml',
+              'vm/flick-vm/src/**',
+              'flick-core/Cargo.toml',
+              'flick-core/build.rs',
+              'flick-core/src/**',
+              'flick-backend/Cargo.toml',
+              'flick-backend/src/**',
+              'flick-backend/wit/**',
+              'flick-backend-support/Cargo.toml',
+              'flick-backend-support/build.rs',
+              'flick-backend-support/src/**',
+              'flick-diagnostics/Cargo.toml',
+              'flick-diagnostics/src/**',
+              'flick-ffi/Cargo.toml',
+              'flick-ffi/src/**',
+              'flick-ir/Cargo.toml',
+              'flick-ir/src/**',
+              'flick-plugin/Cargo.toml',
+              'flick-plugin/src/**',
+              'flick-plugin/wit/**',
+              'flick-plugin/macros/Cargo.toml',
+              'flick-plugin/macros/src/**',
+              'flick-pretty/Cargo.toml',
+              'flick-pretty/src/**',
+              'flick-scalar/Cargo.toml',
+              'flick-scalar/src/**',
+              'flick-syntax/Cargo.toml',
+              'flick-syntax/src/**',
+              'plugins/*/Cargo.toml',
+              'plugins/*/src/**',
+              'packages/*/flick.toml',
+              'packages/*/src/modules.txt',
+              'packages/*/src/**/*.fl',
+              'packages/effect-ts/compiler-bindings.json',
+              'packages/effect-ts/compiler-families.json',
+              'packages/effect-ts/rt_bridge_stubs.txt',
+              'runtime/rt_export_files.txt',
+              'runtime/rt_exports.txt',
+              'runtime/rt_stubs.txt',
+              'runtime/rt_unavailable.txt',
+              'runtime-go/flickrt/datetime_intl.go',
+              '!flick-core/src/codegen/go/**'
+            ) }}
       - run: rustup show active-toolchain || rustup toolchain install
       # the e2e jobs build the same compiler, in the `e2e` profile
       - uses: Swatinem/rust-cache@v2
@@ -29,11 +103,6 @@ jobs:
         with:
           node-version-file: .tool-versions
           cache: pnpm
-      # the wasm-bindgen CLI `just docs-wasm` installs
-      - uses: actions/cache@v6
-        with:
-          path: target/tools
-          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
       - name: Resolve latest release tag
         id: release-tag
         run: |
@@ -41,20 +110,40 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       # the latest tagged release's browser compiler, shared with docs.yml
       - if: steps.release-tag.outputs.tag != ''
+        id: release-cache
         uses: actions/cache@v6
         with:
           path: docs/public/compiler/release
           key: release-wasm-${{ runner.os }}-${{ steps.release-tag.outputs.tag }}
       - run: pnpm install --frozen-lockfile
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      # Only install wasm-bindgen and Binaryen when a WASM build is actually needed.
+      - if: steps.wasm-cache.outputs.cache-hit != 'true' || (steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true')
+        uses: actions/cache@v6
+        with:
+          path: target/tools
+          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
+      - if: steps.wasm-cache.outputs.cache-hit != 'true' || (steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true')
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
       - name: Install the pinned WASM optimizer
+        if: steps.wasm-cache.outputs.cache-hit != 'true' || (steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true')
         run: |
           binaryen=$(nix build --no-link --print-out-paths .#binaryen)
           echo "$binaryen/bin" >> "$GITHUB_PATH"
-      - run: just e2e-docs-build
+      - name: Build playground WASM (cache miss)
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        env:
+          FLICK_SKIP_RELEASE_WASM: '1'
+        run: just docs-wasm
+      - name: Build or download release playground WASM (cache miss)
+        if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLICK_RELEASE_REPO: ${{ github.repository }}
+        run: just docs-wasm-release
+      - run: just e2e-docs-site
       - run: tar -cf docs-site.tar docs/dist
       - uses: actions/upload-artifact@v7
         with:
@@ -64,9 +153,14 @@ jobs:
           retention-days: 3
 
   browser:
+    name: browser (${{ matrix.shard }}/2)
     needs: build
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -84,4 +178,4 @@ jobs:
         with:
           name: docs-site
       - run: tar -xf docs-site.tar
-      - run: pnpm -C docs e2e
+      - run: pnpm -C docs exec playwright test --shard=${{ matrix.shard }}/2

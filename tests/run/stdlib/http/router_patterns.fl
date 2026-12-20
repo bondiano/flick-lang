@@ -13,7 +13,7 @@ import Platform
 handler : ServerRequest ->{RouteContext} ServerResponse
 let handler _ = Http.ServerResponse.text (show (Http.Router.params ())) Http.ServerResponse.defaults
 
-attempt : String -> String ->{Host.Console} Unit
+attempt : String -> String ->{Alloc, Host.Console} Unit
 let attempt pattern path =
   app : ServerRequest ->{; HttpServerError} ServerResponse
   let app =
@@ -31,7 +31,7 @@ let attempt pattern path =
   with
   | e -> Platform.stdout_line (label ++ show (Http.ServerError.status e))
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{Alloc, Host.Console} Unit
 let main () =
   attempt "/x/:id([0-9]+)" "/x/abc"
   attempt "/x/:id([0-9]+)" "/x/123"

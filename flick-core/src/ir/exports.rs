@@ -86,17 +86,25 @@ pub fn fill_exports(module: &mut Module, interface: &Interface) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         out.host = mem::take(&mut module.exports.host);
-        for ev in mem::take(&mut module.exports.ownership_evidence) {
-            let exists = module
-                .items
-                .iter()
-                .any(|item| matches!(&item.kind, ItemKind::Value { name, .. } if name == &ev.item));
-            if exists && !out.ownership_evidence.contains(&ev) {
-                out.ownership_evidence.push(ev);
-            }
-        }
+        keep_lowered_evidence(&mut out, module);
     }
     module.exports = out;
+}
+
+/// Keeps in `out` the ownership evidence the lowering of `module` recorded
+/// for its values, such as which loans are shared: [`exports`] does not
+/// derive it again.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn keep_lowered_evidence(out: &mut Exports, module: &Module) {
+    for ev in &module.exports.ownership_evidence {
+        let exists = module
+            .items
+            .iter()
+            .any(|item| matches!(&item.kind, ItemKind::Value { name, .. } if name == &ev.item));
+        if exists && !out.ownership_evidence.contains(ev) {
+            out.ownership_evidence.push(ev.clone());
+        }
+    }
 }
 
 /// Builds the initial `Exports` table for a lowered module, keeping only
@@ -156,6 +164,7 @@ fn sync_stages(scheme: &Type) -> Option<usize> {
                 param,
                 effects,
                 result,
+                ..
             } => {
                 if effects.is_none() && matches!(param.as_ref(), Type::Erased(_)) {
                     ty = result;

@@ -9,13 +9,13 @@ import PlatformError
 /// The operations of `Stdio`; the functions below call them.
 service Stdio =
   /// The command-line arguments supplied when the program started.
-  args : Unit ->{} List String
+  args : Unit -> List String
   /// Whether stdin is attached to a terminal.
-  stdin_is_terminal : Unit ->{} Bool
+  stdin_is_terminal : Unit -> Bool
   /// Whether stdout is attached to a terminal.
-  stdout_is_terminal : Unit ->{} Bool
+  stdout_is_terminal : Unit -> Bool
   /// Whether stderr is attached to a terminal.
-  stderr_is_terminal : Unit ->{} Bool
+  stderr_is_terminal : Unit -> Bool
   /// Writes the supplied text to stdout without adding a newline.
   write_stdout : String ->{; PlatformError.PlatformError} Unit
   /// Writes the supplied text to stderr without adding a newline.

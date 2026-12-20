@@ -1,0 +1,23 @@
+// The string operations that read their last argument first still run
+// their operands in the order written. The model has no native for them.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+note : String -> a ->{Host.Console} a
+let note label x =
+  say ("[" ++ label ++ "]")
+  x
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  say (String.slice (note "start" 0) (note "end" 2) (note "s" "abc"))
+  say (note "s" "abc" |> String.slice (note "start" 1) (note "end" 3))
+  say (String.replace_all (note "pattern" "a") "b" (note "s" "aa"))
+  say (String.join (note "sep" ",") (note "xs" ["a", "b"]))
+  say (note "xs" ["a", "b"] |> String.join (note "sep" ";"))
+  say (note "s" "aa" |> String.replace_all (note "pattern" "a") "c")

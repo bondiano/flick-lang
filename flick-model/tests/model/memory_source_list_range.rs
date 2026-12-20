@@ -70,15 +70,15 @@ import Arena
 import Host
 bounds : Int -> Int -> List Int
 let bounds start stop = List.range start stop
-argument : String -> Int ->{} Int
+argument : String -> Int ->{IO} Int
 let argument label value =
   Host.raw_stdout_line label
   value
-eager : Unit ->{} List Int
+eager : Unit ->{IO} List Int
 let eager () = List.range (argument "left" 4) (argument "right" 2)
-first_fault : Unit ->{} List Int
+first_fault : Unit ->{IO} List Int
 let first_fault () = List.range (Int.unsafe_div 1 0) (argument "unreachable" 3)
-second_fault : Unit ->{} List Int
+second_fault : Unit ->{IO} List Int
 let second_fault () = List.range (argument "left" 2) (Int.unsafe_rem 1 0)
 captured : String -> Unit -> List Int
 let captured text () =
@@ -87,7 +87,7 @@ let captured text () =
   partial (start + 2)
 cold : Unit -> (Int -> List Int)
 let cold () = List.range (-2147483647 - 1)
-identity : Unit ->{} Bool
+identity : Unit ->{State} Bool
 let identity () =
   let left = Ref.make 2
   let right = Ref.make 4
@@ -95,7 +95,7 @@ let identity () =
   let values = partial (Ref.get right)
   Ref.set left 8
   values == [2, 3] && Ref.get left == 8 && Ref.get right == 4
-holding : Unit ->{} List Int
+holding : Unit ->{Alloc} List Int
 let holding () =
   let retained = scope s {
     let view = Arena.alloc (Arena.make ()) "retired"

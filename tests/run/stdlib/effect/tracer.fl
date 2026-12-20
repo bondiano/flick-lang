@@ -24,7 +24,7 @@ remote : Tracer.Span
 let remote = Tracer.external_span { spanId = "span-1"; traceId = "trace-1"; sampled = true }
 
 /// The name of the current span and of its parent.
-names : Unit ->{} String
+names : Unit ->{IO} String
 let names () =
   match Tracer.parent_span () with
   | Some span ->
@@ -32,7 +32,7 @@ let names () =
     show (Tracer.span_name span, parent, Tracer.sampled span)
   | None -> "no span"
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line ("outside " ++ names ())
   let outer =

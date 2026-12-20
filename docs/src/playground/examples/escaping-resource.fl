@@ -9,7 +9,7 @@ type File (s : Region)
 
 service Files =
   open : forall s. String ->{Scope s} File s
-  read : forall s. File s ->{} String
+  read : forall s. File s -> String
 
 reader : String ->{Files} (Unit ->{Files} String)
 let reader path = scope {

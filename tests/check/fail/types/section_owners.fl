@@ -13,7 +13,7 @@ let unwrapped = (_? + 1)
 
 /// A section that reads a slot of an arena of a `scope` holds that region, which ends with the
 /// `scope`: it cannot be its result.
-leaked : Unit ->{} (String ->{} String)
+leaked : Unit ->{Alloc} (String ->{State} String)
 let leaked () = scope {
   let arena = Arena.make ()
   let slot = Arena.alloc arena "kept"
@@ -21,7 +21,7 @@ let leaked () = scope {
 }
 
 /// The same function written as a `fun` is refused the same way.
-leaked_fun : Unit ->{} (String ->{} String)
+leaked_fun : Unit ->{Alloc} (String ->{State} String)
 let leaked_fun () = scope {
   let arena = Arena.make ()
   let slot = Arena.alloc arena "kept"
@@ -29,5 +29,5 @@ let leaked_fun () = scope {
 }
 
 //~ FLICK-E001 @12:18-12:20 `?` on a `Result` fails with its error, which needs a runtime stage with errors (`->{r; e}`): match the `Result` here
-//~ FLICK-G002 @20:7-20:21 this uses region `s`, which the expected type `String ->{} String` does not keep live: a function or a task uses a region only while the region is live
-//~ FLICK-G002 @28:32-28:46 this uses region `s`, which the expected type `String ->{} String` does not keep live: a function or a task uses a region only while the region is live
+//~ FLICK-G002 @20:7-20:21 this uses region `s`, which the expected type `String ->{State} String` does not keep live: a function or a task uses a region only while the region is live
+//~ FLICK-G002 @28:32-28:46 this uses region `s`, which the expected type `String ->{State} String` does not keep live: a function or a task uses a region only while the region is live

@@ -111,7 +111,7 @@ let inspect_all t l n = (tag t, tag l, tag n)
 
 // GADT with explicitly relaxed existential binder.
 type AnyBox =
-  | forall (linear b).Pack b (b -> String) : AnyBox
+  | forall (linear b). Pack b (b -> String) : AnyBox
 
 describe_any : AnyBox -> String
 let describe_any box =

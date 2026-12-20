@@ -107,7 +107,7 @@ fn type_rank(t: &Type) -> u8 {
         Type::Tuple(_) => 9,
         Type::Errors(_) => 10,
         Type::Caps(_) => 11,
-        Type::Impl(_) => 12,
+        Type::Impl(..) => 12,
         Type::Tag(_) => 13,
         Type::Dict(_, _) => 14,
         Type::Stuck(_, _) => 15,
@@ -140,8 +140,8 @@ fn cmp_type(a: &Type, b: &Type) -> Ordering {
             .then_with(|| cmp_row(o1, o2)),
         (Type::Record(x), Type::Record(y)) => cmp_fields(x, y),
         (Type::Tuple(xs), Type::Tuple(ys)) => cmp_slice(xs, ys, cmp_type),
+        (Type::Impl(ri1, x), Type::Impl(ri2, y)) => cmp_row(ri1, ri2).then_with(|| cmp_row(x, y)),
         (Type::Errors(x), Type::Errors(y))
-        | (Type::Impl(x), Type::Impl(y))
         | (Type::Tag(x), Type::Tag(y))
         | (Type::Env(x), Type::Env(y)) => cmp_row(x, y),
         (Type::Caps(x), Type::Caps(y)) => cmp_caps(x, y),

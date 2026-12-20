@@ -14,12 +14,12 @@ let use_mono () = apply_twice (fun x -> x + 1)
 trim_only : Unit -> (Float, String)
 let trim_only () = apply_twice String.trim
 
-each : (forall a. a ->{} Unit) ->{} Unit
+each : (forall a. a ->{State} Unit) ->{State} Unit
 let each log =
   log 1
   log "text"
 
-escape : Unit ->{} Unit
+escape : Unit ->{State} Unit
 let escape () =
   let cell = Ref.make None
   each (fun x -> Ref.set cell (Some x))
@@ -56,7 +56,7 @@ let needs_show () = no_dictionary show
 //~ FLICK-T008 @15:32-15:43 expected `a -> a`, found `String -> String`: `a` stands for
 //~ FLICK-T007 @25:32-25:38 expected `Option _`, found `Option a`: the type variable
 //~ FLICK-E002 @40:21-40:39 does not allow error `Stop`
-//~ FLICK-E002 @46:32-46:39 the expected type `a ->{} Unit` does not allow error `Stop`
+//~ FLICK-E002 @46:32-46:39 the expected type `a -> Unit` does not allow error `Stop`
 //~ FLICK-C001 @52:35-52:39 cannot deduce `Show a`
 
 // The functions these cases check keep their long form, which

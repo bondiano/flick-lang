@@ -259,7 +259,7 @@ let tests = [
               opts
               (fun nums ->
                 let f32 = Float32.from_float (Float32.to_float nums.f32)
-                let norm = { ...nums; f32 = f32 }
+                let norm = { ...nums; f32 }
                 if not (Float32.is_finite f32 && Float.is_finite norm.f64) then
                   true
                 else

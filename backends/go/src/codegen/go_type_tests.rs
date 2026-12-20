@@ -17,6 +17,7 @@ fn own_decl(decl: &TypeDecl) -> TypeDeclInfo<'_> {
         decl,
         own: true,
         package: None,
+        native_repr: false,
     }
 }
 
@@ -410,7 +411,7 @@ fn adt_shape_slot_pooling_and_ineligible_shapes() {
                     str_ty.clone(),
                     str_ty.clone(),
                     str_ty.clone(),
-                    str_ty,
+                    str_ty.clone(),
                     int_ty,
                 ],
             ),
@@ -418,9 +419,22 @@ fn adt_shape_slot_pooling_and_ineligible_shapes() {
         foreign_forms: vec![],
     };
 
+    let oversized_decl = TypeDecl {
+        name: "Oversized".into(),
+        params: vec![],
+        error: false,
+        alias: None,
+        constructors: vec![
+            tagged_ctor("Empty", vec![]),
+            tagged_ctor("VeryBig", vec![str_ty; 9]),
+        ],
+        foreign_forms: vec![],
+    };
+
     let mut decls = TypeDecls::new();
     decls.insert(("App", "Shape"), own_decl(&shape_decl));
     decls.insert(("App", "Huge"), own_decl(&huge_decl));
+    decls.insert(("App", "Oversized"), own_decl(&oversized_decl));
 
     let shape = AdtShape::of(&lang, &decls, Some(&named_ir("App", "Shape", vec![])))
         .expect("Shape eligible");
@@ -433,10 +447,14 @@ fn adt_shape_slot_pooling_and_ineligible_shapes() {
         ]
     );
     assert!(!shape.is_go_comparable());
-    assert_eq!(
-        AdtShape::of(&lang, &decls, Some(&named_ir("App", "Huge", vec![]))),
-        None
-    );
+    let huge = AdtShape::of(&lang, &decls, Some(&named_ir("App", "Huge", vec![])))
+        .expect("72B Huge fits <= 128B by-value budget");
+    assert_eq!(huge.go_type(), "A_App__Huge");
+    assert!(!huge.is_pointer());
+    let oversized = AdtShape::of(&lang, &decls, Some(&named_ir("App", "Oversized", vec![])))
+        .expect("Oversized > 128B promotes to PtrTagged");
+    assert_eq!(oversized.go_type(), "*AR_App__Oversized");
+    assert!(oversized.is_pointer());
 }
 
 #[test]
@@ -463,6 +481,7 @@ fn concrete_result_and_record_substitution_invariance() {
             decl: &result_decl,
             own: false,
             package: Some("core"),
+            native_repr: false,
         },
     );
 
@@ -496,39 +515,6 @@ fn concrete_result_and_record_substitution_invariance() {
         record_shape.fields,
         vec![("r".into(), RecordSlot::Adt(adt))]
     );
-}
-
-#[test]
-fn adt_show_strips_flattened_submodule_prefix() {
-    let items = [lang_type(Lang::Int, "Int")];
-    let lang = Known::of(&items);
-    let int_ty = named_ir("Prelude", "Int", vec![]);
-    let pair_decl = TypeDecl {
-        name: "Points$Pair".into(),
-        params: vec![],
-        error: false,
-        alias: None,
-        constructors: vec![tagged_ctor("Points$Pair", vec![int_ty.clone(), int_ty])],
-        foreign_forms: vec![],
-    };
-    let mut decls = TypeDecls::new();
-    decls.insert(("App", "Points$Pair"), own_decl(&pair_decl));
-    let shape = AdtShape::of(&lang, &decls, Some(&named_ir("App", "Points$Pair", vec![])))
-        .expect("Points$Pair eligible");
-    let mut shapes = BTreeMap::new();
-    shapes.insert(shape, super::adt::AdtOps::SHOW);
-    let emitted = super::adt_emit::file(
-        &shapes,
-        &super::own::Records::new(),
-        &super::own::CtorFields::new(),
-    );
-    assert!(
-        emitted.contains("func Show_A_App__Points_x24_Pair("),
-        "{emitted}"
-    );
-    assert!(emitted.contains("return \"Pair\" + \" \" +"), "{emitted}");
-    assert!(!emitted.contains("return \"Points$Pair\""), "{emitted}");
-    assert!(!emitted.contains("\"math/big\""), "{emitted}");
 }
 
 #[test]

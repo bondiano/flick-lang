@@ -1,6 +1,7 @@
 use super::*;
 use crate::iface::{read, write};
 use crate::types::Ownership;
+use crate::types::ParamName;
 use crate::types::{Atom, Elem};
 
 #[test]
@@ -225,6 +226,7 @@ fn nominal_row_source(owner: &str) -> Interface {
         at: None,
         via: Vec::new(),
         scheme: Some(Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(Type::con("Prelude", "Unit")),
             effects: Some(Box::new(Effects::new(
                 Type::Row(Row::closed(vec![(

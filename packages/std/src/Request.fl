@@ -26,31 +26,31 @@ foreign pure request from "flick:Request" "flickRequest"
 
 /// Runs `request` through `resolver`: the requests run at the same time
 /// (`parallel_all`, fibers) are batched into one call of the resolver.
-run : RequestResolver p e a -> Request p e a ->{Async; e} a
+run : RequestResolver p e a -> Request p e a ->{IO, Async; e} a
 foreign effect run from "flick:Request" "flickRun"
   arity 1
 
 /// Completes `entry` as `exit` ended.
-complete : Exit e a -> Entry p e a ->{} Unit
+complete : Exit e a -> Entry p e a ->{State} Unit
 foreign effect complete from "flick:Request" "flickComplete"
   arity 1
 
 /// Completes `entry` with how `task` ends.
-complete_effect : Eff r e a -> Entry p e a ->{r} Unit
+complete_effect : Eff r e a -> Entry p e a ->{State | r} Unit
 foreign effect complete_effect from "flick:Request" "completeEffect"
   arity 1
 
 /// Completes `entry` with the value.
-succeed : a -> Entry p e a ->{} Unit
+succeed : a -> Entry p e a ->{State} Unit
 foreign effect succeed from "flick:Request" "succeed"
   arity 1
 
 /// Fails `entry` with the error.
-fail : Errors e -> Entry p e a ->{} Unit
+fail : Errors e -> Entry p e a ->{State} Unit
 foreign effect fail from "flick:Request" "fail"
   arity 1
 
 /// Fails `entry` as `failure` failed, defects included.
-fail_cause : Failure e -> Entry p e a ->{} Unit
+fail_cause : Failure e -> Entry p e a ->{State} Unit
 foreign effect fail_cause from "flick:Request" "flickFailCause"
   arity 1

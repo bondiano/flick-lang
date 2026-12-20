@@ -82,8 +82,10 @@ flickFrameParent CauseFrameParent
 [flick:rt]
 failureRawCause FailureRawCause
 failureInspect *FailureInspect
+failureInspectPure FailureInspectPure
 failureRethrow *FailureRethrow
 rawCauseInspect *RawCauseInspect
+rawCauseInspectPure RawCauseInspectPure
 describeReport DescribeReport
 
 [flick:BigInt]

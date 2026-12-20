@@ -12,7 +12,7 @@ use super::{Ide, locals, tree};
 use crate::diagnostics::Edit;
 use crate::iface::{Export, Interface, Namespace};
 use crate::project::Analyzed;
-use crate::resolve::declarations;
+use crate::resolve::{declarations, import_entries};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -181,8 +181,11 @@ impl Ide<'_> {
         }
         let mut items = if dotted {
             self.after_dot(file, offset)
-        } else if let Some(items) =
-            (self.update_fields(file, offset)).or_else(|| self.placeholder_names(file, offset))
+        } else if let Some(items) = self
+            .import_group_modules(file, offset)
+            .or_else(|| self.update_fields(file, offset))
+            .or_else(|| self.record_literal_fields(file, offset))
+            .or_else(|| self.placeholder_names(file, offset))
         {
             items
         } else {
@@ -257,23 +260,24 @@ impl Ide<'_> {
             );
         }
         for import in m.tree.nodes().filter(|n| n.kind == K::ImportDecl) {
-            let Some(path) = import.nodes().find(|n| n.kind == K::ModulePath) else {
-                continue;
-            };
-            let module: String = path.text(text).split_whitespace().collect();
-            let Some(interface) = self.completion_interface(&module, m) else {
-                continue;
-            };
-            // `import Conduit.Server.Session as Auth` is `Auth` here
-            let name = tree::name_of(import, K::Con, text)
-                .unwrap_or_else(|| module.rsplit('.').next().unwrap_or(&module));
-            add(IMPORTED, item(name, CompletionKind::Module, None), None);
-            // the modules it exposes as `module M`, reached as `M` here too
-            for path in &interface.qualifiers {
-                add(IMPORTED, item(path, CompletionKind::Module, None), None);
-            }
-            for e in exposed(import, interface, text) {
-                add(IMPORTED, completion(e), e.scheme.as_ref());
+            for entry in import_entries(import, text) {
+                let Some(interface) = self.completion_interface(&entry.module, m) else {
+                    continue;
+                };
+                // `import Conduit.Server.Session as Auth` is `Auth` here;
+                // `import Conduit.Server.{Accounts}` binds `Accounts`.
+                let name = entry
+                    .alias
+                    .as_deref()
+                    .unwrap_or_else(|| entry.module.rsplit('.').next().unwrap_or(&entry.module));
+                add(IMPORTED, item(name, CompletionKind::Module, None), None);
+                // the modules it exposes as `module M`, reached as `M` here too
+                for path in &interface.qualifiers {
+                    add(IMPORTED, item(path, CompletionKind::Module, None), None);
+                }
+                for e in exposed(entry.owner(), interface, text) {
+                    add(IMPORTED, completion(e), e.scheme.as_ref());
+                }
             }
         }
         for (c, ty) in self.implicit_completions(m) {
@@ -371,6 +375,7 @@ impl Ide<'_> {
         // the record a step of a path reads, or a bare `.` that starts an
         // accessor, whose place expects a function of a record
         let receiver = (self.placeholder_receiver(file, offset))
+            .or_else(|| self.update_path_receiver(file, offset))
             .or_else(|| self.receiver_at_dot(m, offset))
             .or_else(|| {
                 let ty = m
@@ -392,10 +397,17 @@ impl Ide<'_> {
             return Vec::new();
         };
         let mut fields = Vec::new();
-        self.record_fields(file, &ty, &mut fields, 0);
+        self.record_fields_info(file, &ty, &mut fields, 0);
         fields
             .into_iter()
-            .map(|(label, t)| item(&label, CompletionKind::Field, Some(show_type(&t))))
+            .map(|(label, t, optional)| {
+                let detail = if optional {
+                    format!("{} (optional)", show_type(&t))
+                } else {
+                    show_type(&t)
+                };
+                item(&label, CompletionKind::Field, Some(detail))
+            })
             .collect()
     }
 }

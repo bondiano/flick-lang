@@ -1,0 +1,4 @@
+module App.Domain.Accounts exposing (id)
+
+id : Int
+let id = 1

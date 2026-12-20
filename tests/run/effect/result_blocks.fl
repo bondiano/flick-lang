@@ -14,7 +14,7 @@ type error Timeout = Timeout
   deriving Eq, Show
 
 service Clock =
-  now : Unit ->{} Int
+  now : Unit -> Int
 
 type ShadowRes e a = Ok a | Err e
 
@@ -45,7 +45,7 @@ let capture f = result { f () }
 rethrow : Int ->{; NotFound} Int
 let rethrow n = result { if n < 0 then Fail.fail (NotFound n) else n * 2 }?
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   // R01: eager single evaluation with Ref and let mut
   let count = Ref.make 0

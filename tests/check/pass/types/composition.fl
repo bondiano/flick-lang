@@ -2,7 +2,7 @@
 // the rows of the calls it makes, and pure operands give a pure function.
 module App.Composition exposing (..)
 
-say_n : Int ->{} Int
+say_n : Int ->{IO} Int
 foreign say_n from "./io.js" "sayN"
 
 inc : Int -> Int
@@ -46,11 +46,11 @@ let generic f g = f >> g
 unknown : Int -> Int
 let unknown n = (fun f g -> (f >> g) n) inc inc
 
-logged : Int ->{} Int
+logged : Int ->{IO} Int
 let logged = say_n >> inc
 
-run : Int ->{} Int
+run : Int ->{IO} Int
 let run n = (say_n >> inc >> say_n) n
 
-later : List Int ->{} List (Int ->{} Int)
+later : List Int -> List (Int ->{IO} Int)
 let later xs = List.map (fun _ -> say_n << inc) xs

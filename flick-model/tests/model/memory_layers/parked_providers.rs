@@ -31,8 +31,7 @@ fn nested_constant_provider(callback: u32, text: &str) -> Function {
             bind(
                 5,
                 Operation::Record {
-                    fields: vec![("value".into(), 4)],
-                },
+                    fields: vec![("value".into(), 4)], rep: ValueRep::Cell },
             ),
             intrinsic(6, Intrinsic::LayerSucceed, &[3, 5]),
             captured(7, callback, &[2]),
@@ -416,8 +415,7 @@ fn provider_language_die() -> Program {
                 bind(
                     2,
                     Operation::Record {
-                        fields: vec![("bad".into(), 1)],
-                    },
+                        fields: vec![("bad".into(), 1)], rep: ValueRep::Cell },
                 ),
                 intrinsic(3, Intrinsic::LayerSucceed, &[0, 2]),
                 closure(4, 1),

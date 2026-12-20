@@ -127,16 +127,17 @@ impl SessionProgram {
         let incoming_globals = mem::take(&mut incoming_clean.globals);
         let explicit_owners = infer_owners_from(&incoming_clean, &incoming_globals);
         let id_map = self.load_with_owners(&incoming_clean, Some(&explicit_owners));
-        let added_codes: Vec<CodeId> = id_map.values().copied().collect();
 
         // Stage any newly introduced helper or dictionary globals not yet in this session.
         let mut added_globals = Vec::new();
+        let mut installed = Vec::new();
         for global in &incoming_globals {
             if !self.has_global(&global.name) {
                 let mapped_init = id_map
                     .get(&global.initializer)
                     .copied()
                     .unwrap_or(global.initializer);
+                installed.push(mapped_init);
                 self.push_temp_global(Global {
                     name: global.name.clone(),
                     initializer: mapped_init,
@@ -155,6 +156,7 @@ impl SessionProgram {
                 .ok_or_else(|| HotSwapError::UnknownBinding(target.clone()))?;
             let mapped_init = id_map.get(&old_init).copied().unwrap_or(old_init);
             new_initializers.insert(target.clone(), mapped_init);
+            installed.push(mapped_init);
             let temp_name = Name::new(
                 "$hotswap_stage",
                 &format!("init_{idx}_{}_{}", target.module, target.name),
@@ -165,6 +167,14 @@ impl SessionProgram {
             });
             temp_globals.push(temp_name);
         }
+
+        // The rest of the incoming program belongs to bindings the session
+        // already runs under older ids: no global would ever reach it (#2263).
+        let reachable = self.code_closure(installed);
+        let (added_codes, unreachable): (Vec<CodeId>, Vec<CodeId>) = id_map
+            .into_values()
+            .partition(|code| reachable.contains(code));
+        self.remove_added_codes(&unreachable);
 
         let staged = StagedProgramSwap {
             added_codes,
@@ -390,23 +400,26 @@ impl SessionProgram {
 
     fn retire_code_ids(&mut self, retired: Vec<(String, CodeId)>) {
         for (module, root_code) in retired {
-            let mut visited = BTreeSet::new();
-            let mut work = vec![root_code];
-            while let Some(code) = work.pop() {
-                if !visited.insert(code) {
-                    continue;
-                }
-                if let Some(func) = self.program.functions.get(&code) {
-                    let mut refs = BTreeSet::new();
-                    collect_block_codes(&func.body, &mut refs);
-                    work.extend(refs);
-                }
-            }
-            self.retired_codes
-                .entry(module)
-                .or_default()
-                .extend(visited);
+            let codes = self.code_closure([root_code]);
+            self.retired_codes.entry(module).or_default().extend(codes);
         }
+    }
+
+    /// `roots` and every code their bodies create or call, transitively.
+    fn code_closure(&self, roots: impl IntoIterator<Item = CodeId>) -> BTreeSet<CodeId> {
+        let mut visited = BTreeSet::new();
+        let mut work: Vec<CodeId> = roots.into_iter().collect();
+        while let Some(code) = work.pop() {
+            if !visited.insert(code) {
+                continue;
+            }
+            if let Some(func) = self.program.functions.get(&code) {
+                let mut refs = BTreeSet::new();
+                collect_block_codes(&func.body, &mut refs);
+                work.extend(refs);
+            }
+        }
+        visited
     }
 }
 

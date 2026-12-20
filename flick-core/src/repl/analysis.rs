@@ -162,6 +162,7 @@ pub(super) fn inspect_handler(
         param,
         effects: out_eff,
         result,
+        ..
     } = strip_wrappers(ty)
     else {
         return None;

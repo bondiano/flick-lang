@@ -27,37 +27,37 @@ let keep_exit x = { run = fun () -> ignore x }
 keep : Errors e -> (Unit -> Unit)
 let keep x = fun () -> ignore x
 
-hide : File s ->{} (Unit -> Unit)
+hide : File s -> { run : Unit -> Unit }
 let hide file =
   try Fail.fail (Wrapped file) with
-  | err -> keep err
+  | err -> { run = keep err }
 
 // the closure `hide` returns holds the file and runs nothing of it
 leak : Path ->{FileSystem; OpenError} (Unit -> Unit)
 let leak path = scope {
   let file = FileSystem.open_scoped path
-  hide file
+  (hide file).run
 }
 
 // a local without a signature: the row of what it closes over is not known
 // when its qualifier is inferred, and counts once it is
-leak_local : File s ->{} { run : Unit -> Unit }
+leak_local : File s -> { run : Unit -> Unit }
 let leak_local file =
-  let k = { keep = fun y -> fun () -> ignore (Exit.fail y) }
+  let k = { keep = fun y -> { run = fun () -> ignore (Exit.fail y) } }
   try Fail.fail (Wrapped file) with
-  | err -> { run = k.keep err }
+  | err -> k.keep err
 
 // a local generalized over the row its stage holds
-leak_generic : File s ->{} { run : Unit -> Unit }
+leak_generic : File s -> { run : Unit -> Unit }
 let leak_generic file =
-  let k = { keep = keep }
+  let k = { keep }
   try Fail.fail (Wrapped file) with
   | err -> { run = k.keep err }
 
 // the errors `err` stands for are `e` and a row not known yet, with no error
 // in it: still a row of errors, not a capture row whose unknown tail would
 // take the region of what the cell is set to
-leak_cell : File s -> (Unit ->{; e} Unit) ->{} Unit
+leak_cell : File s -> (Unit ->{; e} Unit) ->{State} Unit
 let leak_cell file act =
   try act () with
   | err ->

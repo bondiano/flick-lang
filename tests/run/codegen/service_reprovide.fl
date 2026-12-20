@@ -7,10 +7,10 @@ import Host
 import Platform
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 effect Throw =
-  abort throw : forall a. String ->{} a
+  abort throw : forall a. String -> a
 
 named : String -> Greeter.Impl
 let named who = { greet = (who ++ " greets " ++ _) }

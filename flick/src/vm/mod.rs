@@ -5,13 +5,19 @@ mod binary;
 #[cfg(feature = "vm")]
 mod build;
 pub(crate) mod check;
+#[cfg(feature = "vm")]
+pub(crate) mod code;
 mod descriptor;
 #[cfg(feature = "vm")]
 mod extensions;
 #[cfg(feature = "vm")]
+mod literal;
+#[cfg(feature = "vm")]
 pub(crate) mod lower;
 #[cfg(feature = "vm")]
 mod pin;
+#[cfg(feature = "vm")]
+mod remote;
 #[cfg(feature = "vm")]
 mod run;
 #[cfg(feature = "vm")]
@@ -48,6 +54,8 @@ use flick_vm::runtime::{Distribution, Runtime};
 #[cfg(feature = "vm")]
 pub(crate) use binary::{RuntimeBinary, cache_identity, prepare_build};
 pub(crate) use descriptor::descriptor;
+#[cfg(feature = "vm")]
+pub(crate) use remote::configure as configure_remote_store;
 
 use crate::args::{GlobalArguments, RunArguments, TestArguments};
 use crate::backends::options;

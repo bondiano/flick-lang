@@ -180,8 +180,7 @@ fn die_retires_scope_and_provider_during_unwind_before_final_cleanup() {
                         bind(
                             4,
                             Operation::Record {
-                                fields: vec![("value".into(), 3)],
-                            },
+                                fields: vec![("value".into(), 3)], rep: ValueRep::Cell },
                         ),
                         intrinsic(5, Intrinsic::LayerSucceed, vec![2, 4]),
                         closure(6, 2),

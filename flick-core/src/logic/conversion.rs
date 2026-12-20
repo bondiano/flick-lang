@@ -181,9 +181,14 @@ fn both_data(a: &Type, b: &Type) -> bool {
     let other = |t: &Type| {
         t.contains(&mut |p| match p {
             Type::Index(i) => matches!(**i, Index::Apply { .. }),
-            Type::Con { .. } => [Lang::Errors, Lang::ServiceImpl, Lang::Field]
-                .iter()
-                .any(|&l| p.is_lang(l)),
+            Type::Con { .. } => [
+                Lang::Errors,
+                Lang::ServiceImpl,
+                Lang::ServiceImplIn,
+                Lang::Field,
+            ]
+            .iter()
+            .any(|&l| p.is_lang(l)),
             Type::Fun { effects, .. } => effects.is_some(),
             Type::App { .. }
             | Type::Tuple(_)

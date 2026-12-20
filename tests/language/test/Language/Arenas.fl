@@ -14,21 +14,21 @@ type error FailE = FailE String
   deriving Show
 
 service TagA =
-  tag_a : Unit ->{} String
+  tag_a : Unit -> String
 
 service TagB =
-  tag_b : Unit ->{} String
+  tag_b : Unit -> String
 
 effect Ask =
-  ask : Unit ->{} Int
+  ask : Unit -> Int
 
 effect Escape =
-  abort escape : forall a. String ->{} a
+  abort escape : forall a. String -> a
 
 /// Lines in the order they were noted.
 type alias Log = Ref (List String)
 
-note : Log -> String ->{} Unit
+note : Log -> String ->{State} Unit
 let note log text = Ref.set log (Ref.get log ++ [text])
 
 nap : Float ->{Async} Unit
@@ -37,7 +37,7 @@ let nap millis =
   | Ok d -> Effect.sleep d
   | Err _ -> ()
 
-alloc_into_outer : Log -> String -> Unit ->{Scope s} Arena.Value s String
+alloc_into_outer : Log -> String -> Unit ->{State, Scope s} Arena.Value s String
 let alloc_into_outer log label () =
   let a = Arena.make ()
   let v = Arena.alloc a label

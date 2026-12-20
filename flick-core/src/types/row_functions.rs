@@ -183,8 +183,11 @@ impl Checker<'_> {
         let count = u32::try_from(row.entries.len().saturating_add(1)).unwrap_or(u32::MAX);
         fuel.charge_nodes(count)?;
         let mut entries = Vec::with_capacity(row.entries.len());
+        let mut optional = Vec::new();
         let mut origins = HashMap::new();
+        let src_optional = row.optional.as_deref().map_or(&[][..], Vec::as_slice);
         for (label, field) in row.entries {
+            let was_opt = src_optional.binary_search_by(|l| l.cmp(&label)).is_ok();
             let argument = if op == Lang::RowMapTypes {
                 field.clone()
             } else {
@@ -194,6 +197,9 @@ impl Checker<'_> {
             match op {
                 Lang::RowMapTypes => entries.push((label, changed)),
                 Lang::RowFilterKeys if changed.is_lang(Lang::RowYes) => {
+                    if was_opt {
+                        optional.push(label.clone());
+                    }
                     entries.push((label, field));
                 }
                 Lang::RowFilterKeys if changed.is_lang(Lang::RowNo) => {}
@@ -209,12 +215,22 @@ impl Checker<'_> {
                             "fields `{first}` and `{label}` both rename to {name:?}"
                         )));
                     }
-                    entries.push((Elem::Named(name), field));
+                    let renamed = Elem::Named(name);
+                    if was_opt {
+                        optional.push(renamed.clone());
+                    }
+                    entries.push((renamed, field));
                 }
                 _ => return Err(stuck(fuel, changed)),
             }
         }
-        Ok(Some(Type::Record(Row::closed(entries))))
+        Row::sort_entries(&mut entries);
+        Ok(Some(Type::Record(Row {
+            entries,
+            tail: None,
+            optional: Row::box_optional(optional),
+            ..Row::default()
+        })))
     }
 
     /// Keep a nominal type opaque, and propagate any enclosing capture bound

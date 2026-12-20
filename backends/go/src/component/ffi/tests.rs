@@ -240,21 +240,21 @@ nullable = true
     );
     assert_eq!(
         status_of("Lookup"),
-        (Status::Supported, "String ->{} Option String")
+        (Status::Supported, "String ->{IO} Option String")
     );
     assert_eq!(
         status_of("MaybePtr"),
-        (Status::Supported, "Option Int ->{} Option Int")
+        (Status::Supported, "Option Int ->{IO} Option Int")
     );
     assert_eq!(
         status_of("NewCounter"),
-        (Status::Supported, "Int ->{} Counter")
+        (Status::Supported, "Int ->{IO} Counter")
     );
     assert_eq!(
         status_of("Counter.Add"),
-        (Status::Supported, "Counter -> Int ->{} Int")
+        (Status::Supported, "Counter -> Int ->{IO} Int")
     );
-    assert_eq!(status_of("Sum"), (Status::Supported, "List Int ->{} Int"));
+    assert_eq!(status_of("Sum"), (Status::Supported, "List Int ->{IO} Int"));
     assert_eq!(status_of("Pi"), (Status::Supported, "Float"));
 
     assert_eq!(status_of("GenericId").0, Status::Unsupported);
@@ -334,9 +334,9 @@ convert = "Int"
         "Ffi.Fix.Generated",
     );
     assert_eq!(generated.entries[0].export, "NewCounter");
-    assert_eq!(generated.entries[0].detail, "Int ->{} Int");
+    assert_eq!(generated.entries[0].detail, "Int ->{IO} Int");
     assert_eq!(generated.entries[1].export, "Counter.Add");
-    assert_eq!(generated.entries[1].detail, "Int -> Int ->{} Int");
+    assert_eq!(generated.entries[1].detail, "Int -> Int ->{IO} Int");
     assert!(!generated.text.contains("type Counter"));
 }
 
@@ -359,12 +359,12 @@ foreign fetch from "example.com/flicktest/fix" "Fetch"
   arity 1
   reviewed "example.com/flicktest/fix@v1.0.0 sha256:stale"
 
-counter_add : Counter -> Int ->{} Int
+counter_add : Counter -> Int ->{IO} Int
 foreign counter_add from "example.com/flicktest/fix" "Counter.Add"
   arity 2
   reviewed "example.com/flicktest/fix@v1.0.0 sha256:cadd1"
 
-gone : Unit ->{} Unit
+gone : Unit ->{IO} Unit
 foreign gone from "example.com/flicktest/fix" "Removed"
   arity 0
   reviewed "example.com/flicktest/fix@v1.0.0 sha256:old"

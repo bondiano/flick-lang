@@ -2,7 +2,7 @@
 // errors, runs at once instead of building an Effect. Its operations read
 // the services of the context set around it: by `syncIn` where the runtime
 // calls it (a render, a derived atom), by `sync` inside a fiber.
-import { Context, Effect } from "effect";
+import { Cause, Context, Effect, Exit } from "effect";
 
 import { type Seq, seq } from "@flick-lang/runtime/core/seq";
 import { implementation } from "./effects.ts";
@@ -43,10 +43,16 @@ export const syncExport = (f: unknown, stages: number): unknown => {
   return typeof f === "function" && f.length === 0 ? (...[arg]: [unknown?]) => stage(arg) : stage;
 };
 
-/** A runtime call in a Sync stage: runs at once with the context's services. */
-export const runIn = <A>(effect: Effect.Effect<A, unknown, unknown>): A =>
+/** A runtime call in a Sync/Pure stage: runs at once with the context's services. */
+export const runIn = <A>(effect: Effect.Effect<A, unknown, unknown>): A => {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the checker allows only the stage's services
-  Effect.runSyncWith(current)(effect as Effect.Effect<A>);
+  const exit = Effect.runSyncExitWith(current)(effect as Effect.Effect<A>);
+  if (Exit.isSuccess(exit)) return exit.value;
+  const reasons = exit.cause.reasons;
+  const first = reasons[0];
+  if (reasons.length === 1 && first !== undefined && Cause.isDieReason(first)) throw first.defect;
+  throw Cause.squash(exit.cause);
+};
 
 /**
  * Marks an implementation of a Sync service written in JS: its operations

@@ -150,22 +150,22 @@ fn short_circuit_and_pipe_argument_order_follow_source_execution() {
 
 import Host
 
-function : Unit ->{} (Int -> Int)
+function : Unit ->{IO} (Int -> Int)
 let function () =
   Host.raw_stdout_line "function"
   fun value -> value + 1
 
-argument : Unit ->{} Int
+argument : Unit ->{IO} Int
 let argument () =
   Host.raw_stdout_line "argument"
   1
 
-unexpected : Unit ->{} Bool
+unexpected : Unit ->{IO} Bool
 let unexpected () =
   Host.raw_stdout_line "unexpected"
   true
 
-answer : Unit ->{} Unit
+answer : Unit ->{IO} Unit
 let answer () =
   let skipped_and = false && unexpected ()
   let skipped_or = true || unexpected ()
@@ -214,13 +214,13 @@ fn tasks_are_lazy_replayable_owned_values_not_callable_closures() {
 
 import Host
 
-make : String -> Eff {} none String
+make : String -> Eff {IO} none String
 let make prefix = task {
   Host.raw_stdout_line prefix
   prefix ++ "!"
 }
 
-answer : Unit ->{} String
+answer : Unit ->{IO} String
 let answer () =
   let job = make "body"
   Host.raw_stdout_line "built"
@@ -248,10 +248,10 @@ fn root_cell_arena_breaks_closure_cycles_without_a_collector() {
 import Ref
 import Host
 
-nop : Unit ->{} Unit
+nop : Unit -> Unit
 let nop () = ()
 
-main : Unit ->{} Unit
+main : Unit ->{IO} Unit
 let main () =
   let left = Ref.make nop
   let right = Ref.make nop
@@ -281,14 +281,14 @@ fn task_mains_keep_one_execution_arena_across_function_and_await_stages() {
         r#"module App exposing (main)
 
 import Host
-main : Eff {} none Unit
+main : Eff {IO} none Unit
 let main = task { Host.raw_stdout_line "task main" }
 "#,
         r#"module App exposing (main)
 
 import Ref
 import Host
-main : Unit ->{} Eff {} none Unit
+main : Unit ->{Alloc} Eff {IO} none Unit
 let main () =
   let cell = Ref.make "task main"
   task { Host.raw_stdout_line (Ref.get cell) }
@@ -310,7 +310,7 @@ let main () =
 fn ref_modify_keeps_result_before_new_contents_and_retains_shared_values() {
     let text = r#"module App exposing (answer)
 import Ref
-answer : Unit ->{} String
+answer : Unit ->{State} String
 let answer () =
   let cell = Ref.make "old"
   let before = Ref.get cell
@@ -339,7 +339,7 @@ import Ref
 replace : String -> (String, String) -> (String, String)
 let replace next (left, right) = (next, right)
 
-answer : Unit ->{} String
+answer : Unit ->{State} String
 let answer () =
   let cell = Ref.make ("old", "shared")
   let changed = replace "new" (Ref.get cell)
@@ -365,7 +365,7 @@ let answer () =
 fn ref_same_and_existing_get_and_set_wrapper_preserve_identity_and_snapshot() {
     let text = r#"module App exposing (answer)
 import Ref
-answer : Unit ->{} String
+answer : Unit ->{State} String
 let answer () =
   let left = Ref.make "old"
   let right = Ref.make "other"
@@ -398,7 +398,7 @@ import Arena
 replace : String -> (String, String) -> (String, String)
 let replace next (left, right) = (next, right)
 
-answer : Unit ->{} String
+answer : Unit ->{State} String
 let answer () = scope {
   let arena = Arena.make ()
   let view = Arena.alloc arena ("old", "shared")
@@ -427,7 +427,7 @@ fn source_acquisition_uses_the_selected_outer_owner() {
     let text = r#"module App exposing (answer)
 import Arena
 
-answer : Unit ->{} String
+answer : Unit ->{State} String
 let answer () = scope outer {
   acquire : Unit ->{Scope outer} Arena.Arena outer
   let acquire () = Arena.make ()

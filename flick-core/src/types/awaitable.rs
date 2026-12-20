@@ -98,11 +98,15 @@ impl Checker<'_> {
         };
         let key = node.range();
         self.record_await_worker(key, &dict, result);
-        if self.lazy_local(operand) {
+        let services = if self.lazy_local(operand) {
             self.typing.read_lazy.insert(key);
-        }
+            self.lazy_parts(&input)
+                .map_or_else(|| services.clone(), |(r, _, _)| r)
+        } else {
+            services.clone()
+        };
         self.record_dict(span, 0, dict);
-        self.await_effects(ty, services.clone(), errors.clone(), span);
+        self.await_effects(ty, services, errors.clone(), span);
         result.clone()
     }
 

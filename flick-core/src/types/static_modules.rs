@@ -194,6 +194,7 @@ impl Checker<'_> {
                 ir_lookup: None,
                 #[cfg(not(target_arch = "wasm32"))]
                 module_file: self.module_file,
+                expansion: self.expansion,
                 skip_ir_types: true,
             },
         );

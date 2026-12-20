@@ -126,7 +126,7 @@ has : (Float -> Bool) -> List Float -> Bool
 let has p xs = List.any p xs
 
 /// `try (fail c) with A 0 -> …`, as its view.
-recovered : Failure {A} ->{} List String
+recovered : Failure {A} -> List String
 let recovered c =
   let ex : Exit {A} String =
     Effect.exit
@@ -159,11 +159,11 @@ let describe result =
 law : String -> Arbitrary.CheckResult e a ->{Host.Console} Unit
 let law name result = say (name ++ ": " ++ describe result)
 
-one : (List Float ->{} Bool) ->{} Arbitrary.CheckResult none (List Float)
+one : (List Float -> Bool) -> Arbitrary.CheckResult none (List Float)
 let one = Arbitrary.check checking _ atoms
 
 three :
-  (List Float -> List Float -> List Float -> Bool) ->{}
+  (List Float -> List Float -> List Float -> Bool) ->
   Arbitrary.CheckResult none (List Float, List Float, List Float)
 let three p =
   Arbitrary.check
@@ -182,7 +182,7 @@ let nap millis =
 
 /// Tells `entered` it is masked, then fails after the mask ends, by when
 /// the fiber was asked to stop.
-late : Deferred.Deferred none Unit ->{Async; A} String
+late : Deferred.Deferred none Unit ->{State, Async; A} String
 let late entered =
   Effect.uninterruptible
     (task {
@@ -192,18 +192,18 @@ let late entered =
       Fail.fail (A 1)
     })
 
-guarded : Deferred.Deferred none Unit ->{Host.Console, Async} String
+guarded : Deferred.Deferred none Unit ->{State, Host.Console, Async} String
 let guarded entered =
   try late entered with
   | A _ ->
     say "the handler ran"
     "handled"
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 /// The handler is skipped: the fiber ends with its interruption alone.
-skipped : Unit ->{Host.Console, Async} Unit
+skipped : Unit ->{State, Host.Console, Async} Unit
 let skipped () =
   let entered : Deferred.Deferred none Unit = Deferred.make ()
   let exits = scope owner {
@@ -220,7 +220,7 @@ let skipped () =
     )
     exits
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   law "⧺ keeps every reason" (one (fun xs -> view (free xs) == expected false xs))
   law "⊕ is nub of ⧺" (one (fun xs -> view (nf xs) == expected false (List.dedupe xs)))

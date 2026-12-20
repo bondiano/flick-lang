@@ -12,31 +12,34 @@ type error NotFound = NotFound UserId
 type error ConnectError = ConnectError String
 
 service Config =
-  url : Unit ->{} String
+  url : Unit -> String
 
 service Log =
-  info : String ->{} Unit
+  info : String -> Unit
 
 service Users =
   get : UserId ->{; NotFound} User
 
 service Ticker =
-  now : Unit ->{} Float
+  now : Unit -> Float
 
 service Repo a =
-  find : Float ->{} Option a
+  find : Float -> Option a
 
 users_live : Layer {Config} {ConnectError} {Users}
 foreign pure users_live from "./users.js" "usersLive"
 
-js_now : Unit ->{} Float
+js_now : Unit ->{IO} Float
 foreign js_now from "./clock.js" "now"
 
 clock_impl : Ticker.Impl
-let clock_impl = { now = js_now }
+let clock_impl = { now = fun () -> 0.0 }
 
-clock_layer : Layer none none {Ticker}
-let clock_layer = Layer.succeed Ticker clock_impl
+clock_layer : Layer {IO} none {Ticker}
+let clock_layer = Layer.succeed Ticker { now = js_now }
+
+pure_clock_layer : Layer none none {Ticker}
+let pure_clock_layer = Layer.succeed Ticker clock_impl
 
 load_name : UserId ->{Users, Log; NotFound} String
 let load_name id =
@@ -47,13 +50,13 @@ let load_name id =
 application : UserId ->{Config, Log; NotFound, ConnectError} String
 let application id = provide users_live { load_name id }
 
-timed : Unit ->{} Float
+timed : Unit ->{IO} Float
 let timed () = provide clock_layer { Ticker.now () }
 
-environment : Layer {Config} {ConnectError} {Users, Ticker}
+environment : Layer {Config, IO} {ConnectError} {Users, Ticker}
 let environment = Layer.merge users_live clock_layer
 
-replaced : Layer none none {Ticker}
+replaced : Layer {IO} none {Ticker}
 let replaced = Layer.override clock_layer clock_layer
 
 lookup : Float ->{Repo String} Option String
@@ -61,22 +64,23 @@ let lookup id = Repo.find id
 
 // an instance stays the one a variable is substituted with: under a cell,
 // and at each use of a polymorphic argument
-keep : Ref (Float ->{Repo a} Option a) -> (Float ->{Repo a} Option a) ->{} Unit
+keep : Ref (Float ->{Repo a} Option a) -> (Float ->{Repo a} Option a) ->{State} Unit
 let keep cell work = Ref.set cell work
 
-cells : Ref (Float ->{Repo Int} Option Int) -> Ref (Float ->{Repo String} Option String) ->{} Unit
+cells :
+  Ref (Float ->{Repo Int} Option Int) -> Ref (Float ->{Repo String} Option String) ->{State} Unit
 let cells ints texts =
   keep ints (Repo.find _)
   keep texts lookup
 
-found : (forall a. Float ->{Repo a} Option a) ->{} (Option Int, Option String)
+found : (forall a. Float ->{Repo a} Option a) -> (Option Int, Option String)
 let found find = (
   provide Repo ({ find = fun _ -> Some 1 }) { find 1 },
   provide Repo ({ find = fun _ -> None }) { find 2 },
 )
 
 // a method of an implementation record runs without a lookup
-read_clock : Ticker.Impl -> Unit ->{} Float
+read_clock : Ticker.Impl -> Unit -> Float
 let read_clock implementation () = implementation.now ()
 
 // service operations are not class methods: `show` needs no service

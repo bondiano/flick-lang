@@ -4,20 +4,20 @@ module Language.ClassVariance exposing (tests)
 import Language.ClassVarianceDefs exposing (..)
 import Test
 
-base_rt : Unit ->{} Int
+base_rt : Unit -> Int
 let base_rt () = 7
 
 tick_rt : Unit ->{Tick} Int
 let tick_rt () = Tick.step ()
 
-scoped_default : Unit ->{} Int
+scoped_default : Unit -> Int
 let scoped_default () = scope s {
   let b : (Box ((Unit -> Int)^{s}))^{s} = default
   match b with
   | Box r -> r.value ()
 }
 
-scoped_convert : Unit ->{} Int
+scoped_convert : Unit -> Int
 let scoped_convert () = scope s {
   f : (Unit -> Int)^{s}
   let f = convert base_rt

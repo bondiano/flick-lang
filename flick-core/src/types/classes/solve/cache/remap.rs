@@ -52,10 +52,15 @@ fn remap_row(row: &Row, skolems: &mut Vec<u32>, budget: &mut usize) -> Option<Ro
         Some(t) => Some(remap_boxed(t, skolems, budget)?),
         None => None,
     };
+    let mut optional = Vec::with_capacity(row.optional_slice().len());
+    for elem in row.optional_slice() {
+        optional.push(remap_elem(elem, skolems)?);
+    }
     Some(Row {
         entries,
         tail,
-        written: row.written,
+        optional: Row::box_optional(optional),
+        written: row.written.clone(),
     })
 }
 
@@ -94,7 +99,8 @@ fn remap_effects(e: &Effects, skolems: &mut Vec<u32>, budget: &mut usize) -> Opt
         sync: e.sync,
         direct: e.direct,
         provides,
-        written: e.written,
+        widened_from_pure: e.widened_from_pure,
+        written: e.written.clone(),
     })
 }
 
@@ -113,6 +119,7 @@ pub(super) fn remap_skolems(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usiz
             arg: remap_boxed(arg, skolems, budget)?,
         }),
         Type::Fun {
+            param_name,
             param,
             effects,
             result,
@@ -124,6 +131,7 @@ pub(super) fn remap_skolems(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usiz
             };
             let result = remap_boxed(result, skolems, budget)?;
             Some(Type::Fun {
+                param_name: param_name.clone(),
                 param,
                 effects,
                 result,

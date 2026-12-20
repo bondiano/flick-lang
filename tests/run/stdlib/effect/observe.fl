@@ -39,10 +39,10 @@ let none_loggers = []
 counter_options : Metric.CounterOptions
 let counter_options = { description = None; attributes = []; incremental = false }
 
-count_of : Metric.Counter ->{} Float
+count_of : Metric.Counter ->{IO} Float
 let count_of c = (Metric.value c).count
 
-logs : Unit ->{Host.Console} Unit
+logs : Unit ->{IO, Host.Console} Unit
 let logs () =
   Logger.with_loggers
     none_loggers
@@ -95,7 +95,7 @@ let logs () =
         })
     })
 
-spans : Unit ->{Host.Console; Cause.NoSuchElementError} Unit
+spans : Unit ->{IO, Host.Console; Cause.NoSuchElementError} Unit
 let spans () =
   let _ : Tracer.Tracer = Effect.tracer ()
   let outside =
@@ -184,7 +184,7 @@ let boom_number e =
   | Boom n -> n
 
 /// Runs `t` under every tracking wrapper, ignoring how it ends.
-tracked : Eff none {Boom} Float ->{} Unit
+tracked : Eff none {Boom} Float -> Unit
 let tracked t =
   let _ =
     Effect.exit
@@ -211,7 +211,7 @@ let tracked t =
       })
   ()
 
-metrics : Unit ->{Host.Console} Unit
+metrics : Unit ->{IO, Host.Console} Unit
 let metrics () =
   let ok : Eff none {Boom} Float = task { 2 }
   let bad : Eff none {Boom} Float = task { Fail.fail (Boom 3) }
@@ -227,7 +227,7 @@ let metrics () =
         count_of timing,
       ))
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () =
   logs ()
   try spans () with

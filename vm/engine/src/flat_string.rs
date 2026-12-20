@@ -6,6 +6,7 @@ use flick_vm_core::flat::{FlatHeap, FlatVal};
 use flick_vm_core::{AsciiState, Data, Error, StringRef, StringUnits};
 
 use super::flat_hamt_hash::{alloc_list, alloc_option_none, alloc_option_some, flat_charge};
+use super::opcode::StringReadKind;
 
 pub(super) fn eval_string_predicate_flat(
     heap: &FlatHeap,
@@ -160,17 +161,53 @@ fn eval_char_at(
     }
 }
 
-pub(super) fn string_char_code_at_unit(
+/// Resolves a bounds-checked string read (`char_code_at`, `code_point_at`,
+/// `char_at`, `at`) on `FlatHeap` without allocating any `Option` or one-unit
+/// `String` (the caller materializes a one-unit string only when `dst` is live).
+pub(super) fn string_read_raw(
     heap: &mut FlatHeap,
+    kind: StringReadKind,
+    need_value: bool,
     first: FlatVal,
     second: FlatVal,
 ) -> Result<Option<i32>, Error> {
     let index = first.as_int().ok_or(Error::ExpectedInt)?;
     let units = heap.string_units(second)?;
-    Ok(usize::try_from(index)
-        .ok()
-        .and_then(|idx| units.get(idx))
-        .map(i32::from))
+    let idx = match kind {
+        StringReadKind::At => {
+            let len = i64::try_from(units.len()).unwrap_or(i64::MAX);
+            let resolved = if index < 0 {
+                len + i64::from(index)
+            } else {
+                i64::from(index)
+            };
+            if resolved < 0 {
+                return Ok(None);
+            }
+            let Ok(i) = usize::try_from(resolved) else {
+                return Ok(None);
+            };
+            i
+        }
+        StringReadKind::CharCodeAt | StringReadKind::CodePointAt | StringReadKind::CharAt => {
+            let Ok(i) = usize::try_from(index) else {
+                return Ok(None);
+            };
+            i
+        }
+    };
+    if idx >= units.len() {
+        return Ok(None);
+    }
+    if !need_value {
+        return Ok(Some(0));
+    }
+    Ok(match kind {
+        StringReadKind::CharCodeAt | StringReadKind::CharAt | StringReadKind::At => {
+            units.get(idx).map(i32::from)
+        }
+        StringReadKind::CodePointAt => units.code_point_at(idx),
+    })
 }
 
 fn eval_char_code_at(
@@ -178,7 +215,7 @@ fn eval_char_code_at(
     first: FlatVal,
     second: FlatVal,
 ) -> Result<FlatVal, Error> {
-    let found = string_char_code_at_unit(heap, first, second)?;
+    let found = string_read_raw(heap, StringReadKind::CharCodeAt, true, first, second)?;
     option_int_flat(heap, found)
 }
 

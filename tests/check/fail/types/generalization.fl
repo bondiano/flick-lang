@@ -5,7 +5,7 @@ import Ref
 service Log =
   info : String ->{} Unit
 
-invalid : Unit ->{} String
+invalid : Unit ->{State} String
 let invalid () =
   let cell = Ref.make None
   Ref.set cell (Some 42)
@@ -32,23 +32,23 @@ let use_logged_none () =
 shared : Ref (Option a)
 let shared = Ref.make None
 
-annotated : Unit ->{} Unit
+annotated : Unit ->{State} Unit
 let annotated () =
   let cell : forall a. Ref (Option a) = Ref.make None
   Ref.set cell (Some 42)
 
-expression : Unit ->{} Unit
+expression : Unit ->{State} Unit
 let expression () =
   let cell = (Ref.make None : forall a. Ref (Option a))
   Ref.set cell (Some 42)
 
-use_poly : (forall a. Ref (Option a)) ->{} Unit
+use_poly : (forall a. Ref (Option a)) ->{State} Unit
 let use_poly cell = Ref.set cell (Some 42)
 
-argument : Unit ->{} Unit
+argument : Unit ->{State} Unit
 let argument () = use_poly (Ref.make None)
 
-counted : Unit ->{} Int
+counted : Unit ->{State} Int
 let counted () =
   let cell = Ref.make 0
   let n : Show Int => Int = Ref.modify cell (_1 + 1, _1 + 1)
@@ -58,7 +58,7 @@ let counted () =
 //~ FLICK-T008 @19:50-19:56 expected `Eff none none (Ref (Option Float))`, found `Eff
 //~ FLICK-T003 @30:11-30:16 expected `Option String`, found `Option Float`: `Float`
 //~ FLICK-T013 @33:1-33:27 `shared` is computed by a runtime call, so its value cannot
-//~ FLICK-E001 @33:14-33:27 this is a runtime call, but module initialization is pure
+//~ FLICK-E001 @33:14-33:27 this expression requires service `Alloc`, but module initialization is pure
 //~ FLICK-T013 @37:41-37:54 this is computed by a runtime call, so it cannot have the polymorphic type
 //~ FLICK-T013 @42:15-42:28 this is computed by a runtime call, so it cannot have the polymorphic type
 //~ FLICK-T013 @49:28-49:43 this is computed by a runtime call, so it cannot have the polymorphic type

@@ -113,13 +113,13 @@ fn a_while_nothing_leaves_is_a_plain_loop_over_variables_of_their_go_type() {
 }
 
 const ONCE: &str = "module App exposing (main)\n\nimport Host\nimport Platform\nimport BigInt\n\n\
-type Mark = Low | High (Int -> Int)\n\n\
+type Mark a = Low | High a\n\n\
 scale : BigInt -> BigInt\nlet scale n =\n  match n with\n  | 0n -> 10n\n  | _ -> n * 10n\n\n\
-pick : Bool -> Mark\nlet pick high = if high then High (_ + 1) else Low\n\n\
-label : Mark -> String\nlet label mark =\n  match mark with\n  | Low -> \"low\"\n  | High _ -> \"high\"\n\n\
+pick : Bool -> a -> Mark a\nlet pick high x = if high then High x else Low\n\n\
+label : Mark a -> String\nlet label mark =\n  match mark with\n  | Low -> \"low\"\n  | High _ -> \"high\"\n\n\
 missing : Bool -> a -> Option a\nlet missing ok x = if ok then Some x else None\n\n\
 main : Unit ->{Host.Console; AppError} Unit\n\
-let main () = Platform.stdout_line (label (pick false) ++ show (missing false 1) ++ BigInt.to_string (scale 2n))\n";
+let main () = Platform.stdout_line (label (pick false 1) ++ show (missing false 1) ++ BigInt.to_string (scale 2n))\n";
 
 #[test]
 fn a_bigint_literal_and_a_builtin_nullary_constructor_are_made_once() {
@@ -335,8 +335,8 @@ fn a_program_s_go_mod_requires_the_modules_of_its_packages() {
 fn what_the_target_cannot_run_yet_is_reported() {
     let errors = compile(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\
-         now : Unit ->{} Float\nforeign now from global \"Date.now\"\n\
-         main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (now ()))\n",
+         now : Unit ->{IO} Float\nforeign now from global \"Date.now\"\n\
+         main : Unit ->{IO, Host.Console} Unit\nlet main () = Platform.stdout_line (show (now ()))\n",
     );
     assert_eq!(
         errors.iter().map(|error| error.code).collect::<Vec<_>>(),
@@ -350,7 +350,7 @@ fn what_the_target_cannot_run_yet_is_reported() {
 fn unreachable_foreigns_do_not_reject_a_supported_entry() {
     let errors = compile(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\
-         now : Unit ->{} Float\nforeign now from global \"Date.now\"\n\
+         now : Unit ->{IO} Float\nforeign now from global \"Date.now\"\n\
          main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line \"hi\"\n",
     );
     assert_eq!(errors, []);

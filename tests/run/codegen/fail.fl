@@ -15,22 +15,22 @@ let gone reason = Fail.fail (Gone reason)
 both : Float ->{Fail {Gone}; Late} Int
 let both n = if n > 1 then Fail.fail (Late n) else gone "both"
 
-full : String ->{} String
+full : String -> String
 let full reason =
   try show (gone reason) with
   | Fail.fail (Gone why) -> "full " ++ why
 
-short : String ->{} String
+short : String -> String
 let short reason =
   try show (gone reason) with
   | Gone why -> "short " ++ why
 
-every : String ->{} String
+every : String -> String
 let every reason =
   try show (gone reason) with
   | Fail.fail _ -> "every"
 
-after : Unit ->{} String
+after : Unit -> String
 let after () =
   try
     let value = gone "after"

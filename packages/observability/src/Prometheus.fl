@@ -8,7 +8,7 @@ import Http.Router
 import Http.ServerResponse
 
 /// The metrics recorded so far.
-format : Unit ->{} String
+format : Unit ->{IO} String
 foreign effect format from "flick:observability/PrometheusMetrics" "prometheusFormat"
   arity 0
 
@@ -16,13 +16,13 @@ foreign effect format from "flick:observability/PrometheusMetrics" "prometheusFo
 type alias FormatOptions = { prefix : Option String; rename : Option (String -> String) }
 
 /// The metrics recorded so far, named as `options` say.
-format_with : FormatOptions -> Unit ->{} String
+format_with : FormatOptions -> Unit ->{IO} String
 foreign effect format_with from "flick:observability/PrometheusMetrics" "prometheusFormatWith"
   arity 2
 
 /// A route of `Http.Router` answering GET at `path` with the metrics, as
 /// Prometheus scrapes them.
-route : String -> Http.Router.Route r e
+route : String -> Http.Router.Route {IO | r} e
 let route path =
   Http.Router.route (Some Http.Method.GET) path (fun _ ->
     Http.ServerResponse.text (format ()) {

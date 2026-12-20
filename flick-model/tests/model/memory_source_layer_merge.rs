@@ -14,11 +14,11 @@ use flick_vm::reference::{Error, Heap, ProgramOutcome, execute_program_outcome};
 const SOURCE: &str = r#"module App.Merge exposing (answer, uncaught)
 import Arena
 service Read =
-  read : Unit ->{} String
+  read : Unit -> String
 service Other =
-  other : Unit ->{} String
+  other : Unit -> String
 service Render =
-  render : Show a => a ->{} String
+  render : Show a => a -> String
 
 type Token = Token
 instance Show Token =
@@ -27,12 +27,12 @@ instance Show Token =
 type error Gone = Gone String
 
 service Outer =
-  outer : Unit ->{} String
+  outer : Unit -> String
 
 outerImpl : Outer.Impl
 let outerImpl = { outer = fun () -> "/outer" }
 
-answer : String ->{} String
+answer : String ->{State} String
 let answer seed =
   let left = Layer.succeed Read { read = fun () -> "wrong" }
   let right = Layer.succeed Read { read = fun () -> seed }
@@ -49,7 +49,7 @@ let answer seed =
     })
     first ++ "|" ++ Layer.run graph (fun () -> Read.read () ++ Other.other ())
   }
-uncaught : String ->{; Gone} String
+uncaught : String ->{State; Gone} String
 let uncaught seed =
   let layer = Layer.succeed Read { read = fun () -> seed }
   let shared = Layer.override layer layer

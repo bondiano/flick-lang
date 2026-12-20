@@ -8,7 +8,7 @@ import Host
 import Platform
 
 effect Store a =
-  get : Unit ->{} a
+  get : Unit -> a
 
 with_store : a -> (Unit ->{Store a | r; e} b) ->{r; e} b
 let with_store value body =
@@ -18,7 +18,7 @@ let with_store value body =
 read : Unit ->{Store a} a
 let read () = Store.get ()
 
-both_ways : (forall a. Unit ->{Store a} a) ->{} (Int, String)
+both_ways : (forall a. Unit ->{Store a} a) -> (Int, String)
 let both_ways = (with_store 7 _1, with_store "seven" _1)
 
 pair :

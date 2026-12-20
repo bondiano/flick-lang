@@ -116,7 +116,9 @@ pub enum StorageOwner {
 pub enum Storage {
     Block(Name),
     Parameter(Name),
-    Borrow(Name),
+    /// A callback loan of the region named; exclusive unless its callback
+    /// only reads.
+    Borrow(Name, bool),
     Alloc(StorageOwner, Rc<[(Name, StorageFieldMode)]>),
     Load(StorageOwner, Name),
     AtomicLoad(StorageOwner, Name),
@@ -237,7 +239,7 @@ impl Const {
     pub fn arity(&self) -> usize {
         match self {
             Const::Label(_) | Const::RowField(_) | Const::RowPrimitive(_) => 0,
-            Const::Storage(Storage::Store(..) | Storage::Borrow(_))
+            Const::Storage(Storage::Store(..) | Storage::Borrow(..))
             | Const::RefSet
             | Const::LayerMerge
             | Const::SeqFlatMapSync => 2,
@@ -413,6 +415,7 @@ pub enum Pat {
     /// The fields a pattern mentions: `{ℓ₁ = p₁, …, ..}`.
     Record(Rc<[(Name, Pat)]>),
     Or(Rc<[Pat]>),
+    As(Rc<Pat>, Name),
 }
 
 impl Term {

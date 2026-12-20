@@ -22,7 +22,7 @@ use flick_core::ir::memory::{self, Block, CodeId, Exit, Function, Instruction, N
 
 use super::verify_bytecode::verify_bytecode;
 pub use super::verify_cbor::{MAX_CBOR_DEPTH, verify_cbor_budget};
-use crate::engine::{self, MAX_SPEC_FUNCTIONS};
+use crate::engine::{self, MAX_SYNTH_FUNCTIONS};
 use crate::image::{ImageError, VmImage};
 
 /// Maximum permitted raw `.fvm` container size (64 MiB).
@@ -425,7 +425,7 @@ fn verify_prepared_metadata(image: &VmImage) -> Result<(), ImageError> {
         .program
         .functions
         .len()
-        .saturating_add(MAX_SPEC_FUNCTIONS);
+        .saturating_add(MAX_SYNTH_FUNCTIONS);
     if meta.functions == 0 || meta.functions > max_prepared_functions {
         return Err(ImageError::Corrupt(
             ImageVerifyError::new(
@@ -476,4 +476,63 @@ fn verify_prepared_metadata(image: &VmImage) -> Result<(), ImageError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use flick_core::ir::Lit;
+    use flick_core::ir::memory::{
+        Block, Exit, Function, Global, Instruction, Name, Operation, Program,
+    };
+
+    use super::{ImageError, MAX_SYNTH_FUNCTIONS, verify_image};
+    use crate::image::build_static_image;
+
+    #[test]
+    fn tampered_prepared_function_count_above_shared_budget_is_rejected() {
+        let entry = Name::new("Tamper", "main");
+        let program = Program {
+            functions: BTreeMap::from([(
+                0,
+                Function {
+                    params: vec![],
+                    body: Block {
+                        instructions: vec![Instruction::Let {
+                            binding: 0,
+                            value: Operation::Literal(Lit::Int(7)),
+                        }],
+                        exit: Exit::Return(0),
+                    },
+                },
+            )]),
+            globals: vec![Global {
+                name: entry.clone(),
+                initializer: 0,
+            }],
+            op_spans: BTreeMap::new(),
+            ..Default::default()
+        };
+        let base_fns = program.functions.len();
+        let mut image =
+            build_static_image(program, Vec::new(), Some(entry), None).expect("build image");
+
+        // `verify_prepared_metadata` checks the `MAX_SYNTH_FUNCTIONS` upper bound
+        // before attempting local re-preparation.
+        image
+            .prepared
+            .as_mut()
+            .expect("prepared metadata")
+            .functions = base_fns + MAX_SYNTH_FUNCTIONS + 1;
+
+        let err = verify_image(&image).expect_err("tampered prepared count must be rejected");
+        match err {
+            ImageError::Corrupt(msg) => assert!(
+                msg.contains("prepared function count"),
+                "expected prepared function count error, got: {msg}"
+            ),
+            other => panic!("expected ImageError::Corrupt, got {other:?}"),
+        }
+    }
 }

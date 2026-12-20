@@ -17,11 +17,15 @@ use crate::syntax::patterns;
 use crate::types::lang::Lang;
 
 mod header;
+mod helpers;
 mod let_else;
 mod signatures;
 mod unsigned;
 
+use helpers::binders;
+pub(super) use helpers::pattern_names;
 pub(super) use signatures::PendingSignature;
+pub(in crate::types) use unsigned::{UnsignedBody, UnsignedMark};
 
 /// The parts of a `let`.
 pub struct LetParts<'n> {
@@ -275,19 +279,18 @@ impl Checker<'_> {
         if let Some((scheme, explicit)) = signature {
             self.local_signed_let(decl, &parts, &name, at, scheme, explicit);
         } else {
-            if parts.rec {
-                let ty = self.fresh();
-                self.push_local(&name, at, ty);
-            }
-            let ty = self.unsigned(decl, &parts, &name);
-            if parts.rec {
-                self.cx.locals.pop();
-            } else if parts.params.is_empty() && parts.header.is_some() {
-                #[cfg(not(target_arch = "wasm32"))]
-                self.typing
-                    .pending_local_schemes
-                    .push((decl.range(), ty.clone()));
-            }
+            let ty = if parts.rec {
+                self.local_unsigned_rec(decl, &parts, &name, at)
+            } else {
+                let ty = self.unsigned(decl, &parts, &name);
+                if parts.params.is_empty() && parts.header.is_some() {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.typing
+                        .pending_local_schemes
+                        .push((decl.range(), ty.clone()));
+                }
+                ty
+            };
             if parts.is_function() || matches!(ty, Type::Forall { .. }) {
                 self.record_ir_local_scheme(decl.range(), &ty);
             }
@@ -322,6 +325,7 @@ impl Checker<'_> {
             .pending_local_schemes
             .push((decl.range(), scheme.clone()));
         self.record_ir_local_scheme(decl.range(), &scheme);
+        self.note_region_binders(&scheme);
         let rec = parts.rec.then(|| {
             let rec = (!explicit).then(|| self.new_rec(name));
             self.cx.locals.push(Local {
@@ -461,35 +465,41 @@ impl Checker<'_> {
             rec.skolems.clone_from(&skolems);
         }
         let saved = mem::take(&mut self.cx.runtime);
+        let perf_mark = self.cx.performed.len();
+        let outer_at_once = mem::take(&mut self.cx.stage.storage.at_once);
+        let outer_pending_at_once = mem::take(&mut self.cx.stage.storage.pending_at_once);
         let complete = !scheme.contains(&mut |t| matches!(t, Type::Meta(_)));
         let signed = mem::replace(&mut self.gadt.signed, complete);
         if parts.params.is_empty() {
             if let Some(b) = parts.body {
                 self.check(b, &body);
             }
+            if self.cx.stage.pure.is_some() {
+                if self.cx.stage.storage.at_once {
+                    self.typing.storage_at_once.insert(decl.range());
+                } else if !self.cx.stage.storage.pending_at_once.is_empty() {
+                    let pending = mem::take(&mut self.cx.stage.storage.pending_at_once);
+                    self.typing
+                        .pending_widened_at_once
+                        .push((decl.range(), pending));
+                }
+            }
         } else {
             self.function(&parts.params, parts.body, Some(&body), decl);
         }
+        self.cx.stage.storage.at_once = outer_at_once;
+        self.cx.stage.storage.pending_at_once = outer_pending_at_once;
         self.gadt.signed = signed;
-        let runtime = mem::replace(&mut self.cx.runtime, saved);
+        let raw_runtime = mem::replace(&mut self.cx.runtime, saved);
+        let performed = self.cx.performed.split_off(perf_mark);
+        let runtime = self.has_impure_effects(&performed);
         self.classes.givens.truncate(assumed);
         self.cx.tyvars.truncate(mark);
         self.store.level -= 1;
+        if parts.params.is_empty() && self.store.level > 0 {
+            self.cx.runtime |= raw_runtime;
+            self.cx.performed.extend(performed);
+        }
         runtime
     }
-}
-
-/// The binders of a scheme's outer `forall`.
-fn binders(scheme: &Type) -> Vec<super::ty::Binder> {
-    match scheme {
-        Type::Forall { vars, body, .. } => vars.iter().cloned().chain(binders(body)).collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// The names a top-level pattern binds, a field pun among them.
-pub(super) fn pattern_names(pattern: &Node, text: &str, out: &mut Vec<String>) {
-    let mut names = Vec::new();
-    patterns::binders(pattern, &mut names);
-    out.extend(names.iter().map(|name| name.text(text).to_owned()));
 }

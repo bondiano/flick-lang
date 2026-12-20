@@ -1,0 +1,78 @@
+// Optional named parameters in function type signatures (#2278).
+module App.NamedParams exposing (..)
+
+service Log =
+  write : (message : String) -> Unit
+
+type error NotFound = NotFound String
+
+type alias LogOnly = {Log}
+
+type Eq a b =
+  | Refl : Eq a a
+
+type alias Predicate a = (item : a) -> Bool
+
+type alias Callbacks = { on_item : (value : Int) -> Unit }
+
+class Parser a =
+  parse : (input : String) -> Option a
+
+instance Parser Int =
+  let parse _ = Some 1
+
+contains : (needle : String) -> (haystack : String) -> Bool
+let contains needle haystack = needle == haystack
+
+mixed : (prefix : String) -> Int -> (suffix : String) -> String
+let mixed prefix n suffix = prefix ++ show n ++ suffix
+
+logged : (key : String) ->{Log; NotFound} String
+let logged key =
+  Log.write key
+  Fail.fail (NotFound key)
+
+with_set : (msg : String) ->LogOnly Unit
+let with_set msg = Log.write msg
+
+run_lazy : ~(action : Eff {Log} {} Int) ->{Log} Int
+let run_lazy action = await action
+
+cast : erased (proof : Eq a b) -> (value : a) -> b
+let cast proof value =
+  match proof with
+  | Refl -> value
+
+// Parameter names do not shadow or bind type variables of the same name.
+same_as_tvar : (a : Int) -> a -> (Int, a)
+let same_as_tvar n x = (n, x)
+
+// Higher-order named parameters interoperate freely with unnamed functions.
+apply_named : (mapper : (item : a) -> b) -> (items : List a) -> List b
+let apply_named mapper items = List.map mapper items
+
+apply_unnamed : ((x : Int) -> Bool) -> Predicate Int -> Int -> Bool
+let apply_unnamed f g n = f n && g n
+
+log_one : Unit ->{Log} Int
+let log_one () =
+  Log.write "hi"
+  1
+
+use_all : Unit ->{Log} Bool
+let use_all () =
+  f : Int -> Bool
+  let f = (> 0)
+  g : (n : Int) -> Bool
+  let g = (> 0)
+  let _ = apply_unnamed f g 3
+  let _ = apply_named (+ 1) [1, 2]
+  let _ = run_lazy (log_one ())
+  let _ = cast Refl 42
+  let _ = same_as_tvar 1 "ok"
+  let _ = mixed "[" 1 "]"
+  let _ : Callbacks = { on_item = fun _ -> () }
+  let parsed : Option Int = parse "1"
+  ignore parsed
+  with_set "done"
+  contains "a" "b"

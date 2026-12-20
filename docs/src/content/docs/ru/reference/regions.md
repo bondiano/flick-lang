@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: "245353f7200bfbe4"
+source_hash: "2dde5fec066a8d9c"
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -255,16 +255,16 @@ let summed () = mut {
 - `Arena.make : Unit ->{Scope s} Arena s` создаёт арену у владельца, выбранного
   компилятором для `Scope s` (не обязательно у ближайшей области `scope` или
   провайдера `provide`).
-- `Arena.alloc : Arena s -> a^c ->{} Arena.Value s (a^c)` переносит значение в
+- `Arena.alloc : Arena s -> a^c ->{Alloc} Arena.Value s (a^c)` переносит значение в
   сильный слот арены и возвращает невладеющее представление `Arena.Value s (a^c)`.
-- `Arena.get : Arena.Value s (a^c) ->{} a^c` читает обычное неизменяемое
+- `Arena.get : Arena.Value s (a^c) ->{State} a^c` читает обычное неизменяемое
   значение из слота. У возвращённого значения собственное время жизни, поэтому
   оно может пережить закрытие области.
 
 ```flick
 # import Arena
 #
-read_scoped : Unit ->{} String
+read_scoped : Unit ->{State} String
 let read_scoped () = scope {
   let arena = Arena.make ()
   let view = Arena.alloc arena "owned"
@@ -309,14 +309,14 @@ let read_scoped () = scope {
 # import Arena
 #
 # service Label =
-#   label : Unit ->{} String
+#   label : Unit -> String
 #
-alloc_in_caller : forall s. String ->{Scope s} Arena.Value s String
+alloc_in_caller : forall s. String ->{Alloc, Scope s} Arena.Value s String
 let alloc_in_caller text =
   let arena = Arena.make ()
   Arena.alloc arena text
 
-provided_arenas : Layer none none {Label} ->{} String
+provided_arenas : Layer none none {Label} ->{State} String
 let provided_arenas layer = scope {
   let outer_view = provide layer {
     alloc_in_caller (Label.label ())
@@ -349,7 +349,7 @@ let provided_arenas layer = scope {
 ```flick
 # import Arena
 #
-retain_without_use : Unit ->{} (String, Unit ->{} Unit)
+retain_without_use : Unit ->{State} (String, Unit -> Unit)
 let retain_without_use () = scope {
   let arena = Arena.make ()
   let view = Arena.alloc arena "kept"
@@ -361,7 +361,7 @@ let retain_without_use () = scope {
 # import Arena
 # import Ref
 #
-read_after_close : Unit ->{} (Unit ->{} String)
+read_after_close : Unit ->{Alloc} (Unit ->{State} String)
 let read_after_close () = scope {
   let arena = Arena.make ()
   let view = Arena.alloc arena "closed"
@@ -414,7 +414,7 @@ import Ref
 
 type Node = Node String (Ref (Option Node))
 
-break_self_cycle : Unit ->{} Bool
+break_self_cycle : Unit ->{State} Bool
 let break_self_cycle () =
   let link = Ref.make None
   let node = Node "root" link
@@ -718,7 +718,7 @@ foreign map_effect from "./list.js" "mapEffect"
 | ячейка или связывание вне области | в его типе не должно появиться упоминание региона; изменяемое хранилище и квалифицированные типы его элементов инвариантны (`FLICK-T003`), даже если границу значения иначе можно было бы расширить |
 | переменная `let mut` вне области | её тип задан там, где она объявлена; присвоенное вызываемое значение сохраняет квалификатор использования и не может использовать регион после его закрытия |
 | ошибка | данные ошибки не удерживают регион, даже если её перехватывает обработчик внутри области (`FLICK-E005`); `type error E (s : Region) = E (File s)` отклоняется при объявлении |
-| внешняя функция | её сигнатура задаёт условия удержания: то, что нужно для использования результата, указано в его квалификаторе; при `retention owner` и одном регионе в сигнатуре она получает `Fiber.Outlives` для удерживаемой строки захватов и `Fiber.Provided` с `Detached` для сервисов удерживаемой работы; при двух регионах сигнатура пишет их сама (`FLICK-F002`); `pure`-функция над типом, который достаёт до региона, — `FLICK-F009`: вызов после `scope` мог бы прочитать освобождённое, поэтому это `foreign effect` со стадией, `->{}`, если больше она ничего не делает |
+| внешняя функция | её сигнатура задаёт условия удержания: то, что нужно для использования результата, указано в его квалификаторе; при `retention owner` и одном регионе в сигнатуре она получает `Fiber.Outlives` для удерживаемой строки захватов и `Fiber.Provided` с `Detached` для сервисов удерживаемой работы; при двух регионах сигнатура пишет их сама (`FLICK-F002`); `pure`-функция над типом, который достаёт до региона, — `FLICK-F009`: вызов после `scope` мог бы прочитать освобождённое, поэтому это `foreign effect` с непустой стадией, `->{IO}`, если пользовательский сервис не нужен |
 
 ## Аренда
 
@@ -800,30 +800,30 @@ let with_use r =
 # import Resource
 #
 # type Conn
-# connect : String ->{} Conn
+# connect : String ->{IO} Conn
 # foreign effect connect from "./conn.js" "connect"
-# close : Conn^c ->{} Unit
+# close : Conn^c ->{IO} Unit
 # foreign effect close from "./conn.js" "close"
 #   retention call
-# query : Conn^c ->{} String
+# query : Conn^c ->{IO} String
 # foreign effect query from "./conn.js" "query"
 #   retention call
 #
-open_query : String ->{Scope s} (Unit ->{} String)^{s}
+open_query : String ->{IO, Scope s} (Unit ->{IO} String)^{s}
 let open_query name =
   let conn = Resource.acquire_release (task { connect name }) close
   fun () -> query conn
 
-both : Unit ->{} String
+both : Unit ->{IO} String
 let both () = scope {
-  first : Unit ->{} String
+  first : Unit ->{IO} String
   let first = open_query "a"
   first ()
 }
 ```
 
 `open_query` — тот же контракт, что
-`forall s. String ->{Scope s} (Unit ->{} String)^{s}`, а возврат `first`
+`forall s. String ->{IO, Scope s} (Unit ->{IO} String)^{s}`, а возврат `first`
 из его `scope` отклоняется (`FLICK-G002`) так же, как при записанном `^{s}`.
 
 ## Дочерние файберы

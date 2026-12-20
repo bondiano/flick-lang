@@ -1,0 +1,12 @@
+err:invalid
+err:login
+err:denied
+err:missing
+ok
+catch:login
+catch:missing
+mix:login
+mix:missing
+handled
+fell-through
+handled

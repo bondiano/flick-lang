@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use flick_core::ir::memory::{
     Block, CodeId, Exit, Function, Global, Instruction, Intrinsic, Name, Operation, Program,
+    ValueRep,
 };
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
@@ -37,6 +38,7 @@ fn rec_xy(b: u32, bx: u32, by: u32) -> Instruction {
         b,
         Operation::Record {
             fields: vec![("x".into(), bx), ("y".into(), by)],
+            rep: ValueRep::Cell,
         },
     )
 }
@@ -426,6 +428,7 @@ fn build_scope_unsafe_div_zero_program(tail_call_into_pure: bool) -> (Program, N
                         3,
                         Operation::Record {
                             fields: vec![("n".into(), 0), ("pad".into(), 2)],
+                            rep: ValueRep::Cell,
                         },
                     ),
                     bind(

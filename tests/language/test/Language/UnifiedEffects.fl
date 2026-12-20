@@ -1,0 +1,111 @@
+// Unified effects and container-aware data lifting (#2279):
+// pure local handlers (`try`, `catch`, `result`, `provide`, `await`, `scope`),
+// sealed `Alloc`/`State`/`IO` hierarchy, and `DataLift` across containers.
+module Language.UnifiedEffects exposing (tests)
+
+import List
+import Ref
+import Test
+
+type error NotFound = NotFound String
+  deriving Show
+
+service Emit =
+  emit : Int -> Int
+
+type LiftBox a = LiftBox a
+
+type LiftSink a = LiftSink (a -> Int)
+
+find : String ->{; NotFound} Int
+let find key = if key == "a" then 1 else Fail.fail (NotFound key)
+
+tests : List Test.Test
+let tests = [
+  Test.group "unified effects and data lifting" [
+    Test.test "pure try, catch, result, provide, await, and scope run purely" (fun () ->
+      let from_try =
+        try find "missing" with
+        | NotFound _ -> 10
+      let from_catch =
+        find "missing" catch
+        | NotFound _ -> 20
+      let from_result =
+        match result { find "a" } with
+        | Ok n -> n
+        | Err _ -> -1
+      let from_provide = provide (Layer.succeed Emit { emit = (* 3) }) { Emit.emit 7 }
+      let from_await = await (task { 40 + 2 })
+      let from_scope = scope { 99 }
+      Test.equal (10, 20, 1, 21, 42, 99) (
+        from_try,
+        from_catch,
+        from_result,
+        from_provide,
+        from_await,
+        from_scope,
+      )
+    ),
+    Test.effect_test
+      "stateful Layer.succeed and Alloc/State hierarchy"
+      (task {
+        let count = Ref.make 0
+        let layer =
+          Layer.succeed Emit {
+            emit = fun delta ->
+              let next = Ref.get count + delta
+              Ref.set count next
+              next
+          }
+        let total = provide layer {
+          let a = Emit.emit 3
+          let b = Emit.emit 4
+          a + b
+        }
+        Test.check (Test.equal (10, 7) (total, Ref.get count))
+      }),
+    Test.test
+      "DataLift lifts pure functions inside records, tuples, lists, Option, Box, and Sink"
+      (fun () ->
+        quiet : Int -> Int
+        let quiet = (+ 1)
+        loud : Int ->{Emit} Int
+        let loud x = Emit.emit x + 1
+        pick_rec : Bool -> { run : Int ->{Emit} Int }
+        let pick_rec b = if b then { run = quiet } else { run = loud }
+        pick_tup : Bool -> (Int ->{Emit} Int, Int)
+        let pick_tup b = if b then (quiet, 1) else (loud, 2)
+        let out = provide (Layer.succeed Emit { emit = (* 10) }) {
+          let rec_q = pick_rec true
+          let rec_l = pick_rec false
+          let (tup_q, t1) = pick_tup true
+          let (tup_l, t2) = pick_tup false
+          let fns : List (Int ->{Emit} Int) = [quiet, loud]
+          let list_out = List.map_effect (fun (f : Int ->{Emit} Int) -> f 2) fns
+          let opt_pure : Option (Int -> Int) = Some quiet
+          let opt_lifted : Option (Int ->{Emit} Int) = opt_pure
+          let opt_out =
+            match opt_lifted with
+            | Some f -> f 5
+            | None -> 0
+          let box_pure : LiftBox (Int -> Int) = LiftBox quiet
+          let LiftBox box_fn : LiftBox (Int ->{Emit} Int) = box_pure
+          let sink_eff : LiftSink (Int ->{Emit} Int) =
+            LiftSink
+              (fun (f : Int ->{Emit} Int) -> provide (Layer.succeed Emit { emit = (* 100) }) { f 3 })
+          let LiftSink run_pure : LiftSink (Int -> Int) = sink_eff
+          (
+            rec_q.run 2,
+            rec_l.run 2,
+            tup_q 2 + t1,
+            tup_l 2 + t2,
+            list_out,
+            opt_out,
+            box_fn 4,
+            run_pure quiet,
+          )
+        }
+        Test.equal (3, 21, 4, 23, [3, 21], 6, 5, 4) out
+      ),
+  ],
+]

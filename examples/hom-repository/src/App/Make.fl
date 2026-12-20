@@ -13,7 +13,7 @@ get : String ->{Repo} String
 let get key = Repo.get key
 
 // This is deferred build code. Applying Make does not acquire a connection.
-layer : Layer {Database.Db} {Driver.Boot} {Repo}
+layer : Layer {State, Database.Db} {Driver.Boot} {Repo}
 let layer =
   Layer.from_build (fun _ ->
     let connection =

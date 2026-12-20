@@ -16,6 +16,13 @@ pub enum Error {
     Leftover(Vec<(Local, usize)>),
     AggregateReuseCandidate(Local),
     UnknownCode(CodeId),
+    UnknownCStruct(u32),
+    /// An operation's C struct layout has another tag, labels or field count.
+    CStructMismatch(String),
+    InvalidCStruct {
+        index: usize,
+        reason: &'static str,
+    },
     InvalidEvidence {
         code: CodeId,
         index: usize,
@@ -81,6 +88,13 @@ impl fmt::Display for Error {
                 )
             }
             Self::UnknownCode(code) => write!(f, "unknown memory code {code}"),
+            Self::UnknownCStruct(index) => write!(f, "unknown C struct layout {index}"),
+            Self::CStructMismatch(name) => {
+                write!(f, "`{name}` does not match its C struct layout")
+            }
+            Self::InvalidCStruct { index, reason } => {
+                write!(f, "C struct layout {index}: {reason}")
+            }
             Self::InvalidEvidence {
                 code,
                 index,

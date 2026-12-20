@@ -3,9 +3,10 @@
 
 use std::mem;
 
-use super::{Checker, K, Lang, Node, Row, Span, Type, codes, is_storage_slot, slot_parts};
+use super::{Checker, Lang, Node, Row, Span, Type, codes, is_storage_slot, slot_parts};
 use crate::iface::{Entity, Namespace};
 use crate::types::env::Form;
+use crate::types::records::braced_record_entry;
 use crate::types::ty::Binder;
 
 /// The storage a reachability query counts.
@@ -37,11 +38,9 @@ impl Checker<'_> {
             let at = items
                 .iter()
                 .find(|item| {
-                    item.kind == K::RecordField
-                        && item
-                            .child_tokens()
-                            .find(|t| matches!(t.kind, K::Ident | K::Con))
-                            .is_some_and(|t| t.text(self.text) == name)
+                    item.record_field_label()
+                        .or_else(|| braced_record_entry(item).map(|(l, _)| l))
+                        .is_some_and(|t| t.text(self.text) == name)
                 })
                 .map_or(fallback, |item| self.span(item));
             self.shared_owned_field(&name, field, at);

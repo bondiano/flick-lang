@@ -16,7 +16,7 @@ import Ref
 type error MyErr = MyErr
 
 effect Stop =
-  abort stop : forall a. String ->{} a
+  abort stop : forall a. String -> a
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
@@ -45,7 +45,7 @@ abort_with_ensuring_die : Unit ->{Stop} String
 let abort_with_ensuring_die () =
   Effect.ensuring (task { Stop.stop "cleanup-abort" }) (task { Effect.die "fin-boom" })
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   // 1. Handler with both operation arms and error arms elects Die + Fail(MyErr) to ["D", "D"]
   let mixed =

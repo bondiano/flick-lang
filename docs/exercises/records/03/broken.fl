@@ -7,7 +7,7 @@ type alias Book = { title : String; pages : Int }
 
 label : Int -> String
 let label pages =
-  let book = { title = "Dune"; pages = pages }
+  let book = { title = "Dune"; pages }
   "\{book.title} (\{book.pages} page)"
 
 main : Unit ->{Host.Console} Unit

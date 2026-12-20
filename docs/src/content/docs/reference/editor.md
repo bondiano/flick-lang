@@ -19,13 +19,13 @@ on-disk version for dependent requests.
 | Request | Answer |
 | - | - |
 | diagnostics | exactly those of `flick check`, with their `FLICK-` codes, at UTF-16 positions, published when a document is opened, changed or saved; help lines follow the message, related spans (where an expected type came from) are `relatedInformation`, unused code is tagged `Unnecessary` |
-| `textDocument/hover` | source signatures and `///` documentation for public and private values, at declarations and uses; module documentation on qualifiers such as `Sql`; inferred locals and values, SQL aliases, columns and parameters, on a keyword that opens an expression (`task`, `scope`, `match`, `fun` …) the type of the whole expression, on `await` and `ignore` the type of the operand (see [keywords in the editor](../syntax/#in-the-editor)); on `\|>` and `<\|` the value after the step, on `>>` and `<<` the function the composition makes, each with what the operator does; on the `.?` of an optional step the `Option` it takes off and what a `None` there does; declarations distinguish `type error` from `service`; on a placeholder `_` or `_1` of a section or an application, its type, which parameter of its owner it is, the owner's function type and the `fun` it stands for (`(_2 - _1) : Int -> Int -> Int` is `fun a b -> b - a`); the locals a section captures and the instance its operator uses (`uses the instance Eq Color`); on the operator of an operator section, its type, the `fun` and which operand it gives (`(10 /)` gives `/` its left operand); on the `fun` or the `(` of a function `FLICK-T097` shortens, the shorter form, its rule, its safety and the tokens before and after; on the `fun` of a function it leaves long, why: a comment inside, a pattern parameter, an unread parameter or one read inside another function |
+| `textDocument/hover` | source signatures and `///` documentation for public and private values, at declarations and uses; module documentation on qualifiers such as `Sql`; inferred locals and values, SQL aliases, columns and parameters, on a keyword that opens an expression (`task`, `scope`, `match`, `fun` …) the type of the whole expression, on `await` and `ignore` the type of the operand (see [keywords in the editor](../syntax/#in-the-editor)); on `\|>` and `<\|` the value after the step, on `>>` and `<<` the function the composition makes, each with what the operator does; on the `.?` of an optional step the `Option` it takes off and what a `None` there does; declarations distinguish `type error` from `service`; on a placeholder `_` or `_1` of a section or an application, its type, which parameter of its owner it is, the owner's function type and the `fun` it stands for (`(_2 - _1) : Int -> Int -> Int` is `fun a b -> b - a`); the locals a section captures and the instance its operator uses (`uses the instance Eq Color`); on the operator of an operator section, its type, the `fun` and which operand it gives (`(10 /)` gives `/` its left operand); on the `fun` or the `(` of a function `FLICK-T097` shortens, the shorter form, its rule, its safety and the tokens before and after; on the `fun` of a function it leaves long, why: a comment inside, a pattern parameter, an unread parameter, one read inside another function, more than two parameters, numbered placeholders staying opt-in, or control flow, a record, or a compound expression |
 | `textDocument/definition` | across modules; module qualifiers lead to their module header, members to their declaration; built-ins open as real read-only `.fl` files; installed packages use their published `.fl`, else `.iface`; companions lead to their type, class methods at a known instance to that instance; a field label leads to the field of the record type alias its record is, a label of a record no alias is shown to be to each record type with its fields |
 | `textDocument/references` | every occurrence in the project and, for a name of a workspace member, in the members that depend on it by path; of a field, its declaration and each label of a record shown to be its alias (see [fields](#record-fields)); on a placeholder, the uses of its parameter in its owner, those of a nested section's own `_1` aside, which document highlights also show |
 | `textDocument/rename` | the project's own values, types, constructors, class methods, locals and fields of record type aliases ([fields](#record-fields)), in `.fl` sources only, and in the members of the workspace that depend on the project; names of built-in modules and packages and service operations have no exact mapping and are refused; a placeholder is no name and is refused, with the hint to write its section as a function first and rename the parameter |
 | `textDocument/completion` | items carry their `///` documentation and a snippet of a function's parameters, sorted locals first and, where the place expects something, [what fits it](#completion-order) before the rest; a value of a module the file does not import is offered as `Module.name` (built-ins need no import, a project module gets its `import` added); record fields after `x.` and after each `.` of an accessor `.a.b`, its label written or not, of the record its place gives (a later argument, as in `List.map .address. users`, a pipeline or an annotation), and after the `.?` of an optional step (`.address.?`, `user.?`, a bare `.?` in a pipeline) the fields of the record inside the `Option`, `?` triggering completion only there, module exports or service operations after `M.`, otherwise names in scope; SQL blocks offer tables, aliases, columns, parameters, clauses and functions; `sql table` columns offer the SQL types of the project's dialect, then the modifiers that are not written yet and do not conflict, after `as` Flick types and after `via` the codecs in scope whose type instantiates to the column's `PureCodec`, imported ones also as `Module.codec`; in a section, closed or not, the fields after `_.`, `_1.address.` or `_2.` of that parameter of the function the place expects (`users |> List.map (_.`, `List.map (_.) users`, `pairs (_1.id == _2.` offers the fields of parameter two), through `.?` steps; after `{ ..._1; ` the fields of the record not yet set; and, while writing a word that starts with `_`, the placeholders the section uses and the next index, so none is skipped |
 | `textDocument/codeAction` | quick fixes of diagnostics that carry an edit: the closest name for a misspelt one, removing unused imports and definitions, exporting one unused top-level value, importing a missing class, `_` for an unused variable, the missing arms of a `match`, a `todo` definition of a missing function, the inferred type for a type hole; for a section whose holes name no function (`FLICK-S024`), the repairs to choose from, none preferred as each changes the meaning: number two `_` as `_1`, `_2` or make them one `_1`, give a `_` beside numbered placeholders the next index or `_1`, numbers with a gap renumbered from `_1` in their order, and `identity` for a hole alone; on `FLICK-T004` it inserts the inferred signature `name : T` right above the `let`, at its indentation, with effect rows, type variables, class constraints and names qualified as the module's imports allow; a binding the checker rejected gets none |
-| `textDocument/codeAction` (refactors) | [convert a match to function clauses](#convert-a-match-to-function-clauses), add the signature of a `let` value; pattern match on a variable that is a block's result; qualify an imported name at every use, or drop a qualifier and import the name; extract the selected expression into a `let`; inline a local `let` into its uses; write `fun x -> x.a.b` as the accessor `.a.b`, when the parameter is a bare name read only as the path's root and no comment is inside, and an accessor as a function whose parameter no name in scope has, optional steps included (`fun x -> x.a.?b` and `.a.?b`); expand `.?` to `match`, the exact `match`es a rooted path with optional steps means; "read `.?label`" where the value before a step is an `Option` and "read `.label` without `.?`" where it is none, offered only as rewrites and never as fixes, since both change the type of the path; write a section or an application hole as the function it stands for, with parameters no name in scope has (`(_2 - _1)` as `fun a b -> b - a`, `(10 /)` as `fun x -> 10 / x`, `f a _ c` as `fun x -> f a x c`), the innermost one around the cursor and never unasked; the opposite direction is the quick fix of `FLICK-T097`, the same edit `flick check --fix` makes; number a section's `_` as `_1`; write `fun x -> f (g x)` or `fun x -> x |> g |> f` as `g >> f` when each step is a name applied to names and literals, so making it runs nothing; write a composition from its other end, `f >> g` as `g << f` and back; write a section and the sections in it as functions; swap the two parameters of a numbered section bound by a `let` and of every call of it (`refactor.rewrite.signature`, offered only when each use is a call with both arguments, previewed as an edit across files); bind a selected part of a section that reads no placeholder by a `let` before its statement, `(_1 * (y + 1) + _1)` reading `captured`, so it is evaluated once when the section is made, offered only for what moves without a visible difference; for a `_` no parentheses own (`FLICK-S018`), the quick fix that wraps the operations it is an operand of in parentheses, `_ + 1` as `(_ + 1)` |
+| `textDocument/codeAction` (refactors) | [convert a match to function clauses](#convert-a-match-to-function-clauses), add the signature of a `let` value; pattern match on a variable that is a block's result; qualify an imported name at every use, or drop a qualifier and import the name; extract the selected expression into a `let`; inline a local `let` into its uses; write `fun x -> x.a.b` as the accessor `.a.b`, when the parameter is a bare name read only as the path's root and no comment is inside, and an accessor as a function whose parameter no name in scope has, optional steps included (`fun x -> x.a.?b` and `.a.?b`); expand `.?` to `match`, the exact `match`es a rooted path with optional steps means; "read `.?label`" where the value before a step is an `Option` and "read `.label` without `.?`" where it is none, offered only as rewrites and never as fixes, since both change the type of the path; write a section or an application hole as the function it stands for, with parameters no name in scope has (`(_2 - _1)` as `fun a b -> b - a`, `(10 /)` as `fun x -> 10 / x`, `f a _ c` as `fun x -> f a x c`), the innermost one around the cursor and never unasked; shorten a `fun` not already reported by `FLICK-T097` to an anonymous or numbered section (`fun a b -> b - a` as `(_2 - _1)`, `fun m -> { ...m; a = m.a + 1 }` as `({ ..._1; a = _1.a + 1 })`) on demand, while simple canonical forms are quick fixes of `FLICK-T097`, the same edit `flick check --fix` makes; number a section's `_` as `_1`; write `fun x -> f (g x)` or `fun x -> x |> g |> f` as `g >> f` when each step is a name applied to names and literals, so making it runs nothing; write a composition from its other end, `f >> g` as `g << f` and back; write a section and the sections in it as functions; swap the two parameters of a numbered section bound by a `let` and of every call of it (`refactor.rewrite.signature`, offered only when each use is a call with both arguments, previewed as an edit across files); bind a selected part of a section that reads no placeholder by a `let` before its statement, `(_1 * (y + 1) + _1)` reading `captured`, so it is evaluated once when the section is made, offered only for what moves without a visible difference; for a `_` no parentheses own (`FLICK-S018`), the quick fix that wraps the operations it is an operand of in parentheses, `_ + 1` as `(_ + 1)` |
 | `textDocument/formatting` | `flick fmt`: the canonical function forms the analysis of the open documents verifies, then the layout |
 | `textDocument/codeAction` (`source.fixAll.flick`) | asked for with `only` `source`, `source.fixAll` or `source.fixAll.flick` (as on save with `editor.codeActionsOnSave`): every safe fix of the document, the shorter function forms of `FLICK-T097` included, made and checked again with the open documents until none is left, at most 10 passes, the text `flick check --fix` writes; one edit that names the document's version, so the editor drops it once the document has changed, and a fix checked against other text is left out; `source.fixAll.flick.canonical`, asked for by name or with `source`, makes the shorter function forms alone; `source.flick.project` makes the safe fixes of every source the project owns, its own files and no dependency's or built-in module's, as one edit whose changes name the open documents' versions and that the editor shows for confirmation first; with text selected, a `refactor.rewrite` makes the safe fixes whose edits lie inside the selection; `source.flick.workspace` makes them in every member of the workspace; `source.flick.migrate` renames the names spelled `_1`, `_2`, … as `flick migrate numbered-placeholders --write` does; each previewed |
 | `textDocument/documentSymbol`, `workspace/symbol` | declarations, with constructors and methods under their type or class; workspace symbols match the letters of the query in order, over every member of the workspace |
@@ -86,11 +86,15 @@ one alias that may be this one (a row-polymorphic helper, a record passed
 through a generic function as in `List.map .name users`, an alias of another
 module's record), a record type written with the same fields, a foreign
 declaration, `@native` override or derived `Schema` that reaches the alias,
-`Record.label` of the label, a pattern `{ name }` that also binds it, a new
+`Record.label` of the label, a pattern `{ name }` that also binds it or a
+punned record field `{ name }` that also references the binding of the same
+name (renaming either the field or the variable refuses until written
+`{ name = name }`), a new
 name that is already a field or takes another place among the labels (which
 order comparisons and shown text), and analysis errors. Hover on a label
-shows the field's type, its `///` documentation and its alias; on an
-accessor, its function type.
+shows the field's type, its `///` documentation and its alias (and on a punned
+record field, the referenced binding as well); on an accessor, its function
+type.
 
 Hover resolves source bindings, not just the public export list. Private
 helpers such as a view or an error reporter show their written signatures
@@ -221,7 +225,8 @@ code --install-extension flick-<version>.vsix
 
 It starts `flick lsp --stdio`, taking `flick` from `PATH`; the `flick.path`
 setting names another binary. The extension carries the language client it
-needs, so nothing is installed beside it.
+needs, so nothing is installed beside it. It also registers light and dark
+file icons for `.fl` and `.fln` files with VS Code's active file icon theme.
 
 ### Proof goals
 
@@ -286,6 +291,21 @@ repository is private or no matching release exists. An invalid explicit
 path fails to start rather than silently falling back to another binary.
 `binary.arguments` replaces the default `["lsp", "--stdio"]`;
 `binary.env` overrides variables from the worktree's shell environment.
+
+The extension also provides the `Flick (Dark)` and `Flick (Light)` icon themes
+for `.fl`, `.fln`, `flick.toml`, `flick.lock`, and `.fvm` files while keeping
+`Zed (Default)` icons for every other file and folder. Choose them with
+`icon theme selector: toggle` or in `settings.json`:
+
+```json
+{
+  "icon_theme": {
+    "mode": "system",
+    "light": "Flick (Light)",
+    "dark": "Flick (Dark)"
+  }
+}
+```
 
 ## TypeScript projection
 
@@ -365,6 +385,38 @@ VM. The reply holds `ok`, the same `file` and `version`, the accepted project
 its `file`. Replies come in request order, so a client drops one whose
 `version` is older than the newest it sent. The `file` path is resolved
 against the REPL's working directory, as `--project` is.
+
+`describe` sets `capabilities.watch` when the REPL serves project watches, and
+`capabilities.watchFiles` when it was started as `flick repl --listen --watch`,
+so that saved project files reload the session. The watches belong to the
+session, not to a connection: every client sees and can remove all of them,
+they stay when a client disconnects, and `restart` clears them. These are the
+only methods spelled with a slash:
+
+| Method | Params | Result |
+| - | - | - |
+| `watch/add` | `{ "expr": <expression> }` | `{ "ok": true, "seq", "watch" }`, or `{ "ok": false, "message", "diagnostics" }` when the expression does not check |
+| `watch/list` | `{}` | the current snapshot |
+| `watch/remove` | `{ "id": <integer> }` | `{ "ok": true, "seq", "removed": <id> }`, or `{ "ok": false, "message" }` |
+
+A snapshot is `{ "seq", "revision", "watches", "rejected" }`, where
+`rejected` appears only after a save `--watch` did not accept and holds its
+`message` and the `code`, `severity` and `message` of each diagnostic, until
+a later revision is accepted. Each watch has `id`, `expr`, `status`
+(`current`, `carried`, `failed`, `interrupted` or `kept`), `attempted`, the
+newest revision a result was recorded for, and, once it has a value, `value`,
+`type` and `valueRevision`, the revision that value came from. A `failed` or
+`kept` watch keeps its last value and says why in `message`; a `failed` one
+whose expression no longer checks also has `diagnostics`, with 0-based lines
+and UTF-16 columns inside `expr`.
+
+A connection that has called `watch/add` or `watch/list` receives a
+`watch/changed` notification with the whole snapshot each time the watches,
+the revision or `rejected` change; a client that never calls them receives
+none. All clients get the same snapshot from one calculation. `seq` grows
+with every snapshot of the session, so a client applies a snapshot or a reply
+only when its `seq` is greater than the last one it applied, and a client
+that reconnects calls `watch/list` to catch up.
 
 ### VS Code REPL
 

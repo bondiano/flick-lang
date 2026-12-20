@@ -29,7 +29,7 @@ let spawned () = scope outer {
   }
 }
 
-stored : Unit ->{Files} Unit
+stored : Unit ->{Files, State} Unit
 let stored () =
   let cell = Ref.make (task { () })
   scope inner {

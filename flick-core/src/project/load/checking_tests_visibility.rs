@@ -304,7 +304,7 @@ fn inline_module_can_define_a_module_contract() {
 fn inline_module_can_define_an_effect_and_a_foreign_value() {
     let host = Memory(BTreeMap::from([(
         PathBuf::from("/p/src/App/Parent.fl"),
-        "module App.Parent exposing (answer)\nmodule Child exposing (Ask, probe, now) =\n  effect Ask =\n    ask : Unit ->{} Int\n  probe : Unit ->{Ask; none} Int\n  let probe () = Ask.ask ()\n  now : Unit ->{} Float\n  foreign now from global \"Date.now\"\n    arity 0\nanswer : Unit ->{Child.Ask; none} Int\nlet answer () = Child.probe ()\n".into(),
+        "module App.Parent exposing (answer)\nmodule Child exposing (Ask, probe, now) =\n  effect Ask =\n    ask : Unit ->{} Int\n  probe : Unit ->{Ask; none} Int\n  let probe () = Ask.ask ()\n  now : Unit ->{IO} Float\n  foreign now from global \"Date.now\"\n    arity 0\nanswer : Unit ->{Child.Ask; none} Int\nlet answer () = Child.probe ()\n".into(),
     )]));
     let mut sources = SourceMap::default();
     let project = library(&mut sources);

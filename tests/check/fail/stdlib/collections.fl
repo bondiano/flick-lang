@@ -3,13 +3,13 @@ module App.Collections exposing (..)
 import HashSet
 import EqHash
 
-load : Float ->{} Float
+load : Float ->{IO} Float
 let load n = n
 
 /// `List.map` takes a pure callback; a runtime one needs `List.map_effect`.
 loaded : List Float -> List Float
 let loaded xs = List.map load xs
-//                       ^^^^ FLICK-T003 a pure function
+//                       ^^^^ FLICK-E002 the expected type `Float -> Float` does not allow service `IO`
 
 /// Sets of two witnesses do not mix without `rehash`.
 mixed : HashSet.HashSet EqHash.Canonical String -> Int

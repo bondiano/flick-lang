@@ -1,6 +1,6 @@
 ---
 title: "Тестирование"
-source_hash: e9112004065e6e7f
+source_hash: "ef62abf168a33072"
 ---
 
 Модуль тестового корня записывает свои тесты блоками: `suite "name" { … }`
@@ -303,7 +303,7 @@ module App.AccountsTest
 import Resource exposing (Close(..), own)
 import Host
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 /// A transaction: it commits when its case passes and rolls back otherwise.
@@ -404,12 +404,14 @@ CI передаёт `--forbid-only`, чтобы забытый в коммите
 flick test --forbid-only
 ```
 
-Каждый результат — `passed`, `failed` с указанием того, что провалилось
-(`assertion`, `failure`, `defect`, `setup`, `timeout`, `cleanup` или
-`interrupted`), или
-`skipped`. Итог считает пропущенные случаи, а отчёт JSON содержит счётчик
-`skipped`, когда они есть. Код выхода — `0`, если прошёл каждый
-запущенный случай, `1` в противном случае и `130` после SIGINT;
+Каждый результат — `passed`, `failed` с указанием места объявления
+(`Module:line`) и причины сбоя (`assertion`, `failure`, `defect`, `setup`,
+`timeout`, `cleanup` или `interrupted`), либо `skipped`. В человекочитаемом
+выводе место печатается строкой под упавшим тестом, а в `--reporter json`
+передаётся полем `"place"` только у упавших записей (для пройденных и
+пропущенных случаев оно опускается). Итог считает пропущенные случаи, а отчёт
+JSON содержит счётчик `skipped`, когда они есть. Код выхода — `0`, если прошёл
+каждый запущенный случай, `1` в противном случае и `130` после SIGINT;
 пропущенные случаи ничего не проваливают.
 
 ## Диагностика

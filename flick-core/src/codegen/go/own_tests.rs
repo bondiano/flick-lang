@@ -68,13 +68,13 @@ let main () = Platform.stdout_line (show (allowed (constructor () 1)))
 fn a_constructor_with_fields_of_the_program_has_a_go_type_of_its_own() {
     let out = build(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
-         type Shape = Dot | Circle Float | Rect Float Float | Group (Int -> Int)\n\n\
-         area : Shape -> Float\n\
+         type Shape a = Dot | Circle Float | Rect Float Float | Group a\n\n\
+         area : Shape a -> Float\n\
          let area shape =\n  match shape with\n  | Dot -> 0.0\n  | Circle r -> r\n  | Rect w h -> w * h\n  | Group _ -> 0.0\n\n\
          poly : a -> a\n\
          let poly x = x\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (area (Rect 2.0 3.0), area (Circle 1.0), poly (Some 1)))\n",
+         let main () = Platform.stdout_line (show (area (Rect 2.0 3.0 : Shape Int), area (Circle 1.0 : Shape Int), poly (Some 1)))\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     let file = |name: &str| {
@@ -121,14 +121,14 @@ fn a_constructor_with_fields_of_the_program_has_a_go_type_of_its_own() {
 fn a_record_under_a_constructor_lies_in_its_value() {
     let out = build(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
-         type Shape = Dot | Box { w : Int; h : Int; name : String } | Group (Int -> Int)\n\n\
-         area : Shape -> Int\n\
+         type Shape a = Dot | Box { w : Int; h : Int; name : String } | Group a\n\n\
+         area : Shape a -> Int\n\
          let area shape =\n  match shape with\n  | Dot -> 0\n  | Box { w; h } -> w * h\n  | Group _ -> 0\n\n\
-         wider : Shape -> Shape\n\
+         wider : Shape a -> Shape a\n\
          let wider shape =\n  match shape with\n  | Dot -> Dot\n  | Box box -> Box { ...box; h = box.h + 1 }\n  | Group f -> Group f\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
          let main () =\n  let r = { w = 1; h = 1; name = \"r\" }\n  \
-         Platform.stdout_line (show (area (wider (Box { name = \"a\"; h = 2; w = 3 })), area (Box r)))\n",
+         Platform.stdout_line (show (area (wider (Box { name = \"a\"; h = 2; w = 3 } : Shape Int)), area (Box r : Shape Int)))\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     let file = |name: &str| {
@@ -240,15 +240,15 @@ fn a_payload_free_constructor_has_a_zero_size_go_type_and_no_string_comparison()
     let out = build(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          type Tree = Leaf | Node Tree Int Tree\n  deriving Show\n\n\
-         type Erased = EEmpty | EFun (Int -> Int)\n\n\
+         type Erased a = EEmpty | EVal a\n\n\
          depth : Tree -> Int\n\
          let rec depth tree =\n  match tree with\n  | Leaf -> 0\n  | Node l _ r -> 1 + depth l + depth r\n\n\
-         is_empty : Erased -> Bool\n\
-         let is_empty e =\n  match e with\n  | EEmpty -> true\n  | EFun _ -> false\n\n\
+         is_empty : Erased a -> Bool\n\
+         let is_empty e =\n  match e with\n  | EEmpty -> true\n  | EVal _ -> false\n\n\
          poly : a -> a\n\
          let poly x = x\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (depth (Node Leaf 1 Leaf), poly Leaf, is_empty EEmpty, poly (None : Option Int), poly LT))\n",
+         let main () = Platform.stdout_line (show (depth (Node Leaf 1 Leaf), poly Leaf, is_empty (EEmpty : Erased Int), poly (None : Option Int), poly LT))\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     let file = |name: &str| {

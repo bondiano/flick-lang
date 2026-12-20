@@ -179,9 +179,11 @@ fn canonical(t: &Type) -> Type {
 
 /// Whether a type written under `node` names one of `names`.
 fn names_a_type(node: &Node, text: &str, names: &[&str]) -> bool {
-    if is_type(node.kind) {
-        return (node.tokens().into_iter())
-            .any(|t| t.kind == K::Ident && names.contains(&t.text(text)));
+    if is_type(node.kind)
+        && node.kind != K::NamedParamType
+        && (node.child_tokens()).any(|t| t.kind == K::Ident && names.contains(&t.text(text)))
+    {
+        return true;
     }
     node.nodes().any(|child| names_a_type(child, text, names))
 }

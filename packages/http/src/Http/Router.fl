@@ -35,7 +35,7 @@ let config = {
 /// What a route's handler knows of the match.
 service RouteContext =
   /// Returns path parameters captured by the matched route.
-  params : Unit ->{} List (String, String)
+  params : Unit -> List (String, String)
 
 /// The parameters of the matched path: `[("id", "7")]` for `/users/7` of
 /// `/users/:id`.
@@ -74,7 +74,10 @@ foreign pure prefix_route from "flick:http/HttpRouter" "prefixRoute"
 /// One handler of the routes: the first route that matches a request
 /// answers it, and a request none matches fails with `RouteNotFound`.
 router :
-  RouterConfig -> List ((Route r e)^c) ->{} ServerRequest ->{r; HttpServerError | e} ServerResponse
+  RouterConfig ->
+  List ((Route r e)^c) ->{Alloc}
+  ServerRequest ->{r; HttpServerError | e}
+  ServerResponse
 foreign effect router from "flick:http/HttpRouter" "flickRouter"
   arity 2
   retention call

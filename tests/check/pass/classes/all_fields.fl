@@ -10,7 +10,7 @@ let expanded = texts { active = true; name = "Ada" }
 
 // An abstract predicate can use the dictionary for each field from its context.
 single : p a => Record.ForFields p -> (forall t. p t => String -> t -> out) -> a -> List out
-let single witness visit value = Record.map_fields witness visit { value = value }
+let single witness visit value = Record.map_fields witness visit { value }
 
 type Encodable =
   | Record.AllFields Show r => Encodable r : Encodable

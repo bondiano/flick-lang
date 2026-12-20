@@ -125,12 +125,30 @@ export const flickWithTracerHeaderFilter = <A, E, R>(
 type PreResponse = HttpEffect.PreResponseHandler;
 
 export const flickAppendPreResponseHandler = (f: PreResponse, request: HttpServerRequest) =>
-  Effect.provideService(HttpEffect.appendPreResponseHandler(f), HttpServerRequest, request);
+  Effect.provideService(
+    HttpEffect.appendPreResponseHandler((req, res) => {
+      const out = f(req, res);
+      return Effect.isEffect(out) ? out : Effect.succeed(out);
+    }),
+    HttpServerRequest,
+    request,
+  );
 
 export const flickWithPreResponseHandler = (f: PreResponse, handler: Handler) =>
-  lift((app) => HttpEffect.withPreResponseHandler(app, f))(handler);
+  lift((app) =>
+    HttpEffect.withPreResponseHandler(app, (req, res) => {
+      const out = f(req, res);
+      return Effect.isEffect(out) ? out : Effect.succeed(out);
+    }),
+  )(handler);
 
 export const flickToHandled = (
   send: (request: HttpServerRequest, response: HttpServerResponse) => Effect.Effect<unknown, unknown, unknown>,
   handler: Handler,
-) => toHandler(HttpEffect.toHandled(toApp(handler), send));
+) =>
+  toHandler(
+    HttpEffect.toHandled(toApp(handler), (req, res) => {
+      const out = send(req, res);
+      return Effect.isEffect(out) ? out : Effect.succeed(out);
+    }),
+  );

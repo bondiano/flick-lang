@@ -38,7 +38,10 @@ impl Checker<'_> {
             Type::app(Type::lang(Lang::NoControl), services.clone()),
             span,
         );
-        let cell = Effects::new(Type::empty_row(), Type::empty_row());
+        let cell = Effects::new(
+            super::effects::sealed::SealedEffect::Alloc.row(),
+            Type::empty_row(),
+        );
         self.call_effects(&cell, span);
         let ty = lazy(services, errors, result);
         if wrapped_once { self.wrap_once(ty) } else { ty }

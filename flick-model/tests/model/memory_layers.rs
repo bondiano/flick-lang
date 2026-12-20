@@ -77,6 +77,7 @@ fn constant_layer() -> Program {
                     2,
                     Operation::Record {
                         fields: vec![("answer".into(), 1)],
+                        rep: ValueRep::Cell,
                     },
                 ),
                 intrinsic(3, Intrinsic::LayerSucceed, &[0, 2]),

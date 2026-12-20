@@ -1,0 +1,101 @@
+// Invalid compound assignments: immutable, parameter, lazy mut, closure, comprehension, atomic, linear self-use (#2281).
+module App.CompoundAssignFail exposing (..)
+
+linear type Ticket = Ticket Int
+
+type alias ImmutableRec = { count : Int }
+
+type alias AtomicBox = { atomic count : Int; mut other : Int }
+
+immutable_let : Int
+let immutable_let =
+  let x = 1
+  x += 1
+  x
+//~ FLICK-T069 @13:3-13:4 `x` is not `let mut`, so it cannot be assigned
+
+param_target : Int -> Int
+let param_target n =
+  n += 1
+  n
+//~ FLICK-T069 @19:3-19:4 `n` is not `let mut`
+
+lazy_mut_target : Unit ->{} Int
+let lazy_mut_target () =
+  let lazy mut x = 1
+  x += 1
+  await x
+//~ FLICK-T069 @26:3-26:4 compound assignment `+=` cannot be used on `let lazy mut` variable `x`
+
+closure_capture : Unit -> Unit -> Int
+let closure_capture () =
+  let mut x = 0
+  fun () ->
+    x += 1
+    x
+//~ FLICK-G005 @34:5-34:6 A function cannot use `x`, a `let mut` variable
+//~ FLICK-G005 @35:5-35:6 A function cannot use `x`, a `let mut` variable
+
+strict_comprehension : List Int
+let strict_comprehension =
+  let mut total = 0
+  total = 1
+  [
+    for i <- [1, 2] yield (
+      if i > 0 then
+        total += i
+        total
+      else
+        total
+    )
+  ]
+//~ FLICK-T070 @46:9-46:14
+
+wrong_rhs_type : Int
+let wrong_rhs_type =
+  let mut x = 1
+  x += "no"
+  x
+//~ FLICK-T003 @57:8-57:12 expected `Int`, found `String`
+
+wrong_domain_plus : String
+let wrong_domain_plus =
+  let mut s = "a"
+  s += "b"
+  s
+//~ FLICK-T003 @64:3-64:11 `+=` works on
+
+wrong_domain_concat : Int
+let wrong_domain_concat =
+  let mut n = 1
+  n ++= 2
+  n
+//~ FLICK-T003 @71:3-71:10 `++=` works on
+
+linear_self_concat : List Ticket -> List Ticket
+let linear_self_concat xs =
+  let mut acc = xs
+  acc ++= acc
+  acc
+//~ FLICK-T106 @78:11-78:14 `acc` of type `List Ticket` was already moved
+
+immutable_field : ImmutableRec -> Int
+let immutable_field r =
+  r.count += 1
+  r.count
+//~ FLICK-T069 @84:5-84:10 field `count` is immutable
+
+atomic_field : Unit -> Int
+let atomic_field () = mut s {
+  let b : Local s AtomicBox = { count = 0; other = 1 }
+  b.count += 1
+  b.other
+}
+//~ FLICK-T069 @91:5-91:10 field `count` is atomic; compound assignment is not atomic
+
+unused_only_assigned : Int
+let unused_only_assigned =
+  let mut dead = 0
+  dead += 1
+  42
+//~ FLICK-R013 @98:11-98:15 `dead` is never used

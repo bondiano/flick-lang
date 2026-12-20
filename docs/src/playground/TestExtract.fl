@@ -187,7 +187,7 @@ let add_hook label stack =
     | [] -> []
     | [top, ...rest] ->
       let hooks = if List.contains label top.hooks then top.hooks else top.hooks ++ [label]
-      [{ ...top; hooks = hooks }] ++ rest
+      [{ ...top; hooks }] ++ rest
 
 stack_names : List SuiteFrame -> List String
 let stack_names stack = List.reverse (List.map .name stack)
@@ -259,7 +259,7 @@ let inspect source full_name =
         let name = first_quoted trimmed
         let next_stack =
           if name != "" && next_depth > depth then
-            [{ name = name; depth = depth + 1; hooks = [] }] ++ stack
+            [{ name; depth = depth + 1; hooks = [] }] ++ stack
           else
             pop_closed next_depth stack
         walk (line_no + 1) next_depth next_stack tail
@@ -309,13 +309,13 @@ let outcomes lines =
     | [line, ...tail] ->
       if String.starts_with "  ✓ " line then
         let name = strip_counter_and_duration (String.slice 4 (String.length line) line)
-        walk tail false (acc ++ [{ name = name; status = "passed"; detail = "" }])
+        walk tail false (acc ++ [{ name; status = "passed"; detail = "" }])
       else if String.starts_with "  ✗ " line then
         let name = strip_counter_and_duration (String.slice 4 (String.length line) line)
-        walk tail true (acc ++ [{ name = name; status = "failed"; detail = "" }])
+        walk tail true (acc ++ [{ name; status = "failed"; detail = "" }])
       else if String.starts_with "  - " line then
         let name = strip_duration (String.slice 4 (String.length line) line)
-        walk tail false (acc ++ [{ name = name; status = "skipped"; detail = "" }])
+        walk tail false (acc ++ [{ name; status = "skipped"; detail = "" }])
       else if in_failure && String.starts_with "    " line then
         walk tail true (append_detail (String.slice 4 (String.length line) line) acc)
       else

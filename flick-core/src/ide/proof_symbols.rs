@@ -163,9 +163,7 @@ impl Ide<'_> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn law_key(field: &Node) -> Option<Token> {
-    field
-        .child_tokens()
-        .find(|token| matches!(token.kind, K::Ident | K::Con))
+    field.record_field_label()
 }
 
 /// Internal proof names are identities, even when a source alias was used.

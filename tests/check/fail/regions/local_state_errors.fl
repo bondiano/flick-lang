@@ -34,11 +34,11 @@ let external_ref r = mut {
 //~ FLICK-E001 @32:7-32:16
 }
 
-outside_block : Unit -> Int
-let outside_block () =
-  try Fail.fail (Full 1) with
-//~ FLICK-E001 @39:7-39:25
-  | Full n -> n
+outside_block : Local s Counter -> Unit
+let outside_block c =
+  try bump c with
+//~ FLICK-E001 @39:7-39:13
+  | Full _ -> ()
 
 two_regions : Local s Counter -> Local t Counter ->{mut s, mut t} Unit
 let two_regions _ _ = ()

@@ -123,7 +123,7 @@ let examples =
 ### Operators and punctuation
 
 ```text
-( ) [ ] { } , ; : . .. ..< = -> <- => | ^ _ ? @
+( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => | ^ _ ? @
 |> <| orelse >> << || && == != < <= > >= ++ + - * / % ** not
 ```
 
@@ -385,8 +385,13 @@ blocks of `task`, `scope`, `provide`, `sql`, `ui`, `rec` and plugins.
    - if the block starts on the same line, it holds one statement; it
      continues on lines indented deeper than the line it started on (and
      deeper than any enclosing brace block), and ends at any other line;
-   - after `then` and `else`, `{` opens a brace block of statements, as after
-     `do` and `loop`; a record there goes in parentheses (`FLICK-T074`).
+   - after `then` and `else`, `{` opens a brace block of statements when it
+     updates `let mut` variables or runs statements, as after `do` and `loop`.
+     Unambiguous record spreads (`{ ...item; done = true }`) and record
+     literals whose labels do not name an in-scope `let mut` variable work
+     directly without parentheses; when a label collides with an in-scope
+     `let mut` variable in a record position, wrap the record in parentheses
+     (`FLICK-T074`).
 3. A line that starts at the block column with an infix operator other than
    `-`, with `|`, `then`, `else`, `with`, `catch`, `where`, or with a closing delimiter
    continues the statement instead of starting a new one. This is what lets
@@ -460,7 +465,9 @@ file        = [module_header] { import } { decl | module_application }
 module_header = ["private"] "module" ModulePath { module_params } [":" contract] ["exposing" exposing]
 module_params = "(" Con ":" contract { "," Con ":" contract } ")"   // a parameterized module
 contract    = ModulePath | module_params "->" contract ["with" "type" …]
-import      = "import" ModulePath ["as" Con] ["exposing" exposing]
+import      = "import" ModulePath (import_group | ["as" Con] ["exposing" exposing])
+import_group = "." "{" import_item { "," import_item } [","] "}"
+import_item = ModulePath ["as" Con] ["exposing" exposing]
 exposing    = "(" item { "," item } [","] ")"
 item        = name | Con | Con "(..)" | ".." | "plugin" name   // see plugins.md
             | "module" ModulePath   // in a module header only, see modules.md
@@ -704,7 +711,8 @@ body, such as a value, a type, a record field or a `foreign` declaration,
 type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // the witness of an `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
-            | ["~" | "erased"] union ["->" [effects] type] // right associative; `~` marks a suspended parameter, `erased` an erased witness parameter
+            | ["~" | "erased"] (named_param | union) ["->" [effects] type] // right associative; `~` marks a suspended parameter, `erased` an erased witness parameter
+named_param = "(" name ":" type ")"            // optional parameter name left of `->`
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
@@ -723,12 +731,16 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | ["-"] number | char | "[" [type { "," type }] "]"   // indices
             | "{" slot { (";" | line break) slot } ["|" union] "}"
             | "{" [services] [";" [row]] "}"       // a row of services, and its errors
-slot        = { attr } ["mut" | "atomic"] field ":" type
+slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
 ```
 
-- `a -> b` is pure; `a ->{r; e} b` is a runtime call needing services `r` and
-  failing with errors `e`; `a ->{} b` is a runtime call with both rows empty,
-  never the same as `->` (see [Specification](../../spec/), [Values of computations and their execution](../../spec/02-computations/)). `-> {` with a space is an arrow to a record
+- An arrow parameter may optionally carry a documentation name: `(needle : String) -> (haystack : String) -> Bool`, `~(action : Eff {Log} {} Int) ->{Log} Int`, or `erased (proof : Eq a b) -> a -> b`. The name does not bind a type variable and is ignored by type equality.
+- `a -> b` and `a ->{} b` (`a ->{none; none} b`) are the same pure function type
+  (`flick fmt` canonicalizes empty rows to `->`); `a ->{r; e} b` with non-empty
+  services `r` or errors `e` (including the sealed built-in hierarchy
+  `Alloc ⊆ State ⊆ IO`) is an effectful call (see [Specification](../../spec/),
+  [Values of computations and their execution](../../spec/02-computations/)).
+  `-> {` with a space is an arrow to a record
   type. A record touching its arrow, `->{ x : Int }`, is `FLICK-S007` and a
   spaced row applied to the result, `-> {r; e} b`, is `FLICK-T002`; the fix of
   each adds or removes the space.
@@ -893,9 +905,10 @@ region in its signature.
 ```text
 block       = statement { line break statement }
 statement   = "let" pattern "=" block "else" block
-            | "let" ["lazy"] ["mut"] … | signature | name "=" block
+            | "let" ["lazy"] ["mut"] … | signature | (name | expr "." name) assign_op block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
+assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
 expr        = "fun" atom_pattern { atom_pattern } "->" block
             | "fun" fun_clause { fun_clause }
             | [label [":"]] "loop" "{" block "}"
@@ -935,7 +948,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
 section_op  = "+" | "-" | "*" | "/" | "%" | "**" | "++" | "==" | "!=" | "<" | "<=" | ">" | ">="
 operand     = expr                              // binds tighter than its section_op, which is the root of the expression the missing operand completes
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // on the head's line
-record_entry = field "=" block | "..." expr
+record_entry = field "=" block | name | "..." expr
 accessor    = step { step }                     // no space inside
 do_stmt     = bind { "and" bind } | "if" expr | statement
 bind        = or_pattern "<-" expr
@@ -1203,7 +1216,8 @@ let deploy =
 ## Patterns
 
 ```text
-or_pattern   = pattern { "|" pattern }
+or_pattern   = as_pattern { "|" as_pattern }
+as_pattern   = pattern { "as" name }
 pattern      = Con { "." Con } { atom_pattern } | atom_pattern
 atom_pattern = "_" | name | Con | ["-"] Float | ["-"] BigInt | String | "true" | "false"
              | "()" | "(" or_pattern ")" | "(" or_pattern ":" type ")"
@@ -1213,12 +1227,25 @@ list_item    = or_pattern | "..." (name | "_")
              | "{" field ["=" or_pattern] { ";" | line break … } "}"
 ```
 
+An as-pattern `p as x` matches `p` and also binds `x` to the whole matched
+value without re-evaluating the scrutinee. `as` binds tighter than `|` and
+looser than constructor application: `Some x as opt` reads as
+`(Some x) as opt`, `A | B as x` reads as `A | (B as x)`, and `(A | B) as x`
+binds the whole or-pattern. In `let`, `let ... else`, `let assert`, `do`, and
+`for` bindings, top-level `as`-patterns work directly (`let Some x as opt = …`);
+in `fun` parameters, parenthesize them like constructor patterns
+(`fun (Some x as opt) -> …`).
+
 A record pattern field without `= pattern` binds a variable named like the
 field. `...rest` may only be the last item of a list pattern; it binds the
 rest of the list. Or-patterns and guards follow Rust's rules (see [Variants, guards and or-patterns](../../spec/06-typescript-and-ffi/#variants-guards-and-or-patterns)): every alternative binds the same names, a name is bound at
 most once per pattern or per function's parameters (`FLICK-S012`), and a
 guard `when e` covers the whole arm. A `|` at the start of a line inside an
 arm's pattern continues the or-pattern; after `->` it starts the next arm.
+In `try … with` and `catch`, an or-pattern may also combine distinct
+`type error` constructors (`| NotFound p | Forbidden p -> …`), unifying the
+types of shared binders across alternatives; effect operations cannot be
+combined in an or-pattern (`FLICK-E007`).
 
 ```flick
 # type alias Point = { x : Float; y : Float }
@@ -1305,9 +1332,10 @@ of an `instance`, when its variables remain implicitly quantified; it keeps one
 needed by recursion, type shadowing or a comment. Other rewrites are separators that change nothing: `;` between
 statements becomes a line break, and so does `;` between the fields of a
 broken record, a broken bracket gets a trailing `,`, a broken variant list starts with
-`|`, and empty rows of an arrow are dropped, which are the same type:
+`|`, a bare `{ x = x }` field (unqualified, not a reserved keyword, and with no
+comment between `=` and the name) is shortened to `{ x }`, and empty rows of an arrow are dropped, which are the same type:
 `->{none; E}` becomes `->{; E}`, `->{R; none}` becomes `->{R}`, and
-`->{none; none}` becomes `->{}`. `Eff none none a` stays as written. A call
+`->{none; none}` / `->{}` becomes `->`. `Eff none none a` stays as written. A call
 in parentheses and the same call on a line of its own under the call it is an
 argument of are the same program, as rule 8 reads them. The formatter re-parses
 each declaration and the whole file and refuses with `FLICK-P003` if the AST

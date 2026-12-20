@@ -111,21 +111,24 @@ fn operation_result_shape(
             fields.len() + dicts.len(),
             LayoutKnowledge::Known(layout.clone()),
         ),
-        Operation::Record { fields } | Operation::ReuseRecord { fields, .. } => {
-            CandidateShape::RecordExact(fields.len())
+        Operation::Record {
+            fields,
+            rep: ValueRep::Cell,
         }
+        | Operation::ReuseRecord { fields, .. } => CandidateShape::RecordExact(fields.len()),
         Operation::Update { object, .. } => match shapes.get(object) {
             Some(CandidateShape::RecordExact(n)) => CandidateShape::RecordExact(*n),
             _ => CandidateShape::RecordAny,
         },
         Operation::Construct {
-            rep: ValueRep::Aggregate,
+            rep: ValueRep::Aggregate | ValueRep::CStruct(_),
             ..
         }
         | Operation::ConstructWithDicts {
-            rep: ValueRep::Aggregate,
+            rep: ValueRep::Aggregate | ValueRep::CStruct(_),
             ..
         }
+        | Operation::Record { .. }
         | Operation::BoxAggregate { .. }
         | Operation::UnboxBorrow { .. }
         | Operation::UnboxConsume { .. }
@@ -168,7 +171,10 @@ fn alloc_shape(op: &Operation) -> Option<AllocShape> {
             fields.len() + dicts.len(),
             layout.clone(),
         )),
-        Operation::Record { fields } => Some(AllocShape::Record(fields.len())),
+        Operation::Record {
+            fields,
+            rep: ValueRep::Cell,
+        } => Some(AllocShape::Record(fields.len())),
         _ => None,
     }
 }
@@ -302,7 +308,10 @@ fn rewrite_alloc_to_reuse(value: &mut Operation, token: Local) {
             rep: ValueRep::Cell,
             layout,
         },
-        Operation::Record { fields } => Operation::ReuseRecord {
+        Operation::Record {
+            fields,
+            rep: ValueRep::Cell,
+        } => Operation::ReuseRecord {
             object: token,
             fields,
         },
@@ -331,7 +340,7 @@ fn record_let_shapes(
             );
         }
         Operation::Project { object, field, rep } => {
-            if rep.is_aggregate() {
+            if !rep.is_cell() {
                 shapes.insert(*object, CandidateShape::Never);
             } else if *field == 0
                 && let Some((scrutinee, _)) = matches.get(object)
@@ -354,11 +363,11 @@ fn record_let_shapes(
             pattern,
             rep,
         } => {
-            if rep.is_aggregate() {
+            if rep.is_cell() {
+                matches.insert(binding, (*object, pattern_shape(pattern)));
+            } else {
                 shapes.insert(*object, CandidateShape::Never);
                 matches.insert(binding, (*object, CandidateShape::Never));
-            } else {
-                matches.insert(binding, (*object, pattern_shape(pattern)));
             }
         }
         Operation::BoxAggregate { value, .. } => {

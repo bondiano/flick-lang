@@ -135,7 +135,7 @@ fn a_native_binding_with_a_schema_is_called_directly_on_flicks_runtime() {
 }
 
 /// Release JS on `--runtime rt` using the real built-in worker and direct-method maps.
-fn release_rt_with_builtins(text: &str) -> String {
+pub(super) fn release_rt_with_builtins(text: &str) -> String {
     let (mut ir, interface) = check_text("App", text).expect("lowers");
     optimize(
         &mut ir,

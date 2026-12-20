@@ -642,7 +642,7 @@ Each arrow marks one stage. `a -> b` is pure. Calling `a ->{r; e} b` needs servi
 ```flick
 import Ref
 
-next : Ref Int -> Unit ->{} Int
+next : Ref Int -> Unit ->{State} Int
 let next cell () =
   Ref.set cell (Ref.get cell + 1)
   Ref.get cell
@@ -650,7 +650,7 @@ let next cell () =
 twice : ~(Eff r e Int)^c ->{r; e} (Int, Int)
 let twice = (await _1, await _1)
 
-readings : Unit ->{} ((Int, Int), Int, Int)
+readings : Unit ->{State} ((Int, Int), Int, Int)
 let readings () =
   let lazy mut seed = 100
   seed = 0
@@ -801,10 +801,10 @@ let count_local flags =
 ```flick
 import Arena
 
-later : Arena.Value s String -> (Eff none none String)^{s}
+later : Arena.Value s String -> (Eff {State} none String)^{s}
 let later view = task { Arena.get view }
 
-copy : Unit ->{} String
+copy : Unit ->{State} String
 let copy () = scope {
   let pool = Arena.make ()
   let view = Arena.alloc pool "hello"
@@ -850,7 +850,7 @@ Capturing `bill` makes the task single-use. To lend out mutable storage temporar
 ```flick
 type alias Stock = { sku : Int; mut left : Int }
 
-sell : Unit ->{} (Int, Int)
+sell : Unit ->{State} (Int, Int)
 let sell () =
   let item : Owned Stock = { sku = 7; left = 2 }
   let id = borrow_read item .sku
@@ -897,7 +897,7 @@ let fastest a b = timeout_option 500 (race_success a b)
 ```flick
 import Queue
 
-relay : Unit ->{Async} Option Int
+relay : Unit ->{Alloc, Async} Option Int
 let relay () = scope owner {
   let q : Queue.Queue none Int = Queue.bounded 1
   let producer = Fiber.spawn owner (fun _ -> ()) (task { Queue.offer 42 q })
@@ -921,7 +921,7 @@ module App.Departures exposing (square, now_ms, departures, refresh)
 square : Float -> Float
 foreign pure square from inline "(x) => x * x"
 
-now_ms : Unit ->{} Float
+now_ms : Unit ->{IO} Float
 foreign now_ms from global "Date.now"
   arity 0
 

@@ -68,21 +68,28 @@ fn node(e: &Expr) -> Option<Node<'_>> {
     else {
         return None;
     };
-    let (
-        ExprKind::Global {
-            module, name: f, ..
-        },
-        ExprKind::Lit(Lit::String(name)),
-    ) = (&head.kind, &name.kind)
+    let head = match &head.kind {
+        ExprKind::Dicts(inner, _) => inner.as_ref(),
+        _ => head.as_ref(),
+    };
+    let ExprKind::Global {
+        module, name: f, ..
+    } = &head.kind
     else {
+        return None;
+    };
+    if module == "Test" && f == "test_at" {
+        return node(arg);
+    }
+    let ExprKind::Lit(Lit::String(name)) = &name.kind else {
         return None;
     };
     match (module.as_str(), f.as_str(), &arg.kind) {
         ("Test", "group", _) => Some(Node::Group(name, nodes(arg)?)),
-        ("Test", "test", ExprKind::Lambda { params, body }) if params.len() == 1 => {
+        ("Test", "test" | "test_pure", ExprKind::Lambda { params, body }) if params.len() == 1 => {
             Some(Node::Pure(name, body))
         }
-        ("Test", "effect_test", _) => Some(Node::Effect(name, arg)),
+        ("Test", "effect_test" | "test_effect", _) => Some(Node::Effect(name, arg)),
         _ => None,
     }
 }

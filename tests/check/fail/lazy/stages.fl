@@ -12,10 +12,10 @@ let pure_force l = await l
 effect Emit =
   control emit : Int ->{} Unit
 
-emitting : Unit ->{Emit} Lazy {Emit} {} Unit
+emitting : Unit ->{Emit, Alloc} Lazy {Emit} {} Unit
 let emitting () = lazy { Emit.emit 1 }
 
-missing_no_control : (Unit ->{r} Int)^{} ->{} Lazy r none Int
+missing_no_control : (Unit ->{r} Int)^{} ->{Alloc} Lazy r none Int
 let missing_no_control f = lazy { f () }
 
 no_control_not_detached : NoControl r => (Unit ->{r} Int)^{} ->{r} (Int, Int)

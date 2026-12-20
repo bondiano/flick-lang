@@ -297,17 +297,17 @@ type Replacer
 @go from "io" "Reader"
 type Reader
 
-new_replacer : List String ->{} Replacer
+new_replacer : List String ->{IO} Replacer
 foreign new_replacer from "strings" "NewReplacer"
   arity 1
   variadic
 
-replacer_replace : Replacer -> String ->{} String
+replacer_replace : Replacer -> String ->{IO} String
 foreign replacer_replace from "strings" "Replacer.Replace"
   arity 2
   this
 
-reset_reader : Reader ->{} Unit
+reset_reader : Reader ->{IO} Unit
 foreign reset_reader from "example.com/pkg/wrap" "Wrap.Reset"
   arity 1
   this
@@ -319,7 +319,7 @@ foreign fetch_with from "example.com/pkg/wrap" "Client.Fetch"
   catch from_err
   cancel context
 
-main : Unit ->{Async; GoErr} String
+main : Unit ->{Async, IO; GoErr} String
 let main () =
   let r = new_replacer ["a", "b"]
   let _ = replacer_replace r "aba"
@@ -354,16 +354,16 @@ type Reader
 @go from "example.com/pkg/wrap" "*Holder"
 type Holder
 
-make_holder : Unit ->{} Holder
+make_holder : Unit ->{IO} Holder
 foreign make_holder from "example.com/pkg/wrap" "NewHolder"
   arity 0
 
-pass_readers : Holder -> List Reader ->{} Unit
+pass_readers : Holder -> List Reader ->{IO} Unit
 foreign pass_readers from "example.com/pkg/wrap" "Holder.Use"
   arity 2
   this
 
-main : Unit ->{} Unit
+main : Unit ->{IO} Unit
 let main () =
   let h = make_holder ()
   pass_readers h []
@@ -386,12 +386,12 @@ fn direct_go_this_method_requires_go_type_form_on_receiver() {
 
 type Replacer
 
-replacer_replace : Replacer -> String ->{} String
+replacer_replace : Replacer -> String ->{IO} String
 foreign replacer_replace from "strings" "Replacer.Replace"
   arity 2
   this
 
-main : Replacer ->{} String
+main : Replacer ->{IO} String
 let main r = replacer_replace r "aba"
 "#,
         r#"module App exposing (main)

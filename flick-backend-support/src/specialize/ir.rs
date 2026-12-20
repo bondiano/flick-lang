@@ -318,6 +318,7 @@ pub enum SpecPat {
         args: Vec<SpecPat>,
     },
     Or(Vec<SpecPat>),
+    As(Box<SpecPat>, String),
 }
 
 #[derive(Debug, Clone, PartialEq)]

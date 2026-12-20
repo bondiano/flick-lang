@@ -5,20 +5,38 @@ use flick_core::ir::memory::{CodeId, MemorySpan};
 
 use super::block_table::compute_block_lengths;
 use super::opcode::{CompiledFunction, DirectCallOp, Instr, MAX_TAIL_ARGS, PoolNodeKind, Prepared};
-use super::opt_dict_spec_body::{
-    call_or_tail_instr, fold_direct_forwarding_stubs, push_unique_guards, synthesize_dict_spec,
-};
+use super::opt_dict_spec_body::{fold_direct_forwarding_stubs, synthesize_dict_spec};
 use super::opt_direct_body::is_hoistable_arg_instr;
-use super::opt_direct_call::register_synth_function;
 use super::opt_join_calls::has_distinct_elements;
 use super::opt_pc::{
     collect_span_slots, collect_target_counts, compute_fallback_pcs, is_self_contained_span,
     rewrite_with_pc_map, slot_dead_from_pcs,
 };
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
+use super::opt_synth::{MAX_DICT_SPEC_FUNCTIONS, can_synth, register_synth_function};
 
-const MAX_DICT_SPECS: usize = 64;
 const DET_DICT_SPEC_CODE_BASE: CodeId = 0xC000_0000;
+
+pub(super) fn push_unique_guards(dst: &mut Vec<(usize, usize)>, extra: &[(usize, usize)]) {
+    for &g in extra {
+        if !dst.contains(&g) {
+            dst.push(g);
+        }
+    }
+}
+
+pub(super) fn call_or_tail_instr(
+    is_tail: bool,
+    dst: usize,
+    code: usize,
+    args: Vec<usize>,
+) -> Instr {
+    if is_tail {
+        Instr::TailCall { dst, code, args }
+    } else {
+        Instr::Call { dst, code, args }
+    }
+}
 
 type SpecCache = Vec<((usize, usize, usize), (usize, Vec<(usize, usize)>))>;
 
@@ -38,7 +56,7 @@ fn get_or_synth_dict_spec(
     if let Some((_, cached)) = spec_cache.iter().find(|(k, _)| *k == key) {
         return Some(cached.clone());
     }
-    if *created >= MAX_DICT_SPECS {
+    if *created >= MAX_DICT_SPEC_FUNCTIONS || !can_synth(prepared, 1) {
         return None;
     }
     let res = synthesize_dict_spec(
@@ -49,8 +67,8 @@ fn get_or_synth_dict_spec(
         session_mode,
         next_ir,
         direct_method_cache,
+        created,
     )?;
-    *created += 1;
     spec_cache.push((key, res.clone()));
     Some(res)
 }
@@ -340,7 +358,7 @@ fn specialize_entry_load_pool_fn(
     direct_method_cache: &mut Vec<(usize, usize)>,
     created: &mut usize,
 ) {
-    if *created >= MAX_DICT_SPECS {
+    if *created >= MAX_DICT_SPEC_FUNCTIONS || !can_synth(prepared, 1) {
         return;
     }
     let caller = prepared.functions[caller_idx].clone();
@@ -478,7 +496,7 @@ fn specialize_entry_load_pool_fn(
         }
     }
 
-    if specialized_calls == 0 || *created >= MAX_DICT_SPECS {
+    if specialized_calls == 0 || *created >= MAX_DICT_SPEC_FUNCTIONS || !can_synth(prepared, 1) {
         return;
     }
     let (spec_instrs, spec_spans) = rewrite_with_pc_map(repls, &[]);

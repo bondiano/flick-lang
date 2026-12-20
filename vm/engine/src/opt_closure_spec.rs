@@ -21,10 +21,10 @@ use super::opt_closure_hoist::{
 use super::opt_const_eval::{ConstVal, GlobalEvalCache, GuardSet, PoolInterner};
 use super::opt_pc::is_block_end;
 use super::opt_slots::{collect_branch_targets, instr_reads_slot, instr_writes_slot};
+use super::opt_synth::{MAX_SPEC_FUNCTIONS, can_synth};
 
 const DET_SYNTH_CODE_BASE: CodeId = 0x8000_0000;
 static SESSION_SYNTH_CODE_NEXT: AtomicU32 = AtomicU32::new(0x9000_0000);
-pub const MAX_SPEC_FUNCTIONS: usize = 256;
 pub(super) const MAX_SPEC_DEPTH: usize = 8;
 
 #[derive(Clone)]
@@ -374,7 +374,7 @@ impl SpecEngine {
         hoisted: &[(usize, usize)],
         depth: usize,
     ) -> Option<(usize, GuardSet)> {
-        if depth > MAX_SPEC_DEPTH || self.created >= MAX_SPEC_FUNCTIONS {
+        if depth > MAX_SPEC_DEPTH || self.created >= MAX_SPEC_FUNCTIONS || !can_synth(prepared, 1) {
             return None;
         }
         if !can_specialize_self_param(&prepared.functions[base_code]) {
@@ -406,6 +406,9 @@ impl SpecEngine {
         let built = self.build_specialized_body(prepared, base_code, cap_specs, hoisted, depth);
         self.active.pop();
         let (spec_func, extra_guards) = built?;
+        if self.created >= MAX_SPEC_FUNCTIONS || !can_synth(prepared, 1) {
+            return None;
+        }
 
         let spec_code = prepared.functions.len();
         let syn_ir_code = self.alloc_synth_ir_code();

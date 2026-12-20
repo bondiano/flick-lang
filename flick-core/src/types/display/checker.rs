@@ -143,7 +143,8 @@ impl Checker<'_> {
                 Type::Row(Row {
                     entries,
                     tail,
-                    written: row.written,
+                    optional: row.optional.clone(),
+                    written: row.written.clone(),
                 })
             }
             Type::Union(a, b) => {

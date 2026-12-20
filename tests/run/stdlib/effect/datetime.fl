@@ -57,7 +57,7 @@ let zoned_in t =
     ++ " "
     ++ show (Option.is_some (DateTime.zoned_offset here))
 
-main : Unit ->{Host.Console, Host.Clock; AppError} Unit
+main : Unit ->{IO, Host.Console, Host.Clock; AppError} Unit
 let main () =
   let t = at "2024-03-10T08:30:15.250Z"
   Platform.stdout_line

@@ -14,7 +14,7 @@ import Resource
 
 type error Oops = Oops
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 nap : Float ->{Async} Unit
@@ -24,10 +24,10 @@ let nap ms =
   | Err _ -> ()
 
 effect Emit =
-  control emit : String ->{} Unit
+  control emit : String -> Unit
 
 effect Stop =
-  abort stop : forall b. String ->{} b
+  abort stop : forall b. String -> b
 
 /// Collects what is emitted: the arm resumes.
 collect : (Unit ->{Emit | r; e} Unit) ->{r; e} List String
@@ -53,7 +53,7 @@ let stopping body =
   with
   | Stop.stop why -> "stopped: " ++ why
 
-cleanup : String -> Eff {Emit} none Unit
+cleanup : String -> Eff {IO, Emit} none Unit
 let cleanup name = task {
   say (name ++ ": cleanup begins")
   Emit.emit name
@@ -61,7 +61,7 @@ let cleanup name = task {
 }
 
 /// `work` under the cleanup of `name`.
-guarded : String -> Eff {Emit | r} e Unit -> Eff {Emit | r} e Unit
+guarded : String -> Eff {Emit | r} e Unit -> Eff {IO, Emit | r} e Unit
 let guarded name work =
   if name == "on_exit" then
     task { Effect.on_exit (fun _ -> await (cleanup name)) work }
@@ -73,7 +73,7 @@ let guarded name work =
     task { Effect.ensuring (cleanup name) work }
 
 /// The cleanup of `name` while its body is interrupted.
-interrupted : String ->{Async} Unit
+interrupted : String ->{IO, Async} Unit
 let interrupted name = scope owner {
   let child =
     Fiber.spawn
@@ -89,7 +89,7 @@ let interrupted name = scope owner {
 stop : Eff {Stop} none Unit
 let stop = task { Stop.stop "why" }
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () =
   say "== the body succeeds, the arm resumes"
   say (show (collect (fun () -> await (guarded "ensuring" (task { say "body" })))))

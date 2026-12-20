@@ -9,7 +9,7 @@ import Platform
 type error Missing = Missing String
 
 effect Ask =
-  ask : Unit ->{} Int
+  ask : Unit -> Int
 
 classify : Int -> String
 let classify n =
@@ -85,7 +85,7 @@ let chosen flag =
   (value, side)
 
 /// Inside a `scope`, an assignment to a variable from outside it.
-scoped : Unit ->{} String
+scoped : Unit -> String
 let scoped () =
   let mut log = "start"
   scope { log = log ++ ", inside" }
@@ -93,7 +93,7 @@ let scoped () =
 
 /// The operands of a tuple run left to right: the read before an operand
 /// that assigns sees the old value, the read after it the new one.
-ordered : Unit ->{} (Int, Int, Int)
+ordered : Unit -> (Int, Int, Int)
 let ordered () =
   let mut x = 1
   (
@@ -106,7 +106,7 @@ let ordered () =
   )
 
 /// An arm of `try` may assign a variable declared before it.
-recovered : String ->{} String
+recovered : String -> String
 let recovered key =
   let mut status = "found"
   let value =
@@ -117,7 +117,7 @@ let recovered key =
   "\{status} \{value}"
 
 /// A `let mut` in a handled body lives across the operation.
-handled : Unit ->{} Int
+handled : Unit -> Int
 let handled () =
   try
     let mut a = 1

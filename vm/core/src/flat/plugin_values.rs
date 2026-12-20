@@ -57,12 +57,13 @@ impl FlatHeap {
                 .map(|(slot, label)| (label.as_str(), FlatVal::from_raw(self.words[slots + slot])))
                 .collect()
         } else {
-            let Some(ColdObject::LargeRecord { shape, fields }) = self.cold_get(word1_aux_id(w1))
-            else {
-                return None;
+            let (shape, fields) = match self.cold_get(word1_aux_id(w1))? {
+                ColdObject::LargeRecord { shape, fields } => (*shape, fields.clone()),
+                ColdObject::CStruct(data) => (data.shape()?, data.fields()?),
+                _ => return None,
             };
             (shape.fields().iter().map(|label| label.as_str()))
-                .zip(fields.iter().copied())
+                .zip(fields)
                 .collect()
         };
         fields.sort_unstable_by_key(|&(label, _)| label);

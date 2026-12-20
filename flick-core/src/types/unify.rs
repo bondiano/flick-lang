@@ -362,6 +362,7 @@ impl Store {
         Row::sort_entries(&mut norm.entries);
         // the same name with other arguments stays, for unification to compare
         norm.entries.dedup();
+        super::effects::sealed::absorb_sealed(&mut norm.entries);
         norm
     }
 
@@ -390,15 +391,20 @@ impl Store {
                 Self::collect_row_with(&b, out, resolve, semantic);
             }
             // a known row loses the elements; what is still a variable keeps
-            // the names to lose
+            // the names to lose (sealed effects Alloc/State/IO cannot be masked)
             Type::Without { row, gone } => {
+                let gone = super::effects::sealed::strip_sealed(&gone);
                 let mut inner = Norm::default();
                 Self::collect_row_with(&row, &mut inner, resolve, semantic);
                 let kept = (inner.entries.into_iter())
                     .filter(|(label, _)| !super::elem::gone_excludes(&gone, label));
                 out.entries.extend(kept);
                 for tail in inner.tails {
-                    let tail = super::ty::without(tail, &gone);
+                    let tail = if gone.is_empty() {
+                        tail
+                    } else {
+                        super::ty::without(tail, &gone)
+                    };
                     if !out.tails.contains(&tail) {
                         out.tails.push(tail);
                     }

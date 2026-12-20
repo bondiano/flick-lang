@@ -38,10 +38,10 @@ type error CliError = CliError String
 class Value a =
   /// Parses a command-line argument or returns a message describing the
   /// invalid value.
-  parse : String ->{} Result String a
+  parse : String -> Result String a
 
 /// The `Value` of a choice: the value whose name is the text.
-choice : List (String, a) -> String ->{} Result String a
+choice : List (String, a) -> String -> Result String a
 let choice choices text =
   match List.find (fun (name, _) -> name == text) choices with
   | Some (_, value) -> Ok value
@@ -51,7 +51,7 @@ let choice choices text =
 
 /// The `Value` of the refined type `name`: its base parsed, then checked by
 /// `check`, the type's `parse`.
-refined : Value b => String -> (b -> Result e a) -> String ->{} Result String a
+refined : Value b => String -> (b -> Result e a) -> String -> Result String a
 let refined name check text =
   match parse text with
   | Ok base ->
@@ -347,13 +347,13 @@ display_width : String -> Int
 foreign pure display_width from "flick:cli" "cliDisplayWidth"
 
 /// The help document `--help` gives after the subcommand names `path`.
-help_doc : List String -> (Command r e)^c ->{} HelpDoc
+help_doc : List String -> (Command r e)^c ->{IO} HelpDoc
 foreign effect help_doc from "flick:cli" "cliHelpDoc"
   arity 2
   retention call
 
 /// The text of `help_doc`, without colors.
-help : List String -> (Command r e)^c ->{} String
+help : List String -> (Command r e)^c ->{IO} String
 let help path command = (default_formatter false).formatHelpDoc (help_doc path command)
 
 /// The shells `completions` writes scripts for.
@@ -361,7 +361,7 @@ type Shell = Bash | Zsh | Fish | PowerShell
   deriving Eq, Show
 
 /// The script that completes the command line of `command` in `shell`.
-completions : Shell -> (Command r e)^c ->{} String
+completions : Shell -> (Command r e)^c ->{IO} String
 foreign effect completions from "flick:cli" "cliCompletions"
   arity 2
   retention call

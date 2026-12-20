@@ -382,6 +382,7 @@ fn pat_binds(pat: &flick_ir::Pat, target: &str) -> bool {
                 || rest.as_deref().is_some_and(|r| pat_binds(r, target))
         }
         flick_ir::Pat::Record(fields) => fields.iter().any(|(_, p)| pat_binds(p, target)),
+        flick_ir::Pat::As(inner, name) => name == target || pat_binds(inner, target),
         flick_ir::Pat::Wild | flick_ir::Pat::Lit(_) => false,
     }
 }

@@ -84,7 +84,7 @@ let run windows dir =
     let after = ChildProcess.is_running process
     let again = ChildProcess.spawn (shell windows slow)
     let signal : ChildProcess.Signal = "SIGKILL"
-    let options : ChildProcess.KillOptions = { signal = signal; force_after = None }
+    let options : ChildProcess.KillOptions = { signal; force_after = None }
     ChildProcess.kill_with options again
     (before, after, ChildProcess.is_running again)
   }

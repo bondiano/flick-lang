@@ -18,6 +18,7 @@ mod provides;
 mod regions;
 mod sealed;
 mod term;
+mod term_helpers;
 
 use std::rc::Rc;
 

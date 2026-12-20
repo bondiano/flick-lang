@@ -69,6 +69,11 @@ def «show» («show» string : Nat) : Scheme :=
   ⟨1, [⟨«show», [.var 0]⟩],
     .arr .P (.var 0) (.con string) .cnil, .cnil, []⟩
 
+/-- `Prelude.default : forall a. Default a => a` -/
+def default (default : Nat) : Scheme :=
+  ⟨1, [⟨default, [.var 0]⟩],
+    .var 0, .cnil, []⟩
+
 /-- `Prelude.display : forall a. Display a => a -> String` -/
 def display (display string : Nat) : Scheme :=
   ⟨1, [⟨display, [.var 0]⟩],
@@ -134,35 +139,35 @@ def await_eff (eff : Nat) : Scheme :=
   ⟨4, [],
     .arr (.R (.run (.cun (.var 2) .cnil) (.var 0)) (.var 1)) (.app (.app (.con eff) (.var 2)) (.var 3)) (.var 3) .cnil, .cnil, []⟩
 
-/-- `Prelude.lazy_make : forall r e c (linear a). NoControl r => (Eff r e a)^c ->{} Lazy r e a` -/
-def lazy_make (nocontrol eff lazy : Nat) : Scheme :=
+/-- `Prelude.lazy_make : forall r e c (linear a). NoControl r => (Eff r e a)^c ->{Alloc} Lazy r e a` -/
+def lazy_make (nocontrol alloc eff lazy : Nat) : Scheme :=
   ⟨4, [⟨nocontrol, [.var 0]⟩],
-    .arr (.R (.run (.cun (.var 2) .cnil) .cnil) .cnil) (.app (.app (.con eff) (.var 2)) (.var 3)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 3)) .cnil, .cnil, []⟩
+    .arr (.R (.run (.cun (.var 2) .cnil) (.rnm alloc (.con alloc))) .cnil) (.app (.app (.con eff) (.var 2)) (.var 3)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 3)) .cnil, .cnil, []⟩
 
-/-- `Prelude.lazy_make_local : forall r e c (linear a). NoControl r => (Eff r e a)^c ->{} Lazy r e a` -/
-def lazy_make_local (nocontrol eff lazy : Nat) : Scheme :=
+/-- `Prelude.lazy_make_local : forall r e c (linear a). NoControl r => (Eff r e a)^c ->{Alloc} Lazy r e a` -/
+def lazy_make_local (nocontrol alloc eff lazy : Nat) : Scheme :=
   ⟨4, [⟨nocontrol, [.var 0]⟩],
-    .arr (.R (.run (.cun (.var 2) .cnil) .cnil) .cnil) (.app (.app (.con eff) (.var 2)) (.var 3)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 3)) .cnil, .cnil, []⟩
+    .arr (.R (.run (.cun (.var 2) .cnil) (.rnm alloc (.con alloc))) .cnil) (.app (.app (.con eff) (.var 2)) (.var 3)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 3)) .cnil, .cnil, []⟩
 
-/-- `Prelude.lazy_force : forall r e (linear a). Lazy r e a ->{r; e} a` -/
-def lazy_force (lazy : Nat) : Scheme :=
+/-- `Prelude.lazy_force : forall r e (linear a). Lazy r e a ->{State | r; e} a` -/
+def lazy_force (state lazy : Nat) : Scheme :=
   ⟨3, [],
-    .arr (.R (.var 0) (.var 1)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 2)) (.var 2) .cnil, .cnil, []⟩
+    .arr (.R (.run (.rnm state (.con state)) (.var 0)) (.var 1)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 2)) (.var 2) .cnil, .cnil, []⟩
 
-/-- `Prelude.lazy_read : forall r e (linear a). Lazy r e a ->{r; e} a` -/
-def lazy_read (lazy : Nat) : Scheme :=
+/-- `Prelude.lazy_read : forall r e (linear a). Lazy r e a ->{State | r; e} a` -/
+def lazy_read (state lazy : Nat) : Scheme :=
   ⟨3, [],
-    .arr (.R (.var 0) (.var 1)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 2)) (.var 2) .cnil, .cnil, []⟩
+    .arr (.R (.run (.rnm state (.con state)) (.var 0)) (.var 1)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 2)) (.var 2) .cnil, .cnil, []⟩
 
-/-- `Prelude.lazy_done : forall r e (linear a). a ->{} Lazy r e a` -/
-def lazy_done (lazy : Nat) : Scheme :=
+/-- `Prelude.lazy_done : forall r e (linear a). a ->{Alloc} Lazy r e a` -/
+def lazy_done (alloc lazy : Nat) : Scheme :=
   ⟨3, [],
-    .arr (.R .cnil .cnil) (.var 2) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 2)) .cnil, .cnil, []⟩
+    .arr (.R (.rnm alloc (.con alloc)) .cnil) (.var 2) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 2)) .cnil, .cnil, []⟩
 
-/-- `Prelude.borrow_owned : forall (linear r) (linear a). Owned r -> Once (forall s. Local s r ->{mut s} a) ->{} a` -/
-def borrow_owned (owned once state «local» : Nat) : Scheme :=
+/-- `Prelude.borrow_owned : forall (linear r) (linear a). Owned r -> Once (forall s. Local s r ->{mut s} a) ->{State} a` -/
+def borrow_owned (owned state once «local» : Nat) : Scheme :=
   ⟨2, [],
-    .arr .P (.app (.con owned) (.var 0)) (.arr (.R .cnil .cnil) (.app (.con once) (.all 1 (.arr (.R (.run (.cun (.var 0) .cnil) (.rnm state (.app (.con state) (.var 0)))) .cnil) (.app (.app (.con «local») (.var 0)) (.var 1)) (.var 2) .cnil))) (.var 1) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.app (.con owned) (.var 0)) (.arr (.R (.rnm state (.con state)) .cnil) (.app (.con once) (.all 1 (.arr (.R (.run (.cun (.var 0) .cnil) (.rnm state (.app (.con state) (.var 0)))) .cnil) (.app (.app (.con «local») (.var 0)) (.var 1)) (.var 2) .cnil))) (.var 1) .cnil) .cnil, .cnil, []⟩
 
 /-- `Prelude.borrow_read : forall (linear r) (linear a). Owned r -> Once (forall s. Local s r -> a) -> a` -/
 def borrow_read (owned once «local» : Nat) : Scheme :=
@@ -204,15 +209,15 @@ def Flick.Seq.empty (seq : Nat) : Scheme :=
   ⟨2, [],
     .app (.app (.con seq) (.var 1)) (.var 0), .cnil, []⟩
 
-/-- `Flick.Seq.each_effect : forall a r e c d. (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit` -/
+/-- `Flick.Seq.each_effect : forall r e a c d. (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit` -/
 def Flick.Seq.each_effect (unit seq : Nat) : Scheme :=
   ⟨5, [],
-    .arr .P (.arr (.R (.var 1) (.var 2)) (.var 0) (.con unit) (.var 3)) (.arr (.R (.run (.cun (.cun (.var 3) (.var 4)) .cnil) (.var 1)) (.var 2)) (.app (.app (.con seq) (.var 4)) (.var 0)) (.con unit) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr (.R (.var 0) (.var 1)) (.var 2) (.con unit) (.var 3)) (.arr (.R (.run (.cun (.cun (.var 3) (.var 4)) .cnil) (.var 0)) (.var 1)) (.app (.app (.con seq) (.var 4)) (.var 2)) (.con unit) .cnil) .cnil, .cnil, []⟩
 
 /-- `Flick.Seq.each_effect` as the checker's `for_loop` reads `for … do`: only the body, its
 first parameter, is kept live, nothing of the source (`types/comprehension.rs`) -/
 def Flick.Seq.each_loop (unit seq : Nat) : Scheme :=
   ⟨5, [],
-    .arr .P (.arr (.R (.var 1) (.var 2)) (.var 0) (.con unit) (.var 3)) (.arr (.R (.run (.cun (.var 3) .cnil) (.var 1)) (.var 2)) (.app (.app (.con seq) (.var 4)) (.var 0)) (.con unit) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr (.R (.var 0) (.var 1)) (.var 2) (.con unit) (.var 3)) (.arr (.R (.run (.cun (.var 3) .cnil) (.var 0)) (.var 1)) (.app (.app (.con seq) (.var 4)) (.var 2)) (.con unit) .cnil) .cnil, .cnil, []⟩
 
 end Flick.Elab.PreludeSchemes

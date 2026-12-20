@@ -10,29 +10,29 @@ import NonEmpty
 
 type error Boom = Boom String
 
-readable : List String ->{} Channel.ReadableStream String
+readable : List String ->{IO} Channel.ReadableStream String
 foreign readable from "./channel_js.mjs" "readable"
 
-async_iterable : List Float -> String ->{} Channel.AsyncIterable Float String
+async_iterable : List Float -> String ->{IO} Channel.AsyncIterable Float String
 foreign async_iterable from "./channel_js.mjs" "asyncIterable"
 
-upper : Unit ->{} Channel.TransformStream String String
+upper : Unit ->{IO} Channel.TransformStream String String
 foreign upper from "./channel_js.mjs" "upper"
   arity 0
 
-writable : Unit ->{} Channel.WritableStream String
+writable : Unit ->{IO} Channel.WritableStream String
 foreign writable from "./channel_js.mjs" "writable"
   arity 0
 
-written : Unit ->{} List String
+written : Unit ->{IO} List String
 foreign written from "./channel_js.mjs" "writtenSoFar"
   arity 0
 
-writable_numbers : Unit ->{} Channel.WritableStream Float
+writable_numbers : Unit ->{IO} Channel.WritableStream Float
 foreign writable_numbers from "./channel_js.mjs" "writable"
   arity 0
 
-written_numbers : Unit ->{} List Float
+written_numbers : Unit ->{IO} List Float
 foreign written_numbers from "./channel_js.mjs" "writtenSoFar"
   arity 0
 
@@ -45,7 +45,7 @@ let say = Platform.stdout_line
 lists : Channel.Channel {Async} e i (NonEmpty.NonEmpty a) d none Unit ->{Async; e} List (List a)
 let lists channel = Channel.run_collect (Channel.map NonEmpty.to_list channel)
 
-sources : Unit ->{Host.Console, Async; Boom} Unit
+sources : Unit ->{IO, Host.Console, Async; Boom} Unit
 let sources () =
   let stream = readable ["x", "y"]
   let web =
@@ -75,7 +75,7 @@ let sources () =
       })
   say ("from_transform_stream: " ++ show (lists shouted))
 
-sinks : Unit ->{Host.Console, Async; Boom} Unit
+sinks : Unit ->{IO, Host.Console, Async; Boom} Unit
 let sinks () =
   let stream = writable ()
   let into =
@@ -101,7 +101,7 @@ let sinks () =
             })))
   say ("Sink.from_writable_stream: " ++ show (written_numbers ()))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   try
     sources ()

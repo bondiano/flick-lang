@@ -19,7 +19,7 @@ plugin_wasm_configure :
   Bool ->
   Int ->
   List String ->
-  List String ->{}
+  List String ->{IO}
   Unit
 foreign effect plugin_wasm_configure from "./adapter.go" "configure"
 //~ FLICK-T039 @24:16-24:37 `plugin_wasm_configure` takes 9 parameters, more than 4
@@ -56,7 +56,7 @@ let section = (_1 + _2 + _3 + _4 + _5)
 
 // A runtime arrow completes the operation even when its result is a function.
 service Factory =
-  fetch : Int -> Int -> Int -> Int ->{} (Int -> Int)
+  fetch : Int -> Int -> Int -> Int ->{IO} (Int -> Int)
 
 with_five : (Int -> Int -> Int -> Int -> Int -> a) -> a
 let with_five f = f 1 2 3 4 5
@@ -77,4 +77,4 @@ class Pick a =
 //~ FLICK-T039 @76:7-76:11 `pick` takes 5 parameters, more than 4
 
 class Builder a =
-  make : a -> Int -> Int -> Int ->{} (Int -> Int)
+  make : a -> Int -> Int -> Int ->{IO} (Int -> Int)

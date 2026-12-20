@@ -4,7 +4,7 @@ import Host
 import Platform
 
 service Clock =
-  hour : Unit ->{} Int
+  hour : Unit -> Int
 
 greeting : Unit ->{Clock} String
 let greeting () = if Clock.hour () < 12 then "Good morning" else "Good afternoon"
