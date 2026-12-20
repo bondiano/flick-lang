@@ -95,8 +95,7 @@ foreign pure flat_map from "flick:Config" "flatMap"
 
 /// Deprecated alias for `Config.map`.
 map_effect : (a ->{; ConfigError} b) -> Config a -> Config b
-foreign pure map_effect from "flick:Config" "mapEffect"
-  arity 1
+let map_effect = map
 
 /// When reading fails, the configuration `f` picks by the error.
 or_else : (ConfigError -> Config a) -> Config a -> Config a

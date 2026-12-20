@@ -1,0 +1,78 @@
+// A lease is linear: it is released exactly once and not used after. Its
+// slot is reached only inside a `borrow` callback, which nothing reaching the
+// slot outlives (T134), and the lease itself is frozen while it is lent
+// (T135). A callback also cannot use the lease's region or `State`. A lease
+// belongs to the scope that acquired it and cannot leave it. `release` takes
+// no pool, so a lease cannot go back to the wrong one.
+module App.BufferPoolFail exposing (..)
+
+import Arena
+import Buffer
+import BufferPool exposing (BufferPool, Lease)
+
+type alias Bytes t = Lease t Buffer.Managed 2 UInt8
+
+type alias Pool s = BufferPool s Buffer.Managed 2 UInt8
+
+layout : Arena.Layout UInt8 2
+let layout = { element = Arena.u8; align = 1; capacity = Buffer.next Buffer.one }
+
+// the slot is returned from its callback
+slot_leaves : Bytes t ->{State} Bytes t
+let slot_leaves lease =
+  let kept = BufferPool.borrow lease (fun slot -> (slot, BufferPool.capacity slot))
+  ignore kept
+  lease
+
+// a closure over the slot is returned from its callback
+reader_leaves : Bytes t ->{State} Bytes t
+let reader_leaves lease =
+  let read_later = BufferPool.borrow lease (fun slot -> fun () -> BufferPool.copy_out slot)
+  ignore read_later
+  lease
+
+// the lease is released while its slot is lent
+released_in_loan : Bytes t ->{State} Unit
+let released_in_loan lease =
+  BufferPool.borrow lease (fun slot ->
+    BufferPool.fill 0 slot
+    BufferPool.release lease
+  )
+  BufferPool.release lease
+
+// the lease is handed on while its slot is lent
+handed_on_in_loan : Bytes t -> (Bytes t -> Unit) ->{State} Unit
+let handed_on_in_loan lease give =
+  BufferPool.borrow lease (fun _ -> give lease)
+  give lease
+
+released_twice : Bytes t ->{State} Unit
+let released_twice lease =
+  BufferPool.release lease
+  BufferPool.release lease
+
+used_after_release : Bytes t ->{State} List UInt8
+let used_after_release lease =
+  BufferPool.release lease
+  BufferPool.borrow lease (BufferPool.copy_out _)
+
+never_released : Pool s ->{State, Scope s} Int
+let never_released p =
+  match BufferPool.acquire p with
+  | Ok _ -> 1
+  | Err BufferPool.Exhausted -> 0
+
+// a lease cannot outlive the scope that acquired it
+leaves_its_scope : Pool s ->{State, Scope s} Result BufferPool.Exhausted (Bytes s)
+let leaves_its_scope p = scope { BufferPool.acquire p }
+
+//~ FLICK-T134 @23:51-23:83
+//~ FLICK-T134 @30:57-30:91
+//~ FLICK-G002 @39:5-39:29
+//~ FLICK-E002 @39:5-39:29
+//~ FLICK-T135 @39:24-39:29
+//~ FLICK-T135 @46:42-46:47
+//~ FLICK-T106 @52:22-52:27
+//~ FLICK-T106 @57:21-57:26
+//~ FLICK-T107 @62:8-62:9
+//~ FLICK-T003 @67:34-67:54

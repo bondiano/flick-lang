@@ -70,8 +70,9 @@ pub const PURE_OVER_CAPABILITY: &[(&str, &str)] = &[
     ("Rpc", "port"),
     // the address fixed when the server started listening
     ("Http.Server", "address"),
-    // the length fixed when the local array was made
+    // the length fixed when the local array or the pool slot was made
     ("Local.Array", "size"),
+    ("BufferPool", "size"),
     // the capacity and alignment fixed when the arena buffer was reserved
     ("Arena", "capacity_of"),
     ("Arena", "alignment_of"),

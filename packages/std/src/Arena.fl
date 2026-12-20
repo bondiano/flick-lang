@@ -30,11 +30,13 @@ module Arena exposing (
   f64,
   width,
   alignment,
+  code,
   Failure(..),
   Placed,
   slot_bytes,
   make_in,
   remaining,
+  offset,
   place,
   Buffer,
   Layout,
@@ -159,6 +161,7 @@ let width element =
 alignment : Element a -> Int
 let alignment element = width element
 
+/// The number that names the element type in a buffer's storage.
 code : Element a -> Int
 let code element =
   match element with
@@ -199,7 +202,7 @@ remaining : Placed s m ->{State} Int
 foreign remaining from "flick:rt" "arenaRemaining"
   retention call
 
-// The end of the payload in the block, where the next payload starts.
+/// The end of the payload in the block, where the next request starts.
 offset : Placed s m ->{State} Int
 foreign offset from "flick:rt" "arenaOffset"
   retention call
