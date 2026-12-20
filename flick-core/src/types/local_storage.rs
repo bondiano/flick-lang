@@ -4,8 +4,6 @@
 //! payload in the ordinary type tree makes substitution, row unification and
 //! interface publication preserve each field's mode and each arrow's region.
 
-use std::mem;
-
 use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::syntax::cst::Node;
@@ -14,13 +12,13 @@ use crate::syntax::kind::SyntaxKind as K;
 use flick_ir::StorageOwner;
 
 use super::Checker;
-use super::convert::TyVar;
 use super::effects::sealed::SealedEffect;
-use super::kinds::Kind;
 use super::lang::Lang;
 use super::ty::{Row, Type};
 use super::typing::range;
 
+mod access;
+mod block;
 mod exclusive;
 mod names;
 mod reach;
@@ -149,121 +147,6 @@ impl Checker<'_> {
                 ),
             other => self.show_exact(&other),
         }
-    }
-
-    #[allow(clippy::too_many_lines)]
-    pub(super) fn mut_block(&mut self, node: &Node, expected: Option<&Type>) -> Type {
-        let Some(body) = node.nodes().next() else {
-            return Type::Error;
-        };
-        let name = node.child_tokens().find(|t| t.kind == K::Ident);
-        let span = node
-            .child_tokens()
-            .find(|t| t.kind == K::MutKw)
-            .map_or_else(|| self.span(node), |t| self.token_span(t));
-        self.store.level += 1;
-        let region = self.store.skolem(name.map_or("s", |n| n.text(self.text)));
-        let Type::Skolem(id) = region else {
-            unreachable!("fresh skolem")
-        };
-        self.cx.regions.rigid_kinds.push((id, Kind::Region));
-        self.cx.regions.storage_blocks.push((id, span));
-        #[cfg(not(target_arch = "wasm32"))]
-        self.typing.scope_skolems.insert(id, node.range());
-        self.typing
-            .storage_blocks
-            .insert(node.range(), self.storage_region_name(&region));
-        let tyvars = self.cx.tyvars.len();
-        if let Some(name) = name {
-            self.cx.tyvars.push(TyVar {
-                name: name.text(self.text).to_owned(),
-                ty: region.clone(),
-                kind: Kind::Region,
-            });
-        }
-        let external = self.cx.runtime;
-        let calls = self.cx.stage.calls;
-        let observed = self.cx.stage.storage.observed.len();
-        self.cx
-            .regions
-            .open_storage
-            .push((id, self.cx.locals.len()));
-        self.cx.stage.storage.bound.push(region.clone());
-        // in a pure context the block runs a raise or a `try` at once
-        let local = self.cx.stage.pure.is_some();
-        let outer_at_once = mem::take(&mut self.cx.stage.storage.at_once);
-        let outer_site = self.cx.stage.site;
-        if local
-            && let Some(super::effects::Site::Pure {
-                name,
-                reason,
-                arrow,
-                ..
-            }) = self.sites.get(outer_site).cloned()
-        {
-            self.sites.push(super::effects::Site::Pure {
-                name,
-                reason,
-                in_mut: true,
-                arrow,
-            });
-            self.cx.stage.site = self.sites.len() - 1;
-        }
-        // the block provides `mut s` to the rows of its calls, which may
-        // only name it once a row variable is solved
-        let outer_services = self.cx.stage.services.clone();
-        self.cx.stage.services = Type::Row(Row {
-            entries: vec![state_entry(region.clone())],
-            tail: Some(Box::new(outer_services.clone())),
-            ..Row::default()
-        });
-        let perf_mark = self.cx.performed.len();
-        let result = self.block(body, expected);
-        let body_performed = self.cx.performed.split_off(perf_mark);
-        for (svcs, errs) in body_performed {
-            let svcs = without_region_state(&self.store, &svcs, &region);
-            self.cx.performed.push((svcs, errs));
-        }
-        self.cx.stage.services = outer_services;
-        self.cx.stage.site = outer_site;
-        let at_once = mem::replace(&mut self.cx.stage.storage.at_once, outer_at_once);
-        if at_once && local {
-            self.typing.storage_at_once.insert(node.range());
-        } else {
-            self.cx.stage.storage.at_once |= at_once;
-        }
-        self.cx.stage.storage.bound.pop();
-        self.cx.regions.open_storage.pop();
-        let operations = self.cx.stage.storage.observed.split_off(observed);
-        for used in operations {
-            if self.store.resolve(&used) != region {
-                self.cx.stage.storage.observed.push(used);
-            }
-        }
-        self.cx.runtime = external
-            || self.cx.stage.calls != calls
-            || self.cx.stage.storage.observed.len() > observed;
-        self.cx.tyvars.truncate(tyvars);
-        self.store.level -= 1;
-        self.grow();
-        if let Err(escaped) = self.store.leave(&result) {
-            let at = body
-                .nodes()
-                .last()
-                .map_or_else(|| self.span(body), |value| self.span(value));
-            self.region_escape(escaped, "the returned value holds a local region", at);
-        }
-        let errors = self.cx.stage.errors.clone();
-        if let Err(escaped) = self.store.leave(&errors) {
-            let at = self.span(body);
-            self.region_escape(
-                escaped,
-                "an error leaving the block holds a local region",
-                at,
-            );
-        }
-        self.note_value(node.range(), &result);
-        result
     }
 
     /// A stateful RHS observes or allocates storage, so its value is
@@ -446,138 +329,5 @@ impl Checker<'_> {
         }
         self.note_value(node.range(), expected);
         true
-    }
-
-    pub(super) fn read_storage_field(
-        &mut self,
-        shape: &StorageShape,
-        label: &str,
-        at: Span,
-        label_span: Span,
-        pure_accessor: bool,
-    ) -> Type {
-        let Some(slot) = shape.row.get(label) else {
-            self.error(
-                codes::T003,
-                label_span,
-                format!("storage record has no field `{label}`"),
-            );
-            return Type::Error;
-        };
-        let (mode, ty) = slot_parts(slot);
-        if pure_accessor && mode != FieldMode::Plain {
-            self.error(
-                codes::T003,
-                label_span,
-                format!(
-                    "field `{label}` requires immutable access, but it is {}",
-                    mode_name(mode)
-                ),
-            );
-            return Type::Error;
-        }
-        if mode == FieldMode::Atomic {
-            self.error(
-                codes::T003,
-                label_span,
-                format!("field `{label}` is atomic; ordinary field access requires immutable or mutable access (use an atomic load)"),
-            );
-            return Type::Error;
-        }
-        let mutable = mode == FieldMode::Mutable && !self.shared_read(shape.region());
-        self.storage_operation(shape, at, mutable.then_some(SealedEffect::State));
-        let value = self.instantiate(ty, at);
-        self.ownership_read_storage_field(label, &value, label_span);
-        // a lent path goes into its loan alone, which gives nothing of it back
-        if self.reads_lent_path(label_span) {
-            return value;
-        }
-        // An alias may have stored a value in this field. Its abstract payload
-        // can still reach the cell's region, even after a later projection.
-        self.retain_storage(&value, shape.region())
-    }
-
-    pub(super) fn write_storage_field(
-        &mut self,
-        assignment: &Node,
-        target: &Node,
-        value: Option<&Node>,
-        compound: Option<(K, &'static str)>,
-    ) {
-        let Some(receiver) = target.nodes().next() else {
-            return;
-        };
-        let Some(label) = target.child_tokens().find(|t| t.kind == K::Ident) else {
-            return;
-        };
-        let name = label.text(self.text);
-        let at = self.token_span(label);
-        let ty = self.infer_field_receiver(receiver);
-        if matches!(self.store.resolve(&ty), Type::Error) {
-            return;
-        }
-        let Some(shape) = self.storage_shape(&ty) else {
-            if let Type::Record(row) = self.whnf(&ty) {
-                if row.get(name).is_some() {
-                    self.error(
-                        codes::T069,
-                        at,
-                        format!("field `{name}` is immutable; assignment requires mutable access"),
-                    );
-                } else {
-                    self.error(codes::T003, at, format!("record has no field `{name}`"));
-                }
-            } else {
-                self.error(
-                    codes::T069,
-                    at,
-                    format!("assignment requires a mutable field `{name}`"),
-                );
-            }
-            return;
-        };
-        let Some(field) = shape.row.get(name) else {
-            self.error(
-                codes::T003,
-                at,
-                format!("storage record has no field `{name}`"),
-            );
-            return;
-        };
-        let (mode, field) = slot_parts(field);
-        if mode != FieldMode::Mutable {
-            let message = if mode == FieldMode::Atomic {
-                if compound.is_some() {
-                    "is atomic; compound assignment is not atomic (use an explicit atomic operation)"
-                } else {
-                    "is atomic; assignment requires mutable access (use an atomic store)"
-                }
-            } else {
-                "is immutable; assignment requires mutable access"
-            };
-            self.error(codes::T069, at, format!("field `{name}` {message}"));
-            return;
-        }
-        self.storage_operation(&shape, self.span(assignment), Some(SealedEffect::State));
-        if let Some((base_op, op_str)) = compound {
-            self.ownership_read_storage_field(name, field, at);
-            self.note_ir_value(target.range(), field);
-            self.record_compound_operator(assignment, field, base_op, op_str);
-        }
-        self.ownership_discard_type(
-            field,
-            at,
-            super::ownership::DiscardReason::OverwriteStorageField,
-        );
-        if let Some(value) = value {
-            let since = self.diagnostics.len();
-            let actual = self.check_value(value, field);
-            if self.diagnostics[since..]
-                .iter()
-                .all(|d| d.code != codes::G002)
-            {
-                self.check_storage_store(&actual, shape.region(), self.span(value));
-            }
-        }
     }
 }

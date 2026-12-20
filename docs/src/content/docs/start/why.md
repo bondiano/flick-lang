@@ -43,9 +43,11 @@ would not compile.
   and offers to add it.
 - **Errors get handled.** `try … with` removes `NotFound` only when its handlers
   cover every value of it. Otherwise the error stays in the caller's signature.
-- **Every top-level function has a signature.** One without it is
-  `FLICK-T004`, and the message suggests the inferred type. A local function may
-  leave it out, since nothing outside its body sees it.
+- **Every exported function has a signature.** An exported function or entry
+  point without one fails with `FLICK-T004`, and the message suggests the
+  inferred type. Private top-level and local functions may leave it out, since
+  nothing outside the module sees them (or set `[lint] require-signatures = "all"`
+  to require signatures on all of them).
 - **Every `match` is complete.** A value it misses is `FLICK-T009`.
 - **Resources stay inside their scope.** `scope { … }` releases what it
   acquired when it ends, and nothing usable can outlive it.

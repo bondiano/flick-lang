@@ -22,6 +22,7 @@ use flick_vm_stdlib::primitives::{
 
 pub(super) const MAP_TAG_NAME: &str = "HashMap.HashMap.$Map";
 pub(super) const SET_TAG_NAME: &str = "HashSet.HashSet.$Set";
+const PRIM_WITNESS_TAG_NAME: &str = "EqHash.EqHash.$PrimWitness";
 const PRIM_HASH_DICT_KEY: &str = "$prim_hash";
 
 pub(super) fn unsupported(reason: &str) -> Error {
@@ -271,6 +272,19 @@ pub(super) fn is_prim_dict(heap: &FlatHeap, dict: FlatVal) -> bool {
     entries
         .iter()
         .any(|(label, _)| label.as_str() == PRIM_HASH_DICT_KEY)
+}
+
+pub(super) fn is_prim_hash_map(heap: &FlatHeap, val: FlatVal) -> bool {
+    let Ok((tag, fields)) = heap.tagged_slice_fields(val) else {
+        return false;
+    };
+    if tag.as_str() != MAP_TAG_NAME {
+        return false;
+    }
+    heap.aggregate_info(fields[0])
+        .is_ok_and(|(wtag, ord, total, _)| {
+            wtag.as_str() == PRIM_WITNESS_TAG_NAME && ord == 2 && total == 2
+        })
 }
 
 pub(super) fn extract_collection(

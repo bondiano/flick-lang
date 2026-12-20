@@ -5,7 +5,7 @@
 //! [`InstrKind`] variant is matched explicitly with no wildcard arm.
 
 use flick_core::ir::memory::{
-    AsyncIntrinsic, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
+    ArenaIntrinsic, AsyncIntrinsic, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
     ListCallbackIntrinsic, LocalArrayIntrinsic, ValueRep,
 };
 use flick_core::ir::{BinOp, Pat};
@@ -31,8 +31,10 @@ impl InstrKind {
         let s2 = if fuzz { seed.wrapping_add(2) % 16 } else { 2 };
         let s3 = if fuzz { seed.wrapping_add(3) % 16 } else { 3 };
         let idx = |modulus: usize| if fuzz { seed % modulus } else { 0 };
+        let i16 = if fuzz { seed % 16 } else { 0 };
         let pc1 = if fuzz { seed % 32 } else { 2 };
         let pc2 = if fuzz { seed.wrapping_add(1) % 32 } else { 3 };
+        let opt_dst = fuzz.then_some(dst);
         let pat = || Box::new(Pat::Wild);
         let vs1 = ValueSource::Slot(s1);
         let vs2 = ValueSource::Cell(s2);
@@ -130,7 +132,7 @@ impl InstrKind {
             #[cfg(not(target_arch = "wasm32"))]
             Self::NativeFfi => Instr::NativeFfi {
                 dst,
-                call: idx(16),
+                call: i16,
                 args: args_var(),
             },
             #[cfg(feature = "vm-plugins")]
@@ -143,7 +145,7 @@ impl InstrKind {
             },
             Self::Construct => Instr::Construct {
                 dst,
-                tag: idx(16),
+                tag: i16,
                 fields: vec![s1],
                 dicts: Vec::new(),
                 rep: ValueRep::Cell,
@@ -153,7 +155,7 @@ impl InstrKind {
             Self::Reuse => Instr::Reuse {
                 dst,
                 object: s1,
-                tag: idx(16),
+                tag: i16,
                 fields: args_zero_or_fuzz(),
                 dicts: Vec::new(),
                 layout: None,
@@ -221,7 +223,7 @@ impl InstrKind {
             },
             Self::Closure => Instr::Closure {
                 dst,
-                code: idx(16),
+                code: i16,
                 captures: args_zero_or_fuzz(),
             },
             Self::ClosureSpec => sample_closure_spec(dst, s1, idx(16), fuzz, pc1),
@@ -237,30 +239,27 @@ impl InstrKind {
             },
             Self::Call => Instr::Call {
                 dst,
-                code: idx(16),
+                code: i16,
                 args: args_zero_or_fuzz(),
             },
             Self::TailCall => Instr::TailCall {
                 dst,
-                code: idx(16),
+                code: i16,
                 args: if fuzz {
                     vec![0; (seed % 12) + 1]
                 } else {
                     Vec::new()
                 },
             },
-            Self::Global => Instr::Global {
-                dst,
-                global: idx(16),
-            },
+            Self::Global => Instr::Global { dst, global: i16 },
             Self::Dictionary => Instr::Dictionary {
                 dst,
-                entries: vec![(idx(16), s1, true)],
+                entries: vec![(i16, s1, true)],
             },
             Self::Method => Instr::Method {
                 dst,
                 dictionary: s1,
-                field: idx(16),
+                field: i16,
             },
             Self::Structure => Instr::Structure {
                 dst,
@@ -269,7 +268,7 @@ impl InstrKind {
             },
             Self::LoadPool => Instr::LoadPool {
                 dst,
-                pool_id: idx(16),
+                pool_id: i16,
                 hit_pc: pc1,
             },
             Self::VarMake => Instr::VarMake { dst, src: s1 },
@@ -292,17 +291,17 @@ impl InstrKind {
             },
             Self::Loop => Instr::Loop {
                 dst,
-                id: idx(16),
-                code: idx(16),
+                id: i16,
+                code: i16,
                 args: args_zero_or_fuzz(),
             },
             Self::LoopExit => Instr::LoopExit {
-                id: idx(16),
+                id: i16,
                 value: Some(s1),
             },
             Self::FunctionBoundary => Instr::FunctionBoundary {
                 dst,
-                code: idx(16),
+                code: i16,
                 args: args_zero_or_fuzz(),
             },
             Self::UnwrapOption => Instr::UnwrapOption { dst, option: s1 },
@@ -314,7 +313,7 @@ impl InstrKind {
             Self::Handle => sample_handle(dst, s1, s2, s3, idx(16), seed, fuzz),
             Self::Perform => Instr::Perform {
                 dst,
-                op_id: idx(16),
+                op_id: i16,
                 dicts: if fuzz { vec![s1] } else { Vec::new() },
                 args: vec![s1],
             },
@@ -337,32 +336,32 @@ impl InstrKind {
             Self::Uninterruptible => Instr::Uninterruptible { dst, task: s1 },
             Self::Task => Instr::Task {
                 dst,
-                code: idx(16),
+                code: i16,
                 captures: args_zero_or_fuzz(),
             },
             Self::Await => Instr::Await { dst, task: s1 },
             Self::Within => Instr::Within {
                 dst,
                 owner: s1,
-                code: idx(16),
+                code: i16,
                 args: args_zero_or_fuzz(),
             },
             Self::WithOwnerEvidence => Instr::WithOwnerEvidence {
                 dst,
                 owner: s1,
-                code: idx(16),
+                code: i16,
                 args: args_zero_or_fuzz(),
             },
             Self::GenerateStrict => Instr::GenerateStrict {
                 dst,
-                code: idx(16),
+                code: i16,
                 args: args_zero_or_fuzz(),
             },
             Self::GenerateLazy => Instr::GenerateLazy {
                 dst,
-                code: idx(16),
+                code: i16,
                 captures: args_zero_or_fuzz(),
-                limit: if fuzz { Some(s1) } else { None },
+                limit: fuzz.then_some(s1),
             },
             Self::Yield => Instr::Yield { dst, value: s1 },
             Self::SeqOpen => Instr::SeqOpen { dst, source: s1 },
@@ -430,6 +429,11 @@ impl InstrKind {
                 op: LocalArrayIntrinsic::Store,
                 args: vec![s1, s2, s3],
             },
+            Self::Arena => Instr::Arena {
+                dst,
+                op: ArenaIntrinsic::Write,
+                args: vec![s1, s2, s3],
+            },
             Self::LayerOp => Instr::LayerOp {
                 dst,
                 op: LayerIntrinsic::ContextEmpty,
@@ -437,7 +441,7 @@ impl InstrKind {
             },
             Self::Recovery => Instr::Recovery {
                 dst,
-                selected: if fuzz { Some(s1) } else { None },
+                selected: fuzz.then_some(s1),
             },
             Self::FromResult => Instr::FromResult { dst, src: s1 },
             Self::Raise => Instr::Raise { src: s1 },
@@ -461,24 +465,24 @@ impl InstrKind {
             Self::Move => Instr::Move { dst, src: s1 },
             Self::Jump => Instr::Jump { target: pc1 },
             Self::GuardInlined => Instr::GuardInlined {
-                callee: Some((dst, idx(16))),
+                callee: Some((dst, i16)),
                 miss_pc: pc1,
             },
             Self::UnpackOwned => Instr::UnpackOwned {
                 object: s1,
-                reuse_dst: if fuzz { Some(s2) } else { None },
+                reuse_dst: fuzz.then_some(s2),
                 dsts: vec![(0, dst)],
                 hit_pc: pc1,
             },
             Self::PerformScalar => Instr::PerformScalar {
                 dst,
-                op_id: idx(16),
+                op_id: i16,
                 arg: s1,
             },
             Self::TryCall => sample_try_call(dst, s1, s2, idx(16), fuzz, pc1),
             Self::PerformUnitMemo => Instr::PerformUnitMemo {
                 dst,
-                op_id: idx(16),
+                op_id: i16,
                 unit: s1,
             },
             Self::CallDirect => sample_direct_call(false, dst, s1, idx(16), pc1),
@@ -487,7 +491,7 @@ impl InstrKind {
                 values: vec![s1, s2],
             },
             Self::ListGetBranch => Instr::ListGetBranch {
-                dst: if fuzz { Some(dst) } else { None },
+                dst: opt_dst,
                 index: s1,
                 list: s2,
                 some_pc: pc1,
@@ -499,7 +503,7 @@ impl InstrKind {
                 } else {
                     StringReadKind::CharCodeAt
                 },
-                dst: if fuzz { Some(dst) } else { None },
+                dst: fuzz.then_some(dst),
                 index: s1,
                 string: s2,
                 some_pc: pc1,
@@ -513,8 +517,16 @@ impl InstrKind {
                 gt_pc: pc1,
             },
             Self::SeqNextBranch => Instr::SeqNextBranch {
-                dst: if fuzz { Some(dst) } else { None },
+                dst: opt_dst,
                 iterator: s1,
+                some_pc: pc1,
+                none_pc: pc2,
+                fallback_pc: pc1,
+            },
+            Self::HamtGetBranch => Instr::HamtGetBranch {
+                dst: if fuzz { Some(dst) } else { None },
+                key: s1,
+                map: s2,
                 some_pc: pc1,
                 none_pc: pc2,
                 fallback_pc: pc1,

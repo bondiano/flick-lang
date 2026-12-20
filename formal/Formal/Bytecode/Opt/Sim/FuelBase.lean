@@ -218,11 +218,25 @@ theorem ret_mk (prog : Program) (m : Mode) (hp : Heap) (gl : List (Nat × Option
     (State.mk f₀ m hp gl cs nc lz nl vr nv it ni ow no na nf co ce frs ac nac ct nct af fb rq nfb wl fl)
     f d val
 
+theorem stepArena_fuel (s : State) (f : Nat) (fr : Frame) (rest : List Frame) (dst : Local)
+    (op : ArenaOp) (vs : List Val) :
+    stepArena { s with fuel := f } fr rest dst op vs =
+      actionWithFuel f (stepArena s fr rest dst op vs) := by
+  cases s; dsimp only [stepArena, arenaNext, withBuffer, withBlock, storeTagged, arenaFault,
+    arenaClosed, State.liveArena, State.setArena, State.getOwner, State.setOwner, State.halt,
+    State.enterUnwind, storeTop, actionWithFuel]
+  repeat' (first
+    | rfl
+    | (apply congrArg (StepAction.host _ _); funext resp w; unfold applyHostResp; split <;> rfl)
+    | split)
+
 theorem stepIntrinsic_fuel (prog : Program) (s : State) (f : Nat)
     (fr : Frame) (rest : List Frame) (dst : Local) (kind : IntrinsicKind) (vs : List Val) :
     stepIntrinsic prog { s with fuel := f } fr rest dst kind vs =
       actionWithFuel f (stepIntrinsic prog s fr rest dst kind vs) := by
-  cases kind <;> (
+  cases kind
+  case arena op => exact stepArena_fuel { s with frames := fr :: rest } f fr rest dst op vs
+  all_goals (
     cases s; dsimp only [stepIntrinsic, faultDrop, State.getOwner, State.setOwner, State.getAct,
       State.removeAct, State.getCont, State.setCont, State.getCell, State.setCell, State.getVar,
       State.setVar, State.getLazy, State.setLazy, State.getIter, State.setIter, State.getGlobal,

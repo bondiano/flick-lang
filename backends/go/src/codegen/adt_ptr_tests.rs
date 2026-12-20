@@ -1,6 +1,8 @@
 //! Unit tests for recursive closed ADT Go pointer layouts (`*AR_...` / `*ARI_...`),
 //! mutual recursion, non-uniform recursion rejection, and `Option` safety.
 
+use std::collections::BTreeMap;
+
 use flick_backend_support::Known;
 use flick_ir::{ConstructorDecl, IrType, Lang, LangItem, Namespace, Rep, TypeDecl, TypeRef};
 
@@ -38,6 +40,7 @@ fn own_decl(decl: &TypeDecl) -> TypeDeclInfo<'_> {
         decl,
         own: true,
         package: None,
+        native_repr: false,
     }
 }
 
@@ -182,4 +185,174 @@ fn mutually_recursive_adts_upgrade_back_edge_stubs_via_group() {
         !even_back.variants.is_empty(),
         "back-edge stub must upgrade from PtrAdtGroup"
     );
+    assert!(!even.contains_value());
+    assert!(!odd.contains_value());
+}
+
+#[test]
+fn mutual_recursive_adts_and_tuples_preserve_value_slots_and_subst_invariance() {
+    let items = adt_lang_items();
+    let lang = Known::of(&items);
+    let int_ty = named_ir("Prelude", "Int", vec![]);
+    let str_ty = named_ir("Prelude", "String", vec![]);
+    let map_ty = named_ir("HashMap", "HashMap", vec![str_ty.clone(), int_ty.clone()]);
+    let poly_map_ty = named_ir(
+        "HashMap",
+        "HashMap",
+        vec![str_ty.clone(), IrType::Var("a".into())],
+    );
+
+    let val_decl = TypeDecl {
+        name: "Val".into(),
+        params: vec![],
+        error: false,
+        alias: None,
+        constructors: vec![
+            tagged_ctor("VNil", vec![]),
+            tagged_ctor("VInt", vec![int_ty.clone()]),
+            tagged_ctor(
+                "VClos",
+                vec![named_ir("App", "Env", vec![]), int_ty.clone()],
+            ),
+        ],
+        foreign_forms: vec![],
+    };
+    let env_decl = TypeDecl {
+        name: "Env".into(),
+        params: vec![],
+        error: false,
+        alias: None,
+        constructors: vec![
+            tagged_ctor("ERoot", vec![map_ty.clone()]),
+            tagged_ctor(
+                "EFrame",
+                vec![
+                    named_ir("App", "Env", vec![]),
+                    named_ir("App", "Val", vec![]),
+                ],
+            ),
+        ],
+        foreign_forms: vec![],
+    };
+    let mut decls = TypeDecls::new();
+    decls.insert(("App", "Val"), own_decl(&val_decl));
+    decls.insert(("App", "Env"), own_decl(&env_decl));
+
+    let val =
+        AdtShape::of(&lang, &decls, Some(&named_ir("App", "Val", vec![]))).expect("Val eligible");
+    let env =
+        AdtShape::of(&lang, &decls, Some(&named_ir("App", "Env", vec![]))).expect("Env eligible");
+    assert_eq!(val.go_type(), "*AR_App__Val");
+    assert_eq!(env.go_type(), "*AR_App__Env");
+    assert!(
+        val.contains_value(),
+        "Val transitively reaches Env's HashMap Value slot"
+    );
+    assert!(env.contains_value());
+
+    let tup_ty = IrType::Tuple(vec![
+        flick_ir::TypeRef::new(map_ty),
+        flick_ir::TypeRef::new(int_ty.clone()),
+    ]);
+    let poly_tup_ty = IrType::Tuple(vec![
+        flick_ir::TypeRef::new(poly_map_ty),
+        flick_ir::TypeRef::new(int_ty.clone()),
+    ]);
+    let tup = super::tuple::TupleShape::of(&lang, &decls, Some(&tup_ty)).expect("ground tuple");
+    let poly_tup =
+        super::tuple::TupleShape::of(&lang, &decls, Some(&poly_tup_ty)).expect("invariant tuple");
+    assert_eq!(
+        tup, poly_tup,
+        "opaque HashMap tuple must be subst-invariant"
+    );
+    assert!(tup.contains_value());
+    assert_eq!(tup.fields[0], super::tuple::TupleSlot::Value);
+    assert_eq!(tup.fields[0].to_go_type(), None);
+
+    let var_tup_ty = IrType::Tuple(vec![
+        flick_ir::TypeRef::new(IrType::Var("a".into())),
+        flick_ir::TypeRef::new(int_ty),
+    ]);
+    assert_eq!(
+        super::tuple::TupleShape::of(&lang, &decls, Some(&var_tup_ty)),
+        None,
+        "tuple with type variable must stay erased for substitution invariance"
+    );
+}
+
+#[test]
+fn native_repr_adt_stays_erased_and_becomes_value_slot() {
+    let items = adt_lang_items();
+    let lang = Known::of(&items);
+    let int_ty = named_ir("Prelude", "Int", vec![]);
+    let trie_decl = TypeDecl {
+        name: "Trie".into(),
+        params: vec!["v".into()],
+        error: false,
+        alias: None,
+        constructors: vec![tagged_ctor("Trie", vec![IrType::Var("v".into())])],
+        foreign_forms: vec![],
+    };
+    let mut decls = TypeDecls::new();
+    decls.insert(
+        ("Trie", "Trie"),
+        TypeDeclInfo {
+            decl: &trie_decl,
+            own: false,
+            package: Some("std"),
+            native_repr: true,
+        },
+    );
+    let trie_ty = named_ir("Trie", "Trie", vec![int_ty.clone()]);
+    assert_eq!(
+        AdtShape::of(&lang, &decls, Some(&trie_ty)),
+        None,
+        "@native when go stdlib ADT must stay erased"
+    );
+    let box_decl = TypeDecl {
+        name: "TrieBox".into(),
+        params: vec![],
+        error: false,
+        alias: None,
+        constructors: vec![tagged_ctor("TrieBox", vec![trie_ty, int_ty])],
+        foreign_forms: vec![],
+    };
+    decls.insert(("App", "TrieBox"), own_decl(&box_decl));
+    let boxed = AdtShape::of(&lang, &decls, Some(&named_ir("App", "TrieBox", vec![])))
+        .expect("outer ADT holding @native Trie remains closed");
+    assert_eq!(boxed.slots[0], AdtSlot::Value);
+    assert!(boxed.contains_value());
+}
+
+#[test]
+fn adt_show_strips_flattened_submodule_prefix() {
+    let items = [lang_type(Lang::Int, "Int")];
+    let lang = Known::of(&items);
+    let int_ty = named_ir("Prelude", "Int", vec![]);
+    let pair_decl = TypeDecl {
+        name: "Points$Pair".into(),
+        params: vec![],
+        error: false,
+        alias: None,
+        constructors: vec![tagged_ctor("Points$Pair", vec![int_ty.clone(), int_ty])],
+        foreign_forms: vec![],
+    };
+    let mut decls = TypeDecls::new();
+    decls.insert(("App", "Points$Pair"), own_decl(&pair_decl));
+    let shape = AdtShape::of(&lang, &decls, Some(&named_ir("App", "Points$Pair", vec![])))
+        .expect("Points$Pair eligible");
+    let mut shapes = BTreeMap::new();
+    shapes.insert(shape, super::adt::AdtOps::SHOW);
+    let emitted = super::adt_emit::file(
+        &shapes,
+        &super::own::Records::new(),
+        &super::own::CtorFields::new(),
+    );
+    assert!(
+        emitted.contains("func Show_A_App__Points_x24_Pair("),
+        "{emitted}"
+    );
+    assert!(emitted.contains("return \"Pair\" + \" \" +"), "{emitted}");
+    assert!(!emitted.contains("return \"Points$Pair\""), "{emitted}");
+    assert!(!emitted.contains("\"math/big\""), "{emitted}");
 }

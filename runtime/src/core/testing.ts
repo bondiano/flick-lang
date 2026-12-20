@@ -97,7 +97,7 @@ export type Test<Task, L> = (
   | Readonly<{ kind: "hook"; name: string; when: When; task: Task }>
   | Readonly<{ kind: "share"; name: string; fixture: Fixture<Task> }>
   | Suite<Task, L>
-) & Readonly<{ mode?: Mode; timeout?: number; serial?: true }>;
+) & Readonly<{ mode?: Mode; timeout?: number; serial?: true; place?: string }>;
 
 /**
  * A suite in a run: `Test.suite`, tests that share the services of `layer`,
@@ -138,6 +138,10 @@ export const fixtureName = <Task>({ key }: Fixture<Task>): string => key.slice(k
 /** `Test.share`: the item that makes its group the owner of the shared `fixture`. */
 export const testShare = <Task, L>(fixture: Fixture<Task>): Test<Task, L> =>
   Object.freeze({ kind: "share", name: "share", fixture });
+
+/** `Test.test` / `effect_test` / `clock_test` / `property` / `it`: records the declaration place (`Module:line`). */
+export const testAt = <Task, L>(place: string, test: Test<Task, L>): Test<Task, L> =>
+  Object.freeze({ ...test, place });
 
 export const testPure = <Task, L>(name: string, body: (unit: undefined) => Assertion): Test<Task, L> =>
   Object.freeze({ kind: "pure", name, body });

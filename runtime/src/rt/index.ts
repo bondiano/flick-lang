@@ -39,9 +39,22 @@ export {
 } from "./effects.ts";
 export { runIn } from "./fiber.ts";
 export { handle, operation, service, tryWith, trySync } from "./handle.ts";
-export { arenaMake } from "./arena-owner.ts";
+export { arenaMake, arenaMakeIn } from "./arena-owner.ts";
 export { fiberJoin, fiberSpawn, foreignAsync, foreignSync, scopeCurrent, scopeRun, within } from "./owner.ts";
-export { arenaAlloc, arenaGet } from "../core/Arena.ts";
+export {
+  arenaAlignment,
+  arenaAlloc,
+  arenaBufferIn,
+  arenaCapacity,
+  arenaElements,
+  arenaGet,
+  arenaOffset,
+  arenaPlace,
+  arenaRead,
+  arenaRemaining,
+  arenaSupport,
+  arenaWrite,
+} from "../core/Arena.ts";
 export { parallel, parallelAll, parallelExits, parallelResults, raceFirst, raceSuccess, timeout, timeoutOption } from "./concurrency.ts";
 export {
   durationAdd,
@@ -175,6 +188,7 @@ export {
   testAdjust,
   testAfterAll,
   testAfterEach,
+  testAt,
   testBeforeAll,
   testBeforeEach,
   testClock,

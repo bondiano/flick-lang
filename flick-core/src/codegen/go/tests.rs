@@ -113,13 +113,13 @@ fn a_while_nothing_leaves_is_a_plain_loop_over_variables_of_their_go_type() {
 }
 
 const ONCE: &str = "module App exposing (main)\n\nimport Host\nimport Platform\nimport BigInt\n\n\
-type Mark = Low | High (Int -> Int)\n\n\
+type Mark a = Low | High a\n\n\
 scale : BigInt -> BigInt\nlet scale n =\n  match n with\n  | 0n -> 10n\n  | _ -> n * 10n\n\n\
-pick : Bool -> Mark\nlet pick high = if high then High (_ + 1) else Low\n\n\
-label : Mark -> String\nlet label mark =\n  match mark with\n  | Low -> \"low\"\n  | High _ -> \"high\"\n\n\
+pick : Bool -> a -> Mark a\nlet pick high x = if high then High x else Low\n\n\
+label : Mark a -> String\nlet label mark =\n  match mark with\n  | Low -> \"low\"\n  | High _ -> \"high\"\n\n\
 missing : Bool -> a -> Option a\nlet missing ok x = if ok then Some x else None\n\n\
 main : Unit ->{Host.Console; AppError} Unit\n\
-let main () = Platform.stdout_line (label (pick false) ++ show (missing false 1) ++ BigInt.to_string (scale 2n))\n";
+let main () = Platform.stdout_line (label (pick false 1) ++ show (missing false 1) ++ BigInt.to_string (scale 2n))\n";
 
 #[test]
 fn a_bigint_literal_and_a_builtin_nullary_constructor_are_made_once() {
@@ -227,12 +227,23 @@ fn a_function_of_more_stages_than_a_word_has_bits_compiles() {
 
 #[test]
 fn a_loop_with_an_exit_keeps_the_flags_of_its_exits() {
-    let go = app(&SUM.replace(
+    // Statement-position break emits direct Go `break` without `$loop` flags (#2249).
+    let direct = app(&SUM.replace(
         "    i = i - 1\n",
         "    i = i - 1\n    if acc > 100 then break\n",
     ));
-    assert!(go.contains("_x24_loop"), "{go}");
-    assert!(go.contains("var l_acc int32 = int32(0)"), "{go}");
+    assert!(!direct.contains("_x24_loop"), "{direct}");
+    assert!(direct.contains("var l_acc int32 = int32(0)"), "{direct}");
+    // Expression-position break falls back to completion flags.
+    let fallback = app(&SUM.replace(
+        "    i = i - 1\n",
+        "    i = i - 1\n    let _ = if acc > 100 then break else ()\n    ()\n",
+    ));
+    assert!(fallback.contains("_x24_loop"), "{fallback}");
+    assert!(
+        fallback.contains("var l_acc int32 = int32(0)"),
+        "{fallback}"
+    );
 }
 
 #[test]

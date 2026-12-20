@@ -257,6 +257,7 @@ impl Machine<'_, '_> {
                 )?;
                 self.finish_primitive(*dst, value)?;
             }
+            Instr::Arena { dst, op, args } => self.exec_arena_block(*dst, *op, args)?,
             Instr::LayerOp { dst, op, args } => self.exec_layer_op(*dst, *op, args)?,
             Instr::FunctionBoundary {
                 dst,
@@ -376,6 +377,7 @@ impl Machine<'_, '_> {
             | Instr::StringCharCodeAtBranch { .. }
             | Instr::CompareOrdBranch { .. }
             | Instr::SeqNextBranch { .. }
+            | Instr::HamtGetBranch { .. }
             | Instr::SwitchTag(_) => {
                 unreachable!("hot instruction handled before step_cold")
             }

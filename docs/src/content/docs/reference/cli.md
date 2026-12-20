@@ -62,7 +62,7 @@ nothing, run no `main` and load no foreign module. An installed runtime
 dependency of another version than the selected backend pins stops them with
 `FLICK-P015` (exit code 2).
 
-`test` streams human results after each test's cleanup, with success/failure markers, completion counts and timings, then prints a summary. Backends share the format and honor `--color`; auto color checks stdout, `NO_COLOR` and `TERM=dumb`. `--reporter json` writes one final object in declaration order, without color or timings.
+`test` streams human results after each test's cleanup, with success/failure markers, completion counts, timings, and the declaration `Module:line` under every failure, then prints a summary. Backends share the format and honor `--color`; auto color checks stdout, `NO_COLOR` and `TERM=dumb`. `--reporter json` writes one final object in declaration order (with `"place"` on failed entries only), without color or timings.
 
 ## Potential defects
 
@@ -228,7 +228,10 @@ inputs. `--offline` uses previously admitted objects from the same policy.
 The [replica protocol](https://github.com/bondiano/flick-lang/blob/main/docs/architecture/checked-package-replica.md)
 describes the catalog and its publication. Pinned VM programs can fetch
 missing objects from a remote store that `FLICK_STORE_REMOTE_POLICY` names;
-the [VM reference](../vm/) describes its policy.
+the [VM reference](../vm/) describes its policy. `flick run --target vm
+--store <dir> --code <group>:<member> -- <args>` calls one value of a pinned
+program by its code reference, its arguments written as Flick literals
+([pinned code](../vm/#pinned-code)).
 
 Watch commands compare individual paths and their state, including file
 creation and deletion; one unrelated timestamp cannot hide another edit.

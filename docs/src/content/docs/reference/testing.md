@@ -394,8 +394,11 @@ build instead of skipping the rest:
 flick test --forbid-only
 ```
 
-Each result is `passed`, `failed` with what failed (`assertion`, `failure`,
-`defect`, `setup`, `timeout`, `cleanup` or `interrupted`), or `skipped`. The summary counts the
+Each result is `passed`, `failed` with its declaration place (`Module:line`)
+and what failed (`assertion`, `failure`, `defect`, `setup`, `timeout`,
+`cleanup` or `interrupted`), or `skipped`. Human output prints the place under
+each failing test, and `--reporter json` includes a `"place"` field on failed
+entries (omitted for passing and skipped cases). The summary counts the
 skipped cases, and the JSON report has a `skipped` count when there are any.
 The exit code is `0` when every case that ran passed, `1` otherwise, and
 `130` after SIGINT; skipped cases fail nothing.

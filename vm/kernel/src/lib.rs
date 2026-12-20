@@ -13,6 +13,7 @@
     reason = "trait-parameterized kernel host signatures carry generic state containers directly"
 )]
 
+pub mod arena_blocks;
 pub mod arenas;
 pub mod async_ends;
 pub mod async_types;

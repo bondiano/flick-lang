@@ -15,10 +15,10 @@ pub fn lower_roots_for_vm<'a>(
         modules,
         roots,
         Some(declarations),
-        false,
-        false,
-        allow_native_c_ffi,
-        true,
+        LowerFlags {
+            allow_native_c_ffi,
+            ..LowerFlags::default()
+        },
         module_dirs,
         BTreeSet::new(),
         aggregates,

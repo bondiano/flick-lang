@@ -211,7 +211,9 @@ fn server_fns_and_cli_blocks_are_plugins_of_std_in_every_build() {
 #[cfg(feature = "native-js")]
 #[test]
 fn typed_declarations_and_facades_do_not_require_native_artifact_publication() {
-    let source = "module Main exposing (answer)\nanswer : Unit ->{} Int\nlet answer () = 42\n";
+    // a function that can fail runs in the runtime; a pure one gets no façade
+    let source = "module Main exposing (Missing, answer)\ntype error Missing = Missing\n\
+        answer : Unit ->{; Missing} Int\nlet answer () = 42\n";
     for typescript in [false, true] {
         let mut settings = settings(false);
         settings.typescript = typescript;

@@ -7,11 +7,13 @@ use std::mem;
 
 use super::Step;
 use super::recognize::{
-    generated_total_ok, is_fusable_gen, is_fusable_take_gen, match_range, match_step,
+    generated_total_ok, is_fusable_gen, is_fusable_take_gen, lambda2_total_with, match_range,
+    match_step,
 };
+use super::zip::{match_zip, match_zip_with};
 use crate::Known;
-use crate::ir::{Expr, ExprKind, Lit, Pat, Stmt};
-use crate::opt::walk::{droppable, each_strict_use, each_use};
+use crate::ir::{BinOp, Expr, ExprKind, Lit, Pat, Stmt};
+use crate::opt::walk::{droppable, each_strict_use, each_use, total};
 
 struct ChainInfo {
     initial_total: bool,
@@ -44,8 +46,10 @@ fn inspect_chain(e: &Expr, lang: &Known<'_>) -> Option<ChainInfo> {
         return None;
     }
     rev_steps.reverse();
-    let initial_total = if match_range(cur, lang).is_some() {
+    let initial_total = if match_range(cur, lang).is_some() || match_zip(cur, lang).is_some() {
         true
+    } else if let Some(zw) = match_zip_with(cur, lang) {
+        lambda2_total_with(&zw.func, lang)
     } else if is_fusable_gen(cur) {
         generated_total_ok(cur)
     } else {
@@ -70,10 +74,88 @@ fn can_bridge(prefix: &ChainInfo, first_consumer: (bool, bool)) -> bool {
     }
 }
 
+fn expr_assigns(e: &Expr, var: &str) -> bool {
+    let mut found = false;
+    if let ExprKind::Block(stmts, _) = &e.kind {
+        for s in stmts {
+            if let Stmt::Assign(name, _) = s
+                && name == var
+            {
+                return true;
+            }
+        }
+    }
+    e.each_child(&mut |c| found |= expr_assigns(c, var));
+    found
+}
+
+/// Whether `prefix` can safely be evaluated before `value` without reordering
+/// observable effects or reading a `let mut` variable assigned inside `value`.
+fn safe_before_value(prefix: &Expr, value: &Expr) -> bool {
+    if droppable(prefix) {
+        return true;
+    }
+    match &prefix.kind {
+        ExprKind::Var(v) => !expr_assigns(value, v),
+        ExprKind::Tuple(xs) | ExprKind::List(xs) => xs.iter().all(|x| safe_before_value(x, value)),
+        ExprKind::Record(fs) => fs.iter().all(|(_, x)| safe_before_value(x, value)),
+        ExprKind::Field(inner, _) | ExprKind::Not(inner) | ExprKind::Neg(_, inner) => {
+            safe_before_value(inner, value)
+        }
+        ExprKind::Binary(op, l, r) => {
+            total(*op) && safe_before_value(l, value) && safe_before_value(r, value)
+        }
+        _ => false,
+    }
+}
+
+fn find_chain_target<'a>(
+    name: &str,
+    value: &Expr,
+    expr: &'a Expr,
+    lang: &Known<'_>,
+) -> Option<&'a Expr> {
+    if match_step(expr, lang).is_some() {
+        return Some(expr);
+    }
+    match &expr.kind {
+        ExprKind::Binary(op, lhs, rhs) => {
+            if lhs.uses(name) > 0 && rhs.uses(name) == 0 {
+                find_chain_target(name, value, lhs, lang)
+            } else if !matches!(op, BinOp::And | BinOp::Or)
+                && lhs.uses(name) == 0
+                && rhs.uses(name) > 0
+                && safe_before_value(lhs, value)
+            {
+                find_chain_target(name, value, rhs, lang)
+            } else {
+                None
+            }
+        }
+        ExprKind::Not(inner) | ExprKind::Neg(_, inner) | ExprKind::Field(inner, _) => {
+            find_chain_target(name, value, inner, lang)
+        }
+        ExprKind::App {
+            func,
+            arg,
+            arg_first: false,
+            ..
+        } if func.uses(name) == 0 && arg.uses(name) > 0 && safe_before_value(func, value) => {
+            find_chain_target(name, value, arg, lang)
+        }
+        _ => None,
+    }
+}
+
 fn can_absorb_let_into(name: &str, value: &Expr, target: &Expr, lang: &Known<'_>) -> bool {
-    let prefix = if match_range(value, lang).is_some() {
+    let prefix = if match_range(value, lang).is_some() || match_zip(value, lang).is_some() {
         ChainInfo {
             initial_total: true,
+            step_totals: Vec::new(),
+        }
+    } else if let Some(zw) = match_zip_with(value, lang) {
+        ChainInfo {
+            initial_total: lambda2_total_with(&zw.func, lang),
             step_totals: Vec::new(),
         }
     } else if is_fusable_gen(value) {
@@ -87,7 +169,9 @@ fn can_absorb_let_into(name: &str, value: &Expr, target: &Expr, lang: &Known<'_>
         return false;
     };
 
-    let mut cur = target;
+    let Some(mut cur) = find_chain_target(name, value, target, lang) else {
+        return false;
+    };
     let first_consumer: Option<(bool, bool)> = loop {
         let Some(m) = match_step(cur, lang) else {
             return false;
@@ -167,7 +251,11 @@ fn stmt_value_ref(stmt: &Stmt) -> &Expr {
 }
 
 fn is_fusable_prefix(e: &Expr, lang: &Known<'_>) -> bool {
-    match_range(e, lang).is_some() || is_fusable_gen(e) || match_step(e, lang).is_some()
+    match_range(e, lang).is_some()
+        || match_zip(e, lang).is_some()
+        || match_zip_with(e, lang).is_some()
+        || is_fusable_gen(e)
+        || match_step(e, lang).is_some()
 }
 
 fn count_strict_uses(e: &Expr, name: &str) -> usize {

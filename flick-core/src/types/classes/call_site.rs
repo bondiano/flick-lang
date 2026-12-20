@@ -21,9 +21,13 @@ impl Checker<'_> {
         if let Some((_, given)) = givens.iter().rev().find(|(g, _)| g == c) {
             return Some(given.clone());
         }
+        let source_span = self.expansion.map_or(span, |e| e.place(span));
         let here = self.env.module.clone();
-        let line = self.text[..span.start as usize].matches('\n').count() + 1;
-        let definition = match self.top.definition_at(span.start, self.generated) {
+        let line = self.text[..source_span.start as usize]
+            .matches('\n')
+            .count()
+            + 1;
+        let definition = match self.top.definition_at(source_span.start, self.generated) {
             Some(name) => format!("{here}.{name}"),
             None => here.clone(),
         };

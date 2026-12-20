@@ -81,6 +81,7 @@ fn malformed_middle_arena_root_does_not_skip_valid_later_owned_arenas() {
             machine.heap.allocate(Data::Arena {
                 execution: 0,
                 contents: vec![retained],
+                block: None,
             })
         };
         machine.owners[0].arenas.push(root);

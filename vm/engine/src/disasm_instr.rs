@@ -402,6 +402,7 @@ fn format_effect_and_scope_instr(prepared: &Prepared, instr: &Instr) -> Option<S
             release,
         } => format!("{mn} r{dst}, r{acquire}, r{use_fn}, r{release}"),
         Instr::LocalArray { dst, op, args } => format!("{mn} r{dst}, {op:?}({})", fmt_regs(args)),
+        Instr::Arena { dst, op, args } => format!("{mn} r{dst}, {op:?}({})", fmt_regs(args)),
         Instr::LayerOp { dst, op, args } => format!("{mn} r{dst}, {op:?}({})", fmt_regs(args)),
         _ => return None,
     };

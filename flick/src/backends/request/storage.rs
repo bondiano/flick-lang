@@ -1,4 +1,6 @@
-use flick_backend::{Capability, Descriptor, storage_requirements_view};
+use flick_backend::{
+    Capability, Descriptor, location_requirements_view, storage_requirements_view,
+};
 use flick_core::diagnostics::{Diagnostic, codes};
 use flick_core::source::Span;
 use flick_ir::STORAGE_CAPABILITY_VERSION;
@@ -7,7 +9,28 @@ use super::Prepared;
 
 /// Report the original site while the frontend still has the source mapping.
 /// Handler and export roots are known only after preparing the environment.
+/// An arena location the backend cannot allocate in is refused here, before
+/// the backend runs, at the site of its witness.
 pub(super) fn prepare(data: &mut Prepared, descriptor: &Descriptor) {
+    let advertised = |name: &str| {
+        descriptor
+            .capabilities
+            .iter()
+            .any(|cap| cap.name == name && cap.version == STORAGE_CAPABILITY_VERSION)
+    };
+    for (name, site) in location_requirements_view(&data.request, &data.program.as_view()) {
+        if !advertised(name) {
+            let span = Span::new(data.files[site.file.index() as usize], site.start, site.end);
+            data.diagnostics.push(Diagnostic::error(
+                codes::T133,
+                format!(
+                    "the `{}` backend cannot allocate an arena here: it lacks capability `{name}`",
+                    data.request.backend.identity.id
+                ),
+                span,
+            ));
+        }
+    }
     let requirements = storage_requirements_view(&data.request, &data.program.as_view());
     for (name, site) in requirements {
         data.request.target.required_capabilities.push(Capability {
