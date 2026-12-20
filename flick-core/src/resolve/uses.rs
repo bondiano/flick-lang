@@ -232,7 +232,7 @@ impl Walker<'_> {
             K::AssignStmt => {
                 // the target is not a use: a variable only assigned is unused
                 if let Some(target) = node.nodes().next() {
-                    if target.kind == K::FieldExpr {
+                    if matches!(target.kind, K::FieldExpr | K::IndexExpr) {
                         self.walk(target);
                     } else if let Some(token) = target.child_tokens().find(|t| t.kind == K::Ident) {
                         self.assigned(token);

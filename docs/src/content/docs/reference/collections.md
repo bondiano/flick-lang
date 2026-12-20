@@ -10,7 +10,8 @@ qualified module API (`List.map`, `Chunk.get`, `HashMap.get`, `HashSet.member`,
   cover compatible mapping (`Functor`), left folding (`Foldable`), sequential
   effectful traversal (`Traversable`), applicative/monadic sequencing
   (`Applicative`, `Monad`, `Alternative`), closed `for` iteration
-  (`Iterable`), and associative combination (`Semigroup`, `Monoid`).
+  (`Iterable`), tight indexing (`Index`, `IndexMut`), and associative
+  combination (`Semigroup`, `Monoid`).
 - **The `std` module `Collections`** defines five small capability classes shared
   by at least two collections under the same laws: `ToSeq`, `Sized`, `Indexed`,
   `Keyed`, and `Member`.
@@ -32,6 +33,8 @@ Prelude (over f : Type -> Type and values a : Type)
           └── Alternative f
   Foldable f
   Iterable f           (closed: List, Seq — powers native `for`)
+  Index c k r v | c -> k r v
+    └── IndexMut c k r e v | c -> k r e v
   Semigroup a => Monoid a
 
 Collections (core module, open capability classes over c : Type)
@@ -187,6 +190,33 @@ Laws:
 - **`Semigroup` / `Monoid`:** `combine (combine x y) z == combine x (combine y z)`,
   `combine empty x == x`, and `combine x empty == x` (stated as `law` members
   in `Prelude`).
+
+### `Prelude.Index c k (r : ServiceRow) v | c -> k r v` and `IndexMut`
+
+Tight indexing `c[k]` resolves through `Index` and returns `Option v` in
+service row `r` (`none` for immutable collections, `{mut s}` for
+`Local.Array.Array s a`). The functional dependency `c -> k r v` determines
+key, service row, and element type from the container alone, preventing
+ambiguity between positional and keyed collections under coherence
+(`FLICK-C003`/`FLICK-C004`).
+
+| Class / Member | Signature | Meaning |
+| - | - | - |
+| `Index.index_get` | `c -> k ->{r} Option v` | total read for `c[k]`, returning `None` when absent or out of bounds |
+| `IndexMut.index_set` | `c -> k -> v ->{r; e} Unit` | checked write for `c[k] = v` |
+| `IndexMut.index_read_slot` | `c -> k ->{r; e} v` | checked slot read used by compound updates `c[k] op= v` |
+
+Shipped instances:
+
+- `Index` (`r = none`): `List a` (`Int -> a`), `NonEmpty a` (`Int -> a`),
+  `Chunk a` (`Int -> a`), `NonEmptyChunk a` (`Int -> a`), `Bytes`
+  (`Int -> Int`), `HashMap w k v` (`k -> v`), `Ord k => OrderedMap k v`
+  (`k -> v`), `Trie v` (`String -> v`).
+- `Index` (`r = {mut s}`) and `IndexMut` (`r = {mut s}`, `e = {IndexError}`):
+  `Local.Array.Array s a` (`Int -> a`).
+
+`List` and `Local.Array` lower through direct fast paths without dynamic
+dictionary dispatch on concrete types.
 
 ## Class-to-instance matrix
 

@@ -91,7 +91,7 @@ fn constant(node: &Node) -> bool {
             let mut bodies = node.nodes();
             matches!((bodies.next(), bodies.next()), (Some(body), None) if constant(body))
         }
-        K::ParenExpr | K::AppExpr | K::FieldExpr | K::ListExpr | K::TupleExpr => {
+        K::ParenExpr | K::AppExpr | K::FieldExpr | K::IndexExpr | K::ListExpr | K::TupleExpr => {
             node.nodes().all(constant)
         }
         _ => false,

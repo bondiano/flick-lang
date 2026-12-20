@@ -1,6 +1,6 @@
 ---
 title: "Классы типов для коллекций"
-source_hash: "b0ad769da2d368f5"
+source_hash: "e8666380221802f8"
 ---
 
 Flick разделяет общие операции над коллекциями на два уровня, полностью
@@ -11,8 +11,8 @@ Flick разделяет общие операции над коллекциям
   покрывают совместимое отображение (`Functor`), левую свёртку (`Foldable`),
   последовательный эффектный обход (`Traversable`), аппликативное и
   монадическое связывание (`Applicative`, `Monad`, `Alternative`), закрытый
-  обход в `for` (`Iterable`) и ассоциативное объединение (`Semigroup`,
-  `Monoid`).
+  обход в `for` (`Iterable`), плотную индексацию (`Index`, `IndexMut`) и
+  ассоциативное объединение (`Semigroup`, `Monoid`).
 - **Модуль `Collections` из `std`** задаёт пять небольших классов возможностей,
   законы которых разделяют минимум две коллекции: `ToSeq`, `Sized`, `Indexed`,
   `Keyed` и `Member`.
@@ -34,6 +34,8 @@ Prelude (над f : Type -> Type и значениями a : Type)
           └── Alternative f
   Foldable f
   Iterable f           (закрытый: List, Seq — обслуживает нативный `for`)
+  Index c k r v | c -> k r v
+    └── IndexMut c k r e v | c -> k r e v
   Semigroup a => Monoid a
 
 Collections (модуль ядра, открытые классы возможностей над c : Type)
@@ -194,6 +196,33 @@ let check_to_seq = Collections.to_seq _
 - **`Semigroup` / `Monoid`:** `combine (combine x y) z == combine x (combine y z)`,
   `combine empty x == x` и `combine x empty == x` (записаны как `law` в
   `Prelude`).
+
+### `Prelude.Index c k (r : ServiceRow) v | c -> k r v` и `IndexMut`
+
+Плотная индексация `c[k]` разрешается через `Index` и возвращает `Option v` в
+строке сервисов `r` (`none` для неизменяемых коллекций, `{mut s}` для
+`Local.Array.Array s a`). Функциональная зависимость `c -> k r v` однозначно
+определяет ключ, строку сервисов и тип элемента по контейнеру и исключает
+неоднозначность между позиционными и ключевыми коллекциями при проверке
+когерентности (`FLICK-C003`/`FLICK-C004`).
+
+| Класс / метод | Сигнатура | Смысл |
+| - | - | - |
+| `Index.index_get` | `c -> k ->{r} Option v` | тотальное чтение для `c[k]`, возвращающее `None` при отсутствии ключа или выходе за границы |
+| `IndexMut.index_set` | `c -> k -> v ->{r; e} Unit` | проверяемая запись для `c[k] = v` |
+| `IndexMut.index_read_slot` | `c -> k ->{r; e} v` | проверяемое чтение ячейки при составном присваивании `c[k] op= v` |
+
+Встроенные экземпляры:
+
+- `Index` (`r = none`): `List a` (`Int -> a`), `NonEmpty a` (`Int -> a`),
+  `Chunk a` (`Int -> a`), `NonEmptyChunk a` (`Int -> a`), `Bytes`
+  (`Int -> Int`), `HashMap w k v` (`k -> v`), `Ord k => OrderedMap k v`
+  (`k -> v`), `Trie v` (`String -> v`).
+- `Index` (`r = {mut s}`) и `IndexMut` (`r = {mut s}`, `e = {IndexError}`):
+  `Local.Array.Array s a` (`Int -> a`).
+
+Для `List` и `Local.Array` компилятор использует прямые быстрые пути без
+динамической передачи словаря на конкретных типах.
 
 ## Матрица классов и экземпляров
 

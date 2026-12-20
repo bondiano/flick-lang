@@ -167,3 +167,17 @@ fn orelse_completion_ranks_unwrapped_type_and_keeps_record_fields_and_tokens_cle
         "no synthetic binder in semantic tokens"
     );
 }
+
+#[test]
+fn hover_on_index_bracket_shows_option_type_and_instance() {
+    let src = "module App.Main exposing (first)\n\nfirst : List Int -> Option Int\nlet first xs = xs[0]\n";
+    let f = fixture_of(&[("src/App/Main.fl", src)]);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+    let offset = u32::try_from(src.find('[').expect("bracket")).expect("u32");
+    let (markdown, _) = ide.hover(file, offset).expect("hover on `[`");
+    assert!(
+        markdown.contains("Option Int") && markdown.contains("Index (List a)"),
+        "unexpected hover markdown: {markdown}"
+    );
+}

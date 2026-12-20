@@ -30,7 +30,7 @@ pub(super) use info::PendingConUse;
 pub(crate) use info::PendingResultService;
 pub(super) use info::{AtOnceSite, OpenScopes, PendingPureImpl};
 pub use info::{
-    Coercion, DefaultShape, ForeignInfo, Identity, Range, Ref, StorageSpreadInfo,
+    Coercion, DefaultShape, ForeignInfo, Identity, IndexWorker, Range, Ref, StorageSpreadInfo,
     passes_dictionary, range,
 };
 mod owner_productivity;
@@ -110,8 +110,9 @@ pub struct Typing {
     pub applicative: HashSet<Range>,
     /// What each postfix `?` does.
     pub questions: HashMap<Range, super::Question>,
-    /// Worker of a built-in `Awaitable.await` selected by the class solver.
+    /// Built-in `Awaitable.await` and `Index`/`IndexMut` workers.
     pub builtin_awaits: HashMap<Range, Lang>,
+    pub builtin_index: HashMap<Range, IndexWorker>,
     /// The parameters each top-level signature marks `~`, by position.
     pub suspended: Vec<(String, Vec<usize>)>,
     /// The service rows each value passes through: its own runtime steps

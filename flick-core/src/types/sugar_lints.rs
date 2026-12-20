@@ -331,7 +331,9 @@ impl Checker<'_> {
         self.diagnostics.push(warning.with_safe_fix(|| {
             let source = self.source_of(scrutinee).trim();
             let operand = match unparen(scrutinee).kind {
-                K::NameExpr | K::FieldExpr | K::QuestionExpr | K::ParenExpr => source.to_owned(),
+                K::NameExpr | K::FieldExpr | K::IndexExpr | K::QuestionExpr | K::ParenExpr => {
+                    source.to_owned()
+                }
                 _ => format!("({source})"),
             };
             (

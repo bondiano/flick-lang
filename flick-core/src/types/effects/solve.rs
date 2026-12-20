@@ -239,6 +239,7 @@ impl Checker<'_> {
     /// Type arguments of labels whose inclusion already holds can generalize.
     pub fn settle_rows(&mut self) {
         self.settle_awaitable_constraints();
+        self.settle_index_constraints();
         self.grow();
         if self.settle_waiting_live() {
             self.grow();
@@ -396,6 +397,7 @@ impl Checker<'_> {
     /// binding's own, while an enclosing declaration still gathers its calls.
     pub fn close_rows_above(&mut self, level: Option<u32>) {
         self.settle_awaitable_constraints();
+        self.settle_index_constraints();
         self.grow();
         if self.settle_waiting_live() {
             self.grow();
@@ -410,6 +412,11 @@ impl Checker<'_> {
         }
         for row in &self.cx.widened_rows {
             for t in self.store.normalize(row).tails {
+                open.extend(unknown(&t));
+            }
+        }
+        for services in self.row_steps.open_services() {
+            for t in self.store.normalize(services).tails {
                 open.extend(unknown(&t));
             }
         }

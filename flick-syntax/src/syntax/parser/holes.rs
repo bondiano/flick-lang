@@ -13,7 +13,7 @@ use crate::syntax::lexer::placeholder_index;
 pub(super) fn argument(p: &mut Parser, has_hole: &mut bool) -> Option<Done> {
     let cur = p.raw();
     let next = p.toks[(p.pos + 1).min(p.toks.len() - 1)];
-    if next.start == cur.end && matches!(next.kind, K::Dot | K::Question) {
+    if next.start == cur.end && matches!(next.kind, K::Dot | K::Question | K::LBracket) {
         return postfix(p);
     }
     let m = p.start();

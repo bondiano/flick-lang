@@ -15,9 +15,10 @@ use super::ir_type_decl_helpers::{
 };
 use super::ir_types::{IrTypeLower, is_layout_kind, kind_params, peel_scheme};
 use super::kinds::Kind;
+use super::lang::{self, Lang};
 use super::options::ModuleLookup;
 use super::ty::Type;
-use super::typing::{Ref, Typing};
+use super::typing::{IndexWorker, Ref, Typing};
 use super::variance::decl_param_names;
 use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
@@ -93,6 +94,20 @@ impl Checker<'_> {
                         module: module.clone(),
                         namespace: Namespace::Value,
                         name: name.clone(),
+                    });
+                }
+                if let Some(worker) = typing.builtin_index.get(at) {
+                    let lang = match worker {
+                        IndexWorker::ListGet => Lang::ListItemAt,
+                        IndexWorker::LocalArrayGet => Lang::LocalArrayGetOption,
+                        IndexWorker::LocalArrayMut => Lang::LocalArraySet,
+                    };
+                    return lang::table().find(lang).and_then(|e| {
+                        self.env.value(&Entity {
+                            module: e.module.clone(),
+                            namespace: Namespace::Value,
+                            name: e.name.clone(),
+                        })
                     });
                 }
                 match typing.names.get(at) {

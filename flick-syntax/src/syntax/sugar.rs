@@ -97,7 +97,7 @@ pub fn use_application(node: &Node) -> Node {
         value.children.clone()
     } else if matches!(
         value.kind,
-        K::NameExpr | K::FieldExpr | K::AccessorExpr | K::ParenExpr
+        K::NameExpr | K::FieldExpr | K::IndexExpr | K::AccessorExpr | K::ParenExpr
     ) {
         vec![Element::Node(value.clone())]
     } else {

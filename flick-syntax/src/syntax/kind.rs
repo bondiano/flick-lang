@@ -333,6 +333,8 @@ syntax_kinds! {
         NameExpr,
         Path,
         FieldExpr,
+        /// `xs[i]`, `map[k]`: tight indexing without whitespace before `[`.
+        IndexExpr,
         /// `.address.city`: a function reading the path of fields of its
         /// argument, one `AccessorStep` for each `.label`.
         AccessorExpr,

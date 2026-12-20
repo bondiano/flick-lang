@@ -28,6 +28,7 @@ mod foreign;
 mod generic;
 mod handle;
 mod holes;
+mod index;
 mod interpolation;
 mod lambda;
 mod lazy;

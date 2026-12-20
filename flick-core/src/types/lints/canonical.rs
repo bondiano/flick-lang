@@ -230,7 +230,12 @@ impl Checker<'_> {
         match self.root.and_then(|root| parent_of(root, whole)) {
             Some(parent) => matches!(
                 parent.kind,
-                K::AppExpr | K::FieldExpr | K::QuestionExpr | K::MetaItem | K::OpenExpr
+                K::AppExpr
+                    | K::FieldExpr
+                    | K::IndexExpr
+                    | K::QuestionExpr
+                    | K::MetaItem
+                    | K::OpenExpr
             ),
             None => matches!(whole.kind, K::ParenExpr | K::SectionExpr),
         }

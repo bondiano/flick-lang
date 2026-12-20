@@ -173,6 +173,7 @@ impl Typing {
         self.applicative.retain(drop_range);
         self.questions.retain(|r, _| drop_range(r));
         self.builtin_awaits.retain(|r, _| drop_range(r));
+        self.builtin_index.retain(|r, _| drop_range(r));
         self.suspends.retain(drop_range);
         self.erased.params.retain(drop_range);
         self.erased.calls.retain(drop_range);

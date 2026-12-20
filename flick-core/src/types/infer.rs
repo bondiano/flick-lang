@@ -562,6 +562,7 @@ impl<'c> Checker<'c> {
                 ty
             }
             K::FieldExpr => self.field(node, children[0]),
+            K::IndexExpr => self.index_expr(node),
             K::AccessorExpr => self.accessor(node, None),
             K::QuestionExpr => self.question(node, children[0]),
             K::AppExpr if super::holes::has_hole(node) => self.apply_hole(node, None),

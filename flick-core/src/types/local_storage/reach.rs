@@ -73,7 +73,7 @@ impl Checker<'_> {
                     add(value);
                 }
             }
-            K::ParenExpr | K::AnnotExpr | K::QuestionExpr | K::ResultExpr => {
+            K::ParenExpr | K::AnnotExpr | K::QuestionExpr | K::IndexExpr | K::ResultExpr => {
                 if let Some(value) = node.nodes().next() {
                     add(value);
                 }

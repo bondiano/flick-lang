@@ -62,9 +62,13 @@ drop_affine : forall (affine a). a -> Unit
 let drop_affine x = ignore x
 ```
 
-Using a `!Dup` local after moving it fails with `FLICK-T106`. Leaving a
-`!Discard` (`linear`) value unconsumed on scope exit, wildcard `_`, branch
-mismatch, early return (`?`), or mutable overwrite fails with `FLICK-T107`.
+Using a `!Dup` local after moving it (or reading a `!Dup` element from a
+mutable slot or indexed slot during compound assignment) fails with
+`FLICK-T106`. Leaving a `!Discard` (`linear`) value unconsumed on scope exit,
+wildcard `_`, branch mismatch, early return (`?`), mutable variable or field
+overwrite, or mutable indexed overwrite (`arr[i] = v`) fails with
+`FLICK-T107`. Storing a handle from an inner `mut` region into an outer
+`Local.Array` through `arr[i] = v` is rejected by region escape checking.
 In an as-pattern `p as whole`, `whole` retains ownership of the matched value:
 wildcards `_` and omitted record fields inside `p` do not discard linear parts
 because `whole` still owns them (so `whole` itself must be consumed), while any

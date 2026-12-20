@@ -12,13 +12,16 @@ module Local.Array exposing (
   from_list,
   length,
   get,
+  get_option,
   set,
   to_list,
 )
 
+@lang index_error
 /// An index outside `0 .. length - 1` of an array of `length` elements.
 type error IndexError = IndexError { index : Int; length : Int }
 
+@lang local_array
 /// A fixed-length array of `a` in the local state of region `s`.
 type Array (s : Region) a
 
@@ -68,6 +71,7 @@ let from_list xs = copy_list xs
 length : Array s a -> Int
 let length a = size a
 
+@lang local_array_get
 /// The element at `index`, or `IndexError` outside the array.
 get : Array s a -> Int ->{mut s; IndexError} a
 let get a index =
@@ -76,6 +80,12 @@ let get a index =
   else
     Fail.fail (IndexError { index; length = size a })
 
+@lang local_array_get_option
+/// The element at `index`, or `None` outside the array.
+get_option : Array s a -> Int ->{mut s} Option a
+let get_option a index = if index >= 0 && index < size a then Some (load a index) else None
+
+@lang local_array_set
 /// Replaces the element at `index`, or fails with `IndexError` outside the
 /// array and leaves every element as it was.
 set : Array s a -> Int -> a ->{mut s; IndexError} Unit
@@ -88,3 +98,10 @@ let set a index x =
 /// A list of the current elements, independent of later writes.
 to_list : Array s a ->{mut s} List a
 let to_list a = snapshot a
+
+instance Index (Array s a) Int {mut s} a =
+  let index_get a index = get_option a index
+
+instance IndexMut (Array s a) Int {mut s} {IndexError} a =
+  let index_set a index x = set a index x
+  let index_read_slot a index = get a index

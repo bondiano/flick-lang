@@ -343,4 +343,16 @@ lang_items! {
     From = "convert_from" in "std",
     FromValue = "from_value" in "std",
     TryInto = "try_into" in "std",
+    // Tight indexing (`xs[i]`, `map[k]`) and checked mutable index writes (`arr[i] = v`).
+    Index = "index",
+    IndexGet = "index_get",
+    IndexMut = "index_mut",
+    IndexSet = "index_set",
+    IndexReadSlot = "index_read_slot",
+    ListItemAt = "list_item_at",
+    LocalArray = "local_array",
+    IndexError = "index_error",
+    LocalArrayGet = "local_array_get",
+    LocalArrayGetOption = "local_array_get_option",
+    LocalArraySet = "local_array_set",
 }

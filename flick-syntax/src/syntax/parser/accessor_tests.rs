@@ -282,3 +282,40 @@ fn contextual_record_labels_in_accessors_match_rooted_access() {
     assert_eq!(errors("let a = .type\nlet b = 1"), ["FLICK-S007 ."]);
     assert_eq!(errors("let a = .?with\nlet b = 1"), ["FLICK-S007 ."]);
 }
+
+#[test]
+fn tight_indexing_and_index_assignment_parse() {
+    assert_eq!(
+        sexp("let a = xs[0]"),
+        "(LetDecl let (VarPat a) = (Block (IndexExpr (NameExpr xs) [ (Literal 0) ])))"
+    );
+    assert_eq!(
+        sexp("let a = f [0]"),
+        "(LetDecl let (VarPat a) = (Block (AppExpr (NameExpr f) (ListExpr [ (Literal 0) ]))))"
+    );
+    assert!(sexp("let a = users[0]?.name").contains(
+        "(FieldExpr (QuestionExpr (IndexExpr (NameExpr users) [ (Literal 0) ]) ?) . name)"
+    ));
+    assert!(
+        sexp("let a = matrix[i]?[j]").contains(
+            "(IndexExpr (QuestionExpr (IndexExpr (NameExpr matrix) [ (NameExpr i) ]) ?) [ (NameExpr j) ])"
+        )
+    );
+    assert!(
+        sexp("let a = state.items[k]")
+            .contains("(IndexExpr (FieldExpr (NameExpr state) . items) [ (NameExpr k) ])")
+    );
+    assert!(
+        sexp("let a = (_[0])")
+            .contains("(SectionExpr ( (IndexExpr (HoleExpr _) [ (Literal 0) ]) ))")
+    );
+    assert!(
+        sexp("let f arr i v =\n  arr[i] = v\n  arr[i] += 1\n  ()").contains(
+            "(AssignStmt (IndexExpr (NameExpr arr) [ (NameExpr i) ]) = (Block (NameExpr v)))"
+        )
+    );
+    assert!(sexp("let f arr i =\n  arr[i] += 1\n  ()").contains(
+        "(AssignStmt (IndexExpr (NameExpr arr) [ (NameExpr i) ]) += (Block (Literal 1)))"
+    ));
+    assert_eq!(errors("let a = f _[0]"), ["FLICK-S018 _"]);
+}

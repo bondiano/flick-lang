@@ -210,3 +210,45 @@ instance Schema.Serializable a => Schema.Serializable (Wrap a) =
         "expected Codec.transform_pure in instance, got {globals:?}"
     );
 }
+
+#[test]
+fn pure_list_map_inside_mut_block_dispatches_to_map_pure() {
+    let module = lower_text(
+        "App",
+        r"module App exposing (offsets)
+
+import List
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter value = { value }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c = c.value = c.value + 1
+
+offsets : List Int -> List Int
+let offsets xs = mut {
+  let base = counter 100
+  increment base
+  List.map
+    (fun x -> mut {
+      let c = counter x
+      increment c
+      c.value
+    })
+    xs
+    ++ [base.value]
+}
+",
+    )
+    .expect("lowers");
+
+    let (globals, lifts, at_onces) = collect_ir_facts(&module, "offsets");
+    assert!(
+        globals.iter().any(|g| g == "List.map_pure"),
+        "expected List.map_pure inside mut block, got {globals:?}"
+    );
+    assert_eq!(lifts, 0, "expected 0 Stage lifts");
+    assert_eq!(at_onces, 0, "expected 0 StorageOp::AtOnce");
+}
