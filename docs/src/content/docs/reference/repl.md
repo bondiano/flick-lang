@@ -216,11 +216,11 @@ and `q` or Esc to return to the prompt. Non-interactive help prints plain text.
 
 ```text
 flick> :t List.map
-(a -> b)^c -> List a -> List b
+(a ->{b; c} d)^e -> List a ->{b; c} List d
 flick> :k Option
 Type -> Type
 flick> :search (a -> b) -> List a -> List b
-List.map : (a -> b)^c -> List a -> List b
+List.map : (a ->{b; c} d)^e -> List a ->{b; c} List d
 ```
 
 - **Type and symbol inspection**:
