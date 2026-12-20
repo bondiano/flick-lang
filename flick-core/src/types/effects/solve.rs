@@ -8,6 +8,7 @@ use crate::types::elem::gone_excludes;
 use std::collections::HashMap;
 use std::mem;
 
+use super::widened_live::WaitingLive;
 use crate::source::Span;
 use crate::types::gadt::row_facts::RowKind;
 use crate::types::ty::{Norm, Row, Type, Written};
@@ -29,6 +30,8 @@ pub struct SubRow {
     pub provides: Option<Type>,
     /// The equalities of the GADT branches the call is in.
     pub givens: Vec<Type>,
+    /// The `Live` of a widened arrow whose rows are still open.
+    pub(in crate::types::effects) waits: Option<WaitingLive>,
 }
 
 /// What one bound lacks.
@@ -237,6 +240,9 @@ impl Checker<'_> {
     pub fn settle_rows(&mut self) {
         self.settle_awaitable_constraints();
         self.grow();
+        if self.settle_waiting_live() {
+            self.grow();
+        }
         let level = self.store.level;
         let deep = |tail: &Type| {
             unknown(tail).filter(|m| self.store.meta_level(*m).is_some_and(|l| l > level))
@@ -298,6 +304,8 @@ impl Checker<'_> {
         for side in pending {
             self.store.lower(&side);
         }
+        self.settle_waiting_live();
+        self.lower_waiting_live();
         self.close_holds(Some(level));
     }
 
@@ -390,6 +398,9 @@ impl Checker<'_> {
     pub fn close_rows_above(&mut self, level: Option<u32>) {
         self.settle_awaitable_constraints();
         self.grow();
+        if self.settle_waiting_live() {
+            self.grow();
+        }
         let mut open = Vec::new();
         for c in &self.cx.subrows {
             for side in [&c.actual, &c.declared] {
@@ -412,6 +423,7 @@ impl Checker<'_> {
                 self.store.set(m, Type::empty_row());
             }
         }
+        self.settle_waiting_live();
         self.close_holds(level);
     }
 

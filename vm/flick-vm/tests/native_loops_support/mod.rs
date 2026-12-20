@@ -222,7 +222,7 @@ let periodic_ordered count seed =
     i = i - 1
   acc
 
-ref_identity_loop : Int -> Int ->{} Int
+ref_identity_loop : Int -> Int ->{State} Int
 let ref_identity_loop n seed =
   let counter = Ref.make n
   let acc = Ref.make seed
@@ -232,7 +232,7 @@ let ref_identity_loop n seed =
     Ref.set counter (Ref.get counter - 1)
   if Ref.same acc alias_acc then Ref.get alias_acc else -999999
 
-ref_aliased_loop : Int ->{} Int
+ref_aliased_loop : Int ->{State} Int
 let ref_aliased_loop n =
   let c = Ref.make n
   let alias = c
@@ -241,7 +241,7 @@ let ref_aliased_loop n =
     Ref.set alias (Ref.get alias - 1)
   if Ref.same c alias then Ref.get alias else -999999
 
-ref_rw_aliased_loop : Int -> Int ->{} Int
+ref_rw_aliased_loop : Int -> Int ->{State} Int
 let ref_rw_aliased_loop n seed =
   let c = Ref.make n
   let ro_alias = c

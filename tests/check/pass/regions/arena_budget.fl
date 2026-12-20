@@ -54,7 +54,7 @@ let slot () = scope {
 }
 
 // holding a buffer or an arena after its region closes is not a use
-held : Unit ->{State} (Unit ->{} Unit)
+held : Unit ->{State} (Unit -> Unit)
 let held () = scope {
   match placed 64 with
   | None -> fun () -> ()

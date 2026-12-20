@@ -118,7 +118,7 @@ int main(int argc, char **argv) {
         vm,
         "host",
         "turn_bonus",
-        "() -> Int",
+        "() ->{IO} Int",
         host_turn_bonus,
         &bonus
     );

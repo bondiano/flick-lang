@@ -35,17 +35,17 @@ foreign pure sample_vec2_scale from "./flick_test_ffi_sample" "sample_vec2_scale
 sample_sum_bytes : Bytes -> Int -> Int
 foreign pure sample_sum_bytes from "./flick_test_ffi_sample" "sample_sum_bytes"
 
-sample_counter_new : Int ->{} Counter
+sample_counter_new : Int ->{IO} Counter
 foreign sample_counter_new from "./flick_test_ffi_sample" "sample_counter_new"
 
-sample_counter_add : Counter -> Int ->{} Int
+sample_counter_add : Counter -> Int ->{IO} Int
 foreign sample_counter_add from "./flick_test_ffi_sample" "sample_counter_add"
 
-sample_counters_live : Unit ->{} Int
+sample_counters_live : Unit ->{IO} Int
 foreign sample_counters_live from "./flick_test_ffi_sample" "sample_counters_live"
   arity 0
 
-sample_fold : Int -> Int -> Int -> FuncRef (Int -> Int -> Int) ->{} Int
+sample_fold : Int -> Int -> Int -> FuncRef (Int -> Int -> Int) ->{IO} Int
 foreign sample_fold from "./flick_test_ffi_sample" "sample_fold"
 "#;
 
@@ -57,7 +57,7 @@ fn rust_cdylib_scalars_structs_bytes_handles_and_callbacks_agree_on_every_tier()
 step : Int -> Int -> Int
 let step acc x = acc + x * 3
 
-main : Unit ->{{Async}} Int
+main : Unit ->{{IO, Async}} Int
 let main () =
   let scalars = sample_add 40 2 == 42 && sample_mix 3i64 1.5 true == 4.5 && sample_mix 3i64 1.5 false == 3.0
   let structs = match sample_vec2_scale (Vec2 3.0 4.0) 2.0 with

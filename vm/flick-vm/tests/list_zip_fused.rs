@@ -175,6 +175,7 @@ import Int
 import Order
 import Equivalence
 import Bytes
+import Option
 
 zip_fold : Int -> Int -> Int
 let zip_fold n reps =
