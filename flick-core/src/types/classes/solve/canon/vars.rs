@@ -92,7 +92,7 @@ fn transform_type(ty: &Type, map: &HashMap<String, String>, mode: &mut ForallMod
                     sync: e.sync,
                     direct: e.direct,
                     provides: e.provides.as_ref().map(|p| transform_type(p, map, mode)),
-                    written: e.written,
+                    written: e.written.clone(),
                 })
             }),
             result: Box::new(transform_type(result, map, mode)),
@@ -207,7 +207,8 @@ fn transform_row(row: &Row, map: &HashMap<String, String>, mode: &mut ForallMode
             .tail
             .as_ref()
             .map(|t| Box::new(transform_type(t, map, mode))),
-        written: row.written,
+        optional: None,
+        written: row.written.clone(),
     }
 }
 

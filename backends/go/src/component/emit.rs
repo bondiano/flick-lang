@@ -10,7 +10,9 @@ use flick_backend::{
 };
 
 use super::data::{BuildKind, Command, Data};
-use super::emit_entry::{emit_program_entry, inspect_module_output, prepare_modules_in_place};
+use super::emit_entry::{
+    emit_library_sources, emit_program_entry, inspect_module_output, prepare_modules_in_place,
+};
 use super::failure;
 use crate::codegen::{
     GO_SUM, PACKAGES, Package, Unsupported, go_mod_with_deps, merge_go_sum, reachable_runtime,
@@ -18,6 +20,8 @@ use crate::codegen::{
 
 /// The name of the program that runs a project's tests.
 const TEST: &str = "test";
+/// The Go module directory name for source-only builds without a `main` entry.
+const LIB: &str = "lib";
 
 pub(super) fn generate(
     request: &BuildRequest,
@@ -39,6 +43,7 @@ pub(super) fn generate(
             "Go library artifacts (`[target.go] kind = \"library\"`) are not implemented yet",
         ));
     }
+    let emit_sources_only = data.command == Command::Build && data.sources_only;
     let programs: Vec<(&str, &str)> = if data.command == Command::Test {
         vec![(TEST, "")]
     } else {
@@ -46,17 +51,23 @@ pub(super) fn generate(
             .map(|e| (e.name.as_str(), e.symbol.module.as_str()))
             .collect()
     };
-    if programs.is_empty() {
+    let library_sources = emit_sources_only && programs.is_empty();
+    if programs.is_empty() && !library_sources {
         return Err(failure(
             "P012",
-            "the go target builds an app: there is no entry whose `main` it runs",
+            "the go target builds an app: there is no entry whose `main` it runs; pass `--sources-only` (or set `[target.go] sources-only = true`) to emit Go sources without building a binary",
         ));
     }
-    let Some(go) = request.toolchains.iter().find(|t| t.id == "go") else {
-        return Err(failure(
-            "P029",
-            "the go target needs the host tool `go`: install Go 1.23 or later and allow it, with `[tools]` `\"flick/go\" = [\"go\"]` in a project or `--allow-tool go` outside one",
-        ));
+    let go = if emit_sources_only {
+        None
+    } else {
+        let Some(go) = request.toolchains.iter().find(|t| t.id == "go") else {
+            return Err(failure(
+                "P029",
+                "the go target needs the host tool `go`: install Go 1.23 or later and allow it, with `[tools]` `\"flick/go\" = [\"go\"]` in a project or `--allow-tool go` outside one",
+            ));
+        };
+        Some(go)
     };
     let suites: Vec<String> = if data.command == Command::Test {
         (request.test_roots.iter())
@@ -73,28 +84,56 @@ pub(super) fn generate(
         diagnostics: vec![],
     };
     let mut unsupported = Vec::new();
-    let single_release = programs.len() == 1 && request.target.profile == Profile::Release;
-    for (name, entry) in programs {
-        let Some(output) = emit_program_entry(
+    if library_sources {
+        if let Some(output) = emit_library_sources(
             request,
             &mut data,
-            (&is_own, &inline_stats, single_release),
+            (&is_own, &inline_stats),
             &paths,
-            (entry, &suites),
             &mut unsupported,
-        ) else {
-            continue;
-        };
-        add(
-            &mut result,
-            &data,
-            go,
-            name,
-            output.files,
-            &output.packages,
-            &output.go_imports,
-        );
+        ) {
+            add(
+                &mut result,
+                &data,
+                None,
+                LIB,
+                output.files,
+                &output.packages,
+                &output.go_imports,
+            );
+        }
+    } else {
+        let single_release = programs.len() == 1 && request.target.profile == Profile::Release;
+        for (name, entry) in programs {
+            let Some(output) = emit_program_entry(
+                request,
+                &mut data,
+                (&is_own, &inline_stats, single_release),
+                &paths,
+                (entry, &suites),
+                &mut unsupported,
+            ) else {
+                continue;
+            };
+            add(
+                &mut result,
+                &data,
+                go,
+                name,
+                output.files,
+                &output.packages,
+                &output.go_imports,
+            );
+        }
     }
+    finish_build(result, &data, unsupported)
+}
+
+fn finish_build(
+    mut result: BuildResult,
+    data: &Data,
+    unsupported: Vec<Unsupported>,
+) -> Result<BuildResult, Vec<Diagnostic>> {
     if unsupported.is_empty() {
         for page in data.templates.pages() {
             let mut bytes = vec![];
@@ -113,12 +152,12 @@ pub(super) fn generate(
     }
 }
 
-/// The Go module `go/<name>` of a program, the step that builds it and the
-/// launch of its executable.
+/// The Go module `go/<name>` of a program, and (when `go` is `Some`) the step
+/// that builds it and the launch of its executable.
 fn add(
     result: &mut BuildResult,
     data: &Data,
-    go: &Toolchain,
+    go: Option<&Toolchain>,
     name: &str,
     code: Vec<(String, String)>,
     reached: &[&str],
@@ -159,9 +198,12 @@ fn add(
             .into_iter()
             .map(|(p, c)| (format!("flickrt/{p}"), c.to_owned())),
     );
-    let inputs = (files.iter())
-        .map(|(path, _)| InputRef::Artifact(format!("go:{dir}/{path}")))
-        .collect();
+    let inputs = go.map(|_| {
+        files
+            .iter()
+            .map(|(path, _)| InputRef::Artifact(format!("go:{dir}/{path}")))
+            .collect()
+    });
     result
         .artifacts
         .extend(files.into_iter().map(|(path, contents)| Artifact {
@@ -170,15 +212,17 @@ fn add(
             kind: ArtifactKind::Source,
             bytes: contents.into_bytes(),
         }));
-    push_build_and_launch(
-        result,
-        data,
-        go,
-        name,
-        &dir,
-        inputs,
-        capture_generated_go_sum,
-    );
+    if let (Some(go), Some(inputs)) = (go, inputs) {
+        push_build_and_launch(
+            result,
+            data,
+            go,
+            name,
+            &dir,
+            inputs,
+            capture_generated_go_sum,
+        );
+    }
 }
 
 fn push_build_and_launch(
@@ -277,6 +321,7 @@ mod tests {
             windows: false,
             cgo: false,
             kind: BuildKind::App,
+            sources_only: false,
             inspect_module: None,
             go_deps: go_deps
                 .iter()
@@ -311,7 +356,7 @@ mod tests {
         add(
             &mut result,
             data,
-            &test_go_tool(),
+            Some(&test_go_tool()),
             "main",
             code,
             reached,
@@ -378,5 +423,47 @@ mod tests {
                 .any(|o| o.path == "go/main/go.sum"),
             "go/main/go.sum must not be duplicated in StepOutput"
         );
+    }
+
+    #[test]
+    fn sources_only_add_emits_go_module_without_steps_or_launches() {
+        let data = test_data(&[], None);
+        let code = vec![
+            (
+                "init.go".to_owned(),
+                "package main\n\nfunc flickInit() {}\n".to_owned(),
+            ),
+            (
+                "m_Lib_Math.go".to_owned(),
+                "package main\n\nimport \"flick.app/flickrt\"\n\nfunc F_Lib_Math__inc(_ *flickrt.Fiber, x int32) int32 { return x + 1 }\n".to_owned(),
+            ),
+        ];
+        let mut res = BuildResult {
+            artifacts: vec![],
+            steps: vec![],
+            runtime_dependencies: vec![],
+            launches: vec![],
+            diagnostics: vec![],
+        };
+        add(&mut res, &data, None, LIB, code, &[], &BTreeSet::new());
+        assert!(res.steps.is_empty(), "expected no steps: {:?}", res.steps);
+        assert!(
+            res.launches.is_empty(),
+            "expected no launches: {:?}",
+            res.launches
+        );
+        assert!(res.artifacts.iter().any(|a| a.path == "go/lib/go.mod"));
+        assert!(res.artifacts.iter().any(|a| a.path == "go/lib/init.go"));
+        assert!(
+            res.artifacts
+                .iter()
+                .any(|a| a.path == "go/lib/m_Lib_Math.go")
+        );
+        assert!(
+            res.artifacts
+                .iter()
+                .any(|a| a.path.starts_with("go/lib/flickrt/"))
+        );
+        assert!(res.artifacts.iter().all(|a| a.kind == ArtifactKind::Source));
     }
 }

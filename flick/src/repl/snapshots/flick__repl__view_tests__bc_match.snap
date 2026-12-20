@@ -2,7 +2,7 @@
 source: flick/src/repl/view_tests.rs
 expression: matched
 ---
-… 26 lines of session code
+… 24 lines of session code
 
 fn f0 <Repl.View.it>() [slots=17] ; [native-region: candidate]
   0000: lit r0, 41

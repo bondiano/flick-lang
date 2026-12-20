@@ -119,9 +119,9 @@ def transOp (p : Program) (op : MemOp) (dst : Nat) (T : Tokens) (site : Nat) :
   | .project obj field _ => do
       let s ← peekTok T obj
       pure (.project dst s field, T, site)
-  | .record fields => do
+  | .record fields rep => do
       let (fs, T) ← takeFields T fields
-      pure (.record dst fs, T, site)
+      pure (.record dst fs rep, T, site)
   | .field obj label => do
       let s ← peekTok T obj
       pure (.field site dst s label, T, site + 1)
@@ -185,14 +185,14 @@ def transOp (p : Program) (op : MemOp) (dst : Nat) (T : Tokens) (site : Nat) :
       pure (.dropReuse dst s, T, site)
   | .reuse obj tag fields rep layout =>
       match rep with
-      | .aggregate => .error .unsupported
+      | .aggregate | .cStruct _ => .error .unsupported
       | .cell => do
           let (o, T) ← takeTok T obj
           let (fs, T) ← takeToks T fields
           pure (.reuse dst o tag fs [] layout, T, site)
   | .reuseWithDicts obj tag fields dicts rep layout =>
       match rep with
-      | .aggregate => .error .unsupported
+      | .aggregate | .cStruct _ => .error .unsupported
       | .cell => do
           let (o, T) ← takeTok T obj
           let (fs, T) ← takeToks T fields

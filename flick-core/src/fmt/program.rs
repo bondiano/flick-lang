@@ -7,7 +7,7 @@ use std::ptr;
 use crate::source::FileId;
 use crate::syntax::ast::{Ast, lower};
 use crate::syntax::cst::{Element, Node};
-use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::kind::{SyntaxKind as K, keyword};
 use crate::syntax::parse_lines_at;
 
 /// How to read the body of a plugin block whose calls take the lines under
@@ -136,9 +136,29 @@ fn normalize(ast: Ast) -> Ast {
         K::AppExpr => arguments(&mut children),
         K::BinExpr => unwrap_mixed_parens(&mut children),
         K::CatchExpr => catch_subject(&mut children),
+        K::RecordField => normalize_record_field(&mut children),
         _ => {}
     }
     Ast::Node(kind, children)
+}
+
+/// `{ x = x }` (an unqualified bare `NameExpr`, not a reserved keyword)
+/// means the same AST as `{ x }`, so `flick fmt` canonicalization passes
+/// `FLICK-P003`.
+fn normalize_record_field(children: &mut Vec<Ast>) {
+    if let [
+        Ast::Token(K::Ident, label),
+        Ast::Token(K::Eq, _),
+        Ast::Node(K::Block, block_children),
+    ] = children.as_slice()
+        && keyword(label).is_none()
+        && let [Ast::Node(K::NameExpr, name_children)] = block_children.as_slice()
+        && let [Ast::Token(K::Ident, value)] = name_children.as_slice()
+        && label == value
+    {
+        let name = label.clone();
+        *children = vec![Ast::Node(K::NameExpr, vec![Ast::Token(K::Ident, name)])];
+    }
 }
 
 /// Parentheses the formatter inserts around a mixed `orelse` / pipeline

@@ -409,7 +409,7 @@ fn find_preceding_agg_ctor(
                         fields.clone(),
                     )
                 }
-                (Instr::Record { dst, fields }, ParamAccess::Record { labels })
+                (Instr::Record { dst, fields, .. }, ParamAccess::Record { labels })
                     if *dst == arg_slot
                         && !fields.is_empty()
                         && fields.len() <= MAX_SCALAR_AGG_FIELDS

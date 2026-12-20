@@ -62,13 +62,14 @@ impl Checker<'_> {
         }
         let (module, name) = class;
         let is_all_fields = lang::is(Lang::AllFields, module, name);
+        let is_default_class = lang::is(Lang::DefaultClass, module, name);
         let start_env_gen = self.env.generation;
         self.classes.cache.sync_entail_generation(start_env_gen);
         let is_ownership = Self::is_ownership_class(module, name).is_some();
         let is_detached =
             lang::is(Lang::Detached, module, name) || lang::is(Lang::NoControl, module, name);
         let is_record_prim = which(&RECORD_CLASSES, module, name).is_some();
-        let is_ground = !is_all_fields && is_strictly_ground(c);
+        let is_ground = !is_all_fields && !is_default_class && is_strictly_ground(c);
         let ground_eligible = is_ground
             && self.classes.excluding.is_none()
             && self.store.equalities.is_empty()

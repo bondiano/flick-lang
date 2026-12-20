@@ -5,7 +5,9 @@ use flick_ir::{
     AtomicAccess, IrType, StorageExpr, StorageFieldMode, StorageLayout, StorageOp, StorageOwner,
 };
 
-use super::{Code, Env, Intrinsic, Local, Lower, LowerError, Operation, Span, unsupported};
+use super::{
+    Code, Env, Intrinsic, Local, Lower, LowerError, Operation, Span, ValueRep, unsupported,
+};
 
 impl Lower<'_> {
     pub(super) fn private_storage(
@@ -39,7 +41,13 @@ impl Lower<'_> {
                     fields.push((field.clone(), stored));
                 }
                 flick_ir::sort_by_utf16(&mut fields, |field| &field.0);
-                block.emit(Operation::Record { fields }, span)
+                block.emit(
+                    Operation::Record {
+                        fields,
+                        rep: ValueRep::Cell,
+                    },
+                    span,
+                )
             }
             (StorageOp::Load { field, .. }, [receiver]) => {
                 let object = self.expr(receiver, env, block)?;

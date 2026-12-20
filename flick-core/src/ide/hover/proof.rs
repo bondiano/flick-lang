@@ -281,11 +281,7 @@ impl Site<'_> {
         let fields = self
             .path
             .iter()
-            .filter(|node| node.kind == K::RecordField)
-            .filter_map(|node| {
-                node.child_tokens()
-                    .find(|token| matches!(token.kind, K::Ident | K::Con))
-            })
+            .filter_map(|node| node.record_field_label())
             .map(|token| token.text(self.text))
             .collect::<Vec<_>>();
         if !fields.is_empty() {

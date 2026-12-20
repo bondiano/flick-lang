@@ -46,8 +46,8 @@ let make_cursor text line col = {
   src = text
   len = String.length text
   pos = 0
-  line = line
-  col = col
+  line
+  col
 }
 
 slice_cursor : Int -> Int -> Cursor -> String

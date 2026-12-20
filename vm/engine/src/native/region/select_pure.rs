@@ -134,6 +134,7 @@ pub(super) fn is_entry_worthy(instructions: &[Instr], _is_apply: bool) -> bool {
                 | Instr::StringCharCodeAtBranch { .. }
                 | Instr::SeqNextBranch { .. }
                 | Instr::CompareOrdBranch { .. }
+                | Instr::SwitchTag(_)
         ) || is_plugin_call(instr)
     })
 }
@@ -148,13 +149,8 @@ const fn is_plugin_call(_instr: &Instr) -> bool {
     false
 }
 
-pub(super) fn entry_applies_impure_closure(
-    bytecode: &EnginePrepared,
-    code: usize,
-    pure_funcs: &BTreeSet<usize>,
-) -> bool {
-    let instrs = &bytecode.functions[code].instructions;
-    let first_target = instrs
+fn first_branch_target(instrs: &[Instr]) -> usize {
+    instrs
         .iter()
         .filter_map(|instr| match instr {
             Instr::Branch {
@@ -187,11 +183,26 @@ pub(super) fn entry_applies_impure_closure(
                 gt_pc,
                 ..
             } => Some((*lt_pc).min(*eq_pc).min(*gt_pc)),
+            Instr::SwitchTag(op) => Some(
+                op.arms
+                    .iter()
+                    .map(|arm| arm.target_pc)
+                    .fold(op.default_pc, usize::min),
+            ),
             _ => None,
         })
         .filter(|&pc| pc > 0)
         .min()
-        .unwrap_or(instrs.len());
+        .unwrap_or(instrs.len())
+}
+
+pub(super) fn entry_applies_impure_closure(
+    bytecode: &EnginePrepared,
+    code: usize,
+    pure_funcs: &BTreeSet<usize>,
+) -> bool {
+    let instrs = &bytecode.functions[code].instructions;
+    let first_target = first_branch_target(instrs);
 
     let mut impure_slots = BTreeSet::new();
     let mut pc = 0;
@@ -276,6 +287,12 @@ fn global_returns_impure_closure(
 pub(super) fn is_pure_instr_syntax(instr: &Instr) -> bool {
     if matches!(instr, Instr::ListCb { .. }) {
         return true;
+    }
+    // a region would build an ordinary object where the Engine keeps the C layout
+    if let Instr::Construct { rep, .. } | Instr::Record { rep, .. } = instr
+        && rep.c_struct().is_some()
+    {
+        return false;
     }
     match instr.meta().purity {
         Purity::Pure => true,

@@ -197,6 +197,12 @@ pub struct Checker<'d> {
     // Each lexical state region, its eager uses for the value restriction,
     // and whether a runtime step of its own, not local code, ran in it.
     local_blocks: Vec<(Type, u64, bool)>,
+    /// The index in `local_blocks` of each open shared loan's region,
+    /// innermost last.
+    shared_loans: Vec<usize>,
+    /// The index in `local_blocks` of each view frozen by an exclusive loan
+    /// of one of its fields, innermost last.
+    frozen_blocks: Vec<usize>,
 }
 
 /// `σ` as the model reads a signature: with the `Live` elision adds
@@ -245,6 +251,8 @@ impl<'d> Checker<'d> {
             own: None,
             tyvars: Vec::new(),
             local_blocks: Vec::new(),
+            shared_loans: Vec::new(),
+            frozen_blocks: Vec::new(),
         }
     }
 

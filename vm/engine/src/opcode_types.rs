@@ -6,8 +6,8 @@ use std::{error, fmt};
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::ir::memory::ForeignCallSpec;
 use flick_core::ir::memory::{
-    self, CellLayout, CodeId, DebugSite, FixedWidthIntrinsic, IntIntrinsic, Intrinsic, MemorySpan,
-    Name, ValueRep,
+    self, CStructLayout, CellLayout, CodeId, DebugSite, FixedWidthIntrinsic, IntIntrinsic,
+    Intrinsic, MemorySpan, Name, ValueRep,
 };
 use flick_core::types::OpClass;
 #[cfg(feature = "vm-plugins")]
@@ -21,6 +21,33 @@ use super::flat_tables::FlatPreparedTables;
 use super::machine_try_fuse::ScalarTryTemplate;
 use super::opcode::{Immediate, Instr};
 use super::opt_scalar_handlers::ScalarTailTemplate;
+
+/// Checked string-indexing variant lowered into `Instr::StringCharCodeAtBranch`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub enum StringReadKind {
+    /// `String.char_code_at`: non-negative UTF-16 code unit (`Int`).
+    #[default]
+    CharCodeAt,
+    /// `String.code_point_at`: non-negative Unicode scalar/surrogate code point (`Int`).
+    CodePointAt,
+    /// `String.char_at`: non-negative single UTF-16 code-unit `String`.
+    CharAt,
+    /// `String.at`: signed (negative-from-end) single UTF-16 code-unit `String`.
+    At,
+}
+
+impl StringReadKind {
+    #[must_use]
+    pub const fn fusion_tag(self) -> &'static str {
+        match self {
+            Self::CharCodeAt => "str-char-code-at",
+            Self::CodePointAt => "str-code-point-at",
+            Self::CharAt => "str-char-at",
+            Self::At => "str-at",
+        }
+    }
+}
 
 /// Toggleable Engine bytecode preparation passes (`#981`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +68,8 @@ pub struct PrepareOpts {
     pub seq_next_fuse: bool,
     pub dict_spec: bool,
     pub match_unpack: bool,
+    pub switch_tag: bool,
+    pub tagged_sum_returns: bool,
 }
 
 impl Default for PrepareOpts {
@@ -69,6 +98,8 @@ impl PrepareOpts {
             seq_next_fuse: true,
             dict_spec: true,
             match_unpack: true,
+            switch_tag: true,
+            tagged_sum_returns: true,
         }
     }
 
@@ -91,6 +122,8 @@ impl PrepareOpts {
             seq_next_fuse: false,
             dict_spec: false,
             match_unpack: false,
+            switch_tag: false,
+            tagged_sum_returns: false,
         }
     }
 
@@ -130,6 +163,7 @@ pub struct PreparedStats {
     pub string_char_code_at_branch: usize,
     pub compare_ord_branch: usize,
     pub seq_next_branch: usize,
+    pub switch_tag: usize,
 }
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
@@ -247,6 +281,9 @@ pub struct Prepared {
     /// Direct 2-argument entry points synthesized from curried `(entry_code, outer_caps)` pairs.
     #[cfg_attr(feature = "vm-plugins", serde(default))]
     pub binary_closures: BTreeMap<(usize, usize), usize>,
+    /// C layouts of the plain-data `@c "struct"` values, from `Program::c_structs`.
+    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    pub c_structs: Vec<CStructLayout>,
     #[cfg_attr(feature = "vm-plugins", serde(skip))]
     pub flat_tables: FlatPreparedTables,
 }
@@ -296,6 +333,7 @@ impl Prepared {
                     Instr::StringCharCodeAtBranch { .. } => stats.string_char_code_at_branch += 1,
                     Instr::CompareOrdBranch { .. } => stats.compare_ord_branch += 1,
                     Instr::SeqNextBranch { .. } => stats.seq_next_branch += 1,
+                    Instr::SwitchTag(_) => stats.switch_tag += 1,
                     _ => {}
                 }
             }

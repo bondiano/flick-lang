@@ -50,7 +50,7 @@ let command seq =
         match side with
         | Buy -> Limit (mid seq - offset)
         | Sell -> Limit (mid seq + offset)
-    Place { id = seq; side = side; price = price; qty = qty }
+    Place { id = seq; side; price; qty }
 
 wire : PureCodec Json Command
 let wire = Codec.json Command.schema

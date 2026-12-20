@@ -181,18 +181,21 @@ fn field_mode(p: &Parser, tok: Tok) -> Option<K> {
     }
 }
 
-/// Require a label and colon after any modes: `{atomic s}` can be a row
-/// application and `->{mut s}` a local-state effect.
+/// Require a label (optionally followed by `?`) and colon after any modes:
+/// `{atomic s}` can be a row application and `->{mut s}` a local-state effect.
 fn is_record_start(p: &Parser, offset: usize) -> bool {
     let words = &p.toks[p.pos + offset..];
     if words.first().is_some_and(|t| t.kind == K::At) {
         return true;
     }
-    for (i, pair) in words.windows(2).enumerate() {
-        if pair[1].kind == K::Colon {
-            return pair[0].kind == K::Ident || pair[0].kind.is_record_label();
+    for i in 0..words.len() {
+        let tok = words[i];
+        let next = words.get(i + 1).map(|t| t.kind);
+        let next2 = words.get(i + 2).map(|t| t.kind);
+        if next == Some(K::Colon) || (next == Some(K::Question) && next2 == Some(K::Colon)) {
+            return tok.kind == K::Ident || tok.kind.is_record_label();
         }
-        if field_mode(p, pair[0]).is_none() || p.sep_at(p.pos + offset + i + 1).is_some() {
+        if field_mode(p, tok).is_none() || p.sep_at(p.pos + offset + i + 1).is_some() {
             break;
         }
     }
@@ -508,7 +511,7 @@ fn record_type_field(p: &mut Parser) {
     }
     let mut has_mode = false;
     while p.current() != K::LayoutSep
-        && p.nth(1) != K::Colon
+        && !matches!(p.nth(1), K::Colon | K::Question)
         && let Some(kind) = field_mode(p, p.raw())
     {
         if has_mode {
@@ -527,6 +530,17 @@ fn record_type_field(p: &mut Parser) {
     } else {
         p.expect(K::Ident)
     };
+    if ok && p.at(K::Question) {
+        if has_mode {
+            p.error_at(
+                codes::S007,
+                p.here_span(),
+                "optional record field `?` cannot be combined with `mut` or `atomic`; write `mut name : Option T` instead"
+                    .into(),
+            );
+        }
+        p.bump();
+    }
     if ok && p.expect(K::Colon) {
         type_(p);
     }

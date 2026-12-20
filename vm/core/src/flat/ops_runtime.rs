@@ -454,14 +454,41 @@ impl FlatHeap {
         Ok(Error::UnhandledFailure)
     }
 
+    #[inline]
     pub fn admit_ordinary(&self, val: FlatVal) -> Result<(), Error> {
         if !val.is_ptr() {
-            if val.is_reuse_null() {
-                return Err(Error::ReuseTokenEscape);
-            }
-            return Ok(());
+            return if val.is_reuse_null() {
+                Err(Error::ReuseTokenEscape)
+            } else {
+                Ok(())
+            };
         }
-        let mut pending = vec![val];
+        let ptr = self.check_ptr(val)?;
+        let w0 = self.word0(ptr);
+        match word0_kind(w0) {
+            OBJ_REUSE_TOKEN => Err(Error::ReuseTokenEscape),
+            OBJ_RECOVERY => Err(Error::RecoveryEscape),
+            OBJ_AGGREGATE => self.admit_ordinary_aggregate(ptr, w0),
+            _ => Ok(()),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn admit_ordinary_aggregate(&self, ptr: u32, w0: u64) -> Result<(), Error> {
+        let mut pending = Vec::new();
+        let sc = super::layout::word0_slot_count(w0) as usize;
+        for i in 0..sc {
+            pending.push(FlatVal::from_raw(
+                self.words[ptr as usize + HEADER_WORDS + i],
+            ));
+        }
+        if sc == 0
+            && let Some(ColdObject::LargeAggregate { fields, .. }) =
+                self.cold_get(word1_aux_id(self.word1(ptr)))
+        {
+            pending.extend(fields.iter().copied());
+        }
         while let Some(cur) = pending.pop() {
             if !cur.is_ptr() {
                 if cur.is_reuse_null() {
@@ -469,22 +496,21 @@ impl FlatHeap {
                 }
                 continue;
             }
-            let ptr = self.check_ptr(cur)?;
-            let w0 = self.word0(ptr);
-            let kind = word0_kind(w0);
-            match kind {
+            let cptr = self.check_ptr(cur)?;
+            let cw0 = self.word0(cptr);
+            match word0_kind(cw0) {
                 OBJ_REUSE_TOKEN => return Err(Error::ReuseTokenEscape),
                 OBJ_RECOVERY => return Err(Error::RecoveryEscape),
                 OBJ_AGGREGATE => {
-                    let sc = super::layout::word0_slot_count(w0) as usize;
-                    for i in 0..sc {
+                    let csc = super::layout::word0_slot_count(cw0) as usize;
+                    for i in 0..csc {
                         pending.push(FlatVal::from_raw(
-                            self.words[ptr as usize + HEADER_WORDS + i],
+                            self.words[cptr as usize + HEADER_WORDS + i],
                         ));
                     }
-                    if sc == 0
+                    if csc == 0
                         && let Some(ColdObject::LargeAggregate { fields, .. }) =
-                            self.cold_get(word1_aux_id(self.word1(ptr)))
+                            self.cold_get(word1_aux_id(self.word1(cptr)))
                     {
                         pending.extend(fields.iter().copied());
                     }

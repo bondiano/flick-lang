@@ -53,5 +53,5 @@ upgrade : Int -> Public User -> V2 (Public User)
 let upgrade revision p = {
   api_id = "u-\{p.api_id}"
   api_display = p.api_display
-  revision = revision
+  revision
 }

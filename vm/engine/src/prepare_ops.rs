@@ -53,7 +53,9 @@ impl Lowering<'_> {
             Operation::Project { object, field, .. } => {
                 Ok(Self::translate_project(*object, *field, dst, tokens))
             }
-            Operation::Record { fields } => Ok(Self::translate_record(fields, dst, tokens)),
+            Operation::Record { fields, rep } => {
+                Ok(Self::translate_record(fields, *rep, dst, tokens))
+            }
             Operation::Field { object, field } => {
                 Ok(self.translate_field(*object, field, dst, tokens))
             }

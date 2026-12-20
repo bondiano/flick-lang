@@ -298,7 +298,7 @@ let rec rounds rows left acc =
 make : Int -> Row
 let make i =
   let address = { zip = i; street = i + 1; city = i + 2; country = i + 3 }
-  { name = i; place = { code = i * 2; floor = i % 7; door = i % 11; address = address } }
+  { name = i; place = { code = i * 2; floor = i % 7; door = i % 11; address } }
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () = Platform.stdout_line (show (rounds (List.map make (List.range 0 1000)) 200 0))

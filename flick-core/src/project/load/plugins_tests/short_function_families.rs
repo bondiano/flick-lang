@@ -27,7 +27,7 @@ service Store =
 ";
 
 /// A family, a function of it and its shortest form.
-const SHORTENED: [(&str, &str, &str); 17] = [
+const SHORTENED: [(&str, &str, &str); 10] = [
     (
         "identity",
         "f : List Int -> List Int\nlet f xs = List.map (fun x -> x) xs\n",
@@ -42,26 +42,6 @@ const SHORTENED: [(&str, &str, &str); 17] = [
         "list",
         "f : Int -> List Int\nlet f = fun x -> [x, 0]\n",
         "f : Int -> List Int\nlet f = ([_, 0])\n",
-    ),
-    (
-        "tuple, repeated",
-        "f : Int -> (Int, Int)\nlet f = fun x -> (x, x)\n",
-        "f : Int -> (Int, Int)\nlet f = (_1, _1)\n",
-    ),
-    (
-        "record",
-        "f : Float -> Item\nlet f = fun p -> { price = p; name = \"\" }\n",
-        "f : Float -> Item\nlet f = ({ price = _; name = \"\" })\n",
-    ),
-    (
-        "record update",
-        "f : Item -> Item\nlet f = fun i -> { ...i; price = 0.0 }\n",
-        "f : Item -> Item\nlet f = ({ ..._; price = 0.0 })\n",
-    ),
-    (
-        "record update, repeated",
-        "f : Item -> Item\nlet f = fun i -> { ...i; price = i.price * 2.0 }\n",
-        "f : Item -> Item\nlet f = ({ ..._1; price = _1.price * 2.0 })\n",
     ),
     (
         "higher-order callee",
@@ -94,30 +74,16 @@ const SHORTENED: [(&str, &str, &str); 17] = [
         "f : Int -> Int\nlet f = (-_)\n",
     ),
     (
-        "conditional",
-        "f : Bool -> Int\nlet f = fun b -> if b then 1 else 0\n",
-        "f : Bool -> Int\nlet f = (if _ then 1 else 0)\n",
-    ),
-    (
-        "conditional, repeated",
-        "f : Int -> Int\nlet f = fun x -> if x > 0 then x else 0\n",
-        "f : Int -> Int\nlet f = (if _1 > 0 then _1 else 0)\n",
-    ),
-    (
         "propagation",
         "f : Result Missing Int ->{; Missing} Int\nlet f = fun r -> r? + 1\n",
         "f : Result Missing Int ->{; Missing} Int\nlet f = (_? + 1)\n",
     ),
-    (
-        "handler",
-        "f : Result Missing Int ->{} Int\nlet f = fun r -> r? catch | Missing _ -> 0\n",
-        "f : Result Missing Int ->{} Int\nlet f = (_? catch | Missing _ -> 0)\n",
-    ),
 ];
 
 /// A family and a function of it whose rewrite would change what a name
-/// binds, which parentheses own a hole, or when something runs.
-const KEPT: [(&str, &str); 14] = [
+/// binds, which parentheses own a hole, when something runs, or would force
+/// numbered placeholders or a complex section body.
+const KEPT: [(&str, &str); 25] = [
     (
         "identity, a parameter",
         "f : (Int -> Int) -> List Int -> List Int\nlet f identity xs = List.map (fun x -> x) xs\n",
@@ -139,8 +105,24 @@ const KEPT: [(&str, &str); 14] = [
         "f : Int -> List (Int, Int)\nlet f = fun x -> [(x, 0)]\n",
     ),
     (
-        "record",
+        "tuple, repeated",
+        "f : Int -> (Int, Int)\nlet f = fun x -> (x, x)\n",
+    ),
+    (
+        "record, multi-field",
+        "f : Float -> Item\nlet f = fun p -> { price = p; name = \"\" }\n",
+    ),
+    (
+        "record, parenthesized field",
         "f : Float -> Item\nlet f = fun p -> { price = (p + 1.0); name = \"\" }\n",
+    ),
+    (
+        "record update",
+        "f : Item -> Item\nlet f = fun i -> { ...i; price = 0.0 }\n",
+    ),
+    (
+        "record update, repeated",
+        "f : Item -> Item\nlet f = fun i -> { ...i; price = i.price * 2.0 }\n",
     ),
     (
         "higher-order callee",
@@ -159,16 +141,44 @@ const KEPT: [(&str, &str); 14] = [
         "f : Bool -> Bool\nlet f = fun b -> b && (b || false)\n",
     ),
     (
+        "compound boolean",
+        "f : Bool -> Int -> Bool\nlet f flag = fun x -> x > 0 && flag\n",
+    ),
+    (
+        "compound arithmetic",
+        "f : Int -> Int\nlet f = fun x -> x * 2 + 1\n",
+    ),
+    (
         "negation",
         "f : Int -> Bool\nlet f = fun x -> not (x > 0)\n",
     ),
     (
         "conditional",
+        "f : Bool -> Int\nlet f = fun b -> if b then 1 else 0\n",
+    ),
+    (
+        "conditional, repeated",
+        "f : Int -> Int\nlet f = fun x -> if x > 0 then x else 0\n",
+    ),
+    (
+        "conditional, multi-line",
         "f : Bool -> Int\nlet f = fun b ->\n  if b then 1\n  else 0\n",
+    ),
+    (
+        "match expression",
+        "f : Option Int -> Int\nlet f = fun o -> match o with | Some n -> n | None -> 0\n",
+    ),
+    (
+        "try expression",
+        "f : Result Missing Int ->{} Int\nlet f = fun r -> try r? with | Missing _ -> 0\n",
     ),
     (
         "propagation",
         "f : Result Missing Int ->{; Missing} Int\nlet f = fun r -> Int.abs (r? + 1)\n",
+    ),
+    (
+        "handler, catch",
+        "f : Result Missing Int ->{} Int\nlet f = fun r -> r? catch | Missing _ -> 0\n",
     ),
     (
         "handler",
@@ -241,11 +251,12 @@ fn other_lints_on_the_same_function_settle_with_it() {
     };
     let at = |t: String| t[HEAD.len()..].to_owned();
     for (written, fixed, formatted) in [
-        // T040 makes the hole of `(if _ then true else false)` alone: `identity`
+        // T040 reduces `if b then true else false` to `b`, then T097 writes `identity`;
+        // `flick fmt` (`canonical`) leaves the `if` untouched
         (
             "f : Bool -> Bool\nlet f = fun b -> if b then true else false\n",
             "f : Bool -> Bool\nlet f = identity\n",
-            "f : Bool -> Bool\nlet f = (if _ then true else false)\n",
+            "f : Bool -> Bool\nlet f = fun b -> if b then true else false\n",
         ),
         (
             "f : List Int -> List Int\nlet f xs = xs |> List.filter (fun x -> x > 0) |> List.map (fun x -> x * 2)\n",
@@ -269,9 +280,10 @@ fn other_lints_on_the_same_function_settle_with_it() {
         let short = canonical::canonical(&text, analyze).expect("settles");
         assert_eq!(at(short), formatted);
     }
-    // a module's own `identity` leaves T040 with no edit, not a hole alone
+    // a module's own `identity` leaves T040 on a hand-written `(if _ then true else false)`
+    // with no edit, not a hole alone
     let shadowed = format!(
-        "{}identity : Int -> Int\nlet identity x = x\n\nf : Bool -> Bool\nlet f = fun b -> if b then true else false\n",
+        "{}identity : Int -> Int\nlet identity x = x\n\nf : Bool -> Bool\nlet f = (if _ then true else false)\n",
         HEAD.replace("import Std.Base exposing (identity)\n", "")
     );
     let out = canonical::fixed(&shadowed, analyze).expect("settles");

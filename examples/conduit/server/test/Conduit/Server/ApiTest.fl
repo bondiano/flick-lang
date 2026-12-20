@@ -52,7 +52,7 @@ let asking user = { path = (); query = (); headers = as_user user; payload = () 
 
 /// A request of `user` with a path and a payload.
 at : Option User -> p -> b -> HttpApi.Request p Unit Credentials b
-let at user path payload = { path = path; query = (); headers = as_user user; payload = payload }
+let at user path payload = { path; query = (); headers = as_user user; payload }
 
 /// Signs `name` up, its password `<name>-password`.
 sign_up :
@@ -64,7 +64,7 @@ let sign_up name =
     email = Some "\{name}@example.org"
     password = Some "\{name}-password"
   }
-  (send (at None () { user = user }) Api.Public.endpoints.register).user
+  (send (at None () { user }) Api.Public.endpoints.register).user
 
 /// A name of a path.
 username : String ->{; SchemaError} Username

@@ -216,14 +216,19 @@ impl FlatHeap {
             return Err(Error::ExpectedObject);
         }
         let w1 = self.words[ptr as usize + 1];
-        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0
-            && let Some(ColdObject::LargeTagged {
-                tag,
-                ordinary_fields,
-                fields,
-            }) = self.cold_get(word1_aux_id(w1))
-        {
-            return Ok((*tag, *ordinary_fields, fields.len()));
+        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
+            match self.cold_get(word1_aux_id(w1)) {
+                Some(ColdObject::LargeTagged {
+                    tag,
+                    ordinary_fields,
+                    fields,
+                }) => return Ok((*tag, *ordinary_fields, fields.len())),
+                Some(ColdObject::CStruct(data)) => {
+                    let tag = data.tag().ok_or(Error::ExpectedObject)?;
+                    return Ok((tag, data.len(), data.len()));
+                }
+                _ => {}
+            }
         }
         Ok((
             TagId::from_raw(word1_aux_id(w1)),
@@ -290,6 +295,12 @@ impl FlatHeap {
                             object: ObjectId::from_raw(self.identity as usize, ptr as usize, 0),
                             field: index,
                         })?,
+                        Some(ColdObject::CStruct(data)) => {
+                            data.field(index).ok_or_else(|| Error::MissingField {
+                                object: ObjectId::from_raw(self.identity as usize, ptr as usize, 0),
+                                field: index,
+                            })?
+                        }
                         _ => {
                             return Err(Error::MissingField {
                                 object: ObjectId::from_raw(self.identity as usize, ptr as usize, 0),

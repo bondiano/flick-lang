@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use flick_core::repl::ProjectRevision;
 
 use super::dispatch::record_error;
-use super::engine::ReplEngine;
+use super::engine::{ReplEngine, StructuredDiag};
 use super::{DispatchOutcome, DispatchState};
 
 /// What a [`ReplEngine::watch`] call asks for.
@@ -36,7 +36,24 @@ pub enum WatchReply {
     /// The watch [`WatchOp::Remove`] unpinned.
     Removed(u32),
     /// Nothing changed, and why.
-    Refused(String),
+    Refused(WatchFailure),
+}
+
+/// Why a watch gave no value: the message the REPL prints and, when the
+/// expression did not check, its diagnostics, with offsets into the expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchFailure {
+    pub message: String,
+    pub diagnostics: Vec<StructuredDiag>,
+}
+
+impl From<String> for WatchFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            diagnostics: Vec::new(),
+        }
+    }
 }
 
 /// A value a watch computed at one accepted project revision.
@@ -58,7 +75,7 @@ pub enum WatchStatus {
     /// The calculation at `revision` failed; `last` is kept.
     Failed {
         revision: ProjectRevision,
-        message: String,
+        failure: WatchFailure,
     },
     /// The calculation at `revision` was interrupted; `last` is kept.
     Interrupted { revision: ProjectRevision },
@@ -81,6 +98,14 @@ pub struct Watch {
     attempted: ProjectRevision,
 }
 
+impl Watch {
+    /// The newest revision a result was recorded for.
+    #[must_use]
+    pub const fn attempted(&self) -> ProjectRevision {
+        self.attempted
+    }
+}
+
 /// One calculation of a watch that got past the static checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attempt {
@@ -88,7 +113,7 @@ pub enum Attempt {
         value: String,
         ty: String,
     },
-    Failed(String),
+    Failed(WatchFailure),
     Interrupted,
     /// The last value still holds: nothing it was computed from changed.
     Carried,
@@ -152,7 +177,7 @@ impl WatchSet {
                 });
                 WatchStatus::Current
             }
-            Attempt::Failed(message) => WatchStatus::Failed { revision, message },
+            Attempt::Failed(failure) => WatchStatus::Failed { revision, failure },
             Attempt::Interrupted => WatchStatus::Interrupted { revision },
             Attempt::Carried => WatchStatus::Carried { revision },
         };
@@ -197,9 +222,9 @@ pub fn render(watch: &Watch) -> String {
     let mut detail = None;
     match &watch.status {
         WatchStatus::Current | WatchStatus::Carried { .. } => {}
-        WatchStatus::Failed { revision, message } => {
+        WatchStatus::Failed { revision, failure } => {
             note.push(format!("rev {} failed", revision.as_u64()));
-            detail = Some(message);
+            detail = Some(&failure.message);
         }
         WatchStatus::Interrupted { revision } => {
             note.push(format!("rev {} interrupted", revision.as_u64()));
@@ -248,7 +273,7 @@ where
             interrupt.store(false, Ordering::Release);
             reply
         }
-        Err(usage) => WatchReply::Refused(usage.to_owned()),
+        Err(usage) => WatchReply::Refused(usage.to_owned().into()),
     };
     match reply {
         WatchReply::Watches(watches) if watches.is_empty() => writeln!(stdout, "no watches")?,
@@ -258,8 +283,8 @@ where
             }
         }
         WatchReply::Removed(id) => writeln!(stdout, "removed watch #{id}")?,
-        WatchReply::Refused(message) => {
-            writeln!(stderr, "{message}")?;
+        WatchReply::Refused(failure) => {
+            writeln!(stderr, "{}", failure.message)?;
             stderr.flush()?;
             return Ok(record_error(state));
         }
@@ -301,7 +326,7 @@ mod tests {
         set.record(
             id,
             ProjectRevision::new(3),
-            Attempt::Failed("boom\nat 2".into()),
+            Attempt::Failed("boom\nat 2".to_owned().into()),
         );
         assert_eq!(
             render(&set.list()[0]),

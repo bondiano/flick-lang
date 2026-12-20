@@ -1,6 +1,6 @@
 ---
 title: "Классы и экземпляры классов"
-source_hash: "98d957cefba4edd2"
+source_hash: "42df5000d7230259"
 ---
 
 После вывода типов компилятор разрешает ограничения классов: для каждого
@@ -61,9 +61,12 @@ class (forall m. Monad m => Monad (t m)) =>
 ([доказательства](../proofs/#законы-и-наборы)).
 
 В `Prelude` объявлены классы `Eq`, `Ord` (`compare : a -> a -> Ordering` с
-`type Ordering = LT | EQ | GT`), `Hash` и `Show`, а также их экземпляры для
-встроенных типов, `List`, `Option` и `Result`. У `Ref` есть экземпляр `Eq`,
-который проверяет, что это одна и та же ячейка, но нет экземпляра `Hash`.
+`type Ordering = LT | EQ | GT`), `Hash`, `Show` и `Default` (`default : a`),
+а также их экземпляры для встроенных типов, `List`, `Option` и `Result`
+(`Default` даёт `()`, `false`, `0`/`0.0`/`0n`, `""`, `[]` и `None`, а также
+структурные экземпляры для кортежей и закрытых неизменяемых записей). У `Ref`
+есть экземпляр `Eq`, который проверяет, что это одна и та же ячейка, но нет
+экземпляра `Hash`.
 `Display` (`display : a -> String`) подставляется в дырку `\{e}` строки;
 его экземпляры есть для `String`, `Int`, `Float` и `Bool`. `std` объявляет
 `Into a b` (`into : a -> b`), который приносит его `Std.Prelude`, для
@@ -637,13 +640,20 @@ let compose_right fee base = add_fee fee base
 ## Записи и кортежи
 
 Компилятор предоставляет неизменяемым записям и кортежам структурные
-экземпляры `Eq`, `Ord`, `Hash` и `Show`, если соответствующий экземпляр есть у
-каждого поля. Два прозрачных псевдонима одной формы используют одни и те же
-экземпляры и не могут объявить собственные. Для открытой записи нужно
-предположение об ограничении на запись целиком. Записи с полями `mut` или
-`atomic`, а также дескрипторы хранения (`Local s a`, `Owned a`) не получают
-структурных `Eq`, `Ord`, `Hash`, `Show` и структурного `==`, поскольку их
-слоты могут изменяться.
+экземпляры `Eq`, `Ord`, `Hash`, `Show` и `Default`, если соответствующий
+экземпляр есть у каждого поля. Два прозрачных псевдонима одной формы
+используют одни и те же экземпляры и не могут объявить собственные
+(`FLICK-C012`). Для открытой записи нужно предположение об ограничении на
+запись целиком. Записи с полями `mut` или `atomic`, а также дескрипторы
+хранения (`Local s a`, `Owned a`) не получают структурных `Eq`, `Ord`, `Hash`,
+`Show`, `Default` и структурного `==`, поскольку их слоты могут изменяться.
+
+```flick
+type alias Options = { host : String; port : Int; tls : Bool; label? : String }
+
+local_options : Options
+let local_options = { ...default; host = "localhost"; port = 8080 }
+```
 
 ## Примитивы строк
 
@@ -797,13 +807,16 @@ type Tree a = Leaf | Node (Tree a) a (Tree a)
   deriving Eq, Show
 ```
 
-`deriving` создаёт экземпляры `Eq`, `Ord`, `Hash` и `Show` для
+`deriving` создаёт экземпляры `Eq`, `Ord`, `Hash`, `Show` и `Default` для
 алгебраического типа данных (ADT), ошибки, уточнённого типа или непрозрачного
 псевдонима. Для каждого параметра типа с киндом `Type` требуется
 соответствующее ограничение класса, а для каждого поля — экземпляр класса.
 `Hash` и `Ord` выводятся только вместе с `Eq`, чтобы все они использовали
-одни и те же поля. Прозрачный псевдоним уже использует экземпляры классов
-своей формы. Нарушения этих правил вызывают `FLICK-C013`.
+одни и те же поля. `deriving Default` требует ADT с одним конструктором,
+ошибку, уточнённый тип или непрозрачный псевдоним и отклоняет ADT без
+конструкторов или с несколькими конструкторами с ошибкой `FLICK-C013`.
+Прозрачный псевдоним уже использует экземпляры классов своей формы. Нарушения
+этих правил вызывают `FLICK-C013`.
 
 Экземпляр класса с `@derive` выводит плагин из пакета этого класса или из пакета, указанного в
 атрибуте, например `@derive std` (см. [плагины](../plugins/#derive)).
@@ -863,29 +876,29 @@ let count x = gcount (to_rep x)
 ```flick
 # import Generic exposing (Generic(..), Sum(..), Con(..), Field(..))
 #
-# class GDefault rep =
-#   gdefault : rep
+# class GBlank rep =
+#   gblank : rep
 #
-# instance GDefault Unit =
-#   let gdefault = ()
+# instance GBlank Unit =
+#   let gblank = ()
 #
-# instance (Default a, GDefault rest) => GDefault (Field l a, rest) =
-#   let gdefault = (Field default, gdefault)
+# instance (Blank a, GBlank rest) => GBlank (Field l a, rest) =
+#   let gblank = (Field blank, gblank)
 #
-# instance GDefault fields => GDefault (Con n fields) =
-#   let gdefault = Con gdefault
+# instance GBlank fields => GBlank (Con n fields) =
+#   let gblank = Con gblank
 #
-class Default a =
-  default : a
-  default : (Generic a rep, GDefault rep) => a
-  let default = from_rep gdefault
+class Blank a =
+  blank : a
+  blank : (Generic a rep, GBlank rep) => a
+  let blank = from_rep gblank
 
 type Pair a = Pair a a
-  deriving Default    // instance Default a => Default (Pair a)
+  deriving Blank    // instance Blank a => Blank (Pair a)
 ```
 
 Если типу не хватает того, что нужно реализации по умолчанию, например
-`GDefault` одного из полей, это `FLICK-C013`; так же и для класса с методом
+`GBlank` одного из полей, это `FLICK-C013`; так же и для класса с методом
 без реализации по умолчанию или с несколькими параметрами.
 
 

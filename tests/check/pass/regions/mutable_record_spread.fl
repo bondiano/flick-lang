@@ -19,7 +19,7 @@ let spread_local orig = { ...orig; count = orig.count + 1 }
 spread_local_inferred : Int -> (Int, Int, Int, Int)
 let spread_local_inferred start = mut s {
   let child : Local s Child = { value = 7 }
-  let original : Local s (Parent s) = { count = start; child = child }
+  let original : Local s (Parent s) = { count = start; child }
   let copy = { ...original; count = start + 1 }
   copy.count = start + 2
   copy.child.value = 9
@@ -43,7 +43,7 @@ let spread_owned () =
 spread_confined : Unit ->{} (Int, Int, Int)
 let spread_confined () =
   let child : Child = { value = 7 }
-  let orig : ConfinedParent = { count = 1; child = child }
+  let orig : ConfinedParent = { count = 1; child }
   let copy = { ...orig; count = 2 }
   copy.count = 3
   copy.child.value = 9

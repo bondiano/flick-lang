@@ -75,6 +75,7 @@ impl Lower<'_> {
         let record = function.emit(
             Operation::Record {
                 fields: vec![("message".into(), 1), ("details".into(), details)],
+                rep: ValueRep::Cell,
             },
             span,
         )?;

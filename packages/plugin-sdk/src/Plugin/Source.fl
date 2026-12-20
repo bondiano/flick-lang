@@ -49,8 +49,8 @@ let text_of block span = Option.with_default "" (slice span block.text)
 
 error : String -> B.Span -> B.Diagnostic
 let error message span = {
-  message = message
-  span = span
+  message
+  span
   code = None
   severity = B.SeverityError
   fixes = []

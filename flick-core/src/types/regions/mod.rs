@@ -109,6 +109,9 @@ pub struct State {
     pub storage_blocks: Vec<(u32, Span)>,
     /// Pending rank-2 callback borrow `(call_range, region_name)` awaiting skolemization.
     pub pending_borrow: Option<(Range, String, bool)>,
+    /// The lambda written as a loan's callback, whether the loan is
+    /// exclusive and where it starts: its body stage is the loan's.
+    pub pending_loan: Option<(Range, bool, Span)>,
     /// Open storage regions and the first local binding declared inside each.
     pub open_storage: Vec<(u32, usize)>,
     pub storage_origins: Vec<(Type, Span)>,
@@ -380,6 +383,9 @@ impl Checker<'_> {
     /// Reports a type that would take the region of a scope outside it;
     /// `false` when `skolem` is no scope's region.
     pub fn region_escape(&mut self, skolem: u32, head: &str, span: Span) -> bool {
+        if self.loan_escape(skolem, head, span) {
+            return true;
+        }
         if let Some((_, block)) = self
             .cx
             .regions

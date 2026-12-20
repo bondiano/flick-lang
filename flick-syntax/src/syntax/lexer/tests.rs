@@ -70,6 +70,7 @@ fn numbers_follow_js_grammar_without_dot_forms() {
     assert_eq!(kinds("1.5f32").0[0].0, K::Number);
     for (bad, at) in [
         ("010", "010"),
+        ("010n", "010n"),
         ("1__0", "_"),
         ("1_", "_"),
         ("1._5", "1."),
@@ -111,21 +112,27 @@ fn strings_escapes_raw_and_multiline() {
     let (_, errors) = kinds("\"\"\"\n  a \\u{41} \"quoted\"\n  \"\"\"");
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(
-        kinds(r#""\q" "\u{D800}" "\u{}" "\01""#).1,
+        kinds(r#""\q" "\u{D800}" "\u{}" "\u{+41}" "\u{1234567}" "\01""#).1,
         [
             "FLICK-S005 \\q",
             "FLICK-S005 \\u{D800}",
             "FLICK-S005 \\u{}",
+            "FLICK-S005 \\u{",
+            "FLICK-S005 \\u{1234567}",
             "FLICK-S005 \\0"
         ]
     );
     assert_eq!(
-        kinds(r"'\u{D800}' '\u{110000}' '\q' '\u{}' '\'' '\n' '\u{1F642}' '🙂'").1,
+        kinds(
+            r#"'\u{D800}' '\u{110000}' '\q' '\u{}' '\{' '\'' '"' '\"' '\0' '\n' '\u{1F642}' '🙂'"#
+        )
+        .1,
         [
             "FLICK-S005 \\u{D800}",
             "FLICK-S005 \\u{110000}",
             "FLICK-S005 \\q",
-            "FLICK-S005 \\u{}"
+            "FLICK-S005 \\u{}",
+            "FLICK-S005 \\{"
         ]
     );
     assert_eq!(kinds("\"abc\nx").1, ["FLICK-S004 \""]);
@@ -511,10 +518,19 @@ fn debugging_keywords_stay_keywords_in_annotations_and_gadt_fields() {
 }
 
 #[test]
-fn unclosed_unicode_char_escape_does_not_cross_lines() {
-    let (tokens, _) = kinds("'\\u{61\n}'");
-    assert!(
-        tokens.iter().all(|(kind, _)| *kind != K::Char),
+fn unclosed_unicode_char_escape_does_not_cross_lines_or_quotes() {
+    for src in ["'\\u{61\n}'", "'\\\r'"] {
+        let (tokens, _) = kinds(src);
+        assert!(
+            tokens.iter().all(|(kind, _)| *kind != K::Char),
+            "{src:?}: {tokens:?}"
+        );
+    }
+    let (tokens, _) = kinds(r"'\u{61' + '}'");
+    assert_eq!(tokens.last(), Some(&(K::Char, "'}'")));
+    assert_eq!(
+        tokens.iter().filter(|(kind, _)| *kind == K::Char).count(),
+        1,
         "{tokens:?}"
     );
 }

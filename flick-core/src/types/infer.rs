@@ -262,6 +262,7 @@ impl<'c> Checker<'c> {
         if let Some((call_range, region_name, exclusive)) = self.cx.regions.pending_borrow.take() {
             if let Some((_, Type::Skolem(id))) = skolems.first() {
                 self.typing.borrow_regions.insert(*id, region_name.clone());
+                self.open_loan(*id, &region_name);
             }
             self.typing
                 .storage_borrows
@@ -421,7 +422,12 @@ impl<'c> Checker<'c> {
     }
 
     /// A record literal against a record type.
-    fn check_record(&mut self, node: &Node, row: &super::ty::Row, expected: &Type) -> Type {
+    pub(super) fn check_record(
+        &mut self,
+        node: &Node,
+        row: &super::ty::Row,
+        expected: &Type,
+    ) -> Type {
         let row = self.store.zonk_row(row);
         let actual = if let Some(captures) = self.whnf_captured(expected).1 {
             let row = super::ty::Row {
@@ -431,6 +437,7 @@ impl<'c> Checker<'c> {
                     .map(|(n, t)| (n, self.data_field(&t, &captures)))
                     .collect(),
                 tail: row.tail,
+                optional: row.optional,
                 ..super::ty::Row::default()
             };
             // each field holds within the bound where it is checked; the
@@ -654,9 +661,6 @@ impl<'c> Checker<'c> {
             let fits = self.expect(&unit, expected, span);
             self.explain_since(since, expected, keyword, &why);
             if let Some(then) = children.get(1) {
-                if self.record_in_braces(node, then) {
-                    return;
-                }
                 if fits {
                     let since = self.diagnostics.len();
                     self.with_fact(fact, true, |this| this.check(then, &unit));
@@ -675,18 +679,20 @@ impl<'c> Checker<'c> {
         // an inferred `if` takes the type of its `then` branch
         let open = matches!(self.store.resolve(expected), Type::Meta(_));
         if let Some(then) = children.get(1)
-            && !self.record_in_braces(node, then)
+            && self.with_fact(fact, true, |this| {
+                this.check_if_branch(node, then, expected)
+            })
         {
-            self.with_fact(fact, true, |this| this.check(then, expected));
             branch_snaps.push(self.ownership_snapshot());
         }
         for branch in children.iter().skip(2) {
-            if self.record_in_braces(node, branch) {
-                continue;
-            }
             self.ownership_restore(&before);
             let since = self.diagnostics.len();
-            self.with_fact(fact, false, |this| this.check(branch, expected));
+            if !self.with_fact(fact, false, |this| {
+                this.check_if_branch(node, branch, expected)
+            }) {
+                continue;
+            }
             branch_snaps.push(self.ownership_snapshot());
             if open {
                 let then = self.span(children[1]);
@@ -867,6 +873,7 @@ impl<'c> Checker<'c> {
             None => self.open_stage(),
         };
         stage.storage.infer = inferred;
+        self.loan_stage(node, &mut stage);
         if let Some(provide_base) = self.cx.regions.immediate_provide.take() {
             stage.provides = provide_base;
         }
@@ -1009,16 +1016,19 @@ impl<'c> Checker<'c> {
             if let Some((j, meta)) = unknown
                 && *j == i
             {
-                // a number literal's variable stands for a number only; any
-                // other failure is the closure's captures, which `close_over`
-                // reports
+                // a number literal's variable stands for a number only; a
+                // loan's region is reported here; any other failure is the
+                // closure's captures, which `close_over` reports
                 let meta = meta.clone();
                 let numeric = self
                     .store
                     .resolve(&meta)
                     .inference_meta_root()
                     .is_some_and(|m| self.store.is_numeric(m));
-                if self.unify(&meta, &ty).is_err() && numeric {
+                if let Err(mismatch) = self.unify(&meta, &ty)
+                    && !self.closure_loan_escape(&mismatch, span)
+                    && numeric
+                {
                     let shown = self.show(&meta);
                     self.error(
                         codes::T003,

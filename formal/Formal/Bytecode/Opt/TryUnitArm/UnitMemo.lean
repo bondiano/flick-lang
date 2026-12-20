@@ -24,7 +24,7 @@ def isPreUnitMemo : BInstr → Bool
   | .performUnitMemo ..
   | .callDirect .. | .tailCallDirect .. | .returnMulti ..
   | .listGetBranch .. | .stringCharCodeAtBranch .. | .compareOrdBranch ..
-  | .seqNextBranch .. => false
+  | .seqNextBranch .. | .switchTag .. => false
   | _ => true
 
 def canOptimizeUnitMemo (bp : BProgram) : Bool :=

@@ -41,9 +41,7 @@ let choice_button content active disabled act =
       class_name = Some (if active then "fp-choice fp-on" else "fp-choice")
       aria_pressed = Some active
     }
-    (Ui.button
-      { disabled = disabled; on_click = Ui.Event.latest (fun _ -> task { act () }) }
-      content)
+    (Ui.button { disabled; on_click = Ui.Event.latest (fun _ -> task { act () }) } content)
 
 choice_async : String -> Bool -> Bool -> (Unit ->{Async, Atom.Write} Unit) -> Ui
 let choice_async label active disabled act =
@@ -53,7 +51,7 @@ let choice_async label active disabled act =
       class_name = Some (if active then "fp-choice fp-on" else "fp-choice")
       aria_pressed = Some active
     }
-    (Ui.button { disabled = disabled; on_click = Ui.Event.latest (fun _ -> task { act () }) } [
+    (Ui.button { disabled; on_click = Ui.Event.latest (fun _ -> task { act () }) } [
       Ui.text label,
     ])
 
@@ -63,7 +61,7 @@ let icon_button label glyph disabled act =
     [("title", label)]
     (Ui.with_host
       { ...Ui.host; class_name = Some "fp-icon-btn"; aria_label = Some label }
-      (Ui.button { disabled = disabled; on_click = Ui.Event.exhaust (fun _ -> task { act () }) } [
+      (Ui.button { disabled; on_click = Ui.Event.exhaust (fun _ -> task { act () }) } [
         glyph,
       ]))
 
@@ -71,7 +69,7 @@ labeled_button : String -> Ui -> Bool -> (Unit ->{Async, Atom.Write} Unit) -> Ui
 let labeled_button label glyph disabled act =
   Ui.with_host
     { ...Ui.host; class_name = Some "fp-tool-btn" }
-    (Ui.button { disabled = disabled; on_click = Ui.Event.exhaust (fun _ -> task { act () }) } [
+    (Ui.button { disabled; on_click = Ui.Event.exhaust (fun _ -> task { act () }) } [
       glyph,
       Ui.text label,
     ])
@@ -90,7 +88,7 @@ let menu_item label glyph disabled act =
     [("popoverTarget", more_menu_id), ("popoverTargetAction", "hide")]
     (Ui.with_host
       { ...Ui.host; class_name = Some "fp-menu-item" }
-      (Ui.button { disabled = disabled; on_click = Ui.Event.exhaust (fun _ -> task { act () }) } [
+      (Ui.button { disabled; on_click = Ui.Event.exhaust (fun _ -> task { act () }) } [
         glyph,
         Ui.text label,
       ]))
@@ -134,7 +132,7 @@ let set_profile model m profile =
     (m.profile == profile)
     m.running
     (fun () ->
-      update model ({ ..._; profile = profile })
+      update model ({ ..._; profile })
       notify "fp-compile"
     )
 

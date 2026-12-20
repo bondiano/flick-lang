@@ -4,11 +4,14 @@
 mod borrow;
 mod control_flow;
 mod generalize;
+mod loans;
+mod paths;
 mod settle;
 #[cfg(test)]
 mod tests;
 mod usage;
 
+use self::paths::FrozenView;
 use crate::source::Span;
 use crate::types::ty::Type;
 
@@ -24,7 +27,8 @@ pub(in crate::types) enum MoveState {
     Borrowed { span: Span, exclusive: bool },
 }
 
-/// Why a second or forbidden use triggered `FLICK-T106`.
+/// Why a second or forbidden use triggered `FLICK-T106`, or `FLICK-T119` for
+/// a use of an owner lent to a callback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::types) enum MoveErrorReason {
     Moved,
@@ -167,6 +171,14 @@ pub(in crate::types) struct State {
     pub allowing_shared_borrow: Option<usize>,
     /// True while checking the immediate synchronous callback of `borrow_owned`/`borrow_read`.
     pub in_borrow_callback: bool,
+    /// Each callback loan's region name and where the loan starts: the call
+    /// up to its receiver.
+    pub loans: Vec<(String, Span)>,
+    /// The range of a field path lent by the loan whose receiver is being
+    /// checked.
+    pub lending_path: Option<(u32, u32)>,
+    /// The views frozen by the exclusive loans of their fields, innermost last.
+    pub frozen: Vec<FrozenView>,
     /// Set by `check_value` when unwrapping `Once` for an immediate lambda, `task`, or `lazy`.
     pub expecting_once: bool,
     /// `Owned` payloads instantiated from schemes, checked at settlement.

@@ -254,7 +254,7 @@ fn admit_standalone_operands(heap: &Heap, locals: &Locals, value: &Operation) ->
             rep,
             ..
         } => {
-            if rep.is_aggregate() {
+            if !rep.is_cell() {
                 return Err(Error::AggregateReuseCandidate);
             }
             heap.admit_reuse_candidate(peek(locals, *object)?)?;
@@ -269,7 +269,7 @@ fn admit_standalone_operands(heap: &Heap, locals: &Locals, value: &Operation) ->
             rep,
             ..
         } => {
-            if rep.is_aggregate() {
+            if !rep.is_cell() {
                 return Err(Error::AggregateReuseCandidate);
             }
             heap.admit_reuse_candidate(peek(locals, *object)?)?;
@@ -407,7 +407,7 @@ fn operation(heap: &mut Heap, locals: &mut Locals, value: &Operation) -> Result<
         | Operation::UnboxBorrow { .. }
         | Operation::UnboxConsume { .. } => standalone_aggregate_operation(heap, locals, value),
         Operation::Project { object, field, .. } => heap.project(peek(locals, *object)?, *field),
-        Operation::Record { fields } => {
+        Operation::Record { fields, .. } => {
             let values = fields
                 .iter()
                 .map(|(name, local)| Ok((name.clone(), take(locals, *local)?)))

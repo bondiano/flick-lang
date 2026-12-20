@@ -396,3 +396,177 @@ fn exclusive_storage_holds_no_shared_mutable_storage() {
     let signature = mono(Type::Fun(Rc::new(owner), Stage::Pure, Rc::new(ty("Int"))));
     rejected_by(check(&Term::lam("_", int(0)), &signature), "Owned");
 }
+
+pub(super) fn owned_counter() -> Term {
+    konst(
+        Const::Storage(Storage::Alloc(
+            StorageOwner::Exclusive,
+            Rc::from([("n".into(), StorageFieldMode::Mutable)]),
+        )),
+        vec![record(&[("n", int(0))])],
+    )
+}
+
+fn lend(region: &str, view: &str, body: Term) -> Term {
+    let_(
+        "c",
+        owned_counter(),
+        konst(
+            Const::Storage(Storage::Borrow(region.into(), true)),
+            vec![var("c"), Term::lam(view, body)],
+        ),
+    )
+}
+
+#[test]
+fn borrow_rejects_a_returned_closure_over_its_view() {
+    let read = konst(
+        Const::Storage(Storage::Load(StorageOwner::Local("s".into()), "n".into())),
+        vec![var("v")],
+    );
+    let write = konst(
+        Const::Storage(Storage::Store(StorageOwner::Local("s".into()), "n".into())),
+        vec![var("v"), int(7)],
+    );
+    let touch = let_("_", var("v"), int(0));
+    for body in [read.clone(), write, touch] {
+        let err = infer(&lend("s", "v", Term::lam("_", body)))
+            .expect_err("the returned closure holds the loan")
+            .to_string();
+        assert!(err.contains("leaves its borrow"), "{err}");
+    }
+    let (t, _) = infer(&lend("s", "v", read)).expect("a scalar read leaves the loan");
+    assert_eq!(t, ty("Int"));
+}
+
+pub(super) fn load(region: &str, view: &str) -> Term {
+    konst(
+        Const::Storage(Storage::Load(
+            StorageOwner::Local(region.into()),
+            "n".into(),
+        )),
+        vec![var(view)],
+    )
+}
+
+pub(super) fn store(region: &str, view: &str, value: Term) -> Term {
+    konst(
+        Const::Storage(Storage::Store(
+            StorageOwner::Local(region.into()),
+            "n".into(),
+        )),
+        vec![var(view), value],
+    )
+}
+
+const EXCLUSIVE: [bool; 2] = [true, true];
+const SHARED_INSIDE: [bool; 2] = [true, false];
+
+/// `c` lent as `o` in region `s`, and inside its callback `d` as `i` in `t`;
+/// each loan exclusive or shared as `exclusive` says.
+fn nested(exclusive: [bool; 2], inner: Term, outer: impl FnOnce(Term) -> Term) -> Term {
+    let_(
+        "c",
+        owned_counter(),
+        let_(
+            "d",
+            owned_counter(),
+            konst(
+                Const::Storage(Storage::Borrow("s".into(), exclusive[0])),
+                vec![
+                    var("c"),
+                    Term::lam(
+                        "o",
+                        outer(konst(
+                            Const::Storage(Storage::Borrow("t".into(), exclusive[1])),
+                            vec![var("d"), Term::lam("i", inner)],
+                        )),
+                    ),
+                ],
+            ),
+        ),
+    )
+}
+
+#[test]
+fn nested_loans_step_every_enclosing_view() {
+    let writes = let_(
+        "_",
+        store("t", "i", int(2)),
+        let_("_", store("s", "o", load("t", "i")), load("s", "o")),
+    );
+    let (t, _) = infer(&nested(EXCLUSIVE, writes, |call| call)).expect("both views are live");
+    assert_eq!(t, ty("Int"));
+    let (t, _) = infer(&nested(EXCLUSIVE, Term::lam("_", load("s", "o")), |call| {
+        let_("read", call, Term::app(var("read"), Term::unit()))
+    }))
+    .expect("a closure over the outer view stays inside the outer loan");
+    assert_eq!(t, ty("Int"));
+}
+
+#[test]
+fn nested_loans_keep_each_view_inside_its_own_loan() {
+    let inner_out = nested(EXCLUSIVE, Term::lam("_", load("t", "i")), |call| call);
+    let outer_out = nested(EXCLUSIVE, Term::lam("_", load("s", "o")), |call| call);
+    for (escape, region) in [(inner_out, "t"), (outer_out, "s")] {
+        let err = infer(&escape)
+            .expect_err("a view leaves its loan")
+            .to_string();
+        assert!(
+            err.contains(&format!("region `{region}` leaves its borrow")),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn shared_loans_read_the_views_around_them() {
+    let (t, _) = infer(&nested(SHARED_INSIDE, load("s", "o"), |call| call))
+        .expect("a shared callback reads the exclusive view around it");
+    assert_eq!(t, ty("Int"));
+    // a write of the outer callback between two shared reads
+    let between = |call: Term| {
+        let_(
+            "a",
+            call.clone(),
+            let_("_", store("s", "o", int(5)), let_("b", call, var("b"))),
+        )
+    };
+    assert!(infer(&nested(SHARED_INSIDE, load("s", "o"), between)).is_ok());
+    // a block of the callback's own is its to write, the reads go on in it
+    let modes = Rc::from([("n".into(), StorageFieldMode::Mutable)]);
+    let alloc = konst(
+        Const::Storage(Storage::Alloc(StorageOwner::Local("u".into()), modes)),
+        vec![record(&[("n", load("s", "o"))])],
+    );
+    let body = let_(
+        "x",
+        alloc,
+        let_("_", store("u", "x", load("s", "o")), load("u", "x")),
+    );
+    let block = konst(
+        Const::Storage(Storage::Block("u".into())),
+        vec![Term::lam("_", body)],
+    );
+    assert!(infer(&nested(SHARED_INSIDE, block, |call| call)).is_ok());
+}
+
+#[test]
+fn shared_loans_change_nothing_and_read_only_plain_fields_of_their_views() {
+    let cases = [
+        (
+            SHARED_INSIDE,
+            store("s", "o", int(1)),
+            "changes nothing around it",
+        ),
+        (SHARED_INSIDE, load("t", "i"), "plain fields alone"),
+        (SHARED_INSIDE, store("t", "i", int(1)), "plain fields alone"),
+        ([false, false], load("s", "o"), "plain fields alone"),
+    ];
+    for (loans, body, message) in cases {
+        let err = infer(&nested(loans, body, |call| call))
+            .expect_err("a shared loan reads only the exclusive views around it")
+            .to_string();
+        assert!(err.contains(message), "{err}");
+    }
+}

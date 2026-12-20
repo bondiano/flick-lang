@@ -65,7 +65,7 @@ inductive BInstr where
   | unboxBorrow (dst obj : Nat)
   | unboxConsume (dst obj : Nat)
   | project (dst obj field : Nat)
-  | record (dst : Nat) (fields : List (Nat × Nat))
+  | record (dst : Nat) (fields : List (Nat × Nat)) (rep : ValueRep)
   | field (site dst obj label : Nat)
   | fieldSlot (dst obj label slot : Nat)
   | update (dst obj : Nat) (fields : List (Nat × Nat))
@@ -138,6 +138,7 @@ inductive BInstr where
   | compareOrdBranch (left right ltPc eqPc gtPc : Nat)
   -- Fused list-iterator advancement and pattern-binding branch (#2112).
   | seqNextBranch (dst : Option Nat) (iter somePc nonePc fallbackPc : Nat)
+  | switchTag (obj : Nat) (arms : List (Nat × Nat × Nat × Nat)) (defaultPc : Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Closed compile-time value operand in `BProgram.dictPool`. -/

@@ -19,6 +19,8 @@ import Formal.Bytecode.Opt.CompareOrdBranch
 import Formal.Bytecode.Opt.CharCodeAt
 import Formal.Bytecode.Opt.SeqNext
 import Formal.Bytecode.Opt.AdtFuse
+import Formal.Bytecode.Opt.SwitchTag
+import Formal.Bytecode.Opt.TaggedSumReturn
 import Formal.Bytecode.Opt.Pipeline
 
 /-!

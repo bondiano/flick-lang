@@ -128,8 +128,8 @@ impl Checker<'_> {
             let row = match take_fails(self.ty(item, kind, free), &mut fails) {
                 // `none` in braces: what a fix adds replaces it there
                 Type::Row(mut r) => {
-                    if let Some((span, Shape::None)) = r.written.0 {
-                        r.written = Written(Some((span, Shape::NoneInBraces)));
+                    if let Some((span, Shape::None)) = r.written.get() {
+                        r.written = Written::some(span, Shape::NoneInBraces);
                     }
                     Type::Row(r)
                 }

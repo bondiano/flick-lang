@@ -27,7 +27,7 @@ pub(super) fn write_rpc(w: &mut impl Write, msg: &Value) {
     w.flush().expect("flush rpc");
 }
 
-fn read_rpc(r: &mut impl BufRead) -> Option<Value> {
+pub(super) fn read_rpc(r: &mut impl BufRead) -> Option<Value> {
     let mut len: Option<usize> = None;
     loop {
         let mut line = String::new();

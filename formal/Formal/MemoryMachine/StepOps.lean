@@ -25,7 +25,7 @@ def stepOp (prog : Program) (s : State) (f : Frame) (rest : List Frame)
   | .constructWithDicts tag fields dicts rep layout =>
       stepConstruct sBase f rest binding .op_construct_with_dicts tag fields dicts rep layout
   | .project obj field _ => stepProject sBase f rest binding obj field
-  | .record fields =>
+  | .record fields _ =>
       match takeLocals f (fields.map Prod.snd) with
       | none => .pure .op_record (sBase.halt (.fault .invalidLocal))
       | some (vs, f1) =>

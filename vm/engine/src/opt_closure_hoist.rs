@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use flick_core::ir::memory::MemorySpan;
+use flick_core::ir::memory::{MemorySpan, ValueRep};
 
 use super::opcode::{CompiledFunction, Instr, PoolEntry, PoolNodeKind, PoolVal, Prepared};
 use super::opt_const_eval::{ConstVal, PoolInterner};
@@ -287,7 +287,15 @@ fn emit_const_fallback(
                 emit_const_fallback(s, v, span, next_slot, out);
                 built.push((k.clone(), s));
             }
-            out.push((Instr::Record { dst, fields: built }, span));
+            // a constant record is never a C struct: const evaluation refuses those
+            out.push((
+                Instr::Record {
+                    dst,
+                    fields: built,
+                    rep: ValueRep::Cell,
+                },
+                span,
+            ));
         }
     }
 }
