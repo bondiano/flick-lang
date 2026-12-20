@@ -127,4 +127,5 @@ codes_part! {
     P066 = Project 66, "unknown environment tag in condition";
     P067 = Project 67, "the backend has no client entry runner for this";
     P068 = Project 68, "an official package declares roles of another version";
+    P071 = Project 71, "pinned code cannot be loaded";
 }

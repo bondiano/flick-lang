@@ -15,6 +15,8 @@ use crate::vm::{VM_TIERS, flick_no_path, stderr, stdout};
 mod code;
 #[path = "vm_pinned/remote.rs"]
 mod remote;
+#[path = "vm_pinned/repl.rs"]
+mod repl;
 #[path = "vm_pinned/server.rs"]
 mod server;
 

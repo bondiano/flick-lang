@@ -2,7 +2,7 @@
 //! the declared requirements against code, so a compiler can inspect an image
 //! for a different distribution.
 
-use std::iter;
+use std::slice;
 
 use flick_core::ir::memory::Name;
 
@@ -18,12 +18,11 @@ impl VmImage {
     // Include the root layer initialized by the main protocol and any live
     // closures whose code need no longer be reachable from an initializer.
     fn service_roots(&self, entry: Option<&Name>) -> Option<Vec<Name>> {
-        entry.map(|entry| {
-            iter::once(entry)
-                .chain(self.root_layer())
-                .cloned()
-                .collect()
-        })
+        self.entries_service_roots(entry.map(slice::from_ref))
+    }
+
+    fn entries_service_roots(&self, entries: Option<&[Name]>) -> Option<Vec<Name>> {
+        entries.map(|entries| (entries.iter()).chain(self.root_layer()).cloned().collect())
     }
 
     /// The requirements of the declared entry (or exported program slice).
@@ -67,14 +66,14 @@ impl VmImage {
     pub(super) fn check_linked_runtime(
         &self,
         session: &VmSession,
-        entry: Option<&Name>,
+        entries: Option<&[Name]>,
     ) -> Result<(), ImageError> {
         session
             .runtime()
             .check_linked_with_codes(
                 self.program(),
                 session.program.program(),
-                self.service_roots(entry).as_deref(),
+                self.entries_service_roots(entries).as_deref(),
                 &self.heap.referenced_codes(),
             )
             .map_err(|err| ImageError::Vm(err.to_string()))
