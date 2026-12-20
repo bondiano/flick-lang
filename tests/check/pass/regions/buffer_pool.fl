@@ -1,0 +1,71 @@
+// A buffer pool lends each slot to one lease at a time. A lease belongs to
+// the scope that acquired it and travels in result values. It lends its slot
+// to one callback at a time, and two leases lend two slots at once.
+module App.BufferPoolPass exposing (..)
+
+import Arena
+import Buffer
+import BufferPool exposing (BufferPool, Lease)
+
+type alias Bytes t = Lease t Buffer.Managed 2 UInt8
+
+two : Buffer.Size 2
+let two = Buffer.next Buffer.one
+
+layout : Arena.Layout UInt8 2
+let layout = { element = Arena.u8; align = 1; capacity = two }
+
+pool : Unit ->{State, Scope s} Option (BufferPool s Buffer.Managed 2 UInt8)
+let pool () =
+  match (Arena.allocator Arena.managed_memory, Arena.budget 128) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Ok arena -> Result.to_option (BufferPool.make_in arena layout 2 0)
+    | Err _ -> None
+  | _ -> None
+
+// the first element of one slot is written into the other while both are lent
+copy_first : Bytes t -> Bytes t ->{State} (Bytes t, Bytes t)
+let copy_first source_lease target_lease =
+  BufferPool.borrow source_lease (fun source ->
+    BufferPool.borrow target_lease (fun target ->
+      match Buffer.fin two 0 with
+      | Some at -> BufferPool.write at (BufferPool.read at source) target
+      | None -> ()
+    )
+  )
+  (source_lease, target_lease)
+
+// a scope nested in the pool's region acquires and releases a lease of its own
+in_inner_scope : BufferPool s Buffer.Managed 2 UInt8 ->{State, Scope s} Int
+let in_inner_scope p = scope {
+  match BufferPool.acquire p with
+  | Ok lease ->
+    BufferPool.borrow lease (BufferPool.fill 3 _)
+    let free = BufferPool.free p
+    BufferPool.release lease
+    free
+  | Err BufferPool.Exhausted -> 0
+}
+
+two_leases : Unit ->{State} Int
+let two_leases () = scope {
+  match pool () with
+  | None -> 0
+  | Some p ->
+    match (BufferPool.acquire p, BufferPool.acquire p) with
+    | (Ok a, Ok b) ->
+      BufferPool.borrow a (BufferPool.fill 9 _)
+      let (a, b) = copy_first a b
+      let copied = BufferPool.borrow b (BufferPool.copy_out _)
+      BufferPool.release a
+      BufferPool.release b
+      List.length copied + in_inner_scope p
+    | (Ok a, Err _) ->
+      BufferPool.release a
+      0
+    | (Err _, Ok b) ->
+      BufferPool.release b
+      0
+    | (Err _, Err _) -> BufferPool.slots p
+}

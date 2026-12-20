@@ -13,7 +13,7 @@ import Platform
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 pool : Unit ->{State, Scope s} Option (BufferPool.BufferPool s Buffer.Managed 1 UInt8)
@@ -22,7 +22,8 @@ let pool () =
   | (Ok source, Some limit) ->
     match Arena.make_in source limit with
     | Ok arena ->
-      Result.to_option (BufferPool.make_in arena { element = Arena.u8; align = 1; capacity = Buffer.one } 1 0)
+      Result.to_option
+        (BufferPool.make_in arena { element = Arena.u8; align = 1; capacity = Buffer.one } 1 0)
     | Err _ -> None
   | _ -> None
 

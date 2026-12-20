@@ -57,18 +57,22 @@ foreign reserve_pool from "flick:rt" "bufferPoolMake"
 /// The request costs a `slot_bytes` record for the pool and, for each slot,
 /// what `Arena.buffer_in` charges for the layout. A refused request changes
 /// nothing in the arena.
-make_in : Placed s m -> Layout a n -> Int -> a ->{State, Scope s} Result Failure (BufferPool s m n a)
+make_in :
+  Placed s m -> Layout a n -> Int -> a ->{State, Scope s} Result Failure (BufferPool s m n a)
 let make_in arena layout count fill =
   let align = layout.align
   let w = Arena.width layout.element
   match Buffer.size layout.capacity with
   | None -> Err Arena.Overflow
   | Some n ->
-    let invalid = count < 1 || align < Arena.alignment layout.element || Int.bit_and align (align - 1) != 0
+    let invalid =
+      count < 1 || align < Arena.alignment layout.element || Int.bit_and align (align - 1) != 0
     let slot = Int.max_value - Arena.slot_bytes - align
     if invalid then
       Err Arena.InvalidLayout
-    else if n > slot / w || align > Int.max_value / 8 || count > (Int.max_value - Arena.slot_bytes) / (align + n * w + Arena.slot_bytes) then
+    else if n > slot / w
+      || align > Int.max_value / 8
+      || count > (Int.max_value - Arena.slot_bytes) / (align + n * w + Arena.slot_bytes) then
       Err Arena.Overflow
     else
       match reserve_pool arena (align * 8 + Arena.code layout.element) n count fill with
@@ -112,7 +116,8 @@ foreign effect take from "flick:rt" "bufferPoolAcquire"
   retention call
 
 /// A free slot for the scope of region `t`, without waiting.
-acquire : Fiber.Outlives {s} t => BufferPool s m n a ->{State, Scope t} Result Exhausted (Lease t m n a)
+acquire :
+  Fiber.Outlives {s} t => BufferPool s m n a ->{State, Scope t} Result Exhausted (Lease t m n a)
 let acquire p =
   match p with
   | BufferPool pool _ ->

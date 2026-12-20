@@ -64,9 +64,21 @@ let sizes () = scope {
     | Ok arena ->
       match BufferPool.make_in arena layout 2 7 with
       | Ok pool ->
-        say ("budget " ++ show bytes ++ ": slots " ++ show (BufferPool.slots pool) ++ ", remaining " ++ show (Arena.remaining arena))
+        say
+          ("budget "
+            ++ show bytes
+            ++ ": slots "
+            ++ show (BufferPool.slots pool)
+            ++ ", remaining "
+            ++ show (Arena.remaining arena))
       | Err failure ->
-        say ("budget " ++ show bytes ++ ": " ++ describe failure ++ ", offset " ++ show (Arena.offset arena))
+        say
+          ("budget "
+            ++ show bytes
+            ++ ": "
+            ++ describe failure
+            ++ ", offset "
+            ++ show (Arena.offset arena))
   match placed 64 with
   | Err failure -> say (describe failure)
   | Ok arena ->
