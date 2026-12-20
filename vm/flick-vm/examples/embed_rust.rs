@@ -29,7 +29,7 @@ fn run() -> Result<(), String> {
 
     // Register a deterministic host callback before loading the image so the VM
     // validates the declared Flick signature against the image on load.
-    vm.register_host_fn("host", "turn_bonus", "() -> Int", |_ctx, args| {
+    vm.register_host_fn("host", "turn_bonus", "() ->{IO} Int", |_ctx, args| {
         if args != [EmbedValue::Unit] {
             return Err("expected Unit argument to turn_bonus".to_owned());
         }

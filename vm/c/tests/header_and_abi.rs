@@ -160,20 +160,20 @@ fn compile_c_test_image() -> Vec<u8> {
     let src = r#"
 module Game.Score exposing (apply_turn, fetch_sum, work, spin, alloc_big, may_fail_call)
 
-turn_bonus : () ->{} Int
+turn_bonus : () ->{IO} Int
 foreign turn_bonus from "host" "turn_bonus"
 
-fetch_async : Int ->{} Int
+fetch_async : Int ->{IO} Int
 foreign fetch_async from "host:async" "fetch_async"
 
-may_fail : Int ->{} Int
+may_fail : Int ->{IO} Int
 foreign may_fail from "host" "may_fail"
 
-apply_turn : { score : Int; points : Int } ->{} Int
+apply_turn : { score : Int; points : Int } ->{IO} Int
 let apply_turn turn =
     turn.score + turn.points + turn_bonus ()
 
-fetch_sum : Int ->{} Int
+fetch_sum : Int ->{IO} Int
 let fetch_sum seed =
     let a = fetch_async seed
     let b = fetch_async (a + 1)
@@ -195,7 +195,7 @@ alloc_big : Int -> List Int -> List Int
 let rec alloc_big n acc =
     if n <= 0 then acc else alloc_big (n - 1) ([n] ++ acc)
 
-may_fail_call : Int ->{} Int
+may_fail_call : Int ->{IO} Int
 let may_fail_call x =
     may_fail x
 "#;

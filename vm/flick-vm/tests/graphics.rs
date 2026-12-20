@@ -259,7 +259,7 @@ import Vm.Graphics as Graphics exposing (GraphicsError(..))
 import Vm.Input as Input
 import Vm.Window as Window
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () = scope s {
   let reader = Fiber.spawn s (fun _ -> ()) (task {
     try

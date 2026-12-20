@@ -144,7 +144,7 @@ let say = Platform.stdout_line
 /// The rows read from `since` on, and above `floor` when there is one.
 show_rows :
   Int64 ->
-  Option Float ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  Option Float ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
   Unit
 let show_rows since floor =
   let found = Vm.Sqlite.fetch (Sql.bind (from_id floor) { since = since })
@@ -153,14 +153,14 @@ let show_rows since floor =
     | Level n -> say (row.body ++ " " ++ show row.score ++ " " ++ show n ++ " " ++ show row.pinned)
   }
 
-create_notes : Unit ->{Async, Vm.Sqlite.Sqlite; SqliteError} Unit
+create_notes : Unit ->{State, Async, Vm.Sqlite.Sqlite; SqliteError} Unit
 let create_notes () =
   ignore (Vm.Sqlite.execute
     "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, score REAL, level INTEGER NOT NULL, pinned BOOLEAN NOT NULL)"
     [])
 
 typed :
-  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
 let typed () =
   create_notes ()
   let first =
@@ -181,7 +181,7 @@ let typed () =
 /// `limit`, `offset`, `Option Int` and `Int` parameter/result decoding, plus
 /// rejecting an INTEGER outside the 32-bit `Int` range.
 ints :
-  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
 let ints () =
   create_notes ()
   for body <- ["one", "two", "three", "four"] do {
@@ -201,7 +201,7 @@ let ints () =
 
 /// An `INTEGER` stored in a column selected as `real` decodes as `Float`.
 int_in_real :
-  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
 let int_in_real () =
   ignore (Vm.Sqlite.execute
     "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, score, level INTEGER, pinned BOOLEAN)"
@@ -214,7 +214,7 @@ let int_in_real () =
 
 /// `Bytes` (`BLOB`) parameter binding, row decoding, and storage-class mismatch.
 blobs :
-  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
 let blobs () =
   ignore (Vm.Sqlite.execute
     "CREATE TABLE blobs (id INTEGER PRIMARY KEY, payload BLOB, extra BLOB)"
@@ -248,7 +248,7 @@ let blobs () =
 
 /// A `via` codec refusing a parameter fails with `Sql.EncodeError` carrying
 /// the codec's message, and multiple failing parameters report the first.
-encode_refused : Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.DecodeError} Unit
+encode_refused : Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.DecodeError} Unit
 let encode_refused () =
   ignore (Vm.Sqlite.execute
     "CREATE TABLE levels (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, second INTEGER NOT NULL)"
@@ -265,7 +265,7 @@ let encode_refused () =
 /// Checked `fetch` and `apply` inside `Vm.Sqlite.transaction`: committed,
 /// rolled back, and nested savepoint rollback.
 tx :
-  Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
 let tx () =
   create_notes ()
   let kept =
@@ -305,7 +305,7 @@ let tx () =
 /// A row that does not fit the types of `from_id`, written as raw SQL into
 /// a table without its constraints, read back: the first result it breaks
 /// is a typed decode error.
-misfit : String ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError} Unit
+misfit : String ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError} Unit
 let misfit values =
   ignore (Vm.Sqlite.execute
     "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, score REAL, level INTEGER, pinned BOOLEAN)"
@@ -314,7 +314,7 @@ let misfit values =
   try show_rows 0i64 None with
   | Sql.DecodeError e -> say ("decode error " ++ e.column ++ ": " ++ e.message)
 
-run : List String ->{Async, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+run : List String ->{IO, Async, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
 let run args =
   match args with
   | ["typed"] -> provide Vm.Sqlite.memory { typed () }
@@ -336,7 +336,7 @@ let run args =
     say
       "usage: typed | ints | int-real | blobs | encode-refused | tx | mistyped | refused | null | boolean | multi-col | multi-row"
 
-main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Host.Arguments, Async; AppError} Unit
 let main () =
   try run (Platform.args ()) with
   | SqliteError f -> say ("error " ++ show f.reason ++ ": " ++ f.message)
