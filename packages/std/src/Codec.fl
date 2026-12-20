@@ -1,6 +1,73 @@
 /// Codecs: a schema with a wire form. Decoding fails with `SchemaError`;
-/// a `PureCodec` decodes without the runtime.
-module Codec exposing (..)
+/// a `PureCodec` (`Codec none none`) decodes without runtime services.
+module Codec exposing (
+  ExportError(..),
+  StandardSchema,
+  decode,
+  encode,
+  decode_result,
+  encode_result,
+  general,
+  json,
+  fln,
+  fln_to_unknown,
+  value_to_unknown,
+  decode_fln_value,
+  decode_fln,
+  encode_fln,
+  encode_fln_pretty,
+  list,
+  bool,
+  tagged_option,
+  transform,
+  transform_as,
+  transform_result,
+  transform_effect,
+  check,
+  json_schema,
+  standard,
+  standard_async,
+  literal,
+  literals,
+  entries,
+  non_empty_list,
+  list_ensure,
+  trim,
+  to_lower_case,
+  to_upper_case,
+  capitalize,
+  uncapitalize,
+  snake_to_camel,
+  number_from_string,
+  finite_from_string,
+  bool_from_bit,
+  base64_string,
+  base64url_string,
+  hex_string,
+  bytes_base64,
+  bytes_base64url,
+  bytes_hex,
+  uri_component,
+  json_string,
+  split,
+  split_key_value,
+  string_tree,
+  natural,
+  port,
+  char,
+  Annotations,
+  annotate,
+  annotations,
+  flip,
+  to_schema,
+  wire_schema,
+  catch_decoding,
+  catch_decoding_effect,
+  catch_encoding,
+  catch_encoding_effect,
+  check_effect,
+  encode_xml,
+)
 
 import Fln
 import List
@@ -122,9 +189,22 @@ foreign pure bool from "flick:rt" "codecBool"
 tagged_option : PureCodec Json a -> PureCodec Json (Option a)
 foreign pure tagged_option from "flick:rt" "codecTaggedOption"
 
-/// A pure transformation both ways.
-transform : (a -> b)^c -> (b -> a)^c -> (PureCodec Json a -> PureCodec Json b)^c
-foreign pure transform from "flick:rt" "codecTransformPure"
+transform_pure : (a -> b)^c -> (b -> a)^c -> (PureCodec Json a -> PureCodec Json b)^c
+foreign pure transform_pure from "flick:rt" "codecTransformPure"
+  arity 3
+  retention call
+
+transform_sync : (a ->{; SchemaError} b)^c -> (b -> a)^c -> (PureCodec Json a -> PureCodec Json b)^c
+let transform_sync decode_fn encode_fn codec =
+  transform_result (fun x -> result { decode_fn x }) encode_fn codec
+
+@pure_impl transform_pure
+@pure_impl transform_sync
+/// Transforms decoded values with `decode_fn` and encodes back with `encode_fn`.
+/// Pure when `decode_fn` is pure (yielding a `PureCodec`); otherwise decoding
+/// requires the services `r` and may fail with `SchemaError`.
+transform : (a ->{r; SchemaError} b)^c -> (b -> a)^c -> (PureCodec Json a -> Codec r none Json b)^c
+foreign pure transform from "flick:rt" "codecTransformEffect"
   arity 3
   retention call
 
@@ -142,18 +222,28 @@ foreign pure transform_result from "flick:rt" "codecTransformResult"
   arity 3
   retention call
 
-/// A runtime decoding, whose services decoding needs: no `PureCodec`.
+/// Deprecated alias for `Codec.transform`.
 transform_effect :
   (a ->{r; SchemaError} b)^c -> (b -> a)^c -> (PureCodec Json a -> Codec r none Json b)^c
 foreign pure transform_effect from "flick:rt" "codecTransformEffect"
   arity 3
   retention call
 
-/// A check of the whole decoded value.
-check : (a -> Bool)^c -> String -> (PureCodec Json a -> PureCodec Json a)^c
-foreign pure check from "flick:rt" "codecCheckWhole"
+check_pure : (a -> Bool)^c -> String -> (PureCodec Json a -> PureCodec Json a)^c
+foreign pure check_pure from "flick:rt" "codecCheckWhole"
   arity 3
   retention call
+
+@pure_impl check_pure
+/// A check of the whole decoded value; `false` rejects it with `message`.
+/// Pure when `predicate` is pure (yielding a `PureCodec`); otherwise decoding
+/// requires the services `r` and may fail with `SchemaError`.
+check : (a ->{r; SchemaError} Bool)^c -> String -> (PureCodec Json a -> Codec r none Json a)^c
+let check predicate message codec =
+  transform
+    (fun x -> if predicate x then x else Fail.fail (SchemaError [{ path = "(root)"; message }]))
+    (fun x -> x)
+    codec
 
 /// The JSON Schema 2020-12 of the codec's wire form, exactly, or why not.
 json_schema : String -> PureCodec Json a -> Result ExportError String
@@ -313,8 +403,10 @@ foreign pure wire_schema from "flick:Schema" "flickToEncoded"
 catch_decoding : (SchemaError -> Result SchemaError a) -> PureCodec i a -> PureCodec i a
 foreign pure catch_decoding from "flick:Schema" "flickCatchDecoding"
 
-/// `catch_decoding` with a runtime fallback, whose services decoding then
-/// needs.
+/// `catch_decoding` with a runtime fallback that raises `SchemaError` directly
+/// rather than returning `Result SchemaError a`; kept separate because its
+/// callback return contract and resulting `Codec` decode row differ from
+/// `catch_decoding`.
 catch_decoding_effect : (SchemaError ->{r; SchemaError} a) -> PureCodec i a -> Codec r none i a
 foreign pure catch_decoding_effect from "flick:Schema" "flickCatchDecodingWithContext"
 
@@ -323,12 +415,16 @@ foreign pure catch_decoding_effect from "flick:Schema" "flickCatchDecodingWithCo
 catch_encoding : (SchemaError -> Result SchemaError i) -> PureCodec i a -> PureCodec i a
 foreign pure catch_encoding from "flick:Schema" "flickCatchEncoding"
 
-/// `catch_encoding` with a runtime fallback, whose services encoding then
-/// needs.
+/// `catch_encoding` with a runtime fallback that raises `SchemaError` directly
+/// rather than returning `Result SchemaError i`; kept separate because its
+/// callback return contract and resulting `Codec` encode row differ from
+/// `catch_encoding`.
 catch_encoding_effect : (SchemaError ->{r; SchemaError} i) -> PureCodec i a -> Codec none r i a
 foreign pure catch_encoding_effect from "flick:Schema" "flickCatchEncodingWithContext"
 
-/// A runtime check of the decoded value; `false` or a failure rejects it.
+/// A 2-argument runtime check without an explicit error message (`false` fails
+/// with `"an invalid value"`). Retained alongside 3-argument `Codec.check`
+/// because of the omitted message parameter.
 check_effect : (a ->{r; SchemaError} Bool) -> PureCodec Json a -> Codec r none Json a
 foreign pure check_effect from "flick:Schema" "flickCheckEffect"
 

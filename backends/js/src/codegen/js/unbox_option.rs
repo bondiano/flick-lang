@@ -120,7 +120,9 @@ impl<'d> Gen<'_, 'd> {
         else {
             return None;
         };
-        if !matches!(module.as_str(), "List.Core" | "List") || fn_name != "map" {
+        if !matches!(module.as_str(), "List.Core" | "List")
+            || !matches!(fn_name.as_str(), "map" | "map_pure")
+        {
             return None;
         }
         let (params, body) = uncurriable_lambda(f, 1)?;
@@ -257,7 +259,7 @@ impl<'d> Gen<'_, 'd> {
         }
         if matches!(module, "List.Core" | "List") {
             match (name, args) {
-                ("fold_left", [f, init, xs]) if self.is_unboxed_list(xs) => {
+                ("fold_left" | "fold_left_pure", [f, init, xs]) if self.is_unboxed_list(xs) => {
                     return self.emit_unboxed_fold(f, init, xs, piped);
                 }
                 ("find", [pred, xs]) if self.is_unboxed_list(xs) => {
@@ -419,7 +421,7 @@ impl<'d> Gen<'_, 'd> {
             return None;
         };
         if !matches!(module.as_str(), "List.Core" | "List")
-            || name != "map"
+            || !matches!(name.as_str(), "map" | "map_pure")
             || !self.is_unboxed_list(inner_xs)
         {
             return None;

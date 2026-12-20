@@ -488,8 +488,8 @@ let peek h =
   `Option.map`, `Option.bind`, `Option.to_result`, `Option.to_list`,
   `Option.flatten`, `Option.match_`, `Result.map`, `Result.map_err`,
   `Result.bind`, `Result.flip`, `Result.merge`, `Result.transpose_option`,
-  `List.singleton`, `List.initialize`, `List.map_effect`, `List.each_effect` и
-  `List.fold_effect` принимают `linear`-значения; отбрасывающие проверки вроде
+  `List.singleton`, `List.initialize`, `List.map`, `List.each` и
+  `List.fold_left` принимают `linear`-значения; отбрасывающие проверки вроде
   `Option.is_some`, `Result.is_ok` и `List.length` принимают `affine`; операции
   с общим доступом (`Ref.get`, `Queue.peek`) требуют `Dup`.
 

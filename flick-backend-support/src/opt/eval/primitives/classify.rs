@@ -41,16 +41,20 @@ pub(super) fn slot_of(
         ("String", "starts_with") => Some((BIT_STR_STARTS, NativePrimitive::StringStartsWith)),
         ("String", "contains") => Some((BIT_STR_CONTAINS, NativePrimitive::StringContains)),
         ("String", "ends_with") => Some((BIT_STR_ENDS, NativePrimitive::StringEndsWith)),
-        ("List", "map") => Some((BIT_LIST_MAP, NativePrimitive::ListMap)),
+        ("List", "map_pure") => Some((BIT_LIST_MAP, NativePrimitive::ListMap)),
         ("List.Core", "length") => Some((BIT_LIST_LEN, NativePrimitive::ListLength)),
         ("List.Core", "get") => Some((BIT_LIST_GET, NativePrimitive::ListGet)),
         ("List.Core", "map_indexed") => {
             Some((BIT_LIST_MAP_INDEXED, NativePrimitive::ListMapIndexed))
         }
-        ("List.Core", "filter") => Some((BIT_LIST_FILTER, NativePrimitive::ListFilter)),
-        ("List.Core", "filter_map") => Some((BIT_LIST_FILTER_MAP, NativePrimitive::ListFilterMap)),
-        ("List.Core", "flat_map") => Some((BIT_LIST_FLAT_MAP, NativePrimitive::ListFlatMap)),
-        ("List.Core", "fold_left") => Some((BIT_LIST_FOLD_LEFT, NativePrimitive::ListFoldLeft)),
+        ("List.Core", "filter_pure") => Some((BIT_LIST_FILTER, NativePrimitive::ListFilter)),
+        ("List.Core", "filter_map_pure") => {
+            Some((BIT_LIST_FILTER_MAP, NativePrimitive::ListFilterMap))
+        }
+        ("List.Core", "flat_map_pure") => Some((BIT_LIST_FLAT_MAP, NativePrimitive::ListFlatMap)),
+        ("List.Core", "fold_left_pure") => {
+            Some((BIT_LIST_FOLD_LEFT, NativePrimitive::ListFoldLeft))
+        }
         ("List.Core", "fold_right") => Some((BIT_LIST_FOLD_RIGHT, NativePrimitive::ListFoldRight)),
         ("List.Core", "any") => Some((BIT_LIST_ANY, NativePrimitive::ListAny)),
         ("List.Core", "all") => Some((BIT_LIST_ALL, NativePrimitive::ListAll)),

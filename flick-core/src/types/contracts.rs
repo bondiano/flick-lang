@@ -123,6 +123,7 @@ impl Checker<'_> {
         self.settle_operators();
         self.solve_rows();
         self.solve_classes(true);
+        self.settle_widened();
         // only the verifier reads what a contract settles
         #[cfg(feature = "contracts")]
         {

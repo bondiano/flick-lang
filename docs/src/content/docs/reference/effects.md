@@ -83,12 +83,31 @@ row variables of the called function, its calls decide them:
 ```flick
 # service Log =
 #   info : String ->{} Unit
-# each : (a ->{r; e} Unit) -> List a ->{r; e} Unit
-# let each f xs = List.each_effect f xs
 #
 log_all : List Float ->{Log; none} Unit
-let log_all = each (fun n -> Log.info "number")
+let log_all = List.each (fun n -> Log.info "number")
 ```
+
+Standard library combinators with identical pure and effectful semantics
+(`List.map`, `List.filter`, `List.filter_map`, `List.flat_map`, `List.fold_left`,
+`List.each`, `Seq.fold`, `Seq.each`, `Collections.fold`, `Collections.each`,
+`Chunk.each`, `Option.{map,bind,filter,filter_map,exists,match_,or_else_some,zip_with}`,
+`Result.{map,map_err,bind,map_both,match_,or_else}`, `Codec.{transform,check}`,
+`field`, `on_missing`, `SubscriptionRef`, `SynchronizedRef`, `Filter.make`,
+`RequestResolver.from_function`, `Config.map`, `Http.Client.{map_request,map_request_input}`,
+`Effect.{match_cause,match_cause_eager}`, and `Stream`/`Channel`/`Sink` transforms)
+are unified: pure calls dispatch directly to their `@pure_impl` helpers without
+runtime overhead, while effectful calls run sequentially and short-circuit on
+typed errors. Separate `*_effect` functions remain only where semantics differ:
+`Effect.filter_map_effect` (returns `Option` to drop elements), `Effect.replicate_effect`
+(evaluates the effect each iteration), `DateTime.zone_make_named_effect` (returns
+`Result`), `Request.complete_effect` (takes a cold `Eff`), `Logger.write_effect`
+(returns an `Eff`), `Codec.{catch_decoding_effect,catch_encoding_effect}`
+(callback raises `SchemaError` directly instead of returning `Result`),
+`Codec.check_effect` (2-argument check without message), `RequestResolver.set_delay_effect`
+(delayed effectful batching), and distinct `Stream`/`Channel`/`Sink` combinators
+(`Stream.map_effect_par`, `Stream.flatten_effect`, `Stream.from_effect`,
+`Channel.from_effect`, `Channel.acquire_release_effect`, etc.).
 
 Where no type is expected, a lambda's last arrow is runtime exactly when its
 body makes a runtime call: `fun x -> normalize_name x` is `String -> String`,

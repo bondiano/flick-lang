@@ -18,7 +18,7 @@ fn drop_req(b: &ExprBuilder, xs: Expr, rq: Expr) -> Expr {
             )],
         ),
     );
-    b.app2(b.global("List.Core", "filter"), pred, xs)
+    b.app2(b.global("List.Core", "filter_pure"), pred, xs)
 }
 
 fn evict_expr(b: &ExprBuilder) -> Expr {

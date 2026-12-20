@@ -269,11 +269,11 @@ mod tests {
         let module = bundle.module_for(at, Some(env));
         let item = (module.items.iter())
             .find(|item| match &item.kind {
-                ItemKind::Value { name, .. } => name == "map",
-                ItemKind::Foreign(f) => f.name == "map",
+                ItemKind::Value { name, .. } => name == "map_pure",
+                ItemKind::Foreign(f) => f.name == "map_pure",
                 _ => false,
             })
-            .expect("List.map");
+            .expect("List.map_pure");
         match item.kind {
             ItemKind::Foreign(_) => "foreign",
             _ => "body",

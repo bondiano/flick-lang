@@ -87,15 +87,24 @@ impl Checker<'_> {
             }
         }
         for (at, args) in &pending_args {
-            let scheme = || match typing.names.get(at) {
-                Some(Ref::Value { module, name } | Ref::Method { module, name }) => {
-                    self.env.value(&Entity {
+            let scheme = || {
+                if let Some((module, name)) = typing.pure_impl_dispatch.get(at) {
+                    return self.env.value(&Entity {
                         module: module.clone(),
                         namespace: Namespace::Value,
                         name: name.clone(),
-                    })
+                    });
                 }
-                _ => None,
+                match typing.names.get(at) {
+                    Some(Ref::Value { module, name } | Ref::Method { module, name }) => {
+                        self.env.value(&Entity {
+                            module: module.clone(),
+                            namespace: Namespace::Value,
+                            name: name.clone(),
+                        })
+                    }
+                    _ => None,
+                }
             };
             if let Some(lowered) = lower.lower_instantiation(args, scheme) {
                 typing.ir_type_args.entry(*at).or_insert(lowered);

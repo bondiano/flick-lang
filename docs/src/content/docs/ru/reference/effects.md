@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: "4e12744f9714c310"
+source_hash: "1d3d4d94e542e27a"
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -92,12 +92,32 @@ let both left right =
 ```flick
 # service Log =
 #   info : String ->{} Unit
-# each : (a ->{r; e} Unit) -> List a ->{r; e} Unit
-# let each f xs = List.each_effect f xs
 #
 log_all : List Float ->{Log; none} Unit
-let log_all = each (fun n -> Log.info "number")
+let log_all = List.each (fun n -> Log.info "number")
 ```
+
+Комбинаторы стандартной библиотеки с одинаковой семантикой для чистых и
+эффектных функций (`List.{map,filter,filter_map,flat_map,fold_left,each}`,
+`Seq.{fold,each}`, `Collections.{fold,each}`, `Chunk.each`,
+`Option.{map,bind,filter,filter_map,exists,match_,or_else_some,zip_with}`,
+`Result.{map,map_err,bind,map_both,match_,or_else}`, `Codec.{transform,check}`,
+`field`, `on_missing`, `SubscriptionRef`, `SynchronizedRef`, `Filter.make`,
+`RequestResolver.from_function`, `Config.map`, `Http.Client.{map_request,map_request_input}`,
+`Effect.{match_cause,match_cause_eager}` и преобразования `Stream`/`Channel`/`Sink`)
+объединены: чистые вызовы идут напрямую в `@pure_impl` без накладных расходов,
+а эффектные выполняются последовательно и останавливаются на первой типизированной
+ошибке. Отдельные функции `*_effect` сохранены только там, где семантика
+различается: `Effect.filter_map_effect` (фильтрует по `Option`),
+`Effect.replicate_effect` (запускает эффект на каждой итерации),
+`DateTime.zone_make_named_effect` (возвращает `Result`), `Request.complete_effect`
+(принимает холодный `Eff`), `Logger.write_effect` (возвращает `Eff`),
+`Codec.{catch_decoding_effect,catch_encoding_effect}` (колбэк поднимает
+`SchemaError` напрямую вместо `Result`), `Codec.check_effect` (двухаргументная
+проверка без сообщения), `RequestResolver.set_delay_effect` и отдельные
+комбинаторы `Stream`/`Channel`/`Sink` (`Stream.map_effect_par`,
+`Stream.flatten_effect`, `Stream.from_effect`, `Channel.from_effect`,
+`Channel.acquire_release_effect` и др.).
 
 Если ожидаемый тип не задан, последняя стрелка лямбды становится эффектной
 тогда и только тогда, когда в её теле есть эффектный вызов.

@@ -2,7 +2,61 @@
 /// repeated and split. What runs concurrently runs as children of the
 /// stream's run, interrupted when it ends; a stream split for consumers in
 /// a `scope` (`broadcast`, `share`, `partition`) belongs to that scope.
-module Stream.Combine exposing (..)
+module Stream.Combine exposing (
+  concat,
+  prepend,
+  flat_map,
+  flat_map_par,
+  switch_map,
+  flatten,
+  flatten_chunks,
+  flatten_list,
+  drain,
+  drain_fork,
+  repeat,
+  repeat_elements,
+  forever,
+  schedule,
+  timeout,
+  timeout_or_else,
+  merge,
+  merge_with,
+  merge_effect,
+  merge_result,
+  merge_left,
+  merge_right,
+  merge_all,
+  cross,
+  cross_with,
+  zip,
+  zip_with,
+  zip_with_chunks,
+  zip_left,
+  zip_right,
+  zip_flatten,
+  zip_with_index,
+  zip_with_next,
+  zip_with_previous,
+  zip_with_previous_and_next,
+  zip_latest,
+  zip_latest_with,
+  zip_latest_all,
+  race,
+  race_all,
+  interleave,
+  interleave_with,
+  interrupt_when,
+  halt_when,
+  group_by,
+  group_by_key,
+  Split,
+  broadcast,
+  broadcast_n,
+  share,
+  partition,
+  partition_effect,
+  partition_queue,
+)
 
 import Duration
 import Fiber
@@ -131,6 +185,9 @@ foreign pure merge_with from "flick:Stream" "flickMergeWith"
   retention call
 
 /// The elements of the stream while `task` runs alongside it.
+/// Runs the `Eff` task concurrently alongside the stream, discarding its
+/// value; kept separate from `merge` because it takes an `Eff` rather than a
+/// second `Stream`.
 merge_effect : Eff r2 e2 x -> (Stream r e a)^c -> (Stream (r + r2) (e + e2) a)^c
 foreign pure merge_effect from "flick:Stream" "mergeEffect"
   arity 1
@@ -344,17 +401,27 @@ foreign effect share from "flick:Stream" "flickShare"
   arity 2
   retention owner
 
-/// The values the filter passes and those it refuses, as two streams of
-/// the scope of region `s`; the source runs once as a child of it.
-partition :
+partition_pure :
   Filter.Filter a p f ->
   (Stream r e a)^c ->{Scope s | r}
   ((Stream none e p)^{s}, (Stream none e f)^{s})
-foreign effect partition from "flick:Stream" "partition"
+foreign effect partition_pure from "flick:Stream" "partition"
   arity 1
   retention owner
 
-/// `partition` with a task as the filter.
+@pure_impl partition_pure
+/// The values the filter passes and those it refuses, as two streams of
+/// the scope of region `s`; the source runs once as a child of it.
+partition :
+  Fiber.Provided r2 s =>
+  Filter.FilterEffect r2 e2 a p f ->
+  (Stream r e a)^c ->{Scope s | r + r2}
+  ((Stream none (e + e2) p)^{s}, (Stream none (e + e2) f)^{s})
+foreign effect partition from "flick:Stream" "partitionEffect"
+  arity 1
+  retention owner
+
+/// Deprecated alias for `Stream.partition`.
 partition_effect :
   Fiber.Provided r2 s =>
   Filter.FilterEffect r2 e2 a p f ->

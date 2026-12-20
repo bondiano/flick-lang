@@ -4,7 +4,49 @@
 /// `Client r e` is a client as a value, needing the services `r` and
 /// failing with the errors `e`: the combinators below change what it does
 /// around each request.
-module Http.Client exposing (..)
+module Http.Client exposing (
+  Client,
+  RetryOn(..),
+  HttpClient,
+  current,
+  execute_with,
+  execute,
+  get,
+  query,
+  head,
+  post,
+  patch,
+  put,
+  del,
+  options,
+  make,
+  make_with,
+  transform,
+  transform_response,
+  catch,
+  filter_or_else,
+  filter_or_fail,
+  filter_status,
+  filter_status_ok,
+  map_request,
+  map_request_effect,
+  map_request_input,
+  map_request_input_effect,
+  retry,
+  retry_transient,
+  tap,
+  tap_error,
+  tap_request,
+  with_cookies_ref,
+  with_scope,
+  follow_redirects,
+  with_tracer_disabled_when,
+  with_tracer_header_filter,
+  with_tracer_propagation,
+  with_span_name_generator,
+  layer_of,
+  layer,
+)
 
 import Http.ClientError exposing (HttpClientError)
 import Http.ClientRequest exposing (ClientRequest)
@@ -131,24 +173,35 @@ foreign pure filter_status from "flick:http/HttpClient" "flickFilterStatus"
 filter_status_ok : Client r e -> Client r (e + {HttpClientError})
 foreign pure filter_status_ok from "flick:http/HttpClient" "flickFilterStatusOk"
 
-/// The client with each request changed by `f` before it is sent.
-map_request : (ClientRequest -> ClientRequest) -> Client r e -> Client r e
-foreign pure map_request from "flick:http/HttpClient" "mapRequest"
+map_request_pure : (ClientRequest -> ClientRequest) -> Client r e -> Client r e
+foreign pure map_request_pure from "flick:http/HttpClient" "mapRequest"
   arity 1
 
-/// `map_request` with a runtime `f`.
+@pure_impl map_request_pure
+/// The client with each request changed by `f` before it is sent.
+map_request : (ClientRequest ->{r2; e2} ClientRequest) -> Client r e -> Client (r + r2) (e + e2)
+foreign pure map_request from "flick:http/HttpClient" "mapRequestEffect"
+  arity 1
+
+/// Deprecated alias for `Http.Client.map_request`.
 map_request_effect :
   (ClientRequest ->{r2; e2} ClientRequest) -> Client r e -> Client (r + r2) (e + e2)
 foreign pure map_request_effect from "flick:http/HttpClient" "mapRequestEffect"
   arity 1
 
-/// The client with each request changed by `f` before the client's own
-/// preparation of it.
-map_request_input : (ClientRequest -> ClientRequest) -> Client r e -> Client r e
-foreign pure map_request_input from "flick:http/HttpClient" "mapRequestInput"
+map_request_input_pure : (ClientRequest -> ClientRequest) -> Client r e -> Client r e
+foreign pure map_request_input_pure from "flick:http/HttpClient" "mapRequestInput"
   arity 1
 
-/// `map_request_input` with a runtime `f`.
+@pure_impl map_request_input_pure
+/// The client with each request changed by `f` before the client's own
+/// preparation of it.
+map_request_input :
+  (ClientRequest ->{r2; e2} ClientRequest) -> Client r e -> Client (r + r2) (e + e2)
+foreign pure map_request_input from "flick:http/HttpClient" "mapRequestInputEffect"
+  arity 1
+
+/// Deprecated alias for `Http.Client.map_request_input`.
 map_request_input_effect :
   (ClientRequest ->{r2; e2} ClientRequest) -> Client r e -> Client (r + r2) (e + e2)
 foreign pure map_request_input_effect from "flick:http/HttpClient" "mapRequestInputEffect"

@@ -468,8 +468,8 @@ let peek h =
   as `Option.map`, `Option.bind`, `Option.to_result`, `Option.to_list`,
   `Option.flatten`, `Option.match_`, `Result.map`, `Result.map_err`,
   `Result.bind`, `Result.flip`, `Result.merge`, `Result.transpose_option`,
-  `List.singleton`, `List.initialize`, `List.map_effect`, `List.each_effect`,
-  and `List.fold_effect` accept `linear` payloads; dropping queries such as
+  `List.singleton`, `List.initialize`, `List.map`, `List.each`,
+  and `List.fold_left` accept `linear` payloads; dropping queries such as
   `Option.is_some`, `Result.is_ok`, and `List.length` accept `affine`
   payloads; aliasing APIs such as `Ref.get` and `Queue.peek` require `Dup`.
 

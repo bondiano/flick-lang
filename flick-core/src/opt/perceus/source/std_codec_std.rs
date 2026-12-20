@@ -186,7 +186,7 @@ fn codec_view_ops(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
     match (bind, stages) {
         ("flickChunkJson", 1) => {
             let inner = b.app3(
-                b.global("Codec", "transform"),
+                b.global("Codec", "transform_pure"),
                 b.global("Chunk.Core", "from_list"),
                 b.global("Chunk.Core", "to_list"),
                 b.app(b.global("Codec", "list"), b.loc("item")),

@@ -2,7 +2,43 @@
 /// list. The infinite ones (`from`, `iterate`, `repeat`, `cycle`) end under
 /// `take`, `take_while`, `find`, `first`, `any` or `all`; `to_list` and `fold`
 /// of one never return.
-module Seq exposing (..)
+module Seq exposing (
+  of_list,
+  from,
+  range,
+  range_to,
+  range_by,
+  iterate,
+  repeat,
+  cycle,
+  unfold,
+  append,
+  map,
+  filter,
+  filter_map,
+  flat_map,
+  take,
+  take_while,
+  drop,
+  drop_while,
+  zip,
+  zip_with,
+  enumerate,
+  scan,
+  chunks,
+  windows,
+  to_list,
+  fold,
+  any,
+  all,
+  find,
+  first,
+  each,
+  each_effect,
+  fold_effect,
+  empty,
+  singleton,
+)
 
 /// The elements of a list, which is a sequence already.
 of_list : List a -> Seq a
@@ -152,10 +188,17 @@ to_list : (Seq a)^d -> List a
 foreign pure to_list from "flick:rt" "seqToList"
   retention call
 
-/// Folds from the first element; never ends on an infinite sequence.
-fold : (b -> a -> b)^c -> b -> ((Seq a)^d -> b)^c
-foreign pure fold from "flick:rt" "seqFold"
+fold_pure : (b -> a -> b)^c -> b -> ((Seq a)^d -> b)^c
+foreign pure fold_pure from "flick:rt" "seqFold"
   arity 3
+  retention call
+
+@pure_impl fold_pure
+/// Folds from the first element; never ends on an infinite sequence.
+/// Pure when `f` is pure; runs sequentially and short-circuits on typed errors
+/// when `f` is effectful.
+fold : (b -> a ->{r; e} b)^c -> b -> ((Seq a)^d ->{r; e} b)^c
+foreign effect fold from "flick:rt" "seqFoldEffect"
   retention call
 
 /// Stops at the first element that satisfies `p`.
@@ -181,12 +224,17 @@ first : (Seq a)^d -> Option a
 foreign pure first from "flick:rt" "seqFirst"
   retention call
 
-/// Runs a runtime function on each element in order, for what it does.
+/// Runs `f` on each element in order, for what it does.
+each : (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit
+foreign effect each from "flick:rt" "seqEachEffect"
+  retention call
+
+/// Deprecated alias for `Seq.each`.
 each_effect : (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit
 foreign effect each_effect from "flick:rt" "seqEachEffect"
   retention call
 
-/// Folds from the first element with a runtime function.
+/// Deprecated alias for `Seq.fold`.
 fold_effect : (b -> a ->{r; e} b)^c -> b -> ((Seq a)^d ->{r; e} b)^c
 foreign effect fold_effect from "flick:rt" "seqFoldEffect"
   retention call

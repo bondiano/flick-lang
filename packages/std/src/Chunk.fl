@@ -46,6 +46,7 @@ module Chunk exposing (
   compact,
   flat_map,
   flatten,
+  each,
   each_effect,
   contains_with,
   contains,

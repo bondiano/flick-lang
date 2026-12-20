@@ -3,6 +3,7 @@
 use super::{Mismatch, Unified};
 use crate::types::effects::sealed;
 use crate::types::lang::{self, Lang};
+use crate::types::regions::strip_live;
 use crate::types::services;
 use crate::types::{
     Checker, MetaOccurrence,
@@ -333,23 +334,7 @@ impl Checker<'_> {
             (Type::Con { .. }, Type::Con { .. }) if a == b => Ok(()),
             (Type::Index(_), _) | (_, Type::Index(_)) => self.unify_index_with(&a, &b),
             (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
-                // an argument that is no error explains itself better than the application
-                self.unify(h1, h2).map_err(|m| {
-                    m.map_reason(|reason| match reason {
-                        Mismatch::Types(x, y)
-                            if x.spine().0.is_lang(Lang::Errors)
-                                || y.spine().0.is_lang(Lang::Errors) =>
-                        {
-                            Mismatch::Types(x, y)
-                        }
-                        // a region leaves its `scope` in the `Live` of a row,
-                        // which no type shows
-                        Mismatch::Escape(s) => Mismatch::Escape(s),
-                        Mismatch::FieldMode { .. } => reason,
-                        _ => Mismatch::Types(a.clone(), b.clone()),
-                    })
-                })?;
-                self.unify(a1, a2)
+                self.unify_app(&a, &b, h1, a1, h2, a2)
             }
             (
                 Type::Fun {
@@ -374,17 +359,22 @@ impl Checker<'_> {
                             (Some(id), None) | (None, Some(id)) => {
                                 self.cx.forced_runtime.push(id);
                             }
+                            (Some(a), Some(b)) if a != b => {
+                                self.cx.widened_links.push((a, b));
+                            }
                             _ => {}
                         }
                     }
                     (None, Some(e)) if !e.sync => {
                         let empty = Type::empty_row();
-                        self.unify(&empty, &e.services)?;
+                        let services = strip_live(&e.services);
+                        self.unify(&empty, &services)?;
                         self.unify(&empty, &e.errors)?;
                     }
                     (Some(e), None) if !e.sync => {
                         let empty = Type::empty_row();
-                        self.unify(&e.services, &empty)?;
+                        let services = strip_live(&e.services);
+                        self.unify(&services, &empty)?;
                         self.unify(&e.errors, &empty)?;
                     }
                     _ => return Err(Mismatch::Types(a.clone(), b.clone())),

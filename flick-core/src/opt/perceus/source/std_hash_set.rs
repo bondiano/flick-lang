@@ -156,7 +156,7 @@ fn set_from_list(b: &ExprBuilder) -> Expr {
                 arm(
                     Pat::Wild,
                     b.app3(
-                        b.global("List.Core", "fold_left"),
+                        b.global("List.Core", "fold_left_pure"),
                         b.lam(
                             &["acc", "x"],
                             b.app2(b.global("HashSet", "insert"), b.loc("x"), b.loc("acc")),
@@ -286,7 +286,7 @@ fn set_union(b: &ExprBuilder) -> Expr {
                 arm(
                     Pat::Wild,
                     b.app3(
-                        b.global("List.Core", "fold_left"),
+                        b.global("List.Core", "fold_left_pure"),
                         b.lam(
                             &["acc", "x"],
                             b.app2(b.global("HashSet", "insert"), b.loc("x"), b.loc("acc")),
@@ -370,7 +370,7 @@ fn hash_set_ops(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
         ("flickReduce", 3) => Some(b.lam(
             &["z", "f", "s"],
             b.app3(
-                b.global("List.Core", "fold_left"),
+                b.global("List.Core", "fold_left_pure"),
                 b.loc("f"),
                 b.loc("z"),
                 b.app(b.global("HashSet", "to_list"), b.loc("s")),

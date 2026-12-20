@@ -100,7 +100,7 @@ impl Checker<'_> {
         }
         match self.env.find(namespace, name) {
             super::env::Found::Entity(entity) => {
-                let (ty, type_args) =
+                let (mut ty, type_args) =
                     if entity.module == self.env.module && namespace == Namespace::Value {
                         self.top_value_args(name, span)
                     } else {
@@ -110,7 +110,7 @@ impl Checker<'_> {
                             self.instantiate_args(&live, span)
                         })
                     };
-                self.record_entity_args(&entity, &ty, type_args, span);
+                self.record_entity_args(&entity, &mut ty, type_args, span);
                 ty
             }
             super::env::Found::Unknown => {
@@ -259,6 +259,7 @@ impl Checker<'_> {
         late: &mut Vec<(usize, Type)>,
     ) -> Type {
         let (mut state, mut ty) = self.open_apply(head, args);
+        let mut callee_range = head.range();
         for (i, arg) in args.iter().enumerate() {
             let span = Span::new(self.file, head.range().0, arg.range().1);
             let checked = state.first.take();
@@ -292,6 +293,9 @@ impl Checker<'_> {
                     ty = self.finish_fun_arg(
                         head, arg, i, span, &ty, step, &argument, &mut state, defaults,
                     );
+                    let app_range = (span.start, span.end);
+                    self.record_pure_impl_step(callee_range, app_range, arg.range());
+                    callee_range = app_range;
                 }
                 Err(non_fun) => match self.apply_non_fun(
                     head,

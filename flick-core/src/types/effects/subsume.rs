@@ -113,6 +113,15 @@ impl Checker<'_> {
                         self.sub_row(&x.errors, &y.errors, site, span, true);
                     }
                     (Some(x), Some(y)) => {
+                        match (x.widened_from_pure, y.widened_from_pure) {
+                            (Some(id), None) | (None, Some(id)) => {
+                                self.cx.forced_runtime.push(id);
+                            }
+                            (Some(left), Some(right)) if left != right => {
+                                self.cx.widened_links.push((left, right));
+                            }
+                            _ => {}
+                        }
                         let (services, waits) = self.widened_use(x, &x.services);
                         self.tighten_closed_subsumed(&x.services, &y.services);
                         let site = self.expected_site(&e, self.row_place_at(y, span));

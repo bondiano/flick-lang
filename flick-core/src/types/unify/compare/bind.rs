@@ -152,4 +152,66 @@ impl Checker<'_> {
         let def = self.env.type_def(module, name)?;
         services::impl_fields_in(def, &s_args, ambient)
     }
+
+    fn unify_app(
+        &mut self,
+        a: &Type,
+        b: &Type,
+        h1: &Type,
+        a1: &Type,
+        h2: &Type,
+        a2: &Type,
+    ) -> Unified {
+        let (c1, args1) = a.spine();
+        let (c2, args2) = b.spine();
+        let map_app_err = |m: Mismatch| {
+            m.map_reason(|reason| match reason {
+                Mismatch::Types(x, y)
+                    if x.spine().0.is_lang(Lang::Errors)
+                        || y.spine().0.is_lang(Lang::Errors) =>
+                {
+                    Mismatch::Types(x, y)
+                }
+                Mismatch::Escape(s) => Mismatch::Escape(s),
+                Mismatch::FieldMode { .. } => reason,
+                _ => Mismatch::Types(a.clone(), b.clone()),
+            })
+        };
+        if args1.len() == args2.len()
+            && args1.len() >= 2
+            && matches!((c1, c2), (Type::Con { .. }, Type::Con { .. }))
+            && args1
+                .iter()
+                .chain(&args2)
+                .any(|arg| self.is_multi_meta_union(arg))
+        {
+            self.unify(c1, c2).map_err(&map_app_err)?;
+            let mut deferred = Vec::new();
+            for (x, y) in args1.iter().zip(&args2) {
+                if self.is_multi_meta_union(x) || self.is_multi_meta_union(y) {
+                    deferred.push((*x, *y));
+                } else {
+                    self.unify(x, y).map_err(&map_app_err)?;
+                }
+            }
+            for (x, y) in deferred {
+                self.unify(x, y).map_err(&map_app_err)?;
+            }
+            return Ok(());
+        }
+        self.unify(h1, h2).map_err(&map_app_err)?;
+        self.unify(a1, a2)
+    }
+
+    fn is_multi_meta_union(&self, ty: &Type) -> bool {
+        if !matches!(self.store.resolve(ty), Type::Union(_, _)) {
+            return false;
+        }
+        let norm = self.store.normalize(ty);
+        norm.tails
+            .iter()
+            .filter(|t| t.inference_meta_root().is_some())
+            .count()
+            >= 2
+    }
 }

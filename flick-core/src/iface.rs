@@ -210,6 +210,12 @@ pub struct Interface {
     /// of its own beyond calls at those rows and raises.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passes: Vec<(String, Vec<String>)>,
+    /// Ordered pure-implementation fast paths attached to exported values via
+    /// `@pure_impl helper`: each `(owner, [(helper, scheme), ...])` lets callers
+    /// whose instantiated type matches `scheme` dispatch directly to `helper`
+    /// with zero runtime overhead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pure_impls: Vec<(String, Vec<(String, Type)>)>,
     /// The parameters each exported value's definition names, where it
     /// names some: `let f a b = …` names two. Applying `f` to fewer
     /// arguments only builds a function, so an importer's canonical form

@@ -12,5 +12,5 @@ let pure_only xs = List.map (say_n >> inc) xs
 
 declared_pure : Int -> Int
 let declared_pure = inc >> say_n
-//~ FLICK-E001 @11:30-11:38 this expression requires service `IO`, but this function must be pure
+//~ FLICK-E001 @11:20-11:46 this expression requires service `IO`, but `pure_only` is pure: its signature has `->`, not `->{…}`
 //~ FLICK-E001 @14:25-14:33 this expression requires service `IO`, but this function must be pure

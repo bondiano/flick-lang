@@ -41,7 +41,7 @@ fn structured_record_expr(b: &ExprBuilder) -> Expr {
         ),
     );
     let spans = b.app2(
-        b.global("List", "map"),
+        b.global("List", "map_pure"),
         map_span,
         obs_read(b, KEY_LOG_SPANS, b.list(vec![])),
     );

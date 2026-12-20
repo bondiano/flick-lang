@@ -74,6 +74,7 @@ mod ir_types;
 mod irrefutable;
 mod kind_query;
 mod kinds;
+mod pure_impls;
 pub use kind_query::{
     TypeQueryOptions, TypeQueryReport, TypeQueryStatus, evaluate_type_query, format_kind_scheme,
     infer_type_kind,

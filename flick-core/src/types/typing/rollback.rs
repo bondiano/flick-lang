@@ -36,6 +36,9 @@ pub(in crate::types) struct TypingMark {
     pending_widened_calls: usize,
     pending_widened_stages: usize,
     pending_widened_at_once: usize,
+    pending_pure_impls: usize,
+    pending_forced_runtime: usize,
+    widened_links: usize,
     pending_owners: usize,
     owner_stack: usize,
     pending_dicts: usize,
@@ -87,6 +90,9 @@ impl Typing {
             pending_widened_calls: self.pending_widened_calls.len(),
             pending_widened_stages: self.pending_widened_stages.len(),
             pending_widened_at_once: self.pending_widened_at_once.len(),
+            pending_pure_impls: self.pending_pure_impls.len(),
+            pending_forced_runtime: self.pending_forced_runtime.len(),
+            widened_links: self.widened_links.len(),
             pending_owners: self.pending_owners.len(),
             owner_stack: self.owner_stack.len(),
             pending_dicts: self.pending_dicts.len(),
@@ -134,6 +140,12 @@ impl Typing {
             .truncate(mark.pending_widened_stages);
         self.pending_widened_at_once
             .truncate(mark.pending_widened_at_once);
+        self.pending_pure_impls.truncate(mark.pending_pure_impls);
+        self.pending_pure_impl_chain
+            .retain(|_, idx| *idx < mark.pending_pure_impls);
+        self.pending_forced_runtime
+            .truncate(mark.pending_forced_runtime);
+        self.widened_links.truncate(mark.widened_links);
         self.pending_owners.truncate(mark.pending_owners);
         self.owner_stack.truncate(mark.owner_stack);
         self.pending_dicts.truncate(mark.pending_dicts);

@@ -10,6 +10,8 @@ struct ItemCx {
     locals: Vec<Local>,
     /// Active expression-hole parameters: `(hole_range, index_in_locals)`.
     hole_locals: Vec<(Range, usize)>,
+    /// Enclosing `AppExpr` ranges of active expression-hole lambdas.
+    hole_apps: Vec<Range>,
     tyvars: Vec<TyVar>,
     /// Whether the expression being inferred runs a runtime call at this
     /// stage; lambdas and `task` bodies are deferred and do not count.
@@ -29,6 +31,9 @@ struct ItemCx {
     /// `widened_from_pure` IDs unified with a non-widened runtime arrow or
     /// backed by a lambda whose body executed runtime operations.
     forced_runtime: Vec<u32>,
+    /// Pairs of `widened_from_pure` IDs unified with each other; forcing one
+    /// to runtime forces the other.
+    widened_links: Vec<(u32, u32)>,
     operators: Vec<Operator>,
     regions: regions::State,
     /// A name was taken on trust: a class constraint left open has no type

@@ -244,13 +244,17 @@ tests and debugging.
 
 ### Effects, short-circuiting, and captures
 
-- Pure operations (`to_seq`, `first`, `size`, `is_empty`, `at`, `last`,
-  `lookup`, `has_key`, `member`, `map`, `fold`, `combine`, `empty`) are pure
-  and allocate no fibers.
-- Effectful traversals (`Traversable.traverse`, `Collections.each_effect`,
-  `Collections.fold_effect`) run sequentially in traversal order, preserve
-  both service and error rows `{r; e}`, and short-circuit immediately on the
-  first typed failure without visiting later elements.
+- Pure class operations (`to_seq`, `first`, `size`, `is_empty`, `at`, `last`,
+  `lookup`, `has_key`, `member`, `Functor.map`, `Foldable.fold`, `combine`,
+  `empty`) remain pure and allocate no fibers; `Traversable.traverse` sequences
+  effectful steps across any traversable container.
+- Concrete collection traversals (`List.map`, `List.filter`, `List.filter_map`,
+  `List.flat_map`, `List.fold_left`, `List.each`, `Seq.fold`, `Seq.each`,
+  `Collections.fold`, `Collections.each`, `Chunk.each`) accept both pure and
+  effectful callbacks: pure calls dispatch directly to their `@pure_impl`
+  helpers with zero runtime overhead, while effectful calls run sequentially in
+  traversal order, preserve `{r; e}`, and short-circuit immediately on the
+  first typed failure. Deprecated `*_effect` aliases remain for migration.
 - Search helpers (`Collections.find`, `Collections.any`, `Collections.all`,
   `Collections.all_in`, and default `Member.member`) short-circuit at the
   first deciding element and work on lazy prefixes.
@@ -263,7 +267,8 @@ tests and debugging.
 `Collections` provides generic consumers constrained only by the minimal
 capabilities they need:
 
-- `ToSeq`: `take`, `find`, `any`, `all`, `each_effect`, `fold_effect`
+- `ToSeq`: `take`, `find`, `any`, `all`, `each`, `fold` (with deprecated
+  `each_effect`, `fold_effect` aliases)
 - `(Sized, ToSeq)`: `to_list`, `count`
 - `Keyed`: `lookup_or`, `lookup_all` (with `ToSeq` over keys)
 - `(ToSeq, Member)`: `filter_members`, `all_in`

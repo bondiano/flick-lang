@@ -183,7 +183,7 @@ let set_tags article names =
       delete_from ArticleTags
       where ArticleTags.article_id == $article
     })
-  List.each_effect
+  List.each
     (fun (position, name) ->
       let tag = tag_id name
       Db.run

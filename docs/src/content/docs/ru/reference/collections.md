@@ -1,6 +1,6 @@
 ---
 title: "Классы типов для коллекций"
-source_hash: 77665892cfea9a98
+source_hash: "b0ad769da2d368f5"
 ---
 
 Flick разделяет общие операции над коллекциями на два уровня, полностью
@@ -251,13 +251,17 @@ let check_to_seq = Collections.to_seq _
 
 ### Эффекты, короткое замыкание и захваты
 
-- Чистые операции (`to_seq`, `first`, `size`, `is_empty`, `at`, `last`,
-  `lookup`, `has_key`, `member`, `map`, `fold`, `combine`, `empty`) не
-  используют эффектов и не создают файберов.
-- Эффектные обходы (`Traversable.traverse`, `Collections.each_effect`,
-  `Collections.fold_effect`) выполняются последовательно в порядке обхода,
-  сохраняют строки сервисов и ошибок `{r; e}` и немедленно останавливаются на
-  первой типизированной ошибке, не посещая оставшиеся элементы.
+- Чистые операции классов (`to_seq`, `first`, `size`, `is_empty`, `at`, `last`,
+  `lookup`, `has_key`, `member`, `Functor.map`, `Foldable.fold`, `combine`,
+  `empty`) остаются чистыми и не создают файберов; `Traversable.traverse`
+  последовательно выполняет эффектные шаги для любого обходимого контейнера.
+- Конкретные обходы коллекций (`List.map`, `List.filter`, `List.filter_map`,
+  `List.flat_map`, `List.fold_left`, `List.each`, `Seq.fold`, `Seq.each`,
+  `Collections.fold`, `Collections.each`, `Chunk.each`) принимают как чистые,
+  так и эффектные функции: чистые вызовы идут напрямую в `@pure_impl` без
+  накладных расходов среды выполнения, а эффектные выполняются последовательно
+  в порядке обхода, сохраняют `{r; e}` и останавливаются на первой типизированной
+  ошибке. Устаревшие псевдонимы `*_effect` сохранены для миграции.
 - Поисковые операции (`Collections.find`, `Collections.any`, `Collections.all`,
   `Collections.all_in` и `Member.member` по умолчанию) останавливаются на
   первом решающем элементе и работают на ленивых префиксах.
@@ -270,7 +274,8 @@ let check_to_seq = Collections.to_seq _
 Модуль `Collections` предоставляет обобщённые функции, требующие только
 минимального набора возможностей:
 
-- `ToSeq`: `take`, `find`, `any`, `all`, `each_effect`, `fold_effect`
+- `ToSeq`: `take`, `find`, `any`, `all`, `each`, `fold` (с устаревшими
+  псевдонимами `each_effect`, `fold_effect`)
 - `(Sized, ToSeq)`: `to_list`, `count`
 - `Keyed`: `lookup_or`, `lookup_all` (с `ToSeq` по ключам)
 - `(ToSeq, Member)`: `filter_members`, `all_in`

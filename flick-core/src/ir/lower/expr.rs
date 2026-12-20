@@ -338,11 +338,17 @@ impl Lower<'_> {
             Ref::Value { module, name } if lang::is(Lang::WireCodec, module, name) => {
                 self.wire_codec(key, span, module, name)
             }
-            Ref::Value { module, name } => ExprKind::Global {
-                module: module.clone(),
-                name: name.clone(),
-                type_args: self.global_type_args(key, module, name, expr_ty.as_ref()),
-            },
+            Ref::Value { module, name } => {
+                let (m, n) = match self.typing.pure_impl_dispatch.get(&key) {
+                    Some((pm, pn)) => (pm.as_str(), pn.as_str()),
+                    None => (module.as_str(), name.as_str()),
+                };
+                ExprKind::Global {
+                    module: m.to_owned(),
+                    name: n.to_owned(),
+                    type_args: self.global_type_args(key, m, n, expr_ty.as_ref()),
+                }
+            }
             Ref::Method { name, .. } => {
                 let dict = dicts.remove(0);
                 let type_args = self.ir_type_args(key);

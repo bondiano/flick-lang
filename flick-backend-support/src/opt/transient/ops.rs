@@ -114,7 +114,8 @@ pub fn match_fold_call<'a>(e: &'a Expr, lang: &Known<'_>) -> Option<FoldCall<'a>
     let (head, spine) = head_expr.spine();
     let (module, name) = global_head(head)?;
     let right = if lang.is(Lang::ListFoldLeft, module, name)
-        || (matches!(module, "List" | "List.Core") && name == "fold_left")
+        || (matches!(module, "List" | "List.Core")
+            && matches!(name, "fold_left" | "fold_left_pure"))
     {
         false
     } else if matches!(module, "List" | "List.Core") && name == "fold_right" {

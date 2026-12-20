@@ -175,7 +175,7 @@ fn plan_template(b: &ExprBuilder, bind: &str, mode: ForeignMode, stages: usize) 
         ("flickMerge", ForeignMode::Pure, 1) => Some(b.lam(
             &["ne"],
             b.app3(
-                b.global("List.Core", "fold_left"),
+                b.global("List.Core", "fold_left_pure"),
                 b.lam(
                     &["acc", "p"],
                     b.app2(b.global("List.Core", "append"), b.loc("acc"), b.loc("p")),

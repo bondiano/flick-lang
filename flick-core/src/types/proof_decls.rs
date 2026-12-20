@@ -304,6 +304,7 @@ impl Checker<'_> {
         self.settle_operators();
         self.solve_rows();
         self.solve_classes(true);
+        self.settle_widened();
         let mut data = logic::Data::new();
         let params = params
             .iter()

@@ -166,7 +166,8 @@ foreign effect with_log_to_stderr from "flick:Logger" "flickWithLogToStderr"
   arity 1
   retention call
 
-/// Writes a message with the given level through the runtime logger.
+/// Primitive `{IO}` log writer backing `effect_log`; kept separate from
+/// `Log.write` (which targets the `Log` service) because it performs ambient `IO`.
 write_effect : String -> String ->{IO} Unit
 foreign effect write_effect from "flick:Logger" "flickLogWrite"
   arity 2

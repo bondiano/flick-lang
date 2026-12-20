@@ -117,7 +117,7 @@ fn partial_applications_complete_where_the_composition_calls_them() {
             uses,
         ),
     );
-    assert!(js("", call).contains("filter$2(big, $m_List.map$2(step, [1, 2, 3]))"));
+    assert!(js("", call).contains("filter_pure$2(big, $m_List.map_pure$2(step, [1, 2, 3]))"));
 }
 
 #[test]
@@ -140,7 +140,10 @@ fn an_operand_that_runs_code_is_evaluated_once_before() {
 #[test]
 fn a_pipe_into_a_call_is_the_call() {
     let piped = js("", "  say (show ([1, 2, 3] |> List.map step))");
-    assert!(piped.contains("$m_List.map$2(step, [1, 2, 3])"), "{piped}");
+    assert!(
+        piped.contains("$m_List.map_pure$2(step, [1, 2, 3])"),
+        "{piped}"
+    );
 }
 
 /// `Within(outer, (fun x -> acquire (acquire x)) "a")`: both calls acquire

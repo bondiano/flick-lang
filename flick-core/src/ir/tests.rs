@@ -361,12 +361,12 @@ fn compositions_lower_to_one_closure_and_left_pipes_to_calls() {
     let printed = super::print(&ir);
     for line in [
         // `f a <| x` is `f a x`
-        "let left = (fun xs -> ((List.map App.inc) xs))",
+        "let left = (fun xs -> ((List.map_pure App.inc) xs))",
         // names are used in place, other operands evaluated once before,
         // a method too: its dictionary may be built where it is read
         "let atoms = (fun $x -> (App.inc (App.inc $x)))",
         "let backward = { let $f = <Show Int>.show; (fun $x -> ($f (App.inc $x))) }",
-        "let partial = { let $f = (List.map App.inc); let $f$1 = (List.Core.filter (fun n -> (n > 2))); (fun $x -> ($f$1 ($f $x))) }",
+        "let partial = { let $f = (List.map_pure App.inc); let $f$1 = (List.Core.filter_pure (fun n -> (n > 2))); (fun $x -> ($f$1 ($f $x))) }",
         // a chain is one closure, through parentheses
         "let chain = { let $f = <Show Int>.show; (fun $x -> ($f (App.inc (App.inc (App.inc $x))))) }",
         // the closure's stage and its calls' are those the checker gave them

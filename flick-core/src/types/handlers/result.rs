@@ -58,6 +58,8 @@ impl Checker<'_> {
         }
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.stage.runtime |= inner.runtime;
+        self.cx.stage.direct_runtime |= inner.direct_runtime;
+        self.cx.stage.runtime_call_ranges.extend(inner.runtime_call_ranges);
         self.cx.stage.calls = inner.calls;
         #[cfg(feature = "ide")]
         self.note_result_services(span, subrows_before, &outer_services);

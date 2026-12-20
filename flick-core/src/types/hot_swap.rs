@@ -102,6 +102,7 @@ pub fn check_scheme_subsumes(
 
     checker.solve_classes(true);
     checker.solve_rows();
+    checker.settle_widened();
     checker.compare_deferred();
     checker.store.level -= 1;
 

@@ -89,7 +89,7 @@ fn bulk_template(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -> Opti
                         fold_pairs(
                             b,
                             "List.Core",
-                            "fold_left",
+                            "fold_left_pure",
                             b.loc("a"),
                             b.app(b.global("HashMap", "to_list"), b.loc("b")),
                         ),
@@ -123,7 +123,7 @@ fn bulk_template(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -> Opti
                         fold_pairs(
                             b,
                             "List.Core",
-                            "fold_left",
+                            "fold_left_pure",
                             make_map(b, b.loc("w"), b.unit(), b.int(0)),
                             b.loc("pairs"),
                         ),
@@ -136,7 +136,7 @@ fn bulk_template(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -> Opti
             fold_pairs(
                 b,
                 "Seq",
-                "fold",
+                "fold_pure",
                 make_map(b, b.loc("w"), b.unit(), b.int(0)),
                 b.loc("pairs"),
             ),
@@ -152,7 +152,7 @@ fn bulk_template(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -> Opti
                     ),
                     arm(
                         Pat::Wild,
-                        fold_pairs(b, "List.Core", "fold_left", b.loc("m"), b.loc("pairs")),
+                        fold_pairs(b, "List.Core", "fold_left_pure", b.loc("m"), b.loc("pairs")),
                     ),
                 ],
             ),
@@ -176,7 +176,7 @@ fn bulk_remove_many(b: &ExprBuilder) -> Expr {
                 arm(
                     Pat::Wild,
                     b.app3(
-                        b.global("List.Core", "fold_left"),
+                        b.global("List.Core", "fold_left_pure"),
                         b.lam(
                             &["acc", "k"],
                             b.app2(b.global("HashMap", "remove"), b.loc("k"), b.loc("acc")),
@@ -231,7 +231,7 @@ fn map_filter_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Exp
                 vec![arm(
                     map_witness_pat(b, "w", "_", "_"),
                     b.app3(
-                        b.global("List.Core", "fold_left"),
+                        b.global("List.Core", "fold_left_pure"),
                         b.lam(
                             &["acc", "ent"],
                             b.match_(
@@ -255,7 +255,7 @@ fn map_filter_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Exp
         ("flickReduce", 3) => Some(b.lam(
             &["z", "f", "m"],
             b.app3(
-                b.global("List.Core", "fold_left"),
+                b.global("List.Core", "fold_left_pure"),
                 b.lam(
                     &["acc", "ent"],
                     b.match_(

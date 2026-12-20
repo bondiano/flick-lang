@@ -17,7 +17,7 @@ normalize_names : List String -> List String
 let normalize_names = List.map normalize_name _
 
 load_users : List UserId ->{Users; NotFound} List User
-let load_users = List.map_effect Users.get _
+let load_users = List.map Users.get _
 
 requests_for : List UserId -> List (Eff {Users} {NotFound} User)
 let requests_for user_ids =
@@ -30,19 +30,21 @@ let load_users_parallel user_ids =
   parallel_all 8 (requests_for user_ids)
 ```
 
-`List.map` принимает чистую функцию, `List.map_effect` выполняет переданную эффектную функцию последовательно слева направо, а `parallel_all` требует явный предел конкурентности. Построение `requests_for user_ids` не запускает запросы. Единого `map`, полиморфного по эффектам, нет.
+`List.map` объединяет чистые и эффектные вызовы: при чистой функции обратного вызова компилятор направляет вызов напрямую в быструю чистую реализацию без накладных расходов runtime-стадии, а при эффектной выполняет элементы последовательно слева направо и останавливается на первой типизированной ошибке. Конкурентность остаётся явной через `parallel_all` с пределом параллелизма, а построение `requests_for user_ids` не запускает запросы. `List.map_effect` сохраняется как устаревший псевдоним `List.map`.
 
 ```text
-List.map : (a -> b)^c -> List a -> List b
+List.map :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
+  (a ->{r; e} b)^c -> List a ->{r; e} List b
 
 List.map_effect :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (a ->{r; e} b)^c -> List a ->{r; e} List b
 ```
 
-Частичное применение сохраняет переданную функцию: следующей runtime-стадии нужно живым то, до чего достают предыдущие параметры, и элизия достраивает это в сигнатуре, поэтому указывать это повторно не нужно. После немедленного обхода результирующий `List b` сохраняет захваты самого `b`, но не обязан сохранять уже выполненную функцию. Это точнее общего `Functor.map`, который допускает отложенное применение.
+Частичное применение сохраняет переданную функцию: следующей runtime-стадии нужно живым то, до чего достают предыдущие параметры, и элизия достраивает это в сигнатуре, поэтому указывать это повторно не нужно. После немедленного обхода результирующий `List b` сохраняет захваты самого `b`, но не обязан сохранять уже выполненную функцию. Это точнее общего `Functor.map`, который остаётся чистым и допускает отложенное применение.
 
-Благодаря разделению семейств у каждой переданной функции одно соглашение о вызовах: чистая возвращает обычное значение, эффектная — Effect.
+Поскольку `a -> b` и `a ->{} b` объединены, чистые вызовы объединённых комбинаторов стандартной библиотеки (`List.map`, `List.filter`, `List.fold_left`, `Option.map`, `Result.map`, `Stream.map` и др.) направляются прямо в `@pure_impl` без промежуточных обёрток, сохраняя обычное соглашение о вызовах для чистых функций и используя runtime-стадию только при наличии эффектов или линейного владения. Отдельные функции `*_effect` сохраняются только там, где семантика действительно различается (например `Effect.filter_map_effect`, `Effect.replicate_effect`, `DateTime.zone_make_named_effect`, `Request.complete_effect`, `Logger.write_effect`, `Codec.catch_decoding_effect`, `Codec.catch_encoding_effect`, `Codec.check_effect` и отдельные комбинаторы `Stream`/`Channel`/`Sink`).
 
 ## `do`, `for` и списковые выражения
 

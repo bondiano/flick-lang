@@ -1,6 +1,6 @@
 ---
 title: "Higher-order functions and collection traversal"
-source_hash: baf4a2089b80a3b3
+source_hash: "6b9302e854ac9972"
 ---
 
 ## Pure and effectful traversal
@@ -18,7 +18,7 @@ normalize_names : List String -> List String
 let normalize_names = List.map normalize_name _
 
 load_users : List UserId ->{Users; NotFound} List User
-let load_users = List.map_effect Users.get _
+let load_users = List.map Users.get _
 
 requests_for : List UserId -> List (Eff {Users} {NotFound} User)
 let requests_for user_ids =
@@ -31,19 +31,21 @@ let load_users_parallel user_ids =
   parallel_all 8 (requests_for user_ids)
 ```
 
-`List.map` takes a pure callback, `List.map_effect` runs a runtime callback sequentially from left to right, and `parallel_all` requires an explicit concurrency limit. Building `requests_for user_ids` does not start the requests. There is no single effect-polymorphic `map`.
+`List.map` is unified over pure and effectful callbacks: with a pure callback it lowers directly to the zero-overhead pure implementation without runtime staging; with an effectful callback it runs sequentially from left to right and short-circuits on typed errors. `parallel_all` keeps concurrency explicit with a concurrency limit, and building `requests_for user_ids` does not start the requests. `List.map_effect` remains as a deprecated alias for `List.map`.
 
 ```text
-List.map : (a -> b)^c -> List a -> List b
+List.map :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
+  (a ->{r; e} b)^c -> List a ->{r; e} List b
 
 List.map_effect :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (a ->{r; e} b)^c -> List a ->{r; e} List b
 ```
 
-Partial application keeps the callback: a later runtime stage needs live what its earlier parameters reach, which elision reads into the signature, so the signature need not write it. After an eager traversal, the resulting `List b` keeps the captures of `b` itself, but need not retain the already executed callback. This is more precise than the general `Functor.map`, which allows deferred application.
+Partial application keeps the callback: a later runtime stage needs live what its earlier parameters reach, which elision reads into the signature, so the signature need not write it. After an eager traversal, the resulting `List b` keeps the captures of `b` itself, but need not retain the already executed callback. This is more precise than the general `Functor.map`, which remains pure and allows deferred application.
 
-Keeping the two families apart gives every callback one calling convention: a pure callback returns a plain value, a runtime callback an Effect.
+Because `a -> b` and `a ->{} b` are unified (`#2279`), pure instantiations of unified standard library combinators (`List.map`, `List.filter`, `List.fold_left`, `Option.map`, `Result.map`, `Stream.map`, etc.) dispatch directly to their `@pure_impl` fast paths, keeping a plain calling convention for pure callbacks and runtime staging only when effects or linear ownership require it. Separate `*_effect` functions remain only where the semantics genuinely differ (for example `Effect.filter_map_effect`, `Effect.replicate_effect`, `DateTime.zone_make_named_effect`, `Request.complete_effect`, `Logger.write_effect`, `Codec.catch_decoding_effect`, `Codec.catch_encoding_effect`, `Codec.check_effect`, and distinct `Stream`/`Channel`/`Sink` combinators).
 
 ## `do`, `for` and comprehensions
 

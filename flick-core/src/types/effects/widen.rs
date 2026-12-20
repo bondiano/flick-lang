@@ -347,10 +347,12 @@ impl Checker<'_> {
         match effects {
             None => Stage::Pure,
             Some(e)
-                if e.widened_from_pure
-                    .is_some_and(|id| !self.is_forced_runtime(id))
-                    && self.is_closed_empty_effect_row(&e.services)
-                    && self.is_closed_empty_effect_row(&e.errors) =>
+                if e.widened_from_pure.is_some_and(|id| {
+                    self.typing.pure_dispatched_tags.contains(&id)
+                        || (!self.is_forced_runtime(id)
+                            && self.is_closed_empty_effect_row(&e.services)
+                            && self.is_closed_empty_effect_row(&e.errors))
+                }) =>
             {
                 Stage::Pure
             }
@@ -359,13 +361,18 @@ impl Checker<'_> {
         }
     }
 
-    /// Settles deferred lifts, calls, stages, and pure-stage `at_once`
-    /// markers once `close_rows` has closed unused widened-from-pure rows.
+    /// Settles deferred `@pure_impl` dispatches, lifts, calls, stages, and
+    /// pure-stage `at_once` markers once `close_rows` has closed unused rows.
     pub(in crate::types) fn settle_widened(&mut self) {
         self.typing
             .forced_runtime
             .extend(self.cx.forced_runtime.drain(..));
+        self.typing.widened_links.append(&mut self.cx.widened_links);
+        self.settle_pure_impls();
         for (at, eff) in mem::take(&mut self.typing.pending_widened_calls) {
+            if self.typing.pure_dispatched_apps.contains(&at) {
+                continue;
+            }
             match self.resolved_stage(Some(&eff)) {
                 Stage::Pure => {}
                 Stage::Sync => {
@@ -384,11 +391,17 @@ impl Checker<'_> {
                 *slot = stage;
             }
         }
-        for (at, effs) in mem::take(&mut self.typing.pending_widened_at_once) {
-            if effs
-                .iter()
-                .any(|e| self.resolved_stage(Some(e)) == Stage::Runtime)
-            {
+        for (at, sites) in mem::take(&mut self.typing.pending_widened_at_once) {
+            let needs_at_once = sites.iter().any(|(call_range, eff)| {
+                if call_range.is_some_and(|r| self.typing.pure_dispatched_apps.contains(&r)) {
+                    return false;
+                }
+                match eff {
+                    Some(e) => self.resolved_stage(Some(e)) == Stage::Runtime,
+                    None => true,
+                }
+            });
+            if needs_at_once {
                 self.typing.storage_at_once.insert(at);
             }
         }

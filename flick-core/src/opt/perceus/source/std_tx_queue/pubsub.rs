@@ -121,7 +121,7 @@ fn pubsub_subscribe(b: &ExprBuilder) -> Expr {
         b.global("TxRef", "update"),
         b.lam(
             &["ss"],
-            b.app2(b.global("List.Core", "filter"), keep_pred, b.loc("ss")),
+            b.app2(b.global("List.Core", "filter_pure"), keep_pred, b.loc("ss")),
         ),
         b.loc("subs_r"),
     );
@@ -207,7 +207,7 @@ pub(super) fn tx_pubsub_template(
                 ),
             );
             let max_sz = b.app3(
-                b.global("List.Core", "fold_left"),
+                b.global("List.Core", "fold_left_pure"),
                 max_step,
                 b.int(0),
                 b.app(b.global("TxRef", "get"), b.loc("subs_r")),

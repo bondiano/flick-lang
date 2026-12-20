@@ -199,3 +199,19 @@ pub enum Ref {
 /// The scopes around a call, as their regions and `scope` expressions,
 /// innermost last.
 pub(in crate::types) type OpenScopes = Vec<(u32, Range)>;
+
+/// Call inside a pure/local stage that may need `StorageOp::AtOnce` unless
+/// dispatched to `@pure_impl` or settled to pure.
+pub(in crate::types) type AtOnceSite = (Option<Range>, Option<super::super::ty::Effects>);
+
+/// Reference to a value with `@pure_impl` helpers and its chained steps.
+#[derive(Debug, Clone)]
+pub(in crate::types) struct PendingPureImpl {
+    pub ref_range: Range,
+    pub module: String,
+    pub candidates: Vec<(String, super::super::ty::Type)>,
+    pub instantiated_ty: super::super::ty::Type,
+    pub tag_id: Option<u32>,
+    pub steps: Vec<(Range, Range, bool)>,
+    pub givens: Vec<super::super::ty::Type>,
+}

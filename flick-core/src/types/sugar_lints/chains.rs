@@ -99,9 +99,17 @@ impl Checker<'_> {
     /// Whether `head` is the Prelude's `flat_map`, `Option.bind` or
     /// `Result.bind`.
     fn binds(&self, head: &Node) -> bool {
-        match self.typing.names.get(&unparen(head).range()) {
+        let range = unparen(head).range();
+        match self.typing.names.get(&range) {
             Some(Ref::Method { module, name }) => lang::is(Lang::FlatMap, module, name),
             Some(Ref::Value { module, name }) => {
+                let (module, name) = self
+                    .typing
+                    .pure_impl_dispatch
+                    .get(&range)
+                    .map_or((module.as_str(), name.as_str()), |(m, n)| {
+                        (m.as_str(), n.as_str())
+                    });
                 lang::is(Lang::OptionBind, module, name) || lang::is(Lang::ResultBind, module, name)
             }
             _ => false,

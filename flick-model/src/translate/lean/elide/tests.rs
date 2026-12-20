@@ -56,6 +56,15 @@ fn a_value_bound_is_a_fact_of_the_scheme() {
         theorem(&scheme(bounded(unit()), Stage::Pure)),
         Err("a value bound on a type that is not a variable".into())
     );
+    let opt = Rc::new(Type::App(
+        Rc::new(Type::con("Prelude", "Option")),
+        Rc::new(Type::Var(var("a"))),
+    ));
+    let cap_opt = Rc::new(Type::Captured(opt, Caps::var(var("c"))));
+    assert_eq!(
+        theorem(&scheme(cap_opt, Stage::Runtime(Row::none(), Row::none()))),
+        Err("a value bound in a scheme with a runtime stage".into())
+    );
 }
 
 /// A row the model substitutes for a row parameter (`Failure e`) is written

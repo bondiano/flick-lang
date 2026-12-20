@@ -221,8 +221,10 @@ a missing field is `std/D002`, one given twice `std/D003`, one the record
 does not have `std/D004`, and two fields with the same wire name
 `std/D005`. A block over a schema that is not of a record is `std/D007`, and
 a field whose codec decodes another type than the record's is `std/D012`.
-The block is a `PureCodec`, or a `Codec` of the services a field needs when
-one calls `field_effect` or `on_missing_effect`.
+The block is a `PureCodec` (`Codec none none`) when all fields are pure, or a
+`Codec rd none` carrying the services needed by any effectful `field` codec or
+`on_missing` factory (`field_effect` and `on_missing_effect` remain as
+deprecated aliases).
 Keys the block does not name are refused unless the codec goes through
 `ignore_extra_fields`.
 
@@ -236,10 +238,12 @@ Keys the block does not name are refused unless the codec goes through
 
 `field … |> on_missing (fun () -> v)` gives a missing key the default `v`,
 calling the factory once per decode; `null` or a wrong value is still an
-error. `on_missing_effect` takes a runtime factory, whose services decoding
-then needs. A block is a `PureCodec Json R` when no field needs services to
-decode, and a `Codec rd none Json R` otherwise: an effectful codec is never
-a `PureCodec`, and using one as such is a type error.
+error. `on_missing` accepts both pure and effectful factories (`Unit -> a` keeps
+`PureCodec`, while `Unit ->{r; SchemaError} a` adds `r` to decoding services;
+`on_missing_effect` remains as a deprecated alias). A block is a `PureCodec Json R`
+(`Codec none none Json R`) when no field needs services to decode, and a
+`Codec rd none Json R` otherwise: an effectful codec is never a `PureCodec`, and
+using one as such is a type error.
 
 ## Codecs
 
@@ -250,9 +254,9 @@ a `PureCodec`, and using one as such is a type error.
 | `Codec.json schema` | the canonical JSON form: records as objects, variants as `{"_tag": "Name", "_0": …}`, `Option` as the value or `null`, `Unit` as `null`, `BigInt` as a string |
 | `Codec.fln schema` | the canonical FLN form (`Fln.Value`): records, tuples, lists, tagged variants, enums, fixed-width suffixes, `BigInt`, and `()` without JSON lossiness |
 | `String.json`, `Float.json_finite`, `Float.json`, `BigInt.json`, `Codec.bool`, `Codec.list` | primitives; `Float.json_finite` refuses `NaN` and the infinities both ways, `Float.json` writes them as strings |
-| `Codec.transform`, `Codec.transform_result`, `Codec.transform_effect` | pure, fallible and runtime transformations |
+| `Codec.transform`, `Codec.transform_result` | unified pure/effectful and `Result`-based transformations (`Codec.transform_effect` is a deprecated alias) |
 | `Codec.transform_as schema decode encode codec` | `transform` whose values are those of `schema`: a union or the errors of an `HttpApi` endpoint tell them from others by their constructors, which a plain `transform` cannot |
-| `Codec.check predicate message` | a check of the whole decoded value |
+| `Codec.check predicate message` | pure or effectful check of the whole decoded value (2-argument `Codec.check_effect` stays separate when omitting the message) |
 | `Redacted.json_reveal codec`, `Redacted.json_masked` | the explicit policies of a `Redacted` value: its content, or `"<redacted>"` one way |
 
 A `Redacted` value has no JSON form without one of those policies:

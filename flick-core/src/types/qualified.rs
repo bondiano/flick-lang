@@ -43,7 +43,7 @@ impl Checker<'_> {
     pub(super) fn record_entity_args(
         &mut self,
         entity: &Entity,
-        ty: &Type,
+        ty: &mut Type,
         type_args: Vec<(super::kinds::Kind, Type)>,
         span: Span,
     ) {
@@ -81,6 +81,7 @@ impl Checker<'_> {
                     _ => type_args,
                 };
                 self.record_type_args(at, type_args);
+                self.record_pure_impl_ref(entity, at, ty);
                 Ref::Value {
                     module: entity.module.clone(),
                     name: entity.name.clone(),
@@ -190,7 +191,7 @@ impl Checker<'_> {
                 return Type::Error;
             }
             let scheme = entity.as_ref().and_then(|e| self.env.value(e).cloned());
-            let (ty, type_args) = scheme.map_or((Type::Error, Vec::new()), |s| {
+            let (mut ty, type_args) = scheme.map_or((Type::Error, Vec::new()), |s| {
                 let live = self.live_scheme(&s);
                 self.instantiate_args(&live, span)
             });
@@ -198,7 +199,7 @@ impl Checker<'_> {
                 Some(entity) => {
                     #[cfg(feature = "ide")]
                     self.record_method_dispatch(qualifier, &entity, span);
-                    self.record_entity_args(&entity, &ty, type_args, span);
+                    self.record_entity_args(&entity, &mut ty, type_args, span);
                 }
                 // reported by name resolution, or taken on trust
                 None => self.cx.trusted = true,
@@ -230,8 +231,8 @@ impl Checker<'_> {
         let entity = method.entity();
         let scheme = self.env.value(&entity)?.clone();
         let live = self.live_scheme(&scheme);
-        let (ty, type_args) = self.instantiate_args(&live, span);
-        self.record_entity_args(&entity, &ty, type_args, span);
+        let (mut ty, type_args) = self.instantiate_args(&live, span);
+        self.record_entity_args(&entity, &mut ty, type_args, span);
         Some(ty)
     }
 
@@ -371,8 +372,8 @@ impl Checker<'_> {
         };
         let scheme = self.env.value(&entity).cloned()?;
         let live = self.live_scheme(&scheme);
-        let (ty, type_args) = self.instantiate_args(&live, span);
-        self.record_entity_args(&entity, &ty, type_args, span);
+        let (mut ty, type_args) = self.instantiate_args(&live, span);
+        self.record_entity_args(&entity, &mut ty, type_args, span);
         Some(ty)
     }
 

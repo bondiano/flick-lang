@@ -1,17 +1,59 @@
 /// What a channel emits, changed: mapping, filtering, flattening,
 /// concatenation, accumulation, buffering and text.
-module Channel.Transform exposing (..)
+module Channel.Transform exposing (
+  map,
+  map_effect,
+  tap,
+  map_done,
+  map_done_effect,
+  map_input,
+  map_input_error,
+  flat_map,
+  switch_map,
+  flatten,
+  flatten_array,
+  MergeOptions,
+  merge_all,
+  concat,
+  concat_with,
+  or_else_if_empty,
+  drain,
+  forever,
+  filter,
+  filter_map,
+  filter_effect,
+  filter_map_effect,
+  filter_array,
+  filter_map_array,
+  filter_array_effect,
+  filter_map_array_effect,
+  map_accum,
+  scan,
+  scan_effect,
+  buffer,
+  buffer_array,
+  split_lines,
+  decode_text,
+  encode_text,
+  pipe_to,
+  pipe_to_or_fail,
+)
 
 import Channel.Core exposing (..)
 import Filter
 import NonEmpty
 
-/// Each element mapped by `f`.
-map : (o -> b) -> Channel r e i o d ie id -> Channel r e i b d ie id
-foreign pure map from "flick:Channel" "map"
+map_pure : (o -> b) -> Channel r e i o d ie id -> Channel r e i b d ie id
+foreign pure map_pure from "flick:Channel" "map"
   arity 1
 
-/// Each element mapped by the task `f` gives, one at a time.
+@pure_impl map_pure
+/// Each element mapped by `f`, one at a time.
+map : (o ->{r2; e2} b) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i b d ie id
+foreign pure map from "flick:Channel" "mapEffect"
+  arity 1
+
+/// Deprecated alias for `Channel.map`.
 map_effect : (o ->{r2; e2} b) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i b d ie id
 foreign pure map_effect from "flick:Channel" "mapEffect"
   arity 1
@@ -21,12 +63,17 @@ tap : (o ->{r2; e2} x) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i
 foreign pure tap from "flick:Channel" "tap"
   arity 1
 
-/// The done value mapped by `f`.
-map_done : (d -> d2) -> Channel r e i o d ie id -> Channel r e i o d2 ie id
-foreign pure map_done from "flick:Channel" "mapDone"
+map_done_pure : (d -> d2) -> Channel r e i o d ie id -> Channel r e i o d2 ie id
+foreign pure map_done_pure from "flick:Channel" "mapDone"
   arity 1
 
-/// The done value mapped by the task `f` gives.
+@pure_impl map_done_pure
+/// The done value mapped by `f`.
+map_done : (d ->{r2; e2} d2) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i o d2 ie id
+foreign pure map_done from "flick:Channel" "mapDoneEffect"
+  arity 1
+
+/// Deprecated alias for `Channel.map_done`.
 map_done_effect :
   (d ->{r2; e2} d2) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i o d2 ie id
 foreign pure map_done_effect from "flick:Channel" "mapDoneEffect"
@@ -116,23 +163,36 @@ foreign pure drain from "flick:Channel" "drain"
 forever : Channel r e i o d ie id -> Channel r e i o d2 ie id
 foreign pure forever from "flick:Channel" "forever"
 
+filter_pure : (o -> Bool) -> Channel r e i o d ie id -> Channel r e i o d ie id
+foreign pure filter_pure from "flick:Channel" "filter"
+  arity 1
+
+@pure_impl filter_pure
 /// The elements for which `f` holds.
-filter : (o -> Bool) -> Channel r e i o d ie id -> Channel r e i o d ie id
-foreign pure filter from "flick:Channel" "filter"
+filter : (o ->{r2; e2} Bool) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i o d ie id
+foreign pure filter from "flick:Channel" "filterEffect"
   arity 1
 
+filter_map_pure : Filter.Filter o b x -> Channel r e i o d ie id -> Channel r e i b d ie id
+foreign pure filter_map_pure from "flick:Channel" "filterMap"
+  arity 1
+
+@pure_impl filter_map_pure
 /// The elements the filter passes, as it maps them.
-filter_map : Filter.Filter o b x -> Channel r e i o d ie id -> Channel r e i b d ie id
-foreign pure filter_map from "flick:Channel" "filterMap"
+filter_map :
+  Filter.FilterEffect r2 e2 o b x ->
+  Channel r e i o d ie id ->
+  Channel (r + r2) (e + e2) i b d ie id
+foreign pure filter_map from "flick:Channel" "filterMapEffect"
   arity 1
 
-/// The elements for which the task `f` gives `True`.
+/// Deprecated alias for `Channel.filter`.
 filter_effect :
   (o ->{r2; e2} Bool) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i o d ie id
 foreign pure filter_effect from "flick:Channel" "filterEffect"
   arity 1
 
-/// The elements the effectful filter passes, as it maps them.
+/// Deprecated alias for `Channel.filter_map`.
 filter_map_effect :
   Filter.FilterEffect r2 e2 o b x ->
   Channel r e i o d ie id ->
@@ -140,24 +200,40 @@ filter_map_effect :
 foreign pure filter_map_effect from "flick:Channel" "filterMapEffect"
   arity 1
 
-/// In each chunk, the elements for which `f` holds; empty chunks are
-/// dropped.
-filter_array :
+filter_array_pure :
   (o -> Bool) ->
   Channel r e i (NonEmpty.NonEmpty o) d ie id ->
   Channel r e i (NonEmpty.NonEmpty o) d ie id
-foreign pure filter_array from "flick:Channel" "filterArray"
+foreign pure filter_array_pure from "flick:Channel" "filterArray"
   arity 1
 
-/// In each chunk, the elements the filter passes, as it maps them.
-filter_map_array :
+@pure_impl filter_array_pure
+/// In each chunk, the elements for which `f` holds; empty chunks are
+/// dropped.
+filter_array :
+  (o ->{r2; e2} Bool) ->
+  Channel r e i (NonEmpty.NonEmpty o) d ie id ->
+  Channel (r + r2) (e + e2) i (NonEmpty.NonEmpty o) d ie id
+foreign pure filter_array from "flick:Channel" "filterArrayEffect"
+  arity 1
+
+filter_map_array_pure :
   Filter.Filter o b x ->
   Channel r e i (NonEmpty.NonEmpty o) d ie id ->
   Channel r e i (NonEmpty.NonEmpty b) d ie id
-foreign pure filter_map_array from "flick:Channel" "filterMapArray"
+foreign pure filter_map_array_pure from "flick:Channel" "filterMapArray"
   arity 1
 
-/// In each chunk, the elements for which the task `f` gives `True`.
+@pure_impl filter_map_array_pure
+/// In each chunk, the elements the filter passes, as it maps them.
+filter_map_array :
+  Filter.FilterEffect r2 e2 o b x ->
+  Channel r e i (NonEmpty.NonEmpty o) d ie id ->
+  Channel (r + r2) (e + e2) i (NonEmpty.NonEmpty b) d ie id
+foreign pure filter_map_array from "flick:Channel" "filterMapArrayEffect"
+  arity 1
+
+/// Deprecated alias for `Channel.filter_array`.
 filter_array_effect :
   (o ->{r2; e2} Bool) ->
   Channel r e i (NonEmpty.NonEmpty o) d ie id ->
@@ -165,7 +241,7 @@ filter_array_effect :
 foreign pure filter_array_effect from "flick:Channel" "filterArrayEffect"
   arity 1
 
-/// In each chunk, the elements the effectful filter passes.
+/// Deprecated alias for `Channel.filter_map_array`.
 filter_map_array_effect :
   Filter.FilterEffect r2 e2 o b x ->
   Channel r e i (NonEmpty.NonEmpty o) d ie id ->
@@ -183,12 +259,18 @@ map_accum :
 foreign pure map_accum from "flick:Channel" "mapAccum"
   arity 2
 
-/// Emits `initial` and each state `f` folds from the elements.
-scan : s -> (s -> o -> s) -> Channel r e i o d ie id -> Channel r e i s d ie id
-foreign pure scan from "flick:Channel" "scan"
+scan_pure : s -> (s -> o -> s) -> Channel r e i o d ie id -> Channel r e i s d ie id
+foreign pure scan_pure from "flick:Channel" "scan"
   arity 2
 
-/// `scan` with a task for each step.
+@pure_impl scan_pure
+/// Emits `initial` and each state `f` folds from the elements.
+scan :
+  s -> (s -> o ->{r2; e2} s) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i s d ie id
+foreign pure scan from "flick:Channel" "scanEffect"
+  arity 2
+
+/// Deprecated alias for `Channel.scan`.
 scan_effect :
   s -> (s -> o ->{r2; e2} s) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i s d ie id
 foreign pure scan_effect from "flick:Channel" "scanEffect"

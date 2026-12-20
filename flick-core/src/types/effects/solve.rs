@@ -382,7 +382,6 @@ impl Checker<'_> {
     /// still unknown empty, and reports every bound that lacks something.
     pub fn solve_rows(&mut self) {
         self.close_rows();
-        self.settle_widened();
         self.report_rows();
         self.report_regions();
     }

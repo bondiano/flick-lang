@@ -12,7 +12,7 @@
 //! as rule 2 reads it. What the core has no form for is skipped, with its
 //! reason.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Write;
 use std::rc::Rc;
 
@@ -53,6 +53,9 @@ pub(crate) struct Env {
     pub(crate) inner: usize,
     /// What a certificate knows of its data types.
     pub(crate) types: Option<Rc<Types>>,
+    /// Set when a non-empty qualifier on data without hidden storage (`(Option a)^d`)
+    /// is dropped by `data()`; with a runtime stage the model keeps it live.
+    pub(crate) dropped_data_bound: Option<Rc<Cell<bool>>>,
 }
 
 impl Env {
@@ -340,10 +343,12 @@ pub(super) fn theorem(
     types: Option<Rc<Types>>,
 ) -> Result<String, String> {
     let bounds = Rc::new(RefCell::new(Vec::new()));
+    let dropped_data_bound = Rc::new(Cell::new(false));
     let env = Env {
         vars: s.vars.iter().map(|(v, _)| v.to_string()).collect(),
         bounds: Some(bounds.clone()),
         types,
+        dropped_data_bound: Some(dropped_data_bound.clone()),
         ..Env::default()
     };
     let k: Vec<String> = s
@@ -361,6 +366,9 @@ pub(super) fn theorem(
     let runtime = !visit(&s.body, &mut |t| {
         !matches!(t, Type::Fun(_, Stage::Runtime(..), _) | Type::Eff(..))
     });
+    if dropped_data_bound.get() && runtime {
+        return Err("a value bound in a scheme with a runtime stage".into());
+    }
     match facts {
         None => {
             let _ = write!(

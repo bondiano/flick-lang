@@ -148,8 +148,9 @@ replicate : Int -> Eff r e a -> List (Eff r e a)
 foreign pure replicate from "flick:Effect" "replicate"
   arity 1
 
-/// Runs `task` `n` times, as many at once as `concurrency` lets; the
-/// results in order.
+/// Runs `task` `n` times, as many at once as `concurrency` lets; the results
+/// in order. Kept separate from pure `replicate` (which duplicates an `Eff`
+/// description without running it) because it executes concurrently under `Detached r`.
 replicate_effect : Detached r => Concurrency -> Int -> (Eff r e a)^c ->{r; e} List a
 foreign effect replicate_effect from "flick:Effect" "flickReplicateEffect"
   arity 2
