@@ -64,8 +64,16 @@ let spread_mixed_owned () =
   let copy = { ...orig; count = 2 }
   (copy.name, orig.count, copy.count)
 
-// Overriding a `!Dup` slot avoids copying it, so the spread is legal.
-override_linear_slot : Owned HeldTicket -> Ticket ->{Alloc} (Owned HeldTicket, Owned HeldTicket)
+// Overriding a `!Dup` slot avoids copying it, so the spread is legal; copying
+// the mutable `count` reads it, which needs `State`.
+override_linear_slot : Owned HeldTicket -> Ticket ->{State} (Owned HeldTicket, Owned HeldTicket)
 let override_linear_slot orig replacement =
   let copy = { ...orig; ticket = replacement }
+  (orig, copy)
+
+// A spread that overrides every mutable slot copies only immutable ones: it
+// allocates and reads no cell.
+override_mutable_slot : Owned Counter ->{Alloc} (Owned Counter, Owned Counter)
+let override_mutable_slot orig =
+  let copy = { ...orig; count = 2 }
   (orig, copy)

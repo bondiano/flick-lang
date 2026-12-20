@@ -15,6 +15,7 @@
 //! Preservation can be checked on the states of the machine (the model properties, `just model`).
 
 mod bindings;
+mod coercions;
 pub mod compat;
 mod constants;
 mod dicts;
@@ -123,6 +124,8 @@ type StructuralPending = (Name, Rc<[Term]>, Type, Vec<(Name, Scheme)>);
 #[derive(Clone)]
 pub struct Checker<'d> {
     decls: &'d Decls,
+    /// The program's top-level terms, for the instances checked at each use.
+    globals: Option<&'d HashMap<Path, Term>>,
     slots: Vec<Slot>,
     /// How many `let`s deep the right side being checked is, for `Gen`.
     level: u32,
@@ -140,6 +143,10 @@ pub struct Checker<'d> {
     /// variable under subsumption; closed to `none` when settled.
     widened_rows: Vec<Row>,
     widened_pure_stages: BTreeSet<(u32, u32)>,
+    /// Calls of a value at a still-open widened pure stage `R⟨?r; ?e⟩`: the
+    /// placeholder row `?l` that takes `Live C` of its qualifier `C` only if
+    /// that stage ends up runtime (`widen.rs` `settle_deferred_live`).
+    deferred_live: Vec<(u32, u32, u32, Caps)>,
     /// Rows before normalization merges overlapping named instances.
     row_instances: Vec<(Row, row_facts::Givens)>,
     solving_row_upper: bool,
@@ -218,6 +225,7 @@ impl<'d> Checker<'d> {
     pub fn new(decls: &'d Decls) -> Self {
         Checker {
             decls,
+            globals: None,
             slots: Vec::new(),
             level: 0,
             locals: Vec::new(),
@@ -227,6 +235,7 @@ impl<'d> Checker<'d> {
             calls: Vec::new(),
             widened_rows: Vec::new(),
             widened_pure_stages: BTreeSet::new(),
+            deferred_live: Vec::new(),
             row_instances: Vec::new(),
             solving_row_upper: false,
             structural: Vec::new(),
@@ -330,6 +339,7 @@ impl<'d> Checker<'d> {
         self.settle_owned_forms()?;
         self.check_row_instances()?;
         self.close_widened_rows()?;
+        self.settle_deferred_live()?;
         self.solve_overlays(true)?;
         self.solve_row_primitives(true)?;
         self.solve_regions()
@@ -338,16 +348,22 @@ impl<'d> Checker<'d> {
 
 /// Checks the top-level values of the modules `modules` of `program`
 /// against their schemes in `decls`; values the model writes itself
-/// (derived instances) are trusted like natives.
+/// (derived instances) are trusted like natives, and an instance with no
+/// declared head is checked at each use (`coercions.rs`).
 pub fn check_program<S: BuildHasher>(
     program: &Program,
     decls: &Decls,
     modules: &HashSet<Name, S>,
 ) -> Vec<(Path, TypeError)> {
+    // a headless instance is checked at each use (`coercions.rs`)
     let mut globals: Vec<(&Path, &Term)> = program
         .globals
         .iter()
-        .filter(|(p, _)| modules.contains(&p.module) && !program.derived.contains(*p))
+        .filter(|(p, _)| {
+            modules.contains(&p.module)
+                && !program.derived.contains(*p)
+                && !decls.coercions.contains_key(*p)
+        })
         .collect();
     globals.sort_by(|a, b| a.0.cmp(b.0));
     let mut out = Vec::new();
@@ -355,6 +371,7 @@ pub fn check_program<S: BuildHasher>(
         let scheme = decls.value(path).or_else(|| decls.instances.get(path));
         let mut checker = Checker::new(decls);
         checker.module = path.module.clone();
+        checker.globals = Some(&program.globals);
         checker.own = scheme.map(|s| (path.clone(), s.clone()));
         let result = match scheme {
             Some(s) => checker.check_top(term, s),

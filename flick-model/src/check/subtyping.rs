@@ -99,7 +99,7 @@ impl Checker<'_> {
         match (self.resolve(actual), self.resolve(expected)) {
             (Type::Fun(p, s, r), Type::Fun(p2, s2, r2)) => {
                 self.subsume(&p2, &p)?;
-                let s_live = live_stage(&s, &qa);
+                let s_live = self.call_stage(&s, qa.clone());
                 for qe in &qes {
                     self.stage_within(&s_live, &live_stage(&s2, qe))?;
                 }
