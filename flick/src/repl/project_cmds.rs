@@ -1,4 +1,4 @@
-//! Command dispatch for `:load`, `:reload`, `:reload!`, `:module`, `:redef`, and `:migrate`.
+//! Command dispatch for `:load`, `:reload`, `:reload!`, `:module`, `:pin`, `:redef`, and `:migrate`.
 
 use std::io::{self, BufRead, Write};
 
@@ -32,6 +32,10 @@ where
         }
         ":module" => {
             let response = engine.set_module(rest);
+            finish_response(engine, response, None, state, stdout, stderr)
+        }
+        ":pin" => {
+            let response = engine.pin(rest);
             finish_response(engine, response, None, state, stdout, stderr)
         }
         ":reload" => {

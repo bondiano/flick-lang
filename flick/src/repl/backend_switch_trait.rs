@@ -278,7 +278,21 @@ impl ReplEngine for SwitchingReplEngine {
     }
 
     fn reload(&mut self, mode: ReloadMode) -> ReloadOutcome {
+        #[cfg(feature = "vm")]
+        if self.is_pinned() {
+            return self.repin();
+        }
         self.active_mut().reload(mode)
+    }
+
+    #[cfg(feature = "vm")]
+    fn pin(&mut self, args: &str) -> EngineResponse {
+        self.pin_command(args)
+    }
+
+    #[cfg(feature = "vm")]
+    fn pinned_header(&self) -> Vec<String> {
+        (self.project_context.as_ref()).map_or_else(Vec::new, |context| context.pinning.header())
     }
 
     fn project_revision(&self) -> ProjectRevision {

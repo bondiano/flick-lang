@@ -5,10 +5,10 @@ import Pool
 import Effect
 import Ref
 
-say : String -> Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{Async, IO; AppError} Unit
 let main () = scope {
   let count = Ref.make 0
   let pool =

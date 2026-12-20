@@ -13,6 +13,8 @@ use flick_vm::runtime::Runtime;
 use serde::{Deserialize, Serialize};
 
 use super::output::{DEFAULT_MAX_VALUE_BYTES, current_terminal_width};
+#[cfg(feature = "vm")]
+pub use super::vm_pinned::Pinning;
 use crate::saved;
 
 /// Project discovery parameters captured when launching a REPL session.
@@ -25,6 +27,9 @@ pub struct ProjectContext {
     /// Fixed at launch so restart, replay and full reload keep the same services.
     #[cfg(feature = "vm")]
     pub runtime: Runtime,
+    /// The store, pinned code and sandbox preset of the VM session (`#1538`).
+    #[cfg(feature = "vm")]
+    pub pinning: Pinning,
 }
 
 impl ProjectContext {
@@ -36,6 +41,8 @@ impl ProjectContext {
             explicit_project,
             #[cfg(feature = "vm")]
             runtime: Runtime::compiled(),
+            #[cfg(feature = "vm")]
+            pinning: Pinning::default(),
         }
     }
 
@@ -91,6 +98,8 @@ impl Default for ProjectContext {
             explicit_project: None,
             #[cfg(feature = "vm")]
             runtime: Runtime::compiled(),
+            #[cfg(feature = "vm")]
+            pinning: Pinning::default(),
         }
     }
 }

@@ -16,9 +16,9 @@ use super::term::Cx;
 /// The constant of the core a cell's constant is.
 pub(super) fn cell(c: &Const) -> Option<&'static str> {
     match c {
-        Const::RefMake => Some("refMake"),
-        Const::RefGet => Some("refGet"),
-        Const::RefSet => Some("refSet"),
+        Const::RefMake | Const::CellMake => Some("refMake"),
+        Const::RefGet | Const::CellGet => Some("refGet"),
+        Const::RefSet | Const::CellSet => Some("refSet"),
         _ => None,
     }
 }
@@ -50,8 +50,8 @@ impl Cx<'_> {
         let cell = Type::Ref(Rc::new(t.clone()));
         let none = || Stage::Runtime(Row::none(), Row::none());
         let at = match c {
-            Const::RefMake => Type::fun(t.clone(), none(), cell),
-            Const::RefGet => Type::fun(cell, none(), t.clone()),
+            Const::RefMake | Const::CellMake => Type::fun(t.clone(), none(), cell),
+            Const::RefGet | Const::CellGet => Type::fun(cell, none(), t.clone()),
             _ => Type::fun(
                 cell,
                 Stage::Pure,

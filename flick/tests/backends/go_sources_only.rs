@@ -123,7 +123,7 @@ let tests = [Test.test \"score\" (fun () -> Test.equal 42 (score 20 20))]
     assert!(tested.status.success(), "lib test: {tested:?}");
 
     // Unsupported constructs in a library module still report FLICK-P012 at their span.
-    let bad_fl = "module Lib.Bad exposing (now)\n\nnow : Unit ->{} Float\nforeign now from global \"Date.now\"\n";
+    let bad_fl = "module Lib.Bad exposing (now)\n\nnow : Unit ->{IO} Float\nforeign now from global \"Date.now\"\n";
     fs::write(lib_root.join("src/Lib/Bad.fl"), bad_fl).expect("write bad module");
     let refused = flick_no_path(&lib_root, &["build", "--offline", "--diagnostics", "json"]);
     assert_eq!(refused.status.code(), Some(1), "{refused:?}");

@@ -154,7 +154,7 @@ fn abort_inside_a_scope_runs_its_finalizers_exactly_once() {
     ok(&mut engine, FACT);
     ok(
         &mut engine,
-        "guarded : Ref (List String) ->{} Int\nlet guarded l = scope {\n  Scope.add_finalizer (task { Ref.set l (Ref.get l ++ [\"finalized\"]) })\n  fact 3\n}",
+        "guarded : Ref (List String) ->{State} Int\nlet guarded l = scope {\n  Scope.add_finalizer (task { Ref.set l (Ref.get l ++ [\"finalized\"]) })\n  fact 3\n}",
     );
     ok(&mut engine, ":break fact");
     assert!(ok(&mut engine, "guarded log").contains("n = 3 : Int"));

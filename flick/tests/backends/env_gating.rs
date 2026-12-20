@@ -22,7 +22,7 @@ fn browser_build_prunes_dead_node_fs_helper_and_go_only_module() {
             (
                 "src/NodeFs.fl",
                 "@when \"js && node\"\nmodule NodeFs exposing (exists)\n\
-                 exists : String ->{} Bool\nforeign exists from \"node:fs\" \"existsSync\"\n  arity 1\n",
+                 exists : String ->{IO} Bool\nforeign exists from \"node:fs\" \"existsSync\"\n  arity 1\n",
             ),
             (
                 "src/GoOnly.fl",
@@ -33,7 +33,7 @@ fn browser_build_prunes_dead_node_fs_helper_and_go_only_module() {
                 "src/App.fl",
                 "module App exposing (main, dead_node)\n\
                  import GoOnly\nimport NodeFs\n\
-                 dead_node : String ->{} Bool\nlet dead_node path = NodeFs.exists path\n\
+                 dead_node : String ->{IO} Bool\nlet dead_node path = NodeFs.exists path\n\
                  main : Unit -> Unit\nlet main () = ()\n",
             ),
         ],

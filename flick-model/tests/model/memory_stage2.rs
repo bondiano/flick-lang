@@ -10,7 +10,7 @@ use flick_model::run;
 use flick_test_support::entries;
 use flick_vm::reference::{Error, Heap, ProgramOutcome, Value, execute_program};
 
-use crate::causes;
+use crate::{causes, fixture};
 
 fn compile_counted(text: &str, release: bool, entry: &Name) -> Program {
     let modules = run::compile_source(text).expect("source checks");
@@ -51,7 +51,7 @@ fn all_model_txt_cases_run_on_counted_path_in_both_profiles() {
         let path = root.join(format!("{case}.fl"));
         let expected = fs::read_to_string(root.join(format!("{case}.stdout")))
             .expect("independent corpus stdout");
-        let modules = run::compile(&path).expect("corpus compiles");
+        let modules = fixture::compile(&path).expect("corpus compiles");
         let main = run::main_of(&modules).expect("main export");
         for release in [false, true] {
             let counted = match run::counted_main(&modules, &main, release) {
@@ -100,7 +100,7 @@ fn newly_unlocked_stage2_corpus_and_rt_cases_match_stdout_with_zero_leaks() {
         let path = run_root.join(format!("{case}.fl"));
         let expected = fs::read_to_string(run_root.join(format!("{case}.stdout")))
             .expect("independent corpus stdout");
-        let modules = run::compile(&path).expect("corpus compiles");
+        let modules = fixture::compile(&path).expect("corpus compiles");
         let main = run::main_of(&modules).expect("main export");
         for release in [false, true] {
             let ran = run::run_main_counted(&modules, &main, 2_000_000, release)

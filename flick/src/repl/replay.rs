@@ -2,14 +2,14 @@
 //! project and checks each step's expectations (`#1533`).
 
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process::{self, ExitCode};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{env, fs};
 
 use super::config::ReplConfig;
 use super::transcript::{
-    ExpectKind, Input, ProjectFile, STASH_HEADER, Step, Transcript, parse_transcript,
+    ExpectKind, Input, Pins, ProjectFile, STASH_HEADER, Step, Transcript, parse_transcript,
 };
 use super::{
     DispatchOutcome, DispatchState, InterruptHandle, ReplEngine, SessionMode, dispatch_input,
@@ -19,11 +19,13 @@ use super::{
 const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Replays the transcript at `path`. Exits `0` when every step meets its
-/// expectations, `1` naming the first step that does not, and `2` when the
-/// transcript cannot be read or set up.
+/// expectations, `1` naming the first step that does not or pinned code
+/// that does not load, and `2` when the transcript cannot be read or set up.
+/// `open_engine` gets the transcript's pins, its store resolved against the
+/// transcript's directory.
 pub fn run_replay<E, WOut, WErr>(
     path: &Path,
-    open_engine: impl FnOnce() -> Result<E, ExitCode>,
+    open_engine: impl FnOnce(&Pins) -> Result<E, ExitCode>,
     stdout: &mut WOut,
     stderr: &mut WErr,
     interrupt: &InterruptHandle,
@@ -40,6 +42,12 @@ where
             return ExitCode::from(2);
         }
     };
+    let dir = path.parent().unwrap_or_else(|| Path::new(""));
+    let pins = Pins {
+        store: (transcript.pins.store.as_ref())
+            .map(|store| path::absolute(dir.join(store)).unwrap_or_else(|_| dir.join(store))),
+        ..transcript.pins.clone()
+    };
     let project = match ReplayProject::create(&transcript.files) {
         Ok(project) => project,
         Err(err) => {
@@ -47,10 +55,22 @@ where
             return ExitCode::from(2);
         }
     };
-    let mut engine = match open_engine() {
+    let mut engine = match open_engine(&pins) {
         Ok(engine) => engine,
         Err(code) => return code,
     };
+    if let Some(&(line, _)) = pins.codes.first()
+        && let Some((error, true)) = engine.take_startup_error()
+    {
+        let _ = writeln!(stderr, "{}", error.trim_end());
+        let _ = writeln!(
+            stderr,
+            "replay failed at {}:{line}: the pinned code did not load, so no step ran",
+            path.display()
+        );
+        let _ = engine.shutdown();
+        return ExitCode::from(1);
+    }
     let mut state = DispatchState::new(
         ReplConfig::default(),
         None,

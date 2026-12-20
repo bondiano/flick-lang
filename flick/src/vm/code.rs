@@ -15,8 +15,8 @@ use flick_backend::Verb;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::Namespace;
 use flick_core::ir::identity::{
-    ActionError, CodeGroup, CodeMemberId, CodeRef, DecodeLimits, ManifestExport, ProgramClosure,
-    ProgramManifest, SemanticRef, VerifiedObject, builtin_provenance,
+    ActionError, CodeGroup, CodeMemberId, CodeRef, ContentId, DecodeLimits, ManifestExport,
+    ProgramClosure, ProgramManifest, SemanticRef, VerifiedObject, builtin_provenance,
     canonical_export_with_provenance, code_text, parse_code,
 };
 use flick_core::ir::memory::Name;
@@ -39,20 +39,49 @@ pub(crate) struct Loaded {
     pub(crate) export: ExportedFunction,
 }
 
-fn failed(message: String) -> Diagnostic {
-    Diagnostic::new(codes::P012, Severity::Error, message)
+/// The checked image pinned code runs from, before any VM loads it.
+pub(crate) struct Resolved {
+    pub(crate) image: VmImage,
+    /// The address of the image's bytes, the same for every reference one
+    /// build pins.
+    pub(crate) image_id: ContentId,
+    /// The member as a global of the image.
+    pub(crate) entry: Name,
+    /// The modules of the project the program pins, not of its packages.
+    pub(crate) modules: Vec<String>,
+}
+
+pub(crate) fn failed(message: String) -> Diagnostic {
+    Diagnostic::new(codes::P071, Severity::Error, message)
 }
 
 /// Loads the member `code` names from the store at `dir` into a fresh VM
-/// under `sandbox`, after its group, the program recorded with its image
-/// and that program's whole closure resolve and the image's contract for
-/// it matches the one the program pins.
+/// under `sandbox`, once [`resolve`] accepts it.
 pub(crate) fn load(
     dir: &Path,
     code: CodeRef,
     release: bool,
     sandbox: SandboxConfig,
 ) -> Result<Loaded, Diagnostic> {
+    let Resolved { image, entry, .. } = resolve(dir, code, release)?;
+    let mut vm = EmbeddedVm::new(sandbox);
+    let loaded = vm
+        .load_image_for_entry(&image, &entry)
+        .and_then(|_| vm.lookup_export(&entry.module, &entry.name));
+    match loaded {
+        Ok(export) => Ok(Loaded { vm, export }),
+        Err(error) => Err(failed(format!(
+            "cannot load `{}.{}`: {error}",
+            entry.module, entry.name
+        ))),
+    }
+}
+
+/// The image the member `code` names runs from, after its group, the
+/// program recorded with its image and that program's whole closure
+/// resolve in the store at `dir` and the image's contract for the member
+/// matches the one the program pins.
+pub(crate) fn resolve(dir: &Path, code: CodeRef, release: bool) -> Result<Resolved, Diagnostic> {
     let store = remote::store(dir);
     let group = SemanticRef::from(code.group).to_string();
     let pin = "; pin it with `build --target vm --store`";
@@ -108,18 +137,47 @@ pub(crate) fn load(
                 code_text(code)
             ))
         })?;
+    let image_id = hit.outputs[IMAGE].id();
     let image = VmImage::decode(&output(IMAGE)?)
         .map_err(|error| failed(format!("code group {group}: invalid VM image: {error}")))?;
     check_contract(&closure, code, module, name, &image)?;
-    let mut vm = EmbeddedVm::new(sandbox);
-    let entry = Name::new(module, name);
-    let loaded = vm
-        .load_image_for_entry(&image, &entry)
-        .and_then(|_| vm.lookup_export(module, name));
-    match loaded {
-        Ok(export) => Ok(Loaded { vm, export }),
-        Err(error) => Err(failed(format!("cannot load `{module}.{name}`: {error}"))),
+    let modules = (closure.manifest.modules.iter())
+        .map(|(module, _)| module.clone())
+        .collect();
+    Ok(Resolved {
+        image,
+        image_id,
+        entry: Name::new(module, name),
+        modules,
+    })
+}
+
+/// The one image the references `codes` of one build run from, each
+/// checked as [`resolve`] checks it, with the global of each member.
+pub(crate) fn resolve_all(
+    dir: &Path,
+    codes: &[CodeRef],
+    release: bool,
+) -> Result<(Resolved, Vec<Name>), Diagnostic> {
+    let mut entries = Vec::with_capacity(codes.len());
+    let mut base: Option<Resolved> = None;
+    for &code in codes {
+        let resolved = resolve(dir, code, release)?;
+        entries.push(resolved.entry.clone());
+        match &base {
+            None => base = Some(resolved),
+            Some(first) if first.image_id != resolved.image_id => {
+                return Err(failed(format!(
+                    "code {} and code {} come from different builds; take every reference from one `build --target vm --store`",
+                    code_text(codes[0]),
+                    code_text(code)
+                )));
+            }
+            Some(_) => {}
+        }
     }
+    let base = base.ok_or_else(|| failed("no code reference to load".to_owned()))?;
+    Ok((base, entries))
 }
 
 /// Checks that the program pins `module.name` as the entry point `code`
@@ -182,7 +240,8 @@ fn check_contract(
 pub(crate) fn call(loaded: &mut Loaded, args: &[EmbedValue]) -> Result<CallOutcome, Diagnostic> {
     (loaded.vm.call(&loaded.export, args)).map_err(|error| {
         let Loaded { export, .. } = loaded;
-        failed(format!("`{}.{}`: {error}", export.module, export.name))
+        let message = format!("`{}.{}`: {error}", export.module, export.name);
+        Diagnostic::new(codes::P012, Severity::Error, message)
     })
 }
 
@@ -264,9 +323,10 @@ fn start(options: &RunArguments) -> Result<Loaded, Diagnostic> {
     let execution = super::resolve_execution(Verb::Run, options.vm_tier.as_deref(), flags, None)
         .map_err(first)?;
     if execution.explicit_tier && execution.tier != VmTier::Reference {
-        return Err(failed(
-            "`--code` runs on the Reference tier; `--program` runs a whole program on the Engine"
-                .to_owned(),
+        return Err(Diagnostic::new(
+            codes::P012,
+            Severity::Error,
+            "`--code` runs on the Reference tier; `--program` runs a whole program on the Engine",
         ));
     }
     let resolved = options::resolve(&descriptor(), Verb::Run, None, flags).map_err(first)?;

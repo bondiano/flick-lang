@@ -4,7 +4,7 @@ import Host
 import Platform
 import Ref
 
-count : Ref Int -> Int
+count : Ref Int ->{State} Int
 let count runs =
   Ref.set runs (Ref.get runs + 1)
   Ref.get runs
@@ -12,10 +12,10 @@ let count runs =
 twice : ~(Eff r e Int)^c ->{r; e} Int
 let twice job = await job + await job
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{Host.Console, State} Unit
 let main () =
   let runs = Ref.make 0
-  let counted : Eff none none Int = task { count runs }
+  let counted : Eff {State} none Int = task { count runs }
   Platform.stdout_line "before: \{Ref.get runs}"
   let first = await counted
   let second = await counted

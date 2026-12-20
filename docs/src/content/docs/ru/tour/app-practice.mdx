@@ -2,7 +2,7 @@
 title: "Практика: укажите сервис приложения"
 description: Укажите в сигнатуре функции сервис Shelf, который она использует.
 tableOfContents: false
-source_hash: 2846ecd62c2a4458
+source_hash: "39cc6a203a1c2fd5"
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -10,8 +10,8 @@ import TourLesson from "../../../../components/TourLesson.astro";
 <TourLesson locale="ru" id="app-practice">
 
 В последнем упражнении функция `pages_left` читает список книг через сервис
-`Shelf`. Этот сервис не указан в её сигнатуре `Unit ->{} Int`, поэтому
-компилятор сообщает `FLICK-E002`.
+`Shelf`. Её сигнатура `Unit -> Int` чистая и не указывает этот сервис, поэтому
+компилятор сообщает `FLICK-E001`.
 
 Добавьте `Shelf` в сигнатуру и нажмите **Проверить**. На этом тур
 закончен: полные правила приведены в [справочнике](../../reference/types/),
