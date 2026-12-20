@@ -8,7 +8,7 @@ module OwnedFieldLoansFail exposing (..)
 type alias Counter = { id : Int; mut count : Int }
 type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
 
-make_holder : Int ->{} Owned Holder
+make_holder : Int ->{Alloc} Owned Holder
 let make_holder n =
   let counter : Owned Counter = { id = n; count = 0 }
   { tag = n; seen = 0; inner = counter }
@@ -19,7 +19,7 @@ let bump view = view.seen = view.seen + 1
 local_counter : forall (s : Region). Int ->{mut s} Local s Counter
 let local_counter n = { id = n; count = 0 }
 
-names_view : Unit ->{} Int
+names_view : Unit ->{State} Int
 let names_view () =
   let h = make_holder 1
   let n = borrow_owned h (fun lo -> borrow_owned lo.inner (_.id + lo.tag))
@@ -27,7 +27,7 @@ let names_view () =
   n
 //~ FLICK-T119 @25:67-25:69 is frozen while a field of it is lent
 
-helper_on_view : Unit ->{} Int
+helper_on_view : Unit ->{State} Int
 let helper_on_view () =
   let h = make_holder 1
   let n =
@@ -41,7 +41,7 @@ let helper_on_view () =
   n
 //~ FLICK-T119 @36:14-36:16 is frozen while a field of it is lent
 
-lends_again : Unit ->{} Int
+lends_again : Unit ->{State} Int
 let lends_again () =
   let h = make_holder 1
   let n =
@@ -55,7 +55,7 @@ let lends_again () =
   n
 //~ FLICK-T119 @50:32-50:34 is frozen while a field of it is lent
 
-closure_steps : Unit ->{} Int
+closure_steps : Unit ->{State} Int
 let closure_steps () =
   let h = make_holder 1
   let n =
@@ -71,7 +71,7 @@ let closure_steps () =
   n
 //~ FLICK-T119 @66:9-66:16 the view is frozen until the callback returns
 
-field_view_out : Unit ->{} Int
+field_view_out : Unit ->{State} Int
 let field_view_out () =
   let h = make_holder 1
   let n =
@@ -86,7 +86,7 @@ let field_view_out () =
   n
 //~ FLICK-T118 @81:9-81:11 cannot outlive the callback it is lent to
 
-in_shared : Unit ->{} Int
+in_shared : Unit ->{State} Int
 let in_shared () =
   let h = make_holder 1
   let n = borrow_read h (borrow_owned _.inner .id)
@@ -94,7 +94,7 @@ let in_shared () =
   n
 //~ FLICK-T119 @92:26-92:46 cannot start inside the callback of a shared loan
 
-shared_writes : Unit ->{} Int
+shared_writes : Unit ->{State} Int
 let shared_writes () =
   let h = make_holder 1
   let n =
@@ -108,7 +108,7 @@ let shared_writes () =
   n
 //~ FLICK-T119 @103:9-103:24 may read the views around it, but not change them
 
-in_block : Unit ->{} Int
+in_block : Unit ->{State} Int
 let in_block () =
   let h = make_holder 1
   let n =
@@ -119,4 +119,4 @@ let in_block () =
     )
   ignore h
   n
-//~ FLICK-E001 @117:9-117:34 this is a runtime call
+//~ FLICK-E002 @117:9-117:34 does not allow service `State`

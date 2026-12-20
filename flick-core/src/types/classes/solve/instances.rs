@@ -145,11 +145,15 @@ impl Checker<'_> {
         // switch the chosen dictionary.
         if quant_matched.len() == 1 && !unknown {
             let (q, subst) = &quant_matched[0];
-            return self.by_quant_premises(q, subst, givens, chain);
+            let mut out = self.by_quant_premises(q, subst, givens, chain);
+            self.coerce_outcome(&q.head, subst, c, &mut out);
+            return out;
         }
         if inst_matched.len() == 1 && !unknown {
             let (instance, subst) = &inst_matched[0];
-            return self.by_context(instance, subst, givens, chain);
+            let mut out = self.by_context(instance, subst, givens, chain);
+            self.coerce_outcome(&instance.head, subst, c, &mut out);
+            return out;
         }
         if inst_matched.len() > 1 {
             if self.already_reported_overlap(&inst_matched) {

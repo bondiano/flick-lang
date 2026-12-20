@@ -426,7 +426,7 @@ import Counter
 pair_val : (String, String)
 let pair_val = Counter.pair
 
-check : Unit ->{} (Int, Int, Int, Int)
+check : Unit ->{State} (Int, Int, Int, Int)
 let check () =
   let (step, read) = Counter.make_counter ()
   let a = step ()
@@ -526,7 +526,7 @@ module Counter exposing (make_counter, add, add10, pair)
 
 import Ref
 
-make_counter : Unit ->{} (Unit ->{} Int, Unit ->{} Int)
+make_counter : Unit ->{Alloc} (Unit ->{State} Int, Unit ->{State} Int)
 let make_counter () =
   let counter = Ref.make 0
   let step () =

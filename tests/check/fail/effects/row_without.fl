@@ -42,11 +42,11 @@ later : Layer none none {Log} -> Eff s none Unit -> Unit ->{-Log | s} Unit
 let later layer t () = provide layer { await t }
 
 /// No row less `Log` is exactly a row that holds it.
-misaligned : Layer none none {Log} -> (Unit ->{Log} Unit) ->{} Bool
+misaligned : Layer none none {Log} -> (Unit ->{Log} Unit) ->{Alloc} Bool
 let misaligned layer logged = Ref.same (Ref.make (later layer (idle ()))) (Ref.make logged)
 
 /// What is asked of an unknown row less `Log` cannot be `Log`.
-shrunk : Layer none none {Log} -> (Unit ->{Log} Unit) ->{} Unit
+shrunk : Layer none none {Log} -> (Unit ->{Log} Unit) ->{State} Unit
 let shrunk layer logged =
   let cell = Ref.make (later layer (idle ()))
   Ref.set cell logged

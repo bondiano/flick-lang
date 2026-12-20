@@ -182,7 +182,13 @@ const command = (spec: Spec, fromHost = false): Command.Command.Any => {
   };
   const handler = spec.handler;
   if (handler === null) return finish(Command.make(spec.name, config));
-  return finish(Command.make(spec.name, config, (options) => asCalled(traced(spec.name, handler(options)), fromHost)));
+  return finish(
+    Command.make(spec.name, config, (options) => {
+      const out: unknown = handler(options);
+      const eff = Effect.isEffect(out) ? out : Effect.succeed(out);
+      return asCalled(traced(spec.name, eff), fromHost);
+    }),
+  );
 };
 
 /** What went wrong: Effect asks for the help of a command with the errors that caused it. */

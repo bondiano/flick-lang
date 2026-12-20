@@ -44,40 +44,40 @@ fail_param : Bool ->{; Tagged Int, Rejected Int} Int
 let fail_param b = if b then Fail.fail (Tagged 1) else Fail.fail (Rejected 2)
 
 // 1. Removes all three error labels in `try ... with` and `catch`.
-remove_three_try : Int ->{} Option Int
+remove_three_try : Int -> Option Int
 let remove_three_try n =
   try Some (fail_three n) with
   | NotFound _ | Unauthorized _ | Timeout -> None
 
-remove_three_catch : Int ->{} Option Int
+remove_three_catch : Int -> Option Int
 let remove_three_catch n =
   Some (fail_three n) catch
   | NotFound _ | Unauthorized _ | Timeout -> None
 
 // 2. Shared payload binder across four distinct error types.
-shared_payload_try : Int ->{} Result String String
+shared_payload_try : Int -> Result String String
 let shared_payload_try n =
   try Ok (fail_four n) with
   | Unprocessable p | Unauthorized p | Forbidden p | NotFound p -> Err p
 
-shared_payload_catch : Int ->{} Result String String
+shared_payload_catch : Int -> Result String String
 let shared_payload_catch n =
   Ok (fail_four n) catch
   | Unprocessable p | Unauthorized p | Forbidden p | NotFound p -> Err p
 
 // 3. Mixing shorthand and `Fail.fail` forms in `try ... with`.
-mixed_fail_form : Int ->{} String
+mixed_fail_form : Int -> String
 let mixed_fail_form n =
   try fail_four n with
   | Unprocessable p | Fail.fail (Unauthorized p) | Forbidden p | Fail.fail (NotFound p) -> p
 
-outer_fail_or : Int ->{} String
+outer_fail_or : Int -> String
 let outer_fail_or n =
   try fail_four n with
   | Fail.fail (Unprocessable p | Unauthorized p | Forbidden p | NotFound p) -> p
 
 // 4. Exhaustive payload split on one error alongside another error in the same arm.
-exhaustive_split_in_arm : Bool ->{} Int
+exhaustive_split_in_arm : Bool -> Int
 let exhaustive_split_in_arm b =
   try fail_flag_or_timeout b with
   | Flag true | Flag false | Timeout -> 0
@@ -101,7 +101,7 @@ let open_tail run =
   | NotFound _ | Unauthorized _ -> 0
 
 // 8. Parameterized error types with unified shared payload.
-parameterized_shared : Bool ->{} Int
+parameterized_shared : Bool -> Int
 let parameterized_shared b =
   fail_param b catch
   | Tagged x | Rejected x -> x

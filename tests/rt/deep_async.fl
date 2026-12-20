@@ -11,7 +11,7 @@ import Ref
 depth : Int
 let depth = 1000000
 
-count_down : Ref Int -> Int ->{Async} Unit
+count_down : Ref Int -> Int ->{State, Async} Unit
 let rec count_down cell n =
   if n == 0 then
     ()
@@ -20,7 +20,7 @@ let rec count_down cell n =
     count_down cell (n - 1)
 
 rec {
-  even : Ref Int -> Int ->{Async} Int
+  even : Ref Int -> Int ->{State, Async} Int
   let even cell n =
     if n == 0 then
       Ref.get cell
@@ -28,7 +28,7 @@ rec {
       Ref.set cell (Ref.get cell + 1)
       odd cell (n - 1)
 
-  odd : Ref Int -> Int ->{Async} Int
+  odd : Ref Int -> Int ->{State, Async} Int
   let odd cell n = if n == 0 then Ref.get cell else even cell (n - 1)
 }
 
@@ -40,7 +40,7 @@ let rec each f n =
     f n
     each f (n - 1)
 
-yielding : Ref Int -> Int ->{Async} Unit
+yielding : Ref Int -> Int ->{State, Async} Unit
 let rec yielding cell n =
   if n == 0 then
     ()
@@ -48,7 +48,7 @@ let rec yielding cell n =
     if n % 100000 == 0 then Effect.yield_now () else Ref.set cell (Ref.get cell + 1)
     yielding cell (n - 1)
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let cell = Ref.make 0
   count_down cell depth

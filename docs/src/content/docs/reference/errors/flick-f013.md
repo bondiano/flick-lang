@@ -20,7 +20,7 @@ adapter:
 ```flick
 type Handle
 
-use_handle : Handle -> Int ->{} Unit
+use_handle : Handle -> Int ->{IO} Unit
 foreign use_handle from "./native.js" "useHandle"
   arity 2
 ```

@@ -23,7 +23,11 @@ pub enum MainKind {
 }
 
 fn is_runner_service(elem: &Elem) -> bool {
-    lang::label(Lang::Async) == elem.name() || elem.name().is_some_and(lang::is_host_service)
+    lang::label(Lang::AllocEffect) == elem.name()
+        || lang::label(Lang::StateEffect) == elem.name()
+        || lang::label(Lang::IoEffect) == elem.name()
+        || lang::label(Lang::Async) == elem.name()
+        || elem.name().is_some_and(lang::is_host_service)
 }
 
 /// The `Host` services the row of `main : t` names, in order: those a

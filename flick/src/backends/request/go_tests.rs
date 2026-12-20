@@ -36,7 +36,7 @@ fn go_descriptor() -> Descriptor {
             version: "0.4.0".into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.29.0", "0.30.0"),
+        ir: range("0.30.0", "0.31.0"),
         language: range("0.4.0", "0.5.0"),
         runtime_abis: vec![NamedRange {
             name: "flickrt".into(),

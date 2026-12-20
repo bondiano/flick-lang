@@ -34,5 +34,5 @@ foreign pure layer from "flick:ErrorReporter" "flickLayer"
   retention owner
 
 /// Reports `failure` to the reporters installed.
-report : Failure e ->{} Unit
+report : Failure e ->{IO} Unit
 foreign effect report from "flick:ErrorReporter" "flickReport"

@@ -55,7 +55,7 @@ rec {
     Log.write (show n)
     if n == 0 then false else pure_even (n - 1)
 }
-//~ FLICK-E001 @52:46-52:61 this is a runtime call, but `pure_even` is pure
+//~ FLICK-E001 @52:46-52:61 this expression requires service `Log`, but `pure_even` is pure
 
 let unresolved = Ref.make []
 //~ FLICK-E001 @60:18-60:29

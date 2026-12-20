@@ -34,7 +34,13 @@ impl Checker<'_> {
         });
         match word.map(|w| w.text(self.text)) {
             Some("pure") => return ForeignMode::Pure,
-            Some("effect") => return ForeignMode::Effect,
+            Some("effect") => {
+                if effects.is_none() {
+                    let message = "a `foreign effect` runs in the runtime, so its signature needs an effect row such as `->{IO}`, `->{State}`, or `->{Alloc}`: write `foreign pure` for a pure function";
+                    self.error(codes::F001, self.span(decl), message.to_owned());
+                }
+                return ForeignMode::Effect;
+            }
             Some(old @ ("sync" | "async")) => {
                 let (word, name) = (word.expect("the word"), name.expect("the name"));
                 // the word goes, and a promise's row gets the `Async` it says
@@ -43,7 +49,9 @@ impl Checker<'_> {
                     replacement: String::new(),
                 }];
                 if old == "async" && !has_async {
-                    let adding = effects.and_then(|e| e.written.adding("Async", self.text));
+                    let adding = effects
+                        .and_then(|e| e.written.adding("Async", self.text))
+                        .or_else(|| self.signature_final_arrow_edit(self.span(decl), "Async"));
                     edits.extend(adding.map(|(span, replacement)| Edit { span, replacement }));
                 }
                 let message = format!(
@@ -52,6 +60,11 @@ impl Checker<'_> {
                 let d = Diagnostic::error(codes::F001, message, self.span(decl));
                 self.diagnostics
                     .push(d.with_safe_fix(|| (format!("remove `{old}`"), edits)));
+                return if old == "async" || has_async {
+                    ForeignMode::Async
+                } else {
+                    ForeignMode::Sync
+                };
             }
             _ => {}
         }
@@ -61,7 +74,7 @@ impl Checker<'_> {
             }
             Some(_) => ForeignMode::Sync,
             None => {
-                let message = "a `foreign` without a mode calls the host in the runtime, so its signature needs `->{…}`: write `foreign pure` for a function of its arguments alone";
+                let message = "a `foreign` without a mode calls the host in the runtime, so its signature needs an effect row such as `->{IO}`, `->{State}`, or `->{Alloc}`: write `foreign pure` for a pure function";
                 let d = Diagnostic::error(codes::F001, message, self.span(decl));
                 let edits = name
                     .map(|n| Edit {

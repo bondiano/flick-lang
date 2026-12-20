@@ -81,8 +81,10 @@ impl Checker<'_> {
         // a call lifted or converted to the type its `fun` has is not that type
         let retyped = [f.body.range(), call.range()].iter().any(|at| {
             self.typing.lifts.contains_key(at)
+                || self.typing.data_lifts.contains_key(at)
                 || self.typing.coercions.contains_key(at)
                 || self.typing.hole_body_lifts.contains_key(at)
+                || self.typing.hole_body_data_lifts.contains_key(at)
                 || self.typing.hole_body_coercions.contains_key(at)
         });
         let owned = if f.declaration {
@@ -122,7 +124,9 @@ impl Checker<'_> {
     pub(super) fn identity_form(&self, f: &Function) -> Option<(String, Family)> {
         let body = unparen(f.body);
         let lifted = |at: &(u32, u32)| {
-            self.typing.lifts.contains_key(at) || self.typing.coercions.contains_key(at)
+            self.typing.lifts.contains_key(at)
+                || self.typing.data_lifts.contains_key(at)
+                || self.typing.coercions.contains_key(at)
         };
         let alone = f.uses == [vec![body.range()]];
         let typed = !f.declaration || self.signed_alike(body);

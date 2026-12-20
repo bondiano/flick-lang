@@ -10,7 +10,7 @@ import Host
 type Container
 
 /// The element with this id in the document.
-container : String ->{} Option Container
+container : String ->{IO} Option Container
 foreign container from "flick:ui" "uiContainer"
   arity 1
   nullable
@@ -27,7 +27,7 @@ foreign container from "flick:ui" "uiContainer"
 mount :
   Container ->
   (Failure none ->{r} Unit)^c ->
-  Ui^c ->{Async, Atom.Registry, Atom.Write, ...Host.BrowserLive | r}
+  Ui^c ->{IO, Async, Atom.Registry, Atom.Write, ...Host.BrowserLive | r}
   Never
 foreign effect mount from "flick:ui" "uiMount"
   retention call

@@ -30,26 +30,26 @@ unexpected : Failure e ->{Host.Console} Unit
 let unexpected failure = Platform.stdout_line "unexpected failure"
 
 /// How awaiting `d` ends.
-outcome : Deferred.Deferred {Boom} Float ->{Async} String
+outcome : Deferred.Deferred {Boom} Float ->{State, Async} String
 let outcome d =
   try "ok " ++ show (Deferred.await_ d) with
   | Boom n -> "boom " ++ show n
 
 /// How the task `Deferred.poll` gives ends.
-outcome_of : Eff none {Boom} Float ->{} String
+outcome_of : Eff r {Boom} Float ->{r} String
 let outcome_of t =
   try show (await t) with
   | Boom n -> "boom " ++ show n
 
 /// A fresh deferred completed by `complete`, and how awaiting it ends.
-completed : (Deferred.Deferred {Boom} Float ->{} Bool) ->{Async} String
+completed : (Deferred.Deferred {Boom} Float ->{State} Bool) ->{State, Async} String
 let completed complete =
   let d : Deferred.Deferred {Boom} Float = Deferred.make ()
   let first = complete d
   let again = Deferred.succeed 0 d
   show (first, again) ++ " " ++ outcome d
 
-deferreds : Unit ->{Host.Console, Async} Unit
+deferreds : Unit ->{State, Host.Console, Async} Unit
 let deferreds () =
   Platform.stdout_line ("succeed: " ++ completed (Deferred.succeed 1))
   Platform.stdout_line ("fail: " ++ completed (Deferred.fail (Boom 2)))
@@ -110,11 +110,11 @@ let deferreds () =
   }
   Platform.stdout_line waited
 
-latches : Unit ->{Host.Console, Async} Unit
+latches : Unit ->{State, Host.Console, Async} Unit
 let latches () =
   let latch = Latch.make false
   let log = Ref.make []
-  note : String ->{} Unit
+  note : String ->{State} Unit
   let note s = Ref.update log (++ [s])
   scope s {
     let child =
@@ -141,7 +141,7 @@ let latches () =
   }
   Platform.stdout_line ("latch: " ++ show (Ref.get log))
 
-semaphores : Unit ->{Host.Console, Async} Unit
+semaphores : Unit ->{State, Host.Console, Async} Unit
 let semaphores () =
   let sem = Semaphore.make 2
   let running = Ref.make 0
@@ -173,7 +173,7 @@ let semaphores () =
 capacity_of : PartitionedSemaphore.PartitionedSemaphore k -> Int
 let capacity_of = PartitionedSemaphore.capacity
 
-partitions : Unit ->{Host.Console, Async} Unit
+partitions : Unit ->{State, Host.Console, Async} Unit
 let partitions () =
   let sem : PartitionedSemaphore.Partitioned String = PartitionedSemaphore.make { permits = 2 }
   let total = capacity_of sem
@@ -186,7 +186,7 @@ let partitions () =
   let one = PartitionedSemaphore.with_permit sem "c" (task { PartitionedSemaphore.available sem })
   Platform.stdout_line ("partitioned: " ++ show (total, before, none_left, back, keyed, one))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   deferreds ()
   latches ()

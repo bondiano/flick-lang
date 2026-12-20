@@ -6,6 +6,9 @@ impl Checker<'_> {
         let ty = expected.cloned().unwrap_or_else(|| self.fresh());
         let arms: Vec<&Node> = node.nodes().filter(|n| n.kind == K::MatchArm).collect();
         let span = self.keyword_span(node, K::CatchKw);
+        if self.cx.stage.pure.is_some() {
+            self.cx.stage.storage.at_once = true;
+        }
         let raised = self.store.fresh_error_row();
         let mut stage = self.cx.stage.clone();
         (
@@ -15,8 +18,13 @@ impl Checker<'_> {
             stage.returns,
         ) = (raised.clone(), None, false, None);
         let outer = mem::replace(&mut self.cx.stage, stage);
+        let perf_mark = self.cx.performed.len();
         if let Some(body) = node.nodes().next() {
             self.check(body, &ty);
+        }
+        let body_performed = self.cx.performed.split_off(perf_mark);
+        for (svcs, _) in body_performed {
+            self.cx.performed.push((svcs, Type::empty_row()));
         }
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.stage.runtime |= inner.runtime;
@@ -31,7 +39,10 @@ impl Checker<'_> {
         }
         self.cx.catch_arm -= 1;
         self.cx.stage.returns = returns;
-        if !errors.all && self.cx.stage.pure.is_none() {
+        if !errors.all {
+            let handled_err: Vec<Elem> = errors.handled.iter().map(|(l, _)| l.clone()).collect();
+            let residual_err = without(raised.clone(), &handled_err);
+            self.cx.performed.push((Type::empty_row(), residual_err));
             self.unhandled_errors(&raised, errors.handled, span);
         }
         ty

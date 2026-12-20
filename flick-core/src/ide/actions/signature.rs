@@ -2,7 +2,7 @@
 
 use super::super::{Ide, tree};
 use super::{Action, edit, indent_at, line_start};
-use crate::diagnostics::codes;
+use crate::diagnostics::{Severity, codes};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -150,9 +150,14 @@ impl Ide<'_> {
                 d.code == codes::T004
                     && d.span
                         .is_some_and(|s| s.file == file && (s.start, s.end) == decl.range())
-                    && d.fixes.iter().any(|f| !f.edits.is_empty())
             });
-        if offset > eq.start || covered_by_t004 || decl.has_token(K::ElseKw) {
+        let (decl_start, decl_end) = decl.range();
+        let has_body_error = self.analysis.diagnostics.iter().any(|d| {
+            d.severity == Severity::Error
+                && d.span
+                    .is_some_and(|s| s.file == file && s.start < decl_end && s.end > decl_start)
+        });
+        if offset > eq.start || covered_by_t004 || has_body_error || decl.has_token(K::ElseKw) {
             return None;
         }
         let pattern = decl.nodes().find(|n| n.kind == K::VarPat)?;

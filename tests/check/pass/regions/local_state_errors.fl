@@ -7,7 +7,7 @@ type error Empty = Empty
 type alias Counter = { mut value : Int }
 
 service Probe =
-  note : Int ->{} Unit
+  note : Int -> Unit
 
 counter : Int ->{mut s} Local s Counter
 let counter n = { value = n }

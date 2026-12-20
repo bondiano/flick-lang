@@ -110,7 +110,7 @@ import Platform
 import Queue
 
 {NOTE}
-main : Unit ->{{Host.Arguments, Host.Console, Async; AppError}} Unit
+main : Unit ->{{Host.Arguments, Host.Console, Async, State; AppError}} Unit
 let main () =
   let z = List.length (Platform.args ())
 

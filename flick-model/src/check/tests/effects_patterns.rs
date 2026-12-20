@@ -4,7 +4,7 @@
 fn pure_stage() {
     let make = Term::lam("x", konst(Const::RefMake, vec![var("x")]));
     let to = |s| mono(Type::fun(ty("Int"), s, Type::Ref(Rc::new(ty("Int")))));
-    assert!(check(&make, &to(rt())).is_ok());
+    assert!(check(&make, &to(Stage::Runtime(Row::alloc(), Row::none()))).is_ok());
     rejected_by(check(&make, &to(Stage::Pure)), "⊑");
     rejected_by(
         check(
@@ -15,14 +15,15 @@ fn pure_stage() {
     );
 }
 
-/// ≤-Fun: a pure function is lifted where a runtime one is expected, not
+/// ≤-Fun: a pure function is lifted where an effectful one is expected, not
 /// the other way round.
 #[test]
 fn sub_lifts_a_pure_function() {
+    let state = Stage::Runtime(Row::state(), Row::none());
     let call = |f: Term, s: Stage| {
         let g = mono(Type::fun(
             Type::fun(ty("Int"), s, ty("Int")),
-            rt(),
+            state.clone(),
             ty("Int"),
         ));
         let_(
@@ -36,7 +37,7 @@ fn sub_lifts_a_pure_function() {
             ),
         )
     };
-    assert!(infer(&call(Term::lam("x", var("x")), rt())).is_ok());
+    assert!(infer(&call(Term::lam("x", var("x")), state.clone())).is_ok());
     let runtime = Term::lam(
         "x",
         konst(Const::RefGet, vec![konst(Const::RefMake, vec![var("x")])]),
@@ -221,7 +222,7 @@ fn or_pattern_alternatives_are_equal() {
     assert!(infer(&match_(Term::bool(true), vec![arm(bools, int(1))])).is_ok());
     rejected_by(
         infer(&run(Pat::Or(Rc::from([alt("Loud"), alt("Quiet")])))),
-        "≡",
+        "⊆",
     );
 }
 

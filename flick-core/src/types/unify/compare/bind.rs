@@ -109,4 +109,47 @@ impl Checker<'_> {
         self.store.set(m, solution);
         Ok(())
     }
+
+    /// One type constructor applied to arguments that unify: equal without
+    /// expanding an alias, which a self-referencing opaque type needs.
+    pub(super) fn same_application(&mut self, a: &Type, b: &Type) -> bool {
+        let (a, b) = (self.store.resolve(a), self.store.resolve(b));
+        let ((h1, args1), (h2, args2)) = (a.spine(), b.spine());
+        if !matches!(h1, Type::Con { .. }) || h1 != h2 || args1.len() != args2.len() {
+            return false;
+        }
+        self.inference_trial(|this| {
+            args1
+                .iter()
+                .zip(&args2)
+                .try_for_each(|(x, y)| this.unify(x, y))
+        })
+        .is_ok()
+    }
+
+    /// Whether `t` is a qualifier on the meta `m` itself.
+    fn qualifies_meta(&self, t: &Type, m: u32) -> bool {
+        self.store
+            .resolve(&self.capture_identity(t))
+            .inference_meta_root()
+            == Some(m)
+    }
+
+    fn project_service_impl_in(&self, ambient: &Type, row: &Type) -> Option<Type> {
+        let norm = self.store.normalize(row);
+        if !norm.tails.is_empty() || norm.entries.len() != 1 {
+            return None;
+        }
+        let (_, service) = norm.entries.into_iter().next()?;
+        let (s_head, s_args) = service.spine();
+        let Type::Con { module, name } = s_head else {
+            return None;
+        };
+        if sealed::is_empty_effect_row(&self.store, ambient) {
+            let implementation = Type::con(module, &format!("{name}.Impl"));
+            return Some(Type::apps(implementation, s_args.into_iter().cloned()));
+        }
+        let def = self.env.type_def(module, name)?;
+        services::impl_fields_in(def, &s_args, ambient)
+    }
 }

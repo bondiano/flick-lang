@@ -206,7 +206,7 @@ fn original_foreign_projected_growing_task_can_be_awaited_at_source() {
 
 #[test]
 fn original_foreign_projected_growing_task_can_cross_an_abstract_argument() {
-    let text = "module Test exposing (main)\ntype alias Reveal a = Errors {a | none}\nopaque type alias Repeat a s = Eff {Scope s} none (Reveal (Repeat (List a) s))\nmake : Fiber.Owner s -> Repeat Int s\nforeign pure make from \"./owner.mjs\" \"make\"\n  retention call\ndrain : a ->{} Unit\nforeign effect drain from \"./owner.mjs\" \"drain\"\n  retention call\nmain : Unit ->{} Unit\nlet main () = scope outer {\n  drain (make outer)\n}\n";
+    let text = "module Test exposing (main)\ntype alias Reveal a = Errors {a | none}\nopaque type alias Repeat a s = Eff {Scope s} none (Reveal (Repeat (List a) s))\nmake : Fiber.Owner s -> Repeat Int s\nforeign pure make from \"./owner.mjs\" \"make\"\n  retention call\ndrain : a ->{IO} Unit\nforeign effect drain from \"./owner.mjs\" \"drain\"\n  retention call\nmain : Unit ->{IO} Unit\nlet main () = scope outer {\n  drain (make outer)\n}\n";
     lower_text("Test", text).unwrap_or_else(|diagnostics| panic!("{diagnostics:?}"));
 }
 
@@ -230,7 +230,7 @@ fn transparent_polymorphic_task_results_still_require_an_explicit_signature() {
 
 #[test]
 fn projected_recursive_alias_comparison_keeps_nominal_arguments_invariant() {
-    let text = "module Test exposing (main)\ntype alias Reveal a = Errors {a | none}\nopaque type alias Repeat a s = Eff {Scope s} none (Reveal (Repeat (List a) s))\nmake : Fiber.Owner s -> Repeat Int s\nforeign pure make from \"./owner.mjs\" \"make\"\n  retention call\nconsume : Repeat String s ->{} Unit\nforeign effect consume from \"./owner.mjs\" \"consume\"\n  retention call\nmain : Unit ->{} Unit\nlet main () = scope s { consume (make s) }\n";
+    let text = "module Test exposing (main)\ntype alias Reveal a = Errors {a | none}\nopaque type alias Repeat a s = Eff {Scope s} none (Reveal (Repeat (List a) s))\nmake : Fiber.Owner s -> Repeat Int s\nforeign pure make from \"./owner.mjs\" \"make\"\n  retention call\nconsume : Repeat String s ->{IO} Unit\nforeign effect consume from \"./owner.mjs\" \"consume\"\n  retention call\nmain : Unit ->{IO} Unit\nlet main () = scope s { consume (make s) }\n";
     let diagnostics = lower_text("Test", text).expect_err("recursive aliases keep their arguments");
     assert!(
         diagnostics

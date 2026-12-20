@@ -56,6 +56,9 @@ impl Checker<'_> {
         self.recursive_value(decl, parts, name);
         self.store.level += 1;
         let saved = mem::take(&mut self.cx.runtime);
+        let perf_mark = self.cx.performed.len();
+        let outer_at_once = mem::take(&mut self.cx.stage.storage.at_once);
+        let outer_pending_at_once = mem::take(&mut self.cx.stage.storage.pending_at_once);
         let signed = mem::take(&mut self.gadt.signed);
         let errors = self.diagnostics.len();
         let mut redundant = None;
@@ -75,9 +78,27 @@ impl Checker<'_> {
             }
             (true, None) => parts.body.map_or(Type::Error, |b| self.infer(b)),
         };
-        let runtime = mem::replace(&mut self.cx.runtime, saved);
+        if parts.params.is_empty() && self.cx.stage.pure.is_some() {
+            if self.cx.stage.storage.at_once {
+                self.typing.storage_at_once.insert(decl.range());
+            } else if !self.cx.stage.storage.pending_at_once.is_empty() {
+                let pending = mem::take(&mut self.cx.stage.storage.pending_at_once);
+                self.typing
+                    .pending_widened_at_once
+                    .push((decl.range(), pending));
+            }
+        }
+        self.cx.stage.storage.at_once = outer_at_once;
+        self.cx.stage.storage.pending_at_once = outer_pending_at_once;
+        let raw_runtime = mem::replace(&mut self.cx.runtime, saved);
+        let performed = self.cx.performed.split_off(perf_mark);
+        let runtime = self.has_impure_effects(&performed);
         self.gadt.signed = signed;
         self.store.level -= 1;
+        if parts.params.is_empty() && self.store.level > 0 {
+            self.cx.runtime |= raw_runtime;
+            self.cx.performed.extend(performed);
+        }
         UnsignedBody {
             ty,
             runtime,

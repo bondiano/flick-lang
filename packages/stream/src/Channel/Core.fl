@@ -184,7 +184,7 @@ foreign pure callback_array from "flick:Channel" "flickCallbackArray"
   arity 2
 
 /// Acquires a value and emits it; `release` runs when the channel ends.
-acquire_release : (a ->{} x) -> Eff r e a -> Channel {Async | r} e i a Unit ie id
+acquire_release : (a ->{r2} x) -> Eff r e a -> Channel {Async | r + r2} e i a Unit ie id
 foreign pure acquire_release from "flick:Channel" "flickAcquireRelease"
   arity 1
 
@@ -193,8 +193,8 @@ foreign pure acquire_release from "flick:Channel" "flickAcquireRelease"
 acquire_use_release :
   Eff r e a ->
   (a -> Channel r2 e2 i o d ie id) ->
-  (a -> Exit e2 d ->{} x) ->
-  Channel (r + r2) (e + e2) i o d ie id
+  (a -> Exit e2 d ->{r3} x) ->
+  Channel (r + r2 + r3) (e + e2) i o d ie id
 foreign pure acquire_use_release from "flick:Channel" "flickAcquireUseRelease"
   arity 3
 

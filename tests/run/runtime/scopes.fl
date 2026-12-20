@@ -8,7 +8,7 @@ module App.Main exposing (main)
 import Host
 import Platform
 
-open_raw : String ->{} String
+open_raw : String ->{IO} String
 foreign effect open_raw from "./resources.mjs" "open"
 
 slow_write : String -> Float ->{Async} Unit
@@ -20,12 +20,12 @@ foreign held_write from "./calls.mjs" "heldWrite"
 under_way : String ->{Async} Unit
 foreign under_way from "./calls.mjs" "underWay"
 
-release_write : String ->{} Unit
+release_write : String ->{IO} Unit
 foreign release_write from "./calls.mjs" "releaseWrite"
 
 type error Oops = Oops String
 
-report : Failure {Oops} ->{Host.Console} Unit
+report : Failure {Oops} ->{IO, Host.Console} Unit
 let report failure =
   Platform.stdout_line "supervisor saw a failure"
   release_write "log"
@@ -38,7 +38,7 @@ let worker () =
   held_write "log"
   Fail.fail (Oops "late")
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   scope owner {
     let first = open_raw "first"

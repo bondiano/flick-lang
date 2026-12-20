@@ -48,7 +48,7 @@ fn promise_facade_sanitizes_and_deduplicates_named_parameters() {
         "\
 module App.Shapes exposing (..)
 
-run : (options : Int) -> (options : String) -> (default : Bool) ->{} Unit
+run : (options : Int) -> (options : String) -> (default : Bool) ->{IO} Unit
 let run _ _ _ = ()
 ",
     );

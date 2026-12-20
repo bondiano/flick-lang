@@ -75,7 +75,7 @@ foreign effect with_span from "flick:Tracer" "flickWithSpan"
   retention call
 
 /// The span the current task runs in.
-parent_span : Unit ->{} Option Span
+parent_span : Unit ->{IO} Option Span
 foreign effect parent_span from "flick:Tracer" "flickParentSpan"
   arity 0
 
@@ -112,11 +112,11 @@ links : Span -> List SpanLink
 foreign pure links from "flick:Tracer" "flickLinks"
 
 /// Whether the span still runs; it changes when it ends.
-status : Span ->{} SpanStatus
+status : Span ->{IO} SpanStatus
 foreign status from "flick:Tracer" "flickStatus"
 
 /// The attributes of the span so far, as text.
-attributes : Span ->{} List (String, String)
+attributes : Span ->{IO} List (String, String)
 foreign attributes from "flick:Tracer" "flickAttributes"
 
 /// The native tracer, which keeps spans in memory only.

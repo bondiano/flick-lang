@@ -34,9 +34,11 @@ struct LocalCxMark {
     hole_locals: usize,
     tyvars: usize,
     runtime: bool,
+    performed: usize,
     stage: effects::Stage,
     subrows: usize,
     widened_rows: usize,
+    forced_runtime: usize,
     operators: usize,
     trusted: bool,
     assumed_pure: usize,
@@ -95,9 +97,11 @@ impl Checker<'_> {
                 hole_locals: self.cx.hole_locals.len(),
                 tyvars: self.cx.tyvars.len(),
                 runtime: self.cx.runtime,
+                performed: self.cx.performed.len(),
                 stage: self.cx.stage.clone(),
                 subrows: self.cx.subrows.len(),
                 widened_rows: self.cx.widened_rows.len(),
+                forced_runtime: self.cx.forced_runtime.len(),
                 operators: self.cx.operators.len(),
                 trusted: self.cx.trusted,
                 assumed_pure: self.cx.assumed_pure.len(),
@@ -156,9 +160,11 @@ impl Checker<'_> {
             self.cx.hole_locals.truncate(cx.hole_locals);
             self.cx.tyvars.truncate(cx.tyvars);
             self.cx.runtime = cx.runtime;
+            self.cx.performed.truncate(cx.performed);
             self.cx.stage = cx.stage;
             self.cx.subrows.truncate(cx.subrows);
             self.cx.widened_rows.truncate(cx.widened_rows);
+            self.cx.forced_runtime.truncate(cx.forced_runtime);
             self.cx.operators.truncate(cx.operators);
             self.cx.trusted = cx.trusted;
             self.cx.assumed_pure.truncate(cx.assumed_pure);

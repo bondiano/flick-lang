@@ -214,7 +214,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
 
 import PubSub
 import Stream
-main : Unit ->{} List Int
+main : Unit ->{Alloc} List Int
 let main () =
   let hub : PubSub.PubSub Int = PubSub.unbounded { replay = None }
   Stream.run_collect (Stream.take 1 (Stream.from_pubsub hub))

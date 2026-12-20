@@ -7,8 +7,8 @@ import Host
 import Platform
 
 service Tag =
-  primary : String ->{} String
-  secondary : String ->{} String
+  primary : String -> String
+  secondary : String -> String
 
 provided_impl : Tag.Impl
 let provided_impl = {

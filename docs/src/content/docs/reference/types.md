@@ -116,10 +116,12 @@ let swap (a, b) = (b, a)
 
 ## Functions and higher rank
 
-`a -> b`, `a ->{r; e} b` and `a ->{} b` are three different types; an empty
-row never makes a runtime arrow pure (see [Values of computations and their execution](../../spec/02-computations/)). A lambda takes each arrow of the
-type it is checked against. Which rows a body's calls need, and where a
-runtime call may run at all, is the subject of [effects.md](../effects/).
+`a -> b` and `a ->{} b` (`a ->{none; none} b`) are the same pure function type
+(`flick fmt` canonicalizes empty rows to `a -> b`), while `a ->{r; e} b` with
+any non-empty service or error row (including the sealed built-in hierarchy
+`Alloc ⊆ State ⊆ IO`) is an effectful arrow (see [Values of computations and their execution](../../spec/02-computations/)). A lambda takes each arrow of the
+type it is checked against. Which rows a body's calls need, and where an
+effectful call may run at all, is the subject of [effects.md](../effects/).
 
 Any arrow parameter may carry an optional documentation name: `(needle : String) -> (haystack : String) -> Bool`, `~(action : Eff r e a) -> R`, or `erased (proof : Eq a b) -> a -> b`. Parameter names are purely documentary — `(needle : String) -> Bool` and `String -> Bool` are identical types for type checking, unification, canonical identity, and `.iface` fingerprints — and are surfaced in editor hover, signature help, and generated TypeScript `.d.ts` declarations. A named parameter `(name : T)` outside the left-hand side of a function arrow is `FLICK-T002`.
 

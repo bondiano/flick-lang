@@ -250,13 +250,16 @@ impl Checker<'_> {
             return;
         }
         let (region, scope) = self.describe(&atom);
-        let bound = match &self.sites[site] {
-            Site::Signature(name, _) => format!("the signature of `{name}`"),
-            Site::Expected(ty, _) => format!("the expected type `{}`", self.show(ty)),
-            Site::Inferred => "the type of this function".to_owned(),
-            Site::Pure(Some(name)) => format!("the pure function `{name}`"),
-            Site::Pure(None) => "this pure function".to_owned(),
-            Site::DeferCleanup { is_errdefer, .. } => {
+        let bound = match self.sites.get(site) {
+            Some(Site::Signature(name, _)) => format!("the signature of `{name}`"),
+            Some(Site::Expected(ty, _)) => format!("the expected type `{}`", self.show(ty)),
+            Some(Site::Inferred) => "the type of this function".to_owned(),
+            Some(Site::ModuleInit) | None => "module initialization".to_owned(),
+            Some(Site::Pure {
+                name: Some(name), ..
+            }) => format!("the pure function `{name}`"),
+            Some(Site::Pure { name: None, .. }) => "this pure function".to_owned(),
+            Some(Site::DeferCleanup { is_errdefer, .. }) => {
                 if *is_errdefer {
                     "this `errdefer` cleanup block".to_owned()
                 } else {

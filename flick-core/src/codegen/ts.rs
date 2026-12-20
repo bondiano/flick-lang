@@ -294,11 +294,16 @@ impl Projection<'_> {
     fn row_parts(&self, t: &Type, vars: &Vars, out: &mut Vec<String>) -> Result<(), String> {
         match t {
             Type::Row(row) => {
-                // TypeScript has no `Async`: a function that may suspend is async anyway
-                let not_async = |(l, _): &&(Elem, Type)| {
-                    lang::label(Lang::Async) != l.name() && !matches!(l, Elem::Live)
+                // TypeScript has no `Async`, `Alloc`, `State`, or `IO`: built-in
+                // capability markers are erased from the Effect service union `R`.
+                let keep = |(l, _): &&(Elem, Type)| {
+                    !matches!(l, Elem::Live)
+                        && lang::label(Lang::Async) != l.name()
+                        && lang::label(Lang::AllocEffect) != l.name()
+                        && lang::label(Lang::StateEffect) != l.name()
+                        && lang::label(Lang::IoEffect) != l.name()
                 };
-                for (_, entry) in row.entries.iter().filter(not_async) {
+                for (_, entry) in row.entries.iter().filter(keep) {
                     out.push(self.ty(entry, vars)?);
                 }
                 if let Some(tail) = &row.tail {
@@ -500,27 +505,3 @@ mod named_param_tests;
 mod native_tests;
 #[cfg(all(test, feature = "native-js"))]
 mod tests;
-
-impl Projection<'_> {
-    /// Whether the JS backend has its own type for `def`: its `@native when …`
-    /// holds where the build selected clauses, so its values are the
-    /// backend's, not its constructors. With `--no-native-overrides` none is.
-    fn native_on_js(&self, def: &TypeDef) -> bool {
-        use std::slice;
-
-        use crate::syntax::when;
-        use crate::types::OverrideSelection;
-        let env = self
-            .natives
-            .unwrap_or_else(|| NativeOverrideEnv::default_js());
-        !env.disable_native_overrides
-            && (def.native.as_deref())
-                .and_then(|c| when::parse(c).ok())
-                .is_some_and(|expr| {
-                    matches!(
-                        env.select(slice::from_ref(&expr)),
-                        OverrideSelection::Selected(0)
-                    )
-                })
-    }
-}

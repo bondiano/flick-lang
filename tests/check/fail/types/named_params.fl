@@ -18,7 +18,7 @@ bad_suspended : ~(n : Int) -> Int
 let bad_suspended n = n
 //~ FLICK-T076 @17:17-17:27 `~` marks a parameter that takes a computation
 
-bad_erased : erased (w : Witness) ->{} Int
+bad_erased : erased (w : Witness) ->{IO} Int
 let bad_erased w =
   match w with
   | Witness -> 1

@@ -115,3 +115,25 @@ fn add_signature_does_not_duplicate_t004_fix_on_exported_functions_with_params()
         "exported function with params should rely on its FLICK-T004 quick fix"
     );
 }
+
+#[test]
+fn add_signature_is_withheld_when_body_has_type_errors() {
+    let src = "\
+module App.Main exposing (broken_pub)
+
+let broken_pub x = x + \"a\"
+
+let broken_priv x = x + \"a\"
+";
+    let (f, _) = main(src);
+    let at_pub = f.at("App.Main", "broken_pub x", 0);
+    let at_priv = f.at("App.Main", "broken_priv x", 0);
+    assert!(
+        action(&f, at_pub, at_pub, "add the signature").is_none(),
+        "exported binding with a type error must not offer a bogus signature"
+    );
+    assert!(
+        action(&f, at_priv, at_priv, "add the signature").is_none(),
+        "private binding with a type error must not offer a bogus signature"
+    );
+}

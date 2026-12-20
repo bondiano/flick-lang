@@ -275,7 +275,7 @@ impl<'a> Types<'a> {
                 if let Some(class) = name.strip_suffix("$Dict") {
                     Type::Dict(Path::new(module, class), Rc::from([]))
                 } else if let Some(service) = name.strip_suffix(".Impl") {
-                    Type::Impl(Row::one(Path::new(module, service)))
+                    Type::Impl(Row::none(), Row::one(Path::new(module, service)))
                 } else {
                     Type::con(module, name)
                 }
@@ -379,7 +379,8 @@ impl<'a> Types<'a> {
             }
             [r] if form(Lang::Errors) => return Type::Errors(self.row(r)),
             [a] if form(Lang::Ref) => return Type::Ref(Rc::new(self.ty(a))),
-            [r] if form(Lang::ServiceImpl) => return Type::Impl(self.row(r)),
+            [r] if form(Lang::ServiceImpl) => return Type::Impl(Row::none(), self.row(r)),
+            [ri, r] if form(Lang::ServiceImplIn) => return Type::Impl(self.row(ri), self.row(r)),
             [r] if form(Lang::ServiceTag) => return Type::Tag(self.row(r)),
             _ => {}
         }

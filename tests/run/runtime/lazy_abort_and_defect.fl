@@ -11,7 +11,7 @@ import Effect
 import Ref
 
 effect Stop =
-  abort stop : forall a. String ->{} a
+  abort stop : forall a. String -> a
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
@@ -30,10 +30,10 @@ let stopping body =
   try body () with
   | Stop.stop _ -> 999
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let runs1 = Ref.make 0
-  let cell1 : Lazy {Async} none Int = lazy {
+  let cell1 : Lazy {State, Async} none Int = lazy {
     let n = Ref.get runs1 + 1
     Ref.set runs1 n
     if n == 1 then
@@ -52,7 +52,7 @@ let main () =
       ++ outcome a2)
 
   let runs2 = Ref.make 0
-  let cell2 : Lazy {Stop, Async} none Int = lazy {
+  let cell2 : Lazy {State, Stop, Async} none Int = lazy {
     Ref.set runs2 (Ref.get runs2 + 1)
     scope {
       Scope.add_finalizer (task { Effect.die "fin-boom" })
@@ -70,7 +70,7 @@ let main () =
       ++ outcome b2)
 
   let runs3 = Ref.make 0
-  let cell3 : Lazy {Stop, Async} none Int = lazy {
+  let cell3 : Lazy {State, Stop, Async} none Int = lazy {
     let n = Ref.get runs3 + 1
     Ref.set runs3 n
     if n == 1 then Stop.stop "retry-me" else 7

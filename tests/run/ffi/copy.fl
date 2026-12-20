@@ -11,18 +11,18 @@ type alias User = { name : String; tags : List String }
 sort_in_place : List Float -> List Float
 foreign pure sort_in_place from "./bindings.mjs" "sortInPlace"
 
-kept : Unit ->{} List Float
+kept : Unit ->{IO} List Float
 foreign kept from "./bindings.mjs" "kept"
   arity 0
 
-spoil : Unit ->{} Unit
+spoil : Unit ->{IO} Unit
 foreign spoil from "./bindings.mjs" "spoil"
   arity 0
 
-rename : User ->{} Unit
+rename : User ->{IO} Unit
 foreign rename from "./bindings.mjs" "rename"
 
-push_into : (Unit -> List Float) ->{} Float
+push_into : (Unit -> List Float) ->{IO} Float
 foreign push_into from "./bindings.mjs" "pushInto"
 
 // Deep, finite plain data crosses each copy position without using the host
@@ -35,16 +35,16 @@ foreign pure deep from "./bindings.mjs" "copyDeep"
 depth_of : Deep -> Float
 foreign pure depth_of from "./bindings.mjs" "copyDeepDepth"
 
-spoil_deep : Deep ->{} Float
+spoil_deep : Deep ->{IO} Float
 foreign spoil_deep from "./bindings.mjs" "spoilDeep"
 
-callback_arg : (Deep -> Float) -> Deep -> Deep ->{} Float
+callback_arg : (Deep -> Float) -> Deep -> Deep ->{IO} Float
 foreign callback_arg from "./bindings.mjs" "copyDeepCallbackArg"
 
-callback_result : (Unit -> Deep) ->{} Float
+callback_result : (Unit -> Deep) ->{IO} Float
 foreign callback_result from "./bindings.mjs" "copyDeepCallbackResult"
 
-deep_effect : Deep ->{} Deep
+deep_effect : Deep ->{IO} Deep
 foreign effect deep_effect from "./bindings.mjs" "copyDeepEffect"
 
 deep_async : Float -> Deep -> Deep ->{Async} Deep
@@ -53,7 +53,7 @@ foreign deep_async from "./bindings.mjs" "copyDeepAsync"
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{IO, Host.Console, Async} Unit
 let main () =
   let xs = [3, 1, 2]
   let sorted = sort_in_place xs

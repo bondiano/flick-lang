@@ -13,7 +13,7 @@ namespace Flick.Cert.Golden
 
 open Flick Flick.Cert
 
--- program : Unit ->{Counter, Log; Oops} Eff {Log} {Bad} { a : Bool; b : Unit }
+-- program : Unit ->{Counter, Log, IO; Oops} Eff {Log, IO} {Bad} { a : Bool; b : Unit }
 -- let program u =
 --   (task {
 --     { a = false; b = () } })
@@ -30,7 +30,7 @@ theorem program0 (S : Sig) (_ : GenSig S) :
       (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
     (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Counter} {Bad, Oops} (String -> Unit)
+-- program : Eff {Counter, IO} {Bad, Oops} (String -> Unit)
 -- let program =
 --   (task {
 --     (fun x1 ->
@@ -44,7 +44,7 @@ theorem program1 (S : Sig) (_ : GenSig S) :
       (by simp [Tm.NoIns, Tm.Has]) (by le_live))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Counter} none (Option Int)
+-- program : Eff {Counter, IO} none (Option Int)
 -- let program =
 --   (task {
 --     None })
@@ -55,7 +55,7 @@ theorem program2 (S : Sig) (hS : GenSig S) :
     (Typ.ctor_plain S (K := "Prelude.None") (us := [(.base .int)]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Unit ->{Counter; Bad, Oops} Option (Unit, Unit)
+-- program : Unit ->{Counter, IO; Bad, Oops} Option (Unit, Unit)
 -- let program u =
 --   (scope s1 {
 --     let h2 =
@@ -95,7 +95,7 @@ theorem program3 (S : Sig) (hS : GenSig S) :
       (by inst_eq) (by stage_le) (by stage_le) (by le_live))
     (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Counter, Log} none (Shape, Option Unit)
+-- program : Eff {Counter, Log, IO} none (Shape, Option Unit)
 -- let program =
 --   (task {
 --     let as1 : (Shape, Option Unit) =
@@ -126,7 +126,7 @@ theorem program4 (S : Sig) (hS : GenSig S) :
       (Cert.typ_var (ts := []) (T' := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.tapp (.adt "Prelude.Option") (.base .unit)))) rfl rfl (by holds) (by inst_le) (by le_live)))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Counter} {Bad, Oops} (Eff {Log} none (String, Unit))
+-- program : Eff {Counter, IO} {Bad, Oops} (Eff {Log, IO} none (String, Unit))
 -- let program =
 --   (task {
 --     (from_result (Err (Oops (rank ((true : Bool) : Bool))))) })
@@ -151,7 +151,7 @@ theorem program5 (S : Sig) (hS : GenSig S) :
       rfl (by stage_le))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Log} {Bad} (Eff {Log} {Bad} (String ->{Counter; Bad, Oops} String))
+-- program : Eff {Log, IO} {Bad} (Eff {Log, IO} {Bad} (String ->{Counter, IO; Bad, Oops} String))
 -- let program =
 --   (task {
 --     (task {
@@ -176,7 +176,7 @@ theorem program7 (S : Sig) (_ : GenSig S) :
       (.ex (.base .int) .pure) :=
   .lit
 
--- program : Eff none {Oops} (Eff {Log} {Bad, Oops} (Bool, Bool))
+-- program : Eff {IO} {Oops} (Eff {Log, IO} {Bad, Oops} (Bool, Bool))
 -- let program =
 --   (task {
 --     (task {
@@ -293,7 +293,7 @@ theorem program8 (S : Sig) (hS : GenSig S) :
       (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Counter} {Bad} ((Unit, Unit) -> Bool)
+-- program : Eff {Counter, IO} {Bad} ((Unit, Unit) -> Bool)
 -- let program =
 --   (task {
 --     (try
@@ -447,7 +447,7 @@ theorem program9 (S : Sig) (hS : GenSig S) :
       (by stage_le) (by row_set))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Unit ->{Log; Bad} { a : { a : Shape; b : Shape }; b : Int }
+-- program : Unit ->{Log, IO; Bad} { a : { a : Shape; b : Shape }; b : Int }
 -- let program u =
 --   let cell8 =
 --     (Ref.make ((List.get 0 [(match (false, (shape_of (js_of "a"))) with
@@ -600,7 +600,7 @@ theorem program11 (S : Sig) (hS : GenSig S) :
       (by stage_le) (by le_live))
     (Cert.typ_var (ts := []) (T' := (.adt "Fixture.Shape")) rfl rfl (by holds) (by inst_le) (by le_live)))
 
--- program : Eff none none (Eff {Counter} {Oops} (Eff {Log} {Bad, Oops} Int))
+-- program : Eff {IO} none (Eff {Counter, IO} {Oops} (Eff {Log, IO} {Bad, Oops} Int))
 -- let program =
 --   (task {
 --     (try
@@ -611,7 +611,7 @@ theorem program11 (S : Sig) (hS : GenSig S) :
 --       | _ ->
 --         let v1 =
 --           ()
---         let as2 : Eff {Counter} {Oops} (Eff {Log} {Bad, Oops} Int) =
+--         let as2 : Eff {Counter, IO} {Oops} (Eff {Log, IO} {Bad, Oops} Int) =
 --           (scope s3 {
 --             let h4 =
 --               (open_scoped "x")
@@ -622,13 +622,13 @@ theorem program11 (S : Sig) (hS : GenSig S) :
 --                   v1) } })) {
 --               None }) with
 --               | Some x5 ->
---                 let as6 : Eff {Counter} {Oops} (Eff {Log} {Bad, Oops} Int) =
+--                 let as6 : Eff {Counter, IO} {Oops} (Eff {Log, IO} {Bad, Oops} Int) =
 --                   (task {
 --                     (task {
 --                       0 }) })
 --                 as6
 --               | None ->
---                 v7 : ((Unit ->{} Unit)^{s3}) ->{} Unit
+--                 v7 : ((Unit ->{IO; } Unit)^{s3}) ->{IO; } Unit
 --                 let v7 f =
 --                   (f ())
 --                 (v7 (fun x8 ->
@@ -710,7 +710,7 @@ theorem program12 (S : Sig) (hS : GenSig S) :
       catches_all))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Unit ->{Log; Oops} ((JsValue, JsValue), { a : Shape; b : String })
+-- program : Unit ->{Log, IO; Oops} ((JsValue, JsValue), { a : Shape; b : String })
 -- let program u =
 --   (((js_of "a"), (js_of "a")), { a = (shape_of (js_of "a")); b = "a" })
 theorem program13 (S : Sig) (hS : GenSig S) :
@@ -748,7 +748,7 @@ theorem program13 (S : Sig) (hS : GenSig S) :
       (by stage_le) (by le_live))
     (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Unit ->{; Bad, Oops} JsValue ->{Counter; } Eff {Counter, Log} none Shape
+-- program : Unit ->{IO; Bad, Oops} JsValue ->{Counter, IO; } Eff {Counter, Log, IO} none Shape
 -- let program u =
 --   let cell7 : Ref (Int -> Option JsValue) =
 --     (Ref.make ((match ((try
@@ -840,7 +840,7 @@ theorem program14 (S : Sig) (hS : GenSig S) :
         (by simp [Tm.NoIns, Tm.Has]) (by le_live)))
     (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Log} {Bad, Oops} { a : JsValue; b : String }
+-- program : Eff {Log, IO} {Bad, Oops} { a : JsValue; b : String }
 -- let program =
 --   (task {
 --     (Prelude.await_eff (scope s1 {
@@ -908,7 +908,7 @@ theorem program15 (S : Sig) (hS : GenSig S) :
       (by stage_le) (by le_live))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Unit ->{Log; Bad, Oops} Option (Option String)
+-- program : Unit ->{Log, IO; Bad, Oops} Option (Option String)
 -- let program u =
 --   let cell3 =
 --     (Ref.make (scope s1 {
@@ -967,7 +967,7 @@ theorem program16 (S : Sig) (hS : GenSig S) :
         (by stage_le) (by row_set)))
     (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Counter} none Shape
+-- program : Eff {Counter, IO} none Shape
 -- let program =
 --   ()
 --   v1 : forall a. a -> (a, a)
@@ -1048,7 +1048,7 @@ theorem program18 (S : Sig) (hS : GenSig S) :
       rfl (by le_live))
     (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff none {Bad, Oops} String
+-- program : Eff {IO} {Bad, Oops} String
 -- let program =
 --   (task {
 --     "a" })
@@ -1059,7 +1059,7 @@ theorem program19 (S : Sig) (_ : GenSig S) :
     .lit
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Counter, Log} {Bad, Oops} (String -> Shape)
+-- program : Eff {Counter, Log, IO} {Bad, Oops} (String -> Shape)
 -- let program =
 --   (task {
 --     let (x2, x3) =
@@ -1077,7 +1077,7 @@ theorem program19 (S : Sig) (_ : GenSig S) :
 --         (Prelude.await_eff (scope s7 {
 --           let h8 =
 --             (open_scoped "x")
---           v9 : Unit ->{} Unit
+--           v9 : Unit ->{IO; } Unit
 --           let v9 x10 =
 --             ()
 --           (task {
@@ -1085,7 +1085,7 @@ theorem program19 (S : Sig) (_ : GenSig S) :
 --       (scope s11 {
 --         let h12 =
 --           (open_scoped "x")
---         v13 : ((Unit ->{} Unit)^{s4}) ->{} Unit
+--         v13 : ((Unit ->{IO; } Unit)^{s4}) ->{IO; } Unit
 --         let v13 f =
 --           (f ())
 --         (v13 (fun x15 ->
@@ -1205,10 +1205,10 @@ theorem program20 (S : Sig) (hS : GenSig S) :
       (.inl (exh_gen hS (T := "Tuple") (us := [(.base .unit), (.base .string)]) (by decide) (by decide))))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Log} none (Unit ->{Log; } { a : Int; b : String })
+-- program : Eff {Log, IO} none (Unit ->{Log, IO; } { a : Int; b : String })
 -- let program =
 --   (task {
---     as1 : Unit ->{Log; } { a : Int; b : String }
+--     as1 : Unit ->{Log, IO; } { a : Int; b : String }
 --     let as1 x2 =
 --       { a = 1; b = "ok" }
 --     as1 })
@@ -1253,7 +1253,7 @@ theorem program22 (S : Sig) (hS : GenSig S) :
       (by stage_le) (by le_live))
     (by stage_le) (by le_live))
 
--- program : Eff {Log} {Bad} (Eff {Log} {Bad, Oops} JsValue)
+-- program : Eff {Log, IO} {Bad} (Eff {Log, IO} {Bad, Oops} JsValue)
 -- let program =
 --   (task {
 --     let (x1, x2) =
@@ -1466,7 +1466,7 @@ theorem program23 (S : Sig) (hS : GenSig S) :
       (.inl (exh_gen hS (T := "Tuple") (us := [(.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Fixture.Shape")), (.tapp (.adt "Prelude.Option") (.base .unit))]) (by decide) (by decide))))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Log} {Bad, Oops} Int
+-- program : Eff {Log, IO} {Bad, Oops} Int
 -- let program =
 --   (task {
 --     0 })
@@ -1477,7 +1477,7 @@ theorem program24 (S : Sig) (_ : GenSig S) :
     .lit
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff none none (JsValue -> { a : Int; b : Int })
+-- program : Eff {IO} none (JsValue -> { a : Int; b : Int })
 -- let program =
 --   (task {
 --     (fun x1 ->
@@ -1495,7 +1495,7 @@ theorem program25 (S : Sig) (_ : GenSig S) :
       (by simp [Tm.NoIns, Tm.Has]) (by le_live))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Unit ->{} Shape
+-- program : Unit ->{IO; } Shape
 -- let program u =
 --   (match ((try
 --       let cell2 : Ref (Unit -> (Int, JsValue)) =
@@ -1804,7 +1804,7 @@ theorem program26 (S : Sig) (hS : GenSig S) :
       (.inl (exh_wild (by decide))))
     (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Counter} {Bad, Oops} (Eff {Log} {Oops} { a : JsValue; b : Shape })
+-- program : Eff {Counter, IO} {Bad, Oops} (Eff {Log, IO} {Oops} { a : JsValue; b : Shape })
 -- let program =
 --   (task {
 --     let cell3 : Ref (Int -> Option Int) =
@@ -1852,7 +1852,7 @@ theorem program27 (S : Sig) (hS : GenSig S) :
 --       | None ->
 --         ()) with
 --       | () ->
---         v2 : Int -> Eff none {Oops} JsValue
+--         v2 : Int -> Eff {IO} {Oops} JsValue
 --         let rec v2 n3 =
 --           (match (n3 < 1) with
 --             | true ->
@@ -1956,18 +1956,18 @@ theorem program28 (S : Sig) (hS : GenSig S) :
     .anil)
     (.inl (exh_gen hS (T := "Tuple") (us := [(.tapp (.adt "Prelude.Option") (.base .unit)), (.base .string)]) (by decide) (by decide))))
 
--- program : Unit ->{; Bad, Oops} String -> JsValue -> Int
+-- program : Unit ->{IO; Bad, Oops} String -> JsValue -> Int
 -- let program u =
 --   (scope s1 {
 --     let h2 =
 --       (open_scoped "x")
---     v3 : ((Unit ->{} Unit)^{s1}) ->{} Unit
+--     v3 : ((Unit ->{IO; } Unit)^{s1}) ->{IO; } Unit
 --     let v3 f =
 --       (f ())
 --     (v3 (fun x10 ->
 --       let cell4 =
 --         (Ref.make { a = (shape_of (js_of "a")); b = () })
---       v5 : ((Unit ->{} Unit)^{s1}) ->{} Unit
+--       v5 : ((Unit ->{IO; } Unit)^{s1}) ->{IO; } Unit
 --       let v5 f =
 --         (f ())
 --       (v5 (fun x6 ->
@@ -2061,7 +2061,7 @@ theorem program29 (S : Sig) (hS : GenSig S) :
       (by inst_eq) (by stage_le) (by stage_le) (by le_live))
     (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Counter, Log} {Bad} (Option (Option String))
+-- program : Eff {Counter, Log, IO} {Bad} (Option (Option String))
 -- let program =
 --   (task {
 --     None })
@@ -2072,7 +2072,7 @@ theorem program30 (S : Sig) (hS : GenSig S) :
     (Typ.ctor_plain S (K := "Prelude.None") (us := [(.tapp (.adt "Prelude.Option") (.base .string))]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Unit ->{; Bad, Oops} (Shape, Bool) ->{Counter; Bad, Oops} Option Unit
+-- program : Unit ->{IO; Bad, Oops} (Shape, Bool) ->{Counter, IO; Bad, Oops} Option Unit
 -- let program u =
 --   (provide (Layer.succeed Counter {
 --     next = (fun u ->

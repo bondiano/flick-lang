@@ -27,11 +27,11 @@ param_closed_named : Unit ->{Log} Unit
 let param_closed_named () = run_quiet logged
 
 /// A cell with a written closed row rejects storing a logging function.
-written_cell_param : Ref (Unit ->{} Unit) ->{Log} Unit
+written_cell_param : Ref (Unit ->{} Unit) ->{State, Log} Unit
 let written_cell_param cell = Ref.set cell (fun () -> Log.line "x")
 
 /// A local cell with a written closed row rejects storing a logging function.
-written_cell_local : Unit ->{Log} Unit
+written_cell_local : Unit ->{State, Log} Unit
 let written_cell_local () =
   cell : Ref (Unit ->{} Unit)
   let cell = Ref.make quiet
@@ -45,7 +45,7 @@ let annotated_if b =
 
 /// An unannotated cell made from `quiet` and updated with `logged` still needs
 /// `Log` when called.
-unannotated_cell_called : Unit ->{} Unit
+unannotated_cell_called : Unit ->{State} Unit
 let unannotated_cell_called () =
   let cell = Ref.make quiet
   Ref.set cell logged
@@ -86,7 +86,7 @@ gadt_invariant : Tag (Unit ->{} Unit) -> Tag (Unit ->{Log} Unit)
 let gadt_invariant t = t
 
 /// Written closed option cell still rejects a wrapped logging function.
-written_closed_option_cell : Unit ->{Log} Unit
+written_closed_option_cell : Unit ->{State, Log} Unit
 let written_closed_option_cell () =
   cell : Ref (Option (Unit ->{} Unit))
   let cell = Ref.make (Some quiet)
@@ -99,27 +99,27 @@ let idle_task () = task { () }
 later_without_log : Layer none none {Log} -> Eff s none Unit -> Unit ->{-Log | s} Unit
 let later_without_log layer t () = provide layer { await t }
 
-without_preserves_exclusion : Layer none none {Log} ->{} Unit
+without_preserves_exclusion : Layer none none {Log} ->{State} Unit
 let without_preserves_exclusion layer =
   let cell = Ref.make quiet
   ignore (Ref.same cell (Ref.make (later_without_log layer (idle_task ()))))
   Ref.set cell logged
 
-without_rejects_logged_first : Layer none none {Log} ->{} Bool
+without_rejects_logged_first : Layer none none {Log} ->{Alloc} Bool
 let without_rejects_logged_first layer =
   Ref.same (Ref.make logged) (Ref.make (later_without_log layer (idle_task ())))
 
-//~ FLICK-E002 @23:44-23:56 the expected type `Unit ->{} Unit` does not allow service `Log`, which this needs
-//~ FLICK-E002 @27:39-27:45 the expected type `Unit ->{} Unit` does not allow service `Log`, which this needs
-//~ FLICK-E002 @31:55-31:67 the expected type `Unit ->{} Unit` does not allow service `Log`, which this needs
-//~ FLICK-E002 @38:16-38:22 the expected type `Unit ->{} Unit` does not allow service `Log`, which this needs
-//~ FLICK-E002 @43:44-43:56 the expected type `Unit ->{} Unit` does not allow service `Log`, which this needs
+//~ FLICK-E001 @23:44-23:56 this expression requires service `Log`, but this function must be pure
+//~ FLICK-E002 @27:39-27:45 the expected type `Unit -> Unit` does not allow service `Log`, which this needs
+//~ FLICK-E001 @31:55-31:67 this expression requires service `Log`, but this function must be pure
+//~ FLICK-E002 @38:16-38:22 the expected type `Unit -> Unit` does not allow service `Log`, which this needs
+//~ FLICK-E001 @43:44-43:56 this expression requires service `Log`, but this function must be pure
 //~ FLICK-E002 @53:3-53:7 the signature of `unannotated_cell_called` does not allow service `Log`, which its body needs
-//~ FLICK-T003 @57:26-57:30 expected `Ref (Unit ->{Log} Unit)`, found `Ref (Unit ->{} Unit)`: `Log` is missing from the row
-//~ FLICK-T003 @61:58-61:60 expected `Ref (Unit ->{} Unit)`, found `Ref (Unit ->{Log} Unit)`: `Log` is in the row, which the expected type does not allow
-//~ FLICK-E002 @73:39-73:50 the expected type `Unit ->{} Unit` does not allow service `Log`, which this needs
-//~ FLICK-E002 @83:24-83:36 the expected type `a` does not allow service `Log`, which this needs
-//~ FLICK-T003 @86:24-86:25 expected `Tag (Unit ->{Log} Unit)`, found `Tag (Unit ->{} Unit)`: `Log` is missing from the row
-//~ FLICK-E002 @93:17-93:28 the expected type `Unit ->{} Unit` does not allow service `Log`, which this needs
+//~ FLICK-T003 @57:26-57:30 expected `Ref (Unit ->{Log} Unit)`, found `Ref (Unit -> Unit)`: `Log` is missing from the row
+//~ FLICK-T003 @61:58-61:60 expected `Ref (Unit -> Unit)`, found `Ref (Unit ->{Log} Unit)`: `Log` is in the row, which the expected type does not allow
+//~ FLICK-E002 @73:39-73:50 the expected type `Unit -> Unit` does not allow service `Log`, which this needs
+//~ FLICK-E001 @83:24-83:36 this expression requires service `Log`, but this function must be pure
+//~ FLICK-T003 @86:24-86:25 expected `Tag (Unit ->{Log} Unit)`, found `Tag (Unit -> Unit)`: `Log` is missing from the row
+//~ FLICK-E002 @93:17-93:28 the expected type `Unit -> Unit` does not allow service `Log`, which this needs
 //~ FLICK-E002 @106:16-106:22 does not allow service `Log`, which this needs
 //~ FLICK-T003 @110:31-110:80 expected `Ref (Unit ->{Log} Unit)`, found `Ref (Unit ->{-Log | _} Unit)`

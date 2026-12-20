@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "b85cfbe32bb5db3e"
+source_hash: "aa0b285baadc02aa"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -234,18 +234,18 @@ let scoped_handoff h =
 ```flick
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter id = { id = id; count = 0 }
 
-bump : Owned Counter ->{} Owned Counter
+bump : Owned Counter ->{State} Owned Counter
 let bump c =
   c.count = c.count + 1
   c
 
-try_bump : Bool -> Owned Counter ->{} Result (Owned Counter) (Owned Counter)
+try_bump : Bool -> Owned Counter ->{State} Result (Owned Counter) (Owned Counter)
 let try_bump ok c = if ok then Ok (bump c) else Err c
 
-handoff : Bool ->{} Int
+handoff : Bool ->{State} Int
 let handoff ok =
   let first = make_counter 1
   let moved = first
@@ -261,11 +261,11 @@ let handoff ok =
 
 ```flick fail T106
 # type alias Counter = { id : Int; mut count : Int }
-# make_counter : Int ->{} Owned Counter
+# make_counter : Int ->{Alloc} Owned Counter
 # let make_counter id = { id = id; count = 0 }
-# take : Owned Counter ->{} Int
+# take : Owned Counter ->{State} Int
 # let take c = c.count
-consumed_on_a_branch : Bool ->{} Int
+consumed_on_a_branch : Bool ->{State} Int
 let consumed_on_a_branch flag =
   let first = make_counter 1
   let n = if flag then take first else 0
@@ -276,7 +276,7 @@ let consumed_on_a_branch flag =
 
 ```flick fail T117
 # type alias Cell = { mut x : Int }
-pack : Cell ->{} Owned { mut inner : Cell }
+pack : Cell ->{Alloc} Owned { mut inner : Cell }
 let pack c = { inner = c }
 ```
 
@@ -322,7 +322,7 @@ let pack c = { inner = c }
 ```flick
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter id = { id = id; count = 0 }
 
 bump_local : forall (s : Region). Local s Counter ->{mut s} Int
@@ -330,7 +330,7 @@ let bump_local loc =
   loc.count = loc.count + 1
   loc.count
 
-borrow_example : Unit ->{} Int
+borrow_example : Unit ->{State} Int
 let borrow_example () =
   let c = make_counter 10
   let n = borrow_owned c bump_local
@@ -344,7 +344,7 @@ let borrow_example () =
 
 ```flick fail T118
 # type alias Counter = { id : Int; mut count : Int }
-peek_later : Owned Counter ->{} Int
+peek_later : Owned Counter ->{State} Int
 let peek_later c =
   let read = borrow_owned c (fun loc -> fun () -> loc.count)
   ignore c
@@ -374,9 +374,9 @@ let peek_later c =
 
 ```flick
 # type alias Counter = { id : Int; mut count : Int }
-# make_counter : Int ->{} Owned Counter
+# make_counter : Int ->{Alloc} Owned Counter
 # let make_counter id = { id = id; count = 0 }
-nested_example : Unit ->{} Int
+nested_example : Unit ->{State} Int
 let nested_example () =
   let c = make_counter 1
   let d = make_counter 2
@@ -400,7 +400,7 @@ let nested_example () =
 
 ```flick fail T119
 # type alias Counter = { id : Int; mut count : Int }
-copy_id : Owned Counter -> Owned Counter ->{} Int
+copy_id : Owned Counter -> Owned Counter ->{State} Int
 let copy_id c d =
   let n =
     borrow_owned c (fun outer ->
@@ -440,7 +440,7 @@ let copy_id c d =
 ```flick
 # type alias Counter = { id : Int; mut count : Int }
 # type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
-field_example : Owned Holder ->{} Int
+field_example : Owned Holder ->{State} Int
 let field_example h =
   let n =
     borrow_owned h (fun lo ->
@@ -461,7 +461,7 @@ let field_example h =
 ```flick fail T119
 # type alias Counter = { id : Int; mut count : Int }
 # type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
-peek : Owned Holder ->{} Int
+peek : Owned Holder ->{State} Int
 let peek h =
   let n =
     borrow_owned h (fun lo ->

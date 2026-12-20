@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
+import { asEffect } from "../effect/http/handler.ts";
 import { causeResponse } from "../effect/http/HttpServerResponse.ts";
 import { type Request, type Send, callWith } from "./client.ts";
 import type { Endpoint } from "./model.ts";
@@ -19,7 +20,7 @@ const injected =
   (url, init) =>
     Effect.gen(function* () {
       // an error the handler did not answer is what a server would send
-      const answered = yield* Effect.catchCause(handler(HttpServerRequest.fromWeb(new Request(url, init))), causeResponse);
+      const answered = yield* Effect.catchCause(asEffect(handler(HttpServerRequest.fromWeb(new Request(url, init)))), causeResponse);
       const response = HttpServerResponse.toWeb(answered);
       const bytes = new Uint8Array(yield* Effect.promise(() => response.arrayBuffer()));
       return { status: response.status, headers: response.headers, bytes };

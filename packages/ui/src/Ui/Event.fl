@@ -11,7 +11,7 @@ import Ui
 @lang event_exhaust
 /// Ignores events while the task of an earlier one runs.
 exhaust :
-  (s -> (Eff {Async, Atom.Write, Ui.Document, ...Host.BrowserLive} none Unit)^c)^c ->
+  (s -> (Eff {IO, Async, Atom.Write, Ui.Document, ...Host.BrowserLive} none Unit)^c)^c ->
   (Ui.Handler s)^c
 foreign pure exhaust from "flick:ui/react" "eventExhaust"
   retention call
@@ -20,7 +20,7 @@ foreign pure exhaust from "flick:ui/react" "eventExhaust"
 /// Interrupts the running task, waits until it stopped, then runs the
 /// last event; one event waits at most.
 latest :
-  (s -> (Eff {Async, Atom.Write, Ui.Document, ...Host.BrowserLive} none Unit)^c)^c ->
+  (s -> (Eff {IO, Async, Atom.Write, Ui.Document, ...Host.BrowserLive} none Unit)^c)^c ->
   (Ui.Handler s)^c
 foreign pure latest from "flick:ui/react" "eventLatest"
   retention call
@@ -30,7 +30,7 @@ foreign pure latest from "flick:ui/react" "eventLatest"
 /// that finds the queue full is rejected and reported to the supervisor.
 queue :
   Int ->
-  (s -> (Eff {Async, Atom.Write, Ui.Document, ...Host.BrowserLive} none Unit)^c)^c ->
+  (s -> (Eff {IO, Async, Atom.Write, Ui.Document, ...Host.BrowserLive} none Unit)^c)^c ->
   (Ui.Handler s)^c
 foreign pure queue from "flick:ui/react" "eventQueue"
   retention call
@@ -40,7 +40,7 @@ foreign pure queue from "flick:ui/react" "eventQueue"
 /// reported to the supervisor.
 concurrent :
   Int ->
-  (s -> (Eff {Async, Atom.Write, Ui.Document, ...Host.BrowserLive} none Unit)^c)^c ->
+  (s -> (Eff {IO, Async, Atom.Write, Ui.Document, ...Host.BrowserLive} none Unit)^c)^c ->
   (Ui.Handler s)^c
 foreign pure concurrent from "flick:ui/react" "eventConcurrent"
   retention call

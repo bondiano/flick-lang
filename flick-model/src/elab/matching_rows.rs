@@ -40,7 +40,8 @@ pub(super) fn has_meta(t: &Type) -> bool {
         Type::Layer(i, e, o) => row_has_meta(i) || row_has_meta(e) || row_has_meta(o),
         Type::Record(f) => matches!(f.tail, Some(Var::Meta(_))) || f.fields.values().any(has_meta),
         Type::Tuple(ts) | Type::Dict(_, ts) => ts.iter().any(has_meta),
-        Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row_has_meta(r),
+        Type::Errors(r) | Type::Tag(r) | Type::Env(r) => row_has_meta(r),
+        Type::Impl(ri, r) => row_has_meta(ri) || row_has_meta(r),
         Type::Caps(c) => caps_has_meta(c),
         Type::Stuck(f, ts) => f.env().iter().any(has_meta) || ts.iter().any(has_meta),
         Type::Forall(s) => {

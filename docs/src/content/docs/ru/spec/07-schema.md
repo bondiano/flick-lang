@@ -227,12 +227,12 @@ Email.value : Email -> String
 `Ref` доступен через обычные библиотечные функции. Анализатор типов учитывает их эффектные стрелки и применяет [правило обобщения](../03-types-and-classes/#обобщение-при-наличии-ref).
 
 ```text
-Ref.make : a^c ->{} Ref (a^c)
-Ref.get : (Ref a)^c ->{} a^c
+Ref.make : a^c ->{Alloc} Ref (a^c)
+Ref.get : (Ref a)^c ->{State} a^c
 
-Ref.set : (Ref a)^c -> a^c ->{} Unit
+Ref.set : (Ref a)^c -> a^c ->{State} Unit
 
-Ref.modify : (Ref a)^c -> (a^c -> (b^x, a^c))^d ->{} b^x
+Ref.modify : (Ref a)^c -> (a^c -> (b^x, a^c))^d ->{State} b^x
 ```
 
 `make` сохраняет `c` в инвариантном аргументе типа `a^c`: это постоянная
@@ -249,7 +249,7 @@ Ref.modify : (Ref a)^c -> (a^c -> (b^x, a^c))^d ->{} b^x
 ```flick
 import Ref
 
-increment : Ref Float ->{} Float
+increment : Ref Float ->{State} Float
 let increment counter =
   Ref.modify counter (fun current ->
     let next = current + 1
@@ -299,11 +299,14 @@ class Eq a => Hash a =
 В [Effect Schema v4](https://effect.website/docs/v4/schema/effect-data-types) каноническое кодирование Redacted в JSON может раскрывать внутреннее значение. Во Flick у значения `Redacted` нет формы JSON без явной политики: `Codec.json` схемы с полем `Redacted` отказывается его кодировать и декодировать. `Redacted.json_reveal codec` намеренно передаёт секрет, а `Redacted.json_masked` — маскированная проекция: односторонний кодировщик, который не гарантирует обратимость.
 
 ```text
-Redacted.make : a ->{} Redacted a
-Redacted.reveal : Redacted a ->{} a
+Redacted.make : a -> Redacted a
+Redacted.reveal : Redacted a -> a
 ```
 
-Используется канонический `Redacted` Effect, чьё содержимое внешний код может стереть через `wipeUnsafe`. Поэтому создание и чтение в API Flick считаются эффектными: создание выделяет самостоятельный стираемый объект, а чтение зависит от его текущего состояния. Замораживание одной JS-оболочки не доказывает неизменяемость скрытого содержимого. Стирание через FFI тоже эффектно; чтение стёртого значения даёт дефект, если адаптер явно не переводит его в объявленную ошибку. Автоматические чистые Eq/Hash по содержимому не предоставляются. [Effect Redacted](https://effect.website/docs/v4/data-types/redacted).
+В API Flick нет операции `wipeUnsafe`, поэтому создание и чтение `Redacted`
+остаются чистыми; внешнее стирание через небезопасный FFI остаётся за границей
+типизированного API. Автоматические чистые Eq/Hash по содержимому не
+предоставляются. [Effect Redacted](https://effect.website/docs/v4/data-types/redacted).
 
 ## Числовая модель
 

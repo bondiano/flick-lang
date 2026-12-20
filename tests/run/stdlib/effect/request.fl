@@ -32,13 +32,13 @@ let id_of entry =
 ask : Float -> Request Query {NotFound} String
 let ask id = Request.of (UserName id)
 
-answer : UserEntry ->{} Unit
+answer : UserEntry ->{State} Unit
 let answer entry =
   let id = id_of entry
   if id < 10 then Request.succeed ("user" ++ show id) entry else Request.fail (NotFound id) entry
 
 /// A resolver's row is closed: its batches print through the trusted host adapter.
-answer_all : NonEmpty.NonEmpty UserEntry ->{; NotFound} Unit
+answer_all : NonEmpty.NonEmpty UserEntry ->{IO; NotFound} Unit
 let answer_all entries =
   Host.raw_stdout_line ("batch of " ++ show (NonEmpty.length entries))
   List.each_effect answer (NonEmpty.to_list entries)
@@ -49,13 +49,13 @@ let describe result =
   | Ok name -> name
   | Err (NotFound id) -> "not found " ++ show id
 
-fail_with : UserEntry -> Exit {NotFound} String ->{} Unit
+fail_with : UserEntry -> Exit {NotFound} String ->{State} Unit
 let fail_with entry exit =
   match Exit.failure exit with
   | Some failure -> Request.fail_cause failure entry
   | None -> ()
 
-run_all : RequestResolver Query {NotFound} String -> List Float ->{Async} String
+run_all : RequestResolver Query {NotFound} String -> List Float ->{IO, Async} String
 let run_all resolver ids =
   let results = parallel_results (List.map (fun id -> task { Request.run resolver (ask id) }) ids)
   show (List.map describe results)
@@ -129,7 +129,7 @@ let traced =
 twice : (c ->{Async; e} String) -> c ->{Async; e} String
 let twice = (_1 _2 ++ " " ++ _1 _2)
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   Platform.stdout_line ("payload " ++ show (Request.payload (ask 1)))
   Platform.stdout_line ("make " ++ run_all batched [1, 2, 3, 12])

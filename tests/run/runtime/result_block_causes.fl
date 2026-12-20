@@ -21,7 +21,7 @@ type error A = A Int
   deriving Eq, Show
 
 effect Stop =
-  abort stop : forall a. String ->{} a
+  abort stop : forall a. String -> a
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
@@ -46,7 +46,7 @@ let stopping body =
   try body () with
   | Stop.stop s -> "stopped:" ++ s
 
-late : Deferred.Deferred none Unit ->{Async; A} Int
+late : Deferred.Deferred none Unit ->{State, Async; A} Int
 let late entered =
   Effect.uninterruptible
     (task {
@@ -55,7 +55,7 @@ let late entered =
       Fail.fail (A 1)
     })
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   // R10a: defect propagates out of result { ... }
   let die_exit =

@@ -5,6 +5,7 @@
 //! Rules: `docs/src/content/docs/reference/classes.md`.
 
 mod call_site;
+mod coerce;
 mod coherence;
 mod conversions;
 mod declare;
@@ -26,6 +27,7 @@ mod structural_default;
 mod variance_match;
 mod via;
 
+pub use coerce::{CoercedMethod, DictCoercion};
 pub use flick_ir::Dict;
 pub use matching::{Match, match_type};
 use std::borrow::Cow;

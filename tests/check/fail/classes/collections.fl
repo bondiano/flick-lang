@@ -17,7 +17,7 @@ type Handle (s : Region) = Handle
 open_handle : Fiber.Owner s -> String ->{Scope s} Handle s
 let open_handle _ _ = Handle
 
-read_handle : Handle s ->{} Int
+read_handle : Handle s ->{IO} Int
 let read_handle _ = 1
 
 seq_size : Int
@@ -78,14 +78,14 @@ let custom_hash_set_monoid =
       size z
     )
 
-escape_to_seq : Unit ->{} Seq (Unit ->{} Int)
+escape_to_seq : Unit ->{IO} Seq (Unit ->{IO} Int)
 let escape_to_seq () = scope s {
   let h : Handle s = Handle
   let f = fun () -> read_handle h
   to_seq [f]
 }
 
-escape_to_seq_use : Unit ->{} Int
+escape_to_seq_use : Unit ->{IO} Int
 let escape_to_seq_use () =
   let leaked = scope s {
     let h = open_handle s "x"
@@ -109,9 +109,9 @@ let escape_to_seq_use () =
 //~ FLICK-C001 @57:30-57:35 no instance for `Monoid (NonEmptyChunk Int)`
 //~ FLICK-C001 @66:23-66:28 cannot deduce `Monoid (HashMap w Int Int)`
 //~ FLICK-C001 @77:23-77:28 cannot deduce `Monoid (HashSet w Int)`
-//~ FLICK-C001 @85:3-85:9 cannot deduce `ToSeq (List (Unit ->{; _} Int)) (Unit ->{} Int)`
+//~ FLICK-C001 @85:3-85:9 cannot deduce `ToSeq (List (Unit ->{IO; _} Int)) (Unit ->{IO} Int)`
 //~ FLICK-G002 @91:5-92:15
-//~ FLICK-G002 @94:19-94:25 this value holds region `s`, so it cannot leave the `scope` that owns the region
+//~ FLICK-G002 @94:19-94:25 region `s` ends with its `scope`, so the value cannot leave it
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).

@@ -53,10 +53,10 @@ let scan_cursor n =
       go next (acc + cur.pos * weight) (bonus + 1) weight
   go c0 0 0 3
 
-effectful_loop : Int ->{} Int
+effectful_loop : Int ->{State} Int
 let effectful_loop n =
   let total = Ref.make 0
-  feed : Int -> Int ->{} Int
+  feed : Int -> Int ->{State} Int
   let rec feed i step =
     if i >= n then
       Ref.get total
@@ -65,7 +65,7 @@ let effectful_loop n =
       feed (i + step) step
   feed 0 2
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   let n = Ref.get (Ref.make 10)
   let a = scan_cursor n
@@ -162,12 +162,12 @@ let use_aliases delta =
   let mapped = List.map peek2 [c1, c2]
   (direct, mapped)
 
-run_app : Unit ->{Host.Console; AppError} Unit
+run_app : Unit ->{State, Host.Console; AppError} Unit
 let run_app () =
   let delta = Ref.get (Ref.make 3)
   Platform.stdout_line (show (use_aliases delta))
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main = run_app
 ";
     let extra = [("src/App/Inner.fl", inner), ("src/App/Mid.fl", mid)];
@@ -277,10 +277,10 @@ import List
 import Platform
 import Ref
 
-exercise : Int ->{} (Int, Int, Int, List Int, Int)
+exercise : Int ->{State} (Int, Int, Int, List Int, Int)
 let exercise n =
   let hits = Ref.make 0
-  count_down : Int -> Int ->{} Int
+  count_down : Int -> Int ->{State} Int
   let rec count_down k acc =
     if k <= 0 then
       acc
@@ -316,7 +316,7 @@ let exercise n =
 
   (sum + Ref.get hits, fib_total, mut_sum, mapped, direct_and_escaped)
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   let n = Ref.get (Ref.make 6)
   Platform.stdout_line (show (exercise n))

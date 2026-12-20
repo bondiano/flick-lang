@@ -38,7 +38,7 @@ rec {
       bump_a r (n - 1)
 }
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let ints = poly_len [10, 20, 30]
   let strs = poly_len ["a", "b"]

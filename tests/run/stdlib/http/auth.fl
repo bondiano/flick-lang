@@ -17,7 +17,7 @@ type error Unauthorized = Unauthorized { errors : { token : List String } }
 
 /// Who calls, if anyone.
 service Session =
-  user : Unit ->{} Option String
+  user : Unit -> Option String
 
 type alias Credentials = { authorization : Option String }
   deriving Schema

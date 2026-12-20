@@ -361,7 +361,7 @@ let widen w = w
         (m == "App.Provider").then(|| restored.clone())
     });
     assert!(
-        diagnostics.iter().any(|d| d.code == codes::T003),
+        diagnostics.iter().any(|d| d.code == codes::E002),
         "contravariant wrapper must reject widening: {diagnostics:?}"
     );
 }

@@ -20,7 +20,7 @@ module App.SharedInner exposing (..)
 
 type alias Cell = { mut x : Int }
 
-pack : Cell ->{} Owned { mut inner : Cell }
+pack : Cell ->{Alloc} Owned { mut inner : Cell }
 let pack c = { inner = c }
 ```
 
@@ -32,6 +32,6 @@ module App.OwnedInner exposing (..)
 
 type alias Cell = { mut x : Int }
 
-pack : Owned Cell ->{} Owned { mut inner : Owned Cell; mut n : Int }
+pack : Owned Cell ->{Alloc} Owned { mut inner : Owned Cell; mut n : Int }
 let pack c = { inner = c; n = 0 }
 ```

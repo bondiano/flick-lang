@@ -143,14 +143,14 @@ let region_escape () =
     keep : (Unit ->{} Unit)^{s}
     let keep = fun () -> ()
     (fail_nf "a" |> fun _ -> keep) catch
-    //~ FLICK-G002 @145:6-145:34 this uses region `s`, which the expected type `Unit ->{} Unit` does not keep live
+    //~ FLICK-G001 @145:6-145:34 this value holds region `s`, but the expected type `Unit -> Unit` holds no captures
     | NotFound _ -> keep
-    //~ FLICK-G002 @147:21-147:25 this uses region `s`, which the expected type `Unit ->{} Unit` does not keep live
+    //~ FLICK-G001 @147:21-147:25 this value holds region `s`, but the expected type `Unit -> Unit` holds no captures
   }
 
-// 16. Effectful `catch` in a pure function is rejected.
+// 16. Effectful `catch` with an unhandled service in a pure function is rejected.
 pure_catch : String -> Int
 let pure_catch s =
-  fail_nf s catch
-  //~ FLICK-E001 @154:3-154:12
+  (if Ask.ask () > 0 then fail_nf s else 1) catch
+  //~ FLICK-E001 @154:7-154:17
   | NotFound _ -> 0

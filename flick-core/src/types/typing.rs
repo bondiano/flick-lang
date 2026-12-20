@@ -14,12 +14,9 @@ use super::env::Abi;
 use super::kinds::Kind;
 use super::services::OpClass;
 use super::ty::{Stage, Type};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::iface::Entity;
 use crate::iface::Interface;
 use crate::numeric::Num;
 use crate::source::Span;
-use crate::syntax::fields::FieldMode;
 use crate::types::lang::Lang;
 use flick_ir::{InlineHint, Label};
 
@@ -27,7 +24,15 @@ mod finish;
 mod info;
 #[cfg(feature = "ide")]
 pub use info::DeferInfo;
-pub use info::{Coercion, DefaultShape, ForeignInfo, Identity, passes_dictionary};
+pub(super) use info::OpenScopes;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use info::PendingConUse;
+#[cfg(feature = "ide")]
+pub(crate) use info::PendingResultService;
+pub use info::{
+    Coercion, DefaultShape, ForeignInfo, Identity, Range, Ref, StorageSpreadInfo,
+    passes_dictionary, range,
+};
 mod owner_productivity;
 mod owner_templates;
 pub use owner_productivity::{OwnerAbstract, OwnerProductivity, OwnerRawHead};
@@ -39,30 +44,7 @@ mod stages;
 pub use owners::{ForeignOwnerNode, ForeignOwnerPolicy, Owner, StageKey};
 use owners::{OwnerContext, OwnerStage};
 pub(super) use rollback::TypingMark;
-
-/// A pending constructor use before the module is solved: `(range, ctor_entity, kinded_type_args)`.
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) type PendingConUse = (Range, Entity, Vec<(Kind, Type)>);
-
-/// A source range of the module being checked.
-pub type Range = (u32, u32);
-
-#[cfg(feature = "ide")]
-/// One service obligation escaping a `result { … }` block before rows settle:
-/// `(actual_row, excluded_labels, scope_region)`.
-pub(crate) type PendingResultService = (Type, Vec<super::Elem>, Option<Type>);
-
-pub fn range(span: Span) -> Range {
-    (span.start, span.end)
-}
-
-/// Checked layout of a fresh shallow update (`{ ...r; f = v }`) on a mutable
-/// or atomic storage record.
-#[derive(Debug, Clone)]
-pub struct StorageSpreadInfo {
-    pub owner: flick_ir::StorageOwner,
-    pub slots: Vec<(String, FieldMode)>,
-}
+pub use stages::{AdtCtorLift, DataLift};
 
 #[derive(Debug, Default)]
 pub struct Typing {
@@ -154,10 +136,15 @@ pub struct Typing {
     pub stages: HashMap<Range, Vec<Stage>>,
     /// Functions accepted where one of another stage is expected.
     pub lifts: HashMap<Range, Lift>,
+    /// Data containers (or functions/`Eff`s wrapping them) whose inner
+    /// functions need stage lifting.
+    pub data_lifts: HashMap<Range, DataLift>,
     /// Unique ground conversions at value boundaries.
     pub coercions: HashMap<Range, Coercion>,
     /// Lifts applied to the inner application body of an expression-hole capture.
     pub hole_body_lifts: HashMap<Range, Lift>,
+    /// Data lifts applied to the inner application body of an expression-hole capture.
+    pub hole_body_data_lifts: HashMap<Range, DataLift>,
     /// Implicit conversions applied to the inner application body of an expression-hole capture.
     pub hole_body_coercions: HashMap<Range, Coercion>,
     /// The numeric type of arithmetic and integer literals.
@@ -230,6 +217,8 @@ pub struct Typing {
     pub all_fields_instances: BTreeMap<String, Vec<String>>,
     /// Compiler-generated structural `Default` instances for tuples and closed records.
     pub default_instances: BTreeMap<String, DefaultShape>,
+    /// Synthetic coerced dictionary instances for variance-matched stage boundaries.
+    pub dict_coercions: Vec<super::classes::DictCoercion>,
     /// The codec each use of `HttpApi.Derive.wire_codec` stands for.
     pub wire_codecs: HashMap<Range, super::wire::WireCodec>,
     /// The type of each `_` of generated code, for its plugin's `check`.
@@ -268,6 +257,9 @@ pub struct Typing {
     /// Post-coercion target types at ranges with implicit coercions.
     #[cfg(not(target_arch = "wasm32"))]
     pub ir_coercion_targets: HashMap<Range, flick_ir::TypeRef>,
+    /// Post-lift target types at ranges with container-aware data lifts.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub ir_data_lift_targets: HashMap<Range, flick_ir::TypeRef>,
     /// Layout-relevant type arguments instantiating polymorphic globals,
     /// constructors, and methods, keyed by use range.
     #[cfg(not(target_arch = "wasm32"))]
@@ -294,6 +286,8 @@ pub struct Typing {
     pub(super) pending_ir_values: Vec<(Range, Type)>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) pending_coercion_targets: Vec<(Range, Type)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) pending_data_lift_targets: Vec<(Range, Type)>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) pending_type_args: Vec<(Range, Vec<(Kind, Type)>)>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -330,6 +324,17 @@ pub struct Typing {
     pub defers: HashMap<Range, DeferInfo>,
     /// Pending: uses whose types are known once the module is solved.
     pending_labels: Vec<(Range, Type)>,
+    /// `widened_from_pure` IDs forced to remain `Stage::Runtime`.
+    pub(in crate::types) forced_runtime: HashSet<u32>,
+    /// Pending `(site, actual, expected, hole_body)` stage lifts settled after
+    /// `solve_rows` once widened-from-pure rows close.
+    pub(in crate::types) pending_lifts: Vec<(Range, Type, Type, bool)>,
+    /// Pending calls to `widened_from_pure` arrows, settled after `solve_rows`.
+    pub(in crate::types) pending_widened_calls: Vec<(Range, super::ty::Effects)>,
+    /// Pending lambda parameter stages from `widened_from_pure` arrows.
+    pub(in crate::types) pending_widened_stages: Vec<(Range, usize, super::ty::Effects)>,
+    /// Pending pure-stage `at_once` wrappers triggered by `widened_from_pure` calls.
+    pub(in crate::types) pending_widened_at_once: Vec<(Range, Vec<super::ty::Effects>)>,
     /// The services of a call that needs, or whose row may still grow to
     /// need, `Scope r`, and the lexical evidence available at the call.
     pub(super) pending_owners: Vec<(Range, Type, OwnerContext)>,
@@ -359,43 +364,3 @@ pub struct Typing {
     #[cfg(not(target_arch = "wasm32"))]
     pub skolem_names: HashMap<u32, String>,
 }
-
-impl Typing {
-    pub fn uses_owner(&self, owner: Owner) -> bool {
-        self.owners.values().any(|o| *o == owner)
-    }
-}
-
-/// What a name refers to. Locals are known to the lowering by scope.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ref {
-    Local,
-    /// A public value field of the lexically opened `Module Sig` local.
-    PackedField {
-        binder: String,
-        field: String,
-    },
-    /// A top-level `let` or `foreign` of `module`.
-    Value {
-        module: String,
-        name: String,
-    },
-    /// A class method: a field of the dictionary of the first constraint.
-    Method {
-        module: String,
-        name: String,
-    },
-    Constructor(Constructor),
-    /// `S.op`: the service is looked up at the first runtime stage.
-    Operation {
-        service: String,
-        name: String,
-        stages: Vec<Stage>,
-    },
-    /// A service named as a value: `Layer.succeed Clock …`.
-    ServiceTag(String),
-}
-
-/// The scopes around a call, as their regions and `scope` expressions,
-/// innermost last.
-pub(super) type OpenScopes = Vec<(u32, Range)>;

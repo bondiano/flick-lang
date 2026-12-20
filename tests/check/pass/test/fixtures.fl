@@ -13,7 +13,7 @@ type Conn = Conn String
 instance Resource.Close Conn =
   let close _ _ = ()
 
-name_of : Conn^c ->{} String
+name_of : Conn^c -> String
 let name_of conn =
   match conn with
   | Conn name -> name

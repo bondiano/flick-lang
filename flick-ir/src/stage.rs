@@ -16,9 +16,11 @@ pub enum Stage {
 /// How a function becomes the one of another stage its position expects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Lift {
-    /// A function: the stage of this stage and the one expected, and how its
-    /// result lifts.
+    /// A function: the stage of this stage and the one expected, how its
+    /// parameter lifts (contravariantly), and how its result lifts.
     Stage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        param: Option<Box<Lift>>,
         from: Stage,
         to: Stage,
         result: Option<Box<Lift>>,

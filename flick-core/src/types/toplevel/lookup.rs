@@ -23,6 +23,35 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// Finds the `K::Signature` paired directly with `node` (`K::LetDecl`):
+    /// either the top-level signature for that exact `LetDecl`, or a local
+    /// `K::Signature` sibling immediately preceding it in the same block.
+    pub(in crate::types) fn signature_for_let(&self, node: &Node) -> Option<&'a Node> {
+        fn find_local_sig<'a>(cur: &'a Node, target: (u32, u32)) -> Option<&'a Node> {
+            let mut prev_sig: Option<&'a Node> = None;
+            for child in cur.nodes() {
+                let r = child.range();
+                if r == target {
+                    return prev_sig;
+                }
+                if r.0 <= target.0 && target.1 <= r.1 {
+                    return find_local_sig(child, target);
+                }
+                prev_sig = (child.kind == K::Signature).then_some(child);
+            }
+            None
+        }
+        let target = node.range();
+        let top = self.top.items.iter().find(|item| {
+            let (start, end) = item.decl.range();
+            start <= target.0 && target.1 <= end
+        })?;
+        if top.decl.range() == target {
+            return top.sig;
+        }
+        find_local_sig(top.decl, target)
+    }
+
     /// The top-level declaration containing `span`: a paired signature and
     /// definition share one owner, and any other top-level declaration (such
     /// as a `class`, `instance`, or `type` declaration) owns only itself.

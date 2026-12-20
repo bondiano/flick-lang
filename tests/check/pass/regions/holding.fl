@@ -15,7 +15,7 @@ service FileSystem =
   open_scoped : forall s. Path ->{Scope s; OpenError} File s
   read_all : forall s. File s ->{; ReadError} String
 
-held_closure : Path ->{FileSystem; OpenError} (Unit ->{} Unit)
+held_closure : Path ->{FileSystem; OpenError} (Unit -> Unit)
 let held_closure path = scope {
   let file = FileSystem.open_scoped path
   fun () -> ignore file
@@ -27,7 +27,7 @@ let held_task path = scope {
   task { ignore file }
 }
 
-held_in_record : Path ->{FileSystem; OpenError} { size : Int; keep : Unit ->{} Unit }
+held_in_record : Path ->{FileSystem; OpenError} { size : Int; keep : Unit -> Unit }
 let held_in_record path = scope {
   let file = FileSystem.open_scoped path
   { size = 1; keep = fun () -> ignore (file, file) }

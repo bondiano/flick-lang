@@ -34,13 +34,13 @@ import Host
 import Resource
 import Platform
 
-forever : Unit ->{{}} Unit
+forever : Unit ->{{IO}} Unit
 foreign effect forever from \"./forever.mjs\" \"forever\"
 
-crash : String ->{{}} Unit
+crash : String ->{{IO}} Unit
 foreign crash from global \"JSON.parse\"
 
-main : Unit ->{{Host.Console; AppError}} Unit
+main : Unit ->{{IO, Host.Console; AppError}} Unit
 let main () =
   scope {{
     Resource.acquire_release (task {{ Platform.stdout_line \"started {version}\" }}) (fun _ -> {release})
@@ -330,7 +330,7 @@ foreign linger from \"./linger.mjs\" \"linger\"
   arity 0
   cancel signal
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   scope {
     Resource.acquire_release (task { Platform.stdout_line \"started v1\" }) (fun _ -> Platform.stdout_line \"cleanup v1\")

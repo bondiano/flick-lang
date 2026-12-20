@@ -240,7 +240,7 @@ impl Checker<'_> {
             self.error(
                 codes::F009,
                 span,
-                format!("`{shown}` reaches the region of a scope, but the foreign function runs no stage, so a call after the scope closed would read what it released: give it a stage, `->{{}}` and `foreign effect`"),
+                format!("`{shown}` reaches the region of a scope, but the foreign function runs no stage, so a call after the scope closed would read what it released: give it an effectful stage such as `->{{IO}}` or `->{{State}}`"),
             );
         }
     }

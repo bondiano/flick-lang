@@ -1,17 +1,17 @@
 module App.HandlerArms exposing (..)
 
 effect Ask a =
-  ask : Unit ->{} a
+  ask : Unit -> a
 
 effect Emit a =
-  control emit : a ->{} Unit
+  control emit : a -> Unit
 
 effect Throw =
-  abort throw : forall b. String ->{} b
+  abort throw : forall b. String -> b
 
 effect Counter =
-  bump : Int ->{} Unit
-  read : Unit ->{} Int
+  bump : Int -> Unit
+  read : Unit -> Int
 
 type error Missing = Missing String
 
@@ -47,26 +47,26 @@ let fallback body =
   | Ask.ask () when false -> 0
 
 /// Arms for operations and for errors in one handler.
-both : (Unit ->{Ask Int; Missing} Int) ->{} Int
+both : (Unit ->{Ask Int; Missing} Int) -> Int
 let both body =
   try body () with
   | Ask.ask () -> 1
   | Missing _ -> 0
 
-numbers : Unit ->{} List Int
+numbers : Unit -> List Int
 let numbers () = collect (fun () -> List.each_effect Emit.emit [1, 2, 3])
 
-greeting : Unit ->{} String
+greeting : Unit -> String
 let greeting () = with_name "flick" (fun () -> Ask.ask () ++ "!")
 
-checked : Int ->{} Result String Int
+checked : Int -> Result String Int
 let checked n = attempt (fun () -> if n < 0 then Throw.throw "negative" else n)
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 service Store a =
-  load : Unit ->{} a
+  load : Unit -> a
 
 welcome : Unit ->{Greeter} String
 let welcome () = Greeter.greet "ada"
@@ -75,15 +75,15 @@ greeter : Greeter.Impl
 let greeter = { greet = ("hello, " ++) }
 
 /// A record of the operations handles a service.
-greeted : Unit ->{} String
+greeted : Unit -> String
 let greeted () = provide Greeter greeter { welcome () }
 
-stored : Unit ->{} Int
+stored : Unit -> Int
 let stored () = provide Store ({ load = fun () -> 42 }) { Store.load () + 1 }
 
 /// A task in a fiber of its own may need `tail` effects; a `control` one
 /// is handled inside it.
-children : Unit ->{} (List Int, List Int)
+children : Unit -> (List Int, List Int)
 let children () =
   parallel (task { collect (fun () -> Emit.emit 1) }) (task { collect (fun () -> Emit.emit 2) })
 
@@ -110,7 +110,7 @@ let declared body =
     pause ()
     1
 
-inside : (Unit ->{Store Int} Int) ->{} Int
+inside : (Unit ->{Store Int} Int) -> Int
 let inside body =
   try body () with
   | Store.load () -> List.length (collect (fun () -> Emit.emit 1))

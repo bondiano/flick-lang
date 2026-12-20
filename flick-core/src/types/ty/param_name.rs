@@ -62,6 +62,7 @@ impl Type {
                         sync: e.sync,
                         direct: e.direct,
                         provides: e.provides.as_ref().map(Type::strip_param_names),
+                        widened_from_pure: e.widened_from_pure,
                         written: e.written.clone(),
                     })
                 }),

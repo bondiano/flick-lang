@@ -282,6 +282,7 @@ class ShowFn a =
             direct: false,
             sync: false,
             provides: None,
+            widened_from_pure: None,
             written: Written::default(),
         })),
         result: Box::new(unit),

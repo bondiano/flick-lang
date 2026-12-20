@@ -30,19 +30,19 @@ let rec countdown n =
     Stream.concat (Stream.suspend (fun () -> countdown (n - 1))) (Stream.succeed n)
 
 /// Adds one to the counter, giving the new count.
-bump : Ref Float -> Eff none none Float
+bump : Ref Float -> Eff {State} none Float
 let bump calls = task {
   Ref.set calls (Ref.get calls + 1)
   Ref.get calls
 }
 
 /// Records `n`, going on while it is below 5.
-record : Ref (List Int) -> Int ->{} Bool
+record : Ref (List Int) -> Int ->{State} Bool
 let record seen n =
   Ref.set seen (Ref.get seen ++ [n])
   n < 5
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   line ("make", (Stream.run_collect (Stream.make [1, 2, 3])))
   line ("from_list", (Stream.run_collect (Stream.from_list [4, 5])))

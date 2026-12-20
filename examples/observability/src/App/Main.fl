@@ -37,7 +37,7 @@ orders : Metric.Counter
 let orders = Metric.counter "orders" { description = None; attributes = []; incremental = true }
 
 /// One order: a span around the payment, its log record and the counter.
-checkout : String ->{} Unit
+checkout : String ->{IO} Unit
 let checkout user =
   Tracer.with_span
     "checkout"
@@ -47,7 +47,7 @@ let checkout user =
       Metric.update 1 orders
     })
 
-main : Unit ->{Host.Environment, Host.Console; AppError} Unit
+main : Unit ->{IO, Host.Environment, Host.Console; AppError} Unit
 let main () =
   let url =
     try endpoint () with

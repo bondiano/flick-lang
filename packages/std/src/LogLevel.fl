@@ -50,5 +50,5 @@ foreign pure is_less_than_or_equal_to from "flick:LogLevel" "isLessThanOrEqualTo
 
 /// Whether a message at the level would be logged: the level is at least
 /// the current minimum level of the fiber.
-is_enabled : LogLevel ->{} Bool
+is_enabled : LogLevel ->{IO} Bool
 foreign effect is_enabled from "flick:LogLevel" "isEnabled"

@@ -101,17 +101,17 @@ opaque type Connection = Connection { handle : Handle; lock : Option Semaphore }
 service Sqlite =
   /// Runs one statement with its parameters (`?` or `?NNN`) and returns its
   /// rows.
-  run_query : String -> List Value ->{Async; SqliteError} Rows
+  run_query : String -> List Value ->{State, Async; SqliteError} Rows
   /// Runs one statement with its parameters and returns how many rows it
   /// inserted, updated or deleted.
-  run_execute : String -> List Value ->{Async; SqliteError} Int
+  run_execute : String -> List Value ->{State, Async; SqliteError} Int
   /// The connection the statements run on, which `transaction` takes.
-  connection : Unit ->{} Connection
+  connection : Unit -> Connection
 
 raw_open : Config ->{; SqliteError} Handle
 foreign effect raw_open from "flick:vm/Sqlite" "open"
 
-raw_close : Handle ->{} Unit
+raw_close : Handle ->{IO} Unit
 foreign effect raw_close from "flick:vm/Sqlite" "close"
 
 raw_query : Handle -> String -> List Value ->{; SqliteError} Rows
@@ -121,7 +121,7 @@ raw_execute : Handle -> String -> List Value ->{; SqliteError} Int
 foreign effect raw_execute from "flick:vm/Sqlite" "execute"
 
 /// `work` holding `lock`, if any.
-locked : Option Semaphore -> (Eff r e a)^c ->{r; e} a
+locked : Option Semaphore -> (Eff r e a)^c ->{State | r; e} a
 let locked lock work =
   match lock with
   | Some permits -> Semaphore.with_permit permits work
@@ -140,7 +140,7 @@ let operations conn =
 /// A connection to the database of `settings`, closed when the `provide` of
 /// the layer ends. A file needs the `fs` capability; the host checks it
 /// before SQLite opens or creates anything.
-layer : Config -> Layer none {SqliteError} {Sqlite}
+layer : Config -> Layer {IO} {SqliteError} {Sqlite}
 let layer settings =
   Layer.from_build (fun _ ->
     let handle =
@@ -155,20 +155,20 @@ let layer settings =
   )
 
 /// A private database in memory, gone when its connection closes.
-memory : Layer none {SqliteError} {Sqlite}
+memory : Layer {IO} {SqliteError} {Sqlite}
 let memory = layer (config ":memory:")
 
 /// The database in the file at `path`, created when missing.
-file : String -> Layer none {SqliteError} {Sqlite}
+file : String -> Layer {IO} {SqliteError} {Sqlite}
 let file path = layer (config path)
 
 /// Runs one statement with its parameters and returns its rows.
-query : String -> List Value ->{Async, Sqlite; SqliteError} Rows
+query : String -> List Value ->{State, Async, Sqlite; SqliteError} Rows
 let query sql params = Sqlite.run_query sql params
 
 /// Runs one statement with its parameters and returns how many rows it
 /// changed.
-execute : String -> List Value ->{Async, Sqlite; SqliteError} Int
+execute : String -> List Value ->{State, Async, Sqlite; SqliteError} Int
 let execute sql params = Sqlite.run_execute sql params
 
 /// The placeholders of a checked query, each through its column's codec,
@@ -194,7 +194,8 @@ let encoded q =
 /// Runs a checked query, `Sql.bind template params`, and decodes each
 /// row: a value that does not fit its result is a `Sql.DecodeError`.
 fetch :
-  Sql.Query Sql.Sqlite r ->{Async, Sqlite; SqliteError, Sql.EncodeError, Sql.DecodeError} List r
+  Sql.Query Sql.Sqlite r ->{State, Async, Sqlite; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  List r
 let fetch q =
   let rows = Sqlite.run_query (Sql.text q) (encoded q)
   match typed_rows q rows with
@@ -202,13 +203,13 @@ let fetch q =
   | Err e -> Fail.fail (Sql.DecodeError e)
 
 /// Runs a checked statement and returns how many rows it changed.
-apply : Sql.Query Sql.Sqlite r ->{Async, Sqlite; SqliteError, Sql.EncodeError} Int
+apply : Sql.Query Sql.Sqlite r ->{State, Async, Sqlite; SqliteError, Sql.EncodeError} Int
 let apply q = Sqlite.run_execute (Sql.text q) (encoded q)
 
 /// Undoes the writes since the innermost open transaction began and ends
 /// it. SQLite may have rolled the whole transaction back already, as after
 /// an interrupted write, so a failure here is ignored.
-roll_back : Handle ->{} Unit
+roll_back : Handle -> Unit
 let roll_back handle =
   try
     ignore (raw_execute handle "ROLLBACK TO flick_tx" [])
@@ -220,7 +221,7 @@ let roll_back handle =
 /// it fails or is interrupted. Statements other fibers run on the
 /// connection meanwhile wait until it ends. Inside another transaction it
 /// is a savepoint: its failure undoes only its own writes.
-transaction : (Eff {Sqlite | r} e a)^c ->{Async, Sqlite | r; SqliteError | e} a
+transaction : (Eff {Sqlite | r} e a)^c ->{State, Async, Sqlite | r; SqliteError | e} a
 let transaction body =
   match Sqlite.connection () with
   | Connection c ->

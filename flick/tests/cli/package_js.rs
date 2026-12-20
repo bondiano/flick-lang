@@ -214,7 +214,7 @@ const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
 
 const GREET: &str = "module Lib.Greet exposing (hi)
 
-hi : String ->{} String
+hi : String ->{IO} String
 foreign hi from \"./greet.mjs\" \"hi\"
 ";
 
@@ -256,7 +256,7 @@ import Lib.Greet
 import Host
 import Platform
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () = Platform.stdout_line (Lib.Greet.hi \"there\")
 ";
 
@@ -313,10 +313,10 @@ fn a_foreign_module_of_a_library_ships_beside_its_module() {
 fn a_foreign_module_of_the_project_stays_where_it_is() {
     let main = "module Main exposing (main)
 
-now : Unit ->{} Float
+now : Unit ->{IO} Float
 foreign now from \"./clock.mjs\" \"now\"
 
-main : Unit ->{} Unit
+main : Unit ->{IO} Unit
 let main () =
   let _ = now ()
   ()
@@ -348,7 +348,7 @@ fn two_libraries_cannot_ship_different_files_at_one_path() {
     let dir = with_library("package_js_clash", "js");
     let other = "module Other.Thing exposing (thing)
 
-thing : Unit ->{} Float
+thing : Unit ->{IO} Float
 foreign thing from \"../Lib/helper.mjs\" \"thing\"
 ";
     for (file, text) in [
@@ -376,7 +376,7 @@ foreign thing from \"../Lib/helper.mjs\" \"thing\"
         LIB_MAIN.replace(
             "import Lib.Greet\n",
             "import Lib.Greet\nimport Other.Thing\n",
-        ) + "\nthing : Unit ->{} Float\nlet thing = Other.Thing.thing\n",
+        ) + "\nthing : Unit ->{IO} Float\nlet thing = Other.Thing.thing\n",
     )
     .expect("write");
     let out = flick_in(dir.join("app"), &["build"]);

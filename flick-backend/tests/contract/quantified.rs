@@ -44,10 +44,10 @@ impl Backend for FixedIrRange {
 
 fn quantified_ir_request() -> (flick_ir::Program, BuildRequest) {
     let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../tests/compat/quantified/ir_0_29_quantified.json");
+        .join("../tests/compat/quantified/ir_0_30_quantified.json");
     let fixture_json = fs::read_to_string(&fixture_path).expect("read quantified IR fixture");
     let program: flick_ir::Program =
-        serde_json::from_str(&fixture_json).expect("valid 0.29.0 quantified IR");
+        serde_json::from_str(&fixture_json).expect("valid 0.30.0 quantified IR");
     assert_eq!(program.ir_version, flick_ir::VERSION);
 
     let mut request = request();
@@ -108,6 +108,7 @@ fn quantified_ir_version_handshake_matrix_and_cbor_roundtrip() {
         ("0.26.0", "0.27.0"),
         ("0.27.0", "0.28.0"),
         ("0.28.0", "0.29.0"),
+        ("0.29.0", "0.30.0"),
     ] {
         let old_backend = FixedIrRange {
             minimum: min,
@@ -133,13 +134,15 @@ fn quantified_ir_version_handshake_matrix_and_cbor_roundtrip() {
         );
     }
 
-    // Current backend component ([0.29.0, 0.30.0)) rejects older/future target IR versions.
-    for target_ir in ["0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.30.0"] {
+    // Current backend component ([0.30.0, 0.31.0)) rejects older/future target IR versions.
+    for target_ir in [
+        "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.31.0",
+    ] {
         let mut stale_request = request.clone();
         stale_request.target.ir_version = target_ir.into();
         let current_backend = FixedIrRange {
-            minimum: "0.29.0",
-            maximum_exclusive: "0.30.0",
+            minimum: "0.30.0",
+            maximum_exclusive: "0.31.0",
             calls: Cell::new(0),
         };
         match generate(&current_backend, &stale_request, &policy, text, true) {
@@ -161,9 +164,9 @@ fn quantified_ir_version_handshake_matrix_and_cbor_roundtrip() {
         );
     }
 
-    // Matching [0.29.0, 0.30.0) backend accepts the quantified CBOR program and tracks mutations in cache_key.
+    // Matching [0.30.0, 0.31.0) backend accepts the quantified CBOR program and tracks mutations in cache_key.
     let key_before = cache_key(&request);
-    let generated = generate(&Literal, &request, &policy, text, true).expect("matching 0.29.0");
+    let generated = generate(&Literal, &request, &policy, text, true).expect("matching 0.30.0");
     assert!(!generated.result().artifacts.is_empty());
 
     let mut mutated_program = program;

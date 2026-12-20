@@ -39,34 +39,34 @@ import PlatformError
 
 service Console =
   /// Writes a line to the standard output stream.
-  stdout_line : String ->{} Unit
+  stdout_line : String -> Unit
   /// Writes a line to the standard error stream.
-  stderr_line : String ->{} Unit
+  stderr_line : String -> Unit
   /// Writes to standard output without appending a newline.
-  stdout_write : String ->{} Unit
+  stdout_write : String -> Unit
 
 service Clock =
   /// Reads the wall-clock time in milliseconds since the Unix epoch.
-  current_time_millis : Unit ->{} Float
+  current_time_millis : Unit -> Float
   /// Reads the wall-clock time in nanoseconds since the Unix epoch.
-  current_time_nanos : Unit ->{} BigInt
+  current_time_nanos : Unit -> BigInt
   /// Reads a monotonic clock in nanoseconds for measuring elapsed time.
-  monotonic_time_nanos : Unit ->{} BigInt
+  monotonic_time_nanos : Unit -> BigInt
 
 /// A draw in [0, 1). Implementations may hold their own seeded state.
 service Random =
   /// Draws a sample in the interval [0, 1).
-  next : Unit ->{} Float
+  next : Unit -> Float
 
 service Environment =
   /// Reads one environment variable, yielding `None` if it is absent.
-  env : String ->{} Option String
+  env : String -> Option String
   /// Every variable, as pairs of its name and value.
-  vars : Unit ->{} List (String, String)
+  vars : Unit -> List (String, String)
 
 service Arguments =
   /// Reads the process arguments supplied by the host.
-  args : Unit ->{} List String
+  args : Unit -> List String
 
 /// A program to run, as `ChildProcess.make` describes it.
 type Command
@@ -80,58 +80,58 @@ service Process =
   spawn : forall s. Command ->{Scope s; PlatformError.PlatformError} Child s
 
 /// Writes a line followed by a newline to the host's standard output.
-raw_stdout_line : String ->{} Unit
+raw_stdout_line : String ->{IO} Unit
 foreign raw_stdout_line from "flick:rt" "stdoutLine"
 
 /// Writes a line followed by a newline to the host's standard error.
-raw_stderr_line : String ->{} Unit
+raw_stderr_line : String ->{IO} Unit
 foreign raw_stderr_line from "flick:rt" "stderrLine"
 
 /// Writes text to the host's standard output without appending a newline.
-raw_stdout_write : String ->{} Unit
+raw_stdout_write : String ->{IO} Unit
 foreign raw_stdout_write from "flick:rt" "stdoutWrite"
 
 /// Reads the host's wall-clock time in milliseconds since the Unix epoch.
-raw_current_time_millis : Unit ->{} Float
+raw_current_time_millis : Unit ->{IO} Float
 foreign effect raw_current_time_millis from "flick:Clock" "flickCurrentTimeMillis"
   arity 0
 
 /// Reads the host's wall-clock time in nanoseconds since the Unix epoch.
-raw_current_time_nanos : Unit ->{} BigInt
+raw_current_time_nanos : Unit ->{IO} BigInt
 foreign effect raw_current_time_nanos from "flick:Clock" "flickCurrentTimeNanos"
   arity 0
 
 /// Reads the host's monotonic clock in nanoseconds for measuring elapsed
 /// time.
-raw_monotonic_time_nanos : Unit ->{} BigInt
+raw_monotonic_time_nanos : Unit ->{IO} BigInt
 foreign effect raw_monotonic_time_nanos from "flick:Clock" "flickMonotonicTimeNanos"
   arity 0
 
 /// Draws a random floating-point sample from the host.
-raw_next : Unit ->{} Float
+raw_next : Unit ->{IO} Float
 foreign effect raw_next from "flick:Random" "flickNext"
   arity 0
 
 /// Reads one host environment variable, yielding `None` if it is absent.
-raw_env : String ->{} Option String
+raw_env : String ->{IO} Option String
 foreign raw_env from "flick:rt" "platformEnv"
 
 /// Returns the host environment as name-value pairs.
-raw_vars : Unit ->{} List (String, String)
+raw_vars : Unit ->{IO} List (String, String)
 foreign raw_vars from "flick:rt" "platformVars"
   arity 0
 
 /// Returns command-line arguments from the host.
-raw_args : Unit ->{} List String
+raw_args : Unit ->{IO} List String
 foreign raw_args from "flick:rt" "platformArgs"
   arity 0
 
 /// Starts a host process whose lifetime is managed by the current scope.
-raw_spawn : Command ->{Scope s; PlatformError.PlatformError} Child s
+raw_spawn : Command ->{IO, Scope s; PlatformError.PlatformError} Child s
 foreign effect raw_spawn from "flick:rt" "processSpawn"
 
 /// Trusted adapters to ambient host APIs; constructing a layer performs no I/O.
-console : Layer none none {Console}
+console : Layer {IO} none {Console}
 let console =
   Layer.succeed Console {
     stdout_line = raw_stdout_line
@@ -140,7 +140,7 @@ let console =
   }
 
 /// Provides the host's wall and monotonic clocks.
-clock : Layer none none {Clock}
+clock : Layer {IO} none {Clock}
 let clock =
   Layer.succeed Clock {
     current_time_millis = raw_current_time_millis
@@ -149,19 +149,19 @@ let clock =
   }
 
 /// Provides the host's random source.
-random : Layer none none {Random}
+random : Layer {IO} none {Random}
 let random = Layer.succeed Random { next = raw_next }
 
 /// Provides ambient host environment variables.
-environment : Layer none none {Environment}
+environment : Layer {IO} none {Environment}
 let environment = Layer.succeed Environment { env = raw_env; vars = raw_vars }
 
 /// Provides ambient command-line arguments.
-arguments : Layer none none {Arguments}
+arguments : Layer {IO} none {Arguments}
 let arguments = Layer.succeed Arguments { args = raw_args }
 
 /// Provides scoped child process spawning on the host.
-process : Layer none none {Process}
+process : Layer {IO} none {Process}
 let process = Layer.succeed Process { spawn = raw_spawn }
 
 /// The six host services of an app running on a host with a process and files.
@@ -172,19 +172,19 @@ type alias BrowserLive = {Console, Clock, Random}
 
 // each merge is a top-level value of its own: a bundle drops the ones a
 // program does not use, as a nested call would keep them
-clock_random : Layer none none {Clock, Random}
+clock_random : Layer {IO} none {Clock, Random}
 let clock_random = Layer.merge clock random
 
 /// The live browser services: console, clock, and random.
-browser_live : Layer none none BrowserLive
+browser_live : Layer {IO} none BrowserLive
 let browser_live = Layer.merge console clock_random
 
-arguments_process : Layer none none {Arguments, Process}
+arguments_process : Layer {IO} none {Arguments, Process}
 let arguments_process = Layer.merge arguments process
 
-process_host : Layer none none {Environment, Arguments, Process}
+process_host : Layer {IO} none {Environment, Arguments, Process}
 let process_host = Layer.merge environment arguments_process
 
 /// All six live services. Prefer individual layers for narrower boundaries.
-live : Layer none none Live
+live : Layer {IO} none Live
 let live = Layer.merge browser_live process_host

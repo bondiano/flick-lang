@@ -156,7 +156,7 @@ tags : Cli.Multi String (List String)
 let tags = Cli.between 1 2
 
 /// The text of `text` parsed by the `Cli.Value` instance of `a`.
-parsed : Cli.Value a => String ->{} Result String a
+parsed : Cli.Value a => String -> Result String a
 let parsed = Cli.parse
 
 /// `attempt`, printing the temporary directory `dir` as `$TMP` and a
@@ -216,7 +216,7 @@ let with_settings args =
   try Cli.run_with only_help deploy args with
   | Cli.CliError message -> Platform.stdout_line ("CliError: " ++ message)
 
-script : Cli.Shell ->{} String
+script : Cli.Shell ->{IO} String
 let script shell =
   let text = Cli.completions shell deploy
   show shell
@@ -231,7 +231,7 @@ let custom = {
   formatVersion = fun name version -> name ++ "@" ++ version
 }
 
-main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Environment, Host.Console, Async; AppError} Unit
 let main () =
   attempt deploy [
     "-e",

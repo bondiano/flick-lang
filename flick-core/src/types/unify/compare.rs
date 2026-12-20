@@ -1,7 +1,9 @@
 //! Type heads, projections and equality.
 
 use super::{Mismatch, Unified};
+use crate::types::effects::sealed;
 use crate::types::lang::{self, Lang};
+use crate::types::services;
 use crate::types::{
     Checker, MetaOccurrence,
     elem::Elem,
@@ -132,6 +134,9 @@ impl Checker<'_> {
                 (*field).clone(),
             )])));
         }
+        if let ([ambient, row], true) = (args, head.is_lang(Lang::ServiceImplIn)) {
+            return self.project_service_impl_in(ambient, row);
+        }
         let [row] = args[..] else { return None };
         if !head.is_lang(Lang::Errors) && !head.is_lang(Lang::ServiceImpl) {
             return None;
@@ -165,11 +170,23 @@ impl Checker<'_> {
             return None;
         }
         let norm = self.store.normalize(row);
-        let ([tail], true) = (&norm.tails[..], norm.entries.is_empty()) else {
+        let [tail] = &norm.tails[..] else {
             return None;
         };
         tail.inference_meta_root()?;
         if matches!(other, Type::Meta(_) | Type::Error) {
+            return None;
+        }
+        if let [(label, entry)] = &norm.entries[..] {
+            if self.error_label(other).as_ref() == Some(label) {
+                return Some(
+                    self.bind_inference(tail, &Type::empty_row())
+                        .and_then(|()| self.unify(entry, other)),
+                );
+            }
+            return None;
+        }
+        if !norm.entries.is_empty() {
             return None;
         }
         if other.is_lang(Lang::Never) {
@@ -220,6 +237,34 @@ impl Checker<'_> {
                 },
             ) => {
                 self.unify(cx, cy)?;
+                let (x, y) = (self.capture_identity(x), self.capture_identity(y));
+                return self.unify(&x, &y);
+            }
+            (
+                Type::Bounded {
+                    ty: x,
+                    captures: cx,
+                },
+                Type::Captured {
+                    ty: y,
+                    captures: cy,
+                    value: false,
+                    ..
+                },
+            )
+            | (
+                Type::Captured {
+                    ty: y,
+                    captures: cy,
+                    value: false,
+                    ..
+                },
+                Type::Bounded {
+                    ty: x,
+                    captures: cx,
+                },
+            ) => {
+                self.unify_qualifiers(cx, cy)?;
                 let (x, y) = (self.capture_identity(x), self.capture_identity(y));
                 return self.unify(&x, &y);
             }
@@ -325,6 +370,22 @@ impl Checker<'_> {
                     (Some(e1), Some(e2)) if e1.sync == e2.sync => {
                         self.unify(&e1.services, &e2.services)?;
                         self.unify(&e1.errors, &e2.errors)?;
+                        match (e1.widened_from_pure, e2.widened_from_pure) {
+                            (Some(id), None) | (None, Some(id)) => {
+                                self.cx.forced_runtime.push(id);
+                            }
+                            _ => {}
+                        }
+                    }
+                    (None, Some(e)) if !e.sync => {
+                        let empty = Type::empty_row();
+                        self.unify(&empty, &e.services)?;
+                        self.unify(&empty, &e.errors)?;
+                    }
+                    (Some(e), None) if !e.sync => {
+                        let empty = Type::empty_row();
+                        self.unify(&e.services, &empty)?;
+                        self.unify(&e.errors, &empty)?;
                     }
                     _ => return Err(Mismatch::Types(a.clone(), b.clone())),
                 }
@@ -420,31 +481,6 @@ impl Checker<'_> {
             }
             _ => Err(Mismatch::Types(a.clone(), b.clone())),
         }
-    }
-
-    /// One type constructor applied to arguments that unify: equal without
-    /// expanding an alias, which a self-referencing opaque type needs.
-    pub(super) fn same_application(&mut self, a: &Type, b: &Type) -> bool {
-        let (a, b) = (self.store.resolve(a), self.store.resolve(b));
-        let ((h1, args1), (h2, args2)) = (a.spine(), b.spine());
-        if !matches!(h1, Type::Con { .. }) || h1 != h2 || args1.len() != args2.len() {
-            return false;
-        }
-        self.inference_trial(|this| {
-            args1
-                .iter()
-                .zip(&args2)
-                .try_for_each(|(x, y)| this.unify(x, y))
-        })
-        .is_ok()
-    }
-
-    /// Whether `t` is a qualifier on the meta `m` itself.
-    fn qualifies_meta(&self, t: &Type, m: u32) -> bool {
-        self.store
-            .resolve(&self.capture_identity(t))
-            .inference_meta_root()
-            == Some(m)
     }
 }
 

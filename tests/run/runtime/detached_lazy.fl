@@ -8,18 +8,18 @@ import Host
 import Platform
 
 effect Value =
-  get : Unit ->{} Int
+  get : Unit -> Int
 
 effect Stop =
-  abort stop : forall a. String ->{} a
+  abort stop : forall a. String -> a
 
-from_detached : Detached r => (Unit ->{r} Int)^{} ->{} Lazy r none Int
+from_detached : Detached r => (Unit ->{r} Int)^{} ->{Alloc} Lazy r none Int
 let from_detached f = lazy { f () }
 
-from_no_control : NoControl r => (Unit ->{r} Int)^{} ->{} Lazy r none Int
+from_no_control : NoControl r => (Unit ->{r} Int)^{} ->{Alloc} Lazy r none Int
 let from_no_control f = lazy { f () }
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{State, Host.Console, Async} Unit
 let main () =
   let a =
     try

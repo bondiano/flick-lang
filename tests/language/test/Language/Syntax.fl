@@ -11,7 +11,7 @@ let neg x = -x
 /// Notes each argument as it is evaluated.
 type alias Log = Ref (List String)
 
-noted : Log -> String -> Int ->{} Int
+noted : Log -> String -> Int ->{State} Int
 let noted log name value =
   Ref.set log (Ref.get log ++ [name])
   value

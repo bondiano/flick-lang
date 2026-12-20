@@ -493,9 +493,10 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// The task `task` run in the fiber in scope.
+    /// The task `task` run in the fiber in scope (or a fresh local fiber when
+    /// a pure function executes a pure-residual runtime op).
     pub(super) fn run(&self, task: Code<'a>) -> Code<'a> {
-        let fb = self.fiber.expect("effects run where a fiber is in scope");
-        Code::call(call(self.a, "flickrt.Run", [self.a.text(fb), task.doc]))
+        let fb = self.fiber_doc();
+        Code::call(call(self.a, "flickrt.Run", [fb, task.doc]))
     }
 }

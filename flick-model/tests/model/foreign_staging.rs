@@ -53,10 +53,10 @@ fn an_unsupported_call_inside_a_task_stays_cold_until_awaited() {
 
 import Host
 import Platform
-external : Unit ->{{}} Unit
+external : Unit ->{{IO}} Unit
 foreign external from "./unknown.mjs" "external"
   arity 0
-main : Unit ->{{Host.Console}} Unit
+main : Unit ->{{Host.Console, IO}} Unit
 let main () =
   let cold = task {{ external () }}
   Platform.stdout_line "constructed"

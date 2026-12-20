@@ -11,11 +11,11 @@ import Ref
 
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 /// A resource named `name`, released with a log line by its owner.
-acquire : String ->{Scope s} String
+acquire : String ->{IO, Scope s} String
 let acquire name =
   Resource.acquire_release
     (task {
@@ -24,7 +24,7 @@ let acquire name =
     })
     (fun n -> say ("release " ++ n))
 
-main : Unit ->{Async} Unit
+main : Unit ->{IO, Async} Unit
 let main () =
   scope s {
     let ref = ScopedRef.from_acquire (task { acquire "ref 1" })

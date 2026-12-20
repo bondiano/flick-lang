@@ -138,6 +138,26 @@ struct EncodedEntry {
     optional: bool,
 }
 
+fn is_pure_effects(effects: &Effects) -> bool {
+    !effects.sync
+        && !effects.direct
+        && effects.provides.is_none()
+        && is_closed_empty_row(&effects.services)
+        && is_closed_empty_row(&effects.errors)
+}
+
+fn is_closed_empty_row(ty: &Type) -> bool {
+    match ty {
+        Type::Row(row) => {
+            row.entries.iter().all(|(l, _)| matches!(l, Elem::Live))
+                && row.tail.as_deref().is_none_or(is_closed_empty_row)
+        }
+        Type::Union(a, b) => is_closed_empty_row(a) && is_closed_empty_row(b),
+        Type::Without { row, .. } => is_closed_empty_row(row),
+        _ => false,
+    }
+}
+
 fn paired_matches_con(paired: Option<&Type>, module: &str, member: &str) -> bool {
     matches!(
         paired.map(|t| t.spine().0),
@@ -180,6 +200,7 @@ impl Encoder<'_> {
                 let param = self.encode_type(param)?;
                 let eff = match effects {
                     None => CborValue::Null,
+                    Some(effects) if is_pure_effects(effects) => CborValue::Null,
                     Some(effects) => self.encode_effects(effects)?,
                 };
                 let result = self.encode_type(result)?;
@@ -252,7 +273,8 @@ impl Encoder<'_> {
             sync,
             direct,
             provides,
-            // Source-only span for diagnostic quick-fixes.
+            // Internal pure-widening marker and source-only span.
+            widened_from_pure: _,
             written: _,
         } = effects;
         let encoded_services = self.encode_type_in_row(services, RowContext::Effect)?;

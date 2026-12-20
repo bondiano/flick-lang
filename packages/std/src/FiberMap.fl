@@ -29,7 +29,7 @@ foreign effect make from "flick:FiberMap" "flickMake"
 /// map's region.
 run :
   Fiber.Outlives c s =>
-  RunOptions -> k -> (Eff {Scope s | r} e a)^c -> FiberMap s k e a ->{r} Fiber.Fiber e a
+  RunOptions -> k -> (Eff {Scope s | r} e a)^c -> FiberMap s k e a ->{State | r} Fiber.Fiber e a
 foreign effect run from "flick:FiberMap" "flickRun"
   arity 1
   retention owner
@@ -41,13 +41,13 @@ foreign effect set from "flick:FiberMap" "flickSet"
   retention call
 
 /// The child of `key`, if one is running.
-get : k -> FiberMap s k e a ->{} Option (Fiber.Fiber e a)
+get : k -> FiberMap s k e a ->{State} Option (Fiber.Fiber e a)
 foreign effect get from "flick:FiberMap" "flickGet"
   arity 1
   retention call
 
 /// Whether a child of `key` is running.
-has : k -> FiberMap s k e a ->{} Bool
+has : k -> FiberMap s k e a ->{State} Bool
 foreign effect has from "flick:FiberMap" "has"
   arity 1
   retention call
@@ -64,7 +64,7 @@ foreign effect clear from "flick:FiberMap" "clear"
   retention call
 
 /// How many children are running.
-size : FiberMap s k e a ->{} Int
+size : FiberMap s k e a ->{State} Int
 foreign effect size from "flick:FiberMap" "size"
   retention call
 

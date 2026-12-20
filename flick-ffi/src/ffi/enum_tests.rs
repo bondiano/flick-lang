@@ -52,7 +52,7 @@ fn a_named_union_of_literals_is_an_enum() {
     );
     assert_eq!(
         status_of(&generated, "send"),
-        (Status::Supported, "Method ->{} Unit".into())
+        (Status::Supported, "Method ->{IO} Unit".into())
     );
     assert_eq!(status_of(&generated, "again").0, Status::Supported);
     let declaration =

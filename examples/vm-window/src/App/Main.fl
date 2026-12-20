@@ -6,7 +6,7 @@ import Vm.Graphics as Graphics exposing (GraphicsError(..))
 import Vm.Input as Input
 import Vm.Window as Window
 
-paint : Window.Window^{s} -> Bool ->{Async; GraphicsError} Unit
+paint : Window.Window^{s} -> Bool ->{IO, Async; GraphicsError} Unit
 let paint window orange =
   let color =
     if orange then
@@ -25,10 +25,10 @@ let paint window orange =
     | Graphics.Outdated -> ()
     | _ -> Fail.fail (GraphicsError failure)
 
-resized : Window.Window^{s} -> Bool -> Int -> Int ->{Async; GraphicsError} Unit
+resized : Window.Window^{s} -> Bool -> Int -> Int ->{IO, Async; GraphicsError} Unit
 let resized window orange width height = if width > 0 && height > 0 then paint window orange
 
-run : Window.Window^{s} -> Bool -> Bool ->{Async; GraphicsError} Unit
+run : Window.Window^{s} -> Bool -> Bool ->{IO, Async; GraphicsError} Unit
 let rec run window orange space_down =
   match Input.next window with
   | Input.CloseRequested -> ()
@@ -49,7 +49,7 @@ let rec run window orange space_down =
     run window orange space_down
   | _ -> run window orange space_down
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () =
   try
     scope {

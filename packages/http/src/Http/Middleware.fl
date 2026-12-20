@@ -125,7 +125,7 @@ foreign effect with_tracer_header_filter from "flick:http/HttpMiddleware" "flick
 /// sent, after every middleware.
 append_pre_response_handler :
   (ServerRequest -> ServerResponse ->{; Http.ServerError.HttpServerError} ServerResponse) ->
-  ServerRequest ->{}
+  ServerRequest ->{State}
   Unit
 foreign effect append_pre_response_handler from "flick:http/HttpMiddleware" "flickAppendPreResponseHandler"
   arity 2

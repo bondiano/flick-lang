@@ -400,18 +400,18 @@ untagged type Chunk =
   | Str String
   | Bytes (List Byte)
 
-on_raw : Stream mode -> String -> (a ->{} Unit) ->{} Unit
+on_raw : Stream mode -> String -> (a ->{IO} Unit) ->{IO} Unit
 foreign on_raw from "./stream.mjs" "on"
   arity 3
   this
 
-on_pipe : (Stream Readable ->{} Unit) -> Stream Writable ->{} Unit
+on_pipe : (Stream Readable ->{IO} Unit) -> Stream Writable ->{IO} Unit
 let on_pipe = (on_raw _2 "pipe" _1)
 
-on_end : (Unit ->{} Unit) -> Stream Readable ->{} Unit
+on_end : (Unit ->{IO} Unit) -> Stream Readable ->{IO} Unit
 let on_end = (on_raw _2 "end" _1)
 
-on_data : (Chunk ->{} Unit) -> Stream Readable ->{} Unit
+on_data : (Chunk ->{IO} Unit) -> Stream Readable ->{IO} Unit
 let on_data = (on_raw _2 "data" _1)
 ```
 
@@ -429,20 +429,20 @@ untagged type Chunk =
   | Bytes (List Byte)
 
 type Event mode callback =
-  | Pipe : Event Writable (Stream Readable ->{} Unit)
-  | End : Event Readable (Unit ->{} Unit)
-  | Data : Event Readable (Chunk ->{} Unit)
+  | Pipe : Event Writable (Stream Readable ->{IO} Unit)
+  | End : Event Readable (Unit ->{IO} Unit)
+  | Data : Event Readable (Chunk ->{IO} Unit)
 
-on_raw : Stream mode -> String -> (a ->{} Unit) ->{} Unit
+on_raw : Stream mode -> String -> (a ->{IO} Unit) ->{IO} Unit
 foreign on_raw from "./stream.mjs" "on"
   arity 3
   this
 
-pipe_to : Stream Writable -> Stream Readable ->{} Unit
+pipe_to : Stream Writable -> Stream Readable ->{IO} Unit
 foreign pipe_to from "./stream.mjs" "pipeTo"
   arity 2
 
-on : forall mode callback. Event mode callback -> callback -> Stream mode ->{} Unit
+on : forall mode callback. Event mode callback -> callback -> Stream mode ->{IO} Unit
 let on = fun
   | Pipe, handler, stream -> on_raw stream "pipe" handler
   | End, handler, stream -> on_raw stream "end" handler
@@ -453,7 +453,7 @@ let chunk_text = fun
   | Str text -> text
   | Bytes bytes -> show (List.length bytes) ++ " bytes"
 
-connect : (String ->{} Unit) -> Stream Readable -> Stream Writable ->{} Unit
+connect : (String ->{IO} Unit) -> Stream Readable -> Stream Writable ->{IO} Unit
 let connect log reader writer =
   writer |> on Pipe (_ |> on End (fun () -> log "ended"))
   reader |> on Data (fun chunk -> log (chunk_text chunk))
@@ -473,19 +473,19 @@ parameter type) fails at compile time with `FLICK-T003`:
 #   | Str String
 #   | Bytes (List Byte)
 # type Event mode callback =
-#   | Pipe : Event Writable (Stream Readable ->{} Unit)
-#   | End : Event Readable (Unit ->{} Unit)
-#   | Data : Event Readable (Chunk ->{} Unit)
-# on_raw : Stream mode -> String -> (a ->{} Unit) ->{} Unit
+#   | Pipe : Event Writable (Stream Readable ->{IO} Unit)
+#   | End : Event Readable (Unit ->{IO} Unit)
+#   | Data : Event Readable (Chunk ->{IO} Unit)
+# on_raw : Stream mode -> String -> (a ->{IO} Unit) ->{IO} Unit
 # foreign on_raw from "./stream.mjs" "on"
 #   arity 3
 #   this
-# on : forall mode callback. Event mode callback -> callback -> Stream mode ->{} Unit
+# on : forall mode callback. Event mode callback -> callback -> Stream mode ->{IO} Unit
 # let on = fun
 #   | Pipe, handler, stream -> on_raw stream "pipe" handler
 #   | End, handler, stream -> on_raw stream "end" handler
 #   | Data, handler, stream -> on_raw stream "data" handler
-wrong_stream : Stream Writable ->{} Unit
+wrong_stream : Stream Writable ->{IO} Unit
 let wrong_stream writer = writer |> on Data (fun _ -> ())
 ```
 

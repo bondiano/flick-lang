@@ -735,9 +735,12 @@ slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
 ```
 
 - An arrow parameter may optionally carry a documentation name: `(needle : String) -> (haystack : String) -> Bool`, `~(action : Eff {Log} {} Int) ->{Log} Int`, or `erased (proof : Eq a b) -> a -> b`. The name does not bind a type variable and is ignored by type equality.
-- `a -> b` is pure; `a ->{r; e} b` is a runtime call needing services `r` and
-  failing with errors `e`; `a ->{} b` is a runtime call with both rows empty,
-  never the same as `->` (see [Specification](../../spec/), [Values of computations and their execution](../../spec/02-computations/)). `-> {` with a space is an arrow to a record
+- `a -> b` and `a ->{} b` (`a ->{none; none} b`) are the same pure function type
+  (`flick fmt` canonicalizes empty rows to `->`); `a ->{r; e} b` with non-empty
+  services `r` or errors `e` (including the sealed built-in hierarchy
+  `Alloc ⊆ State ⊆ IO`) is an effectful call (see [Specification](../../spec/),
+  [Values of computations and their execution](../../spec/02-computations/)).
+  `-> {` with a space is an arrow to a record
   type. A record touching its arrow, `->{ x : Int }`, is `FLICK-S007` and a
   spaced row applied to the result, `-> {r; e} b`, is `FLICK-T002`; the fix of
   each adds or removes the space.
@@ -1332,7 +1335,7 @@ broken record, a broken bracket gets a trailing `,`, a broken variant list start
 `|`, a bare `{ x = x }` field (unqualified, not a reserved keyword, and with no
 comment between `=` and the name) is shortened to `{ x }`, and empty rows of an arrow are dropped, which are the same type:
 `->{none; E}` becomes `->{; E}`, `->{R; none}` becomes `->{R}`, and
-`->{none; none}` becomes `->{}`. `Eff none none a` stays as written. A call
+`->{none; none}` / `->{}` becomes `->`. `Eff none none a` stays as written. A call
 in parentheses and the same call on a line of its own under the call it is an
 argument of are the same program, as rule 8 reads them. The formatter re-parses
 each declaration and the whole file and refuses with `FLICK-P003` if the AST

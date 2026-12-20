@@ -92,7 +92,7 @@ let local_storage_compound () = mut s {
   (c.total, c.log, c.items)
 }
 
-owned_compound : Owned Counter ->{} (Int, String)
+owned_compound : Owned Counter ->{State} (Int, String)
 let owned_compound box =
   box.total += 5
   box.log ++= "!"

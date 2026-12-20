@@ -43,6 +43,7 @@ impl Checker<'_> {
     /// for: `task { body }`, or an argument passed unstarted.
     pub fn deferred(&mut self, node: &Node, body: &Node, expected: Option<&Type>) -> Type {
         let saved = mem::take(&mut self.cx.runtime);
+        let perf_mark = self.cx.performed.len();
         let (uses, locals) = (self.uses_mark(), self.cx.locals.len());
         let parts = expected.and_then(|t| Some((t.clone(), self.eff_parts(t)?)));
         let (mut stage, result) = match parts {
@@ -89,6 +90,7 @@ impl Checker<'_> {
         self.typing.owner_stack.truncate(owner_mark);
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.runtime = saved;
+        self.cx.performed.truncate(perf_mark);
         let span = self.span(node);
         let wrap_once = self.ownership_leave_deferred(
             is_lazy,
@@ -116,9 +118,11 @@ impl Checker<'_> {
         let arms: Vec<&Node> = node.nodes().filter(|n| n.kind == K::MatchArm).collect();
         let effects = self.handles_effects(&arms);
         let span = self.keyword_span(node, K::TryKw);
-        if effects && self.runtime_allowed(span) {
-            let empty = Type::empty_row();
-            self.perform(&empty, &empty, span);
+        if effects && !self.runtime_allowed(span) {
+            // Sync-only stage cannot install an effect handler
+        }
+        if self.cx.stage.pure.is_some() {
+            self.cx.stage.storage.at_once = true;
         }
         // each arm for an operation, its effect resolved before the body is checked
         let mut handled = Vec::new();
@@ -168,9 +172,11 @@ impl Checker<'_> {
         if tracks_continuation {
             self.ownership_enter_try(self.cx.locals.len());
         }
+        let perf_mark = self.cx.performed.len();
         if let Some(body) = node.nodes().next() {
             self.check(body, &value);
         }
+        let body_performed = self.cx.performed.split_off(perf_mark);
         let live_obligations = if tracks_continuation {
             self.ownership_leave_try()
         } else {
@@ -223,14 +229,32 @@ impl Checker<'_> {
             self.leave_resume(&ty, node);
         }
         self.cx.stage.returns = returns;
-        if !errors.all && (self.cx.stage.pure.is_none() || local) {
+        if !errors.all {
+            let handled_err: Vec<Elem> = errors.handled.iter().map(|(l, _)| l.clone()).collect();
+            let residual_err = without(raised.clone(), &handled_err);
+            self.cx.performed.push((Type::empty_row(), residual_err));
             self.unhandled_errors(&raised, errors.handled, span);
         }
-        if let Some(needed) = needed
-            && self.cx.stage.pure.is_none()
-        {
+        if let Some(needed) = needed {
+            let covered: Vec<Elem> = handled
+                .iter()
+                .filter(|h| h.complete())
+                .map(|h| h.label.clone())
+                .collect();
+            for (svcs, _) in body_performed {
+                let svcs = if covered.is_empty() {
+                    svcs
+                } else {
+                    without(svcs, &covered)
+                };
+                self.cx.performed.push((svcs, Type::empty_row()));
+            }
             self.live_install(handled.iter().map(|h| &h.entry), span);
             self.handled_row(&needed, &handled, span);
+        } else {
+            for (svcs, _) in body_performed {
+                self.cx.performed.push((svcs, Type::empty_row()));
+            }
         }
         ty
     }

@@ -6,7 +6,7 @@ use super::{check_with, strict_backend};
 use crate::diagnostics::codes;
 use crate::types::ffi::ForeignBackendSpec;
 
-const SOURCE: &str = "module Probe exposing (f)\nf : FuncRef (Int -> Int) ->{} Unit\nforeign f from \"./lib.c\" \"f\"\n";
+const SOURCE: &str = "module Probe exposing (f)\nf : FuncRef (Int -> Int) ->{IO} Unit\nforeign f from \"./lib.c\" \"f\"\n";
 
 #[test]
 fn js_value_abi_admits_a_func_ref() {

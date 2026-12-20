@@ -12,19 +12,19 @@ import Failure
 
 type Emitter
 
-emitter : Unit ->{} Emitter
+emitter : Unit ->{IO} Emitter
 foreign emitter from "./bindings.mjs" "emitter"
   arity 0
 
-on : Emitter -> Events.Listener s Float ->{} Unit
+on : Emitter -> Events.Listener s Float ->{IO} Unit
 foreign on from "./bindings.mjs" "on"
   retention owner
 
-off : Emitter -> Events.Listener s Float ->{} Unit
+off : Emitter -> Events.Listener s Float ->{IO} Unit
 foreign off from "./bindings.mjs" "off"
   retention call
 
-emit : Emitter -> Float ->{} Unit
+emit : Emitter -> Float ->{IO} Unit
 foreign emit from "./bindings.mjs" "emit"
 
 sleep : Float ->{Async} Unit
@@ -37,7 +37,7 @@ let report failure =
 handle : Float -> Eff {Host.Console} none Unit
 let handle n = task { Platform.stdout_line ("handled " ++ show n) }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   let source = emitter ()
   scope s {

@@ -8,6 +8,9 @@
 use crate::types::Elem;
 use serde::{Deserialize, Serialize};
 
+mod impl_in;
+pub use impl_in::{impl_def, impl_fields_in, promote_operation_stage};
+
 use super::Checker;
 use super::env::{Form, TypeDef};
 use super::kinds::Kind;
@@ -31,54 +34,14 @@ pub struct Operation {
     pub class: OpClass,
 }
 
-/// The definition of `S.Impl` for the service definition `def`.
-pub fn impl_def(def: &TypeDef) -> Option<TypeDef> {
-    let Form::Service {
-        params, operations, ..
-    } = &def.form
-    else {
-        return None;
-    };
-    let fields = operations
-        .iter()
-        .map(|op| (Elem::named(&op.name), own_type(&op.ty, params.len())))
-        .collect();
-    Some(TypeDef::of(
-        with_result(&def.kind, Kind::Type),
-        Form::Alias {
-            params: params.clone(),
-            body: Type::Record(Row::closed(fields)),
-            opaque: false,
-        },
-    ))
-}
-
-/// An operation's scheme without the service's own parameters, which come
-/// first among its variables.
-fn own_type(scheme: &Type, params: usize) -> Type {
-    match scheme {
-        Type::Forall {
-            vars,
-            constraints,
-            body,
-        } if params > 0 => {
-            if vars.len() <= params && constraints.is_empty() {
-                return (**body).clone();
-            }
-            Type::Forall {
-                vars: vars.iter().skip(params).cloned().collect(),
-                constraints: constraints.clone(),
-                body: body.clone(),
-            }
-        }
-        other => other.clone(),
-    }
-}
-
-fn with_result(kind: &Kind, result: Kind) -> Kind {
-    match kind {
-        Kind::Arrow(param, rest) => Kind::arrow((**param).clone(), with_result(rest, result)),
-        _ => result,
+/// Whether the type has at least one function arrow.
+pub fn has_arrow(ty: &Type) -> bool {
+    match ty {
+        Type::Forall { body, .. }
+        | Type::Captured { ty: body, .. }
+        | Type::Bounded { ty: body, .. } => has_arrow(body),
+        Type::Fun { .. } => true,
+        _ => false,
     }
 }
 
@@ -214,7 +177,7 @@ impl Checker<'_> {
     }
 
     /// A service named as a value, `S` or `M.S`, as `Layer.succeed` takes it.
-    pub fn service_tag(&mut self, path: &str) -> Option<Type> {
+    pub fn service_tag(&mut self, path: &str, span: Span) -> Option<Type> {
         let super::env::Found::Entity(entity) = self.env.find_type(path) else {
             return None;
         };
@@ -226,6 +189,16 @@ impl Checker<'_> {
         else {
             return None;
         };
+        if super::effects::sealed::SealedEffect::is_sealed_service(&entity.module, name) {
+            self.error(
+                codes::E016,
+                span,
+                format!(
+                    "`{name}` is a built-in sealed effect provided by the entry runner and cannot be constructed as a service layer"
+                ),
+            );
+            return Some(Type::Error);
+        }
         let args: Vec<Type> = params.iter().map(|_| self.fresh()).collect();
         let service = Type::apps(Type::con(&entity.module, name), args);
         let row = Type::Row(Row::closed(vec![(

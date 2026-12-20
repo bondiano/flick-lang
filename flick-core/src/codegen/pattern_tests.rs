@@ -79,10 +79,10 @@ fn a_runtime_match_guard_runs_after_the_first_successful_or_pattern() {
     let text = r#"module App exposing (select)
 type Pair = Pair Int Int
 
-accept : Int ->{} Bool
+accept : Int ->{IO} Bool
 foreign effect accept from "./bindings.mjs" "accept"
 
-select : Pair ->{} String
+select : Pair ->{IO} String
 let select pair =
   match pair with
   | Pair x _ | Pair _ x when accept x -> "yes"
@@ -129,13 +129,13 @@ let select pair =
 #[test]
 fn record_updates_preserve_the_runtime_stage_and_written_evaluation_order() {
     let text = r#"module App exposing (update)
-base : Unit ->{} { left : String; right : String }
+base : Unit ->{IO} { left : String; right : String }
 foreign effect base from "./bindings.mjs" "base"
 
-next : String -> String ->{} String
+next : String -> String ->{IO} String
 foreign effect next from "./bindings.mjs" "next"
 
-update : Unit ->{} { left : String; right : String }
+update : Unit ->{IO} { left : String; right : String }
 let update () =
   { ...base (); right = next "right-effect" "r"; left = next "left-effect" "l" }
 "#;
@@ -159,10 +159,10 @@ type error Oops = Oops Int
 read : Unit ->{; Oops} Int
 foreign effect read from "./bindings.mjs" "read"
 
-noted : Int ->{} Int
+noted : Int ->{IO} Int
 foreign effect noted from "./bindings.mjs" "noted"
 
-recover : Unit ->{} Int
+recover : Unit ->{IO} Int
 let recover () =
   try read () with
   | Oops n when n > 0 -> noted n

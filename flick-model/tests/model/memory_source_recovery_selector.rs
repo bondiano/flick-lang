@@ -30,9 +30,9 @@ class Label a =
   label : a -> String
 instance Label Int =
   let label value = show value
-answer : String ->{{}} String
+answer : String ->{{IO}} String
 let answer seed = choose 7 seed
-choose : Label a => a -> String ->{{}} String
+choose : Label a => a -> String ->{{IO}} String
 let choose value seed =
   let cell = Ref.make seed
   let guard value =

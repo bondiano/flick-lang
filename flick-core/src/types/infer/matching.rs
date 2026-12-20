@@ -8,6 +8,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns::{clause_arity, clause_parameters};
 use crate::types::Checker;
+use crate::types::effects::{Site, Stage};
 use crate::types::handle::failed_pattern;
 use crate::types::lang::Lang;
 use crate::types::mutation::Binding;
@@ -149,15 +150,22 @@ impl Checker<'_> {
                 K::Guard => {
                     guarded = true;
                     if let Some(condition) = child.nodes().next() {
-                        let pure = pure_guard.then(|| {
-                            self.cx
-                                .stage
-                                .pure
-                                .replace("a function clause guard must be pure".into())
+                        let outer = pure_guard.then(|| {
+                            let reason = "a function clause guard must be pure".to_owned();
+                            let mut guard_stage = Stage::pure(reason.clone());
+                            self.sites.push(Site::Pure {
+                                name: None,
+                                reason,
+                                in_mut: false,
+                                arrow: None,
+                            });
+                            guard_stage.site = self.sites.len() - 1;
+                            guard_stage.storage = self.cx.stage.storage.clone();
+                            mem::replace(&mut self.cx.stage, guard_stage)
                         });
                         self.check(condition, &Type::lang(Lang::Bool));
-                        if let Some(outer) = pure {
-                            self.cx.stage.pure = outer;
+                        if let Some(outer) = outer {
+                            self.cx.stage = outer;
                         }
                     }
                 }

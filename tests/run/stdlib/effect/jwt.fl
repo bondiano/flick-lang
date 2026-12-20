@@ -96,7 +96,7 @@ let checks () =
   line "malformed" (outcome claims_json secret "not.a token") ()
   line "wrong claims" (outcome session_json secret python) ()
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   try provide (Layer.merge Crypto.system Host.clock) { checks () } with
   | Crypto.CryptoError message -> line "error" message ()

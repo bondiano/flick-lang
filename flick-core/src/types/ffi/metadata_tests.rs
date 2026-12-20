@@ -73,7 +73,7 @@ fn check_with_backend(
 fn text_adapter_args_accept_plain_raw_and_multiline_strings() {
     let source = concat!(
         "module Probe exposing (f)\n",
-        "f : Unit ->{} Unit\n",
+        "f : Unit ->{IO} Unit\n",
         "foreign f from \"./m.js\" \"f\"\n",
         "  symbol \"plain\\nline\"\n",
         "  symbol r\"C:\\temp\"\n",
@@ -115,7 +115,7 @@ fn text_adapter_args_reject_postfix_and_interpolated_expressions() {
             "module Probe exposing (f)\n\
              x : String\n\
              let x = \"world\"\n\
-             f : Unit ->{{}} Unit\n\
+             f : Unit ->{{IO}} Unit\n\
              foreign f from \"./m.js\" \"f\"\n\
              \x20\x20symbol {arg}\n"
         );

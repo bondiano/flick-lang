@@ -292,6 +292,12 @@ impl Checker<'_> {
 
     pub(super) fn refinable_result(&self, result: &Type) -> bool {
         let (bare, captures) = self.whnf_captured(result);
+        if super::HOLD_NOTHING
+            .into_iter()
+            .any(|n| bare.spine().0.is_lang(n))
+        {
+            return false;
+        }
         if let Some(captures) = captures {
             return self
                 .store
