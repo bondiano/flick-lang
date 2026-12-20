@@ -62,18 +62,21 @@ const terminateBackend = (slot: ChannelSlot): void => {
   backend?.terminate();
 };
 
-const describeBackendWorkerError = async (event: ErrorEvent): Promise<string> => {
+const spawnBackendWorker = (): { readonly worker: Worker; readonly url: string } => {
+  const Base = globalThis.Worker;
+  let url = "";
+  const Worker = function (scriptUrl: string | URL, options?: WorkerOptions): Worker {
+    url = String(scriptUrl);
+    return new Base(scriptUrl, options);
+  } as unknown as typeof globalThis.Worker;
+  const worker = new Worker(new URL("./backend.worker.ts", import.meta.url), { type: "module" });
+  return { worker, url };
+};
+
+const describeBackendWorkerError = async (event: ErrorEvent, workerUrl: string): Promise<string> => {
   if (event.error instanceof Error && event.error.message) return event.error.message;
   if (event.message) return event.message;
-  let probeUrl = event.filename || "";
-  if (!probeUrl) {
-    try {
-      const { default: workerUrl } = await import("./backend.worker.ts?worker&url");
-      probeUrl = workerUrl;
-    } catch {
-      probeUrl = "";
-    }
-  }
+  const probeUrl = event.filename || workerUrl;
   if (probeUrl && typeof globalThis.fetch === "function") {
     try {
       const response = await fetch(probeUrl, { method: "HEAD", cache: "no-store" });
@@ -97,8 +100,9 @@ const openBackendPort = (
 ): void => {
   terminateBackend(slot);
   let backend: Worker;
+  let backendUrl: string;
   try {
-    backend = new Worker(new URL("./backend.worker.ts", import.meta.url), { type: "module" });
+    ({ worker: backend, url: backendUrl } = spawnBackendWorker());
   } catch (error) {
     compilerWorker.postMessage({ backendPortError: detail(error) } satisfies HostControlMessage);
     return;
@@ -108,7 +112,7 @@ const openBackendPort = (
     if (slot.backendWorker !== backend) return;
     slot.backendWorker = undefined;
     backend.terminate();
-    void describeBackendWorkerError(event).then((message) => {
+    void describeBackendWorkerError(event, backendUrl).then((message) => {
       if (slot.worker === compilerWorker) {
         compilerWorker.postMessage({ backendPortError: message } satisfies HostControlMessage);
       }
