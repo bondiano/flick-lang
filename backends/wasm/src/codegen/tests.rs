@@ -369,6 +369,25 @@ fn unsupported_task_and_storage_report_the_same_span_in_check_and_emission() {
 }
 
 #[test]
+fn a_pool_slot_is_refused_by_name_in_check_and_emission() {
+    let slot = ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+        evidence: None,
+        op: flick_ir::StorageOp::SlotLength,
+        operands: vec![expr(ExprKind::Lit(Lit::Int(1)), int())],
+    }));
+    let source = program(vec![("entry", expr(slot, int()))]);
+    let roots = [("Example".into(), "entry".into())];
+    let expected = super::CodegenError {
+        span: Some(span()),
+        message: "direct Wasm does not support arenas or buffer pools: a pool slot needs the vm, \
+                  js or go target"
+            .into(),
+    };
+    assert_eq!(super::check(&source, &roots), Err(expected.clone()));
+    assert_eq!(emit(&source, &roots), Err(expected));
+}
+
+#[test]
 fn independently_allocated_records_compare_by_contents() {
     let ty = TypeRef::new(IrType::Record {
         fields: vec![("field".into(), int())],
