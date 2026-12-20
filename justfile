@@ -102,21 +102,30 @@ unit-crates-targeted +crates:
         cargo test -p flick-ir --features json
     fi
 
-# Fast PR/main `flick-core` tests under nextest: excludes `scaling` (cron perf)
-# and `fuzz` (nightly fuzz). Part 1 also runs doctests.
+# Fast PR/main `flick-core` tests: excludes `scaling` (cron perf) and `fuzz`
+# (nightly fuzz). Each test binary runs in one process, so its tests share
+# the built-ins `OnceLock` and check std once; nextest's process per test
+# checks it again for every test. Part 1 runs the unit tests, part 2 the
+# doctests and the other test binaries.
 unit-core-fast part="":
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ -z "{{part}}" ] || [[ "{{part}}" == 1/* ]]; then
-        cargo test -p flick-core --features embedded-std,flick-backend-js/component --doc
+    [[ "{{part}}" =~ ^(1/2|2/2)?$ ]] || { echo "unit-core-fast: part is 1/2 or 2/2" >&2; exit 2; }
+    features=embedded-std,flick-backend-js/component
+    if [ "{{part}}" != 2/2 ]; then
+        cargo test -p flick-core --features "$features" --lib
     fi
-    if [ -z "{{part}}" ]; then
-        cargo nextest run --profile ci -p flick-core --features embedded-std,flick-backend-js/component \
-            -E 'not (binary_id(flick-core::scaling) | binary_id(flick-core::fuzz))'
-    else
-        cargo nextest run --profile ci -p flick-core --features embedded-std,flick-backend-js/component \
-            -E 'not (binary_id(flick-core::scaling) | binary_id(flick-core::fuzz))' \
-            --partition "count:{{part}}"
+    if [ "{{part}}" != 1/2 ]; then
+        cargo test -p flick-core --features "$features" --doc
+        # the test targets cargo finds: tests/*.rs and tests/*/main.rs
+        tests=()
+        for target in flick-core/tests/*.rs flick-core/tests/*/main.rs; do
+            name=${target#flick-core/tests/}
+            name=${name%/main.rs}
+            name=${name%.rs}
+            case "$name" in scaling | fuzz) ;; *) tests+=(--test "$name") ;; esac
+        done
+        cargo test -p flick-core --features "$features" --no-fail-fast "${tests[@]}"
     fi
 
 # Fast PR/main `flick-vm` tests in the `e2e` profile under nextest: excludes

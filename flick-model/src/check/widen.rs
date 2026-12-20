@@ -4,8 +4,9 @@
 use std::mem;
 use std::rc::Rc;
 
+use super::regions::{add_live, live_stage};
 use super::{Check, Checker};
-use crate::types::{Fields, Row, Stage, Type, Var};
+use crate::types::{Caps, Fields, Row, Stage, Type, Var};
 use crate::variance::Sign;
 
 impl Checker<'_> {
@@ -109,6 +110,69 @@ impl Checker<'_> {
         r.vars.insert(tail.clone());
         self.widened_rows.push(Row::var(tail));
         r
+    }
+
+    /// The stage a call takes, `Live C` of the callee's qualifier `C` added
+    /// to a runtime stage. A widened pure stage still open, `R⟨?r; ?e⟩`, is
+    /// pure unless something puts a service or an error in its rows, so its
+    /// `Live C` waits in a placeholder `?l` until settlement decides it.
+    pub(super) fn call_stage(&mut self, s: &Stage, c: Caps) -> Stage {
+        if let Stage::Runtime(r, e) = s
+            && !c.is_empty()
+            && let Some((r_id, e_id)) = self.open_widened_stage(r, e)
+        {
+            let l = self.meta();
+            self.deferred_live.push((r_id, e_id, l, c));
+            let mut r = r.clone();
+            r.vars.insert(Var::Meta(l));
+            return Stage::Runtime(r, e.clone());
+        }
+        live_stage(s, &c)
+    }
+
+    fn open_widened_stage(&self, r: &Row, e: &Row) -> Option<(u32, u32)> {
+        let ([Var::Meta(r_id)], [Var::Meta(e_id)]) = (
+            &r.vars.iter().cloned().collect::<Vec<_>>()[..],
+            &e.vars.iter().cloned().collect::<Vec<_>>()[..],
+        ) else {
+            return None;
+        };
+        let pair = (*r_id, *e_id);
+        let open = r.elems.is_empty()
+            && e.elems.is_empty()
+            && self.widened_pure_stages.contains(&pair)
+            && [r, e]
+                .into_iter()
+                .all(|row| Self::still_open(&self.zonk_row(row)));
+        open.then_some(pair)
+    }
+
+    /// No element and no rigid variable: nothing made the row runtime yet.
+    fn still_open(row: &Row) -> bool {
+        row.elems.is_empty() && row.vars.iter().all(|v| matches!(v, Var::Meta(_)))
+    }
+
+    /// Decides each deferred `Live`: `Live C` once its stage holds a service,
+    /// an error or a rigid row variable, `none` once both its rows are
+    /// `none`; a stage still open keeps waiting.
+    pub(super) fn settle_deferred_live(&mut self) -> Check<()> {
+        for (r, e, l, c) in mem::take(&mut self.deferred_live) {
+            if self.slots[l as usize].solved.is_some() {
+                continue;
+            }
+            let (zr, ze) = (
+                self.zonk_row(&Row::var(Var::Meta(r))),
+                self.zonk_row(&Row::var(Var::Meta(e))),
+            );
+            if !Self::still_open(&zr) || !Self::still_open(&ze) {
+                self.bind_row(l, add_live(&Row::none(), &c))?;
+            } else if zr.is_none() && ze.is_none() {
+                self.bind_row(l, Row::none())?;
+            } else {
+                self.deferred_live.push((r, e, l, c));
+            }
+        }
+        Ok(())
     }
 
     /// Closes any remaining unsolved metas added by subsumption widening to

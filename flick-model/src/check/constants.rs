@@ -41,7 +41,10 @@ impl Checker<'_> {
             }
             Const::RowField(mode) => return self.row_field_const(*mode),
             Const::RowPrimitive(prim) => return Ok(self.row_primitive_const(*prim)),
-            Const::RefMake | Const::RefGet | Const::RefSet => ref_constant(c),
+            Const::RefMake | Const::RefGet | Const::RefSet => {
+                ref_constant(c, Row::alloc(), Row::state())
+            }
+            Const::CellMake | Const::CellGet | Const::CellSet => ref_constant(c, none(), none()),
             Const::Raise => {
                 let e = Row::var(Var::Named("e".into()));
                 scheme(
@@ -239,35 +242,36 @@ fn seq_constant(c: &Const) -> Scheme {
 }
 
 /// Ref primitives with the capacity `c` of `regions.md` §1.5 inside the
-/// invariant argument of `Ref`.
-fn ref_constant(c: &Const) -> Scheme {
+/// invariant argument of `Ref`; `make` takes the row `alloc`, `get` and
+/// `set` the row `state`.
+fn ref_constant(c: &Const, alloc: Row, state: Row) -> Scheme {
     let none = Row::none;
     let a = || var("a");
     match c {
-        Const::RefMake => scheme(
+        Const::RefMake | Const::CellMake => scheme(
             &[("c", Kind::Captures), ("a", Kind::Type)],
             Type::fun(
                 bounded(a()),
-                runtime(Row::alloc(), none()),
+                runtime(alloc, none()),
                 Type::Ref(Rc::new(bounded(a()))),
             ),
         ),
-        Const::RefGet => scheme(
+        Const::RefGet | Const::CellGet => scheme(
             &[("c", Kind::Captures), ("a", Kind::Type)],
             Type::fun(
                 captured(Type::Ref(Rc::new(a()))),
-                runtime(Row::state(), none()),
+                runtime(state, none()),
                 bounded(a()),
             ),
         ),
-        Const::RefSet => scheme(
+        Const::RefSet | Const::CellSet => scheme(
             &[("c", Kind::Captures), ("a", Kind::Type)],
             Type::fun(
                 captured(Type::Ref(Rc::new(a()))),
                 Stage::Pure,
                 captured(Type::fun(
                     bounded(a()),
-                    runtime(Row::state(), none()),
+                    runtime(state, none()),
                     prelude("Unit"),
                 )),
             ),

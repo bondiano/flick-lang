@@ -154,10 +154,14 @@ pub fn derive_module_name(path: &Path) -> String {
 }
 
 /// Formats a raw session transcript for `:stash <path>`, preserving every
-/// phrase and command verbatim and clearly commenting failed entries.
+/// phrase and command verbatim and clearly commenting failed entries, after
+/// the `header` lines that pin its code and sandbox.
 #[must_use]
-pub(crate) fn format_stash(entries: &[TranscriptEntry]) -> String {
+pub(crate) fn format_stash(header: &[String], entries: &[TranscriptEntry]) -> String {
     let mut out = format!("{STASH_HEADER}\n");
+    for line in header {
+        let _ = writeln!(out, "{line}");
+    }
     let mut phrase_num = 0usize;
     for entry in entries {
         out.push('\n');
