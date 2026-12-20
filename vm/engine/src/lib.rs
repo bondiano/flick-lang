@@ -80,6 +80,7 @@ pub mod opcode;
 pub mod opcode_meta;
 #[cfg(test)]
 mod opcode_meta_tests;
+mod opcode_ops;
 mod opcode_pc;
 mod opcode_refs;
 mod opcode_remap;
