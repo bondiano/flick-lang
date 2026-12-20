@@ -314,6 +314,10 @@ type RawCause
 /// An inert report of a cause: the kind of each reason, safe tags and text.
 type CauseReport
 
+// Immutable on every target: a JSON value is built by the parser or an
+// encoder and never updated; JS keeps JSON.parse's values, Go the slices and
+// records its parser makes, the VM data of its own.
+@capability DeepImmutable
 @lang json
 /// A JSON value: what a JSON codec reads and writes.
 type Json

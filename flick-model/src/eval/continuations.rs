@@ -272,12 +272,12 @@ impl Machine<'_> {
                 *old = value.clone();
                 Control::Ret(Term::unit())
             }
-            (Const::RefMake, [v]) => {
+            (Const::RefMake | Const::CellMake, [v]) => {
                 self.mem.push(v.clone());
                 Control::Ret(Term::Loc(self.mem.len() - 1))
             }
-            (Const::RefGet, [Term::Loc(l)]) => Control::Ret(self.mem[*l].clone()),
-            (Const::RefSet, [Term::Loc(l), v]) => {
+            (Const::RefGet | Const::CellGet, [Term::Loc(l)]) => Control::Ret(self.mem[*l].clone()),
+            (Const::RefSet | Const::CellSet, [Term::Loc(l), v]) => {
                 self.mem[*l] = v.clone();
                 Control::Ret(Term::unit())
             }

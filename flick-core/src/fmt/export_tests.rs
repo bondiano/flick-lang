@@ -130,3 +130,27 @@ let x = 1
     assert_eq!(once, expected_multi);
     assert_eq!(format(&once, FileId::new(0)).expect("twice"), once);
 }
+
+#[test]
+fn formats_capability_claims_with_one_space_after_each_comma() {
+    let messy = "\
+module Demo exposing (Table)
+
+@reviewed   \"pkg@1.2.0 sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"
+@capability Send when Send k,Send v
+@capability   Share when Share k ,  Share v
+type Table k v
+";
+    let expected = "\
+module Demo exposing (Table)
+
+@reviewed \"pkg@1.2.0 sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"
+@capability Send when Send k, Send v
+@capability Share when Share k, Share v
+type Table k v
+";
+    let once = format(messy, FileId::new(0)).expect("format once");
+    assert_eq!(once, expected);
+    let twice = format(&once, FileId::new(0)).expect("format twice");
+    assert_eq!(twice, once);
+}

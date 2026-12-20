@@ -124,11 +124,11 @@ let pack_alias () =
   o.inner.x
 
 spread_override_alias :
-  Owned { mut inner : Cell; mut n : Int } -> Cell ->{Alloc} Owned { mut inner : Cell; mut n : Int }
+  Owned { mut inner : Cell; mut n : Int } -> Cell ->{State} Owned { mut inner : Cell; mut n : Int }
 let spread_override_alias src c = { ...src; inner = c }
 
 spread_shares_inner :
-  Owned { mut inner : Cell; mut n : Int } ->{Alloc} Owned { mut inner : Cell; mut n : Int }
+  Owned { mut inner : Cell; mut n : Int } ->{State} Owned { mut inner : Cell; mut n : Int }
 let spread_shares_inner src = { ...src; n = 2 }
 
 fresh_inner_read_out : Unit ->{State} Int

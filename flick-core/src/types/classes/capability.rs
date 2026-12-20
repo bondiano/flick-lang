@@ -3,7 +3,7 @@
 //!
 //! Each is derived from everything a value of `a` can reach: its fields, the
 //! payloads of its constructors and the arguments of the types it is made
-//! of. A declaration never adds one. `DeepImmutable` holds when nothing
+//! of. `DeepImmutable` holds when nothing
 //! reachable is mutable: no `mut` or `atomic` field, `Ref`, `Local` or
 //! `Owned`. `Share` lets several execution owners hold one value at once:
 //! the value is `Dup`, and its only mutable state is `atomic` fields whose
@@ -11,10 +11,15 @@
 //! value, or an exclusive owner whose contents are `Send`. A `Ref` or a
 //! `Local` handle is neither. An opaque type is derived from its
 //! representation, and its importers read the contract its module
-//! publishes; a type without a body has none.
+//! publishes. A type whose representation typing cannot see, one without a
+//! body or a native one, has only the contracts its `@capability`
+//! attributes declare.
 
 mod contract;
+mod declared;
 mod nominal;
+
+pub(in crate::types) use declared::unreviewed_claims;
 
 use super::ownership::kind_supports_ownership;
 use super::solve::{Givens, Outcome};
@@ -117,6 +122,8 @@ struct Walk {
     unfolds: usize,
     /// How the checked type reaches the current part.
     path: Vec<String>,
+    /// The native type whose covering body, not its claims, is checked.
+    covering: Option<(String, String)>,
 }
 
 impl Walk {
@@ -126,6 +133,7 @@ impl Walk {
             seen: Vec::new(),
             unfolds: 0,
             path: Vec::new(),
+            covering: None,
         }
     }
 

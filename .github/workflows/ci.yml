@@ -178,7 +178,7 @@ jobs:
           shared-key: core
       - uses: taiki-e/install-action@v2
         with:
-          tool: just@1.59.0,cargo-nextest@0.9.148
+          tool: just@1.59.0
       - run: just unit-core-fast ${{ matrix.shard }}/2
 
   # Fast corpus check when only documentation files changed (skipped if unit-core runs).

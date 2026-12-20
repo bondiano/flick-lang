@@ -8,6 +8,8 @@ pub mod backend_engine;
 mod backend_engine_open;
 mod backend_engine_trait;
 mod backend_history;
+#[cfg(feature = "vm")]
+mod backend_pinned;
 mod backend_prepare;
 mod backend_replay;
 pub mod backend_session;
@@ -59,7 +61,7 @@ pub mod session_io;
 #[cfg(test)]
 mod session_io_tests;
 mod terminal;
-mod transcript;
+pub(crate) mod transcript;
 #[cfg(test)]
 mod transcript_tests;
 mod tui;
@@ -89,6 +91,8 @@ mod vm_errors;
 mod vm_image;
 #[cfg(feature = "vm")]
 mod vm_measure;
+#[cfg(feature = "vm")]
+mod vm_pinned;
 #[cfg(feature = "vm")]
 pub mod vm_project;
 #[cfg(feature = "vm")]

@@ -62,7 +62,7 @@ fn stronger(class: Lang) -> impl Iterator<Item = Lang> {
     all.iter().copied()
 }
 
-fn arity(kind: &Kind) -> usize {
+pub(super) fn arity(kind: &Kind) -> usize {
     let mut count = 0;
     let mut cur = kind;
     while let Kind::Arrow(_, rest) = cur {
