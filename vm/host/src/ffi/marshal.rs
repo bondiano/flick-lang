@@ -407,15 +407,17 @@ pub(super) fn marshal_call_args(
             continue;
         }
         arena.param = idx;
-        let size = type_layout(param_ty).size.max(8);
-        let mut buf = AlignedBuf::zeroed(size);
+        // the caller lends `Bytes`, or a struct C only reads, in place
         if let Some(addr) = lent.get(idx).copied().flatten()
-            && *param_ty == CType::Bytes
+            && (*param_ty == CType::Bytes || pointers.contains(&(idx, false)))
         {
+            let mut buf = AlignedBuf::zeroed(8);
             write_usize(buf.as_bytes_mut(), addr);
             bufs.push(buf);
             continue;
         }
+        let size = type_layout(param_ty).size.max(8);
+        let mut buf = AlignedBuf::zeroed(size);
         let is_owned = owned_indices.contains(&idx);
         if pointers.iter().any(|&(pointer, _)| pointer == idx) {
             let mut target = AlignedBuf::zeroed(type_layout(param_ty).size);

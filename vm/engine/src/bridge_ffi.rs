@@ -10,6 +10,8 @@ use super::machine::{GlobalState, GuardMode, Machine};
 use super::machine_state::PerformLookup;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod lend_struct;
+#[cfg(not(target_arch = "wasm32"))]
 mod native_ffi;
 
 #[cfg(target_arch = "wasm32")]

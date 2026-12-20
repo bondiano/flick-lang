@@ -22,6 +22,7 @@ use flick_vm_stdlib::ffi_abi::{CallbackInvoker, CallbackOutcome, FfiCallOutcome,
 
 use super::super::machine::{ColdEnd, End, Machine};
 use super::super::machine_state::{LayerBuildTarget, PendingProvideResult};
+use super::lend_struct::lendable;
 
 static NEXT_ENGINE_CB_ID: AtomicU64 = AtomicU64::new(1 << 61);
 
@@ -79,17 +80,21 @@ impl Machine<'_, '_> {
             let cold = self.host_cold_heap.as_deref_mut().expect("ffi cold heap");
             let mut out_st = MarshalOutState::default();
             for (pos, &fv) in staged_flat.iter().enumerate() {
-                // a `Bytes` argument is lent to C in place, not exported
+                // `Bytes` and a C struct by `pointer` are lent to C in place
                 let param = pos
                     .checked_sub(spec.dicts)
                     .filter(|&idx| idx < params.len());
-                if let Some(idx) = param
-                    && params[idx] == CType::Bytes
-                    && let Ok(bytes) = self.heap.bytes_slice(fv)
-                {
-                    lent[idx] = Some(bytes.as_ptr() as usize);
-                    cold_args.push(Value::Unit);
-                    continue;
+                if let Some(idx) = param {
+                    let addr = if params[idx] == CType::Bytes {
+                        self.heap.bytes_slice(fv).ok().map(|b| b.as_ptr() as usize)
+                    } else {
+                        lendable(self.heap, spec, &params[idx], idx, fv)
+                    };
+                    if addr.is_some() {
+                        lent[idx] = addr;
+                        cold_args.push(Value::Unit);
+                        continue;
+                    }
                 }
                 match export_value(self.heap, cold, fv, &mut out_st) {
                     Ok(cv) => {
