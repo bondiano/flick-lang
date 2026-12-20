@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use flick_vm_core::Value;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
 
+pub use super::opcode_ops::{ClosureSpecOp, DirectCallOp, SwitchTagArm, SwitchTagOp, TryCallOp};
 pub use super::opcode_types::{
     BitOp, CompiledFunction, CompiledHandlerOp, FunctionDebug, PoolEntry, PoolNodeKind, PoolVal,
     PreparedOp, SpecCaptureSource, SpecRecipe,
@@ -722,66 +723,6 @@ pub enum Instr {
     /// tag IDs to the matching arm's `target_pc` (checking `arity`/`dicts`), or
     /// jumps to `default_pc` when no arm tag matches.
     SwitchTag(Box<SwitchTagOp>),
-}
-
-/// One constructor arm in [`Instr::SwitchTag`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
-pub struct SwitchTagArm {
-    pub tag: usize,
-    pub arity: usize,
-    pub dicts: usize,
-    pub target_pc: usize,
-}
-
-/// Boxed payload for [`Instr::SwitchTag`], keeping `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
-pub struct SwitchTagOp {
-    pub object: usize,
-    pub arms: Vec<SwitchTagArm>,
-    pub default_pc: usize,
-}
-
-/// Boxed payload for [`Instr::DirectCall`] / [`Instr::TailCallDirect`],
-/// keeping `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
-pub struct DirectCallOp {
-    pub dsts: Vec<usize>,
-    pub code: usize,
-    pub args: Vec<usize>,
-    pub guard_globals: Vec<(usize, usize)>,
-    pub hit_pc: usize,
-}
-
-/// Boxed payload for [`Instr::ClosureSpec`], keeping `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
-pub struct ClosureSpecOp {
-    pub dst: usize,
-    pub base_code: usize,
-    pub spec_code: usize,
-    pub captures: Vec<usize>,
-    pub guard_globals: Vec<(usize, usize)>,
-    pub kept_captures: Vec<usize>,
-    pub hoisted: Vec<(usize, usize)>,
-    pub hit_pc: usize,
-}
-
-/// Boxed payload for [`Instr::TryCall`], keeping `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
-pub struct TryCallOp {
-    pub dst: usize,
-    pub body_code: usize,
-    pub callee_code: usize,
-    pub callee_captures: Option<usize>,
-    pub guard_globals: Vec<(usize, usize)>,
-    pub args: Vec<usize>,
-    pub sel_code: usize,
-    pub sel_captures: Vec<usize>,
-    pub hit_pc: usize,
 }
 
 const _: () = assert!(
