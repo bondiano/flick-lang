@@ -39,7 +39,7 @@ layout : Arena.Layout UInt8 3
 let layout = { element = Arena.u8; align = 1; capacity = three }
 
 // writes `x` at index `i` of the slot, then shows its elements
-touch : Int -> UInt8 -> Bytes t ->{} (String, Bytes t)
+touch : Int -> UInt8 -> Bytes t ->{State} (String, Bytes t)
 let touch i x lease =
   let seen =
     BufferPool.borrow lease (fun slot ->
@@ -50,13 +50,13 @@ let touch i x lease =
     )
   (seen, lease)
 
-clear : Bytes t ->{} Bytes t
+clear : Bytes t ->{State} Bytes t
 let clear lease =
   BufferPool.borrow lease (BufferPool.fill 0 _)
   lease
 
 // 2 slots of 3 bytes cost 16 for the pool and 3 + 16 for each slot: 54.
-sizes : Unit ->{Host.Console} Unit
+sizes : Unit ->{State, Host.Console} Unit
 let sizes () = scope {
   for bytes <- [53, 54] do
     match placed bytes with
@@ -77,7 +77,7 @@ let sizes () = scope {
     say ("no slots: " ++ attempt 0 4 ++ ", align 2: " ++ attempt 1 2)
 }
 
-leases : Unit ->{Host.Console} Unit
+leases : Unit ->{State, Host.Console} Unit
 let leases () = scope {
   match placed 64 with
   | Err failure -> say (describe failure)
@@ -111,7 +111,7 @@ let leases () = scope {
       say ("free " ++ show (BufferPool.free pool) ++ " of " ++ show (BufferPool.slots pool))
 }
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   sizes ()
   leases ()

@@ -48,7 +48,7 @@ type Slot (u : Region) (n : Nat) a
 type Exhausted = Exhausted
   deriving Show
 
-reserve_pool : Placed s m -> Int -> Int -> Int -> a ->{Scope s} Option (Pool s m n a)
+reserve_pool : Placed s m -> Int -> Int -> Int -> a ->{State, Scope s} Option (Pool s m n a)
 foreign reserve_pool from "flick:rt" "bufferPoolMake"
   arity 5
   retention call
@@ -57,7 +57,7 @@ foreign reserve_pool from "flick:rt" "bufferPoolMake"
 /// The request costs a `slot_bytes` record for the pool and, for each slot,
 /// what `Arena.buffer_in` charges for the layout. A refused request changes
 /// nothing in the arena.
-make_in : Placed s m -> Layout a n -> Int -> a ->{Scope s} Result Failure (BufferPool s m n a)
+make_in : Placed s m -> Layout a n -> Int -> a ->{State, Scope s} Result Failure (BufferPool s m n a)
 let make_in arena layout count fill =
   let align = layout.align
   let w = Arena.width layout.element
@@ -92,27 +92,27 @@ let rec cost at align payload count total =
     cost (at + pad + payload) align payload (count - 1) (total + pad + payload + Arena.slot_bytes)
 
 /// The number of slots.
-slots : BufferPool s m n a ->{} Int
+slots : BufferPool s m n a -> Int
 let slots p =
   match p with
   | BufferPool _ count -> count
 
-free_of : Pool s m n a ->{} Int
+free_of : Pool s m n a ->{State} Int
 foreign free_of from "flick:rt" "bufferPoolFree"
   retention call
 
 /// The number of slots no lease holds.
-free : BufferPool s m n a ->{} Int
+free : BufferPool s m n a ->{State} Int
 let free p =
   match p with
   | BufferPool pool _ -> free_of pool
 
-take : Pool s m n a ->{Scope t} Option (Lease t m n a)
+take : Pool s m n a ->{State, Scope t} Option (Lease t m n a)
 foreign effect take from "flick:rt" "bufferPoolAcquire"
   retention call
 
 /// A free slot for the scope of region `t`, without waiting.
-acquire : Fiber.Outlives {s} t => BufferPool s m n a ->{Scope t} Result Exhausted (Lease t m n a)
+acquire : Fiber.Outlives {s} t => BufferPool s m n a ->{State, Scope t} Result Exhausted (Lease t m n a)
 let acquire p =
   match p with
   | BufferPool pool _ ->
@@ -121,7 +121,7 @@ let acquire p =
     | None -> Err Exhausted
 
 /// Returns the slot to the pool it came from.
-release : Lease t m n a ->{} Unit
+release : Lease t m n a ->{State} Unit
 foreign release from "flick:rt" "bufferPoolRelease"
   retention call
 
@@ -131,7 +131,7 @@ foreign release from "flick:rt" "bufferPoolRelease"
 /// leave the callback, and the lease cannot be used until the callback ends.
 borrow :
   forall (t : Region) m (n : Nat) a (linear b).
-  Lease t m n a -> Once (forall (u : Region). Slot u n a ->{mut u} b) ->{} b
+  Lease t m n a -> Once (forall (u : Region). Slot u n a ->{mut u} b) ->{State} b
 foreign effect borrow from "flick:rt" "borrowOwned"
   retention call
 

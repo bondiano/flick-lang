@@ -16,7 +16,7 @@ let say = Platform.stdout_line
 quiet : Failure e ->{} Unit
 let quiet _ = ()
 
-pool : Unit ->{Scope s} Option (BufferPool.BufferPool s Buffer.Managed 1 UInt8)
+pool : Unit ->{State, Scope s} Option (BufferPool.BufferPool s Buffer.Managed 1 UInt8)
 let pool () =
   match (Arena.allocator Arena.managed_memory, Arena.budget 64) with
   | (Ok source, Some limit) ->
@@ -26,7 +26,7 @@ let pool () =
     | Err _ -> None
   | _ -> None
 
-reclaim : Unit ->{Host.Console, Async} Unit
+reclaim : Unit ->{State, Host.Console, Async} Unit
 let reclaim () = scope {
   match pool () with
   | None -> say "no pool"
@@ -59,5 +59,5 @@ let reclaim () = scope {
     | Err BufferPool.Exhausted -> say "exhausted"
 }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () = reclaim ()
