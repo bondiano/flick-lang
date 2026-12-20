@@ -71,6 +71,7 @@ export const isPending = (cause: Cause.Cause<unknown>): boolean =>
 /** `Atom.pending`: the read of a task still loading. */
 export const atomPending = (): Effect.Effect<never> => Effect.die(PENDING);
 export const atomPendingPure = (): never => {
+  // oxlint-disable-next-line typescript/only-throw-error -- the defect is PENDING itself, which the catch above and isPending compare by identity
   throw PENDING;
 };
 

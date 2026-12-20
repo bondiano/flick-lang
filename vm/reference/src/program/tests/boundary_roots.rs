@@ -10,10 +10,12 @@ fn exceptional_boundaries_use_saved_owner_not_current_selection() {
     let first = heap.allocate(Data::Arena {
         execution: 0,
         contents: vec![],
+        block: None,
     });
     let selected = heap.allocate(Data::Arena {
         execution: 0,
         contents: vec![],
+        block: None,
     });
     let failure = heap
         .cause(&[Reason::Fail(&Value::Unit)], &mut 3)

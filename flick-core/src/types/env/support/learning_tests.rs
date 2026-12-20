@@ -15,7 +15,7 @@ fn support_learning_is_types_only_idempotent_and_conflict_atomic() {
         native: None,
         stores: false,
         waits: Vec::new(),
-     ownership: Ownership::Unrestricted, };
+     ownership: Ownership::Unrestricted, capabilities: Vec::new()  };
     let entity = Entity {
         module: "Provider".into(),
         namespace: Namespace::Type,
@@ -89,7 +89,7 @@ fn alias_only_discovery_learns_external_types_and_real_service_companions_only()
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, }),
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  }),
         )],
         ..Interface::default()
     };
@@ -110,7 +110,7 @@ fn alias_only_discovery_learns_external_types_and_real_service_companions_only()
                     native: None,
                     stores: false,
                     waits: Vec::new(),
-                 ownership: Ownership::Unrestricted, }),
+                 ownership: Ownership::Unrestricted, capabilities: Vec::new()  }),
             ),
             export("External", "notImported", None),
         ],
@@ -162,7 +162,7 @@ fn same_tree_support_cannot_override_a_child_public_definition() {
         native: None,
         stores: false,
         waits: Vec::new(),
-     ownership: Ownership::Unrestricted, };
+     ownership: Ownership::Unrestricted, capabilities: Vec::new()  };
     let mut parent = Interface {
         module: "Provider".into(),
         support_types: vec![SupportType {
@@ -239,7 +239,7 @@ fn support_cannot_override_a_child_services_generated_implementation() {
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
             owner_path: vec!["Child".into()],
         }],
         ..Interface::default()
@@ -265,7 +265,7 @@ fn support_cannot_override_a_child_services_generated_implementation() {
                     native: None,
                     stores: false,
                     waits: Vec::new(),
-                 ownership: Ownership::Unrestricted, }),
+                 ownership: Ownership::Unrestricted, capabilities: Vec::new()  }),
                 blocked: None,
                 at: None,
                 via: Vec::new(),
@@ -328,7 +328,7 @@ fn support_service_cannot_override_a_child_public_implementation() {
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
             owner_path: vec!["Child".into()],
         }],
         ..Interface::default()
@@ -354,7 +354,7 @@ fn support_service_cannot_override_a_child_public_implementation() {
                     native: None,
                     stores: false,
                     waits: Vec::new(),
-                 ownership: Ownership::Unrestricted, }),
+                 ownership: Ownership::Unrestricted, capabilities: Vec::new()  }),
                 blocked: None,
                 at: None,
                 via: Vec::new(),

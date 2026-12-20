@@ -201,6 +201,7 @@ fn nominal_row_source(owner: &str) -> Interface {
                     stores: false,
                     waits: Vec::new(),
                     ownership: Ownership::Unrestricted,
+                    capabilities: Vec::new(),
                 })),
             },
         ],

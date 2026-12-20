@@ -473,6 +473,90 @@ let peek h =
   `Option.is_some`, `Result.is_ok`, and `List.length` accept `affine`
   payloads; aliasing APIs such as `Ref.get` and `Queue.peek` require `Dup`.
 
+## Storage capabilities (`Send`, `Share`, `DeepImmutable`)
+
+Three sealed classes say what a value may do across execution owners. The
+compiler derives each from everything a value can reach: its fields, the
+payloads of its constructors and the arguments of the types it is made of.
+No declaration adds one, and an `instance`, a `deriving` clause or a `via`
+for one is rejected (`FLICK-C012`).
+
+| Class | Holds when | Never for |
+| - | - | - |
+| `DeepImmutable a` | nothing reachable is mutable | a `mut` or `atomic` field, `Ref`, `Local`, `Owned` |
+| `Share a` | the value is `Dup` and its only mutable state is `atomic` fields whose payload is `Share` | a `mut` field, `Ref`, `Local`, `Owned`, an `affine` or `linear` value |
+| `Send a` | the value is `Share`, or an exclusive owner whose contents are `Send` | a `mut` field outside an `Owned` record, `Ref`, `Local` |
+
+A `DeepImmutable` value is also `Send`, and it is `Share` when it is `Dup`;
+a `Share` value is `Send`. The fields of an `Owned` record move with their
+owner, so a mutable field there does not stop `Send`. An atomic field does
+not make an ordinary mutable field next to it shareable. A function or a
+computation (`Eff`, `Lazy`, `Seq`) has none of the three yet, because its
+type does not show what it captures. A recursive type holds a class when
+every constructor's fields do, assuming the class for the same type while it
+is unfolded. A type whose argument grows on each level, as in
+`Nest (List a)`, unfolds into ever larger types, and the check gives up on
+it. A constructor's own type variables have only the capabilities its
+constraints name.
+
+```flick
+type alias Point = { x : Int; y : Int }
+type alias Hits = { atomic hits : Int; name : String }
+type alias Counter = { id : Int; mut count : Int }
+
+type Tree a = Leaf | Node (Tree a) a (Tree a)
+
+need_send : forall (affine a). Send a => a -> Unit
+let need_send _ = ()
+
+need_share : Share a => a -> Unit
+let need_share _ = ()
+
+need_frozen : forall (affine a). DeepImmutable a => a -> Unit
+let need_frozen _ = ()
+
+frozen : Tree Point -> Unit
+let frozen = need_frozen
+
+shared : Hits -> Unit
+let shared = need_share
+
+moved : Owned Counter -> Unit
+let moved = need_send
+```
+
+A missing capability is `FLICK-T120` for `Send`, `FLICK-T121` for `Share`
+and `FLICK-T122` for `DeepImmutable`. The error names the path from the
+value to the part that lacks it:
+
+```flick fail T121
+type alias Stats = { atomic hits : Int; mut last : String }
+
+need_share : Share a => a -> Unit
+let need_share _ = ()
+
+publish : Stats -> Unit
+let publish = need_share
+```
+
+Each capability is solved like a class constraint: a signature that needs
+one asks for it (`Send a =>`), and a caller proves it for the type it
+passes. These checks need no dictionary at run time.
+
+**Opaque and imported types.** Inside its module, an opaque type is derived
+from its representation. Its importers cannot see the representation, so its
+module publishes a contract with the type: each capability the
+representation has when every type parameter has it too. An importer reads
+that contract and checks the arguments; an opaque wrapper over a `Ref` or a
+mutable record publishes nothing and has none of the three. A contract may
+ask more of an argument than the class it gives: an `atomic` field of a
+parameter needs a `Share` payload, so such a type is `Send` when its
+argument is `Share`. A type without a
+body, such as an abstract foreign handle or `SynchronizedRef`, has no
+capability, except for the language's own types: scalars, `String`,
+`FuncRef`, `ServiceTag`, and `List` and `Redacted` of arguments that have the
+capability.
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving a non-duplicable (`linear`, `affine`,

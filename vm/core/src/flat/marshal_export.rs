@@ -76,10 +76,12 @@ pub(crate) fn export_cold(
         ColdObject::Arena {
             execution,
             contents,
+            block,
         } => {
             let allocated = cold.allocate(Data::Arena {
                 execution: *execution,
                 contents: Vec::new(),
+                block: block.clone(),
             });
             let id = allocated.object_id().expect("arena object id");
             let handle = Value::Arena(ArenaHandle::from_raw(id, *execution));

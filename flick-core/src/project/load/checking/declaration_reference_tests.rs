@@ -54,6 +54,7 @@ fn parent_reference_relocation_keeps_owned_names_and_is_idempotent() {
         stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
+        capabilities: Vec::new(),
     });
     let mut alias = export("Alias", Namespace::Type, Decl::Alias);
     alias.definition = Some(TypeDef {
@@ -68,6 +69,7 @@ fn parent_reference_relocation_keeps_owned_names_and_is_idempotent() {
         stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
+        capabilities: Vec::new(),
     });
     let mut type_function = export("ToBox", Namespace::Type, Decl::TypeLet);
     type_function.definition = Some(TypeDef::of(

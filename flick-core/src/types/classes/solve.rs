@@ -6,6 +6,7 @@ mod canon;
 mod closure;
 mod instances;
 mod overlay;
+mod prelude;
 
 use std::cell::OnceCell;
 use std::mem;
@@ -17,14 +18,17 @@ use std::time::Instant;
 pub(in crate::types) use cache::CacheCounters;
 #[cfg(test)]
 pub(in crate::types) use cache::CacheMode;
+use cache::ContextSummary;
 pub(super) use cache::SolverCache;
-use cache::{ContextSummary, EntailCacheBegin};
 #[cfg(test)]
 pub(super) use cache::{MAX_CLOSURE_ENTRIES, MAX_GROUND_ENTRIES, MAX_SCOPED_ENTRIES};
 pub(super) use canon::is_held;
 pub use canon::{EvidenceTrust, QuantObligation};
+use prelude::Prepared;
 
+use super::capability::capability_class;
 use super::matching::{Match, Subst};
+use super::solve_support::AtomicFdResult;
 use super::{Dict, RECORD_CLASSES, Wanted, WantedSite, has_metas, split, which};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::clock::micros;
@@ -420,102 +424,47 @@ impl Checker<'_> {
         chain: &mut Vec<Type>,
         start_depth: u32,
     ) -> Outcome {
-        if matches!(c, Type::Forall { .. }) {
-            if self.classes.ground_class_trace.is_some() {
-                self.classes.ground_trace_tainted = true;
-            }
-            return self.entail_quantified(c, givens, chain);
-        }
-        let Some(((module, name), args)) = split(c) else {
-            if self.classes.ground_class_trace.is_some() {
-                self.classes.ground_trace_tainted = true;
-            }
-            // An abstract predicate can only be discharged by the matching
-            // assumption. Inference may still discover a concrete class.
-            return if !super::predicate_parameter(c) {
-                Outcome::Solved(Dict::Error)
-            } else if let Some((_, dict)) = givens.atomic.iter().find(|(given, _)| given == c) {
-                Outcome::Solved(dict.clone())
-            } else if has_metas(c) {
-                Outcome::Stuck
-            } else {
-                Outcome::Missing(c.clone(), None)
-            };
+        // Every level of a derivation holds this frame, so the checks before
+        // the recursion live in `prepare_entail` and this frame only
+        // dispatches.
+        let goal = match self.prepare_entail(c, givens, chain.len(), start_depth) {
+            Prepared::Done(outcome) => return outcome,
+            Prepared::Quantified => return self.entail_quantified(c, givens, chain),
+            Prepared::Class(goal) => goal,
         };
-        let (module, name) = (module.to_owned(), name.to_owned());
-        let args: Vec<Type> = args.into_iter().cloned().collect();
-        if c.contains(&mut |t| *t == Type::Error) {
-            if self.classes.ground_class_trace.is_some() {
-                self.classes.ground_trace_tainted = true;
-            }
-            return Outcome::Solved(Dict::Error);
-        }
-        let is_all_fields = lang::is(Lang::AllFields, &module, &name);
-        let is_default_structural = lang::is(Lang::DefaultClass, &module, &name)
-            && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)));
-        if let Some(trace) = self.classes.ground_class_trace.as_mut() {
-            let class_key = (module.clone(), name.clone());
-            if !trace.contains(&class_key) {
-                trace.push(class_key);
-            }
-            if is_all_fields || is_default_structural {
-                self.classes.ground_trace_tainted = true;
-            }
-        }
-        if lang::is(Lang::Into, &module, &name)
-            && let Some(result) = super::conversions::identity(&args)
-        {
-            return result;
-        }
-        if let Some((g, dict)) = givens
-            .atomic
-            .iter()
-            .find(|(g, _)| g == c || self.given_serves(c, g) == Match::Yes)
-        {
-            if self.classes.ground_class_trace.is_some() {
-                self.classes.ground_trace_tainted = true;
-            }
-            let dict = self.coerce_dict_if_needed(g, c, dict.clone());
-            return Outcome::Solved(dict);
-        }
-        let cache_state =
-            match self.begin_entail_cache(c, (&module, &name), givens, chain.len(), start_depth) {
-                EntailCacheBegin::Hit(outcome) => return outcome,
-                EntailCacheBegin::Miss(state) => state,
-            };
-        let outcome = match self.improve_by_atomic_givens(c, (&module, &name), &args, givens, chain)
-        {
-            super::solve_support::AtomicFdResult::Conflict(paths) => {
-                Outcome::Conflict(c.clone(), paths, false)
-            }
-            super::solve_support::AtomicFdResult::Improved(outcome) => outcome,
-            super::solve_support::AtomicFdResult::None => {
-                if let Some(prim) = which(&RECORD_CLASSES, &module, &name) {
-                    self.primitive(c, prim, &args, givens, chain)
-                } else if lang::is(Lang::Detached, &module, &name) {
-                    self.detached(c, &args, &givens.atomic, Lang::Detached)
-                } else if lang::is(Lang::NoControl, &module, &name) {
-                    self.detached(c, &args, &givens.atomic, Lang::NoControl)
-                } else if let Some(own) = Self::is_ownership_class(&module, &name) {
-                    self.solve_ownership(c, &args, &givens.atomic, own)
-                } else if (Self::structural(&module, &name) || is_default_structural)
+        let (module, name, args) = (goal.module.as_str(), goal.name.as_str(), &goal.args[..]);
+        let outcome = match self.improve_by_atomic_givens(c, (module, name), args, givens, chain) {
+            AtomicFdResult::Conflict(paths) => Outcome::Conflict(c.clone(), paths, false),
+            AtomicFdResult::Improved(outcome) => outcome,
+            AtomicFdResult::None => {
+                if let Some(prim) = which(&RECORD_CLASSES, module, name) {
+                    self.primitive(c, prim, args, givens, chain)
+                } else if lang::is(Lang::Detached, module, name) {
+                    self.detached(c, args, &givens.atomic, Lang::Detached)
+                } else if lang::is(Lang::NoControl, module, name) {
+                    self.detached(c, args, &givens.atomic, Lang::NoControl)
+                } else if let Some(own) = Self::is_ownership_class(module, name) {
+                    self.solve_ownership(c, args, &givens.atomic, own)
+                } else if let Some(class) = capability_class(module, name) {
+                    self.solve_capability(c, args, &givens.atomic, class)
+                } else if (Self::structural(module, name) || goal.is_default_structural)
                     && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)))
                 {
                     self.solve_structural(
                         c,
-                        (&module, &name),
-                        &args,
+                        (module, name),
+                        args,
                         givens,
                         chain,
-                        is_default_structural,
+                        goal.is_default_structural,
                     )
                 } else {
-                    self.by_instance(c, (&module, &name), &args, givens, chain)
+                    self.by_instance(c, (module, name), args, givens, chain)
                 }
             }
         };
-        if let Some(state) = cache_state {
-            self.finish_entail_cache(c, (&module, &name), state, start_depth, &outcome);
+        if let Some(state) = goal.cache {
+            self.finish_entail_cache(c, (module, name), state, start_depth, &outcome);
         }
         outcome
     }

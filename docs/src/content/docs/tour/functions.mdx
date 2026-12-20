@@ -16,10 +16,14 @@ Arguments are written after the name and separated by spaces, with no
 parentheses or commas, both in the definition and in a call: `square a`.
 Parentheses only group: `show (hypotenuse_squared 3 4)`.
 
-A function at the top of a module always has a signature. It is the
-contract the rest of the program relies on.
+Every exported function (listed in `exposing`) and entry point (`main`)
+needs a signature: it is the contract the rest of the program relies on.
+Private helpers like `square` may omit it, and the compiler infers their
+type.
 
-**Try:** delete the line `square : Int -> Int`. The compiler asks for it
-with `FLICK-T004`.
+**Try:** delete the line `square : Int -> Int` — the program still compiles
+because `square` is not exported. Now add `square` to `exposing (main, square)`
+(or delete `main`'s signature): the compiler reports `FLICK-T004` and offers
+the inferred signature.
 
 </TourLesson>

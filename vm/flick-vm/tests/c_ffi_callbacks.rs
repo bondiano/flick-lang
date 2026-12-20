@@ -20,13 +20,13 @@ fn funcref_callbacks_run_repeatedly_on_owning_thread_and_refuse_foreign_pthread(
 @c "struct"
 type Vec2 = Vec2 Float Float
 
-c_fold_range : Int -> Int -> Int -> FuncRef (Int -> Int -> Int) ->{} Int
+c_fold_range : Int -> Int -> Int -> FuncRef (Int -> Int -> Int) ->{IO} Int
 foreign c_fold_range from "__FIXTURE_LIB__" "c_fold_range"
 
-c_map_vec2_cb : Vec2 -> FuncRef (Vec2 -> Vec2) ->{} Vec2
+c_map_vec2_cb : Vec2 -> FuncRef (Vec2 -> Vec2) ->{IO} Vec2
 foreign c_map_vec2_cb from "__FIXTURE_LIB__" "c_map_vec2_cb"
 
-c_invoke_thunk_twice : FuncRef (Unit -> Int) ->{} Int
+c_invoke_thunk_twice : FuncRef (Unit -> Int) ->{IO} Int
 foreign c_invoke_thunk_twice from "__FIXTURE_LIB__" "c_invoke_thunk_twice"
 
 step_twice : Int -> Int -> Int
@@ -36,7 +36,7 @@ swap_vec : Vec2 -> Vec2
 let swap_vec = fun
   | Vec2 x y -> Vec2 (x + y) (x - y)
 
-main : Unit ->{} Int
+main : Unit ->{IO} Int
 let main () =
   let folded = c_fold_range 1 5 0 step_twice
   let ok_vec = match c_map_vec2_cb (Vec2 3.5 1.5) swap_vec with
@@ -52,10 +52,10 @@ let main () =
     let pthread_prog = compile_vm_source(
         r#"module App.Main exposing (main)
 
-c_call_on_pthread : FuncRef (Int -> Int) -> Int ->{} Int
+c_call_on_pthread : FuncRef (Int -> Int) -> Int ->{IO} Int
 foreign c_call_on_pthread from "__FIXTURE_LIB__" "c_call_on_pthread"
 
-main : Unit ->{} Int
+main : Unit ->{IO} Int
 let main () = c_call_on_pthread (fun x -> x + 1) 41
 "#,
     );

@@ -15,19 +15,22 @@ quantified constraints held by GADT constructors.
 | Inline hints | `72b3eff87` | `53` | `0.28.0` | `[0.28.0, 0.29.0)` | `ItemKind::Value.inline` and the `inline` of an ABI value summary carry the `@inline` hint, so readers of the previous versions are refused by version rather than dropping the field. |
 | Named parameters & as-patterns | #2278 / #2280 | `54` | `0.29.0` | `[0.29.0, 0.30.0)` | `.iface` v54 adds optional `param_name` on `fun` arrows (excluded from fingerprints); IR `0.29.0` adds `Pat::As(Box<Pat>, String)` so older readers fail closed by version. |
 | Unified effects & contravariant stage lifts | #2279 | `55` | `0.30.0` | `[0.30.0, 0.31.0)` | `.iface` v55 adds sealed `Alloc`/`State`/`IO` impurity hierarchy and `ServiceImplIn` with unified pure/empty-row arrows; IR `0.30.0` adds contravariant `param: Option<Box<Lift>>` on `Lift::Stage`. |
+| Budgeted arenas | #2036 | `55` | `0.31.0` | `[0.31.0, 0.32.0)` | IR `0.31.0` adds `Intrinsic::Arena` (`ArenaIntrinsic`) for budgeted arenas and their buffers, so older readers are refused by version rather than misreading an unknown intrinsic; `.iface` is unchanged. |
+| Storage capability contracts | #1280 | `56` | `0.31.0` | `[0.31.0, 0.32.0)` | `.iface` v56 adds the `capabilities` contracts (`Send`, `Share`, `DeepImmutable`) an opaque type publishes from its representation; a v55 reader would drop them and refuse capabilities the type has. IR is unchanged. |
 
 ## Fixture Matrix
 
 ### `.iface` fixtures (verified by `flick-core::iface::quantified_compat_tests`)
 
-- `iface_v51_pre1965_plain.json` — pre-#1965 v51 plain class interface; rejected by the v55 reader with `` `iface-version` 51 is not supported; this compiler reads 55 ``.
-- `iface_v51_1965_quantified.json` — #1965 v51 quantified superclass interface; rejected by the v55 reader with `` `iface-version` 51 is not supported; this compiler reads 55 ``.
-- `iface_v52_quantified.json` — v52 quantified superclass interface, written before value summaries carried inline hints; rejected by the v55 reader with `` `iface-version` 52 is not supported; this compiler reads 55 ``.
-- `iface_v53_quantified.json` — v53 quantified superclass interface, written before optional `param_name` on `fun`; rejected by the v55 reader with `` `iface-version` 53 is not supported; this compiler reads 55 ``.
-- `iface_v54_quantified.json` — v54 quantified superclass interface, written before unified effects (`#2279`); rejected by the v55 reader with `` `iface-version` 54 is not supported; this compiler reads 55 ``.
-- `iface_v55_quantified.json` — current v55 quantified superclass interface (`Compat.Quant`: higher-kinded `MonadTrans`, `ReaderT` instances + ABI superclass slots, `linear` `LinWrap`, capture-qualified `CapLift`, and `type module TransContract`); accepted by the v55 reader, roundtrips identically, and checks `Compat.Use` from `.iface` alone.
-- A GADT constructor holding a quantified constraint (`flick-core::iface::quantified_gadt_compat_tests`) writes and reads back the same v55 interface, and another module builds and matches the constructor from that interface alone.
-- `iface_v56_future_unknown_form.json` — future v56 interface with unknown `Form` variant; rejected by the v55 reader with `` `iface-version` 56 is not supported; this compiler reads 55 `` rather than an opaque deserialization error.
+- `iface_v51_pre1965_plain.json` — pre-#1965 v51 plain class interface; rejected by the v56 reader with `` `iface-version` 51 is not supported; this compiler reads 56 ``.
+- `iface_v51_1965_quantified.json` — #1965 v51 quantified superclass interface; rejected by the v56 reader with `` `iface-version` 51 is not supported; this compiler reads 56 ``.
+- `iface_v52_quantified.json` — v52 quantified superclass interface, written before value summaries carried inline hints; rejected by the v56 reader with `` `iface-version` 52 is not supported; this compiler reads 56 ``.
+- `iface_v53_quantified.json` — v53 quantified superclass interface, written before optional `param_name` on `fun`; rejected by the v56 reader with `` `iface-version` 53 is not supported; this compiler reads 56 ``.
+- `iface_v54_quantified.json` — v54 quantified superclass interface, written before unified effects (`#2279`); rejected by the v56 reader with `` `iface-version` 54 is not supported; this compiler reads 56 ``.
+- `iface_v55_quantified.json` — v55 quantified superclass interface, written before storage capability contracts (`#1280`); rejected by the v56 reader with `` `iface-version` 55 is not supported; this compiler reads 56 ``.
+- `iface_v56_quantified.json` — current v56 quantified superclass interface (`Compat.Quant`: higher-kinded `MonadTrans`, `ReaderT` instances + ABI superclass slots, `linear` `LinWrap`, capture-qualified `CapLift`, and `type module TransContract`); accepted by the v56 reader, roundtrips identically, and checks `Compat.Use` from `.iface` alone.
+- A GADT constructor holding a quantified constraint (`flick-core::iface::quantified_gadt_compat_tests`) writes and reads back the same v56 interface, and another module builds and matches the constructor from that interface alone.
+- `iface_v57_future_unknown_form.json` — future v57 interface with unknown `Form` variant; rejected by the v56 reader with `` `iface-version` 57 is not supported; this compiler reads 56 `` rather than an opaque deserialization error.
 
 ### Portable IR fixtures (verified by `flick-ir::program::tests`)
 
@@ -37,7 +40,8 @@ quantified constraints held by GADT constructors.
 - `ir_0_27_quantified.json` and `ir_0_27_quantified_gadt.json` — IR `0.27.0` with quantified superclasses and held constraints, rejected with `Error::Version` in JSON and CBOR.
 - `ir_0_28_quantified.json` and `ir_0_28_quantified_gadt.json` — IR `0.28.0` before `Pat::As`, rejected with `Error::Version { found: "0.28.0" }` in JSON and CBOR.
 - `ir_0_29_quantified.json` and `ir_0_29_quantified_gadt.json` — IR `0.29.0` before contravariant `Lift::Stage.param`, rejected with `Error::Version { found: "0.29.0" }` in JSON and CBOR.
-- `ir_0_30_quantified.json` — current IR `0.30.0` (`Dict::Lambda` in `InstanceInfo.supers`, `Dict::Apply` in `ExprKind::Method`, `Pat::As`, contravariant `Lift::Stage.param`); accepted in JSON and CBOR, roundtrips losslessly, and passes `flick_ir::validate`.
-- `ir_0_30_quantified_gadt.json` — current IR `0.30.0` emitted for a GADT constructor holding `forall a. Eq a => Eq (f a)`: a quantified `ConstructorDecl.constraints` entry, the `Dict::Lambda` a construction stores and the held dictionary a match binds; accepted, roundtrips and validates like the previous fixture.
-- `ir_0_31_future_unknown_dict.json` — future IR `0.31.0` with unknown `Dict` variant; rejected with `Error::Version { found: "0.31.0" }` in JSON and CBOR.
-- `ir_0_30_malformed_unknown_dict.json` — same-version IR `0.30.0` with unknown `Dict` variant; rejected with `Error::Format(...)` in JSON and CBOR.
+- `ir_0_30_quantified.json` and `ir_0_30_quantified_gadt.json` — IR `0.30.0` before the budgeted arena intrinsics, rejected with `Error::Version { found: "0.30.0" }` in JSON and CBOR.
+- `ir_0_31_quantified.json` — current IR `0.31.0` (`Dict::Lambda` in `InstanceInfo.supers`, `Dict::Apply` in `ExprKind::Method`, `Pat::As`, contravariant `Lift::Stage.param`); accepted in JSON and CBOR, roundtrips losslessly, and passes `flick_ir::validate`.
+- `ir_0_31_quantified_gadt.json` — current IR `0.31.0` emitted for a GADT constructor holding `forall a. Eq a => Eq (f a)`: a quantified `ConstructorDecl.constraints` entry, the `Dict::Lambda` a construction stores and the held dictionary a match binds; accepted, roundtrips and validates like the previous fixture.
+- `ir_0_32_future_unknown_dict.json` — future IR `0.32.0` with unknown `Dict` variant; rejected with `Error::Version { found: "0.32.0" }` in JSON and CBOR.
+- `ir_0_31_malformed_unknown_dict.json` — same-version IR `0.31.0` with unknown `Dict` variant; rejected with `Error::Format(...)` in JSON and CBOR.

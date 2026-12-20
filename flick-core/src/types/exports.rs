@@ -210,8 +210,15 @@ impl Checker<'_> {
         } else {
             self.exported_variance(module, name, d)
         };
+        // an importer reads the capabilities of a representation it cannot see
+        let capabilities = if nominal {
+            self.derived_contracts((module, name), d)
+        } else {
+            d.capabilities.clone()
+        };
         let mut d = d.clone();
         d.variance = variance;
+        d.capabilities = capabilities;
         d.waits = d.waits.iter().map(|w| self.exported(w)).collect();
         d.form = match d.form {
             // an opaque enum keeps what its values are: its literals

@@ -294,10 +294,10 @@ module App.SharedWrite exposing (..)
 
 type alias Counter = { id : Int; mut count : Int }
 
-make : Int ->{} Owned Counter
+make : Int ->{Alloc} Owned Counter
 let make n = { id = n; count = 0 }
 
-copy : Unit ->{} Int
+copy : Unit ->{State} Int
 let copy () =
   let c = make 1
   let d = make 2
@@ -344,12 +344,12 @@ module App.FieldLoan exposing (..)
 type alias Counter = { id : Int; mut count : Int }
 type alias Holder = { tag : Int; inner : Owned Counter }
 
-make : Int ->{} Owned Holder
+make : Int ->{Alloc} Owned Holder
 let make n =
   let c : Owned Counter = { id = n; count = 0 }
   { tag = n; inner = c }
 
-peek : Unit ->{} Int
+peek : Unit ->{State} Int
 let peek () =
   let h = make 1
   let n =

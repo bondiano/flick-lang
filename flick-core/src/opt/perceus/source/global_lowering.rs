@@ -388,10 +388,12 @@ fn record_block_op_spans(
 /// The host's environment and arguments are allocated afresh by their
 /// intrinsic in Flick's representation: a host result copy or shape
 /// conversion has nothing left to do.
+/// An intrinsic that builds its result, so its shape needs no adapter.
 fn fresh_result(kind: Intrinsic) -> bool {
     matches!(
         kind,
         Intrinsic::Host(HostPrimitive::Env | HostPrimitive::Vars | HostPrimitive::Args)
+            | Intrinsic::Arena(_)
     )
 }
 
@@ -401,6 +403,7 @@ fn writes(kind: Intrinsic) -> bool {
         kind,
         Intrinsic::PrintLine
             | Intrinsic::RefSet
+            | Intrinsic::Arena(ArenaIntrinsic::Write)
             | Intrinsic::Host(HostPrimitive::StderrLine | HostPrimitive::StdoutWrite)
     )
 }
@@ -415,6 +418,7 @@ pub(super) fn foreign_intrinsic_adapter_valid(value: &Foreign, kind: Intrinsic) 
             | Intrinsic::RefModify
             | Intrinsic::ArenaAlloc
             | Intrinsic::ArenaGet
+            | Intrinsic::Arena(_)
             | Intrinsic::ScopeRun
     );
     let callback = match kind {

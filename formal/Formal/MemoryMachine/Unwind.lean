@@ -72,12 +72,16 @@ def pushCallFrame (prog : Program) (s : State) (code : CodeId) (args : List Val)
         let frame := prog.enterFrame code fn (fn.params.zip args) dest s.currentEvidence
         some { s with mode := .running, frames := frame :: s.frames }
 
-/-- Retire every arena owned by `o`, dropping all stored slot values and
-marking every arena `retired := true`. -/
+/-- The values an arena holds: its slots and its buffers' elements. -/
+def ArenaRecord.held (a : ArenaRecord) : List Val :=
+  a.slots ++ (a.block.map fun b => b.buffers.flatMap ArenaBuffer.elements).getD []
+
+/-- Retire every arena owned by `o`, dropping all held values, releasing
+every block and marking every arena `retired := true`. -/
 def retireOwnerArenas (h : Heap) (o : OwnerRecord) : Heap × OwnerRecord :=
-  let allSlots := o.arenas.flatMap ArenaRecord.slots
+  let allSlots := o.arenas.flatMap ArenaRecord.held
   let h' := h.dropVals dropFuelConst allSlots
-  let retiredArenas := o.arenas.map fun a => { a with slots := [], retired := true }
+  let retiredArenas := o.arenas.map fun a => { a with slots := [], retired := true, block := none }
   (h', { o with phase := .closed, hooks := [], children := [], finalizers := [],
                 arenas := retiredArenas })
 

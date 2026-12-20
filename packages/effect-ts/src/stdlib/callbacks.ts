@@ -69,6 +69,10 @@ export interface QueuePolicy {
   readonly capacity: number;
 }
 
+/** A callback's result as an effect: a pure callback returns its value directly. */
+const asEff = <T, E2, R3>(v: T | Effect.Effect<T, E2, R3>): Effect.Effect<T, E2, R3> =>
+  Effect.isEffect(v) ? v : Effect.succeed(v);
+
 /**
  * `Events.listen owner policy supervisor handler`: a JS function queueing
  * each event for a worker that runs `handler` one event at a time as a
@@ -82,8 +86,6 @@ export const eventsListen = <A, R, R2>(
 ): Effect.Effect<Listener<A>, never, R | R2> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<R | R2>();
-    const asEff = <T, E2, R3>(v: T | Effect.Effect<T, E2, R3>): Effect.Effect<T, E2, R3> =>
-      Effect.isEffect(v) ? v : Effect.succeed(v);
     const supervise = (cause: Cause.Cause<unknown>): void => {
       const run = Effect.exit(Effect.suspend(() => within(owner, asEff(supervisor(new Failure(cause))))));
       const fiber = runChild(owner, context, run);

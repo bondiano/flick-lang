@@ -1,0 +1,15 @@
+// Opaque types whose importers read the capabilities their representations
+// give them, as this module publishes them.
+module App.Lib exposing (Store, Frozen, Hits, Cell, make_frozen)
+
+opaque type Store = Store (Ref Int)
+
+opaque type Frozen a = Frozen (List a)
+
+opaque type Hits = Hits { atomic n : Int; label : String }
+
+// Its atomic field asks `Share` of the payload, for `Send` as well.
+opaque type Cell a = Cell { atomic value : a }
+
+make_frozen : a -> Frozen a
+let make_frozen x = Frozen [x]

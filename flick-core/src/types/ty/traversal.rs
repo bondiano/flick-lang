@@ -41,6 +41,42 @@ impl Row {
 }
 
 impl Type {
+    /// Whether this is a pure arrow as a type: `->`, or an arrow whose rows
+    /// are both closed and empty, which is the same type (its stage may
+    /// still differ). `direct` and `provides` are no part of the type.
+    pub fn is_pure_arrow(&self) -> bool {
+        let empty =
+            |row: &Type| matches!(row, Type::Row(r) if r.entries.is_empty() && r.tail.is_none());
+        match self {
+            Type::Fun { effects: None, .. } => true,
+            Type::Fun {
+                effects: Some(e), ..
+            } => !e.sync && empty(&e.services) && empty(&e.errors),
+            _ => false,
+        }
+    }
+
+    /// The type with every pure arrow written as `->`, so types that differ
+    /// only in how a pure arrow is represented compare equal. Only for
+    /// comparing types: a stage reads the arrow's own form.
+    #[must_use]
+    pub fn with_canonical_pure_arrows(&self) -> Type {
+        match self {
+            Type::Fun {
+                param_name,
+                param,
+                result,
+                ..
+            } if self.is_pure_arrow() => Type::Fun {
+                param_name: param_name.clone(),
+                param: Box::new(param.with_canonical_pure_arrows()),
+                effects: None,
+                result: Box::new(result.with_canonical_pure_arrows()),
+            },
+            other => other.map_children(&mut Type::with_canonical_pure_arrows),
+        }
+    }
+
     /// Applies `f` to every direct child type.
     #[must_use]
     pub fn map_children(&self, f: &mut dyn FnMut(&Type) -> Type) -> Type {

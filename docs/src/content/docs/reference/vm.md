@@ -488,7 +488,7 @@ use flick_vm::embed::{CallOutcome, EmbedStepOutcome, EmbedValue, EmbeddedVm, Hos
 use flick_vm::sandbox::SandboxConfig;
 
 let mut vm = EmbeddedVm::new(SandboxConfig::untrusted());
-vm.register_host_fn("host", "turn_bonus", "() -> Int", |_ctx, _args| {
+vm.register_host_fn("host", "turn_bonus", "() ->{IO} Int", |_ctx, _args| {
     Ok(HostCallOutcome::Ready(EmbedValue::Int(1)))
 })?;
 vm.load_image_file("dist/Game.Rules.fvm")?;

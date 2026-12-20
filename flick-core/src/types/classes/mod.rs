@@ -5,6 +5,7 @@
 //! Rules: `docs/src/content/docs/reference/classes.md`.
 
 mod call_site;
+pub(in crate::types) mod capability;
 mod coerce;
 mod coherence;
 mod conversions;

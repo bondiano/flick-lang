@@ -1,7 +1,54 @@
 /// Region-owned storage. Closing the owning `scope` releases every slot
 /// after its work and finalizers have finished. Merely holding a view does
 /// not keep its region alive; reading it requires that region live.
-module Arena exposing (Arena, Value, make, alloc, get)
+///
+/// `make_in` reserves a byte budget from an explicit allocator. Each request
+/// on such an arena either fits what remains of the budget or fails, leaving
+/// every slot, every buffer and the remaining budget unchanged.
+module Arena exposing (
+  Arena,
+  Value,
+  make,
+  alloc,
+  get,
+  Location,
+  managed_memory,
+  linear_memory,
+  internal_ram,
+  external_ram,
+  Allocator,
+  allocator,
+  Budget,
+  budget,
+  Element,
+  u8,
+  u16,
+  u32,
+  i32,
+  i64,
+  f32,
+  f64,
+  width,
+  alignment,
+  Failure(..),
+  Placed,
+  slot_bytes,
+  make_in,
+  remaining,
+  place,
+  Buffer,
+  Layout,
+  buffer_in,
+  capacity,
+  read,
+  write,
+  copy_out,
+  aligned,
+)
+
+import Buffer exposing (Fin, Managed, Size)
+import Int
+import Memory.Placement exposing (Aligned, ExternalRam, InternalRam, LinearMemory)
 
 /// A collection of strong value slots owned by region `s`.
 type Arena (s : Region)
@@ -26,3 +73,255 @@ foreign alloc from "flick:rt" "arenaAlloc"
 get : Value s (a^c) ->{State} a^c
 foreign get from "flick:rt" "arenaGet"
   retention call
+
+/// A memory location an allocator can draw from. A build for a target that
+/// cannot allocate in a location at all refuses a use of its witness.
+opaque type Location m = Location Int
+
+/// The target's ordinary memory. Every target with arenas supplies it.
+managed_memory : Location Managed
+let managed_memory = Location 0
+
+/// The guest's WebAssembly linear memory.
+linear_memory : Location LinearMemory
+let linear_memory = Location 1
+
+/// Internal RAM, where the host supplies an allocator for it.
+internal_ram : Location InternalRam
+let internal_ram = Location 2
+
+/// External RAM, where the host supplies an allocator for it.
+external_ram : Location ExternalRam
+let external_ram = Location 3
+
+// The reason this target cannot allocate in the location, or "" when it can.
+support : Int -> String
+foreign pure support from "flick:rt" "arenaSupport"
+
+/// A source of memory in location `m`. It lives as long as the program, so
+/// it outlives every arena drawn from it and every finalizer of that arena.
+opaque type Allocator m = Allocator (Location m)
+
+/// The allocator of `place` on this target, or the reason it has none. A
+/// refusal never falls back to another location.
+allocator : Location m -> Result Failure (Allocator m)
+let allocator place =
+  match place with
+  | Location code ->
+    let reason = support code
+    if reason == "" then Ok (Allocator place) else Err (Unsupported reason)
+
+/// A number of bytes an arena may draw from its allocator.
+opaque type Budget = Budget Int
+
+/// A budget of `n` bytes, for `n` of at least one.
+budget : Int -> Option Budget
+let budget n = if n >= 1 then Some (Budget n) else None
+
+/// A fixed-width element type, with its width and alignment in bytes.
+opaque type Element a = Element Int Int
+
+/// One-byte unsigned elements.
+u8 : Element UInt8
+let u8 = Element 0 1
+
+/// Two-byte unsigned elements.
+u16 : Element UInt16
+let u16 = Element 1 2
+
+/// Four-byte unsigned elements.
+u32 : Element UInt32
+let u32 = Element 2 4
+
+/// Four-byte signed elements.
+i32 : Element Int
+let i32 = Element 3 4
+
+/// Eight-byte signed elements.
+i64 : Element Int64
+let i64 = Element 4 8
+
+/// Four-byte floating-point elements.
+f32 : Element Float32
+let f32 = Element 5 4
+
+/// Eight-byte floating-point elements.
+f64 : Element Float
+let f64 = Element 6 8
+
+/// The width of one element in bytes.
+width : Element a -> Int
+let width element =
+  match element with
+  | Element _ w -> w
+
+/// The natural alignment of an element, equal to its width.
+alignment : Element a -> Int
+let alignment element = width element
+
+code : Element a -> Int
+let code element =
+  match element with
+  | Element k _ -> k
+
+/// Why a request was refused. A refused request changes nothing.
+type Failure =
+  | Unsupported String
+  | InvalidLayout
+  | Overflow
+  | Exhausted { requested : Int; remaining : Int }
+  deriving Show
+
+/// An arena of region `s` whose storage comes from a block of location `m`.
+type Placed (s : Region) m
+
+/// The bytes each request charges for its slot record, on every target.
+slot_bytes : Int
+let slot_bytes = 16
+
+reserve_arena : Int -> Int ->{Scope s} Option (Placed s m)
+foreign effect reserve_arena from "flick:rt" "arenaMakeIn"
+  retention call
+
+/// Reserves the whole budget from `source` in the owner of region `s`.
+/// The block returns to its allocator after the owner's finalizers, as the
+/// slots of `make` do. A refused reservation registers nothing.
+make_in : Allocator m -> Budget ->{Scope s} Result Failure (Placed s m)
+let make_in source limit =
+  match (source, limit) with
+  | (Allocator (Location code), Budget n) ->
+    match reserve_arena code n with
+    | Some arena -> Ok arena
+    | None -> Err (Unsupported ("the allocator cannot reserve " ++ show n ++ " bytes"))
+
+/// The bytes of the budget no request has taken.
+remaining : Placed s m ->{State} Int
+foreign remaining from "flick:rt" "arenaRemaining"
+  retention call
+
+// The end of the payload in the block, where the next payload starts.
+offset : Placed s m ->{State} Int
+foreign offset from "flick:rt" "arenaOffset"
+  retention call
+
+place_slot : Placed s m -> a^c ->{State} Result (a^c) (Value s (a^c))
+foreign place_slot from "flick:rt" "arenaPlace"
+  retention call
+
+/// Moves `value` into a slot, charging only `slot_bytes`. Data the value
+/// refers to stays where it is. A refused request returns the value.
+place : Placed s m -> a^c ->{State} Result (Failure, a^c) (Value s (a^c))
+let place arena value =
+  match place_slot arena value with
+  | Ok view -> Ok view
+  | Err back -> Err (Exhausted { requested = slot_bytes; remaining = remaining arena }, back)
+
+// A buffer's storage in its arena's block.
+type Handle (s : Region) m a
+
+/// `n` elements of a fixed-width type in the block of a placed arena. Every
+/// element is initialized; writes replace elements in place.
+opaque type Buffer (s : Region) m (n : Nat) a = Buffer (Handle s m a)
+
+/// The shape of a buffer: its elements, the alignment of its start from the
+/// start of the block, and its capacity.
+type alias Layout a n = { element : Element a; align : Int; capacity : Size n }
+
+// `spec` is the alignment times eight plus the element code.
+reserve_buffer : Placed s m -> Int -> Int -> a ->{State, Scope s} Option (Handle s m a)
+foreign reserve_buffer from "flick:rt" "arenaBufferIn"
+  arity 4
+  retention call
+
+// The bytes needed to move `at` up to a multiple of the power of two `align`.
+padding : Int -> Int -> Int
+let padding at align = Int.bit_and (align - Int.bit_and at (align - 1)) (align - 1)
+
+/// Builds `layout.capacity` elements equal to `fill` in the arena's block,
+/// at an offset that is a multiple of `layout.align` from the block's start.
+/// The request costs the padding, the capacity times the element width, and
+/// `slot_bytes`. The alignment must be a power of two no smaller than the
+/// element's alignment.
+buffer_in : Placed s m -> Layout a n -> a ->{State, Scope s} Result Failure (Buffer s m n a)
+let buffer_in arena layout fill =
+  let align = layout.align
+  let w = width layout.element
+  match Buffer.size layout.capacity with
+  | None -> Err Overflow
+  | Some n ->
+    if align < alignment layout.element || Int.bit_and align (align - 1) != 0 then
+      Err InvalidLayout
+    else if n > (Int.max_value - slot_bytes - align) / w || align > Int.max_value / 8 then
+      Err Overflow
+    else
+      match reserve_buffer arena (align * 8 + code layout.element) n fill with
+      | Some handle -> Ok (Buffer handle)
+      | None ->
+        let requested = padding (offset arena) align + n * w + slot_bytes
+        Err (Exhausted { requested; remaining = remaining arena })
+
+capacity_of : Handle s m a -> Int
+foreign pure capacity_of from "flick:rt" "arenaCapacity"
+  retention call
+
+/// The number of elements.
+capacity : Buffer s m n a -> Int
+let capacity b =
+  match b with
+  | Buffer handle -> capacity_of handle
+
+read_at : Handle s m a -> Int ->{State, Scope s} a
+foreign read_at from "flick:rt" "arenaRead"
+  retention call
+
+write_at : Handle s m a -> Int -> a ->{State, Scope s} Unit
+foreign write_at from "flick:rt" "arenaWrite"
+  arity 3
+  retention call
+
+/// The element at a bounded index.
+read : Fin n -> Buffer s m n a ->{State, Scope s} a
+let read i b =
+  match b with
+  | Buffer handle -> read_at handle (Buffer.index i)
+
+/// Replaces the element at a bounded index. A write never allocates and
+/// never changes the budget.
+write : Fin n -> a -> Buffer s m n a ->{State, Scope s} Unit
+let write i x b =
+  match b with
+  | Buffer handle -> write_at handle (Buffer.index i) x
+
+elements : Handle s m a ->{State, Scope s} List a
+foreign elements from "flick:rt" "arenaElements"
+  retention call
+
+/// An explicit copy of the elements into an ordinary list, with its own
+/// lifetime. `Buffer.exact` turns it into a buffer of managed memory.
+copy_out : Buffer s m n a ->{State, Scope s} List a
+let copy_out b =
+  match b with
+  | Buffer handle -> elements handle
+
+// The largest power of two the buffer's start is a multiple of, at most what
+// the target guarantees for the start of the block.
+alignment_of : Handle s m a -> Int
+foreign pure alignment_of from "flick:rt" "arenaAlignment"
+  retention call
+
+// The checked buffer itself, as evidence.
+certify : Buffer s m n a -> Aligned b (Buffer s m n a)
+foreign pure certify from "flick:rt" "identity"
+  retention call
+
+/// Evidence that the buffer starts on a multiple of `boundary` bytes, checked
+/// on the actual start.
+aligned : Size b -> Buffer s m n a -> Option (Aligned b (Buffer s m n a))
+let aligned boundary b =
+  match (Buffer.size boundary, b) with
+  | (Some k, Buffer handle) ->
+    if k >= 1 && Int.bit_and k (k - 1) == 0 && k <= alignment_of handle then
+      Some (certify b)
+    else
+      None
+  | _ -> None

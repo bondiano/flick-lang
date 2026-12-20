@@ -421,6 +421,10 @@ fn foreign(path: Path, f: &ir::Foreign) -> Term {
         ("flick:rt", "refMake") => Some(Const::RefMake),
         ("flick:rt", "refGet") => Some(Const::RefGet),
         ("flick:rt", "refSet") => Some(Const::RefSet),
+        // alignment evidence only Arena may certify, trusted at its signature
+        ("flick:rt", "identity") if &*path.module == "Arena" => {
+            Some(Const::Region(path, RegionOp::ArenaCertify))
+        }
         (m, e) => region_op(m, e).map(|op| Const::Region(path, op)),
     };
     match core {
@@ -465,6 +469,17 @@ fn region_op(module: &str, export: &str) -> Option<RegionOp> {
         ("flick:rt", "arenaMake") => RegionOp::ArenaMake,
         ("flick:rt", "arenaAlloc") => RegionOp::ArenaAlloc,
         ("flick:rt", "arenaGet") => RegionOp::ArenaGet,
+        ("flick:rt", "arenaSupport") => RegionOp::ArenaSupport,
+        ("flick:rt", "arenaMakeIn") => RegionOp::ArenaMakeIn,
+        ("flick:rt", "arenaRemaining") => RegionOp::ArenaRemaining,
+        ("flick:rt", "arenaOffset") => RegionOp::ArenaOffset,
+        ("flick:rt", "arenaPlace") => RegionOp::ArenaPlace,
+        ("flick:rt", "arenaBufferIn") => RegionOp::ArenaBufferIn,
+        ("flick:rt", "arenaCapacity") => RegionOp::ArenaCapacity,
+        ("flick:rt", "arenaRead") => RegionOp::ArenaRead,
+        ("flick:rt", "arenaWrite") => RegionOp::ArenaWrite,
+        ("flick:rt", "arenaElements") => RegionOp::ArenaElements,
+        ("flick:rt", "arenaAlignment") => RegionOp::ArenaAlignment,
         ("flick:Scope", "flickAddFinalizer") => RegionOp::AddFinalizer,
         ("flick:Scope", "flickAddClose") => RegionOp::AddClose,
         _ => return None,
