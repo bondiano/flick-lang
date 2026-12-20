@@ -84,6 +84,8 @@ struct Checker<'a> {
     text: &'a str,
     /// Where generated code starts in `text`.
     generated: u32,
+    /// Plugin expansion mapping generated spans back to their user-source origins.
+    expansion: Option<&'a Expansion>,
     /// The classes the module marks `@derive`.
     derived: Vec<Derived>,
     env: Env<'a>,

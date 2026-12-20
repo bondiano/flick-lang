@@ -11,6 +11,7 @@ use flick_vm_core::{CauseToken, Data, Error, Heap, LanguageExit, Reason, TestCas
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiscoveredTest {
     pub name: String,
+    pub place: Option<String>,
     pub skip: bool,
     pub only: bool,
     pub serial: bool,
@@ -88,12 +89,13 @@ pub enum SelectionPlan {
     ForbiddenOnly(Vec<String>),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct InheritedMarks {
     skip: bool,
     only: bool,
     serial: bool,
     timeout_ms: Option<f64>,
+    place: Option<String>,
 }
 
 pub fn discover_test_list(
@@ -109,8 +111,9 @@ pub fn discover_test_list(
         only: false,
         serial: false,
         timeout_ms: default_timeout_ms,
+        place: None,
     };
-    discover_list_inner(heap, prefix, list_val, skip_groups, marks, &mut out)?;
+    discover_list_inner(heap, prefix, list_val, skip_groups, &marks, &mut out)?;
     Ok(out)
 }
 
@@ -119,7 +122,7 @@ fn discover_list_inner(
     prefix: &str,
     list_val: &Value,
     skip_groups: &[&str],
-    marks: InheritedMarks,
+    marks: &InheritedMarks,
     out: &mut Vec<DiscoveredNode>,
 ) -> Result<(), Error> {
     let items = list_reps(heap, list_val)?;
@@ -134,7 +137,7 @@ fn discover_node_inner(
     prefix: &str,
     node: &Value,
     skip_groups: &[&str],
-    marks: InheritedMarks,
+    marks: &InheritedMarks,
     out: &mut Vec<DiscoveredNode>,
 ) -> Result<(), Error> {
     let tag = heap.tag(node)?.to_owned();
@@ -145,42 +148,52 @@ fn discover_node_inner(
             let full = format!("{prefix} > {name}");
             let child_marks = InheritedMarks {
                 skip: marks.skip || skip_groups.contains(&name.as_str()),
-                ..marks
+                place: None,
+                ..marks.clone()
             };
-            discover_list_inner(heap, &full, &children, skip_groups, child_marks, out)
+            discover_list_inner(heap, &full, &children, skip_groups, &child_marks, out)
+        }
+        "Test.Test.$At" => {
+            let place = string_field(heap, node, 0)?;
+            let inner = heap.field(node, 1)?.representation();
+            let child_marks = InheritedMarks {
+                place: Some(place),
+                ..marks.clone()
+            };
+            discover_node_inner(heap, prefix, &inner, skip_groups, &child_marks, out)
         }
         "Test.Test.$Skip" => {
             let inner = heap.field(node, 0)?.representation();
             let child_marks = InheritedMarks {
                 skip: true,
-                ..marks
+                ..marks.clone()
             };
-            discover_node_inner(heap, prefix, &inner, skip_groups, child_marks, out)
+            discover_node_inner(heap, prefix, &inner, skip_groups, &child_marks, out)
         }
         "Test.Test.$Only" => {
             let inner = heap.field(node, 0)?.representation();
             let child_marks = InheritedMarks {
                 only: true,
-                ..marks
+                ..marks.clone()
             };
-            discover_node_inner(heap, prefix, &inner, skip_groups, child_marks, out)
+            discover_node_inner(heap, prefix, &inner, skip_groups, &child_marks, out)
         }
         "Test.Test.$Serial" => {
             let inner = heap.field(node, 0)?.representation();
             let child_marks = InheritedMarks {
                 serial: true,
-                ..marks
+                ..marks.clone()
             };
-            discover_node_inner(heap, prefix, &inner, skip_groups, child_marks, out)
+            discover_node_inner(heap, prefix, &inner, skip_groups, &child_marks, out)
         }
         "Test.Test.$Timeout" => {
             let ms = float_field(heap, node, 0)?;
             let inner = heap.field(node, 1)?.representation();
             let child_marks = InheritedMarks {
                 timeout_ms: Some(ms),
-                ..marks
+                ..marks.clone()
             };
-            discover_node_inner(heap, prefix, &inner, skip_groups, child_marks, out)
+            discover_node_inner(heap, prefix, &inner, skip_groups, &child_marks, out)
         }
         "Test.Test.$Pure" | "Test.Test.$Effect" | "Test.Test.$Clock" | "Test.Test.$Property" => {
             let kind = match tag.as_str() {
@@ -193,6 +206,7 @@ fn discover_node_inner(
             out.push(DiscoveredNode {
                 meta: DiscoveredTest {
                     name,
+                    place: marks.place.clone(),
                     skip: marks.skip,
                     only: marks.only,
                     serial: marks.serial,
@@ -388,6 +402,7 @@ pub enum RunWithTimeout {
 pub fn timeout_case(name: String, timeout_ms: f64) -> TestCaseResult {
     TestCaseResult {
         name,
+        place: None,
         passed: false,
         skipped: false,
         message: Some(format_timeout_message(timeout_ms)),
@@ -397,6 +412,7 @@ pub fn timeout_case(name: String, timeout_ms: f64) -> TestCaseResult {
 pub const fn skipped_case(name: String) -> TestCaseResult {
     TestCaseResult {
         name,
+        place: None,
         passed: true,
         skipped: true,
         message: None,
@@ -415,6 +431,7 @@ pub fn collect_assertion_outcome(
             heap.drop_cause(cause)?;
             return Ok(TestCaseResult {
                 name,
+                place: None,
                 passed: false,
                 skipped: false,
                 message: Some(msg),
@@ -425,6 +442,7 @@ pub fn collect_assertion_outcome(
     let res = if tag == "Test.Assertion.Pass" {
         TestCaseResult {
             name,
+            place: None,
             passed: true,
             skipped: false,
             message: None,
@@ -433,6 +451,7 @@ pub fn collect_assertion_outcome(
         let msg = string_field(heap, &val, 0)?;
         TestCaseResult {
             name,
+            place: None,
             passed: false,
             skipped: false,
             message: Some(msg),

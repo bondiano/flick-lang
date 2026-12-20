@@ -208,6 +208,7 @@ genOneOf GenOneOf
 genPair GenPair
 genFunction *GenFunction
 genMap GenMap
+testAt TestAt
 testPure TestPure
 testEffect TestEffect
 testProperty TestProperty
