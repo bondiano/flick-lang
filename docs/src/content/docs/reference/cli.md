@@ -228,7 +228,10 @@ inputs. `--offline` uses previously admitted objects from the same policy.
 The [replica protocol](https://github.com/bondiano/flick-lang/blob/main/docs/architecture/checked-package-replica.md)
 describes the catalog and its publication. Pinned VM programs can fetch
 missing objects from a remote store that `FLICK_STORE_REMOTE_POLICY` names;
-the [VM reference](../vm/) describes its policy.
+the [VM reference](../vm/) describes its policy. `flick run --target vm
+--store <dir> --code <group>:<member> -- <args>` calls one value of a pinned
+program by its code reference, its arguments written as Flick literals
+([pinned code](../vm/#pinned-code)).
 
 Watch commands compare individual paths and their state, including file
 creation and deletion; one unrelated timestamp cannot hide another edit.
