@@ -4,7 +4,7 @@
 
 use crate::diagnostics::{Diagnostic, Edit, codes};
 use crate::source::Span;
-use crate::syntax::cst::{Node, foreign_words};
+use crate::syntax::cst::{Node, foreign_group_mode, foreign_words};
 use crate::types::Checker;
 use crate::types::lang::{self, Lang};
 use crate::types::ty::{Effects, Type};
@@ -25,8 +25,14 @@ pub(super) fn native_override_mode(body: &Type) -> ForeignMode {
 }
 
 impl Checker<'_> {
-    pub(super) fn foreign_mode(&mut self, decl: &Node, body: &Type) -> ForeignMode {
-        let (word, name) = foreign_words(decl);
+    pub(super) fn foreign_mode(
+        &mut self,
+        decl: &Node,
+        group: Option<&Node>,
+        body: &Type,
+    ) -> ForeignMode {
+        let (entry_word, name) = foreign_words(decl);
+        let word = entry_word.or_else(|| group.and_then(foreign_group_mode));
         let effects = runtime_effects(body);
         let has_async = effects.is_some_and(|e| {
             let label = lang::label(Lang::Async);

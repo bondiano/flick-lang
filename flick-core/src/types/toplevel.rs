@@ -39,6 +39,7 @@ struct Item<'a> {
     names: Vec<String>,
     decl: &'a Node,
     sig: Option<&'a Node>,
+    foreign_group: Option<&'a Node>,
     /// The signature's type and whether it has an explicit full `forall`.
     scheme: Option<(Type, bool)>,
     group: Option<usize>,
@@ -152,11 +153,18 @@ impl<'a> Checker<'a> {
         for i in 0..self.top.items.len() {
             self.check_item(i);
         }
+        for decl in decls.iter().filter(|d| d.kind == K::ForeignGroup) {
+            self.check_foreign_group_header(decl);
+        }
         for i in 0..self.top.items.len() {
-            let (decl, scheme) = (self.top.items[i].decl, self.top.items[i].scheme.clone());
-            if decl.kind == K::ForeignDecl {
+            let (decl, foreign_group, scheme) = (
+                self.top.items[i].decl,
+                self.top.items[i].foreign_group,
+                self.top.items[i].scheme.clone(),
+            );
+            if matches!(decl.kind, K::ForeignDecl | K::ForeignEntry) {
                 if let Some((scheme, _)) = scheme {
-                    self.foreign_info(decl, &scheme);
+                    self.foreign_info_in(decl, foreign_group, &scheme);
                     self.settle_operators();
                 } else {
                     self.check_foreign_meta_words(decl);
@@ -215,7 +223,7 @@ impl<'a> Checker<'a> {
                     if sig.is_none() && decl.nodes().any(|n| n.kind == K::NativeOverride) {
                         self.missing_native_signature(decl);
                     }
-                    self.add_item(decl, sig, own);
+                    self.add_item(decl, sig, own, None);
                 }
                 K::ForeignDecl => {
                     let sig = prev_non_attr(decls, i)
@@ -232,8 +240,9 @@ impl<'a> Checker<'a> {
                             format!("foreign `{name}` needs a signature right above it"),
                         );
                     }
-                    self.add_item(decl, sig, None);
+                    self.add_item(decl, sig, None, None);
                 }
+                K::ForeignGroup => self.collect_foreign_group(decl),
                 K::Signature => {
                     let following = next_non_attr(decls, i);
                     let next = following.filter(|d| self.pairs(decl, d));
@@ -260,7 +269,7 @@ impl<'a> Checker<'a> {
                                 {
                                     self.missing_native_signature(member);
                                 }
-                                self.add_item(member, sig, Some(group));
+                                self.add_item(member, sig, Some(group), None);
                             }
                             K::Signature
                                 if !next_non_attr(&members, j)
@@ -277,27 +286,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn missing_native_signature(&mut self, decl: &Node) {
-        let name = let_parts(decl, self.text).name.unwrap_or_default();
-        let end = decl
-            .nodes()
-            .find(|n| n.kind == K::VarPat)
-            .map_or_else(|| decl.range().1, |v| v.range().1);
-        self.error(
-            codes::T004,
-            Span::new(self.file, decl.range().0, end),
-            format!("function `{name}` with `@native` overrides needs a signature right above it"),
-        );
-    }
-
-    /// A signature of `decl` that is not right above it.
-    fn misplaced(&self, decls: &[&'a Node], decl: &Node) -> Option<&'a Node> {
-        decls.iter().enumerate().find_map(|(i, s)| {
-            let paired = next_non_attr(decls, i).is_some_and(|d| self.pairs(s, d));
-            (s.kind == K::Signature && self.pairs(s, decl) && !paired).then_some(*s)
-        })
-    }
-
     pub(super) fn pairs(&self, sig: &Node, decl: &Node) -> bool {
         let name = signature_name(sig, self.text);
         name.is_some()
@@ -308,53 +296,44 @@ impl<'a> Checker<'a> {
             }
     }
 
-    /// A signature not followed by its definition; its type still describes
-    /// the name for the rest of the module.
-    fn orphan_signature(&mut self, sig: &Node, decls: &[&Node]) {
-        let name = signature_name(sig, self.text)
-            .unwrap_or_default()
-            .to_owned();
-        let elsewhere = decls.iter().any(|d| {
-            (d.kind == K::LetDecl && let_parts(d, self.text).name.as_deref() == Some(&name))
-                || (d.kind == K::ForeignDecl && foreign_name(d, self.text) == Some(&name))
-        });
-        self.lone_signature(sig, elsewhere);
-        if !elsewhere && let Some(ty) = sig.nodes().find(|n| is_type(n.kind)) {
-            self.env.declare(Namespace::Value, &name);
-            let (scheme, _) = self.signature(ty);
-            let entity = self.env.entity(Namespace::Value, &name);
-            self.env.set_value(entity, scheme);
-        }
-    }
-
-    fn add_item(&mut self, decl: &'a Node, sig: Option<&'a Node>, group: Option<usize>) {
-        let (names, function, rec_value_reported) = if decl.kind == K::ForeignDecl {
-            (
-                foreign_name(decl, self.text)
-                    .map(str::to_owned)
-                    .into_iter()
-                    .collect(),
-                true,
-                false,
-            )
-        } else {
-            let parts = let_parts(decl, self.text);
-            let mut names = Vec::new();
-            match (&parts.name, parts.pattern) {
-                (Some(name), _) => names.push(name.clone()),
-                (None, Some(pattern)) => pattern_names(pattern, self.text, &mut names),
-                _ => {}
-            }
-            let function = parts.is_function();
-            let rec_value_reported = parts.rec && !function && parts.name.is_some();
-            (names, function, rec_value_reported)
-        };
+    fn add_item(
+        &mut self,
+        decl: &'a Node,
+        sig: Option<&'a Node>,
+        group: Option<usize>,
+        foreign_group: Option<&'a Node>,
+    ) {
+        let (names, function, rec_value_reported) =
+            if matches!(decl.kind, K::ForeignDecl | K::ForeignEntry) {
+                (
+                    foreign_name(decl, self.text)
+                        .map(str::to_owned)
+                        .into_iter()
+                        .collect(),
+                    true,
+                    false,
+                )
+            } else {
+                let parts = let_parts(decl, self.text);
+                let mut names = Vec::new();
+                match (&parts.name, parts.pattern) {
+                    (Some(name), _) => names.push(name.clone()),
+                    (None, Some(pattern)) => pattern_names(pattern, self.text, &mut names),
+                    _ => {}
+                }
+                let function = parts.is_function();
+                let rec_value_reported = parts.rec && !function && parts.name.is_some();
+                (names, function, rec_value_reported)
+            };
         let scheme = sig
             .and_then(|s| s.nodes().find(|n| is_type(n.kind)))
             .map(|t| {
                 let (scheme, explicit) = self.signature(t);
-                self.redundant_owner_constraints(decl, t, &scheme);
-                (self.with_owner_constraints(decl, scheme), explicit)
+                self.redundant_owner_constraints(decl, foreign_group, t, &scheme);
+                (
+                    self.with_owner_constraints(decl, foreign_group, scheme),
+                    explicit,
+                )
             });
         let index = self.top.items.len();
         for name in &names {
@@ -369,6 +348,7 @@ impl<'a> Checker<'a> {
             names,
             decl,
             sig,
+            foreign_group,
             scheme,
             group,
             function,

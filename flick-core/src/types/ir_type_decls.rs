@@ -23,7 +23,7 @@ use super::variance::decl_param_names;
 use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
-use crate::syntax::cst::Node;
+use crate::syntax::cst::{Node, foreign_group_entries};
 use crate::syntax::kind::SyntaxKind as K;
 
 impl Checker<'_> {
@@ -220,10 +220,15 @@ impl Checker<'_> {
         let mut lower = IrTypeLower::with_lookup(self, ir_lookup);
         for decl in root.nodes() {
             if decl.kind == K::ForeignDecl {
-                let Some(name) = super::toplevel::foreign_name(decl, self.text) else {
-                    continue;
-                };
-                self.lower_foreign_top_scheme(&mut lower, typing, name);
+                if let Some(name) = super::toplevel::foreign_name(decl, self.text) {
+                    self.lower_foreign_top_scheme(&mut lower, typing, name);
+                }
+            } else if decl.kind == K::ForeignGroup {
+                for entry in foreign_group_entries(decl) {
+                    if let Some(name) = super::toplevel::foreign_name(entry, self.text) {
+                        self.lower_foreign_top_scheme(&mut lower, typing, name);
+                    }
+                }
             } else if decl.kind == K::LetDecl
                 && typing
                     .native_overrides

@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "cf40e011de3de911"
+source_hash: "033cb5b5e85851a8"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -343,10 +343,11 @@ false in when for yield do break continue
 | `await` | `await … : Float` — результат и тип операнда |
 | `ignore` | `ignore : Eff {Store} {StoreError} Float -> Unit` — тип отбрасываемого значения и предупреждение, если это `Eff`, который не будет выполнен |
 | `orelse` | `option orelse fallback : String` — тип развёрнутого результата, пояснение ленивого вычисления и явная группировка при цепочках или сочетании с `\|>` и `<\|` |
-| `[` / `]` (в `xs[i]`, `arr[i] = v`) | `xs[i] : Option v` (или тип ячейки при записи) и выбранный экземпляр `Index` / `IndexMut` |
 
 Для остальных ключевых слов подсказок нет. Типы связанных с ними имён
-можно посмотреть, наведя указатель на сами имена.
+можно посмотреть, наведя указатель на сами имена. При наведении на скобки
+плотной индексации (`xs[i]`, `arr[i] = v`) редактор показывает тип результата
+(`Option v` при чтении) или ячейки и выбранный экземпляр `Index` или `IndexMut`.
 
 ## Таблица операторов
 
@@ -544,11 +545,13 @@ class_members = block of: signature | let | type_decl | law
 law         = "law" name { atom_pattern | premise } "where" goal
 contract    = block of: "require" expr | "ensure" expr   // one entry inline
 foreign     = "foreign" [mode] name "from" ("global" String | "inline" String | String String) [metadata]
+            | "foreign" [mode] "from" ("global" String | String) [metadata] "{" { foreign_entry } "}"
             | "foreign" "module" "inline" String
             | "foreign" "blocked" name String
+foreign_entry = { attribute } [mode] name ":" type [String] [metadata]
 native      = "@native" (String | "global" String | "inline" String | String String) "when" when_cond [metadata]
 mode        = "pure" | "effect"
-metadata    = indented lines: meta_name { atom | "mut" }
+metadata    = indented lines: (meta_name | "no" meta_name) { atom | "mut" }
 proof       = "proof" name { atom_pattern | premise } "where" goal "=" block
 premise     = "(" name ":" goal ")"
 goal        = "same_type" atom atom | "lawful" type ["from" expr] | expr

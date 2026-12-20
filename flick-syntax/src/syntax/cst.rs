@@ -236,10 +236,12 @@ impl Node {
     }
 }
 
-/// The words of `foreign [mode] name …`: its mode, when written, and its
-/// name. Without a mode the signature tells how the host is called.
+/// The words of `foreign [mode] name …` or a grouped `[mode] name : T …` entry:
+/// its mode, when written, and its name. Without a mode the group or signature
+/// tells how the host is called.
 pub fn foreign_words(decl: &Node) -> (Option<Token>, Option<Token>) {
     let idents: Vec<Token> = (decl.child_tokens())
+        .take_while(|t| t.kind != SyntaxKind::Colon)
         .filter(|t| t.kind == SyntaxKind::Ident)
         .collect();
     match idents[..] {
@@ -247,6 +249,32 @@ pub fn foreign_words(decl: &Node) -> (Option<Token>, Option<Token>) {
         [name] => (None, Some(name)),
         [] => (None, None),
     }
+}
+
+/// The optional block-level mode (`pure` or `effect`) of a `ForeignGroup`.
+pub fn foreign_group_mode(group: &Node) -> Option<Token> {
+    (group.kind == SyntaxKind::ForeignGroup)
+        .then(|| group.child_tokens().find(|t| t.kind == SyntaxKind::Ident))
+        .flatten()
+}
+
+/// All `ForeignEntry` nodes inside a `ForeignGroup` (in source order).
+pub fn foreign_group_entries(group: &Node) -> impl Iterator<Item = &Node> {
+    group
+        .nodes()
+        .filter(|n| n.kind == SyntaxKind::Members)
+        .flat_map(Node::nodes)
+        .filter(|n| n.kind == SyntaxKind::ForeignEntry)
+}
+
+/// The host symbol name of a `ForeignEntry`: its explicit string literal when
+/// written, otherwise its Flick binding name, paired with the token it came from.
+pub fn foreign_entry_host_name(entry: &Node, src: &str) -> Option<(String, Token)> {
+    if let Some(tok) = entry.child_tokens().find(|t| t.kind == SyntaxKind::String) {
+        return Some((super::literal::string_value(tok.text(src)), tok));
+    }
+    let name = foreign_words(entry).1?;
+    Some((name.text(src).to_owned(), name))
 }
 
 #[cfg(test)]

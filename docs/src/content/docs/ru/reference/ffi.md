@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: "aaafd44cb1c18b37"
+source_hash: "f51e5044d40ef6d0"
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -41,6 +41,60 @@ foreign read_text from "./fs.js" "readText"
 
 `foreign sync` и `foreign async` — прежние слова: `FLICK-F001`, исправление
 убирает слово и даёт строке промиса её `Async`.
+
+## Групповые `foreign`-блоки
+
+Несколько привязок из одного хостового модуля или глобального пространства имён
+можно объединить в один блок с общим источником, необязательным режимом по
+умолчанию (`pure` или `effect`) и общими строками метаданных:
+
+```flick
+# import JsError exposing (JsError)
+#
+foreign from "./compiler.ts"
+  catch JsError.from_js
+  cancel signal
+{
+  /// Проверяет исходный код Flick и возвращает диагностики.
+  check : String ->{Async; JsError} List String "check"
+    arity 1
+  compile : String -> String ->{Async; JsError} String
+    arity 2
+  pure version : Unit -> String "getVersion"
+    no catch
+    no cancel
+    arity 0
+}
+
+foreign pure from global "Math"
+  retention call
+{
+  sin : Float -> Float
+  cos : Float -> Float "cos"
+}
+```
+
+- **Имя хостового символа:** каждая запись имеет вид
+  `name : Type ["hostSymbol"]`. Если `"hostSymbol"` опущен, имя экспорта хоста
+  совпадает с `name`. При `from global "Prefix"` каждая запись разрешается в
+  `"Prefix.<hostSymbol>"` (или `"<hostSymbol>"`, если префикс равен `""`).
+  Групповые блоки не допускают `from inline` (`FLICK-S005`).
+- **Слияние режима и метаданных:** `pure` или `effect` на записи переопределяет
+  режим блока. Однозначные слова (`catch`, `retention`, `arity`, `reviewed` и
+  неповторяемые слова адаптеров бэкенда вроде `cancel`, `this`, `variadic`)
+  наследуются от блока, могут переопределяться на записи или отменяться через
+  `no <слово>` (например, `no catch`, `no cancel`). Повторяемые слова
+  (`optional`, `owned`, `passes`, `pointer`, `keep`, `release`) объединяются.
+  Дубликаты однозначных слов в шапке самого блока или внутри одной записи по-прежнему
+  дают `FLICK-F001`.
+- **Диагностики, документация и инструменты:** каждая запись проходит через тот
+  же конвейер проверки FFI, value-ABI (`FLICK-F013`/`FLICK-F014`),
+  владения/удержания (`FLICK-F002`) и `flick ffi check` (`reviewed`), что и
+  отдельные объявления. Несовместимые унаследованные метаданные (например,
+  `cancel signal` на не-`Async` записи или `catch` на `pure` записи) выдают
+  `FLICK-F001` на самой записи со связанной ссылкой на строку в шапке блока.
+  Документация `///` и атрибуты `@` перед отдельными записями сохраняются в
+  подсказках при наведении, `flick doc` и `.iface`.
 
 ## Встроенный внешний код
 

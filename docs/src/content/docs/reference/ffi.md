@@ -40,6 +40,60 @@ foreign read_text from "./fs.js" "readText"
 `foreign sync` and `foreign async` are the words of before: `FLICK-F001`,
 whose fix removes the word and gives a promise's row its `Async`.
 
+## Grouped foreign blocks
+
+Multiple bindings from the same host module or global namespace can share one
+source, optional default mode (`pure` or `effect`), and shared metadata lines
+inside a grouped `foreign` block:
+
+```flick
+# import JsError exposing (JsError)
+#
+foreign from "./compiler.ts"
+  catch JsError.from_js
+  cancel signal
+{
+  /// Checks Flick source and returns diagnostics.
+  check : String ->{Async; JsError} List String "check"
+    arity 1
+  compile : String -> String ->{Async; JsError} String
+    arity 2
+  pure version : Unit -> String "getVersion"
+    no catch
+    no cancel
+    arity 0
+}
+
+foreign pure from global "Math"
+  retention call
+{
+  sin : Float -> Float
+  cos : Float -> Float "cos"
+}
+```
+
+- **Host symbol name:** each entry writes `name : Type ["hostSymbol"]`. When
+  `"hostSymbol"` is omitted, the host export name defaults to `name`. With
+  `from global "Prefix"`, each entry resolves to `"Prefix.<hostSymbol>"` (or
+  `"<hostSymbol>"` when the prefix is `""`). Grouped blocks cannot use
+  `from inline` (`FLICK-S005`).
+- **Mode and metadata merging:** a per-entry `pure` or `effect` overrides the
+  block mode. Single-valued words (`catch`, `retention`, `arity`, `reviewed`,
+  and non-repeatable backend adapter words such as `cancel`, `this`,
+  `variadic`) inherit from the block and can be overridden on an entry or
+  removed with `no <word>` (for example `no catch`, `no cancel`). Multi-valued
+  and repeatable words (`optional`, `owned`, `passes`, `pointer`, `keep`,
+  `release`) merge block and entry lines. Duplicate single-valued words within
+  the block header itself or within one entry still report `FLICK-F001`.
+- **Diagnostics, docs, and tooling:** every entry runs through the exact same
+  FFI checking, value-ABI (`FLICK-F013`/`FLICK-F014`), ownership/retention
+  (`FLICK-F002`), and `flick ffi check` (`reviewed`) pipeline as standalone
+  declarations. Incompatible inherited metadata (such as `cancel signal` on a
+  non-`Async` entry or `catch` on a `pure` entry) reports `FLICK-F001` on the
+  entry with a related note on the shared header line. Leading `///` doc
+  comments and `@` attributes on individual entries are preserved in hover,
+  `flick doc`, and `.iface`.
+
 ## Inline foreign code
 
 Small host adapters can live directly inside a `.fl` module without a separate

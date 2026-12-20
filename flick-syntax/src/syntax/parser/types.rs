@@ -396,6 +396,9 @@ pub(super) fn starts_atom(kind: K) -> bool {
 /// A hole can be an argument (`List _`), but `and type` starts the next
 /// equality in a module signature.
 fn at_type_arg(p: &Parser, offset: usize) -> bool {
+    if super::foreign_group::at_foreign_entry_type_stop(p, offset) {
+        return false;
+    }
     let kind = p.nth(offset);
     (starts_atom(kind) || kind == K::Underscore)
         && !(kind == K::Ident && decl::word_at(p, offset, "and") && p.nth(offset + 1) == K::TypeKw)

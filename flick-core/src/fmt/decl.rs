@@ -225,4 +225,73 @@ impl<'a> Printer<'a> {
         let lines = docvec![a, a.line(), self.join_lines(&items)].nest(a, INDENT);
         docvec![a, head, lines].force_break(a)
     }
+
+    /// `foreign [mode] from … [meta] { entries }`: header, optional shared
+    /// metadata indented beneath it, then braced entries one per line.
+    pub fn foreign_group(&mut self, n: &'a Node) -> Doc<'a> {
+        let a = self.a;
+        let Some(open) = position(n, K::LBrace) else {
+            return self.foreign(n);
+        };
+        if let Some(at) = node_position(n, K::ForeignMeta)
+            && at < open
+        {
+            let head = self.elements(n, &n.children[..at]);
+            let Element::Node(meta) = &n.children[at] else {
+                unreachable!("a node position")
+            };
+            let items = self.items(&nodes(meta), meta.range().1, None, &mut |p, m| p.node(m));
+            let lines = docvec![a, a.line(), self.join_lines(&items)].nest(a, INDENT);
+            let body = self.braces(n, open, &[]);
+            return docvec![a, head, lines, a.line(), body].force_break(a);
+        }
+        let head = self.elements(n, &n.children[..open]);
+        let body = self.braces(n, open, &[]);
+        docvec![a, head, " ", body]
+    }
+
+    /// `[mode] name : Type ["host"]` inside a `ForeignGroup`, with optional
+    /// per-entry metadata indented beneath it.
+    pub fn foreign_entry(&mut self, n: &'a Node) -> Doc<'a> {
+        let a = self.a;
+        let Some(colon) = position(n, K::Colon) else {
+            return self.foreign(n);
+        };
+        let meta_at = node_position(n, K::ForeignMeta);
+        let body_end = meta_at.unwrap_or(n.children.len());
+        let head = self.elements(n, &n.children[..=colon]);
+        let ty_node = n.children[colon + 1..body_end]
+            .iter()
+            .find_map(|c| match c {
+                Element::Node(node) => Some(node),
+                Element::Token(_) => None,
+            });
+        let host_tok = n.children[colon + 1..body_end]
+            .iter()
+            .find_map(|c| match c {
+                Element::Token(tok) if tok.kind == K::String => Some(*tok),
+                _ => None,
+            });
+        let sig_doc = if let Some(ty) = ty_node {
+            let ty_doc = self.type_at_start(ty);
+            let host_doc = host_tok.map_or(a.empty(), |tok| docvec![a, " ", self.tok(tok)]);
+            docvec![
+                a,
+                head,
+                docvec![a, a.break_("", " "), ty_doc, host_doc].nest(a, INDENT)
+            ]
+            .group(a)
+        } else {
+            self.elements(n, &n.children[..body_end])
+        };
+        let Some(at) = meta_at else {
+            return sig_doc;
+        };
+        let Element::Node(meta) = &n.children[at] else {
+            unreachable!("a node position")
+        };
+        let items = self.items(&nodes(meta), meta.range().1, None, &mut |p, m| p.node(m));
+        let lines = docvec![a, a.line(), self.join_lines(&items)].nest(a, INDENT);
+        docvec![a, sig_doc, lines].force_break(a)
+    }
 }

@@ -515,6 +515,10 @@ fn foreign_decl(p: &mut Parser) {
     }
     let m = p.start();
     p.bump();
+    if super::foreign_group::is_grouped_foreign(p) {
+        super::foreign_group::foreign_group(p, m);
+        return;
+    }
     // `foreign name from …` has no mode: two words before `from` do
     let mode = (p.at(K::Ident) && p.nth(1) == K::Ident).then(|| p.text_of(p.raw()));
     if mode.is_some_and(|w| !FOREIGN_MODES.contains(&w)) {
@@ -555,14 +559,14 @@ pub(super) fn meta_item(p: &mut Parser) {
         }
         // metadata takes words and values; an accessor is no metadata
         loop {
-            // `mut` is a word here (`pointer mut 0`), not a `mut { }` block
-            if p.at(K::MutKw) {
+            // `mut` (`pointer mut 0`) and `catch` (`no catch`) are words here
+            if !p.raw().line_start && (p.at(K::MutKw) || p.at(K::CatchKw)) {
                 let arg = p.start();
                 p.bump_as(K::Ident);
                 p.complete(arg, K::NameExpr);
                 continue;
             }
-            if !expr::at_arg_start(p) || p.at(K::Dot) {
+            if !expr::at_arg_start(p) || p.at(K::Dot) || p.at(K::LBrace) {
                 break;
             }
             let before = p.pos;

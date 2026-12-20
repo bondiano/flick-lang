@@ -34,6 +34,7 @@ pub(super) fn collect(tree: &Node, text: &str, file: FileId) -> Vec<Def> {
     defs
 }
 
+#[allow(clippy::too_many_lines)]
 fn declaration(decl: &Node, text: &str, file: FileId, defs: &mut Vec<Def>) {
     let decl_node = decl;
     let def = |namespace, token: Token, parent: Option<&str>, decl| Def {
@@ -51,6 +52,15 @@ fn declaration(decl: &Node, text: &str, file: FileId, defs: &mut Vec<Def>) {
             defs.extend(first(K::Ident).map(|t| def(Namespace::Value, t, None, Decl::Let)));
         }
         K::ForeignDecl => defs.extend(foreign(decl, text, def)),
+        K::ForeignGroup => {
+            for members in decl.nodes().filter(|n| n.kind == K::Members) {
+                for member in members.nodes() {
+                    if member.kind == K::ForeignEntry {
+                        defs.extend(foreign(member, text, def));
+                    }
+                }
+            }
+        }
         K::LetDecl => {
             let mut names = Vec::new();
             match decl.nodes().next() {

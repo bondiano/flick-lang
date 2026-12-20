@@ -218,6 +218,22 @@
           }
         },
         {
+          "match": "(?<![.\\w])(foreign)[ \\t]+(?:(pure|effect)[ \\t]+)?(from)\\b(?![ \\t]+from\\b)",
+          "captures": {
+            "1": { "name": "keyword.other.flick" },
+            "2": { "name": "keyword.other.flick" },
+            "3": { "name": "keyword.other.flick" }
+          }
+        },
+        {
+          "match": "^[ \\t]+(pure|effect)[ \\t]+([a-z_][A-Za-z0-9_]*)[ \\t]*(:)(?!:)",
+          "captures": {
+            "1": { "name": "keyword.other.flick" },
+            "2": { "name": "entity.name.function.flick" },
+            "3": { "name": "keyword.operator.flick" }
+          }
+        },
+        {
           "match": "(?<![.\\w])(foreign)\\s+(?:(pure|effect|blocked|sync|async)\\s+)?([a-z_][A-Za-z0-9_]*)(?=\\s+(?:from\\b|\"))",
           "captures": {
             "1": { "name": "keyword.other.flick" },
@@ -357,6 +373,13 @@
           "match": "^[ \\t]+(catch)(?=[ \\t]+[A-Za-z_])",
           "captures": {
             "1": { "name": "variable.other.flick" }
+          }
+        },
+        {
+          "comment": "grouped foreign metadata opt-out `no catch` / `no cancel`",
+          "match": "^[ \\t]+(no)(?=[ \\t]+[A-Za-z_])",
+          "captures": {
+            "1": { "name": "keyword.other.flick" }
           }
         }
       ]

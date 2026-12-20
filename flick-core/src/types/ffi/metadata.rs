@@ -42,6 +42,7 @@ impl Checker<'_> {
     fn read_meta(&mut self, decl: &Node, scheme: &Type) -> PendingForeign {
         let mut pending = PendingForeign {
             decl: decl.clone(),
+            group: None,
             scheme: scheme.clone(),
             info: ForeignInfo::default(),
             retention: None,
@@ -62,6 +63,7 @@ impl Checker<'_> {
         pending
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn read_meta_items(
         &mut self,
         meta_owner: &Node,
@@ -155,6 +157,10 @@ impl Checker<'_> {
                         },
                     ),
                 },
+                "no" => self.bad_meta(
+                    item,
+                    "`no` opt-out is only valid on an entry inside a grouped `foreign` block",
+                ),
                 other => {
                     self.read_backend_meta_item_with_spec(
                         item,
@@ -172,7 +178,7 @@ impl Checker<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn read_backend_meta_item_with_spec(
+    pub(super) fn read_backend_meta_item_with_spec(
         &mut self,
         item: &Node,
         name: Token,
@@ -203,7 +209,7 @@ impl Checker<'_> {
         }
     }
 
-    fn parse_backend_adapter(
+    pub(super) fn parse_backend_adapter(
         &mut self,
         item: &Node,
         spec: &AdapterWordSpec,
@@ -331,4 +337,50 @@ impl Checker<'_> {
             );
         }
     }
+}
+
+/// Whether `t` mentions one of the variables `names`.
+pub(super) fn mentions(t: &Type, names: &[String]) -> bool {
+    match t {
+        Type::Var(v) => names.contains(v),
+        Type::App { head, arg } => mentions(head, names) || mentions(arg, names),
+        Type::Fun {
+            param,
+            effects,
+            result,
+            ..
+        } => {
+            mentions(param, names)
+                || mentions(result, names)
+                || effects
+                    .as_ref()
+                    .is_some_and(|e| mentions(&e.services, names) || mentions(&e.errors, names))
+        }
+        Type::Tuple(items) => items.iter().any(|i| mentions(i, names)),
+        Type::Record(row) | Type::Row(row) => {
+            row.entries.iter().any(|(_, t)| mentions(t, names))
+                || row.tail.as_ref().is_some_and(|t| mentions(t, names))
+        }
+        Type::Union(a, b) => mentions(a, names) || mentions(b, names),
+        Type::Without { row, .. } => mentions(row, names),
+        Type::Captured { ty, captures, .. } | Type::Bounded { ty, captures } => {
+            mentions(ty, names) || mentions(captures, names)
+        }
+        Type::Forall { body, .. } => mentions(body, names),
+        _ => false,
+    }
+}
+
+/// Returns the raw token slice when `node` is a single plain string literal
+/// (`K::Literal` with one non-trivia `K::String` token and no child nodes).
+pub(super) fn plain_string_literal<'a>(text: &'a str, node: &Node) -> Option<&'a str> {
+    if node.kind != K::Literal || node.nodes().next().is_some() {
+        return None;
+    }
+    let mut tokens = node.child_tokens();
+    let token = tokens.next()?;
+    if token.kind != K::String || tokens.next().is_some() {
+        return None;
+    }
+    Some(token.text(text))
 }

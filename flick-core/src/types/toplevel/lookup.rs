@@ -1,13 +1,14 @@
 //! Queries over top-level items: signature spans, value lookup, and
 //! unresolved-type checks.
 
-use super::{State, covers};
+use super::{State, covers, foreign_name, next_non_attr};
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
 use crate::source::Span;
-use crate::syntax::cst::Node;
+use crate::syntax::cst::{Node, foreign_group_entries};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
+use crate::types::bindings::{let_parts, signature_name};
 use crate::types::convert::is_type;
 use crate::types::kinds::Kind;
 use crate::types::ty::Type;
@@ -82,7 +83,7 @@ impl<'a> Checker<'a> {
     }
 }
 
-impl Checker<'_> {
+impl<'a> Checker<'a> {
     /// Where the top-level declaration being checked ends.
     pub fn current_end(&self) -> Option<u32> {
         self.top.current.map(|i| self.top.items[i].decl.range().1)
@@ -190,19 +191,67 @@ impl Checker<'_> {
         }
     }
 
+    pub(super) fn missing_native_signature(&mut self, decl: &Node) {
+        let name = let_parts(decl, self.text).name.unwrap_or_default();
+        let end = decl
+            .nodes()
+            .find(|n| n.kind == K::VarPat)
+            .map_or_else(|| decl.range().1, |v| v.range().1);
+        self.error(
+            codes::T004,
+            Span::new(self.file, decl.range().0, end),
+            format!("function `{name}` with `@native` overrides needs a signature right above it"),
+        );
+    }
+
+    /// A signature of `decl` that is not right above it.
+    pub(super) fn misplaced(&self, decls: &[&'a Node], decl: &Node) -> Option<&'a Node> {
+        decls.iter().enumerate().find_map(|(i, s)| {
+            let paired = next_non_attr(decls, i).is_some_and(|d| self.pairs(s, d));
+            (s.kind == K::Signature && self.pairs(s, decl) && !paired).then_some(*s)
+        })
+    }
+
+    /// A signature not followed by its definition; its type still describes
+    /// the name for the rest of the module.
+    pub(super) fn orphan_signature(&mut self, sig: &Node, decls: &[&Node]) {
+        let name = signature_name(sig, self.text)
+            .unwrap_or_default()
+            .to_owned();
+        let elsewhere = decls.iter().any(|d| {
+            (d.kind == K::LetDecl && let_parts(d, self.text).name.as_deref() == Some(&name))
+                || (d.kind == K::ForeignDecl && foreign_name(d, self.text) == Some(&name))
+                || (d.kind == K::ForeignGroup
+                    && foreign_group_entries(d).any(|e| foreign_name(e, self.text) == Some(&name)))
+        });
+        self.lone_signature(sig, elsewhere);
+        if !elsewhere && let Some(ty) = sig.nodes().find(|n| is_type(n.kind)) {
+            self.env.declare(Namespace::Value, &name);
+            let (scheme, _) = self.signature(ty);
+            let entity = self.env.entity(Namespace::Value, &name);
+            self.env.set_value(entity, scheme);
+        }
+    }
+
+    pub(super) fn collect_foreign_group(&mut self, group: &'a Node) {
+        for entry in foreign_group_entries(group) {
+            self.add_item(entry, Some(entry), None, Some(group));
+        }
+    }
+
     /// The rows each foreign function passes through, which an interface
     /// checked without bodies carries too.
     pub(super) fn foreign_row_passes(&mut self) {
         for i in 0..self.top.items.len() {
             let item = &self.top.items[i];
-            if item.decl.kind != K::ForeignDecl {
+            if !matches!(item.decl.kind, K::ForeignDecl | K::ForeignEntry) {
                 continue;
             }
-            let (decl, scheme) = (item.decl, item.scheme.clone());
+            let (decl, group, scheme) = (item.decl, item.foreign_group, item.scheme.clone());
             let Some(((scheme, _), name)) = scheme.zip(item.names.first().cloned()) else {
                 continue;
             };
-            self.foreign_passes(&name, decl, &scheme);
+            self.foreign_passes(&name, decl, group, &scheme);
         }
     }
 }
