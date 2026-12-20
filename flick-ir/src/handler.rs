@@ -69,7 +69,7 @@ impl Handler {
         }
     }
 
-    pub fn each_child_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+    pub fn each_child_mut<'a>(&'a mut self, f: &mut dyn FnMut(&'a mut Expr)) {
         for handled in &mut self.effects {
             handled
                 .operations
