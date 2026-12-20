@@ -30,8 +30,8 @@ use std::sync::Arc;
 use flick_core::plugin::source::BlockSource;
 use flick_core::plugin::{Expander, Failure};
 use flick_plugin::{
-    Arena, Block, CallSite, Completion, DeriveTarget, Diagnostic, Fact, Highlight, Hover, Piece,
-    PluginMetadata, Published,
+    Arena, Block, CallSite, Completion, DeriveTarget, Diagnostic, Fact, Highlight, Hover,
+    ModuleFacts, Piece, PluginMetadata, ProjectionFact, Published,
 };
 use flick_wit::builtin;
 
@@ -205,6 +205,15 @@ impl Expander for Traced {
     fn check_calls(&self, calls: &[CallSite], state: &[u8]) -> Result<Vec<Diagnostic>, String> {
         self.trace(&format!("check-calls {} {}", self.inner.id(), calls.len()));
         self.inner.check_calls(calls, state)
+    }
+
+    fn project_facts(&self, facts: &ModuleFacts) -> Result<Vec<ProjectionFact>, String> {
+        self.trace(&format!(
+            "project-facts {} {}",
+            self.inner.id(),
+            facts.module
+        ));
+        self.inner.project_facts(facts)
     }
 }
 

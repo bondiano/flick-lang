@@ -245,6 +245,7 @@ fn invalid_and_conflicting_external_plugin_metadata_is_diagnosed() {
             derives: Vec::new(),
             own_codes: vec!["U001".into()],
             attributes: Vec::new(),
+            projections: Vec::new(),
         },
     });
     let host = MetaHost {

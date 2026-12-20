@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flick_ir::{Exports, Initialization};
+use flick_plugin::ProjectionFact;
 
-use super::{Loaded, Lowered, Root};
+use super::{Loaded, Lowered};
 use crate::ir;
 #[cfg(feature = "native-project")]
 use crate::ir::identity::ModuleRecord;
@@ -30,10 +31,36 @@ use crate::syntax::Parse;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::types::NativeOverrideEnv;
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Root {
+    Source,
+    Test,
+    /// The project's proof root, which only `flick prove` selects.
+    Proof,
+    /// The source directory of the named source package.
+    Package(String),
+    /// A file outside the project roots; the directory its module path
+    /// starts in, when its header matches its path.
+    Other(Option<PathBuf>),
+}
+
+impl Root {
+    pub(super) fn same_package(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Source | Self::Test | Self::Proof, Self::Source | Self::Test | Self::Proof) => {
+                true
+            }
+            (Self::Package(a), Self::Package(b)) => a == b,
+            (Self::Other(a), Self::Other(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
 /// The module `m` of the build, lowered.
 pub(super) fn compiled(
     m: &Loaded,
-    (ir, declarations, _): Lowered,
+    (ir, declarations, _, projections): Lowered,
     interface: Interface,
 ) -> Compiled {
     Compiled {
@@ -63,6 +90,7 @@ pub(super) fn compiled(
         declarations,
         interface,
         expansion: m.expansion.clone(),
+        projections,
         #[cfg(not(target_arch = "wasm32"))]
         parse: Some(Arc::clone(&m.parse)),
         #[cfg(not(target_arch = "wasm32"))]
@@ -119,6 +147,8 @@ pub struct Compiled {
     pub interface: Interface,
     /// The module with its plugin blocks expanded, when it has any.
     pub expansion: Option<Arc<Expansion>>,
+    /// Versioned target-facing facts projected by plugins for this module.
+    pub projections: Vec<ProjectionFact>,
     /// The parsed tree of the unexpanded module, reused by target preflight.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) parse: Option<Arc<Parse>>,
@@ -159,6 +189,7 @@ pub(super) fn collect_compiled(
                             exports: Exports::default(),
                         }),
                         Arc::new(interface.clone()),
+                        Vec::new(),
                         Vec::new(),
                     ))
                 })?;

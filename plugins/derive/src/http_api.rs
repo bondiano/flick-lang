@@ -110,7 +110,7 @@ impl Gen<'_> {
             .filter(|(_, t)| all.iter().all(|row| row.contains(t)))
             .map(|(&s, _)| b.ty(Ty::Hole(s)))
             .collect();
-        let checked = b.ty(Ty::Row(checked));
+        let checked = b.row(checked);
         let group = self.group_type(b, endpoints, true);
         let (a, r) = (b.ty(Ty::Name("a".into())), b.ty(Ty::Name("r".into())));
         let ty = applied(
@@ -215,7 +215,7 @@ fn handler(b: &mut Builder, e: &Endpoint, guard: Option<&str>) -> NodeId {
     };
     args.push(b.ty(Ty::Name("r".into())));
     let errors = e.errors.iter().map(|&s| b.ty(Ty::Hole(s))).collect();
-    args.push(b.ty(Ty::Row(errors)));
+    args.push(b.row(errors));
     args.push(match e.success {
         Some((s, _)) => b.ty(Ty::Hole(s)),
         None => b.ty(Ty::Name("Unit".into())),
@@ -248,7 +248,7 @@ fn endpoint(b: &mut Builder, e: &Endpoint) -> NodeId {
         let errors = name(b, "HttpApi.errors");
         let case = call(b, "HttpApi.Derive.problem_case", vec![errors]);
         let error = b.ty(Ty::Hole(error));
-        let row = b.ty(Ty::Row(vec![error]));
+        let row = b.row(vec![error]);
         let ty = applied(b, "HttpApi.ErrorCases", vec![row]);
         let case = b.expr(Expr::Annot { expr: case, ty });
         made = call(b, "HttpApi.with_errors", vec![case, made]);

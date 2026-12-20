@@ -46,15 +46,7 @@ impl Loader<'_> {
                 .map(|(name, path)| (name.to_owned(), path.map(Path::to_path_buf)))
                 .collect();
             if candidates.is_empty() {
-                if !attributes.is_empty() {
-                    attributes.sort_by(|a, b| {
-                        a.spec
-                            .name
-                            .cmp(&b.spec.name)
-                            .then_with(|| a.package.cmp(&b.package))
-                    });
-                    self.plugin_attributes = Arc::from(attributes);
-                }
+                self.finalize_plugin_attributes(attributes);
                 return;
             }
             let std_catalog = first_party::head_catalog();
@@ -64,45 +56,21 @@ impl Loader<'_> {
                 .iter()
                 .map(|a| (a.spec.name.clone(), a.package.clone()))
                 .collect();
+            let mut projection_owners: HashMap<String, String> = first_party::metadata()
+                .projections
+                .iter()
+                .map(|schema| (schema.clone(), first_party::PACKAGE.to_owned()))
+                .collect();
             let mut added_head = false;
             for (package, component) in candidates {
                 if first_party::has_plugin(&package) {
                     continue;
                 }
-                // Defer load errors (missing component, wrong protocol version,
-                // wasm disabled) to the import/derive/watch site that uses it.
-                let Ok(plugin) = self.host.plugin(&package, component.as_deref()) else {
+                let Some(mut meta) =
+                    self.load_validated_metadata(&package, component.as_deref(), std_catalog)
+                else {
                     continue;
                 };
-                self.preloaded_plugins
-                    .insert(package.clone(), Arc::clone(&plugin));
-                let meta = match results::metadata(self.host, plugin.as_ref()) {
-                    Ok(meta) => meta,
-                    Err(why) => {
-                        let mut d = Diagnostic::new(
-                            codes::P036,
-                            Severity::Error,
-                            format!("plugin `{package}` failed to provide metadata: {why}"),
-                        );
-                        if let Some(at) = self.dependency_span(&package) {
-                            d = d.with_span(at);
-                        }
-                        self.diagnostics.push(d);
-                        continue;
-                    }
-                };
-                let issues = metadata::validate(&package, &meta, std_catalog);
-                if !issues.is_empty() {
-                    let at = self.dependency_span(&package);
-                    for issue in issues {
-                        let mut d = Diagnostic::new(issue.code, Severity::Error, issue.message);
-                        if let Some(span) = at {
-                            d = d.with_span(span);
-                        }
-                        self.diagnostics.push(d);
-                    }
-                    continue;
-                }
                 added_head |=
                     self.register_plugin_heads(&package, &meta.heads, &mut owners, &mut catalog);
                 self.register_plugin_attributes(
@@ -111,21 +79,73 @@ impl Loader<'_> {
                     &mut attr_owners,
                     &mut attributes,
                 );
+                self.register_plugin_projections(
+                    &package,
+                    &mut meta.projections,
+                    &mut projection_owners,
+                );
                 self.plugin_metadata.insert(package, meta);
             }
             if added_head {
                 self.head_catalog = Arc::new(catalog);
             }
-            if !attributes.is_empty() {
-                attributes.sort_by(|a, b| {
-                    a.spec
-                        .name
-                        .cmp(&b.spec.name)
-                        .then_with(|| a.package.cmp(&b.package))
-                });
-                self.plugin_attributes = Arc::from(attributes);
-            }
+            self.finalize_plugin_attributes(attributes);
         }
+    }
+
+    #[cfg(feature = "native-project")]
+    fn finalize_plugin_attributes(&mut self, mut attributes: Vec<PluginAttribute>) {
+        if !attributes.is_empty() {
+            attributes.sort_by(|a, b| {
+                a.spec
+                    .name
+                    .cmp(&b.spec.name)
+                    .then_with(|| a.package.cmp(&b.package))
+            });
+            self.plugin_attributes = Arc::from(attributes);
+        }
+    }
+
+    #[cfg(feature = "native-project")]
+    fn load_validated_metadata(
+        &mut self,
+        package: &str,
+        component: Option<&Path>,
+        std_catalog: &HeadCatalog,
+    ) -> Option<flick_plugin::PluginMetadata> {
+        // Defer load errors (missing component, wrong protocol version,
+        // wasm disabled) to the import/derive/watch site that uses it.
+        let plugin = self.host.plugin(package, component).ok()?;
+        self.preloaded_plugins
+            .insert(package.to_owned(), Arc::clone(&plugin));
+        let meta = match results::metadata(self.host, plugin.as_ref()) {
+            Ok(meta) => meta,
+            Err(why) => {
+                let mut d = Diagnostic::new(
+                    codes::P036,
+                    Severity::Error,
+                    format!("plugin `{package}` failed to provide metadata: {why}"),
+                );
+                if let Some(at) = self.dependency_span(package) {
+                    d = d.with_span(at);
+                }
+                self.diagnostics.push(d);
+                return None;
+            }
+        };
+        let issues = metadata::validate(package, &meta, std_catalog);
+        if !issues.is_empty() {
+            let at = self.dependency_span(package);
+            for issue in issues {
+                let mut d = Diagnostic::new(issue.code, Severity::Error, issue.message);
+                if let Some(span) = at {
+                    d = d.with_span(span);
+                }
+                self.diagnostics.push(d);
+            }
+            return None;
+        }
+        Some(meta)
     }
 
     #[cfg(feature = "native-project")]
@@ -239,5 +259,33 @@ impl Loader<'_> {
                 });
             }
         }
+    }
+
+    #[cfg(feature = "native-project")]
+    fn register_plugin_projections(
+        &mut self,
+        package: &str,
+        schemas: &mut Vec<String>,
+        owners: &mut HashMap<String, String>,
+    ) {
+        schemas.retain(|schema| {
+            if let Some(first_pkg) = owners.get(schema) {
+                let mut d = Diagnostic::new(
+                    codes::P044,
+                    Severity::Error,
+                    format!(
+                        "plugins `{first_pkg}` and `{package}` both declare projection schema `{schema}`"
+                    ),
+                );
+                if let Some(at) = self.dependency_span(package) {
+                    d = d.with_span(at);
+                }
+                self.diagnostics.push(d);
+                false
+            } else {
+                owners.insert(schema.clone(), package.to_owned());
+                true
+            }
+        });
     }
 }

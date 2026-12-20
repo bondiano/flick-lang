@@ -39,6 +39,18 @@ break programs.
 
 ### Tooling
 
+- **Plugin protocol `0.7.0`.** `flick:plugin` moves from `0.6.0` to `0.7.0`.
+  The core AST arena adds `Decl::Service` (`service`/`effect` with optional
+  `tail`/`abort`/`control` modifiers), `Decl::Error` (`type error` with
+  `deriving`), `Decl::Class` (with optional context and functional
+  dependencies), effectful `Ty::Function` rows (`->{s; e}`), open `Ty::Row`
+  tails, `Ty::Captured` (`T^c`), `Expr::Provide`, and `Expr::RecordSpread`.
+  Plugins can also declare non-reserved projection schemas in
+  `PluginMetadata.projections` and export post-check `project-facts` over
+  checked module blocks and watched calls; matching `(schema, version)`
+  payloads are attached automatically to `BuildRequest.projections` as
+  content-addressed `InputKind::TargetFacts` inputs. Rebuild external WASM
+  plugin components against `0.7.0` (`FLICK-P035` rejects older components).
 - **Damaged caches.** Saved modules, their input records and the files of
   the built-in modules now carry a checksum over their kind, key and bytes,
   as build cache entries do. An entry with a changed byte, one cut short or

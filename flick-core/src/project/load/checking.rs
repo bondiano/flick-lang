@@ -22,7 +22,7 @@ use tracing::debug;
 #[cfg(feature = "ide")]
 use super::Analyzed;
 use super::Lowered;
-use super::plugins::Watching;
+use super::plugins::{Projecting, Watching};
 use super::precompiled::Precompiled;
 use super::{
     BindingOrigin, CalleeOrigin, Loaded, Loader, Root, StaticArgument, StaticCapture, Virtual,
@@ -37,7 +37,7 @@ use crate::ir;
 use crate::parallel::parallel;
 use crate::plugin::calls as plugin_calls;
 use crate::plugin::expansion::Expansion;
-use crate::plugin::first_party;
+use crate::plugin::{first_party, metadata as plugin_metadata};
 use crate::project::builtins::builtin_modules_of;
 #[cfg(feature = "native-project")]
 use crate::project::cache::Key as Hashed;
@@ -248,6 +248,8 @@ struct Key {
     /// What tells the watching plugins apart: a module without blocks is
     /// checked again when one of them changes.
     watching: Vec<String>,
+    /// What tells the projecting plugins apart (plugin id + declared schemas).
+    projecting: Vec<(String, Vec<String>)>,
     /// Active validated plugin-declared custom `@attributes`.
     plugin_attributes: Arc<[types::PluginAttribute]>,
 }
@@ -315,6 +317,7 @@ impl Loader<'_> {
             project: self.project,
             watching: &self.watchers.plugins,
             watched: &self.watchers.watched,
+            projecting: &self.projectors,
             plugin_attributes: &self.plugin_attributes,
             stages_by_class: self.stages_by_class,
             env_ctx: self.env_ctx,
@@ -398,7 +401,7 @@ impl Loader<'_> {
             self.verified_contracts[i] = output.contracts;
         }
         if let (Some(lowered), Some(ir)) = (&mut self.lowered, output.ir) {
-            lowered[i] = Some((ir, output.declarations, output.proofs));
+            lowered[i] = Some((ir, output.declarations, output.proofs, output.projections));
         }
         #[cfg(feature = "ide")]
         if let Some(ide) = &mut self.ide
@@ -440,52 +443,6 @@ struct Known {
 /// importers' keys in a store take, and why it was checked or reused.
 type MemoryReads = Trace<Observation<Arc<Interface>>>;
 type Outcome = (Output, Option<(Key, MemoryReads)>, Option<String>, Reason);
-
-/// What checking a module reads of the loader; shared by parallel checks.
-#[allow(clippy::struct_excessive_bools, reason = "one per way a run checks")]
-struct Checking<'a> {
-    modules: &'a [Loaded],
-    sources: &'a SourceMap,
-    by_name: &'a BTreeMap<String, usize>,
-    from_packages: &'a BTreeMap<String, Interface>,
-    project: Option<&'a Project>,
-    stages_by_class: bool,
-    env_ctx: &'a super::environment::EnvironmentContext,
-    #[cfg(not(target_arch = "wasm32"))]
-    package_when: &'a BTreeMap<String, String>,
-    #[cfg(not(target_arch = "wasm32"))]
-    own_package_when: Option<&'a str>,
-    lower: bool,
-    /// The IR of the modules checked before this level, which proofs read.
-    lowered: &'a [Option<Lowered>],
-    #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
-    observe_proofs: bool,
-    /// The run has proofs or selected contracts: its modules keep their IR for them.
-    proving: bool,
-    /// Whether this run verifies contracts (`Mode::Prove` / `prove_file`).
-    prove_contracts: bool,
-    /// When `Some`, only modules whose normalized path is in this set have
-    /// their contracts verified.
-    selected: Option<&'a HashSet<PathBuf>>,
-    /// Every `(module, name)` declared with a contract across all loaded modules.
-    all_contracted: &'a HashSet<(String, String)>,
-    /// Verified contracts produced per module earlier in this run.
-    verified_contracts: &'a [Vec<ir::ProvenContract>],
-    cached_ir: CachedIr,
-    lower_packages_only: bool,
-    precompiled: &'a Precompiled,
-    cache: Option<&'a ModuleCache>,
-    /// The plugins that watch names of every module.
-    watching: &'a [super::plugins::Watching],
-    /// Every name they watch, which the checker collects.
-    watched: &'a types::Watched,
-    /// Active validated plugin-declared custom `@attributes`.
-    plugin_attributes: &'a Arc<[types::PluginAttribute]>,
-    /// What each test companion sees of its module, by the module's name.
-    privates: &'a BTreeMap<String, Interface>,
-    /// Per-REPL-module private-view grants (`repl_module -> focused_module`).
-    repl_private_access: &'a BTreeMap<String, String>,
-}
 
 include!("checking_cache.rs");
 include!("checking_core.rs");

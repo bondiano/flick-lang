@@ -39,6 +39,9 @@ pub struct SavedModule {
     ir: Option<ir::Module>,
     /// What the keys of its importers take of its interface.
     digest: String,
+    /// Target-facing facts projected by plugins for this module.
+    #[serde(default)]
+    projections: Vec<flick_plugin::ProjectionFact>,
 }
 
 impl Checking<'_> {
@@ -120,6 +123,7 @@ impl Checking<'_> {
             mut interface,
             declarations,
             ir,
+            projections,
             ..
         } = saved;
         let ir = ir.filter(|_| wants_ir).map(|mut ir| {
@@ -145,6 +149,7 @@ impl Checking<'_> {
             declarations,
             proofs: Vec::new(),
             contracts: Vec::new(),
+            projections,
         }
     }
 
@@ -214,6 +219,21 @@ impl Checking<'_> {
             key.add(
                 format!("watching {n} watched"),
                 serde_json::to_vec(w.watched.names()).unwrap_or_default(),
+            );
+        }
+        let mut projecting: Vec<&Projecting> = self.projecting.iter().collect();
+        projecting.sort_by(|a, b| {
+            a.package
+                .cmp(&b.package)
+                .then_with(|| a.plugin.id().cmp(b.plugin.id()))
+                .then_with(|| a.schemas.cmp(&b.schemas))
+        });
+        for (n, p) in projecting.into_iter().enumerate() {
+            key.add(format!("projecting {n} package"), p.package.as_bytes());
+            key.add(format!("projecting {n} plugin"), p.plugin.id().as_bytes());
+            key.add(
+                format!("projecting {n} schemas"),
+                serde_json::to_vec(&p.schemas).unwrap_or_default(),
             );
         }
         if !self.plugin_attributes.is_empty() {
@@ -321,5 +341,6 @@ fn saved_module(file: FileId, output: &Output, digest: String, reads: Trace<Obse
         declarations: Arc::clone(&output.declarations),
         ir,
         digest,
+        projections: output.projections.clone(),
     })
 }

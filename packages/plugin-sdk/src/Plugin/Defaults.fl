@@ -26,6 +26,7 @@ let metadata () = {
   derives = []
   own_codes = []
   attributes = []
+  projections = []
 }
 
 collect : List Block -> Bytes.Bytes
@@ -71,6 +72,9 @@ let check_structure _ _ = []
 
 check_calls : List CallSite -> Bytes.Bytes -> List Diagnostic
 let check_calls _ _ = []
+
+project_facts : ModuleFacts -> List ProjectionFact
+let project_facts _ = []
 
 command_describe : Unit -> List CommandDescriptor
 let command_describe () = []
