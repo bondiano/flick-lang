@@ -185,3 +185,27 @@ fn compiler_digest() -> Option<String> {
     io::copy(&mut file, &mut hash).ok()?;
     Some(fetch::hex(&hash.finalize()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{agent, plain_endpoint};
+
+    #[test]
+    fn only_a_plain_https_or_local_http_endpoint_is_asked() {
+        let agent = agent();
+        for endpoint in ["https://cache.example.com/flick", "http://127.0.0.1:8080/"] {
+            assert!(plain_endpoint(&agent, endpoint), "{endpoint}");
+        }
+        for endpoint in [
+            "not a url",
+            "http://cache.example.com/",
+            "http://localhost:8080/",
+            "ftp://cache.example.com/",
+            "https://user:secret@cache.example.com/",
+            "https://cache.example.com/?key=1",
+            "https://cache.example.com/#part",
+        ] {
+            assert!(!plain_endpoint(&agent, endpoint), "{endpoint}");
+        }
+    }
+}
