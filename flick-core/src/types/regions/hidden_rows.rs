@@ -300,15 +300,7 @@ impl Checker<'_> {
                 }
                 out
             }
-            result if depth > 0 && self.bare_hidden(result) => {
-                // a bare result says nothing of storage only its owner may
-                // use, so it admits that storage wherever its type can hold it
-                let mut row = held.clone();
-                if !self.reach_holds(result, false) {
-                    row.entries.push(owner_entry());
-                }
-                elided(result.clone(), row.into_type())
-            }
+            result if depth > 0 && self.bare_hidden(result) => self.bare_result(result, held),
             other => other.clone(),
         }
     }
@@ -392,6 +384,19 @@ pub(super) const FRESH: &str = "captures$";
 /// Whether `v` is a variable quantified for a hidden row the checker read.
 pub fn is_elided_row(v: &Binder) -> bool {
     v.name.starts_with(FRESH)
+}
+
+impl Checker<'_> {
+    /// A bare result holds what the parameters before it reach. It says
+    /// nothing of storage only its owner may use, so it also admits that
+    /// storage wherever its type can hold it.
+    fn bare_result(&self, result: &Type, held: &Norm) -> Type {
+        let mut row = held.clone();
+        if !self.reach_holds(result, false) {
+            row.entries.push(owner_entry());
+        }
+        elided(result.clone(), row.into_type())
+    }
 }
 
 fn elided(ty: Type, captures: Type) -> Type {

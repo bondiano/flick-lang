@@ -86,31 +86,7 @@ impl Checker<'_> {
                 };
                 let what = format!("the expected type `{}`", self.show_exact(&shown));
                 let mut edits = Vec::new();
-                let advice = if reader {
-                    "build a list with `[for …]`, or iterate the sequence in the function that builds it".to_owned()
-                } else if is_owner_atom(atom) {
-                    OWNER_ADVICE.to_owned()
-                } else if whole {
-                    "the qualifier of a type variable bounds the whole value it stands for: pass a value that holds no more".to_owned()
-                } else if !self.is_region(atom, &[]) {
-                    let what = match self.atom_kind(atom, &[]) {
-                        Some(Kind::ErrorRow) => "the error row",
-                        _ => "the type variable",
-                    };
-                    format!(
-                        "a qualifier names regions, not {what} `{}`: build the value without what holds it, such as with `match` instead of a callback that uses it",
-                        self.show_exact(atom)
-                    )
-                } else {
-                    let region = self.show_exact(atom);
-                    // shortcut: only a qualifier written in braces gets the edit, not `T` or `T^c`; upgrade when the type of a value leads to where it is written.
-                    edits.extend(
-                        self.local_place(&hold.bound)
-                            .adding(&region, self.text)
-                            .map(|(span, replacement)| Edit { span, replacement }),
-                    );
-                    format!("add the region to the qualifier: `T^{{{region}}}`")
-                };
+                let advice = self.hold_advice(hold, atom, reader, whole, &mut edits);
                 Diagnostic::error(
                     codes::G001,
                     format!("{subject}, but {what} {allowed}"),
@@ -166,6 +142,44 @@ impl Checker<'_> {
             "holds no captures".to_owned()
         } else {
             format!("allows only {}", allowed.join(", "))
+        }
+    }
+
+    /// What to do about a value whose qualifier, written or expected, does
+    /// not allow `atom`: `edits` receives an edit that adds a region.
+    fn hold_advice(
+        &self,
+        hold: &Hold,
+        atom: &Type,
+        reader: bool,
+        whole: bool,
+        edits: &mut Vec<Edit>,
+    ) -> String {
+        if reader {
+            "build a list with `[for …]`, or iterate the sequence in the function that builds it"
+                .to_owned()
+        } else if is_owner_atom(atom) {
+            OWNER_ADVICE.to_owned()
+        } else if whole {
+            "the qualifier of a type variable bounds the whole value it stands for: pass a value that holds no more".to_owned()
+        } else if !self.is_region(atom, &[]) {
+            let what = match self.atom_kind(atom, &[]) {
+                Some(Kind::ErrorRow) => "the error row",
+                _ => "the type variable",
+            };
+            format!(
+                "a qualifier names regions, not {what} `{}`: build the value without what holds it, such as with `match` instead of a callback that uses it",
+                self.show_exact(atom)
+            )
+        } else {
+            let region = self.show_exact(atom);
+            // shortcut: only a qualifier written in braces gets the edit, not `T` or `T^c`; upgrade when the type of a value leads to where it is written.
+            edits.extend(
+                self.local_place(&hold.bound)
+                    .adding(&region, self.text)
+                    .map(|(span, replacement)| Edit { span, replacement }),
+            );
+            format!("add the region to the qualifier: `T^{{{region}}}`")
         }
     }
 }

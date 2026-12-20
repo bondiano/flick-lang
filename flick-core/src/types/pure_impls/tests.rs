@@ -252,3 +252,23 @@ let offsets xs = mut {
     assert_eq!(lifts, 0, "expected 0 Stage lifts");
     assert_eq!(at_onces, 0, "expected 0 StorageOp::AtOnce");
 }
+
+#[test]
+fn pure_result_bind_over_a_qualified_capture_dispatches_to_bind_pure() {
+    // the callback captures `f` of qualifier `c`: its row names `c` beside
+    // storage only its owner may use, which `^c` of `bind_pure` admits
+    let module = lower_text(
+        "App",
+        "module App exposing (step)\n\n\
+         import Result\n\n\
+         step : (Int -> Result String Int)^c -> Result String Int -> Result String Int\n\
+         let step f r = Result.bind (fun x -> f x) r\n",
+    )
+    .expect("lowers");
+
+    let (globals, _, _) = collect_ir_facts(&module, "step");
+    assert!(
+        globals.iter().any(|g| g == "Result.bind_pure"),
+        "expected Result.bind_pure dispatch, got {globals:?}"
+    );
+}

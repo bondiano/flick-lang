@@ -11,7 +11,7 @@ use crate::types::{
     env::Form,
     kinds::Kind,
     module_contract,
-    ty::{Row, Type},
+    ty::{Norm, Row, Type},
     type_let::is_call,
 };
 use std::{borrow::Cow, collections::HashSet};
@@ -230,7 +230,7 @@ impl Checker<'_> {
                 // it for the value, which need not hold any
                 let (bound, held) = (self.store.normalize(cx), self.store.normalize(cy));
                 if bound.get(&Elem::Owner).is_some() {
-                    let strip = |mut row: crate::types::ty::Norm| {
+                    let strip = |mut row: Norm| {
                         row.entries.retain(|(label, _)| *label != Elem::Owner);
                         row.into_type()
                     };

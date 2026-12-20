@@ -261,8 +261,8 @@ impl Checker<'_> {
             | Type::Union(..)
             | Type::Without { .. }
             | Type::Erased(_) => Verdict::Holds,
-            Type::Fun { .. } => self.captured_code(&self.show(&resolved), Runs::Function, walk),
-            Type::Exists { .. } => self.captured_code(&self.show(&resolved), Runs::Module, walk),
+            Type::Fun { .. } => Self::captured_code(&self.show(&resolved), Runs::Function, walk),
+            Type::Exists { .. } => Self::captured_code(&self.show(&resolved), Runs::Module, walk),
             Type::Forall {
                 vars,
                 constraints,
@@ -420,7 +420,7 @@ impl Checker<'_> {
     /// value that keeps functions: a qualifier around it says what it
     /// captures, and without one it may capture anything. It is never
     /// `DeepImmutable`.
-    fn captured_code(&self, shown: &str, code: Runs, walk: &Walk) -> Verdict {
+    fn captured_code(shown: &str, code: Runs, walk: &Walk) -> Verdict {
         let (what, none) = match code {
             Runs::Function => ("is a function", "no function"),
             Runs::Computation => ("is a computation", "no computation"),

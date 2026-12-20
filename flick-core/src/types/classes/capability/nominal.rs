@@ -97,7 +97,7 @@ impl Checker<'_> {
             });
         }
         if module == lang::prelude() && name == "Module" {
-            return self.captured_code(&shown, Runs::Module, walk);
+            return Self::captured_code(&shown, Runs::Module, walk);
         }
         let Some(def) = self.env.type_def(module, name) else {
             return no_contract(&shown, walk);
@@ -140,7 +140,7 @@ impl Checker<'_> {
             }
             // its values keep functions, which a qualifier around it bounds
             Form::Nominal { hidden: true, .. } if class == Lang::DeepImmutable || !walk.bounded => {
-                self.captured_code(&shown, Runs::Keeps, walk)
+                Self::captured_code(&shown, Runs::Keeps, walk)
             }
             Form::Nominal { .. } => {
                 self.contract_capability(def, (name, &shown), &args, givens, walk, depth)
@@ -189,7 +189,7 @@ impl Checker<'_> {
     ) -> Verdict {
         let class = walk.class;
         if class == Lang::DeepImmutable || !walk.bounded {
-            return self.captured_code(shown, Runs::Computation, walk);
+            return Self::captured_code(shown, Runs::Computation, walk);
         }
         if walk.reach.is_some() && !lazy {
             return Verdict::Holds;

@@ -43,8 +43,8 @@ impl Checker<'_> {
                 // are compared by the types themselves.
                 match (ca, cb) {
                     (Some(left), Some(right)) => self.unify_qualifiers(&left, &right),
-                    (Some(captures), None) | (None, Some(captures)) => {
-                        self.unify_bare_qualifier(&a, &captures)
+                    (Some(qualifier), None) | (None, Some(qualifier)) => {
+                        self.unify_bare_qualifier(&a, &qualifier)
                     }
                     (None, None) => Ok(()),
                 }
@@ -230,10 +230,10 @@ impl Checker<'_> {
         // the position covers what it holds (`LeLive.arrow` keeps `reach`)
         let mark = self.cx.regions.holds.len();
         self.hold(Hold {
-            held: vec![(None, {
-                let h = self.without_bare_function_rows(&e, &self.zonk(actual));
-                h
-            })],
+            held: vec![(
+                None,
+                self.without_bare_function_rows(&e, &self.zonk(actual)),
+            )],
             visible,
             bound,
             expected: Some(expected.clone()),

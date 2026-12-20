@@ -122,22 +122,6 @@ fn derivation_matrix() {
             Ty::restricted(Ty::Scalar),
             [true, false, true],
         ),
-        ("function", Ty::Comp, [false, false, false]),
-        (
-            "function under `^{}`",
-            Ty::Closed(Box::new(Ty::Scalar)),
-            [true, true, false],
-        ),
-        (
-            "function under `^{}` capturing a cell",
-            Ty::Closed(Box::new(Ty::Cell)),
-            [false, false, false],
-        ),
-        (
-            "record holding a function",
-            Ty::field(Slot::Plain, Ty::Comp),
-            [false, false, false],
-        ),
         (
             "rose tree, a type inside itself",
             adt(ROSE, Ty::Scalar),
@@ -161,6 +145,35 @@ fn derivation_matrix() {
         (
             "opaque store over a cell",
             Ty::Adt(STORE, vec![]),
+            [false, false, false],
+        ),
+    ];
+    for (name, ty, expected) in cases {
+        assert_eq!(verdicts(&env, &ty), expected, "{name}: {ty:?}");
+    }
+}
+
+/// Code is never `DeepImmutable`, and `Send` or `Share` only under `^{}`
+/// with captures that have the class.
+#[test]
+fn code_matrix() {
+    let env = sample();
+    // [Send, Share, DeepImmutable]
+    let cases: [(&str, Ty, [bool; 3]); 4] = [
+        ("function", Ty::Comp, [false, false, false]),
+        (
+            "function under `^{}`",
+            Ty::Closed(Box::new(Ty::Scalar)),
+            [true, true, false],
+        ),
+        (
+            "function under `^{}` capturing a cell",
+            Ty::Closed(Box::new(Ty::Cell)),
+            [false, false, false],
+        ),
+        (
+            "record holding a function",
+            Ty::field(Slot::Plain, Ty::Comp),
             [false, false, false],
         ),
     ];
