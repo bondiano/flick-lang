@@ -11,9 +11,6 @@ use flick_plugin::{
 
 use crate::schema::{call, name};
 
-/// The fields whose codec makes a block a `Codec` of services, not pure.
-const EFFECTFUL: [&str; 2] = ["field_effect", "on_missing_effect"];
-
 /// The fields whose first argument is the wire name.
 const WIRED: [&str; 3] = ["field", "optional_field", "field_effect"];
 
@@ -68,8 +65,6 @@ pub fn expand(block: &Block, compiler: &mut dyn Compiler) -> Result<Arena, Vec<D
         return Err(wrong);
     }
     let mut b = Builder::new(whole);
-    let effectful = (block.tokens.iter())
-        .any(|t| t.kind == TokenKind::Ident && EFFECTFUL.contains(&block.text_of(t.span)));
     let mut rest = name(&mut b, "Codec.Derive.fields");
     for f in &fields {
         // the codec holds what it captures, so its own type is not written
@@ -87,12 +82,7 @@ pub fn expand(block: &Block, compiler: &mut dyn Compiler) -> Result<Arena, Vec<D
     let value = b.expr(Expr::Hole(hole.span));
     let schema = b.expr(Expr::Annot { expr: value, ty });
     let named = b.expr(Expr::Text(type_name(block)));
-    let made = if effectful {
-        "Codec.Derive.record_effect"
-    } else {
-        "Codec.Derive.record"
-    };
-    let root = call(&mut b, made, vec![named, schema, rest]);
+    let root = call(&mut b, "Codec.Derive.record", vec![named, schema, rest]);
     Ok(b.finish(root))
 }
 

@@ -208,6 +208,7 @@ impl Checker<'_> {
                 }
                 let is_layer_arg = self.layer_parts(&param).is_some();
                 let span = Span::new(self.file, lhs.range().0, rhs.range().1);
+                self.record_pure_impl_step(rhs.range(), call, lhs.range());
                 let result = self.instantiate(&result, span);
                 let mut result = self.application_result(result, &function, &arg, false, span);
                 if let Some(ro) = layer_run_ro.as_ref() {

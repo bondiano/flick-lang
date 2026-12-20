@@ -124,7 +124,7 @@ pub(super) fn rc_map_template(b: &ExprBuilder, bind: &str, stages: usize) -> Opt
                     b.loc("m"),
                     [arm(
                         b.tup_pat(&["_l", "_i", "_c", "_e", "_p", "ents", "_lk"]),
-                        b.app2(b.global("List", "map"), fst, b.rget(b.loc("ents"))),
+                        b.app2(b.global("List", "map_pure"), fst, b.rget(b.loc("ents"))),
                     )],
                 ),
             ))

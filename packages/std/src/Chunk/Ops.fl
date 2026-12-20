@@ -77,9 +77,13 @@ let flatten chunk =
   | ChunkTree t -> ChunkTree (Tree.Leaf (List.flat_map to_list (Tree.to_list t)))
   @native "flick:Chunk" "flatten" when js || go || vm
 
-/// Runs a runtime function on each element in order, for what it does.
+/// Runs `f` on each element in order, for what it does.
+each : (a ->{r; e} Unit)^c -> Chunk a ->{r; e} Unit
+let each f chunk = List.each f (to_list chunk)
+
+/// Deprecated alias for `Chunk.each`.
 each_effect : (a ->{r; e} Unit)^c -> Chunk a ->{r; e} Unit
-let each_effect f chunk = List.each_effect f (to_list chunk)
+let each_effect f chunk = List.each f (to_list chunk)
 
 /// Whether an element is `same` as `x`.
 contains_with : (a -> a -> Bool)^c -> a -> Chunk a -> Bool
@@ -417,6 +421,9 @@ instance Collections.Indexed (Chunk a) a =
   let at index chunk = get index chunk
   let last chunk = last chunk
 
+instance Index (Chunk a) Int none a =
+  let index_get chunk index = get index chunk
+
 instance Eq a => Collections.Member (Chunk a) a =
   let member value chunk = contains value chunk
 
@@ -461,6 +468,9 @@ instance Collections.Sized (NonEmptyChunk a) =
 instance Collections.Indexed (NonEmptyChunk a) a =
   let at index chunk = get index (to_chunk chunk)
   let last chunk = Some (last_non_empty chunk)
+
+instance Index (NonEmptyChunk a) Int none a =
+  let index_get chunk index = get index (to_chunk chunk)
 
 instance Eq a => Collections.Member (NonEmptyChunk a) a =
   let member value chunk = contains value (to_chunk chunk)

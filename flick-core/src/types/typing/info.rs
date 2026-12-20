@@ -72,6 +72,17 @@ pub enum Identity {
     Tag,
 }
 
+/// Direct built-in lowering for `xs[i]` / `arr[i]` / `arr[i] = v` (`#2282`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexWorker {
+    /// Pure `Instances.item_at index list` (`Stage::Pure`).
+    ListGet,
+    /// Local `Local.Array.get_option arr index` (`Stage::Sync`).
+    LocalArrayGet,
+    /// Checked `Local.Array.set` / `Local.Array.get` (`{mut s; IndexError}`).
+    LocalArrayMut,
+}
+
 /// Shape of a compiler-generated structural `Default` instance for tuples or
 /// closed records.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,3 +210,19 @@ pub enum Ref {
 /// The scopes around a call, as their regions and `scope` expressions,
 /// innermost last.
 pub(in crate::types) type OpenScopes = Vec<(u32, Range)>;
+
+/// Call inside a pure/local stage that may need `StorageOp::AtOnce` unless
+/// dispatched to `@pure_impl` or settled to pure.
+pub(in crate::types) type AtOnceSite = (Option<Range>, Option<super::super::ty::Effects>);
+
+/// Reference to a value with `@pure_impl` helpers and its chained steps.
+#[derive(Debug, Clone)]
+pub(in crate::types) struct PendingPureImpl {
+    pub ref_range: Range,
+    pub module: String,
+    pub candidates: Vec<(String, super::super::ty::Type)>,
+    pub instantiated_ty: super::super::ty::Type,
+    pub tag_id: Option<u32>,
+    pub steps: Vec<(Range, Range, bool)>,
+    pub givens: Vec<super::super::ty::Type>,
+}

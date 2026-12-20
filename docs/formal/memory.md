@@ -1281,7 +1281,10 @@ without committing to a target-specific physical ABI layout:
   the struct owns so that field reads stay borrowed. Reads decode the
   bytes; equality, ordering and display compare fields, never padding;
   export gives the Reference cell; `drop_reuse` gives a null token. Native
-  regions do not build C structs and bail out when they meet one. In Lean,
+  regions do not build C structs and bail out when they meet one. The
+  Engine's C FFI lends these bytes to C in place for a `pointer` parameter
+  whose C layout they match; C only reads them, so no rule above changes.
+  In Lean,
   `FlatPayload.cStruct` models that payload (`Formal/FlatHeap/CStruct.lean`)
   and `SlotSim` relates it to the Reference's tagged cell or record field by
   field, with each boxed `Int64` or nested struct agreeing with its bytes.

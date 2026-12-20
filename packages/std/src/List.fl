@@ -5,6 +5,7 @@ module List exposing (
   map,
   map_effect,
   map_indexed,
+  each,
   each_effect,
   fold_left,
   fold_right,
@@ -147,9 +148,8 @@ import Row exposing (Truth(..), Some, None)
 import Result exposing (Outcome(..))
 
 @lang list_map
-/// Applies a pure function to each element.
-map : (a -> b)^c -> List a -> List b
-let map f xs =
+map_pure : (a -> b)^c -> List a -> List b
+let map_pure f xs =
   match xs with
   | [] -> []
   | [first, ..._] ->
@@ -162,8 +162,18 @@ let map f xs =
     arity 2
     retention call
 
-/// Runs a runtime function on each element, one after another from the
-/// first.
+@pure_impl map_pure
+/// Applies `f` to each element, one after another from the first; pure
+/// when `f` is pure, and short-circuits on typed errors when `f` is effectful.
+map :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
+  (a ->{r; e} b)^c -> List a ->{r; e} List b
+foreign effect map from "flick:rt" "listMapEffect"
+  retention call
+  owned 1
+  passes r
+
+/// Deprecated alias for `List.map`.
 map_effect :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (a ->{r; e} b)^c -> List a ->{r; e} List b

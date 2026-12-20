@@ -1,7 +1,27 @@
 /// Running a channel that reads no upstream: collecting, folding, or
 /// feeding a queue or hub. A runner needs the channel's services and fails
 /// with its errors.
-module Channel.Run exposing (..)
+module Channel.Run exposing (
+  run_collect,
+  run_count,
+  run_drain,
+  run_head,
+  run_last,
+  run_fold,
+  run_fold_effect,
+  run_for_each,
+  run_for_each_while,
+  mk_uint8_array,
+  run_into_queue,
+  run_into_queue_array,
+  to_queue,
+  to_queue_array,
+  HubOptions,
+  to_pubsub,
+  to_pubsub_array,
+  run_into_pubsub,
+  run_into_pubsub_array,
+)
 
 import Channel.Core exposing (..)
 import PubSub
@@ -33,13 +53,20 @@ run_last : (Channel r e i o d none Unit)^c ->{r; e} Option o
 foreign effect run_last from "flick:Channel" "runLast"
   retention call
 
-/// Folds the elements from `initial` with `f`.
-run_fold : (Unit -> z) -> (z -> o -> z) -> (Channel r e i o d none Unit)^c ->{r; e} z
-foreign effect run_fold from "flick:Channel" "runFold"
+run_fold_pure : (Unit -> z) -> (z -> o -> z) -> (Channel r e i o d none Unit)^c ->{r; e} z
+foreign effect run_fold_pure from "flick:Channel" "runFold"
   arity 2
   retention call
 
-/// `run_fold` with a task for each step.
+@pure_impl run_fold_pure
+/// Folds the elements from `initial` with `f`.
+run_fold :
+  (Unit -> z) -> (z -> o ->{r2; e2} z) -> (Channel r e i o d none Unit)^c ->{r + r2; e + e2} z
+foreign effect run_fold from "flick:Channel" "runFoldEffect"
+  arity 2
+  retention call
+
+/// Deprecated alias for `Channel.run_fold`.
 run_fold_effect :
   (Unit -> z) -> (z -> o ->{r2; e2} z) -> (Channel r e i o d none Unit)^c ->{r + r2; e + e2} z
 foreign effect run_fold_effect from "flick:Channel" "runFoldEffect"

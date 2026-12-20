@@ -31,6 +31,10 @@ module NonEmpty exposing (
 import NonEmpty.Support as Support
 import Std.Base exposing (Foldable, Semigroup, Traversable)
 
+// It is its list on every target, so it holds what a list of `a` holds.
+@capability Send when Send a
+@capability Share when Share a
+@capability DeepImmutable when DeepImmutable a
 /// A list with at least one element, represented as the list.
 type NonEmpty a
 
@@ -285,3 +289,9 @@ let max xs = max_by compare xs
 /// The least element by `Ord`.
 min : Ord a => NonEmpty a -> a
 let min xs = min_by compare xs
+
+item_at_non_empty : Int -> NonEmpty a -> Option a
+foreign pure item_at_non_empty from "flick:rt" "listGet"
+
+instance Index (NonEmpty a) Int none a =
+  let index_get xs index = item_at_non_empty index xs

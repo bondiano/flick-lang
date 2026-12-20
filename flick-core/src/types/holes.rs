@@ -41,7 +41,9 @@ impl Checker<'_> {
             let index = c.cx.locals.len();
             c.push_local("$hole", hole_range.0, param);
             c.cx.hole_locals.push((hole_range, index));
+            c.cx.hole_apps.push(node_range);
             let value = c.apply(head, &arguments);
+            c.cx.hole_apps.pop();
             c.cx.hole_locals.pop();
             match rest {
                 Some(rest) => {

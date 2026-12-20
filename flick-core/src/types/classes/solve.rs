@@ -194,6 +194,10 @@ impl Checker<'_> {
                                 &dict,
                                 result,
                             );
+                        } else if let WantedSite::Index(_, tag_id) = w.site {
+                            self.on_index_wanted_solved(w.span, &w.constraint, &dict, tag_id);
+                        } else if matches!(w.site, WantedSite::IndexMut(_)) {
+                            self.on_index_mut_wanted_solved(w.span, &w.constraint, &dict);
                         }
                         self.record_wanted_dict(&w, &dict);
                         if !super::ownership::is_ownership_constraint(&w.constraint) {

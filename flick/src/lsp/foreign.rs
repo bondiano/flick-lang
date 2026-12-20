@@ -6,6 +6,7 @@ use std::fs;
 use flick_core::ide::{Location, Target};
 use flick_core::project::normalize;
 use flick_core::source::FileId;
+use flick_core::syntax::cst::{foreign_entry_host_name, foreign_group_entries};
 use flick_core::syntax::kind::SyntaxKind as K;
 use flick_core::syntax::literal::string_value;
 
@@ -14,11 +15,8 @@ use super::super::Snapshot;
 pub(super) fn definition(snapshot: &Snapshot, file: FileId, offset: u32) -> Option<Location> {
     let module = snapshot.analysis.by_file(file)?;
     let text = &snapshot.sources.get(file).text;
-    let source = module
-        .tree
-        .nodes()
-        .filter(|n| n.kind == K::ForeignDecl)
-        .find_map(|decl| {
+    let source = module.tree.nodes().find_map(|decl| match decl.kind {
+        K::ForeignDecl => {
             let source = decl.nodes().find(|n| n.kind == K::ForeignSource)?;
             let strings: Vec<_> = source
                 .child_tokens()
@@ -39,7 +37,29 @@ pub(super) fn definition(snapshot: &Snapshot, file: FileId, offset: u32) -> Opti
                 string_value(export.text(text)),
                 which,
             ))
-        })?;
+        }
+        K::ForeignGroup => {
+            let source = decl.nodes().find(|n| n.kind == K::ForeignSource)?;
+            if source.child_tokens().any(|t| t.kind == K::Ident) {
+                return None;
+            }
+            let spec = source.child_tokens().find(|t| t.kind == K::String)?;
+            let spec_val = string_value(spec.text(text));
+            if spec.start <= offset && offset <= spec.end {
+                return Some((spec_val, String::new(), 0));
+            }
+            for entry in foreign_group_entries(decl) {
+                if let Some((host_name, tok)) = foreign_entry_host_name(entry, text)
+                    && tok.start <= offset
+                    && offset <= tok.end
+                {
+                    return Some((spec_val, host_name, 1));
+                }
+            }
+            None
+        }
+        _ => None,
+    })?;
     let (spec, export, which) = source;
     if !(spec.starts_with("./") || spec.starts_with("../")) {
         return None;

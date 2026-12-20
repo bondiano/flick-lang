@@ -27,12 +27,12 @@ foreign pure field from "flick:rt" "codecField"
   arity 3
 
 /// The codec named `name`, where it reports a field, of the record `schema`
-/// describes, with `fields`.
-record : String -> Schema r -> Fields none -> PureCodec Json r
+/// describes, with `fields`. Pure fields (`Fields none`) yield `PureCodec Json r`.
+record : String -> Schema r -> Fields rd -> Codec rd none Json r
 foreign pure record from "flick:rt" "codecRecord"
   arity 3
 
-/// [`record`] whose fields need the services `rd` to decode.
+/// Deprecated alias for `Codec.Derive.record`.
 record_effect : String -> Schema r -> Fields rd -> Codec rd none Json r
 foreign pure record_effect from "flick:rt" "codecRecord"
   arity 3

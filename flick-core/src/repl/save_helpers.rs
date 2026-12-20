@@ -34,6 +34,7 @@ pub fn split_fl_declarations(source: &str) -> Result<Vec<String>, String> {
                 }
             }
             K::ImportDecl
+            | K::ForeignGroup
             | K::TypeDecl
             | K::ErrorDecl
             | K::ClassDecl

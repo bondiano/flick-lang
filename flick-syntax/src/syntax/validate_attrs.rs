@@ -1,11 +1,12 @@
 //! Validation for core compiler attributes (`@lang`, `@derive`, `@maker`,
-//! `@cell`, `@label`, `@owner`, `@sync`, `@stores`, `@implicit`, `@when`,
-//! `@export` and `@inline`).
+//! `@cell`, `@label`, `@owner`, `@sync`, `@stores`, `@capability`,
+//! `@reviewed`, `@implicit`, `@when`, `@export` and `@inline`).
 //! Backend-declared type-form attributes (such as `@ts` or `@go`) and unknown
 //! attribute errors are validated by the checker against the active backend's
 //! descriptor.
 
 use super::attr::{attr_parts, inline_hint};
+use super::capability_attr;
 use super::cst::Node;
 use super::export_attr;
 use super::heads::{CHECKED_BY, INVARIANT_OF};
@@ -189,25 +190,28 @@ pub(super) fn check(
             "`@owner` belongs before a service declaration".to_owned()
         }
         ("owner", _) => "`@owner` takes no argument".to_owned(),
-        ("stores", []) => {
-            // constructors or a body show what a type stores itself;
-            // a native type is typed as opaque, so `@stores` gives it hidden storage
-            if before.is_some_and(|d| {
-                d.kind == K::TypeDecl
-                    && d.has_token(K::Eq)
-                    && !d.nodes().any(|n| n.kind == K::NativeOverride)
-            }) {
-                "`@stores` belongs before a type without constructors or a body, or a native type"
-                    .to_owned()
-            } else if matches!(next, Some(K::TypeDecl | K::Attribute))
-                || (next.is_none() && allow_trailing_attribute)
-            {
-                return;
-            } else {
-                "`@stores` belongs before a type declaration".to_owned()
-            }
-        }
+        // constructors or a body show what a type stores itself; a native
+        // type is typed as opaque, so `@stores` gives it hidden storage
+        ("stores", []) => match unseen_type("stores", before, allow_trailing_attribute) {
+            Some(why) => why,
+            None => return,
+        },
         ("stores", _) => "`@stores` takes no argument".to_owned(),
+        // a claim vouches for a representation that typing cannot see
+        (capability_attr::TAG, _) => match capability_attr::read(node, src) {
+            Some(Err(why)) => why,
+            _ => match unseen_type("capability", before, allow_trailing_attribute) {
+                Some(why) => why,
+                None => return,
+            },
+        },
+        (capability_attr::REVIEWED, _) => match capability_attr::reviewed(node, src) {
+            Some(Err(why)) => why.to_owned(),
+            _ => match unseen_type("reviewed", before, allow_trailing_attribute) {
+                Some(why) => why,
+                None => return,
+            },
+        },
         ("implicit", []) => {
             // a lone attribute is a fragment the formatter checks on its own
             if matches!(next, Some(K::InstanceDecl)) || (next.is_none() && allow_trailing_attribute)
@@ -223,6 +227,20 @@ pub(super) fn check(
         ("lang", [(K::Ident, item)]) if Lang::from_name(item).is_some() => return,
         ("lang", [(K::Ident, item)]) => format!("unknown lang item `{item}`"),
         ("lang", _) => "`@lang` names one lang item".to_owned(),
+        ("pure_impl", [(K::Ident, _)]) => {
+            if top_level
+                && (matches!(
+                    next,
+                    Some(
+                        K::Signature | K::LetDecl | K::ForeignDecl | K::ForeignEntry | K::Attribute
+                    )
+                ) || (next.is_none() && allow_trailing_attribute))
+            {
+                return;
+            }
+            "`@pure_impl` belongs before a top-level value declaration".to_owned()
+        }
+        ("pure_impl", _) => "`@pure_impl` names one helper function in this module".to_owned(),
         _ => return,
     };
     let (start, end) = node.range();
@@ -231,6 +249,24 @@ pub(super) fn check(
         message,
         Span::new(file, start, end),
     ));
+}
+
+/// Why `@tag` is misplaced, if it is: it belongs before a type without
+/// constructors or a body, or a native type, maybe after other attributes.
+fn unseen_type(tag: &str, before: Option<&Node>, allow_trailing: bool) -> Option<String> {
+    let seen = |d: &Node| {
+        d.kind == K::TypeDecl
+            && d.has_token(K::Eq)
+            && !d.nodes().any(|n| n.kind == K::NativeOverride)
+    };
+    match before {
+        Some(d) if seen(d) => Some(format!(
+            "`@{tag}` belongs before a type without constructors or a body, or a native type"
+        )),
+        Some(d) if matches!(d.kind, K::TypeDecl | K::Attribute) => None,
+        None if allow_trailing => None,
+        _ => Some(format!("`@{tag}` belongs before a type declaration")),
+    }
 }
 
 #[cfg(test)]
@@ -336,3 +372,7 @@ type MultiAttr a = MultiAttr (a -> String)
         );
     }
 }
+
+#[cfg(test)]
+#[path = "validate_attrs_capability_tests.rs"]
+mod capability_tests;

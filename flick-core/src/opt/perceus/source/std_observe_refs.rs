@@ -246,7 +246,7 @@ fn references_template(
         ("flickCurrentLogSpans", 1) => Some(b.lam(
             &["_u"],
             b.app2(
-                b.global("List", "map"),
+                b.global("List", "map_pure"),
                 b.lam(
                     &["sp"],
                     b.match_(

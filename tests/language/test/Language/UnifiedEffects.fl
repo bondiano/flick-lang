@@ -3,12 +3,21 @@
 // sealed `Alloc`/`State`/`IO` hierarchy, and `DataLift` across containers.
 module Language.UnifiedEffects exposing (tests)
 
+import Chunk
+import Codec
+import Collections
+import Int
+import Json
 import List
+import Option
 import Ref
+import Result
+import Seq
+import String
 import Test
 
 type error NotFound = NotFound String
-  deriving Show
+  deriving Eq, Show
 
 service Emit =
   emit : Int -> Int
@@ -16,6 +25,12 @@ service Emit =
 type LiftBox a = LiftBox a
 
 type LiftSink a = LiftSink (a -> Int)
+
+type alias Badge = { label : String; level : Int }
+  deriving Schema
+
+service Defaults =
+  default_level : Unit ->{; SchemaError} Int
 
 find : String ->{; NotFound} Int
 let find key = if key == "a" then 1 else Fail.fail (NotFound key)
@@ -81,7 +96,7 @@ let tests = [
           let (tup_q, t1) = pick_tup true
           let (tup_l, t2) = pick_tup false
           let fns : List (Int ->{Emit} Int) = [quiet, loud]
-          let list_out = List.map_effect (fun (f : Int ->{Emit} Int) -> f 2) fns
+          let list_out = List.map (fun (f : Int ->{Emit} Int) -> f 2) fns
           let opt_pure : Option (Int -> Int) = Some quiet
           let opt_lifted : Option (Int ->{Emit} Int) = opt_pure
           let opt_out =
@@ -107,5 +122,95 @@ let tests = [
         }
         Test.equal (3, 21, 4, 23, [3, 21], 6, 5, 4) out
       ),
+    Test.test
+      "unified stdlib List, Seq, Collections, Option, Result work purely and nested"
+      (fun () ->
+        let mapped = List.map (+ 1) [1, 2, 3]
+        let nested = List.map (List.map (* 2) _) [[1, 2], [3]]
+        let filtered = List.filter (> 1) [1, 2, 3]
+        let fmapped = List.filter_map (fun x -> if x > 1 then Some (x * 10) else None) [1, 2, 3]
+        let flat = List.flat_map (fun x -> [x, x + 10]) [1, 2]
+        let sum = List.fold_left (+) 0 mapped
+        let seq_sum = Seq.fold (+) 0 (Seq.of_list [1, 2, 3, 4])
+        let col_sum = Collections.fold (+) 0 [2, 4, 6]
+        let opt =
+          Some 3
+          |> Option.map (* 2)
+          |> Option.filter (> 5)
+          |> Option.bind (fun n -> Some (n + 1))
+        let res : Result String Int =
+          Ok 4
+          |> Result.map (+ 1)
+          |> Result.bind (fun n -> Ok (n * 3))
+        Test.equal
+          ([2, 3, 4], [[2, 4], [6]], [2, 3], [20, 30], [1, 11, 2, 12], 9, 10, 12, Some 7, Ok 15)
+          (mapped, nested, filtered, fmapped, flat, sum, seq_sum, col_sum, opt, res)
+      ),
+    Test.effect_test
+      "unified stdlib combinators perform effects in order and short-circuit on typed errors"
+      (task {
+        let log = Ref.make ([] : List Int)
+        let record x =
+          Ref.set log (List.append (Ref.get log) [x])
+          x
+        let mapped = List.map (fun x -> record x * 2) [1, 2, 3]
+        let filtered = List.filter (fun x -> record x > 2) [2, 4]
+        let folded = List.fold_left (fun acc x -> acc + record x) 0 [10, 20]
+        List.each (fun x -> ignore (record x)) [100]
+        Chunk.each (fun x -> ignore (record x)) (Chunk.from_list [200])
+        Seq.each (fun x -> ignore (record x)) (Seq.of_list [300])
+        Collections.each (fun x -> ignore (record x)) [400]
+        let stopped : Result NotFound (List Int) = result {
+          List.map
+            (fun x ->
+              ignore (record x)
+              if x == 2 then Fail.fail (NotFound "two") else x
+            )
+            [1, 2, 3]
+        }
+        let opt_eff = Option.map (fun x -> record x + 1) (Some 5)
+        let opt_none = Option.map (fun x -> record x + 1) (None : Option Int)
+        let res_eff = Result.bind (fun x -> Ok (record x + 2)) (Ok 6 : Result String Int)
+        Test.check
+          (Test.equal
+            (
+              [2, 4, 6],
+              [4],
+              30,
+              Err (NotFound "two"),
+              Some 6,
+              None,
+              Ok 8,
+              [1, 2, 3, 2, 4, 10, 20, 100, 200, 300, 400, 1, 2, 5, 6],
+            )
+            (mapped, filtered, folded, stopped, opt_eff, opt_none, res_eff, Ref.get log))
+      }),
+    Test.effect_test
+      "unified Codec.transform, Codec.check, field, and on_missing support pure and effectful codecs"
+      (task {
+        let pure_codec : PureCodec Json Int =
+          String.json
+          |> Codec.transform String.length (show _)
+          |> Codec.check (> 0) "non-empty"
+        let pure_ok =
+          match Json.parse "\"abc\"" with
+          | Ok raw -> Codec.decode_result pure_codec raw
+          | Err _ -> Err (SchemaError [])
+        let pure_bad =
+          match Json.parse "\"\"" with
+          | Ok raw -> Result.is_err (Codec.decode_result pure_codec raw)
+          | Err _ -> false
+        let badge_codec : Codec {Defaults} none Json Badge = codec Badge.schema {
+          label = field "label" String.json
+          level = field "level" Int.json |> on_missing (fun () -> Defaults.default_level ())
+        }
+        let decoded = provide (Layer.succeed Defaults { default_level = fun () -> 7 }) {
+          match Json.parse "{\"label\":\"gold\"}" with
+          | Ok raw -> result { Codec.decode badge_codec raw }
+          | Err _ -> Err (SchemaError [])
+        }
+        Test.check
+          (Test.equal (Ok 3, true, Ok { label = "gold"; level = 7 }) (pure_ok, pure_bad, decoded))
+      }),
   ],
 ]

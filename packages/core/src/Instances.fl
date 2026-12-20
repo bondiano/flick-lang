@@ -19,6 +19,7 @@ foreign pure show_int64 from "flick:rt" "showInt64"
 show_uint64 : UInt64 -> String
 foreign pure show_uint64 from "flick:rt" "showUInt64"
 
+@lang list_item_at
 item_at : Int -> List a -> Option a
 foreign pure item_at from "flick:rt" "listGet"
 
@@ -637,3 +638,6 @@ instance Default (List a) =
 
 instance Default (Option a) =
   let default = None
+
+instance Index (List a) Int none a =
+  let index_get xs index = item_at index xs

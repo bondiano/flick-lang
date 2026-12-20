@@ -32,3 +32,24 @@ test("JS backend component loads lazily on emit and refuses tampered bytes witho
   await expect(page.locator(".fp-diagnostics")).toContainText("FLICK-P013", { timeout: 60_000 });
   await expect(page.locator(".fp-diagnostics")).toContainText("SHA-256 mismatch", { timeout: 60_000 });
 });
+
+test("missing backend worker script after deploy reports HTTP 404 reload guidance and loops-04 solution passes", async ({ page }) => {
+  await page.goto("/ru/course/loops-04/");
+  await expect(page.locator(".fp-status")).not.toHaveClass(/fp-status-loading/, { timeout: 60_000 });
+  await page.getByRole("button", { name: "Показать решение" }).click();
+  await expect(page.locator(".fp-status")).toContainText("Типы проверены", { timeout: 30_000 });
+  await page.getByRole("button", { name: "Проверить" }).click();
+  await expect(page.locator(".fp-lesson")).toContainText("Пройдено", { timeout: 60_000 });
+
+  // Simulate a stale browser tab whose hashed backend.worker script was replaced by a new deploy (404).
+  await page.route(/backend\.worker.*\.js$/, async (route) => {
+    await route.fulfill({ status: 404, contentType: "text/plain", body: "Not found" });
+  });
+  await page.reload();
+  await expect(page.locator(".fp-status")).not.toHaveClass(/fp-status-loading/, { timeout: 60_000 });
+  await page.getByRole("button", { name: "Показать решение" }).click();
+  await expect(page.locator(".fp-status")).toContainText("Типы проверены", { timeout: 30_000 });
+  await page.getByRole("button", { name: "Запустить", exact: true }).click();
+  await expect(page.locator(".fp-diagnostics")).toContainText("FLICK-P013", { timeout: 60_000 });
+  await expect(page.locator(".fp-diagnostics")).toContainText("HTTP 404", { timeout: 60_000 });
+});

@@ -78,7 +78,7 @@ fn filter_out_entry_by_st(b: &ExprBuilder, list: Expr, target_st: Expr) -> Expr 
             )],
         ),
     );
-    b.app2(b.global("List.Core", "filter"), pred, list)
+    b.app2(b.global("List.Core", "filter_pure"), pred, list)
 }
 
 fn has_entry_by_st(b: &ExprBuilder, list: Expr, target_st: Expr) -> Expr {
@@ -97,7 +97,7 @@ fn has_entry_by_st(b: &ExprBuilder, list: Expr, target_st: Expr) -> Expr {
 
 fn filter_out_entry(b: &ExprBuilder, list: Expr, target: Expr) -> Expr {
     let pred = b.lam(&["x"], b.not(same_entry_expr(b, b.loc("x"), target)));
-    b.app2(b.global("List.Core", "filter"), pred, list)
+    b.app2(b.global("List.Core", "filter_pure"), pred, list)
 }
 
 fn has_entry(b: &ExprBuilder, list: Expr, target: Expr) -> Expr {
@@ -110,7 +110,7 @@ fn filter_out_batch(b: &ExprBuilder, list: Expr, target: Expr) -> Expr {
         &["x"],
         b.not(b.app2(b.global("Ref", "same"), b.loc("x"), target)),
     );
-    b.app2(b.global("List.Core", "filter"), pred, list)
+    b.app2(b.global("List.Core", "filter_pure"), pred, list)
 }
 
 fn fork_detached(b: &ExprBuilder, task: Expr) -> Expr {

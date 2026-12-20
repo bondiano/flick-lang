@@ -71,148 +71,109 @@ import RawCause
 import Failure
 import Platform
 
-load_highlighting : Unit ->{Async; JsError} Unit
-foreign load_highlighting from "./highlight.ts" "loadHighlighting"
-  arity 0
+foreign from "./highlight.ts"
   catch JsError.from_js
+{
+  load_highlighting : Unit ->{Async; JsError} Unit "loadHighlighting"
+    arity 0
+  highlight : String -> String ->{; JsError} List SyntaxToken "highlight"
+    arity 2
+}
 
-highlight : String -> String ->{; JsError} List SyntaxToken
-foreign highlight from "./highlight.ts" "highlight"
-  arity 2
+type PreparedRun
+
+foreign from "./compiler.ts"
   catch JsError.from_js
+{
+  load_channel : String ->{Async; JsError} String "loadChannel"
+    arity 1
+  offered_packages : Unit ->{Async; JsError} List String "offeredPackages"
+    arity 0
+  select_packages : List String ->{IO} Unit "selectPackages"
+    no catch
+    arity 1
+  set_compiler_channel : String ->{IO} Unit "setCompilerChannel"
+    no catch
+    arity 1
+  check : String ->{Async; JsError} List Diagnostic "check"
+    arity 1
+    cancel signal
+  compile : String -> String ->{Async; JsError} Generated "compile"
+    arity 2
+    cancel signal
+  format_source : String ->{Async; JsError} String "formatSource"
+    arity 1
+  /// What a diagnostic code means, as Markdown; empty for an unknown code.
+  explain_code : String ->{Async; JsError} String "explainCode"
+    arity 1
+  /// Removes the preview a run of a program with an interface left open.
+  close_preview : Unit ->{IO} Unit "closePreview"
+    no catch
+    arity 0
+  take_preview_messages : Unit ->{IO} List State.Line "takePreviewMessages"
+    no catch
+    arity 0
+  prepare_run : String -> String ->{Async; JsError} PreparedRun "prepareRun"
+    arity 2
+    cancel signal
+  prepare_tests : String -> String -> String -> Bool ->{Async; JsError} PreparedRun "prepareTests"
+    arity 4
+    cancel signal
+  run_prepared : PreparedRun ->{Async; JsError} Execution "runPrepared"
+    arity 1
+    cancel signal
+}
 
-load_channel : String ->{Async; JsError} String
-foreign load_channel from "./compiler.ts" "loadChannel"
-  arity 1
+foreign from "./editor.ts"
   catch JsError.from_js
+{
+  load_editor : Unit ->{Async; JsError} Unit "loadEditor"
+    arity 0
+  mount_editor : String -> String ->{; JsError} Unit "mountEditor"
+    arity 2
+  editor_text : Unit ->{IO} String "editorText"
+    no catch
+    arity 0
+  set_editor_text : String ->{IO} Unit "setEditorText"
+    no catch
+    arity 1
+  mark_diagnostics : String -> List Diagnostic ->{IO} Unit "markDiagnostics"
+    no catch
+    arity 2
+  /// Focuses the editor; false when it is not open.
+  focus_editor : Unit ->{IO} Bool "focusEditor"
+    no catch
+    arity 0
+  refresh_editor_ide : Unit ->{IO} Unit "refreshEditorIde"
+    no catch
+    arity 0
+}
 
-offered_packages : Unit ->{Async; JsError} List String
-foreign offered_packages from "./compiler.ts" "offeredPackages"
-  arity 0
+foreign from "./drafts.ts"
   catch JsError.from_js
-
-select_packages : List String ->{IO} Unit
-foreign select_packages from "./compiler.ts" "selectPackages"
-  arity 1
-
-set_compiler_channel : String ->{IO} Unit
-foreign set_compiler_channel from "./compiler.ts" "setCompilerChannel"
-  arity 1
-
-check : String ->{Async; JsError} List Diagnostic
-foreign check from "./compiler.ts" "check"
-  arity 1
-  catch JsError.from_js
-  cancel signal
-
-compile : String -> String ->{Async; JsError} Generated
-foreign compile from "./compiler.ts" "compile"
-  arity 2
-  catch JsError.from_js
-  cancel signal
-
-format_source : String ->{Async; JsError} String
-foreign format_source from "./compiler.ts" "formatSource"
-  arity 1
-  catch JsError.from_js
-
-/// What a diagnostic code means, as Markdown; empty for an unknown code.
-explain_code : String ->{Async; JsError} String
-foreign explain_code from "./compiler.ts" "explainCode"
-  arity 1
-  catch JsError.from_js
-
-load_editor : Unit ->{Async; JsError} Unit
-foreign load_editor from "./editor.ts" "loadEditor"
-  arity 0
-  catch JsError.from_js
-
-mount_editor : String -> String ->{; JsError} Unit
-foreign mount_editor from "./editor.ts" "mountEditor"
-  arity 2
-  catch JsError.from_js
-
-editor_text : Unit ->{IO} String
-foreign editor_text from "./editor.ts" "editorText"
-  arity 0
-
-set_editor_text : String ->{IO} Unit
-foreign set_editor_text from "./editor.ts" "setEditorText"
-  arity 1
-
-restore_draft : Unit ->{Async; JsError} { source : String; status : String; packages : List String }
-foreign restore_draft from "./drafts.ts" "restoreSource"
-  arity 0
-  catch JsError.from_js
-
-save_draft : String -> List String ->{IO} Unit
-foreign save_draft from "./drafts.ts" "saveDraft"
-  arity 2
-
-clear_draft : Unit ->{IO} Unit
-foreign clear_draft from "./drafts.ts" "clearDraft"
-  arity 0
-
-share_source : String -> List String -> String ->{Async; JsError} String
-foreign share_source from "./drafts.ts" "shareSource"
-  arity 3
-  catch JsError.from_js
-
-open_repl_session : Bool -> List String -> List String ->{Async; JsError} String
-foreign open_repl_session from "./drafts.ts" "openReplSession"
-  arity 3
-  catch JsError.from_js
-
-download_source : String ->{IO} Unit
-foreign download_source from "./drafts.ts" "downloadSource"
-  arity 1
+{
+  restore_draft :
+    Unit ->{Async; JsError} { source : String; status : String; packages : List String } "restoreSource"
+    arity 0
+  save_draft : String -> List String ->{IO} Unit "saveDraft"
+    no catch
+    arity 2
+  clear_draft : Unit ->{IO} Unit "clearDraft"
+    no catch
+    arity 0
+  share_source : String -> List String -> String ->{Async; JsError} String "shareSource"
+    arity 3
+  open_repl_session : Bool -> List String -> List String ->{Async; JsError} String "openReplSession"
+    arity 3
+  download_source : String ->{IO} Unit "downloadSource"
+    no catch
+    arity 1
+}
 
 evaluate_lesson : String ->{Async; JsError} String
 foreign evaluate_lesson from "./lesson.ts" "checkLesson"
   arity 1
   catch JsError.from_js
-
-mark_diagnostics : String -> List Diagnostic ->{IO} Unit
-foreign mark_diagnostics from "./editor.ts" "markDiagnostics"
-  arity 2
-
-/// Focuses the editor; false when it is not open.
-focus_editor : Unit ->{IO} Bool
-foreign focus_editor from "./editor.ts" "focusEditor"
-  arity 0
-
-refresh_editor_ide : Unit ->{IO} Unit
-foreign refresh_editor_ide from "./editor.ts" "refreshEditorIde"
-  arity 0
-
-/// Removes the preview a run of a program with an interface left open.
-close_preview : Unit ->{IO} Unit
-foreign close_preview from "./compiler.ts" "closePreview"
-  arity 0
-
-take_preview_messages : Unit ->{IO} List State.Line
-foreign take_preview_messages from "./compiler.ts" "takePreviewMessages"
-  arity 0
-
-type PreparedRun
-
-prepare_run : String -> String ->{Async; JsError} PreparedRun
-foreign prepare_run from "./compiler.ts" "prepareRun"
-  arity 2
-  catch JsError.from_js
-  cancel signal
-
-prepare_tests : String -> String -> String -> Bool ->{Async; JsError} PreparedRun
-foreign prepare_tests from "./compiler.ts" "prepareTests"
-  arity 4
-  catch JsError.from_js
-  cancel signal
-
-run_prepared : PreparedRun ->{Async; JsError} Execution
-foreign run_prepared from "./compiler.ts" "runPrepared"
-  arity 1
-  catch JsError.from_js
-  cancel signal
 
 update : Atom.Writable Model -> (Model -> Model) ->{Atom.Write} Unit
 let update model f = Atom.update model f
@@ -685,13 +646,12 @@ let discard_draft model =
   })
   notify "fp-compile"
 
-complete_lesson : Unit ->{IO} Unit
-foreign complete_lesson from "./dom.ts" "completeLesson"
-  arity 0
-
-reveal_output : Unit ->{IO} Unit
-foreign reveal_output from "./dom.ts" "revealOutput"
-  arity 0
+foreign from "./dom.ts" {
+  complete_lesson : Unit ->{IO} Unit "completeLesson"
+    arity 0
+  reveal_output : Unit ->{IO} Unit "revealOutput"
+    arity 0
+}
 
 /// Checks the answer to the question first, then the code.
 check_lesson : Atom.Writable Model ->{IO, Async, Atom.Write} Unit

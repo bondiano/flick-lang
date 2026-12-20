@@ -35,7 +35,8 @@ complete : Exit e a -> Entry p e a ->{State} Unit
 foreign effect complete from "flick:Request" "flickComplete"
   arity 1
 
-/// Completes `entry` with how `task` ends.
+/// Completes `entry` by running an `Eff` task; kept separate from `complete`
+/// because it accepts an `Eff` rather than an already settled `Exit`.
 complete_effect : Eff r e a -> Entry p e a ->{State | r} Unit
 foreign effect complete_effect from "flick:Request" "completeEffect"
   arity 1

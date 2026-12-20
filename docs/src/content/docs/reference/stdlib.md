@@ -67,7 +67,7 @@ declares them.
 | `identity` | the function that returns its argument |
 | `bind`, `bind_eff` | sequencing for any monad, and for `Eff` with the rows joined |
 | `parallel`, `parallel_all`, `parallel_results`, `parallel_exits`, `race_success`, `race_first`, `timeout`, `timeout_option`, `TimeoutError` | structured concurrency, see [runtime.md](../runtime/) |
-| `field`, `optional_field`, `field_effect`, `option_as_null`, `option_as_nullish`, `on_missing`, `on_missing_effect`, `ignore_extra_fields`, `FieldCodec` | the fields of a `codec` block |
+| `field`, `optional_field`, `option_as_null`, `option_as_nullish`, `on_missing`, `ignore_extra_fields`, `FieldCodec` | the fields of a `codec` block (`field` and `on_missing` accept both pure and effectful codecs/factories; `field_effect` and `on_missing_effect` remain as deprecated aliases) |
 
 `Option`, `Result`, `List`, `Seq`, `NonEmpty`, `Chunk`, `NonEmptyChunk`,
 `HashMap`, `HashSet`, `Trie`, `PriorityQueue`, `OrderedMap`, `OrderedSet`,
@@ -79,10 +79,10 @@ the full hierarchy, laws, instance matrix and complexity bounds.
 
 | Module | Contents |
 | - | - |
-| `Collections` | shared collection capability classes (`ToSeq`, `Sized`, `Indexed`, `Keyed`, `Member`) and minimal-capability generic consumers (`take`, `find`, `any`, `all`, `each_effect`, `fold_effect`, `to_list`, `count`, `lookup_or`, `lookup_all`, `filter_members`, `all_in`, `endpoints`, `nth_from_end`); see [collection type classes](../collections/) |
-| `List` | `map` (pure callback), `map_effect` (runtime callback, one element after another), `map_indexed`, `each_effect`, folds, `filter`, `find`, `sort` (stable, by `Ord`), `sort_by`, `get`, `slice`, `range`, `zip`, … |
-| `Seq` | lazy sequences that start over on each iteration: infinite `from`, `iterate`, `repeat`, `cycle`, `unfold`; `range`, `map`, `filter`, `flat_map`, `take`, `take_while`, `drop`, `zip`, `enumerate`, `scan`, `chunks`, `windows`, `find`, `first`, `to_list`, `fold`, `each_effect`; a `Monad` for `do`; `Stream.from_seq` streams one |
-| `Option`, `Result` | `map`, `bind`, `with_default` and conversions |
+| `Collections` | shared collection capability classes (`ToSeq`, `Sized`, `Indexed`, `Keyed`, `Member`) and minimal-capability generic consumers (`take`, `find`, `any`, `all`, `each`, `fold`, `to_list`, `count`, `lookup_or`, `lookup_all`, `filter_members`, `all_in`, `endpoints`, `nth_from_end`); see [collection type classes](../collections/) |
+| `List` | unified pure/effectful `map`, `each`, `fold_left`, `filter`, `filter_map`, `flat_map`, plus `map_indexed`, `fold_right`, `find`, `sort` (stable, by `Ord`), `sort_by`, `get`, `slice`, `range`, `zip`, … |
+| `Seq` | lazy sequences that start over on each iteration: infinite `from`, `iterate`, `repeat`, `cycle`, `unfold`; `range`, `map`, `filter`, `flat_map`, `take`, `take_while`, `drop`, `zip`, `enumerate`, `scan`, `chunks`, `windows`, `find`, `first`, `to_list`, unified `fold` and `each`; a `Monad` for `do`; `Stream.from_seq` streams one |
+| `Option`, `Result` | unified pure/effectful `map`, `bind`, `filter`, `match_`, `with_default` and conversions |
 | `Monoids` | `Sum` and `Product` of numbers, `First` and `Last` of an `Option`, `Min` and `Max` by `Ord`: `fold_map Sum xs` says how numbers combine. An ordinary module of the `std` package: the project declares `std` in `[dependencies]` and writes `import Monoids` (see [Flick dependencies](../project/#flick-dependencies)) |
 | `Generic` | `Generic a rep` with `to_rep` and `from_rep`, which `deriving Generic` gives a type, and its representation `Sum`, `Con`, `Field` (see [Deriving](../classes/#deriving)) |
 | `Validation` | `Validation e a`, a `Result` whose `map2` combines the errors of both with their `Semigroup`: an `and` group of `do` reports every error; `valid`, `invalid`, `from_result`, `to_result` |

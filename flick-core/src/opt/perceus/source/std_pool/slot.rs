@@ -114,7 +114,11 @@ pub(super) fn remove_and_close_slot_expr(
         &["x"],
         b.not(b.app2(b.global("Ref", "same"), b.loc("x"), target_slot)),
     );
-    let filtered = b.app2(b.global("List.Core", "filter"), keep_pred, b.loc("slots"));
+    let filtered = b.app2(
+        b.global("List.Core", "filter_pure"),
+        keep_pred,
+        b.loc("slots"),
+    );
     let detach_body = b.block(
         [
             b.let_("slots2", filtered),

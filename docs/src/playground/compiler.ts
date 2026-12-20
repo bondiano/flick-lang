@@ -1,5 +1,6 @@
 // Compiler/worker interoperability only. Widget state and presentation live in Flick.
-import type { Built, CompiledExercise, Completion, DefinitionTarget, Diagnostic, Generated, Hover, InlayHint, Operation, Reply, Request, Result } from "./compiler.worker.ts";
+import type { BackendPortRequest, Built, CompiledExercise, Completion, DefinitionTarget, Diagnostic, Generated, HostControlMessage, Hover, InlayHint, Operation, Reply, Request, Result } from "./compiler.worker.ts";
+import type { BackendWorkerRequest } from "./backend.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
 import { packages } from "./loader.ts";
 import type { BrowserTestOptions, Message, Program } from "./runtime.ts";
@@ -26,6 +27,7 @@ interface Execution {
 
 interface ChannelSlot {
   worker: Worker | undefined;
+  backendWorker: Worker | undefined;
   ready: Promise<string> | undefined;
   sequence: number;
   active: number | undefined;
@@ -34,6 +36,7 @@ interface ChannelSlot {
 
 const createSlot = (): ChannelSlot => ({
   worker: undefined,
+  backendWorker: undefined,
   ready: undefined,
   sequence: 0,
   active: undefined,
@@ -53,12 +56,104 @@ const normalizeChannel = (channel: string): CompilerChannel => (channel === "rel
 
 const detail = (error: unknown): string => error instanceof Error ? (error.stack ?? error.message) : String(error);
 
+const terminateBackend = (slot: ChannelSlot): void => {
+  const backend = slot.backendWorker;
+  slot.backendWorker = undefined;
+  backend?.terminate();
+};
+
+const spawnBackendWorker = (): { readonly worker: Worker; readonly url: string } => {
+  const Base = globalThis.Worker;
+  let url = "";
+  const Worker = function (scriptUrl: string | URL, options?: WorkerOptions): Worker {
+    url = String(scriptUrl);
+    return new Base(scriptUrl, options);
+  } as unknown as typeof globalThis.Worker;
+  const worker = new Worker(new URL("./backend.worker.ts", import.meta.url), { type: "module" });
+  return { worker, url };
+};
+
+const describeBackendWorkerError = async (event: ErrorEvent, workerUrl: string): Promise<string> => {
+  if (event.error instanceof Error && event.error.message) return event.error.message;
+  if (event.message) return event.message;
+  const probeUrl = event.filename || workerUrl;
+  if (probeUrl && typeof globalThis.fetch === "function") {
+    try {
+      const response = await fetch(probeUrl, { method: "HEAD", cache: "no-store" });
+      if (response.status === 404) {
+        return "Backend component worker script returned HTTP 404 (the site was updated while this tab was open; reload the page to continue)";
+      }
+      if (!response.ok) {
+        return `Failed to load backend component worker (HTTP ${response.status})`;
+      }
+    } catch {
+      return "Failed to load backend component worker (network error; check your connection and retry)";
+    }
+  }
+  return "Backend component worker crashed (reload the page to retry)";
+};
+
+const openBackendPort = (
+  slot: ChannelSlot,
+  compilerWorker: Worker,
+  request: BackendPortRequest,
+): void => {
+  terminateBackend(slot);
+  let backend: Worker;
+  let backendUrl: string;
+  try {
+    ({ worker: backend, url: backendUrl } = spawnBackendWorker());
+  } catch (error) {
+    compilerWorker.postMessage({ backendPortError: detail(error) } satisfies HostControlMessage);
+    return;
+  }
+  slot.backendWorker = backend;
+  backend.onerror = (event) => {
+    if (slot.backendWorker !== backend) return;
+    slot.backendWorker = undefined;
+    backend.terminate();
+    void describeBackendWorkerError(event, backendUrl).then((message) => {
+      if (slot.worker === compilerWorker) {
+        compilerWorker.postMessage({ backendPortError: message } satisfies HostControlMessage);
+      }
+    });
+  };
+  backend.onmessageerror = () => {
+    if (slot.backendWorker !== backend) return;
+    slot.backendWorker = undefined;
+    backend.terminate();
+    if (slot.worker === compilerWorker) {
+      compilerWorker.postMessage({
+        backendPortError: "Backend component worker returned an unreadable message",
+      } satisfies HostControlMessage);
+    }
+  };
+  try {
+    const channel = new MessageChannel();
+    const attach: BackendWorkerRequest = {
+      action: "attach_port",
+      id: 0,
+      ...(request.pinUrl !== undefined ? { pinUrl: request.pinUrl } : {}),
+      ...(request.wasmUrl !== undefined ? { wasmUrl: request.wasmUrl } : {}),
+    };
+    backend.postMessage(attach, [channel.port2]);
+    compilerWorker.postMessage(
+      { backendPortReady: request.backendPortRequest } satisfies HostControlMessage,
+      [channel.port1],
+    );
+  } catch (error) {
+    terminateBackend(slot);
+    compilerWorker.postMessage({ backendPortError: detail(error) } satisfies HostControlMessage);
+  }
+};
+
 /** Discard a failed instance so the next explicit request can initialize afresh. */
 const fail = (slot: ChannelSlot, worker: Worker, error: Error): void => {
   if (slot.worker !== worker) return;
   slot.worker = undefined;
   slot.ready = undefined;
   slot.active = undefined;
+  terminateBackend(slot);
   worker.terminate();
   for (const call of slot.pending.values()) call.reject(error);
   slot.pending.clear();
@@ -88,9 +183,13 @@ const instance = (channel: CompilerChannel): Worker => {
   if (slot.worker !== undefined) return slot.worker;
   const worker = spawnWorker(channel);
   slot.worker = worker;
-  worker.onmessage = (event: MessageEvent<Reply>) => {
+  worker.onmessage = (event: MessageEvent<Reply | BackendPortRequest>) => {
     if (slot.worker !== worker) return;
     const reply = event.data;
+    if ("backendPortRequest" in reply) {
+      openBackendPort(slot, worker, reply);
+      return;
+    }
     if ("error" in reply) fail(slot, worker, new Error(reply.error));
     else {
       if (slot.active === reply.id) slot.active = undefined;
@@ -127,6 +226,7 @@ const requestOn = <T>(channel: CompilerChannel, operation: Operation, signal?: A
       slot.worker = undefined;
       slot.ready = undefined;
       slot.active = undefined;
+      terminateBackend(slot);
       worker.terminate();
       if (slot.pending.size > 0) {
         try {

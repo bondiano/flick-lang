@@ -49,7 +49,7 @@ suite "a session" {
 suite "the wire" {
   test "a command comes back as it was sent" {
     let sent = List.map Feed.command (List.range 0 50) ++ [limit 9 Sell 10 0, Cancel (-3)]
-    let received = List.map_effect (fun command -> Feed.decode (Feed.encode command)) sent
+    let received = List.map (fun command -> Feed.decode (Feed.encode command)) sent
     expect received |> to.equal sent
   }
 

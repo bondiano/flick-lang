@@ -131,6 +131,7 @@ impl Checker<'_> {
         let pending_indices = self.indices.pending.len();
         let widened = self.cx.widened_rows.len();
         let forced_runtime = self.cx.forced_runtime.len();
+        let widened_links = self.cx.widened_links.len();
         let waiting = self.cx.index.pending.len();
         let result = check(self);
         if result.is_ok() {
@@ -143,6 +144,7 @@ impl Checker<'_> {
             self.indices.pending.truncate(pending_indices);
             self.cx.widened_rows.truncate(widened);
             self.cx.forced_runtime.truncate(forced_runtime);
+            self.cx.widened_links.truncate(widened_links);
             self.cx.index.pending.truncate(waiting);
         }
         result

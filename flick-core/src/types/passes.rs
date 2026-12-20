@@ -4,7 +4,7 @@
 //! state alone, a call of it runs only local code, so a `mut` block of a pure
 //! function may make it.
 
-use std::mem;
+use std::{iter, mem};
 
 use super::kinds::Kind;
 use super::local_storage::state_region;
@@ -25,6 +25,12 @@ pub(super) struct RowSteps {
     /// Calls a local stage made of values that may pass their rows through,
     /// checked once every value of the module is judged and its rows solved.
     uses: Vec<LocalPass>,
+}
+
+impl RowSteps {
+    pub(in crate::types) fn open_services(&self) -> impl Iterator<Item = &Type> {
+        self.uses.iter().map(|call| &call.services)
+    }
 }
 
 /// A call in a local stage of `callee`, needing `services`, where `bound`
@@ -150,8 +156,24 @@ impl Checker<'_> {
         self.cx
             .performed
             .push((effects.services.clone(), effects.errors.clone()));
-        self.local_errors(&effects.errors, span);
-        self.cx.stage.storage.at_once = true;
+        if effects.widened_from_pure.is_some() {
+            let err_norm = self.store.normalize(&effects.errors);
+            if !err_norm.entries.is_empty() {
+                self.local_errors(&effects.errors, span);
+            } else if !err_norm.tails.is_empty() {
+                let site = self.cx.stage.error_site.unwrap_or(self.cx.stage.site);
+                let bound = self.cx.stage.errors.clone();
+                self.sub_row(&effects.errors, &bound, site, span, true);
+            }
+            self.cx
+                .stage
+                .storage
+                .pending_at_once
+                .push((Some(super::typing::range(span)), Some(effects.clone())));
+        } else {
+            self.local_errors(&effects.errors, span);
+            self.cx.stage.storage.at_once = true;
+        }
         self.record_local_call(effects, span);
         let bound = self.cx.stage.storage.bound.clone();
         let services = effects.services.clone();
@@ -194,7 +216,7 @@ impl Checker<'_> {
             .filter(|(label, _)| *label != Elem::Live)
             .map(|(_, element)| state_region(element).map(|r| self.store.resolve(r)))
             .collect();
-        let local = regions.is_some_and(|r| !r.is_empty() && r.iter().all(|r| bound.contains(r)));
+        let local = regions.is_some_and(|r| r.iter().all(|r| bound.contains(r)));
         if !local || !norm.tails.iter().all(|t| self.open_row(t)) {
             return false;
         }
@@ -214,10 +236,20 @@ impl Checker<'_> {
     /// `passes r` of the foreign function `name` declared by `decl`, which
     /// has no Flick body: trusted, as `foreign pure` is, once `r` names a row
     /// variable of its signature `scheme`. An interface without bodies needs it too.
-    pub(super) fn foreign_passes(&mut self, name: &str, decl: &Node, scheme: &Type) {
+    pub(super) fn foreign_passes(
+        &mut self,
+        name: &str,
+        decl: &Node,
+        group: Option<&Node>,
+        scheme: &Type,
+    ) {
         let binders = row_binders(scheme);
         let mut rows = Vec::new();
-        let items = (decl.nodes().filter(|n| n.kind == K::ForeignMeta)).flat_map(Node::nodes);
+        let items = group
+            .into_iter()
+            .chain(iter::once(decl))
+            .flat_map(|owner| owner.nodes().filter(|n| n.kind == K::ForeignMeta))
+            .flat_map(Node::nodes);
         for item in items {
             let word = item.child_tokens().find(|t| t.kind == K::Ident);
             if word.is_none_or(|w| w.text(self.text) != "passes") {
@@ -229,9 +261,10 @@ impl Checker<'_> {
                 .map(|n| self.text_of(n).trim().to_owned());
             match row {
                 Some(row) if binders.contains(&row) => rows.push(row),
-                _ => self.error(
+                _ => self.report_meta_for_entry(
                     codes::F001,
                     self.span(item),
+                    self.span(decl),
                     "`passes` names a row variable of the signature".to_owned(),
                 ),
             }

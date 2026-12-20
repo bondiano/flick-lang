@@ -435,7 +435,7 @@ let every f m =
 
 /// Runs `f value key` on each entry, in no particular order.
 for_each : (v -> k ->{r; e} Unit)^c -> HashMap w k v ->{r; e} Unit
-let for_each f m = List.each_effect (fun (key, value) -> f value key) (to_list m)
+let for_each f m = List.each (fun (key, value) -> f value key) (to_list m)
 
 /// A map as a JSON array of `[key, value]` pairs, rebuilt with the
 /// canonical instances; of a repeated key the last pair wins.
@@ -492,7 +492,7 @@ instance Foldable (HashMap w k) =
 instance Traversable (HashMap w k) =
   let traverse f m =
     let empty_like = filter_map (fun _value _key -> Err ()) m
-    Seq.fold_effect (fun acc (key, value) -> insert key (f value) acc) empty_like (to_seq m)
+    Seq.fold (fun acc (key, value) -> insert key (f value) acc) empty_like (to_seq m)
 
 instance Semigroup (HashMap w k v) =
   let combine left right = union left right
@@ -510,3 +510,6 @@ instance Collections.Sized (HashMap w k v) =
 instance Collections.Keyed (HashMap w k v) k v =
   let lookup key m = get key m
   let has_key key m = has key m
+
+instance Index (HashMap w k v) k none v =
+  let index_get m key = get key m

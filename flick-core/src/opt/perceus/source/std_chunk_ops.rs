@@ -19,7 +19,7 @@ fn chunk_filter_ops(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> 
             wrap(
                 b,
                 b.app2(
-                    b.global("List.Core", "filter"),
+                    b.global("List.Core", "filter_pure"),
                     b.loc("p"),
                     unwrap(b, b.loc("c")),
                 ),
@@ -68,7 +68,7 @@ fn chunk_filter_ops(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> 
             wrap(
                 b,
                 b.app2(
-                    b.global("List.Core", "flat_map"),
+                    b.global("List.Core", "flat_map_pure"),
                     b.lam(&["x"], unwrap(b, b.app(b.loc("f"), b.loc("x")))),
                     unwrap(b, b.loc("c")),
                 ),
@@ -310,7 +310,7 @@ fn chunk_search_ops(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> 
         ("reduce", 3) => Some(b.lam(
             &["init", "f", "c"],
             b.app3(
-                b.global("List.Core", "fold_left"),
+                b.global("List.Core", "fold_left_pure"),
                 b.loc("f"),
                 b.loc("init"),
                 unwrap(b, b.loc("c")),
@@ -319,7 +319,7 @@ fn chunk_search_ops(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> 
         ("reduceRight", 3) => Some(b.lam(
             &["init", "f", "c"],
             b.app3(
-                b.global("List.Core", "fold_left"),
+                b.global("List.Core", "fold_left_pure"),
                 b.loc("f"),
                 b.loc("init"),
                 b.app(b.global("List.Core", "reverse"), unwrap(b, b.loc("c"))),

@@ -32,7 +32,7 @@ pub(super) fn rc_map_remove_entry(b: &ExprBuilder, map_ref: Expr, ent: Expr) -> 
         ),
     );
     let kept = b.app2(
-        b.global("List.Core", "filter"),
+        b.global("List.Core", "filter_pure"),
         pred,
         b.rget(map_ref.clone()),
     );

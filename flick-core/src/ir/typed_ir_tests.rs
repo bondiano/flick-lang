@@ -287,7 +287,7 @@ fn typed_ir_carries_decl_fields_binders_and_type_args() {
                 module,
                 name,
                 type_args,
-            } if module == "List" && name == "map" => {
+            } if module == "List" && name == "map_pure" => {
                 map_type_args.push(
                     type_args
                         .iter()
@@ -325,7 +325,7 @@ fn typed_ir_carries_decl_fields_binders_and_type_args() {
                 module,
                 name,
                 type_args,
-            } if module == "List" && name == "map" => Some(
+            } if module == "List" && name == "map_pure" => Some(
                 type_args
                     .iter()
                     .map(ToString::to_string)

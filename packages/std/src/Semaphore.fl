@@ -2,6 +2,9 @@
 /// at once.
 module Semaphore exposing (..)
 
+// Shared by its tasks: Go guards its storage with a mutex, and JS and the VM
+// run their fibers on one thread.
+@capability Share
 /// A pool of permits.
 type Semaphore
 

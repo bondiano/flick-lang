@@ -112,6 +112,10 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor('@meta.prefix "v1"', "@meta.prefix").includes("entity.other.attribute-name.flick"));
   assert.ok(scopesFor('  @rename "user_id" userName : String', "@rename").includes("entity.other.attribute-name.flick"));
   assert.ok(scopesFor('  @default -1 retries : Int', "@default").includes("entity.other.attribute-name.flick"));
+  assert.ok(scopesFor("@capability Send when Send k, Send v", "@capability").includes("entity.other.attribute-name.flick"));
+  assert.ok(!scopesFor("@capability Send when Send k, Send v", "k,").includes("entity.other.attribute-name.flick"));
+  assert.ok(scopesFor('@reviewed "pkg@1.2.0 sha256:0123"', "@reviewed").includes("entity.other.attribute-name.flick"));
+  assert.ok(scopesFor('@reviewed "pkg@1.2.0 sha256:0123"', '"pkg@1.2.0 sha256:0123"').includes("string.quoted.double.flick"));
 });
 
 test("await keeps its control scope except in method names", () => {

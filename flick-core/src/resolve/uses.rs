@@ -4,6 +4,7 @@
 
 use super::{Module, Namespace};
 use crate::source::{FileId, Span};
+use crate::syntax::attr::attr_parts;
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns::{binders, is_part, is_pattern};
@@ -145,6 +146,24 @@ impl Walker<'_> {
         }
     }
 
+    fn walk_attribute(&mut self, node: &Node) {
+        if let Some(parts) = attr_parts(node, self.text)
+            && !parts.namespaced
+            && parts.name == "pure_impl"
+            && let Some(tok) = node
+                .child_tokens()
+                .find(|t| t.start >= parts.name_end && t.kind == K::Ident)
+        {
+            self.out.push(Reference {
+                namespace: Namespace::Value,
+                qualifier: None,
+                name: tok.text(self.text).to_owned(),
+                span: Span::new(self.file, tok.start, tok.end),
+                top: self.top,
+            });
+        }
+    }
+
     fn walk(&mut self, node: &Node) {
         let mark = self.locals.len();
         match node.kind {
@@ -160,6 +179,11 @@ impl Walker<'_> {
                 return;
             }
             K::ImportDecl => return,
+            K::Attribute => {
+                self.walk_attribute(node);
+                return;
+            }
+            K::ForeignMeta => return self.foreign_meta(node),
             K::NativeOverride => return self.native_override(node),
             K::BinExpr => {
                 // down a chain of operators in a loop: its left operand, then the others
@@ -209,7 +233,7 @@ impl Walker<'_> {
             K::AssignStmt => {
                 // the target is not a use: a variable only assigned is unused
                 if let Some(target) = node.nodes().next() {
-                    if target.kind == K::FieldExpr {
+                    if matches!(target.kind, K::FieldExpr | K::IndexExpr) {
                         self.walk(target);
                     } else if let Some(token) = target.child_tokens().find(|t| t.kind == K::Ident) {
                         self.assigned(token);
@@ -252,15 +276,8 @@ impl Walker<'_> {
         self.release(mark);
     }
 
-    fn native_override(&mut self, node: &Node) {
-        // Only `catch <fn>` inside metadata carries a Flick value expression;
-        // `when` tags and adapter keyword arguments (such as `signal`) are not names.
-        for item in node
-            .nodes()
-            .filter(|n| n.kind == K::ForeignMeta)
-            .flat_map(Node::nodes)
-            .filter(|n| n.kind == K::MetaItem)
-        {
+    fn foreign_meta(&mut self, meta: &Node) {
+        for item in meta.nodes().filter(|n| n.kind == K::MetaItem) {
             if item
                 .child_tokens()
                 .find(|t| t.kind == K::Ident)
@@ -270,6 +287,14 @@ impl Walker<'_> {
                     self.walk(arg);
                 }
             }
+        }
+    }
+
+    fn native_override(&mut self, node: &Node) {
+        // Only `catch <fn>` inside metadata carries a Flick value expression;
+        // `when` tags and adapter keyword arguments (such as `signal`) are not names.
+        for meta in node.nodes().filter(|n| n.kind == K::ForeignMeta) {
+            self.foreign_meta(meta);
         }
     }
 

@@ -167,3 +167,84 @@ fn orelse_completion_ranks_unwrapped_type_and_keeps_record_fields_and_tokens_cle
         "no synthetic binder in semantic tokens"
     );
 }
+
+#[test]
+fn hover_on_index_bracket_shows_option_type_and_instance() {
+    let src = "module App.Main exposing (first)\n\nfirst : List Int -> Option Int\nlet first xs = xs[0]\n";
+    let f = fixture_of(&[("src/App/Main.fl", src)]);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+    let offset = u32::try_from(src.find('[').expect("bracket")).expect("u32");
+    let (markdown, _) = ide.hover(file, offset).expect("hover on `[`");
+    assert!(
+        markdown.contains("Option Int") && markdown.contains("Index (List a)"),
+        "unexpected hover markdown: {markdown}"
+    );
+}
+
+#[test]
+fn grouped_foreign_supports_symbols_hover_and_completion() {
+    let text = r#"module App.Main exposing (check, version)
+
+type error JsErr = JsErr String
+
+from_js : JsValue -> JsErr
+let from_js _ = JsErr "boom"
+
+foreign from "./compiler.ts"
+  catch from_js
+{
+  /// Checks source.
+  check : String ->{Async; JsErr} Int "check"
+    arity 1
+    cancel signal
+  pure version : Unit -> String "getVersion"
+    no catch
+    arity 0
+}
+"#;
+    let f = fixture_of(&[("src/App/Main.fl", text)]);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+
+    let symbols = ide.document_symbols(file);
+    let check_sym = symbols
+        .iter()
+        .find(|s| s.name == "check")
+        .expect("check symbol");
+    let version_sym = symbols
+        .iter()
+        .find(|s| s.name == "version")
+        .expect("version symbol");
+    assert!(
+        check_sym.range.1 < version_sym.range.0,
+        "each entry must have its own range: {check_sym:?} vs {version_sym:?}"
+    );
+
+    let check_off = u32::try_from(text.find("check :").expect("check entry")).expect("u32 offset");
+    let (hover, _) = ide.hover(file, check_off).expect("hover on check entry");
+    assert!(
+        hover.contains("Checks source."),
+        "expected doc comment in hover: {hover}"
+    );
+
+    let header_meta_off =
+        u32::try_from(text.find("catch from_js").expect("header catch")).expect("u32 offset");
+    let header_comp = ide.complete(file, header_meta_off, false);
+    assert!(
+        header_comp.iter().any(|c| c.label == "retention"),
+        "expected foreign metadata completion in block header"
+    );
+    assert!(
+        !header_comp.iter().any(|c| c.label == "no"),
+        "`no` opt-out should not be offered in block header"
+    );
+
+    let entry_no_off =
+        u32::try_from(text.find("no catch").expect("entry no catch") + 3).expect("u32 offset");
+    let no_comp = ide.complete(file, entry_no_off, false);
+    assert!(
+        no_comp.iter().any(|c| c.label == "catch"),
+        "expected `catch` completion after `no `: {no_comp:?}"
+    );
+}

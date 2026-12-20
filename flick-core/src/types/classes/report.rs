@@ -28,6 +28,22 @@ impl Checker<'_> {
                 self.missing_awaitable(operand, input);
                 continue;
             }
+            if matches!(outcome, Outcome::Missing(..) | Outcome::Stuck)
+                && let WantedSite::Index(container, _) = w.site
+                && let Some(args) = args_of(&constraint, Lang::Index)
+                && let Some(input) = args.first()
+            {
+                self.missing_index(container, input);
+                continue;
+            }
+            if matches!(outcome, Outcome::Missing(..) | Outcome::Stuck)
+                && let WantedSite::IndexMut(container) = w.site
+                && let Some(args) = args_of(&constraint, Lang::IndexMut)
+                && let Some(input) = args.first()
+            {
+                self.missing_index_mut(container, input);
+                continue;
+            }
             match outcome {
                 Outcome::Missing(part, reason) => {
                     self.missing(&constraint, &part, reason.as_deref(), w.span);

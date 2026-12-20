@@ -1,7 +1,43 @@
 /// A description of configuration to read, by name, from the current
 /// `ConfigProvider` (the environment of `Host.Environment` by default).
 /// `get` reads it; a missing or malformed value is a `ConfigError`.
-module Config exposing (..)
+module Config exposing (
+  Config,
+  ConfigError(..),
+  ArrayOptions,
+  RecordOptions,
+  get,
+  get_with,
+  parse,
+  map,
+  flat_map,
+  map_effect,
+  or_else,
+  all,
+  with_default,
+  option,
+  schema,
+  fail,
+  succeed,
+  string,
+  non_empty_string,
+  number,
+  finite,
+  int,
+  boolean,
+  port,
+  redacted,
+  duration,
+  byte_size,
+  log_level,
+  url,
+  date,
+  literal,
+  literals,
+  array,
+  record,
+  nested,
+)
 
 import ConfigProvider
 import Duration
@@ -41,9 +77,15 @@ parse : ConfigProvider.ConfigProvider -> Config a ->{; ConfigError} a
 foreign effect parse from "flick:Config" "flickParse"
   arity 2
 
-/// Transforms the value produced when the configuration is loaded.
-map : (a -> b) -> Config a -> Config b
-foreign pure map from "flick:Config" "map"
+map_pure : (a -> b) -> Config a -> Config b
+foreign pure map_pure from "flick:Config" "map"
+  arity 1
+
+@pure_impl map_pure
+/// Transforms the value produced when the configuration is loaded; `f` may be
+/// pure or fail with `ConfigError`.
+map : (a ->{; ConfigError} b) -> Config a -> Config b
+foreign pure map from "flick:Config" "mapEffect"
   arity 1
 
 /// The configuration `f` picks by the value read.
@@ -51,7 +93,7 @@ flat_map : (a -> Config b) -> Config a -> Config b
 foreign pure flat_map from "flick:Config" "flatMap"
   arity 1
 
-/// The value checked or converted by `f`, which may fail with a `ConfigError`.
+/// Deprecated alias for `Config.map`.
 map_effect : (a ->{; ConfigError} b) -> Config a -> Config b
 foreign pure map_effect from "flick:Config" "mapEffect"
   arity 1

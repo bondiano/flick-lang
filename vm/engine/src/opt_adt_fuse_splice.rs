@@ -66,10 +66,10 @@ fn std_adt_combinator(prepared: &Prepared, op: &DirectCallOp) -> Option<StdCombi
         ("Option", "with_default" | "is_some" | "is_none") => {
             Some(StdCombinator::Consumer(AdtFamily::Option))
         }
-        ("Option", "map" | "filter" | "bind") => {
+        ("Option", "map" | "map_pure" | "filter" | "filter_pure" | "bind" | "bind_pure") => {
             Some(StdCombinator::Transformer(AdtFamily::Option))
         }
-        ("Result", "map") => Some(StdCombinator::Transformer(AdtFamily::Result)),
+        ("Result", "map" | "map_pure") => Some(StdCombinator::Transformer(AdtFamily::Result)),
         _ => None,
     }
 }

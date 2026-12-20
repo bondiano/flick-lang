@@ -252,7 +252,7 @@ impl<'d> Gen<'_, 'd> {
             // `List.map f (List.range a b)` -> single-pass `$rt_listMapRange(f, a, b)`
             [f, xs]
                 if matches!(module, "List.Core" | "List")
-                    && name == "map"
+                    && matches!(name, "map" | "map_pure")
                     && list_range_call(xs, self.options.lang).is_some() =>
             {
                 let (from, until, range_piped) = list_range_call(xs, self.options.lang)?;
@@ -261,7 +261,7 @@ impl<'d> Gen<'_, 'd> {
             // `List.fold_left (fun acc i -> ...) init (List.range a b)` -> `$rt_listFoldRange`
             [f, init, xs]
                 if matches!(module, "List.Core" | "List")
-                    && name == "fold_left"
+                    && matches!(name, "fold_left" | "fold_left_pure")
                     && list_range_call(xs, self.options.lang).is_some() =>
             {
                 let (from, until, range_piped) = list_range_call(xs, self.options.lang)?;

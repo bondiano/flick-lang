@@ -383,20 +383,25 @@ impl Lexer<'_> {
                 "rec" | "assert" | "mut" | "lazy" | "catch" | "true" | "false"
             )
         };
+        let next_word = |after: usize| {
+            let rest = self.text[after..].trim_start_matches([' ', '\t']);
+            let end = rest
+                .bytes()
+                .position(|b| !is_ident_byte(b))
+                .unwrap_or(rest.len());
+            &rest[..end]
+        };
         match last {
             "foreign" => {
-                let foreign_preamble = word == "module"
-                    && self.text[self.pos..]
-                        .trim_start_matches([' ', '\t'])
-                        .strip_prefix("inline")
-                        .is_some_and(|rest| {
-                            rest.as_bytes().first().is_none_or(|b| !is_ident_byte(*b))
-                        });
-                !foreign_preamble
+                let foreign_preamble = word == "module" && next_word(self.pos) == "inline";
+                let grouped_from = word == "from" && next_word(self.pos) != "from";
+                !foreign_preamble && !grouped_from
             }
-            "pure" | "sync" | "async" | "effect" | "blocked" => {
+            "pure" | "effect" => {
                 before.next_back() == Some("foreign")
+                    && !(word == "from" && next_word(self.pos) != "from")
             }
+            "sync" | "async" | "blocked" => before.next_back() == Some("foreign"),
             "let" => before.next_back().is_none() && !is_let_excluded(word),
             "rec" | "lazy" => {
                 before.next_back() == Some("let")

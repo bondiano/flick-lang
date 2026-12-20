@@ -12,7 +12,7 @@ pub(in super::super) fn hash_set_json(b: &ExprBuilder) -> Expr {
         b.block(
             [b.let_("w", witness_from_dict(b, "hdict"))],
             b.app3(
-                b.global("Codec", "transform"),
+                b.global("Codec", "transform_pure"),
                 b.app(b.global("HashSet", "from_list"), b.loc("w")),
                 b.global("HashSet", "to_list"),
                 b.app(b.global("Codec", "list"), b.loc("item")),
@@ -63,7 +63,7 @@ pub(in super::super) fn hash_map_json(b: &ExprBuilder) -> Expr {
                 b.let_("pair_c", pair_c),
             ],
             b.app3(
-                b.global("Codec", "transform"),
+                b.global("Codec", "transform_pure"),
                 b.app(b.global("HashMap", "from_list"), b.loc("w")),
                 b.global("HashMap", "to_list"),
                 b.app(b.global("Codec", "list"), b.loc("pair_c")),

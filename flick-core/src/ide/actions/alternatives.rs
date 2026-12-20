@@ -249,7 +249,7 @@ impl Ide<'_> {
         while top > 0
             && matches!(
                 path[top - 1].kind,
-                K::BinExpr | K::AppExpr | K::FieldExpr | K::PrefixExpr
+                K::BinExpr | K::AppExpr | K::FieldExpr | K::IndexExpr | K::PrefixExpr
             )
         {
             top -= 1;
@@ -358,7 +358,7 @@ fn stage(parts: &[&Node], name: &str, text: &str, steps: &mut Vec<String>) -> bo
     let atom = |n: &Node| {
         matches!(
             n.kind,
-            K::NameExpr | K::Literal | K::FieldExpr | K::AccessorExpr
+            K::NameExpr | K::Literal | K::FieldExpr | K::IndexExpr | K::AccessorExpr
         ) && !n
             .text(text)
             .split(|c: char| !(c.is_alphanumeric() || c == '_'))

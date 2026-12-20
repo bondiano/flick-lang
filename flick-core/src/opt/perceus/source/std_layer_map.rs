@@ -212,7 +212,7 @@ fn lm_from_record_template(b: &ExprBuilder) -> Expr {
     let pre_keys = b.if_(
         b.field(b.loc("opts"), "preload"),
         b.some(b.app2(
-            b.global("List", "map"),
+            b.global("List", "map_pure"),
             b.lam(
                 &["p"],
                 b.match_(
@@ -251,7 +251,7 @@ fn lm_invalidate_template(b: &ExprBuilder) -> Expr {
                     vec![b.rset(
                         b.loc("ents"),
                         b.app2(
-                            b.global("List.Core", "filter"),
+                            b.global("List.Core", "filter_pure"),
                             b.lam(
                                 &["p"],
                                 b.match_(

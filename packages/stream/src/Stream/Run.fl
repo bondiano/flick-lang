@@ -1,7 +1,25 @@
 /// Running a stream: each `run_*` call runs it once in the current task,
 /// with the services of its row. A callback a run calls may hold scoped
 /// values (`^c`), since nothing keeps it past the call.
-module Stream.Run exposing (..)
+module Stream.Run exposing (
+  run_collect,
+  run_count,
+  run_sum,
+  run_drain,
+  run_head,
+  run_last,
+  run_fold,
+  run_fold_effect,
+  run_for_each,
+  run_for_each_while,
+  run_for_each_chunk,
+  mk_string,
+  mk_bytes,
+  run_into_pubsub,
+  run_into_queue,
+  to_pubsub,
+  to_queue,
+)
 
 import PubSub
 import Queue
@@ -38,13 +56,19 @@ run_last : (Stream r e a)^c ->{r; e} Option a
 foreign effect run_last from "flick:Stream" "runLast"
   retention call
 
-/// The elements folded by `f` from `initial`.
-run_fold : z -> (z -> a -> z)^c -> ((Stream r e a)^c ->{r; e} z)^c
-foreign effect run_fold from "flick:Stream" "flickRunFold"
+run_fold_pure : z -> (z -> a -> z)^c -> ((Stream r e a)^c ->{r; e} z)^c
+foreign effect run_fold_pure from "flick:Stream" "flickRunFold"
   arity 2
   retention call
 
-/// `run_fold` with a task as the step.
+@pure_impl run_fold_pure
+/// The elements folded by `f` from `initial`.
+run_fold : z -> (z -> a ->{r2; e2} z)^c -> ((Stream r e a)^c ->{r + r2; e + e2} z)^c
+foreign effect run_fold from "flick:Stream" "flickRunFoldEffect"
+  arity 2
+  retention call
+
+/// Deprecated alias for `Stream.run_fold`.
 run_fold_effect : z -> (z -> a ->{r2; e2} z)^c -> ((Stream r e a)^c ->{r + r2; e + e2} z)^c
 foreign effect run_fold_effect from "flick:Stream" "flickRunFoldEffect"
   arity 2

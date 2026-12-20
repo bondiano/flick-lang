@@ -9,7 +9,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 
 /// Expressions that need no parentheses wherever they go.
-const ATOMIC: [K; 8] = [
+const ATOMIC: [K; 9] = [
     K::Literal,
     K::NameExpr,
     K::ParenExpr,
@@ -18,14 +18,16 @@ const ATOMIC: [K; 8] = [
     K::ListExpr,
     K::RecordExpr,
     K::FieldExpr,
+    K::IndexExpr,
 ];
 
 /// Expressions worth a name of their own.
-const EXTRACTABLE: [K; 6] = [
+const EXTRACTABLE: [K; 7] = [
     K::AppExpr,
     K::BinExpr,
     K::PrefixExpr,
     K::FieldExpr,
+    K::IndexExpr,
     K::TupleExpr,
     K::ListExpr,
 ];

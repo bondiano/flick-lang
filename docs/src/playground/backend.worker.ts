@@ -19,6 +19,12 @@ const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
 export type BackendWorkerRequest =
   | {
+      readonly action: "attach_port";
+      readonly id: number;
+      readonly pinUrl?: string;
+      readonly wasmUrl?: string;
+    }
+  | {
       readonly action: "configure";
       readonly id: number;
       readonly pinUrl: string;
@@ -88,16 +94,21 @@ let loaded: Promise<BackendComponent> | undefined;
 let pinAssetUrl: string | URL = new URL("./wasm/backend.json", import.meta.url);
 let wasmAssetUrl: string | URL = new URL("./wasm/component.wasm", import.meta.url);
 
+const assetStatusDetail = (label: string, status: number): string =>
+  status === 404
+    ? `Failed to fetch ${label} (HTTP 404: the site was updated while this tab was open; reload the page to continue)`
+    : `Failed to fetch ${label} (HTTP ${status})`;
+
 const loadComponent = async (): Promise<BackendComponent> => {
   const [pinResponse, wasmResponse] = await Promise.all([
     fetch(pinAssetUrl),
     fetch(wasmAssetUrl),
   ]);
   if (!pinResponse.ok) {
-    throw new Error(`Failed to fetch backend pin (${pinResponse.status})`);
+    throw new Error(assetStatusDetail("backend pin", pinResponse.status));
   }
   if (!wasmResponse.ok) {
-    throw new Error(`Failed to fetch backend component (${wasmResponse.status})`);
+    throw new Error(assetStatusDetail("backend component", wasmResponse.status));
   }
   const pin = (await pinResponse.json()) as BackendPin;
   const bytes = new Uint8Array(await wasmResponse.arrayBuffer());
@@ -122,8 +133,35 @@ const sliceBlob = (blob: ArrayBuffer, range: readonly [number, number], label: s
   return new Uint8Array(blob, start, len);
 };
 
-onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
-  const message = event.data;
+type Responder = (reply: BackendWorkerReply, transfer?: Array<Transferable>) => void;
+
+const selfRespond: Responder = (reply, transfer) => {
+  if (transfer !== undefined) postMessage(reply, { transfer });
+  else postMessage(reply);
+};
+
+let activeRespond: Responder = selfRespond;
+
+const reportFatal = (error: unknown): void => {
+  const message = error instanceof Error ? error.message : String(error);
+  try {
+    activeRespond({ id: 0, error: message || "Backend component worker failed" });
+  } catch {
+    // channel already closed
+  }
+};
+
+self.addEventListener("error", (event: ErrorEvent) => {
+  const message = event.error instanceof Error ? event.error.message : event.message;
+  if (message) reportFatal(message);
+});
+
+self.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => {
+  reportFatal(event.reason);
+});
+
+const handleMessage = async (message: BackendWorkerRequest, respond: Responder): Promise<void> => {
+  if (message.action === "attach_port") return;
   if (message.action === "configure") {
     pinAssetUrl = message.pinUrl;
     wasmAssetUrl = message.wasmUrl;
@@ -155,25 +193,25 @@ onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
       };
       const emitted = await backend.emitPhrase(phraseRequest);
       if (!emitted.ok) {
-        postMessage({
+        respond({
           id: message.id,
           payload: {
             status: "err",
             descriptor: backend.descriptor,
             diagnostics: emitted.diagnostics,
           },
-        } satisfies BackendWorkerReply);
+        });
         return;
       }
       if (emitted.value.diagnostics.some((d) => d.severity === "Error")) {
-        postMessage({
+        respond({
           id: message.id,
           payload: {
             status: "err",
             descriptor: backend.descriptor,
             diagnostics: emitted.value.diagnostics,
           },
-        } satisfies BackendWorkerReply);
+        });
         return;
       }
       let code = "";
@@ -188,16 +226,16 @@ onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
         }
       }
       if (!foundEntry) {
-        postMessage({
+        respond({
           id: message.id,
           payload: {
             status: "transport_error",
             message: `Phrase output entry artifact \`${emitted.value.entry_artifact}\` missing`,
           },
-        } satisfies BackendWorkerReply);
+        });
         return;
       }
-      postMessage({
+      respond({
         id: message.id,
         payload: {
           status: "phrase_ok",
@@ -210,7 +248,7 @@ onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
             builtins,
           },
         },
-      } satisfies BackendWorkerReply);
+      });
       return;
     }
 
@@ -225,26 +263,26 @@ onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
       }
       const checked = await backend.checkTarget(request, inputs);
       if (!checked.ok) {
-        postMessage({
+        respond({
           id: message.id,
           payload: {
             status: "err",
             descriptor: backend.descriptor,
             diagnostics: checked.diagnostics,
           },
-        } satisfies BackendWorkerReply);
+        });
         return;
       }
       const generated = await backend.generate(request, inputs);
       if (!generated.ok) {
-        postMessage({
+        respond({
           id: message.id,
           payload: {
             status: "err",
             descriptor: backend.descriptor,
             diagnostics: generated.diagnostics,
           },
-        } satisfies BackendWorkerReply);
+        });
         return;
       }
       const artifacts = generated.value.artifacts;
@@ -258,7 +296,7 @@ onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
           bytes: [],
         })),
       };
-      postMessage({
+      respond({
         id: message.id,
         payload: {
           status: "ok",
@@ -266,7 +304,7 @@ onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
           result: wireResult,
           artifact_bytes_b64: artifactBytes,
         },
-      } satisfies BackendWorkerReply);
+      });
       return;
     }
 
@@ -280,26 +318,26 @@ onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
     }
     const checked = await backend.checkTarget(request, inputs);
     if (!checked.ok) {
-      postMessage({
+      respond({
         id: message.id,
         payload: {
           status: "err",
           descriptor: backend.descriptor,
           diagnostics: checked.diagnostics,
         },
-      } satisfies BackendWorkerReply);
+      });
       return;
     }
     const generated = await backend.generate(request, inputs);
     if (!generated.ok) {
-      postMessage({
+      respond({
         id: message.id,
         payload: {
           status: "err",
           descriptor: backend.descriptor,
           diagnostics: generated.diagnostics,
         },
-      } satisfies BackendWorkerReply);
+      });
       return;
     }
     const artifacts = generated.value.artifacts;
@@ -323,7 +361,7 @@ onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
         bytes: [],
       })),
     };
-    postMessage(
+    respond(
       {
         id: message.id,
         payload: {
@@ -333,20 +371,48 @@ onmessage = async (event: MessageEvent<BackendWorkerRequest>) => {
           artifact_ranges: artifactRanges,
         },
         blob: outBlob.buffer,
-      } satisfies BackendWorkerReply,
-      { transfer: [outBlob.buffer] },
+      },
+      [outBlob.buffer],
     );
   } catch (error) {
-    postMessage({
+    respond({
       id: message.id,
       payload: {
         status: "transport_error",
         message: error instanceof Error ? error.message : String(error),
       },
-    } satisfies BackendWorkerReply);
+    });
   }
 };
 
+onmessage = (event: MessageEvent<BackendWorkerRequest>) => {
+  const message = event.data;
+  if (message.action === "attach_port") {
+    if (message.pinUrl !== undefined && message.wasmUrl !== undefined) {
+      pinAssetUrl = message.pinUrl;
+      wasmAssetUrl = message.wasmUrl;
+      loaded = undefined;
+    }
+    const port = event.ports[0];
+    if (port === undefined) return;
+    const portRespond: Responder = (reply, transfer) => {
+      if (transfer !== undefined) port.postMessage(reply, transfer);
+      else port.postMessage(reply);
+    };
+    activeRespond = portRespond;
+    port.onmessage = (portEvent: MessageEvent<BackendWorkerRequest>) => {
+      void handleMessage(portEvent.data, portRespond);
+    };
+    port.onmessageerror = () => {
+      portRespond({ id: 0, error: "The backend worker received an unreadable message" });
+    };
+    port.start();
+    return;
+  }
+  activeRespond = selfRespond;
+  void handleMessage(message, selfRespond);
+};
+
 onmessageerror = () => {
-  postMessage({ id: 0, error: "The backend worker received an unreadable message" } satisfies BackendWorkerReply);
+  activeRespond({ id: 0, error: "The backend worker received an unreadable message" });
 };

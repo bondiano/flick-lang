@@ -10,7 +10,8 @@ qualified module API (`List.map`, `Chunk.get`, `HashMap.get`, `HashSet.member`,
   cover compatible mapping (`Functor`), left folding (`Foldable`), sequential
   effectful traversal (`Traversable`), applicative/monadic sequencing
   (`Applicative`, `Monad`, `Alternative`), closed `for` iteration
-  (`Iterable`), and associative combination (`Semigroup`, `Monoid`).
+  (`Iterable`), tight indexing (`Index`, `IndexMut`), and associative
+  combination (`Semigroup`, `Monoid`).
 - **The `std` module `Collections`** defines five small capability classes shared
   by at least two collections under the same laws: `ToSeq`, `Sized`, `Indexed`,
   `Keyed`, and `Member`.
@@ -32,6 +33,8 @@ Prelude (over f : Type -> Type and values a : Type)
           └── Alternative f
   Foldable f
   Iterable f           (closed: List, Seq — powers native `for`)
+  Index c k r v | c -> k r v
+    └── IndexMut c k r e v | c -> k r e v
   Semigroup a => Monoid a
 
 Collections (core module, open capability classes over c : Type)
@@ -188,6 +191,33 @@ Laws:
   `combine empty x == x`, and `combine x empty == x` (stated as `law` members
   in `Prelude`).
 
+### `Prelude.Index c k (r : ServiceRow) v | c -> k r v` and `IndexMut`
+
+Tight indexing `c[k]` resolves through `Index` and returns `Option v` in
+service row `r` (`none` for immutable collections, `{mut s}` for
+`Local.Array.Array s a`). The functional dependency `c -> k r v` determines
+key, service row, and element type from the container alone, preventing
+ambiguity between positional and keyed collections under coherence
+(`FLICK-C003`/`FLICK-C004`).
+
+| Class / Member | Signature | Meaning |
+| - | - | - |
+| `Index.index_get` | `c -> k ->{r} Option v` | total read for `c[k]`, returning `None` when absent or out of bounds |
+| `IndexMut.index_set` | `c -> k -> v ->{r; e} Unit` | checked write for `c[k] = v` |
+| `IndexMut.index_read_slot` | `c -> k ->{r; e} v` | checked slot read used by compound updates `c[k] op= v` |
+
+Shipped instances:
+
+- `Index` (`r = none`): `List a` (`Int -> a`), `NonEmpty a` (`Int -> a`),
+  `Chunk a` (`Int -> a`), `NonEmptyChunk a` (`Int -> a`), `Bytes`
+  (`Int -> Int`), `HashMap w k v` (`k -> v`), `Ord k => OrderedMap k v`
+  (`k -> v`), `Trie v` (`String -> v`).
+- `Index` (`r = {mut s}`) and `IndexMut` (`r = {mut s}`, `e = {IndexError}`):
+  `Local.Array.Array s a` (`Int -> a`).
+
+`List` and `Local.Array` lower through direct fast paths without dynamic
+dictionary dispatch on concrete types.
+
 ## Class-to-instance matrix
 
 Shipped collections are implemented in `core` and `std`.
@@ -244,13 +274,17 @@ tests and debugging.
 
 ### Effects, short-circuiting, and captures
 
-- Pure operations (`to_seq`, `first`, `size`, `is_empty`, `at`, `last`,
-  `lookup`, `has_key`, `member`, `map`, `fold`, `combine`, `empty`) are pure
-  and allocate no fibers.
-- Effectful traversals (`Traversable.traverse`, `Collections.each_effect`,
-  `Collections.fold_effect`) run sequentially in traversal order, preserve
-  both service and error rows `{r; e}`, and short-circuit immediately on the
-  first typed failure without visiting later elements.
+- Pure class operations (`to_seq`, `first`, `size`, `is_empty`, `at`, `last`,
+  `lookup`, `has_key`, `member`, `Functor.map`, `Foldable.fold`, `combine`,
+  `empty`) remain pure and allocate no fibers; `Traversable.traverse` sequences
+  effectful steps across any traversable container.
+- Concrete collection traversals (`List.map`, `List.filter`, `List.filter_map`,
+  `List.flat_map`, `List.fold_left`, `List.each`, `Seq.fold`, `Seq.each`,
+  `Collections.fold`, `Collections.each`, `Chunk.each`) accept both pure and
+  effectful callbacks: pure calls dispatch directly to their `@pure_impl`
+  helpers with zero runtime overhead, while effectful calls run sequentially in
+  traversal order, preserve `{r; e}`, and short-circuit immediately on the
+  first typed failure. Deprecated `*_effect` aliases remain for migration.
 - Search helpers (`Collections.find`, `Collections.any`, `Collections.all`,
   `Collections.all_in`, and default `Member.member`) short-circuit at the
   first deciding element and work on lazy prefixes.
@@ -263,7 +297,8 @@ tests and debugging.
 `Collections` provides generic consumers constrained only by the minimal
 capabilities they need:
 
-- `ToSeq`: `take`, `find`, `any`, `all`, `each_effect`, `fold_effect`
+- `ToSeq`: `take`, `find`, `any`, `all`, `each`, `fold` (with deprecated
+  `each_effect`, `fold_effect` aliases)
 - `(Sized, ToSeq)`: `to_list`, `count`
 - `Keyed`: `lookup_or`, `lookup_all` (with `ToSeq` over keys)
 - `(ToSeq, Member)`: `filter_members`, `all_in`

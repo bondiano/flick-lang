@@ -4,6 +4,9 @@ module TxSubscriptionRef exposing (..)
 import Tx
 import TxPubSub
 
+// Shared by its tasks: its storage changes only in STM transactions, which Go
+// commits under the transaction lock, and JS and the VM run on one thread.
+@capability Share when Share a
 /// A transactional cell of `a` with subscribers.
 type TxSubscriptionRef a
 

@@ -329,6 +329,9 @@ with what the keyword does:
 | `orelse` | `option orelse fallback : String`: the unwrapped result type, lazy evaluation note, and explicit grouping when chained or mixed with `\|>` or `<\|` |
 
 Other keywords show nothing on hover; the names around them show their types.
+Hovering on the brackets of tight indexing (`xs[i]`, `arr[i] = v`) shows the
+result or slot type (`Option v` for reads) and the resolved `Index` or
+`IndexMut` instance.
 
 ## Operator table
 
@@ -351,7 +354,7 @@ There are no user-defined operators. From weakest to strongest:
 | 9 | prefix `-`, `not`, `await`, `ignore`, `echo` | — |
 | 9½ | `>>`, `<<` | `>>` left, `<<` right; they do not mix: `f >> g << h` is an error |
 | 10 | function application `f x y` | left |
-| 11 | `.field`, `.?field`, `Module.name`, postfix `?`; an accessor `.a.b` or `.a.?b` is one atom | left |
+| 11 | `.field`, `.?field`, tight `[index]`, `Module.name`, postfix `?`; an accessor `.a.b` or `.a.?b` is one atom | left |
 
 `-x ** 2` is `-(x ** 2)`; `-a * b` is `(-a) * b`; `await f x` is
 `await (f x)`; `0..n - 1` is `0..(n - 1)`, and `i < 0..n` compares with the range.
@@ -518,11 +521,13 @@ class_members = block of: signature | let | type_decl | law
 law         = "law" name { atom_pattern | premise } "where" goal
 contract    = block of: "require" expr | "ensure" expr   // one entry inline
 foreign     = "foreign" [mode] name "from" ("global" String | "inline" String | String String) [metadata]
+            | "foreign" [mode] "from" ("global" String | String) [metadata] "{" { foreign_entry } "}"
             | "foreign" "module" "inline" String
             | "foreign" "blocked" name String
+foreign_entry = { attribute } [mode] name ":" type [String] [metadata]
 native      = "@native" (String | "global" String | "inline" String | String String) "when" when_cond [metadata]
 mode        = "pure" | "effect"
-metadata    = indented lines: meta_name { atom | "mut" }
+metadata    = indented lines: (meta_name | "no" meta_name) { atom | "mut" }
 proof       = "proof" name { atom_pattern | premise } "where" goal "=" block
 premise     = "(" name ":" goal ")"
 goal        = "same_type" atom atom | "lawful" type ["from" expr] | expr
@@ -639,7 +644,8 @@ rec {
 ## Attributes
 
 An attribute is `@name` or namespaced `@ns.name`, optionally followed by word,
-string, or numeric arguments (including negative numbers such as `-1`), before
+string, or numeric arguments (including negative numbers such as `-1`), which
+commas may separate, before
 a declaration, a member, a constructor variant, or a record type field. It is
 metadata for the compiler, active backend, or an active plugin, not a resolved
 name: plugins declare their accepted custom attributes and allowed targets via
@@ -659,6 +665,8 @@ type Gauge = Gauge Float
 | `@export "name"` | a top-level `let` function | exports the function to host callers under `"name"`; validated by the target backend | [host exports and libraries](../codegen/#host-exports-and-libraries) |
 | `@inline`, `@inline always`, `@inline never` | the signature or `let` of a top-level function | a hint for the release optimizer, one per function | [inline hints](#inline-hints) |
 | `@stores` | a type without constructors or a body, or a native type | its values keep the functions they are given | [qualifiers](../regions/#qualifiers) |
+| `@capability Class`, `@capability Class when Class a, …` | a type without constructors or a body, or a native type | it has a storage capability, `Send`, `Share` or `DeepImmutable`, when each listed parameter has the class listed with it | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
+| `@reviewed "pkg@1.2.0 sha256:…"` | a type with `@capability` claims | the package and version whose representation someone reviewed for the claims; needed outside the built-in modules | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
 | `@label` | a type | its top-level values carry their names where the program runs; the kind, `@label atom`, says which builds keep them | [observability](../observability/#ui-actions-and-atom-writes) |
 | `@cell`, `@maker`, `@owner` | a type; a value; a service | each value of the type holds one value; the value makes an atom, an action or a view; the service's handler owns what is made under it | [checks of calls](../plugins/#checks-of-calls) |
 | `@lang`, `@sync` | a declaration; a service | built-in modules only: a lang item the compiler knows by its role; a service whose operations run at once | [direct calls](../../spec/01-direct-calls/) |
@@ -905,7 +913,7 @@ region in its signature.
 ```text
 block       = statement { line break statement }
 statement   = "let" pattern "=" block "else" block
-            | "let" ["lazy"] ["mut"] … | signature | (name | expr "." name) assign_op block
+            | "let" ["lazy"] ["mut"] … | signature | (name | expr "." name | expr "[" expr "]") assign_op block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
@@ -926,7 +934,7 @@ handler_arm = arm | "|" "return" or_pattern "->" block
             // an operation's arm is `| E.op p… -> …`, a pattern whose path ends in a name
 application = postfix { argument }
 argument    = "_" | postfix                     // at most one `_` per application
-postfix     = atom { step | "?" }               // no space before either
+postfix     = atom { step | "[" expr "]" | "?" } // no space before any of them
 step        = "." name | ".?" name              // no space inside
 atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | accessor
@@ -1141,6 +1149,42 @@ as in `(.?address.?city)`, change nothing inside it. `value?.field` is the
 postfix `?` followed by a plain field, so a `None` returns from the function;
 `value.?field` returns from nothing and is an `Option`. A `?` after a path
 applies to its result: `value.?field?` is `(value.?field)?`.
+
+An adjacent `[expr]` with no intervening space indexes a collection through the
+`Prelude` class `Index c k r v` and always returns `Option v` without hidden
+out-of-bounds defects: `xs[0]`, `config["port"] orelse 8080`, `users[0]?.name`,
+`users[0].?name`, `matrix[i]?[j]`, `state.items[k]`, `List.map (_[0]) rows`.
+Keeping a space before `[` preserves function application to a list literal:
+`f [1, 2]` calls `f` on `[1, 2]`, and `flick fmt` keeps `xs[i]` tight and
+`f [1, 2]` spaced.
+
+On mutable indexed containers implementing `IndexMut c k r e v` (such as
+`Local.Array.Array s a` inside `mut s { … }`), `arr[i] = v` and compound
+updates `arr[i] op= v` perform checked in-place writes in `{r; e}` (failing
+with `Local.Array.IndexError` when `i` is out of bounds and leaving the array
+unchanged). Compound updates evaluate receiver, index, and right-hand side once
+left to right. Writing through an immutable container such as `List` or
+`HashMap` fails with `FLICK-T069`; writing outside the required `{mut s}`
+region fails with `FLICK-E001`.
+
+```flick
+import HashMap
+import Local.Array as Array
+
+first_item : List Int -> Option Int
+let first_item xs = xs[0]
+
+port_or_default : HashMap.HashMap w String Int -> Int
+let port_or_default cfg = cfg["port"] orelse 8080
+
+bump_first : List Int -> List Int
+let bump_first xs =
+  mut {
+    let arr = Array.from_list xs
+    ignore (result { arr[0] += 1 })
+    Array.to_list arr
+  }
+```
 
 ```flick
 type alias Address = { city : Option String }

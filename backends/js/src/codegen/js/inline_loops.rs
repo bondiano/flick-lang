@@ -30,10 +30,14 @@ impl<'d> Gen<'_, 'd> {
         }
         if matches!(module, "List.Core" | "List") {
             return match (name, args) {
-                ("map", [f, xs]) => self.emit_inline_list_map(f, xs, piped),
-                ("fold_left", [f, init, xs]) => self.emit_inline_list_fold(f, init, xs, piped),
-                ("filter", [p, xs]) => self.emit_inline_list_filter(p, xs),
-                ("filter_map", [f, xs]) => self.emit_inline_list_filter_map(f, xs),
+                ("map" | "map_pure", [f, xs]) => self.emit_inline_list_map(f, xs, piped),
+                ("fold_left" | "fold_left_pure", [f, init, xs]) => {
+                    self.emit_inline_list_fold(f, init, xs, piped)
+                }
+                ("filter" | "filter_pure", [p, xs]) => self.emit_inline_list_filter(p, xs),
+                ("filter_map" | "filter_map_pure", [f, xs]) => {
+                    self.emit_inline_list_filter_map(f, xs)
+                }
                 ("any", [p, xs]) => self.emit_inline_list_any(p, xs),
                 ("all", [p, xs]) => self.emit_inline_list_all(p, xs),
                 ("find", [p, xs]) => self.emit_inline_list_find(p, xs),

@@ -50,6 +50,10 @@ import BigInt
 import Float
 import List
 
+// Immutable on every target: Go never mutates its big.Int after construction,
+// JS keeps Effect's BigDecimal, the VM a heap value. The covering body, a
+// BigInt and a scale, derives the same.
+@capability DeepImmutable
 /// An exact decimal.
 type BigDecimal = Decimal BigInt Float
   @native when js || go || vm

@@ -165,7 +165,7 @@ fn enqueue_waiter_expr(b: &ExprBuilder) -> Expr {
 fn remove_waiter_expr(b: &ExprBuilder) -> Expr {
     // Removes waiter with id `nid` from `r`'s queues if still waiting.
     let filter_ws = b.app2(
-        b.global("List.Core", "filter"),
+        b.global("List.Core", "filter_pure"),
         b.lam(
             &["w"],
             b.match_(

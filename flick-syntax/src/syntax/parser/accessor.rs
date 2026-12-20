@@ -60,7 +60,7 @@ pub(super) fn accessor(p: &mut Parser) -> K {
     }
 }
 
-/// `lhs` followed by `.field` and `.?field` accesses and `?`, written
+/// `lhs` followed by `.field`, `.?field`, `[index]` accesses and `?`, written
 /// without spaces.
 pub(super) fn accesses(p: &mut Parser, mut lhs: Done) -> Option<Done> {
     loop {
@@ -76,6 +76,12 @@ pub(super) fn accesses(p: &mut Parser, mut lhs: Done) -> Option<Done> {
                 p.expect(K::Ident);
             }
             lhs = p.complete(m, K::FieldExpr);
+        } else if p.at(K::LBracket) && p.adjacent() {
+            let m = p.precede(lhs);
+            p.bump();
+            super::expr::expr(p);
+            p.expect(K::RBracket);
+            lhs = p.complete(m, K::IndexExpr);
         } else if p.at(K::Question) && p.adjacent() {
             let m = p.precede(lhs);
             p.bump();

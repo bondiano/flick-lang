@@ -166,10 +166,10 @@ theorem Seq.to_list :
       (.arrow (.tapp (.tapp (.adt "Prelude.Seq") (.caps (fun x => x = .v 1))) (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tvar 0)) Caps.none) := by
   elide_eq
 
-/-- `Seq.fold : forall b a c d. (b -> a -> b)^c -> b -> ((Seq a)^d -> b)^c` -/
+/-- `Seq.fold : forall b r e a c d. (b -> (a ->{r; e} b)^c)^c -> b -> ((Seq a)^d ->{r; e} b)^c` -/
 theorem Seq.fold :
-    Ty.Reads (Ty.elide (fun x => x = .v 2 ∨ x = .v 3) (.arrow (.arrow (.tvar 0) .pure (.arrow (.tvar 1) .pure (.tvar 0) Caps.none) (fun x => x = .v 2)) .pure (.arrow (.tvar 0) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Seq") (.caps (fun x => x = .v 3))) (.tvar 1)) .pure (.tvar 0) (fun x => x = .v 2)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 0) .pure (.arrow (.tvar 1) .pure (.tvar 0) Caps.none) (fun x => x = .v 2)) .pure (.arrow (.tvar 0) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Seq") (.caps (fun x => x = .v 3))) (.tvar 1)) .pure (.tvar 0) (fun x => x = .v 2)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 4 ∨ x = .v 5) (.arrow (.arrow (.tvar 0) .pure (.arrow (.tvar 3) (.rt (.tvar 1) (.tvar 2)) (.tvar 0) (fun x => x = .v 4)) (fun x => x = .v 4)) .pure (.arrow (.tvar 0) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Seq") (.caps (fun x => x = .v 5))) (.tvar 3)) (.rt (.tvar 1) (.tvar 2)) (.tvar 0) (fun x => x = .v 4)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 0) .pure (.arrow (.tvar 3) (.rt (.tvar 1) (.tvar 2)) (.tvar 0) (fun x => x = .v 4)) (fun x => x = .v 4)) .pure (.arrow (.tvar 0) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Seq") (.caps (fun x => x = .v 5))) (.tvar 3)) (.rt (.run (.tvar 1) (.caps (fun x => x = .v 4 ∨ x = .v 5))) (.tvar 2)) (.tvar 0) (fun x => x = .v 4)) Caps.none) Caps.none) := by
   elide_eq
 
 /-- `Seq.any : forall a c d. (a -> Bool)^c -> (Seq a)^d -> Bool` -/
@@ -196,6 +196,12 @@ theorem Seq.first :
       (.arrow (.tapp (.tapp (.adt "Prelude.Seq") (.caps (fun x => x = .v 1))) (.tvar 0)) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none) := by
   elide_eq
 
+/-- `Seq.each : forall r e a c d. (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit` -/
+theorem Seq.each :
+    Ty.Reads (Ty.elide (fun x => x = .v 3 ∨ x = .v 4) (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.base .unit) (fun x => x = .v 3)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Seq") (.caps (fun x => x = .v 4))) (.tvar 2)) (.rt (.tvar 0) (.tvar 1)) (.base .unit) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.base .unit) (fun x => x = .v 3)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Seq") (.caps (fun x => x = .v 4))) (.tvar 2)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 3 ∨ x = .v 4))) (.tvar 1)) (.base .unit) Caps.none) Caps.none) := by
+  elide_eq
+
 /-- `Seq.each_effect : forall r e a c d. (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit` -/
 theorem Seq.each_effect :
     Ty.Reads (Ty.elide (fun x => x = .v 3 ∨ x = .v 4) (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.base .unit) (fun x => x = .v 3)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Seq") (.caps (fun x => x = .v 4))) (.tvar 2)) (.rt (.tvar 0) (.tvar 1)) (.base .unit) Caps.none) Caps.none) Caps.none)
@@ -220,16 +226,10 @@ theorem Seq.singleton :
       (.arrow (.tvar 0) .pure (.tapp (.adt "Prelude.Seq") (.tvar 0)) Caps.none) := by
   elide_eq
 
-/-- `Option.map : forall c d (linear a) (linear b). (forall v. a^v -> b)^c -> (Option a)^d -> (Option b)^c` -/
-theorem Option.map :
-    Ty.Reads (Ty.elide (fun x => x = .v 0 ∨ x = .v 1) (.arrow (.arrow (.tvar 2) .pure (.tvar 3) (fun x => x = .v 0)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 2)) .pure (.tapp (.adt "Prelude.Option") (.tvar 3)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 2) .pure (.tvar 3) (fun x => x = .v 0)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 2)) .pure (.tapp (.adt "Prelude.Option") (.tvar 3)) Caps.none) Caps.none) := by
-  elide_eq
-
-/-- `Option.bind : forall c (linear a) (linear b). (a -> Option b)^c -> Option a -> Option b` -/
+/-- `Option.bind : forall r e c (linear a) (linear b). (a ->{r; e} Option b)^c -> Option a ->{r; e} Option b` -/
 theorem Option.bind :
-    Ty.Reads (Ty.elide (fun x => x = .v 0) (.arrow (.arrow (.tvar 1) .pure (.tapp (.adt "Prelude.Option") (.tvar 2)) (fun x => x = .v 0)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 1)) .pure (.tapp (.adt "Prelude.Option") (.tvar 2)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 1) .pure (.tapp (.adt "Prelude.Option") (.tvar 2)) (fun x => x = .v 0)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 1)) .pure (.tapp (.adt "Prelude.Option") (.tvar 2)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 4)) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 3)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 4)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 4)) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 3)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 2))) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 4)) Caps.none) Caps.none) := by
   elide_eq
 
 /-- `Option.with_default : forall (affine a). a -> Option a -> a` -/
@@ -310,22 +310,22 @@ theorem Option.contains :
       (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tvar 0) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.base .bool) Caps.none) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `Option.exists : forall a c. (a -> Bool)^c -> Option a -> Bool` -/
+/-- `Option.exists : forall r e a c. (a ->{r; e} Bool)^c -> Option a ->{r; e} Bool` -/
 theorem Option.exists :
-    Ty.Reads (Ty.elide (fun x => x = .v 1) (.arrow (.arrow (.tvar 0) .pure (.base .bool) (fun x => x = .v 1)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.base .bool) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 0) .pure (.base .bool) (fun x => x = .v 1)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.base .bool) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 3) (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.base .bool) (fun x => x = .v 3)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 2)) (.rt (.tvar 0) (.tvar 1)) (.base .bool) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.base .bool) (fun x => x = .v 3)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 2)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 3))) (.tvar 1)) (.base .bool) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `Option.filter : forall a c. (a -> Bool)^c -> Option a -> Option a` -/
+/-- `Option.filter : forall r e a c. (a ->{r; e} Bool)^c -> Option a ->{r; e} Option a` -/
 theorem Option.filter :
-    Ty.Reads (Ty.elide (fun x => x = .v 1) (.arrow (.arrow (.tvar 0) .pure (.base .bool) (fun x => x = .v 1)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 0) .pure (.base .bool) (fun x => x = .v 1)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 3) (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.base .bool) (fun x => x = .v 3)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 2)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 2)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.base .bool) (fun x => x = .v 3)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 2)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 3))) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 2)) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `Option.filter_map : forall a e b c. (a -> Result e b)^c -> Option a -> Option b` -/
+/-- `Option.filter_map : forall r err a e b c. (a ->{r; err} Result e b)^c -> Option a ->{r; err} Option b` -/
 theorem Option.filter_map :
-    Ty.Reads (Ty.elide (fun x => x = .v 3) (.arrow (.arrow (.tvar 0) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 2)) (fun x => x = .v 3)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.tapp (.adt "Prelude.Option") (.tvar 2)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 0) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 2)) (fun x => x = .v 3)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.tapp (.adt "Prelude.Option") (.tvar 2)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 5) (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 4)) (fun x => x = .v 5)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 2)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 4)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 4)) (fun x => x = .v 5)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 2)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 5))) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 4)) Caps.none) Caps.none) := by
   elide_eq
 
 /-- `Option.first_some_of : forall a. List (Option a) -> Option a` -/
@@ -352,10 +352,10 @@ theorem Option.lift_predicate :
       (.arrow (.arrow (.tvar 0) .pure (.base .bool) Caps.none) .pure (.arrow (.tvar 0) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `Option.match_ : forall (linear a) (linear b). { onNone : Unit -> b; onSome : a -> b } -> Option a -> b` -/
+/-- `Option.match_ : forall r e (linear a) (linear b). { onNone : Unit ->{r; e} b; onSome : a ->{r; e} b } -> Option a ->{r; e} b` -/
 theorem Option.match_ :
-    Ty.Reads (Ty.elide Caps.none (.arrow (.rcons "onNone" (.arrow (.base .unit) .pure (.tvar 1) Caps.none) (.rcons "onSome" (.arrow (.tvar 0) .pure (.tvar 1) Caps.none) .rnil)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.tvar 1) Caps.none) Caps.none) Caps.none)
-      (.arrow (.rcons "onNone" (.arrow (.base .unit) .pure (.tvar 1) Caps.none) (.rcons "onSome" (.arrow (.tvar 0) .pure (.tvar 1) Caps.none) .rnil)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.tvar 1) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide Caps.none (.arrow (.rcons "onNone" (.arrow (.base .unit) (.rt (.tvar 0) (.tvar 1)) (.tvar 3) Caps.none) (.rcons "onSome" (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tvar 3) Caps.none) .rnil)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 2)) (.rt (.tvar 0) (.tvar 1)) (.tvar 3) Caps.none) Caps.none) Caps.none)
+      (.arrow (.rcons "onNone" (.arrow (.base .unit) (.rt (.tvar 0) (.tvar 1)) (.tvar 3) Caps.none) (.rcons "onSome" (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tvar 3) Caps.none) .rnil)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 2)) (.rt (.tvar 0) (.tvar 1)) (.tvar 3) Caps.none) Caps.none) := by
   elide_eq
 
 /-- `Option.or_else_result : forall c (linear a) (linear b). (Unit -> Option b)^c -> Option a -> Option (Result a b)` -/
@@ -364,10 +364,10 @@ theorem Option.or_else_result :
       (.arrow (.arrow (.base .unit) .pure (.tapp (.adt "Prelude.Option") (.tvar 2)) (fun x => x = .v 0)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 1)) .pure (.tapp (.adt "Prelude.Option") (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 2))) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `Option.or_else_some : forall c (linear a). (Unit -> a)^c -> Option a -> Option a` -/
+/-- `Option.or_else_some : forall r e c (linear a). (Unit ->{r; e} a)^c -> Option a ->{r; e} Option a` -/
 theorem Option.or_else_some :
-    Ty.Reads (Ty.elide (fun x => x = .v 0) (.arrow (.arrow (.base .unit) .pure (.tvar 1) (fun x => x = .v 0)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 1)) .pure (.tapp (.adt "Prelude.Option") (.tvar 1)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.base .unit) .pure (.tvar 1) (fun x => x = .v 0)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 1)) .pure (.tapp (.adt "Prelude.Option") (.tvar 1)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.base .unit) (.rt (.tvar 0) (.tvar 1)) (.tvar 3) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 3)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 3)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.base .unit) (.rt (.tvar 0) (.tvar 1)) (.tvar 3) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 3)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 2))) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 3)) Caps.none) Caps.none) := by
   elide_eq
 
 /-- `Option.partition_map : forall c (linear a) (linear b) (linear d). (a -> Result b d)^c -> Option a -> (Option d, Option b)` -/
@@ -412,28 +412,22 @@ theorem Option.zip_right :
       (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 1)) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `Option.zip_with : forall b a d c. Option b -> (a -> b -> d)^c -> (Option a -> Option d)^c` -/
+/-- `Option.zip_with : forall b a r e d c. Option b -> (a -> (b ->{r; e} d)^c)^c -> (Option a ->{r; e} Option d)^c` -/
 theorem Option.zip_with :
-    Ty.Reads (Ty.elide (fun x => x = .v 3) (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.arrow (.arrow (.tvar 1) .pure (.arrow (.tvar 0) .pure (.tvar 2) Caps.none) (fun x => x = .v 3)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 1)) .pure (.tapp (.adt "Prelude.Option") (.tvar 2)) (fun x => x = .v 3)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.arrow (.arrow (.tvar 1) .pure (.arrow (.tvar 0) .pure (.tvar 2) Caps.none) (fun x => x = .v 3)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 1)) .pure (.tapp (.adt "Prelude.Option") (.tvar 2)) (fun x => x = .v 3)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 5) (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.arrow (.arrow (.tvar 1) .pure (.arrow (.tvar 0) (.rt (.tvar 2) (.tvar 3)) (.tvar 4) (fun x => x = .v 5)) (fun x => x = .v 5)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 1)) (.rt (.tvar 2) (.tvar 3)) (.tapp (.adt "Prelude.Option") (.tvar 4)) (fun x => x = .v 5)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.tapp (.adt "Prelude.Option") (.tvar 0)) .pure (.arrow (.arrow (.tvar 1) .pure (.arrow (.tvar 0) (.rt (.tvar 2) (.tvar 3)) (.tvar 4) (fun x => x = .v 5)) (fun x => x = .v 5)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 1)) (.rt (.run (.tvar 2) (.caps (fun x => x = .v 5))) (.tvar 3)) (.tapp (.adt "Prelude.Option") (.tvar 4)) (fun x => x = .v 5)) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `Result.map : forall c d (linear e) (linear a) (linear b). (forall v. a^v -> b)^c -> (Result e a)^d -> (Result e b)^(c + d)` -/
-theorem Result.map :
-    Ty.Reads (Ty.elide (fun x => x = .v 0 ∨ x = .v 1) (.arrow (.arrow (.tvar 3) .pure (.tvar 4) (fun x => x = .v 0)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 3)) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 4)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 3) .pure (.tvar 4) (fun x => x = .v 0)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 3)) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 4)) Caps.none) Caps.none) := by
-  elide_eq
-
-/-- `Result.map_err : forall c (linear e) (linear x) (linear a). (e -> x)^c -> Result e a -> Result x a` -/
+/-- `Result.map_err : forall r err c (linear e) (linear x) (linear a). (e ->{r; err} x)^c -> Result e a ->{r; err} Result x a` -/
 theorem Result.map_err :
-    Ty.Reads (Ty.elide (fun x => x = .v 0) (.arrow (.arrow (.tvar 1) .pure (.tvar 2) (fun x => x = .v 0)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 3)) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 3)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 1) .pure (.tvar 2) (fun x => x = .v 0)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 3)) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 3)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) (fun x => x = .v 2)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 5)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 4)) (.tvar 5)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) (fun x => x = .v 2)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 5)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 2))) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 4)) (.tvar 5)) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `Result.bind : forall c (linear e) (linear a) (linear b). (a -> Result e b)^c -> Result e a -> Result e b` -/
+/-- `Result.bind : forall r err c (linear e) (linear a) (linear b). (a ->{r; err} Result e b)^c -> Result e a ->{r; err} Result e b` -/
 theorem Result.bind :
-    Ty.Reads (Ty.elide (fun x => x = .v 0) (.arrow (.arrow (.tvar 2) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 3)) (fun x => x = .v 0)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 2)) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 3)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 2) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 3)) (fun x => x = .v 0)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 2)) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 3)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 4) (.rt (.tvar 0) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 5)) (fun x => x = .v 2)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 4)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 5)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 4) (.rt (.tvar 0) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 5)) (fun x => x = .v 2)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 4)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 2))) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 5)) Caps.none) Caps.none) := by
   elide_eq
 
 /-- `Result.with_default : forall (affine e) (affine a). a -> Result e a -> a` -/
@@ -508,16 +502,16 @@ theorem Result.lift_predicate :
       (.arrow (.arrow (.tvar 0) .pure (.base .bool) Caps.none) .pure (.arrow (.arrow (.tvar 0) .pure (.tvar 1) Caps.none) .pure (.arrow (.tvar 0) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 0)) Caps.none) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `Result.map_both : forall (linear e) (linear e2) (linear a) (linear a2). { onFailure : e -> e2; onSuccess : a -> a2 } -> Result e a -> Result e2 a2` -/
+/-- `Result.map_both : forall r err (linear e) (linear e2) (linear a) (linear a2). { onFailure : e ->{r; err} e2; onSuccess : a ->{r; err} a2 } -> Result e a ->{r; err} Result e2 a2` -/
 theorem Result.map_both :
-    Ty.Reads (Ty.elide Caps.none (.arrow (.rcons "onFailure" (.arrow (.tvar 0) .pure (.tvar 1) Caps.none) (.rcons "onSuccess" (.arrow (.tvar 2) .pure (.tvar 3) Caps.none) .rnil)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 0)) (.tvar 2)) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 3)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.rcons "onFailure" (.arrow (.tvar 0) .pure (.tvar 1) Caps.none) (.rcons "onSuccess" (.arrow (.tvar 2) .pure (.tvar 3) Caps.none) .rnil)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 0)) (.tvar 2)) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 3)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide Caps.none (.arrow (.rcons "onFailure" (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tvar 3) Caps.none) (.rcons "onSuccess" (.arrow (.tvar 4) (.rt (.tvar 0) (.tvar 1)) (.tvar 5) Caps.none) .rnil)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 4)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 5)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.rcons "onFailure" (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tvar 3) Caps.none) (.rcons "onSuccess" (.arrow (.tvar 4) (.rt (.tvar 0) (.tvar 1)) (.tvar 5) Caps.none) .rnil)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 4)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 5)) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `Result.match_ : forall (linear e) (linear a) (linear b). { onFailure : e -> b; onSuccess : a -> b } -> Result e a -> b` -/
+/-- `Result.match_ : forall r err (linear e) (linear a) (linear b). { onFailure : e ->{r; err} b; onSuccess : a ->{r; err} b } -> Result e a ->{r; err} b` -/
 theorem Result.match_ :
-    Ty.Reads (Ty.elide Caps.none (.arrow (.rcons "onFailure" (.arrow (.tvar 0) .pure (.tvar 2) Caps.none) (.rcons "onSuccess" (.arrow (.tvar 1) .pure (.tvar 2) Caps.none) .rnil)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 0)) (.tvar 1)) .pure (.tvar 2) Caps.none) Caps.none) Caps.none)
-      (.arrow (.rcons "onFailure" (.arrow (.tvar 0) .pure (.tvar 2) Caps.none) (.rcons "onSuccess" (.arrow (.tvar 1) .pure (.tvar 2) Caps.none) .rnil)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 0)) (.tvar 1)) .pure (.tvar 2) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide Caps.none (.arrow (.rcons "onFailure" (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) Caps.none) (.rcons "onSuccess" (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) Caps.none) .rnil)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 3)) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) Caps.none) Caps.none) Caps.none)
+      (.arrow (.rcons "onFailure" (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) Caps.none) (.rcons "onSuccess" (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) Caps.none) .rnil)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 3)) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) Caps.none) Caps.none) := by
   elide_eq
 
 /-- `Result.merge : forall (linear a). Result a a -> a` -/
@@ -526,10 +520,10 @@ theorem Result.merge :
       (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 0)) (.tvar 0)) .pure (.tvar 0) Caps.none) := by
   elide_eq
 
-/-- `Result.or_else : forall c (linear e) (linear e2) (linear a). (e -> Result e2 a)^c -> Result e a -> Result e2 a` -/
+/-- `Result.or_else : forall r err c (linear e) (linear e2) (linear a). (e ->{r; err} Result e2 a)^c -> Result e a ->{r; err} Result e2 a` -/
 theorem Result.or_else :
-    Ty.Reads (Ty.elide (fun x => x = .v 0) (.arrow (.arrow (.tvar 1) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 3)) (fun x => x = .v 0)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 3)) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 3)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 1) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 3)) (fun x => x = .v 0)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 3)) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 2)) (.tvar 3)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 4)) (.tvar 5)) (fun x => x = .v 2)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 5)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 4)) (.tvar 5)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 4)) (.tvar 5)) (fun x => x = .v 2)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Result") (.tvar 3)) (.tvar 5)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 2))) (.tvar 1)) (.tapp (.tapp (.adt "Prelude.Result") (.tvar 4)) (.tvar 5)) Caps.none) Caps.none) := by
   elide_eq
 
 /-- `Result.succeed_none : forall e a. Result e (Option a)` -/
@@ -556,10 +550,10 @@ theorem Result.transpose_map_option :
       (.arrow (.arrow (.tvar 2) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tvar 3)) (fun x => x = .v 0)) .pure (.arrow (.tapp (.adt "Prelude.Option") (.tvar 2)) .pure (.tapp (.tapp (.adt "Prelude.Result") (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 3))) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `List.map : forall a b c. (a -> b)^c -> List a -> List b` -/
+/-- `List.map : forall r e c (linear a) (linear b). (a ->{r; e} b)^c -> List a ->{r; e} List b` -/
 theorem List.map :
-    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 0) .pure (.tvar 1) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tvar 1)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 0) .pure (.tvar 1) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tvar 1)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 3)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.List") (.tvar 4)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 3)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 2))) (.tvar 1)) (.tapp (.adt "Prelude.List") (.tvar 4)) Caps.none) Caps.none) := by
   elide_eq
 
 /-- `List.map_effect : forall r e c (linear a) (linear b). (a ->{r; e} b)^c -> List a ->{r; e} List b` -/
@@ -574,16 +568,22 @@ theorem List.map_indexed :
       (.arrow (.arrow (.base .int) .pure (.arrow (.tvar 0) .pure (.tvar 1) Caps.none) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tvar 1)) Caps.none) Caps.none) := by
   elide_eq
 
+/-- `List.each : forall r e c (linear a). (a ->{r; e} Unit)^c -> List a ->{r; e} Unit` -/
+theorem List.each :
+    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.base .unit) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 3)) (.rt (.tvar 0) (.tvar 1)) (.base .unit) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.base .unit) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 3)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 2))) (.tvar 1)) (.base .unit) Caps.none) Caps.none) := by
+  elide_eq
+
 /-- `List.each_effect : forall r e c (linear a). (a ->{r; e} Unit)^c -> List a ->{r; e} Unit` -/
 theorem List.each_effect :
     Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.base .unit) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 3)) (.rt (.tvar 0) (.tvar 1)) (.base .unit) Caps.none) Caps.none) Caps.none)
       (.arrow (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.base .unit) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 3)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 2))) (.tvar 1)) (.base .unit) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `List.fold_left : forall b a c. (b -> a -> b)^c -> b -> (List a -> b)^c` -/
+/-- `List.fold_left : forall r e c (linear a) (linear b). (b -> (a ->{r; e} b)^c)^c -> b -> (List a ->{r; e} b)^c` -/
 theorem List.fold_left :
-    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 0) .pure (.arrow (.tvar 1) .pure (.tvar 0) Caps.none) (fun x => x = .v 2)) .pure (.arrow (.tvar 0) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 1)) .pure (.tvar 0) (fun x => x = .v 2)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 0) .pure (.arrow (.tvar 1) .pure (.tvar 0) Caps.none) (fun x => x = .v 2)) .pure (.arrow (.tvar 0) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 1)) .pure (.tvar 0) (fun x => x = .v 2)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 4) .pure (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) (fun x => x = .v 2)) (fun x => x = .v 2)) .pure (.arrow (.tvar 4) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 3)) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) (fun x => x = .v 2)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 4) .pure (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) (fun x => x = .v 2)) (fun x => x = .v 2)) .pure (.arrow (.tvar 4) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 3)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 2))) (.tvar 1)) (.tvar 4) (fun x => x = .v 2)) Caps.none) Caps.none) := by
   elide_eq
 
 /-- `List.fold_right : forall a b c. (a -> b -> b)^c -> b -> (List a -> b)^c` -/
@@ -598,22 +598,22 @@ theorem List.fold_effect :
       (.arrow (.arrow (.tvar 4) .pure (.arrow (.tvar 3) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) (fun x => x = .v 2)) (fun x => x = .v 2)) .pure (.arrow (.tvar 4) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 3)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 2))) (.tvar 1)) (.tvar 4) (fun x => x = .v 2)) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `List.filter : forall a c. (a -> Bool)^c -> List a -> List a` -/
+/-- `List.filter : forall r e a c. (a ->{r; e} Bool)^c -> List a ->{r; e} List a` -/
 theorem List.filter :
-    Ty.Reads (Ty.elide (fun x => x = .v 1) (.arrow (.arrow (.tvar 0) .pure (.base .bool) (fun x => x = .v 1)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tvar 0)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 0) .pure (.base .bool) (fun x => x = .v 1)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tvar 0)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 3) (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.base .bool) (fun x => x = .v 3)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 2)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.List") (.tvar 2)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.base .bool) (fun x => x = .v 3)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 2)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 3))) (.tvar 1)) (.tapp (.adt "Prelude.List") (.tvar 2)) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `List.filter_map : forall a b c. (a -> Option b)^c -> List a -> List b` -/
+/-- `List.filter_map : forall r e a b c. (a ->{r; e} Option b)^c -> List a ->{r; e} List b` -/
 theorem List.filter_map :
-    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 0) .pure (.tapp (.adt "Prelude.Option") (.tvar 1)) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tvar 1)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 0) .pure (.tapp (.adt "Prelude.Option") (.tvar 1)) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tvar 1)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 4) (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 3)) (fun x => x = .v 4)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 2)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.List") (.tvar 3)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.Option") (.tvar 3)) (fun x => x = .v 4)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 2)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 4))) (.tvar 1)) (.tapp (.adt "Prelude.List") (.tvar 3)) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `List.flat_map : forall a b c. (a -> List b)^c -> List a -> List b` -/
+/-- `List.flat_map : forall r e a b c. (a ->{r; e} List b)^c -> List a ->{r; e} List b` -/
 theorem List.flat_map :
-    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.arrow (.tvar 0) .pure (.tapp (.adt "Prelude.List") (.tvar 1)) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tvar 1)) Caps.none) Caps.none) Caps.none)
-      (.arrow (.arrow (.tvar 0) .pure (.tapp (.adt "Prelude.List") (.tvar 1)) (fun x => x = .v 2)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tvar 1)) Caps.none) Caps.none) := by
+    Ty.Reads (Ty.elide (fun x => x = .v 4) (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.List") (.tvar 3)) (fun x => x = .v 4)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 2)) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.List") (.tvar 3)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tapp (.adt "Prelude.List") (.tvar 3)) (fun x => x = .v 4)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 2)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 4))) (.tvar 1)) (.tapp (.adt "Prelude.List") (.tvar 3)) Caps.none) Caps.none) := by
   elide_eq
 
 /-- `List.find : forall a c. (a -> Bool)^c -> List a -> Option a` -/
@@ -1187,3 +1187,8 @@ theorem List.match_right :
   elide_eq
 
 end Flick.ElideStdSchemes
+
+/-! ## Skipped -/
+
+-- skip Option.map: a value bound in a scheme with a runtime stage
+-- skip Result.map: a value bound in a scheme with a runtime stage

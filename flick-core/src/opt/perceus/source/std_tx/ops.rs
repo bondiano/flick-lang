@@ -103,7 +103,7 @@ fn tx_ref_write_in_j(b: &ExprBuilder) -> Expr {
         [
             b.let_(
                 "ents2",
-                b.app2(b.global("List", "map"), map_fn, b.loc("ents")),
+                b.app2(b.global("List", "map_pure"), map_fn, b.loc("ents")),
             ),
             b.rset(
                 b.loc("j"),

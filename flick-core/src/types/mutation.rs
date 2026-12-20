@@ -239,6 +239,10 @@ impl Checker<'_> {
             self.write_storage_field(node, target, value, compound);
             return unit;
         }
+        if target.kind == K::IndexExpr {
+            self.write_index(node, target, value, compound);
+            return unit;
+        }
         let Some(token) = target.child_tokens().find(|t| t.kind == K::Ident) else {
             return unit;
         };

@@ -78,9 +78,10 @@ pub(super) fn is_go_value_escape_hatch(owner: &Node, text: &str) -> bool {
     let Some(first) = strings.next() else {
         return false;
     };
-    // Only two-string `from "./x.mjs" "sym"` (or `@native "./x.mjs" "sym"`) is
-    // a relative sibling file; a single-string `@native "math.Hypot"` is a global.
-    if strings.next().is_none() {
+    // Only two-string `from "./x.mjs" "sym"` (or `@native "./x.mjs" "sym"`)
+    // or a grouped `foreign from "./x.mjs" { ... }` is a relative sibling file;
+    // a single-string `@native "math.Hypot"` is a global.
+    if owner.kind != K::ForeignGroup && strings.next().is_none() {
         return false;
     }
     let spec = literal::string_value(first.text(text));

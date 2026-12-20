@@ -15,7 +15,7 @@ disagree docs/src/content/docs/ru/reference/regions.md 74e0a790d9f7b254 # the mo
 disagree docs/src/content/docs/ru/reference/rpc.md abafd438ed31ded3 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/ru/reference/rpc.md cf3996566f18614d # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/ru/reference/server-fn.md 9a232262191b63ef # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
-disagree tests/check/pass/effects/async.fl # flick-core subsumes a `Layer` by its input and error rows; the core has no such rule (docs/formal/core.md, a layer that needs less fits where more is allowed)
 disagree tests/check/pass/effects/variable_entries.fl # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree tests/check/pass/schema/http_api.fl # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree tests/check/pass/server/server_fn.fl # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
+disagree tests/check/pass/types/named_params.fl # the IR drops the match on an erased witness, so the model cannot recover the equality (#2355)

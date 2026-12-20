@@ -1,7 +1,32 @@
 /// A resolver answers `Request`s in batches. Its callbacks get the entries
 /// of a batch and complete each one with `Request.succeed`, `Request.fail`
 /// or `Request.complete`.
-module RequestResolver exposing (..)
+module RequestResolver exposing (
+  RequestResolver,
+  MakeOptions,
+  GroupedOptions,
+  Strategy,
+  lru,
+  fifo,
+  CacheOptions,
+  AsCacheOptions,
+  make,
+  make_with,
+  make_grouped,
+  from_function,
+  from_function_batched,
+  from_effect,
+  never,
+  set_delay_effect,
+  set_delay,
+  around,
+  batch_n,
+  grouped,
+  race,
+  with_span,
+  with_cache,
+  as_cache,
+)
 
 import Cache
 import Duration
@@ -65,15 +90,20 @@ foreign pure make_with from "flick:RequestResolver" "flickMakeWith"
 make_grouped : GroupedOptions p e a k -> RequestResolver p e a
 foreign pure make_grouped from "flick:RequestResolver" "flickMakeGrouped"
 
-/// Answers each request with `f` of its entry.
-from_function : (Entry p e a -> a) -> RequestResolver p e a
-foreign pure from_function from "flick:RequestResolver" "fromFunction"
+from_function_pure : (Entry p e a -> a) -> RequestResolver p e a
+foreign pure from_function_pure from "flick:RequestResolver" "fromFunction"
+
+@pure_impl from_function_pure
+/// Answers each request with `f` of its entry; `f` may be pure or run in
+/// `{IO, Async; e}`.
+from_function : (Entry p e a ->{IO, Async; e} a) -> RequestResolver p e a
+foreign pure from_function from "flick:RequestResolver" "fromEffect"
 
 /// Answers a batch with `f`, the answers in the order of the entries.
 from_function_batched : (NonEmpty.NonEmpty (Entry p e a) -> List a) -> RequestResolver p e a
 foreign pure from_function_batched from "flick:RequestResolver" "fromFunctionBatched"
 
-/// Answers each request with what `f` of its entry computes.
+/// Deprecated alias for `RequestResolver.from_function`.
 from_effect : (Entry p e a ->{IO, Async; e} a) -> RequestResolver p e a
 foreign pure from_effect from "flick:RequestResolver" "fromEffect"
 
@@ -81,8 +111,8 @@ foreign pure from_effect from "flick:RequestResolver" "fromEffect"
 never : RequestResolver p e a
 foreign pure never from "flick:RequestResolver" "never"
 
-/// `resolver`, running `delay` before it takes a batch; the batch takes
-/// the requests made until then.
+/// `resolver`, running the `Eff` task `delay` before it takes a batch; kept
+/// separate from `set_delay` because it takes an `Eff` rather than a `Duration`.
 set_delay_effect : Eff {IO, Async} none Unit -> RequestResolver p e a -> RequestResolver p e a
 foreign pure set_delay_effect from "flick:RequestResolver" "flickSetDelayEffect"
   arity 1

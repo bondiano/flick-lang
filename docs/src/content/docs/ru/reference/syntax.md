@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "868f20c4b10f6bd0"
+source_hash: "033cb5b5e85851a8"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -345,7 +345,9 @@ false in when for yield do break continue
 | `orelse` | `option orelse fallback : String` — тип развёрнутого результата, пояснение ленивого вычисления и явная группировка при цепочках или сочетании с `\|>` и `<\|` |
 
 Для остальных ключевых слов подсказок нет. Типы связанных с ними имён
-можно посмотреть, наведя указатель на сами имена.
+можно посмотреть, наведя указатель на сами имена. При наведении на скобки
+плотной индексации (`xs[i]`, `arr[i] = v`) редактор показывает тип результата
+(`Option v` при чтении) или ячейки и выбранный экземпляр `Index` или `IndexMut`.
 
 ## Таблица операторов
 
@@ -368,7 +370,7 @@ false in when for yield do break continue
 | 9 | префиксные `-`, `not`, `await`, `ignore`, `echo` | — |
 | 9½ | `>>`, `<<` | `>>` левая, `<<` правая; не смешиваются: `f >> g << h` — ошибка |
 | 10 | применение функции `f x y` | левая |
-| 11 | `.field`, `.?field`, `Module.name`, постфиксный `?`; функция-поле `.a.b` или `.a.?b` — один атом | левая |
+| 11 | `.field`, `.?field`, плотная индексация `[index]`, `Module.name`, постфиксный `?`; функция-поле `.a.b` или `.a.?b` — один атом | левая |
 
 `-x ** 2` означает `-(x ** 2)`; `-a * b` означает `(-a) * b`; `await f x`
 означает `await (f x)`; `0..n - 1` — это `0..(n - 1)`, а `i < 0..n` сравнивает с диапазоном.
@@ -543,11 +545,13 @@ class_members = block of: signature | let | type_decl | law
 law         = "law" name { atom_pattern | premise } "where" goal
 contract    = block of: "require" expr | "ensure" expr   // one entry inline
 foreign     = "foreign" [mode] name "from" ("global" String | "inline" String | String String) [metadata]
+            | "foreign" [mode] "from" ("global" String | String) [metadata] "{" { foreign_entry } "}"
             | "foreign" "module" "inline" String
             | "foreign" "blocked" name String
+foreign_entry = { attribute } [mode] name ":" type [String] [metadata]
 native      = "@native" (String | "global" String | "inline" String | String String) "when" when_cond [metadata]
 mode        = "pure" | "effect"
-metadata    = indented lines: meta_name { atom | "mut" }
+metadata    = indented lines: (meta_name | "no" meta_name) { atom | "mut" }
 proof       = "proof" name { atom_pattern | premise } "where" goal "=" block
 premise     = "(" name ":" goal ")"
 goal        = "same_type" atom atom | "lawful" type ["from" expr] | expr
@@ -668,7 +672,7 @@ rec {
 
 Атрибут — это `@name` или имя с пространством имён `@ns.name`, возможно с
 аргументами — словами, строками или числами (включая отрицательные, например
-`-1`), перед объявлением, членом, вариантом конструктора или полем типа записи.
+`-1`), которые могут разделяться запятыми, перед объявлением, членом, вариантом конструктора или полем типа записи.
 Это метаданные для компилятора, активного бэкенда или активного плагина, а не
 разрешаемое имя: плагины объявляют допустимые пользовательские атрибуты и их
 цели через `PluginMetadata.attributes`.
@@ -687,6 +691,8 @@ type Gauge = Gauge Float
 | `@export "name"` | верхнеуровневая `let`-функция | экспортирует функцию для внешнего кода под именем `"name"`; проверяется целевым бэкендом | [экспорт под именами хоста и библиотеки](../codegen/#экспорт-под-именами-хоста-и-библиотеки) |
 | `@inline`, `@inline always`, `@inline never` | сигнатура или `let` функции верхнего уровня | подсказка релизному оптимизатору, одна на функцию | [подсказки встраивания](#подсказки-встраивания) |
 | `@stores` | тип без конструкторов и тела либо нативный тип | его значения хранят переданные им функции | [квалификаторы](../regions/#квалификаторы) |
+| `@capability Class`, `@capability Class when Class a, …` | тип без конструкторов и тела либо нативный тип | у него есть возможность хранилища `Send`, `Share` или `DeepImmutable`, когда каждый перечисленный параметр обладает указанным с ним классом | [заявленные контракты](../ownership/#возможности-хранилища-send-share-deepimmutable) |
+| `@reviewed "pkg@1.2.0 sha256:…"` | тип с заявлениями `@capability` | пакет и версия, представление которых кто-то проверил для заявлений; нужен вне встроенных модулей | [заявленные контракты](../ownership/#возможности-хранилища-send-share-deepimmutable) |
 | `@label` | тип | его значения верхнего уровня несут свои имена во время выполнения; вид, `@label atom`, определяет, какие сборки их сохраняют | [наблюдаемость](../observability/#действия-ui-и-записи-атомов) |
 | `@cell`, `@maker`, `@owner` | тип; значение; сервис | каждое значение типа хранит одно значение; значение создаёт атом, действие или представление; обработчик сервиса владеет тем, что создано под ним | [проверки вызовов](../plugins/#проверки-вызовов) |
 | `@lang`, `@sync` | объявление; сервис | только во встроенных модулях: элемент, который компилятор знает по роли; сервис, операции которого выполняются сразу | [прямые вызовы](../../spec/01-direct-calls/) |
@@ -941,7 +947,7 @@ save_with :
 ```text
 block       = statement { line break statement }
 statement   = "let" pattern "=" block "else" block
-            | "let" ["lazy"] ["mut"] … | signature | (name | expr "." name) assign_op block
+            | "let" ["lazy"] ["mut"] … | signature | (name | expr "." name | expr "[" expr "]") assign_op block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
@@ -962,7 +968,7 @@ handler_arm = arm | "|" "return" or_pattern "->" block
             // ветка операции — `| E.op p… -> …`, образец, чей путь кончается именем
 application = postfix { argument }
 argument    = "_" | postfix                     // не больше одной `_` на вызов
-postfix     = atom { step | "?" }               // без пробела перед ними
+postfix     = atom { step | "[" expr "]" | "?" } // без пробела перед ними
 step        = "." name | ".?" name              // без пробелов внутри
 atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | accessor
@@ -1178,6 +1184,42 @@ let name_of user = user |> .name
 постфиксный `?` и затем обычное поле, поэтому `None` возвращается из функции;
 `value.?field` ниоткуда не возвращается и даёт `Option`. `?` после пути
 применяется к его результату: `value.?field?` — это `(value.?field)?`.
+
+Примыкающее `[expr]` без пробела индексирует коллекцию через класс `Index c k r v`
+из `Prelude` и всегда возвращает `Option v` без скрытых дефектов выхода за
+границы: `xs[0]`, `config["port"] orelse 8080`, `users[0]?.name`,
+`users[0].?name`, `matrix[i]?[j]`, `state.items[k]`, `List.map (_[0]) rows`.
+Пробел перед `[` сохраняет применение функции к литералу списка: `f [1, 2]`
+вызывает `f` со списком `[1, 2]`, а `flick fmt` сохраняет `xs[i]` слитным и
+пробел в `f [1, 2]`.
+
+Для изменяемых индексируемых контейнеров с экземпляром `IndexMut c k r e v`
+(например `Local.Array.Array s a` внутри `mut s { … }`) запись `arr[i] = v` и
+составное присваивание `arr[i] op= v` выполняют проверяемое обновление на месте
+в `{r; e}` (при выходе `i` за границы возникает ошибка `Local.Array.IndexError`,
+а массив остаётся без изменений). Составное присваивание вычисляет контейнер,
+индекс и правую часть по одному разу слева направо. Запись в неизменяемый
+контейнер вроде `List` или `HashMap` даёт `FLICK-T069`; запись вне нужной
+области `{mut s}` даёт `FLICK-E001`.
+
+```flick
+import HashMap
+import Local.Array as Array
+
+first_item : List Int -> Option Int
+let first_item xs = xs[0]
+
+port_or_default : HashMap.HashMap w String Int -> Int
+let port_or_default cfg = cfg["port"] orelse 8080
+
+bump_first : List Int -> List Int
+let bump_first xs =
+  mut {
+    let arr = Array.from_list xs
+    ignore (result { arr[0] += 1 })
+    Array.to_list arr
+  }
+```
 
 ```flick
 type alias Address = { city : Option String }

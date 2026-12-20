@@ -39,7 +39,7 @@ fn is_non_c_vm_foreign(decl: &Node, text: &str) -> bool {
     let Some(first) = strings.next() else {
         return false;
     };
-    if strings.next().is_none() {
+    if decl.kind != K::ForeignGroup && strings.next().is_none() {
         return false;
     }
     let module = literal::string_value(first.text(text));
@@ -59,6 +59,12 @@ fn is_two_string_module_foreign(owner: &Node, text: &str) -> bool {
         return false;
     }
     let mut strings = source.child_tokens().filter(|t| t.kind == K::String);
+    if owner.kind == K::ForeignGroup {
+        return strings
+            .next()
+            .is_some_and(|lib| !literal::string_value(lib.text(text)).is_empty())
+            && strings.next().is_none();
+    }
     let (Some(lib), Some(sym)) = (strings.next(), strings.next()) else {
         return false;
     };
@@ -230,9 +236,11 @@ impl AbiCheck<'_, '_> {
 impl Checker<'_> {
     /// Resolves the active backend spec and source owner (`ForeignDecl` or
     /// selected `NativeOverride`) and runs [`Self::check_foreign_value_abi`].
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_pending_foreign_value_abi(
         &mut self,
         decl: &Node,
+        group: Option<&Node>,
         override_range: Option<Range>,
         info: &ForeignInfo,
         params: &[Type],
@@ -251,7 +259,10 @@ impl Checker<'_> {
                 ov,
             )
         } else {
-            (self.options.foreign_backend.clone(), Some(decl))
+            (
+                self.options.foreign_backend.clone(),
+                Some(group.unwrap_or(decl)),
+            )
         };
         self.check_foreign_value_abi(source_owner, info, params, body, &spec, span);
     }

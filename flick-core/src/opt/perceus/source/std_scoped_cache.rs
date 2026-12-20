@@ -81,7 +81,7 @@ fn drop_key(b: &ExprBuilder, list_expr: Expr, key: Expr) -> Expr {
             )],
         ),
     );
-    b.app2(b.global("List.Core", "filter"), pred, list_expr)
+    b.app2(b.global("List.Core", "filter_pure"), pred, list_expr)
 }
 
 fn scoped_cache_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {

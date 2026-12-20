@@ -93,6 +93,10 @@ pub(super) fn data(t: &Type, c: Option<&Caps>, env: &Env) -> Result<String, Stri
             "(.tapp {out} (.caps {}))",
             caps(c.unwrap_or(&Caps::default()), env)?
         );
+    } else if c.is_some_and(|q| !q.is_empty())
+        && let Some(flag) = &env.dropped_data_bound
+    {
+        flag.set(true);
     }
     let kinds = match head {
         Type::Con(p) => types.and_then(|ts| ts.params.get(p)),

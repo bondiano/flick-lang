@@ -4,6 +4,9 @@ module Duration exposing (..)
 
 import List
 
+// Immutable on every target: Go builds a new struct, with a new big.Int, for
+// each result; JS keeps Effect's immutable durations, the VM a heap value.
+@capability DeepImmutable
 /// A length of time, finite or `infinity`, never negative.
 type Duration
 

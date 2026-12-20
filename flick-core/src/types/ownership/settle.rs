@@ -29,7 +29,7 @@ impl Checker<'_> {
         )
     }
 
-    pub(super) fn ownership_givens(&self, raw: &[Type]) -> Vec<(Type, Dict)> {
+    pub(in crate::types) fn ownership_givens(&self, raw: &[Type]) -> Vec<(Type, Dict)> {
         raw.iter()
             .map(|g| {
                 let z = self.zonk(g);

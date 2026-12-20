@@ -62,9 +62,13 @@ drop_affine : forall (affine a). a -> Unit
 let drop_affine x = ignore x
 ```
 
-Using a `!Dup` local after moving it fails with `FLICK-T106`. Leaving a
-`!Discard` (`linear`) value unconsumed on scope exit, wildcard `_`, branch
-mismatch, early return (`?`), or mutable overwrite fails with `FLICK-T107`.
+Using a `!Dup` local after moving it (or reading a `!Dup` element from a
+mutable slot or indexed slot during compound assignment) fails with
+`FLICK-T106`. Leaving a `!Discard` (`linear`) value unconsumed on scope exit,
+wildcard `_`, branch mismatch, early return (`?`), mutable variable or field
+overwrite, or mutable indexed overwrite (`arr[i] = v`) fails with
+`FLICK-T107`. Storing a handle from an inner `mut` region into an outer
+`Local.Array` through `arr[i] = v` is rejected by region escape checking.
 In an as-pattern `p as whole`, `whole` retains ownership of the matched value:
 wildcards `_` and omitted record fields inside `p` do not discard linear parts
 because `whole` still owns them (so `whole` itself must be consumed), while any
@@ -468,8 +472,8 @@ let peek h =
   as `Option.map`, `Option.bind`, `Option.to_result`, `Option.to_list`,
   `Option.flatten`, `Option.match_`, `Result.map`, `Result.map_err`,
   `Result.bind`, `Result.flip`, `Result.merge`, `Result.transpose_option`,
-  `List.singleton`, `List.initialize`, `List.map_effect`, `List.each_effect`,
-  and `List.fold_effect` accept `linear` payloads; dropping queries such as
+  `List.singleton`, `List.initialize`, `List.map`, `List.each`,
+  and `List.fold_left` accept `linear` payloads; dropping queries such as
   `Option.is_some`, `Result.is_ok`, and `List.length` accept `affine`
   payloads; aliasing APIs such as `Ref.get` and `Queue.peek` require `Dup`.
 
@@ -551,11 +555,53 @@ that contract and checks the arguments; an opaque wrapper over a `Ref` or a
 mutable record publishes nothing and has none of the three. A contract may
 ask more of an argument than the class it gives: an `atomic` field of a
 parameter needs a `Share` payload, so such a type is `Send` when its
-argument is `Share`. A type without a
-body, such as an abstract foreign handle or `SynchronizedRef`, has no
-capability, except for the language's own types: scalars, `String`,
-`FuncRef`, `ServiceTag`, and `List` and `Redacted` of arguments that have the
-capability.
+argument is `Share`.
+
+**Claimed contracts.** A type whose representation typing cannot see, one
+without a body or a native type (`@native when …`), has only the contracts
+its declaration claims, apart from the language's own types: scalars,
+`String`, `FuncRef`, `ServiceTag`, and `List` and `Redacted` of arguments
+that have the capability. `@capability` claims one class; `when` lists the
+class each parameter needs, separated by commas:
+
+```flick
+@reviewed "native-pool@3.0.1 sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+@capability Share when Share a
+type Pool a
+
+@reviewed "native-pool@3.0.1 sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+@capability Send when Send k, Send v
+type Table k v
+```
+
+- A `Share` or `DeepImmutable` claim gives `Send` too, and a `DeepImmutable`
+  claim gives `Share` to a type that can be duplicated.
+- A type whose body typing sees is derived, and a claim before it is
+  `FLICK-S014`; so is a `when` that names something other than a parameter
+  of the type, or a class claimed twice.
+- A native type has a covering body, which the targets outside its `@native`
+  condition run. That body must derive each claim, or the claim is
+  `FLICK-T120`, `FLICK-T121` or `FLICK-T122` with the part that lacks it.
+- The compiler cannot see the representation a claim is about, so outside
+  the built-in modules each claim needs `@reviewed` with the package and the
+  SHA-256 of the version someone reviewed (`FLICK-R016`). `@reviewed` stands
+  only with the claims of its type.
+- An importer reads a claimed contract as it reads a derived one, from the
+  interface, and checks the arguments against it.
+
+The standard library claims `DeepImmutable` for `Bytes`, `Duration`,
+`DateTime`, `TimeZone`, `Cron`, `BigDecimal`, `RegExp`, `Json` and the
+addresses and DNS records of `Net`, whose values never change on any target.
+`NonEmpty`, `Chunk`, `NonEmptyChunk` and `Trie` have each class when their
+elements have it. `SynchronizedRef`, `SubscriptionRef`, `PubSub`,
+`PartitionedSemaphore`, `TxRef`, `TxChunk`, `TxPubSub`, `TxSubscriptionRef`
+and `TxPriorityQueue` are `Share` when their parameters are, and
+`Semaphore`, `Latch`, `TxSemaphore` and `TxReentrantLock` are `Share`: Go
+guards their storage with a lock or a transaction, and JS and the VM run
+fibers on one thread. They are never `DeepImmutable`. `Queue`, `Deferred`,
+`TxQueue` and `TxDeferred` claim nothing yet, since the failures they hand
+out can carry any error and a contract cannot constrain an error row; types
+that keep functions, such as `HashMap` or `Cache`, claim nothing either.
 
 ## Foreign ownership contracts (FFI)
 

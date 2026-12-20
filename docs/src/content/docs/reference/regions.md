@@ -171,12 +171,12 @@ let capped start = mut {
 
 ### Functions of a row variable
 
-A function of a row variable, such as `List.each_effect`, may run local
+A function of a row variable, such as `List.each`, may run local
 callbacks in a `mut` block of a pure function when it passes its row
 through: each runtime step it takes of its own is a call at that row or a
 raise. The checker decides it from the function's body, and a foreign
-binding with no Flick body declares it with `passes r` (`List.each_effect`,
-`List.map_effect`, `List.fold_effect`). A call is accepted when the row then
+binding with no Flick body declares it with `passes r` (`List.each`,
+`List.map`, `List.fold_left`). A call is accepted when the row then
 holds local state of the block alone; otherwise it is `FLICK-E001`.
 
 ```flick
@@ -188,7 +188,7 @@ let tally n = { total = n }
 total : List Int -> Int
 let total xs = mut {
   let t = tally 0
-  List.each_effect (if _1 > 0 then t.total = t.total + _1) xs
+  List.each (if _1 > 0 then t.total = t.total + _1) xs
   t.total
 }
 ```

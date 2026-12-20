@@ -1,6 +1,6 @@
 ---
 title: "Flick Specification"
-source_hash: 921c7a0d0a5fee9d
+source_hash: "6fbb67eda2eca5d6"
 ---
 
 This specification is the normative description of the Flick language as implemented by this compiler. Its chapters state the rules every program follows, with the reasoning a reader needs to apply them. The [reference](../reference/syntax/) pages describe the same language in more detail: the exact grammar, the diagnostics of the checker, the standard library and the code each target generates. Where a chapter and a reference page cover one topic, the chapter states the rule and links the page.
@@ -28,7 +28,7 @@ This specification is the normative description of the Flick language as impleme
 - **Classes:** multi-parameter classes, superclasses and functional dependencies; no overlapping, orphan or local instances, ownership by package ([classes](../reference/classes/)).
 - **Generalization:** only provably pure constructions generalize; results of runtime calls are monomorphic ([types](./03-types-and-classes/)).
 - **Records and collections:** exact structural records with row polymorphism and no implicit width subtyping; `List` is a dense immutable array, `Chunk` a separate type for repeated concatenation ([stdlib](../reference/stdlib/)).
-- **Higher-order API:** `List.map` takes a pure callback, `List.map_effect` runs a runtime callback in order, `parallel_all` takes an explicit concurrency limit; there is no effect-polymorphic `map` ([Higher-order functions](./04-higher-order/)).
+- **Higher-order API:** unified combinators such as `List.map`, `List.filter`, `List.fold_left`, `Option.map`, `Result.map`, and `Stream.map` accept both pure and effectful callbacks (dispatching pure calls to zero-overhead pure implementations and running effectful callbacks sequentially); `parallel_all` keeps concurrency explicit ([Higher-order functions](./04-higher-order/)).
 - **Lifetime:** fresh regions checked by use, no early close ([regions](../reference/regions/)).
 - **Errors and concurrency:** typed recovery over an opaque `Failure`, `Exit` and `RawCause`, the full `Cause` on every backend; structured combinators, a scoped supervisor, `race` and `timeout`; atomic `Ref`; layers shared by identity and memoized ([Errors, services, resources and concurrency](./05-errors-and-concurrency/)).
 - **FFI:** `foreign` uses the signature to distinguish synchronous calls from promises. Bindings can also specify `pure`, `effect` or `blocked` ([FFI modes](../reference/ffi/#modes)).

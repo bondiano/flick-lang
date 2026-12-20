@@ -4,11 +4,13 @@
 import type { BackendPin, BuildRequest } from "./backend-component.ts";
 import type { BackendWorkerPayload, BackendWorkerReply, BackendWorkerRequest } from "./backend.worker.ts";
 import type {
+  BackendPortRequest,
   CompiledExercise,
   Completion,
   DefinitionTarget,
   Diagnostic,
   Generated,
+  HostControlMessage,
   Hover,
   InlayHint,
   Reply,
@@ -110,7 +112,16 @@ interface BackendWorkerResponse {
 let loaded: Promise<LoadedRelease> | undefined;
 let session: ReleaseSession | undefined;
 let selected = "std";
-let backendWorker: Worker | undefined;
+let backendPort: MessagePort | undefined;
+let backendPortSeq = 0;
+let backendPortPending:
+  | {
+      readonly id: number;
+      readonly promise: Promise<MessagePort>;
+      readonly resolve: (port: MessagePort) => void;
+      readonly reject: (error: Error) => void;
+    }
+  | undefined;
 let backendSeq = 0;
 const backendPending = new Map<
   number,
@@ -156,23 +167,38 @@ const ensureLoaded = async (): Promise<LoadedRelease> => {
   }
 };
 
-const resetBackendWorker = (worker: Worker, error: Error): void => {
-  if (backendWorker !== worker) return;
-  backendWorker = undefined;
-  worker.terminate();
+const resetBackendPort = (error: Error, expected?: MessagePort): void => {
+  if (expected !== undefined && backendPort !== expected) return;
+  if (backendPort !== undefined) {
+    backendPort.close();
+    backendPort = undefined;
+  }
+  if (backendPortPending !== undefined) {
+    const pending = backendPortPending;
+    backendPortPending = undefined;
+    pending.reject(error);
+  }
   for (const call of backendPending.values()) call.reject(error);
   backendPending.clear();
 };
 
-const getBackendWorker = (release: LoadedRelease): Worker => {
-  if (backendWorker !== undefined) return backendWorker;
-  const worker = new Worker(new URL("./backend.worker.ts", import.meta.url), { type: "module" });
-  backendWorker = worker;
-  worker.onmessage = (event: MessageEvent<BackendWorkerReply>) => {
-    if (backendWorker !== worker) return;
+const attachBackendPort = (requestId: number, port: MessagePort | undefined): void => {
+  if (backendPortPending === undefined || backendPortPending.id !== requestId) {
+    port?.close();
+    return;
+  }
+  const pending = backendPortPending;
+  backendPortPending = undefined;
+  if (port === undefined) {
+    pending.reject(new Error("Release backend component worker channel was not provided"));
+    return;
+  }
+  backendPort = port;
+  port.onmessage = (event: MessageEvent<BackendWorkerReply>) => {
+    if (backendPort !== port) return;
     const reply = event.data;
     if ("error" in reply) {
-      resetBackendWorker(worker, new Error(reply.error));
+      resetBackendPort(new Error(reply.error), port);
       return;
     }
     const call = backendPending.get(reply.id);
@@ -181,29 +207,33 @@ const getBackendWorker = (release: LoadedRelease): Worker => {
       call.resolve({ payload: reply.payload, blob: reply.blob });
     }
   };
-  worker.onerror = (event) => {
-    const message = event.error instanceof Error ? event.error.message : event.message;
-    resetBackendWorker(worker, new Error(message || "Release backend component worker crashed"));
+  port.onmessageerror = () => {
+    resetBackendPort(new Error("Release backend component worker returned an unreadable message"), port);
   };
-  worker.onmessageerror = () => {
-    resetBackendWorker(worker, new Error("Release backend component worker returned an unreadable message"));
-  };
-  const configMsg: BackendWorkerRequest = {
-    action: "configure",
-    id: 0,
-    pinUrl: release.pinUrl,
-    wasmUrl: release.wasmUrl,
-  };
-  worker.postMessage(configMsg);
-  return worker;
+  port.start();
+  pending.resolve(port);
 };
 
-const invokeBackendBlob = (
+const getBackendPort = (release: LoadedRelease): Promise<MessagePort> => {
+  if (backendPort !== undefined) return Promise.resolve(backendPort);
+  if (backendPortPending !== undefined) return backendPortPending.promise;
+  const id = ++backendPortSeq;
+  const { promise, resolve, reject } = Promise.withResolvers<MessagePort>();
+  backendPortPending = { id, promise, resolve, reject };
+  postMessage({
+    backendPortRequest: id,
+    pinUrl: release.pinUrl,
+    wasmUrl: release.wasmUrl,
+  } satisfies BackendPortRequest);
+  return promise;
+};
+
+const invokeBackendBlob = async (
   release: LoadedRelease,
   prepared: Extract<PrepareReply, { readonly status: "ready" }>,
   blob: Uint8Array,
 ): Promise<BackendWorkerResponse> => {
-  const worker = getBackendWorker(release);
+  const port = await getBackendPort(release);
   const id = ++backendSeq;
   const { promise, resolve, reject } = Promise.withResolvers<BackendWorkerResponse>();
   backendPending.set(id, { resolve, reject });
@@ -221,18 +251,18 @@ const invokeBackendBlob = (
     inputRanges: prepared.input_ranges ?? {},
   };
   try {
-    worker.postMessage(message, [buf]);
+    port.postMessage(message, [buf]);
   } catch (error) {
-    resetBackendWorker(worker, error instanceof Error ? error : new Error(String(error)));
+    resetBackendPort(error instanceof Error ? error : new Error(String(error)), port);
   }
   return promise;
 };
 
-const invokeBackendB64 = (
+const invokeBackendB64 = async (
   release: LoadedRelease,
   prepared: Extract<PrepareReply, { readonly status: "ready" }>,
 ): Promise<BackendWorkerResponse> => {
-  const worker = getBackendWorker(release);
+  const port = await getBackendPort(release);
   const id = ++backendSeq;
   const { promise, resolve, reject } = Promise.withResolvers<BackendWorkerResponse>();
   backendPending.set(id, { resolve, reject });
@@ -245,9 +275,9 @@ const invokeBackendB64 = (
     inputs: prepared.inputs ?? {},
   };
   try {
-    worker.postMessage(message);
+    port.postMessage(message);
   } catch (error) {
-    resetBackendWorker(worker, error instanceof Error ? error : new Error(String(error)));
+    resetBackendPort(error instanceof Error ? error : new Error(String(error)), port);
   }
   return promise;
 };
@@ -348,8 +378,17 @@ const generated = async (
     : out;
 };
 
-onmessage = async (event: MessageEvent<Request>) => {
-  const request = event.data;
+onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
+  const data = event.data;
+  if ("backendPortReady" in data) {
+    attachBackendPort(data.backendPortReady, event.ports[0]);
+    return;
+  }
+  if ("backendPortError" in data) {
+    resetBackendPort(new Error(data.backendPortError));
+    return;
+  }
+  const request = data;
   try {
     const release = await ensureLoaded();
     let result: Result;

@@ -118,7 +118,7 @@ fn tx_pq_mutators(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
             let keep = b.lam(&["x"], b.not(b.app(b.loc("f"), b.loc("x"))));
             let step = b.lam(
                 &["xs"],
-                b.app2(b.global("List.Core", "filter"), keep, b.loc("xs")),
+                b.app2(b.global("List.Core", "filter_pure"), keep, b.loc("xs")),
             );
             Some(b.lam(
                 &["f", "q"],
@@ -128,7 +128,11 @@ fn tx_pq_mutators(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
         ("retainIf", 2) => {
             let step = b.lam(
                 &["xs"],
-                b.app2(b.global("List.Core", "filter"), b.loc("f"), b.loc("xs")),
+                b.app2(
+                    b.global("List.Core", "filter_pure"),
+                    b.loc("f"),
+                    b.loc("xs"),
+                ),
             );
             Some(b.lam(
                 &["f", "q"],

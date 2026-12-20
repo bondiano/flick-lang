@@ -189,6 +189,7 @@ impl Lower<'_> {
         self.storage_expr(flick_ir::StorageOp::Region { region }, vec![body], node)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn expr_kind(&mut self, node: &Node) -> Expr {
         let span = self.span(node);
         let children: Vec<&Node> = node.nodes().collect();
@@ -212,6 +213,7 @@ impl Lower<'_> {
             K::RangeExpr => return self.range(node, false),
             K::QuestionExpr => return self.question(node, children[0]),
             K::FieldExpr => return self.field(node, children[0]),
+            K::IndexExpr => return self.index_expr(node),
             K::AccessorExpr => return self.accessor(node),
             K::RecordExpr => return self.record_expr(node),
             K::AppExpr => return self.app_expr(node, children.as_slice(), span),
@@ -338,11 +340,17 @@ impl Lower<'_> {
             Ref::Value { module, name } if lang::is(Lang::WireCodec, module, name) => {
                 self.wire_codec(key, span, module, name)
             }
-            Ref::Value { module, name } => ExprKind::Global {
-                module: module.clone(),
-                name: name.clone(),
-                type_args: self.global_type_args(key, module, name, expr_ty.as_ref()),
-            },
+            Ref::Value { module, name } => {
+                let (m, n) = match self.typing.pure_impl_dispatch.get(&key) {
+                    Some((pm, pn)) => (pm.as_str(), pn.as_str()),
+                    None => (module.as_str(), name.as_str()),
+                };
+                ExprKind::Global {
+                    module: m.to_owned(),
+                    name: n.to_owned(),
+                    type_args: self.global_type_args(key, m, n, expr_ty.as_ref()),
+                }
+            }
             Ref::Method { name, .. } => {
                 let dict = dicts.remove(0);
                 let type_args = self.ir_type_args(key);

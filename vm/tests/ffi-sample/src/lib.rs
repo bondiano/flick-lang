@@ -79,6 +79,18 @@ pub unsafe extern "C" fn sample_rect_area_at(r: *const Rect) -> f64 {
     unsafe { r.as_ref() }.map_or(-1.0, |r| sample_rect_area(*r))
 }
 
+/// The `x` of the rectangle's `min` corner at `r`: unlike the area, it tells
+/// `min` from `max`.
+///
+/// # Safety
+///
+/// `r` points to a `Rect`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sample_rect_min_x_at(r: *const Rect) -> f64 {
+    // SAFETY: the caller lends a `Rect` for the call.
+    unsafe { r.as_ref() }.map_or(-1.0, |r| r.min.x)
+}
+
 /// Grows the rectangle at `r` by `by` in place (`pointer mut 0`).
 ///
 /// # Safety

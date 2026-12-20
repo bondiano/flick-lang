@@ -91,7 +91,8 @@ halt_when : Eff r2 e2 d -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) 
 foreign pure halt_when from "flick:Channel" "haltWhen"
   arity 1
 
-/// Runs the task alongside the channel; its failure fails the channel.
+/// Runs an `Eff` task concurrently alongside the channel; kept separate from
+/// `merge` because it takes an `Eff` rather than a second `Channel`.
 merge_effect : Eff r2 e2 x -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i o d ie id
 foreign pure merge_effect from "flick:Channel" "mergeEffect"
   arity 1
@@ -140,7 +141,9 @@ provide_service :
 foreign pure provide_service from "flick:Channel" "provideService"
   arity 2
 
-/// Provides the service with the implementation the task builds.
+/// Provides the service with an implementation built by an `Eff` task; kept
+/// separate from `provide_service` because it takes an `Eff` rather than a
+/// plain `ServiceImpl`.
 provide_service_effect :
   ServiceTag s ->
   Eff r2 e2 (ServiceImpl s) ->

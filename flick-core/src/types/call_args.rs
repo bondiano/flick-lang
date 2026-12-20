@@ -32,8 +32,11 @@ impl Checker<'_> {
         unparen(arg).kind == K::AccessorExpr
             && matches!(
                 self.whnf(param),
-                Type::Fun { param: domain, effects: None, .. }
+                Type::Fun { param: domain, effects, .. }
                     if matches!(self.whnf(&domain), Type::Meta(_))
+                        && effects
+                            .as_deref()
+                            .is_none_or(|e| !e.sync && e.widened_from_pure.is_some())
             )
     }
 

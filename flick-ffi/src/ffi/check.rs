@@ -7,7 +7,7 @@ use super::import::HEADER;
 use super::{ExportShape, Shape, Surface};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::{FileId, Span};
-use crate::syntax::cst::{Node, foreign_words};
+use crate::syntax::cst::{Node, foreign_entry_host_name, foreign_group_entries, foreign_words};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal::string_value;
 use crate::syntax::parse;
@@ -48,10 +48,25 @@ pub struct Reviewed {
 /// The reviewed bindings of a source file.
 pub fn reviewed(text: &str, file: FileId) -> Vec<Reviewed> {
     let tree = parse(text, file).tree;
-    tree.nodes()
-        .filter(|d| d.kind == K::ForeignDecl)
-        .filter_map(|decl| binding(decl, text, file))
-        .collect()
+    let mut out = Vec::new();
+    for decl in tree.nodes() {
+        match decl.kind {
+            K::ForeignDecl => out.extend(binding(decl, text, file)),
+            K::ForeignGroup => {
+                for entry in foreign_group_entries(decl) {
+                    out.extend(grouped_binding(decl, entry, text, file));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn meta_word(item: &Node, text: &str) -> Option<String> {
+    item.child_tokens()
+        .find(|t| t.kind == K::Ident)
+        .map(|t| t.text(text).to_owned())
 }
 
 fn binding(decl: &Node, text: &str, file: FileId) -> Option<Reviewed> {
@@ -70,14 +85,64 @@ fn binding(decl: &Node, text: &str, file: FileId) -> Option<Reviewed> {
         .filter(|n| n.kind == K::ForeignMeta)
         .flat_map(Node::nodes)
         .collect();
-    let word = |item: &Node| {
-        item.child_tokens()
-            .find(|t| t.kind == K::Ident)
-            .map(|t| t.text(text).to_owned())
-    };
+    reviewed_from_items(name, package.clone(), export.clone(), &items, text, file)
+}
+
+fn grouped_binding(group: &Node, entry: &Node, text: &str, file: FileId) -> Option<Reviewed> {
+    let name = foreign_words(entry).1?.text(text).to_owned();
+    let source = group.nodes().find(|n| n.kind == K::ForeignSource)?;
+    if source.child_tokens().any(|t| t.kind == K::Ident) {
+        return None;
+    }
+    let package = source
+        .child_tokens()
+        .find(|t| t.kind == K::String)
+        .map(|t| string_value(t.text(text)))?;
+    let (export, _) = foreign_entry_host_name(entry, text)?;
+    let mut items: Vec<&Node> = group
+        .nodes()
+        .filter(|n| n.kind == K::ForeignMeta)
+        .flat_map(Node::nodes)
+        .collect();
+    for item in entry
+        .nodes()
+        .filter(|n| n.kind == K::ForeignMeta)
+        .flat_map(Node::nodes)
+    {
+        let Some(word) = meta_word(item, text) else {
+            continue;
+        };
+        if word == "no" {
+            if let Some(target) = item.nodes().next().map(|n| n.text(text).trim().to_owned()) {
+                items.retain(|existing| {
+                    meta_word(existing, text).as_deref() != Some(target.as_str())
+                });
+            }
+            continue;
+        }
+        if matches!(
+            word.as_str(),
+            "reviewed" | "catch" | "cancel" | "arity" | "retention" | "nullable" | "this"
+        ) {
+            items.retain(|existing| meta_word(existing, text).as_deref() != Some(word.as_str()));
+        }
+        items.push(item);
+    }
+    reviewed_from_items(name, package, export, &items, text, file)
+}
+
+fn reviewed_from_items(
+    name: String,
+    package: String,
+    export: String,
+    items: &[&Node],
+    text: &str,
+    file: FileId,
+) -> Option<Reviewed> {
     let review = items
         .iter()
-        .find(|i| word(i).as_deref() == Some("reviewed"))?;
+        .rev()
+        .find(|i| meta_word(i, text).as_deref() == Some("reviewed"))?;
     let provenance = review
         .nodes()
         .next()
@@ -90,11 +155,11 @@ fn binding(decl: &Node, text: &str, file: FileId) -> Option<Reviewed> {
     let (start, end) = review.range();
     Some(Reviewed {
         name,
-        package: package.clone(),
-        export: export.clone(),
+        package,
+        export,
         provenance,
         fingerprint,
-        metadata: items.iter().filter_map(|i| word(i)).collect(),
+        metadata: items.iter().filter_map(|i| meta_word(i, text)).collect(),
         span: Span::new(file, start, end),
     })
 }
@@ -202,4 +267,40 @@ pub fn stale(file: FileId, path: &str, surface: &Surface) -> Diagnostic {
             Vec::new(),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reviewed;
+    use crate::source::FileId;
+
+    #[test]
+    fn reviewed_extracts_grouped_foreign_entries_with_merged_metadata_and_opt_outs() {
+        let src = r#"module App
+
+foreign from "my-pkg"
+  reviewed "my-pkg@1.0.0 sha256:aaa"
+  catch JsError.from_js
+{
+  check : String ->{Async; JsError} Int
+    nullable
+  compile : String ->{IO} String "compileJs"
+    no catch
+    reviewed "my-pkg@1.0.0 sha256:bbb"
+}
+"#;
+        let entries = reviewed(src, FileId::default());
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].name, "check");
+        assert_eq!(entries[0].package, "my-pkg");
+        assert_eq!(entries[0].export, "check");
+        assert_eq!(entries[0].fingerprint, "sha256:aaa");
+        assert!(entries[0].metadata.iter().any(|m| m == "catch"));
+        assert!(entries[0].metadata.iter().any(|m| m == "nullable"));
+
+        assert_eq!(entries[1].name, "compile");
+        assert_eq!(entries[1].export, "compileJs");
+        assert_eq!(entries[1].fingerprint, "sha256:bbb");
+        assert!(!entries[1].metadata.iter().any(|m| m == "catch"));
+    }
 }

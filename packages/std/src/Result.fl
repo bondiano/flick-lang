@@ -28,28 +28,55 @@ module Result exposing (
   Traverse,
 )
 
-/// `Ok (f x)` for `Ok x`.
-map :
+map_pure :
   forall (c : CaptureRow) (d : CaptureRow) (linear e) (linear a) (linear b).
   (forall (v : CaptureRow). a^v -> b)^c -> (Result e a)^d -> (Result e b)^(c + d)
+let map_pure f result =
+  match result with
+  | Err e -> Err e
+  | Ok x -> Ok (f x)
+
+@pure_impl map_pure
+/// `Ok (f x)` for `Ok x`.
+map :
+  forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (d : CaptureRow) (linear e) (linear a) (linear b).
+  (forall (v : CaptureRow). a^v ->{r; err} b)^c -> (Result e a)^d ->{r; err} (Result e b)^(c + d)
 let map f result =
   match result with
   | Err e -> Err e
   | Ok x -> Ok (f x)
 
+map_err_pure :
+  forall (c : CaptureRow) (linear e) (linear x) (linear a). (e -> x)^c -> Result e a -> Result x a
+let map_err_pure f result =
+  match result with
+  | Err e -> Err (f e)
+  | Ok x -> Ok x
+
+@pure_impl map_err_pure
 /// `Err (f e)` for `Err e`.
 map_err :
-  forall (c : CaptureRow) (linear e) (linear x) (linear a). (e -> x)^c -> Result e a -> Result x a
+  forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (linear e) (linear x) (linear a).
+  (e ->{r; err} x)^c -> Result e a ->{r; err} Result x a
 let map_err f result =
   match result with
   | Err e -> Err (f e)
   | Ok x -> Ok x
 
 @lang result_bind
-/// `f x` for `Ok x`.
-bind :
+bind_pure :
   forall (c : CaptureRow) (linear e) (linear a) (linear b).
   (a -> Result e b)^c -> Result e a -> Result e b
+let bind_pure f result =
+  match result with
+  | Err e -> Err e
+  | Ok x -> f x
+
+@pure_impl bind_pure
+/// `f x` for `Ok x`.
+bind :
+  forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (linear e) (linear a) (linear b).
+  (a ->{r; err} Result e b)^c -> Result e a ->{r; err} Result e b
 let bind f result =
   match result with
   | Err e -> Err e
@@ -118,32 +145,59 @@ foreign pure get_failure from "flick:Result" "getFailure"
 lift_predicate : (a -> Bool) -> (a -> e) -> a -> Result e a
 foreign pure lift_predicate from "flick:Result" "flickLiftPredicate"
 
-/// The error mapped by `onFailure`, the value by `onSuccess`.
-map_both :
+map_both_pure :
   forall (linear e) (linear e2) (linear a) (linear a2).
   { onFailure : e -> e2; onSuccess : a -> a2 } -> Result e a -> Result e2 a2
-foreign pure map_both from "flick:Result" "flickMapBoth"
+foreign pure map_both_pure from "flick:Result" "flickMapBoth"
   owned 1
 
-/// `onFailure e` for `Err e`, `onSuccess x` for `Ok x`.
-match_ :
+@pure_impl map_both_pure
+/// The error mapped by `onFailure`, the value by `onSuccess`.
+map_both :
+  forall (r : ServiceRow) (err : ErrorRow) (linear e) (linear e2) (linear a) (linear a2).
+  { onFailure : e ->{r; err} e2; onSuccess : a ->{r; err} a2 } -> Result e a ->{r; err} Result e2 a2
+let map_both cases result =
+  match result with
+  | Err e -> Err (cases.onFailure e)
+  | Ok x -> Ok (cases.onSuccess x)
+
+match__pure :
   forall (linear e) (linear a) (linear b).
   { onFailure : e -> b; onSuccess : a -> b } -> Result e a -> b
-foreign pure match_ from "flick:Result" "flickMatch"
+foreign pure match__pure from "flick:Result" "flickMatch"
   owned 1
+
+@pure_impl match__pure
+/// `onFailure e` for `Err e`, `onSuccess x` for `Ok x`.
+match_ :
+  forall (r : ServiceRow) (err : ErrorRow) (linear e) (linear a) (linear b).
+  { onFailure : e ->{r; err} b; onSuccess : a ->{r; err} b } -> Result e a ->{r; err} b
+let match_ cases result =
+  match result with
+  | Err e -> cases.onFailure e
+  | Ok x -> cases.onSuccess x
 
 /// The value of either side.
 merge : forall (linear a). Result a a -> a
 foreign pure merge from "flick:Result" "merge"
   owned 0
 
-/// `Ok x` kept, `Err e` replaced by `that e`.
-or_else :
+or_else_pure :
   forall (c : CaptureRow) (linear e) (linear e2) (linear a).
   (e -> Result e2 a)^c -> Result e a -> Result e2 a
-foreign pure or_else from "flick:Result" "flickOrElse"
+foreign pure or_else_pure from "flick:Result" "flickOrElse"
   retention call
   owned 1
+
+@pure_impl or_else_pure
+/// `Ok x` kept, `Err e` replaced by `that e`.
+or_else :
+  forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (linear e) (linear e2) (linear a).
+  (e ->{r; err} Result e2 a)^c -> Result e a ->{r; err} Result e2 a
+let or_else that result =
+  match result with
+  | Err e -> that e
+  | Ok x -> Ok x
 
 /// `Ok None`.
 succeed_none : Result e (Option a)

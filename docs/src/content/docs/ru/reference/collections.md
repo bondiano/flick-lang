@@ -1,6 +1,6 @@
 ---
 title: "Классы типов для коллекций"
-source_hash: 77665892cfea9a98
+source_hash: "e8666380221802f8"
 ---
 
 Flick разделяет общие операции над коллекциями на два уровня, полностью
@@ -11,8 +11,8 @@ Flick разделяет общие операции над коллекциям
   покрывают совместимое отображение (`Functor`), левую свёртку (`Foldable`),
   последовательный эффектный обход (`Traversable`), аппликативное и
   монадическое связывание (`Applicative`, `Monad`, `Alternative`), закрытый
-  обход в `for` (`Iterable`) и ассоциативное объединение (`Semigroup`,
-  `Monoid`).
+  обход в `for` (`Iterable`), плотную индексацию (`Index`, `IndexMut`) и
+  ассоциативное объединение (`Semigroup`, `Monoid`).
 - **Модуль `Collections` из `std`** задаёт пять небольших классов возможностей,
   законы которых разделяют минимум две коллекции: `ToSeq`, `Sized`, `Indexed`,
   `Keyed` и `Member`.
@@ -34,6 +34,8 @@ Prelude (над f : Type -> Type и значениями a : Type)
           └── Alternative f
   Foldable f
   Iterable f           (закрытый: List, Seq — обслуживает нативный `for`)
+  Index c k r v | c -> k r v
+    └── IndexMut c k r e v | c -> k r e v
   Semigroup a => Monoid a
 
 Collections (модуль ядра, открытые классы возможностей над c : Type)
@@ -195,6 +197,33 @@ let check_to_seq = Collections.to_seq _
   `combine empty x == x` и `combine x empty == x` (записаны как `law` в
   `Prelude`).
 
+### `Prelude.Index c k (r : ServiceRow) v | c -> k r v` и `IndexMut`
+
+Плотная индексация `c[k]` разрешается через `Index` и возвращает `Option v` в
+строке сервисов `r` (`none` для неизменяемых коллекций, `{mut s}` для
+`Local.Array.Array s a`). Функциональная зависимость `c -> k r v` однозначно
+определяет ключ, строку сервисов и тип элемента по контейнеру и исключает
+неоднозначность между позиционными и ключевыми коллекциями при проверке
+когерентности (`FLICK-C003`/`FLICK-C004`).
+
+| Класс / метод | Сигнатура | Смысл |
+| - | - | - |
+| `Index.index_get` | `c -> k ->{r} Option v` | тотальное чтение для `c[k]`, возвращающее `None` при отсутствии ключа или выходе за границы |
+| `IndexMut.index_set` | `c -> k -> v ->{r; e} Unit` | проверяемая запись для `c[k] = v` |
+| `IndexMut.index_read_slot` | `c -> k ->{r; e} v` | проверяемое чтение ячейки при составном присваивании `c[k] op= v` |
+
+Встроенные экземпляры:
+
+- `Index` (`r = none`): `List a` (`Int -> a`), `NonEmpty a` (`Int -> a`),
+  `Chunk a` (`Int -> a`), `NonEmptyChunk a` (`Int -> a`), `Bytes`
+  (`Int -> Int`), `HashMap w k v` (`k -> v`), `Ord k => OrderedMap k v`
+  (`k -> v`), `Trie v` (`String -> v`).
+- `Index` (`r = {mut s}`) и `IndexMut` (`r = {mut s}`, `e = {IndexError}`):
+  `Local.Array.Array s a` (`Int -> a`).
+
+Для `List` и `Local.Array` компилятор использует прямые быстрые пути без
+динамической передачи словаря на конкретных типах.
+
 ## Матрица классов и экземпляров
 
 Поставляемые коллекции реализованы в `core` и `std`.
@@ -251,13 +280,17 @@ let check_to_seq = Collections.to_seq _
 
 ### Эффекты, короткое замыкание и захваты
 
-- Чистые операции (`to_seq`, `first`, `size`, `is_empty`, `at`, `last`,
-  `lookup`, `has_key`, `member`, `map`, `fold`, `combine`, `empty`) не
-  используют эффектов и не создают файберов.
-- Эффектные обходы (`Traversable.traverse`, `Collections.each_effect`,
-  `Collections.fold_effect`) выполняются последовательно в порядке обхода,
-  сохраняют строки сервисов и ошибок `{r; e}` и немедленно останавливаются на
-  первой типизированной ошибке, не посещая оставшиеся элементы.
+- Чистые операции классов (`to_seq`, `first`, `size`, `is_empty`, `at`, `last`,
+  `lookup`, `has_key`, `member`, `Functor.map`, `Foldable.fold`, `combine`,
+  `empty`) остаются чистыми и не создают файберов; `Traversable.traverse`
+  последовательно выполняет эффектные шаги для любого обходимого контейнера.
+- Конкретные обходы коллекций (`List.map`, `List.filter`, `List.filter_map`,
+  `List.flat_map`, `List.fold_left`, `List.each`, `Seq.fold`, `Seq.each`,
+  `Collections.fold`, `Collections.each`, `Chunk.each`) принимают как чистые,
+  так и эффектные функции: чистые вызовы идут напрямую в `@pure_impl` без
+  накладных расходов среды выполнения, а эффектные выполняются последовательно
+  в порядке обхода, сохраняют `{r; e}` и останавливаются на первой типизированной
+  ошибке. Устаревшие псевдонимы `*_effect` сохранены для миграции.
 - Поисковые операции (`Collections.find`, `Collections.any`, `Collections.all`,
   `Collections.all_in` и `Member.member` по умолчанию) останавливаются на
   первом решающем элементе и работают на ленивых префиксах.
@@ -270,7 +303,8 @@ let check_to_seq = Collections.to_seq _
 Модуль `Collections` предоставляет обобщённые функции, требующие только
 минимального набора возможностей:
 
-- `ToSeq`: `take`, `find`, `any`, `all`, `each_effect`, `fold_effect`
+- `ToSeq`: `take`, `find`, `any`, `all`, `each`, `fold` (с устаревшими
+  псевдонимами `each_effect`, `fold_effect`)
 - `(Sized, ToSeq)`: `to_list`, `count`
 - `Keyed`: `lookup_or`, `lookup_all` (с `ToSeq` по ключам)
 - `(ToSeq, Member)`: `filter_members`, `all_in`

@@ -124,6 +124,7 @@ impl Ide<'_> {
                     | K::AppExpr
                     | K::RangeExpr
                     | K::FieldExpr
+                    | K::IndexExpr
                     | K::QuestionExpr
             );
         if needs_outer_parens {

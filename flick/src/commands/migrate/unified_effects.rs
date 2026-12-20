@@ -20,6 +20,7 @@ use flick_core::syntax::cst::{Element, Node};
 use flick_core::syntax::kind::SyntaxKind as K;
 
 use super::unified_effects_report::{human_report, json_report, write_plans};
+use super::unified_effects_stdlib::rewrite_deprecated_stdlib_effects;
 use crate::args::UnifiedEffectsArguments;
 use crate::command::Outcome;
 use crate::lsp::snapshot;
@@ -83,6 +84,7 @@ pub(crate) fn run(options: &UnifiedEffectsArguments, project: Option<&str>) -> O
     outcome
 }
 
+#[allow(clippy::too_many_lines)]
 fn plan(
     files: &[(PathBuf, String)],
     project: Option<&Project>,
@@ -143,18 +145,23 @@ fn plan(
         }
     }
 
-    // Pass 2: strip redundant empty arrow effect annotations (`->{}`, `->{none}`)
-    // and simplify redundant sealed effects inside rows (`{IO, Alloc}` -> `{IO}`).
+    // Pass 2: strip redundant empty arrow effect annotations (`->{}`, `->{none}`),
+    // simplify redundant sealed effects inside rows (`{IO, Alloc}` -> `{IO}`),
+    // and Pass 3: rewrite deprecated stdlib `*_effect` aliases to unified names (`#2283`).
     let mut stripped_counts: HashMap<PathBuf, usize> = HashMap::new();
     for (path, _) in files {
         if let Some(current) = docs.get(path).cloned() {
             let simplified = simplify_redundant_sealed_rows(&current);
             let (stripped, count) = strip_empty_effect_annots(&simplified);
-            if stripped != current {
-                docs.insert(path.clone(), stripped);
+            let (rewritten, alias_edits) = rewrite_deprecated_stdlib_effects(&stripped);
+            if rewritten != current {
+                docs.insert(path.clone(), rewritten);
             }
             if count > 0 {
                 stripped_counts.insert(path.clone(), count);
+            }
+            if alias_edits > 0 {
+                *edit_counts.entry(path.clone()).or_insert(0) += alias_edits;
             }
         }
     }

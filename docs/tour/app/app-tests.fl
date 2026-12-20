@@ -47,7 +47,7 @@ let memory store =
 report : Unit ->{Host.Console, Shelf} Unit
 let report () =
   let books = Shelf.books ()
-  List.each_effect (fun book -> Platform.stdout_line (Books.line book)) books
+  List.each (fun book -> Platform.stdout_line (Books.line book)) books
   Platform.stdout_line "pages left: \{Books.pages_left books}"
 
 type error BadCommand = BadCommand String

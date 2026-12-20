@@ -211,3 +211,50 @@ test("aborting an active hover terminates the stuck worker and dispatches queued
     globalThis.Worker = original;
   }
 });
+
+test("backend worker is spawned lazily on the main thread via MessageChannel and reports 404 stale assets", { timeout: 1000 }, async () => {
+  const originalWorker = globalThis.Worker;
+  const originalFetch = globalThis.fetch;
+  globalThis.Worker = WorkerHarness as unknown as typeof Worker;
+  WorkerHarness.instances = [];
+  try {
+    const bridge = await import(new URL("../src/playground/compiler.ts?backend-port", import.meta.url).href);
+    const pending = bridge.check("let x = 1", new AbortController().signal);
+    assert.equal(WorkerHarness.instances.length, 1);
+    const compiler = WorkerHarness.instances[0]!;
+    // Request a backend port as the compiler worker does on first emit.
+    compiler.emit({ backendPortRequest: 1, pinUrl: "/pin.json", wasmUrl: "/comp.wasm" });
+    assert.equal(WorkerHarness.instances.length, 2);
+    const backend = WorkerHarness.instances[1]!;
+    assert.match(String(backend.url), /backend\.worker\.ts$/);
+
+    const attachMsg = backend.rawMessages[0]!;
+    assert.deepEqual(attachMsg.data, { action: "attach_port", id: 0, pinUrl: "/pin.json", wasmUrl: "/comp.wasm" });
+    assert.equal(attachMsg.transfer.length, 1);
+    const readyMsg = compiler.rawMessages.at(-1)!;
+    assert.deepEqual(readyMsg.data, { backendPortReady: 1 });
+    assert.equal(readyMsg.transfer.length, 1);
+
+    // An empty script-load error on the backend worker probes HTTP status and reports 404 cleanly.
+    globalThis.fetch = (async () => new Response("Not found", { status: 404 })) as typeof fetch;
+    backend.onerror?.({ filename: "https://flick-lang.dev/_astro/backend.worker-OLD.js" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(backend.terminated, true);
+    const errMsg = compiler.rawMessages.at(-1)!;
+    assert.equal(typeof (errMsg.data as { backendPortError?: string }).backendPortError, "string");
+    assert.match((errMsg.data as { backendPortError: string }).backendPortError, /HTTP 404.*reload/i);
+
+    // A fresh port request respawns cleanly, and crashing the compiler tears down its backend worker too.
+    compiler.emit({ backendPortRequest: 2 });
+    assert.equal(WorkerHarness.instances.length, 3);
+    const respawned = WorkerHarness.instances[2]!;
+    assert.equal(respawned.terminated, false);
+    const crashed = assert.rejects(pending, /compiler offline/);
+    compiler.crash();
+    await crashed;
+    assert.equal(respawned.terminated, true);
+  } finally {
+    globalThis.Worker = originalWorker;
+    globalThis.fetch = originalFetch;
+  }
+});

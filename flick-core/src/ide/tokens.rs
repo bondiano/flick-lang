@@ -6,7 +6,7 @@ use crate::plugin::blocks_under;
 use crate::resolve::declarations;
 use crate::sort::sort_unstable_dyn;
 use crate::source::FileId;
-use crate::syntax::cst::Node;
+use crate::syntax::cst::{Node, foreign_group_entries, foreign_group_mode, foreign_words};
 use crate::syntax::kind::{FOREIGN_MODES, SyntaxKind as K};
 use crate::syntax::patterns;
 use crate::types::{Ref, Type};
@@ -267,6 +267,38 @@ fn foreign_modes(tree: &Node, text: &str, out: &mut Vec<(u32, u32, u32)>) {
                 .find(|t| t.kind == K::Ident && matches!(t.text(text), "global" | "inline"));
             if let Some(t) = source_kw {
                 out.push((t.start, t.end, KEYWORD));
+            }
+        } else if decl.kind == K::ForeignGroup {
+            if let Some(mode) = foreign_group_mode(decl)
+                && FOREIGN_MODES.contains(&mode.text(text))
+            {
+                out.push((mode.start, mode.end, KEYWORD));
+            }
+            let source_kw = decl
+                .nodes()
+                .filter(|n| n.kind == K::ForeignSource)
+                .flat_map(Node::child_tokens)
+                .find(|t| t.kind == K::Ident && matches!(t.text(text), "global" | "inline"));
+            if let Some(t) = source_kw {
+                out.push((t.start, t.end, KEYWORD));
+            }
+            for entry in foreign_group_entries(decl) {
+                if let Some(mode) = foreign_words(entry).0
+                    && FOREIGN_MODES.contains(&mode.text(text))
+                {
+                    out.push((mode.start, mode.end, KEYWORD));
+                }
+                for item in entry
+                    .nodes()
+                    .filter(|n| n.kind == K::ForeignMeta)
+                    .flat_map(Node::nodes)
+                {
+                    if let Some(word) = item.child_tokens().find(|t| t.kind == K::Ident)
+                        && word.text(text) == "no"
+                    {
+                        out.push((word.start, word.end, KEYWORD));
+                    }
+                }
             }
         } else if decl.kind == K::ForeignPreamble {
             let inline = decl

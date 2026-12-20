@@ -13,7 +13,12 @@ use fln_literals::is_valid_module_name as is_module_name;
 use serde::{Deserialize, Serialize};
 
 use crate::source::FileId;
-use crate::syntax::{self, cst::Node, kind::SyntaxKind as K, lexer};
+use crate::syntax::{
+    self,
+    cst::{Node, foreign_group_entries, foreign_words},
+    kind::SyntaxKind as K,
+    lexer,
+};
 
 pub(super) const COMMAND_NAME: &str = "schema export";
 const STEP_ID: &str = "export";
@@ -225,6 +230,15 @@ fn find_value_span(text: &str, value: &str) -> Option<(u32, u32)> {
                     .find(|t| t.kind == K::Ident && t.text(text) == value)
                 {
                     sig_span.get_or_insert((tok.start, tok.end));
+                }
+            }
+            K::ForeignGroup => {
+                for entry in foreign_group_entries(node) {
+                    if let Some(tok) = foreign_words(entry).1
+                        && tok.text(text) == value
+                    {
+                        sig_span.get_or_insert((tok.start, tok.end));
+                    }
                 }
             }
             _ => {}

@@ -104,7 +104,8 @@ foreign pure fail_cause from "flick:Channel" "flickFailCause"
 fail_cause_sync : (Unit -> Failure e) -> Channel none e i o d ie id
 foreign pure fail_cause_sync from "flick:Channel" "flickFailCauseSync"
 
-/// Emits what the task gives, then ends.
+/// Emits what an `Eff` task gives, then ends; kept separate from `succeed`
+/// because it takes an `Eff` rather than a plain value.
 from_effect : Eff r e o -> Channel r e i o Unit ie id
 foreign pure from_effect from "flick:Channel" "fromEffect"
 

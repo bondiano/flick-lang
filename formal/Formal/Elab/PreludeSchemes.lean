@@ -174,6 +174,21 @@ def borrow_read (owned once «local» : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.app (.con owned) (.var 0)) (.arr .P (.app (.con once) (.all 1 (.arr .P (.app (.app (.con «local») (.var 0)) (.var 1)) (.var 2) .cnil))) (.var 1) .cnil) .cnil, .cnil, []⟩
 
+/-- `Prelude.index_get : forall c k r v. Index c k r v => c -> k ->{r} Option v` -/
+def index_get (index option : Nat) : Scheme :=
+  ⟨4, [⟨index, [.var 0, .var 1, .var 2, .var 3]⟩],
+    .arr .P (.var 0) (.arr (.R (.var 2) .cnil) (.var 1) (.app (.con option) (.var 3)) .cnil) .cnil, .cnil, []⟩
+
+/-- `Prelude.index_set : forall c k r e v. IndexMut c k r e v => c -> k -> v ->{r; e} Unit` -/
+def index_set (indexmut unit : Nat) : Scheme :=
+  ⟨5, [⟨indexmut, [.var 0, .var 1, .var 2, .var 3, .var 4]⟩],
+    .arr .P (.var 0) (.arr .P (.var 1) (.arr (.R (.var 2) (.var 3)) (.var 4) (.con unit) .cnil) .cnil) .cnil, .cnil, []⟩
+
+/-- `Prelude.index_read_slot : forall c k r e v. IndexMut c k r e v => c -> k ->{r; e} v` -/
+def index_read_slot (indexmut : Nat) : Scheme :=
+  ⟨5, [⟨indexmut, [.var 0, .var 1, .var 2, .var 3, .var 4]⟩],
+    .arr .P (.var 0) (.arr (.R (.var 2) (.var 3)) (.var 1) (.var 4) .cnil) .cnil, .cnil, []⟩
+
 /-- `Flick.Seq.from : Int -> Seq Int` -/
 def Flick.Seq.«from» (int seq : Nat) : Scheme :=
   ⟨1, [],

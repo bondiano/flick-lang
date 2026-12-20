@@ -28,6 +28,7 @@ mod foreign;
 mod generic;
 mod handle;
 mod holes;
+mod index;
 mod interpolation;
 mod lambda;
 mod lazy;
@@ -62,7 +63,7 @@ use crate::iface::LocalScheme;
 use crate::iface::Namespace;
 use crate::resolve;
 use crate::source::{FileId, Span};
-use crate::syntax::cst::Node;
+use crate::syntax::cst::{Node, foreign_group_entries};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::{Dict, Range, StageKey, Typing, class_defaults, default_method, let_parts};
 
@@ -426,35 +427,10 @@ impl Lower<'_> {
                     self.preambles.push(preamble);
                 }
             }
-            K::ForeignDecl => {
-                if let Some(foreign) = self.foreign(decl) {
-                    let scoped = self
-                        .typing
-                        .foreigns
-                        .get(&decl.range())
-                        .map_or_default(|i| i.scoped_stages.clone());
-                    if self.storage_primitive(&foreign, span, items) {
-                        // a storage operation of every backend, not a host call
-                    } else if scoped.iter().any(|&s| s)
-                        || self
-                            .typing
-                            .foreigns
-                            .get(&decl.range())
-                            .is_some_and(|i| i.owner_result.is_some())
-                    {
-                        self.fresh_definition();
-                        let result = self
-                            .typing
-                            .foreigns
-                            .get(&decl.range())
-                            .and_then(|i| i.owner_result.as_deref());
-                        self.scoped_foreign(foreign, &scoped, result, span, items);
-                    } else {
-                        items.push(Item {
-                            kind: ItemKind::Foreign(foreign),
-                            span,
-                        });
-                    }
+            K::ForeignDecl => self.lower_foreign_decl(decl, None, span, items),
+            K::ForeignGroup => {
+                for entry in foreign_group_entries(decl) {
+                    self.lower_foreign_decl(entry, Some(decl), self.span(entry), items);
                 }
             }
             K::TypeDecl | K::ErrorDecl => self.type_items(decl, span, items),

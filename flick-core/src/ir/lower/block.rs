@@ -242,6 +242,9 @@ impl Lower<'_> {
         if let Some(target) = target.filter(|t| t.kind == K::FieldExpr) {
             return self.assign_field(node, target, children.next(), compound);
         }
+        if let Some(target) = target.filter(|t| t.kind == K::IndexExpr) {
+            return self.assign_index(node, target, children.next(), compound);
+        }
         let token = target.and_then(|t| t.child_tokens().find(|t| t.kind == K::Ident));
         let unique = token
             .and_then(|t| self.local(t.text(self.text), t.start))
@@ -329,7 +332,7 @@ impl Lower<'_> {
         Stmt::Expr(block)
     }
 
-    fn compound_binary(
+    pub(super) fn compound_binary(
         &mut self,
         key: Range,
         base_op: K,

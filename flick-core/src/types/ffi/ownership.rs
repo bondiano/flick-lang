@@ -135,6 +135,13 @@ impl Checker<'_> {
                 let from = literal::string_value(module.text(self.text));
                 from.starts_with("flick:")
             }
+            [module]
+                if decl.kind == K::ForeignGroup
+                    && !source.child_tokens().any(|t| t.kind == K::Ident) =>
+            {
+                let from = literal::string_value(module.text(self.text));
+                from.starts_with("flick:")
+            }
             _ => false,
         }
     }

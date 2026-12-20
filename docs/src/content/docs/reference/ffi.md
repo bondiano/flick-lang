@@ -40,6 +40,60 @@ foreign read_text from "./fs.js" "readText"
 `foreign sync` and `foreign async` are the words of before: `FLICK-F001`,
 whose fix removes the word and gives a promise's row its `Async`.
 
+## Grouped foreign blocks
+
+Multiple bindings from the same host module or global namespace can share one
+source, optional default mode (`pure` or `effect`), and shared metadata lines
+inside a grouped `foreign` block:
+
+```flick
+# import JsError exposing (JsError)
+#
+foreign from "./compiler.ts"
+  catch JsError.from_js
+  cancel signal
+{
+  /// Checks Flick source and returns diagnostics.
+  check : String ->{Async; JsError} List String "check"
+    arity 1
+  compile : String -> String ->{Async; JsError} String
+    arity 2
+  pure version : Unit -> String "getVersion"
+    no catch
+    no cancel
+    arity 0
+}
+
+foreign pure from global "Math"
+  retention call
+{
+  sin : Float -> Float
+  cos : Float -> Float "cos"
+}
+```
+
+- **Host symbol name:** each entry writes `name : Type ["hostSymbol"]`. When
+  `"hostSymbol"` is omitted, the host export name defaults to `name`. With
+  `from global "Prefix"`, each entry resolves to `"Prefix.<hostSymbol>"` (or
+  `"<hostSymbol>"` when the prefix is `""`). Grouped blocks cannot use
+  `from inline` (`FLICK-S005`).
+- **Mode and metadata merging:** a per-entry `pure` or `effect` overrides the
+  block mode. Single-valued words (`catch`, `retention`, `arity`, `reviewed`,
+  and non-repeatable backend adapter words such as `cancel`, `this`,
+  `variadic`) inherit from the block and can be overridden on an entry or
+  removed with `no <word>` (for example `no catch`, `no cancel`). Multi-valued
+  and repeatable words (`optional`, `owned`, `passes`, `pointer`, `keep`,
+  `release`) merge block and entry lines. Duplicate single-valued words within
+  the block header itself or within one entry still report `FLICK-F001`.
+- **Diagnostics, docs, and tooling:** every entry runs through the exact same
+  FFI checking, value-ABI (`FLICK-F013`/`FLICK-F014`), ownership/retention
+  (`FLICK-F002`), and `flick ffi check` (`reviewed`) pipeline as standalone
+  declarations. Incompatible inherited metadata (such as `cancel signal` on a
+  non-`Async` entry or `catch` on a `pure` entry) reports `FLICK-F001` on the
+  entry with a related note on the shared header line. Leading `///` doc
+  comments and `@` attributes on individual entries are preserved in hover,
+  `flick doc`, and `.iface`.
+
 ## Inline foreign code
 
 Small host adapters can live directly inside a `.fl` module without a separate
@@ -602,17 +656,21 @@ foreign geom_off_resize from "./geom" "geom_off_resize"
   the changed copy, so its result type is that struct and the argument itself
   stays as it was. A `pointer` naming any other parameter, or a `pointer mut`
   with another result type, fails at load time with `FLICK-P012` naming the
-  binding. The VM passes copies in C buffers for now (on the Engine, two copies
-  for `pointer` and four for `pointer mut`).
+  binding. On the Engine, a struct whose fields are all plain data (fixed-width
+  numbers, `Bool` and such structs) is stored in its C layout, so `pointer`
+  lends C that struct in place, with no copy; `pointer mut` copies it (four
+  copies: out of the VM's heap, into the C buffer, and back). A struct with a
+  counted field, or one the Engine got back from C or from Reference, is
+  copied into a C buffer for `pointer` too.
 - **Opaque handles, `@c from`, and `owned i`:** an opaque nominal `type Handle`
   crosses as `void *`, borrowed by default. `@c from "<lib>" "<free_sym>"`
   attaches a `void (*)(void *)` C finalizer invoked once when the handle's VM
   reference count reaches zero across normal return, `scope` exit, typed `raise`,
   and defect unwind; `owned i` transfers ownership to C and disarms the VM
   finalizer (subsequent borrows raise a defect rather than touching freed C memory).
-- **Copies:** on the Engine, a `Bytes` argument is lent to C in place, straight
-  from the VM's heap, until the call returns, and scalars, handles and pointers
-  cross without a copy. A `String` (copied into a C string), a by-value
+- **Copies:** on the Engine, a `Bytes` argument, and a plain-data struct passed
+  by `pointer`, are lent to C in place, straight from the VM's heap, until the
+  call returns, and scalars, handles and pointers cross without a copy. A `String` (copied into a C string), a by-value
   `@c "struct"` and a `FuncRef`'s closure are copied. `ffi_calls` and
   `ffi_copies` of `ExecutionCounters`
   (`flick_vm::engine::native::execute_prepared_with_counters`) count both.

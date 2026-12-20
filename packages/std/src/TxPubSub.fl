@@ -6,6 +6,9 @@ module TxPubSub exposing (..)
 import Tx
 import NonEmpty
 
+// Shared by its tasks: its storage changes only in STM transactions, which Go
+// commits under the transaction lock, and JS and the VM run on one thread.
+@capability Share when Share a
 /// A transactional hub of `a`.
 type TxPubSub a
 

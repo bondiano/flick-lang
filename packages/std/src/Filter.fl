@@ -1,6 +1,26 @@
 /// Filters: functions that let a value pass, maybe changed, as `Ok`, or
 /// refuse it as `Err`, and their combinators.
-module Filter exposing (..)
+module Filter exposing (
+  Filter,
+  FilterEffect,
+  make,
+  make_effect,
+  map_fail,
+  from_predicate,
+  from_predicate_option,
+  to_predicate,
+  to_option,
+  to_result,
+  equals,
+  equals_strict,
+  or,
+  zip_with,
+  zip,
+  and_left,
+  and_right,
+  compose,
+  compose_passthrough,
+)
 
 /// Passes `p` or fails with `f` for an input `i`.
 type alias Filter i p f = i -> Result f p
@@ -8,12 +28,18 @@ type alias Filter i p f = i -> Result f p
 /// A filter whose decision is a runtime step.
 type alias FilterEffect (r : ServiceRow) (e : ErrorRow) i p f = i ->{r; e} Result f p
 
-/// The function as a filter.
-make : (i -> Result f p) -> Filter i p f
-foreign pure make from "flick:Filter" "make"
+make_pure : (i -> Result f p) -> Filter i p f
+foreign pure make_pure from "flick:Filter" "make"
   arity 1
 
-/// The runtime function as an effectful filter.
+@pure_impl make_pure
+/// The function as a filter: pure when `f` is pure (`Filter i p f`), or an
+/// effectful `FilterEffect r e i p f`.
+make : (i ->{r; e} Result f p) -> FilterEffect r e i p f
+foreign pure make from "flick:Filter" "makeEffect"
+  arity 1
+
+/// Deprecated alias for `Filter.make`.
 make_effect : (i ->{r; e} Result f p) -> FilterEffect r e i p f
 foreign pure make_effect from "flick:Filter" "makeEffect"
   arity 1

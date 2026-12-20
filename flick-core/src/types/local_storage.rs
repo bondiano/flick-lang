@@ -39,9 +39,9 @@ pub(super) struct Permissions {
     /// A step here runs on the runtime, a raise or a `try`: in a pure or
     /// Sync context its local code runs at once.
     pub at_once: bool,
-    /// Widened-from-pure calls performed in a pure stage; trigger `at_once`
-    /// only if their widened row settles to non-empty.
-    pub pending_at_once: Vec<super::ty::Effects>,
+    /// Calls performed in a pure/local stage whose `at_once` requirement is
+    /// deferred until `@pure_impl` and widened-from-pure rows settle.
+    pub pending_at_once: Vec<super::typing::AtOnceSite>,
     /// A local call or a raise here may fail.
     pub raises: bool,
     /// The loan whose callback this stage is the body of.

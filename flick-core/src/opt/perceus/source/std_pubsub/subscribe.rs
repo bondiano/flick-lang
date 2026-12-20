@@ -33,7 +33,11 @@ fn unsubscribe_expr(b: &ExprBuilder) -> Expr {
         [
             b.let_(
                 "subs2",
-                b.app2(b.global("List.Core", "filter"), keep_other, b.loc("subs")),
+                b.app2(
+                    b.global("List.Core", "filter_pure"),
+                    keep_other,
+                    b.loc("subs"),
+                ),
             ),
             b.rset(b.loc("r"), next_state),
         ],

@@ -61,6 +61,7 @@ mod host_exports;
 #[cfg(test)]
 mod host_exports_tests;
 pub mod hot_swap;
+mod indexing;
 mod infer;
 mod inline_hints;
 mod instances;
@@ -74,6 +75,7 @@ mod ir_types;
 mod irrefutable;
 mod kind_query;
 mod kinds;
+mod pure_impls;
 pub use kind_query::{
     TypeQueryOptions, TypeQueryReport, TypeQueryStatus, evaluate_type_query, format_kind_scheme,
     infer_type_kind,
@@ -165,6 +167,7 @@ pub use builtins::{
     install_builtins, official_modules_named, sees_module, std_prelude, try_builtins,
 };
 pub use class_members::class_defaults;
+use classes::capability::unreviewed_claims;
 pub(crate) use classes::super_slot;
 pub use classes::{
     CoercedMethod, Dict, DictCoercion, Match, STRUCTURAL, ViaDirection, ViaInstance, ViaMethod,
@@ -233,9 +236,10 @@ pub(crate) use type_let::termination::admits as admits_recursion;
 pub use type_let::{BudgetKind, EvalBudget, EvalStats};
 pub use typing::{
     AdtCtorLift, Constructor, DataLift, DefaultShape, ForeignInfo, ForeignOwnerNode,
-    ForeignOwnerPolicy, GenericInfo, Identity, InstanceInfo, Lift, Owner, OwnerAbstract,
-    OwnerProductivity, OwnerRawHead, OwnerTypeExpr, OwnerTypeKind, OwnerTypeTemplates, Range, Ref,
-    StageKey, StorageSpreadInfo, Typing, default_method, passes_dictionary,
+    ForeignOwnerPolicy, GenericInfo, Identity, IndexWorker, InstanceInfo, Lift, Owner,
+    OwnerAbstract, OwnerProductivity, OwnerRawHead, OwnerTypeExpr, OwnerTypeKind,
+    OwnerTypeTemplates, Range, Ref, StageKey, StorageSpreadInfo, Typing, default_method,
+    passes_dictionary,
 };
 pub use variance::{
     Variance, decl_param_names, format_interface_summary, format_markdown,
@@ -398,6 +402,7 @@ fn run_with_static_context(
             Span::new(module.file, start, end),
         ));
     }
+    diagnostics.extend(unreviewed_claims(module.tree, module.text, module.file));
     (diagnostics, typing, evidence)
 }
 

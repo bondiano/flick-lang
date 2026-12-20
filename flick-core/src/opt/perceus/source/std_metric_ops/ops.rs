@@ -58,7 +58,7 @@ pub(super) fn snapshot_template(b: &ExprBuilder) -> Expr {
         ),
     );
     let reg_entries = b.app2(
-        b.global("List", "map"),
+        b.global("List", "map_pure"),
         map_entry,
         b.rget(b.global("$rt", "Metric.Registry")),
     );
@@ -124,7 +124,7 @@ pub(super) fn dump_template(b: &ExprBuilder) -> Expr {
             b.let_("sp", sort_pairs_expr(b, b.field(b.loc("sn"), "attributes"))),
             b.let_(
                 "parts",
-                b.app2(b.global("List", "map"), format_kv, b.loc("sp")),
+                b.app2(b.global("List", "map_pure"), format_kv, b.loc("sp")),
             ),
         ],
         b.bin(BinOp::Concat, b.str_("attributes=["), joined_attrs),
@@ -160,7 +160,7 @@ pub(super) fn dump_template(b: &ExprBuilder) -> Expr {
             b.global("String", "join"),
             b.str_("\n"),
             b.app2(
-                b.global("List", "map"),
+                b.global("List", "map_pure"),
                 format_line,
                 b.app(b.global("Metric", "snapshot"), b.unit()),
             ),

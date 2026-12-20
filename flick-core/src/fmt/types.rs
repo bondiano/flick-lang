@@ -22,7 +22,7 @@ impl<'a> Printer<'a> {
     }
 
     /// A type that starts its line.
-    fn type_at_start(&mut self, n: &'a Node) -> Doc<'a> {
+    pub(super) fn type_at_start(&mut self, n: &'a Node) -> Doc<'a> {
         let a = self.a;
         let separator = match n.kind {
             K::ForallType => K::Dot,

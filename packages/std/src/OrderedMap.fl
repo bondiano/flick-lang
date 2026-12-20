@@ -356,3 +356,6 @@ instance Collections.Sized (OrderedMap k v) =
 
 instance Ord k => Collections.Keyed (OrderedMap k v) k v =
   let lookup key tree = get key tree
+
+instance Ord k => Index (OrderedMap k v) k none v =
+  let index_get tree key = get key tree

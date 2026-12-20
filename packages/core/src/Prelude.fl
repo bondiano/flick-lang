@@ -77,9 +77,12 @@ type Url a
 @derive std
 /// The form of a record type that derives `Form`: see the module `Form`.
 type Form a
-@lang pure_codec
+@lang codec
 @stores
-type PureCodec i a
+type Codec (rd : ServiceRow) (re : ServiceRow) i a
+@lang pure_codec
+/// A codec whose decoding and encoding need no runtime services.
+type alias PureCodec i a = Codec none none i a
 @lang eff
 type Eff (r : ServiceRow) (e : ErrorRow) a
 @lang lazy
@@ -96,9 +99,6 @@ type Lazy (r : ServiceRow) (e : ErrorRow) a
 type FuncRef f
 @lang layer
 type Layer (ri : ServiceRow) (e : ErrorRow) (ro : ServiceRow)
-@lang codec
-@stores
-type Codec (rd : ServiceRow) (re : ServiceRow) i a
 @lang errors
 type Errors (e : ErrorRow)
 
@@ -314,6 +314,10 @@ type RawCause
 /// An inert report of a cause: the kind of each reason, safe tags and text.
 type CauseReport
 
+// Immutable on every target: a JSON value is built by the parser or an
+// encoder and never updated; JS keeps JSON.parse's values, Go the slices and
+// records its parser makes, the VM data of its own.
+@capability DeepImmutable
 @lang json
 /// A JSON value: what a JSON codec reads and writes.
 type Json
@@ -432,3 +436,22 @@ class Share (linear a)
 @lang deep_immutable
 /// No value of `a` reaches mutable storage; compiler-derived and sealed.
 class DeepImmutable (linear a)
+
+@lang index
+/// Total, bounds-checked lookup via tight indexing (`xs[i]`, `map[k]`).
+/// Immutable collections use `r = none`; mutable local arrays use `r = {mut s}`.
+class Index c k (r : ServiceRow) v | c -> k r v =
+  @lang index_get
+  /// Look up `key` in `container`, returning `None` when absent or out of bounds.
+  index_get : c -> k ->{r} Option v
+
+@lang index_mut
+/// Checked mutable indexed writes (`arr[i] = v`, `arr[i] op= v`).
+class Index c k r v => IndexMut c k (r : ServiceRow) (e : ErrorRow) v | c -> k r e v =
+  @lang index_set
+  /// Replace the element at `key`, failing in `e` if out of bounds.
+  index_set : c -> k -> v ->{r; e} Unit
+  @lang index_read_slot
+  /// Read the element at `key` for compound assignment (`arr[i] op= v`),
+  /// failing in `e` if out of bounds.
+  index_read_slot : c -> k ->{r; e} v

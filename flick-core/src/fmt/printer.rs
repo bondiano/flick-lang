@@ -185,6 +185,8 @@ impl<'a> Printer<'a> {
             | K::ServiceDecl
             | K::InlineModuleDecl => self.class(n),
             K::ForeignDecl | K::NativeOverride => self.foreign(n),
+            K::ForeignGroup => self.foreign_group(n),
+            K::ForeignEntry => self.foreign_entry(n),
             // the arguments of a derive are its plugin's words
             K::DerivingArgs => self.as_written(n),
             K::PluginExpr | K::PluginDecl => self.plugin_block(n),
@@ -362,6 +364,8 @@ fn space((a, a_parent): (K, K), (b, b_parent): (K, K)) -> bool {
         // an accessor stands apart from what is before it, as an argument
         // does: `List.map .name`; its steps touch each other
         (_, K::Dot) if b_parent == K::AccessorStep && a_parent != K::AccessorStep => !opener(a),
+        // tight indexing `xs[i]` touches its `[` (unlike `f [1]` list application)
+        (_, K::LBracket) if b_parent == K::IndexExpr => false,
         // the expression of a hole touches its `\{` and `}`
         _ if opener(a) => false,
         (

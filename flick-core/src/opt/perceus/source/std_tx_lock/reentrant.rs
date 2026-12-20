@@ -42,7 +42,7 @@ fn reader_count_expr(b: &ExprBuilder, rds: Expr, fid: Expr) -> Expr {
 
 fn set_reader_count_expr(b: &ExprBuilder, rds: Expr, fid: Expr, cnt: Expr) -> Expr {
     let without = b.app2(
-        b.global("List.Core", "filter"),
+        b.global("List.Core", "filter_pure"),
         b.lam(
             &["p"],
             b.match_(
@@ -273,7 +273,7 @@ fn tx_lock_query_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<
                 vec![arm(
                     lk_pat(b),
                     b.app3(
-                        b.global("List.Core", "fold_left"),
+                        b.global("List.Core", "fold_left_pure"),
                         b.lam(
                             &["acc", "p"],
                             b.match_(

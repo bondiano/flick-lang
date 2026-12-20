@@ -69,7 +69,8 @@ foreign pure fail_cause from "flick:Stream" "flickFailCause"
 die : String -> Stream none none a
 foreign pure die from "flick:Stream" "flickDie"
 
-/// The value of `task`, run each time the stream runs.
+/// The value of an `Eff` task, run each time the stream runs; kept separate
+/// from `succeed` because it takes an `Eff` rather than a plain value.
 from_effect : Eff r e a -> Stream r e a
 foreign pure from_effect from "flick:Stream" "fromEffect"
 
@@ -86,7 +87,8 @@ from_effect_schedule : Schedule.Schedule r2 e2 a o -> Eff r e a -> Stream (r + r
 foreign pure from_effect_schedule from "flick:Stream" "flickFromEffectSchedule"
   arity 1
 
-/// The elements of the list `task` gives.
+/// The elements of the list an `Eff` task gives; kept separate from `from_list`
+/// because it takes an `Eff` rather than a plain `List`.
 from_list_effect : Eff r e (List a) -> Stream r e a
 foreign pure from_list_effect from "flick:Stream" "fromArrayEffect"
 

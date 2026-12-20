@@ -15,14 +15,15 @@ use super::ir_type_decl_helpers::{
 };
 use super::ir_types::{IrTypeLower, is_layout_kind, kind_params, peel_scheme};
 use super::kinds::Kind;
+use super::lang::{self, Lang};
 use super::options::ModuleLookup;
 use super::ty::Type;
-use super::typing::{Ref, Typing};
+use super::typing::{IndexWorker, Ref, Typing};
 use super::variance::decl_param_names;
 use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
-use crate::syntax::cst::Node;
+use crate::syntax::cst::{Node, foreign_group_entries};
 use crate::syntax::kind::SyntaxKind as K;
 
 impl Checker<'_> {
@@ -87,15 +88,38 @@ impl Checker<'_> {
             }
         }
         for (at, args) in &pending_args {
-            let scheme = || match typing.names.get(at) {
-                Some(Ref::Value { module, name } | Ref::Method { module, name }) => {
-                    self.env.value(&Entity {
+            let scheme = || {
+                if let Some((module, name)) = typing.pure_impl_dispatch.get(at) {
+                    return self.env.value(&Entity {
                         module: module.clone(),
                         namespace: Namespace::Value,
                         name: name.clone(),
-                    })
+                    });
                 }
-                _ => None,
+                if let Some(worker) = typing.builtin_index.get(at) {
+                    let lang = match worker {
+                        IndexWorker::ListGet => Lang::ListItemAt,
+                        IndexWorker::LocalArrayGet => Lang::LocalArrayGetOption,
+                        IndexWorker::LocalArrayMut => Lang::LocalArraySet,
+                    };
+                    return lang::table().find(lang).and_then(|e| {
+                        self.env.value(&Entity {
+                            module: e.module.clone(),
+                            namespace: Namespace::Value,
+                            name: e.name.clone(),
+                        })
+                    });
+                }
+                match typing.names.get(at) {
+                    Some(Ref::Value { module, name } | Ref::Method { module, name }) => {
+                        self.env.value(&Entity {
+                            module: module.clone(),
+                            namespace: Namespace::Value,
+                            name: name.clone(),
+                        })
+                    }
+                    _ => None,
+                }
             };
             if let Some(lowered) = lower.lower_instantiation(args, scheme) {
                 typing.ir_type_args.entry(*at).or_insert(lowered);
@@ -196,10 +220,15 @@ impl Checker<'_> {
         let mut lower = IrTypeLower::with_lookup(self, ir_lookup);
         for decl in root.nodes() {
             if decl.kind == K::ForeignDecl {
-                let Some(name) = super::toplevel::foreign_name(decl, self.text) else {
-                    continue;
-                };
-                self.lower_foreign_top_scheme(&mut lower, typing, name);
+                if let Some(name) = super::toplevel::foreign_name(decl, self.text) {
+                    self.lower_foreign_top_scheme(&mut lower, typing, name);
+                }
+            } else if decl.kind == K::ForeignGroup {
+                for entry in foreign_group_entries(decl) {
+                    if let Some(name) = super::toplevel::foreign_name(entry, self.text) {
+                        self.lower_foreign_top_scheme(&mut lower, typing, name);
+                    }
+                }
             } else if decl.kind == K::LetDecl
                 && typing
                     .native_overrides

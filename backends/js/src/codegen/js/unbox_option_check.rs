@@ -170,7 +170,7 @@ fn check_list_expr(
             match (fn_name.as_str(), args.as_slice()) {
                 ("length", [xs]) if is_local(xs, name) => return true,
                 ("find", [pred, xs]) if is_local(xs, name) => return is_option_pred(pred, lang),
-                ("fold_left", [f, init, xs]) if is_local(xs, name) => {
+                ("fold_left" | "fold_left_pure", [f, init, xs]) if is_local(xs, name) => {
                     let Some((params, body)) = uncurriable_lambda(f, 2) else {
                         return false;
                     };
@@ -205,7 +205,7 @@ fn check_list_expr(
                     [f, inner_xs],
                 ) = (&mh.kind, margs.as_slice())
                 && matches!(mm.as_str(), "List.Core" | "List")
-                && mn == "map"
+                && matches!(mn.as_str(), "map" | "map_pure")
                 && is_local(inner_xs, name)
             {
                 let Some((params, body)) = uncurriable_lambda(f, 1) else {

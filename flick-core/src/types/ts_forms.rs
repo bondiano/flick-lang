@@ -19,17 +19,26 @@ use crate::syntax::ts_mark::{self, Mark};
 
 const CORE_ATTRS_BEFORE_BACKEND: &[&str] =
     &["lang", "derive", "maker", "cell", "label", "owner", "sync"];
-const CORE_ATTRS_AFTER_BACKEND: &[&str] = &["stores", "implicit", "when", "export", "inline"];
+const CORE_ATTRS_AFTER_BACKEND: &[&str] = &[
+    "stores",
+    "capability",
+    "reviewed",
+    "implicit",
+    "when",
+    "export",
+    "inline",
+];
 
 pub(crate) fn is_reserved_core_attribute(name: &str) -> bool {
     CORE_ATTRS_BEFORE_BACKEND.contains(&name)
         || CORE_ATTRS_AFTER_BACKEND.contains(&name)
-        || name == "native"
+        || matches!(name, "native" | "pure_impl")
 }
 
 fn is_core_attribute(name: &str) -> bool {
     CORE_ATTRS_BEFORE_BACKEND.contains(&name)
         || CORE_ATTRS_AFTER_BACKEND.contains(&name)
+        || name == "pure_impl"
         || ((CHECKED_BY.ends_with(name) || INVARIANT_OF.ends_with(name)) && name.contains('$'))
 }
 
@@ -49,6 +58,8 @@ fn attribute_target(parent_kind: K, next_kind: Option<K>) -> Option<AttributeTar
                         | K::InstanceDecl
                         | K::ServiceDecl
                         | K::ForeignDecl
+                        | K::ForeignGroup
+                        | K::ForeignEntry
                         | K::KindDecl
                         | K::ModuleTypeDecl
                         | K::InlineModuleDecl

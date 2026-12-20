@@ -193,7 +193,7 @@ fn built_in_functions_fit_the_default_parameter_limit() {
         while let Some(node) = pending.pop() {
             let count = match node.kind {
                 K::LetDecl => let_parts(node, text).params.len(),
-                K::ForeignDecl => {
+                K::ForeignDecl | K::ForeignEntry => {
                     let Some(info) = typing.foreigns.get(&node.range()) else {
                         continue;
                     };

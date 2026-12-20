@@ -67,6 +67,32 @@ pub fn exports(module: &Module, interface: &Interface) -> Exports {
             name: entity.name.clone(),
         });
     }
+    for (_, helpers) in &interface.pure_impls {
+        for (helper, scheme) in helpers {
+            if out.values.iter().any(|v| &v.name == helper) {
+                continue;
+            }
+            let sync = sync_stages(scheme);
+            let projection = projection(module, helper);
+            #[cfg(not(target_arch = "wasm32"))]
+            let ownership = {
+                let has_value = module.items.iter().any(
+                    |item| matches!(&item.kind, ItemKind::Value { name: n, .. } if n == helper),
+                );
+                has_value
+                    .then(|| plan.summaries.get(helper).cloned())
+                    .flatten()
+            };
+            #[cfg(target_arch = "wasm32")]
+            let ownership = None;
+            out.values.push(Exported {
+                name: helper.clone(),
+                sync,
+                projection,
+                ownership,
+            });
+        }
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         out.ownership_evidence = plan.evidence;

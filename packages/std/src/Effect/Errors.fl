@@ -1,7 +1,34 @@
 /// The part of `Effect` that sees the whole failure of a task: its cause as
 /// an opaque `Failure`, its exit, a defect as inert text, and finalizers.
 /// Typed errors alone are handled by `try … with`.
-module Effect.Errors exposing (..)
+module Effect.Errors exposing (
+  catch_cause,
+  catch_cause_if,
+  catch_cause_filter,
+  catch_defect,
+  tap_cause,
+  tap_cause_if,
+  tap_cause_filter,
+  tap_defect,
+  match_cause,
+  match_cause_eager,
+  match_cause_effect,
+  match_cause_effect_eager,
+  or_die,
+  ignore_,
+  ignore_cause,
+  ensuring,
+  on_error,
+  on_error_if,
+  on_error_filter,
+  on_exit,
+  on_exit_if,
+  on_exit_filter,
+  on_exit_primitive,
+  on_interrupt,
+  add_finalizer,
+  with_error_reporting,
+)
 
 import LogLevel
 
@@ -66,26 +93,41 @@ foreign effect tap_defect from "flick:Effect" "flickTapDefect"
   arity 1
   retention call
 
-/// `on_failure` of the cause or `on_success` of the value; never fails.
-match_cause : (Failure e -> b)^c -> (a -> b)^c -> (Eff r e a)^c ->{r} b
-foreign effect match_cause from "flick:Effect" "flickMatchCause"
+match_cause_pure : (Failure e -> b)^c -> (a -> b)^c -> (Eff r e a)^c ->{r} b
+foreign effect match_cause_pure from "flick:Effect" "flickMatchCause"
   arity 2
   retention call
 
+match_cause_eager_pure : (Failure e -> b)^c -> (a -> b)^c -> (Eff r e a)^c ->{r} b
+foreign effect match_cause_eager_pure from "flick:Effect" "flickMatchCauseEager"
+  arity 2
+  retention call
+
+@pure_impl match_cause_pure
+/// Runs `on_failure` of the cause or `on_success` of the value; never fails
+/// when both handlers are pure.
+match_cause :
+  (Failure e ->{r2; e2} b)^c -> (a ->{r3; e3} b)^c -> (Eff r e a)^c ->{r + r2 + r3; e2 + e3} b
+foreign effect match_cause from "flick:Effect" "flickMatchCauseEffect"
+  arity 2
+  retention call
+
+@pure_impl match_cause_eager_pure
 /// `match_cause`, reading an already ended task without a new step.
-match_cause_eager : (Failure e -> b)^c -> (a -> b)^c -> (Eff r e a)^c ->{r} b
-foreign effect match_cause_eager from "flick:Effect" "flickMatchCauseEager"
+match_cause_eager :
+  (Failure e ->{r2; e2} b)^c -> (a ->{r3; e3} b)^c -> (Eff r e a)^c ->{r + r2 + r3; e2 + e3} b
+foreign effect match_cause_eager from "flick:Effect" "flickMatchCauseEffectEager"
   arity 2
   retention call
 
-/// Runs `on_failure` of the cause or `on_success` of the value.
+/// Deprecated alias for `Effect.match_cause`.
 match_cause_effect :
   (Failure e ->{r2; e2} b)^c -> (a ->{r3; e3} b)^c -> (Eff r e a)^c ->{r + r2 + r3; e2 + e3} b
 foreign effect match_cause_effect from "flick:Effect" "flickMatchCauseEffect"
   arity 2
   retention call
 
-/// `match_cause_effect`, reading an already ended task without a new step.
+/// Deprecated alias for `Effect.match_cause_eager`.
 match_cause_effect_eager :
   (Failure e ->{r2; e2} b)^c -> (a ->{r3; e3} b)^c -> (Eff r e a)^c ->{r + r2 + r3; e2 + e3} b
 foreign effect match_cause_effect_eager from "flick:Effect" "flickMatchCauseEffectEager"

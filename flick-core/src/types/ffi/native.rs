@@ -280,6 +280,7 @@ impl Checker<'_> {
     ) -> PendingForeign {
         let mut pending = PendingForeign {
             decl: decl.clone(),
+            group: None,
             scheme: scheme.clone(),
             info: ForeignInfo::default(),
             retention: None,

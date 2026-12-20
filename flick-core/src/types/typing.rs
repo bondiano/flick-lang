@@ -24,13 +24,13 @@ mod finish;
 mod info;
 #[cfg(feature = "ide")]
 pub use info::DeferInfo;
-pub(super) use info::OpenScopes;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use info::PendingConUse;
 #[cfg(feature = "ide")]
 pub(crate) use info::PendingResultService;
+pub(super) use info::{AtOnceSite, OpenScopes, PendingPureImpl};
 pub use info::{
-    Coercion, DefaultShape, ForeignInfo, Identity, Range, Ref, StorageSpreadInfo,
+    Coercion, DefaultShape, ForeignInfo, Identity, IndexWorker, Range, Ref, StorageSpreadInfo,
     passes_dictionary, range,
 };
 mod owner_productivity;
@@ -110,8 +110,9 @@ pub struct Typing {
     pub applicative: HashSet<Range>,
     /// What each postfix `?` does.
     pub questions: HashMap<Range, super::Question>,
-    /// Worker of a built-in `Awaitable.await` selected by the class solver.
+    /// Built-in `Awaitable.await` and `Index`/`IndexMut` workers.
     pub builtin_awaits: HashMap<Range, Lang>,
+    pub builtin_index: HashMap<Range, IndexWorker>,
     /// The parameters each top-level signature marks `~`, by position.
     pub suspended: Vec<(String, Vec<usize>)>,
     /// The service rows each value passes through: its own runtime steps
@@ -324,17 +325,19 @@ pub struct Typing {
     pub defers: HashMap<Range, DeferInfo>,
     /// Pending: uses whose types are known once the module is solved.
     pending_labels: Vec<(Range, Type)>,
-    /// `widened_from_pure` IDs forced to remain `Stage::Runtime`.
     pub(in crate::types) forced_runtime: HashSet<u32>,
-    /// Pending `(site, actual, expected, hole_body)` stage lifts settled after
-    /// `solve_rows` once widened-from-pure rows close.
+    pub(in crate::types) pure_dispatched_tags: HashSet<u32>,
+    pub(in crate::types) widened_links: Vec<(u32, u32)>,
     pub(in crate::types) pending_lifts: Vec<(Range, Type, Type, bool)>,
-    /// Pending calls to `widened_from_pure` arrows, settled after `solve_rows`.
     pub(in crate::types) pending_widened_calls: Vec<(Range, super::ty::Effects)>,
-    /// Pending lambda parameter stages from `widened_from_pure` arrows.
     pub(in crate::types) pending_widened_stages: Vec<(Range, usize, super::ty::Effects)>,
-    /// Pending pure-stage `at_once` wrappers triggered by `widened_from_pure` calls.
-    pub(in crate::types) pending_widened_at_once: Vec<(Range, Vec<super::ty::Effects>)>,
+    pub pure_impls: Vec<(String, Vec<(String, Type)>)>,
+    pub pure_impl_dispatch: HashMap<Range, (String, String)>,
+    pub(in crate::types) pure_dispatched_apps: HashSet<Range>,
+    pub(in crate::types) pending_pure_impls: Vec<PendingPureImpl>,
+    pub(in crate::types) pending_pure_impl_chain: HashMap<Range, usize>,
+    pub(in crate::types) pending_forced_runtime: Vec<(u32, Vec<Range>)>,
+    pub(in crate::types) pending_widened_at_once: Vec<(Range, Vec<AtOnceSite>)>,
     /// The services of a call that needs, or whose row may still grow to
     /// need, `Scope r`, and the lexical evidence available at the call.
     pub(super) pending_owners: Vec<(Range, Type, OwnerContext)>,
