@@ -22,6 +22,18 @@ break programs.
   `Unsupported`, and direct Wasm refuses arenas with `FLICK-P012`. The IR
   moves to 0.31.0 for the new arena intrinsics, so backend components built
   for 0.30.0 are refused.
+- **Buffer pools.** `BufferPool.make_in` reserves a fixed number of equal
+  fixed-width buffers in a budgeted arena in one request. `BufferPool.acquire`
+  leases a free slot to the acquiring scope without waiting, or fails at once
+  with `Exhausted`; `BufferPool.release` returns it. A `Lease` is linear, and
+  the scope that acquired it returns it once when it closes without a
+  release. `BufferPool.borrow` lends the slot's elements to a callback, as
+  `borrow_owned` does; `FLICK-T134` reports a slot that outlives the
+  callback and `FLICK-T135` a use of the lease while it is lent. Slots are
+  filled once, and a reacquired slot keeps what its previous holder wrote.
+  Leasing allocates nothing. The VM, JavaScript and Go run pools; direct Wasm
+  refuses them with `FLICK-P012`. The IR moves to 0.32.0 for the pool
+  intrinsics, so backend components built for 0.31.0 are refused.
 - **Provider lists.** `[lint] provider-lists` (`FLICK-T141`, an error by
   default) reports a `provide` block whose body is only another `provide`
   block. Its safe fix writes the providers as one list,

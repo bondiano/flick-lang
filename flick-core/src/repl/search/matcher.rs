@@ -10,7 +10,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::types::Type;
+use crate::types::{Atom, Elem, Type};
 
 use super::constraints::{ClassEnv, check_constraints};
 use super::unify::{Matcher, Polarity};
@@ -74,6 +74,9 @@ pub(super) struct DecomposedSig {
     pub result: Type,
     /// Combined effectful flag across all arrows of this function.
     pub any_effectful: bool,
+    /// Every effect row of these arrows names only row variables, so the
+    /// function is pure when they are empty.
+    pub may_be_pure: bool,
     /// Combined service rows across all arrows of this function.
     pub combined_services: Vec<Type>,
     /// Combined error rows across all arrows of this function.
@@ -111,6 +114,7 @@ pub(super) fn decompose_signature(ty: &Type) -> DecomposedSig {
 
     let mut params = Vec::new();
     let mut any_effectful = false;
+    let mut may_be_pure = true;
     let mut combined_services = Vec::new();
     let mut combined_errors = Vec::new();
     loop {
@@ -123,6 +127,7 @@ pub(super) fn decompose_signature(ty: &Type) -> DecomposedSig {
             } => {
                 if let Some(eff) = effects {
                     any_effectful = true;
+                    may_be_pure &= row_vars_only(&eff.services) && row_vars_only(&eff.errors);
                     combined_services.push(eff.services.clone());
                     combined_errors.push(eff.errors.clone());
                 }
@@ -154,8 +159,32 @@ pub(super) fn decompose_signature(ty: &Type) -> DecomposedSig {
         params,
         result: cur.clone(),
         any_effectful,
+        may_be_pure,
         combined_services,
         combined_errors,
+    }
+}
+
+/// Whether the row `ty` holds nothing but row variables.
+fn row_vars_only(ty: &Type) -> bool {
+    match ty {
+        Type::Row(row) => {
+            row.entries.iter().all(|(elem, _)| {
+                matches!(
+                    elem,
+                    Elem::Service(Atom::Var(_))
+                        | Elem::Error(Atom::Var(_))
+                        | Elem::Capture(Atom::Var(_))
+                        | Elem::Live
+                        | Elem::Provided(_)
+                        | Elem::ProvidedAny
+                )
+            }) && row.tail.as_deref().is_none_or(row_vars_only)
+        }
+        Type::Union(a, b) => row_vars_only(a) && row_vars_only(b),
+        Type::Without { row, .. } => row_vars_only(row),
+        Type::Var(_) => true,
+        _ => false,
     }
 }
 
@@ -181,8 +210,9 @@ pub(super) fn match_signature(
         return None;
     }
 
-    // Pure queries cannot accept effectful candidates at the top level.
-    if cand.any_effectful && !query.any_effectful {
+    // Pure queries cannot accept effectful candidates at the top level, unless
+    // their effect rows are only variables that can be empty.
+    if cand.any_effectful && !query.any_effectful && !cand.may_be_pure {
         return None;
     }
 
@@ -318,7 +348,15 @@ fn finish_match(
             m.subsumption_steps = m.subsumption_steps.saturating_add(1);
         }
     } else if cand.any_effectful {
-        return None;
+        // A pure query takes an effect-polymorphic candidate whose rows can all be empty.
+        let empty = Type::empty_row();
+        let cand_srv = combine_rows(&cand.combined_services);
+        let cand_err = combine_rows(&cand.combined_errors);
+        if !m.subsume_row(&cand_srv, &empty, Polarity::Covariant, false)
+            || !m.subsume_row(&cand_err, &empty, Polarity::Covariant, false)
+        {
+            return None;
+        }
     }
 
     let extra_constraints =

@@ -71,6 +71,8 @@ impl Matcher {
     ) -> bool {
         let eff_ok = match (polarity, e1, e2) {
             (Polarity::Covariant | Polarity::Contravariant, None, None) => true,
+            // An arrow whose rows hold only candidate variables is pure once they are empty.
+            (_, Some(rows), None) if self.bind_pure(rows) => true,
             (Polarity::Covariant, None, Some(_)) | (Polarity::Contravariant, Some(_), None) => {
                 self.subsumption_steps = self.subsumption_steps.saturating_add(1);
                 true
@@ -84,6 +86,19 @@ impl Matcher {
             }
         };
         eff_ok && self.subsume_m(p1, p2, polarity.flip()) && self.subsume_m(r1, r2, polarity)
+    }
+
+    /// Binds the candidate variables of the effect rows `rows` to the empty
+    /// row, and keeps the bindings only when nothing else is left in them.
+    fn bind_pure(&mut self, rows: &(MType, MType)) -> bool {
+        let empty = MType::Row(MRow::default());
+        let mut trial = self.clone();
+        let pure = trial.subsume_m_row(&rows.0, &empty, Polarity::Covariant, false)
+            && trial.subsume_m_row(&rows.1, &empty, Polarity::Covariant, false);
+        if pure {
+            *self = trial;
+        }
+        pure
     }
 
     pub(super) fn flatten_cand_row(&mut self, ty: &Type, in_capture: bool) -> MRow {

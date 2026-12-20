@@ -111,8 +111,10 @@ impl Checker<'_> {
                     self.record_use_after_move(index, first, span, MoveErrorReason::Moved);
                     return;
                 }
-                MoveState::Borrowed { span: loan, .. } if !allowed_shared => {
-                    self.record_use_after_move(index, loan, span, MoveErrorReason::Borrowed);
+                MoveState::Borrowed {
+                    span: loan, lease, ..
+                } if !allowed_shared => {
+                    self.record_use_after_move(index, loan, span, MoveErrorReason::lent(lease));
                     return;
                 }
                 _ => {}
@@ -140,8 +142,10 @@ impl Checker<'_> {
             MoveState::Borrowed {
                 exclusive: false, ..
             } if self.cx.ownership.allowing_shared_borrow == Some(index) => {}
-            MoveState::Borrowed { span: loan, .. } => {
-                self.record_use_after_move(index, loan, span, MoveErrorReason::Borrowed);
+            MoveState::Borrowed {
+                span: loan, lease, ..
+            } => {
+                self.record_use_after_move(index, loan, span, MoveErrorReason::lent(lease));
             }
         }
     }
@@ -227,8 +231,11 @@ impl Checker<'_> {
         if index >= self.cx.locals.len() {
             return;
         }
-        if let MoveState::Borrowed { span: loan, .. } = self.cx.ownership.states[index] {
-            self.record_use_after_move(index, loan, span, MoveErrorReason::Borrowed);
+        if let MoveState::Borrowed {
+            span: loan, lease, ..
+        } = self.cx.ownership.states[index]
+        {
+            self.record_use_after_move(index, loan, span, MoveErrorReason::lent(lease));
             return;
         }
         if self.cx.ownership.states[index] == MoveState::Live {
