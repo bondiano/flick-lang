@@ -503,3 +503,35 @@ let main () =
         "arg\nlast\n105\n",
     );
 }
+
+/// `map2`'s callback bounds its input by a row of its own (#658), which an
+/// inline callback keeps out of `fold_right`'s still open types: the
+/// handbook's `sequence_m` types as its named, signed `step` does (#2354).
+#[test]
+fn an_inline_map2_callback_types_as_its_named_form() {
+    prints(
+        r#"module App.Main exposing (main)
+
+import Host
+import Platform
+
+step : Applicative m => m a -> m (List a) -> m (List a)
+let step action acc = map2 (fun x xs -> List.append [x] xs) action acc
+
+named_step : Applicative m => List (m a) -> m (List a)
+let named_step = List.fold_right step (pure []) _
+
+sequence_m : Applicative m => List (m a) -> m (List a)
+let sequence_m =
+  List.fold_right (fun action acc -> map2 (fun x xs -> List.append [x] xs) action acc) (pure []) _
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let named = show (named_step [Some 1, Some 2])
+  let inline = show (sequence_m [Some 1, Some 2])
+  let missing = show (sequence_m [Some 1, None])
+  Platform.stdout_line (named ++ " " ++ inline ++ " " ++ missing)
+"#,
+        "Some [1, 2] Some [1, 2] None\n",
+    );
+}

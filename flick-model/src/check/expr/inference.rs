@@ -272,18 +272,23 @@ impl Checker<'_> {
     ) -> Check<()> {
         self.exclusive_written(&s.body)?;
         let (facts, givens, tyvars) = (self.regions.facts.len(), self.givens(), self.tyvars.len());
+        // a higher-rank parameter's binders are not in scope outside `e`
+        let open = if bind_tyvars { Vec::new() } else { self.open_metas() };
         let (mut body, rigid) = self.skolemize(s, bind_tyvars);
         if let Some((f, own)) = rec {
             let own = own_regions(own, &s.vars, &rigid);
             self.locals.push((f.clone(), own));
         }
-        self.note(e, |n| n.rigid = Some(rigid));
+        self.note(e, |n| n.rigid = Some(rigid.clone()));
         if !qualifier.is_empty() {
             body = Self::qualify_hidden(body, &[qualifier]);
         }
         let outer = mem::replace(&mut self.stage, Stage::Pure);
         let steps = self.storage_steps();
         let checked = self.check(e, &body);
+        if checked.is_ok() && !bind_tyvars {
+            self.release_callback_rows(&open, &rigid);
+        }
         if rec.is_some() {
             self.locals.pop();
         }
