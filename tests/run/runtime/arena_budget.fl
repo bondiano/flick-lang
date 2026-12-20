@@ -34,7 +34,8 @@ bytes3 : Arena.Placed s Buffer.Managed ->{State, Scope s} Result Failure (Bytes3
 let bytes3 arena = Arena.buffer_in arena { element = Arena.u8; align = 1; capacity = three } 7
 
 word :
-  Arena.Placed s Buffer.Managed ->{State, Scope s} Result Failure (Arena.Buffer s Buffer.Managed 1 UInt32)
+  Arena.Placed s Buffer.Managed ->{State, Scope s}
+  Result Failure (Arena.Buffer s Buffer.Managed 1 UInt32)
 let word arena =
   Arena.buffer_in arena { element = Arena.u32; align = 4; capacity = Buffer.one } 70000
 
