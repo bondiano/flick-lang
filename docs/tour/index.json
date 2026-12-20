@@ -144,11 +144,11 @@
     {
       "id": "app", "en": "A whole app", "ru": "Разработка приложения",
       "lessons": [
-        { "id": "app-domain", "expect": "run" },
-        { "id": "app-store", "expect": "run" },
-        { "id": "app-commands", "expect": "run" },
-        { "id": "app-tests", "expect": "run", "local": {"command": "test", "exit": 0, "contains": ["3 passed", "0 failed"], "flags": ["--forbid-only"]} },
-        { "id": "app-ui", "expect": "ui", "packages": ["std", "ui"] },
+        { "id": "app-domain", "expect": "run", "compiler": "main" },
+        { "id": "app-store", "expect": "run", "compiler": "main" },
+        { "id": "app-commands", "expect": "run", "compiler": "main" },
+        { "id": "app-tests", "expect": "run", "compiler": "main", "local": {"command": "test", "exit": 0, "contains": ["3 passed", "0 failed"], "flags": ["--forbid-only"]} },
+        { "id": "app-ui", "expect": "ui", "compiler": "main", "packages": ["std", "ui"] },
         { "id": "app-practice", "exercise": "app/01" }
       ]
     }
