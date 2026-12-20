@@ -87,19 +87,7 @@ impl Validator<'_> {
                     | StorageOp::Atomic { owner, field, .. } => {
                         self.storage_access(op, owner, field, args, result);
                     }
-                    StorageOp::Transfer => {
-                        let ty = self.effective_expr_type(&args[0]);
-                        if ty
-                            .as_deref()
-                            .and_then(StorageLayout::from_type)
-                            .is_none_or(|layout| layout.owner != StorageOwner::Exclusive)
-                        {
-                            self.storage_problem("transfer requires exclusive ownership evidence");
-                        }
-                        if let Some(ty) = ty {
-                            self.storage_result(&ty, result);
-                        }
-                    }
+                    StorageOp::Transfer => self.storage_transfer(args, result),
                     StorageOp::ArrayMake { owner }
                     | StorageOp::ArrayFromList { owner }
                     | StorageOp::ArrayLoad { owner }
@@ -119,6 +107,20 @@ impl Validator<'_> {
                     | StorageOp::RegionParam { .. } => unreachable!(),
                 }
             }
+        }
+    }
+
+    fn storage_transfer(&mut self, args: &[Expr], result: Option<&TypeRef>) {
+        let ty = self.effective_expr_type(&args[0]);
+        if ty
+            .as_deref()
+            .and_then(StorageLayout::from_type)
+            .is_none_or(|layout| layout.owner != StorageOwner::Exclusive)
+        {
+            self.storage_problem("transfer requires exclusive ownership evidence");
+        }
+        if let Some(ty) = ty {
+            self.storage_result(&ty, result);
         }
     }
 
