@@ -245,7 +245,7 @@ test("phrases bind it across declarations, and :t and :k inspect types and kinds
   await expect(page.locator(".fr-cell").nth(3)).toContainText("60 : Int", { timeout: 20_000 });
 
   await submitRepl(page, ":t List.map");
-  await expect(page.locator(".fr-cell").nth(4).locator(".fr-inspect")).toContainText("List a -> List b", {
+  await expect(page.locator(".fr-cell").nth(4).locator(".fr-inspect")).toContainText("List a ->{b; c} List d", {
     timeout: 20_000,
   });
 

@@ -1,6 +1,6 @@
 ---
 title: "Справочник REPL"
-source_hash: "4521206f75a57f1d"
+source_hash: "354466744d9158fc"
 ---
 
 `flick repl` запускает интерактивную сессию Flick фраза за фразой, сохраняя
@@ -227,11 +227,11 @@ flick> :doc fac
 
 ```text
 flick> :t List.map
-(a -> b)^c -> List a -> List b
+(a ->{b; c} d)^e -> List a ->{b; c} List d
 flick> :k Option
 Type -> Type
 flick> :search (a -> b) -> List a -> List b
-List.map : (a -> b)^c -> List a -> List b
+List.map : (a ->{b; c} d)^e -> List a ->{b; c} List d
 ```
 
 - **Инспекция типов и символов**:
