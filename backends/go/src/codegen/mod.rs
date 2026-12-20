@@ -30,6 +30,8 @@ mod const_inline;
 mod cost;
 mod decide;
 mod decide_place;
+mod decide_switch;
+mod decide_tree;
 mod derive_ops;
 mod direct;
 mod effects;
@@ -67,6 +69,7 @@ mod layout;
 mod list_cb_emit;
 mod list_conv;
 mod list_fold;
+mod list_get_match;
 mod list_lit_cmp;
 mod list_loops;
 mod list_ops;
@@ -323,6 +326,11 @@ struct Gen<'a> {
     scalar_refs: HashMap<String, arith::Native>,
     /// Whether emission is currently inside a Go `for` loop body.
     in_go_loop: bool,
+    /// Active single-level `ControlLoop` frames emitting direct Go `break`/`continue`.
+    direct_loops: Vec<stmt::DirectLoopFrame<'a>>,
+    /// Nesting depth of Go `for` / `switch` statements that intercept unlabeled
+    /// `break` or `continue` (match `for` loops, Go `switch`, direct loops).
+    break_barrier_depth: usize,
 }
 
 impl<'a> Gen<'a> {
@@ -386,6 +394,8 @@ impl<'a> Gen<'a> {
             active_sessions: HashMap::new(),
             scalar_refs: HashMap::new(),
             in_go_loop: false,
+            direct_loops: Vec::new(),
+            break_barrier_depth: 0,
         }
     }
 

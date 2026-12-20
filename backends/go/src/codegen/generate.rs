@@ -359,6 +359,9 @@ impl<'a> Gen<'a> {
                 }
             }
             ExprKind::Match(scrutinee, arms) => {
+                if self.specialized && self.try_match_direct_list_get_discard(scrutinee, arms) {
+                    return;
+                }
                 let s = self.expr_typed(scrutinee);
                 let s = self.spill_typed(s);
                 self.arms(s.code.doc, s.ty.as_ref(), arms, &ArmOut::Discard);
@@ -373,7 +376,9 @@ impl<'a> Gen<'a> {
                 }
                 self.discard(inner);
             }
-            ExprKind::Loop { .. } | ExprKind::ControlLoop { .. } => {
+            ExprKind::ControlLoop { .. } => self.control_loop_discard(e),
+            ExprKind::LoopExit { id, value } => self.emit_direct_loop_exit(id, value.as_deref()),
+            ExprKind::Loop { .. } => {
                 self.loop_expr(e);
             }
             ExprKind::Unwrap(inner) => {
