@@ -101,7 +101,7 @@ impl<'a> Gen<'a> {
                 self.unit()
             }
             StorageOp::Borrow { .. } => {
-                let values = self.ordered(&[&args[0], &args[1]]);
+                let values = self.ordered_spilled(&[&args[0], &args[1]]);
                 let stage = borrow_callback_stage(&args[1]);
                 self.applied_exprs(values[1], &[super::apply::DynArg::Ready(values[0], stage)])
             }

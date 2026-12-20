@@ -113,6 +113,7 @@ codegen/owned_nested_loans
 codegen/match_graph
 codegen/numbers
 codegen/numeric_classes
+codegen/operand_order
 codegen/orelse
 codegen/patterns
 codegen/question
@@ -124,6 +125,7 @@ codegen/repeated_superclass
 codegen/shadowed_globals
 codegen/sort_primitives_and_custom_ord
 codegen/stage_order
+codegen/string_operand_order
 codegen/strings_utf16
 codegen/task_twice
 codegen/transient_sessions

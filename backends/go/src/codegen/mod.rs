@@ -88,6 +88,7 @@ mod loops;
 mod main_file;
 pub(crate) mod names;
 mod once;
+mod operands;
 mod opt_builtin;
 mod opt_repr;
 mod order;
