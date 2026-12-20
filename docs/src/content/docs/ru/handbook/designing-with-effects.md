@@ -1,7 +1,7 @@
 ---
 title: Проектирование программы с эффектами
 description: Отделите логику предметной области от внешних вызовов, выберите реализации сервисов в точке входа и предоставьте тестовые реализации в тестах.
-source_hash: bf17510cd121e166
+source_hash: "a2f9b45ff5cbb278"
 ---
 
 Поиск пользователя можно написать одной функцией: вызвать поиск из учебного
@@ -144,10 +144,10 @@ find_name : UserId ->{Async} Option String
 foreign find_name from "./directory.mjs" "findName"
   nullable
 
-console_log : String ->{} Unit
+console_log : String ->{IO} Unit
 foreign console_log from global "console.log"
 
-load_view_direct : UserId ->{Async; NotFound} UserView
+load_view_direct : UserId ->{IO, Async; NotFound} UserView
 let load_view_direct id =
   let user =
     match find_name id with
@@ -349,7 +349,7 @@ find_name : UserId ->{Async} Option String
 foreign find_name from "./directory.mjs" "findName"
   nullable
 
-console_log : String ->{} Unit
+console_log : String ->{IO} Unit
 foreign console_log from global "console.log"
 
 users_live : Layer none none {Users}
@@ -361,7 +361,7 @@ let users_live =
       | None -> Fail.fail (NotFound id);
   }
 
-log_live : Layer none none {Log}
+log_live : Layer {IO} none {Log}
 let log_live = Layer.succeed Log { info = (console_log "[log] \{_}") }
 ```
 
@@ -512,7 +512,7 @@ let load_two first_id second_id =
 # foreign find_name from "./directory.mjs" "findName"
 #   nullable
 #
-# console_log : String ->{} Unit
+# console_log : String ->{IO} Unit
 # foreign console_log from global "console.log"
 #
 # users_live : Layer none none {Users}
@@ -524,7 +524,7 @@ let load_two first_id second_id =
 #       | None -> Fail.fail (NotFound id);
 #   }
 #
-# log_live : Layer none none {Log}
+# log_live : Layer {IO} none {Log}
 # let log_live = Layer.succeed Log { info = (console_log "[log] \{_}") }
 #
 describe : String ->{Async, Users, Log} String
@@ -543,7 +543,7 @@ let program () =
   Platform.stdout_line both
   Platform.stdout_line (describe "u3")
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () = provide Layer.merge users_live log_live { program () }
 ```
 
@@ -623,7 +623,7 @@ let users_test =
       | None -> Fail.fail (NotFound id);
   }
 
-log_test : Ref (List String) -> Layer none none {Log}
+log_test : Ref (List String) -> Layer {State} none {Log}
 let log_test lines =
   Layer.succeed Log { info = fun line -> Ref.update lines (List.append _ [line]) }
 ```
@@ -702,7 +702,7 @@ let log_test lines =
 #       | None -> Fail.fail (NotFound id);
 #   }
 #
-# log_test : Ref (List String) -> Layer none none {Log}
+# log_test : Ref (List String) -> Layer {State} none {Log}
 # let log_test lines =
 #   Layer.succeed Log { info = fun line -> Ref.update lines (List.append _ [line]) }
 #

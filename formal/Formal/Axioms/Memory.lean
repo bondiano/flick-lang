@@ -347,3 +347,83 @@ info: 'Flick.Memory.Soundness.close_owner_with_late_arenas_balanced' depends on 
 /-- info: 'Flick.FlatHeap.flatBytecode_run_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.FlatHeap.flatBytecode_run_refines
+
+/-- info: 'Flick.FlatHeap.leBytes_length' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.leBytes_length
+
+/-- info: 'Flick.FlatHeap.leNat_leBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.leNat_leBytes
+
+/-- info: 'Flick.FlatHeap.decodeInt_encodeInt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.decodeInt_encodeInt
+
+/-- info: 'Flick.FlatHeap.writeAt_length' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.writeAt_length
+
+/-- info: 'Flick.FlatHeap.readAt_writeAt_self' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.readAt_writeAt_self
+
+/-- info: 'Flick.FlatHeap.readAt_writeAt_disjoint' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.readAt_writeAt_disjoint
+
+/-- info: 'Flick.MemoryMachine.CField.encode_length' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.CField.encode_length
+
+/-- info: 'Flick.MemoryMachine.CField.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.CField.decode_encode
+
+/-- info: 'Flick.FlatHeap.cField_writeAt_padding' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.cField_writeAt_padding
+
+/-- info: 'Flick.FlatHeap.cBoxedAgrees_mono' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.cBoxedAgrees_mono
+
+/-- info: 'Flick.FlatHeap.fieldBytes_length' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.fieldBytes_length
+
+/-- info: 'Flick.FlatHeap.readAt_writeFields_mem' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.readAt_writeFields_mem
+
+/-- info: 'Flick.FlatHeap.cField_of_typed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.cField_of_typed
+
+/-- info: 'Flick.FlatHeap.cBoxedAgrees_of_typed' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.cBoxedAgrees_of_typed
+
+/-- info: 'Flick.FlatHeap.cFieldsSim_mono' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.cFieldsSim_mono
+
+/-- info: 'Flick.FlatHeap.FlatHeap.get_incRc_keep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.FlatHeap.get_incRc_keep
+
+/-- info: 'Flick.FlatHeap.constructCStruct_fieldsSim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.constructCStruct_fieldsSim
+
+/-- info: 'Flick.FlatHeap.constructCStruct_preserves_flatSim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.constructCStruct_preserves_flatSim
+
+/-- info: 'Flick.FlatHeap.constructCStructRecord_preserves_flatSim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.constructCStructRecord_preserves_flatSim
+
+/-- info: 'Flick.FlatHeap.cStructField_sim' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.cStructField_sim

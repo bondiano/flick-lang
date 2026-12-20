@@ -29,7 +29,7 @@ fetch : Float ->{; NotFound} String
 let fetch n = if n > 1 then Fail.fail (NotFound "page") else "found"
 
 // the arms name an error the body does not raise
-caught : Float ->{} String
+caught : Float -> String
 let caught n =
   try fetch n with
   | e ->
@@ -38,7 +38,7 @@ let caught n =
     | Timeout _ -> "caught a timeout"
 
 // an arm for the rest leaves the row open
-rest : Float ->{} String
+rest : Float -> String
 let rest n =
   try fetch n with
   | e ->
@@ -47,7 +47,7 @@ let rest n =
     | _ -> "something else"
 
 // a pattern inside an arm tells the row too
-paired : Float -> Bool ->{} String
+paired : Float -> Bool -> String
 let paired n loud =
   try fetch n with
   | e ->

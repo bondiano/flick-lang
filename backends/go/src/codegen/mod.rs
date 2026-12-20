@@ -26,6 +26,7 @@ mod bigint;
 mod call;
 mod closures;
 mod compile;
+mod const_inline;
 mod cost;
 mod decide;
 mod decide_place;
@@ -33,6 +34,7 @@ mod derive_ops;
 mod direct;
 mod effects;
 mod expr;
+mod expr_tail;
 mod file_emit;
 mod foreign;
 mod foreign_global;
@@ -88,6 +90,7 @@ mod loops;
 mod main_file;
 pub(crate) mod names;
 mod once;
+mod operands;
 mod opt_builtin;
 mod opt_repr;
 mod order;
@@ -120,6 +123,7 @@ mod single_fiber;
 mod slot_ops;
 mod slot_opt_derive;
 mod slot_opt_ops;
+mod sources;
 mod stmt;
 mod storage;
 mod stream_fuse;
@@ -152,6 +156,7 @@ pub use runtime::{
 };
 pub(crate) use scalar_ops::is_scalar_method_head;
 pub use shape::Types;
+pub use sources::{go_sources, go_sources_release};
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -408,6 +413,16 @@ impl<'a> Gen<'a> {
     fn context_name(&self) -> &'static str {
         self.uses_context.set(true);
         self.context.unwrap_or("nil")
+    }
+
+    /// The fiber in scope, or a fresh local fiber derived from the hidden
+    /// execution context when a pure function runs a pure-residual runtime op
+    /// (such as `Effect.exit`, `Layer.run`, `Scope.run`, or a closed `try`).
+    fn fiber_doc(&self) -> Document<'a> {
+        match self.fiber {
+            Some(fb) => self.a.text(fb),
+            None => layout::call(self.a, "flickrt.LocalStateContext", [self.context()]),
+        }
     }
 
     /// A Go string literal of `text`.

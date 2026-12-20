@@ -14,7 +14,7 @@ bump : Local s Counter -> Int ->{mut s} Unit
 let bump c n = c.value = c.value + n
 
 // a runtime step of its own: it does not pass `r` through
-logged : Ref Int -> (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
+logged : Ref Int -> (a ->{r; e} Unit)^c -> List a ->{State | r; e} Unit
 let logged log f xs =
   List.each_effect f xs
   Ref.set log (List.length xs)

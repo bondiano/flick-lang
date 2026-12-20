@@ -4,6 +4,7 @@ module Effect.Collections exposing (..)
 
 import Cause
 import Effect.Core exposing (Concurrency)
+import List
 import NonEmpty
 
 /// Every typed error of `validate`, in the order of the elements.
@@ -43,10 +44,15 @@ foreign effect filter from "flick:Effect" "flickFilter"
   retention call
 
 /// The values the filter passes, in order.
-filter_map : (a -> Result x b)^c -> List a ->{} List b
-foreign effect filter_map from "flick:Effect" "filterMap"
-  arity 1
-  retention call
+filter_map : (a -> Result x b)^c -> List a -> List b
+let filter_map f xs =
+  List.filter_map
+    (fun x ->
+      match f x with
+      | Ok value -> Some value
+      | Err _ -> None
+    )
+    xs
 
 /// The values the runtime filter passes, in order.
 filter_map_effect : Detached r => Concurrency -> (a ->{r; e} Result x b)^c -> List a ->{r; e} List b

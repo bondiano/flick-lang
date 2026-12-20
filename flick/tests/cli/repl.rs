@@ -10,11 +10,14 @@
 //! 6. `:bg` on a looping task returns immediately, `:jobs` lists it, and `:kill 1`
 //!    stops it with scope finalization.
 
+use std::fs;
 use std::io::{BufRead, BufReader, Write as _};
-use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{self, Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
@@ -263,48 +266,124 @@ task { Fail.fail (Boom \"oops\") }
 }
 
 #[cfg(unix)]
+struct KillOnDrop(Option<Child>);
+
+#[cfg(unix)]
+impl KillOnDrop {
+    fn child_mut(&mut self) -> &mut Child {
+        self.0.as_mut().expect("child still owned")
+    }
+
+    fn take(mut self) -> Child {
+        self.0.take().expect("child still owned")
+    }
+}
+
+#[cfg(unix)]
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(unix)]
+struct ReadyDir(PathBuf);
+
+#[cfg(unix)]
+impl ReadyDir {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("repl-sigint-{}-{stamp}-{seq}", process::id()));
+        fs::create_dir_all(&dir).expect("create readiness dir");
+        Self(dir)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReadyDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn repl_sigint_interrupts_infinite_loop_runs_finalizer_once_and_keeps_bindings() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_flick"))
-        .args(["repl"])
-        .current_dir(&repo)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn flick repl");
+    let ready_dir = ReadyDir::new();
+    let ready_path = ready_dir.0.join("ready");
+    let ready_literal =
+        serde_json::to_string(&ready_path.to_string_lossy()).expect("quote readiness path");
 
-    let pid = child.id();
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    let child_stdout = child.stdout.take().expect("piped stdout");
-    let mut reader = BufReader::new(child_stdout);
+    let mut child = KillOnDrop(Some(
+        Command::new(env!("CARGO_BIN_EXE_flick"))
+            .args(["repl"])
+            .current_dir(&repo)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn flick repl"),
+    ));
 
-    // 1. Bind `n = 41` and warm up `Scope` + `Platform` in the VM cache.
+    let pid = child.child_mut().id();
+    let mut stdin = child.child_mut().stdin.take().expect("piped stdin");
+    let child_stdout = child.child_mut().stdout.take().expect("piped stdout");
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(child_stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Duration::from_secs(30);
+
+    // 1. Bind `n = 41` and warm up `Scope`, `Platform` and `File` in the VM cache.
     writeln!(stdin, "import Platform").expect("write import");
+    writeln!(stdin, "import File").expect("write File import");
     writeln!(stdin, "let n = 41").expect("write binding");
     writeln!(stdin, "let say = Platform.stdout_line").expect("write Platform warmup");
     writeln!(stdin, "scope {{ Scope.add_finalizer (task {{ () }}); 1 }}").expect("write warmup");
     stdin.flush().expect("flush warmup");
 
-    let mut line = String::new();
-    reader.read_line(&mut line).expect("read warmup result");
+    let line = rx
+        .recv_timeout(deadline)
+        .expect("read warmup result within deadline");
     assert_eq!(line.trim(), "1 : Int");
 
-    // 2. Start an infinite loop inside a scope with a finalizer.
+    // 2. Start an infinite loop inside a scope with a finalizer, writing a
+    //    readiness file only after the finalizer has been registered.
     writeln!(
         stdin,
-        "scope {{\n  Scope.add_finalizer (task {{ Platform.stdout_line \"finalizer ran\" }})\n  loop {{ () }}\n}}"
+        "scope {{\n  Scope.add_finalizer (task {{ Platform.stdout_line \"finalizer ran\" }})\n  File.node_write_file {ready_literal} \"ready\"\n  loop {{ () }}\n}}"
     )
     .expect("write infinite loop");
     stdin.flush().expect("flush infinite loop");
 
-    // Give the already-warm VM plenty of time to enter the scope and spin in `loop`.
-    thread::sleep(Duration::from_millis(250));
-    assert!(
-        child.try_wait().expect("try_wait").is_none(),
-        "repl exited unexpectedly before SIGINT"
-    );
+    let wait_start = Instant::now();
+    loop {
+        if fs::read_to_string(&ready_path).is_ok_and(|contents| contents == "ready") {
+            break;
+        }
+        assert!(
+            child.child_mut().try_wait().expect("try_wait").is_none(),
+            "repl exited unexpectedly before registering finalizer"
+        );
+        assert!(
+            wait_start.elapsed() < deadline,
+            "repl did not write readiness marker within {deadline:?}"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
 
     // 3. Deliver real OS SIGINT (no TTY).
     let status = Command::new("kill")
@@ -314,8 +393,9 @@ fn repl_sigint_interrupts_infinite_loop_runs_finalizer_once_and_keeps_bindings()
     assert!(status.success(), "kill -s INT failed");
 
     // 4. Finalizer runs once and control returns to the prompt.
-    line.clear();
-    reader.read_line(&mut line).expect("read finalizer output");
+    let line = rx
+        .recv_timeout(deadline)
+        .expect("read finalizer output within deadline");
     assert_eq!(line.trim(), "finalizer ran");
 
     // 5. Earlier binding `n = 41` is still usable!
@@ -325,12 +405,22 @@ fn repl_sigint_interrupts_infinite_loop_runs_finalizer_once_and_keeps_bindings()
     drop(stdin);
 
     let mut rest = Vec::new();
-    for entry in reader.lines() {
-        rest.push(entry.expect("read remaining stdout line"));
+    let drain_start = Instant::now();
+    loop {
+        let remaining = deadline
+            .checked_sub(drain_start.elapsed())
+            .expect("repl stdout did not close within deadline after :quit");
+        match rx.recv_timeout(remaining) {
+            Ok(entry) => rest.push(entry),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                panic!("timed out waiting for remaining stdout after :quit (got {rest:?})")
+            }
+        }
     }
     assert_eq!(rest, ["42 : Int"]);
 
-    let output = child.wait_with_output().expect("wait repl exit");
+    let output = child.take().wait_with_output().expect("wait repl exit");
     assert!(
         output.status.success(),
         "repl exited unsuccessfully after SIGINT: {:?}\nstderr={}",
@@ -517,6 +607,8 @@ mod listen_check;
 mod listen_connect;
 mod listen_deps;
 mod listen_test;
+#[cfg(unix)]
+mod listen_watch;
 mod measure;
 mod printing;
 mod replay;

@@ -37,7 +37,7 @@ foreign open_in_playground from "./browser.ts" "openInPlayground"
   arity 2
   catch JsError.from_js
 
-select_code_panel : String -> String ->{} Unit
+select_code_panel : String -> String ->{IO} Unit
 foreign select_code_panel from "./dom.ts" "selectCodePanel"
   arity 2
 
@@ -105,7 +105,7 @@ let playground_button input model =
                 | JsError failure -> failure.message
               if problem != "" then
                 let current = Atom.current model
-                Atom.set model { ...current; problem = problem }
+                Atom.set model { ...current; problem }
             })
         }
           Elements.icon "external"
@@ -137,7 +137,7 @@ let view input model m =
                 let problem =
                   try (copy_text source |> fun _ -> "") with
                   | JsError failure -> failure.message
-                Atom.set model { ...m; copied = problem == ""; problem = problem }
+                Atom.set model { ...m; copied = problem == ""; problem }
               })
           }
             Elements.icon (if m.copied then "check" else "copy")
@@ -147,7 +147,7 @@ let view input model m =
 report : Failure e ->{Host.Console} Unit
 let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
 
-mount : Input ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+mount : Input ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let mount input =
   match Ui.Dom.container input.id with
   | None -> App.fail "Missing code block bar container"

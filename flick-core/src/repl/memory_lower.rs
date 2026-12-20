@@ -7,6 +7,7 @@ mod tests;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::mem;
 
 use super::Phrase;
 #[cfg(not(target_arch = "wasm32"))]
@@ -513,6 +514,12 @@ fn omit_shadowed(pattern: &mut Pat, module: &str, shadowed: &HashSet<MemoryName>
         Pat::Record(fields) => {
             for (_, item) in fields {
                 omit_shadowed(item, module, shadowed);
+            }
+        }
+        Pat::As(inner, name) => {
+            omit_shadowed(inner, module, shadowed);
+            if shadowed.contains(&MemoryName::new(module, name)) {
+                *pattern = mem::replace(inner.as_mut(), Pat::Wild);
             }
         }
     }

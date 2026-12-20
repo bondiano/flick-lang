@@ -60,7 +60,7 @@ let make_affine scale bias =
 tri : Int -> Int
 let rec tri n = if n <= 0 then 0 else n + tri (n - 1)
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let closed = price 10
   let dynamic_formula = Times (Add Input (Number 2)) (Number 4)

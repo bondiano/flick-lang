@@ -129,10 +129,18 @@ fn mark(stage: Stage) -> &'static str {
 
 fn lift(l: &Lift) -> String {
     match l {
-        Lift::Stage { from, to, result } => {
+        Lift::Stage {
+            param,
+            from,
+            to,
+            result,
+        } => {
+            let arg = param
+                .as_deref()
+                .map_or(String::new(), |p| format!("^{}", lift(p)));
             let inner = result.as_deref().map_or(String::new(), lift);
             let here = if from == to { "." } else { mark(*to) };
-            format!("({here}{inner})")
+            format!("({arg}{here}{inner})")
         }
         Lift::Eff(inner) => format!("eff{}", lift(inner)),
     }
@@ -335,6 +343,7 @@ pub fn pat(p: &Pat) -> String {
         Pat::Con(c, args) if args.is_empty() => c.name.clone(),
         Pat::Con(c, args) => format!("({} {})", c.name, pats(args, " ")),
         Pat::Or(alts) => format!("({})", pats(alts, " | ")),
+        Pat::As(inner, name) => format!("({} as {name})", pat(inner)),
     }
 }
 

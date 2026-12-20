@@ -15,7 +15,7 @@ fn predicates_preserve_partial_application_aliases_and_unicode_in_both_profiles(
     let text = r#"module App.StringPredicates exposing (answer)
 import String
 import Host
-answer : String ->{} Bool
+answer : String ->{IO} Bool
 let answer subject =
   let prefix = String.starts_with "😀"
   let includes = String.contains
@@ -66,7 +66,7 @@ let answer subject =
 const JOIN_SOURCE: &str = r#"module App.StringJoin exposing (answer, escaped, shared)
 
 import Host
-mark : String ->{} String
+mark : String ->{IO} String
 let mark text =
   Host.raw_stdout_line text
   text
@@ -77,7 +77,7 @@ let shared separator =
   let joiner = escaped separator
   let first = joiner ["a", "b", ""]
   joiner [first, "😀"]
-answer : Unit ->{} String
+answer : Unit ->{IO} String
 let answer () =
   let joiner = escaped (mark "/")
   let empty = joiner []

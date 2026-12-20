@@ -10,7 +10,7 @@ use super::complete::exposed;
 use crate::iface::{Export, Interface, Namespace};
 use crate::plugin::source::InScope;
 use crate::project::Analyzed;
-use crate::resolve::declarations;
+use crate::resolve::{declarations, import_entries};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::{Form, Type, lang};
 
@@ -35,24 +35,19 @@ impl Ide<'_> {
         }
         let mut interfaces = Vec::new();
         for import in m.tree.nodes().filter(|n| n.kind == K::ImportDecl) {
-            let Some(path) = import.nodes().find(|n| n.kind == K::ModulePath) else {
-                continue;
-            };
-            let module: String = path.text(text).split_whitespace().collect();
-            let Some(interface) = self.interface(&module) else {
-                continue;
-            };
-            let qualifier = (import.child_tokens())
-                .skip_while(|t| t.kind != K::AsKw)
-                .find(|t| t.kind == K::Con)
-                .map_or(module, |t| t.text(text).to_owned());
-            for e in exported(interface) {
-                add(&mut scope, format!("{qualifier}.{}", e.entity.name), e);
+            for entry in import_entries(import, text) {
+                let Some(interface) = self.interface(&entry.module) else {
+                    continue;
+                };
+                let qualifier = entry.qualifier();
+                for e in exported(interface) {
+                    add(&mut scope, format!("{qualifier}.{}", e.entity.name), e);
+                }
+                for e in exposed(entry.owner(), interface, text) {
+                    add(&mut scope, e.entity.name.clone(), e);
+                }
+                interfaces.push(interface);
             }
-            for e in exposed(import, interface, text) {
-                add(&mut scope, e.entity.name.clone(), e);
-            }
-            interfaces.push(interface);
         }
         // what the module imports without writing it, then the language prelude
         for module in &m.implicit {

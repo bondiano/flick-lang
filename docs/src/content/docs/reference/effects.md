@@ -33,11 +33,14 @@ let hello =
 
 A runtime call where only pure code runs is `FLICK-E001`: in a function whose
 last arrow is `->`, in a callback expected to be pure, and while a module is
-initialized. An empty row does not make a call pure: calling an `a ->{} b`
-function in a pure function is still `FLICK-E001`, and passing it where an
-`a -> b` is expected is `FLICK-T003`. Top-level values are evaluated when the
-module loads, so they are built purely; a top-level `task` is fine, its body
-is deferred.
+initialized. An empty effect row `->{}` (`->{none; none}`) is identical to the
+pure arrow `->`, and `flick fmt` canonicalizes it to `->`. Ambient effects that
+used to hide behind `->{}` are tracked explicitly via the sealed service
+hierarchy `Alloc ⊆ State ⊆ IO`: `Ref.make` and `lazy { … }` need `Alloc`,
+`Ref.get`/`Ref.set`/`Ref.modify` and `await` on a `Lazy` need `State`, and
+unannotated `foreign` declarations need `IO`. Top-level values are evaluated
+when the module loads, so they are built purely; a top-level `task` is fine,
+its body is deferred.
 
 `let user = Users.get id` binds the result of the call, a `User`. Arguments
 and stages run strictly left to right.
@@ -203,7 +206,7 @@ Every spelling below is the same closed row with no elements and no tail:
 | - | - |
 | `none` | any row position: `->{none; E}`, `Eff none none a`, `Layer none none {Clock}` |
 | nothing | one side of an arrow: `->{; E}` has no services, `->{R}` no errors |
-| `->{}` | an arrow with both rows empty |
+| `->{}` | equivalent to pure `->` (canonicalized by `flick fmt` to `->`) |
 | `{}` | a braced row: `Eff {} {} a` |
 
 In an arrow the side before `;` is always the service row and the side after
@@ -211,7 +214,7 @@ it the error row, so `->{; AppError}` and `->{none; AppError}` are one type,
 and without `;` the row is always services: `->{Log}` means `->{Log; none}`.
 To declare errors, keep `;`, as in `->{; AppError}`.
 `flick fmt` omits empty rows in arrows: `->{none; E}` becomes `->{; E}`,
-`->{Log; none}` becomes `->{Log}`, and `->{none; none}` becomes `->{}`.
+`->{Log; none}` becomes `->{Log}`, and `->{none; none}` / `->{}` becomes `->`.
 It also drops a trailing `;` before omitted errors. Generated signatures use
 the same short forms. Elsewhere `none` stays, as in `Eff none none a`.
 
@@ -219,7 +222,7 @@ the same short forms. Elsewhere `none` stays, as in `Eff none none a`.
 # import App
 #
 # service Log =
-#   info : String ->{} Unit
+#   info : String -> Unit
 #
 fail : String ->{; AppError} a
 # let fail = App.fail
@@ -228,12 +231,13 @@ log_line : String ->{Log} Unit
 # let log_line = Log.info
 ```
 
-An empty row does not make a call pure. `a ->{} b` is still a runtime arrow:
-it may do IO, keep state, die with a defect or be interrupted, it only asks
-for no services and declares no expected errors. It is not `a -> b`: calling
-it where only pure code runs is `FLICK-E001`, passing it where `a -> b` is
-expected is `FLICK-T003`. A pure arrow has no rows at all, which is not the
-same as two empty ones.
+Because `a ->{} b` and `a -> b` are the same type
+([Purity, empty rows and `Alloc ⊆ State ⊆ IO`](../../spec/02-computations/#purity-empty-rows-and-the-alloc--state--io-hierarchy)),
+polymorphic higher-order functions (`(a ->{r; e} b)^c -> … ->{r; e} …`)
+instantiate directly to pure `->` when `r = none` and `e = none`. Allocation,
+shared mutable state (`Ref`/`Lazy`), and host IO are tracked explicitly via the
+sealed built-in service hierarchy `Alloc ⊆ State ⊆ IO` (`Detached`, `NoControl`,
+provided by root runners, never user-`provide`d or masked).
 
 `none` is not a type. It is neither `Unit` (one value), `Never` (no values)
 nor the `None` of `Option`: `x : none` and `none -> Float` are `FLICK-T002`,
@@ -317,7 +321,7 @@ instance Awaitable (Ready a) {} {} a =
 unwrap : Awaitable t r e a => t ->{r; e} a
 let unwrap value = await value
 
-answer : Unit ->{} Int
+answer : Unit -> Int
 let answer () = unwrap (Ready 42)
 ```
 
@@ -335,17 +339,18 @@ failure, or the defect. `lazy e` is `lazy { e }`.
 # type error Missing = Missing
 # service Users =
 #   find : Int ->{; Missing} String
-names : Int ->{Users; Missing} (String, String)
+names : Int ->{State, Users; Missing} (String, String)
 let names id =
   let name = lazy { Users.find id }
   (await name, await name)
 ```
 
-- Building a lazy allocates its cell, as `Ref.make` does, so it is a runtime
-  call (`FLICK-E001` in a pure function).
-- `await` of a `Lazy r e a` requires `r` and can fail with `e`. Fibers that
-  await the same lazy concurrently share one run, with the runtime handling
-  the wait.
+- Building a lazy allocates its cell, as `Ref.make` does, so it requires
+  `Alloc` (`FLICK-E001` in a pure function).
+- `await` of a `Lazy r e a` requires `{State | r}` and can fail with `e` (and
+  `Alloc ⊆ State`, so a function that both creates and awaits a `Lazy` only
+  needs `State`). Fibers that await the same lazy concurrently share one run,
+  with the runtime handling the wait.
 - An interruption is not kept. When the fiber running the body is
   interrupted, the next `await` runs the body again; the fibers waiting for
   it see no interruption.
@@ -424,6 +429,26 @@ let find_optional id =
 ```
 
 An arm that matches something other than an error is `FLICK-E007`.
+
+A single error arm in `try … with` or `catch` may combine multiple declared
+error types with `|`. Every alternative must bind the same variable names
+with unified payload types (`FLICK-S012` / `FLICK-T003`), and each error
+whose alternatives in an unguarded arm cover all its values leaves the row.
+Mixing an error pattern with an effect operation (`| NotFound _ | Ask.ask ()`)
+is rejected (`FLICK-E007`), and redundant alternatives warn with `FLICK-T010`:
+
+```flick
+# type error Unauthorized = Unauthorized String
+# type error Forbidden = Forbidden String
+# type error NotFound = NotFound String
+# fetch : Int ->{; Unauthorized, Forbidden, NotFound} String
+# let fetch n = if n == 0 then Fail.fail (Unauthorized "u") else if n == 1 then Fail.fail (Forbidden "f") else Fail.fail (NotFound "n")
+#
+load_or_err : Int ->{} Result String String
+let load_or_err n =
+  try Ok (fetch n) with
+  | Unauthorized msg | Forbidden msg | NotFound msg -> Err msg
+```
 
 Postfix `catch` is typed-error-only sugar over `try … with` with the same
 evaluation order, row subtraction, capture and mutation rules:
@@ -524,9 +549,9 @@ let load_result id =
   row while preserving its service requirements `r` and open error row `e`.
   When the body raises no typed errors, `Errors none` simplifies to `Never`
   (`Result Never a`); for a single error type `E`, `Errors {E}` is `E`.
-- It is a runtime-stage construct even when both rows are empty: it is accepted
-  under `->{}` and rejected with `FLICK-E001` under a pure arrow `->` or as a
-  top-level value.
+- When the body needs no services (`r = none`), `result { … }` discharges all
+  typed failures and has a pure result: it can be used under `->` as well as in
+  effectful functions.
 - It does not flatten nested `Result` values (`result { Err e }` produces
   `Ok (Err e)`) and does not run cold `Eff` or `Lazy` values returned by the
   body (use `await` inside the block to run them).
@@ -613,7 +638,7 @@ effect `Fail`: `->{Fail {NotFound}; }` is `->{; NotFound}`, and an arm of a
 find : String ->{Fail {NotFound};} Int
 let find name = Fail.fail (NotFound name)
 
-found : String ->{} Int
+found : String -> Int
 let found name =
   try find name with
   | Fail.fail (NotFound _) -> 0
@@ -624,8 +649,9 @@ let found name =
 Explicit waits for time, input or output, or another fiber require `Async`
 in the row. Examples include `Effect.sleep : Duration ->{Async} Unit`,
 `Database.query`, `Http.Client.get`, `Fiber.join`, and `Queue.take`. Ordinary
-runtime calls and recursive loops still have interruption points, including
-`->{}`. An empty row carries no termination or atomicity guarantee. The
+effectful calls and recursive loops still have interruption points (including
+under `Alloc`, `State`, and `IO`). An empty row carries no termination or
+atomicity guarantee. The
 runtime also coordinates [shared lazy cells](#lazy). Pure calls and intrinsic
 UI Sync stages remain synchronous. `Async` has no operations. The runtime
 scheduler handles it at the root, so `main` and the tasks of `spawn` and
@@ -726,7 +752,7 @@ cell made outside, it is `FLICK-G002`:
 # zero : Unit ->{} Int
 # let zero () = 0
 #
-escaped : (Unit ->{Emit Int; none} Int) ->{} Int
+escaped : (Unit ->{Emit Int; none} Int) ->{State} Int
 let escaped body =
   let cell = Ref.make zero
   try body () with

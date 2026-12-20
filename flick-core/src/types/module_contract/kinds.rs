@@ -113,11 +113,13 @@ fn scheme_satisfies(expected: &Type, found: &Type) -> bool {
                 param: pe,
                 effects: ee,
                 result: re,
+                ..
             },
             Type::Fun {
                 param: pf,
                 effects: ef,
                 result: rf,
+                ..
             },
         ) => ee == ef && scheme_satisfies(pf, pe) && scheme_satisfies(re, rf),
         (

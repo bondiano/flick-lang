@@ -156,7 +156,7 @@ import Host
 import Platform
 import Ref
 
-main : Unit ->{Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let res =
     try

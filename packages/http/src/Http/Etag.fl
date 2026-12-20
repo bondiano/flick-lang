@@ -18,7 +18,7 @@ let to_string etag =
 /// Makes the tag of a file from what `FileSystem.stat` tells of it.
 service Generator =
   /// Builds an entity tag from file size and modification time.
-  from_file_info : FileSystem.Info ->{} Etag
+  from_file_info : FileSystem.Info -> Etag
 
 /// The tag of the file, from its size and modification time.
 from_file_info : FileSystem.Info ->{Generator} Etag

@@ -18,7 +18,7 @@
 //
 // Per-task numbers go to target/perf-flick-bench.md, report only.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
 const VARIANTS = { "vm-interp": "vm.interp", "vm-native": "vm.native", go: "go", js: "js" };
@@ -37,6 +37,30 @@ export const flickBenchDir = (root) => {
   execFileSync("git", ["-C", dir, "fetch", "--quiet", "origin", rev], { stdio: "inherit" });
   execFileSync("git", ["-C", dir, "checkout", "--quiet", "--detach", rev], { stdio: "inherit" });
   return dir;
+};
+
+// Only stage the Rust workspace and its tasks. The corpus's own go.mod
+// selects Go 1.25, which would override the compiler's pinned Go toolchain.
+export const prepareFlickBench = (source, dir, env) => {
+  for (const file of ["Cargo.toml", "Cargo.lock", "runner", "tasks"]) {
+    cpSync(path.join(source, file), path.join(dir, file), {
+      recursive: true,
+      filter: (src) => !/[\\/](\.flick|dist|node_modules|target)$/.test(src),
+    });
+  }
+  // The runner builds both levels before filtering the measured rows.
+  // Pin 1327182 predates explicit std and uses let assert to unpack inputs.
+  for (const task of GATED_TASKS) {
+    for (const level of ["fast", "idiomatic"]) {
+      const cwd = path.join(dir, "tasks", task, "flick", level);
+      const manifest = path.join(cwd, "flick.toml");
+      const assertsInput = task === "mt-histogram" || task === "render-keyed-diff";
+      if (assertsInput && !/^\[lint\]/m.test(readFileSync(manifest, "utf8"))) {
+        appendFileSync(manifest, "\n[lint]\nno-let-assert = false\n");
+      }
+      execFileSync(env.FLICK, ["migrate", "explicit-std", "--write"], { cwd, env, stdio: "inherit" });
+    }
+  }
 };
 
 /** Aggregates of one flick-bench result document (see the module comment). */
@@ -65,16 +89,15 @@ export const aggregate = (doc) => {
 };
 
 /** Builds the runner, measures the corpus (the runner writes the Markdown report beside the JSON) and returns the aggregates. */
-export const runFlickBench = ({ root, flick, vmRuntime }) => {
-  const dir = flickBenchDir(root);
-  execFileSync("cargo", ["build", "--release", "--quiet", "-p", "flick-bench"], { cwd: dir, stdio: "inherit" });
+export const runFlickBench = ({ root, flick, vmRuntime, withGo = process.env }) => {
+  const source = flickBenchDir(root);
   const out = path.join(root, "target/perf-flick-bench.json");
   const env = {
-    ...process.env,
+    ...withGo,
     FLICK: flick,
     FLICK_VM: vmRuntime,
-    FLICK_STD_PATH: process.env.FLICK_STD_PATH ?? path.join(root, "packages/std"),
-    FLICK_BACKENDS_PATH: process.env.FLICK_BACKENDS_PATH ?? path.join(root, "backends"),
+    FLICK_STD_PATH: withGo.FLICK_STD_PATH ?? path.join(root, "packages/std"),
+    FLICK_BACKENDS_PATH: withGo.FLICK_BACKENDS_PATH ?? path.join(root, "backends"),
     FLICK_LABEL: "checkout",
   };
   // Fast level only: the VM needs minutes for some idiomatic programs (#1835).
@@ -85,6 +108,13 @@ export const runFlickBench = ({ root, flick, vmRuntime }) => {
     "--level", "fast", "--threads", "1",
     "--min-runs", "1", "--max-runs", "3", "--budget-secs", "30", "--timeout-secs", "600", "--out", out,
   ];
-  execFileSync(path.join(dir, "target/release/flick-bench"), args, { cwd: dir, env, stdio: ["ignore", "ignore", "inherit"] });
+  const dir = mkdtempSync(path.join(root, "target/perf-flick-bench-"));
+  try {
+    prepareFlickBench(source, dir, env);
+    execFileSync("cargo", ["build", "--release", "--quiet", "-p", "flick-bench"], { cwd: dir, stdio: "inherit" });
+    execFileSync(path.join(dir, "target/release/flick-bench"), args, { cwd: dir, env, stdio: ["ignore", "ignore", "inherit"] });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   return aggregate(JSON.parse(readFileSync(out, "utf8")));
 };

@@ -124,7 +124,7 @@ let run_basics () =
   let n3 = (Some None orelse Some 1) orelse 9
   say ("nested=" ++ show n1 ++ "," ++ show n2 ++ "," ++ show n3)
 
-run_cold : Unit ->{Async, Host.Console} Unit
+run_cold : Unit ->{State, Async, Host.Console} Unit
 let run_cold () =
   // 6. Cold Eff and Lazy stay unstarted
   let cold_some : Eff {Host.Console} {} Int =
@@ -191,7 +191,7 @@ let run_mut () =
       )
   say ("mut=" ++ show [m1, m2, steps])
 
-main : Unit ->{Async, Host.Console} Unit
+main : Unit ->{State, Async, Host.Console} Unit
 let main () =
   run_basics ()
   run_cold ()

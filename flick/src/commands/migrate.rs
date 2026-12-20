@@ -14,6 +14,8 @@ use flick_core::syntax;
 use serde_json::json;
 
 mod explicit_std;
+mod unified_effects;
+mod unified_effects_report;
 
 use crate::args::{MigrateArguments, Migration, NumberedPlaceholdersArguments};
 use crate::command::{Command, Outcome};
@@ -44,6 +46,9 @@ impl Command for MigrateCommand {
             }
             Migration::ExplicitStd(options) => {
                 explicit_std::run(options, self.project.as_deref(), self.offline)
+            }
+            Migration::UnifiedEffects(options) => {
+                unified_effects::run(options, self.project.as_deref())
             }
         }
     }

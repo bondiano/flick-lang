@@ -5,7 +5,7 @@ import Pool
 import Effect
 import Ref
 
-say : String ->{} Unit
+say : String -> Unit
 let say = Host.raw_stdout_line
 
 main : Unit ->{Async; AppError} Unit

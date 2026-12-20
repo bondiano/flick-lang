@@ -502,7 +502,7 @@ mod source_plugin;
 
 const GREET: &str = "module Lib.Greet exposing (hi)
 
-hi : String ->{} String
+hi : String ->{IO} String
 foreign hi from \"./greet.mjs\" \"hi\"
 ";
 
@@ -512,7 +512,7 @@ import Lib.Greet
 import Host
 import Platform
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () = Platform.stdout_line (Lib.Greet.hi \"there\")
 ";
 

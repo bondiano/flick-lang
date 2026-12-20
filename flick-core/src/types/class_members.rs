@@ -5,7 +5,7 @@
 use super::Checker;
 use super::convert::is_type;
 use super::env::{Form, Fundep, TypeDef};
-use super::services::{OpClass, has_runtime_arrow, returns_any};
+use super::services::{OpClass, has_arrow, promote_operation_stage, returns_any};
 use super::ty::{Binder, Type};
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
@@ -68,15 +68,16 @@ impl Checker<'_> {
         let mut out = Vec::new();
         for ((name, scheme, span), class) in signed.into_iter().zip(classes) {
             let what = if effect { "effect" } else { "service" };
-            if !has_runtime_arrow(&scheme) {
+            if !has_arrow(&scheme) {
                 self.error(
                     codes::E006,
                     span,
                     format!(
-                        "{what} operation `{name}` must be a runtime function: running it looks its handler up, so at least one arrow is `->{{…}}`"
+                        "{what} operation `{name}` must be a function: running it looks its handler up"
                     ),
                 );
             }
+            let scheme = promote_operation_stage(scheme);
             if !effect && !class.is_tail() {
                 self.error(
                     codes::E013,

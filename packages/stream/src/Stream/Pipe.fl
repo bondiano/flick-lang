@@ -100,8 +100,8 @@ foreign pure pipe_through_channel_or_fail from "flick:Stream" "pipeThroughChanne
 with_execution_plan :
   ExecutionPlan.ExecutionPlan p r2 e2 (Errors e) ->
   Bool ->
-  (ExecutionPlan.Event e ->{r} Unit)^c ->
-  ((Stream (p + r) e a)^c -> (Stream (r + r2) (e + e2) a)^c)^c
+  (ExecutionPlan.Event e ->{r3} Unit)^c ->
+  ((Stream (p + r) e a)^c -> (Stream (r + r2 + r3) (e + e2) a)^c)^c
 foreign pure with_execution_plan from "flick:Stream" "flickStreamWithExecutionPlan"
   arity 3
   retention call

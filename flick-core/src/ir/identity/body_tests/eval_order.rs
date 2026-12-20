@@ -414,7 +414,7 @@ effect Log =
 effect Outer =
   record : String ->{} Int
 
-inside_lazy : Unit ->{Log} Int
+inside_lazy : Unit ->{Alloc, Log} Int
 let inside_lazy () =
   let _t = lazy {
     ignore (Log.emit \"work\")
@@ -423,7 +423,7 @@ let inside_lazy () =
   ignore (Log.emit \"after\")
   0
 
-outside_lazy : Unit ->{Log} Int
+outside_lazy : Unit ->{Alloc, Log} Int
 let outside_lazy () =
   ignore (Log.emit \"work\")
   let _t = lazy { 1 }

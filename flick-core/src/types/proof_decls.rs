@@ -344,7 +344,7 @@ impl Checker<'_> {
         } else {
             self.typing.proofs.push(info);
         }
-        self.cx = outer;
+        self.leave_cx(outer);
         (self.store.level, self.classes.wanted, self.classes.givens) = saved;
     }
 

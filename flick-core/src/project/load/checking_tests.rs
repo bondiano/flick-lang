@@ -300,6 +300,30 @@ fn changing_programmatic_config_invalidates_cached_checking() {
     ));
 }
 
+#[cfg(feature = "ide")]
+#[test]
+fn an_inline_module_with_a_refined_type_compiles() {
+    let text = "module A.Use exposing (port)\n\
+                module Ports exposing (Port, default_port) =\n  \
+                refined type Port = Int where fun n -> n > 0\n  \
+                default_port : Port\n  let default_port = Port.prove 8080\n\
+                port : Ports.Port\nlet port = Ports.default_port\n";
+    let host = Memory(BTreeMap::from([("/p/src/A/Use.fl".into(), text.into())]));
+    let mut sources = SourceMap::default();
+    let project = library(&mut sources);
+    let roots = [PathBuf::from("/p/src/A/Use.fl")];
+    let output = run(
+        &host,
+        &mut sources,
+        Some(&project),
+        &roots,
+        Mode::Compile,
+        None,
+        None,
+    );
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+}
+
 #[test]
 fn standalone_check_of_inline_modules_rejects_a_private_builtin_import() {
     use crate::diagnostics::codes;

@@ -32,8 +32,9 @@ impl Machine<'_, '_> {
         fuel_per_test: u64,
     ) -> Result<TestCaseResult, Error> {
         let name = discovered.name;
+        let place = discovered.place;
         let timeout_ms = discovered.timeout_ms;
-        match discovered.leaf {
+        let mut res = match discovered.leaf {
             FlatLeafNode::Pure(body) => self.exec_pure_test(name, body, fuel_per_test, timeout_ms),
             FlatLeafNode::Effect(task) => {
                 self.exec_effect_test(name, task, fuel_per_test, false, timeout_ms)
@@ -44,7 +45,11 @@ impl Machine<'_, '_> {
             FlatLeafNode::Property { gen_fn, check_fn } => {
                 self.exec_property_test(name, gen_fn, check_fn, seed, fuel_per_test, timeout_ms)
             }
+        }?;
+        if !res.passed && !res.skipped {
+            res.place = place;
         }
+        Ok(res)
     }
 
     pub(crate) fn interrupt_active_fiber(&mut self) -> Result<(), Error> {
@@ -206,6 +211,7 @@ impl Machine<'_, '_> {
                 self.heap.drop_val(val)?;
                 Ok(TestCaseResult {
                     name,
+                    place: None,
                     passed: true,
                     skipped: false,
                     message: None,
@@ -216,6 +222,7 @@ impl Machine<'_, '_> {
                 self.heap.drop_cause(cause)?;
                 Ok(TestCaseResult {
                     name,
+                    place: None,
                     passed: false,
                     skipped: false,
                     message: Some(msg),

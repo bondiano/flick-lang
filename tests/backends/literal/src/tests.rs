@@ -15,8 +15,14 @@ fn quote(text: &str) -> String {
 fn expression(expr: &Expr) -> Option<String> {
     Some(match &expr.kind {
         ExprKind::Lit(Lit::String(text)) => quote(text),
-        ExprKind::Global { module, name, .. } if module == "Test" && name == "test" => {
+        ExprKind::Dicts(inner, _) => expression(inner)?,
+        ExprKind::Global { module, name, .. }
+            if module == "Test" && matches!(name.as_str(), "test" | "test_pure") =>
+        {
             "((name) => (body) => testPure(name, body))".into()
+        }
+        ExprKind::Global { module, name, .. } if module == "Test" && name == "test_at" => {
+            "((place) => (test) => testAt(place, test))".into()
         }
         ExprKind::Con(c)
             if c.module == "Test"
@@ -84,11 +90,11 @@ pub(super) fn source(request: &BuildRequest, module: &str) -> Option<Vec<u8>> {
     let expression = expression(body)?;
     let source = if super::case(request) == "commonjs" {
         format!(
-            "const {{ testPure }} = require(\"@flick-lang/runtime/rt\");\nconst {{ tag }} = require(\"@flick-lang/runtime/tags\");\nexports.tests = {expression};\n"
+            "const {{ testAt, testPure }} = require(\"@flick-lang/runtime/rt\");\nconst {{ tag }} = require(\"@flick-lang/runtime/tags\");\nexports.tests = {expression};\n"
         )
     } else {
         format!(
-            "import {{ testPure }} from \"@flick-lang/runtime/rt\";\nimport {{ tag }} from \"@flick-lang/runtime/tags\";\nexport const tests = {expression};\n"
+            "import {{ testAt, testPure }} from \"@flick-lang/runtime/rt\";\nimport {{ tag }} from \"@flick-lang/runtime/tags\";\nexport const tests = {expression};\n"
         )
     };
     Some(source.into_bytes())

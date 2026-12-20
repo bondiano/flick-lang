@@ -17,16 +17,16 @@ module App.TypeServices exposing (
 )
 
 service Log =
-  line : String ->{} Unit
+  line : String -> Unit
 
 service Clock =
-  now : Unit ->{} Int
+  now : Unit -> Int
 
 service Config =
-  get : String ->{} String
+  get : String -> String
 
 service Store a =
-  get : Unit ->{} a
+  get : Unit -> a
 
 type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
 type let JoinServices left right = left + right

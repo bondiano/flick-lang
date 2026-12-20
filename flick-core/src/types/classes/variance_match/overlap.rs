@@ -319,6 +319,16 @@ impl<'c, 'a> OverlapSolver<'c, 'a> {
                     && self.rows_compatible(OverlapMode::Equal, &x.services, &y.services, true)
                     && self.rows_compatible(OverlapMode::Equal, &x.errors, &y.errors, false)
             }
+            (OverlapMode::Equal, None, Some(y)) if !y.sync => {
+                let empty = Type::empty_row();
+                self.rows_compatible(OverlapMode::Equal, &empty, &y.services, true)
+                    && self.rows_compatible(OverlapMode::Equal, &empty, &y.errors, false)
+            }
+            (OverlapMode::Equal, Some(x), None) if !x.sync => {
+                let empty = Type::empty_row();
+                self.rows_compatible(OverlapMode::Equal, &x.services, &empty, true)
+                    && self.rows_compatible(OverlapMode::Equal, &x.errors, &empty, false)
+            }
             (OverlapMode::Equal, _, _) => false,
             (OverlapMode::CommonUpper, Some(x), Some(y)) => {
                 self.rows_compatible(OverlapMode::CommonUpper, &x.services, &y.services, true)
@@ -334,11 +344,13 @@ impl<'c, 'a> OverlapSolver<'c, 'a> {
                     param: p1,
                     effects: e1,
                     result: r1,
+                    ..
                 },
                 Type::Fun {
                     param: p2,
                     effects: e2,
                     result: r2,
+                    ..
                 },
             ) => {
                 if !self.stages_compatible(mode, e1.as_deref(), e2.as_deref()) {

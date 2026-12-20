@@ -14,15 +14,15 @@ import NonEmpty
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-note : Ref (List String) -> String ->{} Unit
+note : Ref (List String) -> String ->{State} Unit
 let note log line = Ref.set log (Ref.get log ++ [line])
 
-chunked : Stream.Stream none none a ->{} List (List a)
+chunked : Stream.Stream none none a -> List (List a)
 let chunked stream = List.map NonEmpty.to_list (Stream.run_collect (Stream.chunks stream))
 
 /// A sink that reads all its input, noting each chunk, and ends with
 /// "read" and the leftover 9.
-recording : Ref (List String) -> Sink.Sink none none Float Float String
+recording : Ref (List String) -> Sink.Sink {State} none Float Float String
 let recording log =
   Channel.identity ()
   |> Channel.map_effect (fun chunk -> note log (show (NonEmpty.to_list chunk)))
@@ -32,15 +32,15 @@ let recording log =
 /// The value and leftovers of the sink's end, run on the stream through
 /// its channel.
 ended :
-  Sink.Sink none none Float Float String ->
-  Stream.Stream none none Float ->{}
+  Sink.Sink r none Float Float String ->
+  Stream.Stream none none Float ->{r}
   (String, Option (List Float))
 let ended sink stream =
   let (value, leftover) =
     Stream.to_channel stream |> Channel.pipe_to (Sink.to_channel sink) |> Channel.run_drain
   (value, Option.map NonEmpty.to_list leftover)
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let five = Stream.from_list [1, 2, 3, 4, 5]
   say ("from_list chunks: " ++ show (chunked five))

@@ -260,6 +260,10 @@ impl FlatHeap {
                     fields,
                 },
             ) => Ok((*tag, *ordinary_fields, fields.clone())),
+            Some(ColdObject::CStruct(data)) => {
+                let tag = data.tag().ok_or(Error::ExpectedObject)?;
+                Ok((tag, data.len(), data.fields().ok_or(Error::ExpectedObject)?))
+            }
             _ => Err(Error::ExpectedObject),
         }
     }
@@ -275,6 +279,7 @@ impl FlatHeap {
             Some(
                 ColdObject::LargeTagged { fields, .. } | ColdObject::LargeAggregate { fields, .. },
             ) => fields.get(idx).copied().ok_or(Error::ExpectedObject),
+            Some(ColdObject::CStruct(data)) => data.field(idx).ok_or(Error::ExpectedObject),
             _ => Err(Error::ExpectedObject),
         }
     }
@@ -315,6 +320,10 @@ impl FlatHeap {
         }
         match self.cold_get(word1_aux_id(w1)) {
             Some(ColdObject::LargeRecord { shape, fields }) => Ok((shape.get(), fields.clone())),
+            Some(ColdObject::CStruct(data)) => Ok((
+                data.shape().ok_or(Error::ExpectedObject)?.get(),
+                data.fields().ok_or(Error::ExpectedObject)?,
+            )),
             _ => Err(Error::ExpectedObject),
         }
     }

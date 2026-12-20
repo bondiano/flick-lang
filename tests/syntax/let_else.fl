@@ -29,7 +29,7 @@ let chained_and_patterns xs e entry =
   let { tag = "ok"; value } = entry else n
   first + List.length rest + n + value
 
-in_control : List (Option Int) ->{} Int
+in_control : List (Option Int) -> Int
 let in_control xs =
   let mut total = 0
   for item <- xs do {

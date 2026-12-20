@@ -11,14 +11,15 @@ type Cache k (e : ErrorRow) a
 /// A cache whose `lookup` runs with the services of the call that made
 /// it; entries live for `timeToLive` (`None`: until evicted).
 make :
-  { lookup : k ->{r; e} a; capacity : Int; timeToLive : Option Duration.Duration } ->{r} Cache k e a
+  { lookup : k ->{r; e} a; capacity : Int; timeToLive : Option Duration.Duration } ->{Alloc | r}
+  Cache k e a
 foreign effect make from "flick:Cache" "flickMake"
 
 /// `make`, the time to live of each entry computed from how its lookup
 /// ended and its key.
 make_with :
   (k ->{r; e} a) ->
-  { capacity : Int; timeToLive : Option (Exit e a -> k -> Duration.Duration) } ->{r}
+  { capacity : Int; timeToLive : Option (Exit e a -> k -> Duration.Duration) } ->{Alloc | r}
   Cache k e a
 foreign effect make_with from "flick:Cache" "flickMakeWith"
 
@@ -40,22 +41,22 @@ foreign effect get_success from "flick:Cache" "getSuccess"
   arity 1
 
 /// Caches `value` for `key`.
-set : k -> a -> Cache k e a ->{} Unit
+set : k -> a -> Cache k e a ->{State} Unit
 foreign effect set from "flick:Cache" "set"
   arity 2
 
 /// Whether `key` is cached.
-has : k -> Cache k e a ->{} Bool
+has : k -> Cache k e a ->{State} Bool
 foreign effect has from "flick:Cache" "has"
   arity 1
 
 /// Drops `key`.
-invalidate : k -> Cache k e a ->{} Unit
+invalidate : k -> Cache k e a ->{State} Unit
 foreign effect invalidate from "flick:Cache" "invalidate"
   arity 1
 
 /// Drops `key` if its value satisfies `f`; whether it did.
-invalidate_when : k -> (a -> Bool)^c -> (Cache k e a ->{} Bool)^c
+invalidate_when : k -> (a -> Bool)^c -> (Cache k e a ->{State} Bool)^c
 foreign effect invalidate_when from "flick:Cache" "invalidateWhen"
   arity 2
   retention call
@@ -66,21 +67,21 @@ foreign effect refresh from "flick:Cache" "refresh"
   arity 1
 
 /// Drops every key.
-invalidate_all : Cache k e a ->{} Unit
+invalidate_all : Cache k e a ->{State} Unit
 foreign effect invalidate_all from "flick:Cache" "invalidateAll"
 
 /// The number of cached keys.
-size : Cache k e a ->{} Int
+size : Cache k e a ->{State} Int
 foreign effect size from "flick:Cache" "size"
 
 /// The cached keys.
-keys : Cache k e a ->{} List k
+keys : Cache k e a ->{State} List k
 foreign effect keys from "flick:Cache" "flickKeys"
 
 /// The values of successful lookups.
-values : Cache k e a ->{} List a
+values : Cache k e a ->{State} List a
 foreign effect values from "flick:Cache" "flickValues"
 
 /// The keys and values of successful lookups.
-entries : Cache k e a ->{} List (k, a)
+entries : Cache k e a ->{State} List (k, a)
 foreign effect entries from "flick:Cache" "flickEntries"

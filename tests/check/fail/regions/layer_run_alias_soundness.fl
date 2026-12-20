@@ -237,7 +237,7 @@ let leaked_flip_apply () = scope outer {
 }
 
 // 27. `Ref` holding `Layer.run greeter`
-leaked_ref_alias : Unit ->{} Unit
+leaked_ref_alias : Unit ->{State} Unit
 let leaked_ref_alias () = scope outer {
   let cell = Ref.make (Layer.run greeter)
   let r = Ref.get cell

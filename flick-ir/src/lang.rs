@@ -285,6 +285,11 @@ lang_items! {
     EchoAt = "echo_at",
     AssertAt = "assert_at",
     ;
+    AllocEffect = "alloc_effect",
+    StateEffect = "state_effect",
+    IoEffect = "io_effect",
+    ServiceImplIn = "service_impl_in",
+    LayerSucceed = "layer_succeed",
     OwnedStorage = "owned_storage",
     BorrowOwned = "borrow_owned",
     BorrowRead = "borrow_read",
@@ -295,6 +300,7 @@ lang_items! {
     HasMutableField = "has_mutable_field",
     HasAtomicField = "has_atomic_field",
     AllFields = "all_fields",
+    DefaultClass = "default_class",
     // The result-producing type-level operations on structural records.
     RowTruth = "row_truth",
     RowYes = "row_yes",

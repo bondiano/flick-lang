@@ -69,18 +69,50 @@ pub(super) fn type_(p: &mut Parser) -> Option<Done> {
     done
 }
 
+/// Whether the upcoming tokens start a named arrow parameter `(name : T)`.
+fn at_named_param(p: &Parser) -> bool {
+    p.type_context == TypeContext::Type
+        && p.at(K::LParen)
+        && p.nth(1) == K::Ident
+        && p.nth(2) == K::Colon
+}
+
+/// `(name : T)`: parameter name kept as a direct `Ident` token, never a `NameType`.
+fn named_param(p: &mut Parser) -> Done {
+    let m = p.start();
+    let opener = p.raw();
+    p.bump();
+    p.push(Ctx::Bracket);
+    p.bump();
+    p.bump();
+    type_(p);
+    p.pop();
+    p.expect_closer(K::RParen, opener);
+    p.complete(m, K::NamedParamType)
+}
+
 /// `A -> B`, `A ->{r; e} B`, `A ->{} B`, `A ->Set B`; right associative.
 fn arrow(p: &mut Parser) -> Option<Done> {
     let lhs = if p.at(K::Tilde) {
         let m = p.start();
         p.bump();
-        union(p);
+        if at_named_param(p) {
+            named_param(p);
+        } else {
+            union(p);
+        }
         p.complete(m, K::SuspendedType)
-    } else if p.at_word("erased") && starts_erased_type(p) {
+    } else if p.at_word("erased") && starts_erased_type(p) && erased_arrow_ahead(p) {
         let m = p.start();
         p.bump();
-        union(p);
+        if at_named_param(p) {
+            named_param(p);
+        } else {
+            union(p);
+        }
         p.complete(m, K::ErasedType)
+    } else if at_named_param(p) {
+        named_param(p)
     } else {
         union(p)?
     };
@@ -142,6 +174,37 @@ fn starts_erased_type(p: &Parser) -> bool {
         )
 }
 
+/// Whether `erased` at `p.pos` is followed by a type expression and `->` at
+/// delimiter depth 0 (`docs/reference/syntax.md`: "`erased` before a witness
+/// type argument followed by `->`"). Without `->`, `erased` stays an ordinary
+/// type variable applied to its arguments.
+fn erased_arrow_ahead(p: &Parser) -> bool {
+    let mut depth = 0u32;
+    for i in p.pos + 1..p.toks.len() {
+        let kind = p.toks[i].kind;
+        if depth > 0 {
+            match kind {
+                K::Eof => return false,
+                K::LParen | K::LBracket | K::LBrace => depth += 1,
+                K::RParen | K::RBracket | K::RBrace => depth -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        if p.sep_at(i).is_some() {
+            return false;
+        }
+        match kind {
+            K::Arrow => return i > p.pos + 1,
+            K::LParen | K::LBracket | K::LBrace => depth += 1,
+            K::Dot | K::Caret | K::Underscore => {}
+            k if starts_atom(k) || (k.is_binary_op() && k != K::OrElse) => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn field_mode(p: &Parser, tok: Tok) -> Option<K> {
     match tok.kind {
         K::MutKw => Some(K::MutKw),
@@ -150,18 +213,21 @@ fn field_mode(p: &Parser, tok: Tok) -> Option<K> {
     }
 }
 
-/// Require a label and colon after any modes: `{atomic s}` can be a row
-/// application and `->{mut s}` a local-state effect.
+/// Require a label (optionally followed by `?`) and colon after any modes:
+/// `{atomic s}` can be a row application and `->{mut s}` a local-state effect.
 fn is_record_start(p: &Parser, offset: usize) -> bool {
     let words = &p.toks[p.pos + offset..];
     if words.first().is_some_and(|t| t.kind == K::At) {
         return true;
     }
-    for (i, pair) in words.windows(2).enumerate() {
-        if pair[1].kind == K::Colon {
-            return pair[0].kind == K::Ident || pair[0].kind.is_record_label();
+    for i in 0..words.len() {
+        let tok = words[i];
+        let next = words.get(i + 1).map(|t| t.kind);
+        let next2 = words.get(i + 2).map(|t| t.kind);
+        if next == Some(K::Colon) || (next == Some(K::Question) && next2 == Some(K::Colon)) {
+            return tok.kind == K::Ident || tok.kind.is_record_label();
         }
-        if field_mode(p, pair[0]).is_none() || p.sep_at(p.pos + offset + i + 1).is_some() {
+        if field_mode(p, tok).is_none() || p.sep_at(p.pos + offset + i + 1).is_some() {
             break;
         }
     }
@@ -311,7 +377,7 @@ pub(super) fn at_atom_start(p: &Parser) -> bool {
     starts_atom(p.current())
 }
 
-fn starts_atom(kind: K) -> bool {
+pub(super) fn starts_atom(kind: K) -> bool {
     matches!(
         kind,
         K::Ident
@@ -470,14 +536,14 @@ fn record_type_field(p: &mut Parser) {
     }
     let m = p.start();
     while p.at(K::At) {
-        decl::attribute(p);
+        decl::attribute_with(p, decl::AttrStop::RecordField);
         if p.sep() == Some(Sep::Next) {
             p.sep_taken = Some(p.pos);
         }
     }
     let mut has_mode = false;
     while p.current() != K::LayoutSep
-        && p.nth(1) != K::Colon
+        && !matches!(p.nth(1), K::Colon | K::Question)
         && let Some(kind) = field_mode(p, p.raw())
     {
         if has_mode {
@@ -496,6 +562,17 @@ fn record_type_field(p: &mut Parser) {
     } else {
         p.expect(K::Ident)
     };
+    if ok && p.at(K::Question) {
+        if has_mode {
+            p.error_at(
+                codes::S007,
+                p.here_span(),
+                "optional record field `?` cannot be combined with `mut` or `atomic`; write `mut name : Option T` instead"
+                    .into(),
+            );
+        }
+        p.bump();
+    }
     if ok && p.expect(K::Colon) {
         type_(p);
     }

@@ -7,6 +7,7 @@
 //! per-slot `SeqCst` atomic loads rather than claiming a multi-slot snapshot.
 
 use super::{Checker, K, Node, ShapeOwner, Span, StorageShape, Type, codes, slot_parts};
+use crate::types::effects::sealed::SealedEffect;
 use crate::types::typing::{StorageSpreadInfo, range};
 
 impl Checker<'_> {
@@ -49,6 +50,7 @@ impl Checker<'_> {
 
     /// Completes checking a mutable-record spread for both checked (`expected`
     /// is `Some`) and inferred (`expected` is `None`) positions.
+    #[allow(clippy::too_many_lines)]
     pub(in crate::types) fn finish_storage_spread(
         &mut self,
         node: &Node,
@@ -76,7 +78,7 @@ impl Checker<'_> {
             );
             return Type::Error;
         }
-        let owner = self.resolve_storage_owner(shape, at, true);
+        let owner = self.resolve_storage_owner(shape, at, Some(SealedEffect::Alloc));
         if shape.owner == ShapeOwner::Exclusive {
             self.check_exclusive_fields(&row, items, self.span(operand));
         }
@@ -89,12 +91,30 @@ impl Checker<'_> {
             if item.kind != K::RecordField {
                 continue;
             }
-            let Some(label) = item
-                .child_tokens()
-                .find(|t| matches!(t.kind, K::Ident | K::Con))
-            else {
+            let path = item.record_field_path();
+            let Some(&label) = path.first() else {
                 continue;
             };
+            if path.len() > 1 {
+                let joined: Vec<&str> = path.iter().map(|t| t.text(self.text)).collect();
+                let path_span = Span::new(
+                    self.file,
+                    label.start,
+                    path.last().expect("non-empty path").end,
+                );
+                self.error(
+                    codes::T003,
+                    path_span,
+                    format!(
+                        "nested record update path `{}` is not supported on mutable storage records",
+                        joined.join(".")
+                    ),
+                );
+                if let Some(value) = item.nodes().next() {
+                    let _ = self.infer(value);
+                }
+                continue;
+            }
             let name = label.text(self.text).to_owned();
             let label_span = self.token_span(label);
             let duplicate = overridden.contains(&name);

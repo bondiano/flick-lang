@@ -19,7 +19,7 @@ type error Boom = Boom String
 type error Other = Other Float
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 greeter : Greeter.Impl
 let greeter = { greet = ("hi " ++) }
@@ -44,7 +44,7 @@ let why_of e =
   match e with
   | Boom why -> why
 
-note : Ref (List String) -> String ->{} Unit
+note : Ref (List String) -> String ->{State} Unit
 let note log line = Ref.set log (Ref.get log ++ [line])
 
 slow : Unit ->{Async} Float
@@ -68,7 +68,7 @@ let options = {
   disablePropagation = false
 }
 
-failures : Unit ->{Host.Console, Async; Boom} Unit
+failures : Unit ->{State, Host.Console, Async; Boom} Unit
 let failures () =
   say ("fail: " ++ outcome broken)
   say ("fail_sync: " ++ outcome (Channel.fail_sync (fun () -> Boom "later")))
@@ -146,7 +146,7 @@ let failures () =
   let paced = Channel.schedule (Schedule.map (fun _ -> ()) (Schedule.recurs 1)) nums
   say ("schedule: " ++ show (Channel.run_collect paced))
 
-merging : Unit ->{Host.Console, Async; Boom} Unit
+merging : Unit ->{State, Host.Console, Async; Boom} Unit
 let merging () =
   let both = Channel.halt_both
   say
@@ -177,7 +177,7 @@ let merging () =
         Ref.get side,
       ))
 
-services : Unit ->{Host.Console, Async; Boom} Unit
+services : Unit ->{IO, Host.Console, Async; Boom} Unit
 let services () =
   let greeted = Channel.map_effect (Greeter.greet _) (Channel.from_list ["ada"])
   say
@@ -197,7 +197,7 @@ let services () =
   let named = Channel.from_effect (task { Option.bind Tracer.span_name (Tracer.parent_span ()) })
   say ("with_span: " ++ show (Channel.run_collect (Channel.with_span "pipeline" options named)))
 
-running : Unit ->{Host.Console, Async; Boom} Unit
+running : Unit ->{State, Host.Console, Async; Boom} Unit
 let running () =
   say
     ("run_count, run_head, run_last: "
@@ -262,7 +262,7 @@ let running () =
   }
   say ("run_into_pubsub, run_into_pubsub_array: " ++ show (replayed, ended))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   try
     failures ()

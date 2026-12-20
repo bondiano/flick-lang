@@ -133,7 +133,7 @@ impl<'d> Gen<'_, 'd> {
                     let v = self.ordered(&[xs, x]);
                     (v[1], v[0])
                 } else {
-                    let v = self.ordered(&[x, xs]);
+                    let v = self.ordered_spilled(&[x, xs]);
                     (v[0], v[1])
                 };
                 let includes = self.field(xs, "includes");
@@ -284,7 +284,7 @@ impl<'d> Gen<'_, 'd> {
 
     fn emit_int_minmax(&mut self, lhs: &Expr, rhs: &Expr, is_max: bool, piped: bool) -> Js<'d> {
         let js = if piped {
-            let v = self.ordered(&[rhs, lhs]);
+            let v = self.ordered_spilled(&[rhs, lhs]);
             (v[1], v[0])
         } else {
             let v = self.ordered(&[lhs, rhs]);

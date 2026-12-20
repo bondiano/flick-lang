@@ -4,18 +4,24 @@
 //! adding what building it needs.
 
 use crate::types::Elem;
+use std::collections::HashMap;
 use std::mem;
 use std::slice;
 
-use super::Checker;
 use super::effects::Site;
 use super::env::{Form, Found};
-use super::handle::{Handled, arm_pattern, failed_pattern, operation_path};
+use super::gadt::columns::Coverage;
+use super::handle::{
+    Handled, arm_pattern, failed_pattern, operation_path, or_alternatives, unwrap_as_outer,
+    unwrap_paren_pattern,
+};
 use super::infer::eff;
-use super::patterns::is_pattern;
+use super::mutation::Binding;
+use super::patterns::{Pat, is_pattern};
 use super::services::Operation;
 use super::ty::{Effects, Norm, Row, Type, Written, without};
 use super::typing::Ref;
+use super::{Checker, Local};
 use crate::diagnostics::{Diagnostic, Edit, codes};
 use crate::iface::{Entity, Namespace};
 use crate::source::{FileId, Span};
@@ -37,6 +43,7 @@ impl Checker<'_> {
     /// for: `task { body }`, or an argument passed unstarted.
     pub fn deferred(&mut self, node: &Node, body: &Node, expected: Option<&Type>) -> Type {
         let saved = mem::take(&mut self.cx.runtime);
+        let perf_mark = self.cx.performed.len();
         let (uses, locals) = (self.uses_mark(), self.cx.locals.len());
         let parts = expected.and_then(|t| Some((t.clone(), self.eff_parts(t)?)));
         let (mut stage, result) = match parts {
@@ -83,6 +90,7 @@ impl Checker<'_> {
         self.typing.owner_stack.truncate(owner_mark);
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.runtime = saved;
+        self.cx.performed.truncate(perf_mark);
         let span = self.span(node);
         let wrap_once = self.ownership_leave_deferred(
             is_lazy,
@@ -110,9 +118,11 @@ impl Checker<'_> {
         let arms: Vec<&Node> = node.nodes().filter(|n| n.kind == K::MatchArm).collect();
         let effects = self.handles_effects(&arms);
         let span = self.keyword_span(node, K::TryKw);
-        if effects && self.runtime_allowed(span) {
-            let empty = Type::empty_row();
-            self.perform(&empty, &empty, span);
+        if effects && !self.runtime_allowed(span) {
+            // Sync-only stage cannot install an effect handler
+        }
+        if self.cx.stage.pure.is_some() {
+            self.cx.stage.storage.at_once = true;
         }
         // each arm for an operation, its effect resolved before the body is checked
         let mut handled = Vec::new();
@@ -162,9 +172,11 @@ impl Checker<'_> {
         if tracks_continuation {
             self.ownership_enter_try(self.cx.locals.len());
         }
+        let perf_mark = self.cx.performed.len();
         if let Some(body) = node.nodes().next() {
             self.check(body, &value);
         }
+        let body_performed = self.cx.performed.split_off(perf_mark);
         let live_obligations = if tracks_continuation {
             self.ownership_leave_try()
         } else {
@@ -210,21 +222,39 @@ impl Checker<'_> {
             } else if arm_pattern(arm).is_some_and(|p| operation_path(p, self.text).is_some()) {
                 self.unknown_operation_arm(arm, &ty);
             } else {
-                self.error_arm(arm, &raised, &ty, &mut errors);
+                self.error_arm(arm, &raised, &ty, &mut errors, ErrorArmMode::Try);
             }
         }
         if region.is_some() {
             self.leave_resume(&ty, node);
         }
         self.cx.stage.returns = returns;
-        if !errors.all && (self.cx.stage.pure.is_none() || local) {
+        if !errors.all {
+            let handled_err: Vec<Elem> = errors.handled.iter().map(|(l, _)| l.clone()).collect();
+            let residual_err = without(raised.clone(), &handled_err);
+            self.cx.performed.push((Type::empty_row(), residual_err));
             self.unhandled_errors(&raised, errors.handled, span);
         }
-        if let Some(needed) = needed
-            && self.cx.stage.pure.is_none()
-        {
+        if let Some(needed) = needed {
+            let covered: Vec<Elem> = handled
+                .iter()
+                .filter(|h| h.complete())
+                .map(|h| h.label.clone())
+                .collect();
+            for (svcs, _) in body_performed {
+                let svcs = if covered.is_empty() {
+                    svcs
+                } else {
+                    without(svcs, &covered)
+                };
+                self.cx.performed.push((svcs, Type::empty_row()));
+            }
             self.live_install(handled.iter().map(|h| &h.entry), span);
             self.handled_row(&needed, &handled, span);
+        } else {
+            for (svcs, _) in body_performed {
+                self.cx.performed.push((svcs, Type::empty_row()));
+            }
         }
         ty
     }
@@ -304,53 +334,10 @@ impl Checker<'_> {
         let site = self.cx.stage.site;
         self.sub_row(needed, &rest, site, span, false);
     }
-
-    /// An arm for errors.
-    fn error_arm(&mut self, arm: &Node, raised: &Type, ty: &Type, caught: &mut Caught) {
-        let pattern = arm_pattern(arm).map(|p| failed_pattern(p, self.text).unwrap_or(p));
-        if pattern.is_some_and(catch_all) {
-            // it receives every error the body raises, whatever its uses ask for
-            let every = self.store.fresh_error_row();
-            let errors = Type::app(Type::lang(Lang::Errors), every.clone());
-            let (_, guarded, span) = self.arm(arm, &errors, ty);
-            if self.cx.stage.pure.is_none() {
-                self.sites.push(Site::Expected(errors, Written::default()));
-                self.sub_row(raised, &every, self.sites.len() - 1, span, true);
-            }
-            caught.all |= !guarded;
-            return;
-        }
-        let error = self.fresh();
-        let (pat, guarded, span) = self.arm(arm, &error, ty);
-        let covers = !guarded && self.covers_all(&pat);
-        let error = self.whnf(&error);
-        if let Type::Meta(_) = error {
-            let _ = self.unify(&error, &Type::app(Type::lang(Lang::Errors), raised.clone()));
-            caught.all |= covers;
-            return;
-        }
-        match self.error_label(&error) {
-            Some(label) => {
-                if covers && !caught.handled.iter().any(|(l, _)| *l == label) {
-                    caught.handled.push((label, error));
-                }
-            }
-            None if error == Type::Error => {}
-            None => {
-                let shown = self.show(&error);
-                self.error(
-                    codes::E007,
-                    span,
-                    format!(
-                        "a handler matches errors declared with `type error`, but this pattern has type `{shown}`"
-                    ),
-                );
-            }
-        }
-    }
 }
 
 include!("handlers/catch.rs");
+include!("handlers/errors.rs");
 include!("handlers/layer_run.rs");
 include!("handlers/providing.rs");
 include!("handlers/result.rs");
@@ -390,6 +377,9 @@ impl Checker<'_> {
 #[derive(Default)]
 struct Caught {
     handled: Vec<(Elem, Type)>,
+    /// Prior unguarded patterns per error label, for `FLICK-T010` redundancy
+    /// checks only (separate partial arms still do not merge for row subtraction).
+    prior_rows: HashMap<Elem, (Type, Vec<Vec<Pat>>)>,
     all: bool,
 }
 
@@ -398,10 +388,14 @@ struct Caught {
 fn catch_all(pattern: &Node) -> bool {
     match pattern.kind {
         K::VarPat | K::WildcardPat => true,
-        K::ParenPat | K::AnnotPat => pattern
+        K::ParenPat | K::AnnotPat | K::AsPat => pattern
             .nodes()
             .find(|n| is_pattern(n.kind))
             .is_some_and(catch_all),
         _ => false,
     }
 }
+
+#[cfg(test)]
+#[path = "handlers/tests.rs"]
+mod tests;

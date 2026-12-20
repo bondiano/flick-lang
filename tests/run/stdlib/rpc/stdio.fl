@@ -11,7 +11,7 @@ import Stdio
 import Host
 import Platform
 
-script : Unit ->{} String
+script : Unit ->{IO} String
 foreign script from "./stdio.mjs" "script"
   arity 0
 
@@ -48,7 +48,7 @@ let handlers = {
 serve : Unit ->{Async} Unit
 let serve () = provide Stdio.node { Rpc.serve_stdio Rpc.ndjson group handlers }
 
-call : Unit ->{Host.Console, Async; AppError} Unit
+call : Unit ->{IO, Host.Console, Async; AppError} Unit
 let call () =
   let result =
     try
@@ -79,7 +79,7 @@ let call () =
   Platform.stdout_line "still running"
   result
 
-main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Host.Arguments, Async; AppError} Unit
 let main () =
   match Platform.args () with
   | ["server"] -> serve ()

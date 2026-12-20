@@ -77,6 +77,7 @@ impl Server {
     }
 
     pub(super) fn defer(&mut self, id: Value, method: &str, params: Value) {
+        self.worker.flush();
         self.deferred.push(Deferred {
             id,
             method: method.to_owned(),

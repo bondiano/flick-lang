@@ -14,3 +14,21 @@ fn a_record_overlay_projects_its_result_from_the_inputs() {
     assert!(!out.contains("dictionary"), "{out}");
     assert!(!out.contains("<Out"), "{out}");
 }
+
+#[test]
+fn optional_record_fields_project_as_option_properties() {
+    let out = project(
+        "module App.Shapes exposing (Filter, empty)\ntype alias Filter = { slug? : String; limit : Int }\nempty : Filter\nlet empty = { limit = 20 }\n",
+    );
+    assert!(
+        out.contains(
+            "export interface Filter { readonly limit: number; readonly slug: $Option.Option<string> }"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("empty: { readonly limit: number; readonly slug: $Option.Option<string> }"),
+        "{out}"
+    );
+    assert!(!out.contains("any"), "{out}");
+}

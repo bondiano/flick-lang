@@ -9,7 +9,7 @@ import Host
 import Platform
 
 service Prefix =
-  prefix : Unit ->{} String
+  prefix : Unit -> String
 
 service Greeter =
   greet : String ->{Prefix} String
@@ -23,19 +23,19 @@ let inner = { prefix = fun () -> "inner" }
 impl : Greeter.Impl
 let impl = { greet = (Prefix.prefix () ++ " " ++ _) }
 
-shadowed_list : Unit ->{} String
+shadowed_list : Unit -> String
 let shadowed_list () = provide Prefix outer, Prefix inner { Prefix.prefix () }
 
-shadowed_nested : Unit ->{} String
+shadowed_nested : Unit -> String
 let shadowed_nested () = provide Prefix outer {
   // nested on purpose, to compare it with the list in `shadowed_list`
   provide Prefix inner { Prefix.prefix () }
 }
 
-by_record_list : Unit ->{} String
+by_record_list : Unit -> String
 let by_record_list () = provide Prefix outer, Greeter impl, Prefix inner { Greeter.greet "record" }
 
-by_record_nested : Unit ->{} String
+by_record_nested : Unit -> String
 let by_record_nested () = provide Prefix outer {
   // nested on purpose, to compare it with the list in `by_record_list`
   provide Greeter impl {
@@ -44,12 +44,12 @@ let by_record_nested () = provide Prefix outer {
   }
 }
 
-by_layer_list : Unit ->{} String
+by_layer_list : Unit -> String
 let by_layer_list () = provide Prefix outer, (Layer.succeed Greeter impl), Prefix inner {
   Greeter.greet "layer"
 }
 
-by_layer_nested : Unit ->{} String
+by_layer_nested : Unit -> String
 let by_layer_nested () = provide Prefix outer {
   // nested on purpose, to compare it with the list in `by_layer_list`
   provide (Layer.succeed Greeter impl) {

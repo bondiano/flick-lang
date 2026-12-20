@@ -6,7 +6,7 @@ import Test
 import Ref
 
 service Db =
-  get : Int ->{} Int
+  get : Int -> Int
 
 type error Missing = Missing Int
 
@@ -30,7 +30,7 @@ let unpack packed =
   match packed with
   | Packed work -> await work
 
-provided : Packed {Db} ->{} Int
+provided : Packed {Db} -> Int
 let provided packed = provide (Layer.succeed Db { get = (+ 5) }) {
   match packed with
   | Packed work -> await work
@@ -46,9 +46,9 @@ let recover packed =
 type Scoped (r : ServiceRow) =
   | Scoped (Eff q none Unit) : Scoped {Scope s | q}
 
-close_once : Ref Int ->{} Unit
+close_once : Ref Int ->{State} Unit
 let close_once closed = scope s {
-  let packed : Scoped {Scope s} =
+  let packed : Scoped {Scope s, State} =
     Scoped (task { Scope.add_finalizer (task { Ref.set closed (Ref.get closed + 1) }) })
   match packed with
   | Scoped work -> await work

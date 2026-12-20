@@ -18,11 +18,34 @@ default:
     @just --list
 
 # Static checks CI runs
-lint:
+lint: lint-workspace feature-check lint-wasm32 lint-style
+
+# Format, full-workspace Clippy and unused dependency check
+lint-workspace:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
-    just feature-check
+    cargo machete
+
+# Format, targeted-crate Clippy and unused dependency check (used by changed-scope CI)
+lint-targeted +crates:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo fmt --all --check
+    args=()
+    for crate in {{crates}}; do
+        if [ "$crate" != "-p" ]; then args+=(-p "$crate"); fi
+    done
+    cargo clippy "${args[@]}" --all-targets -- -D warnings
+    cargo machete
+
+# WebAssembly target Clippy checks (split by compiler vs VM for parallel CI)
+lint-wasm32: lint-wasm32-compiler lint-wasm32-vm
+
+lint-wasm32-compiler:
     cargo clippy -p flick-wasm --target wasm32-unknown-unknown -- -D warnings
+    cargo clippy -p flick-wasmtime-host --target wasm32-unknown-unknown -- -D warnings
+
+lint-wasm32-vm:
     cargo clippy -p flick-vm-core --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-stdlib --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-kernel --target wasm32-unknown-unknown -- -D warnings
@@ -33,7 +56,9 @@ lint:
     cargo clippy -p flick-vm --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown --features vm-plugins -- -D warnings
-    cargo machete
+
+# Repository style checks
+lint-style:
     node --test tools/style/*.test.mjs
     node tools/style/no-iife.mjs
 
@@ -58,6 +83,55 @@ unit *packages="--workspace --exclude flick-model":
 unit-crates *args:
     rm -f target/tmp/effect-coverage.md
     just unit --workspace --exclude flick-model --exclude flick {{args}}
+
+# Run unit tests only for selected crates (changed-scope CI). When `flick-ir`
+# is selected, also exercise its `json` feature tests.
+unit-crates-targeted +crates:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rm -f target/tmp/effect-coverage.md
+    args=()
+    has_ir=0
+    for crate in {{crates}}; do
+        if [ "$crate" = "-p" ]; then continue; fi
+        args+=(-p "$crate")
+        if [ "$crate" = "flick-ir" ]; then has_ir=1; fi
+    done
+    cargo test "${args[@]}"
+    if [ "$has_ir" = 1 ]; then
+        cargo test -p flick-ir --features json
+    fi
+
+# Fast PR/main `flick-core` tests under nextest: excludes `scaling` (cron perf)
+# and `fuzz` (nightly fuzz). Part 1 also runs doctests.
+unit-core-fast part="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "{{part}}" ] || [[ "{{part}}" == 1/* ]]; then
+        cargo test -p flick-core --features embedded-std,flick-backend-js/component --doc
+    fi
+    if [ -z "{{part}}" ]; then
+        cargo nextest run --profile ci -p flick-core --features embedded-std,flick-backend-js/component \
+            -E 'not (binary_id(flick-core::scaling) | binary_id(flick-core::fuzz))'
+    else
+        cargo nextest run --profile ci -p flick-core --features embedded-std,flick-backend-js/component \
+            -E 'not (binary_id(flick-core::scaling) | binary_id(flick-core::fuzz))' \
+            --partition "count:{{part}}"
+    fi
+
+# Fast PR/main `flick-vm` tests in the `e2e` profile under nextest: excludes
+# `fuzz_vm` (nightly fuzz), `queue_perf` and `engine_opt_benches` (cron perf).
+unit-vm-fast part="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "{{part}}" ]; then
+        cargo nextest run --cargo-profile e2e --profile ci -p flick-vm --features flick-core/default \
+            -E 'not (binary_id(flick-vm::fuzz_vm) | binary_id(flick-vm::queue_perf) | binary_id(flick-vm::engine_opt_benches))'
+    else
+        cargo nextest run --cargo-profile e2e --profile ci -p flick-vm --features flick-core/default \
+            -E 'not (binary_id(flick-vm::fuzz_vm) | binary_id(flick-vm::queue_perf) | binary_id(flick-vm::engine_opt_benches))' \
+            --partition "count:{{part}}"
+    fi
 
 # `flick`'s tests in the `e2e` profile (optimized, with debug assertions and
 # overflow checks): all, or the part `k/n` under nextest (`--bin flick` runs
@@ -123,7 +197,9 @@ anneal:
     cd flick-scalar/proof && cargo anneal verify --request request.json --shard-min-bodies 100 --receipt-out ../../target/anneal/receipt.json
 
 # Check each capability independently, without workspace feature unification
-feature-check:
+feature-check: feature-check-core feature-check-vm
+
+feature-check-core:
     cargo clippy -p flick-core --all-targets --no-default-features -- -D warnings
     for feature in native-js native-project ide contracts; do cargo clippy -p flick-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-backend --all-targets --no-default-features -- -D warnings
@@ -132,6 +208,9 @@ feature-check:
     cargo clippy -p flick-wasmtime-host --all-targets --all-features -- -D warnings
     cargo clippy -p flick-wasmtime-host --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-ffi --all-targets --no-default-features -- -D warnings
+    cargo clippy -p flick --no-default-features -- -D warnings
+
+feature-check-vm:
     cargo clippy -p flick-vm-core --all-targets --no-default-features -- -D warnings
     for feature in record-shapes vm-plugins; do cargo clippy -p flick-vm-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-vm-stdlib --all-targets --no-default-features -- -D warnings
@@ -147,16 +226,19 @@ feature-check:
     cargo clippy -p flick-vm --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features --features "native-host,record-shapes" -- -D warnings
     for feature in native-host record-shapes http sqlite ffi graphics window wasm-region-emit native-regions vm-plugins; do cargo clippy -p flick-vm --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
-    cargo clippy -p flick --no-default-features -- -D warnings
 
 # Exercise minimal and independently enabled compiler capabilities
-feature-test:
+feature-test: feature-test-core feature-test-vm
+
+feature-test-core:
     cargo test -p flick-core --no-default-features --features embedded-std --lib --test features
     for feature in native-js native-project ide contracts; do cargo test -p flick-core --no-default-features --test features --features "embedded-std,$feature" || exit $?; done
     cargo test -p flick-backend --no-default-features --lib --tests
     cargo test -p flick-wasmtime-host --no-default-features
     cargo test -p flick-wasmtime-host --all-features
     cargo test -p flick-ffi --no-default-features
+
+feature-test-vm:
     cargo test -p flick-vm --no-default-features --features "native-host,record-shapes" --lib --test native_loops --test native_regions --test wasm_deps
 
 # The Go runtime of the go target: vet and its unit tests.
@@ -237,7 +319,10 @@ e2e-docs: e2e-docs-build
     pnpm -C docs e2e
 
 # CI passes the checked site to the browser job.
-e2e-docs-build: docs-wasm e2e-js-prepare
+e2e-docs-build: docs-wasm e2e-docs-site
+
+# Check the JS workspace and build the docs site assuming playground WASM is already populated.
+e2e-docs-site: e2e-js-prepare
     node docs/scripts/parity.mjs
     FLICK_BIN={{flick}} pnpm -r typecheck
     FLICK_BIN={{flick}} pnpm -r lint
@@ -247,13 +332,14 @@ e2e-docs-build: docs-wasm e2e-js-prepare
     node docs/scripts/chunks.mjs
 
 # The e2e suites of the compiler but the cases of tests/run, on the Effect
-# runtime and on Flick's own, under nextest.
+# runtime and on Flick's own, under nextest. Optional `part` (`k/n`) shards across runners.
 # Every ignored test of `flick` and `flick-core` runs here: the selection is
 # "all their test targets, minus the exceptions", so a new suite is covered
 # without touching this recipe. Each exception belongs to the recipe named
 # beside it, and `flick/tests/ignored_tests.rs` holds this recipe to that.
-e2e-tests: e2e-prepare backend-fixtures
+e2e-tests part="": e2e-prepare backend-fixtures
     cargo nextest run --cargo-profile e2e --profile ci --run-ignored only -p flick -p flick-core \
+      {{ if part != "" { "--partition count:" + part } else { "" } }} \
       -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts) | test(~measure_typed_dsl_plugins))'
 
 # The documented commands of the type-level examples, run in the checkout
@@ -395,8 +481,19 @@ perf:
     cargo build --release -p flick
     # the runtime is measured as release.yml ships it, from a build of its own:
     # built beside `flick` it would also get the features `flick` turns on
-    cargo build --release -p flick-vm --bin flick-vm
+    cargo build-vm-release
     node tools/perf/index.mjs target/release/flick
+
+# Run one performance suite (`compiler`, `vm`, `load`, `flick-bench`) for parallel cron perf jobs
+perf-suite suite *args:
+    cargo build --release -p flick
+    cargo build-vm-release
+    node tools/perf/index.mjs target/release/flick --suite {{suite}} {{args}}
+
+# Compiler and VM scaling / optimization counter regression suites (run on cron perf, not PRs)
+perf-scaling:
+    cargo test --profile e2e -p flick-core --test scaling
+    cargo test --profile e2e -p flick-vm --test queue_perf --test engine_opt_benches
 
 # A sampling CPU profile of the standalone VM running a `.fvm` image, with symbols and frame
 # pointers (`perf` on Linux): `just profile-vm app.fvm engine off -- args` (tier, then native code
@@ -580,22 +677,28 @@ fuzz iterations="1000000":
 # profile, as an unoptimized wasmtime compiles a component slowly
 wasm-plugins: wasm-plugin-tests wasm-default-backend
 
-wasm-plugin-tests: wasm-backend-tests wasm-plugin-host-tests
+wasm-plugin-tests: wasm-backend-tests wasm-plugin-host-tests wasm-plugin-sdk-examples
 
-# The plugin half of wasm-plugin-tests (VM and CLI hosts, SDK, guests, typed-dsl), which CI runs beside wasm-backend-tests
+# The host and pairs plugin half of wasm-plugin-tests, run in parallel with wasm-plugin-sdk-examples
 wasm-plugin-host-tests: backend-fixtures backend-test-runtimes
-    just check-component vm-fixture
-    just check-component vm-bytes
-    cargo build -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
-    cargo clippy -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
+    cargo build -p flick-test-pairs -p flick-test-meta --features guest --target wasm32-wasip2 --release
+    cargo clippy -p flick-test-pairs -p flick-test-meta --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings
     cargo build -p flick --profile e2e --features wasm-plugins
-    {{flick}} --offline --project packages/plugin-sdk test --target vm
-    {{flick}} --offline --project packages/plugin-sdk/examples/hello build
     FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins
     cargo test -p flick --profile e2e --features wasm-plugins --test cli fetched_source_plugin_rebuilds
     {{flick}} --offline --project tests/plugins/pairs/flick build
     FLICK_PAIRS_COMPONENT="$PWD/tests/plugins/pairs/flick/dist/component.wasm" cargo test -p flick --profile e2e --features wasm-plugins --test plugins
+
+# The VM fixture components, plugin SDK and typed-dsl examples half of wasm-plugin-tests
+wasm-plugin-sdk-examples: backend-fixtures backend-test-runtimes
+    just check-component vm-fixture
+    just check-component vm-bytes
+    cargo build -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
+    cargo clippy -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
+    cargo build -p flick --profile e2e --features wasm-plugins
+    {{flick}} --offline --project packages/plugin-sdk test --target vm
+    {{flick}} --offline --project packages/plugin-sdk/examples/hello build
     {{flick}} --offline --project examples/typed-dsl/plugin/flick build --profile release
     FLICK_BIN="{{flick}}" node examples/typed-dsl/check.mjs
     node --test tools/plugin-bench/summary.test.mjs
@@ -626,7 +729,7 @@ wasm:
     echo "flick_vm_wasm_bg.wasm: $(wc -c < "$vm_wasm") bytes, $(gzip -6c "$vm_wasm" | wc -c) gzipped"
     @wasm="docs/src/playground/wasm/flick_wasm_bg.wasm"; test $(wc -c < $wasm) -le 10000000 # reason: the browser compiler and web REPL share a 10 MB raw module budget. Binaryen 133 produced 7,417,396 bytes before #1338 and 7,417,371 bytes with Tier 1 record slots. Earlier measurements cover field accessors (#788): accessor parsing, typing, diagnostics and IDE queries in the playground (4.766 MB with them); ordered guarded matches over known shapes in the release optimizer the playground runs (4.806 MB with them, 4.798 MB before); optional field steps (#789): path typing and lowering, the nested-Option codec rule, completion, hover and rewrites (+16 KB: 4.824 MB with them, 4.808 MB before); reused modules sharing their IR with the editor's module cache (#966, +4 KB); the std module PriorityQueue (#736), whose source the playground embeds (about 4.2 KB: 4,831,578 bytes with it); the std modules OrderedMap and OrderedSet (#735), whose sources the playground embeds (about 9.7 KB: 4,841,667 bytes with them); the `@native` clauses of the built-in modules selected for each build (#1095) and the Flick bodies of the list and string hooks the Lua target runs (#831), whose sources the playground embeds (about 3.6 KB: 4,848,036 bytes with them); the Flick bodies of the String functions and the Unicode case tables of `String.CaseData` the Lua target runs (#831), whose sources the playground embeds (about 34 KB: 4,868,670 bytes with them, 4,834,554 before); the Flick representation and bodies of `EqHash`, `HashSet` and `HashMap` and their private trie (#831, about 19 KB: 4,887,622 bytes with them); provider-lifetime soundness through partially applied `Layer.run` aliases (#1178, +8.3 KB: 4,895,897 bytes with it, 4,887,622 before); extensible plugin-declared `@attributes` (#1179): namespaced and record-field attribute parsing, target validation, formatting, hover and `PluginMetadata.attributes` (+8.5 KB: 4,904,427 bytes with them, 4,895,897 before); the pure-Flick std modules Fln/Fln.Lex/Fln.Parse plus fixed-width Schema/Codec/FileSystem/ConfigProvider FLN support (#1176), whose sources the playground embeds (+55.5 KB: 4,959,963 bytes with it, 4,904,427 bytes before); refinement purity, GADT/record exhaustiveness, and arbitrary-precision BigInt reachability (#1205/#1215/#1204/#1206, +4.2 KB: 4,964,179 bytes); Eq-instance dispatch for == and != (#1186, +3.0 KB: 4,967,149 bytes); Schema-driven FLN codec and runtime entity serialization std modules Fln.Number/Fln.Path/Fln.Codec/Fln.Entity{,.Core,.Codec} embedded in the playground (#1177, +57.6 KB: 5,024,765 bytes); REPL let! S019 diagnostic, generalization, and capture-row display (#1004/#1005/#1010, +2.8 KB: 5,027,564 bytes); typed const-eval, totality/purity guards, and operand parenthesization for T040/T045/T047/T051 safe fixes (#1207/#1208/#1222/#1223, +5.4 KB: 5,032,922 bytes); contextual accessor labels, delimiter-aware pack lookahead, and effect/lexical-scope guards for IDE refactorings (#1211/#1212/#1213/#1214, +15.6 KB: 5,048,557 bytes); lazy interface-only builtin checking, per-module lowering, and reachability-driven WASM emit for playground check speedup (#1201/#1067, +4.1 KB: 5,052,641 bytes); browser ReplSession API (#1027) plus shared TypeDescriptor/ValueShape projection and `format_repl_value` flick-pretty WireValue formatter for VM/JS web REPL parity (#1028/#1029) (+2,297,074 bytes: 7,349,715 bytes raw / 2,698,475 bytes gzipped after wasm-opt -Oz, 5,052,641 bytes before); Lua `@native` List/Bytes Flick fallbacks (#831), live-session REPL IDE completion command/argument catalogs and doc summaries (#1007), and REPL project scope, phrase log, and lost-binding tracking (#1011/#1016) (+48,494 bytes: 7,398,209 bytes raw / 2,715,929 bytes gzipped after wasm-opt -Oz, 7,349,715 bytes before); portable Flick bodies of all remaining List.Core/Slice/Search/Transform functions for non-JS/Go/VM targets (#1195), whose stripped sources the playground embeds (+13 KB)
     @wasm="docs/src/playground/wasm/flick_wasm_bg.wasm"; test $(gzip -6c "$wasm" | wc -c) -le 3060000 # reason: gzipped browser compiler and web REPL ReplSession module budget (#1033): embedded stdlib, playground Session, ReplSession incremental compilation/IDE/image metadata (#1027/#1030/#1031), and WireValue pretty-printer measured 2,800,767 bytes gzipped (7,624,509 bytes raw) after wasm-opt -Oz; web REPL `:alloc`/`:time` `compile_measure`, `:ls` `list_scope`, `:search`, and `:ir [--opt]` `view_ir` (#1578) (+37,562 bytes gzipped: 2,870,724 bytes gzipped / 7,819,378 bytes raw after wasm-opt -Oz, 2,833,162 bytes gzipped / 7,714,450 bytes raw before); canonical functions in the browser compiler: typed `Session.format` (#1582), rewrite evidence on fixes (#1593), section expansion, alternatives and repairs (#1595, #1616, #1621, #1628), placeholder hover, references and inlay hints (#1596, #1617) and section completion (#1597), #1595–#1597 measured at +4,651 bytes gzipped, with the checker work merged alongside (+32,170 bytes gzipped: 2,902,894 bytes gzipped / 7,892,553 bytes raw after wasm-opt -Oz, 2,870,724 bytes gzipped / 7,819,378 bytes raw before); the type-level evaluator (#1358) on one representation with the record operations of #1667: `Row.*` as built-in functions of the evaluator and checked `type let` bodies in interfaces, written as types so that they add no serialization code (+16,485 bytes gzipped: 2,921,652 bytes gzipped / 8,108,481 bytes raw after wasm-opt -Oz, 2,905,167 bytes gzipped / 8,067,456 bytes raw before); one conversion judgment for type-level calls (#1359): applicable arrows and T102, equalities that wait for their unknowns and T101, the GADT and class arms, and the hidden type parameters of values whose types wait (+4,284 bytes gzipped: 2,925,936 bytes gzipped / 8,120,969 bytes raw after wasm-opt -Oz, 2,921,652 bytes gzipped / 8,108,481 bytes raw before); exact 128-bit type-level numbers with the Euclidean `/` and `%` and the `Nat` subtraction domain, `Symbol.Uncons` and `Symbol.Cons`, index tuples and the validated escapes of char literals (#1360) (+2,221 bytes gzipped: 2,931,241 bytes gzipped / 8,135,791 bytes raw after wasm-opt -Oz, 2,929,020 bytes gzipped / 8,128,597 bytes raw before); four merges each measured against an older main crossed the limit together, measured on main: shorter forms of `fun x -> x` under T097 (#1697, +1,236 bytes gzipped), VM plugin calls in global lowering (#1700, +78), phrase modules and class phrases in the REPL (#1698, +979), VM HTTP lowering (#1701, +2,048), and REPL errors inside a phrase's own modules (+390) (2,937,133 bytes gzipped / 8,152,962 bytes raw after wasm-opt -Oz, 2,932,402 bytes gzipped / 8,138,355 bytes raw before); source names of parameters, binders, captures and generated helpers that memory lowering keeps for the VM debugger (#996) (+7,582 bytes gzipped: 2,945,374 bytes gzipped / 8,178,241 bytes raw after wasm-opt -Oz, 2,937,792 bytes gzipped / 8,159,145 bytes raw before) ; the type-level epic: the structural recursion check of `type let rec` with T103/T104 and their explanations (#1362, +2,537 bytes gzipped against its own base: 2,934,939 bytes gzipped / 8,144,538 bytes raw after wasm-opt -Oz, 2,932,402 / 8,138,355 before), merged beside the crossing above; hidden type parameters of declared types whose fields wait on a type-level call (#1368, +1,186 bytes raw, within gzip noise); raised to 2,965,000 for the rest of the epic, approved by the owner: the equation checks of interfaces and T105 (#1369) and the type-level library of core, whose sources the playground embeds (#1366); the conversion evidence of `same_type` over computed types, checked by a reducer of the proof kernel's own (#1373, +11,592 bytes gzipped: 2,971,855 bytes gzipped / 8,243,886 bytes raw, 2,960,263 / 8,215,974 on main after #1715), raised to 2,990,000 for it and its record operations, approved by the owner; with the record operations in the kernel 2,977,990 bytes gzipped / 8,256,603 bytes raw (+6,135 gzipped); raised to 3,060,000 for the remaining core-language workstreams (#1272–#1274, #565, #1286), approved by the owner: record storage qualifiers (`Local`, `Owned`, confined), checked field writes, and `Record.HasMutableField`/`HasAtomicField` (#1272–#1274, +2,012 bytes gzipped: 2,991,879 bytes gzipped / 8,314,985 bytes raw after wasm-opt -Oz, 2,989,867 / 8,309,454 before); ownership syntax (`linear`/`affine`), sealed `Dup`/`Discard`, `Once`, and `.iface` v47 (#565 PR 5a, +10,512 bytes gzipped: 3,002,391 bytes gzipped / 8,339,838 bytes raw after wasm-opt -Oz, 2,991,879 / 8,314,985 before); path-sensitive ownership checker, `Once` capture/partial-application inference, storage read/write checks, effect continuation checks, and `FLICK-T106`..`T110` (#565 PR 5b, +12,343 bytes gzipped: 3,014,734 bytes gzipped / 8,372,453 bytes raw after wasm-opt -Oz, 3,002,391 / 8,339,838 before); tasks/lazy ownership, typestate & `defer`/`errdefer` cleanup handoff, bounded synchronous callback borrows (`StorageOp::Borrow`), owned channels & `Fiber.spawn_once`, FFI ownership contracts, and optimizer guards (#565 PR 5c, +5,456 bytes gzipped: 3,020,190 bytes gzipped / 8,389,210 bytes raw after wasm-opt -Oz, 3,014,734 / 8,372,453 before); ownership model, Lean proofs, stdlib signature migrations, and EN/RU docs (#565 PR 5d, -48 bytes gzipped: 3,020,142 bytes gzipped / 8,391,410 bytes raw after wasm-opt -Oz, 3,020,190 / 8,389,210 before); fresh shallow updates of mutable and atomic records via per-slot `AtomicAccess::Load(SeqCst)` + `StorageOp::Alloc` (#1286, +4,138 bytes gzipped: 3,024,280 bytes gzipped / 8,401,452 bytes raw after wasm-opt -Oz, 3,020,142 / 8,391,410 before)
-    @vm_wasm="docs/src/playground/wasm/flick_vm_wasm_bg.wasm"; test $(wc -c < "$vm_wasm") -le 7970000 # reason: raw wasm32 VM runtime module budget (#1033): flick-vm-wasm Tier 0/1 VM, ReplVmSession cooperative stepping, `:bc` Tier-1 bytecode inspector, CBOR `.fvm` image codec, and embedded stdlib/Unicode tables measured 6,769,570 bytes raw (2,061,034 bytes gzipped) after wasm-opt -Oz; `HostServiceIntrinsic` HTTP variants (#994), `VmSession` `RegionInvalidator` hot-swap tracking (#983), kind/type-let core interface types (#1547), and cooperative safe-point idle yielding (#995) (+33,130 bytes raw: 6,802,700 bytes raw / 2,071,936 bytes gzipped after wasm-opt -Oz, 6,769,570 bytes raw / 2,061,034 bytes gzipped before); web REPL `:alloc` ephemeral tier-0 heap measurement `ReplVmSession::measure_alloc` (#1578) (+16,268 bytes raw: 6,819,728 bytes raw / 2,079,368 bytes gzipped after wasm-opt -Oz, 6,803,460 bytes raw / 2,072,502 bytes gzipped before); kinds with parameters, the index kinds, kind checking of `type let` bodies, strict positivity and type-level match coverage (#1357), which the REPL's checker runs (+19,605 bytes raw: 6,845,289 bytes raw / 2,031,258 bytes gzipped after wasm-opt -Oz, 6,825,684 bytes raw / 2,027,252 bytes gzipped before); the type-level evaluator (#1358): closures, partial application, arguments computed on demand, ordered matches that wait for unknowns, and the reduction budget, with closures kept out of interfaces (+44,669 bytes raw: 6,890,773 bytes raw / 2,042,701 bytes gzipped after wasm-opt -Oz, 6,846,104 bytes raw / 2,031,533 bytes gzipped before); the same evaluator on one representation with #1667 (+24,146 bytes raw: 6,878,260 bytes raw / 2,042,328 bytes gzipped after wasm-opt -Oz, 6,854,114 bytes raw / 2,034,954 bytes gzipped before); the VM debugger core (#996): breakpoints, stepping and frame snapshots on tiers 0 and 1, the stop check of both step loops, and the codec of the debug-name table in memory-IR phrases (+79,069 bytes raw: 6,966,366 bytes raw / 2,071,811 bytes gzipped after wasm-opt -Oz, 6,887,297 bytes raw / 2,045,120 bytes gzipped before); the type-level library of core, whose sources the VM REPL embeds too (#1366: 6,973,734 bytes raw with its logic, lists, grids and sets, 6,975,342 with its parsers of text, measured with binaryen 133 after wasm-opt -Oz), raised with the epic budget the owner approved; the browser REPL's debugger (#1021): breakpoints, stops, stack and frame reports of a paused phrase, and phrases run in its frame (+66,488 bytes raw: 7,041,830 bytes raw / 2,100,110 bytes gzipped after wasm-opt -Oz, 6,975,342 bytes raw / 2,073,665 bytes gzipped before); tier 1's six bytecode preparation optimizations, guard-fallback dispatch, bytecode verifier and `:bc` disassembler (#981) (+185,954 bytes raw: 7,227,784 bytes raw / 2,170,264 bytes gzipped after wasm-opt -Oz, 7,041,830 bytes raw / 2,100,110 bytes gzipped before), raised to 7,260,000 raw with owner approval to preserve native/browser Tier 1 parity; browser WebAssembly Tier-2 loop/region instantiation (`wasm-region-emit` + pure-Rust `wasm-encoder`, cooperative Tier-1/2 register machine stepping, shared `ArenaHost` runtime, `record-shapes`, `RegionPrimBridge`, and `swap_definitions_ir` invalidation, #1032) (+709,524 bytes raw: 7,937,308 bytes raw / 2,406,472 bytes gzipped after wasm-opt -Oz, 7,227,784 bytes raw / 2,170,264 bytes gzipped before), raised to 7,970,000 raw with owner approval
+    @vm_wasm="docs/src/playground/wasm/flick_vm_wasm_bg.wasm"; test $(wc -c < "$vm_wasm") -le 8300000 # reason: raw wasm32 VM runtime module budget (#1033): flick-vm-wasm Tier 0/1 VM, ReplVmSession cooperative stepping, `:bc` Tier-1 bytecode inspector, CBOR `.fvm` image codec, and embedded stdlib/Unicode tables measured 6,769,570 bytes raw (2,061,034 bytes gzipped) after wasm-opt -Oz; `HostServiceIntrinsic` HTTP variants (#994), `VmSession` `RegionInvalidator` hot-swap tracking (#983), kind/type-let core interface types (#1547), and cooperative safe-point idle yielding (#995) (+33,130 bytes raw: 6,802,700 bytes raw / 2,071,936 bytes gzipped after wasm-opt -Oz, 6,769,570 bytes raw / 2,061,034 bytes gzipped before); web REPL `:alloc` ephemeral tier-0 heap measurement `ReplVmSession::measure_alloc` (#1578) (+16,268 bytes raw: 6,819,728 bytes raw / 2,079,368 bytes gzipped after wasm-opt -Oz, 6,803,460 bytes raw / 2,072,502 bytes gzipped before); kinds with parameters, the index kinds, kind checking of `type let` bodies, strict positivity and type-level match coverage (#1357), which the REPL's checker runs (+19,605 bytes raw: 6,845,289 bytes raw / 2,031,258 bytes gzipped after wasm-opt -Oz, 6,825,684 bytes raw / 2,027,252 bytes gzipped before); the type-level evaluator (#1358): closures, partial application, arguments computed on demand, ordered matches that wait for unknowns, and the reduction budget, with closures kept out of interfaces (+44,669 bytes raw: 6,890,773 bytes raw / 2,042,701 bytes gzipped after wasm-opt -Oz, 6,846,104 bytes raw / 2,031,533 bytes gzipped before); the same evaluator on one representation with #1667 (+24,146 bytes raw: 6,878,260 bytes raw / 2,042,328 bytes gzipped after wasm-opt -Oz, 6,854,114 bytes raw / 2,034,954 bytes gzipped before); the VM debugger core (#996): breakpoints, stepping and frame snapshots on tiers 0 and 1, the stop check of both step loops, and the codec of the debug-name table in memory-IR phrases (+79,069 bytes raw: 6,966,366 bytes raw / 2,071,811 bytes gzipped after wasm-opt -Oz, 6,887,297 bytes raw / 2,045,120 bytes gzipped before); the type-level library of core, whose sources the VM REPL embeds too (#1366: 6,973,734 bytes raw with its logic, lists, grids and sets, 6,975,342 with its parsers of text, measured with binaryen 133 after wasm-opt -Oz), raised with the epic budget the owner approved; the browser REPL's debugger (#1021): breakpoints, stops, stack and frame reports of a paused phrase, and phrases run in its frame (+66,488 bytes raw: 7,041,830 bytes raw / 2,100,110 bytes gzipped after wasm-opt -Oz, 6,975,342 bytes raw / 2,073,665 bytes gzipped before); tier 1's six bytecode preparation optimizations, guard-fallback dispatch, bytecode verifier and `:bc` disassembler (#981) (+185,954 bytes raw: 7,227,784 bytes raw / 2,170,264 bytes gzipped after wasm-opt -Oz, 7,041,830 bytes raw / 2,100,110 bytes gzipped before), raised to 7,260,000 raw with owner approval to preserve native/browser Tier 1 parity; browser WebAssembly Tier-2 loop/region instantiation (`wasm-region-emit` + pure-Rust `wasm-encoder`, cooperative Tier-1/2 register machine stepping, shared `ArenaHost` runtime, `record-shapes`, `RegionPrimBridge`, and `swap_definitions_ir` invalidation, #1032) (+709,524 bytes raw: 7,937,308 bytes raw / 2,406,472 bytes gzipped after wasm-opt -Oz, 7,227,784 bytes raw / 2,170,264 bytes gzipped before), raised to 7,970,000 raw with owner approval; plain-data `@c` structs in the memory IR and the Reference (#2296, 7,963,398 bytes raw / 2,288,410 bytes gzipped after wasm-opt -Oz); `MatchBranch`, `UnpackOwned` and `SwitchTag` in the fast batch loop with precompiled switch tables (#2304, +20,967 bytes raw: 7,984,365 bytes raw / 2,295,702 bytes gzipped after wasm-opt -Oz, 7,963,398 bytes raw / 2,288,410 bytes gzipped before), raised to 8,050,000 raw with owner approval, the rest being headroom for plain-data `@c` structs stored in C layout on the Engine heap and lent to C in place (#2178 PR 2 and PR 3); plain-data `@c` structs stored in C layout on the Engine heap (#2178 PR 2): encode, decode and construct in `vm/core/src/flat/c_struct.rs` plus the C struct arms of projection, matching, record reads and updates, equality and export (+13,953 bytes raw over #2296: 7,977,351 bytes raw / 2,292,995 bytes gzipped after wasm-opt -Oz, 7,963,398 bytes raw / 2,288,410 bytes gzipped before; 8,000,889 bytes raw / 2,300,756 bytes gzipped after wasm-opt -Oz merged with #2304 and #2326); 2-tag sum `ReturnMulti` (#2117: 8,012,790 bytes raw / 2,305,103 bytes gzipped) and `Option` combinator chain fusion `opt_adt_fuse` (#2115: +39,879 bytes raw to 8,052,669 bytes raw / 2,320,439 bytes gzipped after wasm-opt -Oz), raised to 8,300,000 raw with owner approval (gzipped budget unchanged at 2,435,000) with headroom for the remaining VM fusion passes (#2119, #2116, #2114, #2120)
     @vm_wasm="docs/src/playground/wasm/flick_vm_wasm_bg.wasm"; vm_gz=$(gzip -6c "$vm_wasm" | wc -c); test "$vm_gz" -le 2435000 # reason: initial wasm32 VM runtime budget (#997): flick-vm-wasm with Tier 0/1 VM, stdlib/CLI primitives, sandbox verifier, cooperative stepping, and CBOR image codec (1,731,798 bytes gzipped, 5,595,984 bytes raw after wasm-opt -Oz); live web REPL VM host ReplVmSession (#1028): CBOR memory-IR phrase decoding, cooperative expression/let! stepping with explicit Show override, :handle/:provide installation, and TypeDescriptor/WireValue JSON encoding (+153,587 bytes gzipped: 2,001,332 bytes gzipped / 6,638,078 bytes raw after wasm-opt -Oz, 1,847,745 bytes gzipped / 5,867,178 bytes raw before); web REPL `:bc` Tier-1 bytecode disassembly and structured inspector (`disassemble_bytecode` + `Prepared::inspect`) (+17,721 bytes gzipped: 2,019,053 bytes gzipped / 6,691,349 bytes raw after wasm-opt -Oz, 2,001,332 bytes gzipped / 6,638,078 bytes raw before); portable Flick bodies of List/* (#1195) and remaining String functions plus compact Unicode 17.0 String.NormalizeData tables (bondiano/flick-lua#23) embedded in core (+35,593 bytes gzipped: 2,054,646 bytes gzipped / 6,751,734 bytes raw after wasm-opt -Oz, 2,019,053 bytes gzipped / 6,691,349 bytes raw before); `HostServiceIntrinsic` HTTP variants (#994) plus `VmSession` `RegionInvalidator` hot-swap/rollback/unload tracking and Tier-2 pure region counters (#983) (+6,446 bytes gzipped: 2,067,480 bytes gzipped / 6,787,243 bytes raw after wasm-opt -Oz, 2,061,034 bytes gzipped / 6,769,570 bytes raw before); web REPL `:alloc` ephemeral tier-0 heap measurement `ReplVmSession::measure_alloc` (#1578) (+6,866 bytes gzipped: 2,079,368 bytes gzipped / 6,819,728 bytes raw after wasm-opt -Oz, 2,072,502 bytes gzipped / 6,803,460 bytes raw before); the browser REPL's debugger (#1021): breakpoints, stops, stack and frame reports of a paused phrase, and phrases run in its frame (+26,445 bytes gzipped: 2,100,110 bytes gzipped / 7,041,830 bytes raw after wasm-opt -Oz, 2,073,665 bytes gzipped / 6,975,342 bytes raw before); tier 1's six bytecode preparation optimizations, guard-fallback dispatch, bytecode verifier and `:bc` disassembler (#981) (+70,154 bytes gzipped: 2,170,264 bytes gzipped / 7,227,784 bytes raw after wasm-opt -Oz, 2,100,110 bytes gzipped / 7,041,830 bytes raw before), raised to 2,200,000 gzipped with owner approval to preserve native/browser Tier 1 parity; browser WebAssembly Tier-2 loop/region instantiation (`wasm-region-emit` + pure-Rust `wasm-encoder`, cooperative Tier-1/2 register machine stepping, shared `ArenaHost` runtime, `record-shapes`, `RegionPrimBridge`, and `swap_definitions_ir` invalidation, #1032) (+236,208 bytes gzipped: 2,406,472 bytes gzipped / 7,937,308 bytes raw after wasm-opt -Oz, 2,170,264 bytes gzipped / 7,227,784 bytes raw before), raised to 2,435,000 gzipped with owner approval
 
 # Build the latest tagged release's browser compiler + JS backend component into

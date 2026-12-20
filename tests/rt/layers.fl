@@ -10,10 +10,10 @@ import Cause
 import Ref
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 service Config =
-  prefix : Unit ->{} String
+  prefix : Unit -> String
 
 type error BootError = BootError String
 
@@ -47,7 +47,7 @@ let recovered =
   )
   |> Layer.catch (fun _ -> fallback)
 
-counting : Ref Float -> Layer none none {Config}
+counting : Ref Float -> Layer {State} none {Config}
 let counting count =
   Layer.effect
     Config
@@ -98,7 +98,7 @@ let layers () =
   let died = List.map (fun exit -> Option.is_some (Exit.failure exit)) exits
   Platform.stdout_line ("or_die died " ++ show died)
 
-shared : Unit ->{Host.Console} Unit
+shared : Unit ->{State, Host.Console} Unit
 let shared () =
   let count = Ref.make 0
   let once = counting count
@@ -138,11 +138,11 @@ let finalizers () =
       (task { Layer.launch (Layer.effect_discard (task { Platform.stdout_line "launched" })) })
   Platform.stdout_line ("launch interrupted " ++ show (Option.is_none launched))
 
-failed_build_cleanup : Unit ->{Host.Console} Unit
+failed_build_cleanup : Unit ->{State, Host.Console} Unit
 let failed_build_cleanup () =
   let released = Ref.make 0
   let zero = Ref.make 0
-  broken : Layer none {BootError} none
+  broken : Layer {State} {BootError} none
   let broken =
     Layer.from_build (fun _ ->
       Scope.add_finalizer
@@ -165,7 +165,7 @@ let failed_build_cleanup () =
           (Exit.failure outcome)))
   Platform.stdout_line ("failed build cleanup count " ++ show (Ref.get released))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   try layers () with
   | BootError m -> Platform.stdout_line ("unexpected " ++ m)

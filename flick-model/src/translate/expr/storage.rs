@@ -4,7 +4,25 @@
 use super::{Tr, stuck};
 use crate::syntax::{Const, Name, Storage, StorageOwner as ModelOwner, Term};
 use flick_core::ir::{Expr, ExprKind};
-use flick_ir::{IrType, StorageExpr, StorageFieldMode, StorageOp, StorageOwner};
+use flick_ir::{
+    IrType, Module, OwnershipSite, StorageExpr, StorageFieldMode, StorageOp, StorageOwner,
+};
+use std::collections::HashSet;
+
+/// The regions of a module's shared (`borrow_read`) loans, which its
+/// ownership evidence names: the instruction itself does not say.
+pub(in crate::translate) fn shared_loans(module: &Module) -> HashSet<String> {
+    let sites = module.exports.ownership_evidence.iter().map(|e| &e.site);
+    sites
+        .filter_map(|site| match site {
+            OwnershipSite::Storage {
+                op: StorageOp::Borrow { region },
+                read_only: true,
+            } => Some(region.clone()),
+            _ => None,
+        })
+        .collect()
+}
 
 pub(in crate::translate) fn under_block(region: &str, body: Term) -> Term {
     Term::app(
@@ -103,10 +121,7 @@ impl Tr<'_> {
                     self.expr(cell),
                 )
             }
-            (StorageOp::Borrow { region }, [cell, callback]) => {
-                let borrow = apply(Storage::Borrow(region.as_str().into()), self.expr(cell));
-                Term::app(borrow, self.borrow_callback(callback))
-            }
+            (StorageOp::Borrow { region }, [cell, callback]) => self.borrow(region, cell, callback),
             (StorageOp::Store { owner: o, field }, [cell, value]) => {
                 let Some(o) = owner(o) else {
                     return stuck("non-private storage store");
@@ -116,6 +131,15 @@ impl Tr<'_> {
             }
             _ => stuck("unsupported storage operation"),
         }
+    }
+
+    fn borrow(&mut self, region: &str, cell: &Expr, callback: &Expr) -> Term {
+        let exclusive = !self.shared_loans.contains(region);
+        let op = Term::konst(Const::Storage(Storage::Borrow(region.into(), exclusive)));
+        Term::app(
+            Term::app(op, self.expr(cell)),
+            self.borrow_callback(callback),
+        )
     }
 
     fn borrow_callback(&mut self, callback: &Expr) -> Term {

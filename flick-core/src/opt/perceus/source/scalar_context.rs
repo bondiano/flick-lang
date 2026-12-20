@@ -220,6 +220,7 @@ impl<'a> ScalarContext<'a> {
                 param,
                 effects: None,
                 result,
+                ..
             } = head.ty
             else {
                 return Err("checked range requires two pure arrows".into());
@@ -269,6 +270,7 @@ impl<'a> ScalarContext<'a> {
             param,
             effects: None,
             result,
+            ..
         } = head.ty
         else {
             return Err("checked scalar domain is not a pure arrow".into());
@@ -307,6 +309,7 @@ impl<'a> ScalarContext<'a> {
                     param,
                     effects: None,
                     result,
+                    ..
                 } = next.ty
                 else {
                     return Err("checked Number selection requires two pure arrows".into());

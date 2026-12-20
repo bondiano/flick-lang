@@ -19,7 +19,7 @@ let lookup id =
   | NotFound n when n > 5 -> "big"
   | NotFound n -> "missing " ++ show n
 
-outer : Float ->{} String
+outer : Float -> String
 let outer id =
   try lookup id with
   | Denied reason -> "denied: " ++ reason

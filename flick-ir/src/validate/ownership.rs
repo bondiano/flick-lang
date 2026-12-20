@@ -307,6 +307,10 @@ fn collect_pat_names<'a>(pat: &'a Pat, out: &mut BTreeSet<&'a str>) {
                 collect_pat_names(p, out);
             }
         }
+        Pat::As(inner, name) => {
+            collect_pat_names(inner, out);
+            out.insert(name.as_str());
+        }
         Pat::Wild | Pat::Lit(_) => {}
     }
 }

@@ -8,7 +8,7 @@ import Deferred
 import Host
 import Platform
 
-open_raw : String ->{} String
+open_raw : String ->{IO} String
 foreign effect open_raw from "./resources.mjs" "open"
 
 sleep : Float ->{Async} Unit
@@ -16,20 +16,20 @@ foreign sleep from "./timers.mjs" "sleep"
 
 type error Oops = Oops String
 
-failing_scope : Unit ->{; Oops} Float
+failing_scope : Unit ->{IO; Oops} Float
 let failing_scope () = scope {
   let file = open_raw "on error"
   Fail.fail (Oops "body failed")
 }
 
-slow_scope : Unit ->{Async} String
+slow_scope : Unit ->{IO, Async} String
 let slow_scope () = scope {
   let file = open_raw "on timeout"
   sleep 1000
   "never"
 }
 
-waiting : Deferred.Deferred none Unit -> Eff {Async} {Oops} Float
+waiting : Deferred.Deferred none Unit -> Eff {IO, State, Async} {Oops} Float
 let waiting opened = task {
   scope {
     let file = open_raw "in parallel"
@@ -39,13 +39,13 @@ let waiting opened = task {
   }
 }
 
-fail_after_open : Deferred.Deferred none Unit -> Eff {Async} {Oops} Float
+fail_after_open : Deferred.Deferred none Unit -> Eff {State, Async} {Oops} Float
 let fail_after_open opened = task {
   Deferred.await_ opened
   Fail.fail (Oops "sibling failed")
 }
 
-race_sibling : Unit ->{Async} String
+race_sibling : Unit ->{IO, Async} String
 let race_sibling () =
   // Interrupt a scope that owns the resource even if its sibling starts first.
   let opened : Deferred.Deferred none Unit = Deferred.make ()
@@ -55,7 +55,7 @@ let race_sibling () =
   with
   | Oops text -> text
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   let caught =
     try failing_scope () with

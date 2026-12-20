@@ -208,7 +208,7 @@ read_file : String ->{; FsErr} Bytes
 foreign read_file from "os" "ReadFile"
   catch from_fs_err
 
-lookup_env : String ->{} Option String
+lookup_env : String ->{IO} Option String
 foreign lookup_env from "os" "LookupEnv"
 
 add_int : Int -> Int -> Int
@@ -217,11 +217,11 @@ foreign pure add_int from "example.com/flicktest/abi" "AddInt"
 xor_bool : Bool -> Bool -> Bool
 foreign pure xor_bool from "example.com/flicktest/abi" "XorBool"
 
-tick_unit : Unit ->{} Unit
+tick_unit : Unit ->{IO} Unit
 foreign tick_unit from "example.com/flicktest/abi" "TickUnit"
   arity 0
 
-read_ticks : Unit ->{} Int
+read_ticks : Unit ->{IO} Int
 foreign read_ticks from "example.com/flicktest/abi" "ReadTicks"
   arity 0
 
@@ -229,21 +229,21 @@ fail_unit : Bool ->{; AbiErr} Unit
 foreign fail_unit from "example.com/flicktest/abi" "FailUnit"
   catch from_abi_err
 
-mutate_bytes : Bytes ->{} Bytes
+mutate_bytes : Bytes ->{IO} Bytes
 foreign mutate_bytes from "example.com/flicktest/abi" "MutateBytes"
 
-corrupt_shared_bytes : Unit ->{} Unit
+corrupt_shared_bytes : Unit ->{IO} Unit
 foreign corrupt_shared_bytes from "example.com/flicktest/abi" "CorruptSharedBytes"
   arity 0
 
-mutate_ints : List Int ->{} List Int
+mutate_ints : List Int ->{IO} List Int
 foreign mutate_ints from "example.com/flicktest/abi" "MutateInts"
 
-corrupt_shared_ints : Unit ->{} Unit
+corrupt_shared_ints : Unit ->{IO} Unit
 foreign corrupt_shared_ints from "example.com/flicktest/abi" "CorruptSharedInts"
   arity 0
 
-sum_nested : List (List Int) ->{} List (List Int)
+sum_nested : List (List Int) ->{IO} List (List Int)
 foreign sum_nested from "example.com/flicktest/abi" "SumNested"
 
 sum_variadic : List Int -> Int
@@ -285,7 +285,7 @@ wait_and_report : Int ->{Async; AbiErr} String
 foreign wait_and_report from "example.com/flicktest/abi" "WaitAndReport"
   catch from_abi_err
 
-canceled_count : Unit ->{} Int
+canceled_count : Unit ->{IO} Int
 foreign canceled_count from "example.com/flicktest/abi" "CanceledCount"
   arity 0
 
@@ -303,7 +303,7 @@ let show_nested_json o =
   | Some None -> "Some(None)"
   | Some (Some j) -> "Some(Some(" ++ Json.stringify j ++ "))"
 
-main : Unit ->{Host.Console, Host.Clock, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Host.Clock, Async; AppError} Unit
 let main () =
   let h = hypot 3.0 4.0
   let u = to_upper "flick-go"

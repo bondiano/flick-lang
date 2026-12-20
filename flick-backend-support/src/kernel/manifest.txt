@@ -133,7 +133,6 @@ withSeed flick
 [flick:reactivity/AsyncResult] adapter
 [flick:reactivity/Atom] adapter
 [flick:Record] flick
-[flick:Redacted] flick
 [flick:Reducer] flick
 [flick:References] flick
 [flick:RegExp] flick
@@ -237,7 +236,7 @@ atomLoader adapter
 atomLocal adapter
 atomMutation adapter
 atomOnServer adapter
-atomPending adapter
+atomPendingPure adapter
 atomQuery adapter
 atomQueryStream adapter
 atomRoute adapter

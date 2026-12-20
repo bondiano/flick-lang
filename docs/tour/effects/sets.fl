@@ -7,7 +7,7 @@ service Log =
   info : String ->{Host.Console} Unit
 
 service Store =
-  get : String ->{} Option String
+  get : String -> Option String
 
 type alias Lookup = {Log, Store}
 

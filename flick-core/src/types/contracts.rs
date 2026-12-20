@@ -97,6 +97,7 @@ impl Checker<'_> {
                 param: p,
                 effects,
                 result,
+                ..
             } = self.whnf(&ty)
             else {
                 break;
@@ -147,7 +148,7 @@ impl Checker<'_> {
         }
         #[cfg(not(feature = "contracts"))]
         let _ = (in_rec_group, has_dicts, has_effects, param_types, entity);
-        self.cx = outer;
+        self.leave_cx(outer);
         (self.store.level, self.classes.wanted, self.classes.givens) = saved;
     }
 }

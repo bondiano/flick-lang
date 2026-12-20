@@ -55,11 +55,14 @@ let require_passed = fun
           (Arbitrary.format_check_failure failed)))
 
 ap_eff :
-  (Eff none {Offline} (x -> y))^c -> (Eff none {Offline} x)^d -> (Eff none {Offline} y)^(c + d)
+  (Eff {State} {Offline} (x -> y))^c ->
+  (Eff {State} {Offline} x)^d ->
+  (Eff {State} {Offline} y)^(c + d)
 let ap_eff functions values = map2 (fun f x -> f x) functions values
 
 // Reset only between independent awaits, retaining each side's complete ordered trace.
-observe : Ref (List String) -> (Eff none {Offline} Float)^c ->{} (Result Float Float, List String)
+observe :
+  Ref (List String) -> (Eff {State} {Offline} Float)^c ->{State} (Result Float Float, List String)
 let observe trace action =
   Ref.set trace []
   let result =
@@ -69,7 +72,7 @@ let observe trace action =
 
 observe_maybe :
   Ref (List String) ->
-  (Eff none {Offline} (Option Float))^c ->{}
+  (Eff {State} {Offline} (Option Float))^c ->{State}
   (Result Float (Option Float), List String)
 let observe_maybe trace action =
   Ref.set trace []
@@ -80,7 +83,7 @@ let observe_maybe trace action =
 
 observe_state :
   Ref (List String) ->
-  (Eff none {Offline} (Float, Float))^c ->{}
+  (Eff {State} {Offline} (Float, Float))^c ->{State}
   (Result Float (Float, Float), List String)
 let observe_state trace action =
   Ref.set trace []
@@ -91,7 +94,7 @@ let observe_state trace action =
 
 observe_writer :
   Ref (List String) ->
-  (Eff none {Offline} (Float, List String))^c ->{}
+  (Eff {State} {Offline} (Float, List String))^c ->{State}
   (Result Float (Float, List String), List String)
 let observe_writer trace action =
   Ref.set trace []
@@ -102,7 +105,7 @@ let observe_writer trace action =
 
 observe_except :
   Ref (List String) ->
-  (Eff none {Offline} (Result String Float))^c ->{}
+  (Eff {State} {Offline} (Result String Float))^c ->{State}
   (Result Float (Result String Float), List String)
 let observe_except trace action =
   Ref.set trace []
@@ -118,7 +121,7 @@ suite "effect laws" {
         checking
         (fun (n, a, b, branch) ->
           let trace = Ref.make []
-          source : Eff none {Offline} Float
+          source : Eff {State} {Offline} Float
           let source = task {
             Ref.update trace (++ ["source"])
             if branch < 0 then Fail.fail (Offline branch) else n
@@ -150,17 +153,17 @@ suite "effect laws" {
         checking
         (fun (n, a, b, branch) ->
           let trace = Ref.make []
-          u : Eff none {Offline} (Float -> Float)
+          u : Eff {State} {Offline} (Float -> Float)
           let u = task {
             Ref.update trace (++ ["u"])
             if branch == 0 - 5 then Fail.fail (Offline 1) else (a * _ + b)
           }
-          v : Eff none {Offline} (Float -> Float)
+          v : Eff {State} {Offline} (Float -> Float)
           let v = task {
             Ref.update trace (++ ["v"])
             if branch == 0 then Fail.fail (Offline 2) else (b * _ - a)
           }
-          w : Eff none {Offline} Float
+          w : Eff {State} {Offline} Float
           let w = task {
             Ref.update trace (++ ["w"])
             if branch == 5 then Fail.fail (Offline 3) else n
@@ -228,17 +231,17 @@ suite "effect laws" {
         checking
         (fun (n, a, b, branch) ->
           let trace = Ref.make []
-          source : Eff none {Offline} Float
+          source : Eff {State} {Offline} Float
           let source = task {
             Ref.update trace (++ ["source"])
             if branch < 0 then Fail.fail (Offline branch) else n
           }
-          f : Float -> Eff none {Offline} Float
+          f : Float -> Eff {State} {Offline} Float
           let f x = task {
             Ref.update trace (++ ["f \{show x}"])
             if (x + branch) % 3 == 0 then Fail.fail (Offline x) else a * x + b
           }
-          g : Float -> Eff none {Offline} Float
+          g : Float -> Eff {State} {Offline} Float
           let g x = task {
             Ref.update trace (++ ["g \{show x}"])
             if (x - branch) % 4 == 0 then Fail.fail (Offline x) else b * x - a
@@ -275,36 +278,36 @@ suite "effect laws" {
         checking
         (fun (n, a, b, branch) ->
           let trace = Ref.make []
-          source : Eff none {Offline} Float
+          source : Eff {State} {Offline} Float
           let source = task {
             Ref.update trace (++ ["source"])
             if branch < 0 then Fail.fail (Offline branch) else n
           }
-          f : Float -> Eff none {Offline} Float
+          f : Float -> Eff {State} {Offline} Float
           let f x = task {
             Ref.update trace (++ ["f \{show x}"])
             if x + branch == 0 then Fail.fail (Offline x) else a * x + b
           }
           let bound = flat_map f source
-          maybe_left : MaybeT (Eff none {Offline}) Float
+          maybe_left : MaybeT (Eff {State} {Offline}) Float
           let maybe_left = lift bound
-          maybe_right : MaybeT (Eff none {Offline}) Float
+          maybe_right : MaybeT (Eff {State} {Offline}) Float
           let maybe_right = flat_map (fun x -> lift (f x)) (lift source)
-          state_left : StateT Float (Eff none {Offline}) Float
+          state_left : StateT Float (Eff {State} {Offline}) Float
           let state_left = lift bound
-          state_right : StateT Float (Eff none {Offline}) Float
+          state_right : StateT Float (Eff {State} {Offline}) Float
           let state_right = flat_map (fun x -> lift (f x)) (lift source)
-          reader_left : ReaderT Float (Eff none {Offline}) Float
+          reader_left : ReaderT Float (Eff {State} {Offline}) Float
           let reader_left = lift bound
-          reader_right : ReaderT Float (Eff none {Offline}) Float
+          reader_right : ReaderT Float (Eff {State} {Offline}) Float
           let reader_right = flat_map (fun x -> lift (f x)) (lift source)
-          writer_left : WriterT (List String) (Eff none {Offline}) Float
+          writer_left : WriterT (List String) (Eff {State} {Offline}) Float
           let writer_left = lift bound
-          writer_right : WriterT (List String) (Eff none {Offline}) Float
+          writer_right : WriterT (List String) (Eff {State} {Offline}) Float
           let writer_right = flat_map (fun x -> lift (f x)) (lift source)
-          except_left : ExceptT String (Eff none {Offline}) Float
+          except_left : ExceptT String (Eff {State} {Offline}) Float
           let except_left = lift bound
-          except_right : ExceptT String (Eff none {Offline}) Float
+          except_right : ExceptT String (Eff {State} {Offline}) Float
           let except_right = flat_map (fun x -> lift (f x)) (lift source)
           let cold = Ref.get trace == []
           let (base_result, base_trace) = observe trace bound
@@ -346,11 +349,11 @@ suite "effect laws" {
 suite "lifted effect behavior" {
   test "Stack Eff is cold and executes a lifted base action exactly once on success" {
     let trace = Ref.make []
-    base : Eff none none Unit
+    base : Eff {State} none Unit
     let base = task { Ref.update trace (++ ["base"]) }
-    after : Eff none none Unit
+    after : Eff {State} none Unit
     let after = task { Ref.update trace (++ ["after"]) }
-    action : Stack (Eff none none) Float
+    action : Stack (Eff {State} none) Float
     let action = do {
       Capabilities.lift_base base
       value <- Capabilities.workflow 2
@@ -366,11 +369,11 @@ suite "lifted effect behavior" {
 
   test "Stack Eff retains the prefix and skips continuations on domain failure" {
     let trace = Ref.make []
-    base : Eff none none Unit
+    base : Eff {State} none Unit
     let base = task { Ref.update trace (++ ["base"]) }
-    after : Eff none none Unit
+    after : Eff {State} none Unit
     let after = task { Ref.update trace (++ ["after"]) }
-    action : Stack (Eff none none) Float
+    action : Stack (Eff {State} none) Float
     let action = do {
       Capabilities.lift_base base
       value <- Capabilities.workflow (0 - 1)
@@ -386,24 +389,24 @@ suite "lifted effect behavior" {
 
   test "ExceptT catches domain errors but never an underlying typed Eff failure" {
     let trace = Ref.make []
-    offline : Eff none {Offline} Float
+    offline : Eff {State} {Offline} Float
     let offline = task {
       Ref.update trace (++ ["offline"])
       Fail.fail (Offline 42)
     }
-    after : Eff none {Offline} Float
+    after : Eff {State} {Offline} Float
     let after = task {
       Ref.update trace (++ ["after"])
       100
     }
-    failed : ExceptT String (Eff none {Offline}) Float
+    failed : ExceptT String (Eff {State} {Offline}) Float
     let failed = do {
       _ <- lift offline
       lift after
     }
-    domain : ExceptT String (Eff none {Offline}) Float
+    domain : ExceptT String (Eff {State} {Offline}) Float
     let domain = throw_error "domain"
-    handle : String -> ExceptT String (Eff none {Offline}) Float
+    handle : String -> ExceptT String (Eff {State} {Offline}) Float
     let handle problem =
       lift
         (task {
@@ -423,12 +426,12 @@ suite "lifted effect behavior" {
 
   test "ExceptT applicative failure does not execute the right Eff action" {
     let trace = Ref.make []
-    left : ExceptT String (Eff none {Offline}) Float
+    left : ExceptT String (Eff {State} {Offline}) Float
     let left = do {
       lift (task { Ref.update trace (++ ["left"]) })
       throw_error "domain"
     }
-    right : ExceptT String (Eff none {Offline}) Float
+    right : ExceptT String (Eff {State} {Offline}) Float
     let right =
       lift
         (task {

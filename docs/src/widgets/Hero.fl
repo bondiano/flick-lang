@@ -18,7 +18,7 @@ type Answer = Untested | Asking | Holds | Caught Diagnostic | Unavailable
 
 type alias Model = { ru : Bool; ready : Bool; lying : Bool; answer : Answer }
 
-is_russian : Unit ->{} Bool
+is_russian : Unit ->{IO} Bool
 foreign is_russian from "./browser.ts" "isRussian"
   arity 0
 
@@ -28,11 +28,11 @@ foreign check from "./hero-browser.ts" "check"
   cancel signal
   catch JsError.from_js
 
-show_break : Bool ->{} Unit
+show_break : Bool ->{IO} Unit
 foreign show_break from "./hero-browser.ts" "showBreak"
   arity 1
 
-notify : String ->{} Unit
+notify : String ->{IO} Unit
 foreign notify from "../playground/dom.ts" "notify"
   arity 1
 
@@ -73,11 +73,11 @@ lying_source : String
 let lying_source = program "load_view : UserId ->{Users; NotFound} UserView"
 
 /// Only the compiler's answer breaks the line on the map: nothing is shown ahead of it.
-press : Atom.Writable Model ->{Async, Atom.Write} Unit
+press : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let press model =
   let m = Atom.current model
   let lying = not m.lying
-  Atom.set model { ...m; lying = lying; answer = Asking }
+  Atom.set model { ...m; lying; answer = Asking }
   notify "flick-hero-refresh"
   let answer =
     try
@@ -93,14 +93,14 @@ let press model =
   match answer with
   | Caught _ ->
     show_break true
-    Atom.set model { ...current; lying = lying; answer = answer }
-  | Unavailable -> Atom.set model { ...current; lying = m.lying; answer = answer }
+    Atom.set model { ...current; lying; answer }
+  | Unavailable -> Atom.set model { ...current; lying = m.lying; answer }
   | Untested | Asking | Holds ->
     show_break false
-    Atom.set model { ...current; lying = lying; answer = answer }
+    Atom.set model { ...current; lying; answer }
 
 part : String -> String -> Ui
-let part class_name value = ui { span { class_name = class_name } (text value) }
+let part class_name value = ui { span { class_name } (text value) }
 
 sign : Bool -> Ui
 let sign lying =
@@ -210,9 +210,9 @@ let view model m =
   }
 
 initial_model : Bool -> Model
-let initial_model ru = { ru = ru; ready = false; lying = false; answer = Untested }
+let initial_model ru = { ru; ready = false; lying = false; answer = Untested }
 
-initial_view : Bool ->{} Ui
+initial_view : Bool -> Ui
 let initial_view ru =
   let initial = initial_model ru
   view (Atom.make initial) initial
@@ -220,7 +220,7 @@ let initial_view ru =
 report : Failure e ->{Host.Console} Unit
 let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let initial = initial_model (is_russian ())
   match Ui.Dom.container "flick-hero" with

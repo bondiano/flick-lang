@@ -43,7 +43,7 @@ foreign effect get_option from "flick:RcMap" "getOption"
   retention call
 
 /// The keys with a resource.
-keys : RcMap s k e a ->{} List k
+keys : RcMap s k e a ->{State} List k
 foreign effect keys from "flick:RcMap" "flickKeys"
   retention call
 
@@ -54,13 +54,13 @@ foreign effect invalidate from "flick:RcMap" "invalidate"
   retention call
 
 /// Whether `key` has a resource.
-has : k -> RcMap s k e a ->{} Bool
+has : k -> RcMap s k e a ->{State} Bool
 foreign effect has from "flick:RcMap" "has"
   arity 1
   retention call
 
 /// Starts the idle time of `key`'s resource anew.
-touch : k -> RcMap s k e a ->{} Unit
+touch : k -> RcMap s k e a ->{State} Unit
 foreign effect touch from "flick:RcMap" "touch"
   arity 1
   retention call

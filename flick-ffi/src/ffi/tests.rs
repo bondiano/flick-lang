@@ -78,7 +78,7 @@ fn without_policies_promises_callbacks_and_nullable_results_are_blocked() {
     // `nextId` is never pure: its result type cannot show that
     assert_eq!(
         status("nextId"),
-        (Status::Supported, "Unit ->{} Float".into())
+        (Status::Supported, "Unit ->{IO} Float".into())
     );
     assert!(
         generated
@@ -159,13 +159,13 @@ foreign lookup from "lookup-lib" "lookup"
   catch JsError.from_js
   reviewed "lookup-lib@0.9.0 sha256:aa"
 
-each : List Float -> (Float -> Unit) ->{} Unit
+each : List Float -> (Float -> Unit) ->{IO} Unit
 foreign each from "lookup-lib" "each"
   arity 2
   retention call
   reviewed "lookup-lib@1.0.0 sha256:old"
 
-gone : Unit ->{} Unit
+gone : Unit ->{IO} Unit
 foreign gone from "lookup-lib" "gone"
   arity 0
   reviewed "lookup-lib@1.0.0 sha256:zz"
@@ -241,7 +241,7 @@ fn any_pure_and_cancellation_are_never_implied() {
     // `any` becomes the opaque `JsValue`, and the call stays effectful
     assert_eq!(
         entry(&generated, "wrap"),
-        (Status::Supported, "JsValue ->{} JsValue".into())
+        (Status::Supported, "JsValue ->{IO} JsValue".into())
     );
     assert!(!generated.text.contains("foreign pure"));
     // an async call is not cancellable unless a policy says so
@@ -334,7 +334,7 @@ fn an_object_type_is_opaque_without_fields() {
     let generated = generate(&surface, &Policy::default(), None, "P.Generated");
     assert_eq!(
         status_of(&generated, "logOptions"),
-        (Status::Supported, "Unit ->{} Options".into())
+        (Status::Supported, "Unit ->{IO} Options".into())
     );
     // the members of `Options` never reach Flick: no record, no field
     assert!(

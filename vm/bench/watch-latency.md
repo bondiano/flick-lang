@@ -16,7 +16,7 @@ With twenty watches, an edit they all depend on takes 604 ms (p95 645 ms). Each 
 
 Execution is under 3% of save-to-value for every single save measured. Neither Tier 1, native regions nor a record field cache can noticeably shorten this workload, so the record representation stays the baseline. The time that can be won back is in the fixed waits and in checking and lowering each watch separately.
 
-The live heap stays at four objects. The code the session holds grows by 4.6 functions with every accepted save and is never reclaimed (see [Retained state](#retained-state)).
+The live heap stays at four objects. The code the session holds grew by 4.6 functions with every accepted save and was never reclaimed, until #2263 fixed it (see [Retained state](#retained-state)).
 
 ## Setup
 
@@ -106,7 +106,9 @@ What each phase covers:
 - **deliver:** from handing the summary to the line editor's printer to its arrival on the terminal. reedline 0.53 drains that printer every 100 ms, its default `poll_interval`.
 - **unaccounted:** the total minus every phase: the hand-off to the session worker thread, the commit, and refresh bookkeeping.
 
-The sum of detect, debounce and deliver has a floor of 120 ms and a ceiling near 300 ms whatever the project does. Per-watch checking and lowering grow linearly with the number of watches, because each watch compiles its own view module.
+The sum of detect, debounce and deliver has a floor of 120 ms and a ceiling near 300 ms whatever the project does. Since [#2265](https://github.com/bondiano/flick-lang/issues/2265), the watcher polls every 40 ms with a word-wise content hash, so a poll of a std-sized tree (195 files, 1.1 MB) costs about the same CPU as before: 1.0 ms every 40 ms, against 1.7 ms every 80 ms. reedline drains the printer every 20 ms. The 120 ms settle window is unchanged. In a rerun with one watch (warm cache), the dependent edit went from 237 ms to 185 ms p50 and the unrelated edit from 218 ms to 161 ms; *deliver* fell from about 50 ms to 9 ms. Per-watch checking and lowering grow linearly with the number of watches, because each watch compiles its own view module.
+
+Since [#2264](https://github.com/bondiano/flick-lang/issues/2264), a refresh checks and lowers all its recalculated watches together, in one view module with one binding each. Each watch still runs in its own host. In a rerun of this bench with twenty watches (warm cache, dependent edit), p50 went from 633 ms to 245 ms. *watch-check* fell from 199 ms to 9 ms and *watch-lower* from 180 ms to 8 ms. A 300 ms burst now makes five reloads, as with one watch, because each refresh ends before the next save arrives.
 
 ## Counts
 
@@ -129,6 +131,8 @@ The trace samples the live session after each refresh finishes, when it is idle:
 Cold sessions stay near 601–610 MiB of RSS, because they compiled the standard library in the same process.
 
 The code grows by 4.6 functions per accepted save, roughly one copy of the project's code each time. A hot swap lowers the whole compilation, and `stage_swap` loads every function of it under new code IDs. Only the replaced initializers of the swapped bindings are retired, and those are reclaimed once nothing reaches them. The fresh copies of everything else are never referenced and never removed. The growth is proportional to project size times the number of saves.
+
+[#2263](https://github.com/bondiano/flick-lang/issues/2263) fixed this: `stage_swap` now keeps only the incoming code that an installed initializer reaches. In a debug-build rerun of this bench, the session held 11 functions after every one of 20 accepted saves, with one watch and with twenty.
 
 Each watch calculation uses its own VM host, which is shut down afterwards. A leak fails the watch, so no watch heap outlives its calculation.
 

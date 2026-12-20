@@ -15,6 +15,8 @@ mod print;
 #[cfg(any(not(target_arch = "wasm32"), feature = "native-project"))]
 pub(crate) use flick_backend_support::reach;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use exports::keep_lowered_evidence;
 pub use exports::{exports, fill_exports};
 pub use flick_ir::{
     Adapter, AdapterArg, Arm, BackendAdapter, BinOp, Binding, Constraint, ConstructorDecl, Copies,

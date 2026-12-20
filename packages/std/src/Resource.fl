@@ -27,11 +27,11 @@ opaque type Closing (t : Region) = Closing
 /// it later is released: `own` makes the scope their owner.
 class Close a =
   /// Releases `value`.
-  close : forall t. Closing t -> a ->{Async} Unit
+  close : forall t. Closing t -> a ->{Async, IO} Unit
   /// `close`, seeing how the body of the `scope` ended: succeeded, failed
   /// or was interrupted (`Exit.is_success`, `Exit.has_interrupts`). The
   /// value and the errors of the body stay opaque.
-  close_exit : forall t e b. Closing t -> Exit e b -> a ->{Async} Unit
+  close_exit : forall t e b. Closing t -> Exit e b -> a ->{Async, IO} Unit
   let close_exit token _ value = close token value
 
 /// Makes the innermost `scope` (or the one of region `s`) the owner of
@@ -39,7 +39,7 @@ class Close a =
 /// `Close` runs once with how the body ended, after what was acquired into
 /// the scope later is released and its children ended. The value holds
 /// region `s`, so it cannot leave that scope, nor be owned again.
-own : Close a => a^{} ->{Async, Scope s} a^{s}
+own : Close a => a^{} ->{Async, IO, Scope s} a^{s}
 let own value =
   let token : Closing s = Closing
   add_close (fun exit -> close_exit token exit value)
@@ -104,12 +104,12 @@ foreign effect manual from "flick:Resource" "flickManual"
 
 /// Runs `f` with the current value, which stays acquired until `f` ends;
 /// fails as the acquisition did if it never succeeded.
-use : Resource s e a -> (forall t. a^{t} ->{r; e2} b)^c ->{r; e + e2} b
+use : Resource s e a -> (forall t. a^{t} ->{r; e2} b)^c ->{State | r; e + e2} b
 foreign effect use from "flick:Resource" "flickUse"
   retention call
 
 /// Acquires the value again; the previous one is released once no `use`
 /// holds it. If the acquisition fails, the previous value stays.
-refresh : Resource s e a ->{Async; e} Unit
+refresh : Resource s e a ->{Async, State; e} Unit
 foreign effect refresh from "flick:Resource" "flickRefresh"
   retention call

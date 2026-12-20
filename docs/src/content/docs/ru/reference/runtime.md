@@ -1,6 +1,6 @@
 ---
 title: "Среда выполнения и адаптер Effect"
-source_hash: c180df9b7a772439
+source_hash: "547da6231ab6eca3"
 ---
 
 По умолчанию скомпилированный код работает на собственной среде выполнения
@@ -194,9 +194,9 @@ Exit.value : Exit e a -> Option a
 Exit.failure : Exit e a -> Option (Failure e)
 Failure.primary : Failure e -> Option (Errors e)
 Failure.raw_cause : Failure e -> RawCause
-Failure.inspect : Failure e ->{} CauseReport
+Failure.inspect : Failure e -> CauseReport
 Failure.rethrow : Failure e ->{; e} a
-RawCause.inspect : RawCause ->{} CauseReport
+RawCause.inspect : RawCause -> CauseReport
 ```
 
 Задача может захватывать значения, принадлежащие областям вызывающего кода

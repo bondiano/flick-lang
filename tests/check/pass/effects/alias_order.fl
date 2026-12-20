@@ -12,7 +12,7 @@ type alias Failure = Oops
 type error Oops = Oops
 
 service Clock =
-  now : Unit ->{} Float
+  now : Unit -> Float
 
 through_the_original : Unit ->{Runner, Clock; Oops} Float
 let through_the_original () = Runner.run ()

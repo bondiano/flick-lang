@@ -256,10 +256,10 @@ type Outer = Outer Inner Int
 type Node = Empty | Node Int Node
 
 effect Stop =
-  abort stop : forall a. String ->{} a
+  abort stop : forall a. String -> a
 
 effect Ctrl =
-  control ask : String ->{} String
+  control ask : String -> String
 
 build_list : Int -> Node
 let rec build_list n =
@@ -273,7 +273,7 @@ let rec fallible_map xs =
       if h == 2 then Fail.fail (Boom "hit-2")
       else Node (h + 1) (fallible_map t)
 
-run_failure_case : Unit ->{Host.Console} Unit
+run_failure_case : Unit ->{IO, Host.Console} Unit
 let run_failure_case () =
   try
     scope {
@@ -291,7 +291,7 @@ let run_failure_case () =
   with
   | Boom msg -> Host.raw_stdout_line ("caught:" ++ msg)
 
-run_abort_case : Unit ->{Host.Console} Unit
+run_abort_case : Unit ->{IO, Host.Console} Unit
 let run_abort_case () =
   let out =
     try
@@ -306,7 +306,7 @@ let run_abort_case () =
     | Stop.stop msg -> "aborted:" ++ msg
   Host.raw_stdout_line out
 
-run_control_discontinue_case : Unit ->{Host.Console} Unit
+run_control_discontinue_case : Unit ->{IO, Host.Console} Unit
 let run_control_discontinue_case () =
   let out =
     try
@@ -321,7 +321,7 @@ let run_control_discontinue_case () =
     | Ctrl.ask msg -> "discontinued:" ++ msg
   Host.raw_stdout_line out
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   run_failure_case ()
   run_abort_case ()
@@ -400,7 +400,7 @@ import Host
 
 type Box = Box String
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   match Box ("a" ++ "b") with
   | Box s -> Host.raw_stdout_line s
@@ -413,7 +413,7 @@ import Host
 
 type Node = Node String (Ref (Option Node))
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   let cell = Ref.make None
   let node = Node ("cy" ++ "cle") cell

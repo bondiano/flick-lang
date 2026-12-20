@@ -269,11 +269,13 @@ pub(super) fn cmp_type(a: &Type, b: &Type) -> Ordering {
                 param: pa,
                 effects: ea,
                 result: ra,
+                ..
             },
             Type::Fun {
                 param: pb,
                 effects: eb,
                 result: rb,
+                ..
             },
         ) => cmp_type(pa, pb)
             .then_with(|| cmp_effects_opt(ea.as_deref(), eb.as_deref()))

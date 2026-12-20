@@ -1,0 +1,64 @@
+// Loans of different owners nested inside each other at run time: an inner
+// exclusive callback writes its own view and every enclosing one, three
+// levels deep, a shared callback reads them between writes, and each owner
+// sees all writes once its loan has closed.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias Counter = { id : Int; mut count : Int }
+
+make_counter : Int ->{Alloc} Owned Counter
+let make_counter n = { id = n; count = 0 }
+
+read_count_local : forall (s : Region). Local s Counter ->{mut s} Int
+let read_count_local loc = loc.count
+
+main : Unit ->{State, Host.Console} Unit
+let main () =
+  let c = make_counter 1
+  let d = make_counter 2
+  let e = make_counter 3
+  let two =
+    borrow_owned c (fun outer ->
+      outer.count = 10
+      let inner =
+        borrow_owned d (fun view ->
+          view.count = outer.count + view.id
+          outer.count = outer.count + 1
+          view.count
+        )
+      outer.count + inner
+    )
+  Platform.stdout_line (show two)
+  let three =
+    borrow_owned c (fun a ->
+      borrow_owned d (fun b ->
+        borrow_owned e (fun x ->
+          x.count = a.count + b.count
+          a.count = x.count + 1
+          b.count = a.count + 1
+          a.count + b.count + x.count
+        )
+      )
+    )
+  Platform.stdout_line (show three)
+  let shared =
+    borrow_owned c (fun a ->
+      let before = borrow_read d (a.count + _.id)
+      a.count = a.count + 1
+      let after = borrow_read d (fun view -> borrow_read e (a.count + view.id + _.id))
+      a.count = a.count - 1
+      before * 100 + after
+    )
+  let counts =
+    show (borrow_owned c read_count_local)
+      ++ " "
+      ++ show (borrow_owned d read_count_local)
+      ++ " "
+      ++ show (borrow_owned e read_count_local)
+  ignore c
+  ignore d
+  ignore e
+  Platform.stdout_line (show shared ++ " " ++ counts)

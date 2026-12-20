@@ -2,6 +2,7 @@
 
 use super::super::{Ide, tree};
 use super::{Action, edit, indent_at, line_start};
+use crate::diagnostics::{Severity, codes};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -134,8 +135,9 @@ impl Ide<'_> {
             .collect()
     }
 
-    /// For the header of a `let name = …` with no signature above it; a
-    /// function without one gets this from its `FLICK-T004` fix.
+    /// For the header of a `let` without a signature above it, unless a
+    /// `FLICK-T004` quick fix already offers the signature for a function with
+    /// parameters.
     pub(super) fn add_signature(&self, file: FileId, offset: u32) -> Option<Action> {
         let m = self.module(file)?;
         let text = self.text(file);
@@ -143,10 +145,19 @@ impl Ide<'_> {
         let i = path.iter().rposition(|n| n.kind == K::LetDecl)?;
         let (decl, parent) = (path[i], *path.get(i.checked_sub(1)?)?);
         let eq = decl.child_tokens().find(|t| t.kind == K::Eq)?;
-        if offset > eq.start
-            || decl.nodes().any(|n| n.kind == K::Params)
-            || decl.has_token(K::ElseKw)
-        {
+        let covered_by_t004 = decl.nodes().any(|n| n.kind == K::Params)
+            && self.analysis.diagnostics.iter().any(|d| {
+                d.code == codes::T004
+                    && d.span
+                        .is_some_and(|s| s.file == file && (s.start, s.end) == decl.range())
+            });
+        let (decl_start, decl_end) = decl.range();
+        let has_body_error = self.analysis.diagnostics.iter().any(|d| {
+            d.severity == Severity::Error
+                && d.span
+                    .is_some_and(|s| s.file == file && s.start < decl_end && s.end > decl_start)
+        });
+        if offset > eq.start || covered_by_t004 || has_body_error || decl.has_token(K::ElseKw) {
             return None;
         }
         let pattern = decl.nodes().find(|n| n.kind == K::VarPat)?;
@@ -203,3 +214,7 @@ fn descendant(node: &Node, kind: K) -> Option<&Node> {
         }
     })
 }
+
+#[cfg(test)]
+#[path = "signature_tests.rs"]
+mod tests;

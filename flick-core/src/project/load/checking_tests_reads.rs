@@ -1,3 +1,27 @@
+#[test]
+fn importers_share_the_cached_package_interface_across_edits() {
+    let mut cache = ModuleCache::default();
+    let mut previous = None;
+    for items in ["1", "1, 2"] {
+        let base = format!(
+            "module A.Base exposing (x)\nimport List exposing (..)\nx : Int\nlet x = length [{items}]\n"
+        );
+        let host = with_use(
+            &base,
+            "module A.Use exposing (y)\nimport A.Base exposing (x)\nimport List exposing (..)\ny : Int\nlet y = length [x]\n",
+        );
+        let (_, diagnostics) = analyzed(&host, Some(&mut cache));
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let imports = cache.cached_imports("List");
+        assert_eq!(imports.len(), 2);
+        assert!(Arc::ptr_eq(imports[0], imports[1]));
+        if let Some(kept) = &previous {
+            assert!(Arc::ptr_eq(kept, imports[0]));
+        }
+        previous = Some(Arc::clone(imports[0]));
+    }
+}
+
 /// Lowering reads the implementation while the consumer of the imported
 /// signature can keep its checked and lowered module across the edit.
 #[test]

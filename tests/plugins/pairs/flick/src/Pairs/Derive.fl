@@ -12,7 +12,7 @@ let instance_node at ty_name value builder =
   binding : B.LetDecl
   let binding = { name = "arbitrary"; params = []; ty = None; body = value; rec_ = false }
   let (member_, d) = Q.decl at (B.DeclLet binding) c
-  Q.finish (Q.decl at (B.DeclInstance { context = []; head = head; members = [member_] }) d)
+  Q.finish (Q.decl at (B.DeclInstance { context = []; head; members = [member_] }) d)
 
 make_case : B.Span -> String -> List B.Written -> Q.Builder -> (B.NodeId, Q.Builder)
 let make_case at name fields builder =

@@ -1,6 +1,7 @@
 //! Patterns: their types, the names they bind, and their shape for the
 //! exhaustiveness check.
 
+mod as_pat;
 mod resolve;
 
 use crate::types::Elem;
@@ -219,6 +220,7 @@ impl Checker<'_> {
                     }
                 }
             }
+            K::AsPat => self.as_pattern(&children, ty),
             K::OrPat => self.or_pattern(&children, ty),
             K::ConPat => self.constructor_pattern(node, &children, ty),
             _ => {

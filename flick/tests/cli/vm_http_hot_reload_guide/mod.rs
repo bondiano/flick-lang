@@ -140,7 +140,7 @@ fn verify_step2_inspect(repl: &mut LiveProcess) {
         "missing `:t initial_state`:\n{out}"
     );
     assert!(
-        out.contains("ServerRequest ->{} ServerResponse"),
+        out.contains("ServerRequest ->{State} ServerResponse"),
         "missing `:t handle`:\n{out}"
     );
     assert!(
@@ -168,7 +168,7 @@ fn verify_step3_hotswap(repl: &mut LiveProcess, conn: &mut TcpStream) {
     );
     repl.send_line("import Http.Method");
     repl.send_line(
-        ":redef handle : Http.ServerRequest.ServerRequest ->{} Http.ServerResponse.ServerResponse",
+        ":redef handle : Http.ServerRequest.ServerRequest ->{Prelude.State} Http.ServerResponse.ServerResponse",
     );
     repl.send_line("let handle request = match (Http.ServerRequest.method request, Http.ServerRequest.url request) with | (Http.Method.GET, \"/health\") -> json_ok \"{\\\"status\\\":\\\"ok\\\"}\" | (Http.Method.POST, \"/visit\") -> json_ok (format_v2 (Ref.update_and_get state ({ ..._1; visits = _1.visits + 1 }))) | (Http.Method.GET, \"/stats\") -> json_ok (format_v2 (Ref.get state)) | _ -> json_not_found ()");
     let _ = repl.wait_stdout_since(mark, "redefined handle", Duration::from_secs(30));
@@ -216,7 +216,7 @@ fn verify_step4_migrate(repl: &mut LiveProcess, conn: &mut TcpStream) {
     repl.send_line("format_v3 : State -> String");
     repl.send_line("let format_v3 s = \"{\\\"visits\\\":\" ++ show s.visits ++ \",\\\"label\\\":\\\"\" ++ s.label ++ \"\\\",\\\"version\\\":\\\"v3\\\"}\"");
     repl.send_line(
-        ":redef handle : Http.ServerRequest.ServerRequest ->{} Http.ServerResponse.ServerResponse",
+        ":redef handle : Http.ServerRequest.ServerRequest ->{Prelude.State} Http.ServerResponse.ServerResponse",
     );
     repl.send_line("let handle request = match (Http.ServerRequest.method request, Http.ServerRequest.url request) with | (Http.Method.GET, \"/health\") -> json_ok \"{\\\"status\\\":\\\"ok\\\"}\" | (Http.Method.POST, \"/visit\") -> json_ok (format_v3 (Ref.update_and_get state ({ ..._1; visits = _1.visits + 1 }))) | (Http.Method.GET, \"/stats\") -> json_ok (format_v3 (Ref.get state)) | _ -> json_not_found ()");
     let _ = repl.wait_stdout_since(mark, "redefined handle", Duration::from_secs(30));

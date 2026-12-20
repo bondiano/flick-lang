@@ -6,12 +6,12 @@ import Host
 import Platform
 
 service Store a =
-  get : Unit ->{} a
+  get : Unit -> a
 
 read : Unit ->{Store a} a
 let read () = Store.get ()
 
-using : Layer none none {Store a} -> Eff {Store a} none a ->{} a
+using : Layer none none {Store a} -> Eff {Store a} none a -> a
 let using layer work = provide layer { await work }
 
 main : Unit ->{Host.Console} Unit

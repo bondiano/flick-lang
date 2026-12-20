@@ -67,9 +67,9 @@ fn ir_makes_stages_dictionaries_and_lifts_explicit() {
          render : Show a => a -> String\nlet render value = show value\n\
          load : Float ->{Host.Console, Users; none} String\n\
          let load id =\n  let name = try Users.get id with\n    | NotFound _ -> \"?\"\n  Platform.stdout_line (render 1 ++ name)\n  name\n\
-         twice : (Float ->{} Float) -> Float ->{} Float\nlet twice f x = f (f x)\n\
+         twice : (Float ->{IO} Float) -> Float ->{IO} Float\nlet twice f x = f (f x)\n\
          inc : Float -> Float\nlet inc x = x + 1\n\
-         run : Unit ->{} Float\nlet run () = twice inc 1\n\
+         run : Unit ->{IO} Float\nlet run () = twice inc 1\n\
          pick : Option Float -> Float\nlet pick o =\n  match o with\n  | Some (1 | 2) -> 0\n  | Some n when n > 3 -> n\n  | _ -> -1\n",
     )
     .expect("lowers");
@@ -101,7 +101,7 @@ fn awaits_lower_to_calls_of_the_selected_evidence() {
     let module = lower_text(
         "App",
         "module App exposing (..)\n\
-         mixed : Eff {} none Int -> Lazy {} none Int -> Eff {} none Int\n\
+         mixed : Eff {} none Int -> Lazy {} none Int -> Eff {State} none Int\n\
          let mixed work cell = task {\n  let first = await work\n  first + await cell\n}\n\
          forward : Awaitable t r e a => t ->{r; e} a\n\
          let forward value = await value\n",
@@ -147,10 +147,10 @@ let both = task {
   await (load_user 42) ++ await config
 }
 
-expected_program : Eff {Db} {DbError} String
+expected_program : Eff {State, Db} {DbError} String
 let expected_program = program
 
-expected_both : Eff {Db, Cache} {DbError, CacheError} String
+expected_both : Eff {State, Db, Cache} {DbError, CacheError} String
 let expected_both = both
 "#,
     )
@@ -347,15 +347,15 @@ fn compositions_lower_to_one_closure_and_left_pipes_to_calls() {
     let ir = lower_text(
         "App",
         "module App exposing (..)\n\
-         import List\nsay_n : Int ->{} Int\nforeign say_n from \"./io.js\" \"sayN\"\n\
+         import List\nsay_n : Int ->{IO} Int\nforeign say_n from \"./io.js\" \"sayN\"\n\
          inc : Int -> Int\nlet inc n = n + 1\n\
          left : List Int -> List Int\nlet left xs = List.map inc <| xs\n\
          atoms : Int -> Int\nlet atoms = inc >> inc\n\
          backward : Int -> String\nlet backward = show << inc\n\
          partial : List Int -> List Int\nlet partial = List.map inc >> List.filter (fun n -> n > 2)\n\
          chain : Int -> String\nlet chain = inc >> (inc >> inc) >> show\n\
-         effects : Int ->{} Int\nlet effects = inc >> say_n\n\
-         later : List Int ->{} Int\nlet later = List.map_effect say_n >> List.length\n",
+         effects : Int ->{IO} Int\nlet effects = inc >> say_n\n\
+         later : List Int ->{IO} Int\nlet later = List.map_effect say_n >> List.length\n",
     )
     .expect("lowers");
     let printed = super::print(&ir);
@@ -442,11 +442,15 @@ fn a_derived_instance_has_its_methods_written_out() {
     );
 }
 
+#[path = "clause_fun_tests.rs"]
+mod clause_fun_tests;
 #[path = "eq_tests.rs"]
 mod eq_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "layout_tests.rs"]
 mod layout_tests;
+#[path = "local_helper_region_tests.rs"]
+mod local_helper_region_tests;
 #[path = "owner_tests.rs"]
 mod owner_tests;
 #[path = "quantified_gadt_tests.rs"]

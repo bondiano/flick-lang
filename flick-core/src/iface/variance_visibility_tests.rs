@@ -91,25 +91,30 @@ fn imported_visible_constructor_data_and_error_preserve_exported_variance_withou
         vec![Variance::Contravariant]
     );
 
-    for (label, sig) in [
+    for (label, expected_code, sig) in [
         (
             "narrow Wrapper",
+            codes::E002,
             "f : Wrapper (Float ->{Async} Float) -> Wrapper (Float -> Float)\nlet f x = x",
         ),
         (
             "narrow Tag",
+            codes::E002,
             "f : Tag (Float ->{Async} Float) -> Tag (Float -> Float)\nlet f x = x",
         ),
         (
             "narrow BoxErr",
+            codes::E002,
             "f : BoxErr (Float ->{Async} Float) -> BoxErr (Float -> Float)\nlet f x = x",
         ),
         (
             "widen SinkErr",
+            codes::E002,
             "f : SinkErr (Float -> Float) -> SinkErr (Float ->{Async} Float)\nlet f x = x",
         ),
         (
             "widen CellErr",
+            codes::T003,
             "f : CellErr (Float -> Float) -> CellErr (Float ->{Async} Float)\nlet f x = x",
         ),
     ] {
@@ -120,8 +125,8 @@ fn imported_visible_constructor_data_and_error_preserve_exported_variance_withou
             (m == "App.Provider").then(|| restored.clone())
         });
         assert!(
-            diags.iter().any(|d| d.code == codes::T003),
-            "{label} must fail with T003: {diags:?}"
+            diags.iter().any(|d| d.code == expected_code),
+            "{label} must fail with {expected_code}: {diags:?}"
         );
     }
 }

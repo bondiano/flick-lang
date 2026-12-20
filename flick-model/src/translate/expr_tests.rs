@@ -268,3 +268,32 @@ let board = cli "board" {
         .collect();
     assert!(errors.is_empty(), "model check errors: {errors:?}");
 }
+
+#[test]
+fn shared_loans_come_from_the_ownership_evidence() {
+    use crate::run;
+    use crate::syntax::Path as ModelPath;
+
+    let source = "module App.Main exposing (f)\n\ntype alias Counter = { id : Int; mut count : Int }\n\nf : Owned Counter -> Owned Counter ->{State} Int\nlet f c d = borrow_owned c (fun a -> borrow_read d (a.count + _.id))\n";
+    let modules = run::compile_source(source).expect("source checks");
+    let main = modules
+        .iter()
+        .find(|module| module.ir.name == "App.Main")
+        .expect("App.Main module");
+    let shared: Vec<String> = super::expr::shared_loans(&main.ir).into_iter().collect();
+    let [region] = shared.as_slice() else {
+        panic!("one shared loan: {shared:?}");
+    };
+    let program = run::program(&modules);
+    let body = format!("{:?}", program.globals[&ModelPath::new("App.Main", "f")]);
+    assert!(
+        body.contains(&format!("Borrow({region:?}, false)")),
+        "{body}"
+    );
+    assert!(
+        body.contains(", true)"),
+        "the outer loan is exclusive: {body}"
+    );
+    let errors = run::check(&modules, &program);
+    assert!(errors.is_empty(), "model check errors: {errors:?}");
+}

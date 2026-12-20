@@ -6,7 +6,8 @@ use std::fs;
 use std::path::Path;
 
 use flick_diagnostics::source::FileId;
-use flick_syntax::syntax::parse;
+use flick_syntax::syntax::kind::SyntaxKind as K;
+use flick_syntax::syntax::{lexer::lex, literal::char_value, parse};
 use fln::{
     BigInt, Constructor, Float, LayoutOptions, PageWidth, RenderMode, Value, parse_text,
     try_pretty_text, try_render_text,
@@ -166,6 +167,41 @@ fn flick_syntax_accepts_fln_edge_cases() {
 }
 
 #[test]
+fn fln_char_literals_match_flick_syntax_lexer_and_patterns() {
+    for ch in [
+        'a',
+        '"',
+        '\'',
+        '\\',
+        '\n',
+        '\0',
+        '\x07',
+        'λ',
+        '🙂',
+        '\u{10FFFF}',
+    ] {
+        let rendered =
+            try_render_text(&Value::Char(ch), RenderMode::StrictFlick).expect("strict char");
+        assert_eq!(
+            parse_text("char.fln", &rendered).expect("fln parses rendered char"),
+            Value::Char(ch)
+        );
+        let (tokens, errors) = lex(&rendered, FileId::default());
+        assert!(errors.is_empty(), "{ch:?} -> {rendered}: {errors:?}");
+        assert_eq!(tokens.len(), 1, "{ch:?} -> {rendered}: {tokens:?}");
+        assert_eq!(tokens[0].kind, K::Char, "{ch:?} -> {rendered}");
+        assert_eq!(char_value(&rendered), Some(ch), "{rendered}");
+        let pat_src = format!("let f x =\n  match x with\n  | {rendered} -> ()\n");
+        let parsed = parse(&pat_src, FileId::default());
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "flick-syntax rejected char pattern {rendered}: {:?}",
+            parsed.diagnostics
+        );
+    }
+}
+
+#[test]
 fn fln_std_reserved_keywords_match_fln_literals() {
     let fln_src = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std/src/Fln/Lex/Text.fl"),
@@ -208,7 +244,16 @@ fn fln_std_reserved_keywords_match_fln_literals() {
             "fln crate should reject reserved record field `{word}`"
         );
     }
+    for placeholder in ["_0", "_1", "_01", "_255", "_256"] {
+        let doc = format!("{{ {placeholder} = 1 }}");
+        assert!(
+            parse_text("<test>", &doc).is_err(),
+            "fln crate should reject numbered placeholder record field `{placeholder}`"
+        );
+    }
     for allowed in [
+        "_1_value",
+        "value_1",
         "orelse",
         "catch",
         "echo",

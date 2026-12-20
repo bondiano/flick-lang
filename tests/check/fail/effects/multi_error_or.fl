@@ -1,0 +1,97 @@
+module App.MultiErrorOrFail exposing (..)
+
+type error NotFound = NotFound String
+
+type error Unauthorized = Unauthorized String
+
+type error Timeout = Timeout
+
+type error BadInt = BadInt Int
+
+type error BadStr = BadStr String
+
+type error Flag = Flag Bool
+
+effect Ask =
+  ask : Unit ->{} Int
+
+fail_nf_to : Bool ->{; NotFound, Timeout} Int
+let fail_nf_to b = if b then Fail.fail (NotFound "x") else Fail.fail Timeout
+
+fail_bad : Bool ->{; BadInt, BadStr} Int
+let fail_bad b = if b then Fail.fail (BadInt 1) else Fail.fail (BadStr "s")
+
+fail_flag_to : Bool ->{; Flag, Timeout} Int
+let fail_flag_to b = if b then Fail.fail (Flag true) else Fail.fail Timeout
+
+// 1. Mixing error pattern with effect operation in `try ... with`.
+mix_op_try : Bool ->{Ask; NotFound} Int
+let mix_op_try b =
+  try if b then Ask.ask () else Fail.fail (NotFound "x") with
+  | NotFound _ | Ask.ask () -> 0
+//~ FLICK-E007 @31:18-31:28 cannot combine effect operation `Ask.ask`
+
+// 2. Mixing error pattern with effect operation in `catch`.
+mix_op_catch : Bool ->{Ask; NotFound} Int
+let mix_op_catch b =
+  (if b then Ask.ask () else Fail.fail (NotFound "x")) catch
+  | NotFound _ | Ask.ask () -> 0
+//~ FLICK-E007 @38:18-38:28 `catch` handles typed errors only; for `Ask.ask`, use `try … with`
+
+// 3. `Fail.fail` inside an or-pattern in `catch`.
+mix_fail_catch : Bool ->{} Int
+let mix_fail_catch b =
+  fail_nf_to b catch
+  | NotFound _ | Fail.fail Timeout -> 0
+//~ FLICK-E007 @45:18-45:35 `catch` takes a direct error pattern, not `Fail.fail …`
+
+// 4. Mismatched binder types across error alternatives.
+bad_binder_type : Bool ->{} Int
+let bad_binder_type b =
+  fail_bad b catch
+  | BadInt n | BadStr n -> n
+//~ FLICK-T003 @52:16-52:24 expected `Int`, found `String`
+
+// 5. Mismatched binder names across error alternatives.
+bad_binder_name : Bool ->{; NotFound, Unauthorized} Int
+let bad_binder_name b =
+  (if b then Fail.fail (NotFound "a") else Fail.fail (Unauthorized "b")) catch
+  | NotFound a | Unauthorized b -> 0
+//~ FLICK-S012 @59:18-59:32
+
+// 6. Non-error ADT mixed into an error or-pattern.
+non_error_adt : Bool ->{; NotFound} Int
+let non_error_adt b =
+  fail_nf_to b catch
+  //~ FLICK-E002 @65:16-65:21 the signature of `non_error_adt` does not allow
+  | NotFound _ | None -> 0
+//~ FLICK-E007 @67:18-67:22 a handler matches errors declared with `type error`
+
+// 7. Partial payload on one alternative leaves that error unhandled (Timeout is removed).
+partial_leaves_flag : Bool ->{} Int
+let partial_leaves_flag b =
+  fail_flag_to b catch
+  //~ FLICK-E002 @73:18-73:23 the signature of `partial_leaves_flag` does not allow error `Flag`
+  | Flag true | Timeout -> 0
+
+// 8. Guarded multi-error or-arm leaves errors unhandled.
+guarded_leaves_both : Bool ->{} Int
+let guarded_leaves_both b =
+  fail_nf_to b catch
+  //~ FLICK-E002 @80:16-80:21 the signature of `guarded_leaves_both` does not allow
+  | NotFound _ | Timeout when true -> 0
+
+// 9. Redundant alternative inside the same or-pattern.
+redundant_in_or : Bool ->{} Int
+let redundant_in_or b =
+  fail_nf_to b catch
+  | NotFound _ | NotFound _ | Timeout -> 0
+//~ FLICK-T010 @88:18-88:28
+
+// 10. Later alternative shadowed by an earlier full arm.
+shadowed_later_alt : Bool ->{} Int
+let shadowed_later_alt b =
+  fail_nf_to b catch
+  | NotFound _ -> 1
+  | NotFound _ | Timeout -> 2
+//~ FLICK-T010 @96:5-96:15

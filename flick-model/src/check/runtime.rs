@@ -53,7 +53,7 @@ pub fn check_config(
     c.check(e, expected)?;
     c.lambda(lambda, mem)?;
     c.finish()?;
-    Ok(match c.zonk_stage(&c.stage.clone()) {
+    Ok(match c.zonk_stage_collapsed(&c.stage.clone()) {
         Stage::Runtime(r, e) => Stage::Runtime(least(r), least(e)),
         Stage::Pure => Stage::Pure,
     })
@@ -203,12 +203,12 @@ impl Checker<'_> {
         let scheme = Scheme {
             overlays: Vec::new(),
             vars,
-            body: Type::Impl(row),
+            body: Type::Impl(Row::io(), row),
             outlives: Vec::new(),
         };
         let implementation = self.instantiate(&scheme);
         self.check(value, &implementation)?;
-        let Type::Impl(row) = self.zonk(&implementation) else {
+        let Type::Impl(_, row) = self.zonk(&implementation) else {
             unreachable!("instantiating an implementation preserves its form")
         };
         Ok(row)

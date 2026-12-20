@@ -110,3 +110,22 @@ test("conclude recognizes Prelude.AppError by its computed constructor tag", (t)
   assert.equal(code, 1);
   assert.deepEqual(err, ["error: boom\n"]);
 });
+
+test("runMain installs SIGINT and SIGTERM handlers before main starts and removes them on exit", async () => {
+  const intBefore = process.listenerCount("SIGINT");
+  const termBefore = process.listenerCount("SIGTERM");
+  let intDuring = -1;
+  let termDuring = -1;
+  try {
+    await runMain(() => {
+      intDuring = process.listenerCount("SIGINT");
+      termDuring = process.listenerCount("SIGTERM");
+    });
+  } finally {
+    process.exitCode = 0;
+  }
+  assert.equal(intDuring, intBefore + 1, "SIGINT handler must be installed before main runs");
+  assert.equal(termDuring, termBefore + 1, "SIGTERM handler must be installed before main runs");
+  assert.equal(process.listenerCount("SIGINT"), intBefore, "SIGINT handler must be removed after exit");
+  assert.equal(process.listenerCount("SIGTERM"), termBefore, "SIGTERM handler must be removed after exit");
+});

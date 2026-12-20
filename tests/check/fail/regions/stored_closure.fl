@@ -7,21 +7,21 @@ import Ref
 
 type Handle (s : Region) = Handle
 
-read_handle : Handle s ->{} String
+read_handle : Handle s ->{IO} String
 let read_handle _ = ""
 
-stash : Handle s -> Ref (Option (Unit ->{} String)) ->{} Unit
+stash : Handle s -> Ref (Option (Unit ->{IO} String)) ->{State} Unit
 let stash h cell = Ref.set cell (Some (fun () -> read_handle h))
 
-stash_direct : Handle s -> Ref (Unit ->{} String) ->{} Unit
+stash_direct : Handle s -> Ref (Unit ->{IO} String) ->{State} Unit
 let stash_direct h cell = Ref.set cell (fun () -> read_handle h)
 
-stash_task : Handle s -> Ref (Eff none none String) ->{} Unit
+stash_task : Handle s -> Ref (Eff {IO} none String) ->{State} Unit
 let stash_task h cell = Ref.set cell (task { read_handle h })
 
-stash_list : Handle s -> Ref (List (Unit ->{} String)) ->{} Unit
+stash_list : Handle s -> Ref (List (Unit ->{IO} String)) ->{State} Unit
 let stash_list h cell = Ref.set cell [fun () -> read_handle h]
-//~ FLICK-G002 @14:50-14:63 this uses `s`, which the type of this function does not keep live
-//~ FLICK-G002 @17:51-17:64 this uses `s`, which the expected type `Unit ->{} String` does not keep live
+//~ FLICK-G002 @14:34-14:64 this uses `s`, which the expected type `Unit ->{IO} String` does not keep live
+//~ FLICK-G002 @17:51-17:64 this uses `s`, which the expected type `Unit ->{IO} String` does not keep live
 //~ FLICK-G002 @20:46-20:59 this uses `s`
-//~ FLICK-G002 @23:49-23:62 this uses `s`, which the expected type `Unit ->{} String` does not keep live
+//~ FLICK-G002 @23:49-23:62 this uses `s`, which the expected type `Unit ->{IO} String` does not keep live

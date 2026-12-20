@@ -145,7 +145,8 @@ fn each(b: &mut Builder, block: &Block, item: &Item, rows: &Each, sight: &Sight)
     };
     let index = b.at(at).expr(Expr::Name("index$0".into()));
     let name = flick!(b @ at, Test.case_name #at #index #shown);
-    let mut case = flick!(b @ at, Test.effect_test #name #task);
+    let decl_at = item.word.unwrap_or_else(|| block.whole());
+    let mut case = flick!(b @ decl_at, Test.effect_test #name #task);
     if let Some((_, millis)) = item.timeout {
         let millis = flick!(b @ at, #millis);
         case = flick!(b @ at, Test.timeout #millis #case);
@@ -204,7 +205,8 @@ fn case(
     let mut case = match &item.kind {
         Kind::Test(body) => {
             let task = task(b, body, sight);
-            flick!(b @ at, Test.effect_test #at #task)
+            let decl_at = item.word.unwrap_or_else(|| block.whole());
+            flick!(b @ decl_at, Test.effect_test #at #task)
         }
         Kind::Hook(body) => {
             let task = task(b, body, sight);

@@ -4,7 +4,22 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode: auto (changed scope on Linux) or full (all VM suites + cross-platform)"
+        type: choice
+        default: full
+        options: [full, auto]
   workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: full
+
+permissions:
+  contents: read
+  pull-requests: read
 
 # Replace superseded checks on main and PRs. Each release tag has its own ref.
 concurrency:
@@ -12,11 +27,49 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
-  # the built-in in-process VM target (`--target vm`): `tests/language` parity
-  # against JS (zero skips/gaps) and the `tests/run` corpus without spawning node/go
-  vm:
+  changes:
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      run_vm_fast: ${{ steps.scope.outputs.run_vm_fast }}
+      run_vm_graphics_linux: ${{ steps.scope.outputs.run_vm_graphics_linux }}
+      run_vm_wasm: ${{ steps.scope.outputs.run_vm_wasm }}
+      run_vm_cross_platform: ${{ steps.scope.outputs.run_vm_cross_platform }}
+      run_vm_heavy: ${{ steps.scope.outputs.run_vm_heavy }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      - name: Resolve VM scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          INPUT_MODE: ${{ inputs.mode }}
+          HAS_FULL_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+        run: |
+          mode="auto"
+          if [ "$EVENT_NAME" = "workflow_call" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            mode="${INPUT_MODE:-full}"
+          elif [ "$HAS_FULL_LABEL" = "true" ]; then
+            mode="full"
+          fi
+          node .github/scripts/ci-scope.mjs \
+            --mode "$mode" \
+            --github-output "$GITHUB_OUTPUT" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+  # Decomposed fast Linux VM checks: language parity + corpus runs in parallel
+  # with VM plugins, SQLite, and Rust/C/mobile embedding checks.
+  vm-language-cases:
+    needs: changes
+    if: needs.changes.outputs.run_vm_fast == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
@@ -34,42 +87,30 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: just language-vm
       - run: just vm-cases
-      # VM plugins: the pinned fixture on every tier, link, pass and sandbox checks;
-      # the bytes sample: boundary calls and payload copies of each call
-      - run: cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins --test vm_bytes_plugin
-      # `Vm.Sqlite` with SQLite linked in: files across processes and a Quickbin,
-      # transactions, interruption and the file policy
-      - run: cargo test -p flick-vm --features sqlite --test sqlite
-      # Rust and C VM embedding API, non-blocking scheduler, C99 header ABI, and examples
-      - run: just vm-embed
 
-  # The distribution checks build two CLIs and four standalone runtimes in
-  # the dev profile. Run them in parallel with the e2e language corpus.
-  vm-runtime-matrix:
+  vm-plugins-embed:
+    needs: changes
+    if: needs.changes.outputs.run_vm_fast == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .tool-versions
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: just vm-runtime-matrix
+      - run: cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins --test vm_bytes_plugin
+      - run: cargo test -p flick-vm --features sqlite --test sqlite
+      - run: just vm-embed
 
-  vm-graphics:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-26.04, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+  vm-graphics-linux:
+    needs: changes
+    if: needs.changes.outputs.run_vm_graphics_linux == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
@@ -77,7 +118,6 @@ jobs:
         with:
           shared-key: vm-graphics
       - name: Install software Vulkan adapter
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
@@ -90,26 +130,11 @@ jobs:
       - name: Build standalone client
         run: cargo build --locked -p flick-vm --no-default-features --features dist-client --bin flick-vm
 
-  # native C FFI on macOS and Windows: the C-ABI library written in Rust
-  # (vm/tests/ffi-sample) on every tier, and the C99 fixture on macOS; Linux
-  # runs the same tests in ci.yml's `test (flick-vm)`
-  c-ffi:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      # the Flick sources inside the tests keep their LF line ends on windows
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v7
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p flick-vm --no-default-features --features ffi --test c_ffi_sample --test c_ffi_structs --test c_ffi_copies --test c_ffi_registered --test c_ffi --test c_ffi_callbacks --test c_ffi_safety
-
-  # wasm32 VM build, dependency gate, gzipped size budget, and Node corpus + cooperative stepping harness
+  # wasm32 VM build, dependency gate, gzipped size budget, and Node corpus + cooperative stepping harness.
+  # Runs when vm/wasm or wasm tools change, or in full/cron mode.
   vm-wasm:
+    needs: changes
+    if: needs.changes.outputs.run_vm_wasm == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -150,10 +175,30 @@ jobs:
       - run: just vm-wasm
       - run: just vm-wasm-plugins
 
-  # differential check running BOTH Reference and the Engine on the full corpus,
-  # generated programs, language test suites, and examples/mtl; fails on any
-  # outcome, stdout, or live-heap difference between tiers
+  # Heavy / exhaustive VM checks: nightly, release, ci:full, or manual dispatch only.
+  vm-runtime-matrix:
+    needs: changes
+    if: needs.changes.outputs.run_vm_heavy == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: just vm-runtime-matrix
+
   vm-tier-diff:
+    needs: changes
+    if: needs.changes.outputs.run_vm_heavy == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -186,3 +231,39 @@ jobs:
           (cd examples/mtl && "$FLICK" test --target vm --vm-tier reference --seed 7 --reporter json > ../../target/mtl-vm-t0.txt)
           (cd examples/mtl && "$FLICK" test --target vm --vm-tier engine --native off --seed 7 --reporter json > ../../target/mtl-vm-t1.txt)
           diff -u target/mtl-vm-t0.txt target/mtl-vm-t1.txt
+
+  # Cross-platform VM checks (Windows graphics, macOS/Windows C FFI): full/cron/release/ci:full only.
+  vm-graphics-windows:
+    needs: changes
+    if: needs.changes.outputs.run_vm_cross_platform == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: vm-graphics
+      - name: Host graphics, window and input tests
+        run: cargo test --locked -p flick-vm-host --features window --lib
+      - name: Client runtime and sandbox
+        run: cargo test --locked -p flick-vm --no-default-features --features dist-client --lib --test sandbox --test graphics
+      - name: Build standalone client
+        run: cargo build --locked -p flick-vm --no-default-features --features dist-client --bin flick-vm
+
+  c-ffi:
+    needs: changes
+    if: needs.changes.outputs.run_vm_cross_platform == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      # the Flick sources inside the tests keep their LF line ends on windows
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p flick-vm --no-default-features --features ffi --test c_ffi_sample --test c_ffi_structs --test c_struct_reps --test c_ffi_copies --test c_ffi_registered --test c_ffi --test c_ffi_callbacks --test c_ffi_safety

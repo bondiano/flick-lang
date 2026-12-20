@@ -40,7 +40,13 @@ mod emit_ops_seq;
 #[cfg(feature = "wasm-region-emit")]
 mod emit_ops_seq_branch;
 #[cfg(feature = "wasm-region-emit")]
+mod emit_ops_str_read;
+#[cfg(feature = "wasm-region-emit")]
+mod emit_ops_switch;
+#[cfg(feature = "wasm-region-emit")]
 mod facts;
+#[cfg(feature = "wasm-region-emit")]
+mod facts_helpers;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 pub mod hot;
 pub mod invalidation;

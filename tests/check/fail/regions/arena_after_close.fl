@@ -3,7 +3,7 @@ module App.ArenaAfterClose exposing (..)
 
 import Arena
 
-after_close : Unit ->{} String
+after_close : Unit ->{State} String
 let after_close () =
   let view = scope {
     let arena = Arena.make ()

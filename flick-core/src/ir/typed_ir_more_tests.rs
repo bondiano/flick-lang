@@ -15,7 +15,7 @@ use crate::ir::lang_items;
 use crate::opt::optimize;
 use crate::types;
 
-fn validate_module(module: &flick_ir::Module) -> Vec<String> {
+pub(super) fn validate_module(module: &flick_ir::Module) -> Vec<String> {
     let builtin = |m: &str| types::builtins().iter().any(|b| b.module == m);
     let mut files = BTreeSet::new();
     module.clone().each_span_mut(&mut |s| {
@@ -36,7 +36,7 @@ fn collect_exprs<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
     expr.each_child(&mut |child| collect_exprs(child, out));
 }
 
-fn find_body<'a>(module: &'a flick_ir::Module, wanted: &str) -> &'a Expr {
+pub(super) fn find_body<'a>(module: &'a flick_ir::Module, wanted: &str) -> &'a Expr {
     module
         .items
         .iter()
@@ -377,7 +377,7 @@ let result () =
 fn mutable_record_spread_lowers_to_per_slot_loads_atomic_seqcst_and_alloc() {
     let source = r"module App exposing (update)
 type alias Mixed = { name : String; mut count : Int; atomic ticks : Int }
-update : Owned Mixed ->{} Owned Mixed
+update : Owned Mixed ->{Alloc} Owned Mixed
 let update orig = { ...orig; count = 2 }
 ";
     let mut module = lower_text("App", source).expect("lowers");

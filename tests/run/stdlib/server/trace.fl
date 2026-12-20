@@ -33,11 +33,11 @@ stop : Unit ->{Async} Unit
 foreign stop from "./traces.mjs" "stop"
   arity 0
 
-shares : String -> String ->{} Bool
+shares : String -> String ->{IO} Bool
 foreign shares from "./traces.mjs" "shares"
   arity 2
 
-names : Unit ->{} String
+names : Unit ->{IO} String
 foreign names from "./traces.mjs" "names"
   arity 0
 
@@ -79,10 +79,10 @@ let page _ =
   }
   Http.ServerResponse.text (String.join "" chunks) Http.ServerResponse.defaults
 
-same : String -> String ->{} String
+same : String -> String ->{IO} String
 let same a b = a ++ " and " ++ b ++ " in one trace: " ++ show (shares a b)
 
-main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Environment, Host.Console, Async; AppError} Unit
 let main () =
   let collector = "http://127.0.0.1:" ++ show (start ())
   let layers =

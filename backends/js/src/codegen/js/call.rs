@@ -210,10 +210,6 @@ impl<'d> Gen<'_, 'd> {
         if self.generator {
             self.yield_star(js)
         } else {
-            assert!(
-                self.sync,
-                "a runtime call runs inside a runtime or Sync stage"
-            );
             let run_in = self.rt("runIn");
             call(self.a, run_in, &[js])
         }

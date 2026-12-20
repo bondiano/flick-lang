@@ -16,12 +16,12 @@ import Ui.Dom
 import App
 import Ui
 
-initial_view : Configuration ->{} Ui
+initial_view : Configuration -> Ui
 let initial_view config =
   let initial = initial_model config
   view (Atom.make initial) initial
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let initial = initial_model (configuration ())
   match Ui.Dom.container "flick-playground" with

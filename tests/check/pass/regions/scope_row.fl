@@ -2,7 +2,7 @@
 // no capture, so a task may use it inside the scope (docs/formal/regions.md).
 module App.ScopeRow exposing (..)
 
-scoped_row : Unit ->{} Unit
+scoped_row : Unit -> Unit
 let scoped_row _ = scope s1 {
   v3 : Int ->{Scope s1} Unit
   let v3 _ = ()

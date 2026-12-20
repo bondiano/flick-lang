@@ -15,7 +15,11 @@ func FailureRethrow(_ *Fiber, f Value) Value { panic(&Failure{causeOfFailure(f)}
 
 func FailureInspect(_ *Fiber, f Value) Value { return describeCause(causeOfFailure(f)) }
 
+func FailureInspectPure(f Value) Value { return describeCause(causeOfFailure(f)) }
+
 func RawCauseInspect(_ *Fiber, raw Value) Value { return describeCause(raw.(*Cause)) }
+
+func RawCauseInspectPure(raw Value) Value { return describeCause(raw.(*Cause)) }
 
 // DescribeReport is the report's line, which `inspect` already made.
 func DescribeReport(report Value) Value { return report }

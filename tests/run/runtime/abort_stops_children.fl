@@ -8,18 +8,18 @@ import Deferred
 import Effect
 
 effect Throw =
-  abort throw : forall a. String ->{} a
+  abort throw : forall a. String -> a
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
-ping : Deferred.Deferred none Unit ->{} Unit
+ping : Deferred.Deferred none Unit ->{State} Unit
 let ping d = ignore (Deferred.succeed () d)
 
-with_child : Unit ->{Host.Console, Async} String
+with_child : Unit ->{State, Host.Console, Async} String
 let with_child () =
   try
     scope owner {
@@ -56,7 +56,7 @@ let ensuring () =
     say "arm runs"
     why
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   say (with_child ())
   say "--"

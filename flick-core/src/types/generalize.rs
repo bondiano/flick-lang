@@ -117,7 +117,10 @@ impl Checker<'_> {
             let (head, _) = operand.spine();
             let kept = match head {
                 Type::Meta(_) => head.clone(),
-                _ if head.is_lang(Lang::Errors) || head.is_lang(Lang::ServiceImpl) => {
+                _ if head.is_lang(Lang::Errors)
+                    || head.is_lang(Lang::ServiceImpl)
+                    || head.is_lang(Lang::ServiceImplIn) =>
+                {
                     operand.into_owned()
                 }
                 _ => continue,
@@ -162,10 +165,9 @@ impl Checker<'_> {
             return ty;
         }
         let mut kinds = kinds_of(&combined, &|h| param_kinds(self, h));
-        let mut names = self.free_names(&combined);
+        let names = self.binder_names(&combined, &metas);
         let mut vars = Vec::new();
-        for m in &metas {
-            let name = names.next().expect("names are endless");
+        for (m, name) in metas.iter().zip(names) {
             vars.push(Binder::new(name, kinds.remove(m).unwrap_or(Kind::Type)));
         }
         let mut constraints = Vec::new();
@@ -309,7 +311,7 @@ impl Checker<'_> {
     }
 
     /// Variable names not used in `ty` or by a variable in scope.
-    fn free_names(&self, ty: &Type) -> impl Iterator<Item = String> + use<> {
+    pub(in crate::types) fn free_names(&self, ty: &Type) -> impl Iterator<Item = String> + use<> {
         let mut taken: Vec<String> = self.cx.tyvars.iter().map(|v| v.name.clone()).collect();
         ty.visit(&mut |t| match t {
             Type::Var(name) => taken.push(name.clone()),

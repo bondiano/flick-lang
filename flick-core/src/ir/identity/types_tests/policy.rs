@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::types::{
-    Atom, Body, Effects, Elem, Form, Kind, MetaOccurrence, Op, Pat, Row, Scope, Term, Type, TypeDef,
+    Atom, Body, Effects, Elem, Form, Kind, MetaOccurrence, Op, ParamName, Pat, Row, Scope, Term,
+    Type, TypeDef,
 };
 
 use super::super::{
@@ -28,6 +29,7 @@ fn rejects_all_non_canonical_meta_skolem_and_error_nodes() {
 
     // Inside Effects.provides and Type::Union.
     let provides_meta = Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(unit_ty()),
         effects: Some(Box::new(Effects {
             provides: Some(meta.clone()),
@@ -172,6 +174,7 @@ fn provenance_distinguishes_packages_and_ignores_application_serial_renumbering(
 
     // Compiler-internal `$storage` modules do not require entries in `provenance`.
     let storage_state = Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(unit_ty()),
         effects: Some(Box::new(Effects::new(
             Type::Row(Row::closed(vec![(

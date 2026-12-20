@@ -4,11 +4,11 @@ import Host
 import Resource
 import Platform
 
-run : Bool ->{Host.Console} Unit
+run : Bool ->{IO, Host.Console} Unit
 let run stop = scope outer {
   // the resource prints through the trusted host adapter: its release may
   // outlive the caller's provider of `Host.Console` (`FLICK-G003`)
-  acquire : String ->{Scope outer} String
+  acquire : String ->{IO, Scope outer} String
   let acquire name =
     Resource.acquire_release
       (task {
@@ -27,7 +27,7 @@ let run stop = scope outer {
   Platform.stdout_line "outer done"
 }
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   run false
   run true

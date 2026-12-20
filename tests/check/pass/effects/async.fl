@@ -3,7 +3,7 @@ module App.Waiting exposing (..)
 type error Invalid = Invalid String
 
 service Log =
-  line : String ->{} Unit
+  line : String -> Unit
 
 /// Waits: its row says it may suspend.
 wait : Unit ->{Async} Unit

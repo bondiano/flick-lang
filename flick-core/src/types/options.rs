@@ -6,6 +6,7 @@ use flick_plugin::AttributeSpec;
 use serde::{Deserialize, Serialize};
 
 use super::{Dict, ForeignBackendSpec, NativeOverrideEnv, Type, Watched};
+use crate::plugin::expansion::Expansion;
 use crate::resolve::Interface;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::source::FileId;
@@ -97,6 +98,9 @@ pub(crate) struct StaticContext<'a> {
     /// Source file of an imported module in the current `SourceMap`, for related spans.
     #[cfg(not(target_arch = "wasm32"))]
     pub module_file: Option<ModuleFileLookup<'a>>,
+    /// Plugin expansion for the module being checked, so `CallSite` resolves
+    /// generated-code spans back to their source origin line.
+    pub expansion: Option<&'a Expansion>,
     /// Skip building interned IR types (for `flick check` / LSP runs that do not lower).
     pub skip_ir_types: bool,
 }

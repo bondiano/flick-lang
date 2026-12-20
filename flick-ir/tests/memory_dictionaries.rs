@@ -1,6 +1,6 @@
 //! Dictionaries own their entries; lookup and structural views borrow receivers.
 use flick_ir::memory::{
-    self, Block, DictionaryEntry, Error, Exit, Function, Instruction, Operation,
+    self, Block, DictionaryEntry, Error, Exit, Function, Instruction, Operation, ValueRep,
 };
 
 fn borrowing(operation: Operation) -> Function {
@@ -95,6 +95,7 @@ fn dictionary_ir_round_trips_without_reinterpreting_records() {
     assert_eq!(
         serde_json::to_string(&Operation::Record {
             fields: vec![("value".into(), 0)],
+            rep: ValueRep::Cell
         })
         .expect("existing record encoding"),
         r#"{"Record":{"fields":[["value",0]]}}"#

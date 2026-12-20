@@ -395,6 +395,7 @@ fn pat_tests_con(pat: &Pat) -> bool {
         }
         Pat::Record(fields) => fields.iter().any(|(_, p)| pat_tests_con(p)),
         Pat::Or(alts) => alts.iter().any(pat_tests_con),
+        Pat::As(inner, _) => pat_tests_con(inner),
         Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => false,
     }
 }

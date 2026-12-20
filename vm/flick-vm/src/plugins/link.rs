@@ -224,14 +224,25 @@ impl Plugins {
     }
 }
 
-/// Types as the compiler shows them, ignoring spacing; an empty row,
-/// `->{}`, is a plain arrow, as a host function's has no effect a plugin
-/// could declare.
+/// Types as the compiler shows them, ignoring spacing; empty and sealed
+/// impurity rows (`->{}`, `->{Alloc}`, `->{State}`, `->{IO}`) normalize to
+/// plain arrows, as a host function's runtime impurity is not part of a
+/// plugin's ABI signature.
 fn same_signature(program: &str, declared: &str) -> bool {
     let normal = |s: &str| {
-        s.replace("->{}", "->")
-            .split_whitespace()
-            .collect::<String>()
+        let mut compact: String = s.split_whitespace().collect();
+        for row in [
+            "->{Prelude.Alloc}",
+            "->{Prelude.State}",
+            "->{Prelude.IO}",
+            "->{Alloc}",
+            "->{State}",
+            "->{IO}",
+            "->{}",
+        ] {
+            compact = compact.replace(row, "->");
+        }
+        compact
     };
     normal(program) == normal(declared)
 }
@@ -259,6 +270,16 @@ mod tests {
     #[test]
     fn signatures_compare_without_spacing_or_an_empty_row() {
         assert!(same_signature("String ->{} String", "String -> String"));
+        assert!(same_signature("String ->{IO} String", "String -> String"));
+        assert!(same_signature(
+            "String ->{State} String",
+            "String -> String"
+        ));
+        assert!(same_signature(
+            "String ->{Alloc} String",
+            "String -> String"
+        ));
+        assert!(same_signature("Unit ->{Prelude.IO} Int", "Unit -> Int"));
         assert!(same_signature("Int -> Int -> Int", "Int->Int ->  Int"));
         assert!(!same_signature("Int -> Int", "Int -> String"));
         assert!(!same_signature(

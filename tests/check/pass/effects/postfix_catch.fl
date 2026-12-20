@@ -34,7 +34,7 @@ let fetch_user id = Users.get id
 load_config_raw : String ->{; FileNotFound, InvalidConfig} Config
 let load_config_raw path = Fail.fail (FileNotFound path)
 
-load_backup : String ->{} Config
+load_backup : String -> Config
 let load_backup _ = default_config
 
 // Required canonical examples from the specification.
@@ -43,7 +43,7 @@ let load_user id =
   fetch_user id catch
   | NotFound _ -> guest_user
 
-load_config : String ->{} Config
+load_config : String -> Config
 let load_config path =
   load_config_raw path catch
   | FileNotFound _ -> default_config
@@ -100,7 +100,7 @@ let describe_both e =
 fail_both : Bool ->{; NotFound, Timeout} String
 let fail_both first = if first then Fail.fail (NotFound "a") else Fail.fail Timeout
 
-catch_all_var_full_row : Bool ->{} String
+catch_all_var_full_row : Bool -> String
 let catch_all_var_full_row first =
   fail_both first catch
   | NotFound _ -> "missing"
@@ -113,18 +113,18 @@ let re_raise_same id =
   | NotFound missing -> Fail.fail (NotFound missing)
 
 // Result `?` raises a typed error that `catch` handles; pure `Err` is untouched.
-catch_question : Result NotFound Int ->{} Int
+catch_question : Result NotFound Int -> Int
 let catch_question res =
   res? catch
   | NotFound _ -> 0
 
-pure_err_untouched : Unit ->{} Result NotFound Int
+pure_err_untouched : Unit -> Result NotFound Int
 let pure_err_untouched () =
   Err (NotFound "x") catch
   | _ -> Ok 0
 
 // Cold `task { ... }` stays cold and keeps its error row on `Eff`.
-cold_task_untouched : UserId ->{} Eff {Users} {NotFound} User
+cold_task_untouched : UserId -> Eff {Users} {NotFound} User
 let cold_task_untouched id =
   task { fetch_user id } catch
   | _ -> task { guest_user }
@@ -171,7 +171,7 @@ let pipe_outside id =
   )
   |> format_name
 
-nested_rhs : Bool ->{} String
+nested_rhs : Bool -> String
 let nested_rhs first =
   fail_both first catch
   | NotFound _ ->
@@ -180,7 +180,7 @@ let nested_rhs first =
     | NotFound _ -> "inner2"
   | Timeout -> "outer"
 
-parenthesized_outer : Bool ->{} String
+parenthesized_outer : Bool -> String
 let parenthesized_outer first =
   (
     fail_both first catch

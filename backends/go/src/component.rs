@@ -72,6 +72,19 @@ fn go_options() -> Vec<OptionDescriptor> {
             choices: vec!["app".into(), "library".into()],
             verbs: vec![Verb::Build],
         },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "sources-only".into(),
+                kind: ValueKind::Flag,
+                multiple: false,
+                required: false,
+                help: "Emit Go source files without running `go build` (also works for library projects without a `main` entry).".into(),
+            },
+            default: Some("false".into()),
+            implicit_value: None,
+            choices: vec![],
+            verbs: vec![Verb::Build],
+        },
     ]
 }
 
@@ -150,7 +163,7 @@ impl Backend for Go {
                 version: env!("CARGO_PKG_VERSION").into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
-            ir: range("0.28.0", "0.29.0"),
+            ir: range("0.30.0", "0.31.0"),
             language: range("0.4.0", "0.5.0"),
             runtime_abis: vec![
                 NamedRange {

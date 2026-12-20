@@ -16,7 +16,7 @@ type File (s : Region)
 
 service Files =
   open : forall s. String ->{Scope s} File s
-  read : forall s. File s ->{} String
+  read : forall s. File s -> String
 
 /// Pure chained validation with statements before remaining outside.
 build_user : Option String -> Option Int -> Result String { name : String; age : Int }
@@ -24,7 +24,7 @@ let build_user raw_name raw_age =
   let prefix = "user:"
   let Some name = raw_name else Err "missing name"
   let Some age = raw_age else Err "missing age"
-  Ok { name = prefix ++ name; age = age }
+  Ok { name = prefix ++ name; age }
 
 /// Inner `let-else` only completes its initializer block; the outer block continues.
 greet : Option String -> String

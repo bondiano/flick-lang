@@ -28,7 +28,7 @@ type alias Writable a = Reactivity.Atom.Writable a
 /// Reading atoms: the reader depends on what it read.
 service Read =
   /// Reads the atom and tracks it as a dependency of the reader.
-  get : forall a d. (Atom a)^d ->{} a
+  get : forall a d. (Atom a)^d -> a
 
 @lang atom_write
 /// Writing atoms: the task of an action, or a request on a server, writes
@@ -37,16 +37,16 @@ service Read =
 /// of it shows; `""` is none.
 service Write =
   /// Replaces the atom's value and records the supplied source location.
-  set : forall a d. String -> (Writable a)^d -> a ->{} Unit
+  set : forall a d. String -> (Writable a)^d -> a -> Unit
   /// Computes a new value from the current one and records the write location.
-  update : forall a d. String -> (Writable a)^d -> (a -> a) ->{} Unit
+  update : forall a d. String -> (Writable a)^d -> (a -> a) -> Unit
   /// Returns the first component of the update and stores the second.
   /// The supplied source location identifies the write in the debug log.
-  modify : forall a b d. String -> (Writable a)^d -> (a -> (b, a)) ->{} b
+  modify : forall a b d. String -> (Writable a)^d -> (a -> (b, a)) -> b
   /// Reads the current value without tracking a dependency.
-  current : forall a d. (Atom a)^d ->{} a
+  current : forall a d. (Atom a)^d -> a
   /// Recomputes the atom. For a task atom, runs its task again.
-  refresh : forall a d. (Atom a)^d ->{} Unit
+  refresh : forall a d. (Atom a)^d -> Unit
 
 /// A fresh registry: the values of atoms, which views read and `Write`
 /// writes. Provide one per root, and on a server one per request.
@@ -188,12 +188,12 @@ type Async a (e : ErrorRow) = Loading | Loaded a | Failed (Failure e)
 /// An atom of the result of `task`, run by the registry that first reads
 /// it and run anew by `Atom.refresh`. A view reads it like any
 /// atom and matches its three cases.
-task : Eff {Prelude.Async} e a -> Atom (Async a e)
+task : Eff {Prelude.IO, Prelude.Async} e a -> Atom (Async a e)
 foreign pure task from "flick:rt" "atomTask"
 
 /// A task atom that a `mutation` of one of `keys` runs anew, in the
 /// registry where it succeeds: the list of orders a placed order changes.
-query : List String -> Eff {Prelude.Async} e a -> Atom (Async a e)
+query : List String -> Eff {Prelude.IO, Prelude.Async} e a -> Atom (Async a e)
 foreign pure query from "flick:rt" "atomQuery"
   arity 2
 
@@ -201,7 +201,7 @@ foreign pure query from "flick:rt" "atomQuery"
 /// The task atom of `load` of the route's value, run anew when the route
 /// changes: a page's data. Made serializable, the result a server loaded
 /// for the requested URL is where the client starts.
-loader : (Writable r)^d -> (r -> Eff {Prelude.Async} e a) -> (Atom (Async a e))^d
+loader : (Writable r)^d -> (r -> Eff {Prelude.IO, Prelude.Async} e a) -> (Atom (Async a e))^d
 foreign pure loader from "flick:rt" "atomLoader"
   arity 2
   retention call
@@ -221,8 +221,8 @@ foreign effect mutation from "flick:rt" "atomMutation"
 
 /// What `ready` does while a task loads: a view of `Ui.suspended` shows
 /// its fallback, any other reader fails.
-pending : Unit ->{} a
-foreign effect pending from "flick:rt" "atomPending"
+pending : Unit -> a
+foreign pure pending from "flick:rt" "atomPendingPure"
 
 /// The value of a loaded task atom, its failure as an error of `e`. Read
 /// in a view of `Ui.suspended`, which shows its fallback while the task

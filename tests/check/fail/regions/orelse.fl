@@ -22,12 +22,12 @@ let escape_rhs path =
   }
   ignore leaked
 
-poly_runtime : Unit ->{} Unit
+poly_runtime : Unit ->{State} Unit
 let poly_runtime () =
   let cell : forall a. Ref (Option a) = None orelse Ref.make None
   Ref.set cell (Some 42)
 
-unsigned_runtime : Unit ->{} Unit
+unsigned_runtime : Unit ->{State} Unit
 let unsigned_runtime () =
   let cell = None orelse Ref.make None
   Ref.set cell (Some 1)

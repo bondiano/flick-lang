@@ -2,11 +2,130 @@
 //! patterns attached to [`Prepared`] so Engine execution incurs zero runtime
 //! string allocations on `Construct`, `Match`, `Record`, and `Field` paths.
 
+use std::sync::Arc;
+
+use flick_vm_core::flat::c_struct::{self, CLayout};
 use flick_vm_core::flat::patterns::CompiledFlatPat;
 use flick_vm_core::flat::{FieldId, ShapeId, TagId, intern_field, intern_shape, intern_tag};
 use flick_vm_core::record_shapes::canonical_record_key_cmp;
 
-use super::opcode::{Instr, PoolNodeKind, Prepared};
+use super::opcode::{Instr, PoolNodeKind, Prepared, SwitchTagOp};
+
+#[derive(Debug, Clone, Copy)]
+pub struct CompiledSwitchArm {
+    pub tag: TagId,
+    pub arity: u32,
+    pub dicts: u32,
+    pub target_pc: u32,
+}
+
+#[derive(Debug, Clone)]
+pub enum SwitchTagLookup {
+    /// Direct lookup indexed by `(tag.raw() - min_tag)` when tag span `<= 256`.
+    Dense { min_tag: u32, table: Box<[u16]> },
+    /// Open-addressed power-of-2 hash table when tag span exceeds 256.
+    Hash { mask: u32, table: Box<[u16]> },
+    /// Linear scan fallback for switches exceeding `u16::MAX` arms.
+    Linear,
+}
+
+#[derive(Debug, Clone)]
+pub struct CompiledSwitchTag {
+    pub arms: Box<[CompiledSwitchArm]>,
+    pub lookup: SwitchTagLookup,
+    pub default_pc: usize,
+}
+
+impl CompiledSwitchTag {
+    #[inline]
+    #[must_use]
+    pub fn find(&self, tag: TagId) -> Option<&CompiledSwitchArm> {
+        match &self.lookup {
+            SwitchTagLookup::Dense { min_tag, table } => {
+                let raw = tag.raw();
+                if raw >= *min_tag {
+                    let off = (raw - *min_tag) as usize;
+                    if let Some(&idx) = table.get(off)
+                        && idx != u16::MAX
+                    {
+                        return Some(&self.arms[usize::from(idx)]);
+                    }
+                }
+                None
+            }
+            SwitchTagLookup::Hash { mask, table } => {
+                let raw = tag.raw();
+                let mut slot = (raw.wrapping_mul(0x9E37_79B9) >> 16) & *mask;
+                loop {
+                    let idx = table[slot as usize];
+                    if idx == u16::MAX {
+                        return None;
+                    }
+                    let arm = &self.arms[usize::from(idx)];
+                    if arm.tag == tag {
+                        return Some(arm);
+                    }
+                    slot = (slot + 1) & *mask;
+                }
+            }
+            SwitchTagLookup::Linear => self.arms.iter().find(|arm| arm.tag == tag),
+        }
+    }
+
+    fn build(op: &SwitchTagOp, tag_ids: &[TagId], tags: &[String]) -> Self {
+        let mut arms = Vec::with_capacity(op.arms.len());
+        let mut min_tag = u32::MAX;
+        let mut max_tag = 0u32;
+        for arm in &op.arms {
+            let tag = tag_ids
+                .get(arm.tag)
+                .copied()
+                .unwrap_or_else(|| intern_tag(&tags[arm.tag]));
+            min_tag = min_tag.min(tag.raw());
+            max_tag = max_tag.max(tag.raw());
+            arms.push(CompiledSwitchArm {
+                tag,
+                arity: u32::try_from(arm.arity).expect("switch arm arity fits u32"),
+                dicts: u32::try_from(arm.dicts).expect("switch arm dicts fits u32"),
+                target_pc: u32::try_from(arm.target_pc).expect("switch arm target_pc fits u32"),
+            });
+        }
+        let lookup = if arms.len() >= usize::from(u16::MAX) {
+            SwitchTagLookup::Linear
+        } else if !arms.is_empty() && max_tag - min_tag <= 256 {
+            let span = (max_tag - min_tag) as usize + 1;
+            let mut table = vec![u16::MAX; span];
+            for (i, arm) in arms.iter().enumerate() {
+                table[(arm.tag.raw() - min_tag) as usize] =
+                    u16::try_from(i).expect("arm idx fits u16");
+            }
+            SwitchTagLookup::Dense {
+                min_tag,
+                table: table.into_boxed_slice(),
+            }
+        } else {
+            let cap = (arms.len() * 2).next_power_of_two().max(4);
+            let mask = u32::try_from(cap - 1).expect("hash mask fits u32");
+            let mut table = vec![u16::MAX; cap];
+            for (i, arm) in arms.iter().enumerate() {
+                let mut slot = (arm.tag.raw().wrapping_mul(0x9E37_79B9) >> 16) & mask;
+                while table[slot as usize] != u16::MAX {
+                    slot = (slot + 1) & mask;
+                }
+                table[slot as usize] = u16::try_from(i).expect("arm idx fits u16");
+            }
+            SwitchTagLookup::Hash {
+                mask,
+                table: table.into_boxed_slice(),
+            }
+        };
+        Self {
+            arms: arms.into_boxed_slice(),
+            lookup,
+            default_pc: op.default_pc,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct CompiledRecordSpec {
@@ -28,12 +147,16 @@ pub struct FlatPreparedTables {
     pub field_slots: Vec<FieldId>,
     pub updates: Vec<Vec<FieldId>>,
     pub patterns: Vec<CompiledFlatPat>,
+    pub switches: Vec<CompiledSwitchTag>,
+    /// The resolved `Prepared::c_structs`, indexed by `ValueRep::CStruct`.
+    pub c_layouts: Vec<Arc<CLayout>>,
 }
 
 impl FlatPreparedTables {
     #[must_use]
     pub fn matches(&self, prepared: &Prepared) -> bool {
         self.tag_ids.len() == prepared.tags.len()
+            && self.c_layouts.len() == prepared.c_structs.len()
             && self.field_sites.len() == prepared.record_read_sites
             && self.pool_records.len() == prepared.dict_pool.len()
             && self.fn_aux.len() == prepared.functions.len()
@@ -67,6 +190,8 @@ impl FlatPreparedTables {
             field_slots: Vec::new(),
             updates: Vec::new(),
             patterns: Vec::new(),
+            switches: Vec::new(),
+            c_layouts: c_struct::resolve(&prepared.c_structs),
         };
         for func in &prepared.functions {
             let mut aux_row = Vec::with_capacity(func.instructions.len());
@@ -101,6 +226,15 @@ impl FlatPreparedTables {
                     | Instr::MatchBranch { pattern, .. } => {
                         let idx = u32::try_from(tables.patterns.len()).expect("aux overflow");
                         tables.patterns.push(CompiledFlatPat::compile(pattern));
+                        idx
+                    }
+                    Instr::SwitchTag(op) => {
+                        let idx = u32::try_from(tables.switches.len()).expect("aux overflow");
+                        tables.switches.push(CompiledSwitchTag::build(
+                            op,
+                            &tables.tag_ids,
+                            &prepared.tags,
+                        ));
                         idx
                     }
                     _ => u32::MAX,

@@ -5,7 +5,7 @@ import Plugin.Source as Source
 import Test
 
 span : UInt32 -> UInt32 -> B.Span
-let span start end = { start = start; end = end }
+let span start end = { start; end }
 
 tests : List Test.Test
 let tests = [

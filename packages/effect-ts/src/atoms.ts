@@ -70,6 +70,9 @@ export const isPending = (cause: Cause.Cause<unknown>): boolean =>
 
 /** `Atom.pending`: the read of a task still loading. */
 export const atomPending = (): Effect.Effect<never> => Effect.die(PENDING);
+export const atomPendingPure = (): never => {
+  throw PENDING;
+};
 
 const LOADING = /*#__PURE__*/ Object.freeze({ _tag: tag("Atom.Async.Loading") });
 const LOADED = /*#__PURE__*/ tag("Atom.Async.Loaded");

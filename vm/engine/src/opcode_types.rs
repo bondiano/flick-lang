@@ -6,8 +6,8 @@ use std::{error, fmt};
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::ir::memory::ForeignCallSpec;
 use flick_core::ir::memory::{
-    self, CellLayout, CodeId, DebugSite, FixedWidthIntrinsic, IntIntrinsic, Intrinsic, MemorySpan,
-    Name, ValueRep,
+    self, CStructLayout, CellLayout, CodeId, DebugSite, FixedWidthIntrinsic, IntIntrinsic,
+    Intrinsic, MemorySpan, Name, ValueRep,
 };
 use flick_core::types::OpClass;
 #[cfg(feature = "vm-plugins")]
@@ -20,114 +20,8 @@ use flick_vm_core::plugins_abi::PluginError;
 use super::flat_tables::FlatPreparedTables;
 use super::machine_try_fuse::ScalarTryTemplate;
 use super::opcode::{Immediate, Instr};
+pub use super::opcode_ops::{PrepareOpts, PreparedStats, StringReadKind};
 use super::opt_scalar_handlers::ScalarTailTemplate;
-
-/// Toggleable Engine bytecode preparation passes (`#981`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)]
-pub struct PrepareOpts {
-    pub fuse: bool,
-    pub closed_dict_pool: bool,
-    pub closure_spec: bool,
-    pub short_apply: bool,
-    pub owned_proj: bool,
-    pub scalar_handlers: bool,
-    pub try_unit_arm: bool,
-    pub direct_calls: bool,
-    pub scalarize_calls: bool,
-    pub join_calls: bool,
-    pub list_get_fuse: bool,
-    pub seq_next_fuse: bool,
-    pub dict_spec: bool,
-    pub match_unpack: bool,
-}
-
-impl Default for PrepareOpts {
-    fn default() -> Self {
-        Self::all()
-    }
-}
-
-impl PrepareOpts {
-    /// Enables intra-block fusion and all bytecode preparation optimizations.
-    #[must_use]
-    pub const fn all() -> Self {
-        Self {
-            fuse: true,
-            closed_dict_pool: true,
-            closure_spec: true,
-            short_apply: true,
-            owned_proj: true,
-            scalar_handlers: true,
-            try_unit_arm: true,
-            direct_calls: true,
-            scalarize_calls: true,
-            join_calls: true,
-            list_get_fuse: true,
-            seq_next_fuse: true,
-            dict_spec: true,
-            match_unpack: true,
-        }
-    }
-
-    /// Disables fusion and all bytecode preparation passes (`prepare_base`).
-    #[must_use]
-    pub const fn base() -> Self {
-        Self {
-            fuse: false,
-            closed_dict_pool: false,
-            closure_spec: false,
-            short_apply: false,
-            owned_proj: false,
-            scalar_handlers: false,
-            try_unit_arm: false,
-            direct_calls: false,
-            scalarize_calls: false,
-            join_calls: false,
-            list_get_fuse: false,
-            seq_next_fuse: false,
-            dict_spec: false,
-            match_unpack: false,
-        }
-    }
-
-    /// Enables baseline intra-block fusion only, with all `#981` passes off.
-    #[must_use]
-    pub const fn fused_only() -> Self {
-        Self {
-            fuse: true,
-            ..Self::base()
-        }
-    }
-}
-
-/// Summary statistics for a prepared Engine bytecode image.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PreparedStats {
-    pub functions: usize,
-    pub instructions: usize,
-    pub fused_compute: usize,
-    pub fused_compare_branch: usize,
-    pub fused_update_cell: usize,
-    pub fused_match_flag: usize,
-    pub fused_tail_calls: usize,
-    pub dict_pool: usize,
-    pub load_pool: usize,
-    pub closure_spec: usize,
-    pub spec_functions: usize,
-    pub guard_inlined: usize,
-    pub unpack_owned: usize,
-    pub perform_scalar: usize,
-    pub try_call: usize,
-    pub perform_unit_memo: usize,
-    pub call_direct: usize,
-    pub tail_call_direct: usize,
-    pub return_multi: usize,
-    pub list_get_branch: usize,
-    pub string_char_code_at_branch: usize,
-    pub compare_ord_branch: usize,
-    pub seq_next_branch: usize,
-}
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
 #[derive(Debug, Clone, PartialEq)]
@@ -244,6 +138,9 @@ pub struct Prepared {
     /// Direct 2-argument entry points synthesized from curried `(entry_code, outer_caps)` pairs.
     #[cfg_attr(feature = "vm-plugins", serde(default))]
     pub binary_closures: BTreeMap<(usize, usize), usize>,
+    /// C layouts of the plain-data `@c "struct"` values, from `Program::c_structs`.
+    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    pub c_structs: Vec<CStructLayout>,
     #[cfg_attr(feature = "vm-plugins", serde(skip))]
     pub flat_tables: FlatPreparedTables,
 }
@@ -293,6 +190,8 @@ impl Prepared {
                     Instr::StringCharCodeAtBranch { .. } => stats.string_char_code_at_branch += 1,
                     Instr::CompareOrdBranch { .. } => stats.compare_ord_branch += 1,
                     Instr::SeqNextBranch { .. } => stats.seq_next_branch += 1,
+                    Instr::HamtGetBranch { .. } => stats.hamt_get_branch += 1,
+                    Instr::SwitchTag(_) => stats.switch_tag += 1,
                     _ => {}
                 }
             }

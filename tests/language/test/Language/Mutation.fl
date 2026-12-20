@@ -14,16 +14,16 @@ type alias ConfinedParent = { mut count : Int; child : Child }
 type alias Mixed = { name : String; mut count : Int; atomic ticks : Int }
 
 new_local : String -> Int ->{mut s} Local s Counter
-let new_local name count = { name = name; count = count }
+let new_local name count = { name; count }
 
 bump_local : Local s Counter ->{mut s} Unit
 let bump_local c = c.count = c.count + 1
 
-new_owned : String -> Int ->{} Owned Counter
-let new_owned name count = { name = name; count = count }
+new_owned : String -> Int ->{Alloc} Owned Counter
+let new_owned name count = { name; count }
 
-new_confined : String -> Int ->{} Counter
-let new_confined name count = { name = name; count = count }
+new_confined : String -> Int ->{Alloc} Counter
+let new_confined name count = { name; count }
 
 get_name : Record.HasField "name" r String => r -> String
 let get_name = Record.get (Record.label : Record.Label "name") _
@@ -80,13 +80,13 @@ let valued_branch flag =
       "no"
   (label, changes)
 
-in_scope : Unit ->{} String
+in_scope : Unit -> String
 let in_scope () =
   let mut steps = "a"
   scope { steps = steps ++ "b" }
   steps ++ "c"
 
-operands_in_order : Unit ->{} (Int, Int, Int)
+operands_in_order : Unit -> (Int, Int, Int)
 let operands_in_order () =
   let mut x = 1
   (
@@ -98,7 +98,7 @@ let operands_in_order () =
     x,
   )
 
-in_arm : String ->{} String
+in_arm : String -> String
 let in_arm key =
   let mut seen = "nothing"
   let n =
@@ -198,7 +198,7 @@ let tests = [
   Test.test "mutable record spread allocates fresh local slots and shares nested child" (fun () ->
     let result = mut s {
       let child : Local s Child = { value = 7 }
-      let original : Local s (LocalParent s) = { count = 1; child = child }
+      let original : Local s (LocalParent s) = { count = 1; child }
       let copy = { ...original; count = 2 }
       let after_copy = (original.count, copy.count)
       copy.count = 3
@@ -223,7 +223,7 @@ let tests = [
     "mutable record spread works on confined and owned records in both alias directions"
     (task {
       let child : Child = { value = 7 }
-      let orig_c : ConfinedParent = { count = 1; child = child }
+      let orig_c : ConfinedParent = { count = 1; child }
       let copy_c = { ...orig_c; count = 2 }
       copy_c.count = 3
       orig_c.count = 4

@@ -135,6 +135,27 @@ struct EncodedEntry {
     elem_cbor: CborValue,
     val_bytes: Vec<u8>,
     val_cbor: CborValue,
+    optional: bool,
+}
+
+fn is_pure_effects(effects: &Effects) -> bool {
+    !effects.sync
+        && !effects.direct
+        && effects.provides.is_none()
+        && is_closed_empty_row(&effects.services)
+        && is_closed_empty_row(&effects.errors)
+}
+
+fn is_closed_empty_row(ty: &Type) -> bool {
+    match ty {
+        Type::Row(row) => {
+            row.entries.iter().all(|(l, _)| matches!(l, Elem::Live))
+                && row.tail.as_deref().is_none_or(is_closed_empty_row)
+        }
+        Type::Union(a, b) => is_closed_empty_row(a) && is_closed_empty_row(b),
+        Type::Without { row, .. } => is_closed_empty_row(row),
+        _ => false,
+    }
 }
 
 fn paired_matches_con(paired: Option<&Type>, module: &str, member: &str) -> bool {
@@ -171,6 +192,7 @@ impl Encoder<'_> {
             Type::Index(idx) => node(7, [self.encode_index(idx)?]),
             Type::App { head, arg } => node(8, [self.encode_type(head)?, self.encode_type(arg)?]),
             Type::Fun {
+                param_name: _,
                 param,
                 effects,
                 result,
@@ -178,6 +200,7 @@ impl Encoder<'_> {
                 let param = self.encode_type(param)?;
                 let eff = match effects {
                     None => CborValue::Null,
+                    Some(effects) if is_pure_effects(effects) => CborValue::Null,
                     Some(effects) => self.encode_effects(effects)?,
                 };
                 let result = self.encode_type(result)?;
@@ -250,7 +273,8 @@ impl Encoder<'_> {
             sync,
             direct,
             provides,
-            // Source-only span for diagnostic quick-fixes.
+            // Internal pure-widening marker and source-only span.
+            widened_from_pure: _,
             written: _,
         } = effects;
         let encoded_services = self.encode_type_in_row(services, RowContext::Effect)?;
@@ -280,7 +304,17 @@ impl Encoder<'_> {
         let encoded_entries = CborValue::Array(
             entries
                 .into_iter()
-                .map(|entry| CborValue::Array(vec![entry.elem_cbor, entry.val_cbor]))
+                .map(|entry| {
+                    if entry.optional {
+                        CborValue::Array(vec![
+                            entry.elem_cbor,
+                            entry.val_cbor,
+                            CborValue::Bool(true),
+                        ])
+                    } else {
+                        CborValue::Array(vec![entry.elem_cbor, entry.val_cbor])
+                    }
+                })
                 .collect(),
         );
         let tail = collapse_tails(tails);
@@ -299,8 +333,11 @@ impl Encoder<'_> {
             a.key
                 .cmp(&b.key)
                 .then_with(|| a.val_bytes.cmp(&b.val_bytes))
+                .then_with(|| a.optional.cmp(&b.optional))
         });
-        entries.dedup_by(|a, b| a.key == b.key && a.val_bytes == b.val_bytes);
+        entries.dedup_by(|a, b| {
+            a.key == b.key && a.val_bytes == b.val_bytes && a.optional == b.optional
+        });
         tails.sort_by(|a, b| a.0.cmp(&b.0));
         tails.dedup_by(|a, b| a.0 == b.0);
         if entries.is_empty() {
@@ -318,7 +355,17 @@ impl Encoder<'_> {
         let encoded_entries = CborValue::Array(
             entries
                 .into_iter()
-                .map(|entry| CborValue::Array(vec![entry.elem_cbor, entry.val_cbor]))
+                .map(|entry| {
+                    if entry.optional {
+                        CborValue::Array(vec![
+                            entry.elem_cbor,
+                            entry.val_cbor,
+                            CborValue::Bool(true),
+                        ])
+                    } else {
+                        CborValue::Array(vec![entry.elem_cbor, entry.val_cbor])
+                    }
+                })
                 .collect(),
         );
         let tail = collapse_sorted_tails(tails);
@@ -335,18 +382,22 @@ impl Encoder<'_> {
         let Row {
             entries: raw_entries,
             tail,
+            optional,
             // Source-only span for diagnostic quick-fixes.
             written: _,
         } = row;
+        let optional = optional.as_deref().map_or(&[][..], Vec::as_slice);
         for (elem, val_ty) in raw_entries {
             let (key, elem_cbor) = self.encode_elem(elem, ctx, Some(val_ty))?;
             let val_cbor = self.encode_type(val_ty)?;
             let val_bytes = encode_canonical(&val_cbor);
+            let is_optional = optional.binary_search_by(|o| o.cmp(elem)).is_ok();
             entries.push(EncodedEntry {
                 key,
                 elem_cbor,
                 val_bytes,
                 val_cbor,
+                optional: is_optional,
             });
         }
         if let Some(tail) = tail {

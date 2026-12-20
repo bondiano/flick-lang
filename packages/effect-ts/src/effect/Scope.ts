@@ -18,6 +18,9 @@ export const flickAddFinalizer = <R>(finalizer: Effect.Effect<void, never, R>): 
     ),
   );
 
+const asVoidEffect = <R>(value: void | Effect.Effect<void, never, R>): Effect.Effect<void, never, R> =>
+  Effect.isEffect(value) ? value : Effect.void;
+
 /** `Scope.add_finalizer_exit`: `finalizer` sees the cause of a failure. */
 export const flickAddFinalizerExit = <R>(
   finalizer: (cause: Option.Option<RawCause>) => Effect.Effect<void, never, R>,
@@ -29,7 +32,7 @@ export const flickAddFinalizerExit = <R>(
           Effect.andThen(
             ran,
             Effect.provideContext(
-              finalizer(Exit.isSuccess(exit) ? Option.none() : Option.some(new RawCause(exit.cause))),
+              asVoidEffect(finalizer(Exit.isSuccess(exit) ? Option.none() : Option.some(new RawCause(exit.cause)))),
               context,
             ),
           ),
@@ -46,7 +49,7 @@ export const flickAddClose = <R>(
     Effect.flatMap(Effect.scope, (scope) =>
       Effect.flatMap(traceFinalizer(scope, "add_close"), (ran) =>
         Scope.addFinalizerExit(scope, (exit) =>
-          Effect.andThen(ran, Effect.provideContext(finalizer(flickExit(exit)), context)),
+          Effect.andThen(ran, Effect.provideContext(asVoidEffect(finalizer(flickExit(exit))), context)),
         ),
       ),
     ),

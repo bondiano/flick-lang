@@ -7,6 +7,7 @@
 
 pub(super) mod normalize;
 mod operators;
+pub(super) mod pure_effects;
 pub(super) mod quantified;
 
 use std::collections::{HashMap, HashSet};

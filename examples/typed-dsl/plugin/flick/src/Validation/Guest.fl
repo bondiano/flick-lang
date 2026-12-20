@@ -78,7 +78,7 @@ instance CompilerPlugin Validate {} =
     match keyword request.block with
     | Ok span when span.start <= request.offset && request.offset <= span.end ->
       Some {
-        span = span
+        span
         markdown = "`positive`: an Int greater than zero, or `NotPositive`. No I/O."
       }
     | _ -> None

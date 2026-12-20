@@ -60,8 +60,7 @@ fn updates_reuse_unique_records_allocate_when_shared_or_disabled_and_last_duplic
                 4,
                 Operation::Update {
                     object: 1,
-                    fields: vec![("a".into(), 2), ("a".into(), 3)],
-                },
+                    fields: vec![("a".into(), 2), ("a".into(), 3)]},
             ),
         ],
         4,

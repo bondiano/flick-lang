@@ -14,7 +14,6 @@ use flick_core::ir::memory::{CodeId, MemorySpan};
 use super::block_table::compute_block_lengths;
 use super::opcode::{CompiledFunction, DirectCallOp, Immediate, Instr, Prepared};
 use super::opt_direct_body::is_hoistable_arg_instr;
-use super::opt_direct_call::register_synth_function;
 use super::opt_pc::{collect_jump_targets, compute_fallback_pcs, rewrite_with_pc_map};
 use super::opt_scalarize_call::ParamPlan;
 use super::opt_scalarize_match::{
@@ -23,8 +22,7 @@ use super::opt_scalarize_match::{
 };
 use super::opt_scalarize_synth::{synthesize_scalar_arg_fn, synthesize_sret_fn};
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
-
-const MAX_SCALAR_RET_FUNCTIONS: usize = 256;
+use super::opt_synth::{MAX_SCALARIZED_FUNCTIONS, can_synth, register_synth_function};
 
 enum UnpackKind {
     Inline {
@@ -110,7 +108,7 @@ pub(super) fn optimize_scalarized_returns(
     // 3. Synthesize `f_sret` for each used callee.
     let mut sret_codes: BTreeMap<usize, (usize, RetAggShape)> = BTreeMap::new();
     for base_code in used_callees {
-        if *created >= MAX_SCALAR_RET_FUNCTIONS {
+        if *created >= MAX_SCALARIZED_FUNCTIONS || !can_synth(prepared, 1) {
             break;
         }
         let plan = &ret_plans[&base_code];
@@ -431,7 +429,7 @@ fn rewrite_ret_sites_in_function(
                 let helper_sarg = if let Some(&cached) = helper_sarg_cache.get(&key) {
                     cached
                 } else {
-                    if *created >= MAX_SCALAR_RET_FUNCTIONS {
+                    if *created >= MAX_SCALARIZED_FUNCTIONS || !can_synth(prepared, 1) {
                         continue;
                     }
                     let base_helper = &prepared.functions[helper_code];

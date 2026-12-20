@@ -1,20 +1,19 @@
 /// Values kept out of logs and output: `show` prints `<redacted>`, and so
-/// does the report of a cause. Creating and reading are runtime: the
-/// content may be wiped.
+/// does the report of a cause.
 module Redacted exposing (make, reveal, equivalent, json_reveal, json_masked)
 
 /// The value, kept out of logs and output.
-make : a ->{} Redacted a
-foreign make from "flick:rt" "redactedMake"
+make : a -> Redacted a
+foreign pure make from "flick:rt" "redactedMake"
 
 /// The value inside: an explicit decision to let it out.
-reveal : Redacted a ->{} a
-foreign reveal from "flick:rt" "redactedReveal"
+reveal : Redacted a -> a
+foreign pure reveal from "flick:rt" "redactedReveal"
 
 /// Whether the contents of both are equivalent by `is_equivalent`, without
 /// letting them out.
-equivalent : (a -> a -> Bool) -> Redacted a -> Redacted a ->{} Bool
-foreign equivalent from "flick:Redacted" "flickEquivalent"
+equivalent : (a -> a -> Bool) -> Redacted a -> Redacted a -> Bool
+let equivalent is_equivalent left right = is_equivalent (reveal left) (reveal right)
 
 instance Show (Redacted a) =
   let show _x = "<redacted>"

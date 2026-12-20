@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "74ea5bcfccc709f0"
+source_hash: "aa0b285baadc02aa"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -69,6 +69,11 @@ let drop_affine x = ignore x
 Непотреблённое `!Discard` (`linear`) значение при выходе из области, в шаблоне
 `_`, при расхождении веток, раннем выходе (`?`) или перезаписи изменяемой
 переменной даёт `FLICK-T107`.
+В as-образце `p as whole` переменная `whole` получает полное владение совпавшим
+значением: подстановочные `_` и опущенные поля записи внутри `p` не считаются
+отбрасыванием линейных частей (поскольку ими владеет `whole`, которую нужно
+потребить), а любая внутренняя переменная, извлекаемая одновременно с `whole`,
+требует `Dup` (`FLICK-T106`).
 
 ## Протоколы с фазами типов и восстановление через `Uncertain`
 
@@ -229,18 +234,18 @@ let scoped_handoff h =
 ```flick
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter id = { id = id; count = 0 }
 
-bump : Owned Counter ->{} Owned Counter
+bump : Owned Counter ->{State} Owned Counter
 let bump c =
   c.count = c.count + 1
   c
 
-try_bump : Bool -> Owned Counter ->{} Result (Owned Counter) (Owned Counter)
+try_bump : Bool -> Owned Counter ->{State} Result (Owned Counter) (Owned Counter)
 let try_bump ok c = if ok then Ok (bump c) else Err c
 
-handoff : Bool ->{} Int
+handoff : Bool ->{State} Int
 let handoff ok =
   let first = make_counter 1
   let moved = first
@@ -256,11 +261,11 @@ let handoff ok =
 
 ```flick fail T106
 # type alias Counter = { id : Int; mut count : Int }
-# make_counter : Int ->{} Owned Counter
+# make_counter : Int ->{Alloc} Owned Counter
 # let make_counter id = { id = id; count = 0 }
-# take : Owned Counter ->{} Int
+# take : Owned Counter ->{State} Int
 # let take c = c.count
-consumed_on_a_branch : Bool ->{} Int
+consumed_on_a_branch : Bool ->{State} Int
 let consumed_on_a_branch flag =
   let first = make_counter 1
   let n = if flag then take first else 0
@@ -271,34 +276,53 @@ let consumed_on_a_branch flag =
 
 ```flick fail T117
 # type alias Cell = { mut x : Int }
-pack : Cell ->{} Owned { mut inner : Cell }
+pack : Cell ->{Alloc} Owned { mut inner : Cell }
 let pack c = { inner = c }
 ```
 
 ## Ограниченные синхронные заимствования (`borrow_owned`, `borrow_read`)
 
 Дескриптор `Owned r` (`affine type Owned a`) даёт исключительное владение
-изменяемым хранилищем вне блока `mut`. Для временного доступа без передачи
-владения используйте ограниченные синхронные заимствования из `Prelude`:
+изменяемым хранилищем вне блока `mut`. Чтобы на время воспользоваться им, не
+отдавая его, одолжите его синхронному колбэку через заём из `Prelude`:
 
 - `borrow_owned : forall (linear r) (linear a). Owned r -> Once (forall (s : Region). Local s r ->{mut s} a) ->{} a`
-  предоставляет исключительный изменяемый доступ (`Local s r` с `{mut s}`) на
-  время выполнения колбэка.
+  одалживает его исключительно: колбэк получает представление `Local s r` и
+  может читать и писать его поля под `{mut s}`.
 - `borrow_read : forall (linear r) (linear a). Owned r -> Once (forall (s : Region). Local s r -> a) -> a`
-  предоставляет чистый разделяемый доступ (`Local s r`) к неизменяемым полям;
-  вложенные вызовы `borrow_read` для одного владельца допускаются.
+  одалживает его для чтения: колбэк чистый и читает только обычные поля.
 
-Регион ранга 2 `s` не позволяет заимствованному дескриптору `Local s r`
-покинуть колбэк (`FLICK-T007`), `{mut s}` запрещает приостановку внутри
-заимствования (`FLICK-E001`), а перемещение или конфликтующее заимствование
-внешней переменной `Owned` во время активного заимствования запрещено
-(`FLICK-T106`). Общее нелексическое заимствование и заимствование через
-приостановку выходят за рамки этого подмножества.
+У каждого займа свой свежий регион `s`, который существует, только пока
+выполняется колбэк. Когда колбэк возвращается, владелец снова доступен и
+видит всё, что колбэк записал. Такие займы через колбэк — форма заимствования
+в языке; будущий синтаксис заимствования должен раскрываться в тот же
+ограниченный заём.
+
+Проверка типов разделяет владельца и представление:
+
+- Ничто, что достигает представления, не может пережить колбэк
+  (`FLICK-T118`): ни само представление, ни запись, кортеж или конструктор с
+  ним, ни значение, которое прячет его за экзистенциальным типом, ни
+  замыкание или задача над ним.
+- Пока заём активен, владелец заморожен: использовать его, перемещать или
+  снова одалживать внутри колбэка нельзя (`FLICK-T119`).
+- Обе диагностики указывают на место нарушения и на вызов, где начинается
+  заём.
+- Строка эффектов колбэка допускает только его собственный регион. Он не
+  может приостанавливаться или использовать сервис (`FLICK-E001`), и ошибка
+  не может покинуть его (`FLICK-E002`). `try`, цикл или блок `mut` внутри
+  колбэка допустимы.
+
+Внутри колбэка представление можно переименовывать и передавать
+вспомогательным функциям `->{mut s}`; каждый псевдоним заканчивается вместе
+с займом. Займы вкладываются друг в друга, [как описано ниже](#вложенные-займы).
+Общее нелексическое заимствование и заимствование через приостановку выходят
+за рамки этого подмножества.
 
 ```flick
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter id = { id = id; count = 0 }
 
 bump_local : forall (s : Region). Local s Counter ->{mut s} Int
@@ -306,13 +330,148 @@ let bump_local loc =
   loc.count = loc.count + 1
   loc.count
 
-borrow_example : Unit ->{} Int
+borrow_example : Unit ->{State} Int
 let borrow_example () =
   let c = make_counter 10
   let n = borrow_owned c bump_local
   let id = borrow_read c .id
   ignore c
   n + id
+```
+
+Замыкание, которое прочитало бы представление после закрытия займа,
+отклоняется:
+
+```flick fail T118
+# type alias Counter = { id : Int; mut count : Int }
+peek_later : Owned Counter ->{State} Int
+let peek_later c =
+  let read = borrow_owned c (fun loc -> fun () -> loc.count)
+  ignore c
+  read ()
+```
+
+### Вложенные займы
+
+Займы разных владельцев вкладываются в колбэки друг друга:
+
+- Исключительный заём может начаться прямо внутри колбэка исключительного
+  займа. Его колбэк пишет своё представление и каждое представление вокруг
+  него на любой глубине. Каждое представление по-прежнему остаётся внутри
+  своего займа (`FLICK-T118`).
+- Разделяемый заём может начаться в любом колбэке. Внутри исключительных
+  займов его колбэк читает изменяемые поля их представлений, но ничего не
+  меняет: присваивание такому представлению или вызов вспомогательной
+  функции `->{mut s}` над ним отклоняется (`FLICK-T119`). Собственное
+  представление по-прежнему даёт только обычные поля.
+- Разделяемые займы одного владельца вкладываются друг в друга.
+- Одолжить владельца, который уже одолжен, нельзя на любой глубине
+  (`FLICK-T119`), как и начать исключительный заём внутри колбэка
+  разделяемого займа: этот колбэк чистый.
+- Эти правила действуют прямо внутри колбэка. Заём внутри блока `mut` или
+  функции `->{mut s}` — обычный вызов среды выполнения (`FLICK-E001`), даже
+  если этот блок находится внутри колбэка.
+
+```flick
+# type alias Counter = { id : Int; mut count : Int }
+# make_counter : Int ->{Alloc} Owned Counter
+# let make_counter id = { id = id; count = 0 }
+nested_example : Unit ->{State} Int
+let nested_example () =
+  let c = make_counter 1
+  let d = make_counter 2
+  let n =
+    borrow_owned c (fun outer ->
+      let written =
+        borrow_owned d (fun inner ->
+          inner.count = outer.count + 1
+          outer.count = inner.count
+          inner.count
+        )
+      written + borrow_read d (outer.count + _.id)
+    )
+  ignore c
+  ignore d
+  n
+```
+
+Колбэк разделяемого займа, который пишет представление вокруг себя,
+отклоняется:
+
+```flick fail T119
+# type alias Counter = { id : Int; mut count : Int }
+copy_id : Owned Counter -> Owned Counter ->{State} Int
+let copy_id c d =
+  let n =
+    borrow_owned c (fun outer ->
+      borrow_read d (fun view ->
+        outer.count = view.id
+        view.id
+      )
+    )
+  ignore c
+  ignore d
+  n
+```
+
+### Заём поля
+
+Обычное поле представления, которое хранит запись `Owned`, можно одолжить на
+месте: `borrow_owned lo.inner (fun li -> ...)` одалживает запись, которой
+владеет `lo.inner`, и ничего не забирает из `lo`. Заём поля получает свежий
+регион, поэтому `li`, как любое представление, остаётся внутри своего
+колбэка (`FLICK-T118`).
+
+- Исключительный заём поля замораживает его представление, пока колбэк не
+  вернётся. Назвать там `lo`, в том числе в вызове вспомогательной функции
+  или в другом займе его полей, нельзя (`FLICK-T119`), как и сделать любой
+  шаг в регионе `lo`, например вызвать замыкание, которое пишет в него.
+  Представления других владельцев вокруг займа остаются доступными для
+  записи, как во вложенных займах.
+- Разделяемый заём поля оставляет его представление доступным для чтения:
+  его колбэк читает изменяемые поля исключительных представлений вокруг,
+  включая `lo`, и ничего не меняет.
+- Поля вкладываются: `borrow_owned li.deeper (...)` внутри колбэка поля
+  одалживает следующее и, в свою очередь, замораживает `li`.
+- Внутри колбэка разделяемого займа поле одалживается только разделяемо;
+  исключительный заём там отклоняется (`FLICK-T119`). Внутри блока `mut` заём
+  поля — вызов среды выполнения (`FLICK-E001`), как и другие займы.
+
+```flick
+# type alias Counter = { id : Int; mut count : Int }
+# type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+field_example : Owned Holder ->{State} Int
+let field_example h =
+  let n =
+    borrow_owned h (fun lo ->
+      let counted =
+        borrow_owned lo.inner (fun li ->
+          li.count = li.count + 1
+          li.count
+        )
+      lo.seen = counted
+      lo.seen + borrow_read lo.inner .id
+    )
+  ignore h
+  n
+```
+
+Использовать представление, пока его поле одолжено, нельзя:
+
+```flick fail T119
+# type alias Counter = { id : Int; mut count : Int }
+# type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+peek : Owned Holder ->{State} Int
+let peek h =
+  let n =
+    borrow_owned h (fun lo ->
+      borrow_owned lo.inner (fun li ->
+        li.count = lo.tag
+        li.count
+      )
+    )
+  ignore h
+  n
 ```
 
 ## Каналы, волокна и стандартная библиотека

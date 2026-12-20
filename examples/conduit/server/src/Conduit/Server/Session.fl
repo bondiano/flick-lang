@@ -34,7 +34,7 @@ type alias Signed = { account : Account; token : String }
 
 /// Who makes the request, if anyone.
 service Session =
-  current : Unit ->{} Option Signed
+  current : Unit -> Option Signed
 
 /// What an endpoint of a signed-in user needs.
 type alias InSession = {Async, Session, Database}
@@ -47,7 +47,7 @@ type alias Signing = {Async, Database, Keys, Crypto.Crypto, Host.Clock}
 
 /// The secret the server signs tokens with.
 service Keys =
-  secret : Unit ->{} List Int
+  secret : Unit -> List Int
 
 /// What a token says: the user's id and when it expires.
 type alias Claims = { sub : String; exp : Float }
@@ -102,7 +102,7 @@ let known header =
     | Some id -> People.by_id id
     | None -> None
   match account with
-  | Some found -> { account = found; token = token }
+  | Some found -> { account = found; token }
   | None -> refuse "is invalid"
 
 /// The session of a request: who signed it, if anyone.

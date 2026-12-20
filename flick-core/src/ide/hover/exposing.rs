@@ -5,6 +5,7 @@ use std::fmt::Write;
 use super::documentation;
 use crate::ide::{Ide, tree};
 use crate::iface::{Decl, Namespace};
+use crate::resolve::import_entries;
 use crate::source::FileId;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::show_signature;
@@ -22,12 +23,23 @@ impl Ide<'_> {
         let declaration = path
             .iter()
             .find(|n| matches!(n.kind, K::ImportDecl | K::ModuleHeader))?;
-        let module: String = declaration
-            .nodes()
-            .find(|n| n.kind == K::ModulePath)?
-            .text(text)
-            .split_whitespace()
-            .collect();
+        let module: String = if declaration.kind == K::ImportDecl {
+            let import_item = path.iter().rev().find(|n| n.kind == K::ImportItem);
+            import_entries(declaration, text)
+                .into_iter()
+                .find(|e| match import_item {
+                    Some(i) => e.item.is_some_and(|n| n.range() == i.range()),
+                    None => e.item.is_none(),
+                })?
+                .module
+        } else {
+            declaration
+                .nodes()
+                .find(|n| n.kind == K::ModulePath)?
+                .text(text)
+                .split_whitespace()
+                .collect()
+        };
         let interface = self.interface(&module)?;
         let parent = interface.find(Namespace::Type, name)?;
         let members = match parent.decl {

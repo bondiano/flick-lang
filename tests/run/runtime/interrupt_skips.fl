@@ -28,7 +28,7 @@ let nap millis =
 
 /// Tells `entered` it is masked, then fails right after its mask ends, by
 /// when the fiber was asked to stop.
-late : Deferred.Deferred none Unit ->{Async; A} Float
+late : Deferred.Deferred none Unit ->{State, Async; A} Float
 let late entered =
   Effect.uninterruptible
     (task {
@@ -38,7 +38,7 @@ let late entered =
       Fail.fail (A 1)
     })
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 /// The reasons of a failure: `F` typed, `D` defect, `I` interruption.
@@ -51,7 +51,7 @@ let view f =
 /// Runs `body` in a child that is interrupted once `late` tells it is masked.
 probe :
   String ->
-  (Deferred.Deferred none Unit -> Eff {Host.Console, Async} none Unit) ->{Host.Console, Async}
+  (Deferred.Deferred none Unit -> Eff {State, Host.Console, Async} none Unit) ->{State, Host.Console, Async}
   Unit
 let probe name body =
   let entered : Deferred.Deferred none Unit = Deferred.make ()
@@ -69,7 +69,7 @@ let probe name body =
     )
     exits
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   probe "exit" (fun entered -> task {
     let ex = Effect.exit (task { late entered })

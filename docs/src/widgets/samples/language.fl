@@ -19,12 +19,12 @@ let digits n =
 
 // show
 effect Ask =
-  ask : String ->{} Int
+  ask : String -> Int
 
 total : Unit ->{Ask} Int
 let total () = Ask.ask "apples" + Ask.ask "pears"
 
-counted : Unit ->{} Int
+counted : Unit -> Int
 let counted () =
   try total () with
   | Ask.ask "apples" -> 3
@@ -48,4 +48,4 @@ let build_user raw =
   let Some name = raw.name else Err MissingName
   let Some email = raw.email else Err MissingEmail
   let host = raw.host orelse "localhost"
-  Ok { name = name; email = email; host = host }
+  Ok { name; email; host }

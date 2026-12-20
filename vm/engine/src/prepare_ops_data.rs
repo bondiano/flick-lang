@@ -74,12 +74,14 @@ impl Lowering<'_> {
 
     pub(super) fn translate_record(
         fields: &[(String, Local)],
+        rep: ValueRep,
         dst: usize,
         tokens: &mut Tokens,
     ) -> Instr {
         Instr::Record {
             dst,
             fields: tokens.take_fields(fields),
+            rep,
         }
     }
 
@@ -167,8 +169,8 @@ impl Lowering<'_> {
         span: Option<MemorySpan>,
         tokens: &mut Tokens,
     ) -> Result<Instr, PrepareError> {
-        if rep.is_aggregate() {
-            return Err(unsupported(code, "Reuse(Aggregate)", span));
+        if !rep.is_cell() {
+            return Err(unsupported(code, "Reuse(Aggregate or CStruct)", span));
         }
         Ok(Instr::Reuse {
             dst,
@@ -194,8 +196,12 @@ impl Lowering<'_> {
         span: Option<MemorySpan>,
         tokens: &mut Tokens,
     ) -> Result<Instr, PrepareError> {
-        if rep.is_aggregate() {
-            return Err(unsupported(code, "ReuseWithDicts(Aggregate)", span));
+        if !rep.is_cell() {
+            return Err(unsupported(
+                code,
+                "ReuseWithDicts(Aggregate or CStruct)",
+                span,
+            ));
         }
         Ok(Instr::Reuse {
             dst,

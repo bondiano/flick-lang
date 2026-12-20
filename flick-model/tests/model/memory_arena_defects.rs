@@ -337,7 +337,13 @@ fn wrapped(case: &str) -> Program {
                 &[0, 1],
                 vec![
                     bind(10, Operation::ServiceTag("Service".into())),
-                    bind(11, Operation::Record { fields: vec![] }),
+                    bind(
+                        11,
+                        Operation::Record {
+                            fields: vec![],
+                            rep: ValueRep::Cell,
+                        },
+                    ),
                     intrinsic(12, Intrinsic::LayerSucceed, &[10, 11]),
                     closure(13, 6),
                     intrinsic(14, Intrinsic::LayerRun, &[12, 13]),

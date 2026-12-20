@@ -8,8 +8,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use flick_core::repl::{
-    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit,
-    SessionPhraseKind,
+    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, PromoteCommand, Promoted,
+    ReplCompletion, SearchLimit, SessionPhraseKind,
 };
 
 #[cfg(feature = "vm")]
@@ -348,7 +348,7 @@ where
             interrupt,
             reply,
         })
-        .unwrap_or_else(|| WatchReply::Refused("the REPL worker did not answer".to_owned()))
+        .unwrap_or_else(|| WatchReply::Refused("the REPL worker did not answer".to_owned().into()))
     }
 
     fn watch_reload_handle(&self) -> Option<WatchReloadHandle> {
@@ -508,6 +508,11 @@ where
             reply,
         })
         .unwrap_or_else(|| Err("REPL worker unavailable".to_owned()))
+    }
+
+    fn promote(&mut self, command: PromoteCommand) -> Result<Promoted, String> {
+        self.call_query(|reply| WorkerRequest::Promote { command, reply })
+            .unwrap_or_else(|| Err("REPL worker unavailable".to_owned()))
     }
 
     fn phrase_source(&self, phrase_id: Option<usize>) -> Option<String> {

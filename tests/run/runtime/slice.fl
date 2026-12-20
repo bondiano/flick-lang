@@ -48,7 +48,7 @@ let nap millis =
 
 /// A parallel group whose failing branch stops the slow one, which ends
 /// before the failure reaches the caller.
-fail_fast : Ref (List String) ->{Async} String
+fail_fast : Ref (List String) ->{State, Async} String
 let fail_fast stopped =
   let slow = task {
     Effect.ensuring
@@ -68,7 +68,7 @@ let fail_fast stopped =
   with
   | Stop text -> text
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let shapes = List.map (scaled 2) [Circle 1, Rect 2 3]
   say (show shapes ++ " " ++ show (total shapes) ++ " " ++ show (shapes == [Circle 2, Rect 4 6]))

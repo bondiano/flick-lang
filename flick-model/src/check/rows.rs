@@ -10,8 +10,9 @@ use std::rc::Rc;
 use std::slice;
 
 use super::regions::{arg_caps, live_arg};
-use super::{Check, Checker, error, live_service};
+use super::{Check, Checker, TypeError, error, live_service};
 use crate::syntax::Path;
+use crate::types::unified::SealedEffect;
 use crate::types::{PROVIDED, Row, Stage, Type, Var};
 
 impl Checker<'_> {
@@ -34,7 +35,13 @@ impl Checker<'_> {
         }
         let mut extra = Row::none();
         let scoped = self.scope_live(&b);
+        let b_sealed = b.sealed_level();
         for (name, args) in &a.elems {
+            if let Some(lvl) = SealedEffect::from_path(name)
+                && b_sealed.is_some_and(|hi| lvl <= hi)
+            {
+                continue;
+            }
             match b.elems.get(name) {
                 // `{Live C} ⊆ {Live C'}` is `C ⊆ C'`, which may grow `C'`;
                 // `Scope ϱ` of `ρ'` keeps `ϱ` live too
@@ -64,10 +71,12 @@ impl Checker<'_> {
         for v in &a.vars {
             let held = b.vars.contains(v);
             match v {
-                // what `ρ'` takes out of `ρ` it has to name itself
+                // what `ρ'` takes out of `ρ` it has to name itself (sealed effects cannot be masked)
                 Var::Named(_) if held => {
                     for n in a.owed(v, &b) {
-                        extra.elems.insert(n.clone(), Rc::from([]));
+                        if SealedEffect::from_path(n).is_none() {
+                            extra.elems.insert(n.clone(), Rc::from([]));
+                        }
                     }
                 }
                 Var::Named(_) => extra.add_var(v, &a.less_of(v).cloned().collect()),
@@ -211,12 +220,21 @@ impl Checker<'_> {
         for v in &b.vars {
             out.add_var(v, &b.less_of(v).cloned().collect());
         }
-        Ok(out)
+        Ok(out.normalize_unified())
     }
 
     /// `φ ⊔ φ'` into the stage of the expression being checked.
     pub(super) fn perform(&mut self, s: &Stage) -> Check<()> {
-        let residual = self.discharge_storage(s)?;
+        self.perform_step(s, false)
+    }
+
+    /// [`Self::perform`] for a load of a mutable field.
+    pub(super) fn perform_load(&mut self, s: &Stage) -> Check<()> {
+        self.perform_step(s, true)
+    }
+
+    fn perform_step(&mut self, s: &Stage, load: bool) -> Check<()> {
+        let residual = self.discharge_storage(s, load)?;
         let s = &match residual.as_ref().unwrap_or(s) {
             Stage::Runtime(r, e) => Stage::Runtime(self.split_provided(r)?, e.clone()),
             Stage::Pure => Stage::Pure,
@@ -259,17 +277,21 @@ impl Checker<'_> {
         }
     }
 
-    /// `φ ⊑ φ'`: `R⟨…⟩ ⋢ P` (`FLICK-E001`), and rows include.
+    /// `φ ⊑ φ'`: under `#2279`, `R⟨none; none⟩ ≡ P`, so an empty runtime row
+    /// fits `Pure` while non-empty rows (`Alloc`/`State`/`IO`/services/errors) fail.
     pub(super) fn stage_within(&mut self, a: &Stage, b: &Stage) -> Check<()> {
         match (&self.settle_fails(a), b) {
             (Stage::Pure, _) => Ok(()),
-            (Stage::Runtime(..), Stage::Pure) => error(
-                "⊑",
-                format!(
-                    "a runtime step `{}` where only a pure one is allowed",
-                    self.zonk_stage(a)
-                ),
-            ),
+            (Stage::Runtime(r, e), Stage::Pure) => {
+                let mut r = self.split_provided(r)?;
+                self.settle_given(&mut r);
+                self.within(&r, &Row::none())
+                    .and_then(|()| self.within(e, &Row::none()))
+                    .map_err(|_| TypeError {
+                        rule: "⊑",
+                        message: format!("expected a pure stage, found `{a}`"),
+                    })
+            }
             (Stage::Runtime(r, e), Stage::Runtime(r2, e2)) => {
                 let mut r = self.split_provided(r)?;
                 self.settle_given(&mut r);

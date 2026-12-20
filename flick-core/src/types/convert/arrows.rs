@@ -9,18 +9,84 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
+use crate::types::convert::is_type;
 use crate::types::kinds::Kind;
 use crate::types::report::uncaptured;
-use crate::types::ty::Type;
+use crate::types::ty::{ParamName, Type};
 
 impl Checker<'_> {
-    /// The parameter `node` of an arrow. `~T` is `T`, which must be an `Eff`
-    /// (`FLICK-T076` otherwise). `erased T` wraps an eligible user-defined
-    /// witness type on a pure arrow (`FLICK-T111` otherwise).
-    pub(super) fn parameter(&mut self, node: &Node, effectful: bool, free: Free) -> Type {
+    /// When `erased` is bound as a type variable in scope (e.g.
+    /// `forall (erased : Type -> Type). erased Int`), re-interprets an
+    /// `ErasedType` CST node as an application of that variable.
+    fn erased_var_application(&mut self, node: &Node, free: Free) -> Option<(Type, Kind)> {
+        let var = self.cx.tyvars.iter().rev().find(|v| v.name == "erased")?;
+        let mut ty = var.ty.clone();
+        let mut kind = var.kind.clone();
+        let inner = node.nodes().next()?;
+        let args: Vec<&Node> = if inner.kind == K::AppType {
+            inner.nodes().collect()
+        } else {
+            vec![inner]
+        };
+        for arg in args {
+            let (param, result) = match self.kinds.resolve(&kind) {
+                Kind::Arrow(p, r) | Kind::Fun(p, r) => (*p, *r),
+                Kind::Meta(_) => {
+                    let (p, r) = (self.kinds.fresh(), self.kinds.fresh());
+                    let _ = self.kinds.unify(&kind, &Kind::arrow(p.clone(), r.clone()));
+                    (p, r)
+                }
+                other => {
+                    self.error(
+                        codes::T002,
+                        self.span(arg),
+                        format!("`erased` has kind {other} and takes no more type arguments"),
+                    );
+                    return Some((Type::Error, Kind::Type));
+                }
+            };
+            ty = Type::app(ty, self.ty(arg, &param, free));
+            kind = result;
+        }
+        Some((ty, kind))
+    }
+
+    /// Extracts `(param_name, inner_type_node)` from a `NamedParamType` node,
+    /// or `(ParamName::none(), Some(node))` for an unnamed parameter node.
+    fn named_param<'n>(&self, node: &'n Node) -> (ParamName, Option<&'n Node>) {
+        if node.kind != K::NamedParamType {
+            return (ParamName::none(), Some(node));
+        }
+        let name = node
+            .child_tokens()
+            .find(|t| t.kind == K::Ident)
+            .map(|t| t.text(self.text).to_owned());
+        let inner = node.nodes().find(|n| is_type(n.kind));
+        (ParamName(name), inner)
+    }
+
+    /// The parameter `node` of an arrow, along with its optional documentation
+    /// name. `~T` is `T`, which must be an `Eff` (`FLICK-T076` otherwise).
+    /// `erased T` wraps an eligible user-defined witness type on a pure arrow
+    /// (`FLICK-T111` otherwise).
+    pub(super) fn parameter(
+        &mut self,
+        node: &Node,
+        effectful: bool,
+        free: Free,
+    ) -> (ParamName, Type) {
         if node.kind == K::ErasedType {
+            if let Some((ty, kind)) = self.erased_var_application(node, free) {
+                if !self.expect_kind(&kind, &Kind::Type, node) {
+                    return (ParamName::none(), Type::Error);
+                }
+                return (ParamName::none(), ty);
+            }
             let Some(inner) = node.nodes().next() else {
-                return Type::Error;
+                return (ParamName::none(), Type::Error);
+            };
+            let (name, Some(ty_node)) = self.named_param(inner) else {
+                return (ParamName::none(), Type::Error);
             };
             if effectful {
                 self.error(
@@ -29,25 +95,47 @@ impl Checker<'_> {
                     "an `erased` witness parameter requires a pure arrow `->`, not an effectful arrow",
                 );
             }
-            let ty = self.ty(inner, &Kind::Type, free);
-            self.validate_erased_witness_type(&ty, self.span(inner));
-            return Type::Erased(Box::new(ty));
+            let ty = self.ty(ty_node, &Kind::Type, free);
+            self.validate_erased_witness_type(&ty, self.span(ty_node));
+            return (name, Type::Erased(Box::new(ty)));
         }
-        let inner = (node.kind == K::SuspendedType)
-            .then(|| node.nodes().next())
-            .flatten();
-        let Some(inner) = inner else {
-            return self.ty(node, &Kind::Type, free);
+        if node.kind == K::SuspendedType {
+            let Some(inner) = node.nodes().next() else {
+                return (ParamName::none(), Type::Error);
+            };
+            let (name, Some(ty_node)) = self.named_param(inner) else {
+                return (ParamName::none(), Type::Error);
+            };
+            let ty = self.ty(ty_node, &Kind::Type, free);
+            if ty != Type::Error && self.eff_parts(&uncaptured(&ty)).is_none() {
+                let shown = self.text_of(ty_node);
+                let message = format!(
+                    "`~` marks a parameter that takes a computation, `~(Eff r e a)`, but `{shown}` is no `Eff`"
+                );
+                self.error(codes::T076, self.span(node), message);
+            }
+            return (name, ty);
+        }
+        let (name, Some(ty_node)) = self.named_param(node) else {
+            return (ParamName::none(), Type::Error);
         };
-        let ty = self.ty(inner, &Kind::Type, free);
-        if ty != Type::Error && self.eff_parts(&uncaptured(&ty)).is_none() {
-            let shown = self.text_of(inner);
-            let message = format!(
-                "`~` marks a parameter that takes a computation, `~(Eff r e a)`, but `{shown}` is no `Eff`"
-            );
-            self.error(codes::T076, self.span(node), message);
+        (name, self.ty(ty_node, &Kind::Type, free))
+    }
+
+    /// `(name : T)` other than as the parameter of an arrow: `FLICK-T002`, and `T`.
+    pub(super) fn misplaced_named_param(
+        &mut self,
+        node: &Node,
+        expected: &Kind,
+        free: Free,
+    ) -> (Type, Kind) {
+        let message =
+            "a named parameter `(name : T)` is only allowed left of a function arrow `->`";
+        self.error(codes::T002, self.span(node), message);
+        match node.nodes().find(|n| is_type(n.kind)) {
+            Some(inner) => (self.ty(inner, expected, free), expected.clone()),
+            None => (Type::Error, Kind::Type),
         }
-        ty
     }
 
     /// `erased T` other than as the parameter of a pure arrow: `FLICK-T111`.
@@ -57,6 +145,9 @@ impl Checker<'_> {
         expected: &Kind,
         free: Free,
     ) -> (Type, Kind) {
+        if let Some((ty, kind)) = self.erased_var_application(node, free) {
+            return (ty, kind);
+        }
         let message = "`erased` marks a witness parameter of a pure function, left of its `->`";
         self.error(codes::T111, self.span(node), message);
         match node.nodes().next() {

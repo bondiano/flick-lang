@@ -1,0 +1,49 @@
+name: CI (Full)
+
+# On-demand exhaustive run (including cross-platform macOS/Windows/ARM, Lean,
+# model, VM tier-diff, VM wasm, Conduit, and Postgres). Triggered by adding the
+# `ci:full` label to a pull request or via manual `workflow_dispatch`.
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      run_ci:
+        description: "Run full CI workflow"
+        type: boolean
+        default: true
+      run_vm:
+        description: "Run full VM workflow"
+        type: boolean
+        default: true
+      run_semantic:
+        description: "Run full cross-platform Semantic Identity workflow"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-full-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    if: (github.event_name == 'workflow_dispatch' && inputs.run_ci) || (github.event_name == 'pull_request' && github.event.label.name == 'ci:full')
+    uses: ./.github/workflows/ci.yml
+    with:
+      mode: full
+
+  vm:
+    if: (github.event_name == 'workflow_dispatch' && inputs.run_vm) || (github.event_name == 'pull_request' && github.event.label.name == 'ci:full')
+    uses: ./.github/workflows/vm.yml
+    with:
+      mode: full
+
+  semantic-identity:
+    if: (github.event_name == 'workflow_dispatch' && inputs.run_semantic) || (github.event_name == 'pull_request' && github.event.label.name == 'ci:full')
+    uses: ./.github/workflows/semantic-identity.yml
+    with:
+      mode: full

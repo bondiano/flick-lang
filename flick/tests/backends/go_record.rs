@@ -258,7 +258,7 @@ let cond_block flag =
   let c = if not (make_flag flag).x then 1 else 2
   a + c
 
-test_pool_closed_record : Unit ->{Async} String
+test_pool_closed_record : Unit ->{IO, Async} String
 let test_pool_closed_record () =
   let made = Ref.make 0
   let released = Ref.make 0
@@ -288,7 +288,7 @@ let test_pool_closed_record () =
     first ++ "/" ++ show (Ref.get released) ++ "/" ++ second
   }
 
-main : Unit ->{Async, Host.Console} Unit
+main : Unit ->{IO, Async, Host.Console} Unit
 let main () =
   let lit : Point = { x = 1.5; y = 2.5 }
   let rev : Point = { y = 2.5; x = 1.5 }

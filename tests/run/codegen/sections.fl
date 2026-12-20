@@ -16,7 +16,7 @@ let traced label n =
   Platform.stdout_line label
   n
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line (show ((_2 - _1) 3 10))
   Platform.stdout_line (show ((/ 10.0) 2.0))

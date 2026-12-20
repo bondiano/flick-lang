@@ -6,7 +6,6 @@
 use std::slice;
 
 use super::index::Elab;
-use super::operators::char_value;
 use crate::diagnostics::codes;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -123,7 +122,9 @@ impl Checker<'_> {
         }
         if let Some(token) = pattern.child_tokens().find(|t| t.kind == K::Char) {
             self.expect_kind(&Kind::Char, expected, pattern);
-            return literal(Lit::Char(char_value(token.text(self.text))));
+            return literal(Lit::Char(
+                literal::char_value(token.text(self.text)).unwrap_or('\0'),
+            ));
         }
         let Some(value) = self.literal_number(pattern) else {
             return Pat::Any;

@@ -171,6 +171,10 @@ fn emit_pat_check_and_bind(
                 conds.push(format!("({})", alt_conds.join(" || ")));
             }
         }
+        SpecPat::As(inner, name) => {
+            emit_pat_check_and_bind(inner, target, conds, binds);
+            binds.push(format!("const {} = {target};", local_js_name(name)));
+        }
     }
 }
 

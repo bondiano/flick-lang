@@ -103,7 +103,13 @@ fn callee_produces_checked_read(callee: &CompiledFunction) -> Option<usize> {
             Instr::Primitive {
                 dst,
                 kind:
-                    Intrinsic::List(ListIntrinsic::Get) | Intrinsic::String(StringIntrinsic::CharCodeAt),
+                    Intrinsic::List(ListIntrinsic::Get)
+                    | Intrinsic::String(
+                        StringIntrinsic::CharCodeAt
+                        | StringIntrinsic::CodePointAt
+                        | StringIntrinsic::CharAt
+                        | StringIntrinsic::At,
+                    ),
                 ..
             } if *dst == ret_slot => {
                 let straight_line = callee.instructions[..callee.instructions.len() - 1]
@@ -284,7 +290,12 @@ fn plan_direct_splices(
                     Instr::Primitive {
                         dst: opt,
                         kind: Intrinsic::List(ListIntrinsic::Get)
-                            | Intrinsic::String(StringIntrinsic::CharCodeAt),
+                            | Intrinsic::String(
+                                StringIntrinsic::CharCodeAt
+                                    | StringIntrinsic::CodePointAt
+                                    | StringIntrinsic::CharAt
+                                    | StringIntrinsic::At,
+                            ),
                         ..
                     } if op.args.iter().position(|a| a == opt).is_some_and(|idx| {
                         target_fn

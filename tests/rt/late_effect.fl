@@ -8,7 +8,7 @@ twice : Unit ->{Later} Int
 let twice () = Later.ask 1 + Later.ask 2
 
 effect Later =
-  control ask : Int ->{} Int
+  control ask : Int -> Int
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =

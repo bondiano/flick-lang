@@ -12,11 +12,11 @@ fn var(v: &str) -> fc::Type {
 }
 
 fn arrow(param: fc::Type, effects: Option<(fc::Type, fc::Type)>, result: fc::Type) -> fc::Type {
-    fc::Type::Fun {
-        param: Box::new(param),
-        effects: effects.map(|(s, e)| Box::new(Effects::new(s, e))),
-        result: Box::new(result),
-    }
+    fc::Type::fun(
+        param,
+        effects.map(|(s, e)| Box::new(Effects::new(s, e))),
+        result,
+    )
 }
 
 fn forall(vars: &[(&str, Kind)], body: fc::Type) -> fc::Type {

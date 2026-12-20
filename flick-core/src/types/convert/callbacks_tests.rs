@@ -7,9 +7,14 @@ use crate::types::ty::Type;
 fn schemes(signatures: &[&str]) -> Vec<Type> {
     let mut text = String::from("module Probe exposing (..)\n");
     for (i, signature) in signatures.iter().enumerate() {
+        let mode = if signature.contains("->{") {
+            "foreign"
+        } else {
+            "foreign pure"
+        };
         let _ = write!(
             text,
-            "p{i} : {signature}\nforeign effect p{i} from \"./x.mjs\" \"x\"\n  retention call\n"
+            "p{i} : {signature}\n{mode} p{i} from \"./x.mjs\" \"x\"\n  retention call\n"
         );
     }
     let (_, interface) = check_text("Probe", &text).expect("the signatures check");
@@ -95,7 +100,7 @@ fn a_row_the_callback_does_not_own_stays_at_the_top() {
         ("Int -> (hs^c -> Int)^c", &["c"]),
         ("(hs^c -> Int)^c -> Int", &["c"]),
         // a region is not a capture row
-        ("(a^{t} -> b)^c ->{} Int", &["t"]),
+        ("(a^{t} -> b)^c ->{IO} Int", &["t"]),
         // what the callback returns is the caller's choice
         ("(a -> b^v)^c -> Int", &["v"]),
         // two callbacks with the same row
