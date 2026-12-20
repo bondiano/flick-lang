@@ -26,7 +26,15 @@ impl Machine<'_> {
     /// `BufferPool.make_in` and the leases of what it makes.
     pub(super) fn pool_step(&mut self, p: &Path, op: RegionOp, args: &[Term]) -> Step {
         Ok(Control::Ret(match (op, args) {
-            (RegionOp::PoolMake, [Term::Cap(_, Some(owner), id), spec, Term::Tuple(shape), fill]) => {
+            (
+                RegionOp::PoolMake,
+                [
+                    Term::Cap(_, Some(owner), id),
+                    spec,
+                    Term::Tuple(shape),
+                    fill,
+                ],
+            ) => {
                 let [count, slots] = &shape[..] else {
                     return Err(stuck(format!("a pool shape of {} items", shape.len())));
                 };

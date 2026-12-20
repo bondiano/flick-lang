@@ -260,8 +260,7 @@ pub enum RegionOp {
 impl RegionOp {
     pub fn arity(self) -> usize {
         match self {
-            RegionOp::PoolMake => 4,
-            RegionOp::ArenaBufferIn => 4,
+            RegionOp::PoolMake | RegionOp::ArenaBufferIn => 4,
             RegionOp::Spawn | RegionOp::ArenaWrite => 3,
             RegionOp::AcquireRelease
             | RegionOp::ArenaAlloc
