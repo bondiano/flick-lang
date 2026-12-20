@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use crate::{BuildRequest, Diagnostic, ModuleRole, Severity, Span};
 use flick_ir::{
-    Module, ModuleView, Program, ProgramView, STORAGE_CAPABILITY_VERSION, Span as Site,
+    ARENA_MODULE, Module, ModuleView, Program, ProgramView, STORAGE_CAPABILITY_VERSION,
+    Span as Site,
 };
 
 fn roots<'a>(
@@ -67,6 +68,27 @@ pub fn storage_requirements_view(
     let mut requirements = BTreeMap::new();
     for view in reached_views(request, program) {
         view.module.each_storage_requirement(|name, site| {
+            requirements
+                .entry(name)
+                .or_insert_with(|| view.files.map_span(site));
+        });
+    }
+    requirements
+}
+
+/// The arena locations the reached modules name, keeping the first use
+/// site. Only witnesses of the built-in `Arena` module count.
+pub fn location_requirements_view(
+    request: &BuildRequest,
+    program: &ProgramView<'_>,
+) -> BTreeMap<&'static str, Site> {
+    let mut requirements = BTreeMap::new();
+    let builtin = |view: &ModuleView<'_>| view.builtin && view.module.name == ARENA_MODULE;
+    if !program.modules.iter().any(builtin) {
+        return requirements;
+    }
+    for view in reached_views(request, program) {
+        view.module.each_location_requirement(|name, site| {
             requirements
                 .entry(name)
                 .or_insert_with(|| view.files.map_span(site));

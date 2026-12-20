@@ -2,9 +2,10 @@
 
 use std::mem;
 
-use flick_core::ir::memory::LayerIntrinsic;
+use flick_core::ir::memory::{ArenaIntrinsic, LayerIntrinsic};
 use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatId, FlatVal};
+use flick_vm_kernel::arena_blocks::arena_op;
 use flick_vm_kernel::arenas::{
     apply_modify_pair, arena_alloc, arena_get, arena_make, ref_get, ref_make, ref_same, ref_set,
 };
@@ -323,6 +324,28 @@ impl Machine<'_, '_> {
             Err(defect) => return self.raise_defect(defect),
         };
         self.finish_primitive(dst, handle)
+    }
+
+    pub(super) fn exec_arena_block(
+        &mut self,
+        dst: usize,
+        op: ArenaIntrinsic,
+        args: &[usize],
+    ) -> Result<(), Error> {
+        self.stage_slots(args)?;
+        let value = match arena_op(
+            self.heap,
+            self.execution,
+            &mut self.owners,
+            self.current_owner,
+            op,
+            &mut self.scratch,
+        ) {
+            Ok(v) => v,
+            Err(Ok(defect)) => return self.raise_defect(defect),
+            Err(Err(err)) => return Err(err),
+        };
+        self.finish_primitive(dst, value)
     }
 
     pub(super) fn exec_arena_alloc(

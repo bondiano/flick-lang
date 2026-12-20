@@ -185,6 +185,47 @@ pub enum Intrinsic {
     Queue(QueueIntrinsic),
     /// Fixed-length slots owned by the execution of a checked mutable region.
     LocalArray(LocalArrayIntrinsic),
+    /// Budgeted arenas and their fixed-width buffers (`packages/std/src/Arena.fl`).
+    Arena(ArenaIntrinsic),
+}
+
+/// Requests on an arena whose storage is one block reserved at creation. A
+/// refused request changes nothing; a buffer operation never allocates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArenaIntrinsic {
+    /// Location code: the reason the host cannot allocate there, or "".
+    Support,
+    /// Location code and bytes: a budgeted arena of the current owner, or None.
+    MakeIn,
+    Remaining,
+    /// The end of the payload in the block, padding included.
+    Offset,
+    /// Moves a value into a slot: `Ok` view, or `Err` with the value.
+    Place,
+    /// Arena, alignment times eight plus element code, count, fill: a buffer, or None.
+    BufferIn,
+    Capacity,
+    Read,
+    Write,
+    Elements,
+    /// The largest power of two the buffer starts on, at most the block's.
+    Alignment,
+}
+
+impl ArenaIntrinsic {
+    pub const fn arity(self) -> usize {
+        match self {
+            Self::Support
+            | Self::Remaining
+            | Self::Offset
+            | Self::Capacity
+            | Self::Elements
+            | Self::Alignment => 1,
+            Self::MakeIn | Self::Place | Self::Read => 2,
+            Self::Write => 3,
+            Self::BufferIn => 4,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

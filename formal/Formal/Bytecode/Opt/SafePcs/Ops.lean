@@ -347,6 +347,21 @@ theorem stepOp_safe_in {Bad : CodeId → Nat → Prop}
               have hst : StateSafe Bad (storeTop { s with heap := _ } p.2 rest dst .unit) :=
                 hstore _ p.2 dst .unit (takeLocals_pc ht) hms hcs hfbs
               exact actionSafe_pure ⟨hst.frames, trivial, hcs, hfbs⟩
+          | arena op =>
+              dsimp only [stepIntrinsic, stepArena]
+              split
+              · apply actionSafe_host; intro resp w; unfold applyHostResp
+                cases resp with
+                | ok _ => exact hstore _ p.2 dst _ (takeLocals_pc ht) hms hcs hfbs
+                | fail _ | fault _ => exact ⟨h1, trivial, hcs, hfbs⟩
+              · apply actionSafe_pure
+                dsimp only [arenaNext, withBuffer, withBlock, storeTagged, arenaFault, arenaClosed,
+                  State.liveArena, State.setArena, State.halt, State.enterUnwind, State.setOwner]
+                repeat' (
+                  first
+                  | split
+                  | exact ⟨h1, trivial, hcs, hfbs⟩
+                  | exact hstore _ p.2 dst _ (takeLocals_pc ht) hms hcs hfbs)
           | hostPrint | hostPrimitive _ | hostService _ | cli _ =>
               dsimp only [stepIntrinsic]
               apply actionSafe_host; intro resp w; unfold applyHostResp

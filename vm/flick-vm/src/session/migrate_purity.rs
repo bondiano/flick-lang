@@ -106,6 +106,7 @@ fn check_block_purity(block: &Block) -> Result<(), String> {
                 | Intrinsic::LayerMerge
                 | Intrinsic::ArenaMake
                 | Intrinsic::ArenaAlloc
+                | Intrinsic::Arena(_)
                 | Intrinsic::ScopeRun
                 | Intrinsic::ScopeCurrent
                 | Intrinsic::ScopeAddFinalizer

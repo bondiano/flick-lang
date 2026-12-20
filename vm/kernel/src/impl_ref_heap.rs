@@ -396,6 +396,7 @@ impl KernelHeap for Heap {
         let root = self.allocate(Data::Arena {
             execution,
             contents: Vec::new(),
+            block: None,
         });
         let id = root.object_id().expect("arena id");
         (id, Value::Arena(ArenaHandle::from_raw(id, execution)), root)
@@ -421,9 +422,13 @@ impl KernelHeap for Heap {
         detached: &mut Vec<Value>,
     ) -> Result<(), Error> {
         let id = arena_root.object_id().ok_or(Error::ExpectedArena)?;
-        let Data::Arena { contents, .. } = &mut self.object_mut(id)?.data else {
+        let Data::Arena {
+            contents, block, ..
+        } = &mut self.object_mut(id)?.data
+        else {
             return Err(Error::ExpectedArena);
         };
+        *block = None;
         detached.extend(mem::take(contents));
         Ok(())
     }

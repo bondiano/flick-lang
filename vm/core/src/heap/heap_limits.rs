@@ -50,6 +50,14 @@ fn data_byte_size(data: &Data) -> usize {
         | Data::Seq(SeqData::Generator { captures, .. }) => {
             captures.iter().map(value_inline_bytes).sum()
         }
+        // A budgeted arena's slot table never grows past what was reserved.
+        Data::Arena {
+            contents,
+            block: Some(block),
+            ..
+        } => block
+            .reserved_bytes()
+            .saturating_add(contents.capacity().saturating_mul(VALUE_SLOT_BYTES)),
         Data::Arena { contents, .. }
         | Data::LocalArray { fields: contents, .. } => {
             contents.iter().map(value_inline_bytes).sum()

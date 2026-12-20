@@ -178,8 +178,8 @@ use flick_ir::{Constructor, Dict, Foreign, InstanceInfo, Shape, TypeRef};
 
 use crate::iface::Interface;
 use crate::ir::memory::{
-    self, Block, CodeId, DebugFunctionKind, Exit, Function, Global, HostPrimitive, Instruction,
-    Intrinsic, Local, MemorySpan, Name, Operation, Program, ValueRep,
+    self, ArenaIntrinsic, Block, CodeId, DebugFunctionKind, Exit, Function, Global, HostPrimitive,
+    Instruction, Intrinsic, Local, MemorySpan, Name, Operation, Program, ValueRep,
 };
 use crate::ir::{
     Arm, BinOp, Expr, ExprKind, ExprLang, Item, ItemKind, Lit, Module, Param, Pat, Stage, Stmt,

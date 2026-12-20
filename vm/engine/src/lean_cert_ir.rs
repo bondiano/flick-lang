@@ -61,6 +61,11 @@ impl LeanIds {
         let tag = |ids: &mut Self, ctor: &str| format!("(.{ctor} {})", ids.debug(&kind));
         match kind {
             Intrinsic::LocalArray(op) => format!("(.localArray .{})", array_op(op)),
+            Intrinsic::Arena(op) => {
+                // the Lean names are the variants' in lower camel case
+                let name = format!("{op:?}");
+                format!("(.arena .{}{})", name[..1].to_ascii_lowercase(), &name[1..])
+            }
             Intrinsic::RefMake => ".refMake".into(),
             Intrinsic::RefGet => ".refGet".into(),
             Intrinsic::RefSet => ".refSet".into(),

@@ -29,7 +29,20 @@ export {
 export * from "./layer.ts";
 export { lazyDone, lazyForce, lazyMake, lazyMakeLocal } from "./effect/Lazy.ts";
 export * from "./owner.ts";
-export { arenaAlloc, arenaGet } from "@flick-lang/runtime/core/Arena";
+export {
+  arenaAlignment,
+  arenaAlloc,
+  arenaBufferIn,
+  arenaCapacity,
+  arenaElements,
+  arenaGet,
+  arenaOffset,
+  arenaPlace,
+  arenaRead,
+  arenaRemaining,
+  arenaSupport,
+  arenaWrite,
+} from "@flick-lang/runtime/core/Arena";
 export * from "./bytes.ts";
 export * from "@flick-lang/runtime/core/fixed_width";
 export * from "./form.ts";
