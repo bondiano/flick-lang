@@ -120,6 +120,8 @@ mod opt_short_body;
 mod opt_slots;
 mod opt_switch_tag;
 mod opt_synth;
+mod opt_tagged_return;
+mod opt_tagged_return_synth;
 mod opt_tail_fwd;
 mod opt_try_fuse;
 mod opt_unit_memo;
