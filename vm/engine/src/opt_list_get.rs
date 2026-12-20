@@ -107,6 +107,32 @@ pub(super) fn scan_drop_opt_prefix(
     None
 }
 
+fn scan_some_branch_prefix(
+    instrs: &[Instr],
+    mut pc: usize,
+    opt: usize,
+) -> Option<(Option<usize>, Vec<usize>, usize)> {
+    let mut drops = Vec::new();
+    while let Some(ins) = instrs.get(pc) {
+        match *ins {
+            Instr::Drop { src } if src == opt => return Some((None, drops, pc + 1)),
+            Instr::Drop { src } => {
+                drops.push(src);
+                pc += 1;
+            }
+            Instr::ProjectOwned {
+                dst,
+                object,
+                field: 0,
+            } if object == opt && !drops.contains(&dst) => {
+                return Some((Some(dst), drops, pc + 1));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 pub(super) fn scan_some_bind_prefix(
     instrs: &[Instr],
     mut pc: usize,
@@ -232,9 +258,25 @@ fn scan_else_some_arm(instrs: &[Instr], mut pc: usize, opt: usize) -> Option<Els
                 pattern,
                 then_pc: some_arm,
                 ..
-            } if *object == opt
-                && (is_some_wild(pattern) || matches!(pattern.as_ref(), Pat::Wild)) =>
-            {
+            } if *object == opt && is_some_wild(pattern) => {
+                let (dst, mut more, body_pc) = scan_some_branch_prefix(instrs, *some_arm, opt)?;
+                drops.append(&mut more);
+                if dst.is_some_and(|d| drops.contains(&d)) {
+                    return None;
+                }
+                return Some(ElseSomeArm {
+                    dst,
+                    drops,
+                    body_pc,
+                    extra_dead: [None, None],
+                });
+            }
+            Instr::MatchBranch {
+                object,
+                pattern,
+                then_pc: some_arm,
+                ..
+            } if *object == opt && matches!(pattern.as_ref(), Pat::Wild) => {
                 let (mut more, body_pc) = scan_drop_opt_prefix(instrs, *some_arm, opt, None)?;
                 drops.append(&mut more);
                 return Some(ElseSomeArm {
@@ -366,17 +408,18 @@ fn match_list_get_site(
                 [Some(*m), Some(flag)],
             )
         }
-        // Shape 1b: `match List.get i xs with | Some _ -> ... | None/_ -> ...`
+        // Shape 1b: `match List.get i xs with | Some _ / Some v (ProjectOwned) -> ... | None/_ -> ...`
         Instr::MatchBranch {
             object,
             pattern,
             then_pc: some_start,
             else_pc: else_start,
         } if *object == opt && is_some_wild(pattern) => {
-            let (some_drops, some_body_pc) = scan_drop_opt_prefix(instrs, *some_start, opt, None)?;
+            let (v_dst, some_drops, some_body_pc) =
+                scan_some_branch_prefix(instrs, *some_start, opt)?;
             let (none_drops, none_body_pc) = scan_else_none_arm(instrs, *else_start, opt, None)?;
             (
-                None,
+                v_dst,
                 some_drops,
                 some_body_pc,
                 none_drops,

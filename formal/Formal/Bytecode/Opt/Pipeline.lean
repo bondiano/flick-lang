@@ -1,45 +1,48 @@
 import Formal.Bytecode.Opt.OwnedProj
+import Formal.Bytecode.Opt.AdtFuse
 import Formal.Bytecode.Opt.SwitchTag
 import Formal.Bytecode.Opt.TaggedSumReturn
 
 /-!
-# End-to-End 15-Pass Bytecode Preparation Pipeline Soundness (`#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2250` + `#2117`)
+# End-to-End 16-Pass Bytecode Preparation Pipeline Soundness (`#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2115` + `#2250` + `#2117`)
 
-Chains all fifteen bytecode preparation passes (`poolClosedDicts`,
+Chains all sixteen bytecode preparation passes (`poolClosedDicts`,
 `specializeClosures`, `inlineShortApplies`, `optimizeOwnedProj`,
 `optimizeScalarHandlers`, `optimizeTryUnitArm`, `optimizeDirectCalls`,
 `optimizeScalarizeCalls`, `optimizeJoinCalls`, `optimizeListGet`,
 `optimizeCompareOrd`, `optimizeCharCodeAt`, `optimizeSeqNext`,
-`optimizeTaggedSumReturn`, and `optimizeSwitchTag`) into `optimizeAll` and
-proves bidirectional trace-and-outcome simulation (`optimizeAll_sim`) and
-end-to-end composition with `#980` (`optimizeAll_translate_correct`).
+`optimizeAdtFuse`, `optimizeTaggedSumReturn`, and `optimizeSwitchTag`) into
+`optimizeAll` and proves bidirectional trace-and-outcome simulation
+(`optimizeAll_sim`) and end-to-end composition with `#980`
+(`optimizeAll_translate_correct`).
 -/
 
 namespace Flick.Bytecode
 
 open Flick.MemoryMachine
 
-/-- Full `#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2250` + `#2117`
-bytecode preparation optimization pipeline composing all fifteen passes. -/
+/-- Full `#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2115` + `#2250` + `#2117`
+bytecode preparation optimization pipeline composing all sixteen passes. -/
 def optimizeAll (bp : BProgram) : BProgram :=
   optimizeSwitchTag
     (optimizeTaggedSumReturn
-      (optimizeSeqNext
-        (optimizeCharCodeAt
-          (optimizeCompareOrd
-            (optimizeListGet
-              (optimizeJoinCalls
-                (optimizeScalarizeCalls
-                  (optimizeDirectCalls
-                    (optimizeTryUnitArm
-                      (optimizeScalarHandlers
-                        (optimizeOwnedProj
-                          (inlineShortApplies
-                            (specializeClosures
-                              (poolClosedDicts bp))))))))))))))
+      (optimizeAdtFuse
+        (optimizeSeqNext
+          (optimizeCharCodeAt
+            (optimizeCompareOrd
+              (optimizeListGet
+                (optimizeJoinCalls
+                  (optimizeScalarizeCalls
+                    (optimizeDirectCalls
+                      (optimizeTryUnitArm
+                        (optimizeScalarHandlers
+                          (optimizeOwnedProj
+                            (inlineShortApplies
+                              (specializeClosures
+                                (poolClosedDicts bp)))))))))))))))
 
-/-- Bidirectional simulation for the complete 15-pass preparation pipeline
-(`#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2250` + `#2117`). -/
+/-- Bidirectional simulation for the complete 16-pass preparation pipeline
+(`#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2115` + `#2250` + `#2117`). -/
 theorem optimizeAll_sim (bp : BProgram) : PassSim bp (optimizeAll bp) := by
   unfold optimizeAll
   exact
@@ -56,11 +59,12 @@ theorem optimizeAll_sim (bp : BProgram) : PassSim bp (optimizeAll bp) := by
                         (PassSim.trans (compareOrd_sim _)
                           (PassSim.trans (charCodeAt_sim _)
                             (PassSim.trans (seqNext_sim _)
-                              (PassSim.trans (taggedSumReturn_sim _)
-                                (switchTag_sim _))))))))))))))
+                              (PassSim.trans (adtFuse_sim _)
+                                (PassSim.trans (taggedSumReturn_sim _)
+                                  (switchTag_sim _)))))))))))))))
 
 /-- End-to-end correctness of `Flick.Bytecode.translate` (`#980`) composed with
-the complete 15-pass `#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2250` + `#2117`
+the complete 16-pass `#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2115` + `#2250` + `#2117`
 bytecode preparation optimization pipeline. -/
 theorem optimizeAll_translate_correct {p : Program} {bp : BProgram}
     (htr : translate p = .ok bp)
