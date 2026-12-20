@@ -44,10 +44,7 @@ impl Tr<'_> {
         let names: Vec<Name> = (0..operands.len())
             .map(|i| Name::from(format!("$array{i}")))
             .collect();
-        let body = Term::apps(
-            Term::konst(konst),
-            names.iter().cloned().map(Term::Var),
-        );
+        let body = Term::apps(Term::konst(konst), names.iter().cloned().map(Term::Var));
         let values: Vec<Term> = operands.iter().map(|e| self.expr(e)).collect();
         names
             .into_iter()

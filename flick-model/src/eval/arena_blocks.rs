@@ -183,7 +183,10 @@ impl Machine<'_> {
                 Term::List(self.buffer(*owner, *id)?.elements.clone().into())
             }
             (
-                RegionOp::PoolMake | RegionOp::PoolFree | RegionOp::PoolAcquire | RegionOp::PoolRelease,
+                RegionOp::PoolMake
+                | RegionOp::PoolFree
+                | RegionOp::PoolAcquire
+                | RegionOp::PoolRelease,
                 args,
             ) => return self.pool_step(p, op, args),
             (op, args) => return Err(stuck(format!("{op:?} of {args:?}"))),
