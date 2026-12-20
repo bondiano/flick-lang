@@ -325,3 +325,18 @@ fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
         "unrelated Fln.d.ts should not be emitted"
     );
 }
+
+#[test]
+fn a_pure_function_that_handles_its_own_failure_emits() {
+    // the handler's frame is local storage, which the request must declare as the CLI does
+    let source = "module Main exposing (main, total)\n\nimport Host\nimport Platform\n\ntype error Invalid = Invalid String\n\nparse : String ->{; Invalid} Int\nlet parse text =\n  match Int.parse text with\n  | Some n -> n\n  | None -> Fail.fail (Invalid text)\n\ntotal : String -> Int\nlet total text =\n  try parse text with\n  | Invalid _ -> -1\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (total \"x\"))\n";
+    let mut session = Session::new();
+    session.update(source);
+    let emitted = json(&session.emit("debug"));
+    assert_eq!(
+        emitted["diagnostics"],
+        Value::Array(Vec::new()),
+        "{emitted}"
+    );
+    assert!(emitted["files"]["Main.js"].is_string(), "{emitted}");
+}

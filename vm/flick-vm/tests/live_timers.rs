@@ -191,7 +191,7 @@ spin : Int -> Int -> Int
 let rec spin n acc =
   if n <= 0 then acc else spin (n - 1) (acc + 1)
 
-main : Unit ->{Async, Host.Console, Host.Clock} Unit
+main : Unit ->{State, Async, Host.Console, Host.Clock} Unit
 let main () =
   let t0 = Clock.monotonic_time_nanos ()
   scope s {
@@ -264,7 +264,7 @@ import Duration
 import Result
 import Std.Base exposing (timeout_option)
 
-main : Unit ->{Async, Host.Console, Host.Clock} Unit
+main : Unit ->{State, Async, Host.Console, Host.Clock} Unit
 let main () =
   let t0 = Clock.monotonic_time_nanos ()
   scope s {

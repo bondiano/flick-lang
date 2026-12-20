@@ -28,13 +28,13 @@ foreign pure sample_mix from "./flick_test_ffi_sample" "sample_mix"
 sample_sum_bytes : Bytes -> Int -> Int
 foreign pure sample_sum_bytes from "./flick_test_ffi_sample" "sample_sum_bytes"
 
-sample_counter_new : Int ->{} Counter
+sample_counter_new : Int ->{IO} Counter
 foreign sample_counter_new from "./flick_test_ffi_sample" "sample_counter_new"
 
-sample_counter_add : Counter -> Int ->{} Int
+sample_counter_add : Counter -> Int ->{IO} Int
 foreign sample_counter_add from "./flick_test_ffi_sample" "sample_counter_add"
 
-sample_bytes_fold : Bytes -> Int -> Int -> FuncRef (Int -> Int -> Int) ->{} Int
+sample_bytes_fold : Bytes -> Int -> Int -> FuncRef (Int -> Int -> Int) ->{IO} Int
 foreign sample_bytes_fold from "./flick_test_ffi_sample" "sample_bytes_fold"
 
 sample_strlen : String -> Int
@@ -70,7 +70,7 @@ fn engine_run(lowered: &LoweredVm) -> (i32, ExecutionCounters) {
 fn scalars_handles_and_bytes_cross_without_a_copy() {
     let lowered = compile_sample_source(&format!(
         r"{BINDINGS}
-main : Unit ->{{}} Int
+main : Unit ->{{IO}} Int
 let main () =
   let counter = sample_counter_new 1
   let total = sample_counter_add counter 2
@@ -115,7 +115,7 @@ fn lent_bytes_stay_valid_while_callbacks_allocate() {
 weigh : Int -> Int -> Int
 let weigh acc b = acc + b + String.length (Int.to_string (acc * 1000 + b))
 
-main : Unit ->{{}} Int
+main : Unit ->{{IO}} Int
 let main () =
   match Bytes.from_list [7, 200, 0, 99, 31] with
     | Ok bs -> sample_bytes_fold bs (Bytes.length bs) 0 weigh

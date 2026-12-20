@@ -173,7 +173,7 @@ let lone_surrogate () =
   let lone = String.slice 1 2 "A😀Б"
   read_pair lone
 
-shapes_pipes_and_eager : Unit ->{} String
+shapes_pipes_and_eager : Unit ->{State} String
 let shapes_pipes_and_eager () =
   let log = Ref.make ""
   let mark label x =
