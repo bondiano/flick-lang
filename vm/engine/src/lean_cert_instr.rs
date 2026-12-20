@@ -513,6 +513,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         | Instr::StringCharCodeAtBranch { .. }
         | Instr::CompareOrdBranch { .. }
         | Instr::SeqNextBranch { .. }
+        | Instr::HamtGetBranch { .. }
         | Instr::SwitchTag(_) => {
             unreachable!("handled by lean_cert_instr_opt")
         }

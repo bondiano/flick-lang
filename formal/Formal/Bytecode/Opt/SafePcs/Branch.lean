@@ -150,6 +150,38 @@ theorem seqNextBranch_step_safe_in {Bad : CodeId → Nat → Prop}
                   · exact hrest g hg
       | _ => exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
 
+theorem hamtGetBranch_step_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
+    {code : CodeId} {pcNext : Nat}
+    {hgDst : Option Local} {hgKey hgMap hgSome hgNone hgFb : Nat}
+    (hfpc : f.pc = some (code, pcNext))
+    (hsome_ok : ¬ Bad code hgSome)
+    (hframes : FramesSafe Bad (f :: rest))
+    (hrest : FramesSafe Bad rest)
+    (hms : ModeSafe Bad s.mode)
+    (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
+    (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
+    ActionSafe Bad (stepOpt bp s f rest (.hamtGetBranch hgDst hgKey hgMap hgSome hgNone hgFb)) := by
+  simp only [stepOpt]
+  cases ht : takeLocals f [hgKey, hgMap] with
+  | none => exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
+  | some p =>
+      rcases p with ⟨vs, f1⟩
+      have hpc1 : f1.pc = some (code, pcNext) := (takeLocals_pc ht).trans hfpc
+      refine actionSafe_pure ⟨?_, hms, hcs, hfbs⟩
+      intro g hg; simp only [List.mem_cons] at hg
+      rcases hg with rfl | hg
+      · cases hgDst with
+        | none =>
+            intro c pc hp
+            simp [jump, hpc1] at hp
+            obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+        | some d =>
+            intro c pc hp
+            simp [Frame.setLocal, jump, hpc1] at hp
+            obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+      · exact hrest g hg
+
 theorem switchTag_step_safe_in {Bad : CodeId → Nat → Prop}
     {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
     {code : CodeId} {pcNext : Nat}

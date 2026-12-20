@@ -119,6 +119,7 @@ const EXPECTED_WORKER_LOCAL: &[InstrKind] = &[
     InstrKind::StringCharCodeAtBranch,
     InstrKind::CompareOrdBranch,
     InstrKind::SeqNextBranch,
+    InstrKind::HamtGetBranch,
     InstrKind::SwitchTag,
     InstrKind::Jump,
 ];
