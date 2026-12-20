@@ -186,8 +186,7 @@ foreign pure map_request from "flick:http/HttpClient" "mapRequestEffect"
 /// Deprecated alias for `Http.Client.map_request`.
 map_request_effect :
   (ClientRequest ->{r2; e2} ClientRequest) -> Client r e -> Client (r + r2) (e + e2)
-foreign pure map_request_effect from "flick:http/HttpClient" "mapRequestEffect"
-  arity 1
+let map_request_effect = map_request
 
 map_request_input_pure : (ClientRequest -> ClientRequest) -> Client r e -> Client r e
 foreign pure map_request_input_pure from "flick:http/HttpClient" "mapRequestInput"
@@ -204,8 +203,7 @@ foreign pure map_request_input from "flick:http/HttpClient" "mapRequestInputEffe
 /// Deprecated alias for `Http.Client.map_request_input`.
 map_request_input_effect :
   (ClientRequest ->{r2; e2} ClientRequest) -> Client r e -> Client (r + r2) (e + e2)
-foreign pure map_request_input_effect from "flick:http/HttpClient" "mapRequestInputEffect"
-  arity 1
+let map_request_input_effect = map_request_input
 
 /// The client sending a request again after a failure, as long as the
 /// schedule, which gets the error, recurs.

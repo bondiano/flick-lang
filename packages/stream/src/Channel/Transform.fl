@@ -55,8 +55,7 @@ foreign pure map from "flick:Channel" "mapEffect"
 
 /// Deprecated alias for `Channel.map`.
 map_effect : (o ->{r2; e2} b) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i b d ie id
-foreign pure map_effect from "flick:Channel" "mapEffect"
-  arity 1
+let map_effect = map
 
 /// Runs `f` on each element, emitting the elements unchanged.
 tap : (o ->{r2; e2} x) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i o d ie id
@@ -76,8 +75,7 @@ foreign pure map_done from "flick:Channel" "mapDoneEffect"
 /// Deprecated alias for `Channel.map_done`.
 map_done_effect :
   (d ->{r2; e2} d2) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i o d2 ie id
-foreign pure map_done_effect from "flick:Channel" "mapDoneEffect"
-  arity 1
+let map_done_effect = map_done
 
 /// Each upstream element mapped by `f` before the channel reads it.
 map_input : (i2 ->{r2; ie} i) -> Channel r e i o d ie id -> Channel (r + r2) e i2 o d ie id
@@ -189,16 +187,14 @@ foreign pure filter_map from "flick:Channel" "filterMapEffect"
 /// Deprecated alias for `Channel.filter`.
 filter_effect :
   (o ->{r2; e2} Bool) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i o d ie id
-foreign pure filter_effect from "flick:Channel" "filterEffect"
-  arity 1
+let filter_effect = filter
 
 /// Deprecated alias for `Channel.filter_map`.
 filter_map_effect :
   Filter.FilterEffect r2 e2 o b x ->
   Channel r e i o d ie id ->
   Channel (r + r2) (e + e2) i b d ie id
-foreign pure filter_map_effect from "flick:Channel" "filterMapEffect"
-  arity 1
+let filter_map_effect = filter_map
 
 filter_array_pure :
   (o -> Bool) ->
@@ -238,16 +234,14 @@ filter_array_effect :
   (o ->{r2; e2} Bool) ->
   Channel r e i (NonEmpty.NonEmpty o) d ie id ->
   Channel (r + r2) (e + e2) i (NonEmpty.NonEmpty o) d ie id
-foreign pure filter_array_effect from "flick:Channel" "filterArrayEffect"
-  arity 1
+let filter_array_effect = filter_array
 
 /// Deprecated alias for `Channel.filter_map_array`.
 filter_map_array_effect :
   Filter.FilterEffect r2 e2 o b x ->
   Channel r e i (NonEmpty.NonEmpty o) d ie id ->
   Channel (r + r2) (e + e2) i (NonEmpty.NonEmpty b) d ie id
-foreign pure filter_map_array_effect from "flick:Channel" "filterMapArrayEffect"
-  arity 1
+let filter_map_array_effect = filter_map_array
 
 /// Threads a state from `initial` through the elements; `f` gives the
 /// next state and the elements to emit.
@@ -273,8 +267,7 @@ foreign pure scan from "flick:Channel" "scanEffect"
 /// Deprecated alias for `Channel.scan`.
 scan_effect :
   s -> (s -> o ->{r2; e2} s) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i s d ie id
-foreign pure scan_effect from "flick:Channel" "scanEffect"
-  arity 2
+let scan_effect = scan
 
 /// Runs the channel ahead of its reader, keeping what it emits in a queue
 /// with the options.
