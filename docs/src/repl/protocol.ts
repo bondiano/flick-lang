@@ -248,6 +248,51 @@ export type MeasureResult =
       readonly outcome: ReplEvalOutcome;
     };
 
+/** A diagnostic of a source-pane save, placed by 0-based line and UTF-16 column. */
+export interface SourceDiagnostic {
+  readonly code: string;
+  readonly severity: "error" | "warning" | "info";
+  readonly message: string;
+  readonly start: readonly [number, number];
+  readonly end: readonly [number, number];
+}
+
+/** A save of the source pane: `ok` when it checked and became `revision`, otherwise `revision` stays accepted. */
+export interface SaveSourceResult {
+  readonly ok: boolean;
+  readonly revision: number;
+  readonly diagnostics: ReadonlyArray<SourceDiagnostic>;
+  /** The reload report when the save checks but breaks committed phrases. */
+  readonly incompatible?: string | null;
+}
+
+/** A committed phrase a full reload did not bring back, and why. */
+export interface UnreplayedPhrase {
+  readonly id: number;
+  readonly source: string;
+  readonly message: string;
+}
+
+/** A save with a full reload: the save, and what of the session did not come back. */
+export interface ReloadSourceResult extends SaveSourceResult {
+  readonly lostBindings: ReadonlyArray<string>;
+  readonly failedPhrases: ReadonlyArray<UnreplayedPhrase>;
+}
+
+/**
+ * One watch calculated at an accepted revision, or why it has no value there:
+ * `refused` when it does not check, is not a pure value or needs a capability.
+ */
+export type WatchResult =
+  | { readonly status: "current"; readonly value: string; readonly type: string }
+  | { readonly status: "failed" | "interrupted" | "refused"; readonly message: string };
+
+/** The session's watches calculated at `revision`, in the order asked. */
+export interface RunWatchesResult {
+  readonly revision: number;
+  readonly watches: ReadonlyArray<WatchResult>;
+}
+
 export interface CompiledMeasurePayload {
   readonly ok: true;
   readonly phrase: {
@@ -507,6 +552,14 @@ export type VmWorkerOperation =
       readonly action: "measure_time";
       readonly expr: string;
       readonly runs: number;
+      readonly width?: number | undefined;
+      readonly limits?: PrintLimits | undefined;
+    }
+  | { readonly action: "save_source"; readonly text: string }
+  | { readonly action: "reload_source"; readonly text: string }
+  | {
+      readonly action: "run_watches";
+      readonly exprs: ReadonlyArray<string>;
       readonly width?: number | undefined;
       readonly limits?: PrintLimits | undefined;
     }

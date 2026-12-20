@@ -1,0 +1,146 @@
+module SourcePane exposing (source_toggle, source_pane, save_source_pane)
+
+import Actions exposing (append_cell, save_session)
+import Bridge exposing (attributes)
+import Icons
+import State exposing (Model, SourceDiagnostic, Watch, info_output, tr)
+import Watches exposing (close_source, open_source, reload_pane, save_pane, watch_line)
+import Atom
+import Int
+import Ui.Event
+
+/// Saves the pane's module and keeps the session, pane included, for a reload.
+save_source_pane : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+let save_source_pane model =
+  save_pane model
+  save_session model
+
+/// Saves the pane's module with a full reload, notes in the transcript what
+/// did not come back and keeps the session for a reload.
+reload_source_pane : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+let reload_source_pane model =
+  match reload_pane model with
+  | None -> ()
+  | Some report ->
+    let input =
+      tr
+        (Atom.current model).locale
+        "Source pane: Save anyway"
+        "Панель исходника: сохранить всё равно"
+    append_cell model input (info_output "reload" report)
+    save_session model
+
+/// The toolbar button that opens and closes the source pane.
+source_toggle : Atom.Writable Model -> Model -> Ui
+let source_toggle model m =
+  attributes
+    [
+      ("aria-expanded", if m.source_open then "true" else "false"),
+      ("aria-controls", "fr-source-pane"),
+    ]
+    (Ui.with_host
+      { ...Ui.host; id = Some "fr-source-toggle"; class_name = Some "fr-btn" }
+      (Ui.button
+        {
+          disabled = m.loading || m.peer.role != "local"
+          on_click =
+            Ui.Event.latest (fun _ -> task {
+              if (Atom.current model).source_open then close_source model else open_source model
+            })
+        }
+        [Icons.edit, Ui.text (tr m.locale "Source" "Исходник")]))
+
+/// The pane holding the module `Scratch`: its editor, the accepted
+/// revision, what the last save found and every watch over it.
+source_pane : Atom.Writable Model -> Model -> Ui
+let source_pane model m =
+  if not m.source_open then
+    Ui.with_host
+      { ...Ui.host; id = Some "fr-source-pane"; aria_hidden = Some true }
+      (Ui.div { class_name = "fr-hidden" } [])
+  else
+    ui {
+      Ui.with_host
+        {
+          ...Ui.host
+          id = Some "fr-source-pane"
+          role = Some "region"
+          aria_label = Some (tr m.locale "Source module" "Исходный модуль")
+        }
+        div { class_name = "fr-source-pane" }
+          div { class_name = "fr-source-heading" }
+            Ui.with_host
+              { ...Ui.host; id = Some "fr-source-save-btn"; class_name = Some "fr-btn fr-primary" }
+              button {
+                disabled = false
+                on_click = Ui.Event.latest (fun _ -> task { save_source_pane model })
+              }
+                text (tr m.locale "Save" "Сохранить")
+            Ui.with_host
+              { ...Ui.host; id = Some "fr-source-revision"; role = Some "status" }
+              span { class_name = "fr-source-revision" } (text (revision_text m))
+          Ui.with_host { ...Ui.host; id = Some "fr-source-cm" } (div { class_name = "fr-cm" })
+          paragraph
+            text
+              (tr
+                m.locale
+                "Save (Mod-S) checks the module; phrases use it after `import Scratch`."
+                "Сохранение (Mod-S) проверяет модуль; фразы используют его после `import Scratch`.")
+          if m.source_report == "" then empty else incompatible_report model m
+          if List.is_empty m.source_diagnostics then
+            empty
+          else
+            Ui.with_host
+              { ...Ui.host; id = Some "fr-source-diagnostics"; role = Some "alert" }
+              Ui.div { class_name = "fr-source-diagnostics" }
+                List.map diagnostic_line m.source_diagnostics
+          if List.is_empty m.watches then
+            empty
+          else
+            Ui.with_host
+              { ...Ui.host; id = Some "fr-watch-list"; aria_live = Some Ui.Polite }
+              Ui.div { class_name = "fr-watch-items" } (List.map watch_item m.watches)
+    }
+
+/// What a refused save would break and the full reload that saves it anyway.
+incompatible_report : Atom.Writable Model -> Model -> Ui
+let incompatible_report model m = ui {
+  Ui.with_host
+    { ...Ui.host; id = Some "fr-source-report"; role = Some "alert" }
+    div { class_name = "fr-source-report" }
+      pre { class_name = "fr-stderr" } (text m.source_report)
+      paragraph
+        text
+          (tr
+            m.locale
+            "Save anyway reloads the session: its phrases replay against the new module, and let! bindings are lost."
+            "«Сохранить всё равно» перезагружает сессию: фразы воспроизводятся заново с новым модулем, привязки let! теряются.")
+      Ui.with_host
+        { ...Ui.host; id = Some "fr-source-reload-btn"; class_name = Some "fr-btn" }
+        button {
+          disabled = false
+          on_click = Ui.Event.exhaust (fun _ -> task { reload_source_pane model })
+        }
+          text (tr m.locale "Save anyway" "Сохранить всё равно")
+}
+
+revision_text : Model -> String
+let revision_text m =
+  let accepted =
+    if m.source_revision == 0 then
+      tr m.locale "not saved yet" "ещё не сохранён"
+    else
+      "rev " ++ Int.to_string m.source_revision
+  if m.source_note == "" then accepted else accepted ++ " · " ++ m.source_note
+
+diagnostic_line : SourceDiagnostic -> Ui
+let diagnostic_line d =
+  let at = Int.to_string d.line ++ ":" ++ Int.to_string d.column
+  let tone = if d.severity == "error" then "fr-stderr" else "fr-source-note"
+  Ui.pre { class_name = "fr-source-diagnostic " ++ tone } [Ui.text (at ++ " " ++ d.message)]
+
+watch_item : Watch -> Ui
+let watch_item w =
+  Ui.pre { class_name = if w.status == "current" then "fr-watch" else "fr-watch fr-watch-failed" } [
+    Ui.text (watch_line w),
+  ]
