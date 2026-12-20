@@ -72,7 +72,7 @@ test("the course uses the top lesson rail and syllabus drawer without a fixed si
   await page.keyboard.press("Escape");
 });
 
-test("a running exercise rejects its starter and wrong output, then accepts its solution", async ({ page }) => {
+test("an exercise that handles its own failure rejects its starter and wrong output, then accepts its solution", async ({ page }) => {
   await page.goto("/tour/failures/");
   await ready(page);
   const lesson = page.locator(".fp-lesson");
