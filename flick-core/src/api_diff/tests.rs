@@ -1,5 +1,6 @@
 use super::*;
 use crate::source::SourceMap;
+use crate::types::Effects;
 use crate::types::ForeignBackendSpec;
 use crate::types::Ownership;
 use crate::types::{Atom, Elem};
@@ -162,6 +163,28 @@ fn canonical_service_atoms_follow_alpha_renaming() {
     assert_eq!(
         canonical_type(&scheme("first")),
         canonical_type(&scheme("second"))
+    );
+}
+
+#[test]
+fn the_two_forms_of_a_pure_arrow_are_one_canonical_type() {
+    let arrow = |effects: Option<Effects>| {
+        Type::fun(
+            Type::con("Prelude", "Unit"),
+            effects.map(Box::new),
+            Type::con("Prelude", "Int"),
+        )
+    };
+    let empty_rows = Effects::new(Type::empty_row(), Type::empty_row());
+    assert_eq!(
+        canonical_type(&arrow(Some(empty_rows))),
+        canonical_type(&arrow(None))
+    );
+    // an open row is no pure arrow
+    let open = Effects::new(Type::Var("r".into()), Type::empty_row());
+    assert_ne!(
+        canonical_type(&arrow(Some(open))),
+        canonical_type(&arrow(None))
     );
 }
 
