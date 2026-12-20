@@ -184,6 +184,7 @@ impl Checker<'_> {
     fn error_heads(&mut self, p: &Pat, heads: &mut Row) -> Check<()> {
         match p {
             Pat::Or(ps) => ps.iter().try_for_each(|p| self.error_heads(p, heads)),
+            Pat::As(inner, _) => self.error_heads(inner, heads),
             Pat::Con(c, _) if self.decls.errors.contains(&c.ty) => {
                 if !heads.elems.contains_key(&c.ty) {
                     let (e, args) = self.fresh_error(c)?;

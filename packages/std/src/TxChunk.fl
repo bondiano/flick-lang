@@ -9,16 +9,16 @@ import Tx
 type TxChunk a
 
 /// A new transactional chunk holding `initial`.
-make : Chunk.Chunk a ->{} TxChunk a
+make : Chunk.Chunk a ->{Alloc} TxChunk a
 foreign effect make from "flick:TxChunk" "make"
 
 /// A new empty transactional chunk.
-empty : Unit ->{} TxChunk a
+empty : Unit ->{Alloc} TxChunk a
 foreign effect empty from "flick:TxChunk" "empty"
   arity 0
 
 /// A new transactional chunk of the elements of the list.
-from_iterable : List a ->{} TxChunk a
+from_iterable : List a ->{Alloc} TxChunk a
 foreign effect from_iterable from "flick:TxChunk" "fromIterable"
 
 /// Replaces the chunk with the second of `f` of it; returns the first.

@@ -15,7 +15,7 @@ let leaked path = scope {
   read_later file
 }
 
-stored : String ->{FileSystem; OpenError} Unit
+stored : String ->{State, FileSystem; OpenError} Unit
 let stored path =
   let cell = Ref.make None
   scope {

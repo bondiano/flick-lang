@@ -459,6 +459,7 @@ pub enum Pat {
     /// The fields a pattern mentions: `{ℓ₁ = p₁, …, ..}`.
     Record(Rc<[(Name, Pat)]>),
     Or(Rc<[Pat]>),
+    As(Rc<Pat>, Name),
 }
 
 impl Term {

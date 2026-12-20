@@ -3,6 +3,7 @@ use flick_ir::{
 };
 use flick_pretty::docvec;
 
+use super::go_type::{Typed, Want};
 use super::layout::{Code, StmtItem, block, list, statement};
 use super::{Gen, names};
 
@@ -17,6 +18,51 @@ fn borrow_callback_stage(cb: &Expr) -> Stage {
 }
 
 impl<'a> Gen<'a> {
+    /// Evaluates a `Region`, `RegionParam`, or `AtOnce` wrapper while keeping
+    /// the inner expression's concrete Go representation (`GoType`).
+    pub(super) fn storage_scoped_typed(
+        &mut self,
+        storage: &StorageExpr,
+        want: Want<'_>,
+    ) -> Typed<'a> {
+        let a = self.a;
+        let args = &storage.operands;
+        if matches!(storage.op, StorageOp::Region { .. } | StorageOp::AtOnce)
+            && self.fiber.is_none()
+        {
+            let context = self.context();
+            let saved = (
+                self.fiber.replace("localFb"),
+                self.context.replace("localFb"),
+            );
+            let (stmts, value) = self.block(|g| g.eval(&args[0], want));
+            (self.fiber, self.context) = saved;
+            if let Some(gt) = &value.ty {
+                self.register_go_type(gt);
+            }
+            let go_ty = self.go_type_name(value.ty.as_ref());
+            let result = self.temp();
+            self.emit(docvec![a, "var ", result, " ", go_ty]);
+            self.emit_guard(result);
+            let body = [
+                StmtItem::from(statement(
+                    a,
+                    docvec![a, "localFb := flickrt.LocalStateContext(", context, ")"],
+                )),
+                StmtItem::Guard("localFb"),
+            ]
+            .into_iter()
+            .chain(stmts)
+            .chain([statement(a, docvec![a, result, " = ", value.code]).into()]);
+            self.emit(block(a, body));
+            return Typed {
+                code: self.code(result),
+                ty: value.ty,
+            };
+        }
+        self.eval(&args[0], want)
+    }
+
     /// The map is a private mutable handle rather than an immutable Flick record.
     /// No lock is required for operations confined to one execution owner.
     pub(super) fn storage(&mut self, storage: &StorageExpr, span: Span) -> Code<'a> {
@@ -101,7 +147,7 @@ impl<'a> Gen<'a> {
                 self.unit()
             }
             StorageOp::Borrow { .. } => {
-                let values = self.ordered(&[&args[0], &args[1]]);
+                let values = self.ordered_spilled(&[&args[0], &args[1]]);
                 let stage = borrow_callback_stage(&args[1]);
                 self.applied_exprs(values[1], &[super::apply::DynArg::Ready(values[0], stage)])
             }

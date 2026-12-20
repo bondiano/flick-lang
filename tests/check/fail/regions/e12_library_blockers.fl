@@ -17,7 +17,7 @@ service Greeter =
 report : Failure e ->{} Unit
 let report _ = ()
 
-touch : forall s. File s ->{} Unit
+touch : forall s. File s ->{IO} Unit
 let touch _ = ()
 
 greeter : Layer none none {Greeter}
@@ -64,7 +64,7 @@ let layer_run_defer () = scope {
 
 // --- 4. `Scope.run` RG4 blockers: `Outlives`, `Fiber.Provided`, nested outer acquisition ---
 
-scope_run_outlives : String ->{Files} Unit
+scope_run_outlives : String ->{Files, IO} Unit
 let scope_run_outlives path = scope outer {
   let f = Files.open_scoped path
   Scope.run (fun inner -> ignore (Fiber.spawn inner report (task { touch f })))

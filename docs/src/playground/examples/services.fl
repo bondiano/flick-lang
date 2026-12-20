@@ -5,7 +5,7 @@ import Host
 import Platform
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 welcome : String ->{Greeter} String
 let welcome name = "\{Greeter.greet name}!"

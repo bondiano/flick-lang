@@ -72,6 +72,7 @@ impl ErasedWitnesses {
                 param,
                 effects: None,
                 result,
+                ..
             } if matches!(param.as_ref(), fc::Type::Erased(_)) => {
                 let fc::Type::Erased(inner) = param.as_ref() else {
                     unreachable!();
@@ -117,6 +118,7 @@ impl ErasedWitnesses {
                 param,
                 effects: None,
                 result,
+                ..
             } if matches!(param.as_ref(), fc::Type::Erased(_)) => {
                 let fc::Type::Erased(inner) = param.as_ref() else {
                     unreachable!();
@@ -129,10 +131,12 @@ impl ErasedWitnesses {
                 self.strip_erased_spine(result, subst)
             }
             fc::Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
             } => fc::Type::Fun {
+                param_name: param_name.clone(),
                 param: param.clone(),
                 effects: effects.clone(),
                 result: Box::new(self.strip_erased_spine(result, subst)),

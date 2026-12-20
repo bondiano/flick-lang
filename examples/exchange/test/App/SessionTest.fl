@@ -25,7 +25,9 @@ let replayed n =
 /// A session of `n` commands from `traders`, as the tally and both sides
 /// of the book it ends with.
 session :
-  Int -> Int ->{Async, Host.Console; AppError} (Tally, List (Int, Int, Int), List (Int, Int, Int))
+  Int ->
+  Int ->{State, Async, Host.Console; AppError}
+  (Tally, List (Int, Int, Int), List (Int, Int, Int))
 let session n traders =
   let (tally, book) = Session.run { orders = n; traders } (fun _ _ -> ())
   (tally, Book.resting Buy book, Book.resting Sell book)

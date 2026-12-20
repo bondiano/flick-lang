@@ -34,11 +34,11 @@ let rec wait_ready window =
     Effect.sleep (Result.with_default Duration.zero (Duration.millis 4))
     wait_ready window
 
-raw_close : Window ->{} Unit
+raw_close : Window ->{IO} Unit
 foreign effect raw_close from "flick:vm/Window" "close"
 
 /// Opens a window on the device. Closing its scope also closes the window.
-open_window : Device^{s} -> Config ->{Async, Scope s; GraphicsError} Window^{s}
+open_window : Device^{s} -> Config ->{IO, Async, Scope s; GraphicsError} Window^{s}
 let open_window device config =
   let window = Resource.make (task { raw_open device config }) (fun w _ -> raw_close w)
   wait_ready window
@@ -52,13 +52,13 @@ finish : Frame^c -> Decision ->{; GraphicsError} Unit
 foreign effect finish from "flick:vm/Window" "finish"
   retention call
 
-abandon : Frame ->{} Unit
+abandon : Frame ->{IO} Unit
 foreign effect abandon from "flick:vm/Window" "abandon"
 
 /// Borrows one frame until draw returns Present or Discard. If draw fails or
 /// is interrupted, the scope releases the unfinished frame without showing it.
 with_frame :
-  Window^{s} -> (forall t. Frame^{t} ->{r; e} Decision)^c ->{Async | r; GraphicsError | e} Unit
+  Window^{s} -> (forall t. Frame^{t} ->{r; e} Decision)^c ->{IO, Async | r; GraphicsError | e} Unit
 let with_frame window draw = scope {
   let frame = Resource.make (task { acquire window }) (fun f _ -> abandon f)
   let decision = draw frame

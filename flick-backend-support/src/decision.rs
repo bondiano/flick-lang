@@ -198,10 +198,10 @@ static WILD: Pat = Pat::Wild;
 
 /// The patterns an arm has left to match at the places of the columns.
 #[derive(Clone)]
-struct Row<'p> {
-    pats: Vec<&'p Pat>,
-    arm: usize,
-    binds: Vec<(&'p str, Place)>,
+pub(super) struct Row<'p> {
+    pub(super) pats: Vec<&'p Pat>,
+    pub(super) arm: usize,
+    pub(super) binds: Vec<(&'p str, Place)>,
 }
 
 type ConstructorKey<'p> = (&'p str, &'p str, &'p str);
@@ -407,6 +407,12 @@ impl<'p> Builder<'p> {
                 loop {
                     match row.pats[col] {
                         Pat::Bind(name) => row.binds.push((name, cols[col])),
+                        Pat::As(inner, name) => {
+                            row.binds.push((name, cols[col]));
+                            row.pats[col] = inner;
+                            revealed = true;
+                            continue;
+                        }
                         Pat::Lit(Lit::Unit) => {}
                         // the value of the constructor is its field
                         Pat::Con(c, args) if c.rep == Rep::Unboxed => {
@@ -477,62 +483,8 @@ impl<'p> Builder<'p> {
     }
 }
 
-/// `items` with `count` of them from `at` replaced with `with`.
-fn spliced<T: Copy>(items: &[T], at: usize, count: usize, with: &[T]) -> Vec<T> {
-    let mut out = Vec::with_capacity(items.len() + with.len());
-    out.extend_from_slice(&items[..at]);
-    out.extend_from_slice(with);
-    out.extend_from_slice(&items[at + count..]);
-    out
-}
-
-/// `rows` with each or-pattern in column `col` an alternative per row, in
-/// order: the first that matches binds the names. `None` past `limit` rows:
-/// or-patterns in several fields multiply them.
-fn alternatives(rows: Vec<Row<'_>>, col: usize, limit: usize) -> Option<Vec<Row<'_>>> {
-    let mut out = Vec::with_capacity(rows.len());
-    for row in rows {
-        flatten(row, col, &mut out, limit)?;
-    }
-    Some(out)
-}
-
-fn flatten<'p>(row: Row<'p>, col: usize, out: &mut Vec<Row<'p>>, limit: usize) -> Option<()> {
-    let Pat::Or(alts) = row.pats[col] else {
-        out.push(row);
-        return (out.len() <= limit).then_some(());
-    };
-    for alt in alts {
-        let mut r = row.clone();
-        r.pats[col] = alt;
-        flatten(r, col, out, limit)?;
-    }
-    Some(())
-}
-
-/// `row` where the value at `col` passed `case`, whose parts are the
-/// `width` columns after it; `None` when the row cannot match there.
-fn specialize<'p>(row: &Row<'p>, col: usize, case: Test<'p>, width: usize) -> Option<Row<'p>> {
-    let head = row.pats[col];
-    let (taken, (items, rest)) = match test(head) {
-        Some(t) if same(t, case) => (true, parts(head)),
-        Some(t) if exclusive(case, t) => return None,
-        // a pattern accepting anything, or a test that may hold too, stays
-        _ => (false, (&[][..], None)),
-    };
-    let mut pats = Vec::with_capacity(row.pats.len() + width);
-    pats.extend_from_slice(&row.pats[..col]);
-    pats.push(if taken { &WILD } else { head });
-    pats.extend(items);
-    pats.extend(rest);
-    pats.resize(col + 1 + width, &WILD);
-    pats.extend_from_slice(&row.pats[col + 1..]);
-    Some(Row {
-        pats,
-        arm: row.arm,
-        binds: row.binds.clone(),
-    })
-}
+mod rows;
+use rows::{alternatives, specialize, spliced};
 mod tests_of;
 
 #[cfg(test)]

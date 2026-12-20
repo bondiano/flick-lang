@@ -277,6 +277,8 @@ const report = (cause: Cause.Cause<unknown>): CauseReport =>
 
 export const failureInspect = (failure: Failure): Effect.Effect<CauseReport> => Effect.sync(() => report(causeOf(failure)));
 export const rawCauseInspect = (raw: RawCause): Effect.Effect<CauseReport> => Effect.sync(() => report(causeOf(raw)));
+export const failureInspectPure = (failure: Failure): CauseReport => report(causeOf(failure));
+export const rawCauseInspectPure = (raw: RawCause): CauseReport => report(causeOf(raw));
 
 /** One line of a `CauseReport`: the reasons, with what can be said of each. */
 export const describeReport = (r: CauseReport): string =>

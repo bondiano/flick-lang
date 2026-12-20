@@ -98,6 +98,12 @@ impl Checker<'_> {
                                 ),
                                 Some((first_move, "cleanup registered here")),
                             ),
+                            MoveErrorReason::AsPatternAlias => (
+                                format!(
+                                    "cannot bind `{name}` of type `{shown}` inside an `as` pattern without `Dup`: the `as` alias also owns the whole value{suffix}"
+                                ),
+                                Some((first_move, "inner binder extracted here")),
+                            ),
                         };
                         let code = match reason {
                             MoveErrorReason::Borrowed => codes::T119,

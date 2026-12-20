@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T118"
-source_hash: "030e6c0245a46713"
+source_hash: "0bfb005744916657"
 ---
 
 Заём через функцию обратного вызова отдаёт запись `Owned` синхронному
@@ -17,7 +17,7 @@ module App.LeakedReader exposing (..)
 
 type alias Counter = { id : Int; mut count : Int }
 
-peek_later : Owned Counter ->{} Int
+peek_later : Owned Counter ->{State} Int
 let peek_later c =
   let read = borrow_owned c (fun loc -> fun () -> loc.count)
   ignore c
@@ -31,7 +31,7 @@ module App.ReadNow exposing (..)
 
 type alias Counter = { id : Int; mut count : Int }
 
-bump : Owned Counter ->{} Int
+bump : Owned Counter ->{State} Int
 let bump c =
   let n =
     borrow_owned c (fun loc ->

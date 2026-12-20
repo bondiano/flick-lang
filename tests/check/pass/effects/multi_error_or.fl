@@ -1,0 +1,107 @@
+// Multi-error or-patterns in `try ... with` and postfix `catch`.
+module App.MultiErrorOr exposing (..)
+
+type error NotFound = NotFound String
+
+type error Unauthorized = Unauthorized String
+
+type error Forbidden = Forbidden String
+
+type error Unprocessable = Unprocessable String
+
+type error Timeout = Timeout
+
+type error Flag = Flag Bool
+
+type error Tagged a = Tagged a
+
+type error Rejected a = Rejected a
+
+fail_three : Int ->{; NotFound, Unauthorized, Timeout} Int
+let fail_three n =
+  if n == 0 then
+    Fail.fail (NotFound "a")
+  else if n == 1 then
+    Fail.fail (Unauthorized "b")
+  else
+    Fail.fail Timeout
+
+fail_four : Int ->{; Unprocessable, Unauthorized, Forbidden, NotFound} String
+let fail_four n =
+  if n == 0 then
+    Fail.fail (Unprocessable "u")
+  else if n == 1 then
+    Fail.fail (Unauthorized "a")
+  else if n == 2 then
+    Fail.fail (Forbidden "f")
+  else
+    Fail.fail (NotFound "n")
+
+fail_flag_or_timeout : Bool ->{; Flag, Timeout} Int
+let fail_flag_or_timeout b = if b then Fail.fail (Flag b) else Fail.fail Timeout
+
+fail_param : Bool ->{; Tagged Int, Rejected Int} Int
+let fail_param b = if b then Fail.fail (Tagged 1) else Fail.fail (Rejected 2)
+
+// 1. Removes all three error labels in `try ... with` and `catch`.
+remove_three_try : Int -> Option Int
+let remove_three_try n =
+  try Some (fail_three n) with
+  | NotFound _ | Unauthorized _ | Timeout -> None
+
+remove_three_catch : Int -> Option Int
+let remove_three_catch n =
+  Some (fail_three n) catch
+  | NotFound _ | Unauthorized _ | Timeout -> None
+
+// 2. Shared payload binder across four distinct error types.
+shared_payload_try : Int -> Result String String
+let shared_payload_try n =
+  try Ok (fail_four n) with
+  | Unprocessable p | Unauthorized p | Forbidden p | NotFound p -> Err p
+
+shared_payload_catch : Int -> Result String String
+let shared_payload_catch n =
+  Ok (fail_four n) catch
+  | Unprocessable p | Unauthorized p | Forbidden p | NotFound p -> Err p
+
+// 3. Mixing shorthand and `Fail.fail` forms in `try ... with`.
+mixed_fail_form : Int -> String
+let mixed_fail_form n =
+  try fail_four n with
+  | Unprocessable p | Fail.fail (Unauthorized p) | Forbidden p | Fail.fail (NotFound p) -> p
+
+outer_fail_or : Int -> String
+let outer_fail_or n =
+  try fail_four n with
+  | Fail.fail (Unprocessable p | Unauthorized p | Forbidden p | NotFound p) -> p
+
+// 4. Exhaustive payload split on one error alongside another error in the same arm.
+exhaustive_split_in_arm : Bool -> Int
+let exhaustive_split_in_arm b =
+  try fail_flag_or_timeout b with
+  | Flag true | Flag false | Timeout -> 0
+
+// 5. Partial match on one alternative removes only the fully covered error.
+partial_keeps_flag_only : Bool ->{; Flag} Int
+let partial_keeps_flag_only b =
+  fail_flag_or_timeout b catch
+  | Flag true | Timeout -> 0
+
+// 6. Guarded multi-error arm keeps all matched errors in the residual row.
+guarded_keeps_all : Int ->{; NotFound, Unauthorized, Timeout} Int
+let guarded_keeps_all n =
+  fail_three n catch
+  | NotFound _ | Unauthorized _ | Timeout when n > 0 -> 0
+
+// 7. Open row tail stays open while handled labels are subtracted.
+open_tail : (Unit ->{r; NotFound, Unauthorized, Timeout | e} Int) ->{r; Timeout | e} Int
+let open_tail run =
+  run () catch
+  | NotFound _ | Unauthorized _ -> 0
+
+// 8. Parameterized error types with unified shared payload.
+parameterized_shared : Bool -> Int
+let parameterized_shared b =
+  fail_param b catch
+  | Tagged x | Rejected x -> x

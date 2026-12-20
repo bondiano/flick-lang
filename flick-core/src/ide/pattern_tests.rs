@@ -261,3 +261,102 @@ let labels r =
         "expected fold ({catch_start}, {catch_end}) in {folds:?}"
     );
 }
+
+#[test]
+fn multi_error_or_pattern_hover_completion_and_catch_try_refactors() {
+    let f = fixture_of(&[
+        (
+            "src/App/MultiOr.fl",
+            "module App.MultiOr exposing (..)
+
+type error NotFound = NotFound String
+
+type error Forbidden = Forbidden String
+
+type error Timeout = Timeout
+
+load : Int ->{; NotFound, Forbidden, Timeout} String
+let load n =
+  if n == 0 then Fail.fail (NotFound \"a\")
+  else if n == 1 then Fail.fail (Forbidden \"b\")
+  else Fail.fail Timeout
+
+from_catch : Int ->{} String
+let from_catch n =
+  load n catch
+  | NotFound msg | Forbidden msg -> msg
+  | Timeout -> \"timeout\"
+
+from_try : Int ->{} String
+let from_try n =
+  try load n with
+  | NotFound msg | Forbidden msg -> msg
+  | Timeout -> \"timeout\"
+",
+        ),
+        (
+            "src/App/MultiOrComplete.fl",
+            concat!(
+                "module App.MultiOrComplete exposing (..)\n\n",
+                "import App.MultiOr exposing (NotFound(..), Forbidden(..), Timeout(..), load)\n\n",
+                "completing : Int ->{; NotFound, Forbidden, Timeout} String\n",
+                "let completing n =\n",
+                "  load n catch\n",
+                "  | NotFound _ | \n",
+            ),
+        ),
+    ]);
+    let ide = f.ide();
+    let file = f.file("App.MultiOr");
+
+    // Hover on both error constructors and both shared binders.
+    let nf_ctor = f.at("App.MultiOr", "NotFound msg |", 0);
+    let (h, _) = ide.hover(file, nf_ctor + 1).expect("NotFound hover");
+    assert!(h.contains("NotFound : String -> NotFound"), "{h}");
+
+    let fb_ctor = f.at("App.MultiOr", "Forbidden msg ->", 0);
+    let (h, _) = ide.hover(file, fb_ctor + 1).expect("Forbidden hover");
+    assert!(h.contains("Forbidden : String -> Forbidden"), "{h}");
+
+    let msg_first = f.at("App.MultiOr", "msg | Forbidden", 0);
+    let (h, _) = ide.hover(file, msg_first + 1).expect("first binder hover");
+    assert!(h.contains("msg : String"), "{h}");
+
+    let msg_second = f.at("App.MultiOr", "msg -> msg", 0);
+    let (h, _) = ide
+        .hover(file, msg_second + 1)
+        .expect("second binder hover");
+    assert!(h.contains("msg : String"), "{h}");
+
+    // Completion after `| NotFound _ | ` offers the error constructors in scope.
+    let comp_file = f.file("App.MultiOrComplete");
+    let after_pipe = f.at("App.MultiOrComplete", "| NotFound _ | ", 0)
+        + u32::try_from("| NotFound _ | ".len()).expect("small");
+    let items = ide.complete(comp_file, after_pipe, false);
+    assert!(
+        items.iter().any(|c| c.label == "Forbidden") && items.iter().any(|c| c.label == "Timeout"),
+        "expected error constructors in completion: {:?}",
+        items.iter().map(|c| &c.label).collect::<Vec<_>>()
+    );
+
+    // Refactor actions: `catch` <-> `try ... with` work on multi-error or-patterns.
+    let catch_kw = f.at("App.MultiOr", "catch\n  | NotFound msg", 0);
+    let actions = ide.actions(file, catch_kw + 1, catch_kw + 1);
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.title == "rewrite `catch` as `try … with`"),
+        "expected catch->try action in {:?}",
+        actions.iter().map(|a| &a.title).collect::<Vec<_>>()
+    );
+
+    let try_kw = f.at("App.MultiOr", "try load n with", 0);
+    let actions = ide.actions(file, try_kw + 1, try_kw + 1);
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.title == "rewrite `try … with` as `catch`"),
+        "expected try->catch action in {:?}",
+        actions.iter().map(|a| &a.title).collect::<Vec<_>>()
+    );
+}

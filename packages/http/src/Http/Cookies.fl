@@ -117,8 +117,8 @@ foreign pure get from "flick:http/Cookies" "get"
   arity 1
 
 /// The value of the cookie of the name.
-get_value : String -> Cookies ->{} Option (Redacted String)
-foreign get_value from "flick:http/Cookies" "flickGetValue"
+get_value : String -> Cookies -> Option (Redacted String)
+foreign pure get_value from "flick:http/Cookies" "flickGetValue"
   arity 2
 
 /// Sets a cookie: `set name value attributes cookies`.
@@ -148,8 +148,8 @@ foreign pure to_cookie_header from "flick:http/Cookies" "toCookieHeader"
   arity 1
 
 /// Each cookie's name and value.
-to_record : Cookies ->{} List (String, Redacted String)
-foreign to_record from "flick:http/Cookies" "flickToRecord"
+to_record : Cookies -> List (String, Redacted String)
+foreign pure to_record from "flick:http/Cookies" "flickToRecord"
 
 /// The `Set-Cookie` header values of the cookies.
 to_set_cookie_headers : Cookies -> List String
@@ -157,16 +157,16 @@ foreign pure to_set_cookie_headers from "flick:http/Cookies" "toSetCookieHeaders
   arity 1
 
 /// The names and values of a `Cookie` header.
-parse_header : String ->{} List (String, Redacted String)
-foreign parse_header from "flick:http/Cookies" "flickParseHeader"
+parse_header : String -> List (String, Redacted String)
+foreign pure parse_header from "flick:http/Cookies" "flickParseHeader"
 
 /// The cookie's name.
 name : Cookie -> String
 foreign pure name from "flick:http/Cookies" "flickName"
 
 /// The cookie's value.
-value : Cookie ->{} Redacted String
-foreign value from "flick:http/Cookies" "flickValue"
+value : Cookie -> Redacted String
+foreign pure value from "flick:http/Cookies" "flickValue"
 
 /// Formats a cookie with its name and attributes visible and its value
 /// masked.

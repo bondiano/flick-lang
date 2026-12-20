@@ -17,7 +17,7 @@ module Child exposing (Tag(..), describe, Greeter, speak) =
       | Tag n -> show n
 
   service Greeter =
-    greet : String ->{} String
+    greet : String -> String
 
   speak : String ->{Greeter} String
   let speak name = Greeter.greet name ++ " " ++ decorated (Tag 42)

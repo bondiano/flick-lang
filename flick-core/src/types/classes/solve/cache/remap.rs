@@ -99,6 +99,7 @@ fn remap_effects(e: &Effects, skolems: &mut Vec<u32>, budget: &mut usize) -> Opt
         sync: e.sync,
         direct: e.direct,
         provides,
+        widened_from_pure: e.widened_from_pure,
         written: e.written.clone(),
     })
 }
@@ -118,6 +119,7 @@ pub(super) fn remap_skolems(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usiz
             arg: remap_boxed(arg, skolems, budget)?,
         }),
         Type::Fun {
+            param_name,
             param,
             effects,
             result,
@@ -129,6 +131,7 @@ pub(super) fn remap_skolems(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usiz
             };
             let result = remap_boxed(result, skolems, budget)?;
             Some(Type::Fun {
+                param_name: param_name.clone(),
                 param,
                 effects,
                 result,

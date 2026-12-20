@@ -4,12 +4,12 @@ module App.StageQualifier exposing (..)
 
 type Handle (s : Region) = Handle
 
-use_it : Handle s ->{} Unit
+use_it : Handle s ->{IO} Unit
 let use_it _ = ()
 
-local : Handle s ->{} Unit
+local : Handle s ->{IO} Unit
 let local h =
-  wrap : forall a. a -> (Unit ->{} Unit)
+  wrap : forall a. a -> (Unit ->{IO} Unit)
   let wrap _ = fun () -> use_it h
   (wrap 1) ()
-//~ FLICK-G002 @13:26-13:34 this uses `s`, which the expected type `Unit ->{} Unit` does not keep live
+//~ FLICK-G002 @13:26-13:34 this uses `s`, which the expected type `Unit ->{IO} Unit` does not keep live

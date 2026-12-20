@@ -216,7 +216,7 @@ def stepInstr (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BIns
   | .unboxBorrow dst obj => stepOp bp.shell s f rest dst (.unboxBorrow obj)
   | .unboxConsume dst obj => stepOp bp.shell s f rest dst (.unboxConsume obj)
   | .project dst obj field => stepOp bp.shell s f rest dst (.project obj field .cell)
-  | .record dst fields => stepOp bp.shell s f rest dst (.record fields .cell)
+  | .record dst fields rep => stepOp bp.shell s f rest dst (.record fields rep)
   | .field _ dst obj label => stepOp bp.shell s f rest dst (.field obj label)
   | .fieldSlot dst obj label slot => stepOp bp.shell s f rest dst (.fieldSlot obj label slot)
   | .update dst obj fields => stepOp bp.shell s f rest dst (.update obj fields)

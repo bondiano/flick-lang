@@ -96,7 +96,7 @@ let sum_until_neg xs =
   total
 
 /// `try` / `Fail.fail`: initializer failure propagates and does NOT run fallback.
-init_fails : Bool ->{} String
+init_fails : Bool -> String
 let init_fails should_fail =
   let mut fb_ran = false
   let res =
@@ -112,10 +112,10 @@ let init_fails should_fail =
   "\{res}:fb=\{fb_ran}"
 
 /// `scope` finalizer runs on early `let-else` fallback.
-log : String -> Eff none none Unit
+log : String -> Eff {IO} none Unit
 let log line = task { Host.raw_stdout_line line }
 
-scoped_fallback : Option String ->{} String
+scoped_fallback : Option String ->{IO} String
 let scoped_fallback opt = scope {
   Scope.add_finalizer (log "scope:closed")
   let Some label = opt else "scope:fb"
@@ -133,7 +133,7 @@ let show_head xs =
   let [Showable x, ..._] = xs else "empty"
   show x
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () =
   let pairs = [
     (Some "ada", Some 36),

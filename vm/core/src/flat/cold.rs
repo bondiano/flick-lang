@@ -285,6 +285,8 @@ pub enum ColdObject {
         shape: super::ShapeId,
         fields: Vec<FlatVal>,
     },
+    /// A plain-data `@c "struct"` tagged object or record in C layout.
+    CStruct(Box<super::c_struct::CStructData>),
     LargeClosure {
         execution: usize,
         code: CodeId,
@@ -322,6 +324,7 @@ impl ColdObject {
             | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. } => 24 + fields.len() * 8,
+            Self::CStruct(data) => 48 + data.bytes.len() * 8 + data.boxed.len() * 8,
             // A budgeted arena's slot table never grows past what was reserved.
             Self::Arena {
                 contents,
@@ -355,6 +358,7 @@ impl ColdObject {
             | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. } => out.extend(fields.iter().copied()),
+            Self::CStruct(data) => out.extend(data.boxed.iter().copied().filter(|v| v.is_ptr())),
             Self::Cell { contents, .. } => out.extend(contents.iter().copied()),
             Self::Arena { contents, .. } => out.extend(contents.iter().copied()),
             Self::Lazy {

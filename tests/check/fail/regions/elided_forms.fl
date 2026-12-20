@@ -8,37 +8,37 @@ import Resource
 
 type Raw
 
-make_conn : String ->{} Raw
+make_conn : String ->{IO} Raw
 foreign effect make_conn from "./conn.js" "make"
 
-close_conn : Raw^c ->{} Unit
+close_conn : Raw^c ->{IO} Unit
 foreign effect close_conn from "./conn.js" "close"
   retention call
 
-ping : Raw^c ->{} String
+ping : Raw^c ->{IO} String
 foreign effect ping from "./conn.js" "ping"
   retention call
 
-elided : String ->{Scope s} (Unit ->{} String)^{s}
+elided : String ->{Scope s, IO} (Unit ->{IO} String)^{s}
 let elided name =
   let c = Resource.acquire_release (task { make_conn name }) close_conn
   fun () -> ping c
 
-written : forall s. String ->{Scope s} (Unit ->{} String)^{s}
+written : forall s. String ->{Scope s, IO} (Unit ->{IO} String)^{s}
 let written name = elided name
 
-leaked_elided : Unit ->{} (Unit ->{} String)
+leaked_elided : Unit ->{IO} (Unit ->{IO} String)
 let leaked_elided () = scope { elided "a" }
 //                             ^^^^^^^^^^ FLICK-G002 this uses region `s`
 
-leaked_written : Unit ->{} (Unit ->{} String)
+leaked_written : Unit ->{IO} (Unit ->{IO} String)
 let leaked_written () = scope { written "a" }
 //                              ^^^^^^^^^^^ FLICK-G002 this uses region `s`
 
-leaked_local : Unit ->{} (Unit ->{} String)
+leaked_local : Unit ->{IO} (Unit ->{IO} String)
 let leaked_local () = scope s {
-  local : Unit ->{} String
+  local : Unit ->{IO} String
   let local = elided "b"
-//            ^^^^^^^^^^ FLICK-G002 this uses region `s`
   local
+//^^^^^ FLICK-G002 this uses region `s`
 }

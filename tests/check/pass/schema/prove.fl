@@ -71,14 +71,14 @@ let as_title_later name =
 
 refined type Positive = Int where fun n -> n > 0
 
-take_flag : Ref Bool ->{} Bool
+take_flag : Ref Bool ->{State} Bool
 let take_flag flag =
   let previous = Ref.get flag
   Ref.set flag (not previous)
   previous
 
 // binding the result of an effectful predicate once keeps it as a reusable Boolean fact
-bound_flag : Ref Bool -> Int ->{} Option Positive
+bound_flag : Ref Bool -> Int ->{State} Option Positive
 let bound_flag flag n =
   let b = take_flag flag
   if b then
@@ -90,7 +90,7 @@ is_even : Int -> Bool
 let is_even n = n % 2 == 0
 
 // repeated calls to a pure predicate remain reusable even inside a runtime function
-pure_predicate : Int ->{} Option Positive
+pure_predicate : Int -> Option Positive
 let pure_predicate n =
   if is_even n then
     if not (is_even n) || n > 0 then Some (Positive.prove n) else None

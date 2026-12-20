@@ -378,7 +378,7 @@ fn a_callback_names_foreign_param_return_error_and_impl_types() {
     );
 }
 
-/// Even without an assumed-pure callback, a T003 mismatch involving a
+/// Even without an assumed-pure callback, a row mismatch involving a
 /// foreign service row names the service as this module can name it.
 #[test]
 fn t003_message_qualifies_foreign_service_in_annotated_pure_mismatch() {
@@ -389,9 +389,15 @@ fn t003_message_qualifies_foreign_service_in_annotated_pure_mismatch() {
         let pure_only f = f ()\n\n\
         main : Unit ->{Host.Console} Unit\n\
         let main () = pure_only say\n";
+    let diags = check(text);
+    let e002: Vec<&str> = diags
+        .iter()
+        .filter(|d| d.code == codes::E002)
+        .map(|d| d.message.as_str())
+        .collect();
     assert_eq!(
-        t003_message(text),
-        "expected `Unit -> Unit`, found `Unit ->{Host.Console} Unit`"
+        e002,
+        vec!["the expected type `Unit -> Unit` does not allow service `Console`, which this needs"]
     );
 
     // An omitted foreign service (`-Host.Console`) in a row also keeps its qualifier.
@@ -400,7 +406,7 @@ fn t003_message_qualifies_foreign_service_in_annotated_pure_mismatch() {
         let need_without _ = ()\n\n\
         say : Unit ->{Host.Console} Unit\n\
         let say () = Platform.stdout_line \"hi\"\n\n\
-        main : Unit ->{} Unit\n\
+        main : Unit ->{Alloc} Unit\n\
         let main () = need_without (Ref.make say)\n";
     assert_eq!(
         t003_message(without),

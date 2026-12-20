@@ -154,7 +154,7 @@ fn let_rest(p: &mut Parser, m: super::Marker, assert: bool, method: bool) {
         p.error_expected("a name after `let rec`");
         p.bump();
     }
-    if p.at(K::Ident) || (method && p.at(K::AwaitKw)) {
+    if (p.at(K::Ident) && p.nth(1) != K::AsKw) || (method && p.at(K::AwaitKw)) {
         let name = p.start();
         p.bump_as(K::Ident);
         p.complete(name, K::VarPat);
@@ -166,7 +166,7 @@ fn let_rest(p: &mut Parser, m: super::Marker, assert: bool, method: bool) {
             p.complete(params, K::Params);
         }
     } else {
-        pattern::pattern(p);
+        pattern::as_pattern(p);
     }
     if p.at(K::WhenKw) {
         let when = p.raw();

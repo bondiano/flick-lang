@@ -162,14 +162,14 @@ fn a_binding_of_another_type_is_refused_naming_it() {
     let bindings = app.join("plugin/flick/VmFixture.fl");
     let text = fs::read_to_string(&bindings).expect("bindings");
     let text = text.replace(
-        "host_count : Unit ->{} Int\n",
-        "host_count : Unit ->{} Int64\n",
+        "host_count : Unit ->{IO} Int\n",
+        "host_count : Unit ->{IO} Int64\n",
     );
     fs::write(&bindings, text).expect("bindings");
     refused(
         &run(&app, VM_TIERS[1], &[]),
         "package `vm-fixture`: VM plugin `vm_fixture`: binding `VmFixture.host_count` has type \
-         `Unit ->{} Int64`, but the plugin declares `Unit -> Int`",
+         `Unit ->{IO} Int64`, but the plugin declares `Unit -> Int`",
     );
 }
 

@@ -15,7 +15,7 @@ let note label value =
   Platform.stdout_line label
   value
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   let original = { value = 1; kept = true }
   let changed = { ...original; value = "changed"; added = "added" }

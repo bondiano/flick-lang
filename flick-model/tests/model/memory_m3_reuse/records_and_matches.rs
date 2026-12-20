@@ -12,19 +12,19 @@ import Platform
 
 type alias Point = { x : Int; y : Int }
 
-step_update : Int -> Point ->{} Point
+step_update : Int -> Point -> Point
 let rec step_update n p =
   if n <= 0 then p
   else step_update (n - 1) { ...p; x = p.x + 1; y = p.y + 2 }
 
-step_rebuild_pat : Int -> Point ->{} Point
+step_rebuild_pat : Int -> Point -> Point
 let rec step_rebuild_pat n p =
   if n <= 0 then p
   else
     let { x; y } = p
     step_rebuild_pat (n - 1) { x = x + 1; y = y + 3 }
 
-step_rebuild_match : Int -> Point ->{} Point
+step_rebuild_match : Int -> Point -> Point
 let rec step_rebuild_match n p =
   if n <= 0 then p
   else
@@ -33,23 +33,29 @@ let rec step_rebuild_match n p =
 
 // Keep the input width open so the VM checks the three-to-two-field
 // mismatch at runtime. Perceus rules out a known mismatch statically.
-drop_z : forall r. { x : Int; y : Int; z : Int | r } ->{} Point
+drop_z : forall r. { x : Int; y : Int; z : Int | r } -> Point
 let drop_z p =
   let { x; y; z } = p
   { x = x + z; y = y }
 
-main : Unit ->{Host.Console} Unit
+drop_z_dyn : forall r. Int -> { x : Int; y : Int; z : Int | r } -> Point
+let rec drop_z_dyn k p =
+  if k <= 0 then drop_z p else drop_z_dyn (k - 1) p
+
+main : Unit ->{State, Host.Console} Unit
 let main () =
-  let p1 = step_update 15 { x = 0; y = 0 }
+  let z = Ref.get (Ref.make 0)
+  let n = 15 + z
+  let p1 = step_update n { x = 0; y = 0 }
   Platform.stdout_line ("upd=" ++ show p1.x ++ "," ++ show p1.y)
 
-  let p2 = step_rebuild_pat 15 { x = 0; y = 0 }
+  let p2 = step_rebuild_pat n { x = 0; y = 0 }
   Platform.stdout_line ("pat=" ++ show p2.x ++ "," ++ show p2.y)
 
-  let p3 = step_rebuild_match 15 { x = 0; y = 0 }
+  let p3 = step_rebuild_match n { x = 0; y = 0 }
   Platform.stdout_line ("mat=" ++ show p3.x ++ "," ++ show p3.y)
 
-  let orig = { x = 10; y = 20 }
+  let orig = { x = 10 + z; y = 20 + z }
   let updated_shared = { ...orig; x = 99 }
   let rebuilt_shared =
     match orig with
@@ -73,7 +79,7 @@ let main () =
   Platform.stdout_line ("ref=" ++ show from_ref_after.x ++ "," ++ show from_ref_after.y ++ "/" ++ show mod_ref.x ++ "," ++ show mod_ref.y)
   Platform.stdout_line ("arena=" ++ arena_out)
 
-  let p2d = drop_z { x = 4; y = 5; z = 6 }
+  let p2d = drop_z_dyn z { x = 4 + z; y = 5 + z; z = 6 + z }
   Platform.stdout_line ("dropz=" ++ show p2d.x ++ "," ++ show p2d.y)
 "#;
 
@@ -132,7 +138,7 @@ type Boxed = Box Int | EmptyBox
 type PairBox = PairBox Boxed Boxed | EmptyPair
 type Item = Keep Int | Drop Int | Tag Int
 
-classify : Int -> Item ->{} Item
+classify : Int -> Item -> Item
 let classify z item =
   match item with
   | Keep x -> Keep (x * 2)
@@ -140,21 +146,21 @@ let classify z item =
   | Tag x when x > 10 -> Keep x
   | _ -> Tag (99 + z)
 
-run_classify : Int -> Int -> Item ->{} Item
+run_classify : Int -> Int -> Item -> Item
 let rec run_classify n z item =
   if n <= 0 then item else run_classify (n - 1) z (classify z item)
 
-bump_pair : PairBox ->{} PairBox
+bump_pair : PairBox -> PairBox
 let bump_pair p =
   match p with
   | PairBox (Box a) (Box b) -> PairBox (Box (a + 1)) (Box (b + 2))
   | _ -> EmptyPair
 
-run_bump : Int -> PairBox ->{} PairBox
+run_bump : Int -> PairBox -> PairBox
 let rec run_bump n p =
   if n <= 0 then p else run_bump (n - 1) (bump_pair p)
 
-duplicate_with_alias : Boxed ->{} (Boxed, Boxed)
+duplicate_with_alias : Boxed -> (Boxed, Boxed)
 let duplicate_with_alias b =
   match b with
   | whole ->
@@ -162,14 +168,18 @@ let duplicate_with_alias b =
       | Box n -> (whole, Box (n + 100))
       | EmptyBox -> (whole, EmptyBox)
 
-show_item : Item ->{} String
+run_dup : Int -> Boxed -> (Boxed, Boxed)
+let rec run_dup n b =
+  if n <= 0 then duplicate_with_alias b else run_dup (n - 1) b
+
+show_item : Item -> String
 let show_item it =
   match it with
   | Keep x -> "Keep(" ++ show x ++ ")"
   | Drop x -> "Drop(" ++ show x ++ ")"
   | Tag x -> "Tag(" ++ show x ++ ")"
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let z = Ref.get (Ref.make 0)
   let a = run_classify (1 + z) z (Keep (5 + z))
@@ -188,7 +198,7 @@ let main () =
   | PairBox (Box x) (Box y) -> Platform.stdout_line ("pair=" ++ show x ++ "," ++ show y)
   | _ -> Platform.stdout_line "pair=empty"
 
-  let (orig_b, bumped_b) = duplicate_with_alias (Box (7 + z))
+  let (orig_b, bumped_b) = run_dup z (Box (7 + z))
   match (orig_b, bumped_b) with
   | (Box o, Box u) -> Platform.stdout_line ("alias=" ++ show o ++ "," ++ show u)
   | _ -> Platform.stdout_line "alias=empty"

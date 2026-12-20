@@ -135,10 +135,10 @@ find_name : UserId ->{Async} Option String
 foreign find_name from "./directory.mjs" "findName"
   nullable
 
-console_log : String ->{} Unit
+console_log : String ->{IO} Unit
 foreign console_log from global "console.log"
 
-load_view_direct : UserId ->{Async; NotFound} UserView
+load_view_direct : UserId ->{IO, Async; NotFound} UserView
 let load_view_direct id =
   let user =
     match find_name id with
@@ -335,7 +335,7 @@ find_name : UserId ->{Async} Option String
 foreign find_name from "./directory.mjs" "findName"
   nullable
 
-console_log : String ->{} Unit
+console_log : String ->{IO} Unit
 foreign console_log from global "console.log"
 
 users_live : Layer none none {Users}
@@ -347,7 +347,7 @@ let users_live =
       | None -> Fail.fail (NotFound id);
   }
 
-log_live : Layer none none {Log}
+log_live : Layer {IO} none {Log}
 let log_live = Layer.succeed Log { info = (console_log "[log] \{_}") }
 ```
 
@@ -495,7 +495,7 @@ user-facing response:
 # foreign find_name from "./directory.mjs" "findName"
 #   nullable
 #
-# console_log : String ->{} Unit
+# console_log : String ->{IO} Unit
 # foreign console_log from global "console.log"
 #
 # users_live : Layer none none {Users}
@@ -507,7 +507,7 @@ user-facing response:
 #       | None -> Fail.fail (NotFound id);
 #   }
 #
-# log_live : Layer none none {Log}
+# log_live : Layer {IO} none {Log}
 # let log_live = Layer.succeed Log { info = (console_log "[log] \{_}") }
 #
 describe : String ->{Async, Users, Log} String
@@ -526,7 +526,7 @@ let program () =
   Platform.stdout_line both
   Platform.stdout_line (describe "u3")
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () = provide Layer.merge users_live log_live { program () }
 ```
 
@@ -601,7 +601,7 @@ let users_test =
       | None -> Fail.fail (NotFound id);
   }
 
-log_test : Ref (List String) -> Layer none none {Log}
+log_test : Ref (List String) -> Layer {State} none {Log}
 let log_test lines =
   Layer.succeed Log { info = fun line -> Ref.update lines (List.append _ [line]) }
 ```
@@ -680,7 +680,7 @@ The example then exports these three tests:
 #       | None -> Fail.fail (NotFound id);
 #   }
 #
-# log_test : Ref (List String) -> Layer none none {Log}
+# log_test : Ref (List String) -> Layer {State} none {Log}
 # let log_test lines =
 #   Layer.succeed Log { info = fun line -> Ref.update lines (List.append _ [line]) }
 #

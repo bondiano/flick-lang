@@ -50,7 +50,7 @@ service Clock =
 //~ FLICK-T113 @47:1-47:8 `@inline` belongs before a Flick function with a body, not a service
 
 @inline
-now_ms : Unit ->{} Float
+now_ms : Unit ->{IO} Float
 foreign now_ms from "./clock.js" "now"
 //~ FLICK-T113 @52:1-52:8 `@inline` belongs before a Flick function with a body, not a `foreign` declaration
 

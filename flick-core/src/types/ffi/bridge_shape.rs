@@ -92,6 +92,7 @@ impl Checker<'_> {
             param,
             effects,
             result,
+            ..
         } = self.whnf_captured(&rest).0
         {
             args.push(self.shape(&param, depth + 1));

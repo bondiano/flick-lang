@@ -144,6 +144,7 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
             string,
             some_pc,
             none_pc,
+            ..
         } => {
             let d = dst.map_or_else(|| "none".to_owned(), |r| format!("(some {r})"));
             format!(".{ctor} {d} {index} {string} {some_pc} {none_pc}")

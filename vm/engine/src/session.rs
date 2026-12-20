@@ -164,6 +164,7 @@ pub fn prepare_session_with_opts(
         scalar_try_callees: BTreeMap::new(),
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
+        c_structs: program.c_structs.clone(),
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     apply_prepare_opts(&mut prepared, opts, true);
@@ -281,6 +282,7 @@ pub fn extend_prepared(
         scalar_try_callees: prepared.scalar_try_callees.clone(),
         pure_unit_arms: prepared.pure_unit_arms.clone(),
         binary_closures: prepared.binary_closures.clone(),
+        c_structs: program.c_structs.clone(),
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     if let Err(err) = verify_bytecode(&candidate) {

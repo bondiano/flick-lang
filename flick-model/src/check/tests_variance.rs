@@ -30,7 +30,7 @@ fn unit_fn(s: Stage) -> Type {
 }
 
 fn rt() -> Stage {
-    Stage::Runtime(Row::none(), Row::none())
+    Stage::Runtime(Row::io(), Row::none())
 }
 
 fn record(t: Type) -> Type {

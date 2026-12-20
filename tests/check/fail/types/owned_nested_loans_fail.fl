@@ -5,9 +5,8 @@
 module OwnedNestedLoansFail exposing (..)
 
 type alias Counter = { id : Int; mut count : Int }
-type alias Holder = { tag : Int; inner : Owned Counter }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter n = { id = n; count = 0 }
 
 take : Owned Counter -> Int
@@ -20,7 +19,7 @@ let bump_local loc =
   loc.count = loc.count + 1
   loc.count
 
-relend_outer : Unit ->{} Int
+relend_outer : Unit ->{State} Int
 let relend_outer () =
   let c = make_counter 1
   borrow_owned c (fun lo ->
@@ -30,9 +29,9 @@ let relend_outer () =
       again.count
     )
   )
-//~ FLICK-T119 @28:18-28:19 is lent to a callback
+//~ FLICK-T119 @27:18-27:19 is lent to a callback
 
-exclusive_in_read : Unit ->{} Int
+exclusive_in_read : Unit ->{State} Int
 let exclusive_in_read () =
   let c = make_counter 1
   let d = make_counter 2
@@ -47,9 +46,9 @@ let exclusive_in_read () =
   ignore d
   ignore c
   n
-//~ FLICK-T119 @42:7-42:21 cannot start inside the callback of a shared loan
+//~ FLICK-T119 @41:7-41:21 cannot start inside the callback of a shared loan
 
-inner_view_out : Unit ->{} Int
+inner_view_out : Unit ->{State} Int
 let inner_view_out () =
   let c = make_counter 1
   let d = make_counter 2
@@ -62,9 +61,9 @@ let inner_view_out () =
   ignore c
   ignore d
   n
-//~ FLICK-T118 @58:46-58:64 cannot outlive the callback it is lent to
+//~ FLICK-T118 @57:46-57:64 cannot outlive the callback it is lent to
 
-outer_view_through_inner : Unit ->{} (Unit -> Int)
+outer_view_through_inner : Unit ->{State} (Unit -> Int)
 let outer_view_through_inner () =
   let c = make_counter 1
   let d = make_counter 2
@@ -78,9 +77,9 @@ let outer_view_through_inner () =
   ignore c
   ignore d
   read
-//~ FLICK-T118 @73:7-76:8 cannot outlive the callback it is lent to
+//~ FLICK-T118 @72:7-75:8 cannot outlive the callback it is lent to
 
-relend_middle : Unit ->{} Int
+relend_middle : Unit ->{State} Int
 let relend_middle () =
   let c = make_counter 1
   let d = make_counter 2
@@ -97,9 +96,9 @@ let relend_middle () =
   ignore c
   ignore d
   n
-//~ FLICK-T119 @91:22-91:23 is lent to a callback
+//~ FLICK-T119 @90:22-90:23 is lent to a callback
 
-use_two_down : Unit ->{} Int
+use_two_down : Unit ->{State} Int
 let use_two_down () =
   let c = make_counter 1
   let d = make_counter 2
@@ -112,20 +111,9 @@ let use_two_down () =
     )
   ignore d
   n
-//~ FLICK-T119 @110:14-110:15 is lent to a callback
+//~ FLICK-T119 @109:14-109:15 is lent to a callback
 
-through_view : Owned Holder ->{} Int
-let through_view h =
-  borrow_owned h (fun lo ->
-    borrow_owned lo.inner (fun li ->
-      li.count = 1
-      li.count
-    )
-  )
-//~ FLICK-G001 @120:18-120:26 holds no captures
-//~ FLICK-T109 @120:21-120:26 cannot read non-duplicable field `inner`
-
-writes_around : Unit ->{} Int
+writes_around : Unit ->{State} Int
 let writes_around () =
   let c = make_counter 1
   let d = make_counter 2
@@ -139,9 +127,9 @@ let writes_around () =
   ignore c
   ignore d
   n
-//~ FLICK-T119 @135:9-135:23 may read the views around it, but not change them
+//~ FLICK-T119 @123:9-123:23 may read the views around it, but not change them
 
-calls_around : Unit ->{} Int
+calls_around : Unit ->{State} Int
 let calls_around () =
   let c = make_counter 1
   let d = make_counter 2
@@ -149,9 +137,9 @@ let calls_around () =
   ignore c
   ignore d
   n
-//~ FLICK-T119 @148:51-148:63 may read the views around it, but not change them
+//~ FLICK-T119 @136:51-136:63 may read the views around it, but not change them
 
-loan_in_block : Unit ->{} Int
+loan_in_block : Unit ->{State} Int
 let loan_in_block () =
   let c = make_counter 1
   let d = make_counter 2
@@ -164,9 +152,9 @@ let loan_in_block () =
   ignore c
   ignore d
   n
-//~ FLICK-E001 @161:9-161:40 this is a runtime call
+//~ FLICK-E002 @149:9-149:40 does not allow service `State`
 
-read_in_block : Unit ->{} Int
+read_in_block : Unit ->{State} Int
 let read_in_block () =
   let c = make_counter 1
   let d = make_counter 2
@@ -179,9 +167,9 @@ let read_in_block () =
   ignore c
   ignore d
   n
-//~ FLICK-E001 @176:24-176:31 requires local state
+//~ FLICK-E001 @164:24-164:31 requires local state
 
-exclusive_in_shared_block : Unit ->{} Int
+exclusive_in_shared_block : Unit ->{State} Int
 let exclusive_in_shared_block () =
   let c = make_counter 1
   let d = make_counter 2
@@ -194,4 +182,4 @@ let exclusive_in_shared_block () =
   ignore c
   ignore d
   n
-//~ FLICK-T119 @191:9-191:23 cannot start inside the callback of a shared loan
+//~ FLICK-T119 @179:9-179:23 cannot start inside the callback of a shared loan

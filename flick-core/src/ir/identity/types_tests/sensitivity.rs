@@ -5,7 +5,7 @@ use flick_ir::{EnumLit, JsClass, OpClass};
 use crate::types::lang::Lang;
 use crate::types::{
     Abi, Atom, Binder, Effects, Elem, Elided, Form, Fundep, Kind, ModuleRequirement,
-    ModuleSignature, Operation, Ownership, Row, Type, TypeDef, Variance,
+    ModuleSignature, Operation, Ownership, ParamName, Row, Type, TypeDef, Variance,
 };
 
 use super::super::{canonical_module_signature, canonical_type_def};
@@ -134,9 +134,11 @@ fn distinguishes_effects_services_errors_sync_direct_and_provides() {
         sync: false,
         direct: false,
         provides: None,
+        widened_from_pure: None,
         written: Effects::new(Type::empty_row(), Type::empty_row()).written,
     };
     let wrap = |eff: Effects| Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(int_ty()),
         effects: Some(Box::new(eff)),
         result: Box::new(int_ty()),
@@ -249,16 +251,24 @@ fn distinguishes_higher_rank_scopes_and_argument_order() {
 
 #[test]
 fn distinguishes_stages_constraint_order_and_gadt_type_eq() {
-    let eff = Effects::new(Type::empty_row(), Type::empty_row());
+    let eff = Effects::new(
+        Type::Row(Row::closed(vec![(
+            Elem::named("App.Db"),
+            Type::con("App", "Db"),
+        )])),
+        Type::empty_row(),
+    );
     let pure_then_rt = Type::pure_fun(
         int_ty(),
         Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(int_ty()),
             effects: Some(Box::new(eff.clone())),
             result: Box::new(int_ty()),
         },
     );
     let rt_then_pure = Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(int_ty()),
         effects: Some(Box::new(eff)),
         result: Box::new(Type::pure_fun(int_ty(), int_ty())),

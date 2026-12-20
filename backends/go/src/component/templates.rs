@@ -81,7 +81,7 @@ let run () =
   let name = Host.Arguments.args () |> List.head |> Option.with_default \"world\"
   Host.Console.stdout_line (greet name)
 
-main : Unit ->{; AppError} Unit
+main : Unit ->{IO; AppError} Unit
 let main () = provide (Layer.merge Host.arguments Host.console) { run () }
 ";
 

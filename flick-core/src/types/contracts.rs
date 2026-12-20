@@ -97,6 +97,7 @@ impl Checker<'_> {
                 param: p,
                 effects,
                 result,
+                ..
             } = self.whnf(&ty)
             else {
                 break;

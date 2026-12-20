@@ -1,6 +1,6 @@
 ---
 title: "Schema and standard data types"
-source_hash: 8a9e22f4e2450a1b
+source_hash: "a67091b4f1d6dda2"
 ---
 
 ## The boundary between the language core and the library
@@ -218,12 +218,12 @@ The Codec type does not prove an isomorphism: round-trip laws are checked by tes
 `Ref` is conveniently provided by ordinary library functions. The checker uses their runtime arrows and applies the [generalization rule](../03-types-and-classes/#generalization-in-the-presence-of-ref).
 
 ```text
-Ref.make : a^c ->{} Ref (a^c)
-Ref.get : (Ref a)^c ->{} a^c
+Ref.make : a^c ->{Alloc} Ref (a^c)
+Ref.get : (Ref a)^c ->{State} a^c
 
-Ref.set : (Ref a)^c -> a^c ->{} Unit
+Ref.set : (Ref a)^c -> a^c ->{State} Unit
 
-Ref.modify : (Ref a)^c -> (a^c -> (b^x, a^c))^d ->{} b^x
+Ref.modify : (Ref a)^c -> (a^c -> (b^x, a^c))^d ->{State} b^x
 ```
 
 `make` records `c` in the invariant type argument `a^c`: it is the cell's
@@ -240,7 +240,7 @@ the cell and its captures; every write must preserve the invariant payload type.
 ```flick
 import Ref
 
-increment : Ref Float ->{} Float
+increment : Ref Float ->{State} Float
 let increment counter =
   Ref.modify counter (fun current ->
     let next = current + 1
@@ -290,11 +290,14 @@ The [Effect Chunk documentation](https://effect.website/docs/v4/data-types/chunk
 In [Effect Schema v4](https://effect.website/docs/v4/schema/effect-data-types), the canonical JSON encoding of Redacted may reveal the inner value. In Flick a `Redacted` value has no JSON form without an explicit policy: `Codec.json` of a schema with a `Redacted` field fails to encode and decode it. `Redacted.json_reveal codec` transfers the secret intentionally, and `Redacted.json_masked` is a masked projection: a one-way encoder that does not promise a round trip.
 
 ```text
-Redacted.make : a ->{} Redacted a
-Redacted.reveal : Redacted a ->{} a
+Redacted.make : a -> Redacted a
+Redacted.reveal : Redacted a -> a
 ```
 
-The canonical Effect `Redacted` is used, whose contents external code can erase through `wipeUnsafe`. Therefore creation and reading in the source API are conservatively runtime: creation allocates a standalone erasable object, and reading depends on its current state. Merely freezing the JS wrapper does not prove immutability of the hidden contents. Erasure through FFI is also runtime; reading an erased value gives a defect unless the adapter explicitly translates it into a declared error. Automatic pure Eq/Hash over the contents are not provided. [Effect Redacted](https://effect.website/docs/v4/data-types/redacted).
+Flick's API does not expose `wipeUnsafe`, so creating and revealing `Redacted`
+values are pure operations; mutating or wiping a value through unsafe FFI sits
+outside the typed boundary. Automatic pure Eq/Hash over the contents are not
+provided. [Effect Redacted](https://effect.website/docs/v4/data-types/redacted).
 
 ## The numeric model
 

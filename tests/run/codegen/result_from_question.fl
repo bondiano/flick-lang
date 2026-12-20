@@ -36,18 +36,18 @@ let nested r =
 in_loop : Result DbError Int -> Result AppError Int
 let in_loop r = Ok (loop { break (r? + 1) })
 
-read : Result DbError Int ->{} Result DbError Int
+read : Result DbError Int ->{IO} Result DbError Int
 let read r =
   Host.raw_stdout_line "before"
   r
 
-observed : Result DbError Int ->{} Result AppError Int
+observed : Result DbError Int ->{IO} Result AppError Int
 let observed r =
   let n = (read r)?
   Host.raw_stdout_line "after"
   Ok n
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   Platform.stdout_line (show (increment (Ok 41)))
   Platform.stdout_line (show (increment (Err Offline)))

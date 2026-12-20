@@ -1,0 +1,82 @@
+// Loans of a field of a view: the field's owner is lent in place, the view
+// is used again once the field's loan closes, an inner callback writes the
+// views of other owners around it, three levels deep, and a shared loan of
+// a field reads the views around it.
+module OwnedFieldLoans exposing (..)
+
+type alias Leaf = { id : Int; mut count : Int }
+type alias Counter = { id : Int; mut count : Int; deeper : Owned Leaf }
+type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+
+make_holder : Int ->{Alloc} Owned Holder
+let make_holder n =
+  let leaf : Owned Leaf = { id = n; count = 0 }
+  let counter : Owned Counter = { id = n; count = 0; deeper = leaf }
+  { tag = n; seen = 0; inner = counter }
+
+make_leaf : Int ->{Alloc} Owned Leaf
+let make_leaf n = { id = n; count = 0 }
+
+hundreds : forall (s : Region). Local s Leaf ->{mut s} Int
+let hundreds leaf = leaf.count * 100
+
+// The view is frozen while its field is lent, and written again after.
+view_after : Unit ->{State} Int
+let view_after () =
+  let h = make_holder 1
+  let n =
+    borrow_owned h (fun lo ->
+      let k =
+        borrow_owned lo.inner (fun li ->
+          li.count = li.count + 1
+          li.count
+        )
+      lo.seen = k
+      lo.seen + lo.tag
+    )
+  ignore h
+  n
+
+// Three levels of fields inside a loan of another owner, whose view each
+// inner callback writes.
+other_around : Unit ->{State} Int
+let other_around () =
+  let d = make_leaf 2
+  let h = make_holder 1
+  let n =
+    borrow_owned d (fun dv ->
+      borrow_owned h (fun lo ->
+        borrow_owned lo.inner (fun li ->
+          dv.count = li.id
+          borrow_owned li.deeper (fun leaf ->
+            leaf.count = dv.count + leaf.id
+            dv.count = leaf.count
+            hundreds leaf
+          )
+        )
+      )
+    )
+  ignore d
+  ignore h
+  n
+
+// A shared loan of a field reads the view around it.
+shared_field : Unit ->{State} Int
+let shared_field () =
+  let h = make_holder 1
+  let n =
+    borrow_owned h (fun lo ->
+      lo.seen = 4
+      borrow_read lo.inner (_.id + lo.seen)
+    )
+  ignore h
+  n
+
+// Fields of shared views lent through sections.
+sections : Unit ->{State} Int
+let sections () =
+  let h = make_holder 1
+  let shared = borrow_read h (borrow_read _.inner (borrow_read _.deeper .id))
+  let exclusive = borrow_owned h (borrow_owned _.inner (borrow_owned _.deeper hundreds))
+  ignore h
+  shared + exclusive

@@ -8,7 +8,7 @@ service Users =
   get : Int ->{; NotFound} String
 
 service Clock =
-  now : Unit ->{} Int
+  now : Unit -> Int
 
 type Handle (s : Region)
 
@@ -21,7 +21,7 @@ load : Int ->{Users} Result NotFound String
 let load id = result { Users.get id }
 
 // R03: nested `try` removes `NotFound`, `result` catches remaining `Timeout`
-nested_try : Bool ->{} Result Timeout Int
+nested_try : Bool -> Result Timeout Int
 let nested_try flag = result {
   try
     if flag then Fail.fail (NotFound 1) else Fail.fail Timeout
@@ -38,21 +38,21 @@ capture_plus : Bool -> (Unit ->{r; e} a) ->{r} Result (Errors {NotFound | e}) a
 let capture_plus flag f = result { if flag then Fail.fail (NotFound 0) else f () }
 
 // R04: empty error row simplifies to `Never`
-empty_errors : Unit ->{} Result Never Int
+empty_errors : Unit -> Result Never Int
 let empty_errors () = result { 42 }
 
 // R05: does not flatten nested `Result`
-no_flatten : Unit ->{} Result Never (Result String Int)
+no_flatten : Unit -> Result Never (Result String Int)
 let no_flatten () = result { Err "raw" }
 
 nested_result : Int ->{Users} Result Never (Result NotFound String)
 let nested_result id = result { result { Users.get id } }
 
 // R06: does not auto-run cold `Eff` or `Lazy`
-returns_task : Int ->{} Result Never (Eff {Users} {NotFound} String)
+returns_task : Int -> Result Never (Eff {Users} {NotFound} String)
 let returns_task id = result { task { Users.get id } }
 
-returns_lazy : Int ->{} Result Never (Lazy {Users} {NotFound} String)
+returns_lazy : Int ->{Alloc} Result Never (Lazy {Users} {NotFound} String)
 let returns_lazy id = result { lazy { Users.get id } }
 
 // R07: `await` inside `result` runs the task and catches its typed errors
@@ -63,7 +63,7 @@ let awaits_task work = result { await work }
 rethrow : Int ->{Users; NotFound} String
 let rethrow id = result { Users.get id }?
 
-unwrap_inside : Result NotFound Int ->{} Result NotFound Int
+unwrap_inside : Result NotFound Int -> Result NotFound Int
 let unwrap_inside r = result {
   let n = r?
   n + 1
@@ -82,7 +82,7 @@ let in_scope path = scope {
 }
 
 // R17: `result { () }`, contextual identifier, `(result) { field = 1 }`, `provide result { ... }`
-unit_block : Unit ->{} Result Never Unit
+unit_block : Unit -> Result Never Unit
 let unit_block () = result { () }
 
 contextual_ident : Int -> Int
@@ -91,17 +91,17 @@ let contextual_ident = (+ 1)
 parenthesized_record_call : ({ field : Int } -> Int) -> Int
 let parenthesized_record_call result = (result) { field = 1 }
 
-provide_named_result : Layer none none {Clock} ->{} Int
+provide_named_result : Layer none none {Clock} -> Int
 let provide_named_result result = provide result { Clock.now () }
 
 // Cross-feature: postfix `catch` inside and around `result { ... }`
-nested_catch : Bool ->{} Result Timeout Int
+nested_catch : Bool -> Result Timeout Int
 let nested_catch flag = result {
   (if flag then Fail.fail (NotFound 1) else Fail.fail Timeout) catch
   | NotFound _ -> 0
 }
 
-catch_arm_to_result : Unit ->{} Result Timeout Int
+catch_arm_to_result : Unit -> Result Timeout Int
 let catch_arm_to_result () = result {
   Fail.fail (NotFound 1) catch
   | NotFound _ -> Fail.fail Timeout

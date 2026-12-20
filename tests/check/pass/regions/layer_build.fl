@@ -8,10 +8,10 @@ import LayerRef
 import LayerMap
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 service Box =
-  value : Unit ->{} String
+  value : Unit -> String
 
 greeter : Layer none none {Greeter}
 let greeter = Layer.succeed Greeter { greet = identity }
@@ -44,17 +44,17 @@ let memo_box =
 provided : Unit ->{Greeter} String
 let provided () = provide box { Box.value () }
 
-composed : Unit ->{} String
+composed : Unit -> String
 let composed () = provide (Layer.provide_ greeter box) { Box.value () }
 
 launched : Unit ->{Async, Greeter} Never
 let launched () = Layer.launch memo_box
 
 // a `scope` inside the provider of the input
-built : Unit ->{} String
+built : Unit -> String
 let built () = provide greeter { scope { (Context.get Box (Layer.build box)).value () } }
 
-awaited_outside : Unit ->{} Unit
+awaited_outside : Unit -> Unit
 let awaited_outside () = provide greeter {
   scope {
     let start = task { ignore (Layer.build box) }
@@ -74,7 +74,7 @@ let from_caller () = scope {
 into_caller : Fiber.Provided {Greeter} s => Unit ->{Scope s, Greeter} Unit
 let into_caller () = ignore (Layer.build box)
 
-uses_into : Unit ->{} Unit
+uses_into : Unit -> Unit
 let uses_into () = provide greeter { scope { into_caller () } }
 
 // the inputs of a layer without a signature are those its build uses

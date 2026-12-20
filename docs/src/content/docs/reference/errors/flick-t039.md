@@ -8,7 +8,7 @@ counts as one parameter. For a `foreign` binding, the compiler counts the
 arguments passed to the host, respecting an explicit `arity`.
 
 ```flick fail T039
-configure : String -> String -> String -> Int -> Bool ->{} Unit
+configure : String -> String -> String -> Int -> Bool ->{IO} Unit
 foreign effect configure from "./server.js" "configure"
 ```
 
@@ -24,7 +24,7 @@ type alias Server = {
   tls : Bool
 }
 
-configure : Server ->{} Unit
+configure : Server ->{IO} Unit
 foreign effect configure from "./server.js" "configure"
 ```
 

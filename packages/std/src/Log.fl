@@ -7,7 +7,7 @@ import Layer
 
 service Log =
   /// Writes a message with the supplied log level.
-  write : String -> String ->{} Unit
+  write : String -> String -> Unit
 
 /// Sends a message to the current log service at info level.
 info : String ->{Log} Unit
@@ -27,7 +27,7 @@ let debug message = Log.write "debug" message
 
 /// Adapts a `Host.Console` layer into a `Log` layer: info and debug to stdout,
 /// warnings and errors to stderr, prefixed with the level.
-from_console : Layer none none {Host.Console} -> Layer none none {Log}
+from_console : Layer r e {Host.Console} -> Layer r e {Log}
 let from_console layer =
   Layer.flat_map
     (fun ctx ->
@@ -42,5 +42,5 @@ let from_console layer =
 
 /// `from_console Host.console`: info and debug to stdout, warnings and errors
 /// to stderr, prefixed with the level.
-console : Layer none none {Log}
+console : Layer {IO} none {Log}
 let console = from_console Host.console

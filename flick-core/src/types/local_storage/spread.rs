@@ -7,6 +7,7 @@
 //! per-slot `SeqCst` atomic loads rather than claiming a multi-slot snapshot.
 
 use super::{Checker, K, Node, ShapeOwner, Span, StorageShape, Type, codes, slot_parts};
+use crate::types::effects::sealed::SealedEffect;
 use crate::types::typing::{StorageSpreadInfo, range};
 
 impl Checker<'_> {
@@ -49,6 +50,7 @@ impl Checker<'_> {
 
     /// Completes checking a mutable-record spread for both checked (`expected`
     /// is `Some`) and inferred (`expected` is `None`) positions.
+    #[allow(clippy::too_many_lines)]
     pub(in crate::types) fn finish_storage_spread(
         &mut self,
         node: &Node,
@@ -76,7 +78,7 @@ impl Checker<'_> {
             );
             return Type::Error;
         }
-        let owner = self.resolve_storage_owner(shape, at, true);
+        let owner = self.resolve_storage_owner(shape, at, Some(SealedEffect::Alloc));
         if shape.owner == ShapeOwner::Exclusive {
             self.check_exclusive_fields(&row, items, self.span(operand));
         }

@@ -445,10 +445,10 @@ const NESTED: &str = "module App.Main exposing (main)
 import Host
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 service Punctuation =
-  mark : Unit ->{} String
+  mark : Unit -> String
 
 hello : Greeter.Impl
 let hello = { greet = (\"hello \" ++) }

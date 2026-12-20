@@ -229,6 +229,7 @@ fn collect_pat_references(pat: &Pat, span: Option<Span>, out: &mut Vec<Reference
                 collect_pat_references(p, span, out);
             }
         }
+        Pat::As(inner, _) => collect_pat_references(inner, span, out),
         Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => {}
     }
 }

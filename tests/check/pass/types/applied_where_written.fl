@@ -12,7 +12,7 @@ lambdas : Poly -> (Int, String)
 let lambdas p = (.id p 1, (p |> fun r -> r.id) "a")
 
 service Log =
-  info : String ->{} Unit
+  info : String -> Unit
 
 say : Unit ->{Log} Unit
 let say () = Log.info "hi"

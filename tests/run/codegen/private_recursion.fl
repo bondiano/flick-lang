@@ -1,0 +1,66 @@
+module App.Main exposing (main)
+
+import Host
+import Platform
+import Ref
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter value = { value }
+
+let add_pair a b = a + b + 1
+
+let rec poly_len xs =
+  match xs with
+  | [] -> 0
+  | [_, ...rest] -> 1 + poly_len rest
+
+rec {
+  let even n = if n == 0 then true else odd (n - 1)
+
+  let odd n = if n == 0 then false else even (n - 1)
+}
+
+rec {
+  let bump_a r n =
+    if n == 0 then
+      ()
+    else
+      Ref.set r (Ref.get r + n)
+      bump_b r (n - 1)
+
+  let bump_b r n =
+    if n == 0 then
+      ()
+    else
+      Ref.set r (Ref.get r + n * 10)
+      bump_a r (n - 1)
+}
+
+main : Unit ->{State, Host.Console} Unit
+let main () =
+  let ints = poly_len [10, 20, 30]
+  let strs = poly_len ["a", "b"]
+  let local_mut = mut {
+    let rec go k =
+      if k == 0 then
+        0
+      else
+        let c = counter k
+        c.value + go (k - 1)
+    go 5
+  }
+  let r = Ref.make 0
+  bump_a r 4
+  let rec local_bump k =
+    if k == 0 then
+      ()
+    else
+      Ref.set r (Ref.get r + 1)
+      local_bump (k - 1)
+  local_bump 3
+  Platform.stdout_line (show (add_pair ints strs))
+  Platform.stdout_line (show (even 6 && not (odd 6)))
+  Platform.stdout_line (show local_mut)
+  Platform.stdout_line (show (Ref.get r))

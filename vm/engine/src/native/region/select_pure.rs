@@ -288,6 +288,12 @@ pub(super) fn is_pure_instr_syntax(instr: &Instr) -> bool {
     if matches!(instr, Instr::ListCb { .. }) {
         return true;
     }
+    // a region would build an ordinary object where the Engine keeps the C layout
+    if let Instr::Construct { rep, .. } | Instr::Record { rep, .. } = instr
+        && rep.c_struct().is_some()
+    {
+        return false;
+    }
     match instr.meta().purity {
         Purity::Pure => true,
         Purity::Impure => false,

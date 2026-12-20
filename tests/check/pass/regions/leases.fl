@@ -11,21 +11,21 @@ import Rpc
 
 type Raw
 
-make_conn : String ->{} Raw
+make_conn : String ->{IO} Raw
 foreign effect make_conn from "./conn.js" "make"
 
-close_conn : Raw^c ->{} Unit
+close_conn : Raw^c ->{IO} Unit
 foreign effect close_conn from "./conn.js" "close"
   retention call
 
-ping : Raw^c ->{} String
+ping : Raw^c ->{IO} String
 foreign effect ping from "./conn.js" "ping"
   retention call
 
-conn : String ->{Scope s} Raw^{s}
+conn : String ->{IO, Scope s} Raw^{s}
 let conn name = Resource.acquire_release (task { make_conn name }) close_conn
 
-refs : Unit ->{} String
+refs : Unit ->{IO} String
 let refs () = scope {
   let r = ScopedRef.from_acquire (task { conn "a" })
   ScopedRef.use r (fun c ->
@@ -34,14 +34,14 @@ let refs () = scope {
   )
 }
 
-resources : Unit ->{Async} String
+resources : Unit ->{IO, Async} String
 let resources () = scope s {
   let res : Resource.Resource s none Raw = Resource.manual (task { conn "a" })
   Resource.refresh res
   Resource.use res ping
 }
 
-caches : Unit ->{} String
+caches : Unit ->{IO} String
 let caches () = scope s {
   let cache : ScopedCache.ScopedCache s String none Raw =
     ScopedCache.make { lookup = fun (key : String) -> conn key; capacity = 2; timeToLive = None }
@@ -55,7 +55,7 @@ let caches () = scope s {
   first ++ cached
 }
 
-direct : Unit ->{} String
+direct : Unit ->{IO} String
 let direct () = scope {
   let c = Resource.acquire_release (task { make_conn "a" }) close_conn
   ping c

@@ -8,10 +8,10 @@ import Resource
 
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
-open_res : String ->{Scope s} String
+open_res : String ->{IO, Scope s} String
 let open_res name =
   Resource.acquire_release
     (task {
@@ -24,7 +24,7 @@ let open_res name =
 call : (Unit ->{r} String) ->{r} String
 let call f = f ()
 
-plain : Unit ->{} Unit
+plain : Unit ->{IO} Unit
 let plain () = scope outer {
   let f = fun () -> open_res "plain"
   scope {
@@ -34,7 +34,7 @@ let plain () = scope outer {
   say "outer done"
 }
 
-composed : Unit ->{} Unit
+composed : Unit ->{IO} Unit
 let composed () = scope outer {
   let f = (fun () -> "composed") >> open_res
   scope {
@@ -44,7 +44,7 @@ let composed () = scope outer {
   say "outer done"
 }
 
-passed : Unit ->{} Unit
+passed : Unit ->{IO} Unit
 let passed () = scope outer {
   let f = fun () -> open_res "passed"
   scope {
@@ -54,7 +54,7 @@ let passed () = scope outer {
   say "outer done"
 }
 
-main : Unit ->{; AppError} Unit
+main : Unit ->{IO; AppError} Unit
 let main () =
   plain ()
   composed ()

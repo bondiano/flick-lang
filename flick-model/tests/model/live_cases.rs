@@ -57,7 +57,7 @@ fn a_task_that_only_holds_a_handle_can_run_after_close() {
 #[test]
 fn a_closed_callback_row_cannot_hide_live() {
     let unit = Type::con("Prelude", "Unit");
-    let empty = Stage::Runtime(Row::none(), Row::none());
+    let empty = Stage::Runtime(Row::io(), Row::none());
     let sig = Scheme::new(
         Vec::new(),
         Type::fun(
@@ -235,7 +235,7 @@ fn generic_ref_round_trip_does_not_use_its_contents() {
     let p = Program {
         scheme: Scheme::new(
             vec![("a".into(), Kind::Type)],
-            Type::fun(a.clone(), Stage::Runtime(Row::none(), Row::none()), a),
+            Type::fun(a.clone(), Stage::Runtime(Row::state(), Row::none()), a),
         ),
         term: Term::lam(
             "x",

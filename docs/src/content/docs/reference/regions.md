@@ -248,16 +248,16 @@ let summed () = mut {
 - `Arena.make : Unit ->{Scope s} Arena s` creates an arena owned by the
   compiler-selected owner for `Scope s` (not necessarily the innermost scope or
   provider).
-- `Arena.alloc : Arena s -> a^c ->{} Arena.Value s (a^c)` moves a value into a
+- `Arena.alloc : Arena s -> a^c ->{Alloc} Arena.Value s (a^c)` moves a value into a
   strong slot of the arena and returns a nonowning view `Arena.Value s (a^c)`.
-- `Arena.get : Arena.Value s (a^c) ->{} a^c` reads an ordinary immutable value
+- `Arena.get : Arena.Value s (a^c) ->{State} a^c` reads an ordinary immutable value
   from the slot. The returned value has its own lifetime and may survive after
   the scope closes.
 
 ```flick
 # import Arena
 #
-read_scoped : Unit ->{} String
+read_scoped : Unit ->{State} String
 let read_scoped () = scope {
   let arena = Arena.make ()
   let view = Arena.alloc arena "owned"
@@ -297,14 +297,14 @@ inner scopes:
 # import Arena
 #
 # service Label =
-#   label : Unit ->{} String
+#   label : Unit -> String
 #
-alloc_in_caller : forall s. String ->{Scope s} Arena.Value s String
+alloc_in_caller : forall s. String ->{Alloc, Scope s} Arena.Value s String
 let alloc_in_caller text =
   let arena = Arena.make ()
   Arena.alloc arena text
 
-provided_arenas : Layer none none {Label} ->{} String
+provided_arenas : Layer none none {Label} ->{State} String
 let provided_arenas layer = scope {
   let outer_view = provide layer {
     alloc_in_caller (Label.label ())
@@ -336,7 +336,7 @@ an escape-only prohibition on holding handles:
 ```flick
 # import Arena
 #
-retain_without_use : Unit ->{} (String, Unit ->{} Unit)
+retain_without_use : Unit ->{State} (String, Unit -> Unit)
 let retain_without_use () = scope {
   let arena = Arena.make ()
   let view = Arena.alloc arena "kept"
@@ -348,7 +348,7 @@ let retain_without_use () = scope {
 # import Arena
 # import Ref
 #
-read_after_close : Unit ->{} (Unit ->{} String)
+read_after_close : Unit ->{Alloc} (Unit ->{State} String)
 let read_after_close () = scope {
   let arena = Arena.make ()
   let view = Arena.alloc arena "closed"
@@ -480,7 +480,7 @@ import Ref
 
 type Node = Node String (Ref (Option Node))
 
-break_self_cycle : Unit ->{} Bool
+break_self_cycle : Unit ->{State} Bool
 let break_self_cycle () =
   let link = Ref.make None
   let node = Node "root" link
@@ -776,7 +776,7 @@ module (reporting unknown metadata as `inv (unknown)`).
 | a cell or binding from outside the scope | its type may not come to mention the region; mutable storage and its qualified element types are invariant (`FLICK-T003`), even when a value bound could otherwise widen |
 | a `let mut` variable from outside the scope | its type is fixed where it is declared; a stored callable retains its use qualifier, so assigning it cannot permit a use after its region ends |
 | an error | its payload holds no region, even when a handler inside the scope catches it (`FLICK-E005`); `type error E (s : Region) = E (File s)` is rejected where it is declared |
-| a foreign function | its signature is its retention contract: what using its result needs is in the result's qualifier; with `retention owner` and one region in the signature, it gets `Fiber.Outlives` for a capture row it keeps and `Fiber.Provided` and `Detached` for the services of kept work; with two regions the signature writes them (`FLICK-F002`); a `pure` one over a type that reaches a region is `FLICK-F009`, as a call after the `scope` could read what it released, so it is a `foreign effect` with a stage, `->{}` when it does nothing else |
+| a foreign function | its signature is its retention contract: what using its result needs is in the result's qualifier; with `retention owner` and one region in the signature, it gets `Fiber.Outlives` for a capture row it keeps and `Fiber.Provided` and `Detached` for the services of kept work; with two regions the signature writes them (`FLICK-F002`); a `pure` one over a type that reaches a region is `FLICK-F009`, as a call after the `scope` could read what it released, so it is a `foreign effect` with a non-empty stage, `->{IO}` when it needs no user service |
 
 ## Leases
 
@@ -858,30 +858,30 @@ into the caller's region needs no `forall s.`, and a local signature inside a
 # import Resource
 #
 # type Conn
-# connect : String ->{} Conn
+# connect : String ->{IO} Conn
 # foreign effect connect from "./conn.js" "connect"
-# close : Conn^c ->{} Unit
+# close : Conn^c ->{IO} Unit
 # foreign effect close from "./conn.js" "close"
 #   retention call
-# query : Conn^c ->{} String
+# query : Conn^c ->{IO} String
 # foreign effect query from "./conn.js" "query"
 #   retention call
 #
-open_query : String ->{Scope s} (Unit ->{} String)^{s}
+open_query : String ->{IO, Scope s} (Unit ->{IO} String)^{s}
 let open_query name =
   let conn = Resource.acquire_release (task { connect name }) close
   fun () -> query conn
 
-both : Unit ->{} String
+both : Unit ->{IO} String
 let both () = scope {
-  first : Unit ->{} String
+  first : Unit ->{IO} String
   let first = open_query "a"
   first ()
 }
 ```
 
 `open_query` is the same contract as
-`forall s. String ->{Scope s} (Unit ->{} String)^{s}`, and returning `first`
+`forall s. String ->{IO, Scope s} (Unit ->{IO} String)^{s}`, and returning `first`
 from its `scope` is rejected (`FLICK-G002`) as it would be with `^{s}`
 written.
 

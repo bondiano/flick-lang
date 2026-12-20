@@ -21,7 +21,7 @@ type error Invalid = Invalid Int
 /// Lines in the order they were noted.
 type alias Log = Ref (List String)
 
-note : Log -> String ->{} Unit
+note : Log -> String ->{State} Unit
 let note log text = Ref.set log (Ref.get log ++ [text])
 
 nap : Float ->{Async} Unit
@@ -37,7 +37,7 @@ check : Int ->{; Invalid} Int
 let check n = if n > 0 then n else Fail.fail (Invalid n)
 
 /// The defect a task dies with, or what it gave instead.
-defect_of : Eff none e String ->{} String
+defect_of : Eff none e String -> String
 let defect_of t =
   let exit = Effect.exit t
   match Exit.find_defect exit with
@@ -54,7 +54,7 @@ let tests = [
     "a task is cold"
     (task {
       let runs = Ref.make 0
-      let counted : Eff none none Int = task {
+      let counted : Eff {State} none Int = task {
         Ref.set runs (Ref.get runs + 1)
         Ref.get runs
       }
@@ -82,7 +82,7 @@ let tests = [
       "Fail.fail stops the computation, and either form of an arm catches it"
       (task {
         let steps = Ref.make 0
-        failing : Unit ->{Fail {NotFound}} Int
+        failing : Unit ->{State, Fail {NotFound}} Int
         let failing () =
           Ref.set steps 1
           let value = Fail.fail (NotFound "x")
@@ -518,6 +518,43 @@ let tests = [
             outcome,
             Ref.get log,
           ))
+      }),
+  ],
+  Test.group "multi-error or-patterns" [
+    Test.effect_test
+      "try and catch handle multiple errors in one arm"
+      (task {
+        let from_try =
+          List.map_effect
+            (fun (key, n) ->
+              try Some (lookup key n) with
+              | NotFound _ | Invalid _ -> None
+            )
+            [("a", 2), ("b", 2), ("a", 0)]
+        let from_catch =
+          List.map_effect
+            (fun (key, n) ->
+              Some (lookup key n) catch
+              | NotFound _ | Invalid _ -> None
+            )
+            [("a", 2), ("b", 2), ("a", 0)]
+        Test.check (Test.equal [Some 3, None, None] from_try)
+        Test.check (Test.equal [Some 3, None, None] from_catch)
+      }),
+    Test.effect_test
+      "multi-error or-pattern mixes shorthand and Fail.fail and preserves guards"
+      (task {
+        let handled =
+          List.map_effect
+            (fun (key, n) ->
+              try
+                try show (lookup key n) with
+                | NotFound _ | Fail.fail (Invalid _) when n == 0 -> "guarded"
+              with
+              | NotFound _ | Fail.fail (Invalid _) -> "fallback"
+            )
+            [("a", 2), ("b", 0), ("b", 2), ("a", 0), ("a", -5)]
+        Test.check (Test.equal ["3", "guarded", "fallback", "guarded", "fallback"] handled)
       }),
   ],
 ]

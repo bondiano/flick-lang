@@ -29,7 +29,7 @@ let box =
 inside : Unit ->{} Unit
 let inside () = scope { provide greeter { ignore (Layer.build box) } }
 
-inside_memo : Unit ->{} Unit
+inside_memo : Unit ->{Alloc} Unit
 let inside_memo () = scope {
   let memo = Layer.make_memo_map ()
   provide greeter { ignore (Layer.build_with_memo_map memo box) }

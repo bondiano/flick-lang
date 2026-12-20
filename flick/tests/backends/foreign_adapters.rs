@@ -54,12 +54,12 @@ module App exposing (Handle, register, invoke, main)
 @literal \"MyHandle\"
 type Handle
 
-register : (Int -> Unit) -> Handle ->{} Unit
+register : (Int -> Unit) -> Handle ->{IO} Unit
 foreign register from \"./native.c\" \"register_cb\"
   arity 2
   callback 0 data 1
 
-invoke : Handle -> Int ->{} Unit
+invoke : Handle -> Int ->{IO} Unit
 foreign invoke from \"./native.c\" \"invoke_method\"
   arity 2
   method
@@ -86,7 +86,7 @@ module App exposing (Handle, register, main)
 @literal \"MyHandle\"
 type Handle
 
-register : Int -> Handle ->{} Unit
+register : Int -> Handle ->{IO} Unit
 foreign register from \"./native.c\" \"register_cb\"
   arity 2
   callback 0 data 1
@@ -103,7 +103,7 @@ let main () = ()
 module App exposing (register, main)
 // π preserves UTF-8 byte offsets
 
-register : (Int -> Unit) ->{} Unit
+register : (Int -> Unit) ->{IO} Unit
 foreign register from \"./native.c\" \"register_cb\"
   arity 1
   callback 0 data 0
@@ -120,7 +120,7 @@ let main () = ()
 module App exposing (invoke, main)
 // π preserves UTF-8 byte offsets
 
-invoke : Unit ->{} Unit
+invoke : Unit ->{IO} Unit
 foreign invoke from \"./native.c\" \"invoke_method\"
   arity 0
   method
@@ -173,13 +173,13 @@ module App exposing (Handle, register, sort_with, main)
 @literal \"MyHandle\"
 type Handle
 
-register : (Int -> Unit) -> Handle ->{} Unit
+register : (Int -> Unit) -> Handle ->{IO} Unit
 foreign register from \"./native.c\" \"register_cb\"
   arity 2
   callback 0 data 1
   retention call
 
-sort_with : FuncRef (Int -> Int -> Int) -> Handle ->{} Unit
+sort_with : FuncRef (Int -> Int -> Int) -> Handle ->{IO} Unit
 foreign sort_with from \"./native.c\" \"sort_with\"
   arity 2
 

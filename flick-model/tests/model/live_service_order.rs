@@ -79,7 +79,7 @@ fn log_call_term() -> Term {
 }
 
 fn log_stage() -> Stage {
-    let mut r = Row::none();
+    let mut r = Row::state();
     r.elems.insert(Path::new("Fixture", "Log"), Rc::from([]));
     Stage::Runtime(r, Row::none())
 }

@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "889d8b684b66905d"
+source_hash: "aa0b285baadc02aa"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -69,6 +69,11 @@ let drop_affine x = ignore x
 Непотреблённое `!Discard` (`linear`) значение при выходе из области, в шаблоне
 `_`, при расхождении веток, раннем выходе (`?`) или перезаписи изменяемой
 переменной даёт `FLICK-T107`.
+В as-образце `p as whole` переменная `whole` получает полное владение совпавшим
+значением: подстановочные `_` и опущенные поля записи внутри `p` не считаются
+отбрасыванием линейных частей (поскольку ими владеет `whole`, которую нужно
+потребить), а любая внутренняя переменная, извлекаемая одновременно с `whole`,
+требует `Dup` (`FLICK-T106`).
 
 ## Протоколы с фазами типов и восстановление через `Uncertain`
 
@@ -229,18 +234,18 @@ let scoped_handoff h =
 ```flick
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter id = { id = id; count = 0 }
 
-bump : Owned Counter ->{} Owned Counter
+bump : Owned Counter ->{State} Owned Counter
 let bump c =
   c.count = c.count + 1
   c
 
-try_bump : Bool -> Owned Counter ->{} Result (Owned Counter) (Owned Counter)
+try_bump : Bool -> Owned Counter ->{State} Result (Owned Counter) (Owned Counter)
 let try_bump ok c = if ok then Ok (bump c) else Err c
 
-handoff : Bool ->{} Int
+handoff : Bool ->{State} Int
 let handoff ok =
   let first = make_counter 1
   let moved = first
@@ -256,11 +261,11 @@ let handoff ok =
 
 ```flick fail T106
 # type alias Counter = { id : Int; mut count : Int }
-# make_counter : Int ->{} Owned Counter
+# make_counter : Int ->{Alloc} Owned Counter
 # let make_counter id = { id = id; count = 0 }
-# take : Owned Counter ->{} Int
+# take : Owned Counter ->{State} Int
 # let take c = c.count
-consumed_on_a_branch : Bool ->{} Int
+consumed_on_a_branch : Bool ->{State} Int
 let consumed_on_a_branch flag =
   let first = make_counter 1
   let n = if flag then take first else 0
@@ -271,7 +276,7 @@ let consumed_on_a_branch flag =
 
 ```flick fail T117
 # type alias Cell = { mut x : Int }
-pack : Cell ->{} Owned { mut inner : Cell }
+pack : Cell ->{Alloc} Owned { mut inner : Cell }
 let pack c = { inner = c }
 ```
 
@@ -317,7 +322,7 @@ let pack c = { inner = c }
 ```flick
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter id = { id = id; count = 0 }
 
 bump_local : forall (s : Region). Local s Counter ->{mut s} Int
@@ -325,7 +330,7 @@ let bump_local loc =
   loc.count = loc.count + 1
   loc.count
 
-borrow_example : Unit ->{} Int
+borrow_example : Unit ->{State} Int
 let borrow_example () =
   let c = make_counter 10
   let n = borrow_owned c bump_local
@@ -339,7 +344,7 @@ let borrow_example () =
 
 ```flick fail T118
 # type alias Counter = { id : Int; mut count : Int }
-peek_later : Owned Counter ->{} Int
+peek_later : Owned Counter ->{State} Int
 let peek_later c =
   let read = borrow_owned c (fun loc -> fun () -> loc.count)
   ignore c
@@ -369,9 +374,9 @@ let peek_later c =
 
 ```flick
 # type alias Counter = { id : Int; mut count : Int }
-# make_counter : Int ->{} Owned Counter
+# make_counter : Int ->{Alloc} Owned Counter
 # let make_counter id = { id = id; count = 0 }
-nested_example : Unit ->{} Int
+nested_example : Unit ->{State} Int
 let nested_example () =
   let c = make_counter 1
   let d = make_counter 2
@@ -395,7 +400,7 @@ let nested_example () =
 
 ```flick fail T119
 # type alias Counter = { id : Int; mut count : Int }
-copy_id : Owned Counter -> Owned Counter ->{} Int
+copy_id : Owned Counter -> Owned Counter ->{State} Int
 let copy_id c d =
   let n =
     borrow_owned c (fun outer ->
@@ -406,6 +411,66 @@ let copy_id c d =
     )
   ignore c
   ignore d
+  n
+```
+
+### Заём поля
+
+Обычное поле представления, которое хранит запись `Owned`, можно одолжить на
+месте: `borrow_owned lo.inner (fun li -> ...)` одалживает запись, которой
+владеет `lo.inner`, и ничего не забирает из `lo`. Заём поля получает свежий
+регион, поэтому `li`, как любое представление, остаётся внутри своего
+колбэка (`FLICK-T118`).
+
+- Исключительный заём поля замораживает его представление, пока колбэк не
+  вернётся. Назвать там `lo`, в том числе в вызове вспомогательной функции
+  или в другом займе его полей, нельзя (`FLICK-T119`), как и сделать любой
+  шаг в регионе `lo`, например вызвать замыкание, которое пишет в него.
+  Представления других владельцев вокруг займа остаются доступными для
+  записи, как во вложенных займах.
+- Разделяемый заём поля оставляет его представление доступным для чтения:
+  его колбэк читает изменяемые поля исключительных представлений вокруг,
+  включая `lo`, и ничего не меняет.
+- Поля вкладываются: `borrow_owned li.deeper (...)` внутри колбэка поля
+  одалживает следующее и, в свою очередь, замораживает `li`.
+- Внутри колбэка разделяемого займа поле одалживается только разделяемо;
+  исключительный заём там отклоняется (`FLICK-T119`). Внутри блока `mut` заём
+  поля — вызов среды выполнения (`FLICK-E001`), как и другие займы.
+
+```flick
+# type alias Counter = { id : Int; mut count : Int }
+# type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+field_example : Owned Holder ->{State} Int
+let field_example h =
+  let n =
+    borrow_owned h (fun lo ->
+      let counted =
+        borrow_owned lo.inner (fun li ->
+          li.count = li.count + 1
+          li.count
+        )
+      lo.seen = counted
+      lo.seen + borrow_read lo.inner .id
+    )
+  ignore h
+  n
+```
+
+Использовать представление, пока его поле одолжено, нельзя:
+
+```flick fail T119
+# type alias Counter = { id : Int; mut count : Int }
+# type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+peek : Owned Holder ->{State} Int
+let peek h =
+  let n =
+    borrow_owned h (fun lo ->
+      borrow_owned lo.inner (fun li ->
+        li.count = lo.tag
+        li.count
+      )
+    )
+  ignore h
   n
 ```
 

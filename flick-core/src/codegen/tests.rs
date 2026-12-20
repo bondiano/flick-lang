@@ -87,7 +87,7 @@ fn on_rt_with_bridge(text: &str, effect_bridge: EffectBridge) -> String {
 fn effect_bridge_converts_the_public_chunks_underlying_core_type() {
     let code = on_rt_with_bridge(
         "module App exposing (convert)\n\nimport Chunk\n\
-         convert : Chunk.Chunk Int ->{} Chunk.Chunk Int\n\
+         convert : Chunk.Chunk Int ->{IO} Chunk.Chunk Int\n\
          foreign effect convert from \"@flick-lang/effect-ts/effect/TxChunk\" \"convert\"\n",
         EffectBridge::Available,
     );

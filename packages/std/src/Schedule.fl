@@ -144,7 +144,7 @@ foreign pure modify_delay from "flick:Schedule" "modifyDelay"
   arity 1
 
 /// Inside an effect a schedule repeats: the metadata of the current step.
-current_metadata : Unit ->{} Metadata JsValue JsValue
+current_metadata : Unit ->{IO} Metadata JsValue JsValue
 foreign effect current_metadata from "flick:Schedule" "flickCurrentMetadata"
   arity 0
 

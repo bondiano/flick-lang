@@ -15,10 +15,10 @@ module App.LocalCallback exposing (
 import Ref
 
 service Log =
-  info : String ->{} Unit
+  info : String -> Unit
 
 service Db =
-  save : String ->{} Unit
+  save : String -> Unit
 
 shout : String ->{Log} Unit
 let shout = Log.info
@@ -56,7 +56,7 @@ let mixed () =
   each (fun n -> shout (show n)) [1, 2]
 
 service Store a =
-  save : a ->{} Unit
+  save : a -> Unit
 
 int_store : Layer none none {Store Int}
 let int_store = Layer.succeed Store { save = fun _ -> () }
@@ -65,7 +65,7 @@ string_store : Layer none none {Store String}
 let string_store = Layer.succeed Store { save = fun _ -> () }
 
 // A known service's type arguments can be generalized with the wrapper.
-parameterized : Unit ->{} Unit
+parameterized : Unit ->{State} Unit
 let parameterized () =
   let save = (Store.save _)
   let save_direct = Store.save _
@@ -97,7 +97,7 @@ save_int : Unit ->{Store Int} Unit
 let save_int () = Store.save 0
 
 // An unresolved callback can still constrain a service the wrapper already uses.
-pending_instance : Unit ->{} Unit
+pending_instance : Unit -> Unit
 let pending_instance () =
   let values = [()]
   let save_with f value =
@@ -116,7 +116,7 @@ let pending_instance () =
 type Handle (s : Region)
 service Files =
   open_scoped : forall s. String ->{Scope s} Handle s
-  use : forall s. Handle s ->{} Unit
+  use : forall s. Handle s -> Unit
 
 use_outer : String ->{Files} Unit
 let use_outer path = scope {

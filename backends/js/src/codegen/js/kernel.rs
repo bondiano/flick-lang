@@ -261,9 +261,19 @@ impl<'d> Gen<'_, 'd> {
     pub(super) fn kernel_lift(&mut self, lift: &Lift) -> Js<'d> {
         let a = self.a;
         match lift {
-            Lift::Stage { from, to, result } => {
+            Lift::Stage {
+                param,
+                from,
+                to,
+                result,
+            } => {
+                let arg_lift = param.as_deref().map(|p| self.kernel_lift(p));
                 let inner = result.as_deref().map(|r| self.kernel_lift(r));
-                let called = call(a, self.leaf("$f"), &[self.leaf("$x")]);
+                let arg = arg_lift.map_or_else(
+                    || self.leaf("$x"),
+                    |p| call(a, p.in_parens(), &[self.leaf("$x")]),
+                );
+                let called = call(a, self.leaf("$f"), &[arg]);
                 let body = match (from, to, inner) {
                     (Stage::Runtime, Stage::Pure | Stage::Sync, inner) => {
                         let run = self.rt("runIn");

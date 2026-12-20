@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T119"
-source_hash: "348b98df4e8daba7"
+source_hash: "6261824bfe030cd3"
 ---
 
 Пока запись `Owned` одолжена обратному вызову, его представление — единственный
@@ -15,8 +15,11 @@ source_hash: "348b98df4e8daba7"
 исключительный заём, какого бы владельца он ни одалживал. Внутри
 исключительных займов он может читать изменяемые поля их представлений, но
 присваивание одному из них или вызов вспомогательной функции `->{mut s}` над
-ним тоже отклоняется. Диагностика указывает на конфликтующее использование,
-заём или запись и на вызов, где начинается внешний заём.
+ним тоже отклоняется. Исключительный заём поля представления,
+`borrow_owned lo.inner (...)`, так же замораживает представление `lo`: назвать
+его или сделать шаг в его регионе через замыкание нельзя, пока обратный вызов
+поля не вернётся. Диагностика указывает на конфликтующее использование, заём
+или запись и на вызов, где начинается внешний заём.
 
 ```flick fail T119
 module App.Frozen exposing (..)
@@ -28,7 +31,7 @@ let take c =
   ignore c
   0
 
-bump_and_take : Owned Counter ->{} Int
+bump_and_take : Owned Counter ->{State} Int
 let bump_and_take c =
   borrow_owned c (fun loc ->
     loc.count = loc.count + 1
@@ -49,7 +52,7 @@ let take c =
   ignore c
   0
 
-bump_then_take : Owned Counter ->{} Int
+bump_then_take : Owned Counter ->{State} Int
 let bump_then_take c =
   let n =
     borrow_owned c (fun loc ->

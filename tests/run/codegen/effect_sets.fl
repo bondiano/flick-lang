@@ -9,7 +9,7 @@ type error Gone = Gone String
 type error Late = Late
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 type alias Services = {Greeter}
 

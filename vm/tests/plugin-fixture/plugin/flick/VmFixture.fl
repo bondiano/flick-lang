@@ -18,12 +18,12 @@ foreign pure hot_area from "plugin:vm_fixture" "hot_area"
   arity 1
 
 /// `"hello, " ++ name`: a host function of the plugin.
-host_greet : String ->{} String
+host_greet : String ->{IO} String
 foreign host_greet from "plugin:vm_fixture" "host_greet"
   arity 1
 
 /// How many times it was called in this run, this call included: the
 /// state of the one instance of the plugin a run links.
-host_count : Unit ->{} Int
+host_count : Unit ->{IO} Int
 foreign host_count from "plugin:vm_fixture" "host_count"
   arity 1

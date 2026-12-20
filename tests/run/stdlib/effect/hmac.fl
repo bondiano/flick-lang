@@ -30,7 +30,7 @@ let checks () =
   let fox = Bytes.from_string "The quick brown fox jumps over the lazy dog"
   line "hmac-sha1" (hex (Crypto.hmac Crypto.Sha1 (Bytes.from_string "key") fox)) ()
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   line "utf8" (show (Bytes.from_string "é")) ()
   line "decode" (show (Bytes.to_string [195, 169])) ()

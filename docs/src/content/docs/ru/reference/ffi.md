@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: "ec1abd4d78f109e7"
+source_hash: "a6402289befdd317"
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -19,7 +19,7 @@ hypot : Float -> Float -> Float
 foreign pure hypot from global "Math.hypot"
   arity 2
 
-now_millis : Unit ->{} Float
+now_millis : Unit ->{IO} Float
 foreign now_millis from global "Date.now"
   arity 0
 
@@ -207,13 +207,13 @@ JS в release-выводе, когда аргумент-колбэк — чис�
 compare_ints : Int -> Int -> Int
 let compare_ints = (-)
 
-sort_with : FuncRef (Int -> Int -> Int) -> List Int ->{} List Int
+sort_with : FuncRef (Int -> Int -> Int) -> List Int ->{IO} List Int
 foreign sort_with from "./sort.mjs" "sortWith"
 
-ascending : List Int ->{} List Int
+ascending : List Int ->{IO} List Int
 let ascending = sort_with compare_ints _
 
-descending : List Int ->{} List Int
+descending : List Int ->{IO} List Int
 let descending = sort_with (fun a b -> b - a) _
 ```
 
@@ -671,7 +671,7 @@ foreign geom_off_resize from "./geom" "geom_off_resize"
 @when "js && node"
 module App.NodeFs exposing (exists)
 
-exists : String ->{} Bool
+exists : String ->{IO} Bool
 foreign exists from "node:fs" "existsSync"
   arity 1
 ```

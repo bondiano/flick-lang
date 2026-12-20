@@ -8,7 +8,9 @@
 //! A pure function is accepted where a runtime one is expected: the IR lifts
 //! it. The opposite never holds.
 
+pub(in crate::types) mod sealed;
 mod solve;
+mod stage_place;
 mod subsume;
 mod widen;
 
@@ -74,9 +76,16 @@ pub enum Site {
     /// The cleanup block of a `defer { … }` or `errdefer { … }` statement,
     /// which must leave no unhandled typed errors.
     DeferCleanup { is_errdefer: bool, span: Span },
+    /// Module initialization (site 0).
+    ModuleInit,
     /// A pure function, named when it is one: a `mut` block in it handles
     /// every error its local code fails with.
-    Pure(Option<String>),
+    Pure {
+        name: Option<String>,
+        reason: String,
+        in_mut: bool,
+        arrow: Option<Span>,
+    },
 }
 
 impl Stage {
@@ -130,8 +139,30 @@ impl Checker<'_> {
 
     /// The stage of a pure function's body. A `mut` block in it may fail
     /// with what its own `try` handles, which the site names otherwise.
+    /// If the signature wrote explicit empty braces (`->{}` or `->{none}`),
+    /// record `Site::Signature` with its brace location so missing-effect
+    /// fixes edit the braces directly and preserve `FLICK-E002`.
     fn pure_stage(&mut self, name: Option<String>, node: &Node) -> Stage {
-        let mut stage = Stage::pure(match &name {
+        let mut arrow_span = None;
+        if let Some(ref fn_name) = name
+            && let Some(sig) = self.signature_for_let(node)
+            && let Some(arrow_node) = self.binding_stage_arrow(sig, node)
+        {
+            if let Some(annot) = arrow_node.nodes().find(|n| n.kind == K::EffectAnnot) {
+                let written = self.empty_annot_written(annot);
+                let mut stage = Stage::pure(format!(
+                    "`{fn_name}` is pure: its signature has `->`, not `->{{…}}`"
+                ));
+                self.sites.push(Site::Signature(fn_name.clone(), written));
+                stage.site = self.sites.len() - 1;
+                return stage;
+            }
+            arrow_span = arrow_node
+                .child_tokens()
+                .find(|t| t.kind == K::Arrow)
+                .map(|t| self.token_span(t));
+        }
+        let reason = match &name {
             Some(name) => format!("`{name}` is pure: its signature has `->`, not `->{{…}}`"),
             None if matches!(node.kind, K::DoExpr | K::BindStmt | K::BindGroup) => {
                 "the rest of a `do` block is the pure function of `flat_map`: bind the result of \
@@ -141,8 +172,14 @@ impl Checker<'_> {
             None => {
                 "this function must be pure: the expected type has `->`, not `->{…}`".to_owned()
             }
+        };
+        let mut stage = Stage::pure(reason.clone());
+        self.sites.push(Site::Pure {
+            name,
+            reason,
+            in_mut: false,
+            arrow: arrow_span,
         });
-        self.sites.push(Site::Pure(name));
         stage.site = self.sites.len() - 1;
         stage
     }
@@ -169,7 +206,11 @@ impl Checker<'_> {
                     }
                     (None, None) => Site::Inferred,
                 };
-                let services = without_state(&effects.services);
+                let mut services = without_state(&effects.services);
+                if let Some(region) = effects.local_region() {
+                    let atoms = self.live_atoms(region, &[]);
+                    services = super::regions::add_live(&services, atoms);
+                }
                 let mut stage = self.bounded_stage(services, effects.errors.clone(), site);
                 if effects.local_arrow().is_some() {
                     stage.pure = Some(
@@ -209,30 +250,68 @@ impl Checker<'_> {
         })
     }
 
+    /// Whether any performed `(services, errors)` pair in `performed` is
+    /// non-empty after row settlement (`T3` value restriction: `Ref.make` and
+    /// `lazy` carry `{Alloc}`, whereas pure polymorphic calls settle to `none`).
+    pub(in crate::types) fn has_impure_effects(&mut self, performed: &[(Type, Type)]) -> bool {
+        if performed.is_empty() {
+            return false;
+        }
+        self.grow();
+        performed.iter().any(|(services, errors)| {
+            sealed::definitely_non_empty(&self.store, services)
+                || sealed::definitely_non_empty(&self.store, errors)
+        })
+    }
+
     /// Records a runtime call needing `effects` at the current stage.
     pub fn perform(&mut self, services: &Type, errors: &Type, span: Span) {
+        self.perform_inner(services, errors, None, span);
+    }
+
+    fn perform_inner(
+        &mut self,
+        services: &Type,
+        errors: &Type,
+        widened: Option<&Effects>,
+        span: Span,
+    ) {
         self.note_step(services);
         let services = &self.settle_performed(services, span);
         let services = &self.lexical_owner(services, span);
         self.cx.regions.raised.push((errors.clone(), span));
+        self.cx.performed.push((services.clone(), errors.clone()));
         self.cx.runtime = true;
         self.cx.stage.runtime = true;
         self.cx.stage.calls += 1;
         self.ownership_record_effect(span);
         if self.cx.stage.storage.required.is_some() {
-            self.error(
-                codes::E001,
-                span,
-                "a local-state arrow cannot also perform an external runtime call",
-            );
+            if sealed::definitely_non_empty(&self.store, services) {
+                self.error(
+                    codes::E001,
+                    span,
+                    "a local-state arrow cannot also perform an external runtime call",
+                );
+                return;
+            }
+            if let Some(eff) = widened {
+                self.cx.stage.storage.pending_at_once.push(eff.clone());
+            } else {
+                self.cx.stage.storage.at_once = true;
+            }
+            let site = self.cx.stage.site;
+            let error_site = self.cx.stage.error_site.unwrap_or(site);
+            let bound_errors = self.cx.stage.errors.clone();
+            self.sub_row(services, &Type::empty_row(), site, span, false);
+            self.sub_row(errors, &bound_errors, error_site, span, true);
             return;
         }
-        if let Some(reason) = &self.cx.stage.pure {
-            let message = format!("this is a runtime call, but {reason}");
-            if !self.diagnostics.iter().any(|d| d.span == Some(span)) {
-                self.error(codes::E001, span, message);
+        if self.cx.stage.pure.is_some() {
+            if let Some(eff) = widened {
+                self.cx.stage.storage.pending_at_once.push(eff.clone());
+            } else {
+                self.cx.stage.storage.at_once = true;
             }
-            return;
         }
         if let Some(allowed) = &self.cx.stage.tail_arm {
             let call = (services.clone(), allowed.clone(), span);
@@ -267,7 +346,8 @@ impl Checker<'_> {
         for region in self.cx.stage.storage.bound.clone() {
             self.discharge_live(&mut services, &region);
         }
-        self.perform(&services.into_type(), &effects.errors, span);
+        let widened = effects.widened_from_pure.is_some().then_some(effects);
+        self.perform_inner(&services.into_type(), &effects.errors, widened, span);
         self.record_call(effects, super::typing::range(span));
     }
 
@@ -332,10 +412,20 @@ impl Checker<'_> {
 
     /// Records the application or pipe at `range` as a call of `effects`.
     fn record_call(&mut self, effects: &Effects, range: super::typing::Range) {
-        if effects.stage() == super::ty::Stage::Sync {
-            self.typing.sync.insert(range);
-        } else {
-            self.typing.runtime.insert(range);
+        if effects.widened_from_pure.is_some() {
+            self.typing
+                .pending_widened_calls
+                .push((range, effects.clone()));
+            return;
+        }
+        match effects.stage() {
+            super::ty::Stage::Pure => {}
+            super::ty::Stage::Sync => {
+                self.typing.sync.insert(range);
+            }
+            super::ty::Stage::Runtime => {
+                self.typing.runtime.insert(range);
+            }
         }
     }
 
@@ -378,70 +468,6 @@ impl Checker<'_> {
         });
     }
 
-    /// Where a fix adds to the services of `effects`: where the row they
-    /// stand for is written, as `Handlers none` writes the `r` of
-    /// `->{r;}`, else where the arrow's row is, when that place belongs to the
-    /// declaration containing `at`.
-    fn row_place_at(&self, effects: &Effects, at: Span) -> Written {
-        let own = self.local_place_at(&effects.services, at);
-        if own.0.is_some() {
-            own
-        } else {
-            self.editable_place(effects.written.clone(), at)
-        }
-    }
-
-    /// Where `row` is written in this module, its tail's place first: in
-    /// `{RouteContext | r}` with `r` given as `none` here, that `none`.
-    pub(super) fn local_place(&self, row: &Type) -> Written {
-        match self.store.resolve(row) {
-            Type::Row(r) => {
-                let tail = r.tail.as_ref().map_or_default(|t| self.local_place(t));
-                if tail.0.is_some() {
-                    tail
-                } else {
-                    self.local(r.written.clone())
-                }
-            }
-            _ => Written::default(),
-        }
-    }
-
-    /// [`Self::local_place`] restricted to places editable for a diagnostic at `at`.
-    pub(super) fn local_place_at(&self, row: &Type, at: Span) -> Written {
-        match self.store.resolve(row) {
-            Type::Row(r) => {
-                let tail = r
-                    .tail
-                    .as_ref()
-                    .map_or_default(|t| self.local_place_at(t, at));
-                if tail.0.is_some() {
-                    tail
-                } else {
-                    self.editable_place(r.written.clone(), at)
-                }
-            }
-            _ => Written::default(),
-        }
-    }
-
-    /// `place` when it is in this module, which a fix may edit.
-    pub(super) fn local(&self, place: Written) -> Written {
-        Written(place.0.filter(|b| b.0.file == self.file))
-    }
-
-    /// `place` when it is in this module and belongs to the same declaration as
-    /// `at`, so a diagnostic in one binding never suggests editing another
-    /// binding's signature.
-    pub(super) fn editable_place(&self, place: Written, at: Span) -> Written {
-        Written(place.0.filter(|b| {
-            b.0.file == self.file
-                && self
-                    .owner_of(b.0)
-                    .is_some_and(|owner| Some(owner) == self.owner_of(at))
-        }))
-    }
-
     pub(super) fn expected_site(&mut self, expected: &Type, written: Written) -> usize {
         self.sites.push(Site::Expected(expected.clone(), written));
         self.sites.len() - 1
@@ -453,48 +479,6 @@ mod fix_tests;
 #[cfg(test)]
 mod ownership_fix_tests;
 #[cfg(test)]
-mod tests {
-    use crate::source::SourceMap;
-
-    /// The type a function without a signature is suggested to have.
-    fn suggestion(definition: &str) -> String {
-        let text = format!(
-            "module Probe exposing (..)\n\
-             type error NotFound = NotFound Float\n\
-             service Users =\n  get : Float ->{{; NotFound}} String\n\
-             {definition}\n"
-        );
-        let mut sources = SourceMap::default();
-        let file = sources.add("Probe.fl", text);
-        let diagnostics = crate::check(&sources, file);
-        let fixes: Vec<&str> = diagnostics
-            .iter()
-            .flat_map(|d| &d.fixes)
-            .map(|f| f.message.as_str())
-            .collect();
-        match fixes[..] {
-            [fix] => fix.to_owned(),
-            _ => panic!("expected one suggestion, got {diagnostics:?}"),
-        }
-    }
-
-    #[test]
-    fn lambdas_infer_the_arrow_of_each_stage() {
-        assert_eq!(
-            suggestion("let f = fun x -> String.trim x ++ \"!\""),
-            "add `f : String -> String`"
-        );
-        assert_eq!(
-            suggestion("let f = fun x -> task { Users.get x }"),
-            "add `f : Float -> Eff {Users} {NotFound} String`"
-        );
-        assert_eq!(
-            suggestion("let f = fun x -> Users.get (x + 1.0)"),
-            "add `f : Float ->{Users; NotFound} String`"
-        );
-        assert_eq!(
-            suggestion("let f = fun x -> fun y -> Users.get (x + y)"),
-            "add `f : Float -> Float ->{Users; NotFound} String`"
-        );
-    }
-}
+mod tests;
+#[cfg(test)]
+mod unified_tests;

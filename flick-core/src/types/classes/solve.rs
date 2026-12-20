@@ -467,7 +467,7 @@ impl Checker<'_> {
         {
             return result;
         }
-        if let Some((_, dict)) = givens
+        if let Some((g, dict)) = givens
             .atomic
             .iter()
             .find(|(g, _)| g == c || self.given_serves(c, g) == Match::Yes)
@@ -475,7 +475,8 @@ impl Checker<'_> {
             if self.classes.ground_class_trace.is_some() {
                 self.classes.ground_trace_tainted = true;
             }
-            return Outcome::Solved(dict.clone());
+            let dict = self.coerce_dict_if_needed(g, c, dict.clone());
+            return Outcome::Solved(dict);
         }
         let cache_state =
             match self.begin_entail_cache(c, (&module, &name), givens, chain.len(), start_depth) {

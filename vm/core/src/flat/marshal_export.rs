@@ -348,6 +348,18 @@ pub(crate) fn export_cold(
             let out = export_val_slice(flat, cold, fields, state)?;
             alloc_cold_tagged(cold, tag.as_str(), *ordinary_fields, out)
         }
+        ColdObject::CStruct(data) => {
+            let fields = data.fields().ok_or(Error::ExpectedObject)?;
+            let out = export_val_slice(flat, cold, &fields, state)?;
+            match (data.tag(), data.shape()) {
+                (Some(tag), _) => alloc_cold_tagged(cold, tag.as_str(), out.len(), out),
+                (None, Some(shape)) => {
+                    let labels = shape.fields().iter().map(|fid| fid.as_str().to_owned());
+                    cold.allocate(Data::Record(RecordFields::Named(labels.zip(out).collect())))
+                }
+                (None, None) => return Err(Error::ExpectedObject),
+            }
+        }
         ColdObject::LargeRecord { shape, fields } => {
             let mut pairs = Vec::with_capacity(fields.len());
             for (fid, &fv) in shape.fields().iter().zip(fields.iter()) {

@@ -25,6 +25,7 @@ pub(super) fn defer_stmt(p: &mut Parser) -> Done {
 /// operand expression rather than a `while … do` / `for … do` body separator.
 pub(super) fn expects_operand(kind: K) -> bool {
     kind.is_binary_op()
+        || kind.is_assign_op()
         || matches!(
             kind,
             K::Minus
@@ -37,7 +38,6 @@ pub(super) fn expects_operand(kind: K) -> bool {
                 | K::ElseKw
                 | K::Arrow
                 | K::LArrow
-                | K::Eq
                 | K::DoKw
                 | K::YieldKw
                 | K::InKw
@@ -69,9 +69,10 @@ pub(super) fn while_ahead(p: &Parser) -> bool {
         if depth == 0 {
             if p.sep_at(i).is_some()
                 || (kind == K::Comma && !in_pattern)
+                || kind.is_assign_op()
                 || matches!(
                     kind,
-                    K::Semi | K::RParen | K::RBracket | K::RBrace | K::Eq | K::WhereKw
+                    K::Semi | K::RParen | K::RBracket | K::RBrace | K::WhereKw
                 )
             {
                 return false;

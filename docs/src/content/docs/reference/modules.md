@@ -119,6 +119,14 @@ declaring `App.Main` imports `App.Util` from `x/App/Util.fl`.
 | `import App.Domain exposing (User, load)` | `User`, `load` unqualified, plus qualified names |
 | `import App.Domain exposing (Shape(..))` | the type `Shape` and its exported constructors |
 | `import App.Domain exposing (..)` | every export of `App.Domain` |
+| `import App.Domain.{Users, Sub.Auth, Model as M exposing (User)}` | grouped imports: each item imports `Prefix.<Item>` under its last segment (`Users`, `Auth`) unless `as` gives another qualifier, with optional per-item `exposing (…)` |
+
+Grouped imports cannot be empty (`import Prefix.{}`), cannot nest
+(`import Prefix.{A.{B}}`), and take `as` or `exposing` only on individual
+items inside `{ … }`, not on the group (`FLICK-S007`). Because each item in a
+grouped import binds a short qualifier rather than the full module path, a
+header re-export `exposing (module Prefix.A)` still requires a plain
+`import Prefix.A` (`FLICK-R011`).
 
 A source module imports source modules; a test module imports source and test
 modules. Otherwise the module comes from an installed package (see

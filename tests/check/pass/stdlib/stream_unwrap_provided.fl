@@ -5,7 +5,7 @@ module App.StreamUnwrapProvided exposing (..)
 import Stream
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 greeter : Layer none none {Greeter}
 let greeter = Layer.succeed Greeter { greet = ("hello " ++) }

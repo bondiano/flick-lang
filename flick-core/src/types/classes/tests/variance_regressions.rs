@@ -10,7 +10,7 @@ use crate::syntax;
 use crate::types::env::Builtins;
 use crate::types::lang::Lang;
 use crate::types::regions;
-use crate::types::ty::{Effects, Row, Type, Written};
+use crate::types::ty::{Effects, ParamName, Row, Type, Written};
 use crate::types::{
     Elem, Limits, Options, StaticContext, Thresholds, Variance, Watched, builtins,
     check_with_evidence, checker_in,
@@ -274,6 +274,7 @@ class ShowFn a =
         written: Written::default(),
     });
     let scope_fn = Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(unit.clone()),
         effects: Some(Box::new(Effects {
             services: scope_row,
@@ -281,6 +282,7 @@ class ShowFn a =
             direct: false,
             sync: false,
             provides: None,
+            widened_from_pure: None,
             written: Written::default(),
         })),
         result: Box::new(unit),

@@ -370,7 +370,7 @@ let initial_model config = {
 
 info_output : String -> String -> CellOutput
 let info_output tag message = {
-  tag = tag
+  tag
   formatted = ""
   value_text = ""
   display_type = ""
@@ -382,7 +382,7 @@ let info_output tag message = {
   fold_full = ""
   stdout = ""
   stderr = ""
-  message = message
+  message
   diagnostics = []
   safe_fix_rewritten = ""
   safe_fix_diff = ""

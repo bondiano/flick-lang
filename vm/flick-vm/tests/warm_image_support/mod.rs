@@ -72,11 +72,7 @@ pub fn record_ty(fields: &[(&str, Type)]) -> Type {
 }
 
 pub fn pure_fun(param: Type, result: Type) -> Type {
-    Type::Fun {
-        param: Box::new(param),
-        effects: None,
-        result: Box::new(result),
-    }
+    Type::pure_fun(param, result)
 }
 
 pub fn ref_counter_program() -> Program {

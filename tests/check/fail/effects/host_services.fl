@@ -18,7 +18,7 @@ let read_arguments () = Host.Arguments.args ()
 write_console : String ->{} Unit
 let write_console text = Host.Console.stdout_line text
 
-conflicting_consoles : Layer none none {Host.Console}
+conflicting_consoles : Layer {IO} none {Host.Console}
 let conflicting_consoles = Layer.merge Host.console Host.console
 
 service BadHost =
@@ -26,7 +26,7 @@ service BadHost =
   control pause : Unit ->{} Unit
 
 //~ FLICK-E002 @7:27-7:54 the signature of `read_environment` does not allow service `Environment`
-//~ FLICK-E001 @10:21-10:54 this is a runtime call, but `read_clock` is pure
+//~ FLICK-E001 @10:21-10:54 this expression requires service `Clock`, but `read_clock` is pure
 //~ FLICK-E002 @13:22-13:41 the signature of `read_random` does not allow service `Random`
 //~ FLICK-E002 @16:25-16:47 the signature of `read_arguments` does not allow service `Arguments`
 //~ FLICK-E002 @19:26-19:55 the signature of `write_console` does not allow service `Console`

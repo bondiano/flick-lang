@@ -13,7 +13,7 @@ foreign pure peek from "./file.js" "peek"
   retention call
 
 // with a stage, the closure uses the file and cannot leave its scope
-read : File s ->{} Int
+read : File s ->{IO} Int
 foreign effect read from "./file.js" "peek"
   retention call
 
@@ -27,4 +27,4 @@ let later path = scope {
   let file = FileSystem.open_scoped path
   fun _ -> peek file
 }
-//~ FLICK-F009 @12:1-13:17 `File s` reaches the region of a scope, but the foreign function runs no stage, so a call after the scope closed would read what it released: give it a stage, `->{}` and `foreign effect`
+//~ FLICK-F009 @12:1-13:17 `File s` reaches the region of a scope, but the foreign function runs no stage, so a call after the scope closed would read what it released: give it an effectful stage such as `->{IO}` or `->{State}`

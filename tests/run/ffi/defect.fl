@@ -7,10 +7,10 @@ import Platform
 
 type error FsError = FsError String
 
-fail_sync : String ->{} Unit
+fail_sync : String ->{IO} Unit
 foreign fail_sync from "./bindings.mjs" "fail"
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () =
   fail_sync "unmapped"
   Platform.stdout_line "not reached"

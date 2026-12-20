@@ -319,6 +319,18 @@ impl Graph {
                     self.pattern(first, object, env, false)?;
                 }
             }
+            SpecPat::As(inner, name) => {
+                let mut inner_names = Vec::new();
+                super::super::pattern::binders(inner, &mut inner_names);
+                self.pattern(inner, object, env, false)?;
+                env.insert(
+                    name.clone(),
+                    Binding {
+                        local: object,
+                        movable: own && inner_names.is_empty(),
+                    },
+                );
+            }
             SpecPat::Tuple(items) | SpecPat::Con { args: items, .. } => {
                 for (field, p) in items.iter().enumerate() {
                     let child = self.emit(Operation::Project {

@@ -122,6 +122,7 @@ const FORMS: &[(Lang, usize, Option<Pair>, Imports)] = &[
     ),
     (Lang::ServiceTag, 1, None, &[]),
     (Lang::ServiceImpl, 1, None, &[]),
+    (Lang::ServiceImplIn, 2, None, &[]),
     (Lang::Scope, 1, None, &[]),
 ];
 

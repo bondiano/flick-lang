@@ -30,7 +30,7 @@ let report name = name |> label (seen "before") _ "]"
 apply_twice : (String -> String) -> String -> String
 let apply_twice f s = f (f s)
 
-apply_runtime : (String ->{} String) -> String ->{} String
+apply_runtime : (String -> String) -> String -> String
 let apply_runtime f s = f s
 
 main : Unit ->{Host.Console} Unit

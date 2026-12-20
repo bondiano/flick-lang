@@ -147,6 +147,14 @@ Imported by `Formal.Axioms` so `lake build --wfail` verifies every
 #guard_msgs in
 #print axioms Flick.Bytecode.switchTag_translate_correct
 
+/-- info: 'Flick.Bytecode.taggedSumReturn_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.taggedSumReturn_sim
+
+/-- info: 'Flick.Bytecode.taggedSumReturn_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.taggedSumReturn_translate_correct
+
 /-- info: 'Flick.Bytecode.optimizeAll_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Bytecode.optimizeAll_sim

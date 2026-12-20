@@ -24,7 +24,7 @@ let trace_base () =
   Platform.stdout_line "base"
   { z = 1; a = 2 }
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   let r1 = { z = 1; a = 2 }
   let r2 = { a = 2; z = 1 }

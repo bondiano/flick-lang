@@ -4,11 +4,12 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Ide;
-use super::complete::{Completion, CompletionKind, completion};
+use super::complete::{Completion, CompletionKind, completion, item};
 use super::expect::Expected;
+use super::tree;
 use crate::iface::{Entity, Namespace};
 use crate::project::Analyzed;
-use crate::resolve::import_edit;
+use crate::resolve::{import_edit, import_entries};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -60,6 +61,81 @@ impl Ide<'_> {
         }
     }
 
+    /// Submodule completions inside `import Prefix.{ … }` (outside `exposing` and `as`).
+    pub(super) fn import_group_modules(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> Option<Vec<Completion>> {
+        let m = self.module(file)?;
+        let text = self.text(file);
+        let path = tree::path_to(&m.tree, offset);
+        let group = path.iter().rev().find(|n| n.kind == K::ImportGroup)?;
+        if path.iter().any(|n| n.kind == K::Exposing) {
+            return None;
+        }
+        if let Some(import_item) = path.iter().rev().find(|n| n.kind == K::ImportItem)
+            && import_item
+                .child_tokens()
+                .any(|t| t.kind == K::AsKw && t.end <= offset)
+        {
+            return Some(Vec::new());
+        }
+        let decl = path.iter().rev().find(|n| n.kind == K::ImportDecl)?;
+        let prefix: String = decl
+            .nodes()
+            .find(|n| n.kind == K::ModulePath)?
+            .text(text)
+            .split_whitespace()
+            .collect();
+        let prefix_dot = format!("{prefix}.");
+        let existing: HashSet<String> = group
+            .nodes()
+            .filter(|n| n.kind == K::ImportItem)
+            .filter_map(|n| n.nodes().find(|p| p.kind == K::ModulePath))
+            .filter(|p| !(p.range().0 <= offset && offset <= p.range().1))
+            .map(|p| p.text(text).split_whitespace().collect())
+            .collect();
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        let candidates = self
+            .analysis
+            .modules
+            .iter()
+            .filter(|x| !x.inline && x.name != m.name)
+            .map(|x| x.name.as_str())
+            .chain(
+                builtins()
+                    .iter()
+                    .filter(|i| sees(m, &i.module))
+                    .map(|i| i.module.as_str()),
+            );
+        for module in candidates {
+            let Some(suffix) = module.strip_prefix(&prefix_dot) else {
+                continue;
+            };
+            if existing.contains(suffix) || !seen.insert(suffix.to_owned()) {
+                continue;
+            }
+            if let Some(iface) = self.interface(module)
+                && iface.private
+                && self
+                    .analysis
+                    .module(module)
+                    .is_none_or(|owner| owner.package != m.package)
+            {
+                continue;
+            }
+            out.push(item(
+                suffix,
+                CompletionKind::Module,
+                Some(module.to_owned()),
+            ));
+        }
+        out.sort_by(|a, b| a.label.cmp(&b.label));
+        Some(out)
+    }
+
     /// Values and constructors of modules the file does not import that
     /// start with the word at `offset`, as `Module.name`, with the `import`
     /// the module needs: a module of the language package needs none.
@@ -90,8 +166,8 @@ impl Ide<'_> {
             .tree
             .nodes()
             .filter(|n| n.kind == K::ImportDecl)
-            .filter_map(|n| n.nodes().find(|p| p.kind == K::ModulePath))
-            .map(|p| p.text(text).split_whitespace().collect())
+            .flat_map(|n| import_entries(n, text))
+            .map(|e| e.module)
             .collect();
         let local: HashSet<&str> = in_scope.iter().map(|c| c.label.as_str()).collect();
         let project = self

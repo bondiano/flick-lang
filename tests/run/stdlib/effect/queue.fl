@@ -20,7 +20,7 @@ let ms n = Result.with_default Duration.zero (Duration.millis n)
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-queues : Unit ->{Host.Console, Async; Broken} Unit
+queues : Unit ->{State, Host.Console, Async; Broken} Unit
 let queues () =
   let q : Queue.Queue {Broken} Float = Queue.bounded 4
   let offered = Queue.offer 1 q
@@ -120,7 +120,7 @@ let queues () =
     | Broken why -> "fail_cause: " ++ why
   say cause
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   try queues () with
   | Broken why -> say ("unexpected " ++ why)

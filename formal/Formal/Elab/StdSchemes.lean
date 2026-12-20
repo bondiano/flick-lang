@@ -164,15 +164,15 @@ def Seq.first (seq option : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.app (.app (.con seq) (.var 1)) (.var 0)) (.app (.con option) (.var 0)) .cnil, .cnil, []⟩
 
-/-- `Seq.each_effect : forall a r e c d. (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit` -/
+/-- `Seq.each_effect : forall r e a c d. (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit` -/
 def Seq.each_effect (unit seq : Nat) : Scheme :=
   ⟨5, [],
-    .arr .P (.arr (.R (.var 1) (.var 2)) (.var 0) (.con unit) (.var 3)) (.arr (.R (.run (.cun (.cun (.var 3) (.var 4)) .cnil) (.var 1)) (.var 2)) (.app (.app (.con seq) (.var 4)) (.var 0)) (.con unit) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr (.R (.var 0) (.var 1)) (.var 2) (.con unit) (.var 3)) (.arr (.R (.run (.cun (.cun (.var 3) (.var 4)) .cnil) (.var 0)) (.var 1)) (.app (.app (.con seq) (.var 4)) (.var 2)) (.con unit) .cnil) .cnil, .cnil, []⟩
 
-/-- `Seq.fold_effect : forall b a r e c d. (b -> (a ->{r; e} b)^c)^c -> b -> ((Seq a)^d ->{r; e} b)^c` -/
+/-- `Seq.fold_effect : forall b r e a c d. (b -> (a ->{r; e} b)^c)^c -> b -> ((Seq a)^d ->{r; e} b)^c` -/
 def Seq.fold_effect (seq : Nat) : Scheme :=
   ⟨7, [],
-    .arr .P (.arr .P (.var 0) (.arr (.R (.var 2) (.var 3)) (.var 1) (.var 0) (.var 4)) (.var 6)) (.arr .P (.var 0) (.arr (.R (.run (.cun (.cun (.cun (.var 4) (.var 6)) (.var 5)) .cnil) (.var 2)) (.var 3)) (.app (.app (.con seq) (.var 5)) (.var 1)) (.var 0) (.cun (.var 4) (.var 6))) .cnil) .cnil, .cnil, []⟩
+    .arr .P (.arr .P (.var 0) (.arr (.R (.var 1) (.var 2)) (.var 3) (.var 0) (.var 4)) (.var 6)) (.arr .P (.var 0) (.arr (.R (.run (.cun (.cun (.cun (.var 4) (.var 6)) (.var 5)) .cnil) (.var 1)) (.var 2)) (.app (.app (.con seq) (.var 5)) (.var 3)) (.var 0) (.cun (.var 4) (.var 6))) .cnil) .cnil, .cnil, []⟩
 
 /-- `Seq.empty : forall a. Seq a` -/
 def Seq.empty (seq : Nat) : Scheme :=
@@ -184,10 +184,10 @@ def Seq.singleton (seq : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.var 0) (.app (.app (.con seq) (.var 1)) (.var 0)) .cnil, .cnil, []⟩
 
-/-- `Option.map : forall v c d (linear a) (linear b). (a^v -> b)^c -> (Option a)^d -> (Option b)^c` -/
+/-- `Option.map : forall c d (linear a) (linear b). (forall v. a^v -> b)^c -> (Option a)^d -> (Option b)^c` -/
 def Option.map (option : Nat) : Scheme :=
-  ⟨4, [],
-    .arr .P (.arr .P (.var 2) (.var 3) (.var 1)) (.arr .P (.app (.con option) (.var 2)) (.app (.con option) (.var 3)) .cnil) .cnil, .cnil, [(.var 2, .var 0)]⟩
+  ⟨3, [],
+    .arr .P (.arr .P (.var 1) (.var 2) (.var 0)) (.arr .P (.app (.con option) (.var 1)) (.app (.con option) (.var 2)) .cnil) .cnil, .cnil, []⟩
 
 /-- `Option.bind : forall c (linear a) (linear b). (a -> Option b)^c -> Option a -> Option b` -/
 def Option.bind (option : Nat) : Scheme :=
@@ -349,10 +349,10 @@ def Option.zip_with (option : Nat) : Scheme :=
   ⟨4, [],
     .arr .P (.app (.con option) (.var 0)) (.arr .P (.arr .P (.var 1) (.arr .P (.var 0) (.var 2) .cnil) (.var 3)) (.arr .P (.app (.con option) (.var 1)) (.app (.con option) (.var 2)) (.var 3)) .cnil) .cnil, .cnil, []⟩
 
-/-- `Result.map : forall v c d (linear e) (linear a) (linear b). (a^v -> b)^c -> (Result e a)^d -> (Result e b)^(c + d)` -/
+/-- `Result.map : forall c d (linear e) (linear a) (linear b). (forall v. a^v -> b)^c -> (Result e a)^d -> (Result e b)^(c + d)` -/
 def Result.map (result : Nat) : Scheme :=
-  ⟨5, [],
-    .arr .P (.arr .P (.var 3) (.var 4) (.var 1)) (.arr .P (.app (.app (.con result) (.var 2)) (.var 3)) (.app (.app (.con result) (.var 2)) (.var 4)) .cnil) .cnil, .cnil, [(.var 3, .var 0)]⟩
+  ⟨4, [],
+    .arr .P (.arr .P (.var 2) (.var 3) (.var 0)) (.arr .P (.app (.app (.con result) (.var 1)) (.var 2)) (.app (.app (.con result) (.var 1)) (.var 3)) .cnil) .cnil, .cnil, []⟩
 
 /-- `Result.map_err : forall c (linear e) (linear x) (linear a). (e -> x)^c -> Result e a -> Result x a` -/
 def Result.map_err (result : Nat) : Scheme :=

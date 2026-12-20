@@ -222,7 +222,7 @@ impl Checker<'_> {
     pub(super) fn assigns_fields(&self, block: &Node, valued: bool) -> bool {
         let mut field = false;
         for statement in block.nodes() {
-            let target = (statement.kind == K::AssignStmt)
+            let target = (statement.kind == K::AssignStmt && statement.has_token(K::Eq))
                 .then(|| statement.nodes().next())
                 .flatten();
             let token = target.and_then(|t| t.child_tokens().find(|t| t.kind == K::Ident));

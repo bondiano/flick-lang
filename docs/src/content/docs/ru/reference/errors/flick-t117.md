@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T117"
-source_hash: "714a5c5ad17b6853"
+source_hash: "f1c3fbe2dfa7bbcc"
 ---
 
 Запись `Owned` исключительна: переменная, которая её держит, — единственный
@@ -23,7 +23,7 @@ module App.SharedInner exposing (..)
 
 type alias Cell = { mut x : Int }
 
-pack : Cell ->{} Owned { mut inner : Cell }
+pack : Cell ->{Alloc} Owned { mut inner : Cell }
 let pack c = { inner = c }
 ```
 
@@ -36,6 +36,6 @@ module App.OwnedInner exposing (..)
 
 type alias Cell = { mut x : Int }
 
-pack : Owned Cell ->{} Owned { mut inner : Owned Cell; mut n : Int }
+pack : Owned Cell ->{Alloc} Owned { mut inner : Owned Cell; mut n : Int }
 let pack c = { inner = c; n = 0 }
 ```

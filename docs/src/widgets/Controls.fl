@@ -13,15 +13,15 @@ import App
 
 type alias Model = { ru : Bool; dark : Bool }
 
-preferences : Unit ->{} Model
+preferences : Unit ->{IO} Model
 foreign preferences from "./browser.ts" "preferences"
   arity 0
 
-set_dark : Bool ->{} Unit
+set_dark : Bool ->{IO} Unit
 foreign set_dark from "./browser.ts" "setDark"
   arity 1
 
-open_search : Unit ->{} Unit
+open_search : Unit ->{IO} Unit
 foreign open_search from "./browser.ts" "openSearch"
   arity 0
 
@@ -65,7 +65,7 @@ let view model m =
             Elements.icon "menu"
   }
 
-shell : Bool ->{} Ui
+shell : Bool -> Ui
 let shell ru =
   let initial = { ru; dark = false }
   let model = Atom.make initial
@@ -74,7 +74,7 @@ let shell ru =
 report : Failure e ->{Host.Console} Unit
 let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let initial = preferences ()
   match Ui.Dom.container "flick-site-controls" with

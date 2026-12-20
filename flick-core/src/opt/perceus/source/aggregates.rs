@@ -315,6 +315,7 @@ impl AggregatePolicy {
             Pat::Con(con, _) => self.is_aggregate_constructor(con),
             Pat::Tuple(items) if !items.is_empty() => self.is_aggregate_tag("$tuple"),
             Pat::Or(alts) => alts.iter().any(|alt| self.pattern_is_aggregate(alt)),
+            Pat::As(inner, _) => self.pattern_is_aggregate(inner),
             _ => false,
         }
     }
@@ -344,6 +345,7 @@ impl AggregatePolicy {
             Pat::Or(alts) => alts
                 .iter()
                 .any(|alt| self.pattern_is_aggregate_in(alt, scrut_ty, false)),
+            Pat::As(inner, _) => self.pattern_is_aggregate_in(inner, scrut_ty, false),
             _ => false,
         }
     }

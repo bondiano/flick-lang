@@ -154,9 +154,9 @@ pub enum Type {
     Errors(Row),
     /// A capture row used as an argument of a nominal or higher-kinded type.
     Caps(Caps),
-    /// `S.Impl`, the record of a service's operations: `ServiceImpl ρ` of
-    /// the checker, which is `S.Impl` at `ρ = {S}`.
-    Impl(Row),
+    /// `ServiceImplIn ri r`: the record of a service's operations whose bodies
+    /// may use ambient effects `ri` (`ServiceImpl r` is `ServiceImplIn none r`).
+    Impl(Row, Row),
     /// `ServiceTag ρ`: a service named as a value, at `ρ = {S}`.
     Tag(Row),
     /// `C.Dict τ̄`, the dictionary of a class (§1.6).
@@ -301,13 +301,9 @@ impl Row {
         })
     }
 
-    /// `ρ ⊆ ρ'` on normal forms.
+    /// `ρ ⊆ ρ'` on normal forms (respecting sealed `Alloc ⊆ State ⊆ IO`).
     pub fn within(&self, other: &Row) -> bool {
-        self.elems
-            .iter()
-            .all(|(n, a)| other.elems.get(n) == Some(a))
-            && (self.vars.iter())
-                .all(|v| other.vars.contains(v) && self.owed(v, other).next().is_none())
+        self.within_unified(other)
     }
 }
 
@@ -317,18 +313,14 @@ impl Stage {
         Some(match (self, other) {
             (Stage::Pure, s) | (s, Stage::Pure) => s.clone(),
             (Stage::Runtime(r, e), Stage::Runtime(r2, e2)) => {
-                Stage::Runtime(r.sum(r2)?, e.sum(e2)?)
+                Stage::Runtime(r.sum(r2)?.normalize_unified(), e.sum(e2)?)
             }
         })
     }
 
-    /// `φ ⊑ φ'`.
+    /// `φ ⊑ φ'` under unified effects (`Runtime(none, none) ≡ Pure`, `Alloc ⊆ State ⊆ IO`).
     pub fn within(&self, other: &Stage) -> bool {
-        match (self, other) {
-            (Stage::Pure, _) => true,
-            (Stage::Runtime(..), Stage::Pure) => false,
-            (Stage::Runtime(r, e), Stage::Runtime(r2, e2)) => r.within(r2) && e.within(e2),
-        }
+        self.within_unified(other)
     }
 }
 
@@ -457,7 +449,7 @@ impl fmt::Display for Atom<'_> {
             | Type::Con(_)
             | Type::Record(_)
             | Type::Tuple(_)
-            | Type::Impl(_)
+            | Type::Impl(..)
             | Type::Tag(_) => {
                 write!(f, "{}", self.0)
             }
@@ -500,10 +492,11 @@ impl fmt::Display for Type {
             }
             Type::Errors(r) => write!(f, "Errors {r}"),
             Type::Caps(c) => write!(f, "Captures {c}"),
-            Type::Impl(r) => match r.elems.keys().next() {
+            Type::Impl(ri, r) if ri.is_none() => match r.elems.keys().next() {
                 Some(s) if r.elems.len() == 1 && r.vars.is_empty() => write!(f, "{}.Impl", s.name),
                 _ => write!(f, "ServiceImpl {r}"),
             },
+            Type::Impl(ri, r) => write!(f, "ServiceImplIn {ri} {r}"),
             Type::Tag(r) => write!(f, "ServiceTag {r}"),
             Type::Dict(c, args) => {
                 write!(f, "{}.Dict", c.name)?;
@@ -529,6 +522,8 @@ impl fmt::Display for Type {
         }
     }
 }
+
+pub mod unified;
 
 #[cfg(test)]
 mod tests;

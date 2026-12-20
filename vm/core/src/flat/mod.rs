@@ -1,6 +1,7 @@
 //! Flat 64-bit NaN-boxed values, compact inline heap, and tag/field interners
 //! used by the Flick bytecode Engine.
 
+pub mod c_struct;
 pub mod cold;
 pub mod heap;
 pub mod interners;
@@ -33,6 +34,8 @@ mod patterns_checks;
 mod plugin_values;
 pub mod val;
 
+#[cfg(test)]
+mod c_struct_tests;
 #[cfg(test)]
 mod tests;
 

@@ -106,9 +106,12 @@ impl<'a> Printer<'a> {
 
     fn bracketed(&mut self, n: &'a Node, suffix: &[Part]) -> Doc<'a> {
         let a = self.a;
-        let Some(open) = n.children.iter().position(
-            |c| matches!(c, Element::Token(t) if matches!(t.kind, K::LParen | K::LBracket)),
-        ) else {
+        let Some(open) = n.children.iter().position(|c| {
+            matches!(
+                c,
+                Element::Token(t) if matches!(t.kind, K::LParen | K::LBracket | K::LBrace)
+            )
+        }) else {
             return self.generic(n);
         };
         let (separator, close) = last_two(n);
@@ -144,6 +147,8 @@ impl<'a> Printer<'a> {
         let doc = self.comma_seq(opener, &items, close, suffix, shape);
         if head.is_empty() {
             doc
+        } else if n.kind == K::ImportGroup {
+            docvec![a, head, doc]
         } else {
             docvec![a, head, " ", doc]
         }

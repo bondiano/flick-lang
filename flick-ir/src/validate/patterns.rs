@@ -132,6 +132,12 @@ impl Validator<'_> {
                     self.check_pat_structure(alt, expected, bmap);
                 }
             }
+            Pat::As(inner, name) => {
+                self.check_pat_structure(inner, expected, bmap);
+                if let (Some(exp), Some(&actual)) = (expected, bmap.get(name.as_str())) {
+                    self.expect_agree(exp, actual, &format!("pattern binder `{name}`"));
+                }
+            }
         }
     }
 
@@ -153,6 +159,7 @@ impl Validator<'_> {
                     || rest.as_deref().is_some_and(|r| self.pat_is_gadt(r))
             }
             Pat::Record(fields) => fields.iter().any(|(_, p)| self.pat_is_gadt(p)),
+            Pat::As(inner, _) => self.pat_is_gadt(inner),
             Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => false,
         }
     }

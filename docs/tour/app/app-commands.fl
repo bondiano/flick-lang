@@ -21,9 +21,9 @@ module Books exposing (Book, add, finish, pages_left, line) =
   let line book = "\{if book.read then "[x] " else "[ ] "}\{book.title}"
 
 service Shelf =
-  add : String -> Int ->{} Unit
-  finish : String ->{} Unit
-  books : Unit ->{} List Books.Book
+  add : String -> Int -> Unit
+  finish : String -> Unit
+  books : Unit -> List Books.Book
 
 memory : Ref (List Books.Book) -> Layer {} none {Shelf}
 let memory store =

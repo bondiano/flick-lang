@@ -2,23 +2,23 @@
 // `fun` is: each use instantiates it afresh.
 module App.LocalGeneralization exposing (pairs, values, both, operators, list_operators)
 
-pairs : Unit ->{} (Int, String)
+pairs : Unit -> (Int, String)
 let pairs () =
   let twice f x = f (f x)
   (twice (+ 1) 1, twice (++ "!") "a")
 
-values : Unit ->{} (Int, String)
+values : Unit -> (Int, String)
 let values () =
   let get = .value
   (get { value = 1 }, get { value = "a" })
 
-both : Unit ->{} (Int, String)
+both : Unit -> (Int, String)
 let both () =
   let paren = .value
   (paren { value = 1 }, paren { value = "a" })
 
 // the operand of an operator stays of one type, which the uses settle
-operators : Unit ->{} (Int, String, List String)
+operators : Unit -> (Int, String, List String)
 let operators () =
   let add = (+)
   let join = (++)
@@ -26,7 +26,7 @@ let operators () =
   (add 1 2, join "a" "b", prefixed "> " ["c"])
 
 // A known list operand selects the operation independently of its elements.
-list_operators : Unit ->{} (List Int, List String, Bool, Bool)
+list_operators : Unit -> (List Int, List String, Bool, Bool)
 let list_operators () =
   let append_empty = (++ [])
   let is_empty = (== [])

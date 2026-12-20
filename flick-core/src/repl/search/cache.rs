@@ -458,6 +458,7 @@ fn attach_service_effect(op_ty: &Type, service_elem: &Elem, service_ty: &Type) -
             body: Box::new(attach_service_effect(body, service_elem, service_ty)),
         },
         Type::Fun {
+            param_name,
             param,
             effects,
             result,
@@ -482,6 +483,7 @@ fn attach_service_effect(op_ty: &Type, service_elem: &Elem, service_ty: &Type) -
                 ),
             };
             Type::Fun {
+                param_name: param_name.clone(),
                 param: param.clone(),
                 effects: Some(Box::new(eff)),
                 result: result.clone(),

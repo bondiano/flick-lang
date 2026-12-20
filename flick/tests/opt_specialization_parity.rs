@@ -137,7 +137,7 @@ let parse_arg idx fallback args =
   | Some text -> Option.with_default fallback (Int.parse text)
   | None -> fallback
 
-main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
+main : Unit ->{State, Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let args = Platform.args ()
   let x = parse_arg 0 10 args
@@ -205,7 +205,7 @@ let region_sum start = mut {
   c.value * 2
 }
 
-main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
+main : Unit ->{State, Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let args = Platform.args ()
   let s = Option.with_default \"a😀b\" (List.get 0 args)
@@ -264,7 +264,7 @@ let staged x =
   let checked = 2n ** x
   fun y -> checked + y
 
-main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
+main : Unit ->{State, Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let mode = Option.with_default \"ok\" (List.get 0 (Platform.args ()))
   if mode == \"ok\" then

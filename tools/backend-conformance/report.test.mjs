@@ -123,7 +123,7 @@ test("the previous corpus without the owned handoff case is refused", () => {
   assert.throws(() => validateReport(report, "effect-debug"), /the full corpus must execute/);
 });
 
-test("the previous corpus without the five record punning, nested update, and optional field cases is refused", () => {
+test("the previous corpus without the punning, if-branch record and optional-field cases is refused", () => {
   const report = complete();
   report.tests = report.tests.slice(0, 839);
   report.passed = report.tests.length;

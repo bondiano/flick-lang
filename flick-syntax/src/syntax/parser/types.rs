@@ -69,18 +69,50 @@ pub(super) fn type_(p: &mut Parser) -> Option<Done> {
     done
 }
 
+/// Whether the upcoming tokens start a named arrow parameter `(name : T)`.
+fn at_named_param(p: &Parser) -> bool {
+    p.type_context == TypeContext::Type
+        && p.at(K::LParen)
+        && p.nth(1) == K::Ident
+        && p.nth(2) == K::Colon
+}
+
+/// `(name : T)`: parameter name kept as a direct `Ident` token, never a `NameType`.
+fn named_param(p: &mut Parser) -> Done {
+    let m = p.start();
+    let opener = p.raw();
+    p.bump();
+    p.push(Ctx::Bracket);
+    p.bump();
+    p.bump();
+    type_(p);
+    p.pop();
+    p.expect_closer(K::RParen, opener);
+    p.complete(m, K::NamedParamType)
+}
+
 /// `A -> B`, `A ->{r; e} B`, `A ->{} B`, `A ->Set B`; right associative.
 fn arrow(p: &mut Parser) -> Option<Done> {
     let lhs = if p.at(K::Tilde) {
         let m = p.start();
         p.bump();
-        union(p);
+        if at_named_param(p) {
+            named_param(p);
+        } else {
+            union(p);
+        }
         p.complete(m, K::SuspendedType)
     } else if p.at_word("erased") && starts_erased_type(p) && erased_arrow_ahead(p) {
         let m = p.start();
         p.bump();
-        union(p);
+        if at_named_param(p) {
+            named_param(p);
+        } else {
+            union(p);
+        }
         p.complete(m, K::ErasedType)
+    } else if at_named_param(p) {
+        named_param(p)
     } else {
         union(p)?
     };

@@ -37,17 +37,33 @@ impl Walker<'_> {
         }) {
             for declaration in body.nodes().filter(|_| body.kind == K::Members) {
                 if declaration.kind == K::ImportDecl {
-                    let qualifier = declaration
-                        .child_tokens()
-                        .find(|t| t.kind == K::Con)
-                        .or_else(|| {
-                            declaration
-                                .nodes()
-                                .find(|n| n.kind == K::ModulePath)
-                                .and_then(|p| p.child_tokens().find(|t| t.kind == K::Con))
-                        });
-                    if let Some(qualifier) = qualifier {
-                        self.module_locals.push(qualifier.text(self.text));
+                    if let Some(group) = declaration.nodes().find(|n| n.kind == K::ImportGroup) {
+                        for item in group.nodes().filter(|n| n.kind == K::ImportItem) {
+                            let qualifier =
+                                item.child_tokens().find(|t| t.kind == K::Con).or_else(|| {
+                                    item.nodes()
+                                        .find(|n| n.kind == K::ModulePath)
+                                        .and_then(|p| {
+                                            p.child_tokens().filter(|t| t.kind == K::Con).last()
+                                        })
+                                });
+                            if let Some(qualifier) = qualifier {
+                                self.module_locals.push(qualifier.text(self.text));
+                            }
+                        }
+                    } else {
+                        let qualifier = declaration
+                            .child_tokens()
+                            .find(|t| t.kind == K::Con)
+                            .or_else(|| {
+                                declaration
+                                    .nodes()
+                                    .find(|n| n.kind == K::ModulePath)
+                                    .and_then(|p| p.child_tokens().find(|t| t.kind == K::Con))
+                            });
+                        if let Some(qualifier) = qualifier {
+                            self.module_locals.push(qualifier.text(self.text));
+                        }
                     }
                     continue;
                 }

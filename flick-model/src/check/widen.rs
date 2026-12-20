@@ -26,7 +26,14 @@ impl Checker<'_> {
                 Rc::new(self.widen_for_meta(&res)),
             ),
             Type::Fun(p, Stage::Pure, res) => {
-                Type::Fun(p, Stage::Pure, Rc::new(self.widen_for_meta(&res)))
+                let r_id = self.meta();
+                let e_id = self.meta();
+                let r = Row::var(Var::Meta(r_id));
+                let e = Row::var(Var::Meta(e_id));
+                self.widened_rows.push(r.clone());
+                self.widened_rows.push(e.clone());
+                self.widened_pure_stages.insert((r_id, e_id));
+                Type::Fun(p, Stage::Runtime(r, e), Rc::new(self.widen_for_meta(&res)))
             }
             Type::Eff(r, e, res) => Type::Eff(
                 self.widen_row(&r),

@@ -70,6 +70,44 @@ impl Checker<'_> {
         }
     }
 
+    /// Grows only deferred subrow constraints whose declared row currently
+    /// terminates at `tail` (for a `ServiceRow` or `ErrorRow` inference meta).
+    /// Called before closing `tail` against a row that already contains shared
+    /// entries (`{S | ?r2} = {S}`), so callback subrows targeting `?r2` can
+    /// materialize without disturbing unrelated outer subrows (e.g. `Layer.run`).
+    #[inline(never)]
+    pub(in crate::types) fn grow_row_meta(&mut self, tail: &Type) -> bool {
+        if self.cx.growing_row_meta || self.cx.subrows.is_empty() {
+            return false;
+        }
+        self.cx.growing_row_meta = true;
+        let mut any = false;
+        loop {
+            let norm = self.store.normalize(tail);
+            let Some(current) = norm.tails.iter().find_map(unknown_tail) else {
+                break;
+            };
+            let mut changed = false;
+            for i in 0..self.cx.subrows.len() {
+                let declared = self.store.normalize(&self.cx.subrows[i].declared);
+                if declared
+                    .tails
+                    .iter()
+                    .any(|t| unknown_tail(t) == Some(current))
+                    && self.grow_one(i)
+                {
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+            any = true;
+        }
+        self.cx.growing_row_meta = false;
+        any
+    }
+
     /// The actual row of constraint `i` without what its scope provides.
     fn actual(&mut self, i: usize) -> Norm {
         let mut actual = self.store.normalize(&self.cx.subrows[i].actual);
@@ -138,6 +176,12 @@ impl Checker<'_> {
             .iter()
             .filter(|(l, _)| !matches!(l, Elem::Live))
         {
+            if !self.cx.subrows[i].errors
+                && let Some(act_lvl) = super::sealed::SealedEffect::of_label(label)
+                && super::sealed::max_sealed(&declared).is_some_and(|decl_lvl| act_lvl <= decl_lvl)
+            {
+                continue;
+            }
             match declared.get(label) {
                 Some(bound) => {
                     let bound = bound.clone();
@@ -274,9 +318,17 @@ impl Checker<'_> {
         }
         let matched = actual.entries.iter().all(|(label, ty)| match label {
             Elem::Live => true,
-            Elem::Named(_) => declared
-                .get(label)
-                .is_some_and(|bound| self.store.zonk(ty) == self.store.zonk(bound)),
+            Elem::Named(_) => {
+                if let Some(act_lvl) = super::sealed::SealedEffect::of_label(label)
+                    && super::sealed::max_sealed(declared)
+                        .is_some_and(|decl_lvl| act_lvl <= decl_lvl)
+                {
+                    return true;
+                }
+                declared
+                    .get(label)
+                    .is_some_and(|bound| self.store.zonk(ty) == self.store.zonk(bound))
+            }
             _ => false,
         });
         matched && (actual.tails.is_empty() || self.scope_tail_settled(&actual.tails, scoped_tails))
@@ -322,6 +374,7 @@ impl Checker<'_> {
     /// still unknown empty, and reports every bound that lacks something.
     pub fn solve_rows(&mut self) {
         self.close_rows();
+        self.settle_widened();
         self.report_rows();
         self.report_regions();
     }
@@ -369,136 +422,8 @@ impl Checker<'_> {
             self.under(&givens, |this| this.collect_excess(i, &mut excess));
         }
         self.cx.subrows.clear();
-        for e in excess {
-            self.report_excess(&e);
-        }
-    }
-
-    /// Report under the same branch assumptions used while growing the row.
-    fn collect_excess(&mut self, i: usize, excess: &mut Vec<Excess>) {
-        let actual = self.actual(i);
-        let c = self.cx.subrows[i].clone();
-        let declared = self.store.normalize(&c.declared);
-        let kind = if c.errors {
-            RowKind::Errors
-        } else {
-            RowKind::Services
-        };
-        if !self.store.row_equalities.is_empty()
-            && self.row_implied(
-                &actual.clone().into_type(),
-                &declared.clone().into_type(),
-                kind,
-            )
-        {
-            return;
-        }
-        // a declared element that is no error is reported as such, once
-        if c.errors && declared.entries.iter().any(|(_, t)| !self.may_be_error(t)) {
-            return;
-        }
-        let mut lacking = Vec::new();
-        let mut labels = Vec::new();
-        self.report_live(&actual, &declared, c.site, c.span);
-        for (label, ty) in actual
-            .entries
-            .iter()
-            .filter(|(l, _)| !matches!(l, Elem::Live))
-        {
-            match declared.get(label) {
-                Some(bound) => {
-                    if let Err(m) = self.unify(ty, bound) {
-                        self.mismatch(&m, ty, bound, c.span);
-                    }
-                }
-                None if label == regions::scope() => self.no_owner(ty, &c),
-                None if matches!(label, Elem::Provided(_)) => {
-                    // the element names one service (`regions::provided`
-                    // `obligation`), never a row variable: only its owner can be unsigned
-                    if let [service, owner] = ty.spine().1[..] {
-                        if self.row_excludes_provided(&c.declared, label) {
-                            self.outlived_layer_run(service, owner, c.span);
-                        } else {
-                            let (service, named) = (self.show(service), self.signed(owner));
-                            let owner = self.show(owner);
-                            let service = service.trim_matches(['{', '}', ' ']);
-                            self.unprovided(service, &owner, named, c.span);
-                        }
-                    }
-                }
-                None => {
-                    lacking.push(self.show(ty));
-                    labels.push(label.clone());
-                }
-            }
-        }
-        let mut taken = false;
-        for tail in (actual.tails.iter()).filter(|t| !matches!(t, Type::Error)) {
-            match owed(&declared, tail) {
-                // the variable is allowed, less names nothing gives back
-                Some(names) => {
-                    // an instance of a service the row holds itself, which
-                    // would answer one the variable holds at other arguments
-                    let (answered, names): (Vec<Elem>, Vec<Elem>) =
-                        names.into_iter().partition(|l| declared.get(l).is_some());
-                    for l in answered {
-                        self.instance_answered(&l, &declared, tail, c.span);
-                    }
-                    taken |= !names.is_empty();
-                    lacking.extend(names.iter().map(Elem::short));
-                    labels.extend(names);
-                }
-                None => lacking.push(self.show(tail)),
-            }
-        }
-        if declared.tails.contains(&Type::Error) || lacking.is_empty() {
-            return;
-        }
-        let bound = if c.errors {
-            Written::default()
-        } else {
-            self.local_place_at(&c.declared, c.span)
-        };
-        let (services, errors) = if c.errors {
-            (Vec::new(), lacking)
-        } else {
-            (lacking, Vec::new())
-        };
-        let next = Excess {
-            site: c.site,
-            span: c.span,
-            services,
-            errors,
-            labels,
-            bound,
-            taken,
-        };
-        if let Some(earlier) = excess.iter_mut().find(|e| e.site == c.site) {
-            earlier.merge(next);
-        } else {
-            excess.push(next);
-        }
-    }
-
-    /// Whether `ty` carries a `Type::Without` excluding `label` (checked before
-    /// `normalize` discards `gone` once its underlying row meta closes to empty).
-    fn row_excludes_provided(&self, ty: &Type, label: &Elem) -> bool {
-        match ty {
-            Type::Without { row, gone } => {
-                gone_excludes(gone, label) || self.row_excludes_provided(row, label)
-            }
-            Type::Row(row) => row
-                .tail
-                .as_deref()
-                .is_some_and(|tail| self.row_excludes_provided(tail, label)),
-            Type::Union(left, right) => {
-                self.row_excludes_provided(left, label) || self.row_excludes_provided(right, label)
-            }
-            Type::Meta(_) => {
-                let resolved = self.store.resolve(ty);
-                resolved != *ty && self.row_excludes_provided(&resolved, label)
-            }
-            _ => false,
+        for mut e in excess {
+            self.report_excess(&mut e);
         }
     }
 }

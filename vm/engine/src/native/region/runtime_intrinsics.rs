@@ -20,6 +20,8 @@ use super::runtime_cmp::values_order;
 use super::runtime_list_ops::exec_list_intrinsic;
 use super::runtime_ops::{ArenaCtx, small_bits};
 use crate::native::backend::ArenaHost;
+use crate::opcode::StringReadKind;
+use flick_vm_core::StringUnits;
 use flick_vm_stdlib::primitives::show_utf16_string;
 
 pub(crate) fn handle_prim_intrinsic(
@@ -112,49 +114,7 @@ fn exec_intrinsic(ctx: &mut ArenaCtx<'_>, op: &RegionIntrinsic, args: &[u64]) ->
             }
             None
         }
-        RegionIntrinsic::StringCharCodeAtRaw => {
-            if !is_tagged(args[0])
-                || val_tag(args[0]) != TAG_INT
-                || !is_tagged(args[1])
-                || val_tag(args[1]) != TAG_PTR
-            {
-                return None;
-            }
-            let idx = val_payload32(args[0]) as i32;
-            let ptr = val_payload32(args[1]);
-            let hdr = ctx.read_u32(ptr)?;
-            let len = ctx.read_u32(ptr + 4)? as usize;
-            let unit = match hdr & OBJ_KIND_MASK {
-                OBJ_STRING => {
-                    let bytes = ctx.read_bytes(ptr + 8, len)?;
-                    if bytes.is_ascii() {
-                        ctx.write_u32(ptr, hdr | OBJ_FLAG_STRING_ASCII);
-                        usize::try_from(idx)
-                            .ok()
-                            .and_then(|i| bytes.get(i))
-                            .map(|&b| i32::from(b))
-                    } else {
-                        let s = str::from_utf8(&bytes).ok()?;
-                        usize::try_from(idx)
-                            .ok()
-                            .and_then(|i| s.encode_utf16().nth(i))
-                            .map(i32::from)
-                    }
-                }
-                OBJ_UTF16 => {
-                    let i = usize::try_from(idx).ok();
-                    match i {
-                        Some(i) if i < len => {
-                            let raw = ctx.read_bytes(ptr + 8 + (i as u32) * 2, 2)?;
-                            Some(i32::from(u16::from_le_bytes([raw[0], raw[1]])))
-                        }
-                        _ => None,
-                    }
-                }
-                _ => return None,
-            };
-            Some(val_int(unit.unwrap_or(-1)))
-        }
+        RegionIntrinsic::StringReadRaw(kind) => eval_string_read_raw(ctx, *kind, args),
         RegionIntrinsic::Intrinsic(Intrinsic::Show) => {
             let text = show_val(ctx, args[0])?;
             ctx.alloc_string(&text)
@@ -491,4 +451,69 @@ fn exec_record_update(
         ctx.write_u64(base + 8, val);
     }
     Some(val_ptr(new_ptr))
+}
+
+fn resolve_read_index(kind: StringReadKind, idx: i32, len: usize) -> Option<usize> {
+    let resolved = if kind == StringReadKind::At && idx < 0 {
+        i64::try_from(len).unwrap_or(i64::MAX) + i64::from(idx)
+    } else {
+        i64::from(idx)
+    };
+    if resolved < 0 {
+        return None;
+    }
+    let pos = usize::try_from(resolved).ok()?;
+    (pos < len).then_some(pos)
+}
+
+fn eval_string_read_raw(ctx: &mut ArenaCtx<'_>, kind: StringReadKind, args: &[u64]) -> Option<u64> {
+    if !is_tagged(args[0])
+        || val_tag(args[0]) != TAG_INT
+        || !is_tagged(args[1])
+        || val_tag(args[1]) != TAG_PTR
+    {
+        return None;
+    }
+    let idx = val_payload32(args[0]) as i32;
+    let ptr = val_payload32(args[1]);
+    let hdr = ctx.read_u32(ptr)?;
+    let len = ctx.read_u32(ptr + 4)? as usize;
+    let out = match hdr & OBJ_KIND_MASK {
+        OBJ_STRING => {
+            let bytes = ctx.read_bytes(ptr + 8, len)?;
+            if bytes.is_ascii() {
+                ctx.write_u32(ptr, hdr | OBJ_FLAG_STRING_ASCII);
+                resolve_read_index(kind, idx, bytes.len()).map(|i| i32::from(bytes[i]))
+            } else {
+                let s = str::from_utf8(&bytes).ok()?;
+                let units: Vec<u16> = s.encode_utf16().collect();
+                resolve_read_index(kind, idx, units.len()).and_then(|i| match kind {
+                    StringReadKind::CodePointAt => StringUnits::Utf16(&units).code_point_at(i),
+                    StringReadKind::CharCodeAt | StringReadKind::CharAt | StringReadKind::At => {
+                        Some(i32::from(units[i]))
+                    }
+                })
+            }
+        }
+        OBJ_UTF16 => resolve_read_index(kind, idx, len).and_then(|i| {
+            let raw = ctx.read_bytes(ptr + 8 + (i as u32) * 2, 2)?;
+            let first = u16::from_le_bytes([raw[0], raw[1]]);
+            if kind == StringReadKind::CodePointAt
+                && (0xD800..=0xDBFF).contains(&first)
+                && i + 1 < len
+            {
+                let next_raw = ctx.read_bytes(ptr + 8 + ((i + 1) as u32) * 2, 2)?;
+                let second = u16::from_le_bytes([next_raw[0], next_raw[1]]);
+                if (0xDC00..=0xDFFF).contains(&second) {
+                    let cp = 0x10000
+                        + ((u32::from(first) - 0xD800) << 10)
+                        + (u32::from(second) - 0xDC00);
+                    return i32::try_from(cp).ok();
+                }
+            }
+            Some(i32::from(first))
+        }),
+        _ => return None,
+    };
+    Some(val_int(out.unwrap_or(-1)))
 }

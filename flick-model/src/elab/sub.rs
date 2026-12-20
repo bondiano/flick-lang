@@ -143,7 +143,7 @@ pub(super) fn reach_into(decls: &Decls, t: &Type, out: &mut Caps) {
         Type::Con(_)
         | Type::EffOf(..)
         | Type::Layer(..)
-        | Type::Impl(_)
+        | Type::Impl(..)
         | Type::Tag(_)
         | Type::Dict(..)
         | Type::Module(_)
@@ -272,7 +272,7 @@ pub fn subst_type(decls: &Decls, t: &Type, sigma: &TypeSubst) -> Type {
         Type::Tuple(ts) => Type::Tuple(ts.iter().map(|x| subst_type(decls, x, sigma)).collect()),
         Type::Errors(r) => Type::Errors(subst_row(decls, r, sigma)),
         Type::Caps(c) => Type::Caps(subst_caps(decls, c, sigma)),
-        Type::Impl(r) => Type::Impl(subst_row(decls, r, sigma)),
+        Type::Impl(ri, r) => Type::Impl(subst_row(decls, ri, sigma), subst_row(decls, r, sigma)),
         Type::Tag(r) => Type::Tag(subst_row(decls, r, sigma)),
         Type::Dict(c, args) => Type::Dict(
             c.clone(),
