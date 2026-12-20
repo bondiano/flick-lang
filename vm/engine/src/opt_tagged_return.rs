@@ -13,7 +13,7 @@ use flick_core::ir::memory::{CodeId, MemorySpan};
 use flick_core::ir::{Pat, Rep};
 use flick_vm_core::tag_eq_con_parts;
 
-use super::block_table::compute_block_lengths;
+use super::block_table::{compute_block_lengths, is_straight_line_batchable};
 use super::opcode::{CompiledFunction, Instr, Prepared};
 use super::opt_pc::{collect_target_counts, compute_fallback_pcs, slot_dead_from_pcs};
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
@@ -24,6 +24,9 @@ use super::opt_tagged_return_synth::{
 
 const MAX_TAGGED_SUM_RET_FUNCTIONS: usize = 128;
 const DET_TAGGED_SUM_CODE_BASE: CodeId = 0xC800_0000;
+/// Maximum straight-line instructions cloned into a non-reused arm stub to
+/// avoid an extra `Jump` dispatch into the original arm body.
+const MAX_ARM_TAIL_INLINE_INSTRS: usize = 8;
 
 struct ArmMatch {
     body_pc: usize,
@@ -474,8 +477,22 @@ fn emit_sum_ret_stub(
     });
     func.spans.push(sp);
 
-    let then_pc = emit_arm_stub(func, &site.true_arm, reuse_true, payload_slot, sp);
-    let else_pc = emit_arm_stub(func, &site.false_arm, reuse_false, payload_slot, sp);
+    let then_pc = emit_arm_stub(
+        func,
+        func_snap,
+        &site.true_arm,
+        reuse_true,
+        payload_slot,
+        sp,
+    );
+    let else_pc = emit_arm_stub(
+        func,
+        func_snap,
+        &site.false_arm,
+        reuse_false,
+        payload_slot,
+        sp,
+    );
 
     if let Instr::Branch {
         then_pc: t,
@@ -493,8 +510,32 @@ fn emit_sum_ret_stub(
     }
 }
 
+/// Returns the inclusive end PC of a short straight-line arm body starting at
+/// `start_pc` and terminating in a `Jump` or `Return*`, so the arm stub can
+/// fold `Move`/`Drop` directly into the arm's basic block without an extra
+/// trampoline `Jump`.
+fn short_straight_line_arm_end(func_snap: &CompiledFunction, start_pc: usize) -> Option<usize> {
+    let instrs = &func_snap.instructions;
+    let limit = instrs
+        .len()
+        .min(start_pc.saturating_add(MAX_ARM_TAIL_INLINE_INSTRS + 1));
+    let mut pc = start_pc;
+    while pc < limit {
+        match &instrs[pc] {
+            Instr::Jump { .. }
+            | Instr::Return { .. }
+            | Instr::ReturnUnit
+            | Instr::ReturnMulti { .. } => return Some(pc),
+            ins if is_straight_line_batchable(ins) => pc += 1,
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn emit_arm_stub(
     func: &mut CompiledFunction,
+    func_snap: &CompiledFunction,
     arm: &ArmMatch,
     reuse: bool,
     payload_slot: usize,
@@ -513,9 +554,16 @@ fn emit_arm_stub(
         func.instructions.push(Instr::Drop { src: payload_slot });
     }
     func.spans.push(sp);
-    func.instructions.push(Instr::Jump {
-        target: arm.body_pc,
-    });
-    func.spans.push(sp);
+    if let Some(end_pc) = short_straight_line_arm_end(func_snap, arm.body_pc) {
+        for p in arm.body_pc..=end_pc {
+            func.instructions.push(func_snap.instructions[p].clone());
+            func.spans.push(func_snap.spans[p]);
+        }
+    } else {
+        func.instructions.push(Instr::Jump {
+            target: arm.body_pc,
+        });
+        func.spans.push(sp);
+    }
     pc
 }

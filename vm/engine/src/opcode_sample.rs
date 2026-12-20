@@ -10,21 +10,16 @@ use flick_core::ir::memory::{
 };
 use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
-use flick_core::types::OpClass;
 
-use super::opcode::{
-    ClosureSpecOp, CompiledHandlerOp, DirectCallOp, Immediate, Instr, TryCallOp, ValueSource,
-};
+use super::opcode::{Immediate, Instr, StringReadKind, ValueSource};
 use super::opcode_meta::InstrKind;
+use super::opcode_sample_opt::{
+    sample_closure_spec, sample_direct_call, sample_handle, sample_switch_tag, sample_try_call,
+};
 
 impl InstrKind {
-    /// Builds a sample [`Instr`] for this kind.
-    ///
-    /// When `seed == 0`, table indices (`code`, `global`, `tag`, `field`,
-    /// `loop_id`, `op_id`, `pool_id`) are `0` so the sample renders cleanly
-    /// against minimal 1-entry test images (e.g. `lean_cert_tests`).
-    /// When `seed > 0`, slots, PCs, arities, and table indices vary with `seed`
-    /// for bytecode verifier fuzzing.
+    /// Builds a sample [`Instr`] for this kind. When `seed == 0`, table
+    /// indices are `0` for minimal test images; `seed > 0` varies operands.
     #[expect(
         clippy::too_many_lines,
         reason = "exhaustive sample constructor over every InstrKind"
@@ -228,16 +223,7 @@ impl InstrKind {
                 code: idx(16),
                 captures: args_zero_or_fuzz(),
             },
-            Self::ClosureSpec => Instr::ClosureSpec(Box::new(ClosureSpecOp {
-                dst,
-                base_code: idx(16),
-                spec_code: idx(16),
-                captures: vec![s1],
-                guard_globals: vec![(idx(16), idx(16))],
-                kept_captures: vec![0],
-                hoisted: vec![(0, idx(16))],
-                hit_pc: if fuzz { pc1 } else { 0 },
-            })),
+            Self::ClosureSpec => sample_closure_spec(dst, s1, idx(16), fuzz, pc1),
             Self::Apply => Instr::Apply {
                 dst,
                 function: s1,
@@ -324,19 +310,7 @@ impl InstrKind {
                 body: s1,
                 selector: s2,
             },
-            Self::Handle => Instr::Handle {
-                dst,
-                body: s1,
-                operations: vec![CompiledHandlerOp {
-                    op_id: idx(16),
-                    class: OpClass::Control,
-                    dicts: if fuzz { seed } else { 0 },
-                    arity: if fuzz { usize::MAX } else { 1 },
-                    function: s2,
-                }],
-                ret: if fuzz { Some(s1) } else { None },
-                errors: Some(s3),
-            },
+            Self::Handle => sample_handle(dst, s1, s2, s3, idx(16), seed, fuzz),
             Self::Perform => Instr::Perform {
                 dst,
                 op_id: idx(16),
@@ -500,36 +474,14 @@ impl InstrKind {
                 op_id: idx(16),
                 arg: s1,
             },
-            Self::TryCall => Instr::TryCall(Box::new(TryCallOp {
-                dst,
-                body_code: idx(16),
-                callee_code: idx(16),
-                callee_captures: None,
-                guard_globals: vec![(idx(16), idx(16))],
-                args: vec![s1],
-                sel_code: idx(16),
-                sel_captures: if fuzz { vec![s2] } else { Vec::new() },
-                hit_pc: pc1,
-            })),
+            Self::TryCall => sample_try_call(dst, s1, s2, idx(16), fuzz, pc1),
             Self::PerformUnitMemo => Instr::PerformUnitMemo {
                 dst,
                 op_id: idx(16),
                 unit: s1,
             },
-            Self::CallDirect => Instr::CallDirect(Box::new(DirectCallOp {
-                dsts: vec![dst],
-                code: idx(16),
-                args: vec![s1],
-                guard_globals: vec![(idx(16), idx(16))],
-                hit_pc: pc1,
-            })),
-            Self::TailCallDirect => Instr::TailCallDirect(Box::new(DirectCallOp {
-                dsts: vec![dst],
-                code: idx(16),
-                args: vec![s1],
-                guard_globals: vec![(idx(16), idx(16))],
-                hit_pc: pc1,
-            })),
+            Self::CallDirect => sample_direct_call(false, dst, s1, idx(16), pc1),
+            Self::TailCallDirect => sample_direct_call(true, dst, s1, idx(16), pc1),
             Self::ReturnMulti => Instr::ReturnMulti {
                 values: vec![s1, s2],
             },
@@ -541,6 +493,11 @@ impl InstrKind {
                 none_pc: pc2,
             },
             Self::StringCharCodeAtBranch => Instr::StringCharCodeAtBranch {
+                kind: if fuzz {
+                    StringReadKind::At
+                } else {
+                    StringReadKind::CharCodeAt
+                },
                 dst: if fuzz { Some(dst) } else { None },
                 index: s1,
                 string: s2,
@@ -561,6 +518,7 @@ impl InstrKind {
                 none_pc: pc2,
                 fallback_pc: pc1,
             },
+            Self::SwitchTag => sample_switch_tag(s1, idx(16), pc1, pc2, fuzz),
         }
     }
 }

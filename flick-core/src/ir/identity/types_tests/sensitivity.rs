@@ -506,3 +506,19 @@ fn distinguishes_service_op_class_adt_abi_and_module_group_size() {
             .hash()
     );
 }
+
+#[test]
+fn distinguishes_optional_record_fields_from_required_option() {
+    let opt_str = Type::app(Type::lang(Lang::Option), str_ty());
+    let required = Type::Record(Row::closed(vec![
+        (Elem::named("a"), int_ty()),
+        (Elem::named("b"), opt_str.clone()),
+    ]));
+    let optional = Type::Record(Row {
+        entries: vec![(Elem::named("a"), int_ty()), (Elem::named("b"), opt_str)],
+        tail: None,
+        optional: Row::box_optional(vec![Elem::named("b")]),
+        ..Row::default()
+    });
+    assert_distinct_type(&required, &optional);
+}

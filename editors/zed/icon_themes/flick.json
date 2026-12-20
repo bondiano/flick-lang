@@ -1,0 +1,63 @@
+{
+  "$schema": "https://zed.dev/schema/icon_themes/v0.3.0.json",
+  "name": "Flick",
+  "author": "bondiano",
+  "themes": [
+    {
+      "name": "Flick (Dark)",
+      "appearance": "dark",
+      "file_suffixes": {
+        "fl": "flick",
+        "fln": "fln",
+        "fvm": "flick_vm",
+        "flick.toml": "flick_manifest",
+        "flick.lock": "flick_lock"
+      },
+      "file_icons": {
+        "flick": {
+          "path": "./icons/flick-dark.svg"
+        },
+        "fln": {
+          "path": "./icons/fln-dark.svg"
+        },
+        "flick_manifest": {
+          "path": "./icons/flick-manifest-dark.svg"
+        },
+        "flick_lock": {
+          "path": "./icons/flick-lock-dark.svg"
+        },
+        "flick_vm": {
+          "path": "./icons/flick-vm-dark.svg"
+        }
+      }
+    },
+    {
+      "name": "Flick (Light)",
+      "appearance": "light",
+      "file_suffixes": {
+        "fl": "flick",
+        "fln": "fln",
+        "fvm": "flick_vm",
+        "flick.toml": "flick_manifest",
+        "flick.lock": "flick_lock"
+      },
+      "file_icons": {
+        "flick": {
+          "path": "./icons/flick-light.svg"
+        },
+        "fln": {
+          "path": "./icons/fln-light.svg"
+        },
+        "flick_manifest": {
+          "path": "./icons/flick-manifest-light.svg"
+        },
+        "flick_lock": {
+          "path": "./icons/flick-lock-light.svg"
+        },
+        "flick_vm": {
+          "path": "./icons/flick-vm-light.svg"
+        }
+      }
+    }
+  ]
+}

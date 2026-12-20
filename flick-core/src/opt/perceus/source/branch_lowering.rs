@@ -183,6 +183,11 @@ impl Lower<'_> {
             let rep = self
                 .aggregates
                 .constructor_rep(constructor, expr_ty, self.current_in_fallback);
+            #[cfg(not(target_arch = "wasm32"))]
+            let rep = self
+                .c_structs
+                .value_rep(&constructor.module, &constructor.ty)
+                .unwrap_or(rep);
             let layout = if rep.is_cell() {
                 self.aggregates
                     .constructor_cell_layout(constructor, expr_ty, &tag)

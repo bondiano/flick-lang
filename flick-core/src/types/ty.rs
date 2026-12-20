@@ -218,8 +218,8 @@ impl Hash for Effects {
 
 /// Where to edit an effect row and what is already there.
 /// No part of the type: every two are equal.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Written(pub Option<(Span, Shape)>);
+#[derive(Debug, Clone, Default)]
+pub struct Written(pub Option<Box<(Span, Shape)>>);
 
 impl PartialEq for Written {
     fn eq(&self, _: &Written) -> bool {
@@ -255,9 +255,19 @@ pub enum Shape {
 }
 
 impl Written {
+    /// Constructs a written location.
+    pub fn some(span: Span, shape: Shape) -> Self {
+        Self(Some(Box::new((span, shape))))
+    }
+
+    /// Returns the written span and shape, if present.
+    pub fn get(&self) -> Option<(Span, Shape)> {
+        self.0.as_deref().copied()
+    }
+
     /// The text that adds `services` to the row, with where it goes.
-    pub fn adding(self, services: &str, source: &str) -> Option<(Span, String)> {
-        let (at, shape) = self.0?;
+    pub fn adding(&self, services: &str, source: &str) -> Option<(Span, String)> {
+        let (at, shape) = self.get()?;
         let text = match shape {
             Shape::Empty | Shape::NoServices | Shape::EmptyRow | Shape::NoneInBraces => {
                 services.to_owned()
@@ -334,6 +344,9 @@ pub struct Row {
     pub entries: Vec<(Elem, Type)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<Box<Type>>,
+    /// Optional field labels (`field? : T`); `None` when empty, sorted/deduped when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional: Option<Box<Vec<Elem>>>,
     /// Where the row is written as a type, `none` or `{…}`, for a fix that
     /// adds to it.
     #[serde(skip)]
@@ -520,7 +533,7 @@ impl Type {
     /// Where this row is written, when it is a row written as a type.
     pub fn written(&self) -> Written {
         match self {
-            Type::Row(r) => r.written,
+            Type::Row(r) => r.written.clone(),
             _ => Written::default(),
         }
     }

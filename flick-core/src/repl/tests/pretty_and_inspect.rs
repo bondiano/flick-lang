@@ -75,6 +75,10 @@ fn pretty_printer_formats_core_values_truncation_and_cycles() {
         format_printable(&escaped, &plain80),
         "\"a\\nb\\t\\\"c\\\\d\""
     );
+    assert_eq!(
+        format_printable(&PrintableValue::String("\0x\x005\x07".into()), &plain80),
+        "\"\\0x\\u{0}5\\u{7}\""
+    );
 
     assert_eq!(
         format_printable(&PrintableValue::Opaque("OrderedMap".into()), &plain80),

@@ -24,10 +24,12 @@ use super::opt_list_get::optimize_list_get;
 use super::opt_match_unpack::optimize_match_unpack_and_ord;
 use super::opt_owned_proj::optimize_owned_projections;
 use super::opt_pc::renumber_field_sites;
+use super::opt_retag::optimize_unpack_and_retag;
 use super::opt_scalar_pass::optimize_scalar_handlers;
 use super::opt_scalarize_call::optimize_scalarized_calls;
 use super::opt_seq_next::optimize_seq_next;
 use super::opt_short_apply::optimize_short_applies;
+use super::opt_switch_tag::optimize_switch_tag;
 use super::opt_synth::MAX_SYNTH_FUNCTIONS;
 use super::opt_tagged_return::optimize_tagged_sum_returns;
 use super::opt_unit_memo::optimize_try_unit_arm;
@@ -237,9 +239,15 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     }
     if opts.match_unpack {
         optimize_match_unpack_and_ord(prepared);
+        if opts.owned_proj {
+            optimize_unpack_and_retag(prepared);
+        }
     }
     if opts.tagged_sum_returns {
         optimize_tagged_sum_returns(prepared, session_mode);
+    }
+    if opts.switch_tag {
+        optimize_switch_tag(prepared);
     }
     renumber_field_sites(prepared);
     prepared.recompute_block_lengths();

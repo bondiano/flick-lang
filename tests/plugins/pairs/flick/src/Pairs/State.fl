@@ -74,7 +74,7 @@ let line text =
   | [owner, name, first, ...rest] ->
     Some {
       module_ = owner
-      name = name
+      name
       data = Bytes.encode_utf8 (String.join "\t" ([first] ++ rest))
     }
   | _ -> None

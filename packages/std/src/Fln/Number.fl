@@ -68,9 +68,9 @@ let parse_radix_int base start c neg =
         go (pos + 1) (acc * base_bi + into d) true
       else
         let cur = {
-          src = src
-          len = len
-          pos = pos
+          src
+          len
+          pos
           line = c_line
           col = c_col + (pos - c_pos)
         }
@@ -102,8 +102,8 @@ let parse_suffix start c allow_f32 =
         pos
     let end_pos = scan c.pos
     let end_c = {
-      src = src
-      len = len
+      src
+      len
       pos = end_pos
       line = c.line
       col = c.col + (end_pos - c.pos)
@@ -141,7 +141,7 @@ type alias Literal a = {
 }
 
 make_literal : Bool -> Builders a -> Fln.Lex.Cursor -> Literal a
-let make_literal keep_spans b start = { keep_spans = keep_spans; builders = b; start = start }
+let make_literal keep_spans b start = { keep_spans; builders = b; start }
 
 bounded_int :
   Literal a ->
@@ -255,9 +255,9 @@ let parse_number_mode keep_spans b start =
     let start_col = start.col
     cursor_at : Int -> Fln.Lex.Cursor
     let cursor_at pos = {
-      src = src
-      len = len
-      pos = pos
+      src
+      len
+      pos
       line = start_line
       col = start_col + (pos - start_pos)
     }

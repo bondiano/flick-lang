@@ -451,12 +451,14 @@ impl Checker<'_> {
             return Outcome::Solved(Dict::Error);
         }
         let is_all_fields = lang::is(Lang::AllFields, &module, &name);
+        let is_default_structural = lang::is(Lang::DefaultClass, &module, &name)
+            && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)));
         if let Some(trace) = self.classes.ground_class_trace.as_mut() {
             let class_key = (module.clone(), name.clone());
             if !trace.contains(&class_key) {
                 trace.push(class_key);
             }
-            if is_all_fields {
+            if is_all_fields || is_default_structural {
                 self.classes.ground_trace_tainted = true;
             }
         }
@@ -495,16 +497,17 @@ impl Checker<'_> {
                     self.detached(c, &args, &givens.atomic, Lang::NoControl)
                 } else if let Some(own) = Self::is_ownership_class(&module, &name) {
                     self.solve_ownership(c, &args, &givens.atomic, own)
-                } else if Self::structural(&module, &name)
+                } else if (Self::structural(&module, &name) || is_default_structural)
                     && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)))
                 {
-                    if let Some(conflict) =
-                        self.structural_quant_conflict(c, (&module, &name), &args, givens)
-                    {
-                        conflict
-                    } else {
-                        self.structural_instance(c, givens, chain)
-                    }
+                    self.solve_structural(
+                        c,
+                        (&module, &name),
+                        &args,
+                        givens,
+                        chain,
+                        is_default_structural,
+                    )
                 } else {
                     self.by_instance(c, (&module, &name), &args, givens, chain)
                 }

@@ -103,9 +103,7 @@ let get (Lens lens) whole = lens.read whole
 /// The part, or why the structure does not have it.
 get_result : Optional s a -> s -> Result SchemaError a
 let get_result (Optional optional) whole =
-  Result.map_err
-    (fun message -> SchemaError [{ message = message; path = "(root)" }])
-    (optional.find whole)
+  Result.map_err (fun message -> SchemaError [{ message; path = "(root)" }]) (optional.find whole)
 
 /// The structure a prism builds from a part.
 set : Prism s a -> a -> s
@@ -126,7 +124,7 @@ replace_result : Optional s a -> a -> s -> Result SchemaError s
 let replace_result (Optional optional) part whole =
   optional.find whole
   |> Result.bind (fun _ -> optional.write part whole)
-  |> Result.map_err (fun message -> SchemaError [{ message = message; path = "(root)" }])
+  |> Result.map_err (fun message -> SchemaError [{ message; path = "(root)" }])
 
 /// The structure with `f` of its part; unchanged when it has none.
 modify : Optional s a -> (a -> a) -> s -> s

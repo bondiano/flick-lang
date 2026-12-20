@@ -7,7 +7,7 @@
 //! and arms that hide something ([`scope`]). They
 //! run once the module is solved, beside `sugar_lints`.
 
-mod canonical;
+pub(crate) mod canonical;
 mod collections;
 mod conditions;
 mod const_eval;

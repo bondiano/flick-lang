@@ -522,17 +522,56 @@ fn record_entry(p: &mut Parser) {
 
 fn record_field(p: &mut Parser) {
     let m = p.start();
-    if matches!(p.current(), K::Ident | K::Con) {
+    if p.at_record_label() {
+        if matches!(p.nth(1), K::Eq | K::Dot) {
+            p.bump_as(K::Ident);
+            record_field_tail(p);
+        } else {
+            let tok = p.raw();
+            let message = if tok.kind == K::CatchKw {
+                "`catch` is a reserved keyword and cannot be punned in `{ catch }`: write `{ catch = handler }`"
+                    .to_owned()
+            } else {
+                let word = p.text_of(tok);
+                format!(
+                    "`{word}` is a reserved keyword and cannot be punned in a record; write `{word} = value`"
+                )
+            };
+            p.error_at(codes::S007, p.span(tok.start, tok.end), message);
+            p.bump();
+        }
+    } else if p.at(K::Ident) && !matches!(p.nth(1), K::Eq | K::Dot) {
+        // Punned record field `{ name }`: the identifier is both the label
+        // and the bare value reference of the same name.
+        let name = p.start();
         p.bump();
-    } else if p.at_record_label() {
-        p.bump_as(K::Ident);
+        p.complete(name, K::NameExpr);
+    } else if matches!(p.current(), K::Ident | K::Con) {
+        p.bump();
+        record_field_tail(p);
     } else {
         p.error_expected("a record field name");
+        if p.eat(K::Eq) {
+            p.body(K::Block, stmt);
+        }
+    }
+    p.complete(m, K::RecordField);
+}
+
+fn record_field_tail(p: &mut Parser) {
+    while p.eat(K::Dot) {
+        if p.at_record_label() {
+            p.bump_as(K::Ident);
+        } else if matches!(p.current(), K::Ident | K::Con) {
+            p.bump();
+        } else {
+            p.error_expected("a field name");
+            break;
+        }
     }
     if p.expect(K::Eq) {
         p.body(K::Block, stmt);
     }
-    p.complete(m, K::RecordField);
 }
 
 fn fun_expr(p: &mut Parser) -> Done {

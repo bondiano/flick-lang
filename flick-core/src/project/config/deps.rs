@@ -9,7 +9,7 @@ use toml::Spanned;
 use super::dependency::is_sha256;
 use super::{Grants, HostConfig, Package};
 use crate::diagnostics::{Diagnostic, codes};
-use crate::iface;
+use crate::plugin::metadata::is_watched;
 use crate::plugin::reach::{inside, net_endpoint};
 use crate::source::Span;
 use crate::syntax::when;
@@ -349,27 +349,6 @@ fn is_backend_name(name: &str) -> bool {
         Some((scope, short)) => when::is_valid_tag(scope) && when::is_valid_tag(short),
         None => when::is_valid_tag(name),
     }
-}
-
-/// Whether `watched` names what a plugin is told of: a value of a module
-/// (`Ui.Event.queue`, or `*.parse` for the name of any module), a service
-/// (`Atom.Read`), or a tag the compiler follows (`@maker`, `@cell`).
-fn is_watched(watched: &str) -> bool {
-    if let Some(tag) = watched.strip_prefix('@') {
-        return tag == iface::MAKER || tag == iface::CELL;
-    }
-    let Some((module, name)) = watched.rsplit_once('.') else {
-        return false;
-    };
-    let value = |n: &str| {
-        n.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-            && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    };
-    let part = |p: &str| {
-        p.starts_with(|c: char| c.is_ascii_uppercase())
-            && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    };
-    (value(name) || part(name)) && (module == "*" || module.split('.').all(part))
 }
 
 /// What a project grants the plugin of a package, as written.

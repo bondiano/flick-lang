@@ -211,7 +211,8 @@ impl ContractEnv<'_> {
                         .tail
                         .as_deref()
                         .map(|t| Box::new(self.expand(t, bound, fuel - 1))),
-                    written: r.written,
+                    optional: r.optional.clone(),
+                    written: r.written.clone(),
                 })
             }
             _ => ty.map_children(&mut |child| self.expand(child, bound, fuel - 1)),

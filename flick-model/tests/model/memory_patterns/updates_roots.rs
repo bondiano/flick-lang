@@ -80,8 +80,7 @@ fn update_external_aliases_keep_original_records_unchanged() {
                 3,
                 Operation::Update {
                     object: 1,
-                    fields: vec![("b".into(), 2), ("b".into(), 2)],
-                },
+                    fields: vec![("b".into(), 2), ("b".into(), 2)]},
             ),
         ],
         3,
@@ -162,8 +161,7 @@ fn updates_do_not_mutate_original_records_retained_by_cells_or_arenas() {
                 7,
                 Operation::Update {
                     object: 3,
-                    fields: vec![("a".into(), 6)],
-                },
+                    fields: vec![("a".into(), 6)]},
             ),
             bind(
                 8,
@@ -215,8 +213,7 @@ fn update_error_and_all_fuel_cuts_release_every_written_operand() {
                 3,
                 Operation::Update {
                     object: 1,
-                    fields: vec![("a".into(), 2), ("a".into(), 2)],
-                },
+                    fields: vec![("a".into(), 2), ("a".into(), 2)]},
             ),
         ],
         3,
@@ -259,8 +256,7 @@ fn update_error_and_all_fuel_cuts_release_every_written_operand() {
                 3,
                 Operation::Update {
                     object: 1,
-                    fields: vec![("missing".into(), 2), ("missing".into(), 2)],
-                },
+                    fields: vec![("missing".into(), 2), ("missing".into(), 2)]},
             ),
         ],
         3,
@@ -383,8 +379,7 @@ fn match_update_and_failure_are_program_only_in_standalone_execution() {
         },
         Operation::Update {
             object: 0,
-            fields: vec![],
-        },
+            fields: vec![]},
         Operation::Intrinsic {
             kind: Intrinsic::MatchFail,
             args: vec![],

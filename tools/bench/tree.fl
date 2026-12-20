@@ -11,14 +11,14 @@ type Tree = Leaf | Node { left : Tree; key : Int; value : Int; right : Tree }
 insert : Int -> Int -> Tree -> Tree
 let rec insert key value tree =
   match tree with
-  | Leaf -> Node { left = Leaf; key = key; value = value; right = Leaf }
+  | Leaf -> Node { left = Leaf; key; value; right = Leaf }
   | Node node ->
     if key < node.key then
       Node { ...node; left = insert key value node.left }
     else if key > node.key then
       Node { ...node; right = insert key value node.right }
     else
-      Node { ...node; value = value }
+      Node { ...node; value }
 
 find : Int -> Tree -> Option Int
 let rec find key tree =

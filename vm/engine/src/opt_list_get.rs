@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use flick_core::ir::memory::{Intrinsic, ListIntrinsic, MemorySpan, StringIntrinsic};
 use flick_core::ir::{Pat, Rep};
 
-use super::opcode::{CompiledFunction, Instr, Prepared};
+use super::opcode::{CompiledFunction, Instr, Prepared, StringReadKind};
 use super::opt_join_calls::thread_jumps;
 use super::opt_list_get_inline::splice_direct_list_get_calls;
 use super::opt_pc::{
@@ -72,7 +72,7 @@ pub(super) fn is_none_pat(pat: &Pat) -> bool {
 #[derive(Clone, Copy)]
 enum CheckedReadKind {
     ListGet,
-    StringCharCodeAt,
+    StringRead(StringReadKind),
 }
 
 struct FusedPlan {
@@ -293,9 +293,18 @@ fn match_list_get_site(
         } => (*dst, CheckedReadKind::ListGet, args),
         Instr::Primitive {
             dst,
-            kind: Intrinsic::String(StringIntrinsic::CharCodeAt),
+            kind: Intrinsic::String(op),
             args,
-        } => (*dst, CheckedReadKind::StringCharCodeAt, args),
+        } => {
+            let rk = match op {
+                StringIntrinsic::CharCodeAt => StringReadKind::CharCodeAt,
+                StringIntrinsic::CodePointAt => StringReadKind::CodePointAt,
+                StringIntrinsic::CharAt => StringReadKind::CharAt,
+                StringIntrinsic::At => StringReadKind::At,
+                _ => return None,
+            };
+            (*dst, CheckedReadKind::StringRead(rk), args)
+        }
         _ => return None,
     };
     let &[index, source] = args.as_slice() else {
@@ -461,7 +470,8 @@ fn build_fused_branch(plan: &FusedPlan) -> Instr {
             some_pc: plan.some_body_pc,
             none_pc: plan.none_body_pc,
         },
-        CheckedReadKind::StringCharCodeAt => Instr::StringCharCodeAtBranch {
+        CheckedReadKind::StringRead(kind) => Instr::StringCharCodeAtBranch {
+            kind,
             dst: plan.dst,
             index: plan.index,
             string: plan.source,

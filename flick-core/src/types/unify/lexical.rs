@@ -280,7 +280,8 @@ impl Checker<'_> {
                                 .map(Box::new)
                         })
                         .transpose()?,
-                    written: row.written,
+                    optional: row.optional.clone(),
+                    written: row.written.clone(),
                 };
                 row.sort();
                 if matches!(ty, Type::Record(_)) {

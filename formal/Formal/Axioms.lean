@@ -42,6 +42,7 @@ import Formal.Axioms.QuantSuper
 import Formal.Axioms.QuantHeld
 import Formal.Axioms.ListFuse
 import Formal.Axioms.Transient
+import Formal.Axioms.LocalState
 import Formal.HotSwap
 import Formal.Ownership
 
@@ -452,18 +453,6 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.RecordFields.visit_congr' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.RecordFields.visit_congr
-
-/-- info: 'Flick.LocalState.mem_discharge' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms Flick.LocalState.mem_discharge
-
-/-- info: 'Flick.LocalState.export_safe' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms Flick.LocalState.export_safe
-
-/-- info: 'Flick.LocalState.counter_fresh' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms Flick.LocalState.counter_fresh
 
 /-- info: 'Flick.TypeLiterals.cons_of_uncons' depends on axioms: [propext] -/
 #guard_msgs in

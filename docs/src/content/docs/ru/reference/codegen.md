@@ -1,6 +1,6 @@
 ---
 title: "Генерация кода"
-source_hash: "dde85110e996f26f"
+source_hash: "315d0bedb5279455"
 ---
 
 `flick build` компилирует каждый модуль в ES-модуль (см. [Генерация TypeScript и граница FFI](../../spec/06-typescript-and-ffi/), [Архитектура компилятора](../../contributing/implementation-decisions/#архитектура-компилятора)).
@@ -952,6 +952,12 @@ toolchain Go, а собранному файлу ничего устанавли
 также должен разрешить бэкенду его запуск: `[tools]` `"flick/go" = ["go"]`
 в `flick.toml` или `--allow-tool go` для файла, собираемого вне проекта
 (иначе `FLICK-P029`). По умолчанию сборка идёт без cgo, так что компилятор C тоже не нужен; передайте `--cgo` (или `[target.go] cgo = true`) для сборки с `CGO_ENABLED=1`.
+Чтобы записать исходный код Go без вызова `go build` и без `go` в `PATH` и
+`[tools]`, передайте `flick build --target go` флаг `--sources-only` (или
+задайте `[target.go] sources-only = true`): приложения записывают `go/<entry>/`
+(с `main.go`) без сборки `flick-<entry>`, а библиотеки и отдельные файлы без
+точки входа `main` записывают все собственные модули и достижимые файлы
+рантайма в `go/lib/` с `init.go` (`flickInit()`).
 
 ### ABI значений (`flick/go`)
 

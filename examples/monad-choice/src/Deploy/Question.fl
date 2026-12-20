@@ -30,10 +30,10 @@ type Question a =
 
 option : String -> String -> String -> a -> OptionItem a
 let option key label detail value = {
-  key = key
-  label = label
-  detail = detail
-  value = value
+  key
+  label
+  detail
+  value
 }
 
 question : String -> String -> OptionItem a -> List (OptionItem a) -> Question a

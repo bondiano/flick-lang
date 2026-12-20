@@ -184,8 +184,7 @@ fn forbidden_marker_edges() -> Vec<Operation> {
         },
         Operation::Update {
             object: 1,
-            fields: vec![("field".into(), 2)],
-        },
+            fields: vec![("field".into(), 2)]},
         Operation::Neg {
             num: Num::BigInt,
             value: 2,
@@ -204,8 +203,7 @@ fn forbidden_marker_edges() -> Vec<Operation> {
             layout: None,
         },
         Operation::Record {
-            fields: vec![("value".into(), 2)],
-        },
+            fields: vec![("value".into(), 2)], rep: ValueRep::Cell },
         Operation::Dictionary {
             entries: vec![("value".into(), DictionaryEntry::Value(2))],
         },

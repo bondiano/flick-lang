@@ -59,6 +59,7 @@ impl Checker<'_> {
     pub(in crate::check) fn borrow_block(
         &mut self,
         name: &Name,
+        exclusive: bool,
         cell: &Term,
         callback: &Term,
     ) -> Check<Type> {
@@ -76,6 +77,9 @@ impl Checker<'_> {
         self.regions
             .scopes
             .insert(s.clone(), (self.level, self.regions.nest.last().cloned()));
+        if !exclusive {
+            self.shared_loans.push(self.local_blocks.len());
+        }
         self.local_blocks.push((region.clone(), 0, false));
         self.tyvars.push((name.clone(), Inst::Type(region.clone())));
         let loan = Type::app(Type::app(Type::con("Prelude", "Local"), region), row);
@@ -92,6 +96,9 @@ impl Checker<'_> {
             res
         };
         self.tyvars.pop();
+        if !exclusive {
+            self.shared_loans.pop();
+        }
         let raw = self.local_blocks.pop().is_some_and(|(_, _, raw)| raw);
         self.level -= 1;
         let (t, stage) = checked?;
@@ -112,5 +119,27 @@ impl Checker<'_> {
         self.lower(&result, self.level);
         self.perform(&stage)?;
         Ok(t)
+    }
+
+    /// A step on the region of the local block at `index`. A shared loan's
+    /// callback reads the mutable fields of the views around it and changes
+    /// nothing older than its loan; its own view gives plain fields alone.
+    pub(in crate::check) fn shared_access(&self, index: usize, load: bool) -> Check<()> {
+        let Some(&innermost) = self.shared_loans.last() else {
+            return Ok(());
+        };
+        if self.shared_loans.contains(&index) {
+            error(
+                "Storage",
+                "a shared loan's view gives its plain fields alone",
+            )
+        } else if !load && index < innermost {
+            error(
+                "Storage",
+                "a shared loan's callback changes nothing around it",
+            )
+        } else {
+            Ok(())
+        }
     }
 }

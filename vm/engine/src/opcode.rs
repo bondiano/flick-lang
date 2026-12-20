@@ -18,7 +18,7 @@ pub use super::opcode_types::{
     BitOp, CompiledFunction, CompiledHandlerOp, FunctionDebug, PoolEntry, PoolNodeKind, PoolVal,
     PreparedOp, SpecCaptureSource, SpecRecipe,
 };
-pub use super::opcode_types::{PrepareError, PrepareOpts, Prepared, PreparedStats};
+pub use super::opcode_types::{PrepareError, PrepareOpts, Prepared, PreparedStats, StringReadKind};
 
 /// Maximum argument count for in-place static tail-call frame reuse.
 pub const MAX_TAIL_ARGS: usize = 8;
@@ -679,12 +679,13 @@ pub enum Instr {
         some_pc: usize,
         none_pc: usize,
     },
-    /// Fused bounds-checked UTF-16 code-unit read and `Option` branch (`#2111`):
-    /// consumes `index` (`Int`) and `string` (`String`). When
-    /// `0 <= index < utf16_len`, writes the UTF-16 code unit (`Int`) into `dst`
-    /// (if `Some`) and jumps to `some_pc`; otherwise jumps to `none_pc` without
-    /// allocating.
+    /// Fused bounds-checked UTF-16 string-indexing read and `Option` branch
+    /// (`#2111`, `#2118`): consumes `index` (`Int`) and `string` (`String`).
+    /// When the resolved index is in range, optionally materializes the code
+    /// unit, code point, or one-unit string into `dst` (skipping allocation on
+    /// `dst: None`) and jumps to `some_pc`; otherwise jumps to `none_pc`.
     StringCharCodeAtBranch {
+        kind: StringReadKind,
         dst: Option<usize>,
         index: usize,
         string: usize,
@@ -714,6 +715,30 @@ pub enum Instr {
         none_pc: usize,
         fallback_pc: usize,
     },
+    /// Indexed multi-way tagged constructor switch (`#2250`): validates that
+    /// `object` is an ordinary constructor and dispatches in O(1) over interned
+    /// tag IDs to the matching arm's `target_pc` (checking `arity`/`dicts`), or
+    /// jumps to `default_pc` when no arm tag matches.
+    SwitchTag(Box<SwitchTagOp>),
+}
+
+/// One constructor arm in [`Instr::SwitchTag`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub struct SwitchTagArm {
+    pub tag: usize,
+    pub arity: usize,
+    pub dicts: usize,
+    pub target_pc: usize,
+}
+
+/// Boxed payload for [`Instr::SwitchTag`], keeping `size_of::<Instr>()` compact.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub struct SwitchTagOp {
+    pub object: usize,
+    pub arms: Vec<SwitchTagArm>,
+    pub default_pc: usize,
 }
 
 /// Boxed payload for [`Instr::DirectCall`] / [`Instr::TailCallDirect`],

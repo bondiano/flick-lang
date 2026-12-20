@@ -82,7 +82,7 @@ asking : Option String -> HttpApi.Request Unit Unit Credentials Unit
 let asking authorization = {
   path = ()
   query = ()
-  headers = { authorization = authorization }
+  headers = { authorization }
   payload = ()
 }
 
@@ -99,7 +99,7 @@ let answer base authorization endpoint =
 
 profile : String -> String ->{Async} String
 let profile base name =
-  let request = { path = { name = name }; query = (); headers = (); payload = () }
+  let request = { path = { name }; query = (); headers = (); payload = () }
   try (HttpApi.call base Public.endpoints.profile request).name with
   | NotFound who -> "404 " ++ who
   | HttpApi.ClientError e -> "client error " ++ e.message

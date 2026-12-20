@@ -284,11 +284,17 @@ impl Ide<'_> {
         {
             return Some(hover);
         }
-        if let Some(hover) = self
+        if let Some((mut markdown, range)) = self
             .embedded_hover(file, offset)
             .or_else(|| self.accessor_hover(file, offset))
         {
-            return Some(hover);
+            if self.is_punned_record_field_at(file, offset)
+                && let Some((binding, _)) = self.symbol_hover(file, offset, budget, cancelled)
+            {
+                markdown.push_str("\n\n---\n\n");
+                markdown.push_str(&binding);
+            }
+            return Some((markdown, range));
         }
         if let Some(hover) = self.exposing_hover(file, offset) {
             return Some(hover);
