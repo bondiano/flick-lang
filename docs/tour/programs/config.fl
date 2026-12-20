@@ -9,9 +9,9 @@ type alias Server = { host : String; port : Float }
 server : Config.Config Server
 let server =
   Config.with_default "localhost" (Config.string "SHOP_HOST")
-  |> Config.flat_map (fun host ->
+  |> Config.flat_map (fun name ->
     Config.with_default 8080 (Config.port "SHOP_PORT")
-    |> Config.map ({ host; port = _ })
+    |> Config.map ({ host = name; port = _ })
   )
 
 describe : Unit ->{Host.Environment} String
