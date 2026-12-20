@@ -639,7 +639,8 @@ rec {
 ## Attributes
 
 An attribute is `@name` or namespaced `@ns.name`, optionally followed by word,
-string, or numeric arguments (including negative numbers such as `-1`), before
+string, or numeric arguments (including negative numbers such as `-1`), which
+commas may separate, before
 a declaration, a member, a constructor variant, or a record type field. It is
 metadata for the compiler, active backend, or an active plugin, not a resolved
 name: plugins declare their accepted custom attributes and allowed targets via
@@ -659,6 +660,8 @@ type Gauge = Gauge Float
 | `@export "name"` | a top-level `let` function | exports the function to host callers under `"name"`; validated by the target backend | [host exports and libraries](../codegen/#host-exports-and-libraries) |
 | `@inline`, `@inline always`, `@inline never` | the signature or `let` of a top-level function | a hint for the release optimizer, one per function | [inline hints](#inline-hints) |
 | `@stores` | a type without constructors or a body, or a native type | its values keep the functions they are given | [qualifiers](../regions/#qualifiers) |
+| `@capability Class`, `@capability Class when Class a, …` | a type without constructors or a body, or a native type | it has a storage capability, `Send`, `Share` or `DeepImmutable`, when each listed parameter has the class listed with it | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
+| `@reviewed "pkg@1.2.0 sha256:…"` | a type with `@capability` claims | the package and version whose representation someone reviewed for the claims; needed outside the built-in modules | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
 | `@label` | a type | its top-level values carry their names where the program runs; the kind, `@label atom`, says which builds keep them | [observability](../observability/#ui-actions-and-atom-writes) |
 | `@cell`, `@maker`, `@owner` | a type; a value; a service | each value of the type holds one value; the value makes an atom, an action or a view; the service's handler owns what is made under it | [checks of calls](../plugins/#checks-of-calls) |
 | `@lang`, `@sync` | a declaration; a service | built-in modules only: a lang item the compiler knows by its role; a service whose operations run at once | [direct calls](../../spec/01-direct-calls/) |

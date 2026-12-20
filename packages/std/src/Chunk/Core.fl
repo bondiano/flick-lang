@@ -5,6 +5,12 @@ import Chunk.Tree as Tree
 import List
 import NonEmpty
 
+// It holds what a list of `a` holds: Go keeps an immutable balanced tree, JS
+// a frozen or freshly copied array, the VM a list. The covering body derives
+// the same.
+@capability Send when Send a
+@capability Share when Share a
+@capability DeepImmutable when DeepImmutable a
 type Chunk a = ChunkTree (Tree.Node a)
   @native when js || go || vm
 
@@ -74,6 +80,10 @@ instance Hash a => Hash (Chunk a) =
 instance Show a => Show (Chunk a) =
   let show x = "Chunk " ++ show (to_list x)
 
+// It holds what a list of `a` holds, as a `Chunk` does.
+@capability Send when Send a
+@capability Share when Share a
+@capability DeepImmutable when DeepImmutable a
 /// A chunk with at least one element.
 type NonEmptyChunk a = NonEmptyTree (Tree.Node a)
   @native when js || go || vm

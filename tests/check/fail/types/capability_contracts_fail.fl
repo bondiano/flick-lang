@@ -1,0 +1,65 @@
+// Declared storage capabilities that fail: an unreviewed claim outside the
+// built-in modules, malformed claims, a covering body that lacks its claim, and
+// standard contracts whose conditions an argument does not meet.
+module App.CapabilityContractsFail exposing (..)
+
+import Chunk exposing (Chunk)
+import Queue exposing (Queue)
+import SynchronizedRef exposing (SynchronizedRef)
+
+need_send : forall (affine a). Send a => a -> Unit
+let need_send _ = ()
+
+need_share : Share a => a -> Unit
+let need_share _ = ()
+
+need_frozen : forall (affine a). DeepImmutable a => a -> Unit
+let need_frozen _ = ()
+
+@capability Share
+type Unreviewed
+
+@reviewed "native-handles@1.0.0 sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+@capability Send when Send b
+type Stray a
+
+@reviewed "native-handles@1.0.0 sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+@capability Send
+@capability Send
+type Twice
+
+@reviewed "native-handles@1.0.0 sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+type Lonely
+
+@reviewed "native-cells@1.0.0 sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+@capability Share
+type Cell = Cell (Ref Int)
+  @native when js || go || vm
+
+@reviewed "native-cells@1.0.0 sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+@capability Send when Send a
+type Hold a = Hold a (Int -> Int)
+  @native when js || go || vm
+
+aliased_payload : SynchronizedRef (Ref Int) -> Unit
+let aliased_payload r = need_share r
+
+mutable_ref : SynchronizedRef Int -> Unit
+let mutable_ref r = need_frozen r
+
+failing_queue : Queue {} Int -> Unit
+let failing_queue q = need_send q
+
+chunk_of_cells : Chunk (Ref Int) -> Unit
+let chunk_of_cells c = need_frozen c
+
+//~ FLICK-R016 @19:1-19:18 a `@capability` claim outside the built-in modules needs `@reviewed "<package>@<version> sha256:<digest>"`: the compiler cannot see the representation it vouches for
+//~ FLICK-S014 @23:1-23:29 `b` is not a parameter of `Stray`
+//~ FLICK-S014 @28:1-28:17 `Twice` claims `Send` twice
+//~ FLICK-S014 @31:1-31:105 `@reviewed` vouches for the `@capability` claims of its type: write it with them
+//~ FLICK-T121 @35:1-35:18 `Cell` claims `Share`, which its covering body does not have: `Ref Int` is a cell that other bindings can alias, reached through constructor `Cell` field 1
+//~ FLICK-T120 @40:1-40:29 `Hold` claims `Send`, which its covering body does not have: `Int -> Int` is a function, whose captures are not known, reached through constructor `Hold` field 2
+//~ FLICK-T121 @45:25-45:35 `SynchronizedRef (Ref Int)` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `SynchronizedRef`
+//~ FLICK-T122 @48:21-48:32 `SynchronizedRef Int` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
+//~ FLICK-T120 @51:23-51:32 `Queue none Int` is not `Send`: it publishes no `Send` contract
+//~ FLICK-T122 @54:24-54:35 `Chunk (Ref Int)` is not `DeepImmutable`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Chunk`
