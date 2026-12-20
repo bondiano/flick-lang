@@ -44,6 +44,11 @@ pub struct Stage {
     pub in_result: bool,
     /// A runtime call ran at this stage.
     pub runtime: bool,
+    /// A non-call runtime operation ran at this stage (cannot be eliminated by
+    /// `@pure_impl` dispatch).
+    pub direct_runtime: bool,
+    /// Call ranges performed at this stage that may dispatch to a `@pure_impl`.
+    pub runtime_call_ranges: Vec<super::typing::Range>,
     /// Why runtime calls are not allowed in this Sync stage, if they are not.
     pub only_sync: Option<&'static str>,
     /// The result type of the function whose body this is, which `o?`
@@ -100,6 +105,8 @@ impl Stage {
             error_site: None,
             in_result: false,
             runtime: false,
+            direct_runtime: false,
+            runtime_call_ranges: Vec::new(),
             only_sync: None,
             returns: None,
             calls: 0,
@@ -129,6 +136,8 @@ impl Checker<'_> {
             error_site: None,
             in_result: false,
             runtime: false,
+            direct_runtime: false,
+            runtime_call_ranges: Vec::new(),
             only_sync: None,
             returns: None,
             calls: 0,
@@ -268,13 +277,14 @@ impl Checker<'_> {
 
     /// Records a runtime call needing `effects` at the current stage.
     pub fn perform(&mut self, services: &Type, errors: &Type, span: Span) {
-        self.perform_inner(services, errors, None, span);
+        self.perform_inner(services, errors, None, None, span);
     }
 
     fn perform_inner(
         &mut self,
         services: &Type,
         errors: &Type,
+        call_range: Option<super::typing::Range>,
         widened: Option<&Effects>,
         span: Span,
     ) {
@@ -290,6 +300,13 @@ impl Checker<'_> {
         self.cx.performed.push((services.clone(), errors.clone()));
         self.cx.runtime = true;
         self.cx.stage.runtime = true;
+        if let Some(at) = call_range
+            && widened.is_some()
+        {
+            self.cx.stage.runtime_call_ranges.push(at);
+        } else {
+            self.cx.stage.direct_runtime = true;
+        }
         self.cx.stage.calls += 1;
         self.ownership_record_effect(span);
         if self.cx.stage.storage.required.is_some() {
@@ -301,8 +318,12 @@ impl Checker<'_> {
                 );
                 return;
             }
-            if let Some(eff) = widened {
-                self.cx.stage.storage.pending_at_once.push(eff.clone());
+            if call_range.is_some() || widened.is_some() {
+                self.cx
+                    .stage
+                    .storage
+                    .pending_at_once
+                    .push((call_range, widened.cloned()));
             } else {
                 self.cx.stage.storage.at_once = true;
             }
@@ -314,8 +335,12 @@ impl Checker<'_> {
             return;
         }
         if self.cx.stage.pure.is_some() {
-            if let Some(eff) = widened {
-                self.cx.stage.storage.pending_at_once.push(eff.clone());
+            if call_range.is_some() || widened.is_some() {
+                self.cx
+                    .stage
+                    .storage
+                    .pending_at_once
+                    .push((call_range, widened.cloned()));
             } else {
                 self.cx.stage.storage.at_once = true;
             }
@@ -354,8 +379,15 @@ impl Checker<'_> {
             self.discharge_live(&mut services, &region);
         }
         let widened = effects.widened_from_pure.is_some().then_some(effects);
-        self.perform_inner(&services.into_type(), &effects.errors, widened, span);
-        self.record_call(effects, super::typing::range(span));
+        let call_range = super::typing::range(span);
+        self.perform_inner(
+            &services.into_type(),
+            &effects.errors,
+            Some(call_range),
+            widened,
+            span,
+        );
+        self.record_call(effects, call_range);
     }
 
     /// The errors a local step may fail with join the stage's, which a

@@ -9,4 +9,4 @@ let procedure =
   Rpc.make (Record.label : Record.Label "number")
     |> Rpc.with_payload (Codec.flip Codec.number_from_string)
 
-//~ FLICK-T003 @10:26-10:61 expected `PureCodec Json _`, found `PureCodec Float Json`
+//~ FLICK-T003 @10:26-10:61 expected `Codec none none Json _`, found `Codec none none Float Json`

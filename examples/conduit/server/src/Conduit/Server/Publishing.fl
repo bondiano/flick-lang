@@ -72,7 +72,7 @@ let own what author =
 listed : Articles.Filter -> Option Float -> Option Float ->InSession ArticlesBody
 let listed filter limit offset =
   let (rows, total) = Articles.page (Auth.reader ()) filter (Slug.page limit offset)
-  { articles = List.map Model.preview (List.map_effect shown rows); articlesCount = total }
+  { articles = List.map Model.preview (List.map shown rows); articlesCount = total }
 
 /// The articles, by tag, author or favorite, newest first, 20 a page by default.
 list_articles : Request Unit ListQuery Unit ->{...Authorized | r} ArticlesBody

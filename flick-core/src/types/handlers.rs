@@ -187,10 +187,20 @@ impl Checker<'_> {
         }
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.stage.runtime |= inner.runtime;
+        self.cx.stage.direct_runtime |= inner.direct_runtime;
+        self.cx
+            .stage
+            .runtime_call_ranges
+            .extend(inner.runtime_call_ranges);
         self.cx.stage.calls = inner.calls;
         // a local stage handles its errors on the runtime, at once
         let local = self.in_local_stage();
         self.cx.stage.storage.at_once |= inner.storage.at_once || local;
+        self.cx
+            .stage
+            .storage
+            .pending_at_once
+            .extend(inner.storage.pending_at_once);
         let mut errors = Caught::default();
         // the handlers run in a JS function of their own
         let returns = self.cx.stage.returns.take();

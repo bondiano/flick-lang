@@ -55,6 +55,7 @@ impl Checker<'_> {
         // in a pure context the block runs a raise or a `try` at once
         let local = self.cx.stage.pure.is_some();
         let outer_at_once = mem::take(&mut self.cx.stage.storage.at_once);
+        let outer_pending_at_once = mem::take(&mut self.cx.stage.storage.pending_at_once);
         let outer_site = self.cx.stage.site;
         if local
             && let Some(Site::Pure {
@@ -90,10 +91,23 @@ impl Checker<'_> {
         self.cx.stage.services = outer_services;
         self.cx.stage.site = outer_site;
         let at_once = mem::replace(&mut self.cx.stage.storage.at_once, outer_at_once);
+        let pending_at_once = mem::replace(
+            &mut self.cx.stage.storage.pending_at_once,
+            outer_pending_at_once,
+        );
         if at_once && local {
             self.typing.storage_at_once.insert(node.range());
+        } else if !pending_at_once.is_empty() && local {
+            self.typing
+                .pending_widened_at_once
+                .push((node.range(), pending_at_once));
         } else {
             self.cx.stage.storage.at_once |= at_once;
+            self.cx
+                .stage
+                .storage
+                .pending_at_once
+                .extend(pending_at_once);
         }
         self.cx.stage.storage.bound.pop();
         self.cx.regions.open_storage.pop();

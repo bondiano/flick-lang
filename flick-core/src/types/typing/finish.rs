@@ -33,6 +33,8 @@ impl Checker<'_> {
         // what was checked outside a declaration's own context
         self.settle_region_names();
         let mut typing = mem::take(&mut self.typing);
+        self.typing.forced_runtime = mem::take(&mut typing.forced_runtime);
+        self.typing.pure_dispatched_tags = mem::take(&mut typing.pure_dispatched_tags);
         let pending = mem::take(&mut typing.pending_values);
         for (at, ty) in pending.iter().chain(&typing.pending_types) {
             let observed = self.store.head(ty);

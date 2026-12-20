@@ -62,7 +62,7 @@ pub(super) fn make_reducer_val(
         b.lam(
             &["xs"],
             b.app3(
-                b.global("List.Core", "fold_left"),
+                b.global("List.Core", "fold_left_pure"),
                 f.clone(),
                 initial.clone(),
                 b.loc("xs"),

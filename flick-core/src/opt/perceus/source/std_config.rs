@@ -211,7 +211,7 @@ fn effect_config_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<
         ("flickRedacted", 1) => Some(b.lam(
             &["name"],
             b.app2(
-                b.global("Config", "map"),
+                b.global("Config", "map_pure"),
                 b.lam(
                     &["v"],
                     con_app(b, "Redacted", "Redacted", "$Redacted", vec![b.loc("v")]),

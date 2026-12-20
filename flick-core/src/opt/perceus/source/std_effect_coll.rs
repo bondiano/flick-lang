@@ -46,7 +46,7 @@ fn effect_coll_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Ex
                 b.global("Effect.Collections", "all"),
                 b.loc("conc"),
                 b.app2(
-                    b.global("List", "map"),
+                    b.global("List", "map_pure"),
                     b.lam(
                         &["x"],
                         b.at(ExprKind::Task(Box::new(b.app(b.loc("f"), b.loc("x"))))),
@@ -144,7 +144,11 @@ fn wrap_result_task(b: &ExprBuilder) -> Expr {
 }
 
 fn partition_template(b: &ExprBuilder) -> Expr {
-    let tasks = b.app2(b.global("List", "map"), wrap_result_task(b), b.loc("xs"));
+    let tasks = b.app2(
+        b.global("List", "map_pure"),
+        wrap_result_task(b),
+        b.loc("xs"),
+    );
     let split = b.for_ctrl(
         "part",
         "r",
@@ -245,7 +249,7 @@ fn validate_template(b: &ExprBuilder) -> Expr {
 
 fn filter_template(b: &ExprBuilder) -> Expr {
     let tasks = b.app2(
-        b.global("List", "map"),
+        b.global("List", "map_pure"),
         b.lam(
             &["x"],
             b.at(ExprKind::Task(Box::new(
@@ -294,7 +298,7 @@ fn filter_map_sync_template(b: &ExprBuilder) -> Expr {
 
 fn filter_map_effect_template(b: &ExprBuilder) -> Expr {
     let tasks = b.app2(
-        b.global("List", "map"),
+        b.global("List", "map_pure"),
         b.lam(
             &["x"],
             b.at(ExprKind::Task(Box::new(b.app(b.loc("f"), b.loc("x"))))),

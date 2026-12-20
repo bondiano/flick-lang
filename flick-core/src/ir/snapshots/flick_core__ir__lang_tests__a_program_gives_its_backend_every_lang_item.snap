@@ -135,8 +135,8 @@ layer_run Value Layer.run
 scope_run Value Scope.run
 scope_current Value Scope.current
 pure Value Prelude.pure
-option_bind Value Option.bind in std
-result_bind Value Result.bind in std
+option_bind Value Option.bind_pure in std
+result_bind Value Result.bind_pure in std
 ord_lt Value Instances.ord_lt
 ord_le Value Instances.ord_le
 ord_gt Value Instances.ord_gt
@@ -150,12 +150,12 @@ seq_flat_map Value Seq.flat_map in std
 seq_take Value Seq.take in std
 seq_to_list Value Flick.Seq.to_list
 seq_collect Value Seq.to_list in std
-list_map Value List.map in std
-list_filter Value List.Core.filter in std
+list_map Value List.map_pure in std
+list_filter Value List.Core.filter_pure in std
 list_range Value List.Core.range in std
-list_filter_map Value List.Core.filter_map in std
+list_filter_map Value List.Core.filter_map_pure in std
 list_take Value List.Core.take in std
-list_fold_left Value List.Core.fold_left in std
+list_fold_left Value List.Core.fold_left_pure in std
 list_length Value List.Core.length in std
 list_sum Value List.Core.sum in std
 list_all Value List.Core.all in std

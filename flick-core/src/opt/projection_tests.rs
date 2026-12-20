@@ -163,7 +163,7 @@ fn another_map_or_function_stays_a_call() {
     );
     let computes = definition(&js, "computes");
     assert!(
-        computes.contains("$m_List.map(") && !computes.contains("for ("),
+        computes.contains("$m_List.map_pure(") && !computes.contains("for ("),
         "{js}"
     );
 }

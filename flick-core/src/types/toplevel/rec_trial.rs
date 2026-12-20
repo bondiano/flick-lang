@@ -39,6 +39,7 @@ struct LocalCxMark {
     subrows: usize,
     widened_rows: usize,
     forced_runtime: usize,
+    widened_links: usize,
     operators: usize,
     trusted: bool,
     assumed_pure: usize,
@@ -102,6 +103,7 @@ impl Checker<'_> {
                 subrows: self.cx.subrows.len(),
                 widened_rows: self.cx.widened_rows.len(),
                 forced_runtime: self.cx.forced_runtime.len(),
+                widened_links: self.cx.widened_links.len(),
                 operators: self.cx.operators.len(),
                 trusted: self.cx.trusted,
                 assumed_pure: self.cx.assumed_pure.len(),
@@ -165,6 +167,7 @@ impl Checker<'_> {
             self.cx.subrows.truncate(cx.subrows);
             self.cx.widened_rows.truncate(cx.widened_rows);
             self.cx.forced_runtime.truncate(cx.forced_runtime);
+            self.cx.widened_links.truncate(cx.widened_links);
             self.cx.operators.truncate(cx.operators);
             self.cx.trusted = cx.trusted;
             self.cx.assumed_pure.truncate(cx.assumed_pure);

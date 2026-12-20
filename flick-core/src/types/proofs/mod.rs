@@ -228,8 +228,8 @@ impl Checker<'_> {
         }
         let scheme = self.env.value(&entity).cloned()?;
         let live = self.live_scheme(&scheme);
-        let (t, type_args) = self.instantiate_args(&live, span);
-        self.record_entity_args(&entity, &t, type_args, span);
+        let (mut t, type_args) = self.instantiate_args(&live, span);
+        self.record_entity_args(&entity, &mut t, type_args, span);
         Some(t)
     }
 

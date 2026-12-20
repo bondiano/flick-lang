@@ -219,16 +219,16 @@ fn pure_multi_arg_callbacks_call_uncurried_workers_and_stage_lambdas_keep_currie
         "expected uncurried zip_with$u3 for pure 2-arg lambda:\n{js}"
     );
     assert!(
-        js.contains("fold_left$3(f, 0, xs)"),
-        "variable callback must keep curried adapter fold_left$3:\n{js}"
+        js.contains("fold_left_pure$3(f, 0, xs)"),
+        "variable callback must keep curried adapter fold_left_pure$3:\n{js}"
     );
     assert!(
-        js.contains("fold_left$3(combine_with(k), 0, xs)"),
-        "partial-application callback must keep curried adapter fold_left$3:\n{js}"
+        js.contains("fold_left_pure$3(combine_with(k), 0, xs)"),
+        "partial-application callback must keep curried adapter fold_left_pure$3:\n{js}"
     );
     assert!(
-        js.contains("fold_left$3(\n    (acc) => {"),
-        "stage-computing lambda must keep curried adapter fold_left$3:\n{js}"
+        js.contains("fold_left_pure$3(\n    (acc) => {"),
+        "stage-computing lambda must keep curried adapter fold_left_pure$3:\n{js}"
     );
     assert!(
         js.contains("reduce$u3(0, (acc, v, k) =>"),

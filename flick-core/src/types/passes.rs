@@ -194,7 +194,7 @@ impl Checker<'_> {
             .filter(|(label, _)| *label != Elem::Live)
             .map(|(_, element)| state_region(element).map(|r| self.store.resolve(r)))
             .collect();
-        let local = regions.is_some_and(|r| !r.is_empty() && r.iter().all(|r| bound.contains(r)));
+        let local = regions.is_some_and(|r| r.iter().all(|r| bound.contains(r)));
         if !local || !norm.tails.iter().all(|t| self.open_row(t)) {
             return false;
         }

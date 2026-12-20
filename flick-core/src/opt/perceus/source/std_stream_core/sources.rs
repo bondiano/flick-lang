@@ -16,7 +16,11 @@ pub(super) fn st_from_lists_helper(b: &ExprBuilder) -> Expr {
             b.int(0),
         ),
     );
-    let filtered = b.app2(b.global("List.Core", "filter"), non_empty, b.loc("xss"));
+    let filtered = b.app2(
+        b.global("List.Core", "filter_pure"),
+        non_empty,
+        b.loc("xss"),
+    );
     b.lam(&["xss"], b.app(rt(b, "Helper.ch_from_list"), filtered))
 }
 

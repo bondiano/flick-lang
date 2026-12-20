@@ -17,7 +17,9 @@ module Collections exposing (
   find,
   any,
   all,
+  each,
   each_effect,
+  fold,
   fold_effect,
   to_list,
   count,
@@ -176,15 +178,27 @@ let any p xs = Seq.any p (to_seq xs)
 all : ToSeq c a => (a -> Bool)^f -> c^d -> Bool
 let all p xs = Seq.all p (to_seq xs)
 
-/// Runs a runtime function on each element in traversal order, short-circuiting
-/// on typed failure.
-each_effect : ToSeq c a => (a ->{r; e} Unit)^f -> c^d ->{r; e} Unit
-let each_effect f xs = Seq.each_effect f (to_seq xs)
+/// Runs `f` on each element in traversal order, short-circuiting on typed
+/// failure.
+each : ToSeq c a => (a ->{r; e} Unit)^f -> c^d ->{r; e} Unit
+let each f xs = Seq.each f (to_seq xs)
 
-/// Folds elements in traversal order with a runtime step, short-circuiting on
-/// typed failure.
+/// Deprecated alias for `Collections.each`.
+each_effect : ToSeq c a => (a ->{r; e} Unit)^f -> c^d ->{r; e} Unit
+let each_effect f xs = Seq.each f (to_seq xs)
+
+fold_pure : ToSeq c a => (b -> a -> b)^f -> b -> c^d -> b
+let fold_pure f init xs = Seq.fold f init (to_seq xs)
+
+@pure_impl fold_pure
+/// Folds elements in traversal order: pure when `f` is pure, and
+/// short-circuits on typed failure when `f` is effectful.
+fold : ToSeq c a => (b -> a ->{r; e} b)^f -> b -> c^d ->{r; e} b
+let fold f init xs = Seq.fold f init (to_seq xs)
+
+/// Deprecated alias for `Collections.fold`.
 fold_effect : ToSeq c a => (b -> a ->{r; e} b)^f -> b -> c^d ->{r; e} b
-let fold_effect f init xs = Seq.fold_effect f init (to_seq xs)
+let fold_effect f init xs = Seq.fold f init (to_seq xs)
 
 /// Materializes any finite traversable collection into a `List` in traversal
 /// order. Refuses potentially infinite `Seq` at compile time via `Sized`.

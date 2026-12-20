@@ -71,6 +71,10 @@ impl Checker<'_> {
             .filter(|(name, _)| exported.contains(&name.as_str()))
             .cloned()
             .collect();
+        interface.pure_impls = (self.typing.pure_impls.iter())
+            .filter(|(name, _)| exported.contains(&name.as_str()))
+            .cloned()
+            .collect();
         interface.params = (exported.iter())
             .map(|&name| (name.to_owned(), self.written_params(name)))
             .filter(|(_, params)| *params > 0)
@@ -337,6 +341,7 @@ impl Checker<'_> {
             instances: self.env.own_instances().cloned().collect(),
             tags,
             passes: self.typing.passes.clone(),
+            pure_impls: self.typing.pure_impls.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             docs: doc::comments(self.text).into_iter().collect(),
             ..Interface::default()

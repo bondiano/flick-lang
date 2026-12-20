@@ -77,9 +77,12 @@ type Url a
 @derive std
 /// The form of a record type that derives `Form`: see the module `Form`.
 type Form a
-@lang pure_codec
+@lang codec
 @stores
-type PureCodec i a
+type Codec (rd : ServiceRow) (re : ServiceRow) i a
+@lang pure_codec
+/// A codec whose decoding and encoding need no runtime services.
+type alias PureCodec i a = Codec none none i a
 @lang eff
 type Eff (r : ServiceRow) (e : ErrorRow) a
 @lang lazy
@@ -96,9 +99,6 @@ type Lazy (r : ServiceRow) (e : ErrorRow) a
 type FuncRef f
 @lang layer
 type Layer (ri : ServiceRow) (e : ErrorRow) (ro : ServiceRow)
-@lang codec
-@stores
-type Codec (rd : ServiceRow) (re : ServiceRow) i a
 @lang errors
 type Errors (e : ErrorRow)
 

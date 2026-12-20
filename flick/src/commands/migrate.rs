@@ -16,6 +16,7 @@ use serde_json::json;
 mod explicit_std;
 mod unified_effects;
 mod unified_effects_report;
+mod unified_effects_stdlib;
 
 use crate::args::{MigrateArguments, Migration, NumberedPlaceholdersArguments};
 use crate::command::{Command, Outcome};

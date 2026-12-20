@@ -94,6 +94,7 @@ impl<'c> Checker<'c> {
                     .next()
                     .expect("parenthesized expression has inner node");
                 let inner = self.check_value(child, expected);
+                self.propagate_pure_impl_paren(child.range(), node.range());
                 if borrow_cb {
                     self.note_head(node, &inner);
                     return self.storage_value(node, inner);
@@ -520,7 +521,11 @@ impl<'c> Checker<'c> {
             K::InterpExpr => self.interpolation(node),
             K::PackExpr => self.pack_module(node),
             K::UnpackExpr => self.unpack_module(node),
-            K::ParenExpr => self.infer(children[0]),
+            K::ParenExpr => {
+                let ty = self.infer(children[0]);
+                self.propagate_pure_impl_paren(children[0].range(), node.range());
+                ty
+            }
             K::UnitExpr => Type::lang(Lang::Unit),
             K::TupleExpr => {
                 let tuple = Type::Tuple(children.iter().map(|c| self.infer(c)).collect());
@@ -946,6 +951,7 @@ impl<'c> Checker<'c> {
     }
 
     /// The function's type once its body has `result`.
+    #[allow(clippy::too_many_lines)]
     fn close_function(&mut self, open: Box<OpenFunction>, result: Type, node: &Node) -> Type {
         let OpenFunction {
             saved,
@@ -978,7 +984,13 @@ impl<'c> Checker<'c> {
             && let Some((_, Some(eff))) = stages.last()
             && let Some(id) = eff.widened_from_pure
         {
-            self.cx.forced_runtime.push(id);
+            if inner.direct_runtime || inner.runtime_call_ranges.is_empty() {
+                self.cx.forced_runtime.push(id);
+            } else {
+                self.typing
+                    .pending_forced_runtime
+                    .push((id, mem::take(&mut inner.runtime_call_ranges)));
+            }
         }
         self.typing.owner_stack.truncate(owner_mark);
         if inferred_result && self.unify(&returns, &result).is_err() {
@@ -993,6 +1005,20 @@ impl<'c> Checker<'c> {
         }
         if inferred && let Some(stage) = stages.last_mut() {
             stage.1 = Self::stage_effects(&inner);
+            if inner.runtime
+                && !inner.direct_runtime
+                && !inner.runtime_call_ranges.is_empty()
+                && let Some(eff) = stage.1.as_deref_mut()
+                && !eff.sync
+                && eff.local_region().is_none()
+                && eff.widened_from_pure.is_none()
+                && let Some(id) = eff.services.inference_meta_root()
+            {
+                eff.widened_from_pure = Some(id);
+                self.typing
+                    .pending_forced_runtime
+                    .push((id, mem::take(&mut inner.runtime_call_ranges)));
+            }
         }
         let regions = match stages.last().and_then(|(_, e)| e.as_ref()?.local_region()) {
             Some(region) => vec![region.clone()],

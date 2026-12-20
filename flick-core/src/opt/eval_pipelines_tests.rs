@@ -107,7 +107,12 @@ fn reviewed_list_combinators_match_js_and_go_contracts() {
     let known = Known::of(&table);
     let builtins = builtin_modules();
     let expected = [
-        ("List", "map", NativePrimitive::ListMap, ListCombinator::Map),
+        (
+            "List",
+            "map_pure",
+            NativePrimitive::ListMap,
+            ListCombinator::Map,
+        ),
         (
             "List.Core",
             "map_indexed",
@@ -116,25 +121,25 @@ fn reviewed_list_combinators_match_js_and_go_contracts() {
         ),
         (
             "List.Core",
-            "filter",
+            "filter_pure",
             NativePrimitive::ListFilter,
             ListCombinator::Filter,
         ),
         (
             "List.Core",
-            "filter_map",
+            "filter_map_pure",
             NativePrimitive::ListFilterMap,
             ListCombinator::FilterMap,
         ),
         (
             "List.Core",
-            "flat_map",
+            "flat_map_pure",
             NativePrimitive::ListFlatMap,
             ListCombinator::FlatMap,
         ),
         (
             "List.Core",
-            "fold_left",
+            "fold_left_pure",
             NativePrimitive::ListFoldLeft,
             ListCombinator::FoldLeft,
         ),

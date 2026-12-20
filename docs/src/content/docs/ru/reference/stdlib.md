@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: "ecfcd7863662ab4c"
+source_hash: "3acfba20893e3133"
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -71,7 +71,7 @@ source_hash: "ecfcd7863662ab4c"
 | `identity` | функция, которая возвращает свой аргумент |
 | `bind`, `bind_eff` | последовательное выполнение для любой монады и для `Eff` с объединением строк |
 | `parallel`, `parallel_all`, `parallel_results`, `parallel_exits`, `race_success`, `race_first`, `timeout`, `timeout_option`, `TimeoutError` | структурированная конкурентность, см. [среду выполнения](../runtime/) |
-| `field`, `optional_field`, `field_effect`, `option_as_null`, `option_as_nullish`, `on_missing`, `on_missing_effect`, `ignore_extra_fields`, `FieldCodec` | поля блока `codec` |
+| `field`, `optional_field`, `option_as_null`, `option_as_nullish`, `on_missing`, `ignore_extra_fields`, `FieldCodec` | поля блока `codec` (`field` и `on_missing` работают и с чистыми, и с эффектными кодеками и фабриками; `field_effect` и `on_missing_effect` сохранены как устаревшие псевдонимы) |
 
 Для `Option`, `Result`, `List`, `Seq`, `NonEmpty`, `Chunk`, `NonEmptyChunk`,
 `HashMap`, `HashSet`, `Trie`, `PriorityQueue`, `OrderedMap`, `OrderedSet`,
@@ -84,9 +84,9 @@ source_hash: "ecfcd7863662ab4c"
 
 | Модуль | Содержимое |
 | - | - |
-| `Collections` | общие классы возможностей коллекций (`ToSeq`, `Sized`, `Indexed`, `Keyed`, `Member`) и обобщённые операции с минимальными ограничениями (`take`, `find`, `any`, `all`, `each_effect`, `fold_effect`, `to_list`, `count`, `lookup_or`, `lookup_all`, `filter_members`, `all_in`, `endpoints`, `nth_from_end`); см. [классы типов для коллекций](../collections/) |
-| `List` | `map` (принимает чистую функцию), `map_effect` (принимает эффектную функцию и обрабатывает элементы последовательно), `map_indexed`, `each_effect`, свёртки, `filter`, `find`, `sort` (стабильная сортировка по `Ord`), `sort_by`, `get`, `slice`, `range`, `zip`, … |
-| `Seq` | ленивые последовательности, каждая итерация начинается заново: бесконечные `from`, `iterate`, `repeat`, `cycle`, `unfold`; `range`, `map`, `filter`, `flat_map`, `take`, `take_while`, `drop`, `zip`, `enumerate`, `scan`, `chunks`, `windows`, `find`, `first`, `to_list`, `fold`, `each_effect`; `Monad` для `do`; `Stream.from_seq` превращает её в поток |
+| `Collections` | общие классы возможностей коллекций (`ToSeq`, `Sized`, `Indexed`, `Keyed`, `Member`) и обобщённые операции с минимальными ограничениями (`take`, `find`, `any`, `all`, `each`, `fold`, `to_list`, `count`, `lookup_or`, `lookup_all`, `filter_members`, `all_in`, `endpoints`, `nth_from_end`); см. [классы типов для коллекций](../collections/) |
+| `List` | объединённые чистые/эффектные `map`, `each`, `fold_left`, `filter`, `filter_map`, `flat_map`, а также `map_indexed`, `fold_right`, `find`, `sort` (стабильная сортировка по `Ord`), `sort_by`, `get`, `slice`, `range`, `zip`, … |
+| `Seq` | ленивые последовательности, каждая итерация начинается заново: бесконечные `from`, `iterate`, `repeat`, `cycle`, `unfold`; `range`, `map`, `filter`, `flat_map`, `take`, `take_while`, `drop`, `zip`, `enumerate`, `scan`, `chunks`, `windows`, `find`, `first`, `to_list`, объединённые `fold` и `each`; `Monad` для `do`; `Stream.from_seq` превращает её в поток |
 | `Monoids` | `Sum` и `Product` чисел, `First` и `Last` от `Option`, `Min` и `Max` по `Ord`: `fold_map Sum xs` говорит, как складывать числа. Обычный модуль пакета `std`: проект объявляет `std` в `[dependencies]` и пишет `import Monoids` (см. [Зависимости Flick](../project/#зависимости-flick)) |
 | `Generic` | `Generic a rep` с `to_rep` и `from_rep`, который даёт типу `deriving Generic`, и его представление `Sum`, `Con`, `Field` (см. [автоматический вывод](../classes/#автоматический-вывод-экземпляров-классов)) |
 | `Validation` | `Validation e a` — `Result`, у которого `map2` объединяет ошибки обоих значений через их `Semigroup`: группа `and` в `do` сообщает обо всех ошибках; `valid`, `invalid`, `from_result`, `to_result` |

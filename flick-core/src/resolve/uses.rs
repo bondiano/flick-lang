@@ -4,6 +4,7 @@
 
 use super::{Module, Namespace};
 use crate::source::{FileId, Span};
+use crate::syntax::attr::attr_parts;
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns::{binders, is_part, is_pattern};
@@ -145,6 +146,24 @@ impl Walker<'_> {
         }
     }
 
+    fn walk_attribute(&mut self, node: &Node) {
+        if let Some(parts) = attr_parts(node, self.text)
+            && !parts.namespaced
+            && parts.name == "pure_impl"
+            && let Some(tok) = node
+                .child_tokens()
+                .find(|t| t.start >= parts.name_end && t.kind == K::Ident)
+        {
+            self.out.push(Reference {
+                namespace: Namespace::Value,
+                qualifier: None,
+                name: tok.text(self.text).to_owned(),
+                span: Span::new(self.file, tok.start, tok.end),
+                top: self.top,
+            });
+        }
+    }
+
     fn walk(&mut self, node: &Node) {
         let mark = self.locals.len();
         match node.kind {
@@ -160,6 +179,10 @@ impl Walker<'_> {
                 return;
             }
             K::ImportDecl => return,
+            K::Attribute => {
+                self.walk_attribute(node);
+                return;
+            }
             K::NativeOverride => return self.native_override(node),
             K::BinExpr => {
                 // down a chain of operators in a loop: its left operand, then the others

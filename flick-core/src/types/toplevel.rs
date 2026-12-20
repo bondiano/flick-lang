@@ -121,6 +121,7 @@ impl<'a> Checker<'a> {
         self.declare_checks(&decls);
         self.declare_invariants(&decls);
         self.collect(&decls);
+        self.collect_pure_impls(&decls);
         self.foreign_row_passes();
         if self.mode == super::BuiltinCheckMode::InterfaceOnly {
             for item in &mut self.top.items {
@@ -177,12 +178,14 @@ impl<'a> Checker<'a> {
         self.settle_row_steps();
         self.check_local_passes();
         self.solve_classes(true);
+        self.settle_widened();
         self.settle_ownership();
         self.check_instances(&declared);
         self.check_proofs(&decls);
         self.check_laws(&decls);
         self.check_contracts(&decls);
         self.solve_rows();
+        self.settle_widened();
         self.makers(&decls);
         self.servers(&decls);
         self.tagged_references(&decls);
@@ -429,6 +432,7 @@ impl<'a> Checker<'a> {
         self.solve_rows();
         self.settle_row_steps();
         self.solve_classes(true);
+        self.settle_widened();
         self.settle_ownership();
         let recs: Vec<usize> = members
             .iter()

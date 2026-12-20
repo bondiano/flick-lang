@@ -92,7 +92,7 @@ fn from_effect_template(b: &ExprBuilder) -> Expr {
             b.app2(b.global("Request", "complete"), b.loc("ex"), b.loc("e")),
         )),
     );
-    let tasks = b.app2(b.global("List", "map"), entry_task, b.loc("es"));
+    let tasks = b.app2(b.global("List", "map_pure"), entry_task, b.loc("es"));
     let run_all = b.lam(
         &["es", "_k"],
         b.block(

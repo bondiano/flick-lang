@@ -32,12 +32,13 @@ const CORE_ATTRS_AFTER_BACKEND: &[&str] = &[
 pub(crate) fn is_reserved_core_attribute(name: &str) -> bool {
     CORE_ATTRS_BEFORE_BACKEND.contains(&name)
         || CORE_ATTRS_AFTER_BACKEND.contains(&name)
-        || name == "native"
+        || matches!(name, "native" | "pure_impl")
 }
 
 fn is_core_attribute(name: &str) -> bool {
     CORE_ATTRS_BEFORE_BACKEND.contains(&name)
         || CORE_ATTRS_AFTER_BACKEND.contains(&name)
+        || name == "pure_impl"
         || ((CHECKED_BY.ends_with(name) || INVARIANT_OF.ends_with(name)) && name.contains('$'))
 }
 

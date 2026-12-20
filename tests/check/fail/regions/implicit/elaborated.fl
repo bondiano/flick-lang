@@ -29,9 +29,9 @@ let bumped xs = mut {
     )
     xs
 }
-//~ FLICK-E001 @26:15-26:24
-//~ FLICK-E001 @27:7-27:18
-//~ FLICK-E001 @28:7-28:14
+//~ FLICK-E001 @24:3-30:7
+// Unified List.map propagates local state out of the callback and rejects at
+// the mut block boundary because the callback's region is not bound here.
 
 // The pure-signature and smallest-block rules: the uses of `base` make the
 // whole body the one region, and the callback needs it.
@@ -48,9 +48,9 @@ let offsets xs = mut {
     xs
     ++ [base.value]
 }
-//~ FLICK-E001 @44:15-44:24
-//~ FLICK-E001 @45:7-45:18
-//~ FLICK-E001 @46:7-46:14
+//~ FLICK-E001 @42:3-48:7
+// Unified List.map propagates local state out of the callback and rejects at
+// the mut block boundary because the callback's region is not bound here.
 
 // Every rule: the returned closure retains the cell.
 make_reader : Unit -> (Unit -> Int)

@@ -54,7 +54,9 @@ let filter_map f xs =
     )
     xs
 
-/// The values the runtime filter passes, in order.
+/// The values the runtime filter passes, in order, under the given
+/// `Concurrency` policy (requiring `Detached r`). Kept separate from
+/// sequential `List.filter_map` because of concurrent execution and `Detached r`.
 filter_map_effect : Detached r => Concurrency -> (a ->{r; e} Result x b)^c -> List a ->{r; e} List b
 foreign effect filter_map_effect from "flick:Effect" "flickFilterMapEffect"
   arity 2

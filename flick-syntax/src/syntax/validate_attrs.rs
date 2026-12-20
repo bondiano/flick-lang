@@ -227,6 +227,18 @@ pub(super) fn check(
         ("lang", [(K::Ident, item)]) if Lang::from_name(item).is_some() => return,
         ("lang", [(K::Ident, item)]) => format!("unknown lang item `{item}`"),
         ("lang", _) => "`@lang` names one lang item".to_owned(),
+        ("pure_impl", [(K::Ident, _)]) => {
+            if top_level
+                && (matches!(
+                    next,
+                    Some(K::Signature | K::LetDecl | K::ForeignDecl | K::Attribute)
+                ) || (next.is_none() && allow_trailing_attribute))
+            {
+                return;
+            }
+            "`@pure_impl` belongs before a top-level value declaration".to_owned()
+        }
+        ("pure_impl", _) => "`@pure_impl` names one helper function in this module".to_owned(),
         _ => return,
     };
     let (start, end) = node.range();

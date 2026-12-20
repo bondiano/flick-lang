@@ -241,7 +241,9 @@ impl<'d> Gen<'_, 'd> {
         else {
             return None;
         };
-        if !matches!(module.as_str(), "List.Core" | "List") || name != "map" {
+        if !matches!(module.as_str(), "List.Core" | "List")
+            || !matches!(name.as_str(), "map" | "map_pure")
+        {
             return None;
         }
         let (params, body) = uncurriable_lambda(f, 1)?;

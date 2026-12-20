@@ -37,7 +37,7 @@ fn child_on_exit(b: &ExprBuilder) -> Expr {
         ),
     );
     let filtered = b.app2(
-        b.global("List.Core", "filter"),
+        b.global("List.Core", "filter_pure"),
         keep_other,
         b.rget(b.loc("fibs")),
     );

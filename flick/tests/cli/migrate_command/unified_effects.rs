@@ -121,3 +121,76 @@ fn migrates_ref_foreign_and_empty_arrows_across_modules_idempotently() {
     assert_eq!(report["written"], serde_json::json!([]));
     assert_eq!(report["remaining"], serde_json::json!([]));
 }
+
+#[test]
+fn migrates_deprecated_stdlib_effect_aliases_without_touching_retained_apis() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("migrate_unified_effects_stdlib");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src/App")).expect("tmp dir");
+    fs::write(dir.join("flick.toml"), MANIFEST).expect("manifest");
+    let before = "\
+module App.Stdlib exposing (run_all, keep_retained, keep_check)
+
+import Codec
+import Collections
+import Effect
+import List
+import Ref
+import Seq
+
+run_all : List Int ->{State} (List Int, Int, Int)
+let run_all xs =
+  let seen = Ref.make 0
+  let mapped =
+    List.map_effect
+      (fun x ->
+        Ref.set seen (Ref.get seen + x)
+        x + 1
+      )
+      xs
+  List.each_effect (fun x -> Ref.set seen (Ref.get seen + x)) mapped
+  let folded = List.fold_effect (+) 0 mapped
+  let col_sum = Collections.fold_effect (+) 0 mapped
+  let seq_sum = Seq.fold_effect (+) 0 (Seq.of_list mapped)
+  (mapped, folded + col_sum + seq_sum, Ref.get seen)
+
+keep_retained : List Int ->{Async} List Int
+let keep_retained =
+  Effect.filter_map_effect Effect.Unbounded (fun x -> if x > 0 then Ok x else Err ()) _
+
+keep_check : PureCodec Json Int -> Codec none none Json Int
+let keep_check = Codec.check_effect (> 0) _
+";
+    fs::write(dir.join("src/App/Stdlib.fl"), before).expect("stdlib");
+
+    let write = flick_in(&dir, &["migrate", "unified-effects", "--write"]);
+    assert_eq!(write.status.code(), Some(0), "{write:?}");
+    let after = fs::read_to_string(dir.join("src/App/Stdlib.fl")).expect("read");
+    assert!(after.contains("List.map\n"), "{after}");
+    assert!(after.contains("List.each (fun x"), "{after}");
+    assert!(after.contains("List.fold_left (+)"), "{after}");
+    assert!(after.contains("Collections.fold (+)"), "{after}");
+    assert!(after.contains("Seq.fold (+)"), "{after}");
+    assert!(
+        after.contains("Effect.filter_map_effect"),
+        "retained Effect.filter_map_effect must stay untouched:\n{after}"
+    );
+    assert!(
+        after.contains("Codec.check_effect"),
+        "retained 2-arg Codec.check_effect must stay untouched:\n{after}"
+    );
+
+    let check = flick_in(&dir, &["check"]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "migrated stdlib callers must check cleanly:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let again = flick_in(&dir, &["migrate", "unified-effects", "--write", "--json"]);
+    assert_eq!(again.status.code(), Some(0), "{again:?}");
+    let report: serde_json::Value = serde_json::from_slice(&again.stdout).expect("json");
+    assert_eq!(report["files"], serde_json::json!([]));
+}

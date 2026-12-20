@@ -280,7 +280,7 @@ fn link_spans_template(b: &ExprBuilder) -> Expr {
                 b.let_(
                     "added",
                     b.app2(
-                        b.global("List", "map"),
+                        b.global("List", "map_pure"),
                         b.lam(
                             &["sp"],
                             b.at(ExprKind::Record(vec![

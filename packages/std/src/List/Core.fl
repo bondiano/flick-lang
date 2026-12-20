@@ -16,7 +16,16 @@ let map_indexed f xs =
     arity 2
     retention call
 
-/// Runs a runtime function on each element in order, for what it does.
+/// Runs `f` on each element in order, for what it does.
+each :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
+  (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
+foreign effect each from "flick:rt" "listEachEffect"
+  retention call
+  owned 1
+  passes r
+
+/// Deprecated alias for `List.each`.
 each_effect :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
   (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
@@ -26,9 +35,8 @@ foreign effect each_effect from "flick:rt" "listEachEffect"
   passes r
 
 @lang list_fold_left
-/// Folds from the first element: `fold_left f init [a, b]` is `f (f init a) b`.
-fold_left : (b -> a -> b)^c -> b -> (List a -> b)^c
-let fold_left f init xs =
+fold_left_pure : (b -> a -> b)^c -> b -> (List a -> b)^c
+let fold_left_pure f init xs =
   let n = length xs
   step : Int -> b -> b
   let rec step i acc =
@@ -42,6 +50,19 @@ let fold_left f init xs =
   @native "flick:rt" "listFold" when js || go || vm
     arity 3
     retention call
+
+@pure_impl fold_left_pure
+/// Folds from the first element: `fold_left f init [a, b]` is `f (f init a) b`.
+/// Pure when `f` is pure; runs sequentially and short-circuits on typed errors
+/// when `f` is effectful.
+fold_left :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
+  (b -> a ->{r; e} b)^c -> b -> (List a ->{r; e} b)^c
+foreign effect fold_left from "flick:rt" "listFoldEffect"
+  retention call
+  owned 1
+  owned 2
+  passes r
 
 /// Folds from the last element: `fold_right f init [a, b]` is `f a (f b init)`.
 fold_right : (a -> b -> b)^c -> b -> (List a -> b)^c
@@ -59,7 +80,7 @@ let fold_right f init xs =
     arity 3
     retention call
 
-/// `fold_left` with a runtime step, run in order.
+/// Deprecated alias for `List.fold_left`.
 fold_effect :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (b -> a ->{r; e} b)^c -> b -> (List a ->{r; e} b)^c
@@ -70,19 +91,22 @@ foreign effect fold_effect from "flick:rt" "listFoldEffect"
   passes r
 
 @lang list_filter
-/// The elements that satisfy `p`, in order.
-filter : (a -> Bool)^c -> List a -> List a
-let filter p xs = filter_map (fun x -> if p x then Some x else None) xs
+filter_pure : (a -> Bool)^c -> List a -> List a
+let filter_pure p xs = filter_map_pure (fun x -> if p x then Some x else None) xs
   @native "flick:rt" "listFilter" when js || go || vm
     arity 2
     retention call
 
+@pure_impl filter_pure
+/// The elements that satisfy `p`, in order.
+filter : (a ->{r; e} Bool)^c -> List a ->{r; e} List a
+let filter p xs = filter_map (fun x -> if p x then Some x else None) xs
+
 @lang list_filter_map
-/// The values of the `Some` results of `f`, in order.
-filter_map : (a -> Option b)^c -> List a -> List b
-let filter_map f xs =
+filter_map_pure : (a -> Option b)^c -> List a -> List b
+let filter_map_pure f xs =
   let b =
-    fold_left
+    fold_left_pure
       (fun acc x ->
         match f x with
         | Some y -> b_add y acc
@@ -95,9 +119,23 @@ let filter_map f xs =
     arity 2
     retention call
 
-/// The lists `f` gives each element, joined.
-flat_map : (a -> List b)^c -> List a -> List b
-let flat_map f xs =
+@pure_impl filter_map_pure
+/// The values of the `Some` results of `f`, in order.
+filter_map : (a ->{r; e} Option b)^c -> List a ->{r; e} List b
+let filter_map f xs =
+  let b =
+    fold_left
+      (fun acc x ->
+        match f x with
+        | Some y -> b_add y acc
+        | None -> acc
+      )
+      BEmpty
+      xs
+  b_done b
+
+flat_map_pure : (a -> List b)^c -> List a -> List b
+let flat_map_pure f xs =
   join_range : Int -> Int -> List b
   let rec join_range lo hi =
     if lo >= hi then
@@ -114,6 +152,13 @@ let flat_map f xs =
   @native "flick:rt" "listFlatMap" when js || go || vm
     arity 2
     retention call
+
+@pure_impl flat_map_pure
+/// The lists `f` gives each element, joined.
+flat_map : (a ->{r; e} List b)^c -> List a ->{r; e} List b
+let flat_map f xs =
+  let b = fold_left (fun acc x -> fold_left_pure (fun a y -> b_add y a) acc (f x)) BEmpty xs
+  b_done b
 
 /// The first element that satisfies `p`.
 find : (a -> Bool)^c -> List a -> Option a

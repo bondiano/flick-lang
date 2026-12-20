@@ -1,6 +1,6 @@
 ---
 title: "Schema and standard data types"
-source_hash: "a67091b4f1d6dda2"
+source_hash: "cacec3f0f05ebbf3"
 ---
 
 ## The boundary between the language core and the library
@@ -16,7 +16,7 @@ The core defines pure/runtime, nominal types, HKT, classes, captures and full de
 | `Ref a` | `Ref.Ref<A>` |
 | `Redacted a` | `Redacted.Redacted<A>` |
 | `Codec rd re i a` | `Schema.Codec<A, I, RD, RE>` |
-| `PureCodec i a` | The same Schema codec and a checked source guarantee of purity |
+| `PureCodec i a` | Alias for `Codec none none i a`: a pure synchronous Schema codec with no decoding or encoding services |
 | `Schema a` | A pure domain witness based on `Schema.Codec<A, A, never, never>` |
 | `BigDecimal`, `Duration` | Native values of the Effect modules of the same name |
 
@@ -48,7 +48,7 @@ Codec.encode_result : (PureCodec i a)^c -> a -> Result SchemaError i
 
 A partially applied function keeps the codec, and a later runtime stage needs live what its earlier parameters reach; the provenance of the returned `a`/`i` is checked separately and is not erased by a generic witness. SchemaError carries a safe diagnostic, not the live source input, which could carry a scoped capability out.
 
-`PureCodec` is an opaque certificate of pure synchronous execution, not an alias over empty service rows. `Codec none none i a` may perform async/runtime actions. The certificate is created by checked pure combinators, deriving and explicitly trusted FFI. An external Effect Schema without such a contract gets the general Codec. Pure decoding accepts only a source Unknown with an inert structural representation; arbitrary JS first goes through the runtime import `Js.snapshot` ([FFI](../../reference/ffi/#js-values)).
+`PureCodec i a` is a type alias for `Codec none none i a`: because async, IO, state, and allocation all require explicit services in Flick's unified effect system, a codec with empty `rd` and `re` rows is guaranteed to execute purely and synchronously. Checked pure combinators, deriving, and trusted FFI produce `PureCodec`; an external Effect Schema without such a contract carries runtime services in `Codec`. Pure decoding accepts only a source `Unknown` with an inert structural representation; arbitrary JS first goes through the runtime import `Js.snapshot` ([FFI](../../reference/ffi/#js-values)).
 
 `Schema a` in this source API is also a certified pure domain witness; this is a narrower contract than an arbitrary external Schema. `PureCodec` and `Schema` use the same Effect Schema runtime object, and the extra guarantee is stored in the source interface. Effectful Schema interpreters remain available through runtime arrows. [Effect v4 Schema](https://effect.website/docs/v4/schema/getting-started).
 
@@ -116,13 +116,13 @@ let preferences_json =
 
 `optional_field` and `on_missing` are names of the DSL. A missing quota gets 0 by exactly one call of the pure factory per corresponding decode; null and an invalid value are not replaced by the default. Float.json_finite rejects a non-finite value on encode too. To exclude it in the domain, the field is declared with a refinement type.
 
-A constructor default, a decode default and omission on encode are independent policies. `on_missing` takes a pure factory; a separate `on_missing_effect` adds its services to `rd`, and expected errors are explicitly represented as SchemaError. Encode does not omit a value because it equals the default, without a separate policy. An effectful default does not give a PureCodec/Schema certificate. [Effect constructor defaults](https://effect.website/docs/v4/schema/default-constructors).
+A constructor default, a decode default and omission on encode are independent policies. `on_missing` accepts either a pure factory (`Unit -> a`, keeping `PureCodec`) or an effectful factory (`Unit ->{r; SchemaError} a`, adding its services `r` to `rd` and representing expected errors as `SchemaError`; `on_missing_effect` remains as a deprecated alias). Encode does not omit a value because it equals the default, without a separate policy. An effectful default produces a `Codec r none` rather than `PureCodec`. [Effect constructor defaults](https://effect.website/docs/v4/schema/default-constructors).
 
 ### Effectful codec transformations
 
 For a codec that looks a user up by ID, the type may be `Codec {Directory} none UserId User`: decode requires `Directory`, and encode takes the ID from the User already at hand. Building the codec value itself is pure; running decode is runtime. The possibility of such a lookup does not promise a round trip if the state of Directory changes.
 
-Effect supports [effectful schema transformations](https://effect.website/docs/v4/schema/transformations). The language keeps the independent decode/encode requirements; empty rows of the general `Codec` do not turn it into a `PureCodec`.
+Effect supports [effectful schema transformations](https://effect.website/docs/v4/schema/transformations). The language keeps the independent decode/encode requirements: `Codec.transform` and `field` work uniformly for both pure (`PureCodec`) and effectful (`Codec r none`) codecs.
 
 ### Deriving Schema
 

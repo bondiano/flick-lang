@@ -70,10 +70,10 @@ fn a_block_reads_a_field_a_line() {
 #[test]
 fn a_field_that_needs_services_makes_a_codec_of_them() {
     let code = one(
-        "codec Profile.schema {\n  email = field \"email\" String.json |> on_missing_effect (fun () -> Directory.lookup ());\n}",
+        "codec Profile.schema {\n  email = field \"email\" String.json |> on_missing (fun () -> Directory.lookup ());\n}",
     )
     .expect("code");
-    assert!(code.starts_with("Codec.Derive.record_effect\n"), "{code}");
+    assert!(code.starts_with("Codec.Derive.record\n"), "{code}");
 }
 
 #[test]

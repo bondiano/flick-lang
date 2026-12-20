@@ -151,7 +151,7 @@ pub(super) fn values_expr(b: &ExprBuilder) -> Expr {
     b.lam(
         &["c"],
         b.app2(
-            b.global("List", "map"),
+            b.global("List", "map_pure"),
             snd,
             b.app(b.global("Cache", "entries"), b.loc("c")),
         ),

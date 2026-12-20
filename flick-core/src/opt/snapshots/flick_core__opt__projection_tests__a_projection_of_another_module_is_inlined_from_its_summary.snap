@@ -18,4 +18,4 @@ export const all = (users) => {
   return $t2;
 };
 
-export const labels = (users) => $m_List.map($m_Lib.label)(users);
+export const labels = (users) => $m_List.map_pure($m_Lib.label)(users);
