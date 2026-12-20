@@ -12,7 +12,7 @@ use flick_backend_support::Known;
 use flick_backend_support::opt::fuse_list;
 use flick_ir::{Expr, ExprKind, Item, ItemKind, Lang, LangItem, Module};
 
-use crate::build::builtin_modules;
+use crate::ir::builtins::builtin_modules;
 use crate::ir::lang_items;
 use crate::ir::memory::Name;
 
