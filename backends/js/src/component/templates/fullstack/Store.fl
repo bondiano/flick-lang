@@ -18,7 +18,7 @@ let memory () =
     all = fun () -> Ref.get todos
     add = fun title ->
       Ref.modify todos (fun items ->
-        let item = { id = List.length items + 1; title = title }
+        let item = { id = List.length items + 1; title }
         (item, items ++ [item])
       )
   }
