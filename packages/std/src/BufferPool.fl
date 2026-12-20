@@ -1,0 +1,182 @@
+/// A fixed set of equal buffers reserved from a budgeted arena and lent one
+/// at a time. A lease grants exclusive access to one slot until it is
+/// released; acquisition never waits and fails with `Exhausted` when every
+/// slot is out. `Pool` manages general asynchronous resources instead.
+///
+/// Every slot is filled once when the pool is made. A reacquired slot keeps
+/// the elements its previous holder left there: fill it before reading if
+/// that matters.
+module BufferPool exposing (
+  BufferPool,
+  Lease,
+  Slot,
+  Exhausted(..),
+  make_in,
+  slots,
+  free,
+  acquire,
+  release,
+  borrow,
+  capacity,
+  read,
+  write,
+  fill,
+  copy_out,
+)
+
+import Arena exposing (Failure, Layout, Placed)
+import Buffer exposing (Fin)
+import Fiber
+import Int
+
+// The runtime pool: its slots, their states and their holders.
+type Pool (s : Region) m (n : Nat) a
+
+/// A pool of region `s` whose slots hold `n` elements of `a` in a block of
+/// location `m`.
+opaque type BufferPool (s : Region) m (n : Nat) a = BufferPool (Pool s m n a) Int
+
+/// Exclusive use of one slot, held by the scope of region `t`. A lease must
+/// be released or handed on; the scope reclaims it when it closes without
+/// one, as when it is cancelled.
+linear type Lease (t : Region) m (n : Nat) a
+
+/// The elements of a leased slot during a `borrow` of region `u`.
+type Slot (u : Region) (n : Nat) a
+
+/// Every slot is leased.
+type Exhausted = Exhausted
+  deriving Show
+
+reserve_pool : Placed s m -> Int -> Int -> Int -> a ->{Scope s} Option (Pool s m n a)
+foreign reserve_pool from "flick:rt" "bufferPoolMake"
+  arity 5
+  retention call
+
+/// Reserves `count` slots of `layout` in the arena, all filled with `fill`.
+/// The request costs a `slot_bytes` record for the pool and, for each slot,
+/// what `Arena.buffer_in` charges for the layout. A refused request changes
+/// nothing in the arena.
+make_in : Placed s m -> Layout a n -> Int -> a ->{Scope s} Result Failure (BufferPool s m n a)
+let make_in arena layout count fill =
+  let align = layout.align
+  let w = Arena.width layout.element
+  match Buffer.size layout.capacity with
+  | None -> Err Arena.Overflow
+  | Some n ->
+    let invalid = count < 1 || align < Arena.alignment layout.element || Int.bit_and align (align - 1) != 0
+    let slot = Int.max_value - Arena.slot_bytes - align
+    if invalid then
+      Err Arena.InvalidLayout
+    else if n > slot / w || align > Int.max_value / 8 || count > (Int.max_value - Arena.slot_bytes) / (align + n * w + Arena.slot_bytes) then
+      Err Arena.Overflow
+    else
+      match reserve_pool arena (align * 8 + Arena.code layout.element) n count fill with
+      | Some pool -> Ok (BufferPool pool count)
+      | None ->
+        let requested = cost (Arena.offset arena) align (n * w) count Arena.slot_bytes
+        Err (Arena.Exhausted { requested; remaining = Arena.remaining arena })
+
+// The bytes needed to move `at` up to a multiple of the power of two `align`.
+padding : Int -> Int -> Int
+let padding at align = Int.bit_and (align - Int.bit_and at (align - 1)) (align - 1)
+
+// The bytes `count` more slots of `payload` bytes cost from offset `at`,
+// added to `total`.
+cost : Int -> Int -> Int -> Int -> Int -> Int
+let rec cost at align payload count total =
+  if count == 0 then
+    total
+  else
+    let pad = padding at align
+    cost (at + pad + payload) align payload (count - 1) (total + pad + payload + Arena.slot_bytes)
+
+/// The number of slots.
+slots : BufferPool s m n a ->{} Int
+let slots p =
+  match p with
+  | BufferPool _ count -> count
+
+free_of : Pool s m n a ->{} Int
+foreign free_of from "flick:rt" "bufferPoolFree"
+  retention call
+
+/// The number of slots no lease holds.
+free : BufferPool s m n a ->{} Int
+let free p =
+  match p with
+  | BufferPool pool _ -> free_of pool
+
+take : Pool s m n a ->{Scope t} Option (Lease t m n a)
+foreign effect take from "flick:rt" "bufferPoolAcquire"
+  retention call
+
+/// A free slot for the scope of region `t`, without waiting.
+acquire : Fiber.Outlives {s} t => BufferPool s m n a ->{Scope t} Result Exhausted (Lease t m n a)
+let acquire p =
+  match p with
+  | BufferPool pool _ ->
+    match take pool with
+    | Some lease -> Ok lease
+    | None -> Err Exhausted
+
+/// Returns the slot to the pool it came from.
+release : Lease t m n a ->{} Unit
+foreign release from "flick:rt" "bufferPoolRelease"
+  retention call
+
+@lang borrow_lease
+/// Lends the slot of `lease` to a synchronous callback. The callback may read
+/// and write its elements, but neither the slot nor anything holding it may
+/// leave the callback, and the lease cannot be used until the callback ends.
+borrow :
+  forall (t : Region) m (n : Nat) a (linear b).
+  Lease t m n a -> Once (forall (u : Region). Slot u n a ->{mut u} b) ->{} b
+foreign effect borrow from "flick:rt" "borrowOwned"
+  retention call
+
+// The primitives below are storage operations on a lent slot; each takes
+// its operands once, in order, and an index its caller has checked.
+size : Slot s n a -> Int
+foreign pure size from "flick:storage" "slotLength"
+  retention call
+
+load : Slot s n a -> Int ->{mut s} a
+foreign load from "flick:storage" "slotLoad"
+  retention call
+
+store : Slot s n a -> Int -> a ->{mut s} Unit
+foreign store from "flick:storage" "slotStore"
+  retention call
+
+snapshot : Slot s n a ->{mut s} List a
+foreign snapshot from "flick:storage" "slotToList"
+  retention call
+
+/// The number of elements of a slot.
+capacity : Slot u n a -> Int
+let capacity slot = size slot
+
+/// The element at a bounded index.
+read : Fin n -> Slot u n a ->{mut u} a
+let read i slot = load slot (Buffer.index i)
+
+/// Replaces the element at a bounded index.
+write : Fin n -> a -> Slot u n a ->{mut u} Unit
+let write i x slot = store slot (Buffer.index i) x
+
+/// Replaces every element with `x`.
+fill : a -> Slot u n a ->{mut u} Unit
+let fill x slot =
+  let n = capacity slot
+  fill_from 0 n x slot
+
+fill_from : Int -> Int -> a -> Slot u n a ->{mut u} Unit
+let rec fill_from i n x slot =
+  if i < n then
+    store slot i x
+    fill_from (i + 1) n x slot
+
+/// An explicit copy of the elements into an ordinary list.
+copy_out : Slot u n a ->{mut u} List a
+let copy_out slot = snapshot slot

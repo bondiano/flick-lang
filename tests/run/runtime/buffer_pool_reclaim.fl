@@ -1,0 +1,63 @@
+// A lease left unreleased because its fiber was interrupted returns to the
+// pool when the scope that acquired it closes.
+module App.Main exposing (main)
+
+import Arena
+import Buffer
+import BufferPool
+import Deferred
+import Effect
+import Host
+import Platform
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+quiet : Failure e ->{} Unit
+let quiet _ = ()
+
+pool : Unit ->{Scope s} Option (BufferPool.BufferPool s Buffer.Managed 1 UInt8)
+let pool () =
+  match (Arena.allocator Arena.managed_memory, Arena.budget 64) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Ok arena ->
+      Result.to_option (BufferPool.make_in arena { element = Arena.u8; align = 1; capacity = Buffer.one } 1 0)
+    | Err _ -> None
+  | _ -> None
+
+reclaim : Unit ->{Host.Console, Async} Unit
+let reclaim () = scope {
+  match pool () with
+  | None -> say "no pool"
+  | Some slots ->
+    scope owner {
+      let started : Deferred.Deferred none Unit = Deferred.make ()
+      let _child =
+        Fiber.spawn
+          owner
+          quiet
+          (task {
+            scope {
+              match BufferPool.acquire slots with
+              | Ok lease ->
+                say ("child holds the slot, free " ++ show (BufferPool.free slots))
+                ignore (Deferred.succeed () started)
+                Effect.never ()
+                BufferPool.release lease
+              | Err BufferPool.Exhausted -> say "exhausted"
+            }
+          })
+      Deferred.await_ started
+      say "cancelling"
+    }
+    say ("after the child, free " ++ show (BufferPool.free slots))
+    match BufferPool.acquire slots with
+    | Ok lease ->
+      say "reacquired"
+      BufferPool.release lease
+    | Err BufferPool.Exhausted -> say "exhausted"
+}
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () = reclaim ()

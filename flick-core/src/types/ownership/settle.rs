@@ -80,7 +80,7 @@ impl Checker<'_> {
                                 ),
                                 None,
                             ),
-                            MoveErrorReason::Borrowed => (
+                            MoveErrorReason::Borrowed | MoveErrorReason::Leased => (
                                 format!(
                                     "`{name}` is lent to a callback: it cannot be used, moved or lent again until the callback returns"
                                 ),
@@ -107,6 +107,7 @@ impl Checker<'_> {
                         };
                         let code = match reason {
                             MoveErrorReason::Borrowed => codes::T119,
+                            MoveErrorReason::Leased => codes::T135,
                             _ => codes::T106,
                         };
                         let mut diag = Diagnostic::error(code, message, second_use);

@@ -1,6 +1,7 @@
-//! Preserve local array operations and source operand order through VM lowering.
+//! Preserve local array and lent pool slot operations and source operand
+//! order through VM lowering. A slot runs as the arena buffer it is.
 
-use flick_ir::memory::LocalArrayIntrinsic as Array;
+use flick_ir::memory::{ArenaIntrinsic as Arena, LocalArrayIntrinsic as Array};
 use flick_ir::{Expr, StorageOp};
 
 use super::{Code, Env, Intrinsic, Local, Lower, LowerError, Span};
@@ -14,7 +15,9 @@ impl Lower<'_> {
         block: &mut Code,
         span: Span,
     ) -> Option<Result<Local, LowerError>> {
-        let kind = Array::from_storage(op)?;
+        let kind = Array::from_storage(op)
+            .map(Intrinsic::LocalArray)
+            .or_else(|| Arena::from_storage(op).map(Intrinsic::Arena))?;
         if operands.len() != kind.arity() {
             return Some(Err(super::unsupported(op.capability(), span)));
         }
@@ -24,7 +27,7 @@ impl Lower<'_> {
             .collect::<Result<Vec<_>, _>>();
         Some(
             args.and_then(|args| {
-                self.intrinsic(Intrinsic::LocalArray(kind), false, args, block, span)
+                self.intrinsic(kind, false, args, block, span)
             }),
         )
     }

@@ -104,8 +104,11 @@ impl Validator<'_> {
                     | StorageOp::ArrayFromList { owner }
                     | StorageOp::ArrayLoad { owner }
                     | StorageOp::ArrayStore { owner }
-                    | StorageOp::ArrayToList { owner } => self.storage_array_owner(owner),
-                    StorageOp::ArrayLength => {}
+                    | StorageOp::ArrayToList { owner }
+                    | StorageOp::SlotLoad { owner }
+                    | StorageOp::SlotStore { owner }
+                    | StorageOp::SlotToList { owner } => self.storage_array_owner(owner),
+                    StorageOp::ArrayLength | StorageOp::SlotLength => {}
                     StorageOp::AtOnce => {
                         if let Some(ty) = self.effective_expr_type(&args[0]) {
                             self.storage_result(&ty, result);

@@ -54,7 +54,7 @@ export const SLOT_BYTES = 16;
 // An ArrayBuffer starts on at least an 8-byte boundary.
 const BASE_ALIGNMENT = 8;
 // Element codes of `Arena.Element`: u8 u16 u32 i32 i64 f32 f64.
-const WIDTHS = [1, 2, 4, 4, 8, 4, 8];
+export const WIDTHS = [1, 2, 4, 4, 8, 4, 8];
 
 /**
  * An arena whose requests draw from one block reserved at creation. A refused

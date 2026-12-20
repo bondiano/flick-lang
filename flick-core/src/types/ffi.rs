@@ -74,6 +74,8 @@ pub const PURE_OVER_CAPABILITY: &[(&str, &str)] = &[
     // the capacity and alignment fixed when the arena buffer was reserved
     ("Arena", "capacity_of"),
     ("Arena", "alignment_of"),
+    // the length of a slot, fixed when its pool was made
+    ("BufferPool", "size"),
 ];
 
 impl Checker<'_> {

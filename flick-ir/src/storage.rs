@@ -139,6 +139,20 @@ pub enum StorageOp {
     ArrayToList {
         owner: StorageOwner,
     },
+    /// The number of elements of a pool slot lent to a callback.
+    SlotLength,
+    /// The slot, then an index in its bounds, which the caller checked.
+    SlotLoad {
+        owner: StorageOwner,
+    },
+    /// The slot, an index in its bounds, then the value. The result is Unit.
+    SlotStore {
+        owner: StorageOwner,
+    },
+    /// An independent list of the slot's current elements.
+    SlotToList {
+        owner: StorageOwner,
+    },
     /// Run a synchronous callback with a loan scoped to its parameter.
     Borrow {
         region: String,
@@ -164,9 +178,11 @@ impl StorageOp {
     /// Capability required of each backend that receives this instruction.
     pub fn capability(&self) -> &'static str {
         match self {
-            Self::Region { .. } | Self::RegionParam { .. } | Self::AtOnce | Self::ArrayLength => {
-                "storage.local"
-            }
+            Self::Region { .. }
+            | Self::RegionParam { .. }
+            | Self::AtOnce
+            | Self::ArrayLength
+            | Self::SlotLength => "storage.local",
             Self::Alloc { owner, .. }
             | Self::Load { owner, .. }
             | Self::Store { owner, .. }
@@ -174,7 +190,10 @@ impl StorageOp {
             | Self::ArrayFromList { owner }
             | Self::ArrayLoad { owner }
             | Self::ArrayStore { owner }
-            | Self::ArrayToList { owner } => match owner {
+            | Self::ArrayToList { owner }
+            | Self::SlotLoad { owner }
+            | Self::SlotStore { owner }
+            | Self::SlotToList { owner } => match owner {
                 StorageOwner::Local(_) => "storage.local",
                 StorageOwner::Confined => "storage.confined",
                 StorageOwner::Exclusive => "storage.exclusive",
@@ -206,6 +225,14 @@ impl StorageOp {
         )
     }
 
+    /// Whether this is an operation on a pool slot lent to a callback.
+    pub fn is_slot(&self) -> bool {
+        matches!(
+            self,
+            Self::SlotLength | Self::SlotLoad { .. } | Self::SlotStore { .. } | Self::SlotToList { .. }
+        )
+    }
+
     /// Whether this instruction is supported on single-owner private storage
     /// handles (`Local`, `Confined`, `Exclusive`) by the JS, Go, and VM
     /// backends, including per-slot atomic loads.
@@ -215,7 +242,8 @@ impl StorageOp {
             | Self::RegionParam { .. }
             | Self::Borrow { .. }
             | Self::AtOnce
-            | Self::ArrayLength => true,
+            | Self::ArrayLength
+            | Self::SlotLength => true,
             Self::Alloc { owner, .. }
             | Self::Load { owner, .. }
             | Self::Store { owner, .. }
@@ -224,6 +252,9 @@ impl StorageOp {
             | Self::ArrayLoad { owner }
             | Self::ArrayStore { owner }
             | Self::ArrayToList { owner }
+            | Self::SlotLoad { owner }
+            | Self::SlotStore { owner }
+            | Self::SlotToList { owner }
             | Self::Atomic {
                 owner,
                 access: AtomicAccess::Load(_),
@@ -243,6 +274,8 @@ impl StorageOp {
             | Self::ArrayFromList { .. }
             | Self::ArrayLength
             | Self::ArrayToList { .. }
+            | Self::SlotLength
+            | Self::SlotToList { .. }
             | Self::Atomic {
                 access: AtomicAccess::Load(_) | AtomicAccess::Observe(_),
                 ..
@@ -250,6 +283,7 @@ impl StorageOp {
             Self::Alloc { labels, .. } => labels.len(),
             Self::ArrayMake { .. }
             | Self::ArrayLoad { .. }
+            | Self::SlotLoad { .. }
             | Self::Store { .. }
             | Self::Borrow { .. }
             | Self::Atomic {
@@ -258,6 +292,7 @@ impl StorageOp {
                 ..
             } => 2,
             Self::ArrayStore { .. }
+            | Self::SlotStore { .. }
             | Self::Atomic {
                 access: AtomicAccess::CompareExchange { .. } | AtomicAccess::ComparePublish { .. },
                 ..

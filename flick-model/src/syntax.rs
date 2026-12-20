@@ -247,11 +247,20 @@ pub enum RegionOp {
     ArenaAlignment,
     /// Retypes a buffer as evidence of its alignment.
     ArenaCertify,
+    /// `BufferPool.make_in`: slots of equal buffers in a budgeted arena.
+    PoolMake,
+    /// The number of slots of a pool no lease holds.
+    PoolFree,
+    /// Leases a free slot to the current region, or none.
+    PoolAcquire,
+    /// Returns a leased slot to its pool.
+    PoolRelease,
 }
 
 impl RegionOp {
     pub fn arity(self) -> usize {
         match self {
+            RegionOp::PoolMake => 5,
             RegionOp::ArenaBufferIn => 4,
             RegionOp::Spawn | RegionOp::ArenaWrite => 3,
             RegionOp::AcquireRelease

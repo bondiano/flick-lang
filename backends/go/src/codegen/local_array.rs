@@ -1,5 +1,6 @@
 //! Local arrays are `[]Value` slices: a handle shares one, and a list made
-//! from it, or an array made from a list, is a copy.
+//! from it, or an array made from a list, is a copy. A lent pool slot is the
+//! runtime's arena buffer, reached through its element functions.
 
 use flick_ir::{StorageExpr, StorageOp};
 use flick_pretty::{Document, docvec};
@@ -56,6 +57,40 @@ impl<'a> Gen<'a> {
                 docvec![a, "flickrt.Unit"].into()
             }
             _ => unreachable!("an array operation"),
+        }
+    }
+
+    pub(super) fn slot(&mut self, storage: &StorageExpr) -> Code<'a> {
+        let a = self.a;
+        let args = &storage.operands;
+        match &storage.op {
+            StorageOp::SlotLength => {
+                let slot = self.expr(&args[0]);
+                self.value_temp(docvec![a, "flickrt.ArenaCapacity(", slot, ")"])
+            }
+            StorageOp::SlotLoad { .. } => {
+                let values = self.ordered(&[&args[0], &args[1]]);
+                self.value_temp(docvec![a, "flickrt.ArenaRead(", values[0], ", ", values[1], ")"])
+            }
+            StorageOp::SlotStore { .. } => {
+                let values = self.ordered(&[&args[0], &args[1], &args[2]]);
+                self.emit(docvec![
+                    a,
+                    "flickrt.ArenaWrite(",
+                    values[0],
+                    ", ",
+                    values[1],
+                    ", ",
+                    values[2],
+                    ")"
+                ]);
+                docvec![a, "flickrt.Unit"].into()
+            }
+            StorageOp::SlotToList { .. } => {
+                let slot = self.expr(&args[0]);
+                self.value_temp(docvec![a, "flickrt.ArenaElements(", slot, ")"])
+            }
+            _ => unreachable!("a slot operation"),
         }
     }
 

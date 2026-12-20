@@ -1,0 +1,117 @@
+// A buffer pool reserves its slots from a budgeted arena in one request and
+// lends each slot to one lease at a time. A reacquired slot keeps what its
+// previous holder wrote.
+module App.Main exposing (main)
+
+import Arena exposing (Failure(..))
+import Buffer
+import BufferPool exposing (Lease)
+import Host
+import Platform
+
+type alias Size3 = Buffer.Size 3
+
+type alias Bytes t = Lease t Buffer.Managed 3 UInt8
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+describe : Failure -> String
+let describe failure =
+  match failure with
+  | Unsupported reason -> "unsupported: " ++ reason
+  | InvalidLayout -> "invalid layout"
+  | Overflow -> "overflow"
+  | Exhausted { requested; remaining } ->
+    "exhausted: requested " ++ show requested ++ ", remaining " ++ show remaining
+
+placed : Int ->{Scope s} Result Failure (Arena.Placed s Buffer.Managed)
+let placed bytes =
+  match (Arena.allocator Arena.managed_memory, Arena.budget bytes) with
+  | (Ok source, Some limit) -> Arena.make_in source limit
+  | (Err failure, _) -> Err failure
+  | (_, None) -> Err InvalidLayout
+
+three : Size3
+let three = Buffer.next (Buffer.next Buffer.one)
+
+layout : Arena.Layout UInt8 3
+let layout = { element = Arena.u8; align = 1; capacity = three }
+
+// writes `x` at index `i` of the slot, then shows its elements
+touch : Int -> UInt8 -> Bytes t ->{} (String, Bytes t)
+let touch i x lease =
+  let seen =
+    BufferPool.borrow lease (fun slot ->
+      match Buffer.fin three i with
+      | Some at -> BufferPool.write at x slot
+      | None -> ()
+      show (BufferPool.copy_out slot)
+    )
+  (seen, lease)
+
+clear : Bytes t ->{} Bytes t
+let clear lease =
+  BufferPool.borrow lease (BufferPool.fill 0 _)
+  lease
+
+// 2 slots of 3 bytes cost 16 for the pool and 3 + 16 for each slot: 54.
+sizes : Unit ->{Host.Console} Unit
+let sizes () = scope {
+  for bytes <- [53, 54] do
+    match placed bytes with
+    | Err failure -> say (describe failure)
+    | Ok arena ->
+      match BufferPool.make_in arena layout 2 7 with
+      | Ok pool ->
+        say ("budget " ++ show bytes ++ ": slots " ++ show (BufferPool.slots pool) ++ ", remaining " ++ show (Arena.remaining arena))
+      | Err failure ->
+        say ("budget " ++ show bytes ++ ": " ++ describe failure ++ ", offset " ++ show (Arena.offset arena))
+  match placed 64 with
+  | Err failure -> say (describe failure)
+  | Ok arena ->
+    let attempt count align =
+      match BufferPool.make_in arena { element = Arena.u32; align; capacity = three } count 0 with
+      | Ok _ -> "ok"
+      | Err failure -> describe failure
+    say ("no slots: " ++ attempt 0 4 ++ ", align 2: " ++ attempt 1 2)
+}
+
+leases : Unit ->{Host.Console} Unit
+let leases () = scope {
+  match placed 64 with
+  | Err failure -> say (describe failure)
+  | Ok arena ->
+    match BufferPool.make_in arena layout 2 7 with
+    | Err failure -> say (describe failure)
+    | Ok pool ->
+      match (BufferPool.acquire pool, BufferPool.acquire pool) with
+      | (Ok a, Ok b) ->
+        match BufferPool.acquire pool with
+        | Ok c ->
+          say "third lease"
+          BufferPool.release c
+        | Err BufferPool.Exhausted -> say ("third: exhausted, free " ++ show (BufferPool.free pool))
+        let (seen, a) = touch 1 9 a
+        say ("first writes " ++ seen)
+        BufferPool.release a
+        say ("free " ++ show (BufferPool.free pool))
+        match BufferPool.acquire pool with
+        | Ok c ->
+          let (kept, c) = touch 0 7 c
+          say ("reacquired keeps " ++ kept)
+          let (cleared, c) = touch 2 5 (clear c)
+          say ("filled " ++ cleared)
+          BufferPool.release c
+        | Err BufferPool.Exhausted -> say "exhausted"
+        BufferPool.release b
+      | (Ok a, Err _) -> BufferPool.release a
+      | (Err _, Ok b) -> BufferPool.release b
+      | (Err _, Err _) -> say "no leases"
+      say ("free " ++ show (BufferPool.free pool) ++ " of " ++ show (BufferPool.slots pool))
+}
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  sizes ()
+  leases ()
