@@ -1,6 +1,6 @@
 ---
 title: "Бэкенды"
-source_hash: "d2687f31e8c924fd"
+source_hash: "0ecdc2cf445eca81"
 ---
 
 Генерация кода в Flick выполняется через WebAssembly-компоненты, реализующие контракт `flick:backend@0.1.0`, а не через жёстко встроенный в CLI код таргетов. Команды `flick build`, `flick run`, `flick dev`, `flick test`, `flick pack` и `flick inspect` выбирают, проверяют и запускают компонент бэкенда проекта до записи или запуска любых артефактов.
