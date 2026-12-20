@@ -1,10 +1,21 @@
 // The compiler's JS glue and WASM are loaded only inside this persistent worker.
 // Code generation runs in a separate isolated worker hosting the pinned official
-// `flick/js` WebAssembly component (`backend.worker.ts`), loaded lazily on first emit.
+// `flick/js` WebAssembly component (`backend.worker.ts`), spawned lazily on the
+// main thread on first emit and connected directly via a transferred MessagePort.
 import init, { Session, compiler_version, offered_packages } from "./wasm/flick_wasm.js";
 import type { BackendPin, BuildRequest } from "./backend-component.ts";
 import type { BackendWorkerPayload, BackendWorkerReply, BackendWorkerRequest } from "./backend.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
+
+export interface BackendPortRequest {
+  readonly backendPortRequest: number;
+  readonly pinUrl?: string;
+  readonly wasmUrl?: string;
+}
+
+export type HostControlMessage =
+  | { readonly backendPortReady: number }
+  | { readonly backendPortError: string };
 
 /** A change a fix makes, in UTF-16 offsets of the module. */
 export interface Edit {
@@ -158,30 +169,54 @@ interface BackendWorkerResponse {
   readonly blob?: ArrayBuffer;
 }
 
-let backendWorker: Worker | undefined;
+let backendPort: MessagePort | undefined;
+let backendPortSeq = 0;
+let backendPortPending:
+  | {
+      readonly id: number;
+      readonly promise: Promise<MessagePort>;
+      readonly resolve: (port: MessagePort) => void;
+      readonly reject: (error: Error) => void;
+    }
+  | undefined;
 let backendSeq = 0;
 const backendPending = new Map<
   number,
   { readonly resolve: (reply: BackendWorkerResponse) => void; readonly reject: (error: Error) => void }
 >();
 
-const resetBackendWorker = (worker: Worker, error: Error): void => {
-  if (backendWorker !== worker) return;
-  backendWorker = undefined;
-  worker.terminate();
+const resetBackendPort = (error: Error, expected?: MessagePort): void => {
+  if (expected !== undefined && backendPort !== expected) return;
+  if (backendPort !== undefined) {
+    backendPort.close();
+    backendPort = undefined;
+  }
+  if (backendPortPending !== undefined) {
+    const pending = backendPortPending;
+    backendPortPending = undefined;
+    pending.reject(error);
+  }
   for (const call of backendPending.values()) call.reject(error);
   backendPending.clear();
 };
 
-const getBackendWorker = (): Worker => {
-  if (backendWorker !== undefined) return backendWorker;
-  const worker = new Worker(new URL("./backend.worker.ts", import.meta.url), { type: "module" });
-  backendWorker = worker;
-  worker.onmessage = (event: MessageEvent<BackendWorkerReply>) => {
-    if (backendWorker !== worker) return;
+const attachBackendPort = (requestId: number, port: MessagePort | undefined): void => {
+  if (backendPortPending === undefined || backendPortPending.id !== requestId) {
+    port?.close();
+    return;
+  }
+  const pending = backendPortPending;
+  backendPortPending = undefined;
+  if (port === undefined) {
+    pending.reject(new Error("Backend component worker channel was not provided"));
+    return;
+  }
+  backendPort = port;
+  port.onmessage = (event: MessageEvent<BackendWorkerReply>) => {
+    if (backendPort !== port) return;
     const reply = event.data;
     if ("error" in reply) {
-      resetBackendWorker(worker, new Error(reply.error));
+      resetBackendPort(new Error(reply.error), port);
       return;
     }
     const call = backendPending.get(reply.id);
@@ -190,21 +225,28 @@ const getBackendWorker = (): Worker => {
       call.resolve({ payload: reply.payload, blob: reply.blob });
     }
   };
-  worker.onerror = (event) => {
-    const message = event.error instanceof Error ? event.error.message : event.message;
-    resetBackendWorker(worker, new Error(message || "Backend component worker crashed"));
+  port.onmessageerror = () => {
+    resetBackendPort(new Error("Backend component worker returned an unreadable message"), port);
   };
-  worker.onmessageerror = () => {
-    resetBackendWorker(worker, new Error("Backend component worker returned an unreadable message"));
-  };
-  return worker;
+  port.start();
+  pending.resolve(port);
 };
 
-const invokeBackend = (
+const getBackendPort = (): Promise<MessagePort> => {
+  if (backendPort !== undefined) return Promise.resolve(backendPort);
+  if (backendPortPending !== undefined) return backendPortPending.promise;
+  const id = ++backendPortSeq;
+  const { promise, resolve, reject } = Promise.withResolvers<MessagePort>();
+  backendPortPending = { id, promise, resolve, reject };
+  postMessage({ backendPortRequest: id } satisfies BackendPortRequest);
+  return promise;
+};
+
+const invokeBackend = async (
   prepared: Extract<PrepareReply, { readonly status: "ready" }>,
   blob: Uint8Array,
 ): Promise<BackendWorkerResponse> => {
-  const worker = getBackendWorker();
+  const port = await getBackendPort();
   const id = ++backendSeq;
   const { promise, resolve, reject } = Promise.withResolvers<BackendWorkerResponse>();
   backendPending.set(id, { resolve, reject });
@@ -222,9 +264,9 @@ const invokeBackend = (
     inputRanges: prepared.input_ranges,
   };
   try {
-    worker.postMessage(message, [buf]);
+    port.postMessage(message, [buf]);
   } catch (error) {
-    resetBackendWorker(worker, error instanceof Error ? error : new Error(String(error)));
+    resetBackendPort(error instanceof Error ? error : new Error(String(error)), port);
   }
   return promise;
 };
@@ -294,8 +336,17 @@ const generated = async (source: string, packages: ReadonlyArray<string> | undef
     : generated;
 };
 
-onmessage = async (event: MessageEvent<Request>) => {
-  const request = event.data;
+onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
+  const data = event.data;
+  if ("backendPortReady" in data) {
+    attachBackendPort(data.backendPortReady, event.ports[0]);
+    return;
+  }
+  if ("backendPortError" in data) {
+    resetBackendPort(new Error(data.backendPortError));
+    return;
+  }
+  const request = data;
   try {
     const version = await (ready ??= init().then(() => compiler_version()));
     let result: Result;
