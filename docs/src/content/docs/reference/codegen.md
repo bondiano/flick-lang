@@ -986,8 +986,8 @@ pure-stage specialization (`pure_effects`) so effect-polymorphic helpers called
 with pure callbacks execute as direct `Stage::Pure` calls with zero runtime
 overhead.
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.30.0"`),
-checked against the `ir` version range (`[0.30.0, 0.31.0)`) in its descriptor.
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.31.0"`),
+checked against the `ir` version range (`[0.31.0, 0.32.0)`) in its descriptor.
 The program holds the project's modules and the built-in modules they reach
 (transitively through imports, IR references, entry runners, test roots,
 `Program.lang` owners, and root handlers for reached services), and every
