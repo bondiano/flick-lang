@@ -3,17 +3,46 @@
 //! host.
 
 use std::cell::RefMut;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use flick_core::build;
 use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::ide::CompletionKind;
+use flick_core::implicit_packages::is_official_package;
+use flick_core::plugin::Expander;
 use flick_core::project::{self, Analysis, Host, PackageSelection};
 use flick_core::source::SourceMap;
 use serde_json::{Value, json};
 
 use crate::Session;
+
+/// Host-registered virtual source packages and Wasm compiler plugins in a
+/// browser playground [`Session`].
+#[derive(Default)]
+pub(crate) struct VirtualPackages {
+    /// Virtual files per package, keyed by absolute path (`/packages/<pkg>/src/<Rel>`).
+    pub(crate) sources: BTreeMap<String, BTreeMap<PathBuf, Vec<u8>>>,
+    /// Compiler plugins registered per package name.
+    pub(crate) plugins: BTreeMap<String, Arc<dyn Expander>>,
+}
+
+impl VirtualPackages {
+    pub(crate) fn register_package(&mut self, package: &str, files: BTreeMap<String, String>) {
+        let root = PathBuf::from(format!("/packages/{package}/src"));
+        let mapped = files
+            .into_iter()
+            .map(|(rel, content)| (root.join(rel), content.into_bytes()))
+            .collect();
+        self.sources.insert(package.to_owned(), mapped);
+    }
+
+    pub(crate) fn register_plugin(&mut self, package: &str, plugin: Arc<dyn Expander>) {
+        self.plugins.insert(package.to_owned(), plugin);
+    }
+}
 
 /// A cold analysis of the text it is of, with the sources its file ids name.
 pub(crate) struct Emitted {
@@ -35,7 +64,7 @@ impl Session {
             let mut sources = SourceMap::default();
             let mut cache = self.cache.borrow_mut();
             let analysis = project::analyze_rt_with(
-                &Demo(&self.text, &self.packages),
+                &Demo::new(&self.text, &self.packages, &self.virtual_pkgs),
                 &mut sources,
                 None,
                 &[path()],
@@ -202,28 +231,106 @@ pub(crate) fn path() -> PathBuf {
 
 pub(crate) const DISPLAYED: &str = "Main.fl";
 
-/// A file system holding only the playground's module, which sees the
-/// official packages selected.
-pub(crate) struct Demo<'a>(pub(crate) &'a str, pub(crate) &'a [&'static str]);
+/// A file system holding the playground's module plus any registered virtual
+/// source packages and compiler plugins visible under the active selection.
+pub(crate) struct Demo<'a> {
+    text: &'a str,
+    packages: &'a [&'static str],
+    virtual_pkgs: Option<&'a VirtualPackages>,
+}
+
+impl<'a> Demo<'a> {
+    pub(crate) fn new(
+        text: &'a str,
+        packages: &'a [&'static str],
+        virtual_pkgs: &'a VirtualPackages,
+    ) -> Self {
+        Self {
+            text,
+            packages,
+            virtual_pkgs: Some(virtual_pkgs),
+        }
+    }
+
+    pub(crate) fn bare(text: &'a str, packages: &'a [&'static str]) -> Self {
+        Self {
+            text,
+            packages,
+            virtual_pkgs: None,
+        }
+    }
+
+    fn package_selected(&self, package: &str) -> bool {
+        self.packages.contains(&package) || !is_official_package(package)
+    }
+}
 
 impl Host for Demo<'_> {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         if path == self::path() {
-            Ok(self.0.as_bytes().to_vec())
-        } else {
-            Err(io::ErrorKind::NotFound.into())
+            return Ok(self.text.as_bytes().to_vec());
         }
+        if let Some(vp) = self.virtual_pkgs {
+            for (pkg, files) in &vp.sources {
+                if self.package_selected(pkg)
+                    && let Some(bytes) = files.get(path)
+                {
+                    return Ok(bytes.clone());
+                }
+            }
+        }
+        Err(io::ErrorKind::NotFound.into())
     }
 
     fn display(&self, path: &Path) -> String {
         path.strip_prefix("/").unwrap_or(path).display().to_string()
     }
 
+    fn plugin(
+        &self,
+        package: &str,
+        _component: Option<&Path>,
+    ) -> Result<Arc<dyn Expander>, String> {
+        if let Some(vp) = self.virtual_pkgs
+            && self.package_selected(package)
+            && let Some(plugin) = vp.plugins.get(package)
+        {
+            return Ok(Arc::clone(plugin));
+        }
+        Err(format!("no dependency provides plugin \"{package}\""))
+    }
+
     fn packages(&self) -> Option<&[&'static str]> {
-        Some(self.1)
+        Some(self.packages)
     }
 
     fn package_selection(&self) -> Option<PackageSelection> {
         Some(PackageSelection::Picker)
+    }
+
+    fn plugin_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
+        let Some(vp) = self.virtual_pkgs else {
+            return Vec::new();
+        };
+        vp.plugins
+            .keys()
+            .filter(|pkg| self.package_selected(pkg))
+            .map(|pkg| (pkg.clone(), None))
+            .collect()
+    }
+
+    fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
+        let Some(vp) = self.virtual_pkgs else {
+            return Vec::new();
+        };
+        vp.sources
+            .keys()
+            .filter(|pkg| self.package_selected(pkg))
+            .map(|pkg| (pkg.clone(), PathBuf::from(format!("/packages/{pkg}/src"))))
+            .collect()
+    }
+
+    fn virtual_package_trusted(&self, package: &str) -> bool {
+        is_official_package(package)
     }
 }

@@ -194,6 +194,8 @@ foreign now from global \"Date.now\"
 fn component_is_a_head_there_only() {
     let text = "module App.Main exposing (badge)
 
+import Ui exposing (plugin ui, plugin component)
+
 component badge (render : String) = ui { text render }
 ";
     let f = fixture_of(&[("src/App/Main.fl", text)]);

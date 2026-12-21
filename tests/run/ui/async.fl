@@ -9,6 +9,7 @@ import Platform
 import RawCause
 import Failure
 import Ui.Dom
+import Ui exposing (plugin ui)
 
 type error Offline = Offline
   deriving Show

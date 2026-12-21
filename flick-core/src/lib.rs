@@ -56,6 +56,9 @@ pub mod sort {
         slice.sort_unstable();
     }
 }
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui_tests_support.rs"]
+pub(crate) mod test_ui;
 pub mod types;
 pub mod world;
 

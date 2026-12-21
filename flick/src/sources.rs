@@ -155,6 +155,14 @@ impl Host for FsHost {
         stdlib::std_dir()
     }
 
+    fn official_package_override(
+        &self,
+        name: &str,
+        source: &project::config::Source,
+    ) -> Option<(PathBuf, bool)> {
+        stdlib::official_source_dir(&self.cwd, name, source)
+    }
+
     #[cfg(feature = "wasm-backends")]
     fn foreign(&self, project: &Project) -> Foreign {
         if self.load_backends {

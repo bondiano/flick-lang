@@ -8,6 +8,7 @@ use super::{LIB, app, flick};
 const MARKS: &str = "module Marks exposing (fresh, Tick)\n\n@maker\nfresh : Float -> Float\nlet fresh n = n\n\nservice Tick =\n  now : Unit ->{} Float\n";
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_wasm_plugin_watches_a_tag_and_a_service() {
     let main = "module App.Main exposing (main, made, timed)\n\nimport Marks\n\nmade : Float -> Float\nlet made n = Marks.fresh n\n\ntimed : Unit ->{Marks.Tick} Float\nlet timed () = Marks.Tick.now ()\n\nmain : Unit ->{; AppError} Unit\nlet main () = ()\n";
     let root = app("plugins-marks", main);

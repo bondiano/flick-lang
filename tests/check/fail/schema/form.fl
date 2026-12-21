@@ -1,21 +1,22 @@
 module App.Form exposing (..)
 
-import Ui.Core exposing (Ui)
+import Form
+import Ui exposing (Ui)
 
 type alias Signup = { name : String; tags : List String }
   deriving Schema, Form
-//~ std/D010 @6:20-6:24 `Signup.tags`: a form field is a `String`, a `Float`, a `Bool`, a refined type over them or an `Option` of one
+//~ std/D010 @7:20-7:24 `Signup.tags`: a form field is a `String`, a `Float`, a `Bool`, a refined type over them or an `Option` of one
 
 type alias Login = { user : String }
   deriving Schema, Form
 
 type Choice = Yes | No
   deriving Schema, Form
-//~ std/D010 @13:20-13:24 `Choice`: a form is of a record type
+//~ std/D010 @14:20-14:24 `Choice`: a form is of a record type
 
 type alias Bare = { name : String }
   deriving Form
-//~ std/D010 @17:12-17:16 `Bare`: a type that derives `Form` derives `Schema` too
+//~ std/D010 @18:12-18:16 `Bare`: a type that derives `Form` derives `Schema` too
 
 login : Form.Draft Login
 let login = Form.draft Login.form

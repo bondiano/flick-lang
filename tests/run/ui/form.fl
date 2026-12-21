@@ -6,6 +6,7 @@ module App.Main exposing (main)
 
 import Checks
 import Action
+import Form
 import Ui exposing (Ui)
 import Ui.Event
 import Host

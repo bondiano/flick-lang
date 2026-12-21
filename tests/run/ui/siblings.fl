@@ -6,7 +6,7 @@ module App.Main exposing (main)
 import Atom
 import Host
 import Platform
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Server
 
 count : Atom.Writable Float

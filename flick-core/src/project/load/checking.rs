@@ -372,10 +372,20 @@ impl Loader<'_> {
 
     fn apply(&mut self, i: usize, (mut output, key, digest, reason): Outcome, known: &mut Known) {
         // the package of a module is where the run found it, not its source
-        if let Root::Package(package) = &self.modules[i].root {
+        let digest = if let Root::Package(package) = &self.modules[i].root {
             output.exported.package = Some(package.clone());
             output.interface.package = Some(package.clone());
-        }
+            #[cfg(feature = "native-project")]
+            {
+                digest.and_then(|_| exported_digest(&output.exported))
+            }
+            #[cfg(not(feature = "native-project"))]
+            {
+                digest
+            }
+        } else {
+            digest
+        };
         known.digests[i] = digest;
         self.keep_private_view(i, &output);
         if let Some(cache) = &mut self.cache

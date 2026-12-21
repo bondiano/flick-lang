@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::{env, fs, process};
 
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
+use flick_core::implicit_packages::{IMPLICIT_PACKAGES, OFFICIAL_SOURCE_PACKAGES};
 use flick_core::types;
 
 #[test]
@@ -17,7 +17,6 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
             "std",
             "stream",
             "process",
-            "ui",
             "http",
             "rpc",
             "observability",
@@ -26,6 +25,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
             "vm-host",
         ]
     );
+    assert_eq!(OFFICIAL_SOURCE_PACKAGES, ["ui"]);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
     let expected = [
         ("std", "Buffer"),
@@ -41,8 +41,6 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
         ("std", "Std.Base"),
         ("stream", "Stream"),
         ("process", "ChildProcess"),
-        ("ui", "Ui.Core"),
-        ("ui", "Ui"),
         ("http", "HttpApi"),
         ("rpc", "Rpc"),
         ("rpc", "Config"),
@@ -101,7 +99,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
     }
     assert_eq!(
         all.len(),
-        271,
+        259,
         "the source split preserves every standard-library module outside the core"
     );
 }
@@ -137,7 +135,6 @@ fn each_official_package_declares_the_packages_its_modules_import() {
             ("std", vec![]),
             ("stream", vec!["std".to_owned()]),
             ("process", vec!["std".to_owned(), "stream".to_owned()]),
-            ("ui", vec!["std".to_owned(), "stream".to_owned()]),
             ("http", vec!["std".to_owned(), "stream".to_owned()]),
             (
                 "rpc",

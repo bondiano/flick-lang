@@ -1702,6 +1702,8 @@ dependencies = [
  "flick-backend-support",
  "flick-core",
  "flick-ir",
+ "flick-plugin",
+ "flick-plugin-ui",
  "serde",
  "serde_json",
  "wasm-bindgen",

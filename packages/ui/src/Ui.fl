@@ -9,7 +9,8 @@ module Ui exposing (.., Ui, Lifecycle, Setup, SafeUrl, SanitizedHtml, safe_url, 
 import Atom
 import Fiber
 import Host
-import Ui.Core exposing (Lifecycle, Setup, Ui)
+import Ui.Core exposing (Lifecycle, Setup)
+import Ui.Node exposing (Ui)
 import Ui.Safe exposing (SafeUrl, SanitizedHtml, safe_url, trusted_html)
 import List
 import NonEmpty

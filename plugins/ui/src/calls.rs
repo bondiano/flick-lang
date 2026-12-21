@@ -104,7 +104,7 @@ fn reads_atoms_for_a_ui(call: &CallSite) -> Option<Diagnostic> {
     let binding = call.binding.as_ref()?;
     let gives = binding.gives.as_ref()?;
     let reads = call.module == "Atom" && call.name == "Read";
-    (reads && gives.exact.as_deref() == Some("Ui.Core.Ui")).then(|| {
+    (reads && matches!(gives.exact.as_deref(), Some("Ui.Node.Ui" | "Ui.Core.Ui"))).then(|| {
         let name = binding.name.as_deref().unwrap_or_default();
         let message = format!(
             "`{name}` reads atoms to build a `Ui`: whatever calls it renders again when they change"

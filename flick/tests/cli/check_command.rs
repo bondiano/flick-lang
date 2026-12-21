@@ -223,7 +223,7 @@ fn fix_only_applies_the_fixes_of_the_codes_given() {
 fn fix_moves_a_let_above_the_children_of_a_ui_block_where_nothing_changes() {
     let text = r#"module App.Page exposing (..)
 
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 
 late : Float -> Ui
 let late n = ui {
@@ -265,7 +265,7 @@ let hidden = ui {
 
 #[test]
 fn code_after_the_body_of_a_one_line_ui_block_is_refused_not_dropped() {
-    let text = "module App.Page exposing (..)\n\nimport Ui exposing (Ui)\n\njunk : Ui\nlet junk = ui { text \"a\" = \"b\" }\n";
+    let text = "module App.Page exposing (..)\n\nimport Ui exposing (Ui, plugin ui)\n\njunk : Ui\nlet junk = ui { text \"a\" = \"b\" }\n";
     let files = [
         (
             "flick.toml",
@@ -280,7 +280,7 @@ fn code_after_the_body_of_a_one_line_ui_block_is_refused_not_dropped() {
     let out = common::flick_in(&dir, &["check", "--color", "never"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("std/U010"), "{stderr}");
+    assert!(stderr.contains("ui/U010"), "{stderr}");
     assert!(
         stderr.contains("expected the end of `ui` after its body"),
         "{stderr}"
@@ -291,7 +291,7 @@ fn code_after_the_body_of_a_one_line_ui_block_is_refused_not_dropped() {
 fn fix_writes_the_children_of_a_root_fragment_as_the_lines_of_its_ui_block() {
     let text = r#"module App.Page exposing (..)
 
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 
 under : Ui
 let under = ui {

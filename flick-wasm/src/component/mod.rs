@@ -213,10 +213,11 @@ pub(crate) fn prepare(
     }
 
     for m in &compilation.modules {
+        let package = m.ir.package.clone().or_else(|| m.package.clone());
         request.modules.push(ModuleInput {
             name: m.name.clone(),
             role: ModuleRole::Own,
-            package: m.ir.package.clone().or_else(|| m.package.clone()),
+            package,
             output: codegen::module_path(&builtin_names, false, &m.name),
             interface: None,
         });

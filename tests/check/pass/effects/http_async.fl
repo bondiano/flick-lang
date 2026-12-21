@@ -5,7 +5,7 @@ import Http.Multipart
 import Http.ServerError
 import Atom
 import Stream
-import Ui.Core exposing (Ui)
+import Ui exposing (Ui)
 import Ui.Server
 
 persisted :

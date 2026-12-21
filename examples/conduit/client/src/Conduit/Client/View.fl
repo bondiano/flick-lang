@@ -14,7 +14,7 @@ import Conduit.Client.Session as Session
 import Atom
 import HttpApi
 import Action
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui, plugin component)
 
 /// `node` with the classes `classes`.
 classed : String -> Ui -> Ui

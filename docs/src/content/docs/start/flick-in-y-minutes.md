@@ -1090,6 +1090,7 @@ The `ui` package targets JavaScript. Setup runs once per component instance. The
 ```flick
 import Action
 import Atom
+import Ui exposing (plugin component, plugin ui)
 
 component tickets (initial : Int) =
   let count = Atom.local initial
@@ -1105,6 +1106,7 @@ Derive `Url` to parse and print routes and `Form` to validate text fields agains
 For `Form` and the `server fn` below, add `@flick-lang/effect-ts` to `package.json` and [configure the JS runtime](../../reference/backends/#2-switching-between-rt-and-effect).
 
 ```flick
+# import Form
 type Page = Home | Station String
   deriving Eq, Show, Schema, Url
 

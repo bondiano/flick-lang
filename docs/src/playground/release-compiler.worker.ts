@@ -450,6 +450,8 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
         session ??= new release.mod.Session();
         result = JSON.parse(session.format(request.source)) as { readonly text?: string };
         break;
+      case "register_plugin":
+        throw new Error("Dynamic compiler plugin registration requires the current compiler");
     }
     postMessage({ id: request.id, result } satisfies Reply);
   } catch (error) {

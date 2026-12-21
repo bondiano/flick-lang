@@ -6,6 +6,8 @@ use crate::ir;
 use crate::plugin::derive::builtin_expansion;
 use crate::resolve::{self, Module};
 use crate::source::SourceMap;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::test_ui;
 use crate::types::{ForeignBackendSpec, Watched};
 use crate::{syntax, types};
 
@@ -38,6 +40,10 @@ pub(crate) fn check_text_at(
     builtins: &[Interface],
     thresholds: types::Thresholds,
 ) -> Result<(ir::Module, Interface), Vec<Diagnostic>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if test_ui::has_ui_blocks(text) {
+        return test_ui::compile_single_module(name, text);
+    }
     let mut sources = SourceMap::default();
     let file = sources.add(format!("{name}.fl"), text);
     let parse = syntax::parse(text, file);
@@ -58,10 +64,15 @@ pub(crate) fn check_text_at(
         syntax: &syntax,
         generated: expansion.as_ref().map_or(resolve::NO_GENERATED, |e| e.len),
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let ui_ifaces = test_ui::interfaces();
+    #[cfg(target_arch = "wasm32")]
+    let ui_ifaces: &[Interface] = &[];
     let builtin = |name: &str| {
         builtins
             .iter()
             .chain(prelude)
+            .chain(ui_ifaces)
             .find(|i| i.module == name)
             .cloned()
     };

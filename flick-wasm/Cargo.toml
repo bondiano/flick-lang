@@ -20,6 +20,7 @@ flick-backend = { path = "../flick-backend", default-features = false }
 flick-backend-support = { path = "../flick-backend-support", default-features = false }
 flick-core = { path = "../flick-core", default-features = false, features = ["embedded-std", "ide"] }
 flick-ir = { path = "../flick-ir", features = ["cbor"] }
+flick-plugin = { path = "../flick-plugin" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { workspace = true }
 wasm-bindgen = "0.2.130"
@@ -27,3 +28,6 @@ wasm-bindgen = "0.2.130"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 flick-backend = { path = "../flick-backend" }
 flick-backend-js = { path = "../backends/js", features = ["component"] }
+
+[dev-dependencies]
+flick-plugin-ui = { path = "../plugins/ui" }

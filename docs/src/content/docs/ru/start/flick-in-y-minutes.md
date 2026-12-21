@@ -1,7 +1,7 @@
 ---
 title: Flick за несколько минут
 description: От первой функции до эффектов, библиотек и инструментов Flick на коротких примерах.
-source_hash: "eb6823ddf51711a5"
+source_hash: "8fee1e908c4ed1ff"
 ---
 
 Начнём со списка станций и напишем приложение командной строки.
@@ -1102,6 +1102,7 @@ sql migration 1 "stops" {
 ```flick
 import Action
 import Atom
+import Ui exposing (plugin component, plugin ui)
 
 component tickets (initial : Int) =
   let count = Atom.local initial
@@ -1117,6 +1118,7 @@ component tickets (initial : Int) =
 Для `Form` и следующего примера с `server fn` добавьте `@flick-lang/effect-ts` в `package.json` и [настройте среду JS](../../reference/backends/#2-переключение-между-rt-и-effect).
 
 ```flick
+# import Form
 type Page = Home | Station String
   deriving Eq, Show, Schema, Url
 

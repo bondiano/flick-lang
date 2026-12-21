@@ -7,10 +7,12 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use flick_core::diagnostics::Severity;
 use flick_core::implicit_packages::IMPLICIT_PACKAGES;
+use flick_core::plugin::{Expander, Native};
 use flick_core::project::{self, Host, analysis_fingerprint};
 use flick_core::projection;
 use flick_core::source::SourceMap;
@@ -39,6 +41,33 @@ impl Host for Files {
 
     fn packages(&self) -> Option<&'static [&'static str]> {
         Some(IMPLICIT_PACKAGES)
+    }
+
+    fn plugin(
+        &self,
+        package: &str,
+        _component: Option<&Path>,
+    ) -> Result<Arc<dyn Expander>, String> {
+        if package == "ui" {
+            Ok(Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin)))
+        } else {
+            Err(format!("no dependency provides plugin \"{package}\""))
+        }
+    }
+
+    fn plugin_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
+        vec![("ui".to_owned(), None)]
+    }
+
+    fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
+        vec![(
+            "ui".to_owned(),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src"),
+        )]
+    }
+
+    fn virtual_package_trusted(&self, package: &str) -> bool {
+        package == "ui"
     }
 }
 

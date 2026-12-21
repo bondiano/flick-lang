@@ -1,0 +1,8 @@
+/// React UI node representation on JavaScript targets.
+@when "js"
+module Ui.Node exposing (Ui)
+
+@ts "$Ui"
+@ts import "@flick-lang/runtime/ui/react/nodes" "Ui"
+/// A user interface: see the module `Ui`.
+type Ui

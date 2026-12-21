@@ -1,39 +1,13 @@
-use std::collections::BTreeMap;
-use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use super::tests_host::Memory;
 use super::{CompletionKind, Ide, Symbol, Target};
 use crate::diagnostics::Diagnostic;
-use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::project::config::{Config, Dependency};
-use crate::project::{self, Analysis, Host, analysis_fingerprint};
+use crate::project::{self, Analysis, analysis_fingerprint};
 use crate::projection;
 use crate::source::{FileId, SourceMap};
 use crate::types::{ShortFunctions, Thresholds, builtin_sources};
-
-struct Memory(BTreeMap<PathBuf, String>);
-
-impl Host for Memory {
-    // its programs name official packages no manifest declares
-
-    fn packages(&self) -> Option<&'static [&'static str]> {
-        Some(IMPLICIT_PACKAGES)
-    }
-
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        self.0
-            .get(path)
-            .map(|t| t.clone().into_bytes())
-            .ok_or_else(|| ErrorKind::NotFound.into())
-    }
-
-    fn display(&self, path: &Path) -> String {
-        path.strip_prefix("/p")
-            .unwrap_or(path)
-            .display()
-            .to_string()
-    }
-}
 
 const DOMAIN: &str = "module App.Domain exposing (User, Shape(..), Named, greet, area)
 

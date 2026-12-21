@@ -3,7 +3,7 @@
 // one argument that is a list is the list of them.
 module App.ChildrenLines exposing (..)
 
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 
 title : String -> Ui
 let title shown = ui { heading (text "count \{shown}") }

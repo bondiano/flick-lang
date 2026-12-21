@@ -1,5 +1,7 @@
-// A form needs `Form`, though the module does not import it.
+// A form needs `Form`, which is JS-only.
 module App.Signup exposing (Signup)
+
+import Form
 
 type alias Signup = { name : String }
   deriving Schema, Form

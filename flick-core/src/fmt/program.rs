@@ -4,11 +4,12 @@
 
 use std::ptr;
 
+use crate::plugin::first_party;
 use crate::source::FileId;
 use crate::syntax::ast::{Ast, lower};
 use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::{SyntaxKind as K, keyword};
-use crate::syntax::parse_lines_at;
+use crate::syntax::{HeadCatalog, parse_lines_at_with_catalog};
 
 /// How to read the body of a plugin block whose calls take the lines under
 /// them as arguments, as a `ui` block's do: its tokens alone do not say
@@ -19,6 +20,8 @@ pub(super) struct Lines<'h> {
     pub heads: &'h [&'h str],
     /// The heads of the blocks whose bodies are such lines.
     pub bodies: &'h [&'h str],
+    /// Extended head catalog when the file imports external plugin heads.
+    pub catalog: Option<&'h HeadCatalog>,
 }
 
 /// The AST of `node`, with `;` between statements and members dropped (a
@@ -103,7 +106,8 @@ fn body(raw: &[Element], text: &str, lines: &Lines) -> Option<Node> {
         }
     }
     let end = tokens.iter().rev().find(|t| !t.kind.is_trivia())?.end;
-    let fragment = parse_lines_at(text, lines.file, &tokens, lines.heads)?;
+    let catalog = lines.catalog.unwrap_or(first_party::head_catalog());
+    let fragment = parse_lines_at_with_catalog(text, lines.file, &tokens, lines.heads, catalog)?;
     if !fragment.diagnostics.is_empty() || fragment.end != end {
         return None;
     }

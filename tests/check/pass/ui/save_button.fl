@@ -7,7 +7,7 @@
 module App.SaveButton exposing (..)
 
 import Atom
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 import File
 

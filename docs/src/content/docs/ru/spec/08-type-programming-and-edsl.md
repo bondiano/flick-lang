@@ -91,7 +91,7 @@ let load_balances user_id =
 
 ```flick
 import Atom
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 type alias SaveButtonProps c = {
@@ -124,6 +124,7 @@ let save_button props = ui {
 ```flick
 import Atom
 import Action
+import Ui exposing (plugin component, plugin ui)
 
 component counter (start : Float) =
   let count = Atom.local start

@@ -132,7 +132,7 @@ fn modules_with_plugin_blocks_derives_and_watchers_are_saved_and_restored() {
     let cases = [
         (
             "ui",
-            "module App.Main exposing (view)\n\nimport Ui exposing (Ui)\n\nview : String -> Ui\nlet view label = ui { text label }\n",
+            "module App.Main exposing (view)\n\nimport Ui exposing (Ui, plugin ui)\n\nview : String -> Ui\nlet view label = ui { text label }\n",
         ),
         (
             "sql",

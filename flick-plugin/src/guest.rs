@@ -14,10 +14,21 @@ use crate::{
 )]
 #[doc(hidden)]
 pub mod bindings {
+    #[cfg(not(target_arch = "wasm32"))]
     wit_bindgen::generate!({
         world: "plugin",
         path: "wit",
         with: { "flick:command/types@0.1.0": flick_backend::bindings::flick::command::types },
+        pub_export_macro: true,
+        export_macro_name: "export_component",
+        default_bindings_module: "flick_plugin::guest::bindings",
+    });
+
+    #[cfg(target_arch = "wasm32")]
+    wit_bindgen::generate!({
+        world: "plugin",
+        path: "wit",
+        with: { "flick:command/types@0.1.0": generate },
         pub_export_macro: true,
         export_macro_name: "export_component",
         default_bindings_module: "flick_plugin::guest::bindings",

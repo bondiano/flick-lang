@@ -163,14 +163,25 @@ impl Loader<'_> {
     fn declares(&self, importer: usize, package: &str) -> bool {
         match &self.modules[importer].root {
             Root::Package(owner) => {
-                #[cfg(feature = "native-project")]
-                return (self.packages.declared_by(owner))
-                    .is_some_and(|declared| declared.iter().any(|d| d == package));
-                #[cfg(not(feature = "native-project"))]
-                {
-                    let _ = (owner, package);
-                    false
+                if owner == package {
+                    return true;
                 }
+                #[cfg(feature = "native-project")]
+                if let Some(declared) = self.packages.declared_by(owner) {
+                    return declared.iter().any(|d| d == package);
+                }
+                self.host
+                    .virtual_package_sources()
+                    .iter()
+                    .any(|(name, _)| name == owner)
+                    && (self
+                        .packages_of(&self.modules[importer].root)
+                        .contains(&package)
+                        || self
+                            .host
+                            .virtual_package_sources()
+                            .iter()
+                            .any(|(name, _)| name == package))
             }
             _ => match self.project {
                 Some(p) => {
@@ -180,9 +191,15 @@ impl Loader<'_> {
                         .is_some_and(|pkg| pkg.name == package)
                         || p.config.dependencies.iter().any(|d| d.name == package)
                 }
-                None => self
-                    .packages_of(&self.modules[importer].root)
-                    .contains(&package),
+                None => {
+                    self.packages_of(&self.modules[importer].root)
+                        .contains(&package)
+                        || self
+                            .host
+                            .virtual_package_sources()
+                            .iter()
+                            .any(|(name, _)| name == package)
+                }
             },
         }
     }
@@ -247,26 +264,25 @@ impl Loader<'_> {
         if let Some(official) = types::implicit_package_of(module) {
             return (!self.by_name.contains_key(module)).then(|| official.to_owned());
         }
+        if super::imports::built_in(module) {
+            return None;
+        }
+        let file = module_path(module);
+        let own = match &self.modules[importer].root {
+            Root::Package(owner) => Some(owner.as_str()),
+            _ => None,
+        };
         #[cfg(feature = "native-project")]
+        if let Some((name, _, _)) = (self.packages.libraries())
+            .filter(|(name, _, _)| own == Some(*name) || self.declares(importer, name))
+            .find(|(_, dir, _)| self.host.read(&dir.join(&file)).is_ok())
         {
-            if super::imports::built_in(module) {
-                return None;
-            }
-            let file = module_path(module);
-            let own = match &self.modules[importer].root {
-                Root::Package(owner) => Some(owner.as_str()),
-                _ => None,
-            };
-            (self.packages.libraries())
-                .filter(|(name, _, _)| own == Some(*name) || self.declares(importer, name))
-                .find(|(_, dir, _)| self.host.read(&dir.join(&file)).is_ok())
-                .map(|(name, _, _)| name.to_owned())
+            return Some(name.to_owned());
         }
-        #[cfg(not(feature = "native-project"))]
-        {
-            let _ = (importer, module);
-            None
-        }
+        (self.host.virtual_package_sources().into_iter())
+            .filter(|(name, _)| own == Some(name.as_str()) || self.declares(importer, name))
+            .find(|(_, dir)| self.host.read(&dir.join(&file)).is_ok())
+            .map(|(name, _)| name)
     }
 }
 

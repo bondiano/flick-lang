@@ -24,7 +24,7 @@ let count = Atom.make 0
 
 label : Unit ->{Atom.Read} Ui
 let label () = Ui.text (show (Atom.value count))
-//~ FLICK-U007 @26:5-26:10 `label` reads atoms to build a `Ui`
+//~ ui/U007 @26:5-26:10 `label` reads atoms to build a `Ui`
 
 sql table Rooms "rooms" {
   width : integer not null as Int

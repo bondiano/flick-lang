@@ -1,5 +1,6 @@
 # Modules of ui, in dependency order; imports name their source dependencies.
 Ui.Core
+Ui.Node
 Reactivity.AsyncResult
 Reactivity.Atom
 Atom

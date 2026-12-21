@@ -17,7 +17,6 @@ use flick_plugin_derive::{codec, server_fn};
 use flick_plugin_refined::block as refined;
 use flick_plugin_sql::{Dialect, Sql};
 use flick_plugin_test::{Test, owns as test_head};
-use flick_plugin_ui::{block as ui_block, calls, component};
 
 use super::{Expander, Native};
 use crate::implicit_packages::is_implicit_package;
@@ -194,8 +193,6 @@ impl Plugin for Std {
             "codec" => codec::expand(block, compiler),
             "sql" => self.sql.expand(block, split(state).0, compiler),
             head if test_head(head) => Test.expand(block, split(state).1, compiler),
-            "component" => component::expand(block, compiler),
-            "ui" => ui_block::expand(block, compiler),
             "refined" => refined::expand(block, compiler),
             _ => Cli.expand(block, state, compiler),
         }
@@ -209,20 +206,10 @@ impl Plugin for Std {
         }
     }
 
-    fn check_structure(&self, block: &Block, facts: &flick_plugin::Structure) -> Vec<Diagnostic> {
-        if block.head == "component" {
-            component::check(block, facts)
-        } else {
-            Vec::new()
-        }
-    }
-
-    // each takes the names it declared in `metadata().watch`: the event
-    // policies and atom/view checks, and the `parse` of a refined type
+    // each takes the names it declared in `metadata().watch`: the `parse` of a
+    // refined type
     fn check_calls(&self, calls: &[CallSite], _state: &[u8]) -> Vec<Diagnostic> {
-        let mut found = calls::check(calls);
-        found.extend(flick_plugin_refined::check(calls));
-        found
+        flick_plugin_refined::check(calls)
     }
 
     fn complete(
@@ -245,8 +232,6 @@ impl Plugin for Std {
             "codec" => codec::hover(block, offset, facts),
             "sql" => self.sql.hover(block, split(state).0, offset, facts),
             head if test_head(head) => Test.hover(block, split(state).1, offset, facts),
-            "component" => component::hover(block, offset),
-            "ui" => ui_block::hover(block, offset),
             "refined" => refined::hover(block, offset),
             "server" => None,
             _ => Cli.hover(block, state, offset, facts),
@@ -273,8 +258,6 @@ impl Plugin for Std {
             "codec" => codec::format(block, compiler),
             "sql" => self.sql.format(block, split(state).0, compiler),
             head if test_head(head) => Test.format(block, split(state).1, compiler),
-            "component" => component::format(block, compiler),
-            "ui" => ui_block::format(block, compiler),
             "refined" => refined::format(block, compiler),
             "server" => None,
             _ => Cli.format(block, state, compiler),

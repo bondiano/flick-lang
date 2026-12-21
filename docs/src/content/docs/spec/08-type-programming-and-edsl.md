@@ -1,6 +1,6 @@
 ---
 title: "Type-level programming and eDSLs"
-source_hash: "d583b75880ae201c"
+source_hash: "5a31397e2b6d7860"
 ---
 
 Flick's SQL, UI and CLI DSLs — `sql params { … }`, `ui { … }` with `component` declarations, and `cli "name" { … }` — are libraries over one type core: rows, labels, finite kinds, HKT and multiparameter classes with functional dependencies. Their backends are PostgreSQL, React (in the browser and on the server) and Effect CLI.
@@ -88,7 +88,7 @@ A result that may be `NULL` — a nullable column, a column of a `left_join`ed t
 
 ```flick
 import Atom
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 type alias SaveButtonProps c = {
@@ -121,6 +121,7 @@ State lives in atoms: `Atom.make value` is a state, `Atom.derived` an atom compu
 ```flick
 import Atom
 import Action
+import Ui exposing (plugin component, plugin ui)
 
 component counter (start : Float) =
   let count = Atom.local start

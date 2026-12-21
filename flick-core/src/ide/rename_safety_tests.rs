@@ -203,7 +203,7 @@ fn class_rename_allows_resume_name_in_a_control_handler_guard() {
 fn class_rename_refuses_private_component_collision() {
     use crate::iface::Namespace;
 
-    let user = "module App.Use exposing (result)\nimport App.Named exposing (describe)\ncomponent render_widget (label : String) = ui { text label }\nresult : String\nlet result = describe 1\n";
+    let user = "module App.Use exposing (result)\nimport App.Named exposing (describe)\nimport Ui exposing (plugin ui, plugin component)\ncomponent render_widget (label : String) = ui { text label }\nresult : String\nlet result = describe 1\n";
     let f = fixture_of(&[("src/App/Named.fl", NAMED), ("src/App/Use.fl", user)]);
     assert_clean(&f);
     let module = f.ide().analysis.module("App.Use").expect("use module");

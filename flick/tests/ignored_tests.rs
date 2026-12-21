@@ -253,7 +253,12 @@ fn target_of(member: &Path, file: &Path) -> String {
     let mut parts = rel.components().map(|c| c.as_os_str().to_string_lossy());
     if parts.next().as_deref() == Some("tests") {
         let first = parts.next().expect("a file under tests/").to_string();
-        return first.strip_suffix(".rs").unwrap_or(&first).to_owned();
+        let target = first.strip_suffix(".rs").unwrap_or(&first);
+        // `tests/wasm/` and `tests/plugin_listing/` are submodules of `tests/plugins.rs`.
+        if matches!(target, "wasm" | "plugin_listing") {
+            return "plugins".to_owned();
+        }
+        return target.to_owned();
     }
     crate_name(member).expect("a crate name")
 }

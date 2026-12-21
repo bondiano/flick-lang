@@ -24,7 +24,7 @@ import Atom
 import HttpApi
 import Action
 import Markdown
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui, plugin component)
 
 /// An article as a reader sees it: their token and its slug.
 type Key = Key (Option String) String

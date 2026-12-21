@@ -28,10 +28,41 @@ pub(crate) fn initial() -> Vec<&'static str> {
     with_uses([STD])
 }
 
+/// Direct dependencies of standalone official source packages offered in the
+/// browser (matching `packages/<name>/flick.toml`).
+fn source_package_uses(package: &str) -> &'static [&'static str] {
+    match package {
+        "ui" => &["std", "stream"],
+        _ => &[],
+    }
+}
+
 /// The selection `names` makes of the packages in `offered`, with those they
 /// use; a name it does not offer, from an old or edited link, is left out.
-pub(crate) fn selection(offered: &[&str], names: &[String]) -> Vec<&'static str> {
-    with_uses((names.iter().map(String::as_str)).filter(|name| offered.contains(name)))
+pub(crate) fn selection(offered: &[&'static str], names: &[String]) -> Vec<&'static str> {
+    let mut seeds: Vec<&str> = Vec::new();
+    let mut source_selected: Vec<&'static str> = Vec::new();
+    for name in names {
+        if let Some(&canonical) = offered.iter().find(|&&pkg| pkg == name.as_str()) {
+            let deps = source_package_uses(canonical);
+            if deps.is_empty() {
+                seeds.push(canonical);
+            } else {
+                seeds.extend_from_slice(deps);
+                if !source_selected.contains(&canonical) {
+                    source_selected.push(canonical);
+                }
+            }
+        }
+    }
+    let mut selected = with_uses(seeds);
+    for pkg in source_selected {
+        if !selected.contains(&pkg) {
+            selected.push(pkg);
+        }
+    }
+    selected.sort_by_key(|pkg| offered.iter().position(|o| o == pkg).unwrap_or(usize::MAX));
+    selected
 }
 
 /// The names of `packages`, as a selection goes back to the page.

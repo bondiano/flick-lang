@@ -275,6 +275,7 @@ let rec map_wrap transform step =
 fn the_expanded_guard_must_be_pure_at_its_own_stage() {
     let source = r#"import Host
 import Platform
+import Ui exposing (plugin ui)
 
 log : Int ->{Host.Console} String
 let log n =
@@ -300,7 +301,9 @@ let pick opt =
 
 #[test]
 fn a_higher_rank_callback_in_a_plugin_body_keeps_its_prefix() {
-    let source = r#"sink : a -> Int
+    let source = r#"import Ui exposing (plugin ui)
+
+sink : a -> Int
 let sink _ = 5
 
 pick : (forall a. a -> a) -> Option Int -> Int
@@ -331,6 +334,7 @@ let pick transform opt =
 fn a_section_in_a_plugin_hole_must_satisfy_its_expected_higher_rank_type() {
     let source = "import Host
 import Std.Base exposing (identity)
+import Ui exposing (plugin ui)
 
 apply : ((forall a. a -> a) -> Option Int -> Int) -> Int
 let apply f = f identity (Some 8)

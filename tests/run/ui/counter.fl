@@ -12,6 +12,7 @@ import Host
 import Platform
 import RawCause
 import Ui.Dom
+import Ui exposing (plugin ui)
 
 setup : Unit ->{IO} Unit
 foreign setup from "./dom.mjs" "setup"

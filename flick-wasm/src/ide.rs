@@ -205,7 +205,7 @@ impl Session {
             let mut sources = SourceMap::default();
             let root = path();
             let trial = project::analyze_rt_editor_with(
-                &Demo(candidate, &self.packages),
+                &Demo::new(candidate, &self.packages, &self.virtual_pkgs),
                 &mut sources,
                 None,
                 slice::from_ref(&root),
@@ -261,6 +261,28 @@ impl Session {
                 utf16_offset(&self.text, loc.start),
                 utf16_offset(&self.text, loc.end),
             ),
+            Target::File(target_file) => {
+                let source = self.sources.get(target_file);
+                let module = self
+                    .analysis
+                    .modules
+                    .iter()
+                    .find(|m| m.file == target_file)
+                    .map_or(source.path.as_str(), |m| m.name.as_str());
+                let (line_idx, _) = source.line_col(loc.start);
+                let preview = source
+                    .text
+                    .lines()
+                    .nth(line_idx as usize)
+                    .unwrap_or("")
+                    .trim();
+                let module_json = serde_json::to_string(module).unwrap_or_default();
+                let preview_json = serde_json::to_string(preview).unwrap_or_default();
+                format!(
+                    r#"{{"kind":"builtin","module":{module_json},"line":{},"preview":{preview_json}}}"#,
+                    line_idx + 1
+                )
+            }
             Target::Builtin(module) => {
                 let (line, preview) = builtin_preview(&module, loc.start);
                 let module_json = serde_json::to_string(&module).unwrap_or_default();
@@ -269,7 +291,7 @@ impl Session {
                     r#"{{"kind":"builtin","module":{module_json},"line":{line},"preview":{preview_json}}}"#
                 )
             }
-            _ => "null".to_owned(),
+            Target::Path(_) => "null".to_owned(),
         }
     }
 

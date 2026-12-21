@@ -20,7 +20,7 @@ import Platform
 import RawCause
 import Ref
 import Terminal
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Dom
 import Ui.Event
 
@@ -266,11 +266,11 @@ let header_view model draft m =
 
 files_strip : Model -> Ui
 let files_strip m = if m.show_files then ui {
-          div { class_name = "lishp-repl-files" }
-            span { class_name = "lishp-repl-presets-label" }
-              text (if m.ru then "Виртуальная ФС:" else "In-memory FileSystem:")
-            Ui.fragment (List.map render_file_badge m.files)
-        } else Ui.fragment []
+      div { class_name = "lishp-repl-files" }
+        span { class_name = "lishp-repl-presets-label" }
+          text (if m.ru then "Виртуальная ФС:" else "In-memory FileSystem:")
+        Ui.fragment (List.map render_file_badge m.files)
+    } else Ui.fragment []
 
 prompt_row : Atom.Writable Model -> Atom.Writable String -> Model -> String -> Ui
 let prompt_row model draft m current_draft =

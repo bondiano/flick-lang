@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-use flick_core::implicit_packages::is_implicit_package;
+use flick_core::implicit_packages::is_official_package;
 use flick_core::project::config::{self, Dependency, Source};
 use flick_core::project::lock::{LOCK_FILE, Lock, Locked};
 use flick_core::project::trust::is_official_release;
@@ -63,7 +63,7 @@ pub fn install(
         fetched: Vec::new(),
         seen: BTreeSet::new(),
         official: (dependencies.iter())
-            .filter(|d| is_implicit_package(&d.name))
+            .filter(|d| is_official_package(&d.name))
             .map(|d| d.name.clone())
             .collect(),
     };
