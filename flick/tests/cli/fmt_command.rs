@@ -515,3 +515,29 @@ fn fmt_joins_nested_provide_blocks_into_one_list() {
     assert!(common::flick_in(&dir, &["fmt"]).status.success());
     assert_eq!(read(), nested, "provider-lists = \"off\" keeps the blocks");
 }
+
+#[test]
+fn formats_multiple_block_comments_on_the_same_line() {
+    let dir = common::project(
+        "fmt_multiple_block_comments",
+        &[
+            (
+                "flick.toml",
+                "schema-version = 1\n[project]\nkind = \"lib\"\n",
+            ),
+            (
+                "src/Comments.fl",
+                "/* a */ /* b */\nmodule Comments\nlet x = 1\n/* c */ /* d */\n",
+            ),
+        ],
+    );
+    let out = common::flick_in(&dir, &["fmt"]);
+    assert!(out.status.success(), "{out:?}");
+    let formatted = fs::read_to_string(dir.join("src/Comments.fl")).expect("formatted");
+    assert_eq!(
+        formatted,
+        "/* a */\n/* b */\nmodule Comments\nlet x = 1\n/* c */\n/* d */\n"
+    );
+    let recheck = common::flick_in(&dir, &["fmt", "--check"]);
+    assert!(recheck.status.success(), "{recheck:?}");
+}
