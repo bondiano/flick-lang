@@ -307,6 +307,11 @@ theorem genCtor_reach : ∀ K k ts T, genCtor K = some (k, ts, T) →
     simp [Ty.reach, Caps.none] at ha <;>
     (try rcases ha with ha | ha) <;> (try subst ha) <;> refine ⟨_, ?_, rfl⟩ <;> decide
 
+theorem genCtor_lease_free : ∀ K k ts T, genCtor K = some (k, ts, T) → T ≠ Ty.leaseName := by
+  intro K k ts T hK
+  unfold genCtor at hK
+  split at hK <;> cases hK <;> simp [Ty.leaseName]
+
 theorem genRes_closed : ∀ K k ts T σ, genCtor K = some (k, ts, T) →
     (∀ i, i < k → σ (.v i) = .tvar i) → (genRes K).map (Ty.substT σ) = genRes K := by
   intro K k ts T σ h hσ
@@ -347,6 +352,7 @@ def genSig : Sig where
   impl _ := .errors .cnil
   ctor_closed := genCtor_closed
   ctor_reach := genCtor_reach
+  lease_free := genCtor_lease_free
   res := genRes
   res_closed := genRes_closed
   impl_closed _ _ _ := rfl

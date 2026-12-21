@@ -120,6 +120,11 @@ theorem Tm.has_scopeRun {f : Tm} {ξ : Nat → Nat} {s : Site}
     (h : (Tm.scope (.app (f.rename ξ) (.var 0))).Has s) : (Tm.app (.const .scopeRun) f).Has s := by
   simpa [Tm.Has, Tm.has_rename] using h
 
+theorem Tm.has_useLease {v f : Tm} {ξ : Nat → Nat} {s : Site}
+    (h : (Tm.scope (.app (f.rename ξ) (Tm.lease (.var 0) (v.rename ξ)))).Has s) :
+    (Tm.app (.app (.const .useLease) v) f).Has s := by
+  simp only [Tm.Has, Tm.has_rename] at h ⊢; grind
+
 theorem Tm.has_scopeRun' {f : Tm} {ξ : Nat → Nat} {s : Site}
     (h : (Tm.scope (.app (f.rename ξ) (.var 0))).Has s) : f.Has s := by
   simpa [Tm.Has, Tm.has_rename] using h

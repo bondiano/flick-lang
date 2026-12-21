@@ -21,6 +21,10 @@ theorem ORel.some_right {α β : Type} {R : α → β → Prop} {o : Option α} 
     (h : ORel R o o') (hb : o' = some b) : ∃ a, o = some a := by
   subst hb; cases o <;> simp_all [ORel]
 
+theorem ORel.some_right_rel {α β : Type} {R : α → β → Prop} {o : Option α} {o' : Option β} {b : β}
+    (h : ORel R o o') (hb : o' = some b) : ∃ a, o = some a ∧ R a b := by
+  subst hb; cases o <;> simp_all [ORel]
+
 /-- **A pure head step** of the right side at the focus is one of the left side. -/
 theorem phead_rev {S : Sig} {r r₂ r₂' : Tm} (hs : Sim W .top r r₂) (hr : Redex r)
     (hty : TypedT S r) (hh : PHead r₂ r₂') (hB : ¬ W.B) : ∃ r', PHead r r' := by
@@ -220,6 +224,25 @@ theorem rhead_rev {Λ Λ₂ Λ₂' : List Rgn} {μ μ₂ μ₂' : List Tm} {r r�
     obtain ⟨f, a, rfl, hf, -⟩ := hs.rinv_app
     rw [hf.top_const_rev rfl]
     exact Or.inl ⟨_, _, _, .scopeRun (Redex.app hr rfl).2⟩
+  | useLease =>
+    obtain ⟨f, a, rfl, hf, -⟩ := hs.rinv_app
+    obtain ⟨f₁, y, rfl, hf₁, -⟩ := hf.rinv_app
+    rw [hf₁.top_const_rev rfl]
+    exact Or.inl ⟨_, _, _, .useLease (app_value_parts (Redex.app hr rfl).1).2 (Redex.app hr rfl).2⟩
+  | leaseGet hw hds ho hx hg hl =>
+    obtain ⟨f, a, rfl, hf, ha⟩ := hs.rinv_app
+    rw [hf.top_const_rev rfl]
+    obtain ⟨f₁, y, rfl, hf₁, hy⟩ := ha.rinv_app
+    rw [hf₁.top_const_rev rfl]
+    have hyv := (app_value_parts (Redex.app hr rfl).2).2
+    have hfl := (hy.value_any hyv hw .top).field rfl (fun h => (hB h).elim) (fun h => (hB h).elim)
+      (fun h => (hB h).elim) (fun h => (hB h).elim)
+    obtain ⟨o, ho', hor⟩ := ORel.some_right_rel (hfl "own") ho
+    obtain ⟨x, hx'⟩ := ORel.some_right (hfl "val") hx
+    rw [hor.rinv_own] at ho'
+    obtain ⟨g, hg', hR⟩ := hrg.get' hg
+    have hys := (hy.value_any hyv hw .top).dspine_l rfl hds (fun h => (hB h).elim) hyv
+    exact Or.inl ⟨_, _, _, .leaseGet hyv hys ho' hx' hg' (hR.live ▸ hl)⟩
   | scope => obtain ⟨e, rfl⟩ := hs.rinv_scope; exact Or.inl ⟨_, _, _, .scope⟩
   | open_ hg hl | op hg hl =>
     obtain ⟨f, a, rfl, hf, ha⟩ := hs.rinv_app

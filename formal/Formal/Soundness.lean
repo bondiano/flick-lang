@@ -70,7 +70,7 @@ theorem steps_typed {root c c'} (hroot : RootTy S root)
 theorem raise_errors {Ψ Θ v t φ} (hv : Value v) (h : Typ S Ψ Θ [] (.raise v) (.ex t φ)) :
     ∃ ε, Row.Sub ε.asRow φ.err ∧ Typ S Ψ Θ [] v (.ex (.errors ε) .pure) := by
   obtain ⟨ε, hv', hε⟩ := raise_inv hv h
-  obtain ⟨_, _, _, _, U, _, _, _, hU, ht, hsub⟩ := canonical_errors hv hv'
+  obtain ⟨_, U, _, _, hU, ht, hsub⟩ := canonical_errors hv hv'
   exact ⟨.rnm _ U, hsub.trans (Stage.le_err hε), .errVal ht hU (Row.Sub.refl _)⟩
 
 /-- The initial configuration of a program. -/
@@ -88,7 +88,7 @@ theorem root_answers {root Ef o c a b w} (hroot : RootTy S root) (hw : root.svc 
   obtain ⟨hwv, hwt⟩ := hroot.svc _ _ hw
   have hne : S.impl Ef ≠ .errors .cnil := fun he => by
     rw [he] at hwt
-    obtain ⟨_, _, _, _, _, _, _, hN, _⟩ := canonical_errors hwv hwt
+    obtain ⟨_, _, _, hN, _⟩ := canonical_errors hwv hwt
     exact hN.elim
   have hc : c = .tail := Classical.byContradiction fun hc => hne (S.op_impl _ _ _ _ _ hop hc)
   subst hc

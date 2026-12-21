@@ -1,4 +1,4 @@
-import Formal.Equiv.CatchUp
+import Formal.Equiv.SimHead
 
 /-!
 # Contextual equivalence: eta expansions
@@ -143,15 +143,11 @@ theorem Sim.ctor_head_eta {x : Pos} {a b : Tm} (h : Sim W x a b) (ha : Value a) 
 
 /-! ## What typing gives about expansions -/
 
-/-- A value of the form of a function: what a typed program applies. -/
+/-- A value of the form of a function: what a typed program applies. A lease, `leaseOf` applied
+once, is none: it is a value of a nominal type. -/
 def _root_.Flick.Tm.FnShape : Tm → Prop
-  | .lam _ | .fix _ | .const _ | .ctor _ | .kont _ _ | .app _ _ => True
-  | _ => False
-
-/-- The record of a dictionary: fields on a spine of `rcons` that ends in `rnil`. -/
-def _root_.Flick.Tm.DSpine : Tm → Prop
-  | .rnil => True
-  | .rcons _ _ r => r.DSpine
+  | .lam _ | .fix _ | .const _ | .ctor _ | .kont _ _ => True
+  | .app f _ => f ≠ .const .leaseOf
   | _ => False
 
 /-- Every expansion `λx. g x` of a value, outside the bodies of arms, expands a function: what
@@ -213,6 +209,7 @@ theorem _root_.Flick.Value.of_rename {ξ : Nat → Nat} : ∀ {f : Tm}, Value (f
 theorem _root_.Flick.Tm.FnShape.of_rename {ξ : Nat → Nat} {f : Tm} (h : (f.rename ξ).FnShape) :
     f.FnShape := by
   cases f <;> simp_all [Tm.rename, Tm.FnShape]
+  rintro rfl; simp [Tm.rename] at h
 
 /-- The head of an expansion that typing keeps: function-shaped, with its own expansions kept. -/
 theorem eta_head_ok {ξ : Nat → Nat} {b f : Tm} (h : ((Tm.lam b).rename ξ).EtaOk)
@@ -264,6 +261,12 @@ theorem Sim.fn_r {x : Pos} {a b : Tm} (h : Sim W x a b) (ha : Value a) (hfa : a.
   | etaC => exact .inl trivial
   | betaA => exact absurd ha not_value_beta
   | bornS _ _ _ hs => rcases hs with rfl | rfl | rfl | rfl | rfl <;> simp [Tm.FnShape] at hfa
+  | app _ hs _ | appK _ hs _ | appV _ _ hs _ =>
+    rcases hb with ⟨j, hj⟩ | hb
+    · cases hj
+    · refine .inl ?_
+      simp only [Tm.FnShape] at hfa ⊢
+      rintro rfl; exact hfa (hs.head_const_r ha)
   | _ =>
     first
       | (exact .inl trivial)
@@ -285,6 +288,12 @@ theorem Sim.fn_l {x : Pos} {a b : Tm} (h : Sim W x a b) (hb : Value b) (hfb : b.
     · exact ih hvf (hff hvf) ⟨ξ', hξ'⟩ ha
   | etaA => exact .inl trivial
   | betaC => exact absurd hb not_value_beta
+  | app _ hs _ | appK _ hs _ | appV _ _ hs _ =>
+    rcases ha with ⟨j, hj⟩ | ha
+    · cases hj
+    · refine .inl ?_
+      simp only [Tm.FnShape] at hfb ⊢
+      rintro rfl; exact hfb (hs.head_const_l hb)
   | _ =>
     first
       | (exact .inl trivial)

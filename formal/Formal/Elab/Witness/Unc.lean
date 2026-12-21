@@ -142,7 +142,7 @@ theorem typ_frBody {e : Ty} {A : Flick.Ty} {C0 : Caps} {φ} :
             ⟨fun _ h => h.elim, fun x hx => .inr (by
               simp [instT, Flick.Ty.substT] at hx ⊢; exact hx)⟩)
           .anil))
-      (.inl (exh_ctors hall_res _)))
+      (.inl (exh_ctors (by decide) hall_res _)))
     (fun h => by simp [Flick.Tm.Has] at h) .refl
 
 /-- The method `eq` of the structural `D_{Eq Rec}`, under its argument `d : D_{Eq Int}`:

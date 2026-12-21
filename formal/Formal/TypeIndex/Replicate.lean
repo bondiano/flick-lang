@@ -77,6 +77,10 @@ def vecSig : Sig where
         · exact ⟨0, by omega, ha0⟩
         · exact ⟨1, by omega, ha1⟩
     · cases hK
+  lease_free := by
+    intro K k ts T hK
+    unfold vecCtor at hK
+    split at hK <;> cases hK <;> simp [Ty.leaseName]
   res := vecRes
   res_closed := by
     intro K k ts T σ hK hσ
@@ -167,7 +171,7 @@ theorem snat_exh (n : Ty) :
   cases hShp with
   | hidden hOp =>
     subst hT
-    simp [snatTy, Ty.tcon, Ty.Opaque, Ty.hd] at hOp
+    simp [snatTy, Ty.tcon, Ty.Opaque, Ty.hd, Ty.leaseName] at hOp
   | lit => simp [snatTy, Ty.tcon] at hT
   | rnil => simp [snatTy, Ty.tcon] at hT
   | rcons => simp [snatTy, Ty.tcon] at hT

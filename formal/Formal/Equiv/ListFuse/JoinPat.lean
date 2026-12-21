@@ -61,8 +61,7 @@ theorem Typ.errors_value_inv {Ψ Θ v ε φ} (hv : Value v)
     subst hX
     cases hv with
     | constApp hc _ =>
-      have hk := (Typ.app hf ha hψ hT).constApp_kind hc (by simp [Ty.isAll]) (by simp [Ty.kind])
-      simp [Ty.kind] at hk
+      rcases hf.constArrow_kind13 hc with hk | hk <;> simp [Ty.kind] at hk
     | ctorApp hvf hK _ =>
       rcases (hf.shape hvf rfl).2 _ hK (by simp [Ty.isAll]) (by simp [Ty.kind]) with
         ⟨U, us, hU, hs⟩ | ⟨_, _, _, h', _⟩

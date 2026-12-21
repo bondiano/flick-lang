@@ -27,7 +27,7 @@ theorem Ty.hd_of_substT {t : Ty} {T : Name} (σ : Atom → Ty) (h : (t.substT σ
 theorem Ty.Opaque.of_substT {t : Ty} (σ : Atom → Ty) (h : (t.substT σ).Opaque) : t.Opaque := by
   induction t with
   | tapp f a ih _ => exact ih h
-  | base | adt | rnil | rcons | errors => simp [Ty.Opaque, Ty.hd, Ty.substT] at h
+  | base | adt | rnil | rcons | errors => simp_all [Ty.Opaque, Ty.hd, Ty.substT]
   | _ => simp [Ty.Opaque, Ty.hd]
 
 /-- A constructor that can build an instance can build the type. -/

@@ -161,6 +161,15 @@ theorem SpineShp.equiv {Ψ Θ Γ e a b φ} (h : SpineShp S Ψ Θ Γ e a φ)
     obtain ⟨ε', rfl, hε⟩ := he.symm.errors_right
     exact .inr ⟨ε', E, U, rfl, hU, hs, ht, by rw [hε.asRow]; exact hr⟩
 
+/-- A binary constant applied once has an opaque type: a function, or a lease. -/
+theorem Typ.constRes_opaque {Ψ Θ Γ c a ψ t C φ}
+    (h : Typ S Ψ Θ Γ (.const c) (.ex (.arrow a ψ t C) φ)) (hc : c.arity = 2) : t.Opaque := by
+  by_cases hl : c = .leaseOf
+  · subst hl; exact h.leaseArrow_opaque _ _ _ _ _ rfl rfl
+  · refine Ty.opaque_of_kind ?_
+    rw [h.constArrow_kind _ _ _ _ _ _ rfl hc rfl]
+    cases c <;> first | rfl | exact (hl rfl).elim
+
 theorem Typ.shape {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) : Value e → ∀ {T φ}, J = .ex T φ →
     Shp S true T e ∧
       (∀ K, e.head = .ctor K → ¬ T.isAll → T.kind ≠ 17 → SpineShp S Ψ Θ Γ e T φ) := by
@@ -223,9 +232,7 @@ theorem Typ.shape {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) : Value e → ∀ {T �
             fun _ _ _ _ => .inl ⟨_, us, lt.trans hT, hs'⟩⟩
       · cases h
     | constApp hc _ =>
-      refine ⟨.hidden (Ty.opaque_of_kind ?_), by simp [Tm.head]⟩
-      rw [← hT.kind]
-      exact hf.constArrow_kind _ _ _ _ _ _ rfl hc rfl
+      exact ⟨.hidden (hT.opaque (Typ.constRes_opaque hf hc)), by simp [Tm.head]⟩
   | _ => intro hv _ _ hJ; cases hJ <;> cases hv
 
 end Flick

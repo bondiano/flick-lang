@@ -133,6 +133,7 @@ def sigWithGlob (S : Sig) (g : Nat) (σ : Scheme) (hclosed : σ.Closed σ.k) : S
   impl := S.impl
   ctor_closed := S.ctor_closed
   ctor_reach := S.ctor_reach
+  lease_free := S.lease_free
   res := S.res
   res_closed := S.res_closed
   arity := S.arity
@@ -155,6 +156,8 @@ def sigWithGlob (S : Sig) (g : Nat) (σ : Scheme) (hclosed : σ.Closed σ.k) : S
   hidden_ok := S.hidden_ok
   var := S.var
   var_ok := S.var_ok
+  lease_var := S.lease_var
+  lease_hidden := S.lease_hidden
   dictVar := S.dictVar
   dictVar_ok := S.dictVar_ok
 
