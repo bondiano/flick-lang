@@ -225,9 +225,7 @@ foreign pure transform_result from "flick:rt" "codecTransformResult"
 /// Deprecated alias for `Codec.transform`.
 transform_effect :
   (a ->{r; SchemaError} b)^c -> (b -> a)^c -> (PureCodec Json a -> Codec r none Json b)^c
-foreign pure transform_effect from "flick:rt" "codecTransformEffect"
-  arity 3
-  retention call
+let transform_effect = transform
 
 check_pure : (a -> Bool)^c -> String -> (PureCodec Json a -> PureCodec Json a)^c
 foreign pure check_pure from "flick:rt" "codecCheckWhole"

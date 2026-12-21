@@ -123,9 +123,7 @@ foreign pure map_chunks from "flick:Stream" "mapArrayEffect"
 
 /// Deprecated alias for `Stream.map`.
 map_effect : (a ->{r2; e2} b)^c -> (Stream r e a)^c -> (Stream (r + r2) (e + e2) b)^c
-foreign pure map_effect from "flick:Stream" "mapEffect"
-  arity 1
-  retention call
+let map_effect = map
 
 /// `map` running at most `concurrency` tasks at once (`None`: no
 /// bound) as children of the stream's run; `unordered` emits each result
@@ -145,9 +143,7 @@ map_chunks_effect :
   (NonEmpty.NonEmpty a ->{r2; e2} NonEmpty.NonEmpty b)^c ->
   (Stream r e a)^c ->
   (Stream (r + r2) (e + e2) b)^c
-foreign pure map_chunks_effect from "flick:Stream" "mapArrayEffect"
-  arity 1
-  retention call
+let map_chunks_effect = map_chunks
 
 /// Runs each `Eff` element, emitting its value; kept separate from `flatten`
 /// (which flattens nested `Stream` elements) because the input element type is `Eff`.
@@ -204,16 +200,12 @@ foreign pure filter_map from "flick:Stream" "filterMapEffect"
 
 /// Deprecated alias for `Stream.filter`.
 filter_effect : (a ->{r2; e2} Bool)^c -> (Stream r e a)^c -> (Stream (r + r2) (e + e2) a)^c
-foreign pure filter_effect from "flick:Stream" "filterEffect"
-  arity 1
-  retention call
+let filter_effect = filter
 
 /// Deprecated alias for `Stream.filter_map`.
 filter_map_effect :
   Filter.FilterEffect r2 e2 a b x -> (Stream r e a)^c -> (Stream (r + r2) (e + e2) b)^c
-foreign pure filter_map_effect from "flick:Stream" "filterMapEffect"
-  arity 1
-  retention call
+let filter_map_effect = filter_map
 
 /// The first `n` elements.
 take : Int -> (Stream r e a)^c -> (Stream r e a)^c
@@ -241,9 +233,7 @@ foreign pure take_until from "flick:Stream" "takeUntilEffect"
 
 /// Deprecated alias for `Stream.take_until`.
 take_until_effect : (a ->{r2; e2} Bool)^c -> (Stream r e a)^c -> (Stream (r + r2) (e + e2) a)^c
-foreign pure take_until_effect from "flick:Stream" "takeUntilEffect"
-  arity 1
-  retention call
+let take_until_effect = take_until
 
 take_while_pure : (a -> Bool)^c -> (Stream r e a)^c -> (Stream r e a)^c
 foreign pure take_while_pure from "flick:Stream" "takeWhile"
@@ -265,9 +255,7 @@ foreign pure take_while_filter from "flick:Stream" "takeWhileFilter"
 
 /// Deprecated alias for `Stream.take_while`.
 take_while_effect : (a ->{r2; e2} Bool)^c -> (Stream r e a)^c -> (Stream (r + r2) (e + e2) a)^c
-foreign pure take_while_effect from "flick:Stream" "takeWhileEffect"
-  arity 1
-  retention call
+let take_while_effect = take_while
 
 /// All but the first `n` elements.
 drop : Int -> (Stream r e a)^c -> (Stream r e a)^c
@@ -295,9 +283,7 @@ foreign pure drop_until from "flick:Stream" "dropUntilEffect"
 
 /// Deprecated alias for `Stream.drop_until`.
 drop_until_effect : (a ->{r2; e2} Bool)^c -> (Stream r e a)^c -> (Stream (r + r2) (e + e2) a)^c
-foreign pure drop_until_effect from "flick:Stream" "dropUntilEffect"
-  arity 1
-  retention call
+let drop_until_effect = drop_until
 
 drop_while_pure : (a -> Bool)^c -> (Stream r e a)^c -> (Stream r e a)^c
 foreign pure drop_while_pure from "flick:Stream" "dropWhile"
@@ -319,9 +305,7 @@ foreign pure drop_while_filter from "flick:Stream" "dropWhileFilter"
 
 /// Deprecated alias for `Stream.drop_while`.
 drop_while_effect : (a ->{r2; e2} Bool)^c -> (Stream r e a)^c -> (Stream (r + r2) (e + e2) a)^c
-foreign pure drop_while_effect from "flick:Stream" "dropWhileEffect"
-  arity 1
-  retention call
+let drop_while_effect = drop_while
 
 /// The stream if `test` gives true when it starts, else no elements.
 when_ : Eff r2 e2 Bool -> (Stream r e a)^c -> (Stream (r + r2) (e + e2) a)^c
@@ -410,18 +394,14 @@ foreign pure map_accum_chunks from "flick:Stream" "flickMapAccumArrayEffect"
 /// Deprecated alias for `Stream.map_accum`.
 map_accum_effect :
   s -> (s -> a ->{r2; e2} (s, List b))^c -> ((Stream r e a)^c -> (Stream (r + r2) (e + e2) b)^c)^c
-foreign pure map_accum_effect from "flick:Stream" "flickMapAccumEffect"
-  arity 2
-  retention call
+let map_accum_effect = map_accum
 
 /// Deprecated alias for `Stream.map_accum_chunks`.
 map_accum_chunks_effect :
   s ->
   (s -> NonEmpty.NonEmpty a ->{r2; e2} (s, List b))^c ->
   ((Stream r e a)^c -> (Stream (r + r2) (e + e2) b)^c)^c
-foreign pure map_accum_chunks_effect from "flick:Stream" "flickMapAccumArrayEffect"
-  arity 2
-  retention call
+let map_accum_chunks_effect = map_accum_chunks
 
 scan_pure : s -> (s -> a -> s)^c -> ((Stream r e a)^c -> (Stream r e s)^c)^c
 foreign pure scan_pure from "flick:Stream" "flickScan"
@@ -437,9 +417,7 @@ foreign pure scan from "flick:Stream" "flickScanEffect"
 
 /// Deprecated alias for `Stream.scan`.
 scan_effect : s -> (s -> a ->{r2; e2} s)^c -> ((Stream r e a)^c -> (Stream (r + r2) (e + e2) s)^c)^c
-foreign pure scan_effect from "flick:Stream" "flickScanEffect"
-  arity 2
-  retention call
+let scan_effect = scan
 
 /// One list of all the elements, once the stream ends.
 collect : (Stream r e a)^c -> (Stream r e (List a))^c
@@ -471,9 +449,7 @@ foreign pure changes_with from "flick:Stream" "changesWithEffect"
 /// Deprecated alias for `Stream.changes_with`.
 changes_with_effect :
   (a -> a ->{r2; e2} Bool)^c -> (Stream r e a)^c -> (Stream (r + r2) (e + e2) a)^c
-foreign pure changes_with_effect from "flick:Stream" "changesWithEffect"
-  arity 1
-  retention call
+let changes_with_effect = changes_with
 
 /// `separator` between the elements.
 intersperse : a -> (Stream r e a)^c -> (Stream r e a)^c
@@ -537,9 +513,7 @@ throttle_effect :
   } ->
   (Stream r e a)^c ->
   (Stream (r + r2) (e + e2) a)^c
-foreign pure throttle_effect from "flick:Stream" "flickThrottleEffect"
-  arity 1
-  retention call
+let throttle_effect = throttle
 
 /// Elements read ahead into a buffer of `capacity` (`None`: no bound),
 /// with the strategy for a full one (`None`: `Suspend`).
