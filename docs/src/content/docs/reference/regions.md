@@ -748,7 +748,10 @@ that storage too. So:
 - a value whose function type has no qualifier does not fit
   `(Unit -> Int)^{}` either, whatever it captures: its type admits that
   storage (`FLICK-G001`). Write `^{}` where its type is written, as in the
-  result of `add_to` below;
+  result of `add_to` below. A partial application of a curried function
+  counts too: `add 1`, with `add : Int -> Int -> Int`, has the bare result
+  arrow `Int -> Int`, so a signature whose partial application must fit
+  `^{}` or be `Send` is written `add : Int -> (Int -> Int)^{}`;
 - code is `Send` and `Share` only under `^{}`, or when it is written where
   the capability is asked and captures only values that have it. A function
   typed `^{s}` or `^c` is never `Send`, even when it captures nothing but a
