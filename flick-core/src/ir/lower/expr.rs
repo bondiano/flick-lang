@@ -418,7 +418,7 @@ impl Lower<'_> {
             let i = i + skip;
             let key = (start, arg.range().1);
             let span = Span::new(self.file, key.0, key.1);
-            func = self.ui_callable(func, key);
+            func = self.callable_through(func, key);
             let is_final = use_node_ty && gathered.is_none() && i + 1 == alone;
             if self.typing.erased.calls.contains(&key) {
                 func = self.erased_call_step(func, key, is_final);

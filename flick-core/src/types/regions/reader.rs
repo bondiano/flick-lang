@@ -6,8 +6,8 @@ use crate::source::Span;
 use crate::types::Checker;
 use crate::types::ty::{Row, Type, capture_label};
 
-/// A function's reader: the services it reads atoms through, which end
-/// when it returns, so a lazy `for` that reads them cannot leave it.
+/// A function's reader: the `@sync reader` services it lends, which end
+/// when it returns, so a lazy `for` that reads through them cannot leave it.
 #[derive(Debug, Clone)]
 pub struct Reader {
     pub level: u32,
@@ -98,11 +98,11 @@ impl Checker<'_> {
             diagnostics::Diagnostic::error(
                 codes::G002,
                 format!(
-                    "the result has type `{head}`, a sequence whose clauses read atoms through this function's reader, so it cannot leave the function"
+                    "the result has type `{head}`, a sequence whose clauses read through this function's reader, so it cannot leave the function"
                 ),
                 span,
             )
-            .with_related(at, "the sequence reads atoms here")
+            .with_related(at, "the sequence reads through the reader here")
             .with_fix(|| ("build a list with `[for …]`, or iterate the sequence in this function", Vec::new())),
         );
     }

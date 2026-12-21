@@ -1,18 +1,18 @@
-//! What makes an atom, an action or a view: the makers of the library, the
-//! values its modules mark `@maker`, and every function that calls one
-//! outside the task of a handler, in this module or in one it imports,
-//! whose interface lists them. The plugin that watches the tag is told where
-//! a function names one, and refuses it in a render (`FLICK-U006`).
+//! Declaration tags (`@owner`, `@maker`, `@sync`, `@sync reader`) and
+//! watched tag-flow reporting for plugins.
 
 use std::collections::HashMap;
 use std::mem;
 
 use super::Elem;
+use super::env::Form;
+use super::lang::{self, Sync};
+use super::open_blocks::members;
 use super::ty::{Norm, Type};
 use super::typing::Ref;
-use super::ui::members;
 use super::{Checker, Range, let_parts};
-use crate::iface::{self, Namespace};
+use crate::iface::{self, Export, Interface, Namespace};
+use crate::sort::sort_dyn;
 use crate::source::Span;
 use crate::syntax::attr::attr_parts;
 use crate::syntax::cst::Node;
@@ -20,7 +20,123 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::sugar::on_use_application;
 use flick_plugin::{CallSite, Enclosing, Lacking, Tagged};
 
+pub(super) type TagEntries = Vec<(String, Vec<String>)>;
+
 impl Checker<'_> {
+    /// Collects services marked `@sync` or `@sync reader` from this module's
+    /// declarations and from all known interfaces.
+    pub fn declare_sync_services(&mut self, decls: &[&Node]) {
+        let own = lang::sync_services_in(decls.iter().copied(), self.text, &self.env.module);
+        self.typing.sync_services = own.iter().map(|s| (s.name.clone(), s.reader)).collect();
+        let mut services = own;
+        for interface in self.env.known_interfaces() {
+            for (tag, reader) in [(iface::SYNC, false), (iface::SYNC_READER, true)] {
+                for (name, of) in interface.tags.get(tag).into_iter().flatten() {
+                    let module = of.first().unwrap_or(&interface.module);
+                    let label = format!("{module}.{name}");
+                    if let Some(existing) = services.iter_mut().find(|s| s.label == label) {
+                        existing.reader |= reader;
+                    } else {
+                        services.push(Sync {
+                            module: module.clone(),
+                            name: name.clone(),
+                            label,
+                            reader,
+                        });
+                    }
+                }
+            }
+        }
+        sort_dyn(&mut services, &mut |a, b| a.label.cmp(&b.label));
+        self.sync_services = services;
+    }
+
+    /// Returns the `@sync` metadata for `module.name`, if it is marked `@sync`.
+    pub(super) fn sync_service(&self, module: &str, name: &str) -> Option<&Sync> {
+        self.sync_services
+            .iter()
+            .find(|s| s.module == module && s.name == name)
+    }
+
+    /// The `@sync` and `@sync reader` tags an interface publishes: exported
+    /// services of this module, plus non-builtin `@sync` services re-exported
+    /// or referenced in exported signatures and definitions.
+    pub(super) fn exported_sync(&self, interface: &Interface) -> (TagEntries, TagEntries) {
+        let own = &self.env.module;
+        let mut sync = Vec::new();
+        let mut readers = Vec::new();
+        let mut record_external = |module: &str, name: &str| {
+            if module != own
+                && !self.env.is_builtin(module)
+                && let Some(service) = self.sync_service(module, name)
+            {
+                let entry = (service.name.clone(), vec![service.module.clone()]);
+                if service.reader {
+                    readers.push(entry);
+                } else {
+                    sync.push(entry);
+                }
+            }
+        };
+        for export in &interface.exports {
+            if export.entity.module != *own {
+                if export.entity.namespace == Namespace::Type {
+                    record_external(&export.entity.module, &export.entity.name);
+                }
+                continue;
+            }
+            if let Some(scheme) = &export.scheme {
+                scheme.visit(&mut |t| {
+                    if let Type::Con { module, name } = t {
+                        record_external(module, name);
+                    }
+                });
+            }
+            if let Some(def) = &export.definition {
+                match &def.form {
+                    Form::Alias { body, .. } => body.visit(&mut |t| {
+                        if let Type::Con { module, name } = t {
+                            record_external(module, name);
+                        }
+                    }),
+                    Form::Service { operations, .. } => {
+                        for op in operations {
+                            op.ty.visit(&mut |t| {
+                                if let Type::Con { module, name } = t {
+                                    record_external(module, name);
+                                }
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let exported = |name: &str| {
+            let entity =
+                |e: &Export| e.entity.namespace == Namespace::Type && e.entity.name == name;
+            interface
+                .exports
+                .iter()
+                .any(|e| e.entity.module == *own && entity(e))
+        };
+        for (name, reader) in &self.typing.sync_services {
+            if exported(name) {
+                let entry = (name.clone(), Vec::new());
+                if *reader {
+                    readers.push(entry);
+                } else {
+                    sync.push(entry);
+                }
+            }
+        }
+        sort_dyn(&mut sync, &mut |a, b| a.cmp(b));
+        sync.dedup();
+        sort_dyn(&mut readers, &mut |a, b| a.cmp(b));
+        readers.dedup();
+        (sync, readers)
+    }
+
     /// The services marked `@owner`: this module's, and those of the modules
     /// whose interfaces it knows.
     fn declare_owners(&mut self, decls: &[&Node]) {
@@ -36,8 +152,9 @@ impl Checker<'_> {
         self.owners = owners;
     }
 
-    /// The top-level functions of this module that make an atom, an action
-    /// or a view, each with the maker of the library it ends at.
+    /// The top-level functions of this module marked `@maker` or calling a
+    /// maker outside a deferred task or owner-scoped handler, each with the
+    /// maker it reaches.
     pub fn makers(&mut self, decls: &[&Node]) {
         self.declare_owners(decls);
         for name in marked(decls, self.text, iface::MAKER, K::Ident) {
@@ -51,9 +168,8 @@ impl Checker<'_> {
             let (Some(name), Some(body)) = (parts.name, parts.body) else {
                 continue;
             };
-            // what is made under a service that owns it belongs to the
-            // handler of the service, as a component's setup makes once per
-            // instance: such a function is no maker to those that name it
+            // what is made under an `@owner` service belongs to that service's
+            // handler: such a function is no maker to its callers
             let entity = self.env.entity(Namespace::Value, &name);
             if (self.env.value(&entity)).is_some_and(|ty| needs_owner(ty, &self.owners)) {
                 continue;
@@ -64,8 +180,6 @@ impl Checker<'_> {
                 && let Some(Ref::Value { module, name: of }) = self.typing.names.get(&alias.range())
                 && let Some(maker) = self.maker(module, of)
             {
-                // `let new_state = Atom.make`; an application, such as a
-                // serializable family, gives what its maker made
                 self.typing.makers.insert(name, maker);
             }
         }
@@ -89,7 +203,7 @@ impl Checker<'_> {
         }
     }
 
-    /// The maker of the library that the value `module.name` is or calls.
+    /// The `@maker` target that `module.name` is or transitively calls.
     fn maker(&self, module: &str, name: &str) -> Option<String> {
         if module == self.env.module {
             return self.typing.makers.get(name).cloned();
@@ -100,8 +214,8 @@ impl Checker<'_> {
             .map(|_| format!("{module}.{name}"))
     }
 
-    /// The makers named under `node`, outside the tasks of handlers: where,
-    /// the name as written, and the maker of the library it ends at.
+    /// The makers named under `node`, outside deferred tasks: where, the name
+    /// as written, and the maker it reaches.
     pub(super) fn made(&self, node: &Node, out: &mut Vec<(Range, String, String)>) {
         let mut pending = vec![node];
         while let Some(node) = pending.pop() {
@@ -124,10 +238,9 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
-    /// The places that name a maker inside a function, for the plugin that
-    /// watches the tag: each with the functions around it up to the nearest
-    /// `task`, whose rows say what kind of function it is. A view renders
-    /// again at any time, and its plugin knows a render by its row.
+    /// The places that name a `@maker` inside a function, for plugins that
+    /// watch the tag: each with the enclosing functions up to the nearest
+    /// `task`, whose rows describe the enclosing context.
     pub fn tagged_references(&mut self, decls: &[&Node]) {
         if !self.options.watched.tag(iface::MAKER) {
             return;

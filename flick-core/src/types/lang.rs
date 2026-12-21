@@ -45,7 +45,7 @@ impl Item {
 /// A service marked `@sync`: its operations run at once, without a runtime.
 /// A `reader` only reads, so a stage that has it lends it to code that runs
 /// later, as the clauses of a `for`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sync {
     pub module: String,
     pub name: String,
@@ -342,9 +342,19 @@ pub fn is(lang: Lang, module: &str, name: &str) -> bool {
 /// The services of `module` an attribute `@sync` or `@sync reader` stands
 /// before.
 fn sync_services(tree: &Node, text: &str, module: &str) -> Vec<Sync> {
+    sync_services_in(tree.nodes(), text, module)
+}
+
+/// The services among `decls` of `module` an attribute `@sync` or
+/// `@sync reader` stands before.
+pub(super) fn sync_services_in<'a>(
+    decls: impl IntoIterator<Item = &'a Node>,
+    text: &str,
+    module: &str,
+) -> Vec<Sync> {
     let mut out = Vec::new();
     let mut pending = None;
-    for child in tree.nodes() {
+    for child in decls {
         if child.kind == K::Attribute {
             if let Some(parts) = attr_parts(child, text)
                 && !parts.namespaced

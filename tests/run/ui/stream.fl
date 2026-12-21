@@ -8,7 +8,7 @@ module App.Main exposing (main)
 import Atom
 import Codec
 import Schema
-import Ui
+import Ui exposing (Ui)
 import Host
 import Platform
 import RawCause

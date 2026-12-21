@@ -223,6 +223,8 @@ fn fix_only_applies_the_fixes_of_the_codes_given() {
 fn fix_moves_a_let_above_the_children_of_a_ui_block_where_nothing_changes() {
     let text = r#"module App.Page exposing (..)
 
+import Ui exposing (Ui)
+
 late : Float -> Ui
 let late n = ui {
   heading (text "count")
@@ -263,7 +265,7 @@ let hidden = ui {
 
 #[test]
 fn code_after_the_body_of_a_one_line_ui_block_is_refused_not_dropped() {
-    let text = "module App.Page exposing (..)\n\njunk : Ui\nlet junk = ui { text \"a\" = \"b\" }\n";
+    let text = "module App.Page exposing (..)\n\nimport Ui exposing (Ui)\n\njunk : Ui\nlet junk = ui { text \"a\" = \"b\" }\n";
     let files = [
         (
             "flick.toml",
@@ -288,6 +290,8 @@ fn code_after_the_body_of_a_one_line_ui_block_is_refused_not_dropped() {
 #[test]
 fn fix_writes_the_children_of_a_root_fragment_as_the_lines_of_its_ui_block() {
     let text = r#"module App.Page exposing (..)
+
+import Ui exposing (Ui)
 
 under : Ui
 let under = ui {

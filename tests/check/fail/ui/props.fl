@@ -6,7 +6,7 @@
 module App.Props exposing (..)
 
 import Atom
-import Ui
+import Ui exposing (Ui)
 import Ui.Event
 import File
 import Action

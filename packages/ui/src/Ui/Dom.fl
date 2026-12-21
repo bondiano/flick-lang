@@ -5,6 +5,7 @@ module Ui.Dom exposing (..)
 
 import Atom
 import Host
+import Ui.Core exposing (Ui)
 
 /// The DOM element a root renders into.
 type Container

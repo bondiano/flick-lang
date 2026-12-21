@@ -369,7 +369,7 @@ requires = \"node\"
 #[test]
 fn library_export_policy_skips_gated_modules_and_checks_active_exports() {
     let toml = "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\ntarget = \"go\"\n";
-    let js_mod = "@when \"js\"\nmodule Lib.JsOnly exposing (view)\nimport Ui\nview : Unit -> Ui\nlet view () = Ui.text \"hi\"\n";
+    let js_mod = "@when \"js\"\nmodule Lib.JsOnly exposing (view)\nimport Ui exposing (Ui)\nview : Unit -> Ui\nlet view () = Ui.text \"hi\"\n";
     let go_mod =
         "@when \"go\"\nmodule Lib.GoOnly exposing (answer)\nanswer : Int\nlet answer = 42\n";
     let shared_ok =
@@ -393,7 +393,7 @@ fn library_export_policy_skips_gated_modules_and_checks_active_exports() {
         "gated JS module skipped and unused import allowed: {diags:?}"
     );
 
-    let shared_bad = "module Lib.Shared exposing (bad)\nimport Lib.JsOnly\nbad : Unit -> Ui\nlet bad () = Lib.JsOnly.view ()\n";
+    let shared_bad = "module Lib.Shared exposing (bad)\nimport Lib.JsOnly\nimport Ui.Core exposing (Ui)\nbad : Unit -> Ui\nlet bad () = Lib.JsOnly.view ()\n";
     let (diags, sources) = check_project(
         &[
             ("/app/flick.toml", toml),

@@ -150,7 +150,7 @@ impl Checker<'_> {
             return Some(Type::apps(implementation, s_args.into_iter().cloned()));
         }
         let def = self.env.type_def(module, name)?;
-        services::impl_fields_in(def, &s_args, ambient)
+        services::impl_fields_in(def, &s_args, ambient, &self.sync_services)
     }
 
     fn unify_app(

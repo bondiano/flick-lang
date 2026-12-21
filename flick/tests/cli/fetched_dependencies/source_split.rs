@@ -206,7 +206,7 @@ fn a_consumer_of_the_release_gets_what_it_declares_with_their_dependencies() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "[2, 3, 5]");
 
     // `ui` holds on `js` only: on `go` its modules are not available
-    let page = "module App.Main exposing (main)\n\nimport Ui\n\npage : Ui\nlet page = ui {\n  heading (text \"count\")\n}\n\nmain : Unit -> Unit\nlet main () = ()\n";
+    let page = "module App.Main exposing (main)\n\nimport Ui exposing (Ui)\n\npage : Ui\nlet page = ui {\n  heading (text \"count\")\n}\n\nmain : Unit -> Unit\nlet main () = ()\n";
     let go = "[tools]\n\"flick/go\" = [\"go\"]\n\n[build]\ntarget = \"go\"\n\n";
     let ui = consumer("std-release-ui", &format!("{go}{APP_TABLE}"), &["ui"], page);
     let installed = flick(&ui, &["install"]);

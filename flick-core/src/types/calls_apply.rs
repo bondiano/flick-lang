@@ -102,7 +102,7 @@ impl Checker<'_> {
         state: &ApplyState,
     ) -> Result<Box<FunArgStep>, Type> {
         let (mut param, mut effects, result) =
-            match self.ui_callable(ty, (span.start, span.end), self.span(head)) {
+            match self.callable_through(ty, (span.start, span.end), self.span(head)) {
                 Type::Fun {
                     param,
                     effects,

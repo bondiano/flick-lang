@@ -5,7 +5,7 @@ import Atom
 import Js.Array
 import Otlp
 import Reactivity.AsyncResult
-import Ui
+import Ui exposing (Ui)
 
 // Unused imports (`Atom`, `Otlp`) and unreachable functions do not fail.
 unused : Unit -> Ui

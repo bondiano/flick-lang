@@ -437,7 +437,11 @@ impl Checker<'_> {
             param: Box::new(value.clone()),
             effects: Some(Box::new(Effects {
                 direct: self.direct_row(&self.cx.stage.services, &self.cx.stage.errors),
-                ..Effects::new(self.cx.stage.services.clone(), self.cx.stage.errors.clone())
+                ..Effects::new_in(
+                    self.cx.stage.services.clone(),
+                    self.cx.stage.errors.clone(),
+                    &self.sync_services,
+                )
             })),
             result: Box::new(result.clone()),
         };

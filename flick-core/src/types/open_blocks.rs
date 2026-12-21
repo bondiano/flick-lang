@@ -1,4 +1,4 @@
-//! Checks of the UI library the types alone cannot state.
+//! Opened-module block helpers and watched-binding collection.
 
 use std::collections::HashMap;
 
@@ -38,10 +38,9 @@ impl Checker<'_> {
     }
 
     /// The type a callee of the type `ty` is applied at. Inside a block that
-    /// applies values through a function, a value of the type the function
-    /// takes first is applied through it: a foreign component takes its
-    /// props inside `ui` through `Ui.component`.
-    pub fn ui_callable(&mut self, ty: &Type, call: Range, span: Span) -> Type {
+    /// applies values through a helper function, a value of the type that
+    /// helper takes first is applied through it.
+    pub fn callable_through(&mut self, ty: &Type, call: Range, span: Span) -> Type {
         let target = self.whnf(ty);
         if matches!(target, Type::Fun { .. }) {
             return target;
@@ -86,11 +85,10 @@ pub(super) struct Opened {
 }
 
 impl Checker<'_> {
-    /// Where each watched value is named: the declaration it stands in,
-    /// whether inside a function of it, and how many arguments it is given.
-    /// A plugin that watches the name reads them: the UI's decides by them
-    /// whether the key of a serializable atom is safe.
-    pub fn record_atom_bindings(&mut self, decls: &[&Node]) {
+    /// Records where each watched value is named: the declaration it stands
+    /// in, whether inside a function of it, and how many arguments it is
+    /// given, for plugins that inspect binding sites.
+    pub fn record_watched_bindings(&mut self, decls: &[&Node]) {
         let watched = self.options.watched;
         if watched.is_empty() {
             return;
@@ -105,8 +103,8 @@ impl Checker<'_> {
                 .then(|| let_parts(decl, self.text))
                 .filter(|p| !p.is_function())
                 .and_then(|p| p.name);
-            // a binding whose scheme takes a dictionary, as `CallSite =>`,
-            // makes its atoms where it is used, as a function does
+            // a binding whose scheme takes a dictionary evaluates at each use,
+            // as a function does
             let constrained = binding.as_ref().is_some_and(|b| {
                 let entity = self.env.entity(Namespace::Value, b);
                 matches!(self.env.value(&entity), Some(Type::Forall { constraints, .. }) if !constraints.is_empty())
@@ -237,7 +235,7 @@ impl Keyed {
                 let given = self.applied.entry(parts[0].range()).or_default();
                 *given = (*given).max(parts.len() - 1);
             }
-            // `state |> Atom.serializable codec`: the piped state is the last argument
+            // `x |> f a`: the piped argument is the last argument
             K::BinExpr if node.has_token(K::PipeGt) => {
                 if let Some(app) = parts
                     .get(1)
@@ -247,7 +245,7 @@ impl Keyed {
                     self.applied.insert(head.range(), app.nodes().count());
                 }
             }
-            // `Atom.serializable codec <| state` is the application itself
+            // `f a <| x` is the application itself
             K::BinExpr if node.has_token(K::LtPipe) => {
                 let (head, given) = match parts.first() {
                     Some(app) if app.kind == K::AppExpr && !super::holes::has_hole(app) => {

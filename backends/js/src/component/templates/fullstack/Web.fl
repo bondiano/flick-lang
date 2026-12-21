@@ -12,7 +12,7 @@ import Form
 import Host
 import Rpc
 import Server
-import Ui
+import Ui exposing (Ui)
 import Ui.Dom
 
 refined type Title = String where Checks.non_empty

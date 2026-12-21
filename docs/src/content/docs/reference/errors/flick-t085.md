@@ -10,6 +10,7 @@ expression lines are the children of one `Ui.fragment`, and a `let` or an
 assignment among them would split them.
 
 ```flick fail T085
+# import Ui exposing (Ui)
 view : Float -> Ui
 let view n = ui {
   heading (text "count")
@@ -21,6 +22,7 @@ let view n = ui {
 is
 
 ```flick
+# import Ui exposing (Ui)
 view : Float -> Ui
 let view n = ui {
   let shown = show n

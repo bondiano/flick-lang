@@ -57,7 +57,7 @@ impl Checker<'_> {
         let diagnostic = match expected {
             None if reader => Diagnostic::error(
                 codes::G002,
-                format!("{subject}, so it cannot leave the function whose atoms it reads"),
+                format!("{subject}, so it cannot leave the function that lent the reader"),
                 hold.span,
             )
             .with_fix(|| {

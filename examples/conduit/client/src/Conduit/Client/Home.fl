@@ -12,6 +12,7 @@ import Conduit.Client.Session as Session
 import Conduit.Client.View as View
 import HttpApi
 import Atom
+import Ui exposing (Ui)
 
 /// Which articles a feed lists.
 type Listing = Global | Following | Tagged String

@@ -3,6 +3,7 @@ module CodeBlock exposing (mount)
 import Elements exposing (attributes)
 import JsError exposing (JsError(..))
 import Atom
+import Ui exposing (Ui)
 import Ui.Event
 import Host
 import Platform

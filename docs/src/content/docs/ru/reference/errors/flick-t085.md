@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T085"
-source_hash: "cad17b41e47b2e24"
+source_hash: "87a96cfae28ae6e6"
 ---
 
 # Оператор после детей блока
@@ -10,6 +10,7 @@ source_hash: "cad17b41e47b2e24"
 `Ui.fragment`, и `let` или присваивание среди них разделили бы их.
 
 ```flick fail T085
+# import Ui exposing (Ui)
 view : Float -> Ui
 let view n = ui {
   heading (text "count")
@@ -21,6 +22,7 @@ let view n = ui {
 это
 
 ```flick
+# import Ui exposing (Ui)
 view : Float -> Ui
 let view n = ui {
   let shown = show n

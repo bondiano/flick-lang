@@ -32,7 +32,7 @@ pub fn metadata() -> PluginMetadata {
             "@cell".into(),
             "@maker".into(),
             "Atom.Read".into(),
-            "Prelude.Setup".into(),
+            "Ui.Core.Setup".into(),
             "Ui.view".into(),
             "Ui.Event.exhaust".into(),
             "Ui.Event.latest".into(),

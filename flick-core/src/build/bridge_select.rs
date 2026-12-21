@@ -92,7 +92,7 @@ mod tests {
             r"module App exposing (page, to)
 
 import Atom
-import Ui
+import Ui exposing (Ui)
 type Page = Home | User Float
   deriving Eq, Show, Schema, Url
 page : Atom.Writable Page
@@ -166,7 +166,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
     fn a_reexported_stream_renderer_keeps_the_ui_free_of_effect() {
         let module = lower_text(
             "App",
-            "module App exposing (stream)\n\nimport Stream.Core\nimport Reactivity.Atom\nimport Ui.Server\nstream : String -> Ui -> Stream.Core.Stream {Async, Reactivity.Atom.Registry} none String\nlet stream = Ui.Server.stream\n",
+            "module App exposing (stream)\n\nimport Stream.Core\nimport Reactivity.Atom\nimport Ui.Core exposing (Ui)\nimport Ui.Server\nstream : String -> Ui -> Stream.Core.Stream {Async, Reactivity.Atom.Registry} none String\nlet stream = Ui.Server.stream\n",
         )
         .expect("lowers");
         assert_eq!(

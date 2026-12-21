@@ -58,6 +58,7 @@ import State exposing (
   SyntaxToken,
   WatchRuns,
 )
+import Ui exposing (Ui)
 
 attributes : List (String, String) -> Ui^c -> Ui^c
 foreign pure attributes from "./bridge.ts" "attributes"

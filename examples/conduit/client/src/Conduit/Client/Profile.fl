@@ -12,6 +12,7 @@ import Conduit.Client.Session as Session
 import Conduit.Client.View as View
 import Atom
 import HttpApi
+import Ui exposing (Ui)
 
 /// A profile as a reader sees it: their token, and the name.
 type Key = Key (Option String) String

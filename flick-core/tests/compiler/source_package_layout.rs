@@ -41,6 +41,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
         ("std", "Std.Base"),
         ("stream", "Stream"),
         ("process", "ChildProcess"),
+        ("ui", "Ui.Core"),
         ("ui", "Ui"),
         ("http", "HttpApi"),
         ("rpc", "Rpc"),
@@ -100,7 +101,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
     }
     assert_eq!(
         all.len(),
-        270,
+        271,
         "the source split preserves every standard-library module outside the core"
     );
 }

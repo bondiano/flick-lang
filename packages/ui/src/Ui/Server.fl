@@ -5,6 +5,7 @@ module Ui.Server exposing (..)
 
 import Atom
 import Stream.Core exposing (Stream)
+import Ui.Core exposing (Ui)
 
 /// The markup of `ui`; a client root mounted on it with `Ui.Dom.mount`
 /// hydrates it. Its views read atoms from the provided registry: give each

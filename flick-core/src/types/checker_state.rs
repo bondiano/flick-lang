@@ -99,9 +99,9 @@ struct Checker<'a> {
     class_signs: variance::Signs,
     /// The modules the blocks around the expression open, innermost last,
     /// each as the file names it: a name one of them exports is that one,
-    /// before the names of the file. `ui { … }` opens `Ui`. With each, the
-    /// type of a child, if its block names one.
-    opened: Vec<ui::Opened>,
+    /// before the names of the file. With each, the type of a child, if its
+    /// block names one.
+    opened: Vec<open_blocks::Opened>,
     /// Capitalized type members visible only while checking a `type module` body.
     contract_types: Vec<(String, Type, kinds::Kind)>,
     /// Lexically opened `Module Sig` values, innermost first on lookup.
@@ -150,6 +150,9 @@ struct Checker<'a> {
     /// The services marked `@owner`, each as a row spells it, `Module.Name`:
     /// this module's first.
     owners: Vec<String>,
+    /// The services marked `@sync` or `@sync reader`: this module's own and
+    /// those from known interfaces.
+    sync_services: Vec<lang::Sync>,
     /// The applications of a watched name, whose types settle once the
     /// module is solved.
     calls: Vec<facts::PendingCall>,

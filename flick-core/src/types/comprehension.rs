@@ -17,20 +17,7 @@ use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::lang::{self, Lang};
-
-/// The services a stage lends to code that runs later: those marked
-/// `@sync reader`, which only read. None without a module that declares one.
-fn reader() -> Type {
-    let readers = lang::table().sync.iter().filter(|s| s.reader);
-    Type::Row(Row {
-        entries: readers
-            .map(|s| (Elem::named(&s.label), Type::con(&s.module, &s.name)))
-            .collect(),
-        tail: None,
-        ..Row::default()
-    })
-}
+use crate::types::lang::Lang;
 
 /// The clauses of a `for` and its element or `do` body.
 pub fn for_parts(node: &Node) -> (impl Iterator<Item = &Node>, Option<&Node>) {
@@ -54,6 +41,18 @@ pub fn comprehension(list: &Node) -> Option<&Node> {
 }
 
 impl Checker<'_> {
+    /// The services a stage lends to code that runs later: those marked
+    /// `@sync reader`, which only read. None without a module that declares one.
+    fn reader(&self) -> Type {
+        let entries: Vec<_> = self
+            .sync_services
+            .iter()
+            .filter(|s| s.reader)
+            .map(|s| (Elem::named(&s.label), Type::con(&s.module, &s.name)))
+            .collect();
+        Type::Row(Row::closed(entries))
+    }
+
     pub fn for_expr(&mut self, node: &Node, strict: bool, expected: Option<&Type>) -> Type {
         if is_loop(node) {
             return self.for_loop(node, expected);
@@ -62,33 +61,7 @@ impl Checker<'_> {
         let uses = self.uses_mark();
         let saved = mem::take(&mut self.cx.runtime);
         let perf_mark = self.cx.performed.len();
-        let (reason, sync_reason) = if strict {
-            (
-                "a `[for …]` list is built from pure clauses: bind the result of a runtime call with `let` before it",
-                "a `[for …]` list makes Sync calls alone (`->{Atom.Read}`): bind the result of a runtime call with `let` before it",
-            )
-        } else {
-            (
-                "the clauses of `for` run when the sequence is iterated, outside this function: bind the result of a runtime call with `let` before it",
-                "the clauses of `for` run when the sequence is iterated, where only Sync calls (`->{Atom.Read}`) run: bind the result of a runtime call with `let` before it",
-            )
-        };
-        // a stage that may read atoms lends its reader to the clauses
-        let stage = if self.cx.stage.pure.is_none() {
-            let mut stage = self.bounded_stage(reader(), Type::empty_row(), Site::Inferred);
-            stage.only_sync = Some(sync_reason);
-            stage
-        } else {
-            let mut stage = Stage::pure(reason);
-            self.sites.push(Site::Pure {
-                name: None,
-                reason: reason.to_owned(),
-                in_mut: false,
-                arrow: None,
-            });
-            stage.site = self.sites.len() - 1;
-            stage
-        };
+        let stage = self.for_stage(strict);
         let outer = mem::replace(&mut self.cx.stage, stage);
         // a lazy sequence runs its body when iterated; `[for …]` runs it now
         if strict {
@@ -130,17 +103,21 @@ impl Checker<'_> {
         }
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.runtime = saved;
-        self.cx.performed.truncate(perf_mark);
+        let performed: Vec<_> = self.cx.performed.drain(perf_mark..).collect();
         let mut held = self.held_since(uses, mark);
         let mut region = None;
         if inner.only_sync.is_some() && inner.calls > 0 {
-            let span = self.span(node);
-            self.perform(&reader(), &Type::empty_row(), span);
-            if !strict {
-                self.typing.sync_generators.insert(node.range());
-                let reader = self.reader_region(span);
-                held.push((None, reader.clone()));
-                region = Some(reader);
+            let entries = self.performed_readers(&performed);
+            if !entries.is_empty() {
+                let span = self.span(node);
+                let reader_row = Type::Row(Row::closed(entries));
+                self.perform(&reader_row, &Type::empty_row(), span);
+                if !strict {
+                    self.typing.sync_generators.insert(node.range());
+                    let reader = self.reader_region(span);
+                    held.push((None, reader.clone()));
+                    region = Some(reader);
+                }
             }
         }
         self.ownership_leave_locals(mark, self.span(node));
@@ -155,6 +132,54 @@ impl Checker<'_> {
             Some(region) if expected.is_none() => self.read_through(seq, &region),
             _ => seq,
         }
+    }
+
+    fn for_stage(&mut self, strict: bool) -> Stage {
+        let (reason, sync_reason) = if strict {
+            (
+                "a `[for …]` list is built from pure clauses: bind the result of a runtime call with `let` before it",
+                "a `[for …]` list makes Sync calls alone: bind the result of a runtime call with `let` before it",
+            )
+        } else {
+            (
+                "the clauses of `for` run when the sequence is iterated, outside this function: bind the result of a runtime call with `let` before it",
+                "the clauses of `for` run when the sequence is iterated, where only Sync calls run: bind the result of a runtime call with `let` before it",
+            )
+        };
+        // a non-pure stage lends its `@sync reader` services to the clauses
+        if self.cx.stage.pure.is_none() {
+            let reader_row = self.reader();
+            let mut stage = self.bounded_stage(reader_row, Type::empty_row(), Site::Inferred);
+            stage.only_sync = Some(sync_reason);
+            stage
+        } else {
+            let mut stage = Stage::pure(reason);
+            self.sites.push(Site::Pure {
+                name: None,
+                reason: reason.to_owned(),
+                in_mut: false,
+                arrow: None,
+            });
+            stage.site = self.sites.len() - 1;
+            stage
+        }
+    }
+
+    fn performed_readers(&mut self, performed: &[(Type, Type)]) -> Vec<(Elem, Type)> {
+        let mut entries: Vec<(Elem, Type)> = Vec::new();
+        for (services, _) in performed {
+            for (label, ty) in self.store.normalize(services).entries {
+                if self
+                    .sync_services
+                    .iter()
+                    .any(|s| s.reader && label.name() == Some(&s.label))
+                    && !entries.iter().any(|(existing, _)| existing == &label)
+                {
+                    entries.push((label, ty));
+                }
+            }
+        }
+        entries
     }
 
     /// `for { clauses } do body`: the body runs for each element, here and

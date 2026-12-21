@@ -160,12 +160,12 @@ fn hover_and_completion_answer_at_utf16_offsets() {
 
 #[test]
 fn attribute_hover_updates_at_utf16_offsets() {
-    let source = "module Main exposing (..)\nlet text = \"ёж 🦔\"\n@lang action_concurrent\nlet concurrent = ()\n";
+    let source = "module Main exposing (..)\nlet text = \"ёж 🦔\"\n@lang int\nlet num = ()\n";
     let mut session = session(source);
     for (text, word, expected) in [
-        (source.to_owned(), "action_concurrent", "Action.concurrent"),
+        (source.to_owned(), "int", "Prelude.Int"),
         (
-            source.replace("@lang action_concurrent", "@maker"),
+            source.replace("@lang int", "@maker"),
             "@maker",
             "atom, action or view",
         ),

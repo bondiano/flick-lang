@@ -173,7 +173,7 @@ impl Checker<'_> {
         let layer_run_ro = self.layer_run_outputs(rhs, &function);
         let late = self.piped_late.take().unwrap_or_default();
         let call = (lhs.range().0, rhs.range().1);
-        let ty = match self.ui_callable(&function, call, self.span(rhs)) {
+        let ty = match self.callable_through(&function, call, self.span(rhs)) {
             Type::Fun {
                 mut param,
                 mut effects,
@@ -335,7 +335,7 @@ impl Checker<'_> {
         let span = Span::new(self.file, key.0, key.1);
         let function = self.use_local(chain.mark + i, span);
         let function = self.value_bound(function);
-        let shape = match self.ui_callable(&function, key, operand) {
+        let shape = match self.callable_through(&function, key, operand) {
             Type::Fun {
                 mut param,
                 mut effects,

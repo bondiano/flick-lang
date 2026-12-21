@@ -171,7 +171,7 @@ const HEADS: &str = "module App.Main exposing (..)
 type Mode = Fast | Slow
   deriving Cli.Value
 
-page : Ui
+page : Ui.Ui
 let page = ui {
   heading (text \"count\")
 }
@@ -272,7 +272,8 @@ fn a_block_of_a_package_built_in_nowhere_has_no_code() {
     let std = packages_with("providers_no_ui", "ui", "src/modules.txt", |_| {
         String::new()
     });
-    let page = "module App.Main exposing (page)\n\npage : Ui\nlet page = ui {\n  heading (text \"count\")\n}\n";
+    let page =
+        "module App.Main exposing (page)\n\nlet page = ui {\n  heading (text \"count\")\n}\n";
     let dir = app("providers_no_ui/app", LIB, &["std", "stream", "ui"], page);
     let (out, found) = diagnostics(&dir, Some(&std));
     assert!(codes(&found).contains(&"FLICK-P036"), "{out:?}");

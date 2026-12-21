@@ -3,7 +3,7 @@
 module App.Main exposing (outside, after)
 
 import Atom
-import Ui
+import Ui exposing (Ui)
 import Ui.Server
 
 count : Atom.Writable Float
