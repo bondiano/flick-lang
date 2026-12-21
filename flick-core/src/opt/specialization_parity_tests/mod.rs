@@ -1,6 +1,7 @@
 //! Specialization telemetry, IR-shape, and debug/release parity tests across
 //! JS and Go (#809, #869).
 
+mod eval_and_inline_hints;
 mod formula_and_callbacks;
 mod inline_baseline;
 mod inline_hints;

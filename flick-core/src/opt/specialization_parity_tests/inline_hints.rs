@@ -198,6 +198,90 @@ let main () =
   Platform.stdout_line (show (5n |> Lib.staged_div 3n))
 ";
 
+fn assert_js_hinted(js_app: &str) {
+    assert!(
+        !js_export(js_app, "use_prefer").contains("Lib.inc_prefer"),
+        "expected `@inline` cross-module small body inlined:\n{js_app}"
+    );
+    assert!(
+        !js_export(js_app, "use_always").contains("Lib.inc_always"),
+        "expected `@inline always` small body inlined:\n{js_app}"
+    );
+    assert!(
+        js_export(js_app, "use_never").contains("Lib.inc_never("),
+        "`@inline never` imported call must stay a call:\n{js_app}"
+    );
+    assert!(
+        js_export(js_app, "use_local_never").contains("local_never("),
+        "`@inline never` local call must stay a call:\n{js_app}"
+    );
+    assert!(
+        js_export(js_app, "use_score_never").contains("Lib.score_never("),
+        "`@inline never` must suppress projection summary:\n{js_app}"
+    );
+    assert!(
+        js_export(js_app, "use_scores_never").contains("Lib.score_never"),
+        "`@inline never` must suppress List.map projection fusion:\n{js_app}"
+    );
+    assert!(
+        js_export(js_app, "use_mid_prefer").contains("Lib.mid_prefer("),
+        "`@inline` above SMALL with no shape benefit stays a call on JS:\n{js_app}"
+    );
+    assert!(
+        !js_export(js_app, "use_mid_always").contains("Lib.mid_always"),
+        "`@inline always` above SMALL must expand:\n{js_app}"
+    );
+    assert!(
+        js_export(js_app, "use_private").contains("Lib.shifted_inline("),
+        "`@inline` with private dependency must stay a call:\n{js_app}"
+    );
+    assert!(
+        !js_app.contains("delta"),
+        "private symbol `delta` must never leak into caller:\n{js_app}"
+    );
+    let js_maybe_known = js_export(js_app, "maybe_known");
+    assert!(
+        !js_maybe_known.contains("Lib.map_maybe")
+            && !js_maybe_known.contains("Lib.with_default")
+            && !js_maybe_known.contains("Lib.Just"),
+        "user `@inline` Maybe combinators with known callback must fuse to one branch:\n{js_maybe_known}"
+    );
+}
+
+fn assert_go_hinted(go_app: &str) {
+    let go_main = go_fn(go_app, "main");
+    assert!(
+        !go_main.contains("F_Lib__inc_prefer(") && !go_main.contains("F_Lib__inc_always("),
+        "expected `@inline` / `@inline always` imported small calls inlined in Go:\n{go_main}"
+    );
+    assert!(
+        go_main.contains("F_Lib__inc_never("),
+        "`@inline never` imported call must remain in Go:\n{go_main}"
+    );
+    assert!(
+        go_main.contains("F_App__local_never("),
+        "`@inline never` local call must remain in Go:\n{go_main}"
+    );
+    assert!(
+        go_main.contains("F_Lib__score_never("),
+        "`@inline never` projection must remain a call in Go:\n{go_main}"
+    );
+    assert!(
+        !go_main.contains("F_Lib__mid_always("),
+        "`@inline always` above SMALL must expand in Go:\n{go_main}"
+    );
+    assert!(
+        go_main.contains("F_Lib__shifted_inline("),
+        "`@inline` with private dependency must stay a call in Go:\n{go_main}"
+    );
+    let go_maybe_known = go_fn(go_app, "maybe_known");
+    assert!(
+        !go_maybe_known.contains("F_Lib__map_maybe")
+            && !go_maybe_known.contains("F_Lib__with_default"),
+        "user `@inline` Maybe combinators must fuse in Go:\n{go_maybe_known}"
+    );
+}
+
 #[test]
 fn inline_hints_drive_cross_module_js_and_go_release_decisions_and_preserve_semantics() {
     let files = [("src/Lib.fl", LIB_HINTED), ("src/App.fl", APP_HINTED)];
@@ -249,90 +333,8 @@ fn inline_hints_drive_cross_module_js_and_go_release_decisions_and_preserve_sema
     assert_eq!(run_emitted_go(&go_dbg, &["a", "b", "c"]), three_expected);
     assert_eq!(run_emitted_go(&go_rel, &["a", "b", "c"]), three_expected);
 
-    // JS release: verify each hint mode and safety guard.
-    let js_app = find_artifact(&js_rel, "_flick/App.js");
-    assert!(
-        !js_export(js_app, "use_prefer").contains("Lib.inc_prefer"),
-        "expected `@inline` cross-module small body inlined:\n{js_app}"
-    );
-    assert!(
-        !js_export(js_app, "use_always").contains("Lib.inc_always"),
-        "expected `@inline always` small body inlined:\n{js_app}"
-    );
-    assert!(
-        js_export(js_app, "use_never").contains("Lib.inc_never("),
-        "`@inline never` imported call must stay a call:\n{js_app}"
-    );
-    assert!(
-        js_export(js_app, "use_local_never").contains("local_never("),
-        "`@inline never` local call must stay a call:\n{js_app}"
-    );
-    assert!(
-        js_export(js_app, "use_score_never").contains("Lib.score_never("),
-        "`@inline never` must suppress projection summary:\n{js_app}"
-    );
-    assert!(
-        js_export(js_app, "use_scores_never").contains("Lib.score_never"),
-        "`@inline never` must suppress List.map projection fusion:\n{js_app}"
-    );
-    assert!(
-        js_export(js_app, "use_mid_prefer").contains("Lib.mid_prefer("),
-        "`@inline` above SMALL with no shape benefit stays a call on JS:\n{js_app}"
-    );
-    assert!(
-        !js_export(js_app, "use_mid_always").contains("Lib.mid_always"),
-        "`@inline always` above SMALL must expand:\n{js_app}"
-    );
-    assert!(
-        js_export(js_app, "use_private").contains("Lib.shifted_inline("),
-        "`@inline` with private dependency must stay a call:\n{js_app}"
-    );
-    assert!(
-        !js_app.contains("delta"),
-        "private symbol `delta` must never leak into caller:\n{js_app}"
-    );
-    let js_maybe_known = js_export(js_app, "maybe_known");
-    assert!(
-        !js_maybe_known.contains("Lib.map_maybe")
-            && !js_maybe_known.contains("Lib.with_default")
-            && !js_maybe_known.contains("Lib.Just"),
-        "user `@inline` Maybe combinators with known callback must fuse to one branch:\n{js_maybe_known}"
-    );
-
-    // Go release: verify `@inline` and `@inline always` expand while `@inline never`
-    // and private dependencies remain calls, and user Maybe combinators fuse.
-    let go_app = find_artifact(&go_rel, "go/main/m_App.go");
-    let go_main = go_fn(go_app, "main");
-    assert!(
-        !go_main.contains("F_Lib__inc_prefer(") && !go_main.contains("F_Lib__inc_always("),
-        "expected `@inline` / `@inline always` imported small calls inlined in Go:\n{go_main}"
-    );
-    assert!(
-        go_main.contains("F_Lib__inc_never("),
-        "`@inline never` imported call must remain in Go:\n{go_main}"
-    );
-    assert!(
-        go_main.contains("F_App__local_never("),
-        "`@inline never` local call must remain in Go:\n{go_main}"
-    );
-    assert!(
-        go_main.contains("F_Lib__score_never("),
-        "`@inline never` projection must remain a call in Go:\n{go_main}"
-    );
-    assert!(
-        !go_main.contains("F_Lib__mid_always("),
-        "`@inline always` above SMALL must expand in Go:\n{go_main}"
-    );
-    assert!(
-        go_main.contains("F_Lib__shifted_inline("),
-        "`@inline` with private dependency must stay a call in Go:\n{go_main}"
-    );
-    let go_maybe_known = go_fn(go_app, "maybe_known");
-    assert!(
-        !go_maybe_known.contains("F_Lib__map_maybe")
-            && !go_maybe_known.contains("F_Lib__with_default"),
-        "user `@inline` Maybe combinators must fuse in Go:\n{go_maybe_known}"
-    );
+    assert_js_hinted(find_artifact(&js_rel, "_flick/App.js"));
+    assert_go_hinted(find_artifact(&go_rel, "go/main/m_App.go"));
 }
 
 #[test]
