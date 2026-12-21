@@ -3,7 +3,7 @@
     "id": "flick/js",
     "version": "0.4.0"
   },
-  "sha256": "8573c63a941c1f6dcd3957af794302ba611f3cf79d2ab78e2bb1722cc7731775",
+  "sha256": "3f1cb9d3889a618f69405c114c214d46b45198d3ff799b419e5b26d0a2734e09",
   "backend_api": {
     "minimum": "0.1.0",
     "maximum_exclusive": "0.2.0"
