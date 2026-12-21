@@ -22,6 +22,10 @@ A buffer pool is the view of its first slot, and a lease is the view of
 the slot it holds. Acquiring leases a slot to the current owner, which must
 be open; releasing a slot no lease holds is a defect, as on the VM. The
 owner's close returns its leases (`State.reclaimLeases`).
+
+A static area is a pool of one slot in a block of exactly its cost
+(`ArenaBlock.staticBlock`), held by the root owner, so it lasts until the
+program ends; the area is the view of its slot.
 -/
 
 namespace Flick.MemoryMachine
@@ -38,6 +42,9 @@ def State.liveArena (s : State) (aid : ArenaId) : Option (OwnerRecord × ArenaRe
 /-- Replaces the record of arena `ar.id` in its owner `o`. -/
 def State.setArena (s : State) (o : OwnerRecord) (ar : ArenaRecord) : State :=
   s.setOwner { o with arenas := ar :: o.arenas.filter (fun x => x.id != ar.id) }
+
+/-- The owner every execution starts in, which closes when it ends. -/
+def rootOwner : OwnerId := 0
 
 /-- The location code `makeIn` allocates in: managed memory. -/
 def managedLocation : Int := 0
@@ -190,6 +197,23 @@ def arenaNext (s : State) (f : Frame) (rest : List Frame) (binding : Local)
         match blk.poolRelease i with
         | some blk' => ret (s.setArena o { ar with block := some blk' }) .unit
         | none => s.enterUnwind (.die .leaseNotHeld)
+  | .staticArea, [.int spec, .int count, fill] =>
+      match s.getOwner rootOwner with
+      | none => s.enterUnwind (.die .arenaOwnerClosed)
+      | some o =>
+          if o.phase == .closed then s.enterUnwind (.die .arenaOwnerClosed)
+          else if spec < 0 ∨ count < 0 then arenaFault s vals
+          else
+            match ArenaBlock.staticBlock (spec.toNat / 8) (spec.toNat % 8) count.toNat fill with
+            | none => arenaFault s vals
+            | some (blk, first) =>
+                let aid := s.nextArena
+                let held := (List.replicate count.toNat fill).foldl
+                  (fun h x => h.dupVal dropFuelConst x) s.heap
+                let ar : ArenaRecord := ⟨aid, [], false, some blk⟩
+                let s1 := { s.setOwner { o with arenas := o.arenas ++ [ar] } with
+                  nextArena := aid + 1, heap := held.dropVal dropFuelConst fill }
+                ret s1 (.arenaView aid first)
   | _, _ => arenaFault s vals
 
 /-- Executes one budgeted arena operation. -/
