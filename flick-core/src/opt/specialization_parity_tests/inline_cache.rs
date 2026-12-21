@@ -1,0 +1,143 @@
+//! Compiler `ModuleCache` reuse and invalidation under `@inline` hint-only
+//! and imported body-only edits (#2094).
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use flick_backend_support::EffectBridge;
+
+use super::find_artifact;
+use crate::build::{self, Extras, Settings};
+use crate::codegen::Labels;
+use crate::diagnostics::Severity;
+use crate::project::{self, Host, ModuleCache};
+use crate::source::{FileId, SourceMap};
+
+struct MemHost(BTreeMap<PathBuf, Vec<u8>>);
+
+impl Host for MemHost {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.0
+            .get(path)
+            .cloned()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path.display().to_string()))
+    }
+
+    fn display(&self, path: &Path) -> String {
+        path.display().to_string()
+    }
+}
+
+fn emit_release_js_with_cache(
+    lib_src: &str,
+    app_src: &str,
+    cache: Option<&mut ModuleCache>,
+) -> String {
+    let mut map = BTreeMap::new();
+    map.insert(PathBuf::from("src/Lib.fl"), lib_src.as_bytes().to_vec());
+    map.insert(PathBuf::from("src/App.fl"), app_src.as_bytes().to_vec());
+    let host = MemHost(map);
+    let mut sources = SourceMap::default();
+    let roots = [PathBuf::from("src/App.fl")];
+    let (diags, compilation, _) =
+        project::compile_for(&host, &mut sources, None, &roots, None, None, cache);
+    let errs: Vec<_> = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert!(errs.is_empty(), "compile errors: {errs:#?}");
+
+    let entries = [("main".to_owned(), "App".to_owned())];
+    let source_path = |f: FileId| format!("file:{}", f.index());
+    let source_dir = |_: &str| Some(PathBuf::from("src"));
+    let settings = Settings {
+        package: None,
+        entries: &entries,
+        typescript: false,
+        release: true,
+        extras: Extras {
+            dts: false,
+            promise_facade: false,
+            rt: false,
+            schema_aot: false,
+            labels: Labels::None,
+        },
+        source_path: &source_path,
+        source_dir: &source_dir,
+        out_dir: Path::new("dist"),
+        root: None,
+        backend: build::Backend::Rt,
+        effect_bridge: EffectBridge::Absent,
+        ui: None,
+        runners: &[],
+        environment: None,
+    };
+    let (js_out, js_diags) = build::emit(&compilation, &sources, &settings);
+    assert!(js_diags.is_empty(), "js diagnostics: {js_diags:#?}");
+    find_artifact(&js_out, "_flick/App.js").to_owned()
+}
+
+#[test]
+fn module_cache_matches_cold_release_across_hint_and_body_edits() {
+    let app = "\
+module App exposing (other, known)
+
+import Lib
+
+other : Int -> Int
+let other x = Lib.inc x
+
+known : Int
+let known = Lib.inc 41
+";
+    let steps = [
+        (
+            "module Lib exposing (inc)\n\ninc : Int -> Int\nlet inc = (+ 1)\n",
+            false,
+            "42",
+        ),
+        (
+            "module Lib exposing (inc)\n\n@inline always\ninc : Int -> Int\nlet inc = (+ 1)\n",
+            true,
+            "42",
+        ),
+        (
+            "module Lib exposing (inc)\n\n@inline never\ninc : Int -> Int\nlet inc = (+ 1)\n",
+            false,
+            "42",
+        ),
+        (
+            "module Lib exposing (inc)\n\ninc : Int -> Int\nlet inc = (+ 1)\n",
+            false,
+            "42",
+        ),
+        (
+            "module Lib exposing (inc)\n\n@inline\ninc : Int -> Int\nlet inc = (+ 2)\n",
+            true,
+            "43",
+        ),
+        (
+            "module Lib exposing (inc)\n\n@inline never\ninc : Int -> Int\nlet inc = (+ 2)\n",
+            false,
+            "43",
+        ),
+    ];
+
+    let mut warm_cache = ModuleCache::default();
+    warm_cache.keep_ir(true);
+    for (idx, (lib, expect_inlined, expect_known)) in steps.into_iter().enumerate() {
+        let warm = emit_release_js_with_cache(lib, app, Some(&mut warm_cache));
+        let cold = emit_release_js_with_cache(lib, app, None);
+        assert_eq!(warm, cold, "step {idx}: warm ModuleCache vs cold build");
+        assert_eq!(
+            !warm.contains("Lib.inc("),
+            expect_inlined,
+            "step {idx} inline shape:\n{warm}"
+        );
+        assert!(
+            warm.contains(&format!("export const known = {expect_known};")),
+            "step {idx} folded constant:\n{warm}"
+        );
+    }
+}

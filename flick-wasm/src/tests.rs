@@ -194,3 +194,48 @@ fn playground_checks_inline_hints_as_the_cli_does() {
         .collect();
     assert_eq!(codes, ["FLICK-S032", "FLICK-T112", "FLICK-T113"], "{diags}");
 }
+
+#[test]
+fn playground_rebuilds_release_js_after_inline_hint_and_body_edits() {
+    let render = |hint: &str, delta: i32| {
+        let attr = if hint.is_empty() {
+            String::new()
+        } else {
+            format!("{hint}\n")
+        };
+        format!(
+            "module Main exposing (other, known)\n\n\
+             {attr}inc : Int -> Int\n\
+             let inc = (+ {delta})\n\n\
+             other : Int -> Int\n\
+             let other x = inc x\n\n\
+             known : Int\n\
+             let known = inc 41\n"
+        )
+    };
+    let mut warm = Session::new();
+    let steps = [
+        ("", 1, true, "42"),
+        ("@inline always", 1, true, "42"),
+        ("@inline never", 1, false, "42"),
+        ("", 1, true, "42"),
+        ("@inline", 2, true, "43"),
+        ("@inline never", 2, false, "43"),
+    ];
+    for (idx, (hint, delta, expect_inlined, expect_known)) in steps.into_iter().enumerate() {
+        let src = render(hint, delta);
+        let diags: Value = serde_json::from_str(&warm.update(&src)).expect("JSON");
+        assert_eq!(diags, serde_json::json!([]), "step {idx}: {diags}");
+        let warm_out: Value = serde_json::from_str(&warm.emit("release")).expect("warm emit");
+        let mut cold = Session::new();
+        cold.update(&src);
+        let cold_out: Value = serde_json::from_str(&cold.emit("release")).expect("cold emit");
+        assert_eq!(warm_out, cold_out, "step {idx}: warm playground vs cold");
+        let js = warm_out["js"].as_str().expect("js output");
+        assert_eq!(!js.contains("inc(x)"), expect_inlined, "step {idx}:\n{js}");
+        assert!(
+            js.contains(&format!("export const known = {expect_known};")),
+            "step {idx}:\n{js}"
+        );
+    }
+}

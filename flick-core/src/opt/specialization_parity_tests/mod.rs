@@ -4,6 +4,7 @@
 mod eval_and_inline_hints;
 mod formula_and_callbacks;
 mod inline_baseline;
+mod inline_cache;
 mod inline_hints;
 mod semantics_and_boundaries;
 
