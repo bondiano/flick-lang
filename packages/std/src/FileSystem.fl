@@ -1,9 +1,113 @@
-/// Files and directories through a service whose calls fail with
-/// `PlatformError`; `node` is the file system of Node.js. Bytes are lists
-/// of numbers from 0 to 255. An opened file and a scoped temporary path
-/// belong to the `scope` that owns their region. The streams of a file are
-/// `Stream.read_file` and `Stream.watch`; the runtime's `sink` of a file is
-/// not wrapped yet.
+/// The `FileSystem` service provides access to files, directories and links.
+/// `read_file` and `write_file` work with bytes. `stat` returns metadata for a path.
+///
+/// ## How to provide the filesystem in `main`
+///
+/// By default, `main` receives the services in `Host.Live`: `Host.Console`,
+/// `Host.Clock`, `Host.Random`, `Host.Environment`, `Host.Arguments`, and
+/// `Host.Process`. `Host.Live` does not include `FileSystem.FileSystem`.
+///
+/// List `FileSystem.FileSystem` in the effect row of functions that need it.
+/// In this example, `save_greeting` needs the service to write and read a file.
+/// The `provide FileSystem.node` block supplies the service, so `main` omits
+/// it from its effect row.
+///
+/// ```flick
+/// import FileSystem
+/// import Host
+/// import Platform
+/// import PlatformError
+///
+/// save_greeting : String ->{Async, FileSystem.FileSystem; PlatformError.PlatformError} String
+/// let save_greeting path =
+///   FileSystem.write_file_string { flag = None; mode = None } path "hello from Flick"
+///   FileSystem.read_file_string path
+///
+/// main : Unit ->{Host.Console, Async} Unit
+/// let main () =
+///   try
+///     provide FileSystem.node {
+///       scope {
+///         let dir =
+///           FileSystem.make_temp_directory_scoped { directory = None; prefix = Some "flick-doc-" }
+///         let text = save_greeting (dir ++ "/hello.txt")
+///         Platform.stdout_line text
+///       }
+///     }
+///   with
+///   | PlatformError.PlatformError reason -> Platform.stderr_line ("fs error: " ++ show reason)
+/// ```
+///
+/// The module and the service share the name `FileSystem`. With
+/// `import FileSystem`, write `FileSystem.FileSystem` in type signatures.
+/// Use `import FileSystem exposing (FileSystem)` to write `FileSystem` instead.
+///
+/// `FileSystem.node` works on Node.js, Go, and the Flick virtual machine.
+/// `Vm.Host.file_system` is an alias for `FileSystem.node`. In `flick repl`,
+/// run `:provide FileSystem.node` to supply the service for the whole session.
+/// The browser Playground and the browser REPL cannot access the host filesystem.
+///
+/// ## How to handle errors
+///
+/// Filesystem operations report failures as `PlatformError.PlatformError`.
+/// For `PlatformError.System err`, check `err.tag`. Possible values include
+/// `NotFound`, `AlreadyExists`, and `PermissionDenied`.
+/// `PlatformError.Bad` indicates an invalid argument.
+///
+/// Use `try ... with` to handle the error or convert it to your own error type.
+/// Here, `read_optional` returns `None` for `NotFound` and propagates other errors.
+///
+/// ```flick
+/// import FileSystem
+/// import PlatformError
+///
+/// read_optional : String ->{Async, FileSystem.FileSystem; PlatformError.PlatformError} Option String
+/// let read_optional path =
+///   try
+///     Some (FileSystem.read_file_string path)
+///   with
+///   | PlatformError.PlatformError (PlatformError.System err) ->
+///     if err.tag == PlatformError.NotFound then None
+///     else Fail.fail (PlatformError.PlatformError (PlatformError.System err))
+///   | err -> Fail.fail err
+/// ```
+///
+/// ## Scoped handles and temporary paths
+///
+/// Call `open`, `make_temp_file_scoped`, and `make_temp_directory_scoped`
+/// inside a `scope { ... }` block. The `Scope s` effect ties each resource
+/// to region `s`. When the block ends, the runtime closes open handles and
+/// removes scoped temporary files and directories. The runtime performs the
+/// same cleanup on error or cancellation.
+///
+/// ## Files and directories
+///
+/// - `read_file_string` and `write_file_string` read and write UTF-8 text.
+/// - `read_file` and `write_file` represent bytes as a `List Int`. Each byte
+///   has a value between 0 and 255.
+/// - `read_fln` and `write_fln` work with `.fln` files. Use `read_fln_as`
+///   and `write_fln_as` with a schema.
+/// - Create a directory with `make_directory` and list its entries with
+///   `read_directory`. Use `exists`, `stat`, `real_path`, and `glob` to
+///   inspect or find paths.
+/// - `copy` accepts a file or directory tree. `copy_file` accepts one file.
+///   Move files and directories with `rename` and delete them with `remove`.
+/// - Create hard links with `link` and symbolic links with `symlink`.
+///   Read the target of a symbolic link with `read_link`.
+/// - Use `make_temp_file` and `make_temp_directory` if you manage cleanup yourself.
+///   Use `make_temp_file_scoped` and `make_temp_directory_scoped` for cleanup
+///   at the end of a scope.
+/// - Pass the `File s` handle that `open` returns to `read_alloc`, `write`,
+///   `write_all`, `seek`, `sync`, `file_stat`, or `file_truncate`.
+/// - Check permissions with `access`. Change permissions with `chmod` and
+///   ownership with `chown`. Use `truncate` to set the file size and `utimes`
+///   to set timestamps.
+/// - Use `Stream.read_file` to stream file contents and `Stream.watch` to
+///   watch for changes.
+///
+/// For text files, the `File` module also provides `File.read_text`,
+/// `File.write_text`, and `File.node`. It distinguishes `OpenError`,
+/// `ReadError`, and `WriteError`.
 module FileSystem exposing (..)
 
 import Codec
@@ -62,18 +166,49 @@ type alias Info = {
   blocks : Option BigInt
 }
 
+/// Set `ok` to check whether the path exists. Set `readable` to check read
+/// permission and `writable` to check write permission.
 type alias AccessOptions = { ok : Bool; readable : Bool; writable : Bool }
+
+/// Set `overwrite` to replace existing files at the destination.
+/// Set `preserveTimestamps` to keep the original modification times.
 type alias CopyOptions = { overwrite : Bool; preserveTimestamps : Bool }
+
+/// `glob` searches under `root`, which defaults to the current working directory.
+/// Use `exclude` to skip paths that match any of the listed patterns.
 type alias GlobOptions = { root : Option String; exclude : List String }
+
+/// Set `recursive` to create missing parent directories. Use `mode` to set
+/// POSIX permission bits, for example `Some 0o755`.
 type alias MakeDirectoryOptions = { recursive : Bool; mode : Option Int }
+
+/// `make_temp_directory` and `make_temp_directory_scoped` use the system's
+/// temporary directory by default. Set `directory` to choose a different
+/// parent directory. The directory name starts with `prefix` if you set it.
 type alias TempDirectoryOptions = { directory : Option String; prefix : Option String }
+
+/// `make_temp_file` and `make_temp_file_scoped` use the system's temporary
+/// directory by default. Set `directory` to choose a different parent directory.
+/// Use `prefix` and `suffix` to specify how the file name starts and ends.
 type alias TempFileOptions = {
   directory : Option String
   prefix : Option String
   suffix : Option String
 }
+
+/// `open` defaults to `Read` when `flag` is `None`. Use `mode` to set POSIX
+/// permission bits. Set `noFollow` to reject a symbolic link in the final
+/// component of the path.
 type alias OpenOptions = { flag : Option OpenFlag; mode : Option Int; noFollow : Bool }
+
+/// Set `recursive` to remove a directory and its contents.
+/// Set `force` to ignore `NotFound` if the path does not exist.
 type alias RemoveOptions = { recursive : Bool; force : Bool }
+
+/// `write_file`, `write_file_string`, `write_fln`, and `write_fln_as` accept
+/// the same options. Use `{ flag = None; mode = None }` to create a file
+/// with default permissions or overwrite an existing file. Set
+/// `flag = Some Append` to append to the file.
 type alias WriteOptions = { flag : Option OpenFlag; mode : Option Int }
 
 /// The operations of `FileSystem`; the functions below call them.
@@ -157,7 +292,17 @@ let chmod mode path = FileSystem.chmod mode path
 chown : Float -> Float -> String ->{Async, FileSystem; PlatformError.PlatformError} Unit
 let chown uid gid path = FileSystem.chown uid gid path
 
-/// The paths matching the pattern.
+/// `glob` returns paths that match a pattern. It supports `*`, `**`, `{a,b}`,
+/// and `@(a|b)`. This example lists Flick source files outside `target/`.
+///
+/// ```flick
+/// import FileSystem
+/// import PlatformError
+///
+/// list_sources : String ->{Async, FileSystem.FileSystem; PlatformError.PlatformError} List String
+/// let list_sources dir =
+///   FileSystem.glob { root = Some dir; exclude = ["target/**"] } "**/*.fl"
+/// ```
 glob : GlobOptions -> String ->{Async, FileSystem; PlatformError.PlatformError} List String
 let glob options pattern = FileSystem.glob options pattern
 
@@ -169,8 +314,17 @@ let exists path = FileSystem.exists path
 link : String -> String ->{Async, FileSystem; PlatformError.PlatformError} Unit
 let link from_path to_path = FileSystem.link from_path to_path
 
-/// Creates a directory using the current filesystem service and the given
-/// options.
+/// `make_directory` creates a directory at `path`. Set `recursive = true` to
+/// create missing parent directories as `mkdir -p` does.
+///
+/// ```flick
+/// import FileSystem
+/// import PlatformError
+///
+/// ensure_dir : String ->{Async, FileSystem.FileSystem; PlatformError.PlatformError} Unit
+/// let ensure_dir path =
+///   FileSystem.make_directory { recursive = true; mode = None } path
+/// ```
 make_directory :
   MakeDirectoryOptions -> String ->{Async, FileSystem; PlatformError.PlatformError} Unit
 let make_directory options path = FileSystem.make_directory options path
@@ -179,8 +333,22 @@ let make_directory options path = FileSystem.make_directory options path
 make_temp_directory : TempDirectoryOptions ->{Async, FileSystem; PlatformError.PlatformError} String
 let make_temp_directory options = FileSystem.make_temp_directory options
 
-/// `make_temp_directory`, removed with its contents when the scope of
-/// region `s` closes.
+/// `make_temp_directory_scoped` creates a temporary directory and returns
+/// its path. The runtime removes the directory and its contents when the
+/// scope ends.
+///
+/// ```flick
+/// import FileSystem
+/// import PlatformError
+///
+/// with_temp_work : Unit ->{Async, FileSystem.FileSystem; PlatformError.PlatformError} Bool
+/// let with_temp_work () =
+///   scope {
+///     let dir =
+///       FileSystem.make_temp_directory_scoped { directory = None; prefix = Some "app-" }
+///     FileSystem.exists dir
+///   }
+/// ```
 make_temp_directory_scoped :
   TempDirectoryOptions ->{Async, FileSystem, Scope s; PlatformError.PlatformError} String
 let make_temp_directory_scoped options = FileSystem.make_temp_directory_scoped options
@@ -194,7 +362,24 @@ make_temp_file_scoped :
   TempFileOptions ->{Async, FileSystem, Scope s; PlatformError.PlatformError} String
 let make_temp_file_scoped options = FileSystem.make_temp_file_scoped options
 
-/// Opens the file, which the scope of region `s` closes.
+/// `open` returns a `File s` handle. Pass it to `read_alloc`, `write`,
+/// `write_all`, `seek`, or `sync` within the same scope. The runtime
+/// closes the handle when the scope ends.
+///
+/// ```flick
+/// import FileSystem
+/// import PlatformError
+///
+/// touch_private : String ->{Async, FileSystem.FileSystem; PlatformError.PlatformError} Unit
+/// let touch_private path =
+///   scope {
+///     let handle =
+///       FileSystem.open
+///         { flag = Some FileSystem.WriteExclusive; mode = Some 0o600; noFollow = false }
+///         path
+///     FileSystem.sync handle
+///   }
+/// ```
 open : OpenOptions -> String ->{Async, FileSystem, Scope s; PlatformError.PlatformError} File s
 let open options path = FileSystem.open options path
 
@@ -207,7 +392,15 @@ let read_directory recursive path = FileSystem.read_directory recursive path
 read_file : String ->{Async, FileSystem; PlatformError.PlatformError} List Int
 let read_file path = FileSystem.read_file path
 
-/// The file as UTF-8 text.
+/// `read_file_string` reads the entire file at `path` as UTF-8 text.
+///
+/// ```flick
+/// import FileSystem
+/// import PlatformError
+///
+/// load_config : String ->{Async, FileSystem.FileSystem; PlatformError.PlatformError} String
+/// let load_config path = FileSystem.read_file_string path
+/// ```
 read_file_string : String ->{Async, FileSystem; PlatformError.PlatformError} String
 let read_file_string path = FileSystem.read_file_string path
 
@@ -219,8 +412,17 @@ let read_link path = FileSystem.read_link path
 real_path : String ->{Async, FileSystem; PlatformError.PlatformError} String
 let real_path path = FileSystem.real_path path
 
-/// Removes a file, or a directory (`recursive` for a non-empty one; `force`
-/// ignores a missing path).
+/// `remove` deletes a file or directory. Set `recursive = true` to delete a
+/// directory and its contents. Set `force = true` to ignore a missing path.
+///
+/// ```flick
+/// import FileSystem
+/// import PlatformError
+///
+/// clean_dir : String ->{Async, FileSystem.FileSystem; PlatformError.PlatformError} Unit
+/// let clean_dir path =
+///   FileSystem.remove { recursive = true; force = true } path
+/// ```
 remove : RemoveOptions -> String ->{Async, FileSystem; PlatformError.PlatformError} Unit
 let remove options path = FileSystem.remove options path
 
@@ -249,7 +451,18 @@ write_file :
   WriteOptions -> String -> List Int ->{Async, FileSystem; PlatformError.PlatformError} Unit
 let write_file options path bytes = FileSystem.write_file options path bytes
 
-/// Writes the text to the file as UTF-8.
+/// `write_file_string` writes UTF-8 text to `path`. By default, it creates
+/// the file or overwrites its contents. To append text, pass
+/// `{ flag = Some FileSystem.Append; mode = None }`.
+///
+/// ```flick
+/// import FileSystem
+/// import PlatformError
+///
+/// save_text : String -> String ->{Async, FileSystem.FileSystem; PlatformError.PlatformError} Unit
+/// let save_text path text =
+///   FileSystem.write_file_string { flag = None; mode = None } path text
+/// ```
 write_file_string :
   WriteOptions -> String -> String ->{Async, FileSystem; PlatformError.PlatformError} Unit
 let write_file_string options path text = FileSystem.write_file_string options path text
@@ -327,6 +540,27 @@ foreign effect write_all from "flick:FileSystem" "flickWriteAll"
 node_of : ServiceTag {FileSystem} -> Layer none none {FileSystem}
 foreign pure node_of from "flick:FileSystem" "flickNode"
 
-/// The file system of Node.js.
+/// `FileSystem.node` provides access to the host filesystem on Node.js,
+/// Go, and the Flick virtual machine.
+///
+/// Use `provide FileSystem.node` in `main` to supply `FileSystem.FileSystem`
+/// within the block. You can then omit the service from the effect row of `main`.
+///
+/// ```flick
+/// import FileSystem
+/// import Host
+/// import Platform
+/// import PlatformError
+///
+/// main : Unit ->{Host.Console, Async} Unit
+/// let main () =
+///   try
+///     provide FileSystem.node {
+///       let present = FileSystem.exists "."
+///       Platform.stdout_line (show present)
+///     }
+///   with
+///   | PlatformError.PlatformError reason -> Platform.stderr_line (show reason)
+/// ```
 node : Layer none none {FileSystem}
 let node = node_of FileSystem
