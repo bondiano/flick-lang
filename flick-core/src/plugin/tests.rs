@@ -8,6 +8,9 @@ use flick_plugin::{
 use super::render::render;
 use super::source::BlockSource;
 use super::splice::splice;
+
+#[path = "tests_v07.rs"]
+mod v07;
 use crate::source::SourceMap;
 use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::SyntaxKind as K;
@@ -100,10 +103,7 @@ fn every_kind_of_node_renders_in_parentheses() {
         });
         let int = b.ty(Ty::Name("Int".into()));
         let record = b.ty(Ty::Record(vec![field("n", int)]));
-        let ty = b.ty(Ty::Function {
-            input: applied,
-            output: record,
-        });
+        let ty = b.arrow(applied, record);
         b.expr(Expr::Annot { expr: e, ty })
     });
     assert_eq!(annot, Ok("(e : ((List a) -> { n : Int }))".into()));
@@ -314,8 +314,8 @@ fn renders_a_row_of_types() {
     let mut b = Builder::new(span(0, 10));
     let found = b.ty(Ty::Name("NotFound".into()));
     let conflict = b.ty(Ty::Name("Conflict".into()));
-    let errors = b.ty(Ty::Row(vec![found, conflict]));
-    let none = b.ty(Ty::Row(Vec::new()));
+    let errors = b.row(vec![found, conflict]);
+    let none = b.row(Vec::new());
     let cases = b.ty(Ty::Name("ErrorCases".into()));
     let both = b.ty(Ty::Apply {
         function: cases,

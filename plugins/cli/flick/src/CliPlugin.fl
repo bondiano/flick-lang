@@ -29,6 +29,7 @@ let metadata () = {
   watch = []
   own_codes = []
   attributes = []
+  projections = []
 }
 
 @export "collect"
@@ -98,6 +99,10 @@ let check_structure block structure = Defaults.check_structure block structure
 @export "check-calls"
 check_calls : List CallSite -> Bytes.Bytes -> List Diagnostic
 let check_calls calls state = Defaults.check_calls calls state
+
+@export "project-facts"
+project_facts : ModuleFacts -> List ProjectionFact
+let project_facts facts = Defaults.project_facts facts
 
 @export "flick:command/command@0.1.0#describe"
 command_describe : Unit -> List CommandDescriptor

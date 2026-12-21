@@ -22,6 +22,7 @@ pub fn metadata() -> PluginMetadata {
         derives: Vec::new(),
         own_codes: vec!["D006".into()],
         attributes: Vec::new(),
+        projections: Vec::new(),
     }
 }
 

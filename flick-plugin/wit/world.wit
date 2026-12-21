@@ -1,8 +1,8 @@
-package flick:plugin@0.6.0;
+package flick:plugin@0.7.0;
 
 world plugin {
   import compiler;
-  use types.{block, arena, diagnostic, completion, hover, highlight, piece, derive-target, fact, call-site, published, artifact, structure, plugin-metadata};
+  use types.{block, arena, diagnostic, completion, hover, highlight, piece, derive-target, fact, call-site, published, artifact, structure, plugin-metadata, module-facts, projection-fact};
 
   /// Static metadata describing this plugin's block heads, watched names and derives.
   export metadata: func() -> plugin-metadata;
@@ -62,6 +62,10 @@ world plugin {
   /// found there; `state` is what `collect` learned from that module's
   /// blocks, empty where it has none. It only adds diagnostics.
   export check-calls: func(calls: list<call-site>, state: list<u8>) -> list<diagnostic>;
+  /// Versioned target-facing facts projected for one checked module from this
+  /// plugin's blocks, collected state, and watched call sites; called only for
+  /// plugins declaring schemas in `metadata().projections`.
+  export project-facts: func(facts: module-facts) -> list<projection-fact>;
   /// The commands the plugin adds to `flick`.
   export flick:command/command@0.1.0;
 }

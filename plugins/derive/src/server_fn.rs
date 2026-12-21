@@ -146,7 +146,7 @@ fn procedure_type(b: &mut Builder, parts: &Parts) -> NodeId {
         _ => b.ty(Type::Tuple(params)),
     };
     let errors = each(b, &parts.errors);
-    let errors = b.ty(Type::Row(errors));
+    let errors = b.row(errors);
     let success = b.ty(Type::Signed(parts.success.0));
     let function = b.ty(Type::Name("Server.Derive.Procedure".into()));
     b.ty(Type::Apply {

@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use flick_plugin::{
     Arena, Artifact, Block, CallSite, Completion, DeriveTarget, Diagnostic, Fact, Highlight, Hover,
-    Piece, Plugin, PluginMetadata, Published,
+    ModuleFacts, Piece, Plugin, PluginMetadata, ProjectionFact, Published,
 };
 
 use source::{BlockSource, Seen};
@@ -150,6 +150,13 @@ pub trait Expander: Send + Sync {
     /// own file; why the plugin failed.
     fn check_calls(&self, calls: &[CallSite], state: &[u8]) -> Result<Vec<Diagnostic>, String> {
         let _ = (calls, state);
+        Ok(Vec::new())
+    }
+    /// Versioned target-facing facts projected for one checked module from
+    /// this plugin's blocks, collected state, and watched call sites; why the
+    /// plugin failed.
+    fn project_facts(&self, facts: &ModuleFacts) -> Result<Vec<ProjectionFact>, String> {
+        let _ = facts;
         Ok(Vec::new())
     }
 }
@@ -334,6 +341,10 @@ impl<P: Plugin + Send + Sync> Expander for Native<P> {
 
     fn check_calls(&self, calls: &[CallSite], state: &[u8]) -> Result<Vec<Diagnostic>, String> {
         guarded(|| self.plugin.check_calls(calls, state))
+    }
+
+    fn project_facts(&self, facts: &ModuleFacts) -> Result<Vec<ProjectionFact>, String> {
+        guarded(|| self.plugin.project_facts(facts))
     }
 }
 

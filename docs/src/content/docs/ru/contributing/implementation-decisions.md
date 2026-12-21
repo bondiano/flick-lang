@@ -1,6 +1,6 @@
 ---
 title: "Решения по реализации"
-source_hash: "ca4eab7e054fdbc5"
+source_hash: "0c7f75682da4e592"
 ---
 
 ## Архитектура компилятора
@@ -42,7 +42,7 @@ Go проверяет лишь проекции и целевые артефак
   <rect class="arch-bar-amber" x="188" y="20" width="4" height="96"/>
   <text class="arch-title" x="200" y="40">Синтаксис и плагины</text>
   <text class="arch-mono" x="200" y="60">CST + AST · HeadCatalog</text>
-  <text class="arch-sub" x="200" y="78">plugins/* · WASM 0.6.0</text>
+  <text class="arch-sub" x="200" y="78">plugins/* · WASM 0.7.0</text>
   <text class="arch-sub" x="200" y="97">@attributes, expand, derive</text>
   <rect class="arch-box" x="402" y="20" width="190" height="96"/>
   <rect class="arch-bar-violet" x="402" y="20" width="4" height="96"/>
@@ -120,7 +120,7 @@ Go проверяет лишь проекции и целевые артефак
 | - | - | - |
 | Диагностика и диапазоны | `flick-diagnostics/src/` | карты исходников, байтовые диапазоны UTF-8, автоматические правки кода, реестр `codes!` и объяснения `explain/<CODE>.md` |
 | Парсер, CST и `.fln` | `flick-syntax/src/syntax/`, `flick-core/src/fmt`, `flick/src/fln_files.rs`, `packages/std/src/Fln*` | рекурсивный спуск с учётом отступов и метод Пратта, строящие CST без потерь и типизированный AST; `fmt` форматирует CST с проверкой совпадения AST; кодек нотации `.fln` (`fln`/`fln-literals`) для CLI/LSP и чистые модули `Fln` в `std` |
-| Система плагинов | `flick-plugin/`, `flick-core/src/plugin`, `plugins/*`, `flick/src/plugins/` | встроенные Rust-плагины (`cli`, `derive`, `refined`, `sql`, `test`, `ui`) и изолированные WebAssembly-компоненты `flick:plugin@0.6.0`: `metadata` (`heads`, `watch`, `derives`, `@attributes`, `own_codes`), `load`, `collect`/`publish`, `expand`, `derive`, проверки `check` / `check-calls` / `check-structure`, `transform` над IR, `emit` после сборки, хуки IDE/форматтера и команды `flick:command@0.1.0` (см. [Плагины](../../reference/plugins/)) |
+| Система плагинов | `flick-plugin/`, `flick-core/src/plugin`, `plugins/*`, `flick/src/plugins/` | встроенные Rust-плагины (`cli`, `derive`, `refined`, `sql`, `test`, `ui`) и изолированные WebAssembly-компоненты `flick:plugin@0.7.0`: `metadata` (`heads`, `watch`, `derives`, `@attributes`, `projections`, `own_codes`), `load`, `collect`/`publish`, `expand`, `derive`, проверки `check` / `check-calls` / `check-structure` / `project-facts`, `transform` над IR, `emit` после сборки, хуки IDE/форматтера и команды `flick:command@0.1.0` (см. [Плагины](../../reference/plugins/)) |
 | Загрузчик проекта и модули | `flick-core/src/project`, `flick-core/src/resolve`, `flick/src/package_cache.rs` | рабочие области, `flick.lock`, предварительная проверка таргета, параллельная поуровневая проверка DAG модулей на нативных хостах, кеши `PackageCache` и `ModuleStore`, инстанциация параметризованных и высокоуровневых модулей, видимость компаньонов (`Foo.test.fl`) и предупреждения о неиспользуемом коде |
 | Проверка типов, эффектов и регионов | `flick-core/src/types` | кинды и явная/выводимая вариантность; двунаправленный вывод с высшими рангами; открытые строки записей и эффектов; сервисы и время жизни провайдеров `Layer.run` (`FLICK-G003`); классы, функциональные зависимости, `deriving` и GADT; проверка уточнений `T.prove`; множества захватов и лексические регионы |
 | Доказательства и контракты | `flick-core/src/logic` | завершимое ядро `PureTotalV1` для объявлений `proof … where …`, `law` и `lawful` (стираются до кодогенерации); `PureTotalV2`, решатель линейной целочисленной арифметики `omega` и проверка сертификатов `ContractCert` для контрактов `where require … ensure …` в `flick prove` (см. [Доказательства](../../reference/proofs/)) |
@@ -352,7 +352,7 @@ Go проверяет лишь проекции и целевые артефак
 
 ### Песочница компонентов и многоуровневое кеширование
 
-И расширения компилятора (`flick:plugin@0.6.0`), и целевые генераторы кода
+И расширения компилятора (`flick:plugin@0.7.0`), и целевые генераторы кода
 (`flick:backend@0.1.0`) исполняются в Wasmtime (`flick/src/component.rs`) через
 узкие миры WebAssembly Component Model. Гостевые модули не получают прямого
 WASI-доступа к файловой системе, сети, часам, генератору случайных чисел и
@@ -428,19 +428,21 @@ WASI-доступа к файловой системе, сети, часам, г
 <figcaption><b>Чистая компонентная кодогенерация и постоянные кеши.</b> В пользовательском кеше хранятся проверенные пакеты зависимостей (<code>PackageCache</code>), до 1 024 недавних модулей проекта (<code>ModuleStore</code>) и скомпилированные компоненты Wasmtime, а <code>.flick/cache/</code> мгновенно отдаёт готовые сборки. При промахе гостевой бэкенд вызывается дважды в чистых экземплярах для побайтовой проверки детерминизма перед записью в кеш.</figcaption>
 </figure>
 
-- **Песочница плагинов (`flick:plugin@0.6.0`):** внешние WASM-плагины
+- **Песочница плагинов (`flick:plugin@0.7.0`):** внешние WASM-плагины
   (`flick/src/plugins/wasm.rs`) по умолчанию ограничены 64 МиБ памяти и
   детерминированным запасом топлива, если секция `[plugins.<name>]` в
   `flick.toml` явно не расширяет права (`read`, `env`, `fuel`, `memory`). В
   `metadata` плагин объявляет блочные конструкции `heads`, генераторы `derives`,
   отслеживаемые значения, сервисы и теги модулей (`watch`), атрибуты с
-  пространством имён (`@myplugin:attr`, `@derive:field`) и собственные коды
-  диагностики `own_codes`. В зависимости от объявленных хуков плагин умеет
-  переводить внешние форматы в `load` (`load = ["ext"]`), обмениваться
-  межмодульными сводками в `collect`/`publish` (до восьми вложенных раундов
-  раскрытия, `FLICK-P036`), возвращать проверяемые арены базового синтаксиса в
-  `expand` и `derive`, добавлять диагностику после проверки типов в `check`,
-  `check-calls` и `check-structure`, переписывать CBOR-представление IR до
+  пространством имён (`@myplugin:attr`, `@derive:field`), схемы проекций
+  `projections` и собственные коды диагностики `own_codes`. В зависимости от
+  объявленных хуков плагин умеет переводить внешние форматы в `load`
+  (`load = ["ext"]`), обмениваться межмодульными сводками в `collect`/`publish`
+  (до восьми вложенных раундов раскрытия, `FLICK-P036`), возвращать проверяемые
+  арены базового синтаксиса в `expand` и `derive`, добавлять диагностику после
+  проверки типов в `check`, `check-calls` и `check-structure`, формировать
+  контентно-адресуемые проекции `TargetFacts` в `project-facts`, переписывать
+  CBOR-представление IR до
   оптимизации в `transform` (`hooks = ["ir"]`), обрабатывать выходные файлы
   сборки в `emit` (`hooks = ["emit"]`), обслуживать запросы редактора
   `complete`/`hover`/`highlight`/`format` и добавлять подкоманды

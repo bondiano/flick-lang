@@ -53,6 +53,7 @@ fn diagnostics_with_ui(
             declarations: Arc::new(interface.clone()),
             interface,
             expansion: None,
+            projections: vec![],
             #[cfg(not(target_arch = "wasm32"))]
             parse: None,
             #[cfg(not(target_arch = "wasm32"))]

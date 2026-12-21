@@ -1,4 +1,4 @@
-//! External plugin fixture exercising `flick:plugin@0.6.0` declaration metadata,
+//! External plugin fixture exercising `flick:plugin@0.7.0` declaration metadata,
 //! plugin-declared `heads`, `watch`, and custom `@attributes`, and two realistic
 //! external derives:
 //! - `Meta.Codec`: configurable-field encode/decode with `@tag`, `@meta.prefix`,
@@ -15,7 +15,8 @@ mod codec_emit;
 
 use flick_plugin::{
     Arena, AttributeSpec, AttributeTarget, Block, Builder, CallSite, Compiler, Constant,
-    DeriveTarget, Diagnostic, Expr, HeadSpec, Plugin, PluginMetadata, TokenKind, flick,
+    DeriveTarget, Diagnostic, Expr, HeadSpec, ModuleFacts, Plugin, PluginMetadata, ProjectionFact,
+    TokenKind, flick,
 };
 
 pub struct Meta;
@@ -81,6 +82,7 @@ impl Plugin for Meta {
                     doc: "Adds a short command alias for a CLI subcommand variant.".into(),
                 },
             ],
+            projections: vec!["meta.summary".into()],
         }
     }
 
@@ -189,5 +191,23 @@ impl Plugin for Meta {
                 .with_code("M099"),
             ]),
         }
+    }
+
+    fn project_facts(&self, facts: &ModuleFacts) -> Vec<ProjectionFact> {
+        if facts.blocks.is_empty() && facts.calls.is_empty() {
+            return Vec::new();
+        }
+        let heads: Vec<&str> = facts.blocks.iter().map(|b| b.block.head.as_str()).collect();
+        let summary = format!(
+            "module={};blocks={};calls={}",
+            facts.module,
+            heads.join(","),
+            facts.calls.len()
+        );
+        vec![ProjectionFact {
+            schema: "meta.summary".into(),
+            version: "0.1.0".into(),
+            payload: summary.into_bytes(),
+        }]
     }
 }
