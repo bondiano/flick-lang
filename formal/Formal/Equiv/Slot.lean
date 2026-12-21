@@ -88,6 +88,7 @@ theorem RHead.anyRgs {Λ Λ' : List Rgn} {μ μ' : List Tm} {e e' : Tm} (hh : RH
   | hguardNo h0 h1 => exact fun _ => .hguardNo h0 h1
   | handleNil h0 => exact fun _ => .handleNil h0
   | scopeRun h0 => exact fun _ => .scopeRun h0
+  | useLease h0 h1 => exact fun _ => .useLease h0 h1
   | hctlRaise h0 h1 h2 => exact fun _ => .hctlRaise h0 h1 h2
   | hctlUnw h0 h1 => exact fun _ => .hctlUnw h0 h1
   | hresRaise h0 h1 h2 => exact fun _ => .hresRaise h0 h1 h2
@@ -95,7 +96,7 @@ theorem RHead.anyRgs {Λ Λ' : List Rgn} {μ μ' : List Tm} {e e' : Tm} (hh : RH
   | hkarmRaise h0 h1 h2 => exact fun _ => .hkarmRaise h0 h1 h2
   | hkarmUnw h0 h1 => exact fun _ => .hkarmUnw h0 h1
   | hwithCatch => exact fun _ => .hwithCatch
-  | scope | open_ | op | finRun | close | hdl => exact (hreg trivial).elim
+  | scope | open_ | op | leaseGet | finRun | close | hdl => exact (hreg trivial).elim
 
 end Flick.Equiv
 
@@ -143,6 +144,8 @@ theorem _root_.Flick.Step.reslot {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {�
         unfold Rgn.slot at this ⊢
         split <;> simp_all
       | op hg' hl => exact .rt hE (.op (get hg') (by rw [Rgn.slot_live]; exact hl))
+      | leaseGet hw hs ho hx hg' hl =>
+        exact .rt hE (.leaseGet hw hs ho hx (get hg') (by rw [Rgn.slot_live]; exact hl))
       | @finRun _ q g' w f _ fs hg' hl hw hk hfs =>
         have hq := nofin hg' hk
         rw [setKid_setRgn, Rgn.slot_ne _ hq]
@@ -269,7 +272,7 @@ theorem _root_.Flick.Step.kids {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ 
     · cases hh with
       | scope => exact app _
       | hdl => exact app _
-      | op => exact same
+      | op | leaseGet => exact same
       | open_ hq _ => exact set _ _ _ hq (Nat.le_refl _)
       | finRun hq _ _ _ _ => exact set _ _ _ hq (by simp)
       | close hq _ _ _ _ => exact set _ _ _ hq (Nat.le_refl _)

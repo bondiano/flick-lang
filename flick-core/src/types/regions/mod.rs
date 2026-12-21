@@ -110,6 +110,9 @@ pub struct State {
     pub lent: Vec<u32>,
     /// Kinds of rigid signature variables, including nested `forall`s.
     pub rigid_kinds: Vec<(u32, Kind)>,
+    /// The regions a higher-rank parameter's `forall` binds, as
+    /// `ScopedRef.use` lends its value: a value one bounds is a lease.
+    pub leases: Vec<u32>,
     /// Generative storage regions, retained until this declaration's constraints settle.
     pub storage_blocks: Vec<(u32, Span)>,
     /// Pending rank-2 callback borrow `(call_range, region_name)` awaiting skolemization.

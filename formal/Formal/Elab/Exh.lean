@@ -50,14 +50,15 @@ theorem matchP_pvars (K : Name) : ∀ (n : Nat) (v : Tm), v.head = .ctor K → v
       simp [pvars, matchP, hx]
     | _ => simp [Tm.args] at ha
 
-/-- **The constructors of `T` cover it**: arms `K x₁ … xₙ`, one for each constructor of `T`. -/
-theorem exh_ctors {T : Name} {ps : List Pat}
+/-- **The constructors of `T` cover it**: arms `K x₁ … xₙ`, one for each constructor of `T`.
+`T` is not `Lease`, whose values no constructor builds (`Sig.lease_free`). -/
+theorem exh_ctors {T : Name} {ps : List Pat} (hT : T ≠ Ty.leaseName)
     (hall : ∀ K k ts, S.ctor K = some (k, ts, T) → pvars K ts.length ∈ ps) (us : List Ty) :
     Exh S (.tcon T us) ps := by
   intro v hs
   generalize hX : Ty.tcon T us = X at hs
   cases hs with
-  | hidden ho => subst hX; simp [Ty.Opaque, Ty.tcon_hd] at ho
+  | hidden ho => subst hX; simp [Ty.Opaque, Ty.tcon_hd] at ho; exact (hT ho).elim
   | lit => have := congrArg Ty.hd hX; simp [Ty.hd, Ty.tcon_hd] at this
   | rnil => have := congrArg Ty.hd hX; simp [Ty.hd, Ty.tcon_hd] at this
   | rcons | err | errOpen => have := congrArg Ty.hd hX; simp [Ty.hd, Ty.tcon_hd] at this
@@ -76,7 +77,7 @@ theorem exh_ctors {T : Name} {ps : List Pat}
 theorem exh_one {K : Name} {k : Nat} {ts : List Ty} {T : Name} (hK : S.ctor K = some (k, ts, T))
     (hone : ∀ K' k' ts', S.ctor K' = some (k', ts', T) → K' = K) (us : List Ty) :
     Exh S (.tcon T us) [pvars K ts.length] :=
-  exh_ctors (fun K' k' ts' h => by
+  exh_ctors (S.lease_free _ _ _ _ hK) (fun K' k' ts' h => by
     obtain rfl := hone _ _ _ h; rw [hK] at h; cases h; exact List.mem_singleton_self _) us
 
 end Flick

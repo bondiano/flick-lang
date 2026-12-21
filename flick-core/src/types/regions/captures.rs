@@ -69,6 +69,7 @@ impl Checker<'_> {
         match &*t {
             Type::Bounded { ty, captures } => {
                 if self.holds_nothing(ty) {
+                    self.lease_atoms(captures, out);
                     self.collect_hidden_storage(ty, captures, out);
                     if self.reaches_owner(ty, true) {
                         push_owner(out);

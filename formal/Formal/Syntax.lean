@@ -127,6 +127,8 @@ structure Sig where
     (∀ i, i < k → σ (.v i) = .tvar i) → ts.map (Ty.substT σ) = ts
   ctor_reach : ∀ K k ts T, ctor K = some (k, ts, T) →
     ∀ t ∈ ts, ∀ a, t.reach a → ∃ i, i < k ∧ a = .v i
+  /-- No constructor builds a lease (`Ty.lease`): its only values are `leaseOf` applied once. -/
+  lease_free : ∀ K k ts T, ctor K = some (k, ts, T) → T ≠ Ty.leaseName
   /-- The arguments of the type a constructor builds, over its `k` variables:
   `α₀ … αₖ₋₁` of an ordinary constructor, any types of one of a GADT. -/
   res : Name → List Ty
@@ -174,6 +176,11 @@ structure Sig where
           (var T i = .pos ∨ var T i = .neg → Ty.Pol var i (var T i) true f)) ∨
         (var T i ≠ .bi ∧ (∃ c, (res K)[i]? = some c ∧ c.Closed) ∧ ∀ f ∈ ts, f.NoV i)) := by
     intro _ _ h; exact absurd rfl h
+  /-- A lease fits another only where its value does and it has no hidden row: no constructor
+  constrains the variance of `Lease`, so the signature fixes it here. -/
+  lease_var : var Ty.leaseName 1 = .pos ∨ var Ty.leaseName 1 = .inv := by
+    first | exact .inr rfl | exact .inl rfl | decide
+  lease_hidden : hidden Ty.leaseName = none := by first | rfl | decide
   /-- The variance of each parameter of a dictionary record `D_C ᾱ` (regions.md §2.2.1):
   inferred from its methods and superclass slots. Every field scheme is independent of
   non-invariant parameters in its value-bound facts `cs`, and respects the parameter's sign
@@ -225,6 +232,16 @@ def Const.ty : Const → CArg → Ty
         (ι.t.up 1) (ι.C.substT (shiftV 1))))
       (.rt ι.r ι.e) ι.t Caps.none
   | .funcRefFun, ι => .arrow (.funcRef ι.t) .pure ι.t Caps.none
+  | .leaseOf, ι =>
+    .arrow (.rcons "own" (.owner ι.s) (.rcons "val" ι.t .rnil)) .pure (Ty.lease ι.s ι.t) Caps.none
+  | .leaseGet, ι => .arrow (Ty.lease ι.s ι.t) (.rt (.caps ι.s.reach) .cnil) ι.t Caps.none
+  -- the value lent is of `ι.s`, the result of `ι.t`; the callback runs as `Scope.run`'s body does
+  | .useLease, ι =>
+    let r := ι.r.up 1
+    .arrow ι.s .pure (.arrow (.all 1 (.arrow (Ty.lease (.tvar 0) (ι.s.up 1))
+        (.rtob (.run (.caps (Ty.tvar 0).reach) r) (.tvar 0) (ι.e.up 1))
+        (ι.t.up 1) (ι.C.substT (shiftV 1))))
+      (.rt ι.r ι.e) ι.t Caps.none) Caps.none
   -- an operation is typed by (Perform) at the arguments of its effect, never by (Const)
   | .perform E _ _, _ => .arrow (.base .unit) (.rt (.rnm E (.adt E)) .cnil) (.base .unit) Caps.none
 
@@ -239,7 +256,7 @@ bounds what the cell stores, `⌈t⌉ ⊆ C`, the premise (Inst) gives the value
 def Const.ok (Θ : Facts) : Const → CArg → Prop
   | .addFin, ι =>
     Outl Θ ι.C ι.s ∧ Row.Outlives Θ ι.r ι.s ∧ Row.Sub (Row.ofCaps ι.C) ι.r.asRow
-  | .scopeRun, ι => Row.Sub (Row.ofCaps ι.C) ι.r.asRow
+  | .scopeRun, ι | .useLease, ι => Row.Sub (Row.ofCaps ι.C) ι.r.asRow
   | .spawn, ι =>
     Outl Θ (fun a => ι.C a ∨ ι.t.reach a) ι.s ∧ Row.Outlives Θ ι.r ι.s ∧
       Row.Sub (Row.ofCaps ι.C) ι.r.asRow

@@ -193,6 +193,7 @@ runtime/interrupt_after_close
 runtime/interrupt_in_finalizer
 runtime/interrupt_skips
 runtime/lazy_abort_and_defect
+runtime/lease_cells
 runtime/leases
 runtime/use_leases
 runtime/owners

@@ -104,8 +104,11 @@ theorem Sig.ctorTy_shows (S : Sig) {K k ts T} (hK : S.ctor K = some (k, ts, T)) 
 theorem Const.shows_first (c : Const) (ι : CArg) (hc : c.arity = 2) :
     ∃ a t, c.ty ι = .arrow a .pure t Caps.none ∧ Caps.Sub a.reach t.reach := by
   cases c <;> simp [Const.arity] at hc <;>
-    refine ⟨_, _, rfl, ?_⟩ <;> intro x h <;>
-    simp_all [Ty.reach, Caps.none]
+    refine ⟨_, _, rfl, ?_⟩ <;> intro x h
+  case useLease =>
+    -- the callback's lease shows the value lent, under its `∀`
+    exact .inl (.inl (by simp only [Ty.reach]; exact .inr ((Ty.reach_up_up 1 ι.s x).mpr h)))
+  all_goals simp_all [Ty.reach, Caps.none]
 
 theorem Ty.tcon_hd (T : Name) (us : List Ty) : (Ty.tcon T us).hd = .adt T := by
   have : ∀ (us : List Ty) (f : Ty), f.hd = .adt T → (us.foldl .tapp f).hd = .adt T := by

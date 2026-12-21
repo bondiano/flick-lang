@@ -1,0 +1,76 @@
+// A callback's own region lends it a value: whatever it does with the
+// value, the value cannot leave the callback and outlive its release, and
+// a value a region bounds keeps its bound in generic code.
+module App.LeaseEscape exposing (..)
+
+import Ref
+import Resource exposing (Resource)
+import ScopedRef exposing (ScopedRef)
+
+keep : a -> a
+let keep x = x
+
+returned : ScopedRef s (Ref Int) ->{IO} Ref Int
+let returned r = ScopedRef.use r identity
+//                               ^^^^^^^^ FLICK-T007 found `Ref Int -> Ref Int`: the type variable `t` would escape the scope of its `forall`
+
+wrapped : ScopedRef s (Ref Int) ->{IO} Option (Ref Int)
+let wrapped r = ScopedRef.use r Some
+//                              ^^^^ FLICK-T007 found `Ref Int -> Option (Ref Int)`: the type variable `t` would escape the scope of its `forall`
+
+named : ScopedRef s (Ref Int) ->{IO} Ref Int
+let named r = ScopedRef.use r keep
+//                            ^^^^ FLICK-T007 the type variable `t` would escape the scope of its `forall`
+
+generic : ScopedRef s a ->{IO} a
+let generic r = ScopedRef.use r identity
+//                              ^^^^^^^^ FLICK-T007 found `a -> a`: the type variable `t` would escape the scope of its `forall`
+
+thunk : ScopedRef s (Ref Int) ->{IO} (Unit -> Ref Int)
+let thunk r = ScopedRef.use r (fun x -> fun () -> x)
+//                                      ^^^^^^^^^^^ FLICK-T007 found `Unit -> Ref Int`: the type variable `t` would escape the scope of its `forall`
+
+thunks : ScopedRef s (Ref Int) ->{IO} List (Unit -> Ref Int)
+let thunks r = ScopedRef.use r (fun x -> [fun () -> x])
+//                                       ^^^^^^^^^^^^^ FLICK-T007 found `List (Unit -> Ref Int)`: the type variable `t` would escape the scope of its `forall`
+
+reader : ScopedRef s (Ref Int) ->{IO} (Unit ->{IO} Int)
+let reader r = ScopedRef.use r (fun x -> fun () -> Ref.get x)
+//                                                 ^^^^^^^^^ FLICK-G002 this uses `t`, which the type of this function does not keep live
+
+bound : ScopedRef s (Ref Int) ->{IO} Ref Int
+let bound r =
+  use x <- ScopedRef.use r
+  x
+//^ FLICK-T007 found `Ref Int`: the type variable `t` would escape the scope of its `forall`
+
+type Handle (s : Region) = Handle Int
+
+unbounded : Handle s -> a^{s} -> a
+let unbounded _ x = x
+//                  ^ FLICK-G001 this value holds `s`, but the expected type `a` holds no captures
+
+// A part matched or projected out of lent data is a lease too.
+type Box = Box (Ref Int)
+
+type Buf (s : Region) = Buf (Handle s)
+
+paired : ScopedRef q (Ref Int, Int) ->{IO} Option (Ref Int)
+let paired r = ScopedRef.use r (fun p -> Some (match p with | (c, _) -> c))
+//                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T007 found `Option (Ref Int)`: the type variable `t` would escape the scope of its `forall`
+
+field : ScopedRef q { cell : Ref Int; n : Int } ->{IO} (Unit -> Ref Int)
+let field r = ScopedRef.use r (fun v -> fun () -> v.cell)
+//                                      ^^^^^^^^^^^^^^^^ FLICK-T007 found `Unit -> Ref Int`: the type variable `t` would escape the scope of its `forall`
+
+boxed : ScopedRef q Box ->{IO} List (Ref Int)
+let boxed r = ScopedRef.use r (fun b -> [match b with | Box c -> c])
+//                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T007 found `List (Ref Int)`: the type variable `t` would escape the scope of its `forall`
+
+buffered : ScopedRef q (Buf s) ->{IO} Handle s
+let buffered r = ScopedRef.use r (fun b -> match b with | Buf h -> h)
+//                                                                 ^ FLICK-T007 found `Handle s`: the type variable `t` would escape the scope of its `forall`
+
+resource : Resource q e (Ref Int, Int) ->{IO, State; e} Ref Int
+let resource r = Resource.use r (fun p -> match p with | (c, _) -> c)
+//                                                                 ^ FLICK-T007 found `Ref Int`: the type variable `t` would escape the scope of its `forall`

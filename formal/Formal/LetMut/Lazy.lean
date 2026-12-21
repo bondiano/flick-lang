@@ -135,7 +135,7 @@ theorem typ_out {Ψ Θ Γ o a ε φ} (ho : Typ S Ψ Θ Γ o (.ex (resT (.errors 
     (.acons (pat_one h.ctorOk h.resOk rfl (by simp [Ty.substT, instT])) (Typ.var_mono rfl)
       (.acons (pat_one h.ctorErr h.resErr rfl (by simp [Ty.substT, instT]))
         (.raise (Typ.var_mono rfl) hε) .anil))
-    (.inl (exh_ctors hall _))
+    (.inl (exh_ctors (S.lease_free _ _ _ _ h.ctorOk) hall _))
 
 theorem typ_attempt {Ψ Θ Γ e a r ε φ} (he : Typ S Ψ Θ Γ e (.ex a (.rt r ε.asRow)))
     (hr : (Stage.rt r Row.none).le φ) : Typ S Ψ Θ Γ (lzAttempt e) (.ex (resT (.errors ε) a) φ) :=

@@ -111,6 +111,10 @@ def vSig : Sig where
       (try rcases ht with rfl | rfl) <;> (try subst ht) <;>
       simp [Ty.reach, Caps.none] at ha <;>
       (try rcases ha with ha | ha) <;> (try subst ha) <;> exact ⟨0, by decide, rfl⟩
+  lease_free := by
+    intro K k ts T hK
+    unfold vCtor at hK
+    split at hK <;> cases hK <;> simp [Ty.leaseName]
   res := vRes
   res_closed := by
     intro K k ts T σ h hσ
