@@ -343,7 +343,7 @@ impl Checker<'_> {
                 ty: Box::new(ty.clone()),
                 captures: Box::new(row.clone()),
                 value: false,
-                elided: Elided::default(),
+                elided: Elided(true),
             };
             (row, qualified)
         };

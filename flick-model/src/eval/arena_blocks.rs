@@ -71,6 +71,7 @@ fn support(code: i64) -> String {
         1 => "the model has no allocator for WebAssembly linear memory".into(),
         2 => "the model has no allocator for internal RAM".into(),
         3 => "the model has no allocator for external RAM".into(),
+        4 => "the model has no allocator for read-only flash".into(),
         _ => "the model has no allocator for this location".into(),
     }
 }
@@ -186,7 +187,8 @@ impl Machine<'_> {
                 RegionOp::PoolMake
                 | RegionOp::PoolFree
                 | RegionOp::PoolAcquire
-                | RegionOp::PoolRelease,
+                | RegionOp::PoolRelease
+                | RegionOp::StaticArea,
                 args,
             ) => return self.pool_step(p, op, args),
             (op, args) => return Err(stuck(format!("{op:?} of {args:?}"))),

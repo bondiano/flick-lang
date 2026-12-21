@@ -11,7 +11,7 @@ pub const SLOT_BYTES: usize = 16;
 pub const BASE_ALIGNMENT: usize = 8;
 
 /// The width of each element code of `Arena.Element`: u8 u16 u32 i32 i64 f32 f64.
-const WIDTHS: [usize; 7] = [1, 2, 4, 4, 8, 4, 8];
+pub const WIDTHS: [usize; 7] = [1, 2, 4, 4, 8, 4, 8];
 
 /// Where a buffer's elements are in its block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

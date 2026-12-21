@@ -252,6 +252,25 @@ impl Checker<'_> {
         closure: Type,
         span: Span,
     ) -> Type {
+        // When `expected` already carried a qualifier around `stage`
+        // (`stage^q`), `close_over` wrapped the stage in that qualifier
+        // (`elided: false`); unify `stage` with the bare arrow so inner
+        // `forall` variables in `q` do not escape into `stage`.
+        if let Type::Captured {
+            ty,
+            captures,
+            value: false,
+            elided: super::Elided(false),
+        } = closure
+        {
+            let inner = self.take_unknown_stage(stage, *ty, span);
+            return Type::Captured {
+                ty: Box::new(inner),
+                captures,
+                value: false,
+                elided: super::Elided(false),
+            };
+        }
         let numeric = (self.store.resolve(stage).inference_meta_root())
             .is_some_and(|m| self.store.is_numeric(m));
         let Err(mismatch) = self.unify(stage, &closure) else {

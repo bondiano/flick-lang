@@ -83,6 +83,7 @@ const DOC_ONLY_TOP_LEVEL = new Set([
   "LICENSE",
   "PRODUCT.md",
   "README.md",
+  ".agents",
   ".cursor",
   ".impeccable",
   ".omx",

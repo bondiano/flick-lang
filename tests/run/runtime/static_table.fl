@@ -1,0 +1,41 @@
+// A static table is read-only data: its reads are pure and bounded by its
+// type, and it may name read-only flash where a target can place it.
+module App.Main exposing (main)
+
+import Arena
+import Buffer
+import Host
+import List
+import Platform
+import Static exposing (Table)
+
+four : Buffer.Size 4
+let four = Buffer.double (Buffer.double Buffer.one)
+
+squares : Table Buffer.Managed 4 Int
+let squares =
+  Static.table Arena.managed_memory { element = Arena.i32; align = 4; capacity = four } [0, 1, 4, 9]
+
+wide : Table Buffer.Managed 4 Int64
+let wide =
+  Static.table Arena.managed_memory { element = Arena.i64; align = 8; capacity = four } [
+    -1,
+    0,
+    1,
+    9007199254740993,
+  ]
+
+// the element at `i`, or -1 outside the table
+square : Int -> Int
+let square i =
+  match Buffer.fin four i with
+  | Some at -> Static.get squares at
+  | None -> -1
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (show (List.map square [0, 1, 2, 3, 4]))
+  Platform.stdout_line ("length " ++ show (Static.length squares))
+  match Buffer.fin four 3 with
+  | Some at -> Platform.stdout_line ("widest " ++ show (Static.get wide at))
+  | None -> ()

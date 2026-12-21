@@ -132,7 +132,14 @@ impl Checker<'_> {
             Type::Meta(meta) => meta.inference_type_root().is_some_and(|m| {
                 (self.store.meta_level(m)).is_some_and(|l| level.is_none_or(|level| l > level))
             }),
-            Type::Row(_) | Type::Captured { .. } | Type::Bounded { .. } => false,
+            Type::Row(_) => false,
+            Type::Captured { ty, captures, .. } | Type::Bounded { ty, captures } => {
+                let closed_empty_callable = self.is_callable(ty) && {
+                    let row = self.store.normalize(captures);
+                    row.entries.is_empty() && row.tails.is_empty()
+                };
+                !closed_empty_callable && self.waits_on_type(ty, level)
+            }
             _ => {
                 let mut found = false;
                 ty.for_each_child(&mut |t| found = found || self.waits_on_type(t, level));

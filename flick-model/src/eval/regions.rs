@@ -78,6 +78,10 @@ pub struct Lambda {
     pub(super) views: HashMap<usize, usize>,
     /// Pool identity to arena identity, likewise.
     pub(super) pools: HashMap<usize, usize>,
+    /// The region of the static areas, once the first is made.
+    pub(super) static_region: Option<usize>,
+    /// The value of each static reservation evaluated so far in this run.
+    pub(super) statics: HashMap<Path, Term>,
     /// Kept alive, so no new environment takes the address of one.
     pub ended: Vec<Rc<Env>>,
     /// Handlers that ended: a child that kept one uses it after its end.

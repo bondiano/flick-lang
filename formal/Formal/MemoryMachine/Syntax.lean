@@ -1,4 +1,4 @@
-import Formal.MemoryMachine.BufferPool
+import Formal.MemoryMachine.Static
 
 /-!
 # Full Memory IR Syntax and Rule Names (#979)

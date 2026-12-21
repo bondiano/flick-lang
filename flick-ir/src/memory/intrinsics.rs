@@ -219,6 +219,9 @@ pub enum ArenaIntrinsic {
     PoolAcquire,
     /// Returns a leased slot's buffer to its pool.
     PoolRelease,
+    /// Alignment times eight plus element code, elements, fill: a pool of one
+    /// slot in a block the execution's root owner holds until it ends.
+    StaticArea,
 }
 
 impl ArenaIntrinsic {
@@ -245,7 +248,7 @@ impl ArenaIntrinsic {
             | Self::PoolAcquire
             | Self::PoolRelease => 1,
             Self::MakeIn | Self::Place | Self::Read => 2,
-            Self::Write => 3,
+            Self::Write | Self::StaticArea => 3,
             Self::BufferIn | Self::PoolMake => 4,
         }
     }

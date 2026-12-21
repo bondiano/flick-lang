@@ -44,6 +44,7 @@ pub(super) fn foreign_intrinsic(value: &Foreign) -> Option<Intrinsic> {
         ("flick:rt", "bufferPoolAcquire", ForeignMode::Effect) => {
             Some(Intrinsic::Arena(Arena::PoolAcquire))
         }
+        ("flick:rt", "staticArea", ForeignMode::Pure) => Some(Intrinsic::Arena(Arena::StaticArea)),
         // the support answer, a capacity and an alignment are fixed, so pure
         (
             "flick:rt",

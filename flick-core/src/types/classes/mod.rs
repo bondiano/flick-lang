@@ -33,7 +33,8 @@ pub use coerce::{CoercedMethod, DictCoercion};
 pub use flick_ir::Dict;
 pub use matching::{Match, match_type};
 #[cfg(not(target_arch = "wasm32"))]
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 pub use via::{ViaDirection, ViaInstance, ViaMethod, ViaTransport};
 

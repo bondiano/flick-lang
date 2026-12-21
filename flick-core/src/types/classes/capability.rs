@@ -141,6 +141,10 @@ struct Walk {
     /// Inside a qualifier, which bounds what the functions and computations
     /// of the part capture.
     bounded: bool,
+    /// Whether an unsolved type meta is treated as holding in a reach walk:
+    /// `true` while waiting for inference, `false` before irreversibly closing
+    /// a qualifier against a bare type.
+    count_metas: bool,
 }
 
 impl Walk {
@@ -153,6 +157,7 @@ impl Walk {
             covering: None,
             reach: None,
             bounded: false,
+            count_metas: true,
         }
     }
 
@@ -172,15 +177,23 @@ impl Walk {
         }
     }
 
+    /// Like [`Self::reach`], but leaves unsolved type metas `Stuck` instead of
+    /// assuming they reach no owner-local storage.
+    fn reach_known(ty: &Type, bounded: bool) -> Self {
+        Self {
+            count_metas: false,
+            ..Self::reach(ty, bounded)
+        }
+    }
+
     /// Whether `t`, a variable or a type not inferred yet, holds in a reach
     /// walk: what it stands for is counted where it occurs, as long as only
     /// `Send` is asked of it.
     fn counted(&self, t: &Type) -> bool {
         self.class == Lang::Send
-            && self
-                .reach
-                .as_ref()
-                .is_some_and(|free| matches!(t, Type::Meta(_)) || free.contains(t))
+            && self.reach.as_ref().is_some_and(|free| {
+                (self.count_metas && matches!(t, Type::Meta(_))) || free.contains(t)
+            })
     }
 
     /// A part that fails as a whole, `shown`: `what` says why, after its

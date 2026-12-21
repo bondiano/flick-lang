@@ -71,6 +71,16 @@ impl Checker<'_> {
         )
     }
 
+    /// Whether a value of `ty` is already known to reach no storage that only
+    /// its owner may use (`Verdict::Holds`, not waiting on an unsolved meta).
+    pub(in crate::types) fn reach_definitely_holds(&self, ty: &Type, bounded: bool) -> bool {
+        let ty = self.zonk(ty);
+        matches!(
+            self.capability(&ty, &[], &mut Walk::reach_known(&ty, bounded), 0),
+            Verdict::Holds
+        )
+    }
+
     /// Whether `ty` is `Send` when only the variables in `counted` stand for
     /// what they hold where they occur.
     pub(in crate::types) fn sends_counting(&self, ty: &Type, counted: Vec<Type>) -> bool {

@@ -427,7 +427,7 @@ fn mutable_actual_transformer_payload_bounds_remain_invariant() {
 let narrow cell = cell
 "
             ),
-            &[codes::T008],
+            &[codes::T003, codes::T008],
         );
     }
 }

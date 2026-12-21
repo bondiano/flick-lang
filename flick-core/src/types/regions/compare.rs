@@ -59,8 +59,8 @@ impl Checker<'_> {
     /// becomes that one.
     fn unify_bare_qualifier(&mut self, ty: &Type, captures: &Type) -> Unified {
         // a variable stands for what it is instantiated with, and a type
-        // that reaches no such storage holds none
-        if self.reach_holds(ty, false) {
+        // known to reach no such storage holds none
+        if self.reach_definitely_holds(ty, false) {
             return self.unify_qualifiers(captures, &Type::empty_row());
         }
         let row = self.store.normalize(&self.expanded(captures));

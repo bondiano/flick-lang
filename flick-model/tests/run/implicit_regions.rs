@@ -450,6 +450,7 @@ fn errors_of(decls: &Decls, path: &Path, term: Term) -> Vec<String> {
     let one = Program {
         globals: [(path.clone(), term)].into(),
         derived: HashSet::new(),
+        statics: HashSet::new(),
     };
     let module: HashSet<Name> = [path.module.clone()].into();
     check_program(&one, decls, &module)

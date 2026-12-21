@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: "3b6e68eeda76dea7"
+source_hash: "8f0356efc33eba72"
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -521,6 +521,77 @@ let reuse () = scope {
 
 Пулы работают на VM, в JavaScript и Go. Прямой Wasm отклоняет их с
 `FLICK-P012` при сборке, как и арены.
+
+### Статические области и таблицы
+
+`Static` резервирует память до запуска программы. У каждого экземпляра
+программы она своя: у процесса Go, у среды выполнения JavaScript, у сессии
+VM. Экземпляр заполняет все области и таблицы до `main` и снова при сбросе,
+и ни одна из них его не переживает.
+
+- `Static.area : Arena.Location m -> Arena.Layout a n -> a -> Static.Area m n a`
+  резервирует `n` элементов раскладки, каждый равен значению заполнения.
+- `Static.table : Arena.Location m -> Arena.Layout a n -> List a -> Static.Table m n a`
+  хранит данные только для чтения: ровно `n` значений.
+- `Static.claim : Static.Area m n a ->{State, Scope t} Result Static.Claimed (BufferPool.Lease t m n a)`
+  отдаёт область в аренду области `t`, не дожидаясь. Пока её держит другая
+  аренда, сразу возвращает `Claimed`, поэтому повторный захват изнутри
+  держателя не может ждать сам себя.
+- `Static.get : Static.Table m n a -> Buffer.Fin n -> a` и `Static.length`
+  чистые.
+
+`area` и `table` могут быть только всем телом `let` верхнего уровня без
+параметров (`FLICK-T138`), и компилятор должен знать всё, что они
+резервируют. Расположение — свидетель из `Arena`. Раскладка — запись,
+написанная на месте, со свидетелем элемента из `Arena` и выравниванием,
+которое является степенью двойки не меньше элемента. Тип значения
+фиксирует `n`. Заполнение области — константное число, а таблица
+перечисляет ровно `n` константных чисел.
+
+Область — это пул буферов из одного слота, которым не владеет ни одна
+область видимости, и её аренда — это `BufferPool.Lease` из предыдущего
+раздела: она возвращается ровно один раз, `BufferPool.borrow` одалживает её
+элементы, а область видимости, которая её захватила, возвращает её, если
+закрывается, не вернув. То, что пишет держатель, остаётся в области для
+следующего. Область доступна для записи, поэтому не может лежать во
+флеш-памяти только для чтения. Таблица может указать
+`Arena.read_only_flash` для цели, которая размещает там данные только для
+чтения; все нынешние цели отклоняют это расположение с `FLICK-T133`.
+
+Образ VM не сохраняет области: сохранение `.fvm` отклоняет аренду или
+дескриптор области с его путём, а таблицу сохраняет как данные образа.
+Дескриптор из прежней сессии даёт проверяемую ошибку, потому что арены у
+каждой сессии свои.
+
+```flick
+# import Arena
+# import Buffer
+# import BufferPool
+# import Static exposing (Area, Table)
+#
+three : Buffer.Size 3
+let three = Buffer.next (Buffer.next Buffer.one)
+
+scratch : Area Buffer.Managed 3 UInt8
+let scratch = Static.area Arena.managed_memory { element = Arena.u8; align = 1; capacity = three } 0
+
+primes : Table Buffer.Managed 3 Int
+let primes = Static.table Arena.managed_memory { element = Arena.i32; align = 4; capacity = three } [2, 3, 5]
+
+stamp : Unit ->{State} String
+let stamp () = scope {
+  match Static.claim scratch with
+  | Ok lease ->
+    BufferPool.borrow lease (BufferPool.fill 9 _)
+    let elements = BufferPool.borrow lease (BufferPool.copy_out _)
+    BufferPool.release lease
+    show elements ++ ", " ++ show (Static.length primes) ++ " primes"
+  | Err _ -> "claimed"
+}
+```
+
+Области и таблицы работают на VM, в JavaScript и Go. Прямой Wasm
+отклоняет область с `FLICK-P012` при сборке, как и пулы.
 
 ## Изменяемые ячейки, циклы и повторное использование на месте
 

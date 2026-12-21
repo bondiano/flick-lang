@@ -73,6 +73,22 @@ model theorems in `Formal/Axioms/MemoryModel.lean`; imported by
 #guard_msgs in
 #print axioms Flick.MemoryMachine.State.reclaimLeases_holder
 
+/-- info: 'Flick.MemoryMachine.ArenaBlock.staticBlock_some' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.staticBlock_some
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.staticFilled_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.staticFilled_exact
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.staticFilled_read' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.staticFilled_read
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.static_claim_once' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.static_claim_once
+
 /-- info: 'Flick.MemoryMachine.write_after_close' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Flick.MemoryMachine.write_after_close

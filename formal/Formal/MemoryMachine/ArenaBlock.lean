@@ -36,6 +36,7 @@ inductive ArenaOp where
   | poolFree
   | poolAcquire
   | poolRelease
+  | staticArea
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- The bytes each request charges for its slot record. -/
