@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use flick_core::ir::memory::{CellLayout, CodeId};
+use flick_vm_heap::HeapWords;
 
 #[cfg(debug_assertions)]
 use crate::heap::ObjectId;
@@ -115,7 +116,7 @@ pub struct FlatArenaView {
 
 pub struct FlatHeap {
     pub(crate) identity: u64,
-    pub(crate) words: Vec<u64>,
+    pub(crate) words: HeapWords,
     exact_free: [Vec<u32>; EXACT_FREE_MAX_WORDS - 1],
     large_free: [Vec<u32>; LARGE_BUCKETS.len()],
     unbounded_free: Vec<(u32, u16)>,
@@ -159,7 +160,7 @@ impl FlatHeap {
         let identity = NEXT_FLAT_HEAP_ID.fetch_add(1, Ordering::Relaxed);
         Self {
             identity,
-            words: vec![0], // word 0 reserved as null
+            words: HeapWords::from_vec(vec![0]), // word 0 reserved as null
             exact_free: from_fn(|_| Vec::new()),
             large_free: from_fn(|_| Vec::new()),
             unbounded_free: Vec::new(),

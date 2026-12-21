@@ -16,6 +16,7 @@ native-host = ["flick-vm-stdlib/native-host", "flick-vm-kernel/native-host"]
 record-shapes = ["flick-vm-core/record-shapes", "flick-vm-stdlib/record-shapes", "flick-vm-kernel/record-shapes"]
 wasm-region-emit = ["dep:wasm-encoder"]
 native-regions = [
+    "flick-vm-core/pinned-heap",
     "wasm-region-emit",
     "dep:wasmparser",
     "dep:wasmtime",

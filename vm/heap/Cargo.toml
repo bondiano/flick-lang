@@ -1,0 +1,37 @@
+[package]
+name = "flick-vm-heap"
+description = "The Flick VM heap's word buffer, pinnable at a fixed address for native code"
+version = "0.4.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# `unsafe` is denied crate-wide and allowed only in `src/reserve.rs`, the
+# audited boundary that reserves and commits address space.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+absolute_paths = "warn"
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+module_name_repetitions = "allow"
+assert_is_empty = "allow"
+
+[features]
+default = ["pinned"]
+pinned = ["dep:rustix", "dep:windows-sys"]
+
+[target.'cfg(all(unix, target_pointer_width = "64"))'.dependencies]
+rustix = { version = "1.1.6", features = ["mm"], optional = true }
+
+[target.'cfg(all(windows, target_pointer_width = "64"))'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"], optional = true }
