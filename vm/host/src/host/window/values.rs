@@ -62,6 +62,21 @@ pub(super) fn color(heap: &Heap, value: &Value) -> Result<wgpu::Color, Failure> 
     })
 }
 
+pub(super) fn texture_format_tag(format: wgpu::TextureFormat) -> Result<&'static str, Failure> {
+    match format {
+        wgpu::TextureFormat::Rgba8Unorm => Ok("Vm.Graphics.Core.TextureFormat.Rgba8Unorm"),
+        wgpu::TextureFormat::Rgba8UnormSrgb => Ok("Vm.Graphics.Core.TextureFormat.Rgba8UnormSrgb"),
+        wgpu::TextureFormat::Bgra8Unorm => Ok("Vm.Graphics.Core.TextureFormat.Bgra8Unorm"),
+        wgpu::TextureFormat::Bgra8UnormSrgb => Ok("Vm.Graphics.Core.TextureFormat.Bgra8UnormSrgb"),
+        wgpu::TextureFormat::R8Unorm => Ok("Vm.Graphics.Core.TextureFormat.R8Unorm"),
+        wgpu::TextureFormat::Depth24Plus => Ok("Vm.Graphics.Core.TextureFormat.Depth24Plus"),
+        other => Err(Failure::new(
+            "Unsupported",
+            format!("unsupported window surface format {other:?}"),
+        )),
+    }
+}
+
 pub(super) fn event(heap: &mut Heap, event: Option<Event>) -> Result<Value, Error> {
     let Some(event) = event else {
         return opt_none(heap);
@@ -139,5 +154,23 @@ mod tests {
             heap.drop_value(bad).expect("drop");
         }
         heap.finish().expect("leak");
+    }
+
+    #[test]
+    fn surface_texture_format_maps_supported_formats_and_rejects_unsupported() {
+        assert_eq!(
+            texture_format_tag(wgpu::TextureFormat::Bgra8UnormSrgb).expect("bgra8 srgb"),
+            "Vm.Graphics.Core.TextureFormat.Bgra8UnormSrgb"
+        );
+        assert_eq!(
+            texture_format_tag(wgpu::TextureFormat::Rgba8Unorm).expect("rgba8"),
+            "Vm.Graphics.Core.TextureFormat.Rgba8Unorm"
+        );
+        assert_eq!(
+            texture_format_tag(wgpu::TextureFormat::Rgb10a2Unorm)
+                .expect_err("hdr unsupported")
+                .reason,
+            "Unsupported"
+        );
     }
 }

@@ -353,10 +353,11 @@ k ≥ k          k ≥ ϱ, ϱ ≥ ϱ' ⇒ k ≥ ϱ'          Outlives C ϱ ∈ �
 s₁ ≥ s₂,  if scope s₂ is lexically inside scope s₁
 k ≥ s,    if s is bound by a scope in the declaration body, and k is a region of the signature or a type variable
 
-Θ ⊢ Outlives C ϱ   ⇔   ∀k ∈ C. Θ ⊢ k ≥ ϱ, and each variable c in C is covered by a fact Outlives c ϱ ∈ Θ
+Θ ⊢ Outlives C ϱ   ⇔   ∀k ∈ C. Θ ⊢ k ≥ ϱ, and each variable c in C is covered by a fact Outlives c ϱ ∈ Θ,
+                       or c is a capture variable of the declaration's signature and ϱ is bound by a scope in the declaration body
 ```
 
-The second rule is sound because signature regions and the captures of substituted values come from the caller: they are live for the whole call, while a `scope` inside the body closes earlier.
+The second rule, and its case of a capture variable, are sound because signature regions and the captures of substituted values come from the caller: they are live for the whole call, while a `scope` inside the body closes earlier. A capture variable of a local signature in the body gets no such case: its function may be called inside a `scope` nested in `ϱ`, with captures of that `scope`, which closes before `ϱ` (model: `check/regions/solve.rs` `outlives`; `Vm.Graphics.read_buffer` registers a task over its parameter's captures with the owner of a `scope` of its body).
 
 ```text
 Γ ⊢ Outlives (C ∪ ⌈a⌉) ϱ    Γ ⊢ o : Owner ϱ    Γ ⊢ f : (Failure e →R⟨{Scope ϱ} + r;none⟩ Unit)^C    Γ ⊢ t : (Eff ({Scope ϱ} + r) e a)^C

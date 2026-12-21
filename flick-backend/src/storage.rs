@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::{BuildRequest, Diagnostic, ModuleRole, Severity, Span};
 use flick_ir::{
-    ARENA_MODULE, Module, ModuleView, Program, ProgramView, STORAGE_CAPABILITY_VERSION,
-    Span as Site,
+    ARENA_MODULE, ModuleView, Program, ProgramView, STORAGE_CAPABILITY_VERSION, Span as Site,
 };
 
 fn roots<'a>(
@@ -33,16 +32,6 @@ fn roots<'a>(
         )
 }
 
-fn reached<'a>(request: &BuildRequest, program: &'a Program) -> Vec<&'a Module> {
-    let modules: Vec<_> = program.modules.iter().collect();
-    let used = Program::reached_from(&modules, roots(request, &program.lang));
-    modules
-        .into_iter()
-        .zip(used)
-        .filter_map(|(module, live)| live.then_some(module))
-        .collect()
-}
-
 fn reached_views<'a>(
     request: &BuildRequest,
     program: &'a ProgramView<'a>,
@@ -50,8 +39,40 @@ fn reached_views<'a>(
     program.reached_views(roots(request, &program.lang))
 }
 
+fn own_modules(request: &BuildRequest) -> impl Iterator<Item = &str> {
+    (request.modules.iter())
+        .filter(|m| m.role == ModuleRole::Own)
+        .map(|m| m.name.as_str())
+}
+
+/// The items the request starts from: the lang items, and the entries,
+/// exports, test roots and root handlers it names.
+fn item_roots<'a>(
+    request: &'a BuildRequest,
+    lang: &'a [flick_ir::LangItem],
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let symbol = |s: &'a crate::Symbol| (s.module.as_str(), s.name.as_str());
+    (lang.iter().map(|l| (l.module.as_str(), l.name.as_str())))
+        .chain(request.entries.iter().map(move |e| symbol(&e.symbol)))
+        .chain(request.exports.iter().map(move |e| symbol(&e.symbol)))
+        .chain(request.test_roots.iter().map(symbol))
+        .chain(
+            (request.root_handlers.iter())
+                .flat_map(move |root| [symbol(&root.handler), symbol(&root.service)]),
+        )
+}
+
+/// The items of `program` the request runs, module by module, as
+/// [`Program::reached_items_from`] gives them.
+fn reached_items(request: &BuildRequest, program: &Program) -> Vec<Vec<bool>> {
+    let modules: Vec<_> = program.modules.iter().collect();
+    let roots = item_roots(request, &program.lang);
+    Program::reached_items_from(&modules, own_modules(request), roots)
+}
+
 /// Like `Program::storage_requirements`, including the explicit entry points
-/// and service handlers of this backend request. Keep the first use site.
+/// and service handlers of this backend request: only the items the request
+/// runs count. Keep the first use site.
 pub fn storage_requirements(
     request: &BuildRequest,
     program: &Program,
@@ -66,12 +87,15 @@ pub fn storage_requirements_view(
     program: &ProgramView<'_>,
 ) -> BTreeMap<&'static str, Site> {
     let mut requirements = BTreeMap::new();
-    for view in reached_views(request, program) {
-        view.module.each_storage_requirement(|name, site| {
-            requirements
-                .entry(name)
-                .or_insert_with(|| view.files.map_span(site));
-        });
+    let roots = item_roots(request, &program.lang);
+    let reached = program.reached_items_from(own_modules(request), roots);
+    for (view, items) in program.modules.iter().zip(reached) {
+        view.module
+            .each_storage_requirement_in(&items, |name, site| {
+                requirements
+                    .entry(name)
+                    .or_insert_with(|| view.files.map_span(site));
+            });
     }
     requirements
 }
@@ -141,14 +165,14 @@ pub fn check_storage(
     program: &Program,
     supported: &[&str],
 ) -> Result<(), Vec<Diagnostic>> {
-    for module in reached(request, program) {
+    for (module, items) in program.modules.iter().zip(reached_items(request, program)) {
         let mut missing = None;
-        module.each_storage_requirement(|name, span| {
+        module.each_storage_requirement_in(&items, |name, span| {
             if !declared(request, name) || !supported.contains(&name) {
                 missing.get_or_insert((name, span));
             }
         });
-        module.each_unsupported_private_storage(|name, span| {
+        module.each_unsupported_private_storage_in(&items, |name, span| {
             missing.get_or_insert((name, span));
         });
         if let Some((name, span)) = missing {

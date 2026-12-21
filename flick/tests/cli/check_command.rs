@@ -611,3 +611,30 @@ let count allowed xs = List.length (List.filter (List.contains _ allowed) xs) + 
         String::from_utf8_lossy(&recheck.stderr)
     );
 }
+
+#[test]
+fn invalid_utf8_file_reports_s001_without_panicking() {
+    let dir = common::project(
+        "check_invalid_utf8_s001",
+        &[(
+            "flick.toml",
+            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+        )],
+    );
+    fs::create_dir_all(dir.join("src")).expect("src dir");
+    fs::write(dir.join("src/Bad.fl"), b"\xc3").expect("write invalid UTF-8");
+
+    let human = common::flick_in(&dir, &["check", "--color", "never"]);
+    assert_eq!(human.status.code(), Some(1), "{human:?}");
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(stderr.contains("FLICK-S001"), "{stderr}");
+
+    let json = common::flick_in(&dir, &["check", "--diagnostics", "json"]);
+    assert_eq!(json.status.code(), Some(1), "{json:?}");
+    let json_err = String::from_utf8_lossy(&json.stderr);
+    assert!(
+        json_err.contains("\"code\":\"FLICK-S001\"")
+            && json_err.contains("\"range\":{\"start\":0,\"end\":3}"),
+        "{json_err}"
+    );
+}

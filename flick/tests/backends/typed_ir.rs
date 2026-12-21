@@ -1,7 +1,8 @@
 //! A fixture backend component reads full IR 0.15.0 types (#741):
 //! constructor field types (`Shape`, parameterized `Tree a`, record-over
 //! constructor, GADT existentials/constraints), every binder of a polymorphic
-//! function, and instantiation type arguments of `List.map` and GADT calls.
+//! function, and instantiation type arguments of `List.map` (dispatched to
+//! its `@pure_impl` helper `map_pure` for a pure function) and GADT calls.
 
 use std::fs;
 use std::path::Path;
@@ -99,7 +100,7 @@ fn fixture_backend_reads_full_ir_types_in_debug_and_release() {
         let report_text = fs::read_to_string(root.join("dist/typed-ir-report.json"))
             .expect("typed-ir-report.json");
         let report: Value = serde_json::from_str(&report_text).expect("valid json");
-        assert_eq!(report["ir_version"], "0.32.0");
+        assert_eq!(report["ir_version"], "0.33.0");
         let is_release = profile == "release";
         assert_eq!(report["profile"], profile);
         assert_eq!(report["optimized"], is_release);
@@ -149,7 +150,8 @@ fn fixture_backend_reads_full_ir_types_in_debug_and_release() {
         assert_eq!(show_box["constraints"][0]["class"], "Show");
         assert_eq!(strings(&show_box["fields"]), vec!["b"]);
 
-        // Polymorphic function binders (`param`, `let`, pattern var, `let mut`) + `List.map`
+        // Polymorphic function binders (`param`, `let`, pattern var, `let mut`) + `List.map`,
+        // which a pure `f` dispatches to `List.map_pure` with the same instantiation
         let poly = &module["values"]["poly"];
         assert_eq!(strings(&poly["type_params"]), vec!["a", "b"]);
         assert_eq!(
@@ -194,13 +196,15 @@ fn fixture_backend_reads_full_ir_types_in_debug_and_release() {
                 .iter()
                 .any(|g| {
                     g["module"] == "List"
-                        && g["name"] == "map"
+                        && g["name"] == "map_pure"
+                        && g["ty"] == "(a -> b) -> Prelude.List a -> Prelude.List b"
                         && strings(&g["type_args"]) == vec!["a", "b"]
                 }),
-            "{profile}: missing polymorphic List.map type_args in {poly}"
+            "{profile}: missing polymorphic List.map_pure type_args in {poly}"
         );
 
-        // Concrete calls: `List.map` and GADT constructors (`Apply`, `ShowBox`)
+        // Concrete calls: `List.map show` (dispatched to `map_pure`) and GADT
+        // constructors (`Apply`, `ShowBox`)
         let use_all = &module["values"]["use_all"];
         assert!(
             use_all["globals"]
@@ -209,10 +213,10 @@ fn fixture_backend_reads_full_ir_types_in_debug_and_release() {
                 .iter()
                 .any(|g| {
                     g["module"] == "List"
-                        && g["name"] == "map"
+                        && g["name"] == "map_pure"
                         && strings(&g["type_args"]) == vec!["Prelude.Int", "Prelude.String"]
                 }),
-            "{profile}: missing concrete List.map type_args in {use_all}"
+            "{profile}: missing concrete List.map_pure type_args in {use_all}"
         );
         assert!(
             use_all["con_uses"]

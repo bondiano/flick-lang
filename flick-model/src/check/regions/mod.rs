@@ -65,6 +65,9 @@ pub(super) struct Regions {
     /// The regions a higher-rank parameter's `∀` binds: a value one bounds
     /// is a lease, which cannot leave the callback whatever its type.
     pub(super) leases: HashSet<Var>,
+    /// The capture variables of the declaration's own signature, which its
+    /// caller keeps live for the whole call (§2.4).
+    pub(super) signature: HashSet<Var>,
     /// The errors of each step under a `scope`, with the `scope`s open.
     raised: Vec<(Row, Vec<Name>)>,
     /// `Outlives C ϱ` an instance needs, with the facts `Θ` in force there.

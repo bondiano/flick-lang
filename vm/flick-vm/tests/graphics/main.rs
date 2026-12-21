@@ -3,6 +3,10 @@
 
 #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
 mod live;
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+mod live_pipelines;
+mod pipelines;
+mod pipelines_errors;
 mod resources;
 mod sim;
 
@@ -205,6 +209,9 @@ impl Trace {
                 return Ok(Value::Unit);
             }
             H::WindowOpen => heap.construct("$vm_window", vec![Value::Int64(2)])?,
+            H::WindowSurfaceFormat => {
+                heap.construct("Vm.Graphics.Core.TextureFormat.Bgra8UnormSrgb", vec![])?
+            }
             H::WindowAcquire => heap.construct("$vm_frame", vec![Value::Int64(3)])?,
             H::GraphicsClear => {
                 let rgba = ["r", "g", "b", "a"].map(|field| {

@@ -60,21 +60,116 @@ impl TextureEntry {
 
 #[derive(Debug)]
 pub(super) struct TextureViewEntry {
-    #[expect(
-        dead_code,
-        reason = "texture view retained for upcoming render pass binding"
-    )]
     pub(super) view: wgpu::TextureView,
     pub(super) texture_id: i64,
+    pub(super) format: FormatSpec,
+    pub(super) usage: wgpu::TextureUsages,
 }
 
 #[derive(Debug)]
 pub(super) struct SamplerEntry {
+    pub(super) sampler: wgpu::Sampler,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BindingKind {
+    UniformBuffer,
+    Texture2D,
+    Sampler,
+}
+
+impl BindingKind {
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::UniformBuffer => "UniformBuffer",
+            Self::Texture2D => "Texture2D",
+            Self::Sampler => "SamplerBinding",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct ShaderModuleEntry {
+    pub(super) module: wgpu::ShaderModule,
+}
+
+#[derive(Debug)]
+pub(super) struct BindGroupLayoutEntry {
+    pub(super) layout: wgpu::BindGroupLayout,
+    pub(super) slots: BTreeMap<u32, BindingKind>,
+}
+
+#[derive(Debug)]
+pub(super) struct PipelineLayoutEntry {
+    pub(super) layout: wgpu::PipelineLayout,
     #[expect(
         dead_code,
-        reason = "sampler retained for upcoming render pass binding"
+        reason = "retains referenced wgpu bind group layout handles through pipeline use"
     )]
-    pub(super) sampler: wgpu::Sampler,
+    pub(super) retained_layouts: Vec<wgpu::BindGroupLayout>,
+}
+
+#[derive(Debug)]
+pub(super) enum RetainedBinding {
+    Buffer(
+        #[expect(
+            dead_code,
+            reason = "retains bound wgpu buffer handle through bind group use"
+        )]
+        wgpu::Buffer,
+    ),
+    TextureView(
+        #[expect(
+            dead_code,
+            reason = "retains bound wgpu texture view handle through bind group use"
+        )]
+        wgpu::TextureView,
+    ),
+    Sampler(
+        #[expect(
+            dead_code,
+            reason = "retains bound wgpu sampler handle through bind group use"
+        )]
+        wgpu::Sampler,
+    ),
+}
+
+#[derive(Debug)]
+pub(super) struct BindGroupEntry {
+    #[expect(
+        dead_code,
+        reason = "bind group retained for upcoming render pass execution"
+    )]
+    pub(super) bind_group: wgpu::BindGroup,
+    #[expect(
+        dead_code,
+        reason = "retains referenced wgpu bind group layout handle through bind group use"
+    )]
+    pub(super) retained_layout: wgpu::BindGroupLayout,
+    #[expect(
+        dead_code,
+        reason = "retains referenced wgpu resource handles through bind group use"
+    )]
+    pub(super) retained_resources: Vec<RetainedBinding>,
+}
+
+#[derive(Debug)]
+pub(super) struct RenderPipelineEntry {
+    #[expect(
+        dead_code,
+        reason = "render pipeline retained for upcoming render pass execution"
+    )]
+    pub(super) pipeline: wgpu::RenderPipeline,
+    #[expect(
+        dead_code,
+        reason = "retains referenced wgpu pipeline layout handle through pipeline use"
+    )]
+    pub(super) retained_layout: Option<wgpu::PipelineLayout>,
+    #[expect(
+        dead_code,
+        reason = "retains referenced wgpu shader module handles through pipeline use"
+    )]
+    pub(super) retained_shaders: Vec<wgpu::ShaderModule>,
 }
 
 #[derive(Debug)]
@@ -123,6 +218,11 @@ pub(super) struct DeviceResources {
     pub(super) textures: BTreeMap<i64, TextureEntry>,
     pub(super) texture_views: BTreeMap<i64, TextureViewEntry>,
     pub(super) samplers: BTreeMap<i64, SamplerEntry>,
+    pub(super) shader_modules: BTreeMap<i64, ShaderModuleEntry>,
+    pub(super) bind_group_layouts: BTreeMap<i64, BindGroupLayoutEntry>,
+    pub(super) pipeline_layouts: BTreeMap<i64, PipelineLayoutEntry>,
+    pub(super) bind_groups: BTreeMap<i64, BindGroupEntry>,
+    pub(super) render_pipelines: BTreeMap<i64, RenderPipelineEntry>,
     pub(super) readbacks: BTreeMap<i64, ReadbackEntry>,
     persistent_bytes: u64,
     staging_bytes: u64,
@@ -138,6 +238,11 @@ impl DeviceResources {
             + self.textures.len()
             + self.texture_views.len()
             + self.samplers.len()
+            + self.shader_modules.len()
+            + self.bind_group_layouts.len()
+            + self.pipeline_layouts.len()
+            + self.bind_groups.len()
+            + self.render_pipelines.len()
             + self.readbacks.len();
         #[cfg(test)]
         let count = count + self.test_persistent_handles + self.test_staging_handles;
@@ -171,6 +276,41 @@ impl DeviceResources {
                 format!("gpu-sampler#{id}"),
                 "Vm.Graphics.Sampler".to_owned(),
                 "a live GPU sampler cannot be serialized".to_owned(),
+            ));
+        }
+        for id in self.shader_modules.keys() {
+            out.push((
+                format!("gpu-shader#{id}"),
+                "Vm.Graphics.ShaderModule".to_owned(),
+                "a live GPU shader module cannot be serialized".to_owned(),
+            ));
+        }
+        for id in self.bind_group_layouts.keys() {
+            out.push((
+                format!("gpu-bind-group-layout#{id}"),
+                "Vm.Graphics.BindGroupLayout".to_owned(),
+                "a live GPU bind group layout cannot be serialized".to_owned(),
+            ));
+        }
+        for id in self.pipeline_layouts.keys() {
+            out.push((
+                format!("gpu-pipeline-layout#{id}"),
+                "Vm.Graphics.PipelineLayout".to_owned(),
+                "a live GPU pipeline layout cannot be serialized".to_owned(),
+            ));
+        }
+        for id in self.bind_groups.keys() {
+            out.push((
+                format!("gpu-bind-group#{id}"),
+                "Vm.Graphics.BindGroup".to_owned(),
+                "a live GPU bind group cannot be serialized".to_owned(),
+            ));
+        }
+        for id in self.render_pipelines.keys() {
+            out.push((
+                format!("gpu-render-pipeline#{id}"),
+                "Vm.Graphics.RenderPipeline".to_owned(),
+                "a live GPU render pipeline cannot be serialized".to_owned(),
             ));
         }
         for id in self.readbacks.keys() {
@@ -251,6 +391,46 @@ impl DeviceResources {
         self.samplers.remove(&id);
     }
 
+    pub(super) fn insert_shader_module(&mut self, id: i64, entry: ShaderModuleEntry) {
+        self.shader_modules.insert(id, entry);
+    }
+
+    pub(super) fn remove_shader_module(&mut self, id: i64) {
+        self.shader_modules.remove(&id);
+    }
+
+    pub(super) fn insert_bind_group_layout(&mut self, id: i64, entry: BindGroupLayoutEntry) {
+        self.bind_group_layouts.insert(id, entry);
+    }
+
+    pub(super) fn remove_bind_group_layout(&mut self, id: i64) {
+        self.bind_group_layouts.remove(&id);
+    }
+
+    pub(super) fn insert_pipeline_layout(&mut self, id: i64, entry: PipelineLayoutEntry) {
+        self.pipeline_layouts.insert(id, entry);
+    }
+
+    pub(super) fn remove_pipeline_layout(&mut self, id: i64) {
+        self.pipeline_layouts.remove(&id);
+    }
+
+    pub(super) fn insert_bind_group(&mut self, id: i64, entry: BindGroupEntry) {
+        self.bind_groups.insert(id, entry);
+    }
+
+    pub(super) fn remove_bind_group(&mut self, id: i64) {
+        self.bind_groups.remove(&id);
+    }
+
+    pub(super) fn insert_render_pipeline(&mut self, id: i64, entry: RenderPipelineEntry) {
+        self.render_pipelines.insert(id, entry);
+    }
+
+    pub(super) fn remove_render_pipeline(&mut self, id: i64) {
+        self.render_pipelines.remove(&id);
+    }
+
     pub(super) fn insert_readback(&mut self, id: i64, entry: ReadbackEntry) {
         self.staging_bytes = self.staging_bytes.saturating_add(entry.staging_bytes());
         self.readbacks.insert(id, entry);
@@ -284,6 +464,11 @@ impl DeviceResources {
         for (_, entry) in readbacks {
             self.release_readback_entry(entry);
         }
+        self.render_pipelines.clear();
+        self.bind_groups.clear();
+        self.pipeline_layouts.clear();
+        self.bind_group_layouts.clear();
+        self.shader_modules.clear();
         self.texture_views.clear();
         self.samplers.clear();
         self.textures.clear();
