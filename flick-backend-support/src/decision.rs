@@ -321,6 +321,9 @@ impl<'p> Builder<'p> {
                 }
             }
         }
+        if chosen.is_empty() {
+            return None;
+        }
         let mut cases: Vec<(Vec<Test<'p>>, NodeId)> = Vec::new();
         let mut leaves: HashMap<usize, usize> = HashMap::new();
         for (index, &case) in chosen.iter().enumerate() {
@@ -414,6 +417,8 @@ impl<'p> Builder<'p> {
                             continue;
                         }
                         Pat::Lit(Lit::Unit) => {}
+                        Pat::Record(fields) if fields.is_empty() => {}
+                        Pat::Tuple(items) if items.is_empty() => {}
                         // the value of the constructor is its field
                         Pat::Con(c, args) if c.rep == Rep::Unboxed => {
                             row.pats[col] = args.first().unwrap_or(&WILD);
