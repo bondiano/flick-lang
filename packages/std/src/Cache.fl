@@ -5,21 +5,26 @@ module Cache exposing (..)
 
 import Duration
 
+// Shared by its callers: its lookup and TTL callbacks capture no owner-local
+// storage (`^{}`), and cached keys, values and failed errors may be read from
+// any fiber, so all three must be `Share`.
+@capability Share when Share k, Share a, Share e
 /// A cache from keys of `k` to values of `a`, whose lookup fails with `e`.
 type Cache k (e : ErrorRow) a
 
 /// A cache whose `lookup` runs with the services of the call that made
-/// it; entries live for `timeToLive` (`None`: until evicted).
+/// it; entries live for `timeToLive` (`None`: until evicted). `lookup` may
+/// not capture storage only its owner may use, since the cache keeps it.
 make :
-  { lookup : k ->{r; e} a; capacity : Int; timeToLive : Option Duration.Duration } ->{Alloc | r}
+  { lookup : (k ->{r; e} a)^{}; capacity : Int; timeToLive : Option Duration.Duration } ->{Alloc | r}
   Cache k e a
 foreign effect make from "flick:Cache" "flickMake"
 
 /// `make`, the time to live of each entry computed from how its lookup
 /// ended and its key.
 make_with :
-  (k ->{r; e} a) ->
-  { capacity : Int; timeToLive : Option (Exit e a -> k -> Duration.Duration) } ->{Alloc | r}
+  (k ->{r; e} a)^{} ->
+  { capacity : Int; timeToLive : (Option (Exit e a -> k -> Duration.Duration))^{} } ->{Alloc | r}
   Cache k e a
 foreign effect make_with from "flick:Cache" "flickMakeWith"
 

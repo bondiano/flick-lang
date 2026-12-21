@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use super::{Elem, Kind, Scope, Type};
 use crate::types::Effects;
+use crate::types::classes::capability::capability_class;
 use crate::types::ty::{Binder, Row};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,9 +232,25 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
                 _ => Incomplete::NotFunction(head_kind),
             });
         };
+        let is_cap_error_row =
+            matches!(
+                head,
+                Type::Con { module, name } if capability_class(module, name).is_some()
+            ) && (matches!(arg, Type::Row(_) | Type::Union(..) | Type::Without { .. })
+                || matches!(arg, Type::Var(name) if self
+                .binders
+                .iter()
+                .rev()
+                .find(|b| b.name == *name)
+                .is_some_and(|b| b.kind == Kind::ErrorRow)));
+        let expected_arg = if is_cap_error_row {
+            &Kind::ErrorRow
+        } else {
+            parameter
+        };
         Ok(Type::app(
             self.ty(head, &head_kind)?,
-            self.ty(arg, parameter)?,
+            self.ty(arg, expected_arg)?,
         ))
     }
 

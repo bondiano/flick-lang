@@ -5,6 +5,7 @@ use crate::diagnostics::codes;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
+use crate::types::classes::capability::capability_class;
 use crate::types::convert::Free;
 use crate::types::env::{Form, ModuleRequirement, TypeDef};
 use crate::types::kinds::Kind;
@@ -46,6 +47,29 @@ impl Checker<'_> {
                 ),
             );
             return (Type::Error, Kind::Type);
+        }
+        // Storage capability classes (`Send`, `Share`, `DeepImmutable`) range
+        // over both `Type` and `ErrorRow` arguments (`#2363`); `Dup`/`Discard`
+        // stay restricted to `Type`.
+        if let Type::Con { module, name } = &head
+            && args.len() == 1
+            && capability_class(module, name).is_some()
+        {
+            let arg = args[0];
+            let is_error_row_syntax = (arg.kind == K::RowType && arg.nodes().next().is_some())
+                || arg.kind == K::UnionType
+                || (arg.kind == K::NameType && arg.has_token(K::NoneKw));
+            let expected_arg = if is_error_row_syntax {
+                Kind::ErrorRow
+            } else {
+                self.kinds.fresh()
+            };
+            let arg_ty = self.ty(arg, &expected_arg, free);
+            if arg_ty != Type::Error && matches!(expected_arg, Kind::Meta(_)) {
+                self.capability_arg_kinds
+                    .push((expected_arg, self.span(arg), self.text_of(arg)));
+            }
+            return (Type::app(head, arg_ty), Kind::Constraint);
         }
         // the arguments of a type-level function wait until it selects them
         let call = is_call(&head);

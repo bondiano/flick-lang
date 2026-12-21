@@ -17,6 +17,7 @@ import JsonPatch
 import Json
 import Cache
 import Ref
+import SynchronizedRef
 
 type ShowBox =
   | Show b => ShowBox b : ShowBox
@@ -192,11 +193,11 @@ let check_gadt () =
   let adj = Chunk.size (Chunk.dedupe_adjacent (Chunk.from_list [b1, b2]))
   let inter = Chunk.size (Chunk.intersection (Chunk.from_list [b2]) (Chunk.from_list [b1]))
   let uni = Chunk.size (Chunk.union (Chunk.from_list [b2]) (Chunk.from_list [b1]))
-  let lookups = Ref.make 0
+  let lookups = SynchronizedRef.make 0
   let cache : Cache.Cache ShowBox none String =
     Cache.make {
       lookup = fun (k : ShowBox) ->
-        Ref.update lookups (+ 1)
+        SynchronizedRef.update (+ 1) lookups
         match k with
         | ShowBox x -> show x
       capacity = 10
@@ -205,7 +206,8 @@ let check_gadt () =
   let v1 = Cache.get b1 cache
   let v2 = Cache.get b2 cache
   Platform.stdout_line
-    ("gadt: " ++ show (eq_ok, f_eq, f_strict, deduped, adj, inter, uni, v1 == v2, Ref.get lookups))
+    ("gadt: "
+      ++ show (eq_ok, f_eq, f_strict, deduped, adj, inter, uni, v1 == v2, SynchronizedRef.get lookups))
 
 main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =

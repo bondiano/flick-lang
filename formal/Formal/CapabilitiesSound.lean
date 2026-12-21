@@ -152,6 +152,27 @@ theorem sound (E : Env) (hE : ContractsValid E) (s : Nat) :
       | send => exact .resource this
       | share => exact absurd rfl hc
       | frozen => exact .resource this
+  | errRow es =>
+    simp only [Ty.subst] at hty
+    cases hty with
+    | err hi hw =>
+      rename_i idx w e
+      have hlt : sizeOf w < s := by subst hv; simp <;> omega
+      rw [Ty.substList_getElem?] at hi
+      cases he : es[idx]? with
+      | none => simp [he] at hi
+      | some e0 =>
+        simp [he] at hi
+        subst hi
+        simp only [derive, List.all_eq_true] at hd
+        have hde := hd e0 (List.mem_of_getElem? he)
+        have := ih _ hlt w rfl fuel vis seen G c false e0 σ B (by omega) hde hseen hgiv hw
+        rw [target_false] at this
+        apply target_of_sem
+        cases c with
+        | send => exact .err this
+        | share => exact .err this
+        | frozen => exact .err this
   | var i =>
     simp [derive] at hd
     simp only [Ty.subst] at hty
@@ -313,14 +334,17 @@ def sample : Env where
     | 1 => [[], [.var 0, .adt 1 [.var 0]]]
     | 2 => [[.prod (.field .plain .scalar) (.field .mutable .scalar)]]
     | 3 => [[.field .atomic (.var 0)]]
+    | 4 => [[.field .atomic (.var 1)], [.field .atomic (.var 0)]]
     | _ => []
   contract
     | 3, .send => some [.share]
     | 3, .share => some [.share]
+    | 4, .send => some [.share, .share]
+    | 4, .share => some [.share, .share]
     | _, _ => none
 
-/-- Which named types this module sees: all but `Cell`. -/
-def sampleVis (n : Nat) : Bool := n != 3
+/-- Which named types this module sees: all but `Cell` and `Deferred`. -/
+def sampleVis (n : Nat) : Bool := n != 3 && n != 4
 
 def counter : Ty := .adt 2 []
 
@@ -340,5 +364,9 @@ example : derive sample sampleVis 8 [] (fun _ => []) .frozen false (.closed .sca
 example : derive sample sampleVis 8 [] (fun _ => []) .send false (.closed .cell) = false := rfl
 example : derive sample sampleVis 8 [] (fun i => if i = 0 then [.cls .frozen, .dup] else [])
     .share false (.adt 1 [.var 0]) = true := rfl
+example : derive sample sampleVis 8 [] (fun _ => []) .share false
+    (.adt 4 [.errRow [.scalar], .scalar]) = true := rfl
+example : derive sample sampleVis 8 [] (fun _ => []) .share false
+    (.adt 4 [.errRow [.cell], .scalar]) = false := rfl
 
 end Flick.Capabilities

@@ -96,6 +96,13 @@ impl Checker<'_> {
                 Some(Decl::Service),
             );
         }
+        if matches!(definition.form, Form::Error) {
+            return self.exported_def(
+                (&entity.module, &entity.name),
+                definition,
+                Some(Decl::Error),
+            );
+        }
         if matches!(
             definition.form,
             Form::Alias { opaque: true, .. } | Form::Adt { .. }

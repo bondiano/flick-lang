@@ -19,6 +19,7 @@ mod contract;
 mod declared;
 mod nominal;
 mod reach;
+mod rows;
 
 pub(in crate::types) use declared::unreviewed_claims;
 
@@ -26,13 +27,11 @@ use super::ownership::kind_supports_ownership;
 use super::solve::{Givens, Outcome};
 use super::{Dict, args_of};
 use crate::diagnostics::{Code, codes};
-use crate::syntax::fields::FieldMode;
 use crate::types::Checker;
 use crate::types::elem::Elem;
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
-use crate::types::local_storage::slot_parts;
-use crate::types::ty::{Norm, Row, Type};
+use crate::types::ty::{Norm, Type};
 use crate::types::type_let::waits;
 
 const MAX_DEPTH: usize = 128;
@@ -51,6 +50,18 @@ pub(in crate::types) fn capability_class(module: &str, name: &str) -> Option<Lan
     CLASSES
         .into_iter()
         .find(|&class| lang::is(class, module, name))
+}
+
+/// Whether a parameter of `kind` can carry values that reach storage, so
+/// storage capabilities (`Send`, `Share`, `DeepImmutable`) may constrain it.
+/// Extends [`kind_supports_ownership`] with `Kind::ErrorRow` (`#2363`);
+/// `Dup`/`Discard` remain restricted to [`kind_supports_ownership`].
+pub(in crate::types) fn kind_supports_capability(kind: &Kind) -> bool {
+    match kind {
+        Kind::ErrorRow => true,
+        Kind::Arrow(_, result) => kind_supports_capability(result),
+        _ => kind_supports_ownership(kind),
+    }
 }
 
 pub(in crate::types) fn is_capability_constraint(c: &Type) -> bool {
@@ -261,6 +272,14 @@ impl Checker<'_> {
         if self.givens_imply_capability(givens, walk.class, &resolved) {
             return Verdict::Holds;
         }
+        // every numeric type (`Num::ALL`) is plain immutable data (`DeepImmutable`, `Share`, `Send`)
+        if let Type::Meta(meta) = &resolved
+            && meta
+                .inference_type_root()
+                .is_some_and(|m| self.store.is_numeric(m))
+        {
+            return Verdict::Holds;
+        }
         if matches!(resolved, Type::Meta(_)) || waits(&resolved) {
             if walk.counted(&resolved) {
                 return Verdict::Holds;
@@ -269,11 +288,10 @@ impl Checker<'_> {
         }
         match &resolved {
             // compile-time only: there is no value to hold
-            Type::Symbol(_)
-            | Type::Index(_)
-            | Type::Union(..)
-            | Type::Without { .. }
-            | Type::Erased(_) => Verdict::Holds,
+            Type::Symbol(_) | Type::Index(_) | Type::Erased(_) => Verdict::Holds,
+            Type::Union(..) | Type::Without { .. } => {
+                self.norm_capability(&resolved, givens, walk, depth)
+            }
             Type::Fun { .. } => Self::captured_code(&self.show(&resolved), Runs::Function, walk),
             Type::Exists { .. } => Self::captured_code(&self.show(&resolved), Runs::Module, walk),
             Type::Forall {
@@ -285,16 +303,15 @@ impl Checker<'_> {
                 for c in constraints {
                     local.push((c.clone(), Dict::Given(self.show_exact(c))));
                 }
-                for v in vars.iter().filter(|v| kind_supports_ownership(&v.kind)) {
+                for v in vars.iter().filter(|v| kind_supports_capability(&v.kind)) {
                     let c = Type::app(Type::lang(walk.class), Type::Var(v.name.clone()));
                     let shown = self.show_exact(&c);
                     local.push((c, Dict::Given(shown)));
                 }
                 self.capability(body, &local, walk, depth + 1)
             }
-            Type::Record(row) | Type::Row(row) => {
-                self.row_capability(row, givens, walk, depth, false)
-            }
+            Type::Record(row) => self.row_capability(row, givens, walk, depth, false, true),
+            Type::Row(row) => self.row_capability(row, givens, walk, depth, false, false),
             Type::Tuple(items) => {
                 let mut stuck = false;
                 for (i, item) in items.iter().enumerate() {
@@ -330,51 +347,6 @@ impl Checker<'_> {
             }
             Type::Meta(_) | Type::Error => unreachable!(),
         }
-    }
-
-    /// The fields of a record or a row. In the payload of an `Owned`
-    /// (`owned`), a mutable field moves with its owner.
-    fn row_capability(
-        &self,
-        row: &Row,
-        givens: &Givens,
-        walk: &mut Walk,
-        depth: usize,
-        owned: bool,
-    ) -> Verdict {
-        let class = walk.class;
-        let mut stuck = false;
-        for (elem, slot) in &row.entries {
-            let Elem::Named(label) = elem else {
-                continue;
-            };
-            let (mode, field) = slot_parts(slot);
-            let need = match (mode, class) {
-                (FieldMode::Plain, _) => class,
-                (FieldMode::Mutable | FieldMode::Atomic, Lang::Send) if owned => Lang::Send,
-                (FieldMode::Atomic, Lang::Send | Lang::Share) => Lang::Share,
-                (FieldMode::Mutable, _) => {
-                    return walk.fails(format!("field `{label}` is mutable"));
-                }
-                (FieldMode::Atomic, _) => return walk.fails(format!("field `{label}` is atomic")),
-            };
-            walk.path.push(format!("field `{label}`"));
-            walk.class = need;
-            let verdict = self.capability(field, givens, walk, depth + 1);
-            walk.class = class;
-            walk.path.pop();
-            if let Some(fails) = verdict.failed(&mut stuck) {
-                return fails;
-            }
-        }
-        if let Some(tail) = &row.tail
-            && let Some(fails) = self
-                .capability(tail, givens, walk, depth + 1)
-                .failed(&mut stuck)
-        {
-            return fails;
-        }
-        Verdict::settled(stuck)
     }
 
     /// What a qualifier says its value uses: no storage that only its owner

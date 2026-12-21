@@ -1,6 +1,21 @@
 // Opaque types whose importers read the capabilities their representations
 // give them, as this module publishes them.
-module App.Lib exposing (Store, Frozen, Hits, Cell, Pool, make_frozen)
+module App.Lib exposing (
+  Store,
+  Frozen,
+  Hits,
+  Cell,
+  Pool,
+  ChannelBox,
+  ExposedGood(..),
+  ExposedCarry(..),
+  OpaqueGood,
+  OpaqueBad,
+  OpaqueErrBox,
+  make_frozen,
+)
+
+import Deferred exposing (Deferred)
 
 opaque type Store = Store (Ref Int)
 
@@ -10,6 +25,17 @@ opaque type Hits = Hits { atomic n : Int; label : String }
 
 // Its atomic field asks `Share` of the payload, for `Send` as well.
 opaque type Cell a = Cell { atomic value : a }
+
+// Opaque wrapper over a `Deferred`: derives a contract over its `ErrorRow`.
+opaque type ChannelBox (e : ErrorRow) a = ChannelBox (Deferred e a)
+
+// Errors exported with and without constructors: importers check visible
+// payloads directly and opaque errors through their published contracts.
+type error ExposedGood = ExposedGood String
+type error ExposedCarry a = ExposedCarry a
+type error OpaqueGood = OpaqueGood String
+type error OpaqueBad = OpaqueBad { mut n : Int }
+type error OpaqueErrBox a = OpaqueErrBox a
 
 // A handle whose representation a reviewed foreign package keeps: importers
 // read the contract its claim declares.

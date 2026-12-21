@@ -9,6 +9,7 @@ const TREE: usize = 4;
 const NEST: usize = 5;
 const ROSE: usize = 6;
 const STORE: usize = 7;
+const DEFERRED: usize = 8;
 
 /// `Box a = Box a`, `List a = Nil | Cons a (List a)`, the record
 /// `Counter = { id; mut count }`, an opaque `Cell a = { atomic value : a }`,
@@ -35,6 +36,11 @@ fn sample() -> Env {
         ],
         vec![vec![v0(), Ty::Adt(LIST, vec![Ty::Adt(ROSE, vec![v0()])])]],
         vec![vec![Ty::Cell]],
+        // `Deferred e a`: stores either a shared `a` or a shared error from `e`.
+        vec![
+            vec![Ty::field(Slot::Atomic, Ty::Var(1))],
+            vec![Ty::field(Slot::Atomic, v0())],
+        ],
     ];
     let mut env = Env {
         contracts: vec![Vec::new(); ctors.len()],
@@ -43,12 +49,13 @@ fn sample() -> Env {
     let all = |_: usize| true;
     env.contracts[CELL] = env.derive_contracts(&all, CELL, 1);
     env.contracts[STORE] = env.derive_contracts(&all, STORE, 0);
+    env.contracts[DEFERRED] = env.derive_contracts(&all, DEFERRED, 2);
     env
 }
 
-/// An importer of `Cell` and `Store`, which sees only their contracts.
+/// An importer of `Cell`, `Store`, and `Deferred`, which sees only their contracts.
 fn importer(n: usize) -> bool {
-    n != CELL && n != STORE
+    n != CELL && n != STORE && n != DEFERRED
 }
 
 fn verdicts(env: &Env, ty: &Ty) -> [bool; 3] {
@@ -60,6 +67,7 @@ fn adt(n: usize, arg: Ty) -> Ty {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn derivation_matrix() {
     let env = sample();
     let counter = Ty::Adt(COUNTER, vec![]);
@@ -115,6 +123,27 @@ fn derivation_matrix() {
         (
             "atomic slot of an owner",
             Ty::field(Slot::Atomic, owned_counter),
+            [false, false, false],
+        ),
+        ("empty error row", Ty::ErrRow(vec![]), [true, true, true]),
+        (
+            "error row of plain payloads",
+            Ty::ErrRow(vec![Ty::Scalar, Ty::prod(Ty::Scalar, Ty::Scalar)]),
+            [true, true, true],
+        ),
+        (
+            "error row with a cell payload",
+            Ty::ErrRow(vec![Ty::Scalar, Ty::Cell]),
+            [false, false, false],
+        ),
+        (
+            "opaque deferred with plain error row",
+            Ty::Adt(DEFERRED, vec![Ty::ErrRow(vec![Ty::Scalar]), Ty::Scalar]),
+            [true, true, false],
+        ),
+        (
+            "opaque deferred with cell error payload",
+            Ty::Adt(DEFERRED, vec![Ty::ErrRow(vec![Ty::Cell]), Ty::Scalar]),
             [false, false, false],
         ),
         (
@@ -299,6 +328,15 @@ fn values(env: &Env, ty: &Ty, depth: usize) -> Vec<Val> {
             .into_iter()
             .map(|v| Val::Resource(Box::new(v)))
             .collect(),
+        Ty::ErrRow(es) => es
+            .iter()
+            .enumerate()
+            .flat_map(|(i, e)| {
+                values(env, e, depth)
+                    .into_iter()
+                    .map(move |v| Val::Err(i, Box::new(v)))
+            })
+            .collect(),
         Ty::Prod(a, b) => {
             let bs = values(env, b, depth);
             values(env, a, depth)
@@ -358,6 +396,9 @@ fn ty() -> impl Strategy<Value = Ty> {
             inner.clone().prop_map(Ty::owned),
             inner.clone().prop_map(Ty::restricted),
             inner.clone().prop_map(|t| Ty::Closed(Box::new(t))),
+            prop::collection::vec(inner.clone(), 0..=3).prop_map(Ty::ErrRow),
+            (inner.clone(), inner.clone())
+                .prop_map(|(e, a)| Ty::Adt(DEFERRED, vec![Ty::ErrRow(vec![e]), a])),
             (
                 prop::sample::select(vec![BOX, LIST, CELL, TREE, ROSE]),
                 inner

@@ -36,6 +36,12 @@ Each capability is a property of everything a value reaches:
   only `Send`, and only as a direct field of an `Owned` record; an `atomic`
   field holds `Send` and `Share` when its payload is `Share`, and never
   `DeepImmutable`.
+- An error row (`Ty::ErrRow` in the model, `errRow` in Lean) holds a class
+  when every error type in the row holds it (vacuously for an empty row `none`).
+  A row variable holds the class when the signature's givens imply it; an open
+  row checks its concrete errors and its tail. Storage capabilities (`Send`,
+  `Share`, `DeepImmutable`) accept both `Type` and `ErrorRow` arguments, while
+  `Dup` and `Discard` stay restricted to `Type`.
 - `Owned` holds only `Send`; a value of an `affine` or `linear` type never
   holds `Share`.
 - A type variable holds what the signature's givens imply: `Share` or
@@ -134,9 +140,11 @@ outside the Lean files and are covered by checker tests
 - **Rust checker correspondence:** the checker is not extracted from Lean.
   Its named types are applied types; the model's monomorphic constructor
   lists stand for the instantiated constructors the checker unfolds.
-- **Kinds:** only parameters of kind `Type` appear in contracts; arguments of
-  other kinds (rows, symbols, numbers) hold no storage, and the model has
-  none.
+- **Kinds:** storage-capability contracts constrain parameters of kind `Type`
+  or `ErrorRow` (and type constructors returning them); arguments of other
+  kinds (`ServiceRow`, `CaptureRow`, `Region`, symbols, numbers) hold no
+  storage, and the model has none. `Dup` and `Discard` remain restricted to
+  `Type` (and `Row Type`).
 - **Claimed contracts:** a claim's `when` may leave a parameter out, which
   says the type holds none of its values; a model contract names a class for
   every parameter. Over a covering body the checker gives such a parameter

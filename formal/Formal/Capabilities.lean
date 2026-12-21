@@ -59,6 +59,7 @@ inductive Ty where
   | prod (a b : Ty)
   | owned (t : Ty)
   | restricted (t : Ty)
+  | errRow (es : List Ty)
   | var (i : Nat)
   | adt (n : Nat) (args : List Ty)
 
@@ -73,6 +74,7 @@ def Ty.subst (σ : Nat → Ty) : Ty → Ty
   | .prod a b => .prod (a.subst σ) (b.subst σ)
   | .owned t => .owned (t.subst σ)
   | .restricted t => .restricted (t.subst σ)
+  | .errRow es => .errRow (Ty.substList σ es)
   | .var i => σ i
   | .adt n args => .adt n (Ty.substList σ args)
 
@@ -88,6 +90,7 @@ def Ty.beq : Ty → Ty → Bool
   | .field s t, .field s' t' => s == s' && t.beq t'
   | .prod a b, .prod a' b' => a.beq a' && b.beq b'
   | .owned t, .owned t' | .restricted t, .restricted t' | .closed t, .closed t' => t.beq t'
+  | .errRow es, .errRow es' => Ty.beqList es es'
   | .var i, .var j => i == j
   | .adt n as, .adt m bs => n == m && Ty.beqList as bs
   | _, _ => false
@@ -118,6 +121,9 @@ theorem Ty.eq_of_beq : ∀ a b : Ty, a.beq b = true → a = b
   | .closed t, b, h => by
       cases b <;> simp [Ty.beq] at h
       rw [Ty.eq_of_beq t _ h]
+  | .errRow es, b, h => by
+      cases b <;> simp [Ty.beq] at h
+      rw [Ty.eq_of_beqList es _ h]
   | .var i, b, h => by
       cases b <;> simp [Ty.beq] at h
       rw [h]
@@ -140,6 +146,7 @@ theorem Ty.subst_comp (τ σ : Nat → Ty) :
   | .scalar | .comp | .cell | .unit | .var _ => rfl
   | .field _ t | .owned t | .restricted t | .closed t => by simp [Ty.subst, Ty.subst_comp τ σ t]
   | .prod a b => by simp [Ty.subst, Ty.subst_comp τ σ a, Ty.subst_comp τ σ b]
+  | .errRow es => by simp [Ty.subst, Ty.substList_comp τ σ es]
   | .adt _ args => by simp [Ty.subst, Ty.substList_comp τ σ args]
 
 theorem Ty.substList_comp (τ σ : Nat → Ty) :
@@ -153,6 +160,7 @@ theorem Ty.subst_var : ∀ t : Ty, t.subst Ty.var = t
   | .scalar | .comp | .cell | .unit | .var _ => rfl
   | .field _ t | .owned t | .restricted t | .closed t => by simp [Ty.subst, Ty.subst_var t]
   | .prod a b => by simp [Ty.subst, Ty.subst_var a, Ty.subst_var b]
+  | .errRow es => by simp [Ty.subst, Ty.substList_var es]
   | .adt _ args => by simp [Ty.subst, Ty.substList_var args]
 
 theorem Ty.substList_var : ∀ ts : List Ty, Ty.substList Ty.var ts = ts
@@ -198,6 +206,7 @@ inductive Val where
   | prod (a b : Val)
   | owned (v : Val)
   | resource (v : Val)
+  | err (i : Nat) (v : Val)
   | ctor (j : Nat) (ws : List Val)
 
 /-- Named types: the constructors of each, as field types over its
@@ -218,6 +227,7 @@ inductive HasTy (E : Env) : Val → Ty → Prop
   | prod {a b ta tb} : HasTy E a ta → HasTy E b tb → HasTy E (.prod a b) (.prod ta tb)
   | owned {v t} : HasTy E v t → HasTy E (.owned v) (.owned t)
   | restricted {v t} : HasTy E v t → HasTy E (.resource v) (.restricted t)
+  | err {i v e es} : es[i]? = some e → HasTy E v e → HasTy E (.err i v) (.errRow es)
   | ctor {n j fs ws args} : (E.ctors n)[j]? = some fs → ws.length = fs.length →
       (∀ (k : Nat) (w : Val) (f : Ty), ws[k]? = some w → fs[k]? = some f →
         HasTy E w (f.subst (argsFn args))) →
@@ -233,6 +243,7 @@ inductive Frozen : Val → Prop
   | field {v} : Frozen v → Frozen (.field .plain v)
   | prod {a b} : Frozen a → Frozen b → Frozen (.prod a b)
   | resource {v} : Frozen v → Frozen (.resource v)
+  | err {i v} : Frozen v → Frozen (.err i v)
   | ctor {j ws} : (∀ w ∈ ws, Frozen w) → Frozen (.ctor j ws)
 
 /-- `Share`: several owners may hold it at once. Nothing reachable is a cell,
@@ -245,6 +256,7 @@ inductive Shareable : Val → Prop
   | atomic {v} : Shareable v → Shareable (.field .atomic v)
   | prod {a b} : Shareable a → Shareable b → Shareable (.prod a b)
   | closed {v} : Shareable v → Shareable (.closed v)
+  | err {i v} : Shareable v → Shareable (.err i v)
   | ctor {j ws} : (∀ w ∈ ws, Shareable w) → Shareable (.ctor j ws)
 
 mutual
@@ -260,6 +272,7 @@ inductive Sendable : Val → Prop
   | owned {v} : OwnedSendable v → Sendable (.owned v)
   | resource {v} : Sendable v → Sendable (.resource v)
   | closed {v} : Sendable v → Sendable (.closed v)
+  | err {i v} : Sendable v → Sendable (.err i v)
   | ctor {j ws} : (∀ w ∈ ws, Sendable w) → Sendable (.ctor j ws)
 
 /-- The direct parts of an owner. -/
@@ -278,6 +291,7 @@ inductive Duplicable : Val → Prop
   | unit : Duplicable .unit
   | field {s v} : Duplicable v → Duplicable (.field s v)
   | prod {a b} : Duplicable a → Duplicable b → Duplicable (.prod a b)
+  | err {i v} : Duplicable v → Duplicable (.err i v)
   | ctor {j ws} : (∀ w ∈ ws, Duplicable w) → Duplicable (.ctor j ws)
 
 def Cls.Sem : Cls → Val → Prop
@@ -302,6 +316,7 @@ theorem Shareable.sendable {v : Val} (h : Shareable v) : Sendable v := by
   | atomic h _ => exact .atomic h
   | prod _ _ iha ihb => exact .prod iha ihb
   | closed _ ih => exact .closed ih
+  | err _ ih => exact .err ih
   | ctor _ ih => exact .ctor ih
 
 /-- Code is never `DeepImmutable`, under `^{}` or not. -/
@@ -315,6 +330,7 @@ theorem Frozen.sendable {v : Val} (h : Frozen v) : Sendable v := by
   | field _ ih => exact .plain ih
   | prod _ _ iha ihb => exact .prod iha ihb
   | resource _ ih => exact .resource ih
+  | err _ ih => exact .err ih
   | ctor _ ih => exact .ctor ih
 
 theorem Frozen.shareable_of_dup {v : Val} (h : Frozen v) (hd : Duplicable v) : Shareable v := by
@@ -324,6 +340,7 @@ theorem Frozen.shareable_of_dup {v : Val} (h : Frozen v) (hd : Duplicable v) : S
   | field _ ih => cases hd with | field hd => exact .plain (ih hd)
   | prod _ _ iha ihb => cases hd with | prod ha hb => exact .prod (iha ha) (ihb hb)
   | resource _ _ => cases hd
+  | err _ ih => cases hd with | err hd => exact .err (ih hd)
   | ctor _ ih => cases hd with | ctor hd => exact .ctor fun w hw => ih w hw (hd w hw)
 
 theorem Cls.sem_scalar : ∀ c : Cls, c.Sem .scalar
@@ -395,6 +412,7 @@ def derive (E : Env) (vis : Nat → Bool) :
     | .prod a b => derive E vis fuel seen G c owned a && derive E vis fuel seen G c owned b
     | .owned u => c == .send && derive E vis fuel seen G .send true u
     | .restricted u => c != .share && derive E vis fuel seen G c false u
+    | .errRow es => es.all fun e => derive E vis fuel seen G c false e
     | .var i => implied (G i) c
     | .adt n args =>
       seen.any (fun e => e.1.beq (.adt n args) && e.2 == c) ||

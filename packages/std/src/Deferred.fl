@@ -3,6 +3,10 @@
 /// and completing it again does nothing.
 module Deferred exposing (..)
 
+// Shared by its awaiters: Go guards its storage with a lock, and JS and the
+// VM run their fibers on one thread, so both its value and any failed error
+// it hands out must be `Share`.
+@capability Share when Share a, Share e
 /// A one-time result of `a`, or a failure with an error of `e`.
 type Deferred (e : ErrorRow) a
 

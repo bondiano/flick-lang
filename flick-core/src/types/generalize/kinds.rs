@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use crate::types::Checker;
+use crate::types::classes::capability::capability_class;
 use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
 use crate::types::ty::Type;
@@ -13,6 +14,9 @@ pub(in crate::types) fn param_kinds(checker: &Checker<'_>, head: &Type) -> Vec<K
     let Type::Con { module, name } = head else {
         return Vec::new();
     };
+    if capability_class(module, name).is_some() {
+        return Vec::new();
+    }
     let mut kinds = Vec::new();
     let mut kind = checker.env.type_def(module, name).map(|d| &d.kind);
     while let Some(Kind::Arrow(param, result)) = kind {

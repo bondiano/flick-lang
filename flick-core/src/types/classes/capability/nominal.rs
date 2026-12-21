@@ -3,7 +3,7 @@
 
 use std::slice::from_ref;
 
-use super::{CLASSES, Runs, Verdict, Walk, class_name};
+use super::{CLASSES, Runs, Verdict, Walk, class_name, kind_supports_capability};
 
 /// How many named types one derivation may unfold. An argument that grows
 /// on every level, as in `Nest (List a)`, makes a new type to unfold each
@@ -125,7 +125,16 @@ impl Checker<'_> {
                 self.constructors_capability((module, constructors), ty, givens, walk, depth)
             }
             Form::Error => {
-                self.constructors_capability((module, from_ref(name)), ty, givens, walk, depth)
+                let ctor = Entity {
+                    module: module.clone(),
+                    namespace: Namespace::Constructor,
+                    name: name.clone(),
+                };
+                if self.env.value(&ctor).is_some() {
+                    self.constructors_capability((module, from_ref(name)), ty, givens, walk, depth)
+                } else {
+                    self.contract_capability(def, (name, &shown), &args, givens, walk, depth)
+                }
             }
             Form::Alias { params, body, .. } => {
                 self.alias_capability(def, (params, body), &args, givens, walk, depth)
@@ -256,7 +265,7 @@ impl Checker<'_> {
             return Verdict::Holds;
         };
         match self.whnf(payload) {
-            Type::Record(row) => self.row_capability(&row, givens, walk, depth + 1, true),
+            Type::Record(row) => self.row_capability(&row, givens, walk, depth + 1, true, true),
             _ => self.capability(payload, givens, walk, depth + 1),
         }
     }
@@ -461,7 +470,7 @@ pub(super) fn kinded(kind: &Kind, count: usize) -> Vec<usize> {
         let Kind::Arrow(param, rest) = cur else {
             break;
         };
-        if kind_supports_ownership(param) {
+        if kind_supports_capability(param) {
             out.push(i);
         }
         cur = rest;

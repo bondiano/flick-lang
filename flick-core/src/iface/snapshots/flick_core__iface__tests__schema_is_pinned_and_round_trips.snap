@@ -527,7 +527,18 @@ expression: json
       "decl": "error",
       "definition": {
         "kind": "type",
-        "form": "error"
+        "form": "error",
+        "capabilities": [
+          {
+            "class": "send"
+          },
+          {
+            "class": "share"
+          },
+          {
+            "class": "deep_immutable"
+          }
+        ]
       },
       "at": [
         587,

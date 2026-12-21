@@ -137,6 +137,23 @@ impl Checker<'_> {
 
     /// Kinds of `forall` binders, with what stayed unknown made `Type`.
     pub fn default_kinds(&mut self, t: &Type) -> Type {
+        let out = self.default_kinds_inner(t);
+        for (kind, span, text) in mem::take(&mut self.capability_arg_kinds) {
+            let found = self.kinds.zonk(&kind, true);
+            if !matches!(found, Kind::Type | Kind::ErrorRow) {
+                self.error(
+                    codes::T002,
+                    span,
+                    format!(
+                        "`{text}` has kind {found}, but a Type or an ErrorRow is expected here"
+                    ),
+                );
+            }
+        }
+        out
+    }
+
+    fn default_kinds_inner(&mut self, t: &Type) -> Type {
         match t {
             Type::Forall {
                 vars,
@@ -153,10 +170,13 @@ impl Checker<'_> {
                         )
                     })
                     .collect(),
-                constraints: constraints.iter().map(|c| self.default_kinds(c)).collect(),
-                body: Box::new(self.default_kinds(body)),
+                constraints: constraints
+                    .iter()
+                    .map(|c| self.default_kinds_inner(c))
+                    .collect(),
+                body: Box::new(self.default_kinds_inner(body)),
             },
-            _ => t.map_children(&mut |c| self.default_kinds(c)),
+            _ => t.map_children(&mut |c| self.default_kinds_inner(c)),
         }
     }
 

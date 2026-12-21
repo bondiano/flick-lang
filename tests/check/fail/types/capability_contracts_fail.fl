@@ -1,11 +1,18 @@
 // Declared storage capabilities that fail: an unreviewed claim outside the
-// built-in modules, malformed claims, a covering body that lacks its claim, and
-// standard contracts whose conditions an argument does not meet.
+// built-in modules, malformed claims, a covering body that lacks its claim,
+// standard contracts whose conditions an argument or error row does not meet,
+// and ill-kinded capability constraints.
 module App.CapabilityContractsFail exposing (..)
 
+import Cache exposing (Cache)
 import Chunk exposing (Chunk)
+import Deferred exposing (Deferred)
+import Duration
 import Queue exposing (Queue)
+import Ref
 import SynchronizedRef exposing (SynchronizedRef)
+import TxDeferred exposing (TxDeferred)
+import TxQueue exposing (TxQueue)
 
 need_send : forall (affine a). Send a => a -> Unit
 let need_send _ = ()
@@ -15,6 +22,9 @@ let need_share _ = ()
 
 need_frozen : forall (affine a). DeepImmutable a => a -> Unit
 let need_frozen _ = ()
+
+type error Carry a = Carry a
+type error GoodErr = GoodErr String
 
 @capability Share
 type Unreviewed
@@ -30,6 +40,10 @@ type Twice
 
 @reviewed "native-handles@1.0.0 sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 type Lonely
+
+@reviewed "native-handles@1.0.0 sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+@capability Share when Share s
+type BadKindParam (s : Region)
 
 @reviewed "native-cells@1.0.0 sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 @capability Share
@@ -47,19 +61,74 @@ let aliased_payload r = need_share r
 mutable_ref : SynchronizedRef Int -> Unit
 let mutable_ref r = need_frozen r
 
-failing_queue : Queue {} Int -> Unit
+failing_queue : Queue {Carry (Ref Int)} Int -> Unit
 let failing_queue q = need_send q
+
+failing_deferred : Deferred {Carry (Ref Int)} Int -> Unit
+let failing_deferred d = need_share d
+
+failing_tx_deferred : TxDeferred Int {Carry (Ref Int)} -> Unit
+let failing_tx_deferred d = need_share d
+
+failing_tx_queue : TxQueue Int {Carry (Ref Int)} -> Unit
+let failing_tx_queue q = need_share q
+
+failing_cache : Cache String {Carry (Ref Int)} Int -> Unit
+let failing_cache c = need_share c
+
+unproved_error_var : forall (e : ErrorRow). Deferred e Int -> Unit
+let unproved_error_var d = need_share d
+
+failing_union_err : Deferred ({GoodErr} + {Carry (Ref Int)}) Int -> Unit
+let failing_union_err d = need_share d
+
+dup_on_error_row : forall (e : ErrorRow). Dup e => Deferred e Int -> Unit
+let dup_on_error_row _ = ()
+
+share_on_service_row : forall (r : ServiceRow). Share r => (Unit ->{r} Unit) -> Unit
+let share_on_service_row _ = ()
+
+cache_captures_ref : Unit ->{State} Cache String none Int
+let cache_captures_ref () =
+  let count = Ref.make 0
+  Cache.make {
+    lookup = fun _ ->
+      Ref.update count (+ 1)
+      Ref.get count
+    capacity = 4
+    timeToLive = None
+  }
+
+cache_ttl_captures_ref : Unit ->{State} Cache String none Int
+let cache_ttl_captures_ref () =
+  let a = Ref.make 0
+  let b = Ref.make 1
+  Cache.make_with String.length {
+    capacity = 4
+    timeToLive = Some (fun _ _ -> if a == b then Duration.zero else Duration.zero)
+  }
 
 chunk_of_cells : Chunk (Ref Int) -> Unit
 let chunk_of_cells c = need_frozen c
 
-//~ FLICK-R016 @19:1-19:18 a `@capability` claim outside the built-in modules needs `@reviewed "<package>@<version> sha256:<digest>"`: the compiler cannot see the representation it vouches for
-//~ FLICK-S014 @23:1-23:29 `b` is not a parameter of `Stray`
-//~ FLICK-S014 @28:1-28:17 `Twice` claims `Send` twice
-//~ FLICK-S014 @31:1-31:105 `@reviewed` vouches for the `@capability` claims of its type: write it with them
-//~ FLICK-T121 @35:1-35:18 `Cell` claims `Share`, which its covering body does not have: `Ref Int` is a cell that other bindings can alias, reached through constructor `Cell` field 1
-//~ FLICK-T120 @40:1-40:29 `Hold` claims `Send`, which its covering body does not have: `Int -> Int` is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out, reached through constructor `Hold` field 2
-//~ FLICK-T121 @45:25-45:35 `SynchronizedRef (Ref Int)` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `SynchronizedRef`
-//~ FLICK-T122 @48:21-48:32 `SynchronizedRef Int` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
-//~ FLICK-T120 @51:23-51:32 `Queue none Int` is not `Send`: it publishes no `Send` contract
-//~ FLICK-T122 @54:24-54:35 `Chunk (Ref Int)` is not `DeepImmutable`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Chunk`
+//~ FLICK-R016 @29:1-29:18 a `@capability` claim outside the built-in modules needs `@reviewed "<package>@<version> sha256:<digest>"`: the compiler cannot see the representation it vouches for
+//~ FLICK-S014 @33:1-33:29 `b` is not a parameter of `Stray`
+//~ FLICK-S014 @38:1-38:17 `Twice` claims `Send` twice
+//~ FLICK-S014 @41:1-41:105 `@reviewed` vouches for the `@capability` claims of its type: write it with them
+//~ FLICK-S014 @45:1-45:31 `s` has kind Region, which cannot carry a storage capability
+//~ FLICK-T121 @49:1-49:18 `Cell` claims `Share`, which its covering body does not have: `Ref Int` is a cell that other bindings can alias, reached through constructor `Cell` field 1
+//~ FLICK-T120 @54:1-54:29 `Hold` claims `Send`, which its covering body does not have: `Int -> Int` is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out, reached through constructor `Hold` field 2
+//~ FLICK-T121 @59:25-59:35 `SynchronizedRef (Ref Int)` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `SynchronizedRef`
+//~ FLICK-T122 @62:21-62:32 `SynchronizedRef Int` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
+//~ FLICK-T120 @65:23-65:32 `Queue {Carry (Ref Int)} Int` is not `Send`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Queue`, error `Carry (Ref Int)`, constructor `Carry` field 1
+//~ FLICK-T121 @68:26-68:36 `Deferred {Carry (Ref Int)} Int` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Deferred`, error `Carry (Ref Int)`, constructor `Carry` field 1
+//~ FLICK-T121 @71:29-71:39 `TxDeferred Int {Carry (Ref Int)}` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 2 of `TxDeferred`, error `Carry (Ref Int)`, constructor `Carry` field 1
+//~ FLICK-T121 @74:26-74:36 `TxQueue Int {Carry (Ref Int)}` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 2 of `TxQueue`, error `Carry (Ref Int)`, constructor `Carry` field 1
+//~ FLICK-T121 @77:23-77:33 `Cache String {Carry (Ref Int)} Int` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 2 of `Cache`, error `Carry (Ref Int)`, constructor `Carry` field 1
+//~ FLICK-T121 @80:28-80:38 `Deferred e Int` is not `Share`: `e` is a type variable without `Share e`, reached through argument 1 of `Deferred`
+//~ FLICK-T121 @83:27-83:37 `Deferred {Carry (Ref Int), GoodErr} Int` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Deferred`, error `Carry (Ref Int)`, constructor `Carry` field 1
+//~ FLICK-T002 @85:47-85:48 `e` has kind ErrorRow, but a Type is expected here
+//~ FLICK-T002 @88:55-88:56 `r` has kind ServiceRow, but a Type or an ErrorRow is expected here
+//~ FLICK-G001 @95:14-97:20
+//~ FLICK-G001 @108:18-108:83
+//~ FLICK-T122 @112:24-112:35 `Chunk (Ref Int)` is not `DeepImmutable`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Chunk`

@@ -6,6 +6,10 @@ module Queue exposing (..)
 import NonEmpty
 
 @lang queue
+// Shared by its producers and consumers: Go guards its storage with a lock,
+// and JS and the VM run their fibers on one thread, so both its items and any
+// failure error handed to takers must be `Share`.
+@capability Share when Share a, Share e
 /// A queue of messages of `a` that may fail with an error of `e`.
 type Queue (e : ErrorRow) a
 

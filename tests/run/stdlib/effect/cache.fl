@@ -13,6 +13,7 @@ import RcMap
 import RcRef
 import Pool
 import Ref
+import SynchronizedRef
 
 type error Missing = Missing String
   deriving Show
@@ -40,10 +41,10 @@ let acquire name =
 
 caches : Unit ->{IO, Async; Missing} Unit
 let caches () =
-  let lookups = Ref.make 0
-  lookup : Key ->{State; Missing} Float
+  let lookups = SynchronizedRef.make 0
+  lookup : (Key ->{Async; Missing} Float)^{}
   let lookup key =
-    Ref.update lookups (+ 1)
+    SynchronizedRef.update (+ 1) lookups
     if key.n < 0 then
       Fail.fail (Missing key.name)
     else
@@ -56,7 +57,7 @@ let caches () =
   let failed =
     try show (Cache.get { name = "bad"; n = -1 } cache) with
     | Missing name -> "missing " ++ name
-  say ("get: " ++ show (a, again, Ref.get lookups) ++ " " ++ failed)
+  say ("get: " ++ show (a, again, SynchronizedRef.get lookups) ++ " " ++ failed)
   Cache.set { name = "set"; n = 0 } 42 cache
   let opt = Cache.get_option { name = "set"; n = 0 } cache
   let absent = Cache.get_option { name = "zz"; n = 0 } cache
@@ -69,7 +70,7 @@ let caches () =
   let dropped = Cache.invalidate_when { name = "set"; n = 0 } (> 40) cache
   let kept = Cache.invalidate_when { name = "ab"; n = 1 } (> 40) cache
   Cache.invalidate { name = "bad"; n = -1 } cache
-  say ("refresh: " ++ show (refreshed, Ref.get lookups, dropped, kept, Cache.size cache))
+  say ("refresh: " ++ show (refreshed, SynchronizedRef.get lookups, dropped, kept, Cache.size cache))
   say
     ("contents: "
       ++ show (

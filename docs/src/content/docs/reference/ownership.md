@@ -554,12 +554,24 @@ passes. These checks need no dictionary at run time.
 **Opaque and imported types.** Inside its module, an opaque type is derived
 from its representation. Its importers cannot see the representation, so its
 module publishes a contract with the type: each capability the
-representation has when every type parameter has it too. An importer reads
-that contract and checks the arguments; an opaque wrapper over a `Ref` or a
-mutable record publishes nothing and has none of the three. A contract may
-ask more of an argument than the class it gives: an `atomic` field of a
-parameter needs a `Share` payload, so such a type is `Send` when its
-argument is `Share`.
+representation has when every storage-capable parameter (`Type` or `ErrorRow`)
+has it too. An importer reads that contract and checks the arguments; an
+opaque wrapper over a `Ref` or a mutable record publishes nothing and has none
+of the three. A contract may ask more of an argument than the class it gives:
+an `atomic` field of a parameter needs a `Share` payload, so such a type is
+`Send` when its argument is `Share`. Imported error types follow the same
+split: when an error's constructor is visible (`exposing (Err(..))`),
+derivation checks its payload fields directly and reports the path to any
+failing field; when an error is imported without its constructor or through a
+transitive interface, derivation reads the contract published with its
+definition.
+
+**Error rows.** `Send`, `Share` and `DeepImmutable` (unlike `Dup` and
+`Discard`, which stay restricted to `Type`) also accept an `ErrorRow`
+argument (`Send e`, `Share e`, `DeepImmutable e`). An error row holds a class
+when every error type in the row and every payload it carries holds the class
+(vacuously for `none`); an open row checks its concrete entries and its tail,
+and a row variable needs a matching given such as `Share e =>`.
 
 **Claimed contracts.** A type whose representation typing cannot see, one
 without a body or a native type (`@native when …`), has only the contracts
@@ -602,10 +614,11 @@ elements have it. `SynchronizedRef`, `SubscriptionRef`, `PubSub`,
 and `TxPriorityQueue` are `Share` when their parameters are, and
 `Semaphore`, `Latch`, `TxSemaphore` and `TxReentrantLock` are `Share`: Go
 guards their storage with a lock or a transaction, and JS and the VM run
-fibers on one thread. They are never `DeepImmutable`. `Queue`, `Deferred`,
-`TxQueue` and `TxDeferred` claim nothing yet, since the failures they hand
-out can carry any error and a contract cannot constrain an error row; nor
-does `Cache`, which keeps failed lookups too.
+fibers on one thread. They are never `DeepImmutable`. `Deferred`, `Queue`,
+`TxDeferred` and `TxQueue` are `Share` when both their value parameter and
+their error row are `Share` (`@capability Share when Share a, Share e`), and
+`Cache` is `Share` when its key, value and error row are `Share` (its `make`
+and `make_with` take callbacks qualified `^{}`, since the cache keeps them).
 
 Types that keep functions claim what the functions they take allow.
 `EqHash` is `Share`, because `EqHash.with` takes its equality and hash

@@ -8,6 +8,10 @@ module TxQueue exposing (..)
 import Tx
 import NonEmpty
 
+// Shared by its transactions: its storage changes only inside STM
+// transactions, so both its elements and any failure error handed to takers
+// must be `Share`.
+@capability Share when Share a, Share e
 /// A transactional queue of `a` that may end with an error of `e`.
 type TxQueue a (e : ErrorRow)
 

@@ -4,6 +4,10 @@ module TxDeferred exposing (..)
 
 import Tx
 
+// Shared by its transactions: its storage changes only inside STM
+// transactions, so both its value and any failed error it hands out must be
+// `Share`.
+@capability Share when Share a, Share e
 /// A transactional deferred that completes with an `a` or an error of `e`.
 type TxDeferred a (e : ErrorRow)
 

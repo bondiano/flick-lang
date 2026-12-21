@@ -1,6 +1,19 @@
 module App.Main exposing (..)
 
-import App.Lib exposing (Store, Frozen, Hits, Cell, Pool)
+import Deferred exposing (Deferred)
+import App.Lib exposing (
+  Store,
+  Frozen,
+  Hits,
+  Cell,
+  Pool,
+  ChannelBox,
+  ExposedGood(..),
+  ExposedCarry(..),
+  OpaqueGood,
+  OpaqueBad,
+  OpaqueErrBox,
+)
 
 need_send : forall (affine a). Send a => a -> Unit
 let need_send _ = ()
@@ -50,9 +63,36 @@ let pool_of_cells pool = need_share pool
 frozen_pool : Pool Int -> Unit
 let frozen_pool pool = need_frozen pool
 
-//~ FLICK-T120 @28:28-28:37 `Cell (Owned { mut n : Int })` is not `Send`: `Owned { mut n : Int }` is an exclusive owner, which moves but is never shared, reached through argument 1 of `Cell`
-//~ FLICK-T120 @32:24-32:33 `Store` is not `Send`: it publishes no `Send` contract
-//~ FLICK-T122 @35:27-35:38 `Frozen (Ref Int)` is not `DeepImmutable`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Frozen`
-//~ FLICK-T122 @38:24-38:35 `Hits` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
-//~ FLICK-T121 @48:26-48:36 `Pool (Ref Int)` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Pool`
-//~ FLICK-T122 @51:24-51:35 `Pool Int` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
+// Imported errors (exposed and opaque) and opaque ErrorRow contracts (`#2363`).
+shared_imported_errors :
+  Deferred {ExposedGood, OpaqueGood, OpaqueErrBox Int} Int ->
+  ChannelBox {ExposedGood, OpaqueGood} Int ->
+  Unit
+let shared_imported_errors d c =
+  need_share d
+  need_send d
+  need_share c
+  need_send c
+
+bad_exposed_err : Deferred {ExposedCarry (Ref Int)} Int -> Unit
+let bad_exposed_err d = need_share d
+
+bad_opaque_err : Deferred {OpaqueBad} Int -> Unit
+let bad_opaque_err d = need_share d
+
+bad_opaque_err_box : Deferred {OpaqueErrBox (Ref Int)} Int -> Unit
+let bad_opaque_err_box d = need_share d
+
+bad_channel_box : ChannelBox {ExposedCarry (Ref Int)} Int -> Unit
+let bad_channel_box c = need_share c
+
+//~ FLICK-T120 @41:28-41:37 `Cell (Owned { mut n : Int })` is not `Send`: `Owned { mut n : Int }` is an exclusive owner, which moves but is never shared, reached through argument 1 of `Cell`
+//~ FLICK-T120 @45:24-45:33 `Store` is not `Send`: it publishes no `Send` contract
+//~ FLICK-T122 @48:27-48:38 `Frozen (Ref Int)` is not `DeepImmutable`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Frozen`
+//~ FLICK-T122 @51:24-51:35 `Hits` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
+//~ FLICK-T121 @61:26-61:36 `Pool (Ref Int)` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Pool`
+//~ FLICK-T122 @64:24-64:35 `Pool Int` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
+//~ FLICK-T121 @78:25-78:35 `Deferred {ExposedCarry (Ref Int)} Int` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Deferred`, error `ExposedCarry (Ref Int)`, constructor `ExposedCarry` field 1
+//~ FLICK-T121 @81:24-81:34 `Deferred {OpaqueBad} Int` is not `Share`: `OpaqueBad` publishes no `Share` contract, reached through argument 1 of `Deferred`, error `OpaqueBad`
+//~ FLICK-T121 @84:28-84:38 `Deferred {OpaqueErrBox (Ref Int)} Int` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Deferred`, error `OpaqueErrBox (Ref Int)`, argument 1 of `OpaqueErrBox`
+//~ FLICK-T121 @87:25-87:35 `ChannelBox {ExposedCarry (Ref Int)} Int` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `ChannelBox`, error `ExposedCarry (Ref Int)`, constructor `ExposedCarry` field 1

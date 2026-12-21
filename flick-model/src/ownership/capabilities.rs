@@ -38,6 +38,7 @@ pub enum Given {
 /// storage out, whose captured values have the shape `t`. `Cell` is a `Ref`
 /// or `Local` cell; a record or tuple is a product of fields; `Owned` an
 /// `Owned` record; `Restricted` a value of an `affine` or `linear` type;
+/// `ErrRow(es)` an error row whose values carry one error payload of `es`;
 /// `Adt(n, args)` a named type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ty {
@@ -50,6 +51,7 @@ pub enum Ty {
     Prod(Box<Self>, Box<Self>),
     Owned(Box<Self>),
     Restricted(Box<Self>),
+    ErrRow(Vec<Self>),
     Var(usize),
     Adt(usize, Vec<Self>),
 }
@@ -85,6 +87,7 @@ impl Ty {
             Self::Prod(a, b) => Self::prod(a.subst(args), b.subst(args)),
             Self::Owned(t) => Self::owned(t.subst(args)),
             Self::Restricted(t) => Self::restricted(t.subst(args)),
+            Self::ErrRow(es) => Self::ErrRow(es.iter().map(|e| e.subst(args)).collect()),
             Self::Var(i) => args.get(*i).cloned().unwrap_or(Self::Unit),
             Self::Adt(n, ts) => Self::Adt(*n, ts.iter().map(|t| t.subst(args)).collect()),
         }
@@ -104,6 +107,7 @@ pub enum Val {
     Prod(Box<Self>, Box<Self>),
     Owned(Box<Self>),
     Resource(Box<Self>),
+    Err(usize, Box<Self>),
     Ctor(usize, Vec<Self>),
 }
 
@@ -171,7 +175,7 @@ impl Given {
 pub fn frozen(v: &Val) -> bool {
     match v {
         Val::Scalar | Val::Unit => true,
-        Val::Field(Slot::Plain, v) | Val::Resource(v) => frozen(v),
+        Val::Field(Slot::Plain, v) | Val::Resource(v) | Val::Err(_, v) => frozen(v),
         Val::Prod(a, b) => frozen(a) && frozen(b),
         Val::Ctor(_, ws) => ws.iter().all(frozen),
         _ => false,
@@ -185,7 +189,7 @@ pub fn frozen(v: &Val) -> bool {
 pub fn shareable(v: &Val) -> bool {
     match v {
         Val::Scalar | Val::Unit => true,
-        Val::Field(Slot::Plain | Slot::Atomic, v) | Val::Closed(v) => shareable(v),
+        Val::Field(Slot::Plain | Slot::Atomic, v) | Val::Closed(v) | Val::Err(_, v) => shareable(v),
         Val::Prod(a, b) => shareable(a) && shareable(b),
         Val::Ctor(_, ws) => ws.iter().all(shareable),
         _ => false,
@@ -199,7 +203,9 @@ pub fn shareable(v: &Val) -> bool {
 pub fn sendable(v: &Val) -> bool {
     match v {
         Val::Scalar | Val::Unit => true,
-        Val::Field(Slot::Plain, v) | Val::Resource(v) | Val::Closed(v) => sendable(v),
+        Val::Field(Slot::Plain, v) | Val::Resource(v) | Val::Closed(v) | Val::Err(_, v) => {
+            sendable(v)
+        }
         Val::Field(Slot::Atomic, v) => shareable(v),
         Val::Prod(a, b) => sendable(a) && sendable(b),
         Val::Owned(v) => owned_sendable(v),
@@ -222,7 +228,7 @@ fn owned_sendable(v: &Val) -> bool {
 pub fn duplicable(v: &Val) -> bool {
     match v {
         Val::Scalar | Val::Comp | Val::Cell | Val::Unit => true,
-        Val::Field(_, v) | Val::Closed(v) => duplicable(v),
+        Val::Field(_, v) | Val::Closed(v) | Val::Err(_, v) => duplicable(v),
         Val::Prod(a, b) => duplicable(a) && duplicable(b),
         Val::Ctor(_, ws) => ws.iter().all(duplicable),
         Val::Owned(_) | Val::Resource(_) => false,
@@ -258,6 +264,7 @@ impl Env {
             (Val::Owned(v), Ty::Owned(t))
             | (Val::Resource(v), Ty::Restricted(t))
             | (Val::Closed(v), Ty::Closed(t)) => self.has_ty(v, t),
+            (Val::Err(i, v), Ty::ErrRow(es)) => es.get(*i).is_some_and(|e| self.has_ty(v, e)),
             (Val::Ctor(j, ws), Ty::Adt(n, args)) => self
                 .ctors
                 .get(*n)
@@ -311,6 +318,9 @@ impl Env {
             Ty::Restricted(u) => {
                 class != Class::Share && self.derive(scope, fuel, seen, class, false, u)
             }
+            Ty::ErrRow(es) => es
+                .iter()
+                .all(|e| self.derive(scope, fuel, seen, class, false, e)),
             Ty::Var(i) => implied(scope.givens.get(*i).map_or(&[], Vec::as_slice), class),
             Ty::Adt(n, args) => {
                 if seen.iter().any(|(t, c)| t == ty && *c == class) {

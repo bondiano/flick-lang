@@ -4,10 +4,15 @@
 module App.CapabilityContracts exposing (..)
 
 import Bytes exposing (Bytes)
+import Cache exposing (Cache)
 import Chunk exposing (Chunk)
+import Deferred exposing (Deferred)
 import Duration exposing (Duration)
 import Net exposing (IpAddress)
+import Queue exposing (Queue)
 import SynchronizedRef exposing (SynchronizedRef)
+import TxDeferred exposing (TxDeferred)
+import TxQueue exposing (TxQueue)
 import TxRef exposing (TxRef)
 import Trie exposing (Trie)
 import BigDecimal exposing (BigDecimal)
@@ -69,3 +74,89 @@ type Pair a = Pair a a
 
 shared_pair : Pair String -> Unit
 let shared_pair p = need_share p
+
+// Error-row capability constraints (`#2363`): concrete error rows, `none`,
+// row unions, open rows, row variables, and standard concurrency primitives.
+type error PlainErr = PlainErr String
+type error CodeErr = CodeErr Int
+
+need_send_err : forall (e : ErrorRow). Send e => Deferred e Int -> Unit
+let need_send_err _ = ()
+
+need_share_err : forall (e : ErrorRow). Share e => Deferred e Int -> Unit
+let need_share_err _ = ()
+
+need_frozen_err : forall (e : ErrorRow). DeepImmutable e => Deferred e Int -> Unit
+let need_frozen_err _ = ()
+
+shared_deferred_none : Deferred none Int -> Unit
+let shared_deferred_none d =
+  need_share d
+  need_send d
+  need_send_err d
+  need_share_err d
+  need_frozen_err d
+
+shared_deferred_concrete : Deferred {PlainErr, CodeErr} String -> Unit
+let shared_deferred_concrete d =
+  need_share d
+  need_send d
+
+shared_queue : Queue {PlainErr} Int -> Unit
+let shared_queue q =
+  need_share q
+  need_send q
+
+shared_tx_deferred : TxDeferred Int {PlainErr} -> Unit
+let shared_tx_deferred d =
+  need_share d
+  need_send d
+
+shared_tx_queue : TxQueue String {PlainErr, CodeErr} -> Unit
+let shared_tx_queue q =
+  need_share q
+  need_send q
+
+shared_cache : Cache String {PlainErr} Int -> Unit
+let shared_cache c =
+  need_share c
+  need_send c
+
+shared_deferred_poly : forall (e : ErrorRow) a. (Share e, Share a) => Deferred e a -> Unit
+let shared_deferred_poly d =
+  need_share d
+  need_send d
+
+shared_deferred_open : forall (e : ErrorRow). Share e => Deferred {PlainErr | e} Int -> Unit
+let shared_deferred_open d =
+  need_share d
+  need_send d
+
+shared_deferred_union :
+  forall (e1 : ErrorRow) (e2 : ErrorRow). (Share e1, Share e2) => Deferred (e1 + e2) Int -> Unit
+let shared_deferred_union d = need_share d
+
+shared_cache_builder : Unit ->{Alloc} Cache String {PlainErr} Int
+let shared_cache_builder () =
+  Cache.make { lookup = String.length; capacity = 8; timeToLive = None }
+
+shared_cache_with_synchronized_counter : Unit ->{Alloc, Async} String
+let shared_cache_with_synchronized_counter () =
+  let count = SynchronizedRef.make 0
+  let cache : Cache String none Int =
+    Cache.make {
+      lookup = fun k ->
+        SynchronizedRef.update (+ 1) count
+        String.length k
+      capacity = 8
+      timeToLive = None
+    }
+  let _ = Cache.get "a" cache
+  show (SynchronizedRef.get count)
+
+shared_cache_make_with : Unit ->{Alloc} Cache String {PlainErr} Int
+let shared_cache_make_with () =
+  Cache.make_with String.length {
+    capacity = 8
+    timeToLive = Some (fun _ _ -> Duration.zero)
+  }

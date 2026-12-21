@@ -253,7 +253,7 @@ impl Checker<'_> {
             self.exported_variance(module, name, d)
         };
         // an importer reads the capabilities of a representation it cannot see
-        let capabilities = if nominal {
+        let capabilities = if nominal || (export.is_some() && matches!(d.form, Form::Error)) {
             self.derived_contracts((module, name), d)
         } else {
             d.capabilities.clone()

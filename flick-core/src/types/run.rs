@@ -73,6 +73,7 @@ fn checker_in<'a>(
         gadt: gadt::branch::State::default(),
         error_rows: None,
         unfolding: Vec::new(),
+        capability_arg_kinds: Vec::new(),
         skip_ir_types: context.skip_ir_types,
         mode: BuiltinCheckMode::Full,
     }

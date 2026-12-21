@@ -7,7 +7,7 @@
 use std::mem;
 
 use super::contract::arity;
-use super::{CLASSES, Verdict, Walk, capability_code, class_name};
+use super::{CLASSES, Verdict, Walk, capability_code, class_name, kind_supports_capability};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::{FileId, Span};
 use crate::syntax::capability_attr::{self, Claim};
@@ -16,8 +16,23 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
 use crate::types::classes::Dict;
 use crate::types::env::{CapabilityContract, Form, TypeDef};
+use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
 use crate::types::ty::Type;
+
+fn param_kind(kind: &Kind, index: usize) -> Option<&Kind> {
+    let mut cur = kind;
+    for _ in 0..index {
+        let Kind::Arrow(_, rest) = cur else {
+            return None;
+        };
+        cur = rest;
+    }
+    match cur {
+        Kind::Arrow(param, _) => Some(param),
+        _ => None,
+    }
+}
 
 /// Each declaration of `decls` with the attributes written right before it.
 fn stacks<'n>(decls: impl IntoIterator<Item = &'n Node>) -> Vec<(Vec<&'n Node>, &'n Node)> {
@@ -104,6 +119,10 @@ impl Checker<'_> {
                 .filter_map(|p| p.child_tokens().find(|t| t.kind == K::Ident))
                 .map(|t| t.text(self.text))
                 .collect();
+            let def_kind = self
+                .env
+                .type_def(&self.env.module, &name)
+                .map(|d| d.kind.clone());
             let mut contracts: Vec<(CapabilityContract, &Node)> = Vec::new();
             for (attr, claim) in claims {
                 let Some(class) = class_of(claim.class) else {
@@ -119,6 +138,15 @@ impl Checker<'_> {
                     if let (Some(index), Some(need)) =
                         (params.iter().position(|p| *p == param), class_of(needed))
                     {
+                        if let Some(kind) = def_kind.as_ref().and_then(|k| param_kind(k, index))
+                            && !kind_supports_capability(kind)
+                        {
+                            let message = format!(
+                                "`{param}` has kind {kind}, which cannot carry a storage capability"
+                            );
+                            self.error(codes::S014, self.span(attr), message);
+                            continue;
+                        }
                         when.push((index, need.name().to_owned()));
                     } else {
                         let message = format!("`{param}` is not a parameter of `{name}`");
