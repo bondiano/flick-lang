@@ -7,7 +7,28 @@ impl crate::Module {
     /// Enumerate storage instructions in this module that are not supported on
     /// single-owner private storage handles (e.g. `Shared`, RMW atomics,
     /// `Publication`, `Transfer`).
-    pub fn each_unsupported_private_storage(&self, mut f: impl FnMut(&'static str, crate::Span)) {
+    pub fn each_unsupported_private_storage(&self, f: impl FnMut(&'static str, crate::Span)) {
+        self.each_unsupported_private_storage_where(&|_| true, f);
+    }
+
+    /// [`Self::each_unsupported_private_storage`] of the items `reached`
+    /// marks, as [`crate::Program::reached_items`] gives them.
+    pub fn each_unsupported_private_storage_in(
+        &self,
+        reached: &[bool],
+        f: impl FnMut(&'static str, crate::Span),
+    ) {
+        self.each_unsupported_private_storage_where(
+            &|i| reached.get(i).copied().unwrap_or(true),
+            f,
+        );
+    }
+
+    fn each_unsupported_private_storage_where(
+        &self,
+        keep: &dyn Fn(usize) -> bool,
+        mut f: impl FnMut(&'static str, crate::Span),
+    ) {
         fn walk(expr: &Expr, f: &mut dyn FnMut(&'static str, crate::Span)) {
             if let crate::ExprKind::Storage(storage) = &expr.kind {
                 if !storage.op.is_private_operation() {
@@ -25,13 +46,32 @@ impl crate::Module {
             }
             expr.each_child(&mut |child| walk(child, f));
         }
-        for item in &self.items {
+        for (_, item) in self.items.iter().enumerate().filter(|(i, _)| keep(*i)) {
             item.each_body(&mut |body| walk(body, &mut f));
         }
     }
 
     /// Enumerate instruction requirements and source locations from the actual IR.
-    pub fn each_storage_requirement(&self, mut f: impl FnMut(&'static str, crate::Span)) {
+    pub fn each_storage_requirement(&self, f: impl FnMut(&'static str, crate::Span)) {
+        self.each_storage_requirement_where(&|_| true, f);
+    }
+
+    /// [`Self::each_storage_requirement`] of the items `reached` marks, as
+    /// [`crate::Program::reached_items`] gives them: an item that does not
+    /// run demands nothing, nor does an ownership claim about it.
+    pub fn each_storage_requirement_in(
+        &self,
+        reached: &[bool],
+        f: impl FnMut(&'static str, crate::Span),
+    ) {
+        self.each_storage_requirement_where(&|i| reached.get(i).copied().unwrap_or(true), f);
+    }
+
+    fn each_storage_requirement_where(
+        &self,
+        keep: &dyn Fn(usize) -> bool,
+        mut f: impl FnMut(&'static str, crate::Span),
+    ) {
         fn walk(expr: &Expr, f: &mut dyn FnMut(&'static str, crate::Span)) {
             if let crate::ExprKind::Storage(storage) = &expr.kind {
                 f(storage.op.capability(), expr.span);
@@ -58,21 +98,30 @@ impl crate::Module {
             }
             expr.each_child(&mut |child| walk(child, f));
         }
-        for item in &self.items {
+        for (_, item) in self.items.iter().enumerate().filter(|(i, _)| keep(*i)) {
             item.each_body(&mut |body| walk(body, &mut f));
         }
-        let item_span = |name: &str| {
-            self.items
-                .iter()
-                .find(|item| match &item.kind {
-                    crate::ItemKind::Value { name: n, .. } => n == name,
-                    crate::ItemKind::Foreign(foreign) => foreign.name == name,
-                    _ => false,
-                })
-                .map_or_else(|| crate::Span::new(crate::FileId::new(0), 0, 0), |i| i.span)
+        let item_at = |name: &str| {
+            self.items.iter().position(|item| match &item.kind {
+                crate::ItemKind::Value { name: n, .. } => n == name,
+                crate::ItemKind::Foreign(foreign) => foreign.name == name,
+                _ => false,
+            })
         };
+        let span_at = |at: Option<usize>| {
+            at.map_or_else(
+                || crate::Span::new(crate::FileId::new(0), 0, 0),
+                |i| self.items[i].span,
+            )
+        };
+        // a claim about an item of no other kind is kept, as before
+        let counts = |at: Option<usize>| at.is_none_or(keep);
         for claim in &self.exports.ownership_evidence {
-            let span = item_span(&claim.item);
+            let at = item_at(&claim.item);
+            if !counts(at) {
+                continue;
+            }
+            let span = span_at(at);
             if claim.validate_shape().is_err() {
                 f("ownership.invalid-evidence", span);
             } else if let Some(cap) = claim.required_capability {
@@ -80,8 +129,11 @@ impl crate::Module {
             }
         }
         for exported in &self.exports.values {
-            if let Some(summary) = &exported.ownership {
-                let span = item_span(&exported.name);
+            let at = item_at(&exported.name);
+            if let Some(summary) = &exported.ownership
+                && counts(at)
+            {
+                let span = span_at(at);
                 if summary.validate_shape().is_err() {
                     f("ownership.invalid-evidence", span);
                 } else {
@@ -95,9 +147,9 @@ impl crate::Module {
 }
 
 impl crate::Program {
-    /// The storage capabilities of the modules the program runs: a built-in
-    /// module it never reaches demands none. The host and request validation
-    /// both count them so.
+    /// The storage capabilities of the items the program runs: an item of a
+    /// built-in module it never reaches demands none. The host and request
+    /// validation both count them so.
     pub fn storage_requirements(&self) -> BTreeSet<&'static str> {
         let mut names = BTreeSet::new();
         self.each_storage_requirement(|name, _| {
@@ -108,10 +160,8 @@ impl crate::Program {
 
     /// Keep the introducing span for diagnostics on all execution paths.
     pub fn each_storage_requirement(&self, mut f: impl FnMut(&'static str, crate::Span)) {
-        for (module, reached) in self.modules.iter().zip(self.reached_modules()) {
-            if reached {
-                module.each_storage_requirement(&mut f);
-            }
+        for (module, reached) in self.modules.iter().zip(self.reached_items()) {
+            module.each_storage_requirement_in(&reached, &mut f);
         }
     }
 
@@ -119,12 +169,10 @@ impl crate::Program {
     /// atomic operation. Recheck the instruction set independently.
     pub fn unsupported_private_operation(&self) -> Option<(&'static str, crate::Span)> {
         let mut unsupported = None;
-        for (module, reached) in self.modules.iter().zip(self.reached_modules()) {
-            if reached {
-                module.each_unsupported_private_storage(|name, span| {
-                    unsupported.get_or_insert((name, span));
-                });
-            }
+        for (module, reached) in self.modules.iter().zip(self.reached_items()) {
+            module.each_unsupported_private_storage_in(&reached, |name, span| {
+                unsupported.get_or_insert((name, span));
+            });
         }
         unsupported
     }
