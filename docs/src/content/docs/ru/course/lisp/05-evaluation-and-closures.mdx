@@ -1,7 +1,7 @@
 ---
 title: "05. Окружения, замыкания и хвостовые вызовы"
 description: "Строим цепочку лексических кадров на Ref и HashMap, разбираем списки параметров (a . rest), реализуем замыкания с каррированием и цикл хвостовых вызовов Step."
-source_hash: "d05545976659ff5a"
+source_hash: "f571f081be187e0b"
 ---
 
 import CourseChapter from "../../../../../components/CourseChapter.astro";
@@ -224,17 +224,13 @@ eval_expr : Env -> Value ->EvalEffects Value
 let rec eval_expr start_env start_value =
   let mut env = start_env
   let mut value = start_value
-  let mut result = VNil
   loop {
     match step_expr eval_expr env value with
-    | Done out ->
-      result = out
-      break
+    | Done out -> break out
     | Next next_env next_value ->
       env = next_env
       value = next_value
   }
-  result
 ```
 
 Этот приём даёт сразу два плюса:

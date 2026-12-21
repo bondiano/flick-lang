@@ -222,17 +222,13 @@ eval_expr : Env -> Value ->EvalEffects Value
 let rec eval_expr start_env start_value =
   let mut env = start_env
   let mut value = start_value
-  let mut result = VNil
   loop {
     match step_expr eval_expr env value with
-    | Done out ->
-      result = out
-      break
+    | Done out -> break out
     | Next next_env next_value ->
       env = next_env
       value = next_value
   }
-  result
 ```
 
 Look at two bonuses we get from this design:
