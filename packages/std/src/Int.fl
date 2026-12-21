@@ -80,10 +80,12 @@ abs : Int -> Int
 let abs n = if n < 0 then -n else n
   @native "flick:rt" "intAbs" when js || go
 
+@inline
 /// Returns the smaller of the two integers.
 min : Int -> Int -> Int
 let min a b = if a <= b then a else b
 
+@inline
 /// Returns the larger of the two integers.
 max : Int -> Int -> Int
 let max a b = if a >= b then a else b

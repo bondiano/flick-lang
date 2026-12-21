@@ -137,10 +137,7 @@ pub(super) fn decide_call_site(
     {
         let allow_once = st.mode == WalkMode::FastOnly && st.trial_depth == 0;
         if let Some(reason) = classify_fast_path(&callee, raw.name, allow_once, st.env) {
-            let is_external_body = matches!(
-                callee.origin,
-                CalleeOrigin::Builtin | CalleeOrigin::ExternalHinted
-            );
+            let is_external_body = callee.origin == CalleeOrigin::ExternalHinted;
             let active_key = (raw.module.to_owned(), raw.name.to_owned());
             let replacement = build_fast_replacement(st, e, &raw, &callee, reason);
             *e = replacement;
@@ -167,13 +164,7 @@ pub(super) fn decide_call_site(
     // Tier 2: Target-neutral shape-driven decisions (closure, branch, allocation wins).
     if callee.dicts.is_empty()
         && (!foreign_only_fast || !is_own)
-        && let Some(subst) = evaluate_shape_benefit(
-            &callee,
-            &raw.args,
-            data,
-            taken_apart,
-            st.env.lookup.own_is_builtin,
-        )
+        && let Some(subst) = evaluate_shape_benefit(&callee, &raw.args, data, taken_apart)
     {
         let replacement = build_shaped_replacement(st, e, &raw, &callee, subst);
         *e = replacement;

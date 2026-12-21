@@ -307,6 +307,7 @@ length : forall (affine a). List a -> Int
 foreign pure length from "flick:rt" "listLength"
   retention call
 
+@inline
 /// Whether the list has no element.
 is_empty : forall (affine a). List a -> Bool
 let is_empty xs = length xs == 0
@@ -326,14 +327,17 @@ let set i x xs =
   )
   @native "flick:rt" "listSet" when js || go || vm
 
+@inline
 /// The first element.
 head : List a -> Option a
 let head xs = get 0 xs
 
+@inline
 /// The last element.
 last : List a -> Option a
 let last xs = get (length xs - 1) xs
 
+@inline
 /// The list of one element.
 singleton : forall (linear a). a -> List a
 let singleton x = [x]
@@ -362,6 +366,7 @@ let reverse xs =
   picked n (fun i -> n - 1 - i) xs
   @native "flick:rt" "listReverse" when js || go || vm
 
+@inline
 /// `append xs ys` is `xs ++ ys`: `ys |> append xs` puts `xs` in front.
 append : List a -> List a -> List a
 let append xs ys = xs ++ ys

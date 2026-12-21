@@ -263,6 +263,8 @@ pub struct OptimizeContext<'a> {
     pub definitions: Generics<'a>,
     pub arity: Arity<'a>,
     pub lang: &'a Known<'a>,
+    /// Retained for API compatibility; ordinary inlining eligibility does not
+    /// consult built-in package identity (#2095).
     pub builtin: &'a dyn Fn(&str) -> bool,
     pub eval_config: &'a EvalConfig,
     pub primitives: &'a dyn PrimitiveEval,
@@ -353,13 +355,9 @@ impl<'a> CostRound<'a> {
 
     /// Constructs a foreign-only inliner for simplifying materialized evaluator
     /// closures without touching module-local candidates or stats.
-    pub(crate) fn foreign_only(
-        module_name: &'a str,
-        generics: Generics<'a>,
-        builtin: &'a dyn Fn(&str) -> bool,
-    ) -> Self {
+    pub(crate) fn foreign_only(module_name: &'a str, generics: Generics<'a>) -> Self {
         Self {
-            lookup: CallLookup::foreign_only(module_name, generics, builtin),
+            lookup: CallLookup::foreign_only(module_name, generics),
             consumed_once: RefCell::default(),
             budget: InlineBudget::default(),
             work_budget: InlineWorkBudget::default(),

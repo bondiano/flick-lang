@@ -28,6 +28,7 @@ module Result exposing (
   Traverse,
 )
 
+@inline
 map_pure :
   forall (c : CaptureRow) (d : CaptureRow) (linear e) (linear a) (linear b).
   (forall (v : CaptureRow). a^v -> b)^c -> (Result e a)^d -> (Result e b)^(c + d)
@@ -46,6 +47,7 @@ let map f result =
   | Err e -> Err e
   | Ok x -> Ok (f x)
 
+@inline
 map_err_pure :
   forall (c : CaptureRow) (linear e) (linear x) (linear a). (e -> x)^c -> Result e a -> Result x a
 let map_err_pure f result =
@@ -64,6 +66,7 @@ let map_err f result =
   | Ok x -> Ok x
 
 @lang result_bind
+@inline
 bind_pure :
   forall (c : CaptureRow) (linear e) (linear a) (linear b).
   (a -> Result e b)^c -> Result e a -> Result e b
@@ -82,6 +85,7 @@ let bind f result =
   | Err e -> Err e
   | Ok x -> f x
 
+@inline
 /// The value of `Ok`, `fallback` for `Err`.
 with_default : forall (affine e) (affine a). a -> Result e a -> a
 let with_default fallback result =
@@ -89,6 +93,7 @@ let with_default fallback result =
   | Err _ -> fallback
   | Ok x -> x
 
+@inline
 /// Whether the result is `Ok`.
 is_ok : forall (affine e) (affine a). Result e a -> Bool
 let is_ok result =
@@ -96,10 +101,12 @@ let is_ok result =
   | Err _ -> false
   | Ok _ -> true
 
+@inline
 /// Whether the result is `Err`.
 is_err : forall (affine e) (affine a). Result e a -> Bool
 let is_err result = not (is_ok result)
 
+@inline
 /// `Some x` for `Ok x`, `None` for `Err`.
 to_option : forall (affine e) (linear a). Result e a -> Option a
 let to_option result =
@@ -107,6 +114,7 @@ let to_option result =
   | Err _ -> None
   | Ok x -> Some x
 
+@inline
 /// `Ok x` for `Some x`, `Err failure` for `None`.
 from_option : forall (affine e) (linear a). e -> Option a -> Result e a
 let from_option failure value =

@@ -16,10 +16,12 @@ type Same a b = Same
 same : Same a a
 let same = Same
 
+@inline
 /// The column `name` of the SQL kind `sql_kind`, its values coded by `codec`.
 via : String -> String -> Bool -> PureCodec b t -> Column
 let via name sql_kind nullable codec = column name sql_kind nullable codec
 
+@inline
 /// The column `name` of the SQL kind `sql_kind`, holding its values as they
 /// are: `same` says the column's type is that of the SQL type.
 plain : String -> String -> Bool -> Same t t -> Column
@@ -39,6 +41,7 @@ type Erased
 erase : a -> Erased
 foreign pure erase from "flick:rt" "identity"
 
+@inline
 /// The template of a `sql { … }` block: `data`, the text and the values as
 /// the runtime reads them. `typing` is the query's types as a function
 /// from its parameters to a row, which never runs: its type is the
@@ -46,15 +49,18 @@ foreign pure erase from "flick:rt" "identity"
 query : (p -> r) -> d -> Sql.Template Sql.Pg p r
 let query _ data = Sql.make_template data
 
+@inline
 /// The template of a `sql { … }` block of a project whose `[sql] dialect`
 /// is SQLite.
 query_sqlite : (p -> r) -> d -> Sql.Template Sql.Sqlite p r
 let query_sqlite _ data = Sql.make_template data
 
+@inline
 /// A proxy of the type `proxy` names, written where a method takes it.
 like : Sql.Proxy a -> Sql.Proxy a
 let like _ = Sql.Proxy ()
 
+@inline
 /// `x`, of the type `proxy` names.
 tie : Sql.Proxy a -> a -> a
 let tie _ x = x
@@ -145,6 +151,7 @@ let checked _ r = r
 nothing : {}
 let nothing = {}
 
+@inline
 /// `f x`, `x` typed first: the code of a query binds what it reads so that
 /// a value of the wrong type is wrong where the query uses it.
 with : a -> (a -> b) -> b

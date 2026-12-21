@@ -7,6 +7,7 @@ mod inline_baseline;
 mod inline_cache;
 mod inline_hints;
 mod semantics_and_boundaries;
+mod std_inline_parity;
 
 use std::collections::BTreeMap;
 use std::io;

@@ -70,7 +70,7 @@ pub fn run_module_pass(
     counters: &mut EvalCounters,
 ) -> bool {
     let mod_name = module.name.clone();
-    let inliner = cost::CostRound::foreign_only(&mod_name, generics, &|_| false);
+    let inliner = cost::CostRound::foreign_only(&mod_name, generics);
     let mut fresh = 0;
     run_module_pass_with_opt(
         module,

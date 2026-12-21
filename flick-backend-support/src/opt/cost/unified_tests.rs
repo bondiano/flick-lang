@@ -6,8 +6,8 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use flick_ir::{
-    Arith, BinOp, Exports, Expr, ExprKind, FileId, Initialization, IrType, Item, ItemKind, Lit,
-    Module, Num, Param, Pat, Span, Stage, StorageExpr, StorageOp, TypeRef,
+    Arith, Arm, BinOp, Exports, Expr, ExprKind, FileId, Initialization, InlineHint, IrType, Item,
+    ItemKind, Lit, Module, Num, Param, Pat, Span, Stage, StorageExpr, StorageOp, TypeRef,
 };
 
 use super::{
@@ -17,7 +17,7 @@ use super::{
 use crate::Known;
 use crate::dict_norm::NoInstanceLookup;
 use crate::opt::eval::{EvalConfig, NoPrimitives};
-use crate::opt::optimize_with_cost;
+use crate::opt::{Generic, optimize_with_cost, optimize_with_telemetry};
 
 fn at(start: u32, end: u32) -> Span {
     Span::new(FileId::new(0), start, end)
@@ -427,4 +427,96 @@ fn projection_fast_path_counts_and_skips_speculative_trials() {
     let stats = run_with(&mut module, &|_| true, &eager);
     assert_eq!(stats.calls_inlined_projection, 1);
     assert_eq!(stats.trials_run, 0);
+}
+
+#[test]
+fn builtin_identity_confers_no_ordinary_inlining_privilege() {
+    let sp = at(1, 2);
+    let lang = Known::of(&[]);
+    let ext_small = Generic {
+        type_params: vec![],
+        dicts: vec![],
+        dict_constraints: vec![],
+        body: Expr::new(
+            ExprKind::Lambda {
+                params: vec![bind_param("x")],
+                body: Box::new(add_ints(
+                    local("x", sp),
+                    typed(ExprKind::Lit(Lit::Int(1)), sp, int_ty()),
+                    sp,
+                )),
+            },
+            sp,
+        ),
+        projection: None,
+        inline: None,
+    };
+    let ext_hinted = Generic {
+        inline: Some(InlineHint::Prefer),
+        ..ext_small.clone()
+    };
+    let make_app = || {
+        test_module(vec![
+            value_item(
+                "pair",
+                vec![bind_param("x")],
+                Expr::new(ExprKind::Tuple(vec![medium_body("x"), local("x", sp)]), sp),
+            ),
+            value_item(
+                "caller",
+                vec![bind_param("x")],
+                add_ints(
+                    add_ints(
+                        app(global("Lib", "small", sp), local("x", sp), at(10, 14)),
+                        app(global("Lib", "hinted", sp), local("x", sp), at(15, 19)),
+                        at(10, 19),
+                    ),
+                    Expr::new(
+                        ExprKind::Match(
+                            Box::new(app(global("App", "pair", sp), local("x", sp), at(20, 24))),
+                            vec![Arm {
+                                pat: Pat::Tuple(vec![Pat::Bind("a".into()), Pat::Wild]),
+                                guard: None,
+                                body: local("a", sp),
+                                binder_types: vec![],
+                            }],
+                        ),
+                        at(20, 30),
+                    ),
+                    at(10, 30),
+                ),
+            ),
+        ])
+    };
+    let run = |is_builtin: bool| {
+        let mut m = make_app();
+        let exported = |_: &str| true;
+        let generics = |owner: &str, name: &str| match (owner, name) {
+            ("Lib", "small") => Some(ext_small.clone()),
+            ("Lib", "hinted") => Some(ext_hinted.clone()),
+            _ => None,
+        };
+        let arity = |owner: &str, name: &str| {
+            (owner == "Lib" && matches!(name, "small" | "hinted")).then_some(1)
+        };
+        let builtin = |_: &str| is_builtin;
+        let eval_cfg = EvalConfig::default();
+        let ctx =
+            OptimizeContext::minimal(&exported, &generics, &arity, &lang, &builtin, &eval_cfg);
+        let rep = optimize_with_telemetry(&mut m, &ctx);
+        (m, rep)
+    };
+
+    let (m_user, r_user) = run(false);
+    let (m_builtin, r_builtin) = run(true);
+    assert_eq!(m_user, m_builtin);
+    assert_eq!(r_user.report.inline, r_builtin.report.inline);
+    assert_eq!(r_user.telemetry.inline, r_builtin.telemetry.inline);
+    let rendered = format!("{:?}", m_builtin.items[1]);
+    assert!(
+        rendered.contains("\"small\"")
+            && rendered.contains("\"pair\"")
+            && !rendered.contains("\"hinted\""),
+        "only @inline-hinted foreign callee should expand regardless of builtin: {rendered}"
+    );
 }

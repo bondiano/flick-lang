@@ -26,7 +26,6 @@ use crate::opt::{Generics, inline};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CalleeOrigin {
     SameModule,
-    Builtin,
     ExternalHinted,
     ExternalProjection,
 }
@@ -133,13 +132,11 @@ pub(super) struct Callee {
 
 type ForeignCache = HashMap<String, HashMap<String, Option<LookupEntry>>>;
 
-/// Per-round unified lookup of same-module, built-in, externally hinted, and
+/// Per-round unified lookup of same-module, externally `@inline`-hinted, and
 /// external-projection candidates.
 pub(in crate::opt) struct CallLookup<'a> {
     pub module: &'a str,
-    pub own_is_builtin: bool,
     generics: Generics<'a>,
-    builtin: &'a dyn Fn(&str) -> bool,
     cost_callee_nodes: usize,
     always_callee_nodes: usize,
     own: HashMap<String, LookupEntry>,
@@ -156,20 +153,16 @@ impl<'a> CallLookup<'a> {
     ) -> Self {
         let always_callee_nodes = budget.max_callee_nodes as usize;
         let cost_callee_nodes = if cost_enabled { always_callee_nodes } else { 0 };
-        let own_is_builtin = (ctx.builtin)(module_name);
         let own = collect_own_candidates(
             module_name,
             items,
             ctx.exported,
-            own_is_builtin,
             cost_callee_nodes,
             always_callee_nodes,
         );
         Self {
             module: module_name,
-            own_is_builtin,
             generics: ctx.generics,
-            builtin: ctx.builtin,
             cost_callee_nodes,
             always_callee_nodes,
             own,
@@ -177,19 +170,13 @@ impl<'a> CallLookup<'a> {
         }
     }
 
-    /// Constructs a lookup containing only external built-ins, externally
-    /// hinted bodies, and cross-module projection summaries (used when
-    /// simplifying materialized evaluator IR).
-    pub(super) fn foreign_only(
-        module_name: &'a str,
-        generics: Generics<'a>,
-        builtin: &'a dyn Fn(&str) -> bool,
-    ) -> Self {
+    /// Constructs a lookup containing only externally hinted bodies and
+    /// cross-module projection summaries (used when simplifying materialized
+    /// evaluator IR).
+    pub(super) fn foreign_only(module_name: &'a str, generics: Generics<'a>) -> Self {
         Self {
             module: module_name,
-            own_is_builtin: builtin(module_name),
             generics,
-            builtin,
             cost_callee_nodes: 0,
             always_callee_nodes: 0,
             own: HashMap::new(),
@@ -209,12 +196,10 @@ impl<'a> CallLookup<'a> {
         {
             return cached.clone();
         }
-        let is_builtin = (self.builtin)(module);
         let found = (self.generics)(module, name).and_then(|g| {
             foreign_callee(
                 module,
                 name,
-                is_builtin,
                 g,
                 self.cost_callee_nodes,
                 self.always_callee_nodes,
@@ -348,7 +333,6 @@ fn compute_flags(inp: &FlagInputs) -> CalleeFlags {
 fn foreign_callee(
     module: &str,
     name: &str,
-    is_builtin: bool,
     generic: Generic,
     cost_callee_nodes: usize,
     always_callee_nodes: usize,
@@ -357,14 +341,10 @@ fn foreign_callee(
         return Some(LookupEntry::Declined(DeclineReason::HintNever));
     }
     let hinted = generic.inline;
-    if !is_builtin && hinted.is_none() {
+    if hinted.is_none() {
         return generic.projection.as_ref().map(external_projection_entry);
     }
-    let origin = if is_builtin {
-        CalleeOrigin::Builtin
-    } else {
-        CalleeOrigin::ExternalHinted
-    };
+    let origin = CalleeOrigin::ExternalHinted;
     let is_always = hinted == Some(InlineHint::Always);
     let decline = |reason| hinted.map(|_| LookupEntry::Declined(reason));
     let Generic {
@@ -454,7 +434,6 @@ fn foreign_callee(
 struct OwnItemContext<'a> {
     module_name: &'a str,
     exported: &'a dyn Fn(&str) -> bool,
-    own_is_builtin: bool,
     cost_callee_nodes: usize,
     always_callee_nodes: usize,
     refs: HashMap<&'a str, usize>,
@@ -466,7 +445,6 @@ fn collect_own_candidates(
     module_name: &str,
     items: &[Item],
     exported: &dyn Fn(&str) -> bool,
-    own_is_builtin: bool,
     cost_callee_nodes: usize,
     always_callee_nodes: usize,
 ) -> HashMap<String, LookupEntry> {
@@ -493,7 +471,6 @@ fn collect_own_candidates(
     let ctx = OwnItemContext {
         module_name,
         exported,
-        own_is_builtin,
         cost_callee_nodes,
         always_callee_nodes,
         refs,
@@ -593,7 +570,7 @@ fn classify_own_item(item: &Item, ctx: &OwnItemContext<'_>) -> Option<(String, L
     let hinted = hint.is_some();
     let may_be_shaped = no_dicts
         && !params.is_empty()
-        && (ctx.own_is_builtin || !is_exported || hinted)
+        && (!is_exported || hinted)
         && body_nodes <= inline::SHAPED
         && purity.plain_choosing();
     let takes_apart_params = collect_takes_apart(params, body, may_be_shaped);

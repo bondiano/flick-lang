@@ -204,7 +204,6 @@ pub(super) fn evaluate_shape_benefit(
     args: &[&Expr],
     data: &[String],
     taken_apart: bool,
-    own_is_builtin: bool,
 ) -> Option<Vec<SubstKind>> {
     if !callee.flags.is_shaped_eligible() && !callee.flags.is_forwarding_wrapper_eligible() {
         return None;
@@ -242,7 +241,7 @@ pub(super) fn evaluate_shape_benefit(
             )
         });
     let has_called = subst.iter().any(|k| *k != SubstKind::None);
-    let unhinted_own = is_own && !own_is_builtin && callee.inline.is_none();
+    let unhinted_own = is_own && callee.inline.is_none();
     let taken_result = taken_apart
         && (callee.flags.ends_in_data() || (!unhinted_own && callee.flags.ends_in_tuple()));
     let profitable = if unhinted_own {
