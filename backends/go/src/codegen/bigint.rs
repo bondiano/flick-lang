@@ -10,12 +10,15 @@
 //! `once` literals (`K_...`), field reads, conditionals, and FFI return values
 //! are never mutated.
 
+use std::mem;
+
 use flick_ir::{Arith, BinOp, Expr, ExprKind, Num};
 use flick_pretty::docvec;
 
 use super::Gen;
 use super::arith::{Native, arith_name};
-use super::go_type::{GoType, Typed};
+use super::chains::LEFT_SPINE_SPILL_DEPTH;
+use super::go_type::{GoType, Typed, Want};
 use super::layout::call;
 
 /// Whether `e` directly emits a fresh, uniquely owned `*big.Int` arithmetic
@@ -45,6 +48,45 @@ impl<'a> Gen<'a> {
 
     pub(super) fn bigint_binary(&mut self, arith: Arith, lhs: &Expr, rhs: &Expr) -> Typed<'a> {
         let a = self.a;
+        let mut spine = vec![(self.conv.span, arith, rhs)];
+        let mut first = lhs;
+        while let ExprKind::Binary(BinOp::Arith(inner, Num::BigInt), l, r) = &first.kind {
+            spine.push((Some(first.span), *inner, r.as_ref()));
+            first = l;
+        }
+        if spine.len() > LEFT_SPINE_SPILL_DEPTH {
+            let gt = GoType::Scalar(Native::BigInt);
+            let mut fresh_acc = is_fresh_bigint_temp(first);
+            let saved_depth = mem::replace(&mut self.expr_depth, 0);
+            let init = self.eval(first, Want::Exact(&gt));
+            let acc = self.temp();
+            self.emit(docvec![a, "var ", acc, " *big.Int = ", init.code]);
+            while let Some((span, op, r)) = spine.pop() {
+                self.conv.span = span;
+                let fresh_r = is_fresh_bigint_temp(r);
+                let rv = self.eval(r, Want::Exact(&gt));
+                let suffix = if fresh_acc {
+                    "BigIntoL"
+                } else if fresh_r {
+                    "BigIntoR"
+                } else {
+                    "Big"
+                };
+                let f = docvec![a, "flickrt.", arith_name(op), suffix];
+                self.emit(docvec![
+                    a,
+                    acc,
+                    " = ",
+                    call(a, f, [a.text(acc), rv.code.doc])
+                ]);
+                fresh_acc = true;
+            }
+            self.expr_depth = saved_depth;
+            return Typed {
+                code: self.code(acc),
+                ty: Some(gt),
+            };
+        }
         let fresh_l = is_fresh_bigint_temp(lhs);
         let fresh_r = is_fresh_bigint_temp(rhs);
         let operands = self.operands(lhs, rhs, Native::BigInt);

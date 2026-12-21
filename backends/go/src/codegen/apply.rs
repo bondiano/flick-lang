@@ -8,12 +8,13 @@
 //! while 1-arg closures still execute their earlier stage before later
 //! arguments are evaluated.
 
-use std::slice;
+use std::{mem, slice};
 
 use flick_ir::{Expr, Stage};
 use flick_pretty::docvec;
 
 use super::Gen;
+use super::chains::LEFT_SPINE_SPILL_DEPTH;
 use super::closures::quiet;
 use super::layout::{Code, StmtItem, block, call, if_else, statement};
 use super::list_cb_emit::has_var_assign;
@@ -49,10 +50,19 @@ impl<'a> Gen<'a> {
     pub(super) fn applied_exprs(&mut self, mut v: Code<'a>, rest: &[DynArg<'_, 'a>]) -> Code<'a> {
         let a = self.a;
         let n = rest.len();
+        let saved_depth =
+            (n > LEFT_SPINE_SPILL_DEPTH).then(|| mem::replace(&mut self.expr_depth, 0));
+        let acc = (n > LEFT_SPINE_SPILL_DEPTH).then(|| {
+            let t = self.temp();
+            self.emit(docvec![a, "var ", t, " flickrt.Value = ", v]);
+            v = self.code(t);
+            t
+        });
         let mut i = 0;
         while i < n {
             let arg0 = rest[i];
             let stage0 = arg0.stage();
+            let mut stepped = false;
             if stage0 == Stage::Pure && i + 1 < n {
                 let arg1 = rest[i + 1];
                 let stage1 = arg1.stage();
@@ -62,39 +72,48 @@ impl<'a> Gen<'a> {
                         if arg2.is_quiet() {
                             v = self.apply_quiet_3(v, arg0, arg1, arg2);
                             i += 3;
-                            continue;
-                        }
-                        if self.specialized {
+                            stepped = true;
+                        } else if self.specialized {
                             v = self.apply_3_last_non_quiet(v, arg0, arg1, arg2);
                             i += 3;
-                            continue;
+                            stepped = true;
                         }
                     }
-                    v = self.apply_quiet_2(v, arg0, arg1);
-                    i += 2;
-                    continue;
-                }
-                if self.specialized {
+                    if !stepped {
+                        v = self.apply_quiet_2(v, arg0, arg1);
+                        i += 2;
+                        stepped = true;
+                    }
+                } else if self.specialized {
                     if stage1 == Stage::Pure && i + 2 < n {
                         v = self.apply_3_mid_non_quiet(v, arg0, arg1, rest[i + 2]);
                         i += 3;
-                        continue;
+                    } else {
+                        v = self.apply_2_non_quiet(v, arg0, arg1);
+                        i += 2;
                     }
-                    v = self.apply_2_non_quiet(v, arg0, arg1);
-                    i += 2;
-                    continue;
+                    stepped = true;
                 }
             }
-            let arg_code = self.eval_after(slice::from_mut(&mut v), arg0);
-            v = Code::call(call(
-                a,
-                "flickrt.Apply",
-                [self.context(), v.doc, arg_code.doc],
-            ));
-            if stage0 != Stage::Pure {
-                v = self.run(v);
+            if !stepped {
+                let arg_code = self.eval_after(slice::from_mut(&mut v), arg0);
+                v = Code::call(call(
+                    a,
+                    "flickrt.Apply",
+                    [self.context(), v.doc, arg_code.doc],
+                ));
+                if stage0 != Stage::Pure {
+                    v = self.run(v);
+                }
+                i += 1;
             }
-            i += 1;
+            if let Some(t) = acc {
+                self.emit(docvec![a, t, " = ", v]);
+                v = self.code(t);
+            }
+        }
+        if let Some(d) = saved_depth {
+            self.expr_depth = d;
         }
         v
     }

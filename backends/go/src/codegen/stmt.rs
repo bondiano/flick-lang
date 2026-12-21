@@ -1,6 +1,6 @@
 //! Statements and loop expressions.
 
-use std::slice;
+use std::{mem, slice};
 
 use flick_backend_support::loops;
 use flick_backend_support::opt::transient::expr_key;
@@ -276,7 +276,9 @@ impl<'a> Gen<'a> {
         want: Want<'_>,
     ) -> Typed<'a> {
         let saved_refs = self.scalar_refs.clone();
+        let saved_depth = mem::replace(&mut self.expr_depth, 0);
         let pending = self.emit_block_stmts_for(expr_key(block_expr), stmts, result, false);
+        self.expr_depth = saved_depth;
         let out = if let Some((sess, last)) = pending {
             let raw = self.finish_let_chain_result(&sess, result, &last);
             match want {
