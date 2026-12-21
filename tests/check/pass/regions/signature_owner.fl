@@ -1,0 +1,28 @@
+// What a signature names outlives every `scope` opened in its body: its
+// caller keeps those regions and captures live for the whole call. A release
+// that uses a parameter may register on such a scope, in a top-level
+// declaration as in a local one (`Vm.Graphics.read_buffer`).
+module App.SignatureOwner exposing (..)
+
+import Resource
+
+type Buffer
+
+close_buffer : Buffer^b ->{IO} Unit
+foreign effect close_buffer from "./buffer.mjs" "close"
+  retention call
+
+read : Buffer^c -> Int ->{IO, Async} Int
+let read buffer n = scope {
+  let _ = Resource.make (task { () }) (fun _ _ -> close_buffer buffer)
+  n
+}
+
+local : Buffer -> Int ->{IO, Async} Int
+let local buffer n =
+  helper : Buffer^d ->{IO, Async} Int
+  let helper b = scope {
+    let _ = Resource.make (task { () }) (fun _ _ -> close_buffer b)
+    n
+  }
+  helper buffer
