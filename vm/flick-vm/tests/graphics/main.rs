@@ -1,6 +1,14 @@
-//! Exercise the real demo and its scope finalizers on both VM tiers without
-//! probing an adapter or requiring a desktop in the test process.
+//! Exercise the real demo, GPU resources, transfers, and scope finalizers on
+//! both VM tiers without requiring a desktop in the test process.
+
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+mod live;
+mod resources;
+mod sim;
+
 use std::any::Any;
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,6 +22,8 @@ use flick_core::{project, repl};
 use flick_vm_core::sandbox::{Capability, CapabilitySet, SandboxConfig};
 use flick_vm_core::{ClosureParts, Error, Heap, ProgramOutcome, Value};
 use flick_vm_engine as engine;
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+use flick_vm_host::host::native_host_ops;
 use flick_vm_reference as reference;
 use flick_vm_stdlib::foreign_bridge::register_default_host_runtime;
 use flick_vm_stdlib::host::error_format::{app_error_message, record_field};
@@ -22,7 +32,9 @@ use flick_vm_stdlib::{
     HostContext, HostMode, HostRuntime, NativeHostOps, NativeHostState, VmHooks, eval_host_service,
 };
 
-const APP: &str = include_str!("../../../examples/vm-window/src/App/Main.fl");
+use sim::SimGpu;
+
+const APP: &str = include_str!("../../../../examples/vm-window/src/App/Main.fl");
 
 struct App<'a>(&'a str);
 impl project::Host for App<'_> {
@@ -41,11 +53,11 @@ impl project::Host for App<'_> {
     }
 }
 
-fn main_name() -> Name {
+pub(crate) fn main_name() -> Name {
     Name::new("App.Main", "main")
 }
 
-fn lower(source: &str) -> (Program, Name) {
+pub(crate) fn lower(source: &str) -> (Program, Name) {
     let (diagnostics, compilation) = project::compile(
         &App(source),
         &mut SourceMap::default(),
@@ -61,17 +73,28 @@ fn lower(source: &str) -> (Program, Name) {
 }
 
 #[derive(Default, Debug)]
-struct Trace {
-    ops: Vec<H>,
-    fault: Option<H>,
-    pending: Option<H>,
-    events: usize,
-    colors: Vec<[u64; 4]>,
-    finishes: Vec<String>,
+pub(crate) struct Trace {
+    pub(crate) ops: Vec<H>,
+    pub(crate) fault: Option<H>,
+    pub(crate) pending: Option<H>,
+    pub(crate) events: usize,
+    pub(crate) colors: Vec<[u64; 4]>,
+    pub(crate) finishes: Vec<String>,
+    pub(crate) sim: SimGpu,
 }
 
 thread_local! {
-    static TRACE: RefCell<Trace> = RefCell::default();
+    pub(crate) static TRACE: RefCell<Trace> = RefCell::default();
+}
+
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+thread_local! {
+    pub(crate) static USE_NATIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+fn use_native() -> bool {
+    USE_NATIVE.get()
 }
 
 #[derive(Debug)]
@@ -101,6 +124,10 @@ impl NativeHostState for Recorder {
 
 impl NativeHostOps for Recorder {
     fn new_state(&self) -> Box<dyn NativeHostState> {
+        #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+        if use_native() {
+            return native_host_ops().new_state();
+        }
         Box::new(Self)
     }
     fn run_host_primitive(
@@ -110,6 +137,10 @@ impl NativeHostOps for Recorder {
         value: &Value,
         hooks: &mut dyn VmHooks,
     ) -> Result<Value, Error> {
+        #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+        if use_native() {
+            return native_host_ops().run_host_primitive(heap, op, value, hooks);
+        }
         run_primitive_pure(heap, op, value, hooks)
     }
     fn run_host_service(
@@ -117,13 +148,18 @@ impl NativeHostOps for Recorder {
         heap: &mut Heap,
         op: H,
         args: &[Value],
-        _: &mut dyn VmHooks,
+        hooks: &mut dyn VmHooks,
     ) -> Result<Value, Error> {
+        #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+        if use_native() {
+            return native_host_ops().run_host_service(heap, op, args, hooks);
+        }
+        let _ = hooks;
         TRACE.with_borrow_mut(|trace| trace.run(heap, op, args))
     }
 }
 
-fn install() {
+pub(crate) fn install() {
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
         assert!(register_default_host_runtime(HostRuntime {
@@ -157,8 +193,17 @@ impl Trace {
         }
         let pending = self.pending == Some(op);
         let value = match op {
-            H::GraphicsOpen => heap.construct("$vm_gpu_device", vec![Value::Int64(1)])?,
+            H::GraphicsOpen => {
+                let id = self.sim.open_device();
+                heap.construct("$vm_gpu_device", vec![Value::Int64(id)])?
+            }
             H::GraphicsReady | H::WindowReady => Value::Bool(!pending),
+            H::GraphicsClose => {
+                if let Ok(Value::Int64(id)) = heap.field(&args[0], 0) {
+                    self.sim.close_device(*id);
+                }
+                return Ok(Value::Unit);
+            }
             H::WindowOpen => heap.construct("$vm_window", vec![Value::Int64(2)])?,
             H::WindowAcquire => heap.construct("$vm_frame", vec![Value::Int64(3)])?,
             H::GraphicsClear => {
@@ -177,23 +222,24 @@ impl Trace {
                 self.finishes.push(heap.tag(&args[1])?.to_owned());
                 Value::Unit
             }
-            H::WindowAbandon | H::WindowClose | H::GraphicsClose => return Ok(Value::Unit),
+            H::WindowAbandon | H::WindowClose => return Ok(Value::Unit),
             H::InputPoll if pending => heap.construct("Prelude.Option.None", vec![])?,
             H::InputPoll => self.next_event(heap)?,
-            _ => panic!("unexpected service {op:?}"),
+            _ => return self.sim.run(heap, op, args, pending),
         };
         heap.construct("Prelude.Result.Ok", vec![value])
     }
 }
 
 #[derive(Copy, Clone, Debug)]
-enum Tier {
+pub(crate) enum Tier {
     Reference,
     Engine,
 }
-const TIERS: [Tier; 2] = [Tier::Reference, Tier::Engine];
+pub(crate) const TIERS: [Tier; 2] = [Tier::Reference, Tier::Engine];
+
 impl Tier {
-    fn run(self, program: &Program, root: &Name, fault: Option<H>) -> Trace {
+    pub(crate) fn run(self, program: &Program, root: &Name, fault: Option<H>) -> Trace {
         self.run_with(
             program,
             root,
@@ -204,7 +250,7 @@ impl Tier {
         )
     }
 
-    fn run_with(self, program: &Program, root: &Name, trace: Trace) -> Trace {
+    pub(crate) fn run_with(self, program: &Program, root: &Name, trace: Trace) -> Trace {
         install();
         let fault = trace.fault;
         TRACE.set(trace);
