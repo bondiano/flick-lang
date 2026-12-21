@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use flick_ir::{
-    Dict, Exports, Expr, ExprKind, FileId, Initialization, InlineHint, Item, ItemKind, LangItem,
-    Lit, Module, Namespace, Param, Pat, Span, Stage,
+    Dict, Exported, Exports, Expr, ExprKind, FileId, Initialization, InlineHint, Item, ItemKind,
+    LangItem, Lit, Module, Namespace, Param, Pat, Span, Stage,
 };
 
 use super::names_only;
@@ -173,4 +173,27 @@ fn an_unavailable_body_is_no_unannotated_one() {
     assert!(names_only(&lib, "g", &exported).is_none());
     let available = names_only(&lib, "g", &|_| true).expect("the evaluator's view");
     assert_eq!(available.inline, Some(InlineHint::Always));
+}
+
+#[test]
+fn a_body_naming_a_helper_its_module_exports_in_ir_can_be_copied() {
+    // a `@pure_impl` helper: exported in the IR for the call sites dispatched
+    // to it, but absent from the interface the caller's predicate reads
+    let wrapper = value("wrap", &[], None, global("Lib", "map_pure"));
+    let helper = value(
+        "map_pure",
+        &[],
+        None,
+        Expr::new(ExprKind::Lit(Lit::Unit), at()),
+    );
+    let mut lib = module("Lib", vec![wrapper, helper]);
+    let interface_only = |n: &str| n == "wrap";
+    assert!(names_only(&lib, "wrap", &interface_only).is_none());
+    lib.exports.values.push(Exported {
+        name: "map_pure".into(),
+        sync: None,
+        projection: None,
+        ownership: None,
+    });
+    assert!(names_only(&lib, "wrap", &interface_only).is_some());
 }
