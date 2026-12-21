@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_ir::{Expr, ExprKind, Item, ItemKind, Param, Pat, Span, Stage, TypeRef};
+use flick_ir::{Expr, ExprKind, InlineHint, Item, ItemKind, Param, Pat, Span, Stage, TypeRef};
 
 use super::post_opt_fuse::{alpha_instantiate, is_renamable_expr};
 use super::post_opt_walk::rewrite_expr;
@@ -142,10 +142,16 @@ fn collect_callees(
         if own_names.contains(m.as_str()) || !n.contains("$s_") {
             continue;
         }
-        let ItemKind::Value { dicts, body, .. } = &item.kind else {
+        let ItemKind::Value {
+            dicts,
+            inline,
+            body,
+            ..
+        } = &item.kind
+        else {
             continue;
         };
-        if !dicts.is_empty() {
+        if !dicts.is_empty() || *inline == Some(InlineHint::Never) {
             continue;
         }
         let ExprKind::Lambda {

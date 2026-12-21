@@ -8,7 +8,8 @@ use std::mem;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_ir::{
-    Exported, Exports, Item, ItemKind, Module, Namespace as IrNamespace, Projection, Reexport,
+    Exported, Exports, InlineHint, Item, ItemKind, Module, Namespace as IrNamespace, Projection,
+    Reexport,
 };
 
 use crate::iface::{Decl, Interface, Namespace};
@@ -170,9 +171,12 @@ fn projection(module: &Module, name: &str) -> Option<Projection> {
             name: n,
             type_params,
             dicts,
+            inline,
             body,
             ..
-        } if n == name && dicts.is_empty() => Projection::of(type_params, body),
+        } if n == name && dicts.is_empty() && *inline != Some(InlineHint::Never) => {
+            Projection::of(type_params, body)
+        }
         _ => None,
     })
 }

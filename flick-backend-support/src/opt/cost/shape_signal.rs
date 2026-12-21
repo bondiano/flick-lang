@@ -217,6 +217,8 @@ pub(super) fn evaluate_shape_benefit(
         .map(|(p, a)| match &p.pat {
             Pat::Bind(x)
                 if matches!(&a.kind, ExprKind::Lambda { .. } | ExprKind::Method { .. })
+                    && !reads_mutable_var(a)
+                    && !used_in_deferred(&callee.body, x)
                     && called_once(&callee.body, x) =>
             {
                 SubstKind::Callable
@@ -240,9 +242,10 @@ pub(super) fn evaluate_shape_benefit(
             )
         });
     let has_called = subst.iter().any(|k| *k != SubstKind::None);
-    let taken_result =
-        taken_apart && (callee.flags.ends_in_data() || (!is_own && callee.flags.ends_in_tuple()));
-    let profitable = if is_own && !own_is_builtin {
+    let unhinted_own = is_own && !own_is_builtin && callee.inline.is_none();
+    let taken_result = taken_apart
+        && (callee.flags.ends_in_data() || (!unhinted_own && callee.flags.ends_in_tuple()));
+    let profitable = if unhinted_own {
         apart || taken_result
     } else {
         has_called || apart || taken_result || forwarding_wrapper

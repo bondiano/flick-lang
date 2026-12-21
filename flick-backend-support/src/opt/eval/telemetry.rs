@@ -250,6 +250,7 @@ pub enum InlinePolicy {
     Small,
     SingleUsePrivate,
     Shaped,
+    HintAlways,
     CostTrial,
 }
 
@@ -261,6 +262,7 @@ impl InlinePolicy {
             Self::Small => "small",
             Self::SingleUsePrivate => "single_use_private",
             Self::Shaped => "shaped",
+            Self::HintAlways => "hint_always",
             Self::CostTrial => "cost_trial",
         }
     }
@@ -270,6 +272,9 @@ impl InlinePolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InlineDecisionOutcome {
     Accepted,
+    DeclinedHintNever,
+    DeclinedIneligible,
+    DeclinedRecursive,
     DeclinedCost,
     DeclinedSizeBudget,
     DeclinedWorkBudget,
@@ -280,6 +285,9 @@ impl InlineDecisionOutcome {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Accepted => "accepted",
+            Self::DeclinedHintNever => "declined_hint_never",
+            Self::DeclinedIneligible => "declined_ineligible",
+            Self::DeclinedRecursive => "declined_recursive",
             Self::DeclinedCost => "declined_cost",
             Self::DeclinedSizeBudget => "declined_size_budget",
             Self::DeclinedWorkBudget => "declined_work_budget",
@@ -308,6 +316,21 @@ pub struct InlineTelemetry {
 impl InlineTelemetry {
     #[inline(never)]
     pub(crate) fn record(&mut self, decision: InlineDecision) {
+        let static_decline = matches!(
+            decision.outcome,
+            InlineDecisionOutcome::DeclinedHintNever
+                | InlineDecisionOutcome::DeclinedIneligible
+                | InlineDecisionOutcome::DeclinedRecursive
+        );
+        if static_decline
+            && self.decisions.iter().any(|d| {
+                d.span == decision.span
+                    && d.callee == decision.callee
+                    && d.outcome == decision.outcome
+            })
+        {
+            return;
+        }
         self.decisions.push(decision);
     }
 
@@ -497,6 +520,7 @@ fn inline_stats_json(s: &ModuleInlineStats) -> JsonValue {
         "calls_inlined_once": s.calls_inlined_once,
         "calls_inlined_projection": s.calls_inlined_projection,
         "calls_inlined_shaped": s.calls_inlined_shaped,
+        "calls_inlined_always": s.calls_inlined_always,
         "total_calls_inlined": s.total_calls_inlined(),
         "trials_run": s.trials_run,
         "trial_work_used": s.trial_work_used,

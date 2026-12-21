@@ -275,7 +275,18 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
 /// module can reach: one `exported` allows, or a value the module's IR exports
 /// anyway, such as a `@pure_impl` helper its dispatched call sites name.
 fn names_only_linkable(module: &Module, body: &Expr, exported: &dyn Fn(&str) -> bool) -> bool {
-    let linkable = |n: &str| exported(n) || module.exports.values.iter().any(|v| v.name == n);
+    let sensitive: Vec<&str> = module
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::Foreign(f) if super::inline::is_sensitive_foreign(f) => Some(f.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let linkable = |n: &str| {
+        !sensitive.contains(&n)
+            && (exported(n) || module.exports.values.iter().any(|v| v.name == n))
+    };
     let mut reachable = true;
     visit(body, &mut |e| match &e.kind {
         ExprKind::Global {

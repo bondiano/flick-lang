@@ -10,11 +10,11 @@ use std::collections::HashSet;
 use std::mem;
 
 use crate::Known;
-use crate::ir::{Expr, ExprKind, Lit, Param, Pat, Stage, Stmt};
-use flick_ir::TypeRef;
+use crate::ir::{Expr, ExprKind, Lit, Pat, Stage, Stmt};
 
 use super::candidates::CallLookup;
 use super::decision::decide_call_site;
+use super::helpers::{push_param_bindings, push_pat_bindings, push_stmt_bindings};
 use super::shape_signal::{chooses_with_data, collect_matched_locals};
 use super::{
     CostScope, InlineBudget, InlineCost, InlineWorkBudget, InlineWorkState, LocalBinding,
@@ -89,6 +89,7 @@ impl WalkState<'_, '_> {
 pub(super) fn run_walk(
     body: &mut Expr,
     mode: ItemMode,
+    enclosing: Option<&str>,
     walk_mode: WalkMode,
     env: &PassEnv<'_>,
     fresh: &mut usize,
@@ -105,6 +106,9 @@ pub(super) fn run_walk(
         ItemMode::InstanceMethod => (ResultContext::Erased, false),
     };
     let mut active = Vec::new();
+    if let Some(name) = enclosing {
+        active.push((env.lookup.module.to_owned(), name.to_owned()));
+    }
     let mut walker = WalkState {
         env,
         mode: walk_mode,
@@ -559,82 +563,4 @@ fn walk_block(
     }
     data.truncate(mark);
     changed
-}
-
-fn push_param_bindings<'a>(
-    param: &'a Param,
-    is_top: bool,
-    out: &mut Vec<(&'a str, LocalBinding<'a>)>,
-) {
-    let mut names = Vec::new();
-    param.pat.binders(&mut names);
-    for name in names {
-        let ty = param.binder_type(name).or(param.ty.as_ref());
-        let binding = if is_top && matches!(param.pat, Pat::Bind(_)) {
-            LocalBinding::TopParam(ty)
-        } else {
-            LocalBinding::ErasedParam(ty)
-        };
-        out.push((name, binding));
-    }
-}
-
-fn push_stmt_bindings<'a>(stmt: &'a Stmt, out: &mut Vec<(&'a str, LocalBinding<'a>)>) {
-    match stmt {
-        Stmt::Let {
-            pat: Pat::Bind(name),
-            binder_types,
-            value,
-        } => {
-            let ty = binder_types
-                .iter()
-                .find_map(|(n, t)| (n == name).then_some(t))
-                .or(value.ty.as_ref());
-            out.push((name.as_str(), LocalBinding::Let { ty, value }));
-        }
-        Stmt::Let {
-            pat,
-            binder_types,
-            value,
-        } => push_pat_bindings(pat, binder_types, value, out),
-        Stmt::Var { name, ty, value } => {
-            out.push((
-                name.as_str(),
-                LocalBinding::Var {
-                    ty: ty.as_ref(),
-                    value,
-                },
-            ));
-        }
-        Stmt::Fun { name, ty, .. } => {
-            out.push((name.as_str(), LocalBinding::ErasedParam(ty.as_ref())));
-        }
-        Stmt::Assign(..) | Stmt::Expr(_) => {}
-    }
-}
-
-fn push_pat_bindings<'a>(
-    pat: &'a Pat,
-    binder_types: &'a [(String, TypeRef)],
-    scrutinee: &'a Expr,
-    out: &mut Vec<(&'a str, LocalBinding<'a>)>,
-) {
-    if matches!(pat, Pat::Wild | Pat::Lit(Lit::Unit)) {
-        return;
-    }
-    let mut names = Vec::new();
-    pat.binders(&mut names);
-    for name in names {
-        let binder_ty = binder_types
-            .iter()
-            .find_map(|(n, t)| (n == name).then_some(t));
-        out.push((
-            name,
-            LocalBinding::Pattern {
-                scrutinee,
-                pat,
-                binder_ty,
-            },
-        ));
-    }
 }

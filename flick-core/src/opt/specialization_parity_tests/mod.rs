@@ -3,6 +3,7 @@
 
 mod formula_and_callbacks;
 mod inline_baseline;
+mod inline_hints;
 mod semantics_and_boundaries;
 
 use std::collections::BTreeMap;

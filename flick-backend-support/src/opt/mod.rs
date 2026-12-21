@@ -393,12 +393,13 @@ fn run_round(
         }
     };
     for item in &mut module.items {
-        let mode = cost::CostRound::mode_of(item);
+        let (mode, enclosing) = cost::CostRound::mode_of(item);
         for body in bodies(item) {
             devirt::methods(body, &lookup, &mut st.fresh, 0);
             cost_round.run_fast_paths(
                 body,
                 mode,
+                enclosing.as_deref(),
                 ctx,
                 instances,
                 &arities,
@@ -421,6 +422,7 @@ fn run_round(
                 let inlined = cost_round.run_body(
                     body,
                     mode,
+                    enclosing.as_deref(),
                     ctx,
                     instances,
                     &arities,

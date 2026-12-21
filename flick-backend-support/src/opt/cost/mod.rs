@@ -17,11 +17,14 @@
 pub(super) mod candidates;
 mod decision;
 mod helpers;
+#[cfg(all(test, feature = "typed-ir"))]
+mod hint_tests;
 mod pass;
 mod retry;
 mod shape_signal;
 #[cfg(all(test, feature = "typed-ir"))]
 mod tests;
+mod trial;
 #[cfg(all(test, feature = "typed-ir"))]
 mod unified_tests;
 
@@ -116,6 +119,8 @@ pub struct ModuleInlineStats {
     /// Call sites inlined via target-neutral shape signals (callable/callback-record,
     /// known-data scrutinee, taken-apart result, or built-in forwarding wrapper).
     pub calls_inlined_shaped: u32,
+    /// Call sites inlined via `@inline always` within configured size and work budgets.
+    pub calls_inlined_always: u32,
     /// Speculative call-site trials executed against [`InlineWorkBudget::max_trials`].
     pub trials_run: u32,
     /// Cumulative IR nodes processed across speculative trials (gated by [`InlineWorkBudget::max_trial_work`]).
@@ -135,6 +140,7 @@ impl ModuleInlineStats {
             .saturating_add(self.calls_inlined_once)
             .saturating_add(self.calls_inlined_projection)
             .saturating_add(self.calls_inlined_shaped)
+            .saturating_add(self.calls_inlined_always)
     }
 }
 
@@ -361,11 +367,11 @@ impl<'a> CostRound<'a> {
         }
     }
 
-    pub(super) fn mode_of(item: &Item) -> ItemMode {
+    pub(super) fn mode_of(item: &Item) -> (ItemMode, Option<String>) {
         match &item.kind {
-            ItemKind::Value { .. } => ItemMode::Value,
-            ItemKind::Destructure { .. } => ItemMode::Destructure,
-            _ => ItemMode::InstanceMethod,
+            ItemKind::Value { name, .. } => (ItemMode::Value, Some(name.clone())),
+            ItemKind::Destructure { .. } => (ItemMode::Destructure, None),
+            _ => (ItemMode::InstanceMethod, None),
         }
     }
 
@@ -383,6 +389,7 @@ impl<'a> CostRound<'a> {
         &self,
         body: &mut Expr,
         mode: ItemMode,
+        enclosing: Option<&str>,
         ctx: &OptimizeContext<'_>,
         instances: &dyn InstanceLookup,
         arities: Arity<'_>,
@@ -396,6 +403,7 @@ impl<'a> CostRound<'a> {
         run_walk(
             body,
             mode,
+            enclosing,
             WalkMode::FastOnly,
             &env,
             fresh,
@@ -406,12 +414,14 @@ impl<'a> CostRound<'a> {
     }
 
     /// Runs the unified call-site decision pass (fast paths for newly exposed
-    /// calls, target-neutral shape benefits, and target `InlineCost` trials).
+    /// calls, target-neutral shape benefits, `@inline always`, and target
+    /// `InlineCost` trials).
     #[expect(clippy::too_many_arguments, reason = "internal pass boundary")]
     pub(super) fn run_body(
         &self,
         body: &mut Expr,
         mode: ItemMode,
+        enclosing: Option<&str>,
         ctx: &OptimizeContext<'_>,
         instances: &dyn InstanceLookup,
         arities: Arity<'_>,
@@ -425,6 +435,7 @@ impl<'a> CostRound<'a> {
         run_walk(
             body,
             mode,
+            enclosing,
             WalkMode::Full,
             &env,
             fresh,
@@ -463,6 +474,7 @@ impl<'a> CostRound<'a> {
         run_walk(
             expr,
             ItemMode::Destructure,
+            None,
             WalkMode::ForeignOnly,
             &env,
             fresh,
