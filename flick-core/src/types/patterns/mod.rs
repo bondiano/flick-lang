@@ -2,7 +2,10 @@
 //! exhaustiveness check.
 
 mod as_pat;
+mod keys;
 mod resolve;
+
+use keys::{bigint_pattern_key, number_pattern_key};
 
 use crate::types::Elem;
 use crate::types::Elided;
@@ -15,7 +18,7 @@ use super::typing::Range;
 use super::{Checker, Local};
 use crate::diagnostics::codes;
 use crate::iface;
-use crate::numeric;
+use crate::numeric::{self, NumLang};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal;
@@ -90,6 +93,17 @@ impl Checker<'_> {
                 let Some(last) = tokens.last() else {
                     return Pat::Wild;
                 };
+                if last.kind == K::Char {
+                    self.error(
+                        codes::S007,
+                        span,
+                        "character literals are only allowed in type-level expressions and patterns; use a string literal here",
+                    );
+                    return Pat::Ctor(
+                        Ctor::Literal(format!("char:{}", last.text(self.text))),
+                        Vec::new(),
+                    );
+                }
                 let lit = if last.kind == K::Number {
                     let text = last.text(self.text);
                     let negative = tokens.len() > 1;
@@ -120,17 +134,8 @@ impl Checker<'_> {
                     K::String => Ctor::Literal(format!("{:?}", literal::string_value(text))),
                     K::BigInt => Ctor::Literal(bigint_pattern_key(text, negative)),
                     _ => {
-                        if let Some(value) = numeric::integer_value(text) {
-                            Ctor::Literal(format!("{}", if negative { -value } else { value }))
-                        } else if literal::split_number_suffix(text).1
-                            == Some(numeric::Num::Float32)
-                        {
-                            let value = literal::float32_value(text).unwrap_or_default();
-                            Ctor::Literal(format!("{}", if negative { -value } else { value }))
-                        } else {
-                            let value = literal::number_value(text).unwrap_or_default();
-                            Ctor::Literal(format!("{}", if negative { -value } else { value }))
-                        }
+                        let resolved = numeric::Num::of_type(&self.whnf_captured(ty).0);
+                        Ctor::Literal(number_pattern_key(text, negative, resolved))
                     }
                 };
                 Pat::Ctor(ctor, Vec::new())
@@ -469,25 +474,6 @@ impl Checker<'_> {
             ),
             None => Pat::Wild,
         }
-    }
-}
-
-/// Canonical signed base-10 key for a `BigInt` pattern literal of arbitrary
-/// precision, collapsing equivalent spellings (radices, underscores, leading
-/// zeros, and `-0n`) while preserving exact values beyond 128 bits.
-fn bigint_pattern_key(text: &str, negative: bool) -> String {
-    let digits = literal::bigint_digits(text);
-    let Some(decimal) = literal::bigint_to_decimal(&digits) else {
-        return if negative {
-            format!("-{text}")
-        } else {
-            text.to_owned()
-        };
-    };
-    if negative && decimal != "0" {
-        format!("-{decimal}n")
-    } else {
-        format!("{decimal}n")
     }
 }
 

@@ -10,6 +10,8 @@
 #[doc(hidden)]
 macro_rules! wit_arena_conversions {
     () => {
+        $crate::wit_arena_decl_conversions!();
+
         #[allow(clippy::too_many_lines)]
         pub fn to_arena(a: $crate::Arena) -> w::Arena {
             let nodes = a
@@ -84,6 +86,15 @@ macro_rules! wit_arena_conversions {
                                 siblings,
                                 body,
                             }),
+                            $crate::Expr::Provide { layers, body } => {
+                                w::Expr::Provide(w::ProvideExpr { layers, body })
+                            }
+                            $crate::Expr::RecordSpread { base, fields } => {
+                                w::Expr::RecordSpread(w::RecordSpread {
+                                    base,
+                                    fields: to_fields(fields),
+                                })
+                            }
                         }),
                         $crate::Kind::Ty(t) => w::Kind::Ty(match t {
                             $crate::Ty::Name(s) => w::Ty::Name(s),
@@ -98,15 +109,26 @@ macro_rules! wit_arena_conversions {
                             $crate::Ty::Forall { vars, body } => {
                                 w::Ty::Forall(w::ForallTy { vars, body })
                             }
-                            $crate::Ty::Row(entries) => w::Ty::Row(entries),
+                            $crate::Ty::Row { items, tail } => w::Ty::Row(w::RowTy { items, tail }),
                             $crate::Ty::Signed(s) => w::Ty::Signed(to_span(s)),
                             $crate::Ty::Tuple(items) => w::Ty::Tuple(items),
-                            $crate::Ty::Function { input, output } => {
-                                w::Ty::Function(w::Arrow { input, output })
-                            }
+                            $crate::Ty::Function {
+                                input,
+                                output,
+                                services,
+                                errors,
+                            } => w::Ty::Function(w::Arrow {
+                                input,
+                                output,
+                                services,
+                                errors,
+                            }),
                             $crate::Ty::Text(s) => w::Ty::Text(s),
                             $crate::Ty::Wildcard => w::Ty::Wildcard,
                             $crate::Ty::Hole(s) => w::Ty::Hole(to_span(s)),
+                            $crate::Ty::Captured { ty, capture } => {
+                                w::Ty::Captured(w::Captured { ty, capture })
+                            }
                         }),
                         $crate::Kind::Pat(q) => w::Kind::Pat(match q {
                             $crate::Pat::Var(s) => w::Pat::Var(s),
@@ -118,72 +140,7 @@ macro_rules! wit_arena_conversions {
                             $crate::Pat::Tuple(items) => w::Pat::Tuple(items),
                             $crate::Pat::Hole(s) => w::Pat::Hole(to_span(s)),
                         }),
-                        $crate::Kind::Decl(d) => w::Kind::Decl(match d {
-                            $crate::Decl::Let {
-                                name,
-                                params,
-                                ty,
-                                body,
-                                rec,
-                            } => w::Decl::Let(w::LetDecl {
-                                name,
-                                params,
-                                ty,
-                                body,
-                                rec,
-                            }),
-                            $crate::Decl::Signature { name, ty } => {
-                                w::Decl::Signature(w::Signature { name, ty })
-                            }
-                            $crate::Decl::Alias { name, params, ty } => {
-                                w::Decl::Alias(w::Alias { name, params, ty })
-                            }
-                            $crate::Decl::Adt {
-                                name,
-                                params,
-                                cases,
-                                deriving,
-                                unboxed,
-                            } => w::Decl::Adt(w::Adt {
-                                name,
-                                params,
-                                cases: cases
-                                    .into_iter()
-                                    .map(|c| w::Case {
-                                        name: c.name,
-                                        fields: c.fields,
-                                    })
-                                    .collect(),
-                                deriving,
-                                unboxed,
-                            }),
-                            $crate::Decl::Instance {
-                                context,
-                                head,
-                                members,
-                            } => w::Decl::Instance(w::Instance {
-                                context,
-                                head,
-                                members,
-                            }),
-                            $crate::Decl::Group(d) => w::Decl::Group(d),
-                            $crate::Decl::Hole(s) => w::Decl::Hole(to_span(s)),
-                            $crate::Decl::Doc { text, decl } => w::Decl::Doc(w::Doc { text, decl }),
-                            $crate::Decl::Checked { by, decl } => {
-                                w::Decl::Checked(w::Checked { by, decl })
-                            }
-                            $crate::Decl::Invariant {
-                                check,
-                                value,
-                                prove,
-                                decl,
-                            } => w::Decl::Invariant(w::Invariant {
-                                check,
-                                value,
-                                prove,
-                                decl,
-                            }),
-                        }),
+                        $crate::Kind::Decl(d) => w::Kind::Decl(to_decl(d)),
                     },
                     origin: to_span(n.origin),
                 })
@@ -256,6 +213,14 @@ macro_rules! wit_arena_conversions {
                                 siblings: o.siblings,
                                 body: o.body,
                             },
+                            w::Expr::Provide(p) => $crate::Expr::Provide {
+                                layers: p.layers,
+                                body: p.body,
+                            },
+                            w::Expr::RecordSpread(r) => $crate::Expr::RecordSpread {
+                                base: r.base,
+                                fields: from_fields(r.fields),
+                            },
                         }),
                         w::Kind::Ty(t) => $crate::Kind::Ty(match t {
                             w::Ty::Name(s) => $crate::Ty::Name(s),
@@ -267,17 +232,26 @@ macro_rules! wit_arena_conversions {
                             w::Ty::Function(a) => $crate::Ty::Function {
                                 input: a.input,
                                 output: a.output,
+                                services: a.services,
+                                errors: a.errors,
                             },
                             w::Ty::Forall(f) => $crate::Ty::Forall {
                                 vars: f.vars,
                                 body: f.body,
                             },
-                            w::Ty::Row(entries) => $crate::Ty::Row(entries),
+                            w::Ty::Row(r) => $crate::Ty::Row {
+                                items: r.items,
+                                tail: r.tail,
+                            },
                             w::Ty::Signed(s) => $crate::Ty::Signed(from_span(s)),
                             w::Ty::Tuple(items) => $crate::Ty::Tuple(items),
                             w::Ty::Text(s) => $crate::Ty::Text(s),
                             w::Ty::Wildcard => $crate::Ty::Wildcard,
                             w::Ty::Hole(s) => $crate::Ty::Hole(from_span(s)),
+                            w::Ty::Captured(c) => $crate::Ty::Captured {
+                                ty: c.ty,
+                                capture: c.capture,
+                            },
                         }),
                         w::Kind::Pat(q) => $crate::Kind::Pat(match q {
                             w::Pat::Var(s) => $crate::Pat::Var(s),
@@ -290,59 +264,7 @@ macro_rules! wit_arena_conversions {
                             w::Pat::Tuple(items) => $crate::Pat::Tuple(items),
                             w::Pat::Hole(s) => $crate::Pat::Hole(from_span(s)),
                         }),
-                        w::Kind::Decl(d) => $crate::Kind::Decl(match d {
-                            w::Decl::Let(l) => $crate::Decl::Let {
-                                name: l.name,
-                                params: l.params,
-                                ty: l.ty,
-                                body: l.body,
-                                rec: l.rec,
-                            },
-                            w::Decl::Signature(s) => $crate::Decl::Signature {
-                                name: s.name,
-                                ty: s.ty,
-                            },
-                            w::Decl::Alias(a) => $crate::Decl::Alias {
-                                name: a.name,
-                                params: a.params,
-                                ty: a.ty,
-                            },
-                            w::Decl::Adt(a) => $crate::Decl::Adt {
-                                name: a.name,
-                                params: a.params,
-                                cases: a
-                                    .cases
-                                    .into_iter()
-                                    .map(|c| $crate::Case {
-                                        name: c.name,
-                                        fields: c.fields,
-                                    })
-                                    .collect(),
-                                deriving: a.deriving,
-                                unboxed: a.unboxed,
-                            },
-                            w::Decl::Instance(i) => $crate::Decl::Instance {
-                                context: i.context,
-                                head: i.head,
-                                members: i.members,
-                            },
-                            w::Decl::Group(d) => $crate::Decl::Group(d),
-                            w::Decl::Hole(s) => $crate::Decl::Hole(from_span(s)),
-                            w::Decl::Doc(d) => $crate::Decl::Doc {
-                                text: d.text,
-                                decl: d.decl,
-                            },
-                            w::Decl::Checked(c) => $crate::Decl::Checked {
-                                by: c.by,
-                                decl: c.decl,
-                            },
-                            w::Decl::Invariant(i) => $crate::Decl::Invariant {
-                                check: i.check,
-                                value: i.value,
-                                prove: i.prove,
-                                decl: i.decl,
-                            },
-                        }),
+                        w::Kind::Decl(d) => $crate::Kind::Decl(from_decl(d)),
                     },
                     origin: from_span(n.origin),
                 })

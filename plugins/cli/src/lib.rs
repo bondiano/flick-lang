@@ -32,6 +32,7 @@ pub fn metadata() -> PluginMetadata {
         derives: vec!["Cli.Value".into()],
         own_codes: Vec::new(),
         attributes: Vec::new(),
+        projections: Vec::new(),
     }
 }
 

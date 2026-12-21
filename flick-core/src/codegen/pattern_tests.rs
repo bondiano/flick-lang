@@ -273,3 +273,15 @@ fn a_match_that_would_write_an_arm_twice_tries_its_arms_in_turn() {
         assert!(js.contains(" || "), "{js}");
     }
 }
+
+#[cfg(feature = "native-project")]
+#[test]
+fn empty_record_pattern_emits_without_overflow() {
+    let text = "module App exposing (f)\n\n\
+         f : { a : Int } -> Int -> Int\nlet f r n =\n  match r with\n  \
+         | {} when n > 0 -> n + 1\n  | _ -> n\n";
+    for release in [false, true] {
+        let js = emit(text, release, false);
+        assert!(js.contains("export const f"), "{js}");
+    }
+}

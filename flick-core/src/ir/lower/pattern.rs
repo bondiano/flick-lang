@@ -37,6 +37,7 @@ impl Lower<'_> {
                     K::FalseKw => Lit::Bool(false),
                     K::String => Lit::String(literal::string_value(text)),
                     K::BigInt => number(Some(Num::BigInt), text, negative),
+                    K::Char => return Pat::Wild,
                     _ => number(
                         self.typing.numeric.get(&node.range()).copied(),
                         text,

@@ -9,7 +9,7 @@ use flick_core::{
 };
 use flick_ir::ItemKind;
 
-const COMPILER: &str = "wit:flick:plugin/compiler@0.6.0";
+const COMPILER: &str = "wit:flick:plugin/compiler@0.7.0";
 const SERVICES: [(&str, &str, &str); 3] = [
     ("read-file", "ReadFile", "fs-read"),
     ("env", "Env", "env"),
