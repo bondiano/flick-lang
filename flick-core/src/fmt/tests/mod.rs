@@ -138,3 +138,28 @@ fn formats_variant_forall_with_space_after_dot() {
         "variant forall formatting must be idempotent"
     );
 }
+
+#[test]
+fn formats_multiple_block_comments_on_the_same_line() {
+    assert_eq!(
+        fmt("/* a */ /* b */\nmodule M\nlet x = 1\n"),
+        "/* a */\n/* b */\nmodule M\nlet x = 1\n"
+    );
+    assert_eq!(
+        fmt("/* a */ /* b */ module M\nlet x = 1\n"),
+        "/* a */\n/* b */\nmodule M\nlet x = 1\n"
+    );
+    assert_eq!(
+        fmt("module M\nlet x = 1\n/* a */ /* b */\n"),
+        "module M\nlet x = 1\n/* a */\n/* b */\n"
+    );
+    assert_eq!(
+        fmt("/* a */ // b\nmodule M\nlet x = 1\n"),
+        "/* a */\n// b\nmodule M\nlet x = 1\n"
+    );
+    // Trailing comments after code remain attached to the declaration line.
+    assert_eq!(
+        fmt("module M\nlet x = 1 /* a */ /* b */\n"),
+        "module M\nlet x = 1 /* a */ /* b */\n"
+    );
+}
