@@ -81,6 +81,27 @@ example (hR : Real P Sg N) {c : Nat}
       Bounds.hold_nil .nil)
   exact T6a_closed hR hl Ψ Θ
 
+/-- `use (λx. x)` for a constant `use : (∀t. Lease t Int →R⟨Live t⟩ Int) → Int` elaborates, and
+its elaboration is typed in the core: the callback is lent a lease, and its body, which uses the
+value at `Int`, reads the lease with the program's reader `g : ∀t a r e. Lease t a →R⟨Live t + r; e⟩ a`,
+as the core's `leaseGet` needs its region live. -/
+example (hR : Real P Sg N) {c g L : Nat} (hL : P.lease = some (L, g))
+    (hg : P.consts g = some ⟨4, [], .arr (.R (.run (.cun (.var 0) .cnil) (.var 2)) (.var 3))
+      (.app (.app (.con L) (.var 0)) (.var 1)) (.var 1) .cnil, .cnil, []⟩)
+    (hc : P.consts c = some ⟨0, [], .arr .P (.all 1 (.arr (.R (.run (.cun (.var 0) .cnil) .cnil) .cnil)
+      (.app (.app (.con L) (.var 0)) intTy) intTy .cnil)) intTy .cnil, .cnil, []⟩)
+    (Ψ : List Flick.Ty) (Θ : Facts) :
+    ∃ e'', Tr N id id (.app (.const c) (.lam (.app (.const g) (.var 0)))) e'' ∧
+      Typ Sg Ψ Θ [] e'' (.ex (trT N intTy) .pure) := by
+  have hl : Elab P [] [] (.app (.const c) (.lam (.var 0))) intTy .P
+      (.app (.const c) (.lam (.app (.const g) (.var 0)))) := by
+    refine .app (φ := .P) (ψ := .P) (.const (ts := []) (ds := []) hc rfl Bounds.hold_nil .nil)
+      (.allLam (k := 1) (.lam (.lease hL rfl ?_))) (.inl rfl)
+    exact .app (.const (ts := [.var 0, intTy, .cnil, .cnil]) (ds := []) hg rfl Bounds.hold_nil .nil)
+      (.var (σ := ⟨0, [], .app (.app (.con L) (.var 0)) intTy, .cnil, []⟩) (ts := []) (ds := [])
+        rfl rfl Bounds.hold_nil .nil) (.inr ⟨fun _ h => False.elim h, .inl rfl⟩)
+  exact T6a_closed hR hl Ψ Θ
+
 /-- **T6(a) for `do`** in the core. -/
 theorem T6a_do_core (hR : Real P Sg N) (S : Sugar P) {Γ Δ ss r m b φ}
     (h : DoOk S Γ Δ ss r m b φ) :

@@ -67,7 +67,15 @@ pub(crate) const LANGUAGE: Group = Group {
 /// test the translation, and the model's elision, on a library's signatures.
 pub(crate) const STD: Group = Group {
     package: Some(STD_PACKAGE),
-    modules: &["Seq", "Option", "Result", "List"],
+    modules: &[
+        "Seq",
+        "Option",
+        "Result",
+        "List",
+        "ScopedRef",
+        "Resource",
+        "ScopedCache",
+    ],
     title: "`std`",
 };
 
@@ -85,8 +93,6 @@ const KEYWORDS: [&str; 5] = ["show", "from", "at", "fun", "local"];
 enum Skip {
     /// `∀` of a parameter with a constraint (`docs/formal/elaboration.md#a-polymorphic-parameter-has-no-constraint-in-the-model`)
     Rank,
-    /// a region parameter
-    Region,
     Other(String),
 }
 
@@ -94,7 +100,6 @@ impl fmt::Display for Skip {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Skip::Rank => f.write_str("rank"),
-            Skip::Region => f.write_str("region"),
             Skip::Other(why) => write!(f, "other: {why}"),
         }
     }
@@ -236,21 +241,23 @@ fn def(
     tr.callback_only = callback_only;
     for b in vars {
         match &b.kind {
-            Kind::CaptureRow => {
+            // a region is a type variable to the elaboration, which keeps it live as
+            // it keeps a capture row
+            Kind::CaptureRow | Kind::Region => {
                 tr.live_kinds.insert(b.name.clone());
             }
             Kind::Type | Kind::ServiceRow | Kind::ErrorRow => {}
             Kind::Arrow(..) => {
                 tr.containers.insert(b.name.clone());
             }
-            Kind::Region => return Err(Skip::Region),
             k => return Err(Skip::Other(format!("a variable of kind {k:?}"))),
         }
     }
-    // the class of a method comes first, its parameter is the first binder
+    // the class of a method comes first, its parameter is the first binder; a
+    // constraint without a dictionary, as `Outlives`, vanishes under ⟦·⟧
     let mut ctx: Vec<(String, Vec<&fc::Type>)> = Vec::new();
     let mut first = None;
-    for c in constraints {
+    for c in constraints.iter().filter(|c| fc::passes_dictionary(c)) {
         let (head, args) = c.spine();
         let fc::Type::Con { name: cls, .. } = head else {
             return Err(Skip::Other(format!("a constraint {}", show_type(c))));
@@ -406,7 +413,6 @@ fn schemes(group: &Group, file: &str) -> String {
         out.push_str(
             "\n/-! ## Skipped\n\n\
              `rank`: `∀` of a parameter with a constraint (`docs/formal/elaboration.md#a-polymorphic-parameter-has-no-constraint-in-the-model`).\n\
-             `region`: a region parameter.\n\
              -/\n\n",
         );
         out.push_str(&skipped);

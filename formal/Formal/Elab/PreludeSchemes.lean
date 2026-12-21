@@ -140,13 +140,13 @@ def await_eff (eff : Nat) : Scheme :=
     .arr (.R (.run (.cun (.var 2) .cnil) (.var 0)) (.var 1)) (.app (.app (.con eff) (.var 2)) (.var 3)) (.var 3) .cnil, .cnil, []⟩
 
 /-- `Prelude.lazy_make : forall r e c (linear a). NoControl r => (Eff r e a)^c ->{Alloc} Lazy r e a` -/
-def lazy_make (nocontrol alloc eff lazy : Nat) : Scheme :=
-  ⟨4, [⟨nocontrol, [.var 0]⟩],
+def lazy_make (alloc eff lazy : Nat) : Scheme :=
+  ⟨4, [],
     .arr (.R (.run (.cun (.var 2) .cnil) (.rnm alloc (.con alloc))) .cnil) (.app (.app (.con eff) (.var 2)) (.var 3)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 3)) .cnil, .cnil, []⟩
 
 /-- `Prelude.lazy_make_local : forall r e c (linear a). NoControl r => (Eff r e a)^c ->{Alloc} Lazy r e a` -/
-def lazy_make_local (nocontrol alloc eff lazy : Nat) : Scheme :=
-  ⟨4, [⟨nocontrol, [.var 0]⟩],
+def lazy_make_local (alloc eff lazy : Nat) : Scheme :=
+  ⟨4, [],
     .arr (.R (.run (.cun (.var 2) .cnil) (.rnm alloc (.con alloc))) .cnil) (.app (.app (.con eff) (.var 2)) (.var 3)) (.app (.app (.app (.con lazy) (.var 0)) (.var 1)) (.var 3)) .cnil, .cnil, []⟩
 
 /-- `Prelude.lazy_force : forall r e (linear a). Lazy r e a ->{State | r; e} a` -/
