@@ -1192,6 +1192,12 @@ li[data-last] .learning-item-state::after { content: attr(data-label-last); colo
   resize: vertical;
 }
 .lishp-repl-textarea:focus { outline: 2px solid var(--flick-line-violet); outline-offset: -1px; }
+.lishp-repl-hint {
+  flex: 1 0 100%;
+  font-size: 0.74rem;
+  color: var(--sl-color-gray-3);
+  padding-left: 3.6rem;
+}
 
 @media (max-width: 52rem) {
   .course-catalog { grid-template-columns: minmax(0, 1fr); }
