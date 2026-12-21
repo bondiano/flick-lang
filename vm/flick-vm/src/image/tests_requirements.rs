@@ -257,7 +257,12 @@ fn graphics_requirements_survive_image_roundtrip_and_server_rejects_before_main(
     use HostServiceIntrinsic as H;
     for (host, expected) in [
         (H::GraphicsClose, vec![Service::Graphics]),
+        (H::GraphicsRenderPipelineDestroy, vec![Service::Graphics]),
         (H::WindowReady, vec![Service::Graphics, Service::Window]),
+        (
+            H::WindowSurfaceFormat,
+            vec![Service::Graphics, Service::Window],
+        ),
         (H::WindowAcquire, vec![Service::Graphics, Service::Window]),
         (H::InputPoll, vec![Service::Input]),
     ] {

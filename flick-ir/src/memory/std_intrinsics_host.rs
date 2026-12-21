@@ -120,9 +120,20 @@ pub enum HostServiceIntrinsic {
     GraphicsSamplerDestroy,
     GraphicsReadbackPoll,
     GraphicsReadbackCancel,
+    GraphicsShaderModuleCreate,
+    GraphicsShaderModuleDestroy,
+    GraphicsBindGroupLayoutCreate,
+    GraphicsBindGroupLayoutDestroy,
+    GraphicsPipelineLayoutCreate,
+    GraphicsPipelineLayoutDestroy,
+    GraphicsBindGroupCreate,
+    GraphicsBindGroupDestroy,
+    GraphicsRenderPipelineCreate,
+    GraphicsRenderPipelineDestroy,
     WindowOpen,
     WindowReady,
     WindowClose,
+    WindowSurfaceFormat,
     WindowAcquire,
     WindowFinish,
     WindowAbandon,
@@ -143,8 +154,14 @@ impl HostServiceIntrinsic {
             | Self::GraphicsSamplerDestroy
             | Self::GraphicsReadbackPoll
             | Self::GraphicsReadbackCancel
+            | Self::GraphicsShaderModuleDestroy
+            | Self::GraphicsBindGroupLayoutDestroy
+            | Self::GraphicsPipelineLayoutDestroy
+            | Self::GraphicsBindGroupDestroy
+            | Self::GraphicsRenderPipelineDestroy
             | Self::WindowReady
             | Self::WindowClose
+            | Self::WindowSurfaceFormat
             | Self::WindowAcquire
             | Self::WindowAbandon
             | Self::InputPoll => 1,
@@ -152,6 +169,11 @@ impl HostServiceIntrinsic {
             | Self::GraphicsBufferCreate
             | Self::GraphicsTextureCreate
             | Self::GraphicsSamplerCreate
+            | Self::GraphicsShaderModuleCreate
+            | Self::GraphicsBindGroupLayoutCreate
+            | Self::GraphicsPipelineLayoutCreate
+            | Self::GraphicsBindGroupCreate
+            | Self::GraphicsRenderPipelineCreate
             | Self::WindowOpen
             | Self::WindowFinish => 2,
             Self::GraphicsBufferRead

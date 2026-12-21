@@ -1,6 +1,8 @@
 //! Deterministic in-memory GPU resource simulator for `Recorder`-based tests
 //! on both Reference and Engine tiers without requiring a physical adapter.
 
+#[path = "sim_pipelines.rs"]
+mod sim_pipelines;
 #[path = "sim_tex.rs"]
 mod sim_tex;
 
@@ -59,6 +61,7 @@ pub(crate) struct SimGpu {
     pub(super) views: BTreeMap<i64, (i64, i64)>,
     pub(super) samplers: BTreeMap<i64, i64>,
     pub(super) readbacks: BTreeMap<i64, SimReadback>,
+    pipe: sim_pipelines::SimPipelines,
     pub(super) persistent: u64,
     pub(super) staging: u64,
 }
@@ -74,6 +77,7 @@ impl Default for SimGpu {
             views: BTreeMap::new(),
             samplers: BTreeMap::new(),
             readbacks: BTreeMap::new(),
+            pipe: sim_pipelines::SimPipelines::default(),
             persistent: 0,
             staging: 0,
         }
@@ -94,6 +98,7 @@ impl SimGpu {
             + self.textures.len()
             + self.views.len()
             + self.samplers.len()
+            + self.pipe.live_handles()
             + self.readbacks.len()
     }
 
@@ -142,6 +147,7 @@ impl SimGpu {
         self.textures.retain(|_, t| t.device != id);
         self.views.retain(|_, (d, _)| *d != id);
         self.samplers.retain(|_, d| *d != id);
+        self.pipe.close_device(id);
         let removed_rb: u64 = self
             .readbacks
             .values()
@@ -218,7 +224,7 @@ impl SimGpu {
                 }
                 Ok(Value::Unit)
             }
-            _ => panic!("unexpected sim op {op:?}"),
+            _ => self.run_pipeline_op(heap, op, args),
         }
     }
 
@@ -262,12 +268,12 @@ impl SimGpu {
         let mut usage = 0_u32;
         for item in list_items(heap, record_field(heap, desc, "usage")?)? {
             usage |= match heap.tag(item)? {
-                "Vm.Graphics.BufferUsage.BufferVertex" => BUF_VERTEX,
-                "Vm.Graphics.BufferUsage.BufferIndex" => BUF_INDEX,
-                "Vm.Graphics.BufferUsage.BufferUniform" => BUF_UNIFORM,
-                "Vm.Graphics.BufferUsage.BufferCopySrc" => BUF_COPY_SRC,
-                "Vm.Graphics.BufferUsage.BufferCopyDst" => BUF_COPY_DST,
-                "Vm.Graphics.BufferUsage.BufferMapRead" => BUF_MAP_READ,
+                "Vm.Graphics.Core.BufferUsage.BufferVertex" => BUF_VERTEX,
+                "Vm.Graphics.Core.BufferUsage.BufferIndex" => BUF_INDEX,
+                "Vm.Graphics.Core.BufferUsage.BufferUniform" => BUF_UNIFORM,
+                "Vm.Graphics.Core.BufferUsage.BufferCopySrc" => BUF_COPY_SRC,
+                "Vm.Graphics.Core.BufferUsage.BufferCopyDst" => BUF_COPY_DST,
+                "Vm.Graphics.Core.BufferUsage.BufferMapRead" => BUF_MAP_READ,
                 _ => return graphics_error(heap, "Invalid", "unknown buffer usage"),
             };
         }
