@@ -313,6 +313,11 @@ pub fn host_resource_tag_kind(tag: &str) -> Option<&'static str> {
     match tag {
         "$vm_gpu_device" => Some("GPU device"),
         "$vm_gpu_queue" => Some("GPU queue"),
+        "$vm_gpu_buffer" => Some("GPU buffer"),
+        "$vm_gpu_texture" => Some("GPU texture"),
+        "$vm_gpu_texture_view" => Some("GPU texture view"),
+        "$vm_gpu_sampler" => Some("GPU sampler"),
+        "$vm_gpu_readback" => Some("GPU readback"),
         "$vm_window" => Some("window"),
         "$vm_frame" => Some("frame"),
         "$vm_file" => Some("open file handle"),
