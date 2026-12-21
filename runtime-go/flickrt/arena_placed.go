@@ -85,10 +85,16 @@ func ArenaMakeIn(fb *Fiber, code, bytes Value) Value {
 	if o.arenasClosed {
 		panic(Defect{"arena owner is closed"})
 	}
-	words := make([]uint64, (n+7)/8)
-	a := &placedArena{block: unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), n), budget: n}
+	a := newPlacedArena(n)
 	o.arenas = append(o.arenas, a.close)
 	return Some(a)
+}
+
+// newPlacedArena reserves a block of n bytes, n at least one, on an 8-byte
+// boundary.
+func newPlacedArena(n int) *placedArena {
+	words := make([]uint64, (n+7)/8)
+	return &placedArena{block: unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), n), budget: n}
 }
 
 func ArenaRemaining(owner Value) Value {

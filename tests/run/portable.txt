@@ -190,6 +190,8 @@ runtime/arena_budget_release
 runtime/arena_budget_cancel
 runtime/buffer_pool
 runtime/buffer_pool_reclaim
+runtime/static_area
+runtime/static_table
 codegen/release
 runtime/parallel
 runtime/scope_releases

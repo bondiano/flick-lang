@@ -205,6 +205,7 @@ pub fn arena_op<H: ArenaBlockHeap + KernelRuntimeHeap>(
         Op::PoolFree => buffer_pools::free(heap, execution, &args[0])?,
         Op::PoolAcquire => buffer_pools::acquire(heap, execution, owners, current_owner, &args[0])?,
         Op::PoolRelease => buffer_pools::release(heap, execution, &args[0])?,
+        Op::StaticArea => buffer_pools::make_static(heap, execution, owners, args)?,
     };
     Ok(out)
 }

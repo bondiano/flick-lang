@@ -7,66 +7,66 @@
 /// known location, a constant layout and constant elements. An area is
 /// writable through one lease at a time; a table is read-only and may be
 /// placed in read-only flash.
-module Static exposing (
-  Area,
-  Table,
-  Claimed(..),
-  area,
-  table,
-  claim,
-  get,
-  length,
-)
+module Static exposing (Area, Table, Claimed(..), area, table, claim, get, length)
 
 import Arena exposing (Layout, Location)
 import Buffer exposing (Fin)
 import BufferPool exposing (Lease)
+import List
+import Option
 
-/// `n` writable elements of `a` in location `m`, filled once per instance.
+/// Writable storage for `n` elements of `a` at location `m`, filled once.
+/// At run time it is a buffer pool of one slot that no scope owns.
 type Area m (n : Nat) a
 
-/// `n` read-only elements of `a` in location `m`.
-type Table m (n : Nat) a
+/// Read-only data: `n` elements of `a` at location `m`.
+opaque type Table m (n : Nat) a = Table (List a)
 
-/// Another lease holds the area.
+/// A lease of the area is already held.
 type Claimed = Claimed
   deriving Show
 
-@lang static_area
-/// Reserves an area of `layout.capacity` elements equal to `fill`.
-area : Location m -> Layout a n -> a -> Area m n a
-foreign pure area from "flick:rt" "staticArea"
+// `spec` is the alignment times eight plus the element code, as for pools.
+reserve : Int -> Int -> a -> Area m n a
+foreign pure reserve from "flick:rt" "staticArea"
   arity 3
+
+@lang static_area
+/// Storage for the elements of `layout`, every one set to `fill`.
+area : Location m -> Layout a n -> a -> Area m n a
+let area _ layout fill =
+  let n = Option.with_default 0 (Buffer.size layout.capacity)
+  reserve (layout.align * 8 + Arena.code layout.element) n fill
 
 @lang static_table
-/// Reserves a table of exactly `layout.capacity` elements, in order.
+/// Read-only data holding `values`, exactly as many as `layout` names.
 table : Location m -> Layout a n -> List a -> Table m n a
-foreign pure table from "flick:rt" "staticTable"
-  arity 3
+let table _ _ values = Table values
 
 take : Area m n a ->{State, Scope t} Option (Lease t m n a)
-foreign effect take from "flick:rt" "staticClaim"
+foreign effect take from "flick:rt" "bufferPoolAcquire"
   retention call
 
-/// The area's elements for the scope of region `t`, without waiting. Lend
-/// them with `BufferPool.borrow` and give them back with
-/// `BufferPool.release`; the scope reclaims a lease it still holds when it
-/// closes. A new lease sees what the previous holder left.
+/// The area for the scope of region `t`, without waiting. The scope
+/// reclaims the lease if it closes without releasing it.
 claim : Area m n a ->{State, Scope t} Result Claimed (Lease t m n a)
 let claim place =
   match take place with
   | Some lease -> Ok lease
   | None -> Err Claimed
 
-get_at : Table m n a -> Int -> a
-foreign pure get_at from "flick:rt" "staticTableGet"
-  retention call
-
-/// The element at a bounded index. Reading allocates nothing.
+/// The element at `i`.
 get : Table m n a -> Fin n -> a
-let get t i = get_at t (Buffer.index i)
+let get t i =
+  match t with
+  | Table values ->
+    match List.get (Buffer.index i) values with
+    | Some value -> value
+    // the checker gives a table exactly `n` values
+    | None -> Flick.Defect.defect "Static.get: the table is shorter than its type"
 
 /// The number of elements.
 length : Table m n a -> Int
-foreign pure length from "flick:rt" "staticTableLength"
-  retention call
+let length t =
+  match t with
+  | Table values -> List.length values
