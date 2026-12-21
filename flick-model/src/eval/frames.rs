@@ -13,6 +13,8 @@ use crate::types::Scheme;
 pub enum Frame {
     /// `□ e`.
     AppL(Rc<Term>),
+    /// The definition of a static reservation, whose value this run keeps.
+    Static(Path),
     /// Evaluate an inert candidate (`false`) or raw activation (`true`).
     OwnerOperand(bool, Rc<Term>),
     /// Context evidence, including explicit absence.
@@ -153,6 +155,7 @@ impl Frame {
                     .chain(rest.iter().cloned())
                     .collect(),
             ),
+            Frame::Static(_) => (*e).clone(),
             Frame::Field(l) => Term::Field(e, l.clone()),
             Frame::UpdateRecord(l, v) => Term::Update(e, l.clone(), v.clone()),
             Frame::UpdateValue(r, l) => Term::Update(Rc::new(r.clone()), l.clone(), e),

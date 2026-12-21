@@ -213,6 +213,7 @@ runtime/arena_budget_cancel
 runtime/buffer_pool
 runtime/buffer_pool_reclaim
 runtime/static_area
+runtime/static_area_reclaim
 runtime/static_table
 runtime/scope_owners
 runtime/lambda_owners

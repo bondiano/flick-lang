@@ -187,7 +187,8 @@ impl Machine<'_> {
                 RegionOp::PoolMake
                 | RegionOp::PoolFree
                 | RegionOp::PoolAcquire
-                | RegionOp::PoolRelease,
+                | RegionOp::PoolRelease
+                | RegionOp::StaticArea,
                 args,
             ) => return self.pool_step(p, op, args),
             (op, args) => return Err(stuck(format!("{op:?} of {args:?}"))),

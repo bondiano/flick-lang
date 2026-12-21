@@ -1,0 +1,72 @@
+// A lease of a static area left unreleased because its fiber was interrupted
+// returns to the area when the scope that claimed it closes, and the area
+// keeps what was written there.
+module App.Main exposing (main)
+
+import Arena
+import Buffer
+import BufferPool exposing (Lease)
+import Deferred
+import Effect
+import Host
+import Platform
+import Static exposing (Area, Claimed(..))
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+quiet : Failure e -> Unit
+let quiet _ = ()
+
+three : Buffer.Size 3
+let three = Buffer.next (Buffer.next Buffer.one)
+
+type alias Bytes t = Lease t Buffer.Managed 3 UInt8
+
+second : Area Buffer.Managed 3 UInt8
+let second = Static.area Arena.managed_memory { element = Arena.u8; align = 1; capacity = three } 7
+
+// writes `x` at index `i` of the area, then shows its elements
+touch : Int -> UInt8 -> Bytes t ->{State} (String, Bytes t)
+let touch i x lease =
+  let seen =
+    BufferPool.borrow lease (fun slot ->
+      match Buffer.fin three i with
+      | Some at -> BufferPool.write at x slot
+      | None -> ()
+      show (BufferPool.copy_out slot)
+    )
+  (seen, lease)
+
+reclaim : Unit ->{State, Host.Console, Async} Unit
+let reclaim () = scope {
+  scope owner {
+    let started : Deferred.Deferred none Unit = Deferred.make ()
+    let _child =
+      Fiber.spawn
+        owner
+        quiet
+        (task {
+          scope {
+            match Static.claim second with
+            | Ok lease ->
+              say "child holds the second area"
+              ignore (Deferred.succeed () started)
+              Effect.never ()
+              BufferPool.release lease
+            | Err Claimed -> say "child: claimed"
+          }
+        })
+    Deferred.await_ started
+    say "cancelling"
+  }
+  match Static.claim second with
+  | Ok lease ->
+    let (seen, lease) = touch 0 3 lease
+    say ("reclaimed, second keeps " ++ seen)
+    BufferPool.release lease
+  | Err Claimed -> say "second: still claimed"
+}
+
+main : Unit ->{State, Host.Console, Async; AppError} Unit
+let main () = reclaim ()
