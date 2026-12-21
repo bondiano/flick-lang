@@ -1,22 +1,26 @@
 ---
-// A page of the course: compact chapter rail & stepper above, explanation beside the exercise editor.
+// A page of a course exercise: compact chapter rail & syllabus drawer above, explanation beside the exercise editor.
 import Playground from "./Playground.astro";
 import { loadExercise } from "../../exercises/load.ts";
-import { courses, pageOf } from "../../course/load.ts";
+import { courseById, courseItems, courseOfExercise, pageOf } from "../../course/load.ts";
 
 interface Props {
   locale: "en" | "ru";
   /** The exercise, by its directory under `exercises/`. */
   exercise: string;
+  /** Optional explicit course id; inferred from `exercise` when omitted. */
+  course?: string;
 }
 
-const { locale, exercise } = Astro.props;
+const { locale, exercise, course: courseId } = Astro.props;
 const ru = locale === "ru";
-const course = courses()[0];
-if (course === undefined) throw new Error("No course found");
-const lessons = course.lessons.map((lesson) => ({
+const active = courseId !== undefined ? courseById(courseId) : courseOfExercise(exercise);
+const courseTitle = ru ? active.ru : active.en;
+const backLabel = active.base ? courseTitle : (ru ? "Курс" : "Course");
+const lessons = active.lessons.map((lesson) => ({
   ...lesson,
   title: ru ? lesson.ru : lesson.en,
+  chapterSlug: lesson.page,
   items: lesson.exercises.map((id) => {
     const ex = loadExercise(id);
     return {
@@ -30,11 +34,24 @@ const lessons = course.lessons.map((lesson) => ({
 const currentLesson = lessons.find((lesson) => lesson.items.some((item) => item.id === exercise));
 const siblings = currentLesson?.items ?? [];
 const currentIndex = siblings.findIndex((item) => item.id === exercise);
-const allItems = lessons.flatMap((lesson) => lesson.items);
-const allIndex = allItems.findIndex((item) => item.id === exercise);
-const nextItem = allIndex >= 0 && allIndex < allItems.length - 1 ? allItems[allIndex + 1] : undefined;
-const nextHref = nextItem !== undefined ? `../${nextItem.slug}/` : "../";
-const nextTitle = nextItem !== undefined ? nextItem.title : (ru ? "Содержание курса" : "Course contents");
+
+// Next target follows the full interleaved chapter + exercise sequence of the course.
+const sequence = courseItems(active);
+const seqIndex = sequence.findIndex((item) => item.kind === "exercise" && item.exercise === exercise);
+const nextEntry = seqIndex >= 0 && seqIndex < sequence.length - 1 ? sequence[seqIndex + 1] : undefined;
+let nextHref = "../";
+let nextTitle = ru ? "Содержание курса" : "Course contents";
+if (nextEntry !== undefined) {
+  nextHref = `../${nextEntry.slug}/`;
+  if (nextEntry.kind === "exercise" && nextEntry.exercise !== undefined) {
+    const ex = loadExercise(nextEntry.exercise);
+    nextTitle = ru ? ex.title_ru : ex.title;
+  } else {
+    const targetLesson = lessons.find((l) => l.id === nextEntry.lessonId);
+    nextTitle = targetLesson?.title ?? nextEntry.slug;
+  }
+}
+
 const railInput = {
   tour_id: "",
   exercise_keys: lessons.flatMap((lesson) => lesson.items.map((item) => item.key)),
@@ -47,7 +64,7 @@ const pad = (n: number): string => String(n).padStart(2, "0");
   <div class="learning-rail-left">
     <a class="learning-back" href="../">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-      <span>{ru ? "Курс" : "Course"}</span>
+      <span>{backLabel}</span>
     </a>
     <button type="button" class="learning-menu-btn" popovertarget="learning-syllabus">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
@@ -56,6 +73,12 @@ const pad = (n: number): string => String(n).padStart(2, "0");
     {currentLesson && <span class="learning-chapter-crumb">{currentLesson.title}</span>}
   </div>
   <div class="learning-rail-right">
+    {currentLesson?.chapterSlug && (
+      <a class="learning-ref-link" href={`../${currentLesson.chapterSlug}/`}>
+        {ru ? "Текст главы" : "Read chapter"}
+        <span aria-hidden="true">↗</span>
+      </a>
+    )}
     {currentLesson?.tour && (
       <a class="learning-ref-link" href={`../../tour/${currentLesson.tour}/`}>
         {ru ? "Теория в туре" : "Tour reference"}
@@ -88,7 +111,7 @@ const pad = (n: number): string => String(n).padStart(2, "0");
   </div>
   <div id="learning-syllabus" popover="auto" class="learning-drawer" aria-label={ru ? "Содержание курса" : "Course syllabus"}>
     <div class="learning-drawer-head">
-      <span class="learning-drawer-title">{ru ? "Курс: основы Flick" : "Course: Flick foundations"}</span>
+      <span class="learning-drawer-title">{ru ? `Курс: ${courseTitle}` : `Course: ${courseTitle}`}</span>
       <button type="button" class="learning-drawer-close" popovertarget="learning-syllabus" popovertargetaction="hide" aria-label={ru ? "Закрыть" : "Close"}>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
       </button>
@@ -100,9 +123,17 @@ const pad = (n: number): string => String(n).padStart(2, "0");
             <summary>
               <span class="learning-drawer-num">{pad(idx + 1)}</span>
               <span class="learning-drawer-group-title">{lesson.title}</span>
-              <span class="learning-drawer-count">{lesson.items.length}</span>
+              <span class="learning-drawer-count">{lesson.items.length + (lesson.chapterSlug ? 1 : 0)}</span>
             </summary>
             <ol class="learning-drawer-items">
+              {lesson.chapterSlug && (
+                <li>
+                  <a href={`../${lesson.chapterSlug}/`}>
+                    <span class="learning-dot" aria-hidden="true"></span>
+                    <span>{ru ? "Текст главы" : "Chapter"}</span>
+                  </a>
+                </li>
+              )}
               {lesson.items.map((item) => (
                 <li data-exercise-key={item.key}>
                   <a href={`../${item.slug}/`} aria-current={item.id === exercise ? "page" : undefined}>

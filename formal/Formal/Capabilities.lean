@@ -44,12 +44,15 @@ inductive Given where
   deriving DecidableEq, Repr
 
 /-- Storage shapes. `comp` is a function or a computation, whose captures the
-type does not show; `cell` is a `Ref` or `Local` cell; a record or tuple is a
+type does not show; `closed t` is one under the qualifier `^{}`, which rules
+out storage only its owner may use, and whose captures are a value of `t`;
+`cell` is a `Ref` or `Local` cell; a record or tuple is a
 product of `field` slots; `owned` is an `Owned` record; `restricted` is a
 value of an `affine` or `linear` type; `adt n args` is a named type. -/
 inductive Ty where
   | scalar
   | comp
+  | closed (t : Ty)
   | cell
   | unit
   | field (s : Slot) (t : Ty)
@@ -63,6 +66,7 @@ mutual
 def Ty.subst (σ : Nat → Ty) : Ty → Ty
   | .scalar => .scalar
   | .comp => .comp
+  | .closed t => .closed (t.subst σ)
   | .cell => .cell
   | .unit => .unit
   | .field s t => .field s (t.subst σ)
@@ -83,7 +87,7 @@ def Ty.beq : Ty → Ty → Bool
   | .scalar, .scalar | .comp, .comp | .cell, .cell | .unit, .unit => true
   | .field s t, .field s' t' => s == s' && t.beq t'
   | .prod a b, .prod a' b' => a.beq a' && b.beq b'
-  | .owned t, .owned t' | .restricted t, .restricted t' => t.beq t'
+  | .owned t, .owned t' | .restricted t, .restricted t' | .closed t, .closed t' => t.beq t'
   | .var i, .var j => i == j
   | .adt n as, .adt m bs => n == m && Ty.beqList as bs
   | _, _ => false
@@ -111,6 +115,9 @@ theorem Ty.eq_of_beq : ∀ a b : Ty, a.beq b = true → a = b
   | .restricted t, b, h => by
       cases b <;> simp [Ty.beq] at h
       rw [Ty.eq_of_beq t _ h]
+  | .closed t, b, h => by
+      cases b <;> simp [Ty.beq] at h
+      rw [Ty.eq_of_beq t _ h]
   | .var i, b, h => by
       cases b <;> simp [Ty.beq] at h
       rw [h]
@@ -131,7 +138,7 @@ mutual
 theorem Ty.subst_comp (τ σ : Nat → Ty) :
     ∀ t : Ty, (t.subst τ).subst σ = t.subst (fun i => (τ i).subst σ)
   | .scalar | .comp | .cell | .unit | .var _ => rfl
-  | .field _ t | .owned t | .restricted t => by simp [Ty.subst, Ty.subst_comp τ σ t]
+  | .field _ t | .owned t | .restricted t | .closed t => by simp [Ty.subst, Ty.subst_comp τ σ t]
   | .prod a b => by simp [Ty.subst, Ty.subst_comp τ σ a, Ty.subst_comp τ σ b]
   | .adt _ args => by simp [Ty.subst, Ty.substList_comp τ σ args]
 
@@ -144,7 +151,7 @@ end
 mutual
 theorem Ty.subst_var : ∀ t : Ty, t.subst Ty.var = t
   | .scalar | .comp | .cell | .unit | .var _ => rfl
-  | .field _ t | .owned t | .restricted t => by simp [Ty.subst, Ty.subst_var t]
+  | .field _ t | .owned t | .restricted t | .closed t => by simp [Ty.subst, Ty.subst_var t]
   | .prod a b => by simp [Ty.subst, Ty.subst_var a, Ty.subst_var b]
   | .adt _ args => by simp [Ty.subst, Ty.substList_var args]
 
@@ -179,10 +186,12 @@ theorem params_getElem? (k i : Nat) : (params k)[i]? = if i < k then some (Ty.va
   unfold params
   by_cases h : i < k <;> simp [h]
 
-/-- Values. A `resource` is a value of an `affine` or `linear` type. -/
+/-- Values. A `resource` is a value of an `affine` or `linear` type; `closed v`
+is code under `^{}` whose captures are `v`. -/
 inductive Val where
   | scalar
   | comp
+  | closed (v : Val)
   | cell
   | unit
   | field (s : Slot) (v : Val)
@@ -202,6 +211,7 @@ structure Env where
 inductive HasTy (E : Env) : Val → Ty → Prop
   | scalar : HasTy E .scalar .scalar
   | comp : HasTy E .comp .comp
+  | closed {v t} : HasTy E v t → HasTy E (.closed v) (.closed t)
   | cell : HasTy E .cell .cell
   | unit : HasTy E .unit .unit
   | field {s v t} : HasTy E v t → HasTy E (.field s v) (.field s t)
@@ -215,8 +225,8 @@ inductive HasTy (E : Env) : Val → Ty → Prop
 
 /-! ## What a value reaches -/
 
-/-- `DeepImmutable`: nothing reachable is a cell, an owner, a computation or a
-`mut` or `atomic` slot. -/
+/-- `DeepImmutable`: nothing reachable is a cell, an owner, a computation (one
+under `^{}` too) or a `mut` or `atomic` slot. -/
 inductive Frozen : Val → Prop
   | scalar : Frozen .scalar
   | unit : Frozen .unit
@@ -226,19 +236,20 @@ inductive Frozen : Val → Prop
   | ctor {j ws} : (∀ w ∈ ws, Frozen w) → Frozen (.ctor j ws)
 
 /-- `Share`: several owners may hold it at once. Nothing reachable is a cell,
-an owner, a computation, a resource or a `mut` slot, and each `atomic` slot
-holds a shareable value. -/
+an owner, a computation but one under `^{}`, a resource or a `mut` slot, and
+each `atomic` slot holds a shareable value. -/
 inductive Shareable : Val → Prop
   | scalar : Shareable .scalar
   | unit : Shareable .unit
   | plain {v} : Shareable v → Shareable (.field .plain v)
   | atomic {v} : Shareable v → Shareable (.field .atomic v)
   | prod {a b} : Shareable a → Shareable b → Shareable (.prod a b)
+  | closed {v} : Shareable v → Shareable (.closed v)
   | ctor {j ws} : (∀ w ∈ ws, Shareable w) → Shareable (.ctor j ws)
 
 mutual
 /-- `Send`: it may move to another owner. Nothing reachable is a cell or a
-computation; a `mut` slot is reached only as a direct part of an owner, which
+computation but one under `^{}`; a `mut` slot is reached only as a direct part of an owner, which
 moves with it, and each `atomic` slot holds a shareable value. -/
 inductive Sendable : Val → Prop
   | scalar : Sendable .scalar
@@ -248,6 +259,7 @@ inductive Sendable : Val → Prop
   | prod {a b} : Sendable a → Sendable b → Sendable (.prod a b)
   | owned {v} : OwnedSendable v → Sendable (.owned v)
   | resource {v} : Sendable v → Sendable (.resource v)
+  | closed {v} : Sendable v → Sendable (.closed v)
   | ctor {j ws} : (∀ w ∈ ws, Sendable w) → Sendable (.ctor j ws)
 
 /-- The direct parts of an owner. -/
@@ -261,6 +273,7 @@ end
 inductive Duplicable : Val → Prop
   | scalar : Duplicable .scalar
   | comp : Duplicable .comp
+  | closed {v} : Duplicable v → Duplicable (.closed v)
   | cell : Duplicable .cell
   | unit : Duplicable .unit
   | field {s v} : Duplicable v → Duplicable (.field s v)
@@ -288,7 +301,12 @@ theorem Shareable.sendable {v : Val} (h : Shareable v) : Sendable v := by
   | plain _ ih => exact .plain ih
   | atomic h _ => exact .atomic h
   | prod _ _ iha ihb => exact .prod iha ihb
+  | closed _ ih => exact .closed ih
   | ctor _ ih => exact .ctor ih
+
+/-- Code is never `DeepImmutable`, under `^{}` or not. -/
+theorem Frozen.not_code {v : Val} : ¬ Frozen .comp ∧ ¬ Frozen (.closed v) :=
+  ⟨(fun h => nomatch h), (fun h => nomatch h)⟩
 
 theorem Frozen.sendable {v : Val} (h : Frozen v) : Sendable v := by
   induction h with
@@ -370,6 +388,7 @@ def derive (E : Env) (vis : Nat → Bool) :
     match t with
     | .scalar | .unit => true
     | .comp | .cell => false
+    | .closed u => c != .frozen && derive E vis fuel seen G c false u
     | .field .plain u => derive E vis fuel seen G c false u
     | .field .mutable u => owned && c == .send && derive E vis fuel seen G .send false u
     | .field .atomic u => c != .frozen && derive E vis fuel seen G .share false u

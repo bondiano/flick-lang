@@ -90,7 +90,9 @@ theorem Ty.reach_le_elide : ∀ (K : Caps) (t : Ty) (H : Caps), Caps.Sub t.reach
     simp only [Ty.elide, Ty.reach] at hx ⊢; exact hx.imp_left (Ty.reach_le_elide K t _ x)
   | K, .all k t, H => fun x hx => by
     simp only [Ty.elide, Ty.reach] at hx ⊢; exact Ty.reach_le_elide _ t _ _ hx
-  | K, .ref t, _ | K, .funcRef t, _ | K, .rnm _ t, _ | K, .rless _ t, _ => fun x hx => by
+  | K, .ref t, _ => fun x hx => by
+    simp only [Ty.elide, Ty.reach] at hx ⊢; exact hx.imp_right (Ty.reach_le_elide K t _ x)
+  | K, .funcRef t, _ | K, .rnm _ t, _ | K, .rless _ t, _ => fun x hx => by
     simp only [Ty.elide, Ty.reach] at hx ⊢; exact Ty.reach_le_elide K t _ x hx
   | K, .tapp f a, H => fun x hx => by
     by_cases ha : a = .bare
@@ -286,6 +288,7 @@ def Ty.fresh (j : Nat) : Ty → Ty × Nat
 def Atom.shiftFrom (k m : Nat) : Atom → Atom
   | .v i => if i < k then .v i else .v (i + m)
   | .r p => .r p
+  | .o => .o
 
 /-- What elision counts in a scheme with `m` fresh binders after its `k`: the atoms of `K`
 moved up, and the fresh binders, of kind `CRow`. -/
@@ -331,8 +334,8 @@ def Scheme.Reads (s s' : Scheme) : Prop := s.k = s'.k ∧ s.cs = s'.cs ∧ s.t.R
 
 /-- `Ty.Reads (Ty.elide K t H) t'` for closed `t`, `t'` written with predicates of finitely many
 atoms (`Live/ElideSchemes.lean`), and so `Scheme.Reads` of `Scheme.elide`: unfold elision, split
-the constructors, and compare each set of atoms and each row point by point; an atom is `.v n`
-or `.r p`, so what is left is arithmetic. -/
+the constructors, and compare each set of atoms and each row point by point; an atom is `.v n`,
+`.r p` or `o`, so what is left is arithmetic. -/
 macro "elide_eq" : tactic => `(tactic| (
   simp only [Scheme.Reads, Scheme.elide, Ty.fresh, Ty.fillBare, Ty.isBare, Bool.false_eq_true,
     ↓reduceIte, Option.map, Scheme.up, Scheme.substT, Facts.none_substT, Ty.substT, liftT, shiftV,
@@ -348,12 +351,13 @@ macro "elide_eq" : tactic => `(tactic| (
     | (simp only [Ty.asStage, Stage.rt.injEq]; done)
     | (simp only [Ty.asStage, Stage.rt.injEq]; constructor)
     | (funext x
-       rcases x with ⟨N, c⟩ | ⟨n | p⟩ | ⟨N, c, n | p⟩ | ⟨n | p, G⟩ | ⟨v, G, n | p⟩ <;>
+       rcases x with ⟨N, c⟩ | ⟨n | p | _⟩ | ⟨N, c, n | p | _⟩ | ⟨n | p | _, G⟩ | ⟨v, G, n | p | _⟩ <;>
          simp [Ty.asRow, Row.none, Row.union, Row.inst, Row.ofCaps, Row.less, Row.obs, Ty.reach,
-           Caps.none, Caps.under, Atom.up, Caps.fresh, Atom.shiftFrom, Caps.substT, liftT, shiftV] <;>
+           Caps.none, Caps.under, Atom.up, Caps.fresh, Atom.shiftFrom, Caps.substT, Atom.substTy,
+           liftT, shiftV] <;>
          omega)
     | (funext x
        cases x <;> simp [Ty.reach, Caps.none, Caps.under, Atom.up, Caps.fresh, Atom.shiftFrom,
-         Caps.substT, liftT, shiftV] <;> omega))))
+         Caps.substT, Atom.substTy, liftT, shiftV] <;> omega))))
 
 end Flick

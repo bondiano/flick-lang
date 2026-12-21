@@ -49,10 +49,9 @@ pub struct Import {
 /// The module an export comes from.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Origin {
-    /// The runtime and its module of the UI, which only the backend's own
-    /// forms name; the build knows their paths.
+    /// The runtime, which only the backend's own forms name; the build knows
+    /// its path.
     Runtime,
-    Ui,
     /// A module by its specifier: a package, or a file beside the module
     /// that declares the type.
     Module(String),

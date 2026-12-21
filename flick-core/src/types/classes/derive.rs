@@ -8,7 +8,7 @@ use super::declare::Declared;
 use super::solve::Outcome;
 use super::{Dict, STRUCTURAL, has_metas, split, which};
 use crate::diagnostics::{Diagnostic, codes};
-use crate::iface::{Entity, Namespace};
+use crate::iface::{self, Entity, Namespace};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -271,9 +271,8 @@ impl<'n> Checker<'_> {
                 {
                     out.push((module, (*last).to_owned()));
                 }
-                // witnesses, not classes: see `types::schemas`
-                Some((module, _))
-                    if which(&[Lang::Schema, Lang::Url, Lang::Form], &module, last).is_some() => {}
+                // nominal witness types marked `@derive`: derived by their plugin
+                Some((module, _)) if self.is_derived_type(&module, last) => {}
                 Some((module, _)) if lang::is(Lang::Generic, &module, last) => {
                     out.push((module, (*last).to_owned()));
                 }
@@ -288,6 +287,16 @@ impl<'n> Checker<'_> {
             }
         }
         out
+    }
+
+    /// Whether `module.name` is a non-class type marked `@derive`.
+    fn is_derived_type(&self, module: &str, name: &str) -> bool {
+        if module == self.env.module {
+            return self.derived.iter().any(|d| d.class == name);
+        }
+        self.env
+            .interface(module)
+            .is_some_and(|i| i.tagged(iface::DERIVE, name).is_some())
     }
 
     /// The field types of a constructor of this module, over the type's parameters.

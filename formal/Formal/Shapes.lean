@@ -83,13 +83,14 @@ theorem Sig.res_congr {K k ts T} (hK : S.ctor K = some (k, ts, T)) {ρ ρ' : Ato
     (S.res K).map (Ty.substT ρ) = (S.res K).map (Ty.substT ρ') := by
   let σ : Atom → Ty := fun a => match a with
     | .v i => if i < k then .tvar i else .rnil
-    | .r _ => .rnil
+    | _ => .rnil
   have hσ := S.res_closed K k ts T σ hK fun i hi => by simp [σ, hi]
   rw [← hσ]; simp only [List.map_map, Function.comp_def, Ty.substT_comp]
   congr 1; funext x; apply Ty.substT_congr; intro a
   cases a with
   | v i => by_cases hi : i < k <;> simp [σ, hi, Ty.substT, h i]
   | r p => simp [σ, Ty.substT]
+  | o => simp [σ, Ty.substT]
 
 /-- A constructor builds each of its instances. -/
 theorem Sig.builds_inst {K k ts T} (hK : S.ctor K = some (k, ts, T)) (us : List Ty) :

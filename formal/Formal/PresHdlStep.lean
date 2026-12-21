@@ -191,7 +191,7 @@ theorem ctl_pres {Ψ Θ n p ℓ Ef al rf o v b t φ} {Ei : List Frame} (hc : RtC
 
 theorem Stage.use_rg_svc {r ε : Row} {p : Nat} :
     (Stage.use (.rt r ε) (Ty.rg p).reach).svc (.atm (.r p)) := by
-  exact Or.inr rfl
+  exact Or.inr ⟨rfl, nofun⟩
 
 /-- `resume`: the body runs again under its handler, while the arm waits for its value. -/
 theorem resume_pres {Ψ Θ n p ℓh ℓ Ef al rf u k t φ} {A Ei : List Frame} (hc : RtCtx Ψ Θ n)

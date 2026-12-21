@@ -10,6 +10,7 @@ import Host
 import Platform
 import RawCause
 import Failure
+import Ui exposing (Ui)
 import Ui.Server
 import Ui.Dom
 

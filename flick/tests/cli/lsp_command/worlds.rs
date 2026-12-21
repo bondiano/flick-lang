@@ -72,7 +72,6 @@ fn each_project_builds_in_the_std_it_declares() {
 
 const PAGE: &str = "module App.Main exposing (page)
 
-page : Ui
 let page = ui {
   heading (text \"count\")
 }

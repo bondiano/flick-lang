@@ -15,6 +15,7 @@ mod derive;
 mod detached;
 mod enum_instance;
 mod generic;
+mod heads;
 mod matching;
 pub(in crate::types) mod ownership;
 mod prims;
@@ -31,9 +32,9 @@ mod via;
 pub use coerce::{CoercedMethod, DictCoercion};
 pub use flick_ir::Dict;
 pub use matching::{Match, match_type};
-use std::borrow::Cow;
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 pub use via::{ViaDirection, ViaInstance, ViaMethod, ViaTransport};
 
@@ -254,6 +255,10 @@ pub struct State {
     pub steps: u32,
     /// Bounded closure, ground, and canonical-context entailment caches.
     pub(in crate::types::classes) cache: solve::SolverCache,
+    /// What each named type asks of its arguments to reach no storage only
+    /// its owner may use, inside a qualifier or not (`capability/reach.rs`).
+    pub(in crate::types::classes) owner_heads:
+        RefCell<HashMap<(String, String, bool), Option<Lang>>>,
     /// Maximum derivation depth reached inside the active `entail` call
     /// (preserves `Limits::depth` across cache hits).
     pub(super) derivation_max_depth: u32,
@@ -508,56 +513,17 @@ impl Checker<'_> {
     /// `t` with what is known filled in, aliases expanded and fixed
     /// projections reduced at every level: the form instances match against.
     pub fn canon(&self, t: &Type) -> Type {
-        self.expand(&self.zonk(t))
+        let t = self.zonk(t);
+        // a storage capability reads the qualifiers that say what functions
+        // capture, which head reduction drops when they are empty
+        if capability::is_capability_constraint(&t) {
+            return t;
+        }
+        self.expand(&t)
     }
 
     fn expand(&self, t: &Type) -> Type {
         self.expand_all_borrowed(t, &Self::borrowed_class_head, &mut Vec::new())
-    }
-
-    fn borrowed_class_head<'a>(&'a self, t: &'a Type) -> Cow<'a, Type> {
-        let head = self.borrowed_head(t);
-        if matches!(&*head, Type::Bounded { .. } | Type::Captured { .. }) {
-            Cow::Owned(self.class_head(&head))
-        } else {
-            head
-        }
-    }
-
-    /// Head reduction for class constraints: expands aliases and erases
-    /// whole-value `Type::Bounded` bounds (and empty or hold-nothing
-    /// qualifiers), while preserving non-empty hidden capture qualifiers
-    /// (`Type::Captured`) so contravariant instances and givens cannot drop
-    /// captures (`SafeUse`).
-    fn class_head(&self, t: &Type) -> Type {
-        let mut cur = self.bound_head(t);
-        for _ in 0..64 {
-            match cur {
-                Type::Bounded { ty, .. } => cur = self.bound_head(&ty),
-                Type::Captured {
-                    ty,
-                    captures,
-                    value,
-                    elided,
-                } => {
-                    let keeps = (!value && (self.is_callable(&ty) || self.stores_hidden(&ty)))
-                        || self.has_computed_head(&ty);
-                    let norm = self.store.normalize(&self.expanded(&captures));
-                    if (norm.entries.is_empty() && norm.tails.is_empty()) || !keeps {
-                        cur = self.bound_head(&ty);
-                    } else {
-                        return Type::Captured {
-                            ty,
-                            captures: Box::new(norm.into_type()),
-                            value,
-                            elided,
-                        };
-                    }
-                }
-                other => return other,
-            }
-        }
-        cur
     }
 
     /// Whether `class` is one whose records and tuples the compiler serves.

@@ -1,0 +1,21 @@
+/// Parses parameter lists for `lambda` and `macro`: `(a b)` or `(a . rest)`.
+module Lishp.Parameters exposing (lambda_params)
+
+import Lishp.Value exposing (EvalError(..), Value(..), show_value)
+
+parse_params : List Value -> Result EvalError (List String, Option String)
+let rec parse_params = fun
+  | [] -> Ok ([], None)
+  | [VSymbol ".", VSymbol name] -> Ok ([], Some name)
+  | [VSymbol ".", ..._] -> Err (EvalError "a `.` must be followed by one symbol")
+  | [VSymbol name, ...rest] ->
+    let (params, variadic) = (parse_params rest)?
+    Ok ([name] ++ params, variadic)
+  | [value, ..._] -> Err (EvalError "a parameter must be a symbol, got: \{show_value value}")
+
+/// Extracts fixed parameter names and an optional variadic rest name.
+lambda_params : Value -> Result EvalError (List String, Option String)
+let lambda_params = fun
+  | VNil -> Ok ([], None)
+  | VList values -> parse_params values
+  | other -> Err (EvalError "expected a list of arguments, got: \{show_value other}")

@@ -1,14 +1,15 @@
 //! A cell's constants in a certificate: `Ref.make`, `Ref.get` and `Ref.set`
 //! are the core's `.const` at the instance the check took, the content `t`
 //! of the cell and its capacity `C`, the bound `a^c` of their schemes; the
-//! core checks `⌈t⌉ ⊆ C` (`Const.ok`).
+//! core checks `⌈t⌉ ⊆ C` (`Const.ok`). `Ref.set` applied to a cell holds
+//! it, storage only its owner may use: its qualifier is `C ∪ {o}`.
 
 use std::rc::Rc;
 
 use crate::check::Inst;
 use crate::syntax::{Const, Term};
 use crate::translate::lean::elide::caps;
-use crate::types::{Row, Stage, Type};
+use crate::types::{Caps, Row, Stage, Type};
 
 use super::Unsupported;
 use super::term::Cx;
@@ -49,18 +50,21 @@ impl Cx<'_> {
         let t = Type::Bounded(Rc::new(content), capacity.clone());
         let cell = Type::Ref(Rc::new(t.clone()));
         let none = || Stage::Runtime(Row::none(), Row::none());
-        let at = match c {
-            Const::RefMake | Const::CellMake => Type::fun(t.clone(), none(), cell),
-            Const::RefGet | Const::CellGet => Type::fun(cell, none(), t.clone()),
-            _ => Type::fun(
-                cell,
-                Stage::Pure,
-                Type::Captured(
-                    Rc::new(Type::fun(t.clone(), none(), Type::con("Prelude", "Unit"))),
-                    capacity.clone(),
+        let at = Type::Captured(
+            Rc::new(match c {
+                Const::RefMake | Const::CellMake => Type::fun(t.clone(), none(), cell),
+                Const::RefGet | Const::CellGet => Type::fun(cell, none(), t.clone()),
+                _ => Type::fun(
+                    cell,
+                    Stage::Pure,
+                    Type::Captured(
+                        Rc::new(Type::fun(t.clone(), none(), Type::con("Prelude", "Unit"))),
+                        capacity.union(&Caps::owner()),
+                    ),
                 ),
-            ),
-        };
+            }),
+            Caps::default(),
+        );
         let proof = format!(
             "(Typ.const (c := .{name}) (ι := ⟨{}, .base .unit, {}, .cnil, .cnil⟩) (by cell_ok) (by le_live))",
             self.ty(&t)?,

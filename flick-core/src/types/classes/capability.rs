@@ -18,6 +18,7 @@
 mod contract;
 mod declared;
 mod nominal;
+mod reach;
 
 pub(in crate::types) use declared::unreviewed_claims;
 
@@ -28,12 +29,22 @@ use crate::diagnostics::{Code, codes};
 use crate::syntax::fields::FieldMode;
 use crate::types::Checker;
 use crate::types::elem::Elem;
+use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
 use crate::types::local_storage::slot_parts;
-use crate::types::ty::{Row, Type};
+use crate::types::ty::{Norm, Row, Type};
 use crate::types::type_let::waits;
 
 const MAX_DEPTH: usize = 128;
+
+/// What code a value runs, as a diagnostic names it.
+#[derive(Clone, Copy)]
+enum Runs {
+    Function,
+    Computation,
+    Module,
+    Keeps,
+}
 const CLASSES: [Lang; 3] = [Lang::Send, Lang::Share, Lang::DeepImmutable];
 
 pub(in crate::types) fn capability_class(module: &str, name: &str) -> Option<Lang> {
@@ -124,6 +135,16 @@ struct Walk {
     path: Vec<String>,
     /// The native type whose covering body, not its claims, is checked.
     covering: Option<(String, String)>,
+    /// When the walk asks what a value reaches rather than what it is: the
+    /// variables of the walked type, whose values bring their own reach.
+    reach: Option<Vec<Type>>,
+    /// Inside a qualifier, which bounds what the functions and computations
+    /// of the part capture.
+    bounded: bool,
+    /// Whether an unsolved type meta is treated as holding in a reach walk:
+    /// `true` while waiting for inference, `false` before irreversibly closing
+    /// a qualifier against a bare type.
+    count_metas: bool,
 }
 
 impl Walk {
@@ -134,7 +155,45 @@ impl Walk {
             unfolds: 0,
             path: Vec::new(),
             covering: None,
+            reach: None,
+            bounded: false,
+            count_metas: true,
         }
+    }
+
+    /// A walk asking whether a value of `ty` reaches storage that only its
+    /// owner may use, apart from what the variables of `ty` stand for.
+    fn reach(ty: &Type, bounded: bool) -> Self {
+        let mut free = Vec::new();
+        ty.visit(&mut |t| {
+            if matches!(t, Type::Var(_) | Type::Skolem(_)) && !free.contains(t) {
+                free.push(t.clone());
+            }
+        });
+        Self {
+            reach: Some(free),
+            bounded,
+            ..Self::new(Lang::Send)
+        }
+    }
+
+    /// Like [`Self::reach`], but leaves unsolved type metas `Stuck` instead of
+    /// assuming they reach no owner-local storage.
+    fn reach_known(ty: &Type, bounded: bool) -> Self {
+        Self {
+            count_metas: false,
+            ..Self::reach(ty, bounded)
+        }
+    }
+
+    /// Whether `t`, a variable or a type not inferred yet, holds in a reach
+    /// walk: what it stands for is counted where it occurs, as long as only
+    /// `Send` is asked of it.
+    fn counted(&self, t: &Type) -> bool {
+        self.class == Lang::Send
+            && self.reach.as_ref().is_some_and(|free| {
+                (self.count_metas && matches!(t, Type::Meta(_))) || free.contains(t)
+            })
     }
 
     /// A part that fails as a whole, `shown`: `what` says why, after its
@@ -195,7 +254,7 @@ impl Checker<'_> {
         if depth > MAX_DEPTH {
             return Verdict::too_large();
         }
-        let resolved = self.resolve_no_alias(ty, 0);
+        let resolved = self.resolve_qualified(ty, 0);
         if resolved.contains(&mut |t| matches!(t, Type::Error)) {
             return Verdict::Holds;
         }
@@ -203,6 +262,9 @@ impl Checker<'_> {
             return Verdict::Holds;
         }
         if matches!(resolved, Type::Meta(_)) || waits(&resolved) {
+            if walk.counted(&resolved) {
+                return Verdict::Holds;
+            }
             return Verdict::Stuck;
         }
         match &resolved {
@@ -212,14 +274,8 @@ impl Checker<'_> {
             | Type::Union(..)
             | Type::Without { .. }
             | Type::Erased(_) => Verdict::Holds,
-            Type::Fun { .. } => walk.part(
-                &self.show(&resolved),
-                "is a function, whose captures are not known",
-            ),
-            Type::Exists { .. } => walk.part(
-                &self.show(&resolved),
-                "packs a module, whose values are not known",
-            ),
+            Type::Fun { .. } => Self::captured_code(&self.show(&resolved), Runs::Function, walk),
+            Type::Exists { .. } => Self::captured_code(&self.show(&resolved), Runs::Module, walk),
             Type::Forall {
                 vars,
                 constraints,
@@ -251,12 +307,26 @@ impl Checker<'_> {
                 }
                 Verdict::settled(stuck)
             }
+            Type::Skolem(_) | Type::Var(_) if walk.counted(&resolved) => Verdict::Holds,
             Type::Skolem(_) | Type::Var(_) => self.unproven(&resolved, walk),
             Type::Con { .. } | Type::App { .. } => {
                 self.nominal_capability(&resolved, givens, walk, depth)
             }
-            Type::Captured { ty, .. } | Type::Bounded { ty, .. } => {
-                self.capability(ty, givens, walk, depth + 1)
+            Type::Captured { ty, captures, .. } | Type::Bounded { ty, captures } => {
+                // a reach walk counts the qualifier where the reach is collected
+                if walk.reach.is_none() {
+                    let verdict = self.captures_capability(captures, givens, walk, depth);
+                    if !matches!(verdict, Verdict::Holds) {
+                        return verdict;
+                    }
+                }
+                let outer = walk.bounded;
+                // a qualifier that admits owner-local storage bounds no code
+                walk.bounded = !(self.store.normalize(captures).entries.iter())
+                    .any(|(elem, _)| *elem == Elem::Owner);
+                let verdict = self.capability(ty, givens, walk, depth + 1);
+                walk.bounded = outer;
+                verdict
             }
             Type::Meta(_) | Type::Error => unreachable!(),
         }
@@ -305,6 +375,84 @@ impl Checker<'_> {
             return fails;
         }
         Verdict::settled(stuck)
+    }
+
+    /// What a qualifier says its value uses: no storage that only its owner
+    /// may use, and type variables of the class. A region is a lifetime,
+    /// which the region checker keeps, and no obstacle.
+    fn captures_capability(
+        &self,
+        captures: &Type,
+        givens: &Givens,
+        walk: &mut Walk,
+        depth: usize,
+    ) -> Verdict {
+        let mut row = Norm::default();
+        self.capture_row(captures, &mut row);
+        let mut stuck = false;
+        for (elem, atom) in &row.entries {
+            let verdict = match elem {
+                Elem::Capture(_) => match self.atom_kind(atom, &[]) {
+                    Some(Kind::Region) => Verdict::Holds,
+                    // a bare type hides its row: only `^{}` rules the storage out
+                    Some(Kind::CaptureRow) if self.is_hidden_row(atom) => walk.fails(
+                        "it may capture storage only its owner may use: only the qualifier `^{}` rules that out"
+                            .to_owned(),
+                    ),
+                    Some(Kind::CaptureRow) => walk.fails(format!(
+                        "it captures `{}`, a capture row that may hold storage only its owner may use",
+                        self.show(atom)
+                    )),
+                    _ => self.capability(atom, givens, walk, depth + 1),
+                },
+                _ => Verdict::Holds,
+            };
+            if let Some(fails) = verdict.failed(&mut stuck) {
+                return fails;
+            }
+        }
+        if !row.tails.is_empty() {
+            stuck = true;
+        }
+        Verdict::settled(stuck)
+    }
+
+    /// `ty` with its metas and equal skolems resolved, keeping the qualifiers
+    /// that say what its functions capture.
+    fn resolve_qualified(&self, ty: &Type, depth: usize) -> Type {
+        match self.store.resolve(ty) {
+            Type::Skolem(s) if depth <= MAX_DEPTH => match self.store.equal(s) {
+                Some(eq) => self.resolve_qualified(eq, depth + 1),
+                None => Type::Skolem(s),
+            },
+            other => other,
+        }
+    }
+
+    /// Code a value runs, a function, the values of a packed module or a
+    /// value that keeps functions: a qualifier around it says what it
+    /// captures, and without one it may capture anything. It is never
+    /// `DeepImmutable`.
+    fn captured_code(shown: &str, code: Runs, walk: &Walk) -> Verdict {
+        let (what, none) = match code {
+            Runs::Function => ("is a function", "no function"),
+            Runs::Computation => ("is a computation", "no computation"),
+            Runs::Module => ("packs a module", "no packed module"),
+            Runs::Keeps => ("keeps functions", "no value that keeps functions"),
+        };
+        if walk.class == Lang::DeepImmutable {
+            return walk.part(shown, &format!("{what}, and {none} is `DeepImmutable`"));
+        }
+        if walk.bounded {
+            return Verdict::Holds;
+        }
+        // without a qualifier, or under any but `^{}`, it may capture that
+        walk.part(
+            shown,
+            &format!(
+                "{what} that may capture storage only its owner may use: only the qualifier `^{{}}` rules that out"
+            ),
+        )
     }
 
     fn unproven(&self, ty: &Type, walk: &Walk) -> Verdict {

@@ -1,0 +1,17 @@
+export = "run_scopes"
+argument_types = ["number"]
+return_type = "number"
+runs = true
+output = "25"
+title = "Lexical environment frames"
+title_ru = "Лексические кадры окружения"
+task = "Finish `env_set` so mutating a variable updates the nearest enclosing frame that already defines it, rather than defining a new variable in the inner frame."
+task_ru = "Допишите `env_set`, чтобы изменение переменной обновляло ближайший внешний кадр, где она уже объявлена, а не создавало локальную тень во внутреннем кадре."
+hints = [
+  "Check `HashMap.has name (Ref.get e.frame)` first.",
+  "If the name is not in `e.frame`, recurse into `e.parent` when `Some parent`, or return `false` on `None`."
+]
+hints_ru = [
+  "Сначала проверьте `HashMap.has name (Ref.get e.frame)`.",
+  "Если имени нет в текущем кадре, рекурсивно вызовите `env_set parent name value` для `Some parent`, иначе верните `false`."
+]

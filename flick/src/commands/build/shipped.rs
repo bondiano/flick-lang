@@ -36,7 +36,7 @@ pub(crate) fn foreign_files(
             .flat_map(|form| form.imports)
             .any(|import| match &import.from {
                 Origin::Module(spec) => compilation.shipped_foreign(&module.name, spec).is_some(),
-                _ => false,
+                Origin::Runtime => false,
             });
         if named && let Some((name, dir)) = compilation.library_of(&module.name) {
             libraries.insert(name, dir);

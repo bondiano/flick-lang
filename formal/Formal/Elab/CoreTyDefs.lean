@@ -131,10 +131,15 @@ def trFacts (k : Nat) (bd : List (Ty × Ty)) : Facts := if k = 0 then Facts.none
 /-- `⟦∀ᾱ. t⟧`, with its value bounds as facts. -/
 def trS (s : TSch) : Flick.Scheme := ⟨s.k, trFacts N s.k s.bd, trTT N s.ty⟩
 
-/-- `⟦σ⟧` of a substitution; regions stay. -/
+/-- `⟦σ⟧` of a substitution; regions and `o` stay. -/
 def trσ (σ : Nat → Ty) : Atom → Flick.Ty
   | .v n => trT N (σ n)
   | .r p => .rg p
+  | .o => Atom.o.ty
+
+/-- `⟦σ⟧` already puts for `o` what every substitution does. -/
+theorem substTy_trσ (σ : Nat → Ty) (a : Atom) : a.substTy (trσ N σ) = trσ N σ a := by
+  cases a <;> rfl
 
 /-- `t` mentions no variable from `k` on. -/
 def TTy.Closed (k : Nat) (t : TTy) : Prop :=

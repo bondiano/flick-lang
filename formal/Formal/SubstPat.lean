@@ -123,7 +123,9 @@ theorem Ty.no_rg_substT {t : Ty} {σ : Atom → Ty} {p : Nat}
     (hav : ∀ b q, (σ b).reach (.r q) → b = .r q) (ht : ¬ t.reach (.r p)) :
     ¬ (t.substT σ).reach (.r p) := fun h => by
   obtain ⟨b, hb, h'⟩ := (Ty.reach_substT σ _ _).mp h
-  rw [hav b _ h'] at hb; exact ht hb
+  cases b
+  case o => simp [Atom.substTy] at h'
+  all_goals (rw [hav _ _ h'] at hb; exact ht hb)
 
 /-- What a `handle` lets through: all but the names of the raised row. -/
 theorem Row.passes_substT {ε₀ ε' : Row} (σ : Atom → Ty)

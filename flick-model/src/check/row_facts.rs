@@ -31,6 +31,7 @@ enum Symbol {
     Tail(Var),
     Atom(Var),
     Entry(usize),
+    Owner,
 }
 
 #[derive(Default)]
@@ -96,6 +97,7 @@ fn captures(c: &Caps) -> Membership {
             .cloned()
             .map(Symbol::Atom)
             .chain(c.vars.iter().cloned().map(Symbol::Tail))
+            .chain(c.owner.then_some(Symbol::Owner))
             .collect(),
     }
 }

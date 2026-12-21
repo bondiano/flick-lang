@@ -5,6 +5,7 @@ module App.Main exposing (main)
 import Atom
 import Host
 import Platform
+import Ui exposing (Ui)
 import Ui.Server
 
 greeting : Atom.Writable String

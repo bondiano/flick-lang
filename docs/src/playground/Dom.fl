@@ -13,6 +13,7 @@ module Dom exposing (
 
 import JsError exposing (JsError(..))
 import State exposing (Configuration)
+import Ui exposing (Ui)
 
 configuration : Unit ->{IO} Configuration
 foreign configuration from "./dom.ts" "configuration"

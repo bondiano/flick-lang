@@ -19,9 +19,9 @@ open Flick Flick.Cert
 --     { a = false; b = () } })
 theorem program0 (S : Sig) (_ : GenSig S) :
     Typ S [] Facts.none [] (.lam (.task (.rcons "a" (.lit (.bool false)) (.rcons "b" (.lit .unit) .rnil))))
-      (.ex (.arrow (.base .unit) (.rt (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rcons "a" (.base .bool) (.rcons "b" (.base .unit) .rnil)) Caps.none) Caps.none) .pure) :=
-  (.lam (a := (.base .unit)) (ψ := (.rt (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rcons "a" (.base .bool) (.rcons "b" (.base .unit) .rnil)) Caps.none)) (C := Caps.none)
-    (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.rcons "a" (.base .bool) (.rcons "b" (.base .unit) .rnil))) (C := Caps.none)
+      (.ex (.arrow (.base .unit) (.rt (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rcons "a" (.base .bool) (.rcons "b" (.base .unit) .rnil)) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.lam (a := (.base .unit)) (ψ := (.rt (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rcons "a" (.base .bool) (.rcons "b" (.base .unit) .rnil)) (fun x => x = .o))) (C := (fun x => x = .o))
+    (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.rcons "a" (.base .bool) (.rcons "b" (.base .unit) .rnil))) (C := (fun x => x = .o))
       (.rcons (R := (.rcons "b" (.base .unit) .rnil)) trivial (by decide)
         .lit
         (.rcons (R := .rnil) trivial (by decide)
@@ -37,9 +37,9 @@ theorem program0 (S : Sig) (_ : GenSig S) :
 --       ()) })
 theorem program1 (S : Sig) (_ : GenSig S) :
     Typ S [] Facts.none [] (.task (.lam (.lit .unit)))
-      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.arrow (.base .string) .pure (.base .unit) Caps.none) Caps.none) .pure) :=
-  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.arrow (.base .string) .pure (.base .unit) Caps.none)) (C := Caps.none)
-    (.lam (a := (.base .string)) (ψ := .pure) (t := (.base .unit)) (C := Caps.none)
+      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.arrow (.base .string) .pure (.base .unit) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.arrow (.base .string) .pure (.base .unit) (fun x => x = .o))) (C := (fun x => x = .o))
+    (.lam (a := (.base .string)) (ψ := .pure) (t := (.base .unit)) (C := (fun x => x = .o))
       .lit
       (by simp [Tm.NoIns, Tm.Has]) (by le_live))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
@@ -50,8 +50,8 @@ theorem program1 (S : Sig) (_ : GenSig S) :
 --     None })
 theorem program2 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.ctor "Prelude.None"))
-      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) .cnil (.tapp (.adt "Prelude.Option") (.base .int)) Caps.none) .pure) :=
-  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := .cnil) (t := (.tapp (.adt "Prelude.Option") (.base .int))) (C := Caps.none)
+      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) .cnil (.tapp (.adt "Prelude.Option") (.base .int)) (fun x => x = .o)) .pure) :=
+  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := .cnil) (t := (.tapp (.adt "Prelude.Option") (.base .int))) (C := (fun x => x = .o))
     (Typ.ctor_plain S (K := "Prelude.None") (us := [(.base .int)]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
@@ -63,8 +63,8 @@ theorem program2 (S : Sig) (hS : GenSig S) :
 --     (Prelude.await_eff (from_result (Err (Bad (describe ((from_result (Err (Bad ""))) : Bool)))))) })
 theorem program3 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.lam (.scope (.let_ (.app (.glob 12) (.lit (.str "x"))) (.await (.raise (.app (.ctor "Fixture.Bad") (.app (.proj (.glob 25) "describe") (.let_ (.raise (.app (.ctor "Fixture.Bad") (.lit (.str "")))) (.var 0)))))))))
-      (.ex (.arrow (.base .unit) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.tapp (.adt "Prelude.Option") (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit))) Caps.none) .pure) :=
-  (.lam (a := (.base .unit)) (ψ := (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.tapp (.adt "Prelude.Option") (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit)))) (C := Caps.none)
+      (.ex (.arrow (.base .unit) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.tapp (.adt "Prelude.Option") (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit))) (fun x => x = .o)) .pure) :=
+  (.lam (a := (.base .unit)) (ψ := (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.tapp (.adt "Prelude.Option") (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit)))) (C := (fun x => x = .o))
     (Cert.typ_scope (F := Facts.none) (φ' := (.rt (fun x => x = .atm (.v 0)) (fun x => x = .nm₀ "Fixture.Bad"))) (r := Row.none) (ε := (fun x => x = .nm₀ "Fixture.Bad")) (t := (.tapp (.adt "Prelude.Option") (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit)))) (t' := (.tapp (.adt "Prelude.Option") (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit))))
       (by simp [Tm.NoIns, Tm.Has]) (fun _ _ h => h.elim)
       (.let_ (a := (.tapp (.adt "Fixture.Handle") (.tvar 0)))
@@ -72,8 +72,8 @@ theorem program3 (S : Sig) (hS : GenSig S) :
           (Cert.typ_glob (ts := [(.tvar 0)]) (T' := (.arrow (.base .string) (.rt (.caps (fun x => x = .v 0)) .cnil) (.tapp (.adt "Fixture.Handle") (.tvar 0)) Caps.none)) ((hS.glob 12 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
           .lit
           (by stage_le) (by le_live))
-        (.await (r := .cnil) (ε := .cnil) (t := (.tapp (.adt "Prelude.Option") (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit)))) (C := Caps.none)
-          (.raiseAdt (U := (.adt "Fixture.Bad")) (E := "Fixture.Bad") (t := (.eff .cnil .cnil (.tapp (.adt "Prelude.Option") (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit))) Caps.none))
+        (.await (r := .cnil) (ε := .cnil) (t := (.tapp (.adt "Prelude.Option") (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit)))) (C := (fun x => x = .o))
+          (.raiseAdt (U := (.adt "Fixture.Bad")) (E := "Fixture.Bad") (t := (.eff .cnil .cnil (.tapp (.adt "Prelude.Option") (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit))) (fun x => x = .o)))
             (.app (a := (.base .string)) (ψ := .pure) (t := (.adt "Fixture.Bad")) (C := Caps.none)
               (Typ.ctor_plain S (K := "Fixture.Bad") (us := []) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
               (.app (a := (.base .bool)) (ψ := .pure) (t := (.base .string)) (C := Caps.none)
@@ -105,8 +105,8 @@ theorem program3 (S : Sig) (hS : GenSig S) :
 --     as1 })
 theorem program4 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.let_ (.let_ (.app (.app (.ctor "Tuple") (.app (.glob 16) (.app (.glob 10) (.lit (.str "a"))))) (.ctor "Prelude.None")) (.var 0)) (.var 0)))
-      (.ex (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) .cnil (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.tapp (.adt "Prelude.Option") (.base .unit))) Caps.none) .pure) :=
-  (.task (r := (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log")))) (ε := .cnil) (t := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.tapp (.adt "Prelude.Option") (.base .unit)))) (C := Caps.none)
+      (.ex (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) .cnil (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.tapp (.adt "Prelude.Option") (.base .unit))) (fun x => x = .o)) .pure) :=
+  (.task (r := (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log")))) (ε := .cnil) (t := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.tapp (.adt "Prelude.Option") (.base .unit)))) (C := (fun x => x = .o))
     (.let_ (a := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.tapp (.adt "Prelude.Option") (.base .unit))))
       (.let_ (a := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.tapp (.adt "Prelude.Option") (.base .unit))))
         (.app (a := (.tapp (.adt "Prelude.Option") (.base .unit))) (ψ := .pure) (t := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.tapp (.adt "Prelude.Option") (.base .unit)))) (C := Caps.none)
@@ -132,9 +132,9 @@ theorem program4 (S : Sig) (hS : GenSig S) :
 --     (from_result (Err (Oops (rank ((true : Bool) : Bool))))) })
 theorem program5 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.raise (.app (.ctor "Fixture.Oops") (.app (.proj (.glob 28) "rank") (.let_ (.let_ (.lit (.bool true)) (.var 0)) (.var 0))))))
-      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil (.tapp (.tapp (.adt "Tuple") (.base .string)) (.base .unit)) Caps.none) Caps.none) .pure) :=
-  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil (.tapp (.tapp (.adt "Tuple") (.base .string)) (.base .unit)) Caps.none)) (C := Caps.none)
-    (.raiseAdt (U := (.adt "Fixture.Oops")) (E := "Fixture.Oops") (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil (.tapp (.tapp (.adt "Tuple") (.base .string)) (.base .unit)) Caps.none))
+      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil (.tapp (.tapp (.adt "Tuple") (.base .string)) (.base .unit)) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil (.tapp (.tapp (.adt "Tuple") (.base .string)) (.base .unit)) (fun x => x = .o))) (C := (fun x => x = .o))
+    (.raiseAdt (U := (.adt "Fixture.Oops")) (E := "Fixture.Oops") (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil (.tapp (.tapp (.adt "Tuple") (.base .string)) (.base .unit)) (fun x => x = .o)))
       (.app (a := (.base .int)) (ψ := .pure) (t := (.adt "Fixture.Oops")) (C := Caps.none)
         (Typ.ctor_plain S (K := "Fixture.Oops") (us := []) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
         (.app (a := (.base .bool)) (ψ := .pure) (t := (.base .int)) (C := Caps.none)
@@ -159,10 +159,10 @@ theorem program5 (S : Sig) (hS : GenSig S) :
 --         "") }) })
 theorem program6 (S : Sig) (_ : GenSig S) :
     Typ S [] Facts.none [] (.task (.task (.lam (.lit (.str "")))))
-      (.ex (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.arrow (.base .string) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.base .string) Caps.none) Caps.none) Caps.none) .pure) :=
-  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.arrow (.base .string) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.base .string) Caps.none) Caps.none)) (C := Caps.none)
-    (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.arrow (.base .string) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.base .string) Caps.none)) (C := Caps.none)
-      (.lam (a := (.base .string)) (ψ := (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.base .string)) (C := Caps.none)
+      (.ex (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.arrow (.base .string) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.base .string) (fun x => x = .o)) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.arrow (.base .string) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.base .string) (fun x => x = .o)) (fun x => x = .o))) (C := (fun x => x = .o))
+    (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.arrow (.base .string) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.base .string) (fun x => x = .o))) (C := (fun x => x = .o))
+      (.lam (a := (.base .string)) (ψ := (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.base .string)) (C := (fun x => x = .o))
         .lit
         (by simp [Tm.NoIns, Tm.Has]) (by le_live))
       (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
@@ -205,9 +205,9 @@ theorem program7 (S : Sig) (_ : GenSig S) :
 --           "ok" })))), true) }) }) })
 theorem program8 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.task (.let_ (.rcons "log" (.lam (.let_ (.app (.const .refMake) (.await (.scope (.let_ (.app (.glob 12) (.lit (.str "x"))) (.let_ (.app (.const .refMake) (.app (.app (.ctor "Tuple") (.lit (.str "a"))) (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))))) (.task (.ctor "Prelude.None"))))))) (.proj (.rcons "a" (.lit .unit) (.rcons "b" (.lit .unit) .rnil)) "a"))) .rnil) (.hdl "Fixture.Log" (recArm "log") (.lam (.var 0)) (.app (.app (.ctor "Tuple") (.raise (.app (.ctor "Fixture.Bad") (.let_ (.await (.task (.let_ (.try_ (.lit .unit) (.acons (.app (.ctor "Fixture.Oops") .var) (.lit .unit) (.acons (.app (.ctor "Fixture.Bad") .var) (.lit .unit) .anil))) (.rcons "log" (.lam (.lit .unit)) .rnil)))) (.hdl "Fixture.Log" (recArm "log") (.lam (.var 0)) (.lit (.str "ok"))))))) (.lit (.bool true)))))))
-      (.ex (.eff .cnil (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.tapp (.tapp (.adt "Tuple") (.base .bool)) (.base .bool)) Caps.none) Caps.none) .pure) :=
-  (.task (r := .cnil) (ε := (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.tapp (.tapp (.adt "Tuple") (.base .bool)) (.base .bool)) Caps.none)) (C := Caps.none)
-    (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.tapp (.tapp (.adt "Tuple") (.base .bool)) (.base .bool))) (C := Caps.none)
+      (.ex (.eff .cnil (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.tapp (.tapp (.adt "Tuple") (.base .bool)) (.base .bool)) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.task (r := .cnil) (ε := (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.tapp (.tapp (.adt "Tuple") (.base .bool)) (.base .bool)) (fun x => x = .o))) (C := (fun x => x = .o))
+    (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.tapp (.tapp (.adt "Tuple") (.base .bool)) (.base .bool))) (C := (fun x => x = .o))
       (Cert.typ_provide (E := "Fixture.Log") (o := "log") (us := []) (a' := (.base .string)) (b' := (.base .unit)) (R := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (t := (.tapp (.tapp (.adt "Tuple") (.base .bool)) (.base .bool))) (r := .cnil) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (φ₀ := (.rt Row.none (fun x => x = .nm₀ "Fixture.Bad")))
         (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (hS.complete rfl) (by inst_eq) (by inst_eq) rfl
         (.rcons (R := .rnil) trivial (by decide)
@@ -263,8 +263,8 @@ theorem program8 (S : Sig) (hS : GenSig S) :
               (Typ.ctor_plain S (K := "Fixture.Bad") (us := []) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
               (Cert.typ_provide (E := "Fixture.Log") (o := "log") (us := []) (a' := (.base .string)) (b' := (.base .unit)) (R := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (t := (.base .string)) (r := .cnil) (ε := .cnil) (φ₀ := .pure)
                 (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (hS.complete rfl) (by inst_eq) (by inst_eq) rfl
-                (.await (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := Caps.none)
-                  (.task (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := Caps.none)
+                (.await (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := (fun x => x = .o))
+                  (.task (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := (fun x => x = .o))
                     (.let_ (a := (.base .unit))
                       (.tryP (H := (fun x => x = .nm₀ "Fixture.Oops" ∨ (fun x => x = .nm₀ "Fixture.Bad" ∨ Row.none x) x))
                         .lit
@@ -327,8 +327,8 @@ theorem program8 (S : Sig) (hS : GenSig S) :
 --           false)) })
 theorem program9 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.try_ (.let_ (.let_ (.rcons "log" (.lam (.match_ (.let_ (.await (.task (.let_ (.lit .unit) (.rcons "log" (.lam (.lit .unit)) .rnil)))) (.hdl "Fixture.Log" (recArm "log") (.lam (.var 0)) (.let_ (.app (.app (.ctor "Tuple") (.lit (.bool false))) (.lit (.bool false))) (.var 0)))) (.acons (.app (.app (.ctor "Tuple") .var) .var) (.proj (.let_ (.rcons "a" (.lit .unit) (.rcons "b" (.lit (.str "a")) .rnil)) (.let_ (.rcons "a" (.lit .unit) .rnil) (.rcons "a" (.proj (.var 0) "a") (.rcons "b" (.proj (.var 1) "b") .rnil)))) "a") .anil))) .rnil) (.hdl "Fixture.Log" (recArm "log") (.lam (.var 0)) (.await (.task (.lit .unit))))) (.match_ (.proj (.let_ (.rcons "next" (.lam (.let_ (.lit .unit) (.lit (.int 0)))) .rnil) (.hdl "Fixture.Counter" (recArm "next") (.lam (.var 0)) (.let_ (.app (.const .refMake) (.lit (.bool false))) (.rcons "a" (.app (.app (.ctor "Tuple") (.app (.app (.ctor "Tuple") (.lit (.int 0))) (.lit (.str "ok")))) (.ctor "Prelude.None")) (.rcons "b" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) .rnil))))) "a") (.acons (.app (.app (.ctor "Tuple") .var) .var) (.lam (.lit (.bool false))) .anil))) (.acons (.app (.ctor "Fixture.Bad") .var) (.lam (.lit (.bool false))) .anil)))
-      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.arrow (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit)) .pure (.base .bool) Caps.none) Caps.none) .pure) :=
-  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.arrow (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit)) .pure (.base .bool) Caps.none)) (C := Caps.none)
+      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.arrow (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit)) .pure (.base .bool) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.arrow (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit)) .pure (.base .bool) (fun x => x = .o))) (C := (fun x => x = .o))
     (.tryR (r := Row.none) (ε₀ := .cnil) (H := (fun x => x = .nm₀ "Fixture.Bad" ∨ Row.none x)) (ε' := Row.none)
       (.let_ (a := (.base .unit))
         (Cert.typ_provide (E := "Fixture.Log") (o := "log") (us := []) (a' := (.base .string)) (b' := (.base .unit)) (R := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (t := (.base .unit)) (r := .cnil) (ε := .cnil) (φ₀ := (.rt Row.none Row.none))
@@ -338,8 +338,8 @@ theorem program9 (S : Sig) (hS : GenSig S) :
               (.match_
                 (Cert.typ_provide (E := "Fixture.Log") (o := "log") (us := []) (a' := (.base .string)) (b' := (.base .unit)) (R := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (t := (.tapp (.tapp (.adt "Tuple") (.base .bool)) (.base .bool))) (r := .cnil) (ε := .cnil) (φ₀ := .pure)
                   (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (hS.complete rfl) (by inst_eq) (by inst_eq) rfl
-                  (.await (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := Caps.none)
-                    (.task (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := Caps.none)
+                  (.await (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := (fun x => x = .o))
+                    (.task (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := (fun x => x = .o))
                       (.let_ (a := (.base .unit))
                         .lit
                         (.rcons (R := .rnil) trivial (by decide)
@@ -433,13 +433,13 @@ theorem program9 (S : Sig) (hS : GenSig S) :
               (by stage_le) (Cert.body_none ((hS.arity _ (by decide)).trans rfl)) (by ob_out) (by stage_le) (by le_live))
             rfl (by le_live))
           (.acons (.adt (.app (.app (PatTy.head_plain S (K := "Tuple") (ts := [(.tvar 0), (.tvar 1)]) (T := "Tuple") (us := [(.tapp (.tapp (.adt "Tuple") (.base .int)) (.base .string)), (.tapp (.adt "Prelude.Option") (.base .unit))]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl) .var) .var) rfl)
-          (.lam (a := (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit))) (ψ := .pure) (t := (.base .bool)) (C := Caps.none)
+          (.lam (a := (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit))) (ψ := .pure) (t := (.base .bool)) (C := (fun x => x = .o))
             .lit
             (by simp [Tm.NoIns, Tm.Has]) (by le_live))
           .anil)
           (.inl (exh_gen hS (T := "Tuple") (us := [(.tapp (.tapp (.adt "Tuple") (.base .int)) (.base .string)), (.tapp (.adt "Prelude.Option") (.base .unit))]) (by decide) (by decide)))))
       (.hcons (H' := Row.none) (.ctor (.app (PatTy.head_plain S (K := "Fixture.Bad") (ts := [(.base .string)]) (T := "Fixture.Bad") (us := []) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl) .var))
-      (.lam (a := (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit))) (ψ := .pure) (t := (.base .bool)) (C := Caps.none)
+      (.lam (a := (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .unit))) (ψ := .pure) (t := (.base .bool)) (C := (fun x => x = .o))
         .lit
         (by simp [Tm.NoIns, Tm.Has]) (by le_live))
       (.hnil (fun _ h => h))
@@ -470,15 +470,15 @@ theorem program9 (S : Sig) (hS : GenSig S) :
 --   { a = { a = (shape_of (js_of "a")); b = (shape_of (js_of "a")) }; b = 0 }
 theorem program10 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.lam (.let_ (.app (.const .refMake) (.let_ (.app (.app (.glob 20) (.lit (.int 0))) (.app (.app (.ctor "Prelude.Cons") (.match_ (.app (.app (.ctor "Tuple") (.lit (.bool false))) (.app (.glob 16) (.app (.glob 10) (.lit (.str "a"))))) (.acons (.app (.app (.ctor "Tuple") .var) .var) (.match_ (.rcons "a" (.lit (.int 1)) (.rcons "b" (.lit .unit) .rnil)) (.acons (.rfield "a" .var .rany) (.lit (.int 2)) .anil)) .anil))) (.app (.app (.ctor "Prelude.Cons") (.raise (.app (.ctor "Fixture.Bad") (.try_ (.match_ (.lit (.bool false)) (.acons (.lit (.bool true)) (.raise (.app (.ctor "Fixture.Bad") (.lit (.str "")))) (.acons (.lit (.bool false)) (.let_ (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) (.lit (.str "a"))) .anil))) (.acons .var (.match_ (.var 0) (.acons (.app (.ctor "Fixture.Bad") .var) (.lit (.str "")) .anil)) .anil))))) (.ctor "Prelude.Nil")))) (.var 0))) (.rcons "a" (.rcons "a" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) (.rcons "b" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) .rnil)) (.rcons "b" (.lit (.int 0)) .rnil))))
-      (.ex (.arrow (.base .unit) (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (.rcons "a" (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.adt "Fixture.Shape") .rnil)) (.rcons "b" (.base .int) .rnil)) Caps.none) .pure) :=
-  (.lam (a := (.base .unit)) (ψ := (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")))) (t := (.rcons "a" (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.adt "Fixture.Shape") .rnil)) (.rcons "b" (.base .int) .rnil))) (C := Caps.none)
+      (.ex (.arrow (.base .unit) (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (.rcons "a" (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.adt "Fixture.Shape") .rnil)) (.rcons "b" (.base .int) .rnil)) (fun x => x = .o)) .pure) :=
+  (.lam (a := (.base .unit)) (ψ := (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")))) (t := (.rcons "a" (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.adt "Fixture.Shape") .rnil)) (.rcons "b" (.base .int) .rnil))) (C := (fun x => x = .o))
     (.let_ (a := (.ref (.tapp (.adt "Prelude.Option") (.base .int))))
       (.app (a := (.tapp (.adt "Prelude.Option") (.base .int))) (ψ := (.rt .cnil .cnil)) (t := (.ref (.tapp (.adt "Prelude.Option") (.base .int)))) (C := Caps.none)
         (Typ.const (c := .refMake) (ι := ⟨(.tapp (.adt "Prelude.Option") (.base .int)), .base .unit, Caps.none, .cnil, .cnil⟩) (by cell_ok) (by le_live))
         (.let_ (a := (.tapp (.adt "Prelude.Option") (.base .int)))
-          (.app (a := (.tapp (.adt "Prelude.List") (.base .int))) (ψ := .pure) (t := (.tapp (.adt "Prelude.Option") (.base .int))) (C := Caps.none)
-            (.app (a := (.base .int)) (ψ := .pure) (t := (.arrow (.tapp (.adt "Prelude.List") (.base .int)) .pure (.tapp (.adt "Prelude.Option") (.base .int)) Caps.none)) (C := Caps.none)
-            (Cert.typ_glob (ts := [(.base .int)]) (T' := (.arrow (.base .int) .pure (.arrow (.tapp (.adt "Prelude.List") (.base .int)) .pure (.tapp (.adt "Prelude.Option") (.base .int)) Caps.none) Caps.none)) ((hS.glob 20 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
+          (.app (a := (.tapp (.adt "Prelude.List") (.base .int))) (ψ := .pure) (t := (.tapp (.adt "Prelude.Option") (.base .int))) (C := (fun x => x = .o))
+            (.app (a := (.base .int)) (ψ := .pure) (t := (.arrow (.tapp (.adt "Prelude.List") (.base .int)) .pure (.tapp (.adt "Prelude.Option") (.base .int)) (fun x => x = .o))) (C := Caps.none)
+            (Cert.typ_glob (ts := [(.base .int)]) (T' := (.arrow (.base .int) .pure (.arrow (.tapp (.adt "Prelude.List") (.base .int)) .pure (.tapp (.adt "Prelude.Option") (.base .int)) (fun x => x = .o)) Caps.none)) ((hS.glob 20 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
             .lit
             (by stage_le) (by le_live))
             (.app (a := (.tapp (.adt "Prelude.List") (.base .int))) (ψ := .pure) (t := (.tapp (.adt "Prelude.List") (.base .int))) (C := Caps.none)
@@ -639,19 +639,19 @@ theorem program11 (S : Sig) (hS : GenSig S) :
 --         as2) })
 theorem program12 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.try_ (.task (.task (.lit (.int 0)))) (.acons .wild (.let_ (.lit .unit) (.let_ (.scope (.let_ (.app (.glob 12) (.lit (.str "x"))) (.match_ (.let_ (.await (.task (.let_ (.lit .unit) (.rcons "log" (.lam (.var 4)) .rnil)))) (.hdl "Fixture.Log" (recArm "log") (.lam (.var 0)) (.ctor "Prelude.None"))) (.acons (.app (.ctor "Prelude.Some") .var) (.let_ (.task (.task (.lit (.int 0)))) (.var 0)) (.acons (.ctor "Prelude.None") (.let_ (.lam (.app (.var 0) (.lit .unit))) (.let_ (.app (.var 0) (.lam (.lit .unit))) (.task (.task (.lit (.int 0)))))) .anil))))) (.var 0))) .anil)))
-      (.ex (.eff .cnil .cnil (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none) Caps.none) Caps.none) .pure) :=
-  (.task (r := .cnil) (ε := .cnil) (t := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none) Caps.none)) (C := Caps.none)
+      (.ex (.eff .cnil .cnil (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o)) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.task (r := .cnil) (ε := .cnil) (t := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o)) (fun x => x = .o))) (C := (fun x => x = .o))
     (.tryP (H := (Ty.asRow .cnil))
-      (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none)) (C := Caps.none)
-        (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.base .int)) (C := Caps.none)
+      (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o))) (C := (fun x => x = .o))
+        (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.base .int)) (C := (fun x => x = .o))
           .lit
           (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
         (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
       (.hcons (H' := Row.none) .wild
       (.let_ (a := (.base .unit))
         .lit
-        (.let_ (a := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none) Caps.none))
-          (Cert.typ_scope (F := Facts.none) (φ' := (.rt (fun x => x = .atm (.v 0) ∨ x = .atm (.v 0)) Row.none)) (r := Row.none) (ε := Row.none) (t := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none) Caps.none)) (t' := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none) Caps.none))
+        (.let_ (a := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o)) (fun x => x = .o)))
+          (Cert.typ_scope (F := Facts.none) (φ' := (.rt (fun x => x = .atm (.v 0) ∨ x = .atm (.v 0)) Row.none)) (r := Row.none) (ε := Row.none) (t := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o)) (fun x => x = .o))) (t' := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o)) (fun x => x = .o)))
             (by simp [Tm.NoIns, Tm.Has]) (fun _ _ h => h.elim)
             (.let_ (a := (.tapp (.adt "Fixture.Handle") (.tvar 0)))
               (.app (a := (.base .string)) (ψ := (.rt (.caps (fun x => x = .v 0)) .cnil)) (t := (.tapp (.adt "Fixture.Handle") (.tvar 0))) (C := Caps.none)
@@ -661,8 +661,8 @@ theorem program12 (S : Sig) (hS : GenSig S) :
               (.match_
                 (Cert.typ_provide (E := "Fixture.Log") (o := "log") (us := []) (a' := (.base .string)) (b' := (.base .unit)) (R := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (t := (.tapp (.adt "Prelude.Option") (.base .unit))) (r := .cnil) (ε := .cnil) (φ₀ := .pure)
                   (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (hS.complete rfl) (by inst_eq) (by inst_eq) rfl
-                  (.await (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := Caps.none)
-                    (.task (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := Caps.none)
+                  (.await (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := (fun x => x = .o))
+                    (.task (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := (fun x => x = .o))
                       (.let_ (a := (.base .unit))
                         .lit
                         (.rcons (R := .rnil) trivial (by decide)
@@ -675,13 +675,13 @@ theorem program12 (S : Sig) (hS : GenSig S) :
                   (Typ.ctor_plain S (K := "Prelude.None") (us := [(.base .unit)]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
                   (by stage_le) (Cert.body_none ((hS.arity _ (by decide)).trans rfl)) (by ob_out) (by stage_le) (by le_live))
                 (.acons (.adt (.app (PatTy.head_plain S (K := "Prelude.Some") (ts := [(.tvar 0)]) (T := "Prelude.Option") (us := [(.base .unit)]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl) .var) rfl)
-                (.let_ (a := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none) Caps.none))
-                  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none)) (C := Caps.none)
-                    (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.base .int)) (C := Caps.none)
+                (.let_ (a := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o)) (fun x => x = .o)))
+                  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o))) (C := (fun x => x = .o))
+                    (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.base .int)) (C := (fun x => x = .o))
                       .lit
                       (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
                     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
-                  (Cert.typ_var (ts := []) (T' := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none) Caps.none)) rfl rfl (by holds) (by inst_le) (by le_live)))
+                  (Cert.typ_var (ts := []) (T' := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o)) (fun x => x = .o))) rfl rfl (by holds) (by inst_le) (by le_live)))
                 (.acons (.adt (PatTy.head_plain S (K := "Prelude.None") (ts := []) (T := "Prelude.Option") (us := [(.base .unit)]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl) rfl)
                 (.let_ (a := (.arrow (.arrow (.base .unit) (.rt .cnil .cnil) (.base .unit) (fun x => x = .v 0)) (.rt (.caps (fun x => x = .v 0)) .cnil) (.base .unit) Caps.none))
                   (.lam (a := (.arrow (.base .unit) (.rt .cnil .cnil) (.base .unit) (fun x => x = .v 0))) (ψ := (.rt (.caps (fun x => x = .v 0)) .cnil)) (t := (.base .unit)) (C := Caps.none)
@@ -697,15 +697,15 @@ theorem program12 (S : Sig) (hS : GenSig S) :
                         .lit
                         (by simp [Tm.NoIns, Tm.Has]) (by le_live))
                       (by stage_le) (by le_live))
-                    (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none)) (C := Caps.none)
-                      (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.base .int)) (C := Caps.none)
+                    (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o))) (C := (fun x => x = .o))
+                      (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.base .int)) (C := (fun x => x = .o))
                         .lit
                         (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
                       (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))))
                 .anil))
                 (.inl (exh_gen hS (T := "Prelude.Option") (us := [(.base .unit)]) (by decide) (by decide)))))
             (by inst_eq) (by stage_le) (by stage_le) (by le_live))
-          (Cert.typ_var (ts := []) (T' := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none) Caps.none)) rfl rfl (by holds) (by inst_le) (by le_live))))
+          (Cert.typ_var (ts := []) (T' := (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o)) (fun x => x = .o))) rfl rfl (by holds) (by inst_le) (by le_live))))
       (.hnil (fun _ h => h))
       catches_all))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
@@ -715,8 +715,8 @@ theorem program12 (S : Sig) (hS : GenSig S) :
 --   (((js_of "a"), (js_of "a")), { a = (shape_of (js_of "a")); b = "a" })
 theorem program13 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.lam (.app (.app (.ctor "Tuple") (.app (.app (.ctor "Tuple") (.app (.glob 10) (.lit (.str "a")))) (.app (.glob 10) (.lit (.str "a"))))) (.rcons "a" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) (.rcons "b" (.lit (.str "a")) .rnil))))
-      (.ex (.arrow (.base .unit) (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.tapp (.tapp (.adt "Tuple") (.tapp (.tapp (.adt "Tuple") (.adt "Prelude.JsValue")) (.adt "Prelude.JsValue"))) (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.base .string) .rnil))) Caps.none) .pure) :=
-  (.lam (a := (.base .unit)) (ψ := (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.tapp (.tapp (.adt "Tuple") (.tapp (.tapp (.adt "Tuple") (.adt "Prelude.JsValue")) (.adt "Prelude.JsValue"))) (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.base .string) .rnil)))) (C := Caps.none)
+      (.ex (.arrow (.base .unit) (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.tapp (.tapp (.adt "Tuple") (.tapp (.tapp (.adt "Tuple") (.adt "Prelude.JsValue")) (.adt "Prelude.JsValue"))) (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.base .string) .rnil))) (fun x => x = .o)) .pure) :=
+  (.lam (a := (.base .unit)) (ψ := (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.tapp (.tapp (.adt "Tuple") (.tapp (.tapp (.adt "Tuple") (.adt "Prelude.JsValue")) (.adt "Prelude.JsValue"))) (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.base .string) .rnil)))) (C := (fun x => x = .o))
     (.app (a := (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.base .string) .rnil))) (ψ := .pure) (t := (.tapp (.tapp (.adt "Tuple") (.tapp (.tapp (.adt "Tuple") (.adt "Prelude.JsValue")) (.adt "Prelude.JsValue"))) (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.base .string) .rnil)))) (C := Caps.none)
       (.app (a := (.tapp (.tapp (.adt "Tuple") (.adt "Prelude.JsValue")) (.adt "Prelude.JsValue"))) (ψ := .pure) (t := (.arrow (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.base .string) .rnil)) .pure (.tapp (.tapp (.adt "Tuple") (.tapp (.tapp (.adt "Tuple") (.adt "Prelude.JsValue")) (.adt "Prelude.JsValue"))) (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.base .string) .rnil))) Caps.none)) (C := Caps.none)
       (Typ.ctor_plain S (K := "Tuple") (us := [(.tapp (.tapp (.adt "Tuple") (.adt "Prelude.JsValue")) (.adt "Prelude.JsValue")), (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.base .string) .rnil))]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
@@ -771,11 +771,11 @@ theorem program13 (S : Sig) (hS : GenSig S) :
 --       (shape_of (js_of "a")) }))
 theorem program14 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.lam (.let_ (.app (.const .refMake) (.let_ (.match_ (.proj (.try_ (.rcons "a" (.lit (.int 1)) (.rcons "b" (.lit (.bool false)) .rnil)) (.aguard (.app (.ctor "Fixture.Oops") .var) (.app (.app (.glob 3) (.lit (.int 0))) (.lit (.int 0))) (.rcons "a" (.lit (.int 0)) (.rcons "b" (.lit (.bool false)) .rnil)) (.acons (.app (.ctor "Fixture.Oops") .var) (.rcons "a" (.lit (.int 0)) (.rcons "b" (.lit (.bool false)) .rnil)) (.acons (.app (.ctor "Fixture.Bad") .var) (.rcons "a" (.lit (.int 0)) (.rcons "b" (.lit (.bool false)) .rnil)) .anil)))) "a") (.acons (.lit (.int 0)) (.lam (.ctor "Prelude.None")) (.acons .var (.lam (.ctor "Prelude.None")) .anil))) (.var 0))) (.lam (.task (.app (.glob 16) (.app (.glob 10) (.lit (.str "a"))))))))
-      (.ex (.arrow (.base .unit) (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.arrow (.adt "Prelude.JsValue") (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) .cnil) (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) .cnil (.adt "Fixture.Shape") Caps.none) Caps.none) Caps.none) .pure) :=
-  (.lam (a := (.base .unit)) (ψ := (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.arrow (.adt "Prelude.JsValue") (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) .cnil) (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) .cnil (.adt "Fixture.Shape") Caps.none) Caps.none)) (C := Caps.none)
-    (.let_ (a := (.ref (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.adt "Prelude.JsValue")) Caps.none)))
-      (.app (a := (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.adt "Prelude.JsValue")) Caps.none)) (ψ := (.rt .cnil .cnil)) (t := (.ref (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.adt "Prelude.JsValue")) Caps.none))) (C := Caps.none)
-        (Typ.const (c := .refMake) (ι := ⟨(.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.adt "Prelude.JsValue")) Caps.none), .base .unit, Caps.none, .cnil, .cnil⟩) (by cell_ok) (by le_live))
+      (.ex (.arrow (.base .unit) (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.arrow (.adt "Prelude.JsValue") (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) .cnil) (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) .cnil (.adt "Fixture.Shape") (fun x => x = .o)) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.lam (a := (.base .unit)) (ψ := (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.arrow (.adt "Prelude.JsValue") (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) .cnil) (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) .cnil (.adt "Fixture.Shape") (fun x => x = .o)) (fun x => x = .o))) (C := (fun x => x = .o))
+    (.let_ (a := (.ref (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.adt "Prelude.JsValue")) (fun x => x = .o))))
+      (.app (a := (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.adt "Prelude.JsValue")) (fun x => x = .o))) (ψ := (.rt .cnil .cnil)) (t := (.ref (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.adt "Prelude.JsValue")) (fun x => x = .o)))) (C := Caps.none)
+        (Typ.const (c := .refMake) (ι := ⟨(.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.adt "Prelude.JsValue")) (fun x => x = .o)), .base .unit, (fun x => x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
         (.let_ (a := (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.adt "Prelude.JsValue")) Caps.none))
           (.match_
             (.proj (R := (.rcons "a" (.base .int) (.rcons "b" (.base .bool) .rnil))) (t := (.base .int))
@@ -786,9 +786,9 @@ theorem program14 (S : Sig) (hS : GenSig S) :
                   .lit
                   .rnil))
                 (.hguard (H' := (fun x => x = .nm₀ "Fixture.Oops" ∨ (fun x => x = .nm₀ "Fixture.Bad" ∨ Row.none x) x)) (.ctor (.app (PatTy.head_plain S (K := "Fixture.Oops") (ts := [(.base .int)]) (T := "Fixture.Oops") (us := []) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl) .var))
-                (.app (a := (.base .int)) (ψ := .pure) (t := (.base .bool)) (C := Caps.none)
-                  (.app (a := (.base .int)) (ψ := .pure) (t := (.arrow (.base .int) .pure (.base .bool) Caps.none)) (C := Caps.none)
-                  (Cert.typ_glob (ts := [(.base .int)]) (T' := (.arrow (.base .int) .pure (.arrow (.base .int) .pure (.base .bool) Caps.none) Caps.none)) ((hS.glob 3 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
+                (.app (a := (.base .int)) (ψ := .pure) (t := (.base .bool)) (C := (fun x => x = .o))
+                  (.app (a := (.base .int)) (ψ := .pure) (t := (.arrow (.base .int) .pure (.base .bool) (fun x => x = .o))) (C := Caps.none)
+                  (Cert.typ_glob (ts := [(.base .int)]) (T' := (.arrow (.base .int) .pure (.arrow (.base .int) .pure (.base .bool) (fun x => x = .o)) Caps.none)) ((hS.glob 3 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
                   .lit
                   (by stage_le) (by le_live))
                   .lit
@@ -827,8 +827,8 @@ theorem program14 (S : Sig) (hS : GenSig S) :
             (.inl (exh_var (by decide))))
           (Cert.typ_var (ts := []) (T' := (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.adt "Prelude.JsValue")) Caps.none)) rfl rfl (by holds) (by inst_le) (by le_live)))
         (by stage_le) (by le_live))
-      (.lam (a := (.adt "Prelude.JsValue")) (ψ := (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) .cnil)) (t := (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) .cnil (.adt "Fixture.Shape") Caps.none)) (C := Caps.none)
-        (.task (r := (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log")))) (ε := .cnil) (t := (.adt "Fixture.Shape")) (C := Caps.none)
+      (.lam (a := (.adt "Prelude.JsValue")) (ψ := (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) .cnil)) (t := (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) .cnil (.adt "Fixture.Shape") (fun x => x = .o))) (C := (fun x => x = .o))
+        (.task (r := (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log")))) (ε := .cnil) (t := (.adt "Fixture.Shape")) (C := (fun x => x = .o))
           (.app (a := (.adt "Prelude.JsValue")) (ψ := .pure) (t := (.adt "Fixture.Shape")) (C := Caps.none)
             (Cert.typ_glob (ts := []) (T' := (.arrow (.adt "Prelude.JsValue") .pure (.adt "Fixture.Shape") Caps.none)) ((hS.glob 16 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
             (.app (a := (.base .string)) (ψ := .pure) (t := (.adt "Prelude.JsValue")) (C := Caps.none)
@@ -858,8 +858,8 @@ theorem program14 (S : Sig) (hS : GenSig S) :
 --             { a = (js_of "a"); b = "" } })) })) })
 theorem program15 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.await (.scope (.let_ (.app (.glob 12) (.lit (.str "x"))) (.try_ (.task (.rcons "a" (.app (.glob 10) (.lit (.str "a"))) (.rcons "b" (.lit (.str "")) .rnil))) (.acons (.app (.ctor "Fixture.Oops") .var) (.task (.rcons "a" (.app (.glob 10) (.lit (.str "a"))) (.rcons "b" (.lit (.str "")) .rnil))) (.acons (.app (.ctor "Fixture.Bad") .var) (.task (.rcons "a" (.app (.glob 10) (.lit (.str "a"))) (.rcons "b" (.lit (.str "")) .rnil))) .anil)))))))
-      (.ex (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.base .string) .rnil)) Caps.none) .pure) :=
-  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.base .string) .rnil))) (C := Caps.none)
+      (.ex (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.base .string) .rnil)) (fun x => x = .o)) .pure) :=
+  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.base .string) .rnil))) (C := (fun x => x = .o))
     (.await (r := .cnil) (ε := .cnil) (t := (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.base .string) .rnil))) (C := Caps.none)
       (Cert.typ_scope (F := Facts.none) (φ' := (.rt (fun x => x = .atm (.v 0)) Row.none)) (r := Row.none) (ε := Row.none) (t := (.eff .cnil .cnil (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.base .string) .rnil)) Caps.none)) (t' := (.eff .cnil .cnil (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.base .string) .rnil)) Caps.none))
         (by simp [Tm.NoIns, Tm.Has]) (fun _ _ h => h.elim)
@@ -923,8 +923,8 @@ theorem program15 (S : Sig) (hS : GenSig S) :
 --       None)
 theorem program16 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.lam (.let_ (.app (.const .refMake) (.scope (.let_ (.app (.glob 12) (.lit (.str "x"))) (.raise (.app (.ctor "Fixture.Oops") (.raise (.app (.ctor "Fixture.Oops") (.proj (.rcons "a" (.lit (.int 2)) (.rcons "b" (.lit (.int 1)) .rnil)) "a")))))))) (.try_ (.await (.task (.ctor "Prelude.None"))) (.acons (.app (.ctor "Fixture.Oops") .var) (.ctor "Prelude.None") .anil))))
-      (.ex (.arrow (.base .unit) (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.tapp (.adt "Prelude.Option") (.tapp (.adt "Prelude.Option") (.base .string))) Caps.none) .pure) :=
-  (.lam (a := (.base .unit)) (ψ := (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.tapp (.adt "Prelude.Option") (.tapp (.adt "Prelude.Option") (.base .string)))) (C := Caps.none)
+      (.ex (.arrow (.base .unit) (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.tapp (.adt "Prelude.Option") (.tapp (.adt "Prelude.Option") (.base .string))) (fun x => x = .o)) .pure) :=
+  (.lam (a := (.base .unit)) (ψ := (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.tapp (.adt "Prelude.Option") (.tapp (.adt "Prelude.Option") (.base .string)))) (C := (fun x => x = .o))
     (.let_ (a := (.ref (.base .unit)))
       (.app (a := (.base .unit)) (ψ := (.rt .cnil .cnil)) (t := (.ref (.base .unit))) (C := Caps.none)
         (Typ.const (c := .refMake) (ι := ⟨(.base .unit), .base .unit, Caps.none, .cnil, .cnil⟩) (by cell_ok) (by le_live))
@@ -981,7 +981,7 @@ theorem program16 (S : Sig) (hS : GenSig S) :
 --         (shape_of (js_of "a"))) })
 theorem program17 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.let_ (.lit .unit) (.let_ (.lam (.app (.app (.ctor "Tuple") (.var 0)) (.var 0))) (.task (.match_ (.lit (.int 0)) (.acons (.lit (.int 0)) (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) (.acons .var (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) .anil))))))
-      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) .cnil (.adt "Fixture.Shape") Caps.none) .pure) :=
+      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) .cnil (.adt "Fixture.Shape") (fun x => x = .o)) .pure) :=
   (.let_ (a := (.base .unit))
     .lit
     (.letGen (k := 1) (Φ := Facts.none) (a := (.arrow (.tvar 0) .pure (.tapp (.tapp (.adt "Tuple") (.tvar 0)) (.tvar 0)) Caps.none))
@@ -994,7 +994,7 @@ theorem program17 (S : Sig) (hS : GenSig S) :
           (Cert.typ_var (ts := []) (T' := (.tvar 0)) rfl rfl (by holds) (by inst_le) (by le_live))
           (by stage_le) (by le_live))
         (by simp [Tm.NoIns, Tm.Has]) (by le_live))
-      (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := .cnil) (t := (.adt "Fixture.Shape")) (C := Caps.none)
+      (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := .cnil) (t := (.adt "Fixture.Shape")) (C := (fun x => x = .o))
         (.match_
           .lit
           (.acons .lit
@@ -1022,8 +1022,8 @@ theorem program17 (S : Sig) (hS : GenSig S) :
 --   ({ a = ((shape_of (js_of "a")), (js_of "a")); b = "" }).a
 theorem program18 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.lam (.proj (.rcons "a" (.app (.app (.ctor "Tuple") (.app (.glob 16) (.app (.glob 10) (.lit (.str "a"))))) (.app (.glob 10) (.lit (.str "a")))) (.rcons "b" (.lit (.str "")) .rnil)) "a"))
-      (.ex (.arrow (.tapp (.tapp (.adt "Tuple") (.base .int)) (.base .unit)) .pure (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.adt "Prelude.JsValue")) Caps.none) .pure) :=
-  (.lam (a := (.tapp (.tapp (.adt "Tuple") (.base .int)) (.base .unit))) (ψ := .pure) (t := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.adt "Prelude.JsValue"))) (C := Caps.none)
+      (.ex (.arrow (.tapp (.tapp (.adt "Tuple") (.base .int)) (.base .unit)) .pure (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.adt "Prelude.JsValue")) (fun x => x = .o)) .pure) :=
+  (.lam (a := (.tapp (.tapp (.adt "Tuple") (.base .int)) (.base .unit))) (ψ := .pure) (t := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.adt "Prelude.JsValue"))) (C := (fun x => x = .o))
     (.proj (R := (.rcons "a" (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.adt "Prelude.JsValue")) (.rcons "b" (.base .string) .rnil))) (t := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.adt "Prelude.JsValue")))
       (.rcons (R := (.rcons "b" (.base .string) .rnil)) trivial (by decide)
         (.app (a := (.adt "Prelude.JsValue")) (ψ := .pure) (t := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.adt "Prelude.JsValue"))) (C := Caps.none)
@@ -1054,8 +1054,8 @@ theorem program18 (S : Sig) (hS : GenSig S) :
 --     "a" })
 theorem program19 (S : Sig) (_ : GenSig S) :
     Typ S [] Facts.none [] (.task (.lit (.str "a")))
-      (.ex (.eff .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .string) Caps.none) .pure) :=
-  (.task (r := .cnil) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.base .string)) (C := Caps.none)
+      (.ex (.eff .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .string) (fun x => x = .o)) .pure) :=
+  (.task (r := .cnil) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.base .string)) (C := (fun x => x = .o))
     .lit
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
@@ -1098,8 +1098,8 @@ theorem program19 (S : Sig) (_ : GenSig S) :
 --           (shape_of (js_of "a"))) }) }) })
 theorem program20 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.match_ (.let_ (.rcons "next" (.lam (.lit (.int 2))) .rnil) (.hdl "Fixture.Counter" (recArm "next") (.lam (.var 0)) (.let_ (.lam (.var 0)) (.app (.app (.ctor "Tuple") (.lit .unit)) (.lit (.str "")))))) (.acons (.app (.app (.ctor "Tuple") .var) .var) (.scope (.let_ (.app (.glob 12) (.lit (.str "x"))) (.let_ (.await (.scope (.let_ (.app (.glob 12) (.lit (.str "x"))) (.let_ (.lam (.lit .unit)) (.task (.lit (.bool false))))))) (.scope (.let_ (.app (.glob 12) (.lit (.str "x"))) (.let_ (.lam (.app (.var 0) (.lit .unit))) (.let_ (.app (.var 0) (.lam (.let_ (.app (.const .refMake) (.app (.glob 10) (.lit (.str "a")))) (.var 8)))) (.let_ (.app (.const .refMake) (.rcons "a" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) (.rcons "b" (.lit .unit) .rnil))) (.lam (.app (.glob 16) (.app (.glob 10) (.lit (.str "a"))))))))))))) .anil)))
-      (.ex (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.arrow (.base .string) .pure (.adt "Fixture.Shape") Caps.none) Caps.none) .pure) :=
-  (.task (r := (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log")))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.arrow (.base .string) .pure (.adt "Fixture.Shape") Caps.none)) (C := Caps.none)
+      (.ex (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.arrow (.base .string) .pure (.adt "Fixture.Shape") (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.task (r := (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log")))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.arrow (.base .string) .pure (.adt "Fixture.Shape") (fun x => x = .o))) (C := (fun x => x = .o))
     (.match_
       (Cert.typ_provide (E := "Fixture.Counter") (o := "next") (us := []) (a' := (.base .unit)) (b' := (.base .int)) (R := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (t := (.tapp (.tapp (.adt "Tuple") (.base .unit)) (.base .string))) (r := .cnil) (ε := .cnil) (φ₀ := .pure)
         (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (hS.complete rfl) (by inst_eq) (by inst_eq) rfl
@@ -1121,7 +1121,7 @@ theorem program20 (S : Sig) (hS : GenSig S) :
             (by stage_le) (by le_live)))
         (by stage_le) (Cert.body_none ((hS.arity _ (by decide)).trans rfl)) (by ob_out) (by stage_le) (by le_live))
       (.acons (.adt (.app (.app (PatTy.head_plain S (K := "Tuple") (ts := [(.tvar 0), (.tvar 1)]) (T := "Tuple") (us := [(.base .unit), (.base .string)]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl) .var) .var) rfl)
-      (Cert.typ_scope (F := Facts.none) (φ' := (.rt (fun x => x = .atm (.v 0) ∨ x = .atm (.v 0)) Row.none)) (r := Row.none) (ε := Row.none) (t := (.arrow (.base .string) .pure (.adt "Fixture.Shape") Caps.none)) (t' := (.arrow (.base .string) .pure (.adt "Fixture.Shape") Caps.none))
+      (Cert.typ_scope (F := Facts.none) (φ' := (.rt (fun x => x = .atm (.v 0) ∨ x = .atm (.v 0)) Row.none)) (r := Row.none) (ε := Row.none) (t := (.arrow (.base .string) .pure (.adt "Fixture.Shape") (fun x => x = .o))) (t' := (.arrow (.base .string) .pure (.adt "Fixture.Shape") (fun x => x = .o)))
         (by simp [Tm.NoIns, Tm.Has]) (fun _ _ h => h.elim)
         (.let_ (a := (.tapp (.adt "Fixture.Handle") (.tvar 0)))
           (.app (a := (.base .string)) (ψ := (.rt (.caps (fun x => x = .v 0)) .cnil)) (t := (.tapp (.adt "Fixture.Handle") (.tvar 0))) (C := Caps.none)
@@ -1146,7 +1146,7 @@ theorem program20 (S : Sig) (hS : GenSig S) :
                       (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))))
                 (by inst_eq) (by stage_le) (by stage_le) (by le_live))
               (by stage_le) (by le_live))
-            (Cert.typ_scope (F := (Facts.single (fun x => x = .v 1) (.tvar 0))) (φ' := (.rt (fun x => x = .atm (.v 1) ∨ x = .atm (.v 0)) Row.none)) (r := (fun x => x = .atm (.v 0))) (ε := Row.none) (t := (.arrow (.base .string) .pure (.adt "Fixture.Shape") Caps.none)) (t' := (.arrow (.base .string) .pure (.adt "Fixture.Shape") Caps.none))
+            (Cert.typ_scope (F := (Facts.single (fun x => x = .v 1) (.tvar 0))) (φ' := (.rt (fun x => x = .atm (.v 1) ∨ x = .atm (.v 0)) Row.none)) (r := (fun x => x = .atm (.v 0))) (ε := Row.none) (t := (.arrow (.base .string) .pure (.adt "Fixture.Shape") (fun x => x = .o))) (t' := (.arrow (.base .string) .pure (.adt "Fixture.Shape") (fun x => x = .o)))
               (by simp [Tm.NoIns, Tm.Has]) (Cert.scope_single (by simp))
               (.let_ (a := (.tapp (.adt "Fixture.Handle") (.tvar 0)))
                 (.app (a := (.base .string)) (ψ := (.rt (.caps (fun x => x = .v 0)) .cnil)) (t := (.tapp (.adt "Fixture.Handle") (.tvar 0))) (C := Caps.none)
@@ -1190,7 +1190,7 @@ theorem program20 (S : Sig) (hS : GenSig S) :
                           .lit
                           .rnil))
                         (by stage_le) (by le_live))
-                      (.lam (a := (.base .string)) (ψ := .pure) (t := (.adt "Fixture.Shape")) (C := Caps.none)
+                      (.lam (a := (.base .string)) (ψ := .pure) (t := (.adt "Fixture.Shape")) (C := (fun x => x = .o))
                         (.app (a := (.adt "Prelude.JsValue")) (ψ := .pure) (t := (.adt "Fixture.Shape")) (C := Caps.none)
                           (Cert.typ_glob (ts := []) (T' := (.arrow (.adt "Prelude.JsValue") .pure (.adt "Fixture.Shape") Caps.none)) ((hS.glob 16 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
                           (.app (a := (.base .string)) (ψ := .pure) (t := (.adt "Prelude.JsValue")) (C := Caps.none)
@@ -1214,8 +1214,8 @@ theorem program20 (S : Sig) (hS : GenSig S) :
 --     as1 })
 theorem program21 (S : Sig) (_ : GenSig S) :
     Typ S [] Facts.none [] (.task (.let_ (.lam (.rcons "a" (.lit (.int 1)) (.rcons "b" (.lit (.str "ok")) .rnil))) (.var 0)))
-      (.ex (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil (.arrow (.base .unit) (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil) (.rcons "a" (.base .int) (.rcons "b" (.base .string) .rnil)) Caps.none) Caps.none) .pure) :=
-  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := .cnil) (t := (.arrow (.base .unit) (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil) (.rcons "a" (.base .int) (.rcons "b" (.base .string) .rnil)) Caps.none)) (C := Caps.none)
+      (.ex (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil (.arrow (.base .unit) (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil) (.rcons "a" (.base .int) (.rcons "b" (.base .string) .rnil)) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := .cnil) (t := (.arrow (.base .unit) (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil) (.rcons "a" (.base .int) (.rcons "b" (.base .string) .rnil)) (fun x => x = .o))) (C := (fun x => x = .o))
     (.let_ (a := (.arrow (.base .unit) (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil) (.rcons "a" (.base .int) (.rcons "b" (.base .string) .rnil)) Caps.none))
       (.lam (a := (.base .unit)) (ψ := (.rt (.rnm "Fixture.Log" (.adt "Fixture.Log")) .cnil)) (t := (.rcons "a" (.base .int) (.rcons "b" (.base .string) .rnil))) (C := Caps.none)
         (.rcons (R := (.rcons "b" (.base .string) .rnil)) trivial (by decide)
@@ -1306,8 +1306,8 @@ theorem program22 (S : Sig) (hS : GenSig S) :
 --         (js_of "a") }) }) })
 theorem program23 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.match_ (.app (.app (.ctor "Tuple") (.app (.app (.ctor "Tuple") (.lit (.int 2))) (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))))) (.ctor "Prelude.None")) (.acons (.app (.app (.ctor "Tuple") .var) .var) (.let_ (.await (.task (.let_ (.let_ (.await (.task (.let_ (.match_ (.raise (.app (.ctor "Fixture.Bad") (.raise (.app (.ctor "Fixture.Bad") (.lit (.str "ok")))))) (.acons (.app (.ctor "Prelude.Some") .var) (.let_ (.app (.const (.perform "Fixture.Log" "log" .tail)) (.var 0)) (.match_ (.app (.app (.ctor "Tuple") (.app (.app (.ctor "Tuple") (.app (.glob 16) (.app (.glob 10) (.lit (.str "a"))))) (.lit (.int 0)))) (.lit (.int 0))) (.acons (.app (.app (.ctor "Tuple") .var) .var) (.lit .unit) .anil))) (.acons (.ctor "Prelude.None") (.lit .unit) .anil))) (.rcons "next" (.lam (.await (.let_ (.await (.task (.let_ (.try_ (.lit .unit) (.acons (.app (.ctor "Fixture.Bad") .var) (.var 1) .anil)) (.rcons "next" (.lam (.await (.task (.lit (.int 1))))) .rnil)))) (.hdl "Fixture.Counter" (recArm "next") (.lam (.var 0)) (.try_ (.task (.lit (.int 1))) (.acons (.app (.ctor "Fixture.Bad") .var) (.task (.lit (.int 0))) .anil)))))) .rnil)))) (.hdl "Fixture.Counter" (recArm "next") (.lam (.var 0)) (.let_ (.lit .unit) (.var 0)))) (.rcons "log" (.lam (.let_ (.let_ (.match_ (.lit .unit) (.acons (.lit .unit) (.let_ (.app (.const .refMake) (.let_ (.lam (.lit .unit)) (.var 0))) (.lit .unit)) .anil)) (.var 0)) (.var 0))) .rnil)))) (.hdl "Fixture.Log" (recArm "log") (.lam (.var 0)) (.task (.app (.glob 10) (.lit (.str "a")))))) .anil)))
-      (.ex (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.adt "Prelude.JsValue") Caps.none) Caps.none) .pure) :=
-  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.adt "Prelude.JsValue") Caps.none)) (C := Caps.none)
+      (.ex (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.adt "Prelude.JsValue") (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.adt "Prelude.JsValue") (fun x => x = .o))) (C := (fun x => x = .o))
     (.match_
       (.app (a := (.tapp (.adt "Prelude.Option") (.base .unit))) (ψ := .pure) (t := (.tapp (.tapp (.adt "Tuple") (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Fixture.Shape"))) (.tapp (.adt "Prelude.Option") (.base .unit)))) (C := Caps.none)
         (.app (a := (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Fixture.Shape"))) (ψ := .pure) (t := (.arrow (.tapp (.adt "Prelude.Option") (.base .unit)) .pure (.tapp (.tapp (.adt "Tuple") (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Fixture.Shape"))) (.tapp (.adt "Prelude.Option") (.base .unit))) Caps.none)) (C := Caps.none)
@@ -1329,15 +1329,15 @@ theorem program23 (S : Sig) (hS : GenSig S) :
         (Typ.ctor_plain S (K := "Prelude.None") (us := [(.base .unit)]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
         (by stage_le) (by le_live))
       (.acons (.adt (.app (.app (PatTy.head_plain S (K := "Tuple") (ts := [(.tvar 0), (.tvar 1)]) (T := "Tuple") (us := [(.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Fixture.Shape")), (.tapp (.adt "Prelude.Option") (.base .unit))]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl) .var) .var) rfl)
-      (Cert.typ_provide (E := "Fixture.Log") (o := "log") (us := []) (a' := (.base .string)) (b' := (.base .unit)) (R := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.adt "Prelude.JsValue") Caps.none)) (r := .cnil) (ε := .cnil) (φ₀ := .pure)
+      (Cert.typ_provide (E := "Fixture.Log") (o := "log") (us := []) (a' := (.base .string)) (b' := (.base .unit)) (R := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.adt "Prelude.JsValue") (fun x => x = .o))) (r := .cnil) (ε := .cnil) (φ₀ := .pure)
         (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (hS.complete rfl) (by inst_eq) (by inst_eq) rfl
-        (.await (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := Caps.none)
-          (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := Caps.none)
+        (.await (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := (fun x => x = .o))
+          (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := (fun x => x = .o))
             (.let_ (a := (.base .unit))
               (Cert.typ_provide (E := "Fixture.Counter") (o := "next") (us := []) (a' := (.base .unit)) (b' := (.base .int)) (R := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (t := (.base .unit)) (r := .cnil) (ε := .cnil) (φ₀ := .pure)
                 (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (hS.complete rfl) (by inst_eq) (by inst_eq) rfl
-                (.await (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (C := Caps.none)
-                  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (C := Caps.none)
+                (.await (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (C := (fun x => x = .o))
+                  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (C := (fun x => x = .o))
                     (.let_ (a := (.base .unit))
                       (.match_
                         (.raiseAdt (U := (.adt "Fixture.Bad")) (E := "Fixture.Bad") (t := (.tapp (.adt "Prelude.Option") (.base .string)))
@@ -1390,8 +1390,8 @@ theorem program23 (S : Sig) (hS : GenSig S) :
                           (.await (r := .cnil) (ε := .cnil) (t := (.base .int)) (C := Caps.none)
                             (Cert.typ_provide (E := "Fixture.Counter") (o := "next") (us := []) (a' := (.base .unit)) (b' := (.base .int)) (R := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (t := (.eff .cnil .cnil (.base .int) Caps.none)) (r := .cnil) (ε := .cnil) (φ₀ := .pure)
                               (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (hS.complete rfl) (by inst_eq) (by inst_eq) rfl
-                              (.await (r := .cnil) (ε := .cnil) (t := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (C := Caps.none)
-                                (.task (r := .cnil) (ε := .cnil) (t := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (C := Caps.none)
+                              (.await (r := .cnil) (ε := .cnil) (t := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (C := (fun x => x = .o))
+                                (.task (r := .cnil) (ε := .cnil) (t := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (C := (fun x => x = .o))
                                   (.let_ (a := (.base .unit))
                                     (.tryP (H := (fun x => x = .nm₀ "Fixture.Bad" ∨ Row.none x))
                                       .lit
@@ -1437,9 +1437,9 @@ theorem program23 (S : Sig) (hS : GenSig S) :
                       (.match_
                         .lit
                         (.acons .lit
-                        (.let_ (a := (.ref (.arrow (.rcons "a" (.base .int) (.rcons "b" (.adt "Fixture.Shape") .rnil)) .pure (.base .unit) Caps.none)))
-                          (.app (a := (.arrow (.rcons "a" (.base .int) (.rcons "b" (.adt "Fixture.Shape") .rnil)) .pure (.base .unit) Caps.none)) (ψ := (.rt .cnil .cnil)) (t := (.ref (.arrow (.rcons "a" (.base .int) (.rcons "b" (.adt "Fixture.Shape") .rnil)) .pure (.base .unit) Caps.none))) (C := Caps.none)
-                            (Typ.const (c := .refMake) (ι := ⟨(.arrow (.rcons "a" (.base .int) (.rcons "b" (.adt "Fixture.Shape") .rnil)) .pure (.base .unit) Caps.none), .base .unit, Caps.none, .cnil, .cnil⟩) (by cell_ok) (by le_live))
+                        (.let_ (a := (.ref (.arrow (.rcons "a" (.base .int) (.rcons "b" (.adt "Fixture.Shape") .rnil)) .pure (.base .unit) (fun x => x = .o))))
+                          (.app (a := (.arrow (.rcons "a" (.base .int) (.rcons "b" (.adt "Fixture.Shape") .rnil)) .pure (.base .unit) (fun x => x = .o))) (ψ := (.rt .cnil .cnil)) (t := (.ref (.arrow (.rcons "a" (.base .int) (.rcons "b" (.adt "Fixture.Shape") .rnil)) .pure (.base .unit) (fun x => x = .o)))) (C := Caps.none)
+                            (Typ.const (c := .refMake) (ι := ⟨(.arrow (.rcons "a" (.base .int) (.rcons "b" (.adt "Fixture.Shape") .rnil)) .pure (.base .unit) (fun x => x = .o)), .base .unit, (fun x => x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
                             (.let_ (a := (.arrow (.rcons "a" (.base .int) (.rcons "b" (.adt "Fixture.Shape") .rnil)) .pure (.base .unit) Caps.none))
                               (.lam (a := (.rcons "a" (.base .int) (.rcons "b" (.adt "Fixture.Shape") .rnil))) (ψ := .pure) (t := (.base .unit)) (C := Caps.none)
                                 .lit
@@ -1455,7 +1455,7 @@ theorem program23 (S : Sig) (hS : GenSig S) :
                 .rnil))
             (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
           (by stage_le) (by le_live))
-        (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.adt "Prelude.JsValue")) (C := Caps.none)
+        (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.adt "Prelude.JsValue")) (C := (fun x => x = .o))
           (.app (a := (.base .string)) (ψ := .pure) (t := (.adt "Prelude.JsValue")) (C := Caps.none)
             (Cert.typ_glob (ts := []) (T' := (.arrow (.base .string) .pure (.adt "Prelude.JsValue") Caps.none)) ((hS.glob 10 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
             .lit
@@ -1472,8 +1472,8 @@ theorem program23 (S : Sig) (hS : GenSig S) :
 --     0 })
 theorem program24 (S : Sig) (_ : GenSig S) :
     Typ S [] Facts.none [] (.task (.lit (.int 0)))
-      (.ex (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) Caps.none) .pure) :=
-  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.base .int)) (C := Caps.none)
+      (.ex (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.base .int) (fun x => x = .o)) .pure) :=
+  (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.base .int)) (C := (fun x => x = .o))
     .lit
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
@@ -1484,9 +1484,9 @@ theorem program24 (S : Sig) (_ : GenSig S) :
 --       { a = 0; b = 1 }) })
 theorem program25 (S : Sig) (_ : GenSig S) :
     Typ S [] Facts.none [] (.task (.lam (.rcons "a" (.lit (.int 0)) (.rcons "b" (.lit (.int 1)) .rnil))))
-      (.ex (.eff .cnil .cnil (.arrow (.adt "Prelude.JsValue") .pure (.rcons "a" (.base .int) (.rcons "b" (.base .int) .rnil)) Caps.none) Caps.none) .pure) :=
-  (.task (r := .cnil) (ε := .cnil) (t := (.arrow (.adt "Prelude.JsValue") .pure (.rcons "a" (.base .int) (.rcons "b" (.base .int) .rnil)) Caps.none)) (C := Caps.none)
-    (.lam (a := (.adt "Prelude.JsValue")) (ψ := .pure) (t := (.rcons "a" (.base .int) (.rcons "b" (.base .int) .rnil))) (C := Caps.none)
+      (.ex (.eff .cnil .cnil (.arrow (.adt "Prelude.JsValue") .pure (.rcons "a" (.base .int) (.rcons "b" (.base .int) .rnil)) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.task (r := .cnil) (ε := .cnil) (t := (.arrow (.adt "Prelude.JsValue") .pure (.rcons "a" (.base .int) (.rcons "b" (.base .int) .rnil)) (fun x => x = .o))) (C := (fun x => x = .o))
+    (.lam (a := (.adt "Prelude.JsValue")) (ψ := .pure) (t := (.rcons "a" (.base .int) (.rcons "b" (.base .int) .rnil))) (C := (fun x => x = .o))
       (.rcons (R := (.rcons "b" (.base .int) .rnil)) trivial (by decide)
         .lit
         (.rcons (R := .rnil) trivial (by decide)
@@ -1566,14 +1566,14 @@ theorem program25 (S : Sig) (_ : GenSig S) :
 --       (shape_of (js_of "a")))
 theorem program26 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.lam (.match_ (.proj (.try_ (.let_ (.app (.const .refMake) (.let_ (.raise (.app (.ctor "Fixture.Bad") (.lit (.str "a")))) (.var 0))) (.let_ (.app (.const .refMake) (.let_ (.match_ (.lit (.int 2)) (.acons (.lit (.int 0)) (.lam (.app (.glob 10) (.lit (.str "a")))) (.acons .var (.lam (.app (.glob 10) (.lit (.str "a")))) .anil))) (.var 0))) (.let_ (.await (.task (.let_ (.lit .unit) (.rcons "log" (.lam (.lit .unit)) .rnil)))) (.hdl "Fixture.Log" (recArm "log") (.lam (.var 0)) (.rcons "a" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) (.rcons "b" (.lit .unit) .rnil)))))) (.acons (.app (.ctor "Fixture.Oops") .var) (.try_ (.scope (.let_ (.app (.glob 12) (.lit (.str "x"))) (.raise (.app (.ctor "Fixture.Bad") (.lit (.str "")))))) (.acons (.app (.ctor "Fixture.Oops") .var) (.let_ (.rcons "a" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) (.rcons "b" (.lit .unit) .rnil)) (.let_ (.rcons "a" (.scope (.let_ (.app (.glob 12) (.lit (.str "x"))) (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))))) .rnil) (.rcons "a" (.proj (.var 0) "a") (.rcons "b" (.proj (.var 1) "b") .rnil)))) (.aguard (.app (.ctor "Fixture.Bad") .var) (.try_ (.try_ (.match_ (.lit (.bool false)) (.acons (.lit (.bool true)) (.raise (.app (.ctor "Fixture.Bad") (.var 0))) (.acons (.lit (.bool false)) (.match_ (.lit (.bool true)) (.acons (.lit (.bool true)) (.raise (.app (.ctor "Fixture.Oops") (.var 1))) (.acons (.lit (.bool false)) (.lit (.bool true)) .anil))) .anil))) (.acons .var (.match_ (.var 0) (.acons (.app (.ctor "Fixture.Bad") .var) (.let_ (.app (.ctor "Fixture.Bad") (.var 0)) (.match_ (.var 0) (.acons (.app (.ctor "Fixture.Bad") .var) (.lit (.bool false)) (.acons (.app (.ctor "Fixture.Oops") .var) (.lit (.bool true)) .anil)))) (.acons (.app (.ctor "Fixture.Oops") .var) (.lit (.bool false)) .anil))) .anil)) (.acons (.app (.ctor "Fixture.Bad") .var) (.lit (.bool false)) .anil)) (.rcons "a" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) (.rcons "b" (.lit .unit) .rnil)) (.acons (.app (.ctor "Fixture.Bad") .var) (.rcons "a" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) (.rcons "b" (.lit .unit) .rnil)) .anil)))) (.acons (.app (.ctor "Fixture.Bad") .var) (.rcons "a" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) (.rcons "b" (.lit .unit) .rnil)) .anil))) "a") (.acons .wild (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) .anil)))
-      (.ex (.arrow (.base .unit) (.rt .cnil .cnil) (.adt "Fixture.Shape") Caps.none) .pure) :=
-  (.lam (a := (.base .unit)) (ψ := (.rt .cnil .cnil)) (t := (.adt "Fixture.Shape")) (C := Caps.none)
+      (.ex (.arrow (.base .unit) (.rt .cnil .cnil) (.adt "Fixture.Shape") (fun x => x = .o)) .pure) :=
+  (.lam (a := (.base .unit)) (ψ := (.rt .cnil .cnil)) (t := (.adt "Fixture.Shape")) (C := (fun x => x = .o))
     (.match_
       (.proj (R := (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.base .unit) .rnil))) (t := (.adt "Fixture.Shape"))
         (.tryR (r := Row.none) (ε₀ := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (H := (fun x => x = .nm₀ "Fixture.Oops" ∨ (fun x => x = .nm₀ "Fixture.Bad" ∨ Row.none x) x)) (ε' := Row.none)
-          (.let_ (a := (.ref (.arrow (.base .unit) .pure (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Prelude.JsValue")) Caps.none)))
-            (.app (a := (.arrow (.base .unit) .pure (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Prelude.JsValue")) Caps.none)) (ψ := (.rt .cnil .cnil)) (t := (.ref (.arrow (.base .unit) .pure (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Prelude.JsValue")) Caps.none))) (C := Caps.none)
-              (Typ.const (c := .refMake) (ι := ⟨(.arrow (.base .unit) .pure (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Prelude.JsValue")) Caps.none), .base .unit, Caps.none, .cnil, .cnil⟩) (by cell_ok) (by le_live))
+          (.let_ (a := (.ref (.arrow (.base .unit) .pure (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Prelude.JsValue")) (fun x => x = .o))))
+            (.app (a := (.arrow (.base .unit) .pure (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Prelude.JsValue")) (fun x => x = .o))) (ψ := (.rt .cnil .cnil)) (t := (.ref (.arrow (.base .unit) .pure (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Prelude.JsValue")) (fun x => x = .o)))) (C := Caps.none)
+              (Typ.const (c := .refMake) (ι := ⟨(.arrow (.base .unit) .pure (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Prelude.JsValue")) (fun x => x = .o)), .base .unit, (fun x => x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
               (.let_ (a := (.arrow (.base .unit) .pure (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Prelude.JsValue")) Caps.none))
                 (.raiseAdt (U := (.adt "Fixture.Bad")) (E := "Fixture.Bad") (t := (.arrow (.base .unit) .pure (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Prelude.JsValue")) Caps.none))
                   (.app (a := (.base .string)) (ψ := .pure) (t := (.adt "Fixture.Bad")) (C := Caps.none)
@@ -1583,9 +1583,9 @@ theorem program26 (S : Sig) (hS : GenSig S) :
                   rfl (by stage_le))
                 (Cert.typ_var (ts := []) (T' := (.arrow (.base .unit) .pure (.tapp (.tapp (.adt "Tuple") (.base .int)) (.adt "Prelude.JsValue")) Caps.none)) rfl rfl (by holds) (by inst_le) (by le_live)))
               (by stage_le) (by le_live))
-            (.let_ (a := (.ref (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) .pure (.adt "Prelude.JsValue") Caps.none)))
-              (.app (a := (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) .pure (.adt "Prelude.JsValue") Caps.none)) (ψ := (.rt .cnil .cnil)) (t := (.ref (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) .pure (.adt "Prelude.JsValue") Caps.none))) (C := Caps.none)
-                (Typ.const (c := .refMake) (ι := ⟨(.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) .pure (.adt "Prelude.JsValue") Caps.none), .base .unit, Caps.none, .cnil, .cnil⟩) (by cell_ok) (by le_live))
+            (.let_ (a := (.ref (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) .pure (.adt "Prelude.JsValue") (fun x => x = .o))))
+              (.app (a := (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) .pure (.adt "Prelude.JsValue") (fun x => x = .o))) (ψ := (.rt .cnil .cnil)) (t := (.ref (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) .pure (.adt "Prelude.JsValue") (fun x => x = .o)))) (C := Caps.none)
+                (Typ.const (c := .refMake) (ι := ⟨(.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) .pure (.adt "Prelude.JsValue") (fun x => x = .o)), .base .unit, (fun x => x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
                 (.let_ (a := (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) .pure (.adt "Prelude.JsValue") Caps.none))
                   (.match_
                     .lit
@@ -1609,8 +1609,8 @@ theorem program26 (S : Sig) (hS : GenSig S) :
                 (by stage_le) (by le_live))
               (Cert.typ_provide (E := "Fixture.Log") (o := "log") (us := []) (a' := (.base .string)) (b' := (.base .unit)) (R := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (t := (.rcons "a" (.adt "Fixture.Shape") (.rcons "b" (.base .unit) .rnil))) (r := .cnil) (ε := .cnil) (φ₀ := .pure)
                 (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (hS.complete rfl) (by inst_eq) (by inst_eq) rfl
-                (.await (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := Caps.none)
-                  (.task (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := Caps.none)
+                (.await (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := (fun x => x = .o))
+                  (.task (r := .cnil) (ε := .cnil) (t := (.rcons "log" (.arrow (.base .string) (.rt .cnil .cnil) (.base .unit) Caps.none) .rnil)) (C := (fun x => x = .o))
                     (.let_ (a := (.base .unit))
                       .lit
                       (.rcons (R := .rnil) trivial (by decide)
@@ -1814,18 +1814,18 @@ theorem program26 (S : Sig) (hS : GenSig S) :
 --       { a = (js_of "a"); b = (shape_of (js_of "a")) } }) })
 theorem program27 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.let_ (.app (.const .refMake) (.let_ (.lam (.ctor "Prelude.None")) (.var 0))) (.task (.rcons "a" (.app (.glob 10) (.lit (.str "a"))) (.rcons "b" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) .rnil)))))
-      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.adt "Fixture.Shape") .rnil)) Caps.none) Caps.none) .pure) :=
-  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.adt "Fixture.Shape") .rnil)) Caps.none)) (C := Caps.none)
-    (.let_ (a := (.ref (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.base .int)) Caps.none)))
-      (.app (a := (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.base .int)) Caps.none)) (ψ := (.rt .cnil .cnil)) (t := (.ref (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.base .int)) Caps.none))) (C := Caps.none)
-        (Typ.const (c := .refMake) (ι := ⟨(.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.base .int)) Caps.none), .base .unit, Caps.none, .cnil, .cnil⟩) (by cell_ok) (by le_live))
+      (.ex (.eff (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.adt "Fixture.Shape") .rnil)) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.task (r := (.rnm "Fixture.Counter" (.adt "Fixture.Counter"))) (ε := (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (t := (.eff (.rnm "Fixture.Log" (.adt "Fixture.Log")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.adt "Fixture.Shape") .rnil)) (fun x => x = .o))) (C := (fun x => x = .o))
+    (.let_ (a := (.ref (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.base .int)) (fun x => x = .o))))
+      (.app (a := (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.base .int)) (fun x => x = .o))) (ψ := (.rt .cnil .cnil)) (t := (.ref (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.base .int)) (fun x => x = .o)))) (C := Caps.none)
+        (Typ.const (c := .refMake) (ι := ⟨(.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.base .int)) (fun x => x = .o)), .base .unit, (fun x => x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
         (.let_ (a := (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.base .int)) Caps.none))
           (.lam (a := (.base .int)) (ψ := .pure) (t := (.tapp (.adt "Prelude.Option") (.base .int))) (C := Caps.none)
             (Typ.ctor_plain S (K := "Prelude.None") (us := [(.base .int)]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
             (by simp [Tm.NoIns, Tm.Has]) (by le_live))
           (Cert.typ_var (ts := []) (T' := (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Option") (.base .int)) Caps.none)) rfl rfl (by holds) (by inst_le) (by le_live)))
         (by stage_le) (by le_live))
-      (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (t := (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.adt "Fixture.Shape") .rnil))) (C := Caps.none)
+      (.task (r := (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (ε := (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))) (t := (.rcons "a" (.adt "Prelude.JsValue") (.rcons "b" (.adt "Fixture.Shape") .rnil))) (C := (fun x => x = .o))
         (.rcons (R := (.rcons "b" (.adt "Fixture.Shape") .rnil)) trivial (by decide)
           (.app (a := (.base .string)) (ψ := .pure) (t := (.adt "Prelude.JsValue")) (C := Caps.none)
             (Cert.typ_glob (ts := []) (T' := (.arrow (.base .string) .pure (.adt "Prelude.JsValue") Caps.none)) ((hS.glob 10 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
@@ -1869,7 +1869,7 @@ theorem program27 (S : Sig) (hS : GenSig S) :
 --     ())
 theorem program28 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.match_ (.match_ (.match_ (.match_ (.ctor "Prelude.None") (.acons (.app (.ctor "Prelude.Some") .var) (.lit .unit) (.acons (.ctor "Prelude.None") (.lit .unit) .anil))) (.acons (.lit .unit) (.let_ (.fix (.match_ (.app (.app (.glob 3) (.var 0)) (.lit (.int 1))) (.acons (.lit (.bool true)) (.task (.raise (.app (.ctor "Fixture.Oops") (.lit (.int 2))))) (.acons (.lit (.bool false)) (.app (.var 1) (.app (.app (.glob 1) (.var 0)) (.lit (.int 1)))) .anil)))) (.app (.app (.glob 2) (.app (.proj (.glob 26) "describe") (.let_ (.lit (.int 0)) (.var 0)))) (.lit (.str "")))) .anil)) (.acons (.lit (.str "ok")) (.app (.app (.ctor "Tuple") (.ctor "Prelude.None")) (.lit (.str ""))) (.acons .wild (.app (.app (.ctor "Tuple") (.ctor "Prelude.None")) (.lit (.str ""))) .anil))) (.acons (.app (.app (.ctor "Tuple") .var) .var) (.lam (.lit .unit)) .anil))
-      (.ex (.arrow (.adt "Prelude.JsValue") .pure (.base .unit) Caps.none) .pure) :=
+      (.ex (.arrow (.adt "Prelude.JsValue") .pure (.base .unit) (fun x => x = .o)) .pure) :=
   (.match_
     (.match_
       (.match_
@@ -1885,9 +1885,9 @@ theorem program28 (S : Sig) (hS : GenSig S) :
         (.let_ (a := (.arrow (.base .int) .pure (.eff .cnil (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.adt "Prelude.JsValue") Caps.none) Caps.none))
           (.fix (a := (.base .int)) (ψ := .pure) (r := (.eff .cnil (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.adt "Prelude.JsValue") Caps.none)) (C := Caps.none)
             (.match_
-              (.app (a := (.base .int)) (ψ := .pure) (t := (.base .bool)) (C := Caps.none)
-                (.app (a := (.base .int)) (ψ := .pure) (t := (.arrow (.base .int) .pure (.base .bool) Caps.none)) (C := Caps.none)
-                (Cert.typ_glob (ts := [(.base .int)]) (T' := (.arrow (.base .int) .pure (.arrow (.base .int) .pure (.base .bool) Caps.none) Caps.none)) ((hS.glob 3 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
+              (.app (a := (.base .int)) (ψ := .pure) (t := (.base .bool)) (C := (fun x => x = .o))
+                (.app (a := (.base .int)) (ψ := .pure) (t := (.arrow (.base .int) .pure (.base .bool) (fun x => x = .o))) (C := Caps.none)
+                (Cert.typ_glob (ts := [(.base .int)]) (T' := (.arrow (.base .int) .pure (.arrow (.base .int) .pure (.base .bool) (fun x => x = .o)) Caps.none)) ((hS.glob 3 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
                 (Cert.typ_var (ts := []) (T' := (.base .int)) rfl rfl (by holds) (by inst_le) (by le_live))
                 (by stage_le) (by le_live))
                 .lit
@@ -1904,9 +1904,9 @@ theorem program28 (S : Sig) (hS : GenSig S) :
               (.acons .lit
               (.app (a := (.base .int)) (ψ := .pure) (t := (.eff .cnil (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.adt "Prelude.JsValue") Caps.none)) (C := Caps.none)
                 (Cert.typ_var (ts := []) (T' := (.arrow (.base .int) .pure (.eff .cnil (.rnm "Fixture.Oops" (.adt "Fixture.Oops")) (.adt "Prelude.JsValue") Caps.none) Caps.none)) rfl rfl (by holds) (by inst_le) (by le_live))
-                (.app (a := (.base .int)) (ψ := .pure) (t := (.base .int)) (C := Caps.none)
-                  (.app (a := (.base .int)) (ψ := .pure) (t := (.arrow (.base .int) .pure (.base .int) Caps.none)) (C := Caps.none)
-                  (Cert.typ_glob (ts := []) (T' := (.arrow (.base .int) .pure (.arrow (.base .int) .pure (.base .int) Caps.none) Caps.none)) ((hS.glob 1 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
+                (.app (a := (.base .int)) (ψ := .pure) (t := (.base .int)) (C := (fun x => x = .o))
+                  (.app (a := (.base .int)) (ψ := .pure) (t := (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))) (C := Caps.none)
+                  (Cert.typ_glob (ts := []) (T' := (.arrow (.base .int) .pure (.arrow (.base .int) .pure (.base .int) (fun x => x = .o)) Caps.none)) ((hS.glob 1 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
                   (Cert.typ_var (ts := []) (T' := (.base .int)) rfl rfl (by holds) (by inst_le) (by le_live))
                   (by stage_le) (by le_live))
                   .lit
@@ -1915,9 +1915,9 @@ theorem program28 (S : Sig) (hS : GenSig S) :
               .anil))
               (.inl (Exh.mono exh_bool (by decide))))
             (by simp [Tm.NoIns, Tm.Has]) (by le_live))
-          (.app (a := (.base .string)) (ψ := .pure) (t := (.base .string)) (C := Caps.none)
-            (.app (a := (.base .string)) (ψ := .pure) (t := (.arrow (.base .string) .pure (.base .string) Caps.none)) (C := Caps.none)
-            (Cert.typ_glob (ts := []) (T' := (.arrow (.base .string) .pure (.arrow (.base .string) .pure (.base .string) Caps.none) Caps.none)) ((hS.glob 2 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
+          (.app (a := (.base .string)) (ψ := .pure) (t := (.base .string)) (C := (fun x => x = .o))
+            (.app (a := (.base .string)) (ψ := .pure) (t := (.arrow (.base .string) .pure (.base .string) (fun x => x = .o))) (C := Caps.none)
+            (Cert.typ_glob (ts := []) (T' := (.arrow (.base .string) .pure (.arrow (.base .string) .pure (.base .string) (fun x => x = .o)) Caps.none)) ((hS.glob 2 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
             (.app (a := (.base .int)) (ψ := .pure) (t := (.base .string)) (C := Caps.none)
               (Cert.typ_dproj (c := 0) (us := [(.base .int)]) (l := "describe") (T' := (.arrow (.base .int) .pure (.base .string) Caps.none))
                 (Cert.typ_glob (ts := []) (T' := (.dict 0 (Ty.spine [(.base .int)]))) ((hS.glob 26 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
@@ -1950,7 +1950,7 @@ theorem program28 (S : Sig) (hS : GenSig S) :
       .anil))
       (.inl (exh_wild (by decide))))
     (.acons (.adt (.app (.app (PatTy.head_plain S (K := "Tuple") (ts := [(.tvar 0), (.tvar 1)]) (T := "Tuple") (us := [(.tapp (.adt "Prelude.Option") (.base .unit)), (.base .string)]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl) .var) .var) rfl)
-    (.lam (a := (.adt "Prelude.JsValue")) (ψ := .pure) (t := (.base .unit)) (C := Caps.none)
+    (.lam (a := (.adt "Prelude.JsValue")) (ψ := .pure) (t := (.base .unit)) (C := (fun x => x = .o))
       .lit
       (by simp [Tm.NoIns, Tm.Has]) (by le_live))
     .anil)
@@ -1982,9 +1982,9 @@ theorem program28 (S : Sig) (hS : GenSig S) :
 --         0)) })
 theorem program29 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.lam (.scope (.let_ (.app (.glob 12) (.lit (.str "x"))) (.let_ (.lam (.app (.var 0) (.lit .unit))) (.let_ (.app (.var 0) (.lam (.let_ (.app (.const .refMake) (.rcons "a" (.app (.glob 16) (.app (.glob 10) (.lit (.str "a")))) (.rcons "b" (.lit .unit) .rnil))) (.let_ (.lam (.app (.var 0) (.lit .unit))) (.let_ (.app (.var 0) (.lam (.app (.glob 18) (.var 5)))) (.let_ (.app (.ctor "Fixture.Wrapper") (.var 5)) (.match_ (.app (.app (.ctor "Tuple") (.lit (.int 0))) (.lit (.int 0))) (.acons (.app (.app (.ctor "Tuple") .var) .var) (.lit .unit) .anil)))))))) (.lam (.lam (.lit (.int 0)))))))))
-      (.ex (.arrow (.base .unit) (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.arrow (.base .string) .pure (.arrow (.adt "Prelude.JsValue") .pure (.base .int) Caps.none) Caps.none) Caps.none) .pure) :=
-  (.lam (a := (.base .unit)) (ψ := (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.arrow (.base .string) .pure (.arrow (.adt "Prelude.JsValue") .pure (.base .int) Caps.none) Caps.none)) (C := Caps.none)
-    (Cert.typ_scope (F := Facts.none) (φ' := (.rt (fun x => x = .atm (.v 0) ∨ x = .atm (.v 0)) Row.none)) (r := Row.none) (ε := Row.none) (t := (.arrow (.base .string) .pure (.arrow (.adt "Prelude.JsValue") .pure (.base .int) Caps.none) Caps.none)) (t' := (.arrow (.base .string) .pure (.arrow (.adt "Prelude.JsValue") .pure (.base .int) Caps.none) Caps.none))
+      (.ex (.arrow (.base .unit) (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.arrow (.base .string) .pure (.arrow (.adt "Prelude.JsValue") .pure (.base .int) (fun x => x = .o)) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.lam (a := (.base .unit)) (ψ := (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.arrow (.base .string) .pure (.arrow (.adt "Prelude.JsValue") .pure (.base .int) (fun x => x = .o)) (fun x => x = .o))) (C := (fun x => x = .o))
+    (Cert.typ_scope (F := Facts.none) (φ' := (.rt (fun x => x = .atm (.v 0) ∨ x = .atm (.v 0)) Row.none)) (r := Row.none) (ε := Row.none) (t := (.arrow (.base .string) .pure (.arrow (.adt "Prelude.JsValue") .pure (.base .int) (fun x => x = .o)) (fun x => x = .o))) (t' := (.arrow (.base .string) .pure (.arrow (.adt "Prelude.JsValue") .pure (.base .int) (fun x => x = .o)) (fun x => x = .o)))
       (by simp [Tm.NoIns, Tm.Has]) (fun _ _ h => h.elim)
       (.let_ (a := (.tapp (.adt "Fixture.Handle") (.tvar 0)))
         (.app (a := (.base .string)) (ψ := (.rt (.caps (fun x => x = .v 0)) .cnil)) (t := (.tapp (.adt "Fixture.Handle") (.tvar 0))) (C := Caps.none)
@@ -2053,8 +2053,8 @@ theorem program29 (S : Sig) (hS : GenSig S) :
                           (.inl (exh_gen hS (T := "Tuple") (us := [(.base .int), (.base .int)]) (by decide) (by decide))))))))
                 (by simp [Tm.NoIns, Tm.Has]) (by le_live))
               (by stage_le) (by le_live))
-            (.lam (a := (.base .string)) (ψ := .pure) (t := (.arrow (.adt "Prelude.JsValue") .pure (.base .int) Caps.none)) (C := Caps.none)
-              (.lam (a := (.adt "Prelude.JsValue")) (ψ := .pure) (t := (.base .int)) (C := Caps.none)
+            (.lam (a := (.base .string)) (ψ := .pure) (t := (.arrow (.adt "Prelude.JsValue") .pure (.base .int) (fun x => x = .o))) (C := (fun x => x = .o))
+              (.lam (a := (.adt "Prelude.JsValue")) (ψ := .pure) (t := (.base .int)) (C := (fun x => x = .o))
                 .lit
                 (by simp [Tm.NoIns, Tm.Has]) (by le_live))
               (by simp [Tm.NoIns, Tm.Has]) (by le_live)))))
@@ -2067,8 +2067,8 @@ theorem program29 (S : Sig) (hS : GenSig S) :
 --     None })
 theorem program30 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.ctor "Prelude.None"))
-      (.ex (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.tapp (.adt "Prelude.Option") (.tapp (.adt "Prelude.Option") (.base .string))) Caps.none) .pure) :=
-  (.task (r := (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log")))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.tapp (.adt "Prelude.Option") (.tapp (.adt "Prelude.Option") (.base .string)))) (C := Caps.none)
+      (.ex (.eff (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log"))) (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.tapp (.adt "Prelude.Option") (.tapp (.adt "Prelude.Option") (.base .string))) (fun x => x = .o)) .pure) :=
+  (.task (r := (.run (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.rnm "Fixture.Log" (.adt "Fixture.Log")))) (ε := (.rnm "Fixture.Bad" (.adt "Fixture.Bad"))) (t := (.tapp (.adt "Prelude.Option") (.tapp (.adt "Prelude.Option") (.base .string)))) (C := (fun x => x = .o))
     (Typ.ctor_plain S (K := "Prelude.None") (us := [(.tapp (.adt "Prelude.Option") (.base .string))]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
@@ -2092,9 +2092,9 @@ theorem program30 (S : Sig) (hS : GenSig S) :
 --       None) })
 theorem program31 (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.lam (.let_ (.rcons "next" (.lam (.let_ (.app (.const .refMake) (.app (.glob 10) (.lit (.str "a")))) (.try_ (.let_ (.app (.proj (.glob 28) "rank") (.let_ (.await (.task (.lit (.bool true)))) (.var 0))) (.var 0)) (.acons (.app (.ctor "Fixture.Oops") .var) (.lit (.int 0)) (.acons (.app (.ctor "Fixture.Bad") .var) (.lit (.int 0)) .anil))))) .rnil) (.hdl "Fixture.Counter" (recArm "next") (.lam (.var 0)) (.lam (.ctor "Prelude.None")))))
-      (.ex (.arrow (.base .unit) (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.tapp (.adt "Prelude.Option") (.base .unit)) Caps.none) Caps.none) .pure) :=
-  (.lam (a := (.base .unit)) (ψ := (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.tapp (.adt "Prelude.Option") (.base .unit)) Caps.none)) (C := Caps.none)
-    (Cert.typ_provide (E := "Fixture.Counter") (o := "next") (us := []) (a' := (.base .unit)) (b' := (.base .int)) (R := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (t := (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.tapp (.adt "Prelude.Option") (.base .unit)) Caps.none)) (r := .cnil) (ε := .cnil) (φ₀ := .pure)
+      (.ex (.arrow (.base .unit) (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.tapp (.adt "Prelude.Option") (.base .unit)) (fun x => x = .o)) (fun x => x = .o)) .pure) :=
+  (.lam (a := (.base .unit)) (ψ := (.rt .cnil (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.tapp (.adt "Prelude.Option") (.base .unit)) (fun x => x = .o))) (C := (fun x => x = .o))
+    (Cert.typ_provide (E := "Fixture.Counter") (o := "next") (us := []) (a' := (.base .unit)) (b' := (.base .int)) (R := (.rcons "next" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (t := (.arrow (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool)) (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops")))) (.tapp (.adt "Prelude.Option") (.base .unit)) (fun x => x = .o))) (r := .cnil) (ε := .cnil) (φ₀ := .pure)
       (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (hS.complete rfl) (by inst_eq) (by inst_eq) rfl
       (.rcons (R := .rnil) trivial (by decide)
         (.lam (a := (.base .unit)) (ψ := (.rt .cnil .cnil)) (t := (.base .int)) (C := Caps.none)
@@ -2131,7 +2131,7 @@ theorem program31 (S : Sig) (hS : GenSig S) :
               (by stage_le) (by row_set)))
           (by simp [Tm.NoIns, Tm.Has]) (by le_live))
         .rnil)
-      (.lam (a := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool))) (ψ := (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.tapp (.adt "Prelude.Option") (.base .unit))) (C := Caps.none)
+      (.lam (a := (.tapp (.tapp (.adt "Tuple") (.adt "Fixture.Shape")) (.base .bool))) (ψ := (.rt (.rnm "Fixture.Counter" (.adt "Fixture.Counter")) (.run (.rnm "Fixture.Bad" (.adt "Fixture.Bad")) (.rnm "Fixture.Oops" (.adt "Fixture.Oops"))))) (t := (.tapp (.adt "Prelude.Option") (.base .unit))) (C := (fun x => x = .o))
         (Typ.ctor_plain S (K := "Prelude.None") (us := [(.base .unit)]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
         (by simp [Tm.NoIns, Tm.Has]) (by le_live))
       (by stage_le) (Cert.body_none ((hS.arity _ (by decide)).trans rfl)) (by ob_out) (by stage_le) (by le_live))

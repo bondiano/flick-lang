@@ -19,17 +19,20 @@ theorem Stage.kill_atm {n x : Nat} {φ : Stage} (h : (φ.substT (kill n)).svc (.
   | rt r e =>
     simp only [Stage.substT, Stage.svc, Row.substT] at h
     rcases h with ⟨b, hb, hr⟩ | ⟨b, G, hb, hr⟩
-    · cases b with
+    · rw [substTy_kill] at hr
+      cases b with
       | v i => simp [kill] at hr
       | r y =>
         by_cases hy : y < n
         · simp [kill, hy] at hr; subst hr; exact ⟨hb, hy⟩
         · simp [kill, hy] at hr; exact (hr : False).elim
+      | o => simp [kill] at hr
     · cases b with
-      | v i => simp [kill, Ty.asRow] at hr
+      | v i => simp [Atom.substRow, kill, Ty.asRow] at hr
       | r y =>
-        by_cases hy : y < n <;> simp [kill, hy, Ty.asRow] at hr
-        exact (hr : False).elim
+        by_cases hy : y < n <;> simp [Atom.substRow, kill, hy, Ty.asRow] at hr
+        exact hr.1.elim
+      | o => simp [Atom.substRow] at hr
 
 theorem domEM_mem {n : Elem} :
     ∀ {E : List Frame}, domE E n → ∃ F ∈ E, Frame.provides F n
@@ -68,7 +71,7 @@ theorem open_atm {Ψ Θ p T ψ} (h : Typ S Ψ Θ [] (.app (.const .open_) (.own 
   cases h
   obtain ⟨q, hq, hs⟩ := canonical_owner .own (ho.conv (LeLive.eq_owner la))
   cases hq
-  exact Stage.le_svc (Stage.le_trans lφ hψ) _ (by rw [hs]; exact Or.inl rfl)
+  exact Stage.le_svc (Stage.le_trans lφ hψ) _ (by rw [hs]; exact Or.inl ⟨rfl, nofun⟩)
 
 /-- `op_H` needs its region in the stage of its redex. -/
 theorem op_atm {Ψ Θ p T ψ} (h : Typ S Ψ Θ [] (.app (.const .op) (.cap p)) (.ex T ψ)) :
@@ -80,7 +83,7 @@ theorem op_atm {Ψ Θ p T ψ} (h : Typ S Ψ Θ [] (.app (.const .op) (.cap p)) (
   cases h
   obtain ⟨q, hq, hs⟩ := canonical_hnd .cap (ho.conv (LeLive.eq_hnd la))
   cases hq
-  exact Stage.le_svc (Stage.le_trans lφ hψ) _ (by rw [hs]; exact Or.inl rfl)
+  exact Stage.le_svc (Stage.le_trans lφ hψ) _ (by rw [hs]; exact Or.inl ⟨rfl, nofun⟩)
 
 /-- Registering a finalizer or a child needs its owner in the stage of its redex. -/
 theorem fin_atm {Ψ Θ c p w T ψ} (hc : c = .addFin ∨ c = .spawn)
@@ -97,7 +100,7 @@ theorem fin_atm {Ψ Θ c p w T ψ} (hc : c = .addFin ∨ c = .spawn)
     cases hq
     obtain ⟨_, _, _, _, h, _, lφ, _, -⟩ := (lt.trans hT₁).arrow_left
     cases h
-    exact Stage.le_svc (Stage.le_trans lφ hψ) _ (by rw [hs]; exact Or.inr rfl)
+    exact Stage.le_svc (Stage.le_trans lφ hψ) _ (by rw [hs]; exact Or.inr ⟨rfl, nofun⟩)
 
 /-- The work a child or a finalizer of `p` is given runs at a stage whose region atoms are `p`
 or older and in the stage of the registration or given by its frames, or are atoms of the arms

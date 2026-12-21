@@ -163,7 +163,7 @@ pub(in crate::types) fn standalone_checker<'a>(
     let env = Env::from_interfaces(interfaces, builtins);
     let store = Store::default();
     let kinds = KindStore::for_witnesses(store.witness_authority());
-    Checker {
+    let mut checker = Checker {
         file: FileId::new(0),
         text: "",
         generated: 0,
@@ -212,6 +212,7 @@ pub(in crate::types) fn standalone_checker<'a>(
         cells: HashMap::new(),
         labels: Vec::new(),
         owners: Vec::new(),
+        sync_services: Vec::new(),
         root: None,
         calls: Vec::new(),
         field_path: Vec::new(),
@@ -230,7 +231,9 @@ pub(in crate::types) fn standalone_checker<'a>(
         unfolding: Vec::new(),
         skip_ir_types: true,
         mode: super::BuiltinCheckMode::Full,
-    }
+    };
+    checker.declare_sync_services(&[]);
+    checker
 }
 
 #[cfg(test)]
@@ -310,22 +313,22 @@ mod tests {
     }
 
     fn region_cap(region: &str) -> Type {
-        Type::Row(Row {
+        super::super::regions::admit_owner(Type::Row(Row {
             entries: vec![(
                 Elem::Capture(Atom::Var(region.to_owned())),
                 Type::Var(region.to_owned()),
             )],
             tail: None,
             ..Row::default()
-        })
+        }))
     }
 
     fn cap_var_row(var: &str) -> Type {
-        Type::Row(Row {
+        super::super::regions::admit_owner(Type::Row(Row {
             entries: Vec::new(),
             tail: Some(Box::new(Type::Var(var.to_owned()))),
             ..Row::default()
-        })
+        }))
     }
 
     #[test]

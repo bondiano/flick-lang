@@ -29,7 +29,6 @@ use crate::check::trace::Trace;
 use crate::generate::Program;
 use crate::subst;
 use crate::syntax::Term;
-use crate::translate::lean::elide::{Env, ty};
 
 /// Why a program has no certificate yet.
 pub type Unsupported = String;
@@ -67,7 +66,7 @@ fn certificate_core(
     let mut cx = term::Cx::new(trace, sig);
     let proof = cx.typing(&p.term, &p.scheme.body, 2)?;
     let tm = term::tm(&p.term, &[], sig)?;
-    let t = ty(&p.scheme.body, &Env::default())?;
+    let t = cx.ty(&p.scheme.body)?;
     let hs = if proof.contains("hS") { "hS" } else { "_" };
     let mut out = String::new();
     let _ = write!(

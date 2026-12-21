@@ -58,7 +58,7 @@ let chunk_of_cells c = need_frozen c
 //~ FLICK-S014 @28:1-28:17 `Twice` claims `Send` twice
 //~ FLICK-S014 @31:1-31:105 `@reviewed` vouches for the `@capability` claims of its type: write it with them
 //~ FLICK-T121 @35:1-35:18 `Cell` claims `Share`, which its covering body does not have: `Ref Int` is a cell that other bindings can alias, reached through constructor `Cell` field 1
-//~ FLICK-T120 @40:1-40:29 `Hold` claims `Send`, which its covering body does not have: `Int -> Int` is a function, whose captures are not known, reached through constructor `Hold` field 2
+//~ FLICK-T120 @40:1-40:29 `Hold` claims `Send`, which its covering body does not have: `Int -> Int` is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out, reached through constructor `Hold` field 2
 //~ FLICK-T121 @45:25-45:35 `SynchronizedRef (Ref Int)` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `SynchronizedRef`
 //~ FLICK-T122 @48:21-48:32 `SynchronizedRef Int` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
 //~ FLICK-T120 @51:23-51:32 `Queue none Int` is not `Send`: it publishes no `Send` contract

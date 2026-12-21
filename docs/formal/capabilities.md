@@ -24,8 +24,14 @@ Each capability is a property of everything a value reaches:
 
 `derive` mirrors `flick-core/src/types/classes/capability.rs`:
 
-- Scalars hold every class; a function, a computation (`Eff`, `Lazy`, `Seq`)
-  or a cell holds none.
+- Scalars hold every class; a cell holds none. A function or computation
+  (`Eff`, `Lazy`, `Seq`) whose qualifier admits storage only its owner may
+  use, one without a qualifier or under any but `^{}`, holds none either.
+  Code under `^{}` (`Ty::Closed` in the model, `closed` in Lean) holds
+  `Send` and `Share` when what it captures does, and never `DeepImmutable`.
+  That such code captures no storage only its owner may use is the core
+  calculus's part, not yet in Lean (see the gap in
+  [the Lean README](../../formal/README.md)).
 - A record or tuple holds a class when each field does. A `mut` field holds
   only `Send`, and only as a direct field of an `Owned` record; an `atomic`
   field holds `Send` and `Share` when its payload is `Share`, and never
@@ -96,7 +102,8 @@ and no axioms beyond `propext` and `Quot.sound`, prove:
    type's constructors at once, so it too needs only smaller values.
 2. **Implications (`Shareable.sendable`, `Frozen.sendable`,
    `Frozen.shareable_of_dup`):** the implications between capabilities that
-   the derivation uses for givens hold of values.
+   the derivation uses for givens hold of values. `Frozen.not_code`: code,
+   under `^{}` or not, is never `DeepImmutable`.
 3. **No forged contracts (`forged_contract_unsound`):** a contract that its
    module did not derive can make `derive` accept a type with a value that
    lacks the class, so the hypothesis `ContractsValid` cannot be dropped. A

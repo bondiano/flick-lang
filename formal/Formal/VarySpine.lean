@@ -30,6 +30,7 @@ theorem SpW.arrows {σ σ' : Atom → Ty} {R R' : Ty} (hR : SpW S R R') :
 def instMix (us us' : List Ty) (m : Nat) : Atom → Ty
   | .v j => if j < m then instT us' (.v j) else instT us (.v j)
   | .r p => .rg p
+  | .o => Atom.o.ty
 
 /-- A field of a constructor at an instance is below the field at a variation of it. -/
 theorem field_vary_all {K : Name} {k : Nat} {ts : List Ty} {T : Name} {us us' : List Ty}
@@ -46,6 +47,7 @@ theorem field_vary_all {K : Name} {k : Nat} {ts : List Ty} {T : Name} {us us' : 
         · simp [instMix, hj]
         · simp [instMix, hj, instT, hk, hk']
       | r p => rfl
+      | o => rfl
   rw [h0, ← hK']
   have step : ∀ m, m < k →
       LeLive S (f.substT (instMix us us' m)) (f.substT (instMix us us' (m + 1))) := by
@@ -58,6 +60,7 @@ theorem field_vary_all {K : Name} {k : Nat} {ts : List Ty} {T : Name} {us us' : 
         · simp [instMix, h1, show j < m + 1 by omega]
         · simp [instMix, h1, show ¬ j < m + 1 by omega]
       | r p => rfl
+      | o => rfl
     have hm1 : m < us.length := hk ▸ hm
     have hm2 : m < us'.length := hk' ▸ hm
     have ev : instMix us us' m (.v m) = us[m] := by simp [instMix, instT, hm1]
@@ -114,7 +117,8 @@ theorem Sig.Vary.map_res {K : Name} {k : Nat} {ts : List Ty} {T : Name} {us us' 
         | v j =>
           have : ¬ j < k := fun h => ha j h rfl
           simp only [instT, hk, hk', this, ↓reduceDIte]; exact .refl
-        | r p => exact .refl)
+        | r p => exact .refl
+        | o => exact .refl)
       fun j hj hne => by
         have hvj : S.Varies T j := Classical.byContradiction fun hv => by
           apply hne
@@ -236,7 +240,8 @@ theorem Sig.Vary.lift {K : Name} {k : Nat} {ts : List Ty} {T : Name} {us ws : Li
         | v j =>
           have : ¬ j < k := fun h => ha j h rfl
           simp [instT, hk, hl', this]
-        | r p => rfl)
+        | r p => rfl
+        | o => rfl)
       fun j hj hne => by
         have hvj : P j := Classical.byContradiction fun hv => by
           apply hne

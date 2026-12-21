@@ -221,7 +221,7 @@ impl Checker<'_> {
                 if row
                     .entries
                     .iter()
-                    .any(|(l, _)| matches!(l, Elem::Capture(_)))
+                    .any(|(l, _)| matches!(l, Elem::Capture(_) | Elem::Owner))
                 {
                     Some(RowKind::Captures)
                 } else {

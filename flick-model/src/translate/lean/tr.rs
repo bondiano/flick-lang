@@ -9,6 +9,9 @@ use flick_core::types::lang::{self, Lang};
 use flick_core::types::{self as fc, Kind, show_type};
 
 use super::Skip;
+use lease::regions_of;
+
+mod lease;
 
 /// Types with hidden storage, with the number of their leading rows, which
 /// the model drops: its `Eff q b` runs with empty rows (`docs/formal/elaboration.md#value-qualifiers-in-prelude-schemes`).
@@ -82,6 +85,9 @@ pub(super) struct Tr {
     pub bounds: Vec<(Ty, Ty)>,
     /// the binders of the `∀` of parameters open here
     inner: Vec<String>,
+    /// the regions of the `∀` just opened over an arrow, which lend its
+    /// parameter as a lease when they bound it
+    leases: Vec<String>,
 }
 
 /// What a qualified argument reaches besides its qualifier.
@@ -117,7 +123,10 @@ impl Tr {
                 effects,
                 result,
                 ..
-            } => self.arrow(param, effects.as_deref(), result, None, neg, held)?,
+            } => {
+                let leases = mem::take(&mut self.leases);
+                self.arrow(param, &leases, effects.as_deref(), result, None, neg, held)?
+            }
             // `(a, b, c)` is `tup (tup a b) c`, as `nest` of `Sugar`
             fc::Type::Tuple(ts) if ts.len() > 1 => {
                 let tup = self.con("tup".into());
@@ -161,7 +170,9 @@ impl Tr {
                         result,
                         ..
                     } => {
-                        self.arrow(param, effects.as_deref(), result, Some(captures), neg, held)?
+                        let leases = regions_of(ty, &names);
+                        let (e, q) = (effects.as_deref(), Some(&**captures));
+                        self.arrow(param, &leases, e, result, q, neg, held)?
                     }
                     fc::Type::App { .. } => self.data(inner, Some(captures), neg)?,
                     // a hidden qualifier on a type variable adds nothing
@@ -175,6 +186,9 @@ impl Tr {
             }
             fc::Type::Forall { .. } => {
                 let (names, body) = self.open(t)?;
+                if matches!(body, fc::Type::Fun { .. }) {
+                    self.leases = regions_of(t, &names);
+                }
                 self.held = held;
                 let t = self.ty(body, neg)?;
                 self.close(&names);
@@ -222,7 +236,7 @@ impl Tr {
     /// `a^c` on a type variable: `∀v. a^v` of rule 2 is `a`, and a bound on
     /// a variable of the scheme is `a` with the fact `(a, c)` (rule 1).
     fn bound(&mut self, a: &String, captures: &fc::Type) -> Result<Ty, Skip> {
-        if matches!(captures, fc::Type::Var(v) if self.inst.get(v) == Some(a)) {
+        if matches!(unowned(captures), fc::Type::Var(v) if self.inst.get(v) == Some(a)) {
             return Ok(Ty::Var(a.clone()));
         }
         let mut atoms = Vec::new();
@@ -241,9 +255,11 @@ impl Tr {
     /// (rule 6, the checker's `elide`): `Live C` is the capture row `C` in
     /// the row, ending in `.cnil` so that one variable is not read as a row
     /// variable (`Ty.Keeps` of `Elab/Source.lean`).
+    #[allow(clippy::too_many_arguments)]
     fn arrow(
         &mut self,
         param: &fc::Type,
+        leases: &[String],
         effects: Option<&fc::Effects>,
         result: &fc::Type,
         q: Option<&fc::Type>,
@@ -254,7 +270,10 @@ impl Tr {
             .map(|e| Ok((self.row(&e.services)?, Box::new(self.row(&e.errors)?))))
             .transpose()?;
         let start = self.fresh.len();
-        let a = self.ty(param, !neg)?;
+        let a = match self.lease(param, leases, !neg)? {
+            Some(a) => a,
+            None => self.ty(param, !neg)?,
+        };
         let mut reached = Vec::new();
         if !neg {
             self.stages += 1;
@@ -387,7 +406,9 @@ impl Tr {
                 self.atoms(b, out)?;
             }
             fc::Type::Row(row) => {
-                for (_, t) in &row.entries {
+                // shortcut: Lean has no owner atom yet, so its schemes leave
+                // the element out; the #1280 follow-up adds `Atom.o`
+                for (_, t) in row.entries.iter().filter(|(l, _)| *l != fc::Elem::Owner) {
                     self.atoms(t, out)?;
                 }
                 if let Some(tail) = &row.tail {
@@ -463,13 +484,26 @@ impl Tr {
 /// The type variable `a` of `a^v` in `t`.
 fn bound(t: &fc::Type, v: &str) -> Option<String> {
     match t {
-        fc::Type::Bounded { ty, captures } => match (&**ty, &**captures) {
+        fc::Type::Bounded { ty, captures } => match (&**ty, unowned(captures)) {
             (fc::Type::Var(a), fc::Type::Var(w)) if w == v => Some(a.clone()),
             _ => bound(ty, v),
         },
         fc::Type::Fun { param, result, .. } => bound(param, v).or_else(|| bound(result, v)),
         fc::Type::Captured { ty, .. } => bound(ty, v),
         _ => None,
+    }
+}
+
+/// `captures` without the owner element, which Lean does not have yet: a
+/// written `^c` is `{owner | c}`.
+fn unowned(captures: &fc::Type) -> &fc::Type {
+    match captures {
+        fc::Type::Row(fc::Row {
+            entries,
+            tail: Some(tail),
+            ..
+        }) if entries.iter().all(|(l, _)| *l == fc::Elem::Owner) => tail,
+        other => other,
     }
 }
 

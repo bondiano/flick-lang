@@ -1,0 +1,21 @@
+module App.StdinTest
+
+import App.Stdin exposing (split_lines)
+import Test exposing (expect, to)
+
+suite "stdin line splitting" {
+  test "empty input yields no lines" { expect (split_lines "") |> to.equal [] }
+
+  test "single line with or without trailing newline" {
+    expect (split_lines "5") |> to.equal ["5"]
+    expect (split_lines "5\n") |> to.equal ["5"]
+    expect (split_lines "5\r\n") |> to.equal ["5"]
+  }
+
+  test "multiple lines and blank lines" {
+    expect (split_lines "a\nb\n") |> to.equal ["a", "b"]
+    expect (split_lines "a\r\nb\r\n") |> to.equal ["a", "b"]
+    expect (split_lines "\n") |> to.equal [""]
+    expect (split_lines "a\n\n") |> to.equal ["a", ""]
+  }
+}

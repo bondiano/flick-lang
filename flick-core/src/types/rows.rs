@@ -47,7 +47,7 @@ impl Checker<'_> {
             .entries
             .iter()
             .chain(&right_norm.entries)
-            .any(|(label, _)| matches!(label, Elem::Capture(_)))
+            .any(|(label, _)| matches!(label, Elem::Capture(_) | Elem::Owner))
         {
             left_norm = Norm::default();
             right_norm = Norm::default();

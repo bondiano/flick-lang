@@ -73,11 +73,12 @@ theorem trT_subst_fix {σ : Nat → Ty} {θ' : Atom → Flick.Ty}
     (h : ∀ n, Flick.Ty.Equiv ((trT N (σ n)).substT θ') (θ' (.v n))) (t : Ty) :
     Flick.Ty.Equiv ((trT N (t.subst σ)).substT θ') ((trT N t).substT θ') := by
   rw [trT_subst, Flick.Ty.substT_comp]
-  apply Flick.Ty.substT_equiv
+  apply Flick.Ty.substT_equiv'
   intro a
   cases a with
   | v n => exact h n
   | r p => exact .refl
+  | o => exact .refl
 
 theorem CUnif.subst_bind {x : Nat} {s : Ty} {E : Eqs} {θ' : Atom → Flick.Ty}
     (hx : Flick.Ty.Equiv (θ' (.v x)) ((trT N s).substT θ')) (h : CUnif N E θ') :

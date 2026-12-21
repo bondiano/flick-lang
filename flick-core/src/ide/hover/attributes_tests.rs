@@ -82,24 +82,24 @@ fn attribute_hover_documents_every_known_lang_item() {
 }
 
 #[test]
-fn lang_attribute_hover_includes_action_documentation() {
-    let source = "module App.Main exposing (..)\n@lang action\nlet action_type = ()\n@lang action_concurrent\nlet concurrent = ()\n";
+fn lang_attribute_hover_includes_package_lang_documentation() {
+    let source = "module App.Main exposing (..)\n@lang server_function\nlet fn_type = ()\n@lang server_guarded\nlet guarded_type = ()\n";
     let f = fixture_of(&[("src/App/Main.fl", source)]);
     let ide = f.ide();
     let file = f.file("App.Main");
     for (needle, expected) in [
-        ("action\n", "Action.Action"),
-        ("action_concurrent", "Action.concurrent"),
+        ("server_function", "Server.Function"),
+        ("server_guarded", "Server.Guarded"),
     ] {
         let at = u32::try_from(source.find(needle).expect("item")).expect("small");
         let (markdown, _) = ide.hover(file, at).expect("lang item");
         assert!(markdown.contains(expected), "{markdown}");
         #[cfg(feature = "native-project")]
         assert!(
-            markdown.contains(if needle == "action\n" {
-                "snapshot"
+            markdown.contains(if needle == "server_function" {
+                "codecs"
             } else {
-                "`limit` tasks at once"
+                "Unauthorized"
             }),
             "{markdown}"
         );

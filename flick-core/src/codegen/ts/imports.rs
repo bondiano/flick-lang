@@ -4,10 +4,7 @@
 
 use std::fmt::Write;
 
-use super::{
-    EFFECT_RUNTIME, EFFECT_RUNTIME_UI, FLICK_RUNTIME, FLICK_RUNTIME_UI, OWN, Origin, Projection,
-    names,
-};
+use super::{EFFECT_RUNTIME, FLICK_RUNTIME, OWN, Origin, Projection, names};
 
 impl Projection<'_> {
     /// `import type` lines for what the projection referenced, with
@@ -17,11 +14,6 @@ impl Projection<'_> {
             FLICK_RUNTIME
         } else {
             EFFECT_RUNTIME
-        };
-        let runtime_ui = if self.rt {
-            FLICK_RUNTIME_UI
-        } else {
-            EFFECT_RUNTIME_UI
         };
         // what the backend writes itself: the stages of functions, the
         // results of runners and the tags of services
@@ -34,21 +26,19 @@ impl Projection<'_> {
                 "import type {{ Effect as $Effect, Result as $Result, Context as $Context }} from \"{runtime}\";\n"
             )
         };
-        // and what the forms of the types named, each slot on a line
+        // and what the forms of the built-in types named
         let imported = self.imported.borrow();
-        for (slot, from) in [(Origin::Runtime, runtime), (Origin::Ui, runtime_ui)] {
-            let names: Vec<String> = (imported.iter())
-                .map(|(i, _)| i)
-                .filter(|i| i.from == slot && !OWN.contains(&i.name.as_str()))
-                .map(|i| format!("{} as ${}", i.export, i.name))
-                .collect();
-            if !names.is_empty() {
-                let _ = writeln!(
-                    out,
-                    "import type {{ {} }} from \"{from}\";",
-                    names.join(", ")
-                );
-            }
+        let names: Vec<String> = (imported.iter())
+            .map(|(i, _)| i)
+            .filter(|i| i.from == Origin::Runtime && !OWN.contains(&i.name.as_str()))
+            .map(|i| format!("{} as ${}", i.export, i.name))
+            .collect();
+        if !names.is_empty() {
+            let _ = writeln!(
+                out,
+                "import type {{ {} }} from \"{runtime}\";",
+                names.join(", ")
+            );
         }
         // and each export of a module a package names: a file is beside
         // the module that names it

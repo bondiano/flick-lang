@@ -13,7 +13,8 @@ fn uncaptured<'a>(mut t: &'a Type, vars: &Vars) -> Result<&'a Type, String> {
 fn empty_captures(t: &Type, vars: &Vars) -> bool {
     match t {
         Type::Row(row) => {
-            row.entries.iter().all(|(_, t)| empty_captures(t, vars))
+            // storage only its owner may use is no scope: JS runs one thread
+            (row.entries.iter()).all(|(label, t)| *label == Elem::Owner || empty_captures(t, vars))
                 && row.tail.as_deref().is_none_or(|t| empty_captures(t, vars))
         }
         Type::Union(a, b) => empty_captures(a, vars) && empty_captures(b, vars),

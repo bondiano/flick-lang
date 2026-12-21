@@ -1,6 +1,16 @@
 //! Tests of the role table: where roles are found, and what does not fit.
 
+use std::collections::BTreeMap;
+
 use super::{Lang, Table, may_declare, table};
+use crate::diagnostics::Diagnostic;
+use crate::iface::{self, Interface, Namespace};
+use crate::resolve::{self, Module};
+use crate::source::SourceMap;
+use crate::syntax;
+use crate::types::{
+    ForeignBackendSpec, Limits, Options, Thresholds, Type, Typing, Watched, builtins, check_typed,
+};
 
 /// A module is parsed for its lang items however the parser may read
 /// the attribute, and not for an `@` of something else.
@@ -53,7 +63,7 @@ fn a_service_marked_sync_runs_at_once_and_a_reader_is_lent() {
     let marked: Vec<(&str, bool)> = (table().sync.iter())
         .map(|s| (s.label.as_str(), s.reader))
         .collect();
-    assert_eq!(marked, [("Prelude.Setup", false), ("Atom.Read", true)]);
+    assert_eq!(marked, [("Ui.Core.Setup", false), ("Atom.Read", true)]);
     let text = "module Clock exposing (..)\n\n@sync\nservice Tick =\n  now : Unit ->{} Float\n\n@sync reader\nservice Peek =\n  see : Unit ->{} Float\n\nservice Late =\n  wait : Unit ->{} Float\n";
     let table = Table::of(&[("Clock", text)]);
     let found: Vec<(&str, bool)> = (table.sync.iter())
@@ -172,5 +182,145 @@ fn namespaced_sync_and_lang_attributes_are_ignored_and_stacked_variant_lang_is_f
             Namespace::Constructor,
             Some("MyNone".to_owned()),
         )]
+    );
+}
+
+/// Non-builtin user/package modules propagate `@sync` and `@sync reader`
+/// through `Interface.tags`, enabling Sync stages and `for` comprehension
+fn check_module_with_deps(
+    name: &str,
+    text: &str,
+    deps: &BTreeMap<String, Interface>,
+) -> (Interface, Typing, Vec<Diagnostic>) {
+    let mut sources = SourceMap::default();
+    let file = sources.add(format!("{name}.fl"), text);
+    let parse = syntax::parse(text, file);
+    assert!(
+        parse.diagnostics.is_empty(),
+        "{name}: {:?}",
+        parse.diagnostics
+    );
+    let syntax = resolve::module_syntax(&parse.tree, text, file);
+    let module = Module {
+        name,
+        file,
+        text,
+        tree: &parse.tree,
+        syntax: &syntax,
+        generated: resolve::NO_GENERATED,
+    };
+    let lookup = |m: &str| deps.get(m).cloned();
+    let (mut interface, mut diagnostics) = resolve::resolve(&module, &lookup);
+    let local = |m: &str| m == name;
+    let options = Options {
+        local: &local,
+        limits: Limits::default(),
+        no_let_assert: false,
+        thresholds: Thresholds::default(),
+        watched: Watched::none(),
+        stages_by_class: false,
+        foreign_backend: ForeignBackendSpec::default_js(),
+        validate_foreign_metadata: true,
+        native_overrides: None,
+        plugin_attributes: &[],
+    };
+    let (checked, typing) = check_typed(&module, &lookup, builtins(), options, &mut interface);
+    diagnostics.extend(checked);
+    diagnostics.retain(|d| !d.unnecessary());
+    (interface, typing, diagnostics)
+}
+
+/// reader lending across module boundaries and through re-export facades.
+#[test]
+fn non_builtin_sync_and_sync_reader_propagate_through_interfaces() {
+    let provider_src = "\
+module App.Clock exposing (Tick, Peek, Late)
+
+@sync
+service Tick =
+  now : Unit ->{} Int
+
+@sync reader
+service Peek =
+  see : Unit ->{} Int
+
+service Late =
+  wait : Unit ->{} Int
+";
+    let (provider_iface, _, diags) =
+        check_module_with_deps("App.Clock", provider_src, &BTreeMap::new());
+    assert!(diags.is_empty(), "provider: {diags:?}");
+    assert_eq!(
+        provider_iface.tags.get(iface::SYNC),
+        Some(&vec![("Tick".to_owned(), Vec::new())])
+    );
+    assert_eq!(
+        provider_iface.tags.get(iface::SYNC_READER),
+        Some(&vec![("Peek".to_owned(), Vec::new())])
+    );
+
+    // Re-export facade forwards `@sync` and `@sync reader` tags to downstream importers.
+    let facade_src = "\
+module App.ClockFacade exposing (Tick, Peek)
+
+import App.Clock exposing (Tick, Peek)
+";
+    let mut deps = BTreeMap::from([("App.Clock".to_owned(), provider_iface)]);
+    let (facade_iface, _, diags) = check_module_with_deps("App.ClockFacade", facade_src, &deps);
+    assert!(diags.is_empty(), "facade: {diags:?}");
+    assert_eq!(
+        facade_iface.tags.get(iface::SYNC),
+        Some(&vec![("Tick".to_owned(), vec!["App.Clock".to_owned()])])
+    );
+    assert_eq!(
+        facade_iface.tags.get(iface::SYNC_READER),
+        Some(&vec![("Peek".to_owned(), vec!["App.Clock".to_owned()])])
+    );
+    deps.insert("App.ClockFacade".to_owned(), facade_iface);
+
+    // Consumer uses imported `@sync` and `@sync reader` services across module boundary.
+    let consumer_src = "\
+module App.UseClock exposing (tick_now, peek_list, late_wait)
+
+import App.Clock exposing (Late)
+import App.ClockFacade exposing (Tick, Peek)
+
+tick_now : Unit ->{Tick} Int
+let tick_now () = Tick.now ()
+
+peek_list : Unit ->{Peek} List Int
+let peek_list () = [for n <- [1, 2] yield n + Peek.see ()]
+
+late_wait : Unit ->{Late} Int
+let late_wait () = Late.wait ()
+";
+    let (consumer_iface, typing, diags) =
+        check_module_with_deps("App.UseClock", consumer_src, &deps);
+    assert!(diags.is_empty(), "consumer: {diags:?}");
+
+    let is_sync = |name: &str| {
+        let scheme = consumer_iface
+            .find(Namespace::Value, name)
+            .and_then(|e| e.scheme.as_ref())
+            .expect("exported scheme");
+        match scheme {
+            Type::Fun {
+                effects: Some(e), ..
+            } => e.sync,
+            _ => panic!("expected effectful arrow for {name}: {scheme:?}"),
+        }
+    };
+    assert!(is_sync("tick_now"), "external @sync service must be Sync");
+    assert!(
+        is_sync("peek_list"),
+        "external @sync reader service must be Sync and lent to `[for …]`"
+    );
+    assert!(
+        !is_sync("late_wait"),
+        "ordinary external service must remain Runtime"
+    );
+    assert!(
+        !typing.sync.is_empty(),
+        "external @sync calls should be recorded as Sync calls"
     );
 }

@@ -1,0 +1,101 @@
+module Main exposing (main, parse_pretty)
+
+import Host
+import Platform
+
+type ParseError = Incomplete | Invalid String
+
+type Value =
+  | VNil
+  | VSymbol String
+  | VList (List Value)
+
+list_value : List Value -> Value
+let list_value = fun
+  | [] -> VNil
+  | items -> VList items
+
+show_value : Value -> String
+let rec show_value = fun
+  | VNil -> "nil"
+  | VSymbol s -> s
+  | VList [] -> "nil"
+  | VList items -> "(\{String.join " " (List.map show_value items)})"
+
+char_at : String -> Int -> String
+let char_at src pos = if pos >= String.length src then "" else String.slice pos (pos + 1) src
+
+is_delim : String -> Bool
+let is_delim ch =
+  match ch with
+  | "" | "(" | ")" | "'" -> true
+  | _ -> String.is_empty (String.trim ch)
+
+skip_ws : String -> Int -> Int
+let skip_ws src start =
+  let len = String.length src
+  let mut pos = start
+  loop {
+    if pos >= len || not (String.is_empty (String.trim (char_at src pos))) then break
+    pos = pos + 1
+  }
+  pos
+
+read_word : String -> Int -> (String, Int)
+let read_word src start =
+  let len = String.length src
+  let mut pos = start
+  loop {
+    if pos >= len || is_delim (char_at src pos) then break
+    pos = pos + 1
+  }
+  (String.slice start pos src, pos)
+
+rec {
+  parse_list : String -> Int -> Result ParseError (Value, Int)
+  let parse_list src start =
+    let len = String.length src
+    let mut pos = skip_ws src start
+    let mut items = []
+    let mut result = Err Incomplete
+    loop {
+      if pos >= len then break
+      if char_at src pos == ")" then
+        result = Ok (list_value items, pos + 1)
+        break
+      match parse_expr src pos with
+      | Err err ->
+        result = Err err
+        break
+      | Ok (value, next_pos) ->
+        items = items ++ [value]
+        pos = skip_ws src next_pos
+    }
+    result
+
+  parse_expr : String -> Int -> Result ParseError (Value, Int)
+  let parse_expr src start =
+    let pos = skip_ws src start
+    match char_at src pos with
+    | "" -> Err Incomplete
+    | ")" -> Err (Invalid "unexpected )")
+    | "(" -> parse_list src (pos + 1)
+    | "'" ->
+      let (value, next_pos) = (parse_expr src (pos + 1))?
+      (value, next_pos)
+    | _ ->
+      let (word, next_pos) = read_word src pos
+      Ok (VSymbol word, next_pos)
+}
+
+parse_pretty : String -> String
+let parse_pretty src =
+  match parse_expr src 0 with
+  | Err Incomplete -> "incomplete"
+  | Err (Invalid _) -> "invalid"
+  | Ok (value, _) -> show_value value
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let cases = ["'x", "(1 (2 3))", "(1 2", ")"]
+  Platform.stdout_line (String.join " | " (List.map parse_pretty cases))

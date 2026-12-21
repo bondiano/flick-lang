@@ -1,0 +1,16 @@
+export = "eval_op"
+argument_types = ["string", "number", "number"]
+return_type = "string"
+output = "3 | 3.5 | err: division by zero | 10"
+title = "Exact vs floating division"
+title_ru = "Точное и вещественное деление"
+task = "Finish `divide_values` for `(VInt x, VInt y)`: fail on zero, return `VInt (x / y)` when `x % y == 0n`, and otherwise return `VFloat (BigInt.to_number x / BigInt.to_number y)`."
+task_ru = "Допишите ветку `(VInt x, VInt y)` в `divide_values`: при делении на ноль верните `Err \"division by zero\"`, при делении без остатка (`x % y == 0n`) — `VInt (x / y)`, иначе — `VFloat (BigInt.to_number x / BigInt.to_number y)`."
+hints = [
+  "Check `y == 0n` first so `%` and `/` never divide by zero.",
+  "Use `BigInt.to_number x / BigInt.to_number y` to convert exact integers to `Float` when there is a remainder."
+]
+hints_ru = [
+  "Сначала проверьте `y == 0n`, чтобы `%` и `/` не делили на ноль.",
+  "Если есть остаток, приведите оба числа к `Float` через `BigInt.to_number x / BigInt.to_number y`."
+]

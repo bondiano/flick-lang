@@ -7,8 +7,8 @@
 //! owner keeps is the owner's own, so it adds nothing to what must outlive
 //! the owner (`keep_live`).
 
-use super::Outlives;
 use super::live::{add_live, merge};
+use super::{Outlives, owner_entry};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
 use crate::types::Checker;
@@ -143,7 +143,14 @@ impl Checker<'_> {
         }
         row.entries.remove(at);
         for tail in &atoms.tails {
-            self.unify(tail, &Type::empty_row())?;
+            // a closure that already holds storage only its owner may use
+            // keeps it, which no scope ends
+            let row = if self.owner_held_by(tail) {
+                Type::Row(Row::closed(vec![owner_entry()]))
+            } else {
+                Type::empty_row()
+            };
+            self.unify(tail, &row)?;
         }
         Ok(())
     }

@@ -22,7 +22,7 @@ impl Checker<'_> {
     fn infer_node(&mut self, e: &Term) -> Check<Type> {
         match e {
             Term::Var(x) => self.var(x),
-            Term::Global(p) => self.global(p),
+            Term::Global(p) => self.global(p).map(|t| self.own_arrow(t)),
             Term::Lit(l) => Ok(lit(l)),
             Term::Lam(x, body) => self.lam(x, body),
             Term::App(f, a) => self.app(f, a),
@@ -48,19 +48,7 @@ impl Checker<'_> {
                 self.solve_overlays(false)?;
                 Ok(result)
             }
-            Term::Field(e, l) => {
-                let t = self.infer(e)?;
-                let field = self.field(&t, l)?;
-                match self.resolve(&field) {
-                    Type::App(head, _)
-                        if *head == Type::con("$storage", "Mutable")
-                            || *head == Type::con("$storage", "Atomic") =>
-                    {
-                        error("Field", format!("field `{l}` requires storage access"))
-                    }
-                    _ => Ok(field),
-                }
-            }
+            Term::Field(e, l) => self.infer_field(e, l),
             Term::Update(e, l, v) => {
                 let t = self.infer(e)?;
                 let f = self.field(&t, l)?;
@@ -83,6 +71,7 @@ impl Checker<'_> {
                     Head::Con(c) => self.constructor(&c.ty.module, &c.name)?,
                     Head::Const(c) => self.constant(c)?,
                 };
+                let t = self.own_arrow(t);
                 self.note_instance(e);
                 self.call(|c| args.iter().try_fold(t, |t, a| c.apply(&t, a)))
             }
@@ -116,6 +105,24 @@ impl Checker<'_> {
             Term::Stuck(why) => error("Translation", why.to_string()),
             Term::Die(_) => Ok(self.fresh()),
             other => self.runtime_form(other, None),
+        }
+    }
+
+    fn infer_field(&mut self, e: &Term, l: &Name) -> Check<Type> {
+        let t = self.infer(e)?;
+        let mut field = self.field(&t, l)?;
+        // a method of an instance is a top-level value
+        if matches!(self.resolve(&t), Type::Dict(..)) {
+            field = self.own_arrow(field);
+        }
+        match self.resolve(&field) {
+            Type::App(head, _)
+                if *head == Type::con("$storage", "Mutable")
+                    || *head == Type::con("$storage", "Atomic") =>
+            {
+                error("Field", format!("field `{l}` requires storage access"))
+            }
+            _ => Ok(field),
         }
     }
 
@@ -167,6 +174,8 @@ impl Checker<'_> {
                     if let Type::Captured(_, c) | Type::Bounded(_, c) = &**p {
                         caps = caps.union(c);
                     }
+                    // what is only its owner's is no lifetime
+                    caps.owner = false;
                     if caps.is_empty() {
                         Stage::Pure
                     } else {
@@ -181,6 +190,10 @@ impl Checker<'_> {
                 self.locals.pop();
                 let inner = mem::replace(&mut self.stage, outer);
                 checked?;
+                // a qualifier the expected type writes admits what it captures
+                for q in self.hidden_qualifiers(&full) {
+                    self.capture_owner(body, &[x], &q);
+                }
                 self.close_within(&expected, &inner, &body_stage, Some(&full))
                     .map(drop)
             }

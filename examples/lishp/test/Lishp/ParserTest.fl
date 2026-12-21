@@ -1,0 +1,69 @@
+module Lishp.ParserTest
+
+import Lishp.Parser exposing (ParseError(..), parse_all, parse_one)
+import Lishp.Value exposing (Value(..), show_value)
+import Test exposing (expect, to)
+
+shown : Result ParseError (List Value) -> String
+let shown = fun
+  | Err Incomplete -> "incomplete"
+  | Err (Invalid _) -> "invalid"
+  | Ok values -> String.join "|" (List.map show_value values)
+
+first : Result ParseError (Option Value) -> String
+let first = fun
+  | Err Incomplete -> "incomplete"
+  | Err (Invalid _) -> "invalid"
+  | Ok None -> "none"
+  | Ok (Some value) -> show_value value
+
+suite "parser" {
+  test "numbers, booleans, nil and symbols" {
+    expect (shown (parse_all "42 -7 1.5 true false nil abc - -= \\n"))
+      |> to.equal "42|-7|1.5|true|false|nil|abc|-|-=|\\n"
+  }
+
+  test "special forms, operators and predicates are values" {
+    expect (shown (parse_all "def if lambda λ _+_ _++_ _=_ _<_ _>_"))
+      |> to.equal "def|if|lambda|lambda|_+_|_++_|_=_|_<_|_>_"
+  }
+
+  test "lists, nesting and the empty list" {
+    expect (shown (parse_all "(1 (2 3))")) |> to.equal "(1 (2 3))"
+    expect (first (parse_one "()")) |> to.equal "nil"
+  }
+
+  test "quote stands for the quote form" {
+    expect (shown (parse_all "'x")) |> to.equal "(quote x)"
+  }
+
+  test "a string keeps its escapes and unicode text" {
+    expect (shown (parse_all "\"a\\nb\\t\\\\\\\"\" \"привет\""))
+      |> to.equal "\"a\\nb\\t\\\\\\\"\"|\"привет\""
+  }
+
+  test "comments and commas separate expressions" {
+    expect (shown (parse_all "1 ; a comment\n 2, 3")) |> to.equal "1|2|3"
+  }
+
+  test "an unfinished expression is incomplete" {
+    expect (shown (parse_all "(+ 1")) |> to.equal "incomplete"
+    expect (shown (parse_all "\"abc")) |> to.equal "incomplete"
+    expect (shown (parse_all "\"abc\\")) |> to.equal "incomplete"
+    expect (shown (parse_all "'")) |> to.equal "incomplete"
+  }
+
+  test "a closing parenthesis or a malformed number is invalid" {
+    expect (shown (parse_all ")")) |> to.equal "invalid"
+    expect (shown (parse_all "1abc")) |> to.equal "invalid"
+    expect (shown (parse_all "1.2.3")) |> to.equal "invalid"
+  }
+
+  test "a lone dot is the variadic marker symbol" {
+    expect (first (parse_one ".")) |> to.equal "."
+  }
+
+  test "parse_one reads the first expression and ignores the rest" {
+    expect (first (parse_one "1 2 3")) |> to.equal "1"
+  }
+}

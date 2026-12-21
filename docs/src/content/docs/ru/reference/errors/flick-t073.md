@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T073"
-source_hash: "18551d98ddd012a6"
+source_hash: "9f1b50367b35c7d8"
 ---
 
 # Дети вызова записаны списком
@@ -12,6 +12,7 @@ source_hash: "18551d98ddd012a6"
 месте был бы одним ребёнком, который сам список.
 
 ```flick
+# import Ui exposing (Ui)
 view : Ui
 let view = ui {
   div { class_name = "counter" }

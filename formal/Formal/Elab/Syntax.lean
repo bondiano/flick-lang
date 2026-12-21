@@ -302,6 +302,9 @@ structure Prog where
   ctors : Nat → Option Ctor
   dataVar : Nat → Nat → Variance := fun _ _ => .inv
   clsVar : Nat → Nat → Variance := fun _ _ => .inv
+  /-- The type constructor of leases and the constant that reads one, if the program has them:
+  `ScopedRef.use` lends its callback a lease, which a use of its value reads. -/
+  lease : Option (Nat × Nat) := none
 
 variable (P : Prog)
 

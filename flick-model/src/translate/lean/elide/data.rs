@@ -38,6 +38,7 @@ pub(crate) fn hides(t: &Type) -> bool {
 /// the value, qualified by `q` (the model's (Con), `regions/mod.rs` `construct`).
 pub(crate) fn hidden_at(t: &Type, q: &Caps) -> Type {
     match t {
+        Type::Captured(inner, c) => Type::Captured(Rc::new(hidden_at(inner, q)), c.clone()),
         Type::Fun(p, s, r) => {
             let p = if hides(p) {
                 Type::Captured(p.clone(), q.clone())

@@ -159,8 +159,7 @@ fn a_repl_session_completes_the_modules_of_its_selection_only() {
 
 #[test]
 fn a_ui_block_needs_ui_in_the_selection() {
-    let source =
-        "module Main exposing (greeting)\ngreeting : Ui\nlet greeting = ui { text \"hi\" }\n";
+    let source = "module Main exposing (greeting)\nlet greeting = ui { text \"hi\" }\n";
     let mut session = Session::new();
     let events = json(&session.update(source));
     assert!(

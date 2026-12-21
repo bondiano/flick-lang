@@ -16,6 +16,7 @@ import Conduit.Client.Settings as Settings
 import Conduit.Client.View as View
 import Atom
 import Host
+import Ui exposing (Ui)
 import Ui.Dom
 import App
 

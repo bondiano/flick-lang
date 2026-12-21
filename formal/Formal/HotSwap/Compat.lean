@@ -92,8 +92,8 @@ theorem not_subsumes_narrow_param_cap (S : Sig) (p : Nat) :
     have hcap : Caps.substT (instT []) (· = .r p) = (· = .r p) := by
       funext a; apply propext
       constructor
-      · rintro ⟨b, rfl, ha⟩; simpa [instT, Ty.reach] using ha
-      · intro ha; exact ⟨.r p, rfl, by simpa [instT, Ty.reach] using ha⟩
+      · rintro ⟨b, rfl, ha⟩; simpa [Atom.substTy, instT, Ty.reach] using ha
+      · intro ha; exact ⟨.r p, rfl, by simpa [Atom.substTy, instT, Ty.reach] using ha⟩
     have hle' : LeLive S
         (.arrow (.arrow (.base .unit) (.rt .cnil .cnil) (.base .unit) Caps.none)
           .pure (.base .unit) Caps.none)
@@ -103,10 +103,10 @@ theorem not_subsumes_narrow_param_cap (S : Sig) (p : Nat) :
     obtain ⟨_, _, _, _, hEq, hParam, _, _, _⟩ := hle'.arrow_left
     cases hEq
     have huse := LeLive.arrow_use hParam
-    have hsvc := Stage.le_svc huse (.atm (.r p)) (Or.inr rfl)
+    have hsvc := Stage.le_svc huse (.atm (.r p)) (Or.inr ⟨rfl, nofun⟩)
     rcases hsvc with hnil | hnone
     · exact hnil
-    · exact hnone
+    · exact hnone.1
   | cons => simp [Scheme.mono] at hus
 
 /-! ## 2. Compatible signature updates and root updates -/

@@ -89,7 +89,7 @@ theorem Row.kill_nm {ε : Row} {n : Nat} {N : Name} {c : TyClass} (hx : ε.subst
 
 /-- Renaming out the regions not yet created adds no atom to a row. -/
 theorem Row.kill_atm {ε : Row} {n : Nat} {a : Atom} (hx : ε.substT (kill n) (.atm a)) : ε (.atm a) := by
-  rcases hx with ⟨b, hb, h⟩ | ⟨b, _, _, hb⟩
+  rcases hx with ⟨b, hb, h, -⟩ | ⟨b, _, _, hb⟩
   · obtain ⟨rfl, _⟩ := kill_reach h; exact hb
   · cases kill_asRow hb
 

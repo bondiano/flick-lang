@@ -318,6 +318,11 @@ inductive Elab : List Scheme → List Cn → Exp → Ty → Stage → Tm → Pro
   | varAll {Γ Δ x σ ts k t us φ} : Γ[x]? = some σ → σ.ctx = [] → σ.bd = [] → ts.length = σ.k →
       σ.ty.subst (inst ts) = .all k t → us.length = k →
       Elab Γ Δ (.var x) (t.subst (inst us)) φ (.var x)
+  /-- A variable of a lease `L t a` used at the type `a` of the value it lends reads the
+  lease, as the reader `g` of the program's leases does: `x` elaborates as `g x` -/
+  | lease {Γ Δ x L g t a φ e'} : P.lease = some (L, g) →
+      Γ[x]? = some ⟨0, [], .app (.app (.con L) t) a, .cnil, []⟩ →
+      Elab Γ Δ (.app (.const g) (.var x)) a φ e' → Elab Γ Δ (.var x) a φ e'
   | app {Γ Δ f x a b q ψ φ f' x'} : Elab Γ Δ f (.arr ψ a b q) φ f' → Elab Γ Δ x a φ x' →
       ψ.Applies φ q → Elab Γ Δ (.app f x) b φ (.app f' x')
   | lam {Γ Δ b a t q φ ψ b'} : Elab (⟨0, [], a, .cnil, []⟩ :: Γ) Δ b t φ b' →

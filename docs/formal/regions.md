@@ -132,7 +132,7 @@ Sources:
 - `Scope.defer` and `Resource.make` add no constant either: the first is that foreign under a public name; the second is Flick code that acquires under `masked` and registers its release through it.
 - `Ref.*` are in `builtins/Ref.fl`: the capacity `c` sits inside the invariant argument of `Ref`, so it cannot be widened through the outer bound of the reference.
 
-Lean: `Const.ty`, `Const.ok` (`formal/Formal/Syntax.lean`). A cell type is `Ref τ` with `τ` the contents, as in `core.md`, and the capacity `c` is the instance `ι.C` of the constant, fixed for each use: `Const.ok` of `Ref.*` is the premise (Inst) of the bound `α^c`, `⌈τ⌉ ⊆ c` up to the facts, and the arrow `Ref.set ℓ` has the qualifier `c`, so storing needs the capacity live. `LiveRules.lean` checks both: `Ref.make` rejects a capacity smaller than its contents, and `refSet_needs_capacity`.
+Lean: `Const.ty`, `Const.ok` (`formal/Formal/Syntax.lean`). A cell type is `Ref τ` with `τ` the contents, as in `core.md`, and the capacity `c` is the instance `ι.C` of the constant, fixed for each use: `Const.ok` of `Ref.*` is the premise (Inst) of the bound `α^c`, `⌈τ⌉ ⊆ c` up to the facts, and the arrow `Ref.set ℓ` has the qualifier `c`, so storing needs the capacity live; `Ref.set ℓ` also holds the cell, so its qualifier admits the owner atom `o` (§2.1): Lean gives it `c ∪ {o}`. `LiveRules.lean` checks both: `Ref.make` rejects a capacity smaller than its contents, and `refSet_needs_capacity`.
 
 ## 2. Statics
 
@@ -147,7 +147,7 @@ Lean: `Const.ty`, `Const.ok` (`formal/Formal/Syntax.lean`). A cell type is `Ref 
 ⌈T ā⌉          = ⋃ ⌈aᵢ⌉ over arguments of kinds Type, Region, CRow, ERow    arguments of kind SRow are excluded
 ⌈f ā⌉          = {f} ∪ ⋃ ⌈aᵢ⌉ over the arguments ⌈T ā⌉ counts      f is a variable of a higher kind
 ⌈Owner ϱ⌉      = {ϱ}
-⌈Ref τ⌉        = ⌈τ⌉
+⌈Ref τ⌉        = {o} ∪ ⌈τ⌉
 ⌈{ℓᵢ : τᵢ | ρ}⌉ = ⋃ ⌈τᵢ⌉
 ⌈τ₁ →φ τ₂⌉     = ⌈τ₁⌉ ∪ ⌈τ₂⌉
 ⌈Eff r e τ⌉    = ⌈τ⌉
@@ -181,6 +181,8 @@ It never discharges two other kinds of bound:
 - A bound by a lease. The region `t` of the `∀` of a parameter, when it bounds that parameter (`(∀t. a^{t} → b)`, as `ScopedRef.use` lends its value), makes the value a lease. A lease holds `t` whatever its type, unless the type holds nothing: a scalar, or data of such types with no cell, function or hidden storage, is a copy no release changes. A position whose type is not known yet under a bound, such as the field of `Some : a^c → Option a`, takes a lease with its bound, so `Option a` keeps it.
 
 Lean: `α^{≤C}` is the variable `α` under the fact `Outlives α C` (`Facts.bnd`), and `Outl Θ K (.caps X)` is `K ⊆ X` up to the facts (`Outl.caps_iff`). Facts are not chained (`formal/README.md`), so the atom fits into `X` if `α ∈ X` or `X` is `C` itself; (Inst) asks no more, as it compares an instance with the instance of its bound.
+
+**The owner atom `o`** is storage only its owner may use, the owner element of a capture row (#1280). A cell reaches it, so a value that holds a cell reaches `o`, and data that holds one in a field shows it in a capture-row argument, as it shows a function's captures. `o` is neither a variable nor a region: no substitution moves it, so a value that reaches `o` at one instance reaches it at every instance. `o` is no lifetime either: `Send` keeps such storage on its fiber, not in a scope, so a use stage never needs `o` live (`use(ψ, C)` adds `Live` of the regions and variables of `C` only) and a child or a finalizer need not hold it within its owner, as the checker's `regions/outlives.rs` skips it. Lean: `Caps.life` and `Row.ofCaps` (`formal/Formal/Rows.lean`), where a substitution brings `o` into a row only from `o`; `Const.ok` and `Row.Outlives` (`formal/Formal/Syntax.lean`). `Atom.o` and `Ty.reach` (`formal/Formal/TyBase.lean`); a substitution is read only at variables and regions (`Atom.substTy`); an ordinary constructor holds at each instance when no field reaches `o` itself (`Sig.holds_plain`).
 
 Why service rows are excluded from ⌈·⌉: a value of type `Eff r e τ`, `τ₁ →R⟨r;e⟩ τ₂` or `Layer ri e ro` is used only through `await`, application or `provide`, and these add `r` (`ri`) to the stage of the user. A region from the row, for example `Scope s`, appears in the type of every place where the value runs; an unused value reaches nothing.
 

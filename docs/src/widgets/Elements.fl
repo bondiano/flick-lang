@@ -1,6 +1,6 @@
 module Elements exposing (attributes, inline_code, render_inline_code, icon, route)
 
-import Ui
+import Ui exposing (Ui)
 
 attributes : List (String, String) -> Ui^c -> Ui^c
 foreign pure attributes from "./dom.ts" "attributes"

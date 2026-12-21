@@ -11,13 +11,11 @@ import Reactivity.AsyncResult
 
 @cell
 @label atom
-@lang reactivity_atom
 /// A value a registry computes and keeps.
 type Atom a
 
 @cell
 @label atom
-@lang reactivity_writable
 /// An atom that also takes writes: a state.
 type Writable a
 
@@ -86,7 +84,6 @@ foreign pure keep_alive from "flick:reactivity/Atom" "keepAlive"
 idle_ttl : Duration.Duration -> Atom a -> Atom a
 foreign pure idle_ttl from "flick:reactivity/Atom" "flickIdleTtl"
 
-@lang atom_registry
 /// The registry that holds the values of atoms.
 service Registry =
   /// Reads the atom's value, computing it if the registry has none yet.

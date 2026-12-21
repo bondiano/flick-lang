@@ -1,6 +1,6 @@
 ---
 title: "Пользовательские интерфейсы"
-source_hash: "ca060ffd71ed9f98"
+source_hash: "19fa50e04424914c"
 ---
 
 `Ui` описывает пользовательский интерфейс и обработчики его событий
@@ -19,6 +19,7 @@ source_hash: "ca060ffd71ed9f98"
 
 ```flick
 import Atom
+import Ui exposing (Ui)
 import Ui.Event
 
 type alias SaveButtonProps c = {
@@ -108,6 +109,7 @@ let save_button props = ui {
 `before ++ [last]` — и есть список детей:
 
 ```flick
+# import Ui exposing (Ui)
 row : String -> Ui
 let row label = ui { item (text "row \{label}") }
 
@@ -148,6 +150,7 @@ let view n labels = ui {
 строками.
 
 ```flick
+# import Ui exposing (Ui)
 summary : Float -> Ui
 let summary n = ui {
   let shown = show n
@@ -176,6 +179,7 @@ let summary n = ui {
 Внутри `ui` вместо `Ui.component badge props` достаточно `badge props`:
 
 ```flick
+# import Ui exposing (Ui)
 badge : Ui.Component { label : String }
 foreign pure badge from "./badge.mjs" "Badge"
 
@@ -586,6 +590,7 @@ let increment = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
 ## Запуск корневого интерфейса
 
 ```flick
+import Ui exposing (Ui)
 import Ui.Dom
 import Atom
 import Host

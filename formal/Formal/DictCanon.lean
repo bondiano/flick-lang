@@ -80,12 +80,14 @@ private theorem instMix_end {k : Nat} {vs us : List Ty} (hvk : vs.length = k) (h
     · simp [instMix, hj]
     · simp [instMix, hj, instT, hvk, huk]
   | r p => rfl
+  | o => rfl
 
 private theorem liftT_instMix_agree (k : Nat) (vs us : List Ty) (m : Nat) :
     ∀ a, a ≠ .v (k + m) → liftT k (instMix vs us m) a = liftT k (instMix vs us (m + 1)) a := by
   intro a ha
   cases a with
   | r p => rfl
+  | o => rfl
   | v j =>
     by_cases hjk : j < k
     · simp [liftT, hjk]
@@ -113,6 +115,7 @@ theorem dict_field_holds {c k : Nat} {fs : List (Label × Scheme)} {l : Label} {
       refine hHm.subst_equiv fun a => ?_
       cases a with
       | r p => exact .refl
+      | o => exact .refl
       | v j =>
         by_cases hjm : j = m
         · subst hjm; simp [instMix, instT, hm1, hm2]; exact he.symm

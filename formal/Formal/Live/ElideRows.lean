@@ -47,7 +47,7 @@ has no type `t.up 1` that leaves the `scope`. -/
 theorem leak6_through_elision {S : Sig} (u v w t : Ty) :
     ¬ LeLive S (composeResult.substT (instT [u, v, w, .tvar 0, .caps Caps.none])) (t.up 1) :=
   fun h => Ty.up_avoid_v0 t (h.reach (.v 0) (by
-    simp [composeResult, GT, Ty.tcon, Ty.substT, Ty.reach, Caps.substT, instT]))
+    simp [composeResult, GT, Ty.tcon, Ty.substT, Ty.reach, Caps.substT, Atom.substTy, instT]))
 
 /-! ### A hidden row without constructors (`@stores`)
 
@@ -108,6 +108,6 @@ theorem on_missing_reads_hidden_rows :
 theorem on_missing_scope_rejected {S : Sig} (u d t : Ty) :
     ¬ LeLive S (onMissingResult.substT (instT [u, .tvar 0, d])) (t.up 1) :=
   fun h => Ty.up_avoid_v0 t (h.reach (.v 0) (by
-    simp [onMissingResult, Ty.tcon, Ty.substT, Ty.reach, Caps.substT, instT]))
+    simp [onMissingResult, Ty.tcon, Ty.substT, Ty.reach, Caps.substT, Atom.substTy, instT]))
 
 end Flick.LiveChecks

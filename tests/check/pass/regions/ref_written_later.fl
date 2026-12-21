@@ -1,11 +1,12 @@
 // A cell made from a value without captures still takes a later write
 // that holds one; a task that only reads the cell may leave with it, as
-// reading a value of `a` uses nothing of what it holds.
+// reading a value of `a` uses nothing of what it holds. The cell is not `Send`,
+// so the task's type admits storage only its owner may use: it has no `^{}`.
 module App.RefWrittenLater exposing (..)
 
 import Ref
 
-read_later : a -> a^{} -> a ->{State} (Eff {State} none Unit)^{}
+read_later : a -> a^{} -> a ->{State} Eff {State} none Unit
 let read_later exemplar empty full =
   ignore exemplar
   let ref = Ref.make empty

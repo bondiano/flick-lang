@@ -50,12 +50,19 @@ pub(crate) fn live_service() -> Path {
 /// hides storage, so ⌈·⌉ of it is `C` and substitution and zonking reach it.
 pub(in crate::check) fn live_arg(c: Caps) -> Type {
     let unit = || Type::con("Prelude", "Unit");
+    // storage only its owner may use is no lifetime: nothing keeps it live
+    let c = Caps { owner: false, ..c };
     Type::Captured(Rc::new(Type::fun(unit(), Stage::Pure, unit())), c)
 }
 
 /// `C` of the argument of `{Live C}`.
 /// `ρ + {Live C}`.
 pub(in crate::check) fn add_live(r: &Row, c: &Caps) -> Row {
+    // storage only its owner may use is no lifetime: nothing keeps it live
+    let c = &Caps {
+        owner: false,
+        ..c.clone()
+    };
     if c.is_empty() {
         return r.clone();
     }
@@ -298,6 +305,8 @@ impl Checker<'_> {
                 .cloned()
                 .collect(),
             vars: c.vars.iter().filter(free).cloned().collect(),
+            // what is only its owner's is no lifetime
+            owner: false,
         }
     }
 

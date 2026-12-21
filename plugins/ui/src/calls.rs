@@ -48,7 +48,7 @@ fn beyond_its_row(call: &CallSite) -> Option<Diagnostic> {
     if allowed.open {
         return None;
     }
-    if allowed.services == ["Prelude.Setup"] {
+    if allowed.services == ["Ui.Core.Setup"] {
         let message =
             format!("a component's setup runs once per instance, so {what} is not allowed in it");
         let fix = "read atoms in the component's last expression, its render, as `ui { let x = … }`, or make an `Atom.derived` here";
@@ -60,7 +60,7 @@ fn beyond_its_row(call: &CallSite) -> Option<Diagnostic> {
     }
     let is = |label: &str| lacking.labels.iter().any(|l| l == label);
     let writes = is("Atom.Write") || is("Reactivity.Atom.Registry");
-    let (setup, document) = (is("Prelude.Setup"), is("Ui.Document"));
+    let (setup, document) = (is("Ui.Core.Setup"), is("Ui.Document"));
     let fixes = [
         setup.then_some("call it before a component's last expression, in its setup, which runs once per instance"),
         document.then_some("reach the DOM in a task: of an `Action`, `Ui.on_mount` or `Ui.watch`"),
@@ -104,7 +104,7 @@ fn reads_atoms_for_a_ui(call: &CallSite) -> Option<Diagnostic> {
     let binding = call.binding.as_ref()?;
     let gives = binding.gives.as_ref()?;
     let reads = call.module == "Atom" && call.name == "Read";
-    (reads && gives.exact.as_deref() == Some("Prelude.Ui")).then(|| {
+    (reads && gives.exact.as_deref() == Some("Ui.Core.Ui")).then(|| {
         let name = binding.name.as_deref().unwrap_or_default();
         let message = format!(
             "`{name}` reads atoms to build a `Ui`: whatever calls it renders again when they change"

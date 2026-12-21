@@ -47,8 +47,8 @@ theorem Sig.answers_all_substT {E : Name} {us : List Ty} (σ : Atom → Ty) :
   rw [Sig.answers_all, Sig.answers_all]
 
 theorem Row.hP_substT_asRow {Θ : Facts} {q : Nat} {E : Name} {us : List Ty} {r : Ty}
-    {σ : Atom → Ty} (hq : σ (.r q) = .rg q) (hat : ∀ b a, (σ b).reach a → σ b = a.ty)
-    (hn : NoNames σ) :
+    {σ : Atom → Ty} (hq : σ (.r q) = .rg q)
+    (hat : ∀ b a : Atom, (b.substTy σ).reach a → b.substTy σ = a.ty) (hn : NoNames σ) :
     Row.Sub ((Row.hP Θ q E (S.answers E us) r.asRow).substT σ)
       (Row.hP (Θ.substT σ) q E (S.answers E (us.map (Ty.substT σ))) (r.substT σ).asRow) := by
   rw [Ty.asRow_substT]
@@ -61,14 +61,14 @@ theorem Sig.op_substT_congr {E o : Name} {c : OpClass} {a b : Ty} (hop : S.op E 
     a.substT ρ = a.substT ρ' ∧ b.substT ρ = b.substT ρ' := by
   let θ : Atom → Ty := fun
     | .v i => if i < S.arity E then .tvar i else .base .unit
-    | .r _ => .base .unit
+    | _ => .base .unit
   obtain ⟨ha, hb⟩ := S.op_closed E o c a b θ hop fun i hi => by simp [θ, hi]
   have hθ : ∀ x, (θ x).substT ρ = (θ x).substT ρ' := by
-    rintro (i | p)
+    rintro (i | p | _)
     · by_cases hi : i < S.arity E
       · simp [θ, hi, Ty.substT, h i hi]
       · simp [θ, hi, Ty.substT]
-    · simp [θ, Ty.substT]
+    all_goals simp [θ, Ty.substT]
   constructor
   · rw [← ha, Ty.substT_comp, Ty.substT_comp]; exact Ty.substT_congr hθ
   · rw [← hb, Ty.substT_comp, Ty.substT_comp]; exact Ty.substT_congr hθ

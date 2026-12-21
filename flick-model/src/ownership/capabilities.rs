@@ -32,14 +32,18 @@ pub enum Given {
     Dup,
 }
 
-/// Storage shapes. `Comp` is a function or computation, whose captures the
-/// type does not show; `Cell` a `Ref` or `Local` cell; a record or tuple is a
-/// product of fields; `Owned` an `Owned` record; `Restricted` a value of an
-/// `affine` or `linear` type; `Adt(n, args)` a named type.
+/// Storage shapes. `Comp` is a function or computation whose qualifier
+/// admits storage only its owner may use: one without a qualifier or under
+/// any but `^{}`. `Closed(t)` is one under a qualifier that rules that
+/// storage out, whose captured values have the shape `t`. `Cell` is a `Ref`
+/// or `Local` cell; a record or tuple is a product of fields; `Owned` an
+/// `Owned` record; `Restricted` a value of an `affine` or `linear` type;
+/// `Adt(n, args)` a named type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ty {
     Scalar,
     Comp,
+    Closed(Box<Self>),
     Cell,
     Unit,
     Field(Slot, Box<Self>),
@@ -76,6 +80,7 @@ impl Ty {
     pub fn subst(&self, args: &[Self]) -> Self {
         match self {
             Self::Scalar | Self::Comp | Self::Cell | Self::Unit => self.clone(),
+            Self::Closed(t) => Self::Closed(Box::new(t.subst(args))),
             Self::Field(slot, t) => Self::field(*slot, t.subst(args)),
             Self::Prod(a, b) => Self::prod(a.subst(args), b.subst(args)),
             Self::Owned(t) => Self::owned(t.subst(args)),
@@ -86,11 +91,13 @@ impl Ty {
     }
 }
 
-/// Values. A `Resource` is a value of an `affine` or `linear` type.
+/// Values. A `Resource` is a value of an `affine` or `linear` type; a
+/// `Closed` code value carries what it captured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Val {
     Scalar,
     Comp,
+    Closed(Box<Self>),
     Cell,
     Unit,
     Field(Slot, Box<Self>),
@@ -171,27 +178,28 @@ pub fn frozen(v: &Val) -> bool {
     }
 }
 
-/// Nothing reachable is a cell, an owner, a computation, a resource or a
-/// `mut` slot, and each `atomic` slot holds a shareable value.
+/// Nothing reachable is a cell, an owner, a computation that may keep such
+/// storage, a resource or a `mut` slot, and each `atomic` slot holds a
+/// shareable value.
 #[must_use]
 pub fn shareable(v: &Val) -> bool {
     match v {
         Val::Scalar | Val::Unit => true,
-        Val::Field(Slot::Plain | Slot::Atomic, v) => shareable(v),
+        Val::Field(Slot::Plain | Slot::Atomic, v) | Val::Closed(v) => shareable(v),
         Val::Prod(a, b) => shareable(a) && shareable(b),
         Val::Ctor(_, ws) => ws.iter().all(shareable),
         _ => false,
     }
 }
 
-/// Nothing reachable is a cell or a computation; a `mut` slot is reached only
-/// as a direct part of an owner, and each `atomic` slot holds a shareable
-/// value.
+/// Nothing reachable is a cell or a computation that may keep storage only
+/// its owner may use; a `mut` slot is reached only as a direct part of an
+/// owner, and each `atomic` slot holds a shareable value.
 #[must_use]
 pub fn sendable(v: &Val) -> bool {
     match v {
         Val::Scalar | Val::Unit => true,
-        Val::Field(Slot::Plain, v) | Val::Resource(v) => sendable(v),
+        Val::Field(Slot::Plain, v) | Val::Resource(v) | Val::Closed(v) => sendable(v),
         Val::Field(Slot::Atomic, v) => shareable(v),
         Val::Prod(a, b) => sendable(a) && sendable(b),
         Val::Owned(v) => owned_sendable(v),
@@ -214,7 +222,7 @@ fn owned_sendable(v: &Val) -> bool {
 pub fn duplicable(v: &Val) -> bool {
     match v {
         Val::Scalar | Val::Comp | Val::Cell | Val::Unit => true,
-        Val::Field(_, v) => duplicable(v),
+        Val::Field(_, v) | Val::Closed(v) => duplicable(v),
         Val::Prod(a, b) => duplicable(a) && duplicable(b),
         Val::Ctor(_, ws) => ws.iter().all(duplicable),
         Val::Owned(_) | Val::Resource(_) => false,
@@ -247,9 +255,9 @@ impl Env {
             | (Val::Unit, Ty::Unit) => true,
             (Val::Field(s, v), Ty::Field(s2, t)) => s == s2 && self.has_ty(v, t),
             (Val::Prod(a, b), Ty::Prod(ta, tb)) => self.has_ty(a, ta) && self.has_ty(b, tb),
-            (Val::Owned(v), Ty::Owned(t)) | (Val::Resource(v), Ty::Restricted(t)) => {
-                self.has_ty(v, t)
-            }
+            (Val::Owned(v), Ty::Owned(t))
+            | (Val::Resource(v), Ty::Restricted(t))
+            | (Val::Closed(v), Ty::Closed(t)) => self.has_ty(v, t),
             (Val::Ctor(j, ws), Ty::Adt(n, args)) => self
                 .ctors
                 .get(*n)
@@ -284,6 +292,10 @@ impl Env {
         match ty {
             Ty::Scalar | Ty::Unit => true,
             Ty::Comp | Ty::Cell => false,
+            // code is never `DeepImmutable`; what it captures decides the rest
+            Ty::Closed(u) => {
+                class != Class::Frozen && self.derive(scope, fuel, seen, class, false, u)
+            }
             Ty::Field(Slot::Plain, u) => self.derive(scope, fuel, seen, class, false, u),
             Ty::Field(Slot::Mutable, u) => {
                 owned && class == Class::Send && self.derive(scope, fuel, seen, class, false, u)

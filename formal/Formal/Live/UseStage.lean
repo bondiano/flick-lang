@@ -28,7 +28,7 @@ namespace Flick
 
 /-- A use stage adds only the atoms of what it uses, and only in the live discipline. -/
 theorem Stage.use_svc (φ : Stage) (C : Caps) {n : Elem}
-    (h : (Stage.use φ C).svc n) : φ.svc n ∨ ∃ a, C a ∧ n = .atm a := by
+    (h : (Stage.use φ C).svc n) : φ.svc n ∨ ∃ a, Row.ofCaps C (.atm a) ∧ n = .atm a := by
   cases φ with
   | pure => exact .inl h
   | rt r ε =>
@@ -55,7 +55,7 @@ theorem Stage.use_mono {φ ψ : Stage} {C D : Caps}
       intro x hx
       rcases hx with hx | hx
       · exact .inl (h.1 x hx)
-      · exact .inr (by cases x <;> first | exact hCD _ hx | exact hx)
+      · exact .inr (by cases x <;> first | exact ⟨hCD _ hx.1, hx.2⟩ | exact hx)
 
 theorem Stage.use_substT (φ : Stage) (C : Caps) (σ : Atom → Ty) :
     (Stage.use φ C).substT σ = Stage.use (φ.substT σ) (C.substT σ) := by
@@ -67,8 +67,8 @@ theorem Caps.substT_rg {p : Nat} {σ : Atom → Ty} (hp : σ (.r p) = .rg p) :
   funext a
   apply propext
   constructor
-  · rintro ⟨b, rfl, h⟩; rw [hp] at h; exact h
-  · intro h; exact ⟨.r p, rfl, by rw [hp]; exact h⟩
+  · rintro ⟨b, rfl, h⟩; simp only [Atom.substTy] at h; rw [hp] at h; exact h
+  · intro h; exact ⟨.r p, rfl, by simp only [Atom.substTy]; rw [hp]; exact h⟩
 
 theorem Caps.substT_if_rg {tl : Bool} {p : Nat} {σ : Atom → Ty} (hp : σ (.r p) = .rg p) :
     ((if tl = true then Caps.none else (Ty.rg p).reach) : Caps).substT σ
@@ -110,7 +110,8 @@ theorem Stage.use_rg_le {r ε : Row} {φ : Stage} {p : Nat}
   | atm a =>
     rcases hn with hn | hn
     · exact hr _ hn
-    · rw [show a = .r p by simpa [Row.ofCaps, Ty.reach] using hn]; exact hp
+    · obtain ⟨rfl, -⟩ : a = .r p ∧ a ≠ .o := by simpa [Row.ofCaps, Ty.reach] using hn
+      exact hp
   | ob N a =>
     rcases hn with hn | hn
     · exact hr _ hn

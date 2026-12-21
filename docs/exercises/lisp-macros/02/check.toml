@@ -1,0 +1,17 @@
+export = "run_macro_restore"
+argument_types = ["number"]
+return_type = "string"
+runs = true
+output = "failed:boom | outer=10"
+title = "Restore shadowed macro bindings with scope/defer"
+title_ru = "Восстановление затенённых переменных через scope и defer"
+task = "Wrap the temporary macro parameter binding in `scope { ... defer { restore_binding env \"x\" previous } ... }` so `x` returns to `10` even when expansion raises `EvalError`."
+task_ru = "Оберните временную подстановку параметра макроса в `scope { ... defer { restore_binding env \"x\" previous } ... }`, чтобы `x` возвращался к `10` даже при ошибке `EvalError` внутри макроса."
+hints = [
+  "Save the previous binding with `let previous = HashMap.get \"x\" (Ref.get env)` before inserting the shadowed value.",
+  "Register `defer { restore_binding env \"x\" previous }` inside `scope { ... }` right after saving `previous`."
+]
+hints_ru = [
+  "Сохраните старое значение `let previous = HashMap.get \"x\" (Ref.get env)` до записи временного значения.",
+  "Сразу после сохранения зарегистрируйте `defer { restore_binding env \"x\" previous }` внутри `scope { ... }`."
+]

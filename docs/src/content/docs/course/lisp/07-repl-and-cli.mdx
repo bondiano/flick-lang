@@ -1,0 +1,221 @@
+---
+title: "07. The REPL and command line"
+description: "Build a multiline Read-Eval-Print Loop powered by ParseError.Incomplete and declare a typed subcommand CLI with Flick's built-in cli DSL."
+---
+
+import CourseChapter from "../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="en" course="lisp" chapter="07-repl-and-cli" />
+
+Up to now we have worked on the pure core of Lishp (`Lishp.*`). Starting in this
+chapter — mirroring Chapters 6 and 7 of *Write You a Scheme, Version 2.0* — we
+turn that library into a real interactive program with two interfaces:
+
+1. `lishp repl` (or `lishp` with no arguments): a multiline Read-Eval-Print Loop.
+2. `lishp run --eval '(range 1 6)'` and `lishp run file1.lsp file2.lsp`: running
+   one-off expressions or scripts from the command line.
+
+From here onward, build and test directly in your local Flick project (or follow
+along against `examples/lishp/`).
+
+## Separating CLI declarations from execution
+
+A classic pitfall in CLI apps is tangling flag parsing with application logic.
+In Flick, the `cli` package gives us a declarative **`cli` DSL** so argument
+parsing, `--help`, `--version`, short flags, and type checking live cleanly in
+`src/App/Commands.fl`, while execution lives in `src/App/Handlers.fl`:
+
+```flick
+# import Cli
+# import File
+# import Host
+# import Terminal
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# type alias AppServices = {Host.Environment, ...EvalServices}
+# run_handler : Option String -> List String ->{...AppServices; AppError} Unit
+# let run_handler _ _ = ()
+# repl_handler : Unit ->{...AppServices; AppError} Unit
+# let repl_handler () = ()
+run_command : Cli.Command AppServices {AppError}
+let run_command = cli "run" {
+  description "Run a Lishp expression or files"
+  /// Evaluate this expression and print its value
+  flag eval "e" : Option String
+  /// The files to run, sharing one environment
+  arg files : List String
+  handle fun { eval; files } -> run_handler eval files
+}
+
+repl_command : Cli.Command AppServices {AppError}
+let repl_command = cli "repl" {
+  description "Start an interactive read-eval-print loop"
+  handle fun _ -> repl_handler ()
+}
+
+command : Cli.Command AppServices {AppError}
+let command = cli "lishp" {
+  description "A readable Lisp interpreter with lexical closures, macros, and eval"
+  subcommand run_command
+  subcommand repl_command
+}
+```
+
+Look closely at the type `Cli.Command AppServices {AppError}`:
+
+- Every subcommand declares the exact services (`AppServices`) and errors
+  (`{AppError}`) its handler may use.
+- Doc comments (`/// ...`) above `flag` and `arg` become the help text of
+  `lishp run --help` automatically!
+- `flag eval "e" : Option String` accepts both `--eval '...'` and `-e '...'`,
+  passing a strongly typed record `{ eval : Option String; files : List String }`
+  straight into `handle`.
+
+## Building the multiline REPL loop (`App.Handlers`)
+
+Now the payoff from Chapter 3 arrives! Remember why we designed
+`type ParseError = Incomplete | Invalid String` instead of a single error string?
+Watch how cleanly `repl_loop` handles multi-line definitions like:
+
+```text
+lishp> (defn square (x)
+   ...>   (* x x))
+nil
+lishp> (square 7)
+49
+```
+
+Here is the loop in `src/App/Handlers.fl`:
+
+```flick
+# import File
+# import Host
+# import Platform
+# import Terminal
+# type error EvalError = EvalError String
+# type ParseError = Incomplete | Invalid String
+# type Env = Env
+# type Value = VNil
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# type alias AppServices = {Host.Environment, ...EvalServices}
+# parse_all : String -> Result ParseError (List Value)
+# let parse_all _ = Ok []
+# eval_expr : Env -> Value ->{...EvalServices; EvalError} Value
+# let eval_expr _ _ = VNil
+# show_value : Value -> String
+# let show_value _ = ""
+read_line_option : Unit ->{Async, Terminal.Terminal} Option String
+let read_line_option () =
+  Some (Terminal.read_line ()) catch
+  | Terminal.QuitError -> None
+
+eval_all : Env -> List Value ->EvalServices Unit
+let eval_all env forms =
+  for form <- forms do
+    try Platform.stdout_line (show_value (eval_expr env form)) with
+    | EvalError message -> Platform.stderr_line "Error: \{message}"
+
+repl_loop : Env ->AppServices Unit
+let repl_loop env =
+  let mut buffer = ""
+  loop {
+    let prompt = if String.is_empty buffer then "lishp> " else "   ...> "
+    Platform.stdout_write prompt
+    match read_line_option () with
+    | None ->
+      Platform.stdout_line ""
+      break
+    | Some line ->
+      let next = if String.is_empty buffer then line else "\{buffer}\n\{line}"
+      match parse_all next with
+      | Err Incomplete -> buffer = next
+      | Err (Invalid message) ->
+        Platform.stderr_line "Error: \{message}"
+        buffer = ""
+      | Ok forms ->
+        eval_all env forms
+        buffer = ""
+  }
+```
+
+Trace every branch of that loop:
+
+1. **EOF (`Ctrl+D` / `Terminal.QuitError`):** `read_line_option` turns `QuitError`
+   into `None`, printing a final newline and exiting cleanly.
+2. **`Err Incomplete`:** we store `next` in `buffer` and switch the prompt to
+   `"   ...> "` so the user keeps typing on the next line.
+3. **`Err (Invalid message)`:** a real syntax error prints immediately to stderr
+   and clears `buffer` so one stray `)` never traps the session.
+4. **`Ok forms`:** `eval_all` evaluates every top-level form in order in the
+   *same* persistent `env`. Notice `try ... with | EvalError ...` sits *inside*
+   the `for form <- forms` loop — a typo like `unknown-var` reports
+   `Error: undefined variable: unknown-var` without losing any bindings already
+   defined in the session!
+
+## Handling `run` and converting `EvalError` to `AppError`
+
+Inside the REPL we want to print `EvalError` and keep looping. In batch mode
+(`lishp run --eval ...` or `lishp run script.lsp`), however, an uncaught
+`EvalError` should exit the process with a non-zero exit code!
+
+Flick expresses that boundary explicitly by discharging `EvalError` into
+`App.fail` (which raises `AppError`):
+
+```flick
+# import App
+# import File
+# import Host
+# import Platform
+# import Terminal
+# type error EvalError = EvalError String
+# type Env = Env
+# type Value = VNil
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# type alias AppServices = {Host.Environment, ...EvalServices}
+# prepare : Unit ->{...AppServices; EvalError} Env
+# let prepare () = Env
+# eval_text : Env -> String ->{...EvalServices; EvalError} Value
+# let eval_text _ _ = VNil
+# run_files : Env -> List String ->{...AppServices; EvalError} Unit
+# let run_files _ _ = ()
+# repl_loop : Env ->AppServices Unit
+# let repl_loop _ = ()
+# show_value : Value -> String
+# let show_value _ = ""
+run : Option String -> List String ->{...AppServices; AppError} Unit
+let run selected files =
+  try
+    match selected with
+    | Some text ->
+      let env = prepare ()
+      Platform.stdout_line (show_value (eval_text env text))
+    | None ->
+      if List.is_empty files then App.fail "either --eval or file paths must be provided"
+      let env = prepare ()
+      run_files env files
+  with
+  | EvalError message -> App.fail message
+
+repl : Unit ->{...AppServices; AppError} Unit
+let repl () =
+  try repl_loop (prepare ()) with
+  | EvalError message -> App.fail message
+```
+
+Notice what happens when you pass multiple files (`lishp run lib.lsp app.lsp`):
+`run_files` evaluates every file in **one shared `env`**, so functions and macros
+defined in `lib.lsp` are immediately available in `app.lsp`.
+
+## Local checkpoint
+
+Try checking what you have so far (once you wire up Chapter 8's `App.Stdin` and
+`App.Main` next):
+
+```sh
+flick run --target vm -- --help
+flick run --target vm -- run --help
+flick run --target vm -- run --eval '(_+_ 20 22)'
+```
+
+Continue to [Chapter 8: File I/O and host layers](../08-io-and-layers/) to wire
+up `read`, `print`, `load`, `std.lsp` discovery, and the cross-target `Terminal`
+layer.

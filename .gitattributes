@@ -29,9 +29,10 @@ tools/bench/ownership/extra-samples.json linguist-generated=true
 tools/perf/quantified/results/baseline.json linguist-generated=true
 # Results `just perf-sections` writes
 tools/perf/sections/results/sections.json linguist-generated=true
-# Compiler-emitted v52..v56 .iface fixtures for quantified superclass compatibility tests
+# Compiler-emitted v52..v57 .iface fixtures for quantified superclass compatibility tests
 tests/compat/quantified/iface_v52_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v53_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v54_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v55_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v56_quantified.json linguist-generated=true
+tests/compat/quantified/iface_v57_quantified.json linguist-generated=true

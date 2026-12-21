@@ -60,7 +60,12 @@ pub fn caps(t: &fc::Type) -> Caps {
 fn add_caps(t: &fc::Type, out: &mut Caps) {
     match t {
         fc::Type::Row(r) => {
-            for (_, atom) in &r.entries {
+            for (label, atom) in &r.entries {
+                // the owner element: a written qualifier but `^{}` admits it
+                if *label == fc::Elem::Owner {
+                    out.owner = true;
+                    continue;
+                }
                 match atom {
                     fc::Type::Var(v) => {
                         out.atoms.insert(Var::Named(v.as_str().into()));

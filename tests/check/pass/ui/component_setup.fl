@@ -7,6 +7,7 @@ import Atom
 import Action
 import Duration
 import Effect
+import Ui.Core exposing (Setup)
 
 counted : Float ->{Setup s} (Atom.Writable Float)^{s}
 let counted start = Atom.local (start + 1)

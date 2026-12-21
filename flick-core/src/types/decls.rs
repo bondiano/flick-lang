@@ -12,8 +12,8 @@ use super::convert::{Free, TyVar, is_type, node_ownership};
 use super::env::{Abi, Form, Fundep, ModuleNominalKind, ModuleRequirement, TypeDef};
 use super::gadt::scheme::{Variant, quantify};
 use super::kinds::Kind;
-use super::makers;
 use super::services::{OpClass, Operation};
+use super::tags;
 use super::ty::{Binder, Type};
 use crate::api_diff;
 use crate::diagnostics::{Diagnostic, codes};
@@ -41,7 +41,7 @@ impl Checker<'_> {
         self.declare_type_lets(decls);
         self.kind_signatures(decls);
         // `@stores`: foreign or native code puts functions in its values (hidden storage)
-        for name in makers::marked(decls, self.text, "stores", K::Con) {
+        for name in tags::marked(decls, self.text, "stores", K::Con) {
             if let Some(def) = self.env.type_def_mut(&name) {
                 if def.native.is_some() {
                     def.stores = true;

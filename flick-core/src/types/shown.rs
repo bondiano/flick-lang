@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use super::convert::callbacks::owner;
+use super::elem::Elem;
 use super::kinds::Kind;
 use super::lang::Lang;
 use super::regions::HOLD_NOTHING;
@@ -140,7 +141,10 @@ fn stages(t: &Type, kinds: &mut Vec<(String, Kind)>, held: &Atoms) -> Type {
                     captures,
                     value: false,
                     ..
-                } if matches!(**ty, Type::Fun { .. }) && row_atoms(captures) == later => {
+                } if matches!(**ty, Type::Fun { .. })
+                    && admits_owner(captures)
+                    && row_atoms(captures) == later =>
+                {
                     stages(ty, kinds, &later)
                 }
                 other => stages(other, kinds, &later),
@@ -194,7 +198,7 @@ pub(super) fn row_atoms(row: &Type) -> Atoms {
         Type::Var(name) => Some(BTreeSet::from([name.clone()])),
         Type::Row(r) => {
             let mut out = BTreeSet::new();
-            for (_, entry) in &r.entries {
+            for (_, entry) in r.entries.iter().filter(|(label, _)| *label != Elem::Owner) {
                 out.append(&mut row_atoms(entry)?);
             }
             if let Some(tail) = &r.tail {
@@ -205,6 +209,12 @@ pub(super) fn row_atoms(row: &Type) -> Atoms {
         Type::Union(a, b) => union(&row_atoms(a), &row_atoms(b)),
         _ => None,
     }
+}
+
+/// A bare stage admits storage only its owner may use, so only a qualifier
+/// that admits it too may be left out.
+fn admits_owner(row: &Type) -> bool {
+    matches!(row, Type::Row(r) if r.entries.iter().any(|(label, _)| *label == Elem::Owner))
 }
 
 /// What `Checker::collect_bounded_captures` finds in `t`, when kinds tell. A

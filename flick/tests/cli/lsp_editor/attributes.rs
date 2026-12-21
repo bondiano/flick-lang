@@ -71,7 +71,7 @@ fn attribute_hover_follows_open_edit_and_close() {
 
 #[test]
 fn lang_attribute_hover_works_in_opened_standard_library_source() {
-    let source = "module App.Main exposing (same)\nimport Action exposing (Action)\nsame : Action Unit -> Action Unit\nlet same value = value\n";
+    let source = "module App.Main exposing (same)\nimport Generic exposing (Sum)\nsame : Sum Int String -> Sum Int String\nlet same value = value\n";
     let dir = project(
         "lsp_lang_attribute_hover",
         &[("flick.toml", LIB), ("src/App/Main.fl", source)],
@@ -87,14 +87,14 @@ fn lang_attribute_hover_works_in_opened_standard_library_source() {
     let definition = lsp.request(
         "textDocument/definition",
         &json!({
-            "textDocument": { "uri": uri(&main) }, "position": at(source, "Action Unit")
+            "textDocument": { "uri": uri(&main) }, "position": at(source, "Sum Int")
         }),
     );
     let builtin_uri = definition["result"]["uri"]
         .as_str()
         .expect("builtin source URI");
     let file = Path::new(builtin_uri.strip_prefix("file://").expect("file URI"));
-    let text = fs::read_to_string(file).expect("Action source");
+    let text = fs::read_to_string(file).expect("Generic source");
     lsp.notify(
         "textDocument/didOpen",
         &json!({ "textDocument": {
@@ -103,19 +103,23 @@ fn lang_attribute_hover_works_in_opened_standard_library_source() {
     );
     assert!(lsp.diagnostics(builtin_uri).is_empty());
     for (attribute, word, expected) in [
-        ("@lang action\n", "@lang", "built-in modules only"),
-        ("@lang action\n", "action", "Action.Action"),
+        ("@lang generic\n", "@lang", "built-in modules only"),
+        ("@lang generic\n", "generic", "Generic.Generic"),
         (
-            "@lang action_queue",
-            "action_queue",
-            "`capacity` of them waiting",
+            "@lang generic_sum",
+            "generic_sum",
+            "One of two constructors",
         ),
         (
-            "@lang action_concurrent",
-            "action_concurrent",
-            "`limit` tasks at once",
+            "@lang generic_con",
+            "generic_con",
+            "A constructor, by its name",
         ),
-        ("@maker", "@maker", "atom, action or view"),
+        (
+            "@lang generic_field",
+            "generic_field",
+            "A field, by its label",
+        ),
     ] {
         let start = text.find(attribute).expect("attribute") + attribute.find(word).expect("word");
         assert_hover_at(&mut lsp, file, &text, start, word, expected);

@@ -8,6 +8,23 @@ break programs.
 
 ### Language and libraries
 
+- **Storage only its owner may use.** A function or `task` that captures a
+  value whose type is not `Send` (a `Ref`, a `Local`, a mutable record, a
+  value of a type variable) holds storage that only its owner may use. Only
+  the written qualifier `^{}` rules it out; a bare function type and every
+  other written qualifier admit it. So a closure that keeps a cell no longer
+  fits `(Unit -> Int)^{}` (`FLICK-G001`), code under `^{}` is `Send` and
+  `Share` when what it captures is, and code typed `^{s}` or `^c` is never
+  `Send`. No function is `DeepImmutable`. Interfaces move to version 57.
+- **Standard library.** `EqHash.with`, the `Schema` builders `unsafe_case`,
+  `suspend`, `recursive`, `unsafe_literals` and `unsafe_refined`, and the
+  `Route` builders `path`, `words` and `nested` take their functions under
+  `^{}`. `EqHash` is `Share`; `HashMap`, `HashSet`, `TxHashMap`, `TxHashSet`,
+  `PureCodec`, `Codec` and `FieldCodec` are `Share` when their parameters
+  are (`HashMap` and `HashSet` also `Send`, the codecs only under `^{}`);
+  `Schema`, `Url` and `Form` are `Share`; `EqHash.Canonical`,
+  `Sql.Pg` and `Sql.Sqlite` are `DeepImmutable`. `Cache` claims nothing yet
+  (#2363).
 - **Budgeted arenas.** `Arena.make_in` reserves a byte budget from an
   explicit `Arena.allocator` of a location (`Arena.managed_memory`,
   `Arena.linear_memory`, `Arena.internal_ram` or `Arena.external_ram`).
@@ -104,6 +121,30 @@ break programs.
   before keeping it, and send only the listed kinds. A damaged answer is a
   miss, a server that does not answer within five seconds is not asked again
   in that run, and without the policy, or with `--offline`, nothing is sent.
+- **Browser source pane and watches.** **Source** in the browser REPL opens
+  a pane holding one module, `Scratch`: a save that checks becomes the next
+  accepted revision, phrases use it after `import Scratch`, and a save that
+  does not check leaves the accepted revision as it was. A re-save that
+  breaks committed phrases is refused with the terminal's hot-reload report
+  until **Save anyway** reloads the session, replaying its declarations and
+  losing `let!` bindings. `:watch`, `:watches` and `:unwatch` pin
+  expressions over it, computed in a fresh VM after every accepted save,
+  with the terminal's line format and purity rules.
+- **Watches in a shared browser session.** The host of a shared REPL
+  session calculates its watches once and sends guests the whole list after
+  every change, as the terminal's `watch/changed` does; a guest that joins
+  late or reconnects gets it on joining. A guest's **Source** shows the
+  host's watches read-only, its `:watch` and `:unwatch` run on the host, and
+  leaving restores the guest's own pane and watches.
+
+### Breaking
+
+- **Browser share links and autosave.** A share link and the autosaved
+  session now carry the source pane's text and watches; neither has a
+  version. Links made before this change no longer open, and a session
+  autosaved before it is not restored. A link or reload brings the pane back
+  unsaved: nothing in it runs until **Save**, and phrases from the first one
+  that uses `Scratch` wait for **Run**.
 
 ## 0.4.0 — 2026-12-19
 

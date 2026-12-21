@@ -79,6 +79,14 @@ fn match_type_inner(
         // a type-level call that waits may still reduce to what the head
         // names; a call is never taken apart to choose its arguments
         (_, Type::Index(_)) if waits(target) => Match::Unknown,
+        // a qualifier not inferred yet may still close to one a bare head
+        // admits: storage only its owner may use, or nothing
+        (
+            Type::App { .. } | Type::Con { .. } | Type::Fun { .. },
+            Type::Captured { ty, captures, .. },
+        ) if may_close_bare(captures) => {
+            match_type_inner(bound_vars, pattern, ty, subst).and(|| Match::Unknown)
+        }
         (Type::Index(p), Type::Index(t)) => match (&**p, &**t) {
             (Index::List(ps), Index::List(ts)) if ps.len() == ts.len() => {
                 ps.iter().zip(ts).fold(Match::Yes, |m, (a, b)| {
@@ -161,6 +169,19 @@ fn same_but_live(bound: &Type, target: &Type) -> bool {
     let b = strip_pure_fun_caps(&strip_live(bound)).with_canonical_pure_arrows();
     let t = strip_pure_fun_caps(&strip_live(target)).with_canonical_pure_arrows();
     b == t
+}
+
+/// Whether a capture row is still open with nothing but storage only its
+/// owner may use known in it.
+fn may_close_bare(captures: &Type) -> bool {
+    match captures {
+        Type::Meta(_) => true,
+        Type::Row(row) => {
+            matches!(row.tail.as_deref(), Some(Type::Meta(_)))
+                && (row.entries.iter()).all(|(label, _)| *label == Elem::Owner)
+        }
+        _ => false,
+    }
 }
 
 fn is_pure_fun(ty: &Type) -> bool {

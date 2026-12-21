@@ -236,7 +236,7 @@ fn a_lone_tail_effect_needs_no_generator() {
 fn exported_workers_take_full_applications_across_modules() {
     let workers = workers(&[("Ui", "div", 2), ("App", "add", 2)]);
     let js = release_with(
-        "module App exposing (add, view)\n\nimport Ui\n\n\
+        "module App exposing (add, view)\n\nimport Ui exposing (Ui)\n\n\
          add : Float -> Float -> Float\nlet add a b = a + b\n\n\
          view : Unit -> Ui\nlet view () = Ui.div { class_name = \"x\" } []\n",
         &workers,

@@ -153,7 +153,12 @@ fn collect_elem_module(elem: &Elem, out: &mut BTreeSet<String>) {
             }
         }
         Elem::Provided(inner) => collect_elem_module(inner, out),
-        Elem::Capture(_) | Elem::Error(_) | Elem::Service(_) | Elem::Live | Elem::ProvidedAny => {}
+        Elem::Capture(_)
+        | Elem::Error(_)
+        | Elem::Service(_)
+        | Elem::Live
+        | Elem::Owner
+        | Elem::ProvidedAny => {}
     }
 }
 

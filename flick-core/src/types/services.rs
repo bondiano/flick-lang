@@ -90,7 +90,13 @@ pub fn returns_any(ty: &Type) -> bool {
 
 /// `ty` with the service `label` needed at every runtime arrow of its stages;
 /// an arrow stays direct if `never_suspends` holds of the service.
-fn require(ty: Type, label: &str, service: &Type, never_suspends: bool) -> Type {
+fn require(
+    ty: Type,
+    label: &str,
+    service: &Type,
+    never_suspends: bool,
+    sync: &[super::lang::Sync],
+) -> Type {
     match ty {
         Type::Captured {
             ty,
@@ -98,13 +104,13 @@ fn require(ty: Type, label: &str, service: &Type, never_suspends: bool) -> Type 
             value,
             elided,
         } => Type::Captured {
-            ty: Box::new(require(*ty, label, service, never_suspends)),
+            ty: Box::new(require(*ty, label, service, never_suspends, sync)),
             captures,
             value,
             elided,
         },
         Type::Bounded { ty, captures } => Type::Bounded {
-            ty: Box::new(require(*ty, label, service, never_suspends)),
+            ty: Box::new(require(*ty, label, service, never_suspends, sync)),
             captures,
         },
         Type::Forall {
@@ -114,7 +120,7 @@ fn require(ty: Type, label: &str, service: &Type, never_suspends: bool) -> Type 
         } => Type::Forall {
             vars,
             constraints,
-            body: Box::new(require(*body, label, service, never_suspends)),
+            body: Box::new(require(*body, label, service, never_suspends, sync)),
         },
         Type::Fun {
             param_name,
@@ -130,11 +136,11 @@ fn require(ty: Type, label: &str, service: &Type, never_suspends: bool) -> Type 
                     tail: Some(Box::new(e.services)),
                     ..Row::default()
                 });
-                e.sync = super::ty::sync_rows(&e.services, &e.errors);
+                e.sync = super::ty::sync_rows_with(&e.services, &e.errors, sync);
                 e.direct = e.direct && e.sync && never_suspends;
                 e
             }),
-            result: Box::new(require(*result, label, service, never_suspends)),
+            result: Box::new(require(*result, label, service, never_suspends, sync)),
         },
         other => other,
     }
@@ -173,7 +179,13 @@ impl Checker<'_> {
         );
         let ty = self.instantiate(&body.substitute(&subst), span);
         let never_suspends = self.never_suspends(module, name);
-        require(ty, &format!("{module}.{name}"), &service, never_suspends)
+        require(
+            ty,
+            &format!("{module}.{name}"),
+            &service,
+            never_suspends,
+            &self.sync_services,
+        )
     }
 
     /// A service named as a value, `S` or `M.S`, as `Layer.succeed` takes it.

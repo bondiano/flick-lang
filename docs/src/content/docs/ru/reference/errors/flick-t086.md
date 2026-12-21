@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T086"
-source_hash: "0e65b71afa967e08"
+source_hash: "08b0fd8ccfe80b0e"
 ---
 
 # Функция строк блока, записанная вокруг них
@@ -10,6 +10,7 @@ source_hash: "0e65b71afa967e08"
 одному, вокруг них говорит то же самое.
 
 ```flick keep
+# import Ui exposing (Ui)
 view : Ui
 let view = ui {
   fragment
@@ -21,6 +22,7 @@ let view = ui {
 это
 
 ```flick
+# import Ui exposing (Ui)
 view : Ui
 let view = ui {
   heading (text "count")

@@ -88,10 +88,10 @@ mod let_lazy;
 mod lint_tests;
 mod lints;
 mod local_storage;
-mod makers;
 mod module_contract;
 mod module_signature;
 mod mutation;
+mod open_blocks;
 mod optional_paths;
 mod options;
 mod ownership;
@@ -140,12 +140,12 @@ mod stub;
 mod sugar_lints;
 mod suspended;
 pub mod symbol_case;
+mod tags;
 mod toplevel;
 mod ts_forms;
 mod ty;
 mod type_let;
 mod typing;
-mod ui;
 mod unify;
 mod variance;
 mod watched;
@@ -463,6 +463,7 @@ fn checker_in<'a>(
         cells: HashMap::new(),
         labels: Vec::new(),
         owners: Vec::new(),
+        sync_services: Vec::new(),
         root: None,
         calls: Vec::new(),
         field_path: Vec::new(),

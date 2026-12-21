@@ -18,11 +18,13 @@ mod compare;
 mod data;
 mod defer;
 mod hidden_rows;
+mod hold_report;
 pub use defer::{DeferBarrier, DeferOwner};
 pub use hidden_rows::{is_elided_row, strip_elided};
 mod live;
 mod live_rows;
 mod outlives;
+mod owner;
 mod provided;
 mod provided_diag;
 mod qualifiers;
@@ -34,6 +36,8 @@ mod unfold;
 pub(in crate::types) use live::{add_live, merge as merge_live};
 pub use live::{has_live, strip_live};
 pub use outlives::Outlives;
+pub use owner::{admit_owner, owner_entry};
+use owner::{is_owner_atom, push_owner};
 pub use provided::Provide;
 pub use reader::Reader;
 pub(in crate::types) use unfold::{AliasKey, Unfold, leave_alias};
@@ -134,6 +138,10 @@ pub struct State {
     /// Values that hold captures their position does not allow: reported
     /// at the end, unless the hold on them named what escapes.
     pub held: Vec<(Mismatch, Type, Type, Span)>,
+    /// Qualifiers of closures that a function type without a qualifier
+    /// took: the capture rows they hold count as storage only its owner may
+    /// use, which such a type admits.
+    pub bare_closures: Vec<Type>,
 }
 
 #[derive(Debug, Clone)]
@@ -181,6 +189,10 @@ pub enum Visible {
     /// whole value it stands for (`docs/formal/regions.md` (Inst)), while a
     /// type variable in it is no use of what it stands for.
     Regions,
+    /// Only storage that the holder's owner alone may use: what a closure
+    /// holds of regions is checked by use (`live.rs`), while holding such
+    /// storage keeps the closure with its owner.
+    Owner,
 }
 
 /// What a value holds must fit the qualifier `bound`.
@@ -286,10 +298,10 @@ impl Checker<'_> {
         } else {
             self.retain_storage(&ty, held.iter().map(|(_, ty)| ty))
         };
-        // under `live.rs` no qualifier says what a closure holds, but the
-        // reader of a lazy `for`, which that discipline does not know
+        // under `live.rs` no qualifier says what a closure holds of regions,
+        // but the reader of a lazy `for`, which that discipline does not know
         if held.is_empty() || !self.holds_reader(&held) {
-            return ty;
+            return self.close_over_owner(ty, held, expected, what, span);
         }
         if let Some(expected) = &expected
             && matches!(self.bound_head(expected), Type::Bounded { .. })
@@ -331,11 +343,11 @@ impl Checker<'_> {
                 ty: Box::new(ty.clone()),
                 captures: Box::new(row.clone()),
                 value: false,
-                elided: Elided::default(),
+                elided: Elided(true),
             };
             (row, qualified)
         };
-        let written = expected.is_some() && !matches!(self.store.resolve(&bound), Type::Meta(_));
+        let written = expected.is_some() && !self.is_open_bound(&bound);
         let visible = if expected
             .as_ref()
             .is_none_or(|e| self.whnf_captured(e).1.is_some())
@@ -496,7 +508,7 @@ pub(super) fn union_captures(left: Type, right: Type) -> Type {
 /// Whether types differ only in what they capture: the hold, not the type,
 /// says what escapes.
 fn capture_mismatch(mismatch: &Mismatch) -> bool {
-    matches!(mismatch.reason(), Mismatch::Label { label, .. } if matches!(label, Elem::Capture(_)))
+    matches!(mismatch.reason(), Mismatch::Label { label, .. } if matches!(label, Elem::Capture(_) | Elem::Owner))
 }
 
 fn push_atom(out: &mut Norm, t: &Type) {

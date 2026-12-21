@@ -21,7 +21,10 @@ pub(in crate::check) fn names(vars: &[(Name, Kind)], insts: &[Inst]) -> HashMap<
 /// `C[ᾱ := τ̄, c̄ := C̄, ē := ρ̄]`: an atom or tail that becomes a type or
 /// a row of errors is what that type or row names.
 pub(in crate::check) fn substitute_caps(c: &Caps, map: &HashMap<Name, Inst>) -> Caps {
-    let mut out = Caps::default();
+    let mut out = Caps {
+        owner: c.owner,
+        ..Caps::default()
+    };
     let all = c.atoms.iter().map(|v| (v, true));
     for (v, atom) in all.chain(c.vars.iter().map(|v| (v, false))) {
         let inst = match v {

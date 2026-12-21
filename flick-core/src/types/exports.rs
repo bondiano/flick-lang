@@ -110,6 +110,10 @@ impl Checker<'_> {
         if !cells.is_empty() {
             interface.tags.insert(iface::CELL.to_owned(), cells);
         }
+        self.fill_type_tags(interface);
+    }
+
+    fn fill_type_tags(&self, interface: &mut Interface) {
         // the labelled types an importer may name, each with its kind
         let exported = |name: &str| {
             (interface.exports.iter()).any(|e| {
@@ -144,6 +148,36 @@ impl Checker<'_> {
             .collect();
         if !owners.is_empty() {
             interface.tags.insert(iface::OWNER.to_owned(), owners);
+        }
+        let (sync, sync_readers) = self.exported_sync(interface);
+        if !sync.is_empty() {
+            interface.tags.insert(iface::SYNC.to_owned(), sync);
+        }
+        if !sync_readers.is_empty() {
+            interface
+                .tags
+                .insert(iface::SYNC_READER.to_owned(), sync_readers);
+        }
+        let mut derived_types: Vec<(String, Vec<String>)> = self
+            .derived
+            .iter()
+            .filter(|d| {
+                exported(&d.class)
+                    && !matches!(
+                        self.env
+                            .type_def(&self.env.module, &d.class)
+                            .map(|t| &t.form),
+                        Some(Form::Class { .. })
+                    )
+            })
+            .map(|d| (d.class.clone(), Vec::new()))
+            .collect();
+        sort_dyn(&mut derived_types, &mut |a, b| a.cmp(b));
+        derived_types.dedup();
+        if !derived_types.is_empty() {
+            interface
+                .tags
+                .insert(iface::DERIVE.to_owned(), derived_types);
         }
     }
 
@@ -348,10 +382,8 @@ impl Checker<'_> {
         }
     }
 
-    /// The companions of each exported type of this module, `T$schema`,
-    /// `T$parse`, `T$value`, `T$json`, `T$table`, `T$url`, and those a plugin
-    /// declares beside an exported type or value, as `f$server` of a
-    /// `server fn`.
+    /// Companions of exported types and values (`T$member`, `f$member`):
+    /// generated top-level companions and compiler-synthesized enum companions.
     fn export_companions(&self, interface: &mut Interface) {
         let own = |namespace: Namespace| -> Vec<String> {
             (interface.exports.iter())
@@ -361,14 +393,13 @@ impl Checker<'_> {
         };
         let types = own(Namespace::Type);
         let values = own(Namespace::Value);
-        // only generated code declares a top-level `T$member`
         let mut declared: Vec<&Entity> = (self.env.own_values())
             .map(|(e, _)| e)
             .filter(|e| {
                 e.namespace == Namespace::Value
-                    && self.top.declares(&e.name)
                     && (e.name.split_once('$')).is_some_and(|(owner, _)| {
-                        types.contains(&owner.to_owned()) || values.contains(&owner.to_owned())
+                        types.iter().any(|t| t == owner)
+                            || (self.top.declares(&e.name) && values.iter().any(|v| v == owner))
                     })
                     && !interface.exports.iter().any(|x| x.entity == **e)
             })
@@ -386,28 +417,6 @@ impl Checker<'_> {
                 #[cfg(not(target_arch = "wasm32"))]
                 via: Vec::new(),
             });
-        }
-        for ty in types {
-            for member in ["schema", "parse", "value", "all", "json", "table", "url"] {
-                let entity = self
-                    .env
-                    .entity(Namespace::Value, &super::companion_name(&ty, member));
-                if self.env.value(&entity).is_some()
-                    && !interface.exports.iter().any(|e| e.entity == entity)
-                {
-                    interface.exports.push(Export {
-                        entity,
-                        decl: Decl::Let,
-                        parent: None,
-                        scheme: None,
-                        definition: None,
-                        blocked: None,
-                        at: None,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        via: Vec::new(),
-                    });
-                }
-            }
         }
     }
 

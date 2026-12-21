@@ -39,34 +39,53 @@ theorem Fits.noIns {σ : Atom → Ty} {e : Tm} (hn : e.NoIns) (hr : ∀ p, σ (.
   ⟨fun p _ => hr p, fun hi => (hn hi).elim, fun hi => (hn hi).elim, fun hi => (hn hi).elim⟩
 
 theorem ident_noNames : NoNames Ty.ident := by
-  intro b N c h; cases b <;> simp [Ty.ident, Ty.asRow_tvar, Ty.asRow_rg] at h
+  intro b N c h; cases b <;> simp [Atom.substRow, Ty.ident, Ty.asRow_tvar, Ty.asRow_rg] at h
 
 /-- Shifting brings no name into a row. -/
 theorem NoNames.up {σ : Atom → Ty} (h : NoNames σ) (k : Nat) : NoNames fun b => (σ b).up k := by
   intro b N c hb
-  simp only [Ty.up_def, Ty.asRow_substT, Row.substT] at hb
-  rcases hb with ⟨c₀, hb, -⟩ | ⟨a, _, _, _, ha⟩
-  · exact h b N c₀ hb
-  · cases a <;> simp [shiftV, Ty.asRow_tvar, Ty.asRow_rg] at ha
+  have key : ∀ t : Ty, (t.up k).asRow (.nm N c) → ∃ c₀, t.asRow (.nm N c₀) := by
+    intro t ht
+    simp only [Ty.up_def, Ty.asRow_substT, Row.substT] at ht
+    rcases ht with ⟨c₀, ht, -⟩ | ⟨a, _, _, _, ha⟩
+    · exact ⟨c₀, ht⟩
+    · cases a <;> simp [Atom.substRow, shiftV, Ty.asRow_tvar, Ty.asRow_rg] at ha
+  cases b with
+  | v n => simp only [Atom.substRow] at hb; obtain ⟨c₀, h₀⟩ := key _ hb; exact h (.v n) N c₀ h₀
+  | r p => simp only [Atom.substRow] at hb; obtain ⟨c₀, h₀⟩ := key _ hb; exact h (.r p) N c₀ h₀
+  | o => simp [Atom.substRow] at hb
 
 theorem NoNames.lift {σ : Atom → Ty} (h : NoNames σ) (k : Nat) : NoNames (liftT k σ) := by
   intro b N c hb
   cases b with
   | v i =>
     by_cases hik : i < k
-    · simp [liftT, hik, Ty.asRow_tvar] at hb
-    · simp only [liftT, hik, ite_false] at hb; exact h.up k _ N c hb
-  | r q => exact h.up k _ N c hb
+    · simp [Atom.substRow, liftT, hik, Ty.asRow_tvar] at hb
+    · simp only [Atom.substRow, liftT, hik, ite_false] at hb; exact h.up k (.v (i - k)) N c hb
+  | r q => exact h.up k (.r q) N c hb
+  | o => simp [Atom.substRow] at hb
 
 theorem shift_lift (k : Nat) (σ : Atom → Ty) (a : Atom) :
-    (shiftV k a).substT (liftT k σ) = (σ a).up k := by
+    (shiftV k a).substT (liftT k σ) = (a.substTy σ).up k := by
   cases a with
   | v i => have : ¬ i + k < k := by omega
-           simp [shiftV, Ty.substT, liftT, this]
-  | r p => simp [shiftV, Ty.substT, liftT]
+           simp [Atom.substTy, shiftV, Ty.substT, liftT, this]
+  | r p => simp [Atom.substTy, shiftV, Ty.substT, liftT]
+  | o => simp [Atom.substTy, shiftV]
+
+/-- Shifting then lifting `σ` puts for each atom what `σ` then shifting puts. -/
+theorem shift_lift_substTy (k : Nat) (σ : Atom → Ty) (a : Atom) :
+    a.substTy (fun b => (shiftV k b).substT (liftT k σ)) =
+      a.substTy fun b => (σ b).substT (shiftV k) := by
+  rw [Atom.substTy_comp, Atom.substTy_comp]
+  cases a
+  case o => simp [Atom.substTy]
+  all_goals simp only [Atom.substTy]; rw [shift_lift, Ty.up_def]; rfl
 
 theorem Atom.ty_up (a : Atom) (k : Nat) : a.ty.up k = (a.up k).ty := by
-  cases a <;> simp [Atom.ty, Atom.up, Ty.up_def, Ty.substT, shiftV]
+  cases a with
+  | o => exact Ty.up_oty k
+  | _ => simp [Atom.ty, Atom.up, Ty.up_def, Ty.substT, shiftV]
 
 theorem Fits.lift {σ : Atom → Ty} {e : Tm} (h : Fits σ e) (k : Nat) : Fits (liftT k σ) e := by
   refine ⟨fun p hp => by simp [liftT, h.1 p hp, Ty.up_def, Ty.substT, shiftV], fun hi b p hb => ?_,
@@ -78,24 +97,24 @@ theorem Fits.lift {σ : Atom → Ty} {e : Tm} (h : Fits σ e) (k : Nat) : Fits (
     cases b with
     | v i =>
       by_cases hik : i < k
-      · simp [liftT, hik] at hb
-      · simp only [liftT, hik, ite_false] at hb
-        exact absurd (h.2.1 hi _ p (key _ hb)) (by simp)
-    | r q => simp only [liftT] at hb; exact h.2.1 hi _ p (key _ hb)
-  · have up : ∀ b', (σ b').up k = liftT k σ b → σ b = σ b → (liftT k σ b) = a.ty := by
-      intro b' hb' _
+      · simp [Atom.substTy, liftT, hik] at hb
+      · simp only [Atom.substTy, liftT, hik, ite_false] at hb
+        exact absurd (h.2.1 hi (.v (i - k)) p (key _ hb)) (by simp)
+    | r q => simp only [Atom.substTy, liftT] at hb; exact h.2.1 hi (.r q) p (key _ hb)
+    | o => simp [Atom.substTy] at hb
+  · have up : ∀ b' : Atom, (b'.substTy σ).up k = b.substTy (liftT k σ) → b.substTy (liftT k σ) = a.ty := by
+      intro b' hb'
       rw [← hb'] at hb ⊢
       obtain ⟨a', ha', rfl⟩ := (Ty.reach_up _ k _).mp hb
       rw [h.2.2.1 hi b' a' ha', Atom.ty_up]
     cases b with
     | v i =>
       by_cases hik : i < k
-      · simp only [liftT, hik, ite_true] at hb ⊢
+      · simp only [Atom.substTy, liftT, hik, ite_true] at hb ⊢
         simp [Ty.reach] at hb; subst hb; rfl
-      · simp only [liftT, hik, ite_false] at hb ⊢
-        have := up (.v (i - k)) (by simp [liftT, hik]) rfl
-        simpa [liftT, hik] using this
-    | r q => exact up (.r q) (by simp [liftT]) rfl
+      · exact up (.v (i - k)) (by simp [Atom.substTy, liftT, hik])
+    | r q => exact up (.r q) (by simp [Atom.substTy, liftT])
+    | o => simp only [Atom.substTy, Ty.reach_oty] at hb ⊢; subst hb; rfl
 
 theorem Ty.up_avoid_v0 (t : Ty) : ¬ (t.up 1).reach (.v 0) := by
   intro h
@@ -118,11 +137,11 @@ theorem shift_comm' (Γ : List Scheme) (k : Nat) (σ : Atom → Ty) :
 
 theorem Facts.up_comm (Θ : Facts) (k : Nat) (σ : Atom → Ty) :
     (Θ.substT (shiftV k)).substT (liftT k σ) = (Θ.substT σ).substT (shiftV k) := by
-  rw [Facts.substT_comp, Facts.substT_comp]; congr 1; funext a; rw [shift_lift, Ty.up_def]
+  rw [Facts.substT_comp, Facts.substT_comp]; exact Facts.substT_congr' (shift_lift_substTy k σ) _
 
 theorem Row.up_comm (r : Row) (k : Nat) (σ : Atom → Ty) :
     (r.substT (shiftV k)).substT (liftT k σ) = (r.substT σ).substT (shiftV k) := by
-  rw [Row.substT_comp, Row.substT_comp]; congr 1; funext a; rw [shift_lift, Ty.up_def]
+  rw [Row.substT_comp, Row.substT_comp]; exact Row.substT_congr' (shift_lift_substTy k σ) _
 
 theorem Stage.up_comm (φ : Stage) (k : Nat) (σ : Atom → Ty) :
     (φ.substT (shiftV k)).substT (liftT k σ) = (φ.substT σ).substT (shiftV k) := by
@@ -133,7 +152,7 @@ theorem Const.ty_substT (c : Const) (ι : CArg) (σ : Atom → Ty) :
   cases c
   case scopeRun | useLease =>
     have hC : (ι.C.substT (shiftV 1)).substT (liftT 1 σ) = (ι.C.substT σ).substT (shiftV 1) := by
-      rw [Caps.substT_comp, Caps.substT_comp]; congr 1; funext a; rw [shift_lift, Ty.up_def]
+      rw [Caps.substT_comp, Caps.substT_comp]; exact Caps.substT_congr' (shift_lift_substTy 1 σ) _
     simp [Const.ty, Ty.substT, Ty.isStage, CArg.substT, Ty.up_comm, hC, liftT, Ty.reach_caps,
       Ty.lease]
   case addFin | spawn | open_ | op | leaseGet =>
@@ -195,8 +214,10 @@ theorem Typ.aref_substT {Ψ : List Ty} {Θ : Facts} {Γ : List Scheme} {K : Name
     rw [← Ty.up_comm, Ty.substT_comp]
   have eP : ∀ θ, ((φ.substT σ).substT (shiftV k)).substT θ =
       (φ.substT (shiftV k)).substT fun a => (liftT k σ a).substT θ := fun θ => by
-    simp only [Stage.substT_comp]; congr 1; funext a
-    rw [← Ty.substT_comp, shift_lift, Ty.up_def]
+    simp only [Stage.substT_comp]; apply Stage.substT_congr'; intro a
+    cases a
+    case o => simp [Atom.substTy]
+    all_goals simp only [Atom.substTy]; rw [← Ty.substT_comp, shift_lift, Ty.up_def]; rfl
   refine .aref (Δ := fun θ => Δ fun a => (liftT k σ a).substT θ) hK (Ty.hd_substT σ hU) hn
     (by simpa using hfr) (by simpa using hlc)
     (fun θ hθ hu => by have := hpA _ (fits θ hθ) (unif θ hu); rwa [ets] at this)

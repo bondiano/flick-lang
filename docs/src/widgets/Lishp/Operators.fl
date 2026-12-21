@@ -1,0 +1,77 @@
+/// Primitive binary operators and comparison predicates of Lishp.
+module Lishp.Operators exposing (binary_op, apply_pred)
+
+import BigInt
+import Lishp.Value exposing (..)
+
+op_error : Op -> Value -> Value -> Result EvalError Value
+let op_error op left right =
+  Err
+    (EvalError
+      "invalid binary operator \{op_name op}: cannot apply to types (\{type_name left}, \{type_name right}) for values (\{repr left}, \{repr right})")
+
+pred_error : Pred -> Value -> Value -> Result EvalError Value
+let pred_error pred left right =
+  Err
+    (EvalError
+      "invalid binary predicate \{pred_name pred}: cannot apply to types (\{type_name left}, \{type_name right})")
+
+divide_floats : Float -> Float -> Result EvalError Value
+let divide_floats x y = if y == 0.0 then Err (EvalError "division by zero") else Ok (VFloat (x / y))
+
+divide_values : Value -> Value -> Result EvalError Value
+let divide_values left right =
+  match (left, right) with
+  | (VInt x, VInt y) ->
+    if y == 0n then
+      Err (EvalError "division by zero")
+    else if x % y == 0n then
+      Ok (VInt (x / y))
+    else
+      Ok (VFloat (BigInt.to_number x / BigInt.to_number y))
+  | (VFloat x, VFloat y) -> divide_floats x y
+  | (VInt x, VFloat y) -> divide_floats (BigInt.to_number x) y
+  | (VFloat x, VInt y) -> divide_floats x (BigInt.to_number y)
+  | _ -> op_error ODiv left right
+
+modulo_values : Value -> Value -> Result EvalError Value
+let modulo_values left right =
+  match (left, right) with
+  | (VInt x, VInt y) -> if y == 0n then Err (EvalError "division by zero") else Ok (VInt (x % y))
+  | _ -> op_error OMod left right
+
+arith_values : Op -> Value -> Value -> Result EvalError Value
+let arith_values op left right =
+  match (op, left, right) with
+  | (OAdd, VInt x, VInt y) -> Ok (VInt (x + y))
+  | (OAdd, VFloat x, VFloat y) -> Ok (VFloat (x + y))
+  | (OSub, VInt x, VInt y) -> Ok (VInt (x - y))
+  | (OSub, VFloat x, VFloat y) -> Ok (VFloat (x - y))
+  | (OMul, VInt x, VInt y) -> Ok (VInt (x * y))
+  | (OMul, VFloat x, VFloat y) -> Ok (VFloat (x * y))
+  | _ -> op_error op left right
+
+/// Applies `_+_`, `_-_`, `_*_`, `_/_`, `_%_` or `_++_`.
+binary_op : Op -> Value -> Value -> Result EvalError Value
+let binary_op op left right =
+  match op with
+  | OAdd | OSub | OMul -> arith_values op left right
+  | ODiv -> divide_values left right
+  | OMod -> modulo_values left right
+  | OConcat -> Ok (VString "\{repr left}\{repr right}")
+
+order_values : Pred -> Value -> Value -> Result EvalError Value
+let order_values pred left right =
+  match (pred, left, right) with
+  | (PLt, VInt x, VInt y) -> Ok (VBool (x < y))
+  | (PLt, VFloat x, VFloat y) -> Ok (VBool (x < y))
+  | (PGt, VInt x, VInt y) -> Ok (VBool (x > y))
+  | (PGt, VFloat x, VFloat y) -> Ok (VBool (x > y))
+  | _ -> pred_error pred left right
+
+/// Applies `_=_`, `_<_` or `_>_`.
+apply_pred : Pred -> Value -> Value -> Result EvalError Value
+let apply_pred pred left right =
+  match pred with
+  | PEq -> Ok (VBool (eq_value left right))
+  | PLt | PGt -> order_values pred left right

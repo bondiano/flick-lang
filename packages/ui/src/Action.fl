@@ -12,7 +12,6 @@ import Host
 import Ui
 
 @label component
-@lang action
 /// A handler of events with a snapshot `s`.
 type alias Action s = Ui.Handler s
 
@@ -33,7 +32,6 @@ latest :
 foreign pure latest from "flick:ui/react" "actionLatest"
   retention call
 
-@lang action_queue
 @maker
 /// Runs events one by one, `capacity` of them waiting at most; an event
 /// that finds the queue full is rejected and reported to the supervisor.
@@ -44,7 +42,6 @@ queue :
 foreign pure queue from "flick:ui/react" "actionQueue"
   retention call
 
-@lang action_concurrent
 @maker
 /// Runs at most `limit` tasks at once; an event beyond that is rejected
 /// and reported to the supervisor.

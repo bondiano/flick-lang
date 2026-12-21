@@ -167,12 +167,13 @@ theorem Typ.substT {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
         cases i with
         | zero => exact hC hb
         | succ i =>
-          simp only [liftT, show ¬ i + 1 < 1 by omega, ite_false] at hv
+          simp only [Atom.substTy, liftT, show ¬ i + 1 < 1 by omega, ite_false] at hv
           exact Ty.up_avoid_v0 _ hv
-      | r q => simp only [liftT] at hv; exact Ty.up_avoid_v0 _ hv
+      | r q => simp only [Atom.substTy, liftT] at hv; exact Ty.up_avoid_v0 _ hv
+      | o => simp [Atom.substTy] at hv
     · have := Stage.le_substT (liftT 1 σ) hφ'
       have hd := Row.disch_substT (a := .v 0) (a' := .v 0) (r := r.substT (shiftV 1))
-        (σ := liftT 1 σ) (fun x hx => by simpa [liftT, Ty.reach] using hx)
+        (σ := liftT 1 σ) (fun x hx => by simpa [Atom.substTy, liftT, Ty.reach] using hx)
       rw [Row.up_comm] at hd
       simp only [Stage.substT, Row.union_substT, Row.scope_substT, Row.up_comm] at this
       refine Stage.le_rt_sub (r := Row.union (Row.scope (.tvar 0)) (Row.union
@@ -198,11 +199,12 @@ theorem Typ.substT {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
       rintro x (hx | hx | hx)
       · exact .inl hx
       · exact .inr (.inl hx)
-      · exact .inr (.inr (Row.disch_substT (fun y hy => by rw [hp] at hy; exact hy) x hx))
+      · exact .inr (.inr (Row.disch_substT (fun y hy => by
+          simp only [Atom.substTy] at hy; rw [hp] at hy; exact hy) x hx))
     · obtain ⟨b, hb, h'⟩ := (Ty.reach_substT σ _ _).mp h
       rwa [hav b _ h'] at hb
     · intro h
-      obtain ⟨b, hb, h'⟩ := (Row.substT_reach σ _ (.r _)).mp h
+      obtain ⟨b, hb, h', -⟩ := (Row.substT_reach σ _ (.r _)).mp h
       rw [hav b _ h'] at hb; exact hε hb
   | cap =>
     intro σ hσ
@@ -295,7 +297,7 @@ theorem Typ.substT {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
         simpa [htl', Stage.use, Stage.substT, Row.union_substT, Row.ofCaps_substT,
           Ty.reach_caps, Ty.substT, hp, hb, Row.substT_asRow] using h₄
     · obtain ⟨C', hl₁, hl₂⟩ := hl h
-      exact ⟨C'.substT σ, by simp [hl₁, Ty.substT, Ty.isStage, hb], ⟨_, hl₂, by simp [hp]⟩⟩
+      exact ⟨C'.substT σ, by simp [hl₁, Ty.substT, Ty.isStage, hb], ⟨_, hl₂, by simp [Atom.substTy, hp]⟩⟩
   | hkeep hus hℓ _ _ hφ₀ hc hle hφ hT ih₁ ih₂ =>
     intro σ hσ
     have hp : σ (.r _) = .rg _ := hσ.1 _ (.inr (.inl rfl))
@@ -338,7 +340,7 @@ theorem Typ.substT {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
     simp only [Flick.J.substT, Stage.use_substT] at h₁ h₂
     simp only [Stage.substT_rt, Row.substT_asRow, Ty.reach_caps, Ty.substT, hp] at h₁ h₂
     exact .hres (by simp [hℓ, Ty.substT, Ty.isStage] <;> rfl) h₁ hA rfl h₂ (by rw [List.getElem?_map, hl]; rfl)
-      (by exact ⟨.r _, hcp, by rw [hp]; rfl⟩) (by simpa_substT Stage.le_substT σ hφ) (hT.substT σ)
+      (by exact ⟨.r _, hcp, by simp only [Atom.substTy]; rw [hp]; rfl⟩) (by simpa_substT Stage.le_substT σ hφ) (hT.substT σ)
   | hdone _ ih =>
     intro σ hσ
     have hp : σ (.r _) = .rg _ := hσ.1 _ (.inr (.inl rfl))
@@ -355,6 +357,6 @@ theorem Typ.substT {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
   | kont hl hC hT =>
     intro σ hσ
     have hp : σ (.r _) = .rg _ := hσ.1 _ rfl
-    exact .kont (by simp [hl, Ty.substT]) ⟨_, hC, by simp [hp]⟩ (hT.substT σ)
+    exact .kont (by simp [hl, Ty.substT]) ⟨_, hC, by simp [Atom.substTy, hp]⟩ (hT.substT σ)
 
 end Flick

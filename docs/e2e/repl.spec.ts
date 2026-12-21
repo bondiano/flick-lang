@@ -166,6 +166,127 @@ test("the REPL :bc inspector and :doc Markdown view render rich interactive outp
   await expect(bcCell.locator(".fr-bc-fn").first()).toBeVisible();
 });
 
+test("the source pane keeps watches on the latest accepted revision through edits, rejections and save bursts", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+
+  const source = page.locator("#fr-source-cm .cm-content");
+  const revision = page.locator("#fr-source-revision");
+  const watches = page.locator("#fr-watch-list .fr-watch");
+  const save = async (body: string, how: "button" | "key" = "button"): Promise<void> => {
+    await source.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText(`module Scratch exposing (..)\n\nprice : Int -> Int\n${body}\n`);
+    if (how === "key") await page.keyboard.press("ControlOrMeta+s");
+    else await page.locator("#fr-source-save-btn").click();
+  };
+
+  await page.locator("#fr-source-toggle").click();
+  await expect(source).toBeVisible({ timeout: 15_000 });
+  await save("let price n = n * 2");
+  await expect(revision).toContainText("rev 1", { timeout: 20_000 });
+
+  await submitRepl(page, "import Scratch");
+  await expect(page.locator(".fr-cell").nth(0)).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
+  await submitRepl(page, "Scratch.price 1");
+  await expect(page.locator(".fr-cell").nth(1)).toContainText("2 : Int", { timeout: 20_000 });
+  await submitRepl(page, ":watch Scratch.price 21");
+  await expect(watches.nth(0)).toHaveText("#1 Scratch.price 21 = 42 : Int (rev 1)", { timeout: 20_000 });
+  await submitRepl(page, ":watch Scratch.price 2");
+  await expect(watches.nth(1)).toHaveText("#2 Scratch.price 2 = 4 : Int (rev 1)", { timeout: 20_000 });
+
+  // a valid edit moves both watches and later phrases to revision 2
+  await save("let price n = n * 3", "key");
+  await expect(watches.nth(0)).toHaveText("#1 Scratch.price 21 = 63 : Int (rev 2)", { timeout: 20_000 });
+  await expect(watches.nth(1)).toHaveText("#2 Scratch.price 2 = 6 : Int (rev 2)");
+  await submitRepl(page, "Scratch.price 1");
+  await expect(page.locator(".fr-cell").nth(4)).toContainText("3 : Int", { timeout: 20_000 });
+
+  // a rejected edit keeps the values of revision 2 and says so
+  await save('let price n = n ++ ""');
+  await expect(page.locator("#fr-source-diagnostics")).toBeVisible({ timeout: 20_000 });
+  await expect(revision).toContainText("rev 2");
+  await expect(watches.nth(0)).toHaveText("#1 Scratch.price 21 = 63 : Int (rev 2; kept: save rejected)");
+
+  // in a burst only the last save's values stay, at the revision the pane shows
+  for (const factor of [4, 5, 6]) await save(`let price n = n * ${factor}`, "key");
+  await expect(watches.nth(0)).toHaveText(/^#1 Scratch\.price 21 = 126 : Int \(rev \d+\)$/, { timeout: 30_000 });
+  await expect(watches.nth(1)).toHaveText(/^#2 Scratch\.price 2 = 12 : Int \(rev \d+\)$/);
+  const shown = (await revision.textContent())?.match(/rev (\d+)/)?.[1];
+  await expect(watches.nth(0)).toContainText(`(rev ${shown})`);
+  await page.waitForTimeout(1_000);
+  await expect(watches.nth(0)).toContainText("= 126 : Int");
+
+  // a watch sees only the accepted source, never a session name
+  await submitRepl(page, "let local = 1");
+  await expect(page.locator(".fr-cell").last()).toContainText("Added to the session", { timeout: 20_000 });
+  await submitRepl(page, ":watch local + 1");
+  await expect(page.locator(".fr-cell").last()).toContainText("a watch sees only project code", { timeout: 20_000 });
+});
+
+test("a source save that breaks a phrase waits with its watches kept until Save anyway reloads the session", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+
+  const source = page.locator("#fr-source-cm .cm-content");
+  const revision = page.locator("#fr-source-revision");
+  const watch = page.locator("#fr-watch-list .fr-watch");
+  const save = async (text: string): Promise<void> => {
+    await source.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText(text);
+    await page.locator("#fr-source-save-btn").click();
+  };
+
+  await page.locator("#fr-source-toggle").click();
+  await expect(source).toBeVisible({ timeout: 15_000 });
+  await save("module Scratch exposing (..)\n\nprice : Int -> Int\nlet price n = n * 2\n");
+  await expect(revision).toContainText("rev 1", { timeout: 20_000 });
+  const phrases = ["import Scratch", "import Ref", "let! counter = Ref.make 0", "let quoted = Scratch.price 21 + 1"];
+  for (const [index, phrase] of phrases.entries()) {
+    await submitRepl(page, phrase);
+    await expect(page.locator(".fr-cell")).toHaveCount(index + 1, { timeout: 20_000 });
+    await expect(page.locator(".fr-cell").nth(index)).not.toHaveClass(/fr-cell-err/);
+  }
+  await submitRepl(page, ":watch Scratch.price 2");
+  await expect(watch).toHaveText("#1 Scratch.price 2 = 4 : Int (rev 1)", { timeout: 20_000 });
+
+  // a new type for `price`, which a phrase uses, cannot be swapped in place
+  const retyped = "module Scratch exposing (..)\n\nprice : Int -> String\nlet price n = Int.to_string n\n";
+  await save(retyped);
+  const report = page.locator("#fr-source-report");
+  await expect(report).toContainText("cannot hot-swap", { timeout: 20_000 });
+  await expect(report).toContainText("let quoted = Scratch.price 21 + 1");
+  await expect(revision).toContainText("rev 1");
+  await expect(watch).toHaveText(
+    "#1 Scratch.price 2 = 4 : Int (rev 1; kept: an incompatible change waits for Save anyway)",
+  );
+
+  await page.locator("#fr-source-reload-btn").click();
+  await expect(revision).toContainText("rev 2", { timeout: 30_000 });
+  await expect(report).toHaveCount(0);
+  await expect(watch).toHaveText('#1 Scratch.price 2 = "2" : String (rev 2)', { timeout: 20_000 });
+  const note = page.locator(".fr-cell").last();
+  await expect(note).toContainText("full reload to rev 2");
+  await expect(note).toContainText("lost let! bindings: counter");
+  await expect(note).toContainText("phrases that did not replay:");
+  await expect(note).toContainText("let quoted = Scratch.price 21 + 1");
+
+  // the import replayed; the lost binding says why it is gone
+  await submitRepl(page, "Scratch.price 5");
+  await expect(page.locator(".fr-cell").last()).toContainText('"5" : String', { timeout: 20_000 });
+  await submitRepl(page, "counter");
+  const lost = page.locator(".fr-cell").last();
+  await expect(lost).toContainText("binding counter was lost", { timeout: 20_000 });
+  await expect(lost).toContainText("a full reload of the source");
+});
+
 test("the WASM VM REPL evaluates List.map after a polymorphic result", async ({ page }) => {
   await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });

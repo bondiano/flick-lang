@@ -41,7 +41,7 @@ type alias PathOptions = {
 }
 
 /// Describes one route constructor and the URL it matches.
-path : c -> PathOptions -> Path
+path : c^{} -> PathOptions -> Path
 foreign pure path from "flick:rt" "routePath"
 
 /// A segment of a path after the constructor's.
@@ -53,11 +53,11 @@ foreign pure segment from "flick:rt" "routeSegment"
 
 /// A segment of a field of a type whose constructors have no fields: each
 /// word with its constructor.
-words : List (String, c) -> Segment
+words : (List (String, c))^{} -> Segment
 foreign pure words from "flick:rt" "routeWordsOf"
 
 /// The last segment, another route type's: the rest of the path.
-nested : (Unit -> Url a) -> Segment
+nested : (Unit -> Url a)^{} -> Segment
 foreign pure nested from "flick:rt" "routeNestedOf"
 
 /// A query parameter: its label, its schema, and whether it may be missing.

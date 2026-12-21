@@ -66,17 +66,36 @@ affine type Owned a
 linear type Once f
 @lang redacted
 type Redacted a
+// A description of a type, built once and never updated: it keeps its
+// constructors, constants of it and functions that capture nothing
+// (`Schema.suspend` takes `^{}`), never other values of the type, so every
+// target may read it from any fiber whatever the type is.
+@capability Share
 @lang schema
 @derive std
 type Schema a
+// A description of a type, built once and never updated: it keeps its
+// constructors, constants of it and functions that capture nothing
+// (`Schema.suspend` takes `^{}`), never other values of the type, so every
+// target may read it from any fiber whatever the type is.
+@capability Share
 @lang url
 @derive std
 /// The URLs of a type that derives `Url`: see the module `Route`.
 type Url a
+// A description of a type, built once and never updated: it keeps its
+// constructors, constants of it and functions that capture nothing
+// (`Schema.suspend` takes `^{}`), never other values of the type, so every
+// target may read it from any fiber whatever the type is.
+@capability Share
 @lang form
 @derive std
 /// The form of a record type that derives `Form`: see the module `Form`.
 type Form a
+// A codec is built once and never updated. Its functions are those of
+// `@stores` data, so a value has the contract only under a qualifier that
+// rules out storage only its owner may use, such as `^{}`.
+@capability Share when Share i, Share a
 @lang codec
 @stores
 type Codec (rd : ServiceRow) (re : ServiceRow) i a
@@ -105,10 +124,6 @@ type Errors (e : ErrorRow)
 /// A packed module satisfying the structural contract `sig`.
 /// `pack` and `unpack` are the only ways to construct and open one.
 type Module (sig : Module)
-
-@lang ui
-/// A user interface: see the module `Ui`.
-type Ui
 
 @lang service_tag
 /// A service named as a value, as in `Layer.succeed Clock clock_impl`.
@@ -148,23 +163,6 @@ effect Fail (e : ErrorRow)
 /// resource of region `s` needs `Scope s`, which the innermost `scope`
 /// provides. It has no operations of its own.
 service Scope (s : Region)
-
-/// Work of a component instance of region `s` that runs while it is
-/// mounted, which `Ui.on_mount` and `Ui.watch` describe: what it uses
-/// outlives `s`, as `Ui.mounted` and `Ui.watched` ask (`Fiber.Outlives`).
-type Lifecycle (s : Region)
-
-@owner
-@sync
-@lang setup
-/// The setup of a component instance, region `s`: it runs once when the
-/// instance mounts, and what it makes lives as long as the instance.
-service Setup (s : Region) =
-  /// `value`, which belongs to the instance from now on: it holds the
-  /// region `s`, so it cannot leave the instance.
-  own : forall a. a -> a^{s}
-  /// Runs `work` from the instance's mount to its unmount.
-  start : forall c. (Lifecycle s)^c -> Unit
 
 @lang service_impl_in
 /// The implementation record of the service in `r`, allowing ambient effects

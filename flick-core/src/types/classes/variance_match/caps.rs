@@ -63,7 +63,9 @@ pub(super) fn split_caps(checker: &Checker<'_>, ty: &Type) -> (Type, Norm) {
                 ty: inner,
                 captures,
             } => {
-                let norm = checker.store.normalize(&checker.expanded(&captures));
+                let mut norm = checker.store.normalize(&checker.expanded(&captures));
+                // admitting storage only its owner may use chooses no instance
+                norm.entries.retain(|(label, _)| *label != Elem::Owner);
                 merge_norm(&mut caps, &norm);
                 cur = checker.witness_head(&inner);
             }
@@ -104,6 +106,7 @@ pub(super) fn live_caps_in_row(checker: &Checker<'_>, row: &Type) -> Norm {
 
 pub(super) fn reach_of(checker: &Checker<'_>, ty: &Type) -> Norm {
     let mut out = checker.captures_of(ty);
+    out.entries.retain(|(label, _)| *label != Elem::Owner);
     ty.visit(&mut |t| {
         if let Type::Fun {
             effects: Some(e), ..

@@ -108,6 +108,6 @@ theorem leaseGet_atm {Ψ Θ Γ w p T ψ} (ho : w.field "own" = some (.own p))
   obtain ⟨_, _, _, _, h, la, lφ, _, -⟩ := hT'.arrow_left
   cases h
   have hr := (hl.sub (J' := .ex _ _) ⟨la, Stage.le_refl _⟩).lease_region ho
-  exact Stage.le_svc (Stage.le_trans lφ hψ) _ (.inl hr)
+  exact Stage.le_svc (Stage.le_trans lφ hψ) _ (.inl ⟨hr, nofun⟩)
 
 end Flick

@@ -168,7 +168,7 @@ fn relabel_elem(label: &Elem, t: &Type) -> Elem {
         Elem::Error(_) => error_label(t),
         Elem::Service(_) => service_label(t),
         Elem::Provided(inner) => Some(Elem::Provided(Box::new(relabel_elem(inner, t)))),
-        Elem::Named(_) | Elem::Live | Elem::ProvidedAny => None,
+        Elem::Named(_) | Elem::Live | Elem::Owner | Elem::ProvidedAny => None,
     };
     current.unwrap_or_else(|| label.clone())
 }
