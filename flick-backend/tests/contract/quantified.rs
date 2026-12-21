@@ -138,12 +138,9 @@ fn quantified_ir_version_handshake_matrix_and_cbor_roundtrip() {
     }
 
     // Current backend component ([0.33.0, 0.34.0)) rejects older/future target IR versions.
-    for target_ir in [
-        "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0",
-        "0.34.0",
-    ] {
+    for target_ir in (24..=32).chain([34]).map(|minor| format!("0.{minor}.0")) {
         let mut stale_request = request.clone();
-        stale_request.target.ir_version = target_ir.into();
+        stale_request.target.ir_version = target_ir.clone();
         let current_backend = FixedIrRange {
             minimum: "0.33.0",
             maximum_exclusive: "0.34.0",
