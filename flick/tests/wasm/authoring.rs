@@ -26,6 +26,7 @@ let metadata () = {
   watch = []
   own_codes = []
   attributes = []
+  projections = []
 }
 
 expand : B.Block -> Bytes.Bytes -> Result (List B.Diagnostic) B.Arena

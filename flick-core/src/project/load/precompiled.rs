@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::str;
 use std::sync::Arc;
 
+use flick_plugin::ProjectionFact;
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "native-project")]
@@ -66,6 +67,9 @@ pub struct CachedModule {
     /// locations when the immutable package's original files are unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_text: Option<String>,
+    /// Target-facing facts projected by plugins for this module.
+    #[serde(default)]
+    projections: Vec<ProjectionFact>,
 }
 
 /// What a host keeps of source packages between runs.
@@ -305,6 +309,7 @@ fn cached(compiled: &Compiled, dir: &Path, text: &str) -> Option<CachedModule> {
             .template
             .is_none()
             .then(|| text.to_owned()),
+        projections: compiled.projections.clone(),
     })
 }
 
@@ -457,6 +462,7 @@ impl Loader<'_> {
                 declarations: module.declarations.clone(),
                 interface: module.interface.clone(),
                 expansion: None,
+                projections: module.projections.clone(),
                 #[cfg(not(target_arch = "wasm32"))]
                 parse: None,
                 #[cfg(not(target_arch = "wasm32"))]

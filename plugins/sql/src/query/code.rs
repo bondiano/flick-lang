@@ -213,7 +213,7 @@ impl Emit<'_, '_, '_> {
             .collect();
         let input = self.b.ty(Ty::Record(fields));
         let output = self.b.ty(Ty::Wildcard);
-        let ty = self.b.ty(Ty::Function { input, output });
+        let ty = self.b.arrow(input, output);
         self.b.expr(Expr::Annot { expr: function, ty })
     }
 

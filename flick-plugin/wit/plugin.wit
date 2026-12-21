@@ -1,4 +1,4 @@
-package flick:plugin@0.6.0;
+package flick:plugin@0.7.0;
 
 /// What a plugin and the compiler exchange.
 interface types {
@@ -53,7 +53,20 @@ interface types {
   record lambda { params: list<node-id>, body: node-id }
   record get { %record: node-id, label: string }
   record annot { expr: node-id, ty: node-id }
-  record arrow { input: node-id, output: node-id }
+  record arrow {
+    input: node-id,
+    output: node-id,
+    services: option<node-id>,
+    errors: option<node-id>,
+  }
+  /// A row of types, closed (`{A, B}`) or open (`{A, B | r}`).
+  record row-ty { items: list<node-id>, tail: option<node-id> }
+  /// `T^c`: a type with a capture qualifier.
+  record captured { ty: node-id, capture: node-id }
+  /// `provide l1, l2 { body }`.
+  record provide-expr { layers: list<node-id>, body: node-id }
+  /// `{ ...base; f1 = v1; … }`.
+  record record-spread { base: node-id, fields: list<field> }
   record con-pat { name: string, arguments: list<node-id> }
   /// An arm of a `match`: its pattern, maybe a guard, and its value.
   record arm { pattern: node-id, guard: option<node-id>, body: node-id }
@@ -99,6 +112,10 @@ interface types {
     /// more than one expression line is it applied to the list of them. No
     /// source writes it.
     open(opened),
+    /// `provide l1, l2 { body }`: provides layers to `body`, a body as of a `fun`.
+    provide(provide-expr),
+    /// `{ ...base; f1 = v1; … }`: record spread / update.
+    record-spread(record-spread),
   }
 
   variant ty {
@@ -113,12 +130,14 @@ interface types {
     hole(span),
     /// `forall a b. body`.
     forall(forall-ty),
-    /// A row of types, as the errors `{NotFound, Conflict}`.
-    row(list<node-id>),
+    /// A row of types, as the errors `{NotFound, Conflict}` or an open row `{A, B | r}`.
+    row(row-ty),
     /// The user's type at this span of the block's signature.
     signed(span),
     /// `(A, B)`.
     %tuple(list<node-id>),
+    /// `T^c`: a type with a capture qualifier.
+    captured(captured),
   }
 
   record forall-ty { vars: list<string>, body: node-id }
@@ -140,6 +159,34 @@ interface types {
   record %case { name: string, fields: list<node-id> }
   record adt { name: string, params: list<string>, cases: list<%case>, deriving: list<string>, unboxed: bool }
   record instance { context: list<node-id>, head: node-id, members: list<node-id> }
+  /// The class of an operation in a `service` or `effect` declaration.
+  enum op-modifier { tail, abort, control }
+  /// An operation of a `service` or `effect` declaration.
+  record operation { modifier: option<op-modifier>, name: string, ty: node-id }
+  /// `service Name params = …` (or `effect Name params = …` when `effect` is true).
+  record service-decl {
+    name: string,
+    params: list<string>,
+    operations: list<operation>,
+    effect: bool,
+  }
+  /// `type error Name params [= Name fields…] [deriving C, …]`.
+  record error-decl {
+    name: string,
+    params: list<string>,
+    fields: list<node-id>,
+    deriving: list<string>,
+  }
+  /// A functional dependency `from -> to` of a `class` declaration.
+  record fundep { %from: list<string>, to: list<string> }
+  /// `class [context =>] Name params [| fundeps] [= members]`.
+  record class-decl {
+    context: list<node-id>,
+    name: string,
+    params: list<string>,
+    fundeps: list<fundep>,
+    members: list<node-id>,
+  }
   /// A declaration and its documentation, lines joined by newlines.
   record doc { text: string, decl: node-id }
 
@@ -164,6 +211,12 @@ interface types {
     checked(checked),
     /// A type whose values the check of its block holds for.
     invariant(invariant),
+    /// A `service` or `effect` declaration.
+    service(service-decl),
+    /// A `type error` declaration.
+    error(error-decl),
+    /// A `class` declaration.
+    class(class-decl),
   }
 
   variant kind { expr(expr), ty(ty), pat(pat), decl(decl) }
@@ -365,6 +418,30 @@ interface types {
     doc: string,
   }
 
+  /// One expanded block of a module and the type facts inferred for its `_`
+  /// holes.
+  record block-facts {
+    block: block,
+    facts: list<fact>,
+  }
+
+  /// Checked inputs of one module passed to `project-facts`.
+  record module-facts {
+    module: string,
+    blocks: list<block-facts>,
+    state: list<u8>,
+    calls: list<call-site>,
+  }
+
+  /// Versioned target-facing facts projected by a plugin after typechecking,
+  /// attached to `BuildRequest.projections` as `InputKind::TargetFacts` for
+  /// backends requesting a matching `(schema, version)`.
+  record projection-fact {
+    schema: string,
+    version: string,
+    payload: list<u8>,
+  }
+
   /// Static metadata declared by a plugin.
   record plugin-metadata {
     heads: list<head-spec>,
@@ -372,6 +449,7 @@ interface types {
     derives: list<string>,
     own-codes: list<string>,
     attributes: list<attribute-spec>,
+    projections: list<string>,
   }
 
   /// A constructor of a derive's target, its spans, docs, attributes,

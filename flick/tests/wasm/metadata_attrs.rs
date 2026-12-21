@@ -1,9 +1,10 @@
-//! End-to-end WASM plugin attribute validation and `0.5.0` incompatibility tests.
+//! End-to-end WASM plugin attribute validation, `project-facts`, and protocol
+//! version incompatibility tests.
 
 use std::fs;
 
 use super::metadata::{META_APP, meta_app, run_flick};
-use super::{APP, LIB, MAIN, PAIRS, component as pairs_component, flick};
+use super::{APP, LIB, MAIN, PAIRS, component as pairs_component, flick, trace};
 use crate::common::project;
 
 #[test]
@@ -86,19 +87,76 @@ fn incompatible_0_5_0_wasm_component_reports_p035_rebuild_diagnostic() {
         ],
     );
     let mut bytes = fs::read(pairs_component()).expect("read pairs component");
-    let needle = b"flick:plugin/compiler@0.6.0";
+    let needle = b"flick:plugin/compiler@0.7.0";
     let pos = bytes
         .windows(needle.len())
         .position(|w| w == needle)
-        .expect("component imports flick:plugin/compiler@0.6.0");
-    bytes[pos..pos + needle.len()].copy_from_slice(b"flick:plugin/compiler@0.5.0");
+        .expect("component imports flick:plugin/compiler@0.7.0");
+    bytes[pos..pos + needle.len()].copy_from_slice(b"flick:plugin/compiler@0.6.0");
     fs::write(root.join("lib/pairs.wasm"), bytes).expect("write patched component");
 
     let out = flick(&root, &["check", "--diagnostics", "json"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
     assert!(stderr.contains("FLICK-P035"), "{stderr}");
-    assert!(stderr.contains("flick:plugin@0.5.0"), "{stderr}");
-    assert!(stderr.contains("0.6.0"), "{stderr}");
+    assert!(stderr.contains("flick:plugin@0.6.0"), "{stderr}");
+    assert!(stderr.contains("0.7.0"), "{stderr}");
     assert!(stderr.contains("rebuild it"), "{stderr}");
+}
+
+#[test]
+fn external_wasm_project_facts_runs_once_and_reuses_cache() {
+    let main = r#"module App.Main exposing (main)
+
+import Meta exposing (plugin widget)
+
+widget title = "hello"
+
+main : Unit -> Unit
+let main () =
+  let _ = Meta.guarded title
+  ()
+"#;
+    let root = meta_app(
+        "meta-project-facts",
+        META_APP,
+        &[("app/src/App/Main.fl", main)],
+    );
+
+    let first = run_flick(&root, &["check"]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let initial = trace(&root)
+        .iter()
+        .filter(|l| l.as_str() == "project-facts meta App.Main")
+        .count();
+    assert_eq!(initial, 1, "{:?}", trace(&root));
+
+    // Second check warms `ModuleStore` once the `meta` dependency is served from `PackageCache`.
+    let second = run_flick(&root, &["check"]);
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let after_second = trace(&root)
+        .iter()
+        .filter(|l| l.as_str() == "project-facts meta App.Main")
+        .count();
+
+    // Third check hits both `PackageCache` and `ModuleStore`: `project-facts` must not re-run.
+    let third = run_flick(&root, &["check"]);
+    assert!(
+        third.status.success(),
+        "{}",
+        String::from_utf8_lossy(&third.stderr)
+    );
+    let after_third = trace(&root)
+        .iter()
+        .filter(|l| l.as_str() == "project-facts meta App.Main")
+        .count();
+    assert_eq!(after_third, after_second, "{:?}", trace(&root));
 }

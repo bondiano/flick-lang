@@ -326,9 +326,9 @@ fn ensure_plugin_world(resolve: &Resolve, world: WorldId) -> Result<()> {
         .package
         .context("plugin world has no package")?;
     ensure!(
-        resolve.packages[owner].name.to_string() == "flick:plugin@0.6.0"
+        resolve.packages[owner].name.to_string() == "flick:plugin@0.7.0"
             && resolve.worlds[world].name == "plugin",
-        "Plugin.Defaults implements flick:plugin/plugin@0.6.0"
+        "Plugin.Defaults implements flick:plugin/plugin@0.7.0"
     );
     Ok(())
 }

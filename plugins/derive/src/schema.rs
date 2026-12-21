@@ -462,10 +462,7 @@ fn signature(b: &mut Builder, local: &Local, witnesses: &[(String, Kind, String)
                     arguments: vec![x],
                 });
                 let to = schema(b, fx);
-                let body = b.ty(Type::Function {
-                    input: from,
-                    output: to,
-                });
+                let body = b.arrow(from, to);
                 b.ty(Type::Forall {
                     vars: vec!["x".into()],
                     body,
@@ -475,7 +472,7 @@ fn signature(b: &mut Builder, local: &Local, witnesses: &[(String, Kind, String)
             let v = name_ty(b, p);
             schema(b, v)
         };
-        ty = b.ty(Type::Function { input, output: ty });
+        ty = b.arrow(input, ty);
     }
     ty
 }

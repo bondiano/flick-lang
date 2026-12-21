@@ -1,4 +1,4 @@
-//! End-to-end WASM plugin tests for `flick:plugin@0.6.0`:
+//! End-to-end WASM plugin tests for `flick:plugin@0.7.0`:
 //! - Configurable-field `Meta.Codec` derive using custom declaration (`@tag`,
 //!   `@meta.prefix`) and record-field (`@rename`, `@skip`, `@default`)
 //!   attributes (JS & Go executable, exact field/attribute-span diagnostics,

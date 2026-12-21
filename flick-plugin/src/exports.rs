@@ -5,7 +5,8 @@ use flick_backend::command;
 
 use crate::{
     Arena, Artifact, Block, CallSite, Compiler, Completion, DeriveTarget, Diagnostic, Fact,
-    Highlight, Hover, Piece, PluginMetadata, Published, Span, Structure,
+    Highlight, Hover, ModuleFacts, Piece, PluginMetadata, ProjectionFact, Published, Span,
+    Structure,
 };
 
 /// A plugin: what it learns from all its blocks of a group, and the code
@@ -134,6 +135,13 @@ pub trait Plugin {
     /// blocks, empty where it has none. It only adds errors.
     fn check_calls(&self, calls: &[CallSite], state: &[u8]) -> Vec<Diagnostic> {
         let _ = (calls, state);
+        Vec::new()
+    }
+    /// Versioned target-facing facts projected for one checked module from
+    /// this plugin's blocks, collected state, and watched call sites. Only
+    /// invoked for plugins declaring schemas in [`PluginMetadata::projections`].
+    fn project_facts(&self, facts: &ModuleFacts) -> Vec<ProjectionFact> {
+        let _ = facts;
         Vec::new()
     }
     /// The commands the plugin adds to `flick`.
