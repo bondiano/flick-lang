@@ -447,6 +447,10 @@ pub(super) struct StaticLexical {
 include!("env_impl.rs");
 
 impl<'b> Env<'b> {
+    pub(super) fn builtins(&self) -> &'b Builtins {
+        self.builtins
+    }
+
     /// Builds a standalone type environment from loaded module interfaces and
     /// `builtins`, without requiring parsed source syntax. Used for hot-swap
     /// scheme subsumption and migration type checking.

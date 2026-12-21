@@ -11,7 +11,11 @@ use crate::types::ty::{Effects, Shape, Type, Written};
 impl Checker<'_> {
     /// Finds the `K::ArrowType` in `sig` corresponding to the last parameter of
     /// the function binding `node` (for `let f a b = ...`, the 2nd outer arrow).
-    pub(super) fn binding_stage_arrow<'n>(&self, sig: &'n Node, node: &Node) -> Option<&'n Node> {
+    pub(in crate::types) fn binding_stage_arrow<'n>(
+        &self,
+        sig: &'n Node,
+        node: &Node,
+    ) -> Option<&'n Node> {
         let count = let_parts(node, self.text).params.len();
         if count == 0 {
             return None;
