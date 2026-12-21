@@ -5,6 +5,7 @@ use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Engine, Store};
 
 use super::component::{Budget, State, bindings as core_bindings};
+use super::runtime::on_call_stack;
 use crate::session::{
     PhraseKind, PhraseOutput, PhraseRequest, PriorPhrase, SessionCapability, SessionConfig,
     SessionPlan,
@@ -57,31 +58,33 @@ pub(super) fn build_linker(
     Ok(Some(linker))
 }
 
-pub(super) fn call_session<T>(
+pub(super) fn call_session<T: Send>(
     component: &Component,
     linker: &Linker<State>,
     state: State,
     budget: Budget,
     cancellation: &Cancellation,
-    call: impl FnOnce(&bindings::ReplSession, &mut Store<State>) -> wasmtime::Result<T>,
+    call: impl FnOnce(&bindings::ReplSession, &mut Store<State>) -> wasmtime::Result<T> + Send,
 ) -> Result<T, String> {
-    let mut store = Store::new(component.engine(), state);
-    store.limiter(|s| &mut s.limits);
-    prepare(&mut store, budget.fuel, budget.output).map_err(|e| describe_trap(&e))?;
-    let _active = cancellation.enter(&mut store)?;
-    let instance = bindings::ReplSession::instantiate(&mut store, component, linker)
-        .map_err(|e| describe_trap(&e))?;
-    let result = call(&instance, &mut store).map_err(|e| {
-        store
-            .data()
-            .violation
-            .clone()
-            .unwrap_or_else(|| describe_trap(&e))
-    })?;
-    if let Some(violation) = store.data().violation.as_ref() {
-        return Err(violation.clone());
-    }
-    Ok(result)
+    on_call_stack(|| {
+        let mut store = Store::new(component.engine(), state);
+        store.limiter(|s| &mut s.limits);
+        prepare(&mut store, budget.fuel, budget.output).map_err(|e| describe_trap(&e))?;
+        let _active = cancellation.enter(&mut store)?;
+        let instance = bindings::ReplSession::instantiate(&mut store, component, linker)
+            .map_err(|e| describe_trap(&e))?;
+        let result = call(&instance, &mut store).map_err(|e| {
+            store
+                .data()
+                .violation
+                .clone()
+                .unwrap_or_else(|| describe_trap(&e))
+        })?;
+        if let Some(violation) = store.data().violation.as_ref() {
+            return Err(violation.clone());
+        }
+        Ok(result)
+    })
 }
 
 pub(super) fn capability_from_wire(cap: ws::SessionCapability) -> SessionCapability {

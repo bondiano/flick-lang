@@ -25,7 +25,7 @@ impl<'a> Gen<'a> {
         exprs: &[&Expr],
         wants: &[Option<GoType>],
     ) -> Vec<Code<'a>> {
-        let typed = self.ordered_typed(exprs, wants);
+        let typed = self.ordered_typed(None, exprs, wants);
         typed.into_iter().map(|t| t.code).collect()
     }
 
@@ -38,7 +38,7 @@ impl<'a> Gen<'a> {
         exprs: &[&Expr],
         wants: &[Option<GoType>],
     ) -> Vec<Code<'a>> {
-        let mut typed = self.ordered_typed(exprs, wants);
+        let mut typed = self.ordered_typed(None, exprs, wants);
         for i in 0..exprs.len().saturating_sub(1) {
             if !movable(exprs[i]) && !exprs[i + 1..].iter().all(|e| movable(e)) {
                 typed[i] = self.spill_typed(typed[i].clone());
@@ -54,14 +54,24 @@ impl<'a> Gen<'a> {
         self.ordered_into_spilled(exprs, &wants)
     }
 
-    fn ordered_typed(&mut self, exprs: &[&Expr], wants: &[Option<GoType>]) -> Vec<Typed<'a>> {
+    /// [`ordered_into`](Self::ordered_into) keeping the Go types, with the
+    /// first operand compiled to `first` already when it is given.
+    pub(super) fn ordered_typed(
+        &mut self,
+        mut first: Option<Typed<'a>>,
+        exprs: &[&Expr],
+        wants: &[Option<GoType>],
+    ) -> Vec<Typed<'a>> {
         let a = self.a;
         let mut out: Vec<Typed<'a>> = Vec::new();
         let reads: Vec<bool> = exprs.iter().map(|e| reads_variable(e)).collect();
         for (i, e) in exprs.iter().enumerate() {
             let mark = self.buf.len();
             let want = wants.get(i).and_then(Option::as_ref);
-            let mut go = self.eval(e, Want::of(want));
+            let mut go = match first.take() {
+                Some(go) => go,
+                None => self.eval(e, Want::of(want)),
+            };
             let later = (i + 1..exprs.len())
                 .any(|j| (!plain(e) && reads[j]) || (reads[i] && !plain(exprs[j])));
             if later && !go.code.atomic {

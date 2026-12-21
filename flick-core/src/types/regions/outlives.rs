@@ -31,6 +31,15 @@ impl Checker<'_> {
         false
     }
 
+    /// Whether the variable `atom` existed before the scope `owner` opened:
+    /// scope regions and rigid variables share one counter.
+    fn older_than(&self, atom: &Type, owner: usize) -> bool {
+        match atom {
+            Type::Skolem(s) => *s < self.cx.regions.scopes[owner].region,
+            _ => true,
+        }
+    }
+
     pub(super) fn scope_index(&self, t: &Type) -> Option<usize> {
         match t {
             Type::Skolem(s) => self.cx.regions.scopes.iter().position(|x| x.region == *s),
@@ -53,9 +62,12 @@ impl Checker<'_> {
             }
             let fits = match self.scope_index(&atom) {
                 Some(scope) => owner_scope.is_some_and(|owner| self.encloses(scope, owner)),
-                // what the signature names outlives every scope inside the body
+                // what a signature names outlives every scope opened inside
+                // its body, after its variables; not one already open where
+                // a local signature is written, as a call of it may pass a
+                // region nested in that scope
                 None => {
-                    owner_scope.is_some()
+                    owner_scope.is_some_and(|owner| self.older_than(&atom, owner))
                         || o.givens.iter().any(|g| match g.spine().1[..] {
                             [c, s] if self.store.resolve(s) == owner => {
                                 let mut allowed = Norm::default();

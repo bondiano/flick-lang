@@ -1,0 +1,38 @@
+// A local signature written inside `scope s` does not outlive `s`: a call
+// of it may pass a value of a `scope` nested in `s`, which closes first. A
+// release that uses such a value and is registered on `s` would run after
+// the inner scope released the value (`FLICK-G003`).
+module App.LocalSignatureOwner exposing (..)
+
+import Resource
+
+type Buffer
+
+open_buffer : Int ->{IO} Buffer
+foreign effect open_buffer from "./buffer.mjs" "open"
+
+close_buffer : Buffer^b ->{IO} Unit
+foreign effect close_buffer from "./buffer.mjs" "close"
+  retention call
+
+by_capture : Unit ->{IO, Async} Unit
+let by_capture () = scope s {
+  start : Buffer^c ->{IO, Async, Scope s} Unit
+  let start b = Resource.make (task { () }) (fun _ _ -> close_buffer b)
+  scope t {
+    let inner = Resource.make (task { open_buffer 1 }) (fun b _ -> close_buffer b)
+    start inner
+  }
+}
+
+by_region : Unit ->{IO, Async} Unit
+let by_region () = scope s {
+  start : Buffer^{r} ->{IO, Async, Scope s} Unit
+  let start b = Resource.make (task { () }) (fun _ _ -> close_buffer b)
+  scope t {
+    let inner = Resource.make (task { open_buffer 1 }) (fun b _ -> close_buffer b)
+    start inner
+  }
+}
+//~ FLICK-G003 @21:17-21:30 the child holds `c`, which may end before its owner region `s`
+//~ FLICK-G003 @31:17-31:30 the child holds `r`, which may end before its owner region `s`
