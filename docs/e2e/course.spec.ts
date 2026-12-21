@@ -95,8 +95,31 @@ test("the Lisp interpreter course renders its syllabus, exercises, and live brow
   await page.goto("/course/lisp/");
   await expect(page.locator(".course-progress")).toContainText("Exercises done: 0 of 9.", { timeout: 30_000 });
   await expect(page.locator(".lishp-repl")).toBeVisible({ timeout: 30_000 });
+  const log = page.locator(".lishp-repl-log");
+  const input = page.locator(".lishp-repl-textarea");
+
+  // Incomplete expression reports an error, preserves the draft for editing, and never blocks presets.
+  await input.fill("(map (fn (x) (+ x x)) (range 1 10)");
+  await input.press("Enter");
+  await expect(log).toContainText("Error: incomplete expression", { timeout: 30_000 });
+  await expect(input).toHaveValue("(map (fn (x) (+ x x)) (range 1 10)");
+
+  // Presets still run cleanly right after a syntax error.
   await page.locator(".lishp-repl-chip", { hasText: "(load \"demo.lsp\")" }).click();
-  await expect(page.locator(".lishp-repl-log")).toContainText("25! = 15511210043330985984000000", { timeout: 30_000 });
+  await expect(log).toContainText("25! = 15511210043330985984000000", { timeout: 30_000 });
+
+  // Fixing the missing closing paren and pressing Enter evaluates and clears the textarea.
+  await input.fill("(map (fn (x) (+ x x)) (range 1 10))");
+  await input.press("Enter");
+  await expect(log).toContainText("=> (2 4 6 8 10 12 14 16 18)", { timeout: 30_000 });
+  await expect(input).toHaveValue("");
+
+  // Clear empties the log and leaves the REPL ready for subsequent input.
+  await page.locator(".lishp-repl-btn", { hasText: "Clear" }).click();
+  await expect(log).toHaveText("");
+  await page.locator(".lishp-repl-chip", { hasText: "Lists" }).click();
+  await expect(log).toContainText("=> (9 16 25 36)", { timeout: 30_000 });
+
   await page.goto("/course/lisp/11-targets/");
   await expect(page.locator(".lishp-repl-files")).toContainText("demo.lsp", { timeout: 30_000 });
 });
