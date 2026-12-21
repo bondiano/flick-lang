@@ -258,6 +258,56 @@ test("the .d.ts tab highlights TypeScript declarations", async ({ page }) => {
   expect(colours.string).not.toBe(colours.base);
 });
 
+test("a callback note selects its returned expression and disappears after repair", async ({ page }) => {
+  await page.goto("/play/");
+  await ready(page);
+  await replaceSource(page, `module Main exposing (..)
+
+run : (Unit -> a) -> a
+let run f = f ()
+
+// 🌙
+answer : Unit -> Int
+let answer () =
+  use <- run
+  use <- run
+  "ошибка"
+`);
+  const panel = page.locator(".fp-problems-panel");
+  await expect(panel).toContainText("FLICK-T003", { timeout: 30_000 });
+  const note = panel.locator(".fp-related");
+  await expect(note).toContainText(/callback.*String/);
+  await expect(note).toContainText('"ошибка"');
+  await note.getByRole("button", { name: /11:3/ }).click();
+  await expect(page.locator(".cm-content")).toBeFocused();
+  await page.keyboard.insertText("42");
+  await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });
+  await expect(note).toHaveCount(0);
+  await expect(page.locator(".cm-content")).not.toContainText('"ошибка"');
+});
+
+test("a pipeline explains the mapped value, but leaves an unrelated error alone", async ({ page }) => {
+  await page.goto("/play/");
+  await ready(page);
+  await replaceSource(page, `module Main exposing (..)
+
+labels : List Int -> List Int
+let labels xs = xs |> List.map (fun _ -> "oops")
+`);
+  const panel = page.locator(".fp-problems-panel");
+  await expect(panel.locator(".fp-related")).toContainText('"oops"', { timeout: 30_000 });
+  await page.locator(".cm-lintRange-error").first().hover();
+  await expect(page.locator(".cm-diagnostic")).toContainText(/callback.*String/);
+
+  await replaceSource(page, `module Main exposing (..)
+
+bad : Result String Int -> Result Bool Int
+let bad xs = xs |> Result.bind (fun x -> Ok (x + 1))
+`);
+  await expect(panel).toContainText("Result Bool Int", { timeout: 30_000 });
+  await expect(panel.locator(".fp-related")).toHaveCount(0);
+});
+
 test("an example from the gallery fails with its code", async ({ page }) => {
   await page.goto("/play/");
   await ready(page);

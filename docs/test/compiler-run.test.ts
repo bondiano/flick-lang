@@ -17,7 +17,7 @@ class RunWorker {
 }
 
 const built: Built = { files: { "main.js": "export const main = () => {};" }, entry: "main.js", diagnostics: [] };
-const warning: Diagnostic = { code: "W001", severity: "warning", message: "kept", at: "1:1", start: 0, end: 1, fixes: [] };
+const warning: Diagnostic = { code: "W001", severity: "warning", message: "kept", at: "1:1", start: 0, end: 1, related: [], fixes: [] };
 
 const withBridge = async (name: string, check: (bridge: Bridge) => Promise<void>): Promise<void> => {
   const original = { Worker: globalThis.Worker, document: globalThis.document };

@@ -6,6 +6,9 @@ import init, { Session, compiler_version, offered_packages } from "./wasm/flick_
 import type { BackendPin, BuildRequest } from "./backend-component.ts";
 import type { BackendWorkerPayload, BackendWorkerReply, BackendWorkerRequest } from "./backend.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
+import { diagnostics, type Diagnostic, type DiagnosticEvent } from "./diagnostics.ts";
+
+export type { Diagnostic, Edit, Fix } from "./diagnostics.ts";
 
 export interface BackendPortRequest {
   readonly backendPortRequest: number;
@@ -16,43 +19,6 @@ export interface BackendPortRequest {
 export type HostControlMessage =
   | { readonly backendPortReady: number }
   | { readonly backendPortError: string };
-
-/** A change a fix makes, in UTF-16 offsets of the module. */
-export interface Edit {
-  readonly start: number;
-  readonly end: number;
-  readonly insert: string;
-}
-
-export interface Fix {
-  readonly message: string;
-  readonly edits: Array<Edit>;
-}
-
-/** `start` and `end` are UTF-16 offsets of the module, or -1 for a place elsewhere. */
-export interface Diagnostic {
-  readonly code: string;
-  readonly severity: string;
-  readonly message: string;
-  readonly at: string;
-  readonly start: number;
-  readonly end: number;
-  readonly fixes: Array<Fix>;
-}
-
-interface Located {
-  readonly from?: number;
-  readonly to?: number;
-}
-
-interface Event extends Located {
-  readonly code: string;
-  readonly severity: string;
-  readonly message: string;
-  /** `line:column` in the module, from the compiler; absent elsewhere. */
-  readonly at?: string;
-  readonly fixes?: Array<{ readonly message: string; readonly edits: Array<Located & { readonly replacement: string }> }>;
-}
 
 export interface Hover {
   readonly text: string;
@@ -83,7 +49,7 @@ interface Emitted {
   readonly files: Record<string, string> | null;
   readonly entry: string | null;
   readonly tests: TestEntry | null;
-  readonly diagnostics: Array<Event>;
+  readonly diagnostics: Array<DiagnosticEvent>;
 }
 
 type PrepareReply =
@@ -285,24 +251,8 @@ const select = (packages: ReadonlyArray<string> = ["std"]): Session => {
   return session;
 };
 
-const analysed = (source: string, packages?: ReadonlyArray<string>): Array<Event> =>
-  JSON.parse(select(packages).update(source)) as Array<Event>;
-
-const diagnostics = (events: ReadonlyArray<Event>): Array<Diagnostic> => events.map((event) => ({
-  code: event.code,
-  severity: event.severity,
-  message: event.message,
-  at: event.at ?? "",
-  start: event.from ?? -1,
-  end: event.to ?? -1,
-  // a fix that edits a built-in module cannot apply to the editor
-  fixes: (event.fixes ?? [])
-    .filter((fix) => fix.edits.every((edit) => edit.from !== undefined))
-    .map((fix) => ({
-      message: fix.message,
-      edits: fix.edits.map((edit) => ({ start: edit.from ?? 0, end: edit.to ?? 0, insert: edit.replacement })),
-    })),
-}));
+const analysed = (source: string, packages?: ReadonlyArray<string>): Array<DiagnosticEvent> =>
+  JSON.parse(select(packages).update(source)) as Array<DiagnosticEvent>;
 
 const emitted = async (source: string, packages: ReadonlyArray<string> | undefined, profile: string, declarations = false): Promise<Emitted> => {
   analysed(source, packages);
@@ -330,7 +280,7 @@ const emitted = async (source: string, packages: ReadonlyArray<string> | undefin
 
 const generated = async (source: string, packages: ReadonlyArray<string> | undefined, profile: string, declarations = false): Promise<Generated | CompiledExercise> => {
   const result = await emitted(source, packages, profile, declarations);
-  const generated: Generated = { code: result.js ?? "", dts: result.dts ?? "", declarations: result.declarations, declarationEntry: result.declaration_entry, diagnostics: diagnostics(result.diagnostics) };
+  const generated: Generated = { code: result.js ?? "", dts: result.dts ?? "", declarations: result.declarations, declarationEntry: result.declaration_entry, diagnostics: diagnostics(source, result.diagnostics) };
   return declarations
     ? { ...generated, built: { files: result.files, entry: result.entry, tests: result.tests, diagnostics: generated.diagnostics } }
     : generated;
@@ -358,14 +308,14 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
         result = offered_packages("js");
         break;
       case "check":
-        result = diagnostics(analysed(request.source, request.packages));
+        result = diagnostics(request.source, analysed(request.source, request.packages));
         break;
       case "compile":
         result = await generated(request.source, request.packages, request.profile, request.declarations);
         break;
       case "build": {
         const built = await emitted(request.source, request.packages, request.profile);
-        result = { files: built.files, entry: built.entry, tests: built.tests, diagnostics: diagnostics(built.diagnostics) };
+        result = { files: built.files, entry: built.entry, tests: built.tests, diagnostics: diagnostics(request.source, built.diagnostics) };
         break;
       }
       case "hover": {

@@ -319,6 +319,15 @@ impl Store {
         id(self.skolems.len())
     }
 
+    /// Roots allocated from this point on belong to the expression being inferred.
+    pub fn next_meta_id(&self) -> u32 {
+        id(self.metas.len())
+    }
+
+    pub fn is_value_meta(&self, m: u32) -> bool {
+        matches!(self.meta_contexts[m as usize].kind, None | Some(Kind::Type))
+    }
+
     pub fn meta_level(&self, m: u32) -> Option<u32> {
         match self.metas[m as usize] {
             MetaState::Open { level } => Some(level),

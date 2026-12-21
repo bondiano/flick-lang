@@ -1,4 +1,6 @@
-//! The other side of a type mismatch: where the expected type came from.
+//! Where the expected type and the inferred result of a call came from.
+
+mod callback;
 
 use super::Checker;
 use super::generalize::metas_of;
@@ -90,17 +92,20 @@ impl Checker<'_> {
 }
 
 /// The parameter of stage `index` (from 0) of the function `ty`.
-fn nth_param(mut ty: &Type, mut index: usize) -> Option<&Type> {
+fn nth_param(mut ty: &Type, index: usize) -> Option<&Type> {
+    for _ in 0..index {
+        ty = stage(ty)?.1;
+    }
+    Some(stage(ty)?.0)
+}
+
+fn stage(mut ty: &Type) -> Option<(&Type, &Type)> {
     loop {
         match ty {
             Type::Forall { body, .. }
             | Type::Captured { ty: body, .. }
             | Type::Bounded { ty: body, .. } => ty = body,
-            Type::Fun { param, .. } if index == 0 => return Some(param),
-            Type::Fun { result, .. } => {
-                index -= 1;
-                ty = result;
-            }
+            Type::Fun { param, result, .. } => return Some((param, result)),
             _ => return None,
         }
     }
@@ -234,3 +239,6 @@ mod tests {
         assert_eq!(spans, ["join", "(++)"], "{t003:?}");
     }
 }
+
+#[cfg(test)]
+mod tests_callback;

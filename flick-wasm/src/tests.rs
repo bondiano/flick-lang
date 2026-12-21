@@ -42,6 +42,32 @@ fn a_playground_program_runs_on_flicks_own_runtime() {
 }
 
 #[test]
+fn callback_note_tracks_utf16_positions_across_edits() {
+    let source = "module Main exposing (..)\n\n// 🌙\nlabels : List Int -> List Int\nlet labels xs = xs |> List.map (fun _ -> \"ошибка🌙\")\n";
+    let literal = "\"ошибка🌙\"";
+    let mut session = Session::new();
+    for text in [source.to_owned(), source.replace("🌙\n", "text\n")] {
+        let diagnostics: Value = serde_json::from_str(&session.update(&text)).expect("JSON");
+        let error = &diagnostics[0];
+        assert_eq!(error["code"], "FLICK-T003", "{diagnostics}");
+        let start = text
+            .split_once(literal)
+            .expect("literal")
+            .0
+            .encode_utf16()
+            .count();
+        let note = &error["related"][0];
+        assert_eq!(note["path"], "Main.fl");
+        assert_eq!(note["from"], start);
+        assert_eq!(note["to"], start + literal.encode_utf16().count());
+
+        let repaired = text.replace(literal, "42");
+        let clean: Value = serde_json::from_str(&session.update(&repaired)).expect("JSON");
+        assert_eq!(clean, serde_json::json!([]));
+    }
+}
+
+#[test]
 fn playground_handles_defer_and_errdefer_hover_emit_and_utf16_updates() {
     let mut session = Session::new();
     let src1 = "module Main exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () =\n  let _ = \"😀\"\n  scope outer {\n    defer { Platform.stdout_line \"d\" }\n    errdefer { Platform.stdout_line \"e\" }\n  }\n";

@@ -8,7 +8,6 @@ import type {
   CompiledExercise,
   Completion,
   DefinitionTarget,
-  Diagnostic,
   Generated,
   HostControlMessage,
   Hover,
@@ -19,6 +18,7 @@ import type {
   TestEntry,
 } from "./compiler.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
+import { diagnostics, type DiagnosticEvent } from "./diagnostics.ts";
 
 interface ReleaseManifest {
   readonly tag: string;
@@ -60,19 +60,6 @@ interface ReleaseModule {
   readonly offered_packages?: (target: string) => Array<string>;
 }
 
-interface Located {
-  readonly from?: number;
-  readonly to?: number;
-}
-
-interface Event extends Located {
-  readonly code: string;
-  readonly severity: string;
-  readonly message: string;
-  readonly at?: string;
-  readonly fixes?: Array<{ readonly message: string; readonly edits: Array<Located & { readonly replacement: string }> }>;
-}
-
 interface Emitted {
   readonly js: string | null;
   readonly dts: string | null;
@@ -81,7 +68,7 @@ interface Emitted {
   readonly files: Record<string, string> | null;
   readonly entry: string | null;
   readonly tests: TestEntry | null;
-  readonly diagnostics: Array<Event>;
+  readonly diagnostics: Array<DiagnosticEvent>;
 }
 
 type PrepareReply =
@@ -292,23 +279,8 @@ const select = (release: LoadedRelease, packages: ReadonlyArray<string> = ["std"
   return session;
 };
 
-const analysed = (release: LoadedRelease, source: string, packages?: ReadonlyArray<string>): Array<Event> =>
-  JSON.parse(select(release, packages).update(source)) as Array<Event>;
-
-const diagnostics = (events: ReadonlyArray<Event>): Array<Diagnostic> => events.map((event) => ({
-  code: event.code,
-  severity: event.severity,
-  message: event.message,
-  at: event.at ?? "",
-  start: event.from ?? -1,
-  end: event.to ?? -1,
-  fixes: (event.fixes ?? [])
-    .filter((fix) => fix.edits.every((edit) => edit.from !== undefined))
-    .map((fix) => ({
-      message: fix.message,
-      edits: fix.edits.map((edit) => ({ start: edit.from ?? 0, end: edit.to ?? 0, insert: edit.replacement })),
-    })),
-}));
+const analysed = (release: LoadedRelease, source: string, packages?: ReadonlyArray<string>): Array<DiagnosticEvent> =>
+  JSON.parse(select(release, packages).update(source)) as Array<DiagnosticEvent>;
 
 const emitted = async (
   release: LoadedRelease,
@@ -371,7 +343,7 @@ const generated = async (
     dts: result.dts ?? "",
     declarations: result.declarations,
     declarationEntry: result.declaration_entry,
-    diagnostics: diagnostics(result.diagnostics),
+    diagnostics: diagnostics(source, result.diagnostics),
   };
   return declarations
     ? { ...out, built: { files: result.files, entry: result.entry, tests: result.tests, diagnostics: out.diagnostics } }
@@ -400,7 +372,7 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
         result = typeof release.mod.offered_packages === "function" ? release.mod.offered_packages("js") : [];
         break;
       case "check":
-        result = diagnostics(analysed(release, request.source, request.packages));
+        result = diagnostics(request.source, analysed(release, request.source, request.packages));
         break;
       case "compile":
         result = await generated(release, request.source, request.packages, request.profile, request.declarations);
@@ -411,7 +383,7 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
           files: built.files,
           entry: built.entry,
           tests: built.tests,
-          diagnostics: diagnostics(built.diagnostics),
+          diagnostics: diagnostics(request.source, built.diagnostics),
         };
         break;
       }

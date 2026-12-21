@@ -1,9 +1,18 @@
 module Results exposing (current_problems, output_pane, diagnostic_label)
 
-import Actions exposing (explain)
+import Actions exposing (explain, select_range)
 import Dom exposing (attributes, inline_code, render_markdown, safe_text)
 import Icons
-import State exposing (Diagnostic, Locale(..), Model, RunMode(..), is_stale, profile_name, tr)
+import State exposing (
+  Diagnostic,
+  Locale(..),
+  Model,
+  Related,
+  RunMode(..),
+  is_stale,
+  profile_name,
+  tr,
+)
 import Atom
 import Ui exposing (Ui)
 import Ui.Event
@@ -42,8 +51,30 @@ let severity_label locale severity =
   else
     tr locale "Info" "Сообщение"
 
-problem : Atom.Writable Model -> Model -> Diagnostic -> Ui
-let problem model m diagnostic =
+related_note : Locale -> String -> Related -> Ui
+let related_note locale source note =
+  let label = tr locale "Go to " "Перейти к " ++ note.at
+  let message = Ui.fragment (render_inline_code note.message)
+  ui {
+    div { class_name = "fp-related" }
+      if note.start < 0 then
+        span { class_name = "fp-muted" } (text note.at)
+      else
+        Ui.with_host { ...Ui.host; aria_label = Some label }
+          button {
+            disabled = false
+            on_click = Ui.Event.latest (fun _ -> task { select_range source note.start note.end })
+          }
+            text note.at
+      span { class_name = "fp-related-message" } message
+      if note.start >= 0 && note.end > note.start then
+        inline_code "fp-related-source" (String.slice note.start note.end source)
+      else
+        empty
+  }
+
+problem : Atom.Writable Model -> Model -> Bool -> Diagnostic -> Ui
+let problem model m current diagnostic =
   let code = diagnostic.code
   // two diagnostics of one code each open their own
   let key = code ++ " " ++ diagnostic.at ++ " " ++ diagnostic.message
@@ -64,6 +95,10 @@ let problem model m diagnostic =
           }
             text (if open then tr m.locale "Hide" "Скрыть" else tr m.locale "Explain" "Объяснить")
       paragraph msg_view
+      if current then
+        Ui.fragment (List.map (related_note m.locale m.source) diagnostic.related)
+      else
+        empty
       if open && m.explanation != "" then div { class_name = "fp-explanation" } exp_view else empty
       if String.starts_with "FLICK-" code then
         match
@@ -81,7 +116,12 @@ let problem model m diagnostic =
         empty
   }
 
-type alias Problems = { model : Atom.Writable Model; m : Model; diagnostics : List Diagnostic }
+type alias Problems = {
+  model : Atom.Writable Model
+  m : Model
+  current : Bool
+  diagnostics : List Diagnostic
+}
 
 // each pane keeps its own filter, which the model does not need to know
 component problems_pane (props : Problems) =
@@ -104,7 +144,7 @@ component problems_pane (props : Problems) =
             ))
       match shown with
       | [] -> paragraph (text (tr props.m.locale "No diagnostics." "Ошибок и предупреждений нет."))
-      | items -> list (List.map (problem props.model props.m) items)
+      | items -> list (List.map (problem props.model props.m props.current) items)
   }
 
 current_problems : Atom.Writable Model -> Model -> Ui
@@ -128,7 +168,12 @@ let current_problems model m =
           "Повторите загрузку или компиляцию с помощью кнопки выше, чтобы проверить код."),
     ]
   else
-    Ui.render problems_pane { model; m; diagnostics = m.diagnostics }
+    Ui.render problems_pane {
+      model
+      m
+      current = m.source == m.checked_source
+      diagnostics = m.diagnostics
+    }
 
 execution_status : Model -> String
 let execution_status m =
@@ -304,7 +349,12 @@ let execution_output model m =
       else
         empty
       if m.execution.status == "invalid" then
-        Ui.render problems_pane { model; m; diagnostics = m.execution.diagnostics }
+        Ui.render problems_pane {
+          model
+          m
+          current = not (is_stale m)
+          diagnostics = m.execution.diagnostics
+        }
       else
         empty
       if is_stale m then
