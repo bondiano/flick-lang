@@ -18,8 +18,9 @@ def Blocks (Λ : List Rgn) (r : Tm) : Prop :=
     ∃ p, Dead Λ p ∧ (r = .app (.const .open_) (.own p) ∨ r = .app (.const .op) (.cap p) ∨
       (∃ t, r = .app (.app (.const .addFin) (.own p)) t) ∨
       (∃ t, r = .app (.app (.const .spawn) (.own p)) t) ∨ (∃ w, r = .inside p w ∧ Final w) ∨
-      ∃ ℓ Ef al Ei o v, r = .hkeep p ℓ Ef al (plug Ei (.app (.const (.perform Ef o .tail)) v)) ∧
-        OkE Ei ∧ ∀ G ∈ Ei, G.handles Ef o = none)
+      (∃ ℓ Ef al Ei o v, r = .hkeep p ℓ Ef al (plug Ei (.app (.const (.perform Ef o .tail)) v)) ∧
+        OkE Ei ∧ ∀ G ∈ Ei, G.handles Ef o = none) ∨
+      ∃ w, r = .app (.const .leaseGet) (.app (.const .leaseOf) w) ∧ w.field "own" = some (.own p))
 
 /-- A term whose redex blocks. -/
 def Blocked (Λ : List Rgn) (e : Tm) : Prop := ∃ E r, OkE E ∧ e = plug E r ∧ Blocks Λ r
@@ -94,8 +95,8 @@ theorem kept_answer {root Λ μ q ℓ Ef al E o v b} (hE : OkE E)
       Blocked Λ (.hkeep q ℓ Ef al (plug E (.app (.const (.perform Ef o .tail)) v))) := by
   rcases live_or_dead Λ q with ⟨g, hg, hl⟩ | hd
   · exact .inl ⟨_, _, Step.performKept (E := []) OkE.nil hE hh hb hv ⟨g, hg, hl⟩⟩
-  · exact .inr ⟨[], _, OkE.nil, rfl, .inr ⟨q, hd, .inr (.inr (.inr (.inr (.inr
-      ⟨ℓ, Ef, al, E, o, v, rfl, hE, hh⟩))))⟩⟩
+  · exact .inr ⟨[], _, OkE.nil, rfl, .inr ⟨q, hd, .inr (.inr (.inr (.inr (.inr (.inl
+      ⟨ℓ, Ef, al, E, o, v, rfl, hE, hh⟩)))))⟩⟩
 
 /-- An operation of `Σ₀` under one more frame: that frame may be its handler. -/
 theorem Step.frame_root {root Λ μ E Ef o v w f} {F : Frame} (hF : F.ok) (hE : OkE E)

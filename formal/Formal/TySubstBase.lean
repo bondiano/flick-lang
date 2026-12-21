@@ -131,13 +131,14 @@ theorem Stage.up_comm (φ : Stage) (k : Nat) (σ : Atom → Ty) :
 theorem Const.ty_substT (c : Const) (ι : CArg) (σ : Atom → Ty) :
     (c.ty ι).substT σ = c.ty (ι.substT σ) := by
   cases c
-  case scopeRun =>
+  case scopeRun | useLease =>
     have hC : (ι.C.substT (shiftV 1)).substT (liftT 1 σ) = (ι.C.substT σ).substT (shiftV 1) := by
       rw [Caps.substT_comp, Caps.substT_comp]; congr 1; funext a; rw [shift_lift, Ty.up_def]
-    simp [Const.ty, Ty.substT, Ty.isStage, CArg.substT, Ty.up_comm, hC, liftT, Ty.reach_caps]
-  case addFin | spawn | open_ | op =>
-    simp [Const.ty, Ty.substT, Ty.isStage, CArg.substT, Ty.reach_caps]
-  all_goals simp [Const.ty, Ty.substT, CArg.substT]
+    simp [Const.ty, Ty.substT, Ty.isStage, CArg.substT, Ty.up_comm, hC, liftT, Ty.reach_caps,
+      Ty.lease]
+  case addFin | spawn | open_ | op | leaseGet =>
+    simp [Const.ty, Ty.substT, Ty.isStage, CArg.substT, Ty.reach_caps, Ty.lease]
+  all_goals simp [Const.ty, Ty.substT, CArg.substT, Ty.lease]
 
 theorem Row.err_substT (E : Name) (U : Ty) (σ : Atom → Ty) :
     (Row.err E U).substT σ = Row.err E (U.substT σ) := by

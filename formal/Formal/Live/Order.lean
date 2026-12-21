@@ -170,7 +170,7 @@ theorem Const.ok_substT {Θ c ι} (σ : Atom → Ty)
     · exact ⟨b, .inl hb, h'⟩
     · obtain ⟨b, hb, h'⟩ := (Ty.reach_substT σ _ a).mp ha
       exact ⟨b, .inr hb, h'⟩
-  case scopeRun => rw [← Row.ofCaps_substT, Ty.asRow_substT]; exact h.substT σ
+  case scopeRun | useLease => rw [← Row.ofCaps_substT, Ty.asRow_substT]; exact h.substT σ
   case refMake | refGet | refSet => rw [← Ty.reach_caps]; exact h.substT σ
   all_goals exact h
 

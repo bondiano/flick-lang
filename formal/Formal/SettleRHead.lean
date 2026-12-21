@@ -174,6 +174,20 @@ theorem RHead.settle {Λ : List Rgn} {μ : List Tm} {r : Tm} {Λ' : List Rgn} {�
       simp [Tm.settleCount, Tm.settleCount_rename, hfn l]
     exact ⟨hns, hrgs, hmem, fun _ => rfl,
       .inl ⟨fun l => by simp [Tm.settleCount, Tm.settleCount_rename, hfn l], fun _ => sameMem⟩⟩
+  | useLease hv hf =>
+    rename_i v₀ f₀
+    have hvn := hv.noSettle hr.1.2.1
+    have hfn := hf.noSettle hr.2.1
+    have hns : (Tm.app (f₀.rename (· + 1)) (Tm.lease (.var 0) (v₀.rename (· + 1)))).NoSettle :=
+      fun l => by simp [Tm.settleCount, Tm.settleCount_rename, hfn l, hvn l]
+    exact ⟨hns, hrgs, hmem, fun _ => rfl,
+      .inl ⟨fun l => by simp [Tm.settleCount, Tm.settleCount_rename, hfn l, hvn l],
+        fun _ => sameMem⟩⟩
+  | leaseGet hw _ _ hx _ _ =>
+    have h₁ := hw.noSettle hr.2.1.2.1
+    have h₂ := h₁.field hx
+    exact ⟨Tm.SettleLin.of_noSettle h₂, hrgs, hmem, fun _ => rfl,
+      .inl ⟨fun l => by simp [Tm.settleCount, h₁ l, h₂ l], fun _ => sameMem⟩⟩
   | scope =>
     have hsub := hr.subst_inst (δ := [.own Λ.length]) (by simp; intro l; rfl)
     refine ⟨Tm.SettleLin.of_noSettle hsub, fun q g hq k hk => ?_, hmem,

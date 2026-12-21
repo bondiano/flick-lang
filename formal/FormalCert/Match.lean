@@ -82,13 +82,13 @@ theorem matchP_spineOf : ∀ {p : Pat} {K : Name} {n : Nat}, spineOf p = some (K
 
 /-- **The constructors of `T` cover it**: for each constructor `K` of `T`, an arm `K q₁ … qₙ`
 of fields any value matches. -/
-theorem exh_spines {T : Name} {ps : List Pat}
+theorem exh_spines {T : Name} {ps : List Pat} (hL : T ≠ Ty.leaseName)
     (hall : ∀ K k ts, S.ctor K = some (k, ts, T) → ∃ p ∈ ps, spineOf p = some (K, ts.length))
     (us : List Ty) : Exh S (.tcon T us) ps := by
   intro v hs
   generalize hX : Ty.tcon T us = X at hs
   cases hs with
-  | hidden ho => subst hX; simp [Ty.Opaque, Ty.tcon_hd] at ho
+  | hidden ho => subst hX; simp [Ty.Opaque, Ty.tcon_hd] at ho; exact absurd ho hL
   | lit => have := congrArg Ty.hd hX; simp [Ty.hd, Ty.tcon_hd] at this
   | rnil => have := congrArg Ty.hd hX; simp [Ty.hd, Ty.tcon_hd] at this
   | rcons | err | errOpen => have := congrArg Ty.hd hX; simp [Ty.hd, Ty.tcon_hd] at this
@@ -111,7 +111,8 @@ def covered (ps : List Pat) (K : Name) (n : Nat) : Bool := ps.any (spineOf · ==
 theorem exh_gen (hS : GenSig S) {T : Name} {ps : List Pat} {us : List Ty}
     (hT : genAdtCtors T ≠ []) (hall : ∀ c ∈ genAdtCtors T, covered ps c.1 c.2 = true) :
     Exh S (.tcon T us) ps :=
-  exh_spines (fun K k ts h => by
+  -- a lease has no constructor, so the generator lists none for it
+  exh_spines (by rintro rfl; exact hT rfl) (fun K k ts h => by
     have := hall _ (genAdtCtors_complete _ _ _ _ (hS.closed _ _ _ _ h hT))
     simpa [covered] using this) us
 

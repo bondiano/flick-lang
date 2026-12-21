@@ -119,9 +119,9 @@ theorem _root_.Flick.RHead.redex' {Λ Λ' : List Rgn} {μ μ' : List Flick.Tm} {
     | (obtain ⟨rfl, -⟩ := ha
        first
        | assumption | exact .const | exact .task
-       | exact .constApp rfl .loc)
+       | exact .constApp rfl .loc | exact .constApp rfl ‹_›)
     | (obtain ⟨-, rfl⟩ := ha
-       first | assumption | exact .loc | exact .cap | exact .own)
+       first | assumption | exact .loc | exact .cap | exact .own | exact .constApp rfl ‹_›)
     | (subst ha
        first | assumption | exact .task | exact .loc)
 

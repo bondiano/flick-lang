@@ -1,4 +1,5 @@
 import Formal.PresLazy
+import Formal.LeaseStep
 
 /-!
 # Preservation of runtime steps at the redex
@@ -19,7 +20,8 @@ theorem HCov.tail {Ψ Θ ε₀ p θ Δ v H H' ε' E U} (hp : HPat S ε₀ p θ �
     · have hs' : Shp S true (.adt E) v := by
         have hs := (hvU.shape hv rfl).1
         cases hs with
-        | hidden ho => simp [Ty.Opaque, hU] at ho
+        -- a lease is caught as a whole, its shape hidden
+        | hidden ho => simp only [Ty.Opaque, hU] at ho; exact .hidden (by simpa [Ty.Opaque, Ty.hd])
         | adt hs hU₁ hU₂ =>
           rw [hU] at hU₂; cases hU₂
           refine .adt hs hU₁ rfl fun _ _ _ _ _ _ _ h hl => ⟨Ty.ident, ?_⟩
@@ -124,6 +126,22 @@ private theorem Typ.rtStepCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
       cases h
       exact hμ.same (scopeRun_body hv (ha.conv (LeLive.eq_all la))
         (Stage.le_trans (Stage.le_use _ _) (Stage.le_trans lψ hψ)) (lt.trans hT) hok)
+    | useLease hv hvf =>
+      obtain ⟨_, _, _, _, hConst, hlent, hψ₁, hT₁⟩ := hf.app_arrow
+      obtain ⟨_, hok, hT'⟩ := hConst.const_arrow (by intro E o cl h; cases h)
+      obtain ⟨_, _, _, _, h, la, -, lt, -⟩ := hT'.arrow_left
+      cases h
+      obtain ⟨_, _, _, _, h, la', lψ, lt', -⟩ := (lt.trans hT₁).arrow_left
+      cases h
+      exact hμ.same (useLease_body hv hvf (hlent.sub (J' := .ex _ _) ⟨la, Stage.le_refl _⟩)
+        (ha.conv (LeLive.eq_all la')) (Stage.le_trans (Stage.le_use _ _) (Stage.le_trans lψ hψ))
+        (lt'.trans hT) hok)
+    | leaseGet _ _ _ hx _ _ =>
+      obtain ⟨_, _, hT'⟩ := hf.const_arrow (by intro E o cl h; cases h)
+      obtain ⟨_, _, _, _, h, la, _, lt, -⟩ := hT'.arrow_left
+      cases h
+      exact hμ.same ((leaseGet_val (ha.sub (J' := .ex _ _) ⟨la, Stage.le_refl _⟩) hx).sub
+        ⟨lt.trans hT, Stage.le_refl _⟩)
     | open_ =>
       obtain ⟨_, _, hT'⟩ := hf.const_arrow (by intro E o cl h; cases h)
       obtain ⟨_, _, _, _, h, la, _, lt, -⟩ := hT'.arrow_left
@@ -172,7 +190,7 @@ private theorem Typ.rtStepCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
     cases hh with
     | tryRaise hv =>
       obtain ⟨ε, hv', hε⟩ := raise_inv hv hb
-      obtain ⟨K, k, ts, T, U, hK, hS, hT, hU, ht, hsub⟩ := canonical_errors hv hv'
+      obtain ⟨T, U, -, hT, hU, ht, hsub⟩ := canonical_errors hv hv'
       obtain ⟨_, _, rfl, _, hε'⟩ := Stage.rt_le hφ
       refine hμ.same (.handle hv ht hU (hsub.trans hε.2) hA (by exact hs _ (hε.2 _ hT))
         (fun x hx => ?_) ⟨fun _ h => h.elim, hε'⟩)

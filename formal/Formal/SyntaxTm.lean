@@ -26,6 +26,11 @@ def Ty.spine : List Ty → Ty
 /-- `T ā`. -/
 def Ty.tcon (T : Name) (us : List Ty) : Ty := us.foldl .tapp (.adt T)
 
+/-- `Lease ϱ τ`: the value of `τ` that a parameter's `∀ϱ. τ^{ϱ} → …` lends its callback for the
+region `ϱ`, as `ScopedRef.use` does (regions.md §2.1, leases). It is nominal, so it fits neither
+`τ` nor a type bound outside `∀ϱ`, and it reaches `{ϱ} ∪ ⌈τ⌉`. -/
+abbrev Ty.lease (s t : Ty) : Ty := .tapp (.tapp (.adt Ty.leaseName) s) t
+
 /-- The head of a spine of type applications. -/
 def Ty.hd : Ty → Ty
   | .tapp f _ => f.hd
@@ -67,7 +72,10 @@ inductive OpClass
 /-- Constants of Γ₀ (core.md §1.5, regions.md §1.5). The typing rule instantiates
 their types (`CArg`); `open_` acquires a capability `H ϱ`, `op` uses one; `intEq`
 compares two `Int`s. `scopeRun` is `Scope.run`, a `scope` whose body is its argument.
-`funcRefFun` is `FuncRef.fun`. -/
+`funcRefFun` is `FuncRef.fun`. `useLease v f` lends `v` to `f` for a fresh region, a `scope` whose
+body gives `f` the lease `leaseOf ⟨own, v⟩`; `leaseOf` applied to the record of an owner and a
+value is that lease, a value as a binary constant applied once is; `leaseGet` gives the value of a
+lease, which needs its region (regions.md §2.1, leases). -/
 inductive Const
   | refMake
   | refGet
@@ -81,9 +89,15 @@ inductive Const
   | perform (E o : Name) (c : OpClass)
   /-- `FuncRef.fun`: the function a `FuncRef τ` refers to, the value itself. -/
   | funcRefFun
+  /-- The lease of a value for the region of an owner: `leaseOf ⟨own, val⟩` is the value. -/
+  | leaseOf
+  /-- The value of a lease, while its region is live. -/
+  | leaseGet
+  /-- `useLease v f`: a fresh region, and `f` given a lease of `v` for it. -/
+  | useLease
 
 def Const.arity : Const → Nat
-  | .refSet | .addFin | .spawn | .intEq => 2
+  | .refSet | .addFin | .spawn | .intEq | .leaseOf | .useLease => 2
   | _ => 1
 
 /-- Patterns of core.md §1.3: constructor patterns and record patterns are spines. -/
@@ -184,6 +198,12 @@ which a relation of terms keeps (`Formal/Elab`). -/
 
 abbrev Tm.done (o : Tm) : Tm := .await o
 
+/-- The record `⟨own, val⟩` of the owner of a lease's region and the value it lends. -/
+abbrev Tm.leaseArg (o v : Tm) : Tm := .rcons "own" o (.rcons "val" v .rnil)
+
+/-- The lease of `v` for the region of the owner `o`. -/
+abbrev Tm.lease (o v : Tm) : Tm := .app (.const .leaseOf) (Tm.leaseArg o v)
+
 def Tm.IsCell : Tm → Prop
   | .lazy _ | .await _ | .force _ => True
   | _ => False
@@ -196,6 +216,13 @@ def Tm.field : Tm → Label → Option Tm
   | .rcons l' e r, l => if l' = l then some e else r.field l
   | .drec _ r, l => r.field l
   | _, _ => none
+
+/-- A record on a spine of fields: `rcons` cells that end in `rnil`, as the record of a dictionary
+and the record a lease holds are. -/
+def Tm.DSpine : Tm → Prop
+  | .rnil => True
+  | .rcons _ _ r => r.DSpine
+  | _ => False
 
 def Tm.setField : Tm → Label → Tm → Option Tm
   | .rcons l' e r, l, w =>

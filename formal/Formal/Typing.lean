@@ -27,6 +27,19 @@ inductive Value : Tm → Prop
   | drec : Value (.drec c r)
   | kont : Value (.kont p ℓ)
 
+/-- A field of a value on a spine of fields is a value. -/
+theorem Value.field_dspine {l : Label} {w x : Tm} (hv : Value w) (hs : w.DSpine)
+    (hx : w.field l = some x) : Value x := by
+  induction w generalizing x with
+  | rcons l' e r _ ihr =>
+    cases hv with
+    | rcons he hr =>
+      simp only [Tm.field] at hx
+      split at hx
+      · cases hx; exact he
+      · exact ihr hr hs hx
+  | _ => simp_all [Tm.DSpine, Tm.field]
+
 /-- `match(p, v)` of core.md §3.3: the values bound by `p`, left to right. -/
 def matchP : Pat → Tm → Option (List Tm)
   | .wild, _ => some []
@@ -56,7 +69,9 @@ def Ty.isAll : Ty → Prop
 nominal data, read at the head of an application, and the errors of a row. -/
 def Ty.Opaque (t : Ty) : Prop :=
   match t.hd with
-  | .base _ | .adt _ | .rnil | .rcons .. | .errors _ => False
+  -- a lease has no constructor, so patterns see no shape of it (`Sig.lease_free`)
+  | .adt T => T = Ty.leaseName
+  | .base _ | .rnil | .rcons .. | .errors _ => False
   | _ => True
 
 theorem Ty.reach_tcon_arg {T : Name} {us : List Ty} {u : Ty} (hu : u ∈ us) :
