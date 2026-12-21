@@ -185,7 +185,6 @@ pub fn canonical_body(item: &Item, origins: &BTreeMap<String, String>) -> Option
     let ItemKind::Value {
         type_params,
         dicts,
-        dict_constraints,
         ty,
         body,
         ..
@@ -193,28 +192,7 @@ pub fn canonical_body(item: &Item, origins: &BTreeMap<String, String>) -> Option
     else {
         return None;
     };
-    if !dicts.is_empty() || !dict_constraints.is_empty() {
-        return None;
-    }
-    let mut encoder = body::Encoder::new(origins, type_params);
-    let scheme = encoder.optional_type(ty.as_ref())?;
-    let expression = encoder.expr(body)?;
-    let bytes = frame(
-        BodyHash::DOMAIN,
-        BodyHash::SCHEMA,
-        &CborValue::Array(vec![
-            CborValue::Unsigned(u64::try_from(type_params.len()).ok()?),
-            scheme,
-            expression,
-        ]),
-    )?;
-    let hash = BodyHash::from_frame(&bytes);
-    Some(CanonicalBody {
-        bytes,
-        hash,
-        references: encoder.references,
-        instance_references: encoder.instance_references,
-    })
+    body::canonical_scoped_body(type_params, dicts, ty.as_ref(), body, origins)
 }
 
 #[cfg(all(test, feature = "native-project"))]

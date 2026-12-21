@@ -119,3 +119,65 @@ let say () = Platform.stdout_line \"hi\"
     let store = publish(&build);
     build.manifest.materialize(&store).expect("every object");
 }
+
+#[test]
+fn constrained_values_and_instance_methods_build_and_materialize_a_manifest() {
+    let source = "\
+module Fixture.Constrained exposing (same, wrap, Box(..))
+
+type Box a = Box a
+
+instance Eq a => Eq (Box a) =
+  let eq (Box x) (Box y) = x == y
+
+same : Eq a => a -> a -> Bool
+let same x y = x == y
+
+wrap : Eq a => a -> Box a -> Bool
+let wrap x b = same (Box x) b
+";
+    let build = manifest_of(
+        &[("src/Fixture/Constrained.fl", source)],
+        "Fixture.Constrained",
+    )
+    .expect("constrained values and instance methods pin cleanly");
+    let store = publish(&build);
+    build.manifest.materialize(&store).expect("every object");
+    assert!(
+        build
+            .manifest
+            .lookup(crate::iface::Namespace::Value, "same")
+            .and_then(|d| d.body)
+            .is_some(),
+        "constrained value `same` carries a canonical body in the manifest"
+    );
+    assert!(
+        build
+            .manifest
+            .lookup(crate::iface::Namespace::Value, "wrap")
+            .and_then(|d| d.body)
+            .is_some(),
+        "constrained value `wrap` carries a canonical body in the manifest"
+    );
+    assert!(
+        !build.manifest.instances.is_empty(),
+        "instance implementation is pinned in the manifest"
+    );
+}
+
+#[test]
+fn unsupported_manifest_error_names_the_item() {
+    let source = "\
+module Fixture.HostName exposing (cos)
+
+cos : Float -> Float
+foreign pure cos from inline \"(d) => Math.cos(d)\"
+";
+    let err = manifest_of(&[("src/Fixture/HostName.fl", source)], "Fixture.HostName")
+        .expect_err("foreign definition stays unsupported");
+    let rendered = err.to_string();
+    assert!(
+        rendered.contains("`cos` is a foreign definition"),
+        "expected item name in diagnostic, got: {rendered}"
+    );
+}

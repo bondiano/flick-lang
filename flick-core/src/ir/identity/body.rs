@@ -411,8 +411,15 @@ impl<'a> Encoder<'a> {
     }
 }
 
-/// Canonicalizes a scoped expression body (such as an instance method or explicit dictionary slot)
-/// under `type_params` and enclosing dictionary parameters `givens`.
+/// Canonicalizes a scoped expression body (a top-level value, instance method,
+/// or explicit dictionary slot) under `type_params` and enclosing dictionary
+/// parameters `givens`.
+///
+/// Any unbound `IrType::Var` introduced without an explicit IR binder (GADT
+/// existentials, rank-2 callback skolems, polymorphic constructor/global type
+/// metadata, or compiler-synthesized `$default_` class methods) is appended in
+/// canonical first-appearance order, keeping alpha-invariance without changing
+/// hashes of bodies that bind no extra type parameters.
 pub(in crate::ir::identity) fn canonical_scoped_body(
     type_params: &[String],
     givens: &[String],
@@ -420,7 +427,26 @@ pub(in crate::ir::identity) fn canonical_scoped_body(
     body: &Expr,
     origins: &BTreeMap<String, String>,
 ) -> Option<CanonicalBody> {
-    let mut encoder = Encoder::new(origins, type_params);
+    let extra = super::closed::collect_free_type_vars_for_value(ty, body);
+    let combined;
+    let params = if extra
+        .iter()
+        .all(|var| type_params.iter().any(|param| param == var))
+    {
+        type_params
+    } else {
+        combined = type_params
+            .iter()
+            .cloned()
+            .chain(
+                extra
+                    .into_iter()
+                    .filter(|var| !type_params.iter().any(|param| param == var)),
+            )
+            .collect::<Vec<_>>();
+        &combined
+    };
+    let mut encoder = Encoder::new(origins, params);
     let scheme = encoder.optional_type(ty)?;
     let expression = if givens.is_empty() {
         encoder.expr(body)?
@@ -434,7 +460,7 @@ pub(in crate::ir::identity) fn canonical_scoped_body(
     let bytes = frame(
         BodyHash::DOMAIN,
         BodyHash::SCHEMA,
-        &CborValue::Array(vec![count(type_params.len())?, scheme, expression]),
+        &CborValue::Array(vec![count(params.len())?, scheme, expression]),
     )?;
     let hash = BodyHash::from_frame(&bytes);
     Some(CanonicalBody {
@@ -447,36 +473,20 @@ pub(in crate::ir::identity) fn canonical_scoped_body(
 
 /// Canonicalizes a declared instance method body under the instance's own
 /// `instance_type_params`, appending any method-polymorphic free `IrType::Var`s
-/// in canonical first-appearance order so polymorphic class methods (e.g.
-/// `Functor.map`, `MonadTrans.lift`) canonicalize alpha-invariantly without
-/// changing hashes of methods that bind no extra type parameters.
+/// in canonical first-appearance order.
 pub(in crate::ir::identity) fn canonical_instance_method_body(
     instance_type_params: &[String],
     context: &[String],
     body: &Expr,
     origins: &BTreeMap<String, String>,
 ) -> Option<CanonicalBody> {
-    let extra = super::closed::collect_free_type_vars_for_value(body.ty.as_ref(), body);
-    if extra
-        .iter()
-        .all(|var| instance_type_params.iter().any(|param| param == var))
-    {
-        canonical_scoped_body(
-            instance_type_params,
-            context,
-            body.ty.as_ref(),
-            body,
-            origins,
-        )
-    } else {
-        let mut combined = instance_type_params.to_vec();
-        for var in extra {
-            if !combined.iter().any(|param| param == &var) {
-                combined.push(var);
-            }
-        }
-        canonical_scoped_body(&combined, context, body.ty.as_ref(), body, origins)
-    }
+    canonical_scoped_body(
+        instance_type_params,
+        context,
+        body.ty.as_ref(),
+        body,
+        origins,
+    )
 }
 
 fn operator(op: BinOp) -> CborValue {

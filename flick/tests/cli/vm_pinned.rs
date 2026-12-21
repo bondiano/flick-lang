@@ -278,3 +278,55 @@ fn a_damaged_object_misses_until_the_next_build_restores_the_clean_run() {
         }
     }
 }
+
+#[test]
+fn a_pinned_program_with_constrained_values_and_instances_runs_from_its_store() {
+    let lib = "\
+module Lib exposing (Box(..), same, label)
+
+type Box a = Box a
+
+instance Eq a => Eq (Box a) =
+  let eq (Box x) (Box y) = x == y
+
+same : Eq a => a -> a -> Bool
+let same x y = x == y
+
+label : Eq a => a -> Box a -> String
+let label x b = if same (Box x) b then \"same\" else \"diff\"
+";
+    let main = "\
+module Main exposing (main)
+
+import Host
+import Platform
+import Lib exposing (Box(..))
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (Lib.label 1 (Box 1) ++ \",\" ++ Lib.label 1 (Box 2))
+";
+    let dir = project(
+        "vm_pinned_constrained",
+        &[
+            ("flick.toml", MANIFEST),
+            ("src/Main.fl", main),
+            ("src/Lib.fl", lib),
+        ],
+    );
+    let store = dir.with_file_name("vm_pinned_constrained_store");
+    let _ = fs::remove_dir_all(&store);
+    let root = pin(&dir, &store);
+    let clean = flick_no_path(&dir, &["run", "--target", "vm"]);
+    assert!(clean.status.success(), "{}", stderr(&clean));
+    let expected = stdout(&clean);
+    assert_eq!(expected, "same,diff\n");
+    for tier in VM_TIERS {
+        let pinned = run(&dir, &store, &root, tier);
+        assert_eq!(
+            pinned,
+            (Some(0), expected.clone(), String::new()),
+            "tier {tier:?}"
+        );
+    }
+}

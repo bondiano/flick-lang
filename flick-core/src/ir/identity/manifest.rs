@@ -256,6 +256,7 @@ pub enum ManifestError {
     Unsupported {
         module: String,
         item: u32,
+        name: Option<String>,
         reason: &'static str,
     },
     /// An export or re-exported module whose identity provenance lacks.
@@ -286,7 +287,14 @@ impl fmt::Display for ManifestError {
             Self::NonCanonicalOrder(field) => write!(f, "manifest `{field}` is not sorted"),
             Self::Unsupported {
                 module,
+                name: Some(name),
+                reason,
+                ..
+            } => write!(f, "`{module}` has no manifest: `{name}` is {reason}"),
+            Self::Unsupported {
+                module,
                 item,
+                name: None,
                 reason,
             } => write!(f, "`{module}` has no manifest: item {item} is {reason}"),
             Self::UnresolvedExport(name) => write!(f, "export `{name}` has no identity"),
