@@ -62,12 +62,60 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether `t` has hidden storage for signature elision (matching
+    /// `flick-core`'s `stores_hidden`): a function, a computation (`Eff`), a
+    /// nominal type marked in `decls.hidden` (opaque ADT storing hidden
+    /// captures or foreign `@stores` type), or an ADT / compound type
+    /// transitively holding one. A `Ref` or a foreign type without
+    /// constructors and without `@stores` does not add a hidden row.
+    fn stores_hidden(&self, t: &Type, seen: &mut Vec<Path>) -> bool {
+        match self.resolve(t) {
+            Type::Fun(..) | Type::Eff(..) => true,
+            Type::Bounded(t, _) => self.stores_hidden(&t, seen),
+            Type::Tuple(ts) => ts.iter().any(|t| self.stores_hidden(t, seen)),
+            Type::Record(f) => {
+                let f = self.zonk_fields(&f);
+                f.fields.values().any(|t| self.stores_hidden(t, seen))
+            }
+            Type::Forall(s) => self.stores_hidden(&s.body, seen),
+            Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => self.stores_hidden(&b, seen),
+            t @ (Type::Con(_) | Type::App(..)) => {
+                let mut args = Vec::new();
+                let mut head = t;
+                while let Type::App(h, a) = head {
+                    args.push((*a).clone());
+                    head = self.resolve(&h);
+                }
+                args.reverse();
+                let Type::Con(p) = head else { return false };
+                if p.module.as_ref() == "Prelude" && SCALARS.contains(&p.name.as_ref()) {
+                    return false;
+                }
+                if p == Path::new("Prelude", "List") {
+                    return args.iter().any(|t| self.stores_hidden(t, seen));
+                }
+                if seen.contains(&p) {
+                    return false;
+                }
+                if self.decls.hidden.contains(&p) {
+                    return true;
+                }
+                let Some(fields) = self.fields_of(&p, &args) else {
+                    return false;
+                };
+                seen.push(p);
+                fields.iter().any(|t| self.stores_hidden(t, seen))
+            }
+            _ => false,
+        }
+    }
+
     /// Data with hidden storage a signature writes without a qualifier
-    /// (`regions.md` §1.4): a declared ADT whose values hide captures,
-    /// through the data it holds, or a type without constructors its
-    /// interface says hides them (an opaque ADT, a foreign `@stores` type).
-    /// Another type without constructors gets no row: what a foreign
-    /// binding can hide is G4's business, not elision's.
+    /// (`regions.md` §1.4): a declared ADT whose values store functions or
+    /// computations, transitively through the data it holds, or a type without
+    /// constructors its interface says hides them (an opaque ADT, a foreign
+    /// `@stores` type). Another type without constructors gets no row: what a
+    /// foreign binding can hide is G4's business, not elision's.
     pub(in crate::check) fn bare_hidden(&self, t: &Type) -> bool {
         let mut head = t;
         while let Type::App(h, _) = head {
@@ -77,7 +125,7 @@ impl Checker<'_> {
         self.decls.hidden.contains(p)
             || (self.decls.variants.contains_key(p)
                 && !self.decls.errors.contains(p)
-                && self.hidden(t, &mut Vec::new()))
+                && self.stores_hidden(t, &mut Vec::new()))
     }
 
     /// The fields of every constructor of the declared type `p` at `args`;

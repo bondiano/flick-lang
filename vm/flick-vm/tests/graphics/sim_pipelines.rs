@@ -8,6 +8,7 @@ use flick_vm_core::{Error, Heap, Value};
 use flick_vm_stdlib::host::error_format::record_field;
 use flick_vm_stdlib::host::graphics_error;
 
+use super::sim_commands::{SimBg, SimPipe};
 use super::{BUF_UNIFORM, SimGpu, handle1, handle2, int_field, list_items, non_neg, ok};
 
 const TEX_BINDING: u32 = 1 << 2;
@@ -41,8 +42,8 @@ pub(super) struct SimPipelines {
     shaders: BTreeMap<i64, SimShader>,
     bgls: BTreeMap<i64, SimBgl>,
     pls: BTreeMap<i64, i64>,
-    bind_groups: BTreeMap<i64, i64>,
-    pipelines: BTreeMap<i64, i64>,
+    pub(super) bind_groups: BTreeMap<i64, SimBg>,
+    pub(super) pipelines: BTreeMap<i64, SimPipe>,
 }
 
 impl SimPipelines {
@@ -55,8 +56,8 @@ impl SimPipelines {
     }
 
     pub(super) fn close_device(&mut self, device: i64) {
-        self.pipelines.retain(|_, d| *d != device);
-        self.bind_groups.retain(|_, d| *d != device);
+        self.pipelines.retain(|_, p| p.device != device);
+        self.bind_groups.retain(|_, b| b.device != device);
         self.pls.retain(|_, d| *d != device);
         self.bgls.retain(|_, b| b.device != device);
         self.shaders.retain(|_, s| s.device != device);
@@ -114,6 +115,11 @@ fn validate_wgsl_syntax(label: &str, source: &str) -> Result<(), String> {
         return Err(format!("shader '{label}' wgsl:1:1 invalid WGSL syntax"));
     }
     Ok(())
+}
+
+fn ok_child(heap: &mut Heap, tag: &str, d: i64, id: i64) -> Result<Value, Error> {
+    let h = heap.construct(tag, vec![Value::Int64(d), Value::Int64(id)])?;
+    ok(heap, h)
 }
 
 impl SimGpu {
@@ -182,11 +188,7 @@ impl SimGpu {
                 fragment_entries: extract_entries(&source, "@fragment"),
             },
         );
-        let h = heap.construct(
-            "$vm_gpu_shader_module",
-            vec![Value::Int64(d), Value::Int64(id)],
-        )?;
-        ok(heap, h)
+        ok_child(heap, "$vm_gpu_shader_module", d, id)
     }
 
     fn create_bgl(&mut self, heap: &mut Heap, dev: &Value, desc: &Value) -> Result<Value, Error> {
@@ -212,11 +214,7 @@ impl SimGpu {
         }
         let id = self.alloc_id();
         self.pipe.bgls.insert(id, SimBgl { device: d, slots });
-        let h = heap.construct(
-            "$vm_gpu_bind_group_layout",
-            vec![Value::Int64(d), Value::Int64(id)],
-        )?;
-        ok(heap, h)
+        ok_child(heap, "$vm_gpu_bind_group_layout", d, id)
     }
 
     fn create_pl(&mut self, heap: &mut Heap, dev: &Value, desc: &Value) -> Result<Value, Error> {
@@ -239,11 +237,7 @@ impl SimGpu {
         }
         let id = self.alloc_id();
         self.pipe.pls.insert(id, d);
-        let h = heap.construct(
-            "$vm_gpu_pipeline_layout",
-            vec![Value::Int64(d), Value::Int64(id)],
-        )?;
-        ok(heap, h)
+        ok_child(heap, "$vm_gpu_pipeline_layout", d, id)
     }
 
     fn check_bg_resource(
@@ -252,6 +246,7 @@ impl SimGpu {
         d: i64,
         expected: SimBindingKind,
         res: &Value,
+        bg: &mut SimBg,
     ) -> Result<Result<(), (&'static str, &'static str)>, Error> {
         let err = |reason, msg| Ok(Err((reason, msg)));
         match heap.tag(res)? {
@@ -284,6 +279,7 @@ impl SimGpu {
                 {
                     return err("Invalid", "invalid uniform buffer range");
                 }
+                bg.bufs.push(bid);
             }
             "Vm.Graphics.Core.BindingResource.TextureViewResource" => {
                 if expected != SimBindingKind::Texture2D {
@@ -302,6 +298,7 @@ impl SimGpu {
                 if (tex.usage & TEX_BINDING) == 0 || !tex.copyable {
                     return err("Invalid", "incompatible texture view");
                 }
+                bg.views.push(vid);
             }
             "Vm.Graphics.Core.BindingResource.SamplerResource" => {
                 if expected != SimBindingKind::Sampler {
@@ -314,6 +311,7 @@ impl SimGpu {
                 if !self.samplers.contains_key(&sid) {
                     return err("Closed", "destroyed sampler");
                 }
+                bg.samplers.push(sid);
             }
             _ => return err("Unsupported", "unknown binding resource"),
         }
@@ -337,6 +335,12 @@ impl SimGpu {
             return graphics_error(heap, "Closed", "destroyed layout");
         };
         let mut seen = BTreeSet::new();
+        let mut bg = SimBg {
+            device: d,
+            bufs: vec![],
+            views: vec![],
+            samplers: vec![],
+        };
         for item in list_items(heap, record_field(heap, desc, "entries")?)? {
             let Some(b_raw) = non_neg(int_field(heap, item, "binding")?) else {
                 return graphics_error(heap, "Invalid", "negative binding");
@@ -349,7 +353,7 @@ impl SimGpu {
                 return graphics_error(heap, "Invalid", "undeclared binding");
             };
             let res = record_field(heap, item, "resource")?;
-            if let Err((reason, msg)) = self.check_bg_resource(heap, d, expected, res)? {
+            if let Err((reason, msg)) = self.check_bg_resource(heap, d, expected, res, &mut bg)? {
                 return graphics_error(heap, reason, msg);
             }
         }
@@ -357,12 +361,8 @@ impl SimGpu {
             return graphics_error(heap, "Invalid", "missing binding");
         }
         let id = self.alloc_id();
-        self.pipe.bind_groups.insert(id, d);
-        let h = heap.construct(
-            "$vm_gpu_bind_group",
-            vec![Value::Int64(d), Value::Int64(id)],
-        )?;
-        ok(heap, h)
+        self.pipe.bind_groups.insert(id, bg);
+        ok_child(heap, "$vm_gpu_bind_group", d, id)
     }
 
     fn check_vertex_buffers(
@@ -431,8 +431,10 @@ impl SimGpu {
         if let Err((reason, msg)) = Self::check_vertex_buffers(heap, vertex)? {
             return graphics_error(heap, reason, msg);
         }
+        let vbufs = list_items(heap, record_field(heap, vertex, "buffers")?)?.len();
         let frag_opt = record_field(heap, desc, "fragment")?;
         let has_frag = heap.tag(frag_opt)? == "Prelude.Option.Some";
+        let mut color_count = 0_usize;
         if has_frag {
             let frag = heap.field(frag_opt, 0)?;
             let (fso, fs_id) = handle2(
@@ -451,36 +453,45 @@ impl SimGpu {
                 return graphics_error(heap, "Invalid", "absent fragment entry point");
             }
             let targets = list_items(heap, record_field(heap, frag, "targets")?)?;
-            if targets.is_empty() {
-                return graphics_error(heap, "Invalid", "empty color targets");
-            }
-            for target in targets {
-                if heap.tag(record_field(heap, target, "format")?)?
-                    == "Vm.Graphics.Core.TextureFormat.Depth24Plus"
-                {
-                    return graphics_error(heap, "Invalid", "depth format as color target");
-                }
+            color_count = targets.len();
+            if targets.is_empty()
+                || targets.iter().any(|t| {
+                    record_field(heap, t, "format")
+                        .and_then(|f| heap.tag(f))
+                        .ok()
+                        == Some("Vm.Graphics.Core.TextureFormat.Depth24Plus")
+                })
+            {
+                return graphics_error(heap, "Invalid", "invalid color targets");
             }
         }
+        let strip = heap.tag(record_field(
+            heap,
+            record_field(heap, desc, "primitive")?,
+            "topology",
+        )?)? == "Vm.Graphics.Core.PrimitiveTopology.TriangleStrip";
         let depth_opt = record_field(heap, desc, "depth_stencil")?;
         let has_depth = heap.tag(depth_opt)? == "Prelude.Option.Some";
         if !has_frag && !has_depth {
             return graphics_error(heap, "Invalid", "pipeline requires fragment or depth");
         }
-        if has_depth {
-            let depth = heap.field(depth_opt, 0)?;
-            if heap.tag(record_field(heap, depth, "format")?)?
+        if has_depth
+            && heap.tag(record_field(heap, heap.field(depth_opt, 0)?, "format")?)?
                 != "Vm.Graphics.Core.TextureFormat.Depth24Plus"
-            {
-                return graphics_error(heap, "Unsupported", "depth format must be Depth24Plus");
-            }
+        {
+            return graphics_error(heap, "Unsupported", "depth format must be Depth24Plus");
         }
         let id = self.alloc_id();
-        self.pipe.pipelines.insert(id, d);
-        let h = heap.construct(
-            "$vm_gpu_render_pipeline",
-            vec![Value::Int64(d), Value::Int64(id)],
-        )?;
-        ok(heap, h)
+        self.pipe.pipelines.insert(
+            id,
+            SimPipe {
+                device: d,
+                vbufs,
+                strip,
+                color_count,
+                has_depth,
+            },
+        );
+        ok_child(heap, "$vm_gpu_render_pipeline", d, id)
     }
 }

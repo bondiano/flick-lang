@@ -1,10 +1,14 @@
 //! Exercise the real demo, GPU resources, transfers, and scope finalizers on
 //! both VM tiers without requiring a desktop in the test process.
 
+mod commands;
+mod commands_errors;
 #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
 mod live;
 #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
 mod live_pipelines;
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+mod live_render;
 mod pipelines;
 mod pipelines_errors;
 mod resources;

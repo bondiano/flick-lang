@@ -11,13 +11,23 @@ fn image_with_listener(entry: &str) -> VmImage {
 fn image_with_service(entry: &str, host: HostServiceIntrinsic) -> VmImage {
     let mut program = adder_module_program("App");
     let closure = program.functions.get_mut(&1).expect("closure");
-    closure.body.instructions[1] = Instruction::Let {
-        binding: 2,
-        value: Operation::Intrinsic {
-            kind: Intrinsic::HostService(host),
-            args: vec![1],
-        },
-    };
+    if host.arity() == 2 {
+        closure.body.instructions = vec![Instruction::Let {
+            binding: 2,
+            value: Operation::Intrinsic {
+                kind: Intrinsic::HostService(host),
+                args: vec![0, 1],
+            },
+        }];
+    } else {
+        closure.body.instructions[1] = Instruction::Let {
+            binding: 2,
+            value: Operation::Intrinsic {
+                kind: Intrinsic::HostService(host),
+                args: vec![1],
+            },
+        };
+    }
     build_static_image(program, vec![], Some(Name::new("App", entry)), None).expect("static image")
 }
 
@@ -258,6 +268,9 @@ fn graphics_requirements_survive_image_roundtrip_and_server_rejects_before_main(
     for (host, expected) in [
         (H::GraphicsClose, vec![Service::Graphics]),
         (H::GraphicsRenderPipelineDestroy, vec![Service::Graphics]),
+        (H::GraphicsQueueSubmit, vec![Service::Graphics]),
+        (H::GraphicsSubmissionPoll, vec![Service::Graphics]),
+        (H::GraphicsQueueLastSubmission, vec![Service::Graphics]),
         (H::WindowReady, vec![Service::Graphics, Service::Window]),
         (
             H::WindowSurfaceFormat,

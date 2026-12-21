@@ -78,3 +78,29 @@ fn a_native_type_with_stores_reads_its_hidden_rows_from_interface_decls() {
     );
     assert_eq!(read.body, expected);
 }
+
+#[test]
+fn an_adt_wrapping_a_non_stores_foreign_type_or_ref_reads_no_hidden_row() {
+    let mut d = Decls::default();
+    let handle = Type::con("Probe", "Handle");
+    let wrap_path = Path::new("Probe", "Wrap");
+    d.variants
+        .insert(wrap_path.clone(), vec![("Wrap".into(), 1)]);
+    d.constructors.insert(
+        Path::new("Probe", "Wrap"),
+        Scheme::new(
+            Vec::new(),
+            Type::fun(
+                Type::Tuple(Rc::from([
+                    handle,
+                    Type::Ref(Rc::new(Type::con("Prelude", "Int"))),
+                ])),
+                Stage::Pure,
+                Type::Con(wrap_path.clone()),
+            ),
+        ),
+    );
+    let wrap = Type::Con(wrap_path);
+    let s = Scheme::new(Vec::new(), Type::fun(wrap.clone(), Stage::Pure, wrap));
+    assert_eq!(Checker::new(&d).live_scheme(&s).body, s.body);
+}

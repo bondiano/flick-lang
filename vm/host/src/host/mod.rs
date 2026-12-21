@@ -435,7 +435,10 @@ pub(crate) fn run_service_with_hooks(
         | H::GraphicsBindGroupCreate
         | H::GraphicsBindGroupDestroy
         | H::GraphicsRenderPipelineCreate
-        | H::GraphicsRenderPipelineDestroy => run_gpu(heap, op, args, hooks),
+        | H::GraphicsRenderPipelineDestroy
+        | H::GraphicsQueueSubmit
+        | H::GraphicsSubmissionPoll
+        | H::GraphicsQueueLastSubmission => run_gpu(heap, op, args, hooks),
         H::GraphicsClear
         | H::WindowOpen
         | H::WindowReady

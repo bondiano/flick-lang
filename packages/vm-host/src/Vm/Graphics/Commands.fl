@@ -1,0 +1,465 @@
+/// Pure Flick render-pass command recording and batched GPU queue submission.
+/// Recording commands allocates only Flick heap values with zero native host
+/// transitions; `submit` validates and encodes the batch in a single host call.
+@when "vm"
+module Vm.Graphics.Commands exposing (
+  LoadOp(..),
+  StoreOp(..),
+  IndexFormat(..),
+  RenderTarget(..),
+  ColorAttachment,
+  DepthStencilAttachment,
+  RenderPassDescriptor,
+  Viewport,
+  ScissorRect,
+  BufferSlice,
+  DrawArgs,
+  DrawIndexedArgs,
+  CommandEncoder,
+  RenderPass,
+  CommandBuffer,
+  Submission,
+  entire_buffer,
+  color_attachment,
+  depth_attachment,
+  draw_vertices,
+  draw_instanced,
+  draw_indices,
+  draw_indices_instanced,
+  create_command_encoder,
+  begin_render_pass,
+  end_render_pass,
+  with_render_pass,
+  set_viewport,
+  set_scissor_rect,
+  set_pipeline,
+  set_bind_group,
+  set_vertex_buffer,
+  set_index_buffer,
+  draw,
+  draw_indexed,
+  finish,
+  submit,
+  submission_done,
+  await_submission,
+  latest_submission,
+  on_submitted_work_done,
+)
+
+import Duration
+import Effect
+import List
+import Local.Array exposing (IndexError(..))
+import Ref
+import Result
+import Vm.Graphics.Core exposing (..)
+
+/// Action performed on an attachment at the start of a render pass.
+type LoadOp a = Load | Clear a
+  deriving Eq, Show
+
+/// Action performed on an attachment at the end of a render pass.
+type StoreOp = Store | Discard
+  deriving Eq, Show
+
+/// Integer element width of an index buffer.
+type IndexFormat = IndexUint16 | IndexUint32
+  deriving Eq, Show
+
+/// Color target rendered into by a render pass.
+type RenderTarget (c : CaptureRow) = TextureViewTarget (TextureView^c)
+
+/// One color attachment bound for a render pass.
+type alias ColorAttachment (c : CaptureRow) = {
+  target : RenderTarget c
+  load_op : LoadOp Color
+  store_op : StoreOp
+}
+
+/// Depth attachment bound for a render pass.
+type alias DepthStencilAttachment (c : CaptureRow) = {
+  target : TextureView^c
+  depth_load_op : LoadOp Float
+  depth_store_op : StoreOp
+}
+
+/// Color and optional depth attachments describing a render pass.
+type alias RenderPassDescriptor (c : CaptureRow) = {
+  color_attachments : List (ColorAttachment c)
+  depth_stencil : Option (DepthStencilAttachment c)
+}
+
+/// Floating-point viewport rectangle and depth range for rasterization.
+type alias Viewport = {
+  x : Float
+  y : Float
+  width : Float
+  height : Float
+  min_depth : Float
+  max_depth : Float
+}
+
+/// Integer pixel clip rectangle for rasterization.
+type alias ScissorRect = { x : Int; y : Int; width : Int; height : Int }
+
+/// Byte subrange of a vertex or index buffer; `size = None` covers the remainder.
+type alias BufferSlice = { offset : Int; size : Option Int }
+
+/// Non-indexed draw counts and starting offsets.
+type alias DrawArgs = {
+  vertex_count : Int
+  instance_count : Int
+  first_vertex : Int
+  first_instance : Int
+}
+
+/// Indexed draw counts and starting offsets.
+type alias DrawIndexedArgs = {
+  index_count : Int
+  instance_count : Int
+  first_index : Int
+  base_vertex : Int
+  first_instance : Int
+}
+
+type RevList a = RevNil | RevCons a (RevList a)
+
+type RecordedCommand (c : CaptureRow) =
+  | CmdSetViewport Viewport
+  | CmdSetScissorRect ScissorRect
+  | CmdSetPipeline (RenderPipeline^c)
+  | CmdSetBindGroup { index : Int; bind_group : BindGroup^c }
+  | CmdSetVertexBuffer { slot : Int; buffer : Buffer^c; slice : BufferSlice }
+  | CmdSetIndexBuffer { buffer : Buffer^c; format : IndexFormat; slice : BufferSlice }
+  | CmdDraw DrawArgs
+  | CmdDrawIndexed DrawIndexedArgs
+
+type alias RecordedPass (c : CaptureRow) = {
+  descriptor : RenderPassDescriptor c
+  commands : List (RecordedCommand c)
+}
+
+type alias CommandPayload (c : CaptureRow) = {
+  device : Device^c
+  passes : List (RecordedPass c)
+}
+
+type alias EncoderState (c : CaptureRow) = {
+  passes : RevList (RecordedPass c)
+  pass_count : Int
+  active_pass : Bool
+  finished : Bool
+}
+
+type alias PassState (c : CaptureRow) = {
+  commands : RevList (RecordedCommand c)
+  command_count : Int
+  closed : Bool
+}
+
+/// Records render passes for a single `Device` without native host transitions.
+type CommandEncoder (c : CaptureRow) =
+  | CommandEncoder { device : Device^c; state : Ref (EncoderState c) }
+
+/// Active render pass recording draw state and draw calls into its encoder.
+type RenderPass (c : CaptureRow) =
+  | RenderPass {
+    encoder_state : Ref (EncoderState c)
+    descriptor : RenderPassDescriptor c
+    state : Ref (PassState c)
+  }
+
+/// Recorded command sequence produced by `finish`, consumable by one `submit`.
+type CommandBuffer (c : CaptureRow) =
+  | CommandBuffer { payload : CommandPayload c; submitted : Ref Bool }
+
+/// Handle representing one accepted GPU queue submission.
+type Submission
+
+invalid : String ->{; GraphicsError} a
+let invalid message = Fail.fail (GraphicsError { reason = Invalid; message })
+
+fill_array : Local.Array.Array s a -> Int -> RevList a ->{mut s} Unit
+let rec fill_array arr idx rev =
+  match rev with
+  | RevNil -> ()
+  | RevCons head tail ->
+    try Local.Array.set arr idx head with
+    | IndexError _ -> ()
+    fill_array arr (idx - 1) tail
+
+rev_to_list : Int -> RevList a -> List a
+let rev_to_list count rev =
+  match rev with
+  | RevNil -> []
+  | RevCons head _ -> mut {
+    let arr = Local.Array.make count head
+    fill_array arr (count - 1) rev
+    Local.Array.to_list arr
+  }
+
+/// Full buffer slice starting at byte offset 0 through the end of the buffer.
+entire_buffer : BufferSlice
+let entire_buffer = { offset = 0; size = None }
+
+/// Builds a `ColorAttachment` targeting `view`.
+color_attachment : TextureView^c -> LoadOp Color -> StoreOp -> ColorAttachment c
+let color_attachment view load_op store_op = { target = TextureViewTarget view; load_op; store_op }
+
+/// Builds a `DepthStencilAttachment` targeting `target`.
+depth_attachment : TextureView^c -> LoadOp Float -> StoreOp -> DepthStencilAttachment c
+let depth_attachment target depth_load_op depth_store_op = {
+  target
+  depth_load_op
+  depth_store_op
+}
+
+/// Non-indexed draw arguments for a single instance starting at vertex 0.
+draw_vertices : Int -> DrawArgs
+let draw_vertices vertex_count = {
+  vertex_count
+  instance_count = 1
+  first_vertex = 0
+  first_instance = 0
+}
+
+/// Non-indexed instanced draw arguments starting at vertex 0 and instance 0.
+draw_instanced : Int -> Int -> DrawArgs
+let draw_instanced vertex_count instance_count = {
+  vertex_count
+  instance_count
+  first_vertex = 0
+  first_instance = 0
+}
+
+/// Indexed draw arguments for a single instance starting at index 0 with base vertex 0.
+draw_indices : Int -> DrawIndexedArgs
+let draw_indices index_count = {
+  index_count
+  instance_count = 1
+  first_index = 0
+  base_vertex = 0
+  first_instance = 0
+}
+
+/// Indexed instanced draw arguments starting at index 0, base vertex 0, and instance 0.
+draw_indices_instanced : Int -> Int -> DrawIndexedArgs
+let draw_indices_instanced index_count instance_count = {
+  index_count
+  instance_count
+  first_index = 0
+  base_vertex = 0
+  first_instance = 0
+}
+
+/// Creates a pure Flick command encoder bound to `device`.
+create_command_encoder : Device^c ->{Alloc} CommandEncoder c
+let create_command_encoder device =
+  let state = Ref.make { passes = RevNil; pass_count = 0; active_pass = false; finished = false }
+  CommandEncoder { device; state }
+
+/// Opens a new render pass on `encoder`. Fails with `Invalid` if the encoder
+/// is finished or already has an active render pass.
+begin_render_pass : CommandEncoder c -> RenderPassDescriptor c ->{State; GraphicsError} RenderPass c
+let begin_render_pass encoder descriptor =
+  match encoder with
+  | CommandEncoder inner ->
+    let state = Ref.get inner.state
+    if state.finished then
+      invalid "command encoder has already been finished"
+    else if state.active_pass then
+      invalid "a render pass is already open on this command encoder"
+    else
+      Ref.set inner.state { ...state; active_pass = true }
+      let pass_state = Ref.make { commands = RevNil; command_count = 0; closed = false }
+      RenderPass { encoder_state = inner.state; descriptor; state = pass_state }
+
+record_command : RenderPass c -> RecordedCommand c ->{State; GraphicsError} Unit
+let record_command pass cmd =
+  match pass with
+  | RenderPass inner ->
+    let pass_state = Ref.get inner.state
+    if pass_state.closed then
+      invalid "render pass has already ended"
+    else
+      Ref.set inner.state {
+        ...pass_state
+        commands = RevCons cmd pass_state.commands
+        command_count = pass_state.command_count + 1
+      }
+
+/// Closes an active render pass and commits its recorded commands to the encoder.
+end_render_pass : RenderPass c ->{State; GraphicsError} Unit
+let end_render_pass pass =
+  match pass with
+  | RenderPass inner ->
+    let pass_state = Ref.get inner.state
+    if pass_state.closed then
+      invalid "render pass has already ended"
+    else
+      let enc_state = Ref.get inner.encoder_state
+      if enc_state.finished || not enc_state.active_pass then
+        invalid "command encoder has no open render pass"
+      else
+        Ref.set inner.state { commands = RevNil; command_count = 0; closed = true }
+        let ordered = rev_to_list pass_state.command_count pass_state.commands
+        let recorded = { descriptor = inner.descriptor; commands = ordered }
+        Ref.set inner.encoder_state {
+          ...enc_state
+          passes = RevCons recorded enc_state.passes
+          pass_count = enc_state.pass_count + 1
+          active_pass = false
+        }
+
+/// Opens a render pass, runs `body`, and ends the pass on normal return.
+/// If `body` fails or is interrupted, the pass remains unclosed so `finish`
+/// refuses to produce a partial `CommandBuffer`.
+with_render_pass :
+  CommandEncoder c ->
+  RenderPassDescriptor c ->
+  (RenderPass c ->{r; e} a)^f ->{State | r; GraphicsError | e}
+  a
+let with_render_pass encoder descriptor body =
+  let pass = begin_render_pass encoder descriptor
+  let result = body pass
+  end_render_pass pass
+  result
+
+/// Sets the rasterization viewport for subsequent draws in `pass`.
+set_viewport : RenderPass c -> Viewport ->{State; GraphicsError} Unit
+let set_viewport pass viewport = record_command pass (CmdSetViewport viewport)
+
+/// Sets the scissor clip rectangle for subsequent draws in `pass`.
+set_scissor_rect : RenderPass c -> ScissorRect ->{State; GraphicsError} Unit
+let set_scissor_rect pass rect = record_command pass (CmdSetScissorRect rect)
+
+/// Binds `pipeline` for subsequent draws in `pass`.
+set_pipeline : RenderPass c -> RenderPipeline^c ->{State; GraphicsError} Unit
+let set_pipeline pass pipeline = record_command pass (CmdSetPipeline pipeline)
+
+/// Binds `bind_group` at group `index` for subsequent draws in `pass`.
+set_bind_group : RenderPass c -> Int -> BindGroup^c ->{State; GraphicsError} Unit
+let set_bind_group pass index bind_group =
+  record_command pass (CmdSetBindGroup { index; bind_group })
+
+/// Binds `slice` of `buffer` to vertex buffer `slot` in `pass`.
+set_vertex_buffer : RenderPass c -> Int -> Buffer^c -> BufferSlice ->{State; GraphicsError} Unit
+let set_vertex_buffer pass slot buffer slice =
+  record_command pass (CmdSetVertexBuffer { slot; buffer; slice })
+
+/// Binds `slice` of `buffer` as the active index buffer with `format` in `pass`.
+set_index_buffer :
+  RenderPass c -> Buffer^c -> IndexFormat -> BufferSlice ->{State; GraphicsError} Unit
+let set_index_buffer pass buffer format slice =
+  record_command pass (CmdSetIndexBuffer { buffer; format; slice })
+
+/// Records a non-indexed draw call in `pass`.
+draw : RenderPass c -> DrawArgs ->{State; GraphicsError} Unit
+let draw pass args = record_command pass (CmdDraw args)
+
+/// Records an indexed draw call in `pass`.
+draw_indexed : RenderPass c -> DrawIndexedArgs ->{State; GraphicsError} Unit
+let draw_indexed pass args = record_command pass (CmdDrawIndexed args)
+
+/// Finalizes `encoder` into a single-use `CommandBuffer`. Fails with `Invalid`
+/// if `encoder` was already finished or still has an open render pass.
+finish : CommandEncoder c ->{State; GraphicsError} CommandBuffer c
+let finish encoder =
+  match encoder with
+  | CommandEncoder inner ->
+    let state = Ref.get inner.state
+    if state.finished then
+      invalid "command encoder has already been finished"
+    else if state.active_pass then
+      invalid "cannot finish command encoder while a render pass is still open"
+    else
+      Ref.set inner.state { passes = RevNil; pass_count = 0; active_pass = false; finished = true }
+      let ordered = rev_to_list state.pass_count state.passes
+      let submitted = Ref.make false
+      CommandBuffer { payload = { device = inner.device; passes = ordered }; submitted }
+
+raw_queue_submit : Queue^q -> List (CommandPayload c) ->{IO; GraphicsError} Submission
+foreign effect raw_queue_submit from "flick:vm/Graphics" "queue_submit"
+  retention call
+
+raw_submission_poll : Submission ->{; GraphicsError} Bool
+foreign effect raw_submission_poll from "flick:vm/Graphics" "submission_poll"
+  retention call
+
+raw_queue_last_submission : Queue^q ->{; GraphicsError} Option Submission
+foreign effect raw_queue_last_submission from "flick:vm/Graphics" "queue_last_submission"
+  retention call
+
+check_unique_from : List (CommandBuffer c) -> Int -> Ref Bool -> Int ->{; GraphicsError} Unit
+let rec check_unique_from buffers count target idx =
+  if idx >= count then
+    ()
+  else
+    match List.get idx buffers with
+    | Some (CommandBuffer other) ->
+      if Ref.same target other.submitted then
+        invalid "command buffer appears more than once in the same submission batch"
+      else
+        check_unique_from buffers count target (idx + 1)
+    | None -> ()
+
+validate_batch : List (CommandBuffer c) -> Int -> Int ->{State; GraphicsError} Unit
+let rec validate_batch buffers count idx =
+  if idx >= count then
+    ()
+  else
+    match List.get idx buffers with
+    | Some (CommandBuffer item) ->
+      if Ref.get item.submitted then
+        invalid "command buffer has already been submitted"
+      else
+        check_unique_from buffers count item.submitted (idx + 1)
+        validate_batch buffers count (idx + 1)
+    | None -> ()
+
+mark_submitted : List (CommandBuffer c) -> Int -> Int ->{State} Unit
+let rec mark_submitted buffers count idx =
+  if idx >= count then
+    ()
+  else
+    match List.get idx buffers with
+    | Some (CommandBuffer item) ->
+      Ref.set item.submitted true
+      mark_submitted buffers count (idx + 1)
+    | None -> ()
+
+/// Validates and submits a batch of command buffers in one host call without
+/// waiting for GPU completion. On rejection, no partial work is submitted and
+/// no buffer in the batch is consumed.
+submit : Queue^q -> List (CommandBuffer c) ->{IO; GraphicsError} Submission
+let submit queue buffers =
+  let count = List.length buffers
+  validate_batch buffers count 0
+  let payloads = List.map (fun (CommandBuffer item) -> item.payload) buffers
+  let submission = raw_queue_submit queue payloads
+  mark_submitted buffers count 0
+  submission
+
+/// Returns whether the GPU has completed all work up to `submission`.
+submission_done : Submission ->{; GraphicsError} Bool
+let submission_done submission = raw_submission_poll submission
+
+/// Cooperatively waits until `submission` completes on the GPU.
+await_submission : Submission ->{Async; GraphicsError} Unit
+let rec await_submission submission =
+  if raw_submission_poll submission then
+    ()
+  else
+    Effect.sleep (Result.with_default Duration.zero (Duration.millis 1))
+    await_submission submission
+
+/// Returns the most recent accepted submission on `queue`, if any.
+latest_submission : Queue^q ->{; GraphicsError} Option Submission
+let latest_submission queue = raw_queue_last_submission queue
+
+/// Cooperatively waits until all work submitted to `queue` so far completes.
+on_submitted_work_done : Queue^q ->{Async; GraphicsError} Unit
+let on_submitted_work_done queue =
+  match raw_queue_last_submission queue with
+  | None -> ()
+  | Some submission -> await_submission submission

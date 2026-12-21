@@ -152,7 +152,7 @@ pub(super) fn create_texture_view(
     if let Err(error) = devices.check_resource_allocation(device_id, 0) {
         return render_failure(heap, error);
     }
-    let (view, format, usage) = {
+    let (view, width, height, mip_level_count, format, usage) = {
         let Some(res) = devices.resources(device_id) else {
             return render_failure(heap, Failure::closed());
         };
@@ -182,7 +182,27 @@ pub(super) fn create_texture_view(
             Ok(view) => view,
             Err(error) => return render_failure(heap, error),
         };
-        (view, tex.format, tex.usage)
+        let view_mips = spec
+            .mip_level_count
+            .unwrap_or_else(|| tex.mip_level_count.saturating_sub(spec.base_mip_level));
+        let view_width = if spec.base_mip_level >= 32 {
+            1
+        } else {
+            (tex.width >> spec.base_mip_level).max(1)
+        };
+        let view_height = if spec.base_mip_level >= 32 {
+            1
+        } else {
+            (tex.height >> spec.base_mip_level).max(1)
+        };
+        (
+            view,
+            view_width,
+            view_height,
+            view_mips,
+            tex.format,
+            tex.usage,
+        )
     };
     let handle_id = match next_handle_id() {
         Ok(id) => id,
@@ -194,6 +214,9 @@ pub(super) fn create_texture_view(
             TextureViewEntry {
                 view,
                 texture_id: tex_id,
+                width,
+                height,
+                mip_level_count,
                 format,
                 usage,
             },
