@@ -263,4 +263,15 @@ fn live_on_std() {
 }
 
 /// The values of std and core the model cannot type (`live_on_std`).
-const UNTYPED: &[&str] = &["Atom.local", "HttpApi.http_error", "Ui.element"];
+/// `Vm.Graphics.read_buffer` and `read_texture` register a task over a
+/// parameter's capture row with the owner of a `scope` of their body. That
+/// is sound, since the caller keeps those captures live for the whole call,
+/// but regions §2.4 covers a capture variable only by a given `Outlives`
+/// (#2392).
+const UNTYPED: &[&str] = &[
+    "Atom.local",
+    "HttpApi.http_error",
+    "Ui.element",
+    "Vm.Graphics.read_buffer",
+    "Vm.Graphics.read_texture",
+];

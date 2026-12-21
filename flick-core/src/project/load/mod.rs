@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use flick_plugin::PluginMetadata;
+use flick_plugin::{PluginMetadata, ProjectionFact};
 
 use crate::sort::{sort_dyn, sort_unstable_dyn};
 
@@ -75,33 +75,8 @@ use crate::source::{FileId, SourceMap, Span};
 use crate::syntax::{HeadCatalog, Parse, std_head_catalog_arc};
 use crate::types;
 use files::expected_name;
+use output::Root;
 use precompiled::Precompiled;
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Root {
-    Source,
-    Test,
-    /// The project's proof root, which only `flick prove` selects.
-    Proof,
-    /// The source directory of the named source package.
-    Package(String),
-    /// A file outside the project roots; the directory its module path
-    /// starts in, when its header matches its path.
-    Other(Option<PathBuf>),
-}
-
-impl Root {
-    fn same_package(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Source | Self::Test | Self::Proof, Self::Source | Self::Test | Self::Proof) => {
-                true
-            }
-            (Self::Package(a), Self::Package(b)) => a == b,
-            (Self::Other(a), Self::Other(b)) => a == b,
-            _ => false,
-        }
-    }
-}
 
 struct Loaded {
     path: PathBuf,
@@ -196,6 +171,8 @@ struct Loader<'a> {
     /// The plugins that watch names of the modules, each with the names its
     /// package declares; filled while the blocks expand.
     watchers: plugins::Watchers,
+    /// Plugins that declare post-check target-facing projection schemas.
+    projectors: Vec<plugins::Projecting>,
     /// Combined parser head catalog (`std` + validated external plugin heads).
     head_catalog: Arc<HeadCatalog>,
     /// External plugins preloaded during metadata discovery.
@@ -222,8 +199,13 @@ struct Loader<'a> {
     verified_contracts: Vec<Vec<ir::ProvenContract>>,
 }
 
-/// A module's IR and what the reference model reads of it.
-type Lowered = (Arc<ir::Module>, Arc<Interface>, Vec<ir::Proven>);
+/// A module's IR, model declarations, proofs, and plugin-projected target facts.
+type Lowered = (
+    Arc<ir::Module>,
+    Arc<Interface>,
+    Vec<ir::Proven>,
+    Vec<ProjectionFact>,
+);
 
 include!("entry_points.rs");
 
@@ -345,6 +327,7 @@ fn run_in(
         ide: (mode == Mode::Analyze).then(Vec::new),
         cache,
         watchers: plugins::Watchers::default(),
+        projectors: Vec::new(),
         head_catalog: Arc::clone(std_head_catalog_arc()),
         preloaded_plugins: HashMap::new(),
         plugin_metadata: HashMap::new(),

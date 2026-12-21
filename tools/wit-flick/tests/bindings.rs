@@ -213,7 +213,7 @@ fn generates_class_hooks_and_the_complete_versioned_entry() {
     assert!(
         sdk.contains("derive : Instance p r -> DeriveRequest ->{r} Result (List Diagnostic) Arena")
     );
-    assert_eq!(sdk.matches(" = Defaults.").count(), 23);
+    assert_eq!(sdk.matches(" = Defaults.").count(), 24);
     let entry = flick_wit::class_entry(
         &resolve,
         world,
@@ -222,7 +222,7 @@ fn generates_class_hooks_and_the_complete_versioned_entry() {
         "ReadFile+Fetch",
     )
     .expect("class entry");
-    assert_eq!(entry.matches("@export").count(), 23);
+    assert_eq!(entry.matches("@export").count(), 24);
     assert!(entry.contains("let expand arg0 arg1 = Author.expand Guest.plugin arg0 arg1"));
     assert!(entry.contains("{ block = arg0; state = arg1; offset = arg2; member = arg3 }"));
     assert!(entry.contains("{ block = arg0; state = arg1; offset = arg2; facts = arg3 }"));

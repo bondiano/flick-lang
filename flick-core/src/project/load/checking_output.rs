@@ -1,4 +1,139 @@
+/// What checking a module reads of the loader; shared by parallel checks.
+#[allow(clippy::struct_excessive_bools, reason = "one per way a run checks")]
+struct Checking<'a> {
+    modules: &'a [Loaded],
+    sources: &'a SourceMap,
+    by_name: &'a BTreeMap<String, usize>,
+    from_packages: &'a BTreeMap<String, Interface>,
+    project: Option<&'a Project>,
+    stages_by_class: bool,
+    env_ctx: &'a super::environment::EnvironmentContext,
+    #[cfg(not(target_arch = "wasm32"))]
+    package_when: &'a BTreeMap<String, String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    own_package_when: Option<&'a str>,
+    lower: bool,
+    /// The IR of the modules checked before this level, which proofs read.
+    lowered: &'a [Option<Lowered>],
+    #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+    observe_proofs: bool,
+    /// The run has proofs or selected contracts: its modules keep their IR for them.
+    proving: bool,
+    /// Whether this run verifies contracts (`Mode::Prove` / `prove_file`).
+    prove_contracts: bool,
+    /// When `Some`, only modules whose normalized path is in this set have
+    /// their contracts verified.
+    selected: Option<&'a HashSet<PathBuf>>,
+    /// Every `(module, name)` declared with a contract across all loaded modules.
+    all_contracted: &'a HashSet<(String, String)>,
+    /// Verified contracts produced per module earlier in this run.
+    verified_contracts: &'a [Vec<ir::ProvenContract>],
+    cached_ir: CachedIr,
+    lower_packages_only: bool,
+    precompiled: &'a Precompiled,
+    cache: Option<&'a ModuleCache>,
+    /// The plugins that watch names of every module.
+    watching: &'a [super::plugins::Watching],
+    /// Every name they watch, which the checker collects.
+    watched: &'a types::Watched,
+    /// Plugins that project post-check target-facing facts for checked modules.
+    projecting: &'a [Projecting],
+    /// Active validated plugin-declared custom `@attributes`.
+    plugin_attributes: &'a Arc<[types::PluginAttribute]>,
+    /// What each test companion sees of its module, by the module's name.
+    privates: &'a BTreeMap<String, Interface>,
+    /// Per-REPL-module private-view grants (`repl_module -> focused_module`).
+    repl_private_access: &'a BTreeMap<String, String>,
+}
+
 impl Checking<'_> {
+    #[cfg(feature = "contracts")]
+    fn proves_contracts(&self, loaded: &Loaded) -> bool {
+        self.prove_contracts
+            && loaded.has_contracts()
+            && self.selected.is_none_or(|s| s.contains(&loaded.path))
+    }
+
+    #[cfg(not(feature = "contracts"))]
+    fn proves_contracts(&self, _: &Loaded) -> bool {
+        let _ = (self.prove_contracts, self.selected);
+        false
+    }
+
+    fn lowers(&self, loaded: &Loaded) -> bool {
+        self.lower && (!self.lower_packages_only || matches!(loaded.root, Root::Package(_)))
+    }
+
+    fn raw_interface<'i>(
+        &'i self,
+        interfaces: &'i [Option<Interface>],
+        name: &str,
+    ) -> Option<&'i Interface> {
+        match self.by_name.get(name) {
+            Some(&i) => interfaces[i].as_ref(),
+            None => self.from_packages.get(name),
+        }
+    }
+
+    /// [`Checking::check`], logging how long it took.
+    fn timed(
+        &self,
+        loaded: &Loaded,
+        lookup: &dyn Fn(&str) -> Option<Interface>,
+        contracts: &dyn Fn(&str) -> Option<Interface>,
+    ) -> Output {
+        let (output, elapsed) = timed(|| self.check(loaded, lookup, contracts));
+        debug!(module = %loaded.name, ?elapsed, micros = micros(elapsed), "module checked");
+        output
+    }
+
+    /// The text checking reads: the module's own, followed by the code of
+    /// its plugin blocks.
+    fn text_of<'l>(&'l self, loaded: &'l Loaded) -> &'l str {
+        loaded
+            .expansion
+            .as_ref()
+            .map_or(&self.sources.get(loaded.file).text, |e| &e.text)
+    }
+
+    fn is_module_template(loaded: &Loaded) -> bool {
+        loaded
+            .syntax
+            .header
+            .as_ref()
+            .is_some_and(|header| !header.parameters.is_empty())
+    }
+
+    fn module_template(loaded: &Loaded) -> Output {
+        // A parsed `InlineModuleDecl` always carries the parser's `ModulePath`,
+        // so this is a defensive recovery: the structure it would check is
+        // gone. Mark what importers see incomplete exactly when parsing failed,
+        // as `check` does on the ordinary path, so they trust names the parser
+        // may have lost. Do not fabricate exports or a parameterized signature.
+        let interface = Interface {
+            module: loaded.name.clone(),
+            ..Interface::default()
+        };
+        Output {
+            proof_reads: None,
+            diagnostics: loaded.parse.diagnostics.clone(),
+            #[cfg(feature = "ide")]
+            typing: Arc::new(types::Typing::default()),
+            #[cfg(feature = "ide")]
+            inline_ide: Vec::new(),
+            exported: Interface {
+                incomplete: !loaded.parse.diagnostics.is_empty(),
+                ..interface.clone()
+            },
+            interface: interface.clone(),
+            ir: None,
+            declarations: Arc::new(interface),
+            proofs: Vec::new(),
+            contracts: Vec::new(),
+            projections: Vec::new(),
+        }
+    }
+
     /// Adds to `checked` what the watching plugins find wrong with the places
     /// of `loaded` that call the names each watches, at spans of the module's
     /// own text; a plugin gets what it collected from this module's blocks,
@@ -36,6 +171,155 @@ impl Checking<'_> {
         plugin_calls::answered(checked, &answers, &typing.call_sites, &sites, loaded.file);
         checked.extend(answers);
     }
+
+    /// Collects versioned target-facing [`flick_plugin::ProjectionFact`]s for
+    /// `loaded` from every projecting plugin that expanded at least one block
+    /// or watched at least one call site in this module, validating schema
+    /// names, versions, declarations, and per-module uniqueness.
+    fn project_facts(
+        &self,
+        loaded: &Loaded,
+        typing: &types::Typing,
+        checked: &mut Vec<Diagnostic>,
+    ) -> Vec<flick_plugin::ProjectionFact> {
+        if self.projecting.is_empty() {
+            return Vec::new();
+        }
+        let placed_calls = if typing.call_sites.is_empty() {
+            Vec::new()
+        } else {
+            plugin_calls::placed_sites(&typing.call_sites, loaded.expansion.as_deref(), loaded.file)
+        };
+        let module_span = loaded
+            .syntax
+            .header
+            .as_ref()
+            .map_or_else(|| Span::new(loaded.file, 0, 0), |h| h.span);
+        let mut out = Vec::new();
+        let mut seen: HashMap<String, String> = HashMap::new();
+        for p in self.projecting {
+            let Some(input) = self.module_facts_for(p, loaded, typing, &placed_calls) else {
+                continue;
+            };
+            match p.plugin.project_facts(&input) {
+                Ok(facts) => validate_projected_facts(
+                    p,
+                    &loaded.name,
+                    module_span,
+                    facts,
+                    &mut seen,
+                    &mut out,
+                    checked,
+                ),
+                Err(why) => checked.push(Diagnostic::error(
+                    codes::P036,
+                    format!("plugin `{}` failed projecting facts: {why}", p.package),
+                    module_span,
+                )),
+            }
+        }
+        out.sort_by(|a, b| a.schema.cmp(&b.schema).then_with(|| a.version.cmp(&b.version)));
+        out
+    }
+
+    fn module_facts_for(
+        &self,
+        p: &Projecting,
+        loaded: &Loaded,
+        typing: &types::Typing,
+        placed_calls: &[flick_plugin::CallSite],
+    ) -> Option<flick_plugin::ModuleFacts> {
+        let expansion = loaded.expansion.as_deref();
+        let mut editors: Vec<_> = (loaded.editing.iter())
+            .filter(|e| e.plugin.id() == p.plugin.id())
+            .collect();
+        editors.sort_by_key(|e| (e.start, e.block.head.as_str(), e.block.text.as_str()));
+        let state = editors
+            .first()
+            .map_or(&[][..], |e| e.state.as_ref())
+            .to_vec();
+        let blocks: Vec<flick_plugin::BlockFacts> = editors
+            .into_iter()
+            .map(|e| {
+                let facts = expansion
+                    .map_or_else(Vec::new, |exp| exp.facts(e.start, &typing.wildcards));
+                flick_plugin::BlockFacts {
+                    block: e.block.clone(),
+                    facts,
+                }
+            })
+            .collect();
+        let calls: Vec<flick_plugin::CallSite> = self
+            .watching
+            .iter()
+            .find(|w| w.plugin.id() == p.plugin.id())
+            .map_or_else(Vec::new, |w| {
+                placed_calls
+                    .iter()
+                    .filter(|c| match &c.tagged {
+                        Some(tagged) => w.watched.tag(&tagged.tag),
+                        None => w.watched.holds(&c.module, &c.name),
+                    })
+                    .cloned()
+                    .collect()
+            });
+        if blocks.is_empty() && calls.is_empty() {
+            return None;
+        }
+        Some(flick_plugin::ModuleFacts {
+            module: loaded.name.clone(),
+            blocks,
+            state,
+            calls,
+        })
+    }
+}
+
+fn validate_projected_facts(
+    p: &Projecting,
+    module_name: &str,
+    module_span: Span,
+    facts: Vec<flick_plugin::ProjectionFact>,
+    seen: &mut HashMap<String, String>,
+    out: &mut Vec<flick_plugin::ProjectionFact>,
+    checked: &mut Vec<Diagnostic>,
+) {
+    for fact in facts {
+        let error = if !plugin_metadata::is_valid_projection_schema(&fact.schema) {
+            Some(format!(
+                "plugin `{}` projected invalid schema `{}`: expected a dot-separated lowercase schema name such as `pkg.facts`",
+                p.package, fact.schema
+            ))
+        } else if plugin_metadata::is_reserved_projection_schema(&fact.schema) {
+            Some(format!(
+                "plugin `{}` cannot project reserved compiler schema `{}`",
+                p.package, fact.schema
+            ))
+        } else if !p.schemas.iter().any(|s| s == &fact.schema) {
+            Some(format!(
+                "plugin `{}` projected undeclared schema `{}`: declare it in `PluginMetadata.projections`",
+                p.package, fact.schema
+            ))
+        } else if !plugin_metadata::is_valid_projection_version(&fact.version) {
+            Some(format!(
+                "plugin `{}` projected schema `{}` with invalid version `{}`: expected strict SemVer `major.minor.patch`",
+                p.package, fact.schema, fact.version
+            ))
+        } else if let Some(owner) = seen.get(&fact.schema) {
+            Some(format!(
+                "duplicate projection schema `{}` for module `{module_name}` (already projected by plugin `{owner}`)",
+                fact.schema
+            ))
+        } else {
+            None
+        };
+        if let Some(msg) = error {
+            checked.push(Diagnostic::error(codes::P036, msg, module_span));
+            continue;
+        }
+        seen.insert(fact.schema.clone(), p.package.clone());
+        out.push(fact);
+    }
 }
 /// What checking one module produces.
 #[derive(Clone)]
@@ -57,6 +341,8 @@ struct Output {
     proofs: Vec<ir::Proven>,
     /// The verified contracts certified for this module in this run.
     contracts: Vec<ir::ProvenContract>,
+    /// Target-facing facts projected by plugins for this module.
+    projections: Vec<flick_plugin::ProjectionFact>,
 }
 
 /// What importers see of a module: all of a clean one; of one with errors,

@@ -25,7 +25,7 @@ pub(crate) use cache::PluginCache;
 use published::Publications;
 use results::Results;
 use sink::Sink;
-pub(super) use watching::{Watchers, Watching};
+pub(super) use watching::{Projecting, Watchers, Watching};
 
 use super::{Loaded, Loader, Root};
 use crate::diagnostics::{Diagnostic, codes};
@@ -183,6 +183,7 @@ impl Loader<'_> {
             self.modules[i].editing.push(block);
         }
         self.watchers = Watchers::new(self.watching(&mut plugins, &mut diagnostics));
+        self.projectors = self.projecting(&mut plugins, &mut diagnostics);
         self.place_expanded(expanded, &mut diagnostics);
         self.diagnostics.extend(diagnostics);
     }

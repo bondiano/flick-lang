@@ -90,6 +90,10 @@ pub struct PluginMetadata {
     pub own_codes: Vec<String>,
     /// Custom `@attributes` accepted on declarations, variants, or record fields.
     pub attributes: Vec<AttributeSpec>,
+    /// Target-facing projection schema names emitted by `project_facts`
+    /// (for example `flick.ui` or `acme.metrics`).
+    #[serde(default)]
+    pub projections: Vec<String>,
 }
 
 /// A type a class's derive makes an instance for: its declaration as a
