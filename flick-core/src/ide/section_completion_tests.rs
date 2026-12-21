@@ -156,3 +156,17 @@ fn an_unfinished_section_leaves_the_next_declaration_analysed() {
         assert_eq!(offered, ["amount", "payer"], "{unfinished}");
     }
 }
+
+#[test]
+fn complete_and_actions_do_not_panic_on_out_of_bounds_or_mid_utf8_offsets() {
+    let text = format!("{HEAD}label : String\nlet label = \"привет 🦌\"\n");
+    let f = fixture_of(&[("src/App/Main.fl", &text)]);
+    let file = f.file("App.Main");
+    let emoji = u32::try_from(text.find('🦌').expect("emoji")).expect("small");
+    let past_eof = u32::try_from(text.len() + 64).expect("small");
+    for offset in [emoji + 1, emoji + 2, emoji + 3, past_eof, u32::MAX] {
+        let _ = f.ide().complete(file, offset, false);
+        let _ = f.ide().complete(file, offset, true);
+        let _ = f.ide().actions(file, offset, offset);
+    }
+}

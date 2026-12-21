@@ -15,6 +15,7 @@ bootstrap/packed_module
 bootstrap/stderr
 codegen/apply_order
 codegen/as_patterns
+codegen/callback_closure_type
 codegen/compound_assign
 codegen/applicative_do
 codegen/bigints
@@ -187,6 +188,8 @@ runtime/arena_finalizers
 runtime/arena_budget
 runtime/arena_budget_release
 runtime/arena_budget_cancel
+runtime/buffer_pool
+runtime/buffer_pool_reclaim
 codegen/release
 runtime/parallel
 runtime/scope_releases
@@ -226,6 +229,7 @@ schema/prove_imported
 stdlib/http/headers
 stdlib/http/values
 stdlib/effect/codec
+stdlib/effect/codec_local_rows
 stdlib/effect/schema
 stdlib/effect/schema_http
 stdlib/effect/schema_types

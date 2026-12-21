@@ -22,6 +22,7 @@ mod metadata;
 mod names;
 mod nested;
 mod opened;
+mod projections;
 mod provider_lists;
 mod published;
 mod reach;

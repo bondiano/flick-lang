@@ -449,7 +449,7 @@ pub(super) fn replace_metas(t: &Type, subst: &[(u32, Type)]) -> Type {
 }
 
 /// The kinds of the parameters of a type constructor, by its definition.
-fn param_kinds(checker: &Checker<'_>, head: &Type) -> Vec<Kind> {
+pub(super) fn param_kinds(checker: &Checker<'_>, head: &Type) -> Vec<Kind> {
     let Type::Con { module, name } = head else {
         return Vec::new();
     };
@@ -464,7 +464,7 @@ fn param_kinds(checker: &Checker<'_>, head: &Type) -> Vec<Kind> {
 
 /// Records kind evidence in the original preorder, keeping the last kind
 /// assigned to each root. Roots without evidence have kind `Type`.
-fn kinds_of(ty: &Type, params: &dyn Fn(&Type) -> Vec<Kind>) -> HashMap<u32, Kind> {
+pub(super) fn kinds_of(ty: &Type, params: &dyn Fn(&Type) -> Vec<Kind>) -> HashMap<u32, Kind> {
     let mut kinds = HashMap::new();
     let mut remember = |t: &Type, kind: Kind| {
         row_metas(t, &mut |root| {

@@ -212,12 +212,15 @@ and its answers about the project's packages are kept in the package store
 by the component's digest and the exact files they were asked about. The
 digest of a host tool, and that of an installed runtime package,
 are kept there too, and computed again when a file's path, size,
-modification time or inode differs.
+modification time or inode differs. A miss starts loading the component
+while the modules compile.
 
 Only a build the cache may keep, a clean one in a project without
 `--emit-ir`, asks the backend for its output twice, at the same time, and is
 stored only when both answers are equal. `run`, `test`, `inspect`, the REPL's
-`:js` and `:go`, `--emit-ir` and builds outside a project ask once.
+`:js` and `:go`, `--emit-ir` and builds outside a project ask once. The
+backend checks its target beside these calls, and its refusal is what the
+build reports, whatever they answered.
 
 Checked packages can also come from a read-only replica. Set
 `FLICK_PACKAGE_CACHE_POLICY` to the absolute path of an operator-owned JSON
@@ -365,17 +368,21 @@ resolves the project and checks the build cache: `project resolved`,
 init`, `backend descriptor cache`, `backend component tools discovery`,
 `backend packages report` (once for each report of the project's packages,
 all the rounds of files it asks the component for together) and `build cache
-key`. While it emits: `backend prepare
+key`. A build that missed the cache loads the component and reads the lowered
+built-in modules on other threads while its modules compile, so those phases
+overlap the stages around them. While it emits: `backend prepare
 request`, with its parts `backend prepare: …` (preflight and pruning, the
 program, its CBOR encoding, foreign bindings and exports, source inputs,
 interface inputs, the facts of each projection the backend asks for,
 resources and environment);
 then `backend handshake`, `backend host input snapshot` and the request
-validation; each component call, `backend check-target`, `backend generate
-#1` and `backend determinism replay generate #2`, with its parts `host
+validation, which runs beside the program's CBOR encoding; each component
+call, `backend check-target`, `backend generate #1` and `backend
+determinism replay generate #2`, all three at once, with their parts `host
 inputs & request`, `instantiate` and `guest call`; the validation of each
 result, `backend cache key`, `backend external tool steps`, `backend
-outputs`, and `backend emission residual`, the time no phase names. `Sizes`
+outputs`, and `backend emission residual`, the time no phase names. Phases
+that run at once overlap, so they add up to more than the stage. `Sizes`
 in the human report, and `metrics` in the event, give the bytes the backend
 request carries: `program_bytes` (the CBOR program), `inputs_bytes` and that
 of each kind of input (`source_bytes`, `interface_bytes`,

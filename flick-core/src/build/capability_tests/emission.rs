@@ -309,6 +309,7 @@ let main () =
             declarations: Arc::new(interface.clone()),
             interface,
             expansion: None,
+            projections: vec![],
             #[cfg(not(target_arch = "wasm32"))]
             parse: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -360,9 +361,7 @@ let main () =
                 .flat_map(|a| {
                     a.contents
                         .lines()
-                        .filter(|line| {
-                            line.starts_with("import ") && line.contains("@flick-lang/effect-ts")
-                        })
+                        .filter(|l| l.starts_with("import ") && l.contains("@flick-lang/effect-ts"))
                         .map(move |line| format!("{}: {line}", a.path))
                 })
                 .collect();

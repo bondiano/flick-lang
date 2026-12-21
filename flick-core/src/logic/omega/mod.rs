@@ -14,6 +14,7 @@
 //!
 //! It refutes them with a fact that is a negative constant.
 
+mod arith;
 mod search;
 
 pub use search::{Outcome, decide, decide_budgeted};
@@ -95,8 +96,10 @@ impl Linear {
     }
 
     /// The greatest common divisor of the coefficients, `0` for a constant.
-    pub fn gcd(&self) -> i128 {
-        self.coeffs.iter().fold(0, |g, (_, a)| gcd(g, a.abs()))
+    pub fn gcd(&self) -> u128 {
+        self.coeffs
+            .iter()
+            .fold(0, |g, (_, a)| gcd_u128(g, a.unsigned_abs()))
     }
 
     /// The form at `values`, `None` where it overflows.
@@ -109,11 +112,15 @@ impl Linear {
     }
 }
 
-pub fn gcd(mut a: i128, mut b: i128) -> i128 {
+pub fn gcd(a: i128, b: i128) -> u128 {
+    gcd_u128(a.unsigned_abs(), b.unsigned_abs())
+}
+
+fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
     while b != 0 {
         (a, b) = (b, a % b);
     }
-    a.abs()
+    a
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

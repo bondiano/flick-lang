@@ -1,0 +1,143 @@
+{
+  "ir_version": "0.32.0",
+  "compiler": "flick 0.3.0",
+  "files": [
+    "Compat/Quant.fl"
+  ],
+  "modules": [
+    {
+      "name": "Compat.Quant",
+      "items": [
+        {
+          "kind": {
+            "Instance": {
+              "info": {
+                "module": "Compat.Quant",
+                "name": "Monad (ReaderT r m)",
+                "class": [
+                  "Prelude",
+                  "Monad"
+                ],
+                "span": [
+                  0,
+                  1
+                ],
+                "context": [
+                  "Monad m"
+                ],
+                "supers": [],
+                "derived": null,
+                "defaults": []
+              },
+              "methods": []
+            }
+          },
+          "span": {
+            "file": 0,
+            "start": 0,
+            "end": 1
+          }
+        },
+        {
+          "kind": {
+            "Instance": {
+              "info": {
+                "module": "Compat.Quant",
+                "name": "MonadTrans (ReaderT r)",
+                "class": [
+                  "Compat.Quant",
+                  "MonadTrans"
+                ],
+                "span": [
+                  0,
+                  1
+                ],
+                "context": [],
+                "supers": [
+                  [
+                    "Monad",
+                    {
+                      "Lambda": {
+                        "params": [
+                          "$q0"
+                        ],
+                        "body": {
+                          "Instance": {
+                            "module": "Compat.Quant",
+                            "name": "Monad (ReaderT r m)",
+                            "args": [
+                              {
+                                "Given": "$q0"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                ],
+                "derived": null,
+                "defaults": []
+              },
+              "methods": []
+            }
+          },
+          "span": {
+            "file": 0,
+            "start": 0,
+            "end": 1
+          }
+        },
+        {
+          "kind": {
+            "Value": {
+              "name": "use_super",
+              "dicts": [
+                "MonadTrans t",
+                "Monad m"
+              ],
+              "body": {
+                "kind": {
+                  "Method": {
+                    "dict": {
+                      "Apply": {
+                        "func": {
+                          "Super": {
+                            "dict": {
+                              "Given": "MonadTrans t"
+                            },
+                            "class": "Monad"
+                          }
+                        },
+                        "args": [
+                          {
+                            "Given": "Monad m"
+                          }
+                        ]
+                      }
+                    },
+                    "name": "flat_map"
+                  }
+                },
+                "span": {
+                  "file": 0,
+                  "start": 0,
+                  "end": 1
+                }
+              }
+            }
+          },
+          "span": {
+            "file": 0,
+            "start": 0,
+            "end": 1
+          }
+        }
+      ],
+      "types": [],
+      "labels": {},
+      "records": {}
+    }
+  ],
+  "lang": []
+}

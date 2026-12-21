@@ -4,7 +4,7 @@
 
 use std::mem;
 
-use flick_plugin::{Case, Decl, Hole, HoleKind, Kind, NodeId, Span};
+use flick_plugin::{Case, Decl, Fundep, Hole, HoleKind, Kind, NodeId, OpModifier, Operation, Span};
 
 use super::{Names, Printer, Role};
 use crate::syntax::heads::{CHECKED_BY, INVARIANT_OF};
@@ -28,20 +28,7 @@ impl Printer<'_> {
                 ty,
                 body,
                 rec,
-            } => {
-                self.push(if *rec { "let rec " } else { "let " });
-                self.value(name)?;
-                for &p in params {
-                    self.push(" ");
-                    self.node(p, Role::Pat, d)?;
-                }
-                if let Some(ty) = ty {
-                    self.push(" : ");
-                    self.node(*ty, Role::Ty, d)?;
-                }
-                self.push(" = ");
-                self.node(*body, Role::Body, d)?;
-            }
+            } => self.let_decl(name, params, *ty, *body, *rec, d)?,
             Decl::Signature { name, ty } => {
                 self.value(name)?;
                 self.push(" : ");
@@ -71,17 +58,7 @@ impl Printer<'_> {
                 members,
             } => self.instance(context, *head, members, d)?,
             Decl::Hole(span) => self.decl_hole(*span)?,
-            Decl::Doc { text, decl } => {
-                for line in text.lines() {
-                    if line.contains(['\r', '\u{2028}', '\u{2029}']) {
-                        return Err("a line of documentation that does not end where it is".into());
-                    }
-                    self.push("/// ");
-                    self.push(line);
-                    self.push("\n");
-                }
-                self.node(*decl, Role::Decl, d)?;
-            }
+            Decl::Doc { text, decl } => self.doc_decl(text, *decl, d)?,
             // an attribute only generated code writes, before the function
             Decl::Checked { by, decl } => {
                 self.push(CHECKED_BY);
@@ -96,20 +73,83 @@ impl Printer<'_> {
                 value,
                 prove,
                 decl,
-            } => {
-                self.push(INVARIANT_OF);
-                for member in [check, value, prove] {
-                    if !is_member(member) {
-                        return Err(format!("`{member}` is no member of a type"));
-                    }
-                    self.push(" ");
-                    self.push(member);
-                }
-                self.push("\n");
-                self.node(*decl, Role::Decl, d)?;
-            }
+            } => self.invariant_decl(check, value, prove, *decl, d)?,
+            Decl::Service {
+                name,
+                params,
+                operations,
+                effect,
+            } => self.service(name, params, operations, *effect, d)?,
+            Decl::Error {
+                name,
+                params,
+                fields,
+                deriving,
+            } => self.error_decl(name, params, fields, deriving, d)?,
+            Decl::Class {
+                context,
+                name,
+                params,
+                fundeps,
+                members,
+            } => self.class_decl(context, name, params, fundeps, members, d)?,
         }
         Ok(())
+    }
+
+    fn let_decl(
+        &mut self,
+        name: &str,
+        params: &[NodeId],
+        ty: Option<NodeId>,
+        body: NodeId,
+        rec: bool,
+        d: u32,
+    ) -> Result<(), String> {
+        self.push(if rec { "let rec " } else { "let " });
+        self.value(name)?;
+        for &p in params {
+            self.push(" ");
+            self.node(p, Role::Pat, d)?;
+        }
+        if let Some(ty) = ty {
+            self.push(" : ");
+            self.node(ty, Role::Ty, d)?;
+        }
+        self.push(" = ");
+        self.node(body, Role::Body, d)
+    }
+
+    fn doc_decl(&mut self, text: &str, decl: NodeId, d: u32) -> Result<(), String> {
+        for line in text.lines() {
+            if line.contains(['\r', '\u{2028}', '\u{2029}']) {
+                return Err("a line of documentation that does not end where it is".into());
+            }
+            self.push("/// ");
+            self.push(line);
+            self.push("\n");
+        }
+        self.node(decl, Role::Decl, d)
+    }
+
+    fn invariant_decl(
+        &mut self,
+        check: &str,
+        value: &str,
+        prove: &str,
+        decl: NodeId,
+        d: u32,
+    ) -> Result<(), String> {
+        self.push(INVARIANT_OF);
+        for member in [check, value, prove] {
+            if !is_member(member) {
+                return Err(format!("`{member}` is no member of a type"));
+            }
+            self.push(" ");
+            self.push(member);
+        }
+        self.push("\n");
+        self.node(decl, Role::Decl, d)
     }
 
     /// `type Name params = A fields | … deriving C, …`; the checker says
@@ -152,6 +192,108 @@ impl Printer<'_> {
         d: u32,
     ) -> Result<(), String> {
         self.push("instance ");
+        self.context(context, d)?;
+        self.node(head, Role::Ty, d)?;
+        self.members(members, "an instance", d)
+    }
+
+    /// `service Name params = …` (or `effect Name params = …`).
+    fn service(
+        &mut self,
+        name: &str,
+        params: &[String],
+        operations: &[Operation],
+        effect: bool,
+        d: u32,
+    ) -> Result<(), String> {
+        self.push(if effect { "effect " } else { "service " });
+        self.type_head(name, params)?;
+        if operations.is_empty() {
+            return Ok(());
+        }
+        self.push(" =");
+        for op in operations {
+            self.push("\n  ");
+            if let Some(modifier) = op.modifier {
+                self.push(match modifier {
+                    OpModifier::Tail => "tail ",
+                    OpModifier::Abort => "abort ",
+                    OpModifier::Control => "control ",
+                });
+            }
+            self.name(&op.name, Names::Label)?;
+            self.push(" : ");
+            let outer = mem::replace(&mut self.indent, 2);
+            self.node(op.ty, Role::Ty, d)?;
+            self.indent = outer;
+        }
+        Ok(())
+    }
+
+    /// `type error Name params [= Name fields…] [deriving C, …]`.
+    fn error_decl(
+        &mut self,
+        name: &str,
+        params: &[String],
+        fields: &[NodeId],
+        deriving: &[String],
+        d: u32,
+    ) -> Result<(), String> {
+        self.push("type error ");
+        self.type_head(name, params)?;
+        if !fields.is_empty() {
+            self.push(" = ");
+            self.declared(name, Names::Constructor)?;
+            for &field in fields {
+                self.push(" ");
+                self.node(field, Role::Ty, d)?;
+            }
+        }
+        for (i, class) in deriving.iter().enumerate() {
+            self.push(if i == 0 { " deriving " } else { ", " });
+            self.name(class, Names::Type)?;
+        }
+        Ok(())
+    }
+
+    /// `class [context =>] Name params [| fundeps] [= members]`.
+    fn class_decl(
+        &mut self,
+        context: &[NodeId],
+        name: &str,
+        params: &[String],
+        fundeps: &[Fundep],
+        members: &[NodeId],
+        d: u32,
+    ) -> Result<(), String> {
+        self.push("class ");
+        self.context(context, d)?;
+        self.type_head(name, params)?;
+        for (i, fd) in fundeps.iter().enumerate() {
+            if fd.to.is_empty() {
+                return Err("a functional dependency without target parameters".into());
+            }
+            self.push(if i == 0 { " | " } else { ", " });
+            for (j, p) in fd.from.iter().enumerate() {
+                if j > 0 {
+                    self.push(" ");
+                }
+                self.name(p, Names::Label)?;
+            }
+            if !fd.from.is_empty() {
+                self.push(" ");
+            }
+            self.push("->");
+            for p in &fd.to {
+                self.push(" ");
+                self.name(p, Names::Label)?;
+            }
+        }
+        self.members(members, "a class", d)
+    }
+
+    /// Optional constraint prefix `C => ` or `(C1, C2) => `.
+    fn context(&mut self, context: &[NodeId], d: u32) -> Result<(), String> {
         match context {
             [] => {}
             [one] => {
@@ -169,7 +311,11 @@ impl Printer<'_> {
                 self.push(") => ");
             }
         }
-        self.node(head, Role::Ty, d)?;
+        Ok(())
+    }
+
+    /// ` =` followed by indented `let` or signature members of a class or instance.
+    fn members(&mut self, members: &[NodeId], owner: &str, d: u32) -> Result<(), String> {
         if members.is_empty() {
             return Ok(());
         }
@@ -181,7 +327,7 @@ impl Printer<'_> {
             );
             if !method {
                 return Err(format!(
-                    "member {member} of an instance is no `let` or signature"
+                    "member {member} of {owner} is no `let` or signature"
                 ));
             }
             self.push("\n  ");

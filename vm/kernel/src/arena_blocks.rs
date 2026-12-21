@@ -5,15 +5,16 @@
 use flick_core::ir::memory::ArenaIntrinsic as Op;
 use flick_vm_core::flat::{FlatHeap, FlatId, FlatVal};
 use flick_vm_core::{
-    ArenaBlock, ArenaHandle, ArenaView, BufferDesc, DefectSpec, Error, Heap, Value,
+    ArenaBlock, ArenaHandle, ArenaView, BufferDesc, DefectSpec, Error, Heap, ObjectId, Value,
 };
 
+use crate::buffer_pools;
 use crate::kernel_heap::KernelHeap;
 use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::scopes::OwnerState;
 use crate::value::KernelValue;
 
-type Outcome<V> = Result<V, Result<DefectSpec, Error>>;
+pub type Outcome<V> = Result<V, Result<DefectSpec, Error>>;
 
 /// The VM reserves only managed memory; device locations need an embedder.
 const LOCATIONS: [&str; 4] = [
@@ -54,6 +55,8 @@ pub trait ArenaBlockHeap: KernelHeap {
         arena: &Self::Val,
         index: usize,
     ) -> Result<Self::Val, Error>;
+    /// The arena id, execution and index of a buffer handle.
+    fn k_view_place(&self, buffer: &Self::Val) -> Result<(Self::Id, usize, usize), Error>;
     /// The bits of a scalar stored as element `code`.
     fn k_element_bits(&self, code: u8, value: &Self::Val) -> Result<u64, Error>;
     fn k_element_value(&mut self, code: u8, bits: u64) -> Self::Val;
@@ -63,11 +66,11 @@ fn int<V: KernelValue>(value: &V) -> Result<i32, Error> {
     value.as_int().ok_or(Error::ExpectedInt)
 }
 
-fn size<V: KernelValue>(value: &V) -> Result<usize, Error> {
+pub(crate) fn size<V: KernelValue>(value: &V) -> Result<usize, Error> {
     usize::try_from(int(value)?).map_err(|_| Error::ExpectedInt)
 }
 
-fn count(n: usize) -> i32 {
+pub(crate) fn count(n: usize) -> i32 {
     i32::try_from(n).expect("arena sizes fit Int")
 }
 
@@ -197,6 +200,10 @@ pub fn arena_op<H: ArenaBlockHeap + KernelRuntimeHeap>(
                 .collect();
             heap.k_alloc_list(items).map_err(Err)?
         }
+        Op::PoolMake => buffer_pools::make(heap, execution, args)?,
+        Op::PoolFree => buffer_pools::free(heap, execution, &args[0])?,
+        Op::PoolAcquire => buffer_pools::acquire(heap, execution, owners, current_owner, &args[0])?,
+        Op::PoolRelease => buffer_pools::release(heap, execution, &args[0])?,
     };
     Ok(out)
 }
@@ -252,6 +259,12 @@ impl ArenaBlockHeap for Heap {
             ArenaHandle::from_raw(handle.id(), handle.execution()),
             index,
         )))
+    }
+    fn k_view_place(&self, buffer: &Value) -> Result<(ObjectId, usize, usize), Error> {
+        let Value::ArenaView(view) = buffer else {
+            return Err(Error::ExpectedArenaView);
+        };
+        Ok((view.arena().id(), view.arena().execution(), view.index()))
     }
     fn k_element_bits(&self, code: u8, value: &Value) -> Result<u64, Error> {
         Ok(match (code, value) {
@@ -317,6 +330,10 @@ impl ArenaBlockHeap for FlatHeap {
     ) -> Result<FlatVal, Error> {
         let id = FlatId::from_ptr_val(*arena).ok_or(Error::ExpectedArena)?;
         Ok(self.alloc_arena_view(id, execution, index))
+    }
+    fn k_view_place(&self, buffer: &FlatVal) -> Result<(FlatId, usize, usize), Error> {
+        let view = self.get_arena_view(*buffer)?;
+        Ok((view.arena, view.execution, view.index))
     }
     fn k_element_bits(&self, code: u8, value: &FlatVal) -> Result<u64, Error> {
         let bits = match code {

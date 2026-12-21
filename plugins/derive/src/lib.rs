@@ -47,6 +47,7 @@ pub fn metadata() -> PluginMetadata {
         ],
         own_codes: Vec::new(),
         attributes: Vec::new(),
+        projections: Vec::new(),
     }
 }
 

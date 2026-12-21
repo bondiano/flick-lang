@@ -252,3 +252,45 @@ let offsets xs = mut {
     assert_eq!(lifts, 0, "expected 0 Stage lifts");
     assert_eq!(at_onces, 0, "expected 0 StorageOp::AtOnce");
 }
+
+#[test]
+fn unannotated_local_codecs_dispatch_to_pure_helpers() {
+    let module = lower_text(
+        "App",
+        "module App exposing (decoded, looked_up)\n\n\
+         import Codec\n\
+         import Json\n\
+         import String\n\n\
+         service Names =\n  known : String -> Bool\n\n\
+         decoded : Unknown -> Result SchemaError Int\n\
+         let decoded json =\n\
+         \x20 let len = Codec.transform String.length (show _) String.json\n\
+         \x20 let positive = Codec.check (> 0) \"pos\" len\n\
+         \x20 Codec.decode_result positive json\n\n\
+         looked_up : Unknown ->{Names; SchemaError} String\n\
+         let looked_up json =\n\
+         \x20 let known = Codec.check Names.known \"unknown\" String.json\n\
+         \x20 Codec.decode known json\n",
+    )
+    .expect("lowers");
+
+    let (globals, _, _) = collect_ir_facts(&module, "decoded");
+    for pure in ["Codec.transform_pure", "Codec.check_pure"] {
+        assert!(
+            globals.iter().any(|g| g == pure),
+            "expected {pure}, got {globals:?}"
+        );
+    }
+    for runtime in ["Codec.transform", "Codec.check"] {
+        assert!(
+            !globals.iter().any(|g| g == runtime),
+            "kept {runtime}: {globals:?}"
+        );
+    }
+    let (globals, _, _) = collect_ir_facts(&module, "looked_up");
+    assert!(globals.iter().any(|g| g == "Codec.check"), "{globals:?}");
+    assert!(
+        !globals.iter().any(|g| g == "Codec.check_pure"),
+        "{globals:?}"
+    );
+}

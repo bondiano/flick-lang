@@ -111,7 +111,7 @@ At component boundaries the Canonical ABI converts records, variants, options, r
 
 The generator supports signed and unsigned 8-, 16-, 32- and 64-bit integers, `Float32` and `Float64`, and checked and wrapping integer conversions. It compiles concrete records, tuples, algebraic data types and pattern matching, strings, lists, bytes, closures with captures, partial application and tail calls.
 
-The Wasm backend supports `storage.local` for `mut` regions, local records with plain and mutable fields, and `Local.Array`. An out-of-bounds `get` or `set` raises `Local.Array.IndexError`, which you can handle synchronously with `try`. A failed write leaves the array unchanged. The backend rejects atomic operations and ownership transfer before writing an artifact. Unused built-in modules require no storage capability.
+The Wasm backend supports `storage.local` for `mut` regions, local records with plain and mutable fields, and `Local.Array`. An out-of-bounds `get` or `set` raises `Local.Array.IndexError`, which you can handle synchronously with `try`. A failed write leaves the array unchanged. The backend rejects atomic operations and ownership transfer before writing an artifact. Built-in code that the program does not run requires no storage capability. A function of a built-in module counts only when code the program runs uses it. The module's other top-level values and its instances count once the program uses the module.
 
 Checking covers the code reachable from entries and exports. `FLICK-P012` identifies operations outside the current profile. These include `BigInt` arithmetic, floating-point power and remainder, `Show` for floats and strings, open records, runtime type-class dictionaries whose concrete types have been erased, streaming generators, suspension and effect handlers, and arbitrary FFI. Plugins can use synchronous WIT imports. [Writing a plugin in Flick](../plugins/#writing-one-in-flick)
 
@@ -172,7 +172,7 @@ world backend {
 ### Key contract guarantees
 
 - **Sandboxed pure guest:** `inputs.read` is the only import. WASI filesystem, clock, randomness, network and process APIs are denied and trap if called. Every byte the guest reads must come from the content-addressed request manifest.
-- **Explicit handshake & preflight:** `describe` declares exact `[minimum, maximum_exclusive)` ranges for `backend-api`, `ir`, `language` and `runtime-abis`, supported environments/profiles/modes, options, `launch-runtimes`, `host-tools`, foreign metadata and optional `value-abi`. Unsupported IR constructs are refused with source spans in `check-target` (`FLICK-P012`) before generation runs.
+- **Explicit handshake & preflight:** `describe` declares exact `[minimum, maximum_exclusive)` ranges for `backend-api`, `ir`, `language` and `runtime-abis`, supported environments/profiles/modes, options, `launch-runtimes`, `host-tools`, foreign metadata and optional `value-abi`. Unsupported IR constructs are refused with source spans in `check-target` (`FLICK-P012`). The preflight gates generation: the host may run `generate` beside it, and a refusal discards whatever `generate` returned.
 - **Host tool grants (`[tools]`):** a backend never spawns processes directly. Instead, `BuildResult.steps` declares a DAG of `toolchain-step` records referencing pinned host tools (`node`, `go`, `pnpm`). The project must explicitly grant every tool in `[tools]`:
 
 ```toml

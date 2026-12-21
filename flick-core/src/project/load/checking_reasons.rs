@@ -111,6 +111,7 @@ impl Key {
             ),
             (
                 self.watching != current.watching
+                    || self.projecting != current.projecting
                     || self.plugin_attributes != current.plugin_attributes,
                 "plugin inputs",
             ),
@@ -194,6 +195,9 @@ impl Checking<'_> {
             virtual_capture: loaded.virtual_of.as_ref().map(|v| v.capture.clone()),
             watching: (self.watching.iter())
                 .map(|w| w.plugin.id().to_owned())
+                .collect(),
+            projecting: (self.projecting.iter())
+                .map(|p| (p.plugin.id().to_owned(), p.schemas.clone()))
                 .collect(),
             plugin_attributes: Arc::clone(self.plugin_attributes),
         }

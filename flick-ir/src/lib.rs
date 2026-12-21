@@ -63,10 +63,10 @@ pub use projection::{PROJECTION_DEPTH, PROJECTION_VERSION, Projection, projectio
 pub use span::{FileId, FileMap, Span};
 pub use stage::{Lift, Stage};
 pub use storage::{
-    ARENA_MODULE, AtomicAccess, ByteOrder, DeviceDirection, MEMORY_EVIDENCE_VERSION,
-    MemoryEvidence, MemoryPlace, MemoryProperty, MemoryRange, PRIVATE_STORAGE_CAPABILITIES,
-    STORAGE_CAPABILITY_VERSION, StorageExpr, StorageFieldMode, StorageLayout, StorageOp,
-    StorageOrder, StorageOwner,
+    ARENA_MODULE, AtomicAccess, BUFFER_POOL_MODULE, ByteOrder, DeviceDirection,
+    MEMORY_EVIDENCE_VERSION, MemoryEvidence, MemoryPlace, MemoryProperty, MemoryRange,
+    PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION, StorageExpr, StorageFieldMode,
+    StorageLayout, StorageOp, StorageOrder, StorageOwner,
 };
 pub use ty::{Constraint, IrType, Quantified, TypeInterner, TypeRef};
 pub use validate::{validate, validate_view};

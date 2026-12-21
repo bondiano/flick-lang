@@ -76,6 +76,7 @@ Log
 File
 Resource
 Arena
+BufferPool
 Events
 Gen
 Checks

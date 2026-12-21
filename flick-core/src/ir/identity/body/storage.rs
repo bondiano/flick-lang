@@ -171,6 +171,10 @@ impl Encoder<'_> {
             StorageOp::ArrayLoad { owner } => node(10, [self.storage_owner(owner)?]),
             StorageOp::ArrayStore { owner } => node(11, [self.storage_owner(owner)?]),
             StorageOp::ArrayToList { owner } => node(13, [self.storage_owner(owner)?]),
+            StorageOp::SlotLength => node(15, []),
+            StorageOp::SlotLoad { owner } => node(16, [self.storage_owner(owner)?]),
+            StorageOp::SlotStore { owner } => node(17, [self.storage_owner(owner)?]),
+            StorageOp::SlotToList { owner } => node(18, [self.storage_owner(owner)?]),
             StorageOp::Atomic {
                 owner,
                 field,

@@ -504,6 +504,7 @@ fn curried_lambda_checks_types_and_stages_beyond_forall() {
     );
 }
 
+mod buffer_pool;
 mod open_records;
 mod ownership;
 mod record_overlay;

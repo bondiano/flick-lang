@@ -40,7 +40,7 @@ projections or target artifacts emitted from that analysis.
   <rect class="arch-bar-amber" x="188" y="20" width="4" height="96"/>
   <text class="arch-title" x="200" y="40">Syntax &amp; Plugins</text>
   <text class="arch-mono" x="200" y="60">CST + AST · HeadCatalog</text>
-  <text class="arch-sub" x="200" y="78">plugins/* · WASM 0.6.0</text>
+  <text class="arch-sub" x="200" y="78">plugins/* · WASM 0.7.0</text>
   <text class="arch-sub" x="200" y="97">@attributes, expand, derive</text>
   <rect class="arch-box" x="402" y="20" width="190" height="96"/>
   <rect class="arch-bar-violet" x="402" y="20" width="4" height="96"/>
@@ -118,7 +118,7 @@ projections or target artifacts emitted from that analysis.
 | - | - | - |
 | Diagnostics & spans | `flick-diagnostics/src/` | source maps, UTF-8 byte spans, structured code fixes, the `codes!` registry and `explain/<CODE>.md` documentation |
 | Parser, CST & `.fln` | `flick-syntax/src/syntax/`, `flick-core/src/fmt`, `flick/src/fln_files.rs`, `packages/std/src/Fln*` | layout-aware recursive descent + Pratt parser building a lossless CST and typed AST; `fmt` formats the CST and verifies AST equivalence; `.fln` (Flick Literal Notation) codec in `fln`/`fln-literals` for CLI/LSP and pure-Flick `Fln` modules in `std` |
-| Plugin system | `flick-plugin/`, `flick-core/src/plugin`, `plugins/*`, `flick/src/plugins/` | built-in Rust plugins (`cli`, `derive`, `refined`, `sql`, `test`, `ui`) and sandboxed `flick:plugin@0.6.0` WebAssembly components: `metadata` (`heads`, `watch`, `derives`, `@attributes`, `own_codes`), `load`, `collect`/`publish`, `expand`, `derive`, typed `check` / `check-calls` / `check-structure`, IR `transform`, post-build `emit`, IDE/format hooks and `flick:command@0.1.0` commands (see [Plugins](../../reference/plugins/)) |
+| Plugin system | `flick-plugin/`, `flick-core/src/plugin`, `plugins/*`, `flick/src/plugins/` | built-in Rust plugins (`cli`, `derive`, `refined`, `sql`, `test`, `ui`) and sandboxed `flick:plugin@0.7.0` WebAssembly components: `metadata` (`heads`, `watch`, `derives`, `@attributes`, `projections`, `own_codes`), `load`, `collect`/`publish`, `expand`, `derive`, typed `check` / `check-calls` / `check-structure` / `project-facts`, IR `transform`, post-build `emit`, IDE/format hooks and `flick:command@0.1.0` commands (see [Plugins](../../reference/plugins/)) |
 | Project loader & modules | `flick-core/src/project`, `flick-core/src/resolve`, `flick/src/package_cache.rs` | workspaces, `flick.lock`, target preflight, parallel level-by-level DAG checking on native hosts, persistent `PackageCache` & `ModuleStore` caching, parameterized/higher-order module instantiation, companion visibility (`Foo.test.fl`) and unused-code warnings |
 | Type, effect & region checker | `flick-core/src/types` | kinds and explicit/inferred variance; bidirectional higher-rank inference; open record and effect rows; services and `Layer.run` lifetime soundness (`FLICK-G003`); classes, functional dependencies, `deriving` and GADTs; `T.prove` refinement discharge; capture sets and scoped regions |
 | Proofs & contracts | `flick-core/src/logic` | `PureTotalV1` terminating kernel for `proof … where …`, `law` and `lawful` declarations (erased before codegen); `PureTotalV2` + `omega` linear integer solver and `ContractCert` checker for `where require … ensure …` function contracts in `flick prove` (see [Proofs](../../reference/proofs/)) |
@@ -346,7 +346,7 @@ once in the frontend rather than re-implementing them inside every backend.
 
 ### Sandboxed component boundaries and caching
 
-Both compiler extensions (`flick:plugin@0.6.0`) and target code generators
+Both compiler extensions (`flick:plugin@0.7.0`) and target code generators
 (`flick:backend@0.1.0`) cross narrow WebAssembly Component Model worlds hosted
 by Wasmtime (`flick/src/component.rs`). Neither guest receives ambient WASI
 filesystem, network, clock, randomness or process authority, and CLI `SIGINT` /
@@ -422,17 +422,19 @@ The native compiler gives local bodies, closed code groups and backend actions d
 <figcaption><b>Pure component emission and persistent caches.</b> User-level caches store checked dependency packages (<code>PackageCache</code>), up to 1,024 recent project modules (<code>ModuleStore</code>) and compiled Wasmtime components, while <code>.flick/cache/</code> short-circuits whole builds. On a miss, the backend guest runs twice in fresh instances to prove exact byte determinism before caching.</figcaption>
 </figure>
 
-- **Plugin sandbox (`flick:plugin@0.6.0`):** External WASM plugins
+- **Plugin sandbox (`flick:plugin@0.7.0`):** External WASM plugins
   (`flick/src/plugins/wasm.rs`) execute with a 64 MiB memory cap and deterministic
   fuel budget unless `[plugins.<name>]` in `flick.toml` widens their grants
   (`read`, `env`, `fuel`, `memory`). In `metadata`, a plugin declares block
   `heads`, `derives`, watched module values/services/tags (`watch`), scoped
-  `@attributes` (`@myplugin:attr`, `@derive:field`) and diagnostic `own_codes`.
+  `@attributes` (`@myplugin:attr`, `@derive:field`), `projections` schemas and
+  diagnostic `own_codes`.
   Depending on its manifest hooks, a plugin can translate foreign files in `load`
   (`load = ["ext"]`), exchange ordered cross-module summaries in
   `collect`/`publish` (across up to eight nested expansion rounds, `FLICK-P036`),
   emit verified core-syntax arenas in `expand` and `derive`, report post-typing
-  diagnostics in `check`, `check-calls` and `check-structure`, rewrite CBOR IR
+  diagnostics in `check`, `check-calls` and `check-structure`, emit
+  content-addressed `TargetFacts` projections in `project-facts`, rewrite CBOR IR
   before optimization in `transform` (`hooks = ["ir"]`), post-process build files
   in `emit` (`hooks = ["emit"]`), serve editor `complete`/`hover`/`highlight`/`format`
   requests and contribute `flick:command@0.1.0` subcommands.

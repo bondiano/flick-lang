@@ -63,6 +63,9 @@ pub struct OwnerState<V = Value, C = CauseToken, Id = ObjectId> {
     pub close_waiter: Option<usize>,
     pub finalizers: Vec<Finalizer<V, Id>>,
     pub arenas: Vec<V>,
+    /// Each pool the owner has leased from: its arena, its first slot, and
+    /// the first slot's handle, so the owner's close can return its slots.
+    pub pools: Vec<(Id, usize, V)>,
 }
 
 impl<V, C, Id> Default for OwnerState<V, C, Id> {
@@ -76,6 +79,7 @@ impl<V, C, Id> Default for OwnerState<V, C, Id> {
             close_waiter: None,
             finalizers: Vec::new(),
             arenas: Vec::new(),
+            pools: Vec::new(),
         }
     }
 }
@@ -187,15 +191,25 @@ pub fn close_owner_sync<H: KernelHeap>(
     state.children.clear();
     state.close_waiter = None;
     let mut roots = mem::take(&mut state.arenas);
+    let pools = mem::take(&mut state.pools);
     let exit_cause = state.exit_cause.take();
     let finalizers = mem::take(&mut state.finalizers);
     let mut detached = Vec::new();
     let mut failure = None;
+    // the slots go back before an arena of this owner closes
+    let mut slots = Vec::with_capacity(pools.len());
+    for (_, _, slot) in pools {
+        if let Err(err) = heap.k_pool_reclaim(&slot, owner) {
+            failure.get_or_insert(err);
+        }
+        slots.push(slot);
+    }
     for root in &roots {
         if let Err(err) = heap.k_arena_close(root, &mut detached) {
             failure.get_or_insert(err);
         }
     }
+    roots.extend(slots);
     if let Some(c) = exit_cause {
         roots.push(heap.k_cause_to_val(c));
     }

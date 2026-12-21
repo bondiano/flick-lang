@@ -100,7 +100,7 @@ fn read(package: &str, path: &Path) -> Result<Wasm, String> {
 }
 
 /// The version of `flick:plugin` a component imports the compiler of, as
-/// its import `flick:plugin/compiler@0.6.0` names it, read without compiling
+/// its import `flick:plugin/compiler@0.7.0` names it, read without compiling
 /// it: a build from caches calls no plugin.
 fn interface_version(bytes: &[u8]) -> Option<&str> {
     const NAME: &[u8] = b"flick:plugin/compiler@";
@@ -529,6 +529,20 @@ impl Expander for Wasm {
             plugin.call_check_calls(store, &calls, state)
         });
         Ok(result?.into_iter().map(convert::from_diagnostic).collect())
+    }
+
+    fn project_facts(
+        &self,
+        facts: &flick_plugin::ModuleFacts,
+    ) -> Result<Vec<flick_plugin::ProjectionFact>, String> {
+        let facts = convert::to_module_facts(facts);
+        let (result, _) = self.run(BlockSource::default(), |plugin, store| {
+            plugin.call_project_facts(store, &facts)
+        });
+        Ok(result?
+            .into_iter()
+            .map(convert::from_projection_fact)
+            .collect())
     }
 }
 

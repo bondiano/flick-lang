@@ -19,6 +19,15 @@ pub(in crate::project::load) struct Watching {
     pub watched: types::Watched,
 }
 
+/// A plugin that projects post-check `TargetFacts` for checked modules: its
+/// package, the plugin, and the projection schema names it declared in
+/// `PluginMetadata::projections`.
+pub(in crate::project::load) struct Projecting {
+    pub package: String,
+    pub plugin: Arc<dyn Expander>,
+    pub schemas: Vec<String>,
+}
+
 /// The plugins watching names of the modules loaded.
 #[derive(Default)]
 pub(in crate::project::load) struct Watchers {
@@ -81,6 +90,64 @@ impl Loader<'_> {
                         format!("the plugin of package `{package}` cannot be loaded: {why}");
                     let mut d = Diagnostic::new(codes::P036, Severity::Error, message);
                     if let Some(at) = self.dependency_span(&package) {
+                        d = d.with_span(at);
+                    }
+                    diagnostics.push(d);
+                }
+            }
+        }
+        out
+    }
+
+    /// The plugins that declare target-facing projection schemas in their
+    /// `metadata().projections`: `std` (if any active first-party part declares
+    /// one) and external plugins in deterministic package order.
+    pub(super) fn projecting(
+        &self,
+        plugins: &mut Plugins,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Vec<Projecting> {
+        let seen = self.seen_by_any();
+        let mut out = Vec::new();
+        let std_schemas = first_party::projections(Some(&seen));
+        if !std_schemas.is_empty() {
+            let std = first_party::PACKAGE;
+            let linked = plugins.entry(std.to_owned()).or_insert_with(|| {
+                first_party::plugin_for(std, self.sql_dialect())
+                    .ok_or_else(|| format!("`{std}` has no linked plugin"))
+            });
+            match linked {
+                Ok(plugin) => out.push(Projecting {
+                    package: std.to_owned(),
+                    plugin: Arc::clone(plugin),
+                    schemas: std_schemas,
+                }),
+                Err(why) => diagnostics.push(Diagnostic::new(
+                    codes::P036,
+                    Severity::Error,
+                    format!("the plugin of package `{std}` cannot be loaded: {why}"),
+                )),
+            }
+        }
+        let mut external: Vec<(&str, &Vec<String>)> = self
+            .plugin_metadata
+            .iter()
+            .filter(|(_, meta)| !meta.projections.is_empty())
+            .map(|(pkg, meta)| (pkg.as_str(), &meta.projections))
+            .collect();
+        external.sort_by_key(|(pkg, _)| *pkg);
+        for (package, schemas) in external {
+            match self.load_plugin(plugins, package) {
+                Ok(plugin) => out.push(Projecting {
+                    package: package.to_owned(),
+                    plugin,
+                    schemas: schemas.clone(),
+                }),
+                Err(why) => {
+                    let message =
+                        format!("the plugin of package `{package}` cannot be loaded: {why}");
+                    let mut d = Diagnostic::new(codes::P036, Severity::Error, message);
+                    if let Some(at) = self.dependency_span(package) {
                         d = d.with_span(at);
                     }
                     diagnostics.push(d);

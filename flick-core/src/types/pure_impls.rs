@@ -16,6 +16,7 @@ use std::mem;
 
 use super::Checker;
 use super::bindings::let_parts;
+use super::generalize::{kinds_of, param_kinds};
 use super::toplevel::{foreign_name, next_non_attr};
 use super::ty::Type;
 use super::typing::{PendingPureImpl, Range};
@@ -193,6 +194,22 @@ impl<'a> Checker<'a> {
             givens: self.classes.givens.clone(),
         });
         self.typing.pending_pure_impl_chain.insert(ref_range, idx);
+    }
+
+    /// Keeps the rows of the `@pure_impl` references made since `since` out
+    /// of the generalization of the value they build: quantified, they could
+    /// not close to the empty rows a pure helper needs, and `let c =
+    /// Codec.transform f g json` would keep the runtime codec for a pure `f`.
+    pub(super) fn keep_pure_impl_rows(&mut self, since: usize) {
+        for i in since..self.typing.pending_pure_impls.len() {
+            let ty = self.zonk(&self.typing.pending_pure_impls[i].instantiated_ty);
+            let kinds = kinds_of(&ty, &|head| param_kinds(self, head));
+            for (root, kind) in kinds {
+                if kind.is_row() {
+                    self.store.lower(&Type::meta(root));
+                }
+            }
+        }
     }
 
     /// Propagates a `@pure_impl` reference through parenthesization `(expr)`.

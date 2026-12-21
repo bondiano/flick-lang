@@ -188,7 +188,8 @@ pub(super) fn specialize_with_types(
 /// The type and dictionary parameters and body of the value `name` of
 /// `module`, or of the method `<instance>#<method>` or superclass dictionary
 /// `<instance>^<super_class>` over its instance's context, when its body names
-/// only what `exported` allows of `module`, so a copy in another module can
+/// only what `exported` allows of `module` or what the module's IR exports
+/// anyway, such as its `@pure_impl` helpers, so a copy in another module can
 /// reach all it uses.
 pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) -> Option<Generic> {
     // `<instance>^<super_class>`: a unique superclass dictionary of an instance
@@ -256,12 +257,31 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
                 }
                 _ => None,
             })?;
+    let projection = (module.exports.values.iter())
+        .find(|e| e.name == name)
+        .and_then(|e| e.projection.clone())
+        .filter(Projection::readable);
+    names_only_linkable(module, body, exported).then(|| Generic {
+        type_params: type_params.to_vec(),
+        dicts: dicts.to_vec(),
+        dict_constraints: dict_constraints.to_vec(),
+        body: body.clone(),
+        projection,
+        inline,
+    })
+}
+
+/// Whether every name of `module` that `body` uses is one a copy in another
+/// module can reach: one `exported` allows, or a value the module's IR exports
+/// anyway, such as a `@pure_impl` helper its dispatched call sites name.
+fn names_only_linkable(module: &Module, body: &Expr, exported: &dyn Fn(&str) -> bool) -> bool {
+    let linkable = |n: &str| exported(n) || module.exports.values.iter().any(|v| v.name == n);
     let mut reachable = true;
     visit(body, &mut |e| match &e.kind {
         ExprKind::Global {
             module: m, name, ..
         } => {
-            reachable &= *m != module.name || exported(name);
+            reachable &= *m != module.name || linkable(name);
         }
         ExprKind::Method { dict, .. } => {
             dict.each_global(&mut |is_inst, m, n| {
@@ -281,18 +301,7 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
         }
         _ => {}
     });
-    let projection = (module.exports.values.iter())
-        .find(|e| e.name == name)
-        .and_then(|e| e.projection.clone())
-        .filter(Projection::readable);
-    reachable.then(|| Generic {
-        type_params: type_params.to_vec(),
-        dicts: dicts.to_vec(),
-        dict_constraints: dict_constraints.to_vec(),
-        body: body.clone(),
-        projection,
-        inline,
-    })
+    reachable
 }
 
 fn visit<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
