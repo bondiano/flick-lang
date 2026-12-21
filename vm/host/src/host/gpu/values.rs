@@ -147,7 +147,7 @@ pub(super) struct TextureReadbackLayout {
     pub(super) staging_size: u64,
 }
 
-fn int_field(heap: &Heap, rec: &Value, name: &str) -> Result<i32, Failure> {
+pub(super) fn int_field(heap: &Heap, rec: &Value, name: &str) -> Result<i32, Failure> {
     record_field(heap, rec, name)
         .and_then(expect_int)
         .map_err(|_| Failure::new("Invalid", format!("invalid graphics field {name}")))
@@ -190,12 +190,12 @@ pub(super) fn parse_buffer_descriptor(
             .tag(item)
             .map_err(|_| Failure::new("Invalid", "invalid buffer usage tag"))?;
         let flag = match tag {
-            "Vm.Graphics.BufferUsage.BufferVertex" => wgpu::BufferUsages::VERTEX,
-            "Vm.Graphics.BufferUsage.BufferIndex" => wgpu::BufferUsages::INDEX,
-            "Vm.Graphics.BufferUsage.BufferUniform" => wgpu::BufferUsages::UNIFORM,
-            "Vm.Graphics.BufferUsage.BufferCopySrc" => wgpu::BufferUsages::COPY_SRC,
-            "Vm.Graphics.BufferUsage.BufferCopyDst" => wgpu::BufferUsages::COPY_DST,
-            "Vm.Graphics.BufferUsage.BufferMapRead" => wgpu::BufferUsages::MAP_READ,
+            "Vm.Graphics.Core.BufferUsage.BufferVertex" => wgpu::BufferUsages::VERTEX,
+            "Vm.Graphics.Core.BufferUsage.BufferIndex" => wgpu::BufferUsages::INDEX,
+            "Vm.Graphics.Core.BufferUsage.BufferUniform" => wgpu::BufferUsages::UNIFORM,
+            "Vm.Graphics.Core.BufferUsage.BufferCopySrc" => wgpu::BufferUsages::COPY_SRC,
+            "Vm.Graphics.Core.BufferUsage.BufferCopyDst" => wgpu::BufferUsages::COPY_DST,
+            "Vm.Graphics.Core.BufferUsage.BufferMapRead" => wgpu::BufferUsages::MAP_READ,
             _ => {
                 return Err(Failure::new(
                     "Invalid",
@@ -210,32 +210,32 @@ pub(super) fn parse_buffer_descriptor(
 
 pub(super) fn parse_texture_format(tag: &str) -> Result<FormatSpec, Failure> {
     Ok(match tag {
-        "Vm.Graphics.TextureFormat.Rgba8Unorm" => FormatSpec {
+        "Vm.Graphics.Core.TextureFormat.Rgba8Unorm" => FormatSpec {
             format: wgpu::TextureFormat::Rgba8Unorm,
             bpp: 4,
             copyable: true,
         },
-        "Vm.Graphics.TextureFormat.Rgba8UnormSrgb" => FormatSpec {
+        "Vm.Graphics.Core.TextureFormat.Rgba8UnormSrgb" => FormatSpec {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             bpp: 4,
             copyable: true,
         },
-        "Vm.Graphics.TextureFormat.Bgra8Unorm" => FormatSpec {
+        "Vm.Graphics.Core.TextureFormat.Bgra8Unorm" => FormatSpec {
             format: wgpu::TextureFormat::Bgra8Unorm,
             bpp: 4,
             copyable: true,
         },
-        "Vm.Graphics.TextureFormat.Bgra8UnormSrgb" => FormatSpec {
+        "Vm.Graphics.Core.TextureFormat.Bgra8UnormSrgb" => FormatSpec {
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
             bpp: 4,
             copyable: true,
         },
-        "Vm.Graphics.TextureFormat.R8Unorm" => FormatSpec {
+        "Vm.Graphics.Core.TextureFormat.R8Unorm" => FormatSpec {
             format: wgpu::TextureFormat::R8Unorm,
             bpp: 1,
             copyable: true,
         },
-        "Vm.Graphics.TextureFormat.Depth24Plus" => FormatSpec {
+        "Vm.Graphics.Core.TextureFormat.Depth24Plus" => FormatSpec {
             format: wgpu::TextureFormat::Depth24Plus,
             bpp: 4,
             copyable: false,
@@ -273,10 +273,12 @@ pub(super) fn parse_texture_descriptor(
             .tag(item)
             .map_err(|_| Failure::new("Invalid", "invalid texture usage tag"))?;
         let flag = match tag {
-            "Vm.Graphics.TextureUsage.TextureCopySrc" => wgpu::TextureUsages::COPY_SRC,
-            "Vm.Graphics.TextureUsage.TextureCopyDst" => wgpu::TextureUsages::COPY_DST,
-            "Vm.Graphics.TextureUsage.TextureBinding" => wgpu::TextureUsages::TEXTURE_BINDING,
-            "Vm.Graphics.TextureUsage.RenderAttachment" => wgpu::TextureUsages::RENDER_ATTACHMENT,
+            "Vm.Graphics.Core.TextureUsage.TextureCopySrc" => wgpu::TextureUsages::COPY_SRC,
+            "Vm.Graphics.Core.TextureUsage.TextureCopyDst" => wgpu::TextureUsages::COPY_DST,
+            "Vm.Graphics.Core.TextureUsage.TextureBinding" => wgpu::TextureUsages::TEXTURE_BINDING,
+            "Vm.Graphics.Core.TextureUsage.RenderAttachment" => {
+                wgpu::TextureUsages::RENDER_ATTACHMENT
+            }
             _ => {
                 return Err(Failure::new(
                     "Invalid",
@@ -316,8 +318,8 @@ fn parse_filter(heap: &Heap, rec: &Value, field: &str) -> Result<wgpu::FilterMod
         .tag(val)
         .map_err(|_| Failure::new("Invalid", format!("invalid {field}")))?
     {
-        "Vm.Graphics.FilterMode.Nearest" => Ok(wgpu::FilterMode::Nearest),
-        "Vm.Graphics.FilterMode.Linear" => Ok(wgpu::FilterMode::Linear),
+        "Vm.Graphics.Core.FilterMode.Nearest" => Ok(wgpu::FilterMode::Nearest),
+        "Vm.Graphics.Core.FilterMode.Linear" => Ok(wgpu::FilterMode::Linear),
         other => Err(Failure::new(
             "Invalid",
             format!("unknown filter mode {other}"),
@@ -332,9 +334,9 @@ fn parse_address(heap: &Heap, rec: &Value, field: &str) -> Result<wgpu::AddressM
         .tag(val)
         .map_err(|_| Failure::new("Invalid", format!("invalid {field}")))?
     {
-        "Vm.Graphics.AddressMode.ClampToEdge" => Ok(wgpu::AddressMode::ClampToEdge),
-        "Vm.Graphics.AddressMode.Repeat" => Ok(wgpu::AddressMode::Repeat),
-        "Vm.Graphics.AddressMode.MirrorRepeat" => Ok(wgpu::AddressMode::MirrorRepeat),
+        "Vm.Graphics.Core.AddressMode.ClampToEdge" => Ok(wgpu::AddressMode::ClampToEdge),
+        "Vm.Graphics.Core.AddressMode.Repeat" => Ok(wgpu::AddressMode::Repeat),
+        "Vm.Graphics.Core.AddressMode.MirrorRepeat" => Ok(wgpu::AddressMode::MirrorRepeat),
         other => Err(Failure::new(
             "Invalid",
             format!("unknown address mode {other}"),

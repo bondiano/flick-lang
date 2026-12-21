@@ -1,0 +1,410 @@
+/// Types, descriptors, enums, and defaults shared by `Vm.Graphics` and `Vm.Window`.
+@when "vm"
+module Vm.Graphics.Core exposing (
+  Device,
+  Queue,
+  Frame,
+  Config,
+  Info,
+  Color,
+  Reason(..),
+  Failure,
+  GraphicsError(..),
+  Buffer,
+  Texture,
+  TextureView,
+  Sampler,
+  ShaderModule,
+  BindGroupLayout,
+  PipelineLayout,
+  BindGroup,
+  RenderPipeline,
+  Readback,
+  BufferUsage(..),
+  TextureFormat(..),
+  TextureUsage(..),
+  FilterMode(..),
+  AddressMode(..),
+  ShaderStage(..),
+  BindingType(..),
+  VertexFormat(..),
+  VertexStepMode(..),
+  PrimitiveTopology(..),
+  CullMode(..),
+  FrontFace(..),
+  BlendMode(..),
+  CompareFunction(..),
+  BufferDescriptor,
+  TextureDescriptor,
+  TextureViewDescriptor,
+  SamplerDescriptor,
+  ShaderModuleDescriptor,
+  BindGroupLayoutEntry,
+  BindGroupLayoutDescriptor,
+  PipelineLayoutDescriptor,
+  BindingResource(..),
+  BindGroupEntry,
+  BindGroupDescriptor,
+  VertexAttribute,
+  VertexBufferLayout,
+  ColorTargetState,
+  DepthStencilState,
+  VertexState,
+  FragmentState,
+  PrimitiveState,
+  RenderPipelineDescriptor,
+  BufferCopy,
+  TextureRegion,
+  ImageLayout,
+  TextureCopy,
+  BufferRange,
+  TextureTransfer,
+  Pipeline,
+  CommandBuffer,
+  RenderPass,
+  Submission,
+  defaults,
+  copy_buffer_alignment,
+  copy_bytes_per_row_alignment,
+  padded_bytes_per_row,
+  texture_2d,
+  full_region,
+  default_texture_view,
+  default_sampler,
+  default_primitive,
+)
+
+/// An adapter and device owned by the current scope.
+type Device
+
+/// The submission queue of a device.
+type Queue
+
+/// The drawing target borrowed by a call to Vm.Window.with_frame.
+type Frame
+
+/// A GPU buffer owned by the scope that created it.
+type Buffer
+
+/// A 2D GPU texture owned by the scope that created it.
+type Texture
+
+/// A subresource view over a contiguous mip range of a 2D texture.
+type TextureView
+
+/// Sampling filter and coordinate wrapping state owned by the current scope.
+type Sampler
+
+/// A compiled WGSL shader module owned by the scope that created it.
+type ShaderModule
+
+/// A reusable description of the resource slots in one bind group.
+type BindGroupLayout
+
+/// An ordered sequence of bind group layouts used by a render pipeline.
+type PipelineLayout
+
+/// A concrete set of GPU resources bound according to a `BindGroupLayout`.
+type BindGroup
+
+/// A compiled graphics render pipeline owned by the scope that created it.
+type RenderPipeline
+
+/// An in-flight asynchronous readback owned by the inner scope of `read_buffer`
+/// or `read_texture`.
+type Readback
+
+/// Descriptors for future render commands.
+type Pipeline
+type CommandBuffer
+
+type alias RenderPass = {
+  clear_color : Option Color
+  pipeline : Pipeline
+  vertex_buffers : List Buffer
+  textures : List Texture
+}
+
+type alias Submission = { queue : Queue; commands : List CommandBuffer }
+
+/// Minimum capabilities requested from the adapter.
+type alias Config = { max_texture_dimension_2d : Int; max_buffer_size : Int }
+
+/// Features and limits enabled on an open device.
+type alias Info = {
+  adapter : String
+  backend : String
+  features : List String
+  max_texture_dimension_2d : Int
+  max_buffer_size : Int
+  max_uniform_buffer_binding_size : Int
+  min_uniform_buffer_offset_alignment : Int
+}
+
+/// Linear red, green, blue and alpha components in the range from 0 to 1.
+type alias Color = { r : Float; g : Float; b : Float; a : Float }
+
+type Reason = Unavailable | Unsupported | Invalid | Lost | OutOfMemory | Closed | Timeout | Outdated
+  deriving Eq, Show
+
+type alias Failure = { reason : Reason; message : String }
+
+type error GraphicsError = GraphicsError Failure
+  deriving Eq, Show
+
+/// Intended uses of a GPU buffer. Pass a non-empty list to `create_buffer`.
+/// `BufferMapRead` may only be combined with `BufferCopyDst`.
+type BufferUsage =
+  | BufferVertex
+  | BufferIndex
+  | BufferUniform
+  | BufferCopySrc
+  | BufferCopyDst
+  | BufferMapRead
+  deriving Eq, Show
+
+/// Pixel storage format of a 2D texture.
+type TextureFormat =
+  | Rgba8Unorm
+  | Rgba8UnormSrgb
+  | Bgra8Unorm
+  | Bgra8UnormSrgb
+  | R8Unorm
+  | Depth24Plus
+  deriving Eq, Show
+
+/// Intended uses of a 2D texture. Pass a non-empty list to `create_texture`.
+type TextureUsage = TextureCopySrc | TextureCopyDst | TextureBinding | RenderAttachment
+  deriving Eq, Show
+
+/// Filtering mode for texture sampling.
+type FilterMode = Nearest | Linear
+  deriving Eq, Show
+
+/// Addressing mode outside normalized texture coordinates `[0, 1]`.
+type AddressMode = ClampToEdge | Repeat | MirrorRepeat
+  deriving Eq, Show
+
+/// Shader stages that may access a bind group entry.
+type ShaderStage = StageVertex | StageFragment | StageVertexFragment
+  deriving Eq, Show
+
+/// Resource kind expected at a bind group layout slot.
+type BindingType = UniformBuffer | Texture2D | SamplerBinding
+  deriving Eq, Show
+
+/// Per-attribute scalar or vector data format in a vertex buffer.
+type VertexFormat = Float32 | Float32x2 | Float32x3 | Float32x4 | Uint32 | Sint32 | Unorm8x4
+  deriving Eq, Show
+
+/// Rate at which vertex buffer addresses advance during drawing.
+type VertexStepMode = StepVertex | StepInstance
+  deriving Eq, Show
+
+/// Primitive assembly topology for a render pipeline.
+type PrimitiveTopology = TriangleList | TriangleStrip | LineList
+  deriving Eq, Show
+
+/// Triangle face culling mode.
+type CullMode = CullNone | CullFront | CullBack
+  deriving Eq, Show
+
+/// Winding order considered front-facing.
+type FrontFace = Ccw | Cw
+  deriving Eq, Show
+
+/// Color blending mode for a render target. `BlendAlpha` uses standard source
+/// alpha blending; `BlendAdditive` adds source color weighted by source alpha.
+type BlendMode = BlendNone | BlendAlpha | BlendAdditive
+  deriving Eq, Show
+
+/// Depth comparison test function.
+type CompareFunction =
+  | CompareNever
+  | CompareLess
+  | CompareEqual
+  | CompareLessEqual
+  | CompareGreater
+  | CompareNotEqual
+  | CompareGreaterEqual
+  | CompareAlways
+  deriving Eq, Show
+
+/// Description of a GPU buffer. `size` must be positive and `usage` non-empty.
+type alias BufferDescriptor = { size : Int; usage : List BufferUsage }
+
+/// Description of a 2D GPU texture.
+type alias TextureDescriptor = {
+  width : Int
+  height : Int
+  mip_level_count : Int
+  format : TextureFormat
+  usage : List TextureUsage
+}
+
+/// Subresource view over a contiguous mip range of a 2D texture.
+type alias TextureViewDescriptor = { base_mip_level : Int; mip_level_count : Option Int }
+
+/// Sampling filter and coordinate wrapping modes.
+type alias SamplerDescriptor = {
+  mag_filter : FilterMode
+  min_filter : FilterMode
+  mipmap_filter : FilterMode
+  address_mode_u : AddressMode
+  address_mode_v : AddressMode
+}
+
+/// Description of a WGSL shader module. `source` must be non-empty and at most
+/// 1 MiB.
+type alias ShaderModuleDescriptor = { label : String; source : String }
+
+/// One resource binding slot in a bind group layout.
+type alias BindGroupLayoutEntry = {
+  binding : Int
+  visibility : ShaderStage
+  binding_type : BindingType
+}
+
+/// Description of a bind group layout.
+type alias BindGroupLayoutDescriptor = { label : String; entries : List BindGroupLayoutEntry }
+
+/// Description of a pipeline layout from ordered bind group layouts.
+type alias PipelineLayoutDescriptor (c : CaptureRow) = {
+  label : String
+  bind_group_layouts : List (BindGroupLayout^c)
+}
+
+/// A GPU resource bound to one slot of a bind group.
+type BindingResource (c : CaptureRow) =
+  | BufferResource { buffer : Buffer^c; offset : Int; size : Int }
+  | TextureViewResource (TextureView^c)
+  | SamplerResource (Sampler^c)
+
+/// One resource binding inside a bind group descriptor.
+type alias BindGroupEntry (c : CaptureRow) = { binding : Int; resource : BindingResource c }
+
+/// Description of a bind group matching `layout`.
+type alias BindGroupDescriptor (c : CaptureRow) = {
+  label : String
+  layout : BindGroupLayout^c
+  entries : List (BindGroupEntry c)
+}
+
+/// One vertex attribute read from a vertex buffer at `shader_location`.
+type alias VertexAttribute = { format : VertexFormat; offset : Int; shader_location : Int }
+
+/// Stride, stepping mode and attribute layout of one vertex buffer slot.
+type alias VertexBufferLayout = {
+  array_stride : Int
+  step_mode : VertexStepMode
+  attributes : List VertexAttribute
+}
+
+/// Color attachment format and blending state for a render pipeline.
+type alias ColorTargetState = { format : TextureFormat; blend : BlendMode }
+
+/// Depth attachment format and comparison state.
+type alias DepthStencilState = {
+  format : TextureFormat
+  depth_write_enabled : Bool
+  depth_compare : CompareFunction
+}
+
+/// Vertex shader stage of a render pipeline.
+type alias VertexState (c : CaptureRow) = {
+  shader : ShaderModule^c
+  entry_point : String
+  buffers : List VertexBufferLayout
+}
+
+/// Fragment shader stage of a render pipeline.
+type alias FragmentState (c : CaptureRow) = {
+  shader : ShaderModule^c
+  entry_point : String
+  targets : List ColorTargetState
+}
+
+/// Primitive assembly and rasterization state of a render pipeline.
+type alias PrimitiveState = {
+  topology : PrimitiveTopology
+  cull_mode : CullMode
+  front_face : FrontFace
+}
+
+/// Description of a render pipeline. When `layout` is `None`, the driver
+/// derives the pipeline layout from the shader modules.
+type alias RenderPipelineDescriptor (c : CaptureRow) = {
+  label : String
+  layout : Option (PipelineLayout^c)
+  vertex : VertexState c
+  fragment : Option (FragmentState c)
+  primitive : PrimitiveState
+  depth_stencil : Option DepthStencilState
+}
+
+/// Byte range copy between two distinct GPU buffers.
+type alias BufferCopy = { src_offset : Int; dst_offset : Int; size : Int }
+
+/// Subregion of one mip level of a 2D texture.
+type alias TextureRegion = { mip_level : Int; x : Int; y : Int; width : Int; height : Int }
+
+/// Byte layout of 2D image rows inside a `Bytes` value or GPU `Buffer`.
+type alias ImageLayout = { offset : Int; bytes_per_row : Int }
+
+/// Combined texture subregion and image byte layout for texture transfers.
+type alias TextureCopy = { region : TextureRegion; layout : ImageLayout }
+
+type alias BufferRange = { offset : Int; size : Int }
+
+type alias TextureTransfer = {
+  mip_level : Int
+  x : Int
+  y : Int
+  width : Int
+  height : Int
+  offset : Int
+  bytes_per_row : Int
+}
+
+/// A modest device request for a simple window.
+defaults : Config
+let defaults = { max_texture_dimension_2d = 8192; max_buffer_size = 16777216 }
+
+/// Minimum byte alignment for buffer offsets and sizes in buffer transfers.
+copy_buffer_alignment : Int
+let copy_buffer_alignment = 4
+
+/// Minimum byte alignment for `bytes_per_row` in buffer-texture copies.
+copy_bytes_per_row_alignment : Int
+let copy_bytes_per_row_alignment = 256
+
+/// Rounds a positive row byte width up to a multiple of
+/// `copy_bytes_per_row_alignment` (256 bytes); non-positive inputs yield 0.
+padded_bytes_per_row : Int -> Int
+let padded_bytes_per_row unpadded = if unpadded <= 0 then 0 else ((unpadded + 255) / 256) * 256
+
+/// Descriptor for a single-mip 2D texture.
+texture_2d : Int -> Int -> TextureFormat -> List TextureUsage -> TextureDescriptor
+let texture_2d width height format usage = { width; height; mip_level_count = 1; format; usage }
+
+/// Full mip-0 region covering `width` by `height` texels.
+full_region : Int -> Int -> TextureRegion
+let full_region width height = { mip_level = 0; x = 0; y = 0; width; height }
+
+/// Default view covering all mip levels of a 2D texture.
+default_texture_view : TextureViewDescriptor
+let default_texture_view = { base_mip_level = 0; mip_level_count = None }
+
+/// Nearest-neighbor, clamp-to-edge sampler descriptor.
+default_sampler : SamplerDescriptor
+let default_sampler = {
+  mag_filter = Nearest
+  min_filter = Nearest
+  mipmap_filter = Nearest
+  address_mode_u = ClampToEdge
+  address_mode_v = ClampToEdge
+}
+
+/// Default primitive assembly state: triangle list, no face culling, counter-clockwise front face.
+default_primitive : PrimitiveState
+let default_primitive = { topology = TriangleList; cull_mode = CullNone; front_face = Ccw }

@@ -278,6 +278,8 @@ impl<'d> Checker<'d> {
         let tyvars = self.tyvars.len();
         self.exclusive_written(&scheme.body)?;
         let (expected, rigid) = self.skolemize(scheme, true);
+        let captures = (scheme.vars.iter().zip(&rigid)).filter(|((_, k), _)| *k == Kind::Captures);
+        (self.regions.signature).extend(captures.map(|(_, r)| Var::Named(r.clone())));
         if let Some((path, s)) = self.own.take() {
             let own = generalize::own_regions(&self.live_scheme(&s), &s.vars, &rigid);
             self.own = Some((path, own));

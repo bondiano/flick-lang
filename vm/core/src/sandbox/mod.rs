@@ -2,6 +2,7 @@
 //! across all Flick VM tiers.
 
 pub mod capabilities;
+mod capabilities_host;
 mod capabilities_scan;
 pub mod limits;
 

@@ -1,0 +1,6 @@
+argument: ok 4
+annotated: ok 6 -> 3
+unannotated: ok 4 -> 2
+piped: ok 3
+check: ok 1 | err (root): a positive number
+chained: ok 8 | err (root): below ten

@@ -284,12 +284,16 @@ impl Checker<'_> {
                 );
             }
         }
-        // a capture row nothing grew is the least, `∅`
+        // a capture row nothing grew is the least, `∅`; the declaration's
+        // caller keeps the captures of its signature live past a `scope` of
+        // its body, as it keeps its regions
+        let body_scope = matches!(&r, Var::Named(n) if self.regions.scopes.contains_key(n));
         for v in c.vars.iter().filter(|v| matches!(v, Var::Named(_))) {
-            let given = facts.iter().any(|(fc, fr)| {
-                let fc = self.zonk_caps(fc);
-                matches!(self.zonk(fr), Type::Var(fr) if fc.vars.contains(v) && self.longer(&fr, &r, facts, 0))
-            });
+            let given = (body_scope && self.regions.signature.contains(v))
+                || facts.iter().any(|(fc, fr)| {
+                    let fc = self.zonk_caps(fc);
+                    matches!(self.zonk(fr), Type::Var(fr) if fc.vars.contains(v) && self.longer(&fr, &r, facts, 0))
+                });
             if !given {
                 return error(
                     "Outlives",

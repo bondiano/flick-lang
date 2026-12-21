@@ -425,11 +425,22 @@ pub(crate) fn run_service_with_hooks(
         | H::GraphicsSamplerCreate
         | H::GraphicsSamplerDestroy
         | H::GraphicsReadbackPoll
-        | H::GraphicsReadbackCancel => run_gpu(heap, op, args, hooks),
+        | H::GraphicsReadbackCancel
+        | H::GraphicsShaderModuleCreate
+        | H::GraphicsShaderModuleDestroy
+        | H::GraphicsBindGroupLayoutCreate
+        | H::GraphicsBindGroupLayoutDestroy
+        | H::GraphicsPipelineLayoutCreate
+        | H::GraphicsPipelineLayoutDestroy
+        | H::GraphicsBindGroupCreate
+        | H::GraphicsBindGroupDestroy
+        | H::GraphicsRenderPipelineCreate
+        | H::GraphicsRenderPipelineDestroy => run_gpu(heap, op, args, hooks),
         H::GraphicsClear
         | H::WindowOpen
         | H::WindowReady
         | H::WindowClose
+        | H::WindowSurfaceFormat
         | H::WindowAcquire
         | H::WindowFinish
         | H::WindowAbandon

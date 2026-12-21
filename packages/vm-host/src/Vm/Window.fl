@@ -1,12 +1,20 @@
 /// One native window. A frame belongs to the callback that draws it.
 @when "vm"
-module Vm.Window exposing (Window, Config, Decision(..), defaults, open_window, with_frame)
+module Vm.Window exposing (
+  Window,
+  Config,
+  Decision(..),
+  defaults,
+  open_window,
+  surface_format,
+  with_frame,
+)
 
 import Duration
 import Effect
 import Resource
 import Result
-import Vm.Graphics exposing (Device, Frame, GraphicsError)
+import Vm.Graphics exposing (Device, Frame, GraphicsError, TextureFormat)
 
 type Window
 
@@ -43,6 +51,12 @@ let open_window device config =
   let window = Resource.make (task { raw_open device config }) (fun w _ -> raw_close w)
   wait_ready window
   window
+
+/// Returns the pixel format selected for the window's presentation surface,
+/// so render pipelines can target the swapchain directly.
+surface_format : Window^c ->{; GraphicsError} TextureFormat
+foreign effect surface_format from "flick:vm/Window" "surface_format"
+  retention call
 
 acquire : Window^{s} ->{; GraphicsError} Frame
 foreign effect acquire from "flick:vm/Window" "acquire"
