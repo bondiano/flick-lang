@@ -1,6 +1,6 @@
 use super::*;
 use crate::types::lang::Lang;
-use crate::types::{Atom, Elided, ParamName};
+use crate::types::{ArrowStage, Atom, Elided, ParamName};
 
 #[test]
 fn show_type_leaves_out_a_capture_still_being_inferred() {
@@ -42,10 +42,12 @@ fn show_type_prints_named_and_erased_named_parameters() {
         param_name: ParamName::some("needle"),
         param: Box::new(Type::lang(Lang::String)),
         effects: None,
+        stage: ArrowStage::Pure,
         result: Box::new(Type::Fun {
             param_name: ParamName::some("haystack"),
             param: Box::new(Type::lang(Lang::String)),
             effects: None,
+            stage: ArrowStage::Pure,
             result: Box::new(Type::lang(Lang::Bool)),
         }),
     };
@@ -58,6 +60,7 @@ fn show_type_prints_named_and_erased_named_parameters() {
         param_name: ParamName::some("proof"),
         param: Box::new(Type::Erased(Box::new(Type::con("App", "Eq")))),
         effects: None,
+        stage: ArrowStage::Pure,
         result: Box::new(Type::lang(Lang::Int)),
     };
     assert_eq!(show_type(&erased), "erased (proof : Eq) -> Int");

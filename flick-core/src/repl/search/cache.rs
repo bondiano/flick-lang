@@ -6,7 +6,7 @@ use std::mem;
 use std::sync::Arc;
 
 use crate::iface::{Decl, Entity, Export, Interface, Namespace};
-use crate::types::{Effects, Elem, Form, Instance, Operation, Row, Type};
+use crate::types::{ArrowStage, Effects, Elem, Form, Instance, Operation, Row, Type};
 
 use super::constraints::ClassEnv;
 use super::matcher::decompose_signature;
@@ -461,6 +461,7 @@ fn attach_service_effect(op_ty: &Type, service_elem: &Elem, service_ty: &Type) -
             param_name,
             param,
             effects,
+            stage: _,
             result,
         } => {
             let eff = match effects {
@@ -486,6 +487,7 @@ fn attach_service_effect(op_ty: &Type, service_elem: &Elem, service_ty: &Type) -
                 param_name: param_name.clone(),
                 param: param.clone(),
                 effects: Some(Box::new(eff)),
+                stage: ArrowStage::Pure,
                 result: result.clone(),
             }
         }

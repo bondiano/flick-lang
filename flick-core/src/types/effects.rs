@@ -13,6 +13,7 @@ mod solve;
 mod stage_place;
 mod subsume;
 mod widen;
+mod widen_settle;
 mod widened_live;
 
 use super::local_storage::{Permissions, without_state};
@@ -25,7 +26,7 @@ use crate::syntax::kind::SyntaxKind as K;
 use widened_live::WaitingLive;
 
 pub use solve::SubRow;
-pub(super) use widen::clear_written;
+pub(super) use widen_settle::clear_written;
 
 /// The stage being checked.
 #[derive(Debug, Clone)]

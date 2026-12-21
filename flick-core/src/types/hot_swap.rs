@@ -134,6 +134,7 @@ pub fn check_migration_scheme(
         param_name: ParamName::none(),
         param: Box::new(old_ty.clone()),
         effects: None,
+        stage: super::ty::ArrowStage::Pure,
         result: Box::new(new_ty.clone()),
     };
     check_scheme_subsumes(migrate_scheme, &expected, interfaces, builtins)
@@ -239,6 +240,7 @@ pub(in crate::types) fn standalone_checker<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::ArrowStage;
     use crate::types::{Atom, Binder, Effects, Elem, Elided, Kind, Row, builtins};
 
     fn int_ty() -> Type {
@@ -258,6 +260,7 @@ mod tests {
             param_name: ParamName::none(),
             param: Box::new(param),
             effects: None,
+            stage: ArrowStage::Pure,
             result: Box::new(result),
         }
     }
@@ -267,6 +270,7 @@ mod tests {
             param_name: ParamName::none(),
             param: Box::new(param),
             effects: Some(Box::new(Effects::new(services, errors))),
+            stage: ArrowStage::Pure,
             result: Box::new(result),
         }
     }

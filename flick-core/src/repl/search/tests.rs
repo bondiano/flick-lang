@@ -11,7 +11,8 @@ use crate::iface::{Decl, Entity, Export, Interface, Namespace};
 use crate::repl::Session;
 use crate::source::FileId;
 use crate::types::{
-    Binder, Effects, Elem, Form, Instance, Kind, ParamName, Row, Type, TypeDef, builtins,
+    ArrowStage, Binder, Effects, Elem, Form, Instance, Kind, ParamName, Row, Type, TypeDef,
+    builtins,
 };
 
 #[path = "tests_subsumption.rs"]
@@ -136,6 +137,7 @@ pub(super) fn eff_fun(param: Type, services: &[&str], errors: &[&str], result: T
             Type::Row(Row::closed(srv_entries)),
             Type::Row(Row::closed(err_entries)),
         ))),
+        stage: ArrowStage::Pure,
         result: Box::new(result),
     }
 }

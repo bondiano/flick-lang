@@ -22,14 +22,15 @@ impl Projection<'_> {
             param_name,
             param,
             effects,
+            stage,
             result,
         } = t
         {
             stages.push((t, param_name.as_deref(), &**param));
             // a curried stage closes over the arguments before it
             let next = uncaptured(result, vars)?;
-            match (next, effects) {
-                (Type::Fun { .. }, None) => t = next,
+            match (next, effects, stage) {
+                (Type::Fun { .. }, None, s) if s.is_pure() => t = next,
                 _ => break,
             }
         }
@@ -100,17 +101,20 @@ pub fn exported(scheme: &Type) -> Type {
             param_name,
             param,
             effects: None,
+            stage,
             result,
-        } => Type::Fun {
+        } if stage.is_pure() => Type::Fun {
             param_name: param_name.clone(),
             param: param.clone(),
             effects: None,
+            stage: *stage,
             result: Box::new(exported(result)),
         },
         Type::Fun {
             param_name,
             param,
             effects: Some(e),
+            stage,
             result,
         } if e.sync && e.local_arrow().is_none() => Type::Fun {
             param_name: param_name.clone(),
@@ -119,6 +123,7 @@ pub fn exported(scheme: &Type) -> Type {
                 sync: false,
                 ..(**e).clone()
             })),
+            stage: *stage,
             result: result.clone(),
         },
         other => other.clone(),

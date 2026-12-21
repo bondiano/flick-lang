@@ -197,6 +197,7 @@ impl Encoder<'_> {
                 param_name: _,
                 param,
                 effects,
+                stage: _,
                 result,
             } => {
                 let param = self.encode_type(param)?;

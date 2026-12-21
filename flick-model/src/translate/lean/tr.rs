@@ -121,11 +121,21 @@ impl Tr {
             fc::Type::Fun {
                 param,
                 effects,
+                stage,
                 result,
                 ..
             } => {
                 let leases = mem::take(&mut self.leases);
-                self.arrow(param, &leases, effects.as_deref(), result, None, neg, held)?
+                self.arrow(
+                    param,
+                    &leases,
+                    effects.as_deref(),
+                    *stage,
+                    result,
+                    None,
+                    neg,
+                    held,
+                )?
             }
             // `(a, b, c)` is `tup (tup a b) c`, as `nest` of `Sugar`
             fc::Type::Tuple(ts) if ts.len() > 1 => {
@@ -167,12 +177,13 @@ impl Tr {
                     fc::Type::Fun {
                         param,
                         effects,
+                        stage,
                         result,
                         ..
                     } => {
                         let leases = regions_of(ty, &names);
                         let (e, q) = (effects.as_deref(), Some(&**captures));
-                        self.arrow(param, &leases, e, result, q, neg, held)?
+                        self.arrow(param, &leases, e, *stage, result, q, neg, held)?
                     }
                     fc::Type::App { .. } => self.data(inner, Some(captures), neg)?,
                     // a hidden qualifier on a type variable adds nothing
@@ -261,14 +272,17 @@ impl Tr {
         param: &fc::Type,
         leases: &[String],
         effects: Option<&fc::Effects>,
+        stage: fc::ArrowStage,
         result: &fc::Type,
         q: Option<&fc::Type>,
         neg: bool,
         mut held: Vec<String>,
     ) -> Result<Ty, Skip> {
-        let rows = effects
-            .map(|e| Ok((self.row(&e.services)?, Box::new(self.row(&e.errors)?))))
-            .transpose()?;
+        let rows = match (effects, stage) {
+            (Some(e), _) => Some((self.row(&e.services)?, Box::new(self.row(&e.errors)?))),
+            (None, fc::ArrowStage::Pure) => None,
+            (None, _) => Some((Ty::Nil, Box::new(Ty::Nil))),
+        };
         let start = self.fresh.len();
         let a = match self.lease(param, leases, !neg)? {
             Some(a) => a,

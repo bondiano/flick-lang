@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::types::Elem;
-use crate::types::ty::{Effects, Row, Type, capture_label, error_label, service_label};
+use crate::types::ty::{ArrowStage, Effects, Row, Type, capture_label, error_label, service_label};
 
 /// Tags every effectful arrow in `ty` whose corresponding position in at least
 /// one `@pure_impl` candidate is pure (`effects: None`) with `widened_from_pure
@@ -39,33 +39,42 @@ fn tag_arrows_rec(ty: &mut Type, cands: &[&Type], tag_id: u32) -> bool {
         Type::Fun {
             param,
             effects,
+            stage,
             result,
             ..
         } => {
-            let fun_cands: Vec<(&Type, Option<&Effects>, &Type)> = cands
+            let fun_cands: Vec<(&Type, Option<&Effects>, ArrowStage, &Type)> = cands
                 .iter()
                 .filter_map(|c| match strip_cap_bound(c) {
                     Type::Fun {
                         param,
                         effects,
+                        stage,
                         result,
                         ..
-                    } => Some((param.as_ref(), effects.as_deref(), result.as_ref())),
+                    } => Some((param.as_ref(), effects.as_deref(), *stage, result.as_ref())),
                     _ => None,
                 })
                 .collect();
             let mut tagged = false;
-            if let Some(e) = effects.as_deref_mut()
-                && !e.sync
-                && e.provides.is_none()
-                && e.widened_from_pure.is_none()
-                && fun_cands.iter().any(|(_, ce, _)| ce.is_none())
-            {
-                e.widened_from_pure = Some(tag_id);
-                tagged = true;
+            let any_pure_cand = fun_cands
+                .iter()
+                .any(|(_, ce, cs, _)| ce.is_none() && cs.is_pure());
+            if any_pure_cand {
+                if let Some(e) = effects.as_deref_mut()
+                    && !e.sync
+                    && e.provides.is_none()
+                    && e.widened_from_pure.is_none()
+                {
+                    e.widened_from_pure = Some(tag_id);
+                    tagged = true;
+                } else if effects.is_none() && stage.is_runtime() {
+                    *stage = ArrowStage::Widened(tag_id);
+                    tagged = true;
+                }
             }
-            let p_cands: Vec<&Type> = fun_cands.iter().map(|(p, _, _)| *p).collect();
-            let r_cands: Vec<&Type> = fun_cands.iter().map(|(_, _, r)| *r).collect();
+            let p_cands: Vec<&Type> = fun_cands.iter().map(|(p, _, _, _)| *p).collect();
+            let r_cands: Vec<&Type> = fun_cands.iter().map(|(_, _, _, r)| *r).collect();
             tagged |= tag_arrows_rec(param, &p_cands, tag_id);
             tagged |= tag_arrows_rec(result, &r_cands, tag_id);
             tagged
@@ -93,23 +102,25 @@ fn check_tagged_pure_rec(ty: &Type, cand: &Type, tag_id: u32) -> bool {
         Type::Fun {
             param,
             effects,
+            stage,
             result,
             ..
         } => {
             let Type::Fun {
                 param: cp,
                 effects: ce,
+                stage: cs,
                 result: cr,
                 ..
             } = cand
             else {
                 return false;
             };
-            if effects
+            let tagged_here = effects
                 .as_deref()
                 .is_some_and(|e| e.widened_from_pure == Some(tag_id))
-                && ce.is_some()
-            {
+                || stage.widened_id() == Some(tag_id);
+            if tagged_here && (ce.is_some() || !cs.is_pure()) {
                 return false;
             }
             check_tagged_pure_rec(param, cp, tag_id) && check_tagged_pure_rec(result, cr, tag_id)

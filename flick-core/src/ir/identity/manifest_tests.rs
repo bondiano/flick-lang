@@ -9,6 +9,7 @@ use std::path::Path;
 
 use super::sidecar_tests::materialize_fixture;
 use super::{ContentStore, ManifestBuild, ManifestError, MemoryHost, build_module_manifest};
+use crate::iface::Namespace;
 
 pub(super) const BASE: &str = "\
 module Fixture.Base exposing (Price(..), base)
@@ -146,7 +147,7 @@ let wrap x b = same (Box x) b
     assert!(
         build
             .manifest
-            .lookup(crate::iface::Namespace::Value, "same")
+            .lookup(Namespace::Value, "same")
             .and_then(|d| d.body)
             .is_some(),
         "constrained value `same` carries a canonical body in the manifest"
@@ -154,7 +155,7 @@ let wrap x b = same (Box x) b
     assert!(
         build
             .manifest
-            .lookup(crate::iface::Namespace::Value, "wrap")
+            .lookup(Namespace::Value, "wrap")
             .and_then(|d| d.body)
             .is_some(),
         "constrained value `wrap` carries a canonical body in the manifest"

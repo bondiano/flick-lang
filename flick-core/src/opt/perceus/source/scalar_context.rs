@@ -180,12 +180,16 @@ impl<'a> ScalarContext<'a> {
         let head = observer.scheme(scheme)?;
         let Type::Fun {
             param,
-            effects: Some(_),
+            effects,
+            stage,
             ..
         } = head.ty
         else {
             return Err("checked App.fail domain is not an effect arrow".into());
         };
+        if effects.is_none() && stage.is_pure() {
+            return Err("checked App.fail domain is not an effect arrow".into());
+        }
         let input = observer.primitive_domain(Descriptor {
             ty: param,
             environment: head.environment,
@@ -219,12 +223,16 @@ impl<'a> ScalarContext<'a> {
             let Type::Fun {
                 param,
                 effects: None,
+                stage,
                 result,
                 ..
             } = head.ty
             else {
                 return Err("checked range requires two pure arrows".into());
             };
+            if !stage.is_pure() {
+                return Err("checked range requires two pure arrows".into());
+            }
             let domain = observer.primitive_domain(Descriptor {
                 ty: param,
                 environment: head.environment,
@@ -269,12 +277,16 @@ impl<'a> ScalarContext<'a> {
         let Type::Fun {
             param,
             effects: None,
+            stage,
             result,
             ..
         } = head.ty
         else {
             return Err("checked scalar domain is not a pure arrow".into());
         };
+        if !stage.is_pure() {
+            return Err("checked scalar domain is not a pure arrow".into());
+        }
         let input = Descriptor {
             ty: param,
             environment: head.environment,
@@ -308,12 +320,16 @@ impl<'a> ScalarContext<'a> {
                 let Type::Fun {
                     param,
                     effects: None,
+                    stage,
                     result,
                     ..
                 } = next.ty
                 else {
                     return Err("checked Number selection requires two pure arrows".into());
                 };
+                if !stage.is_pure() {
+                    return Err("checked Number selection requires two pure arrows".into());
+                }
                 let middle = observer.domain(Descriptor {
                     ty: param,
                     environment: next.environment,

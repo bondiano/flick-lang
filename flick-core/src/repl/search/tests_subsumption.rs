@@ -7,7 +7,7 @@ use crate::repl::search::{
     MatchDistance, MatchKind, ModuleOrigin, SearchHitKind, SearchIndex, SearchLimit,
 };
 use crate::source::FileId;
-use crate::types::{Atom, Effects, Elem, Elided, Instance, ParamName, Row, Type};
+use crate::types::{ArrowStage, Atom, Effects, Elem, Elided, Instance, ParamName, Row, Type};
 
 fn constraint_test_iface() -> Interface {
     let show_a = Type::app(Type::con("Prelude", "Show"), Type::Var("a".into()));
@@ -283,6 +283,7 @@ fn map_eff_session() -> Session {
         param_name: ParamName::none(),
         param: Box::new(Type::Var("a".into())),
         effects: Some(Box::new(Effects::new(row_r.clone(), Type::empty_row()))),
+        stage: ArrowStage::Pure,
         result: Box::new(Type::Var("b".into())),
     };
     let map_eff = forall(
@@ -297,6 +298,7 @@ fn map_eff_session() -> Session {
                     Type::Var("a".into()),
                 )),
                 effects: Some(Box::new(Effects::new(row_r, Type::empty_row()))),
+                stage: ArrowStage::Pure,
                 result: Box::new(Type::app(
                     Type::con("Prelude", "List"),
                     Type::Var("b".into()),

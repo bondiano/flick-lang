@@ -231,6 +231,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     use crate::iface::LocalScheme;
     use crate::iface::{self, Decl, Entity, Namespace, SupportType};
+    use crate::types::ArrowStage;
     use crate::types::Ownership;
     use crate::types::{Atom, Binder, Effects, Elem, Operation, ParamName, Scope};
 
@@ -511,6 +512,7 @@ mod tests {
                 provides: Some(Type::con("App", "Greeter")),
                 ..Effects::new(Type::empty_row(), Type::empty_row())
             })),
+            stage: ArrowStage::Pure,
             result: Box::new(Type::con("Core", "Unit")),
         });
         let interface = Interface {

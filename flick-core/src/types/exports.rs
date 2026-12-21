@@ -1,6 +1,6 @@
 //! The types and kinds of a module's exports, as `.iface` stores them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use super::Checker;
 use super::env::{Abi, Form, ModuleSignature, TypeDef};
@@ -52,7 +52,11 @@ impl Checker<'_> {
     /// Stores the types and kinds of this module's exports.
     pub fn fill(&self, interface: &mut Interface) {
         // built-in instances are known to every module without an interface
-        interface.instances = self.env.own_instances().cloned().collect();
+        interface.instances = self
+            .env
+            .own_instances()
+            .map(|i| self.exported_instance(i))
+            .collect();
         self.export_companions(interface);
         self.export_invariants(interface);
         let exported: Vec<&str> = interface
@@ -79,8 +83,8 @@ impl Checker<'_> {
             .map(|&name| (name.to_owned(), self.written_params(name)))
             .filter(|(_, params)| *params > 0)
             .collect();
-        let makers = tagged(&self.typing.makers, &exported, |_| Vec::new());
-        let servers = tagged(&self.typing.servers, &exported, Vec::clone);
+        let makers = support::tagged(&self.typing.makers, &exported, |_| Vec::new());
+        let servers = support::tagged(&self.typing.servers, &exported, Vec::clone);
         let tags = [(iface::MAKER, makers), (iface::SERVER, servers)];
         // inserted one by one, as the tags below are: `collect` would compile a
         // sort and a bulk build of its own
@@ -289,6 +293,28 @@ impl Checker<'_> {
                     .collect(),
                 effect,
             },
+            Form::Class {
+                params,
+                param_ownership,
+                supers,
+                methods,
+                fundeps,
+                defaults,
+                default_sigs,
+                derive,
+            } => Form::Class {
+                params,
+                param_ownership,
+                supers: supers.iter().map(|s| self.settle_arrow_stages(s)).collect(),
+                methods,
+                fundeps,
+                defaults,
+                default_sigs: default_sigs
+                    .into_iter()
+                    .map(|(n, ty)| (n, self.settle_arrow_stages(&ty)))
+                    .collect(),
+                derive,
+            },
             Form::ModuleContract { requirements } => {
                 // Value bodies can solve contract holes after the nominal
                 // snapshots were completed. Publish the final solutions too.
@@ -372,7 +398,11 @@ impl Checker<'_> {
         Interface {
             module: self.env.module.clone(),
             exports,
-            instances: self.env.own_instances().cloned().collect(),
+            instances: self
+                .env
+                .own_instances()
+                .map(|i| self.exported_instance(i))
+                .collect(),
             tags,
             passes: self.typing.passes.clone(),
             pure_impls: self.typing.pure_impls.clone(),
@@ -423,7 +453,7 @@ impl Checker<'_> {
     /// A type as importers see it: transparent aliases expanded, so they
     /// need no alias of a module they do not import.
     pub(super) fn exported(&self, t: &Type) -> Type {
-        let t = self.zonk(t);
+        let t = self.settle_arrow_stages(&self.zonk(t));
         // a use elides `Live` again from the signature (`regions/live.rs`)
         let t = if regions::has_live(&t) {
             regions::strip_live(&t)
@@ -447,7 +477,7 @@ impl Checker<'_> {
             let rest = args[params.len()..].iter().map(|a| (*a).clone());
             return self.exported(&Type::apps(body.substitute(&subst), rest));
         }
-        match t.map_children(&mut |c| self.exported(c)) {
+        let mapped = match t.map_children(&mut |c| self.exported(c)) {
             Type::Captured {
                 ty,
                 captures,
@@ -464,21 +494,7 @@ impl Checker<'_> {
                 captures: Box::new(self.exported_capture_bound(&captures)),
             },
             other => other,
-        }
+        };
+        self.settle_arrow_stages(&mapped)
     }
-}
-
-/// The values among the exported ones that `marked` holds, each with the
-/// path `path` gives it, for the tags of the interface.
-fn tagged<P>(
-    marked: &HashMap<String, P>,
-    exported: &[&str],
-    path: impl Fn(&P) -> Vec<String>,
-) -> Vec<(String, Vec<String>)> {
-    let mut found: Vec<(String, Vec<String>)> = exported
-        .iter()
-        .filter_map(|n| Some(((*n).to_owned(), path(marked.get(*n)?))))
-        .collect();
-    sort_dyn(&mut found, &mut |a, b| a.cmp(b));
-    found
 }

@@ -158,12 +158,14 @@ impl Checker<'_> {
     ) {
         let runtime = matches!(
             actual,
-            Type::Fun {
-                effects: Some(_),
-                ..
-            }
+            Type::Fun { effects, stage, .. } if effects.is_some() || !stage.is_pure()
         );
-        if !runtime || !matches!(expected, Type::Fun { effects: None, .. }) {
+        if !runtime
+            || !matches!(
+                expected,
+                Type::Fun { effects: None, stage, .. } if stage.is_pure()
+            )
+        {
             return;
         }
         if !self

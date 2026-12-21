@@ -52,8 +52,11 @@ pub fn has_runtime_arrow(ty: &Type) -> bool {
         | Type::Captured { ty: body, .. }
         | Type::Bounded { ty: body, .. } => has_runtime_arrow(body),
         Type::Fun {
-            effects, result, ..
-        } => effects.is_some() || has_runtime_arrow(result),
+            effects,
+            stage,
+            result,
+            ..
+        } => effects.is_some() || !stage.is_pure() || has_runtime_arrow(result),
         _ => false,
     }
 }
@@ -126,22 +129,40 @@ fn require(
             param_name,
             param,
             effects,
+            stage,
             result,
-        } => Type::Fun {
-            param_name,
-            param,
-            effects: effects.map(|mut e| {
-                e.services = Type::Row(Row {
-                    entries: vec![(Elem::named(label), service.clone())],
-                    tail: Some(Box::new(e.services)),
-                    ..Row::default()
-                });
-                e.sync = super::ty::sync_rows_with(&e.services, &e.errors, sync);
-                e.direct = e.direct && e.sync && never_suspends;
-                e
-            }),
-            result: Box::new(require(*result, label, service, never_suspends, sync)),
-        },
+        } => {
+            let (effects, stage) = match (effects, stage) {
+                (Some(mut e), _) => {
+                    e.services = Type::Row(Row {
+                        entries: vec![(Elem::named(label), service.clone())],
+                        tail: Some(Box::new(e.services)),
+                        ..Row::default()
+                    });
+                    e.sync = super::ty::sync_rows_with(&e.services, &e.errors, sync);
+                    e.direct = e.direct && e.sync && never_suspends;
+                    (Some(e), super::ty::ArrowStage::Pure)
+                }
+                (None, super::ty::ArrowStage::Runtime) => {
+                    let services = Type::Row(Row {
+                        entries: vec![(Elem::named(label), service.clone())],
+                        tail: Some(Box::new(Type::empty_row())),
+                        ..Row::default()
+                    });
+                    let mut e = super::ty::Effects::new_in(services, Type::empty_row(), sync);
+                    e.direct = false;
+                    (Some(Box::new(e)), super::ty::ArrowStage::Pure)
+                }
+                (None, other) => (None, other),
+            };
+            Type::Fun {
+                param_name,
+                param,
+                effects,
+                stage,
+                result: Box::new(require(*result, label, service, never_suspends, sync)),
+            }
+        }
         other => other,
     }
 }
@@ -314,9 +335,9 @@ impl Checker<'_> {
                     Some(ty.clone())
                 };
             }
-            Type::Fun {
-                effects: Some(_), ..
-            } => return Some(ty.clone()),
+            Type::Fun { effects, stage, .. } if effects.is_some() || !stage.is_pure() => {
+                return Some(ty.clone());
+            }
             _ => {}
         }
         let (head, args) = ty.spine();

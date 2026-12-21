@@ -370,10 +370,14 @@ pub(crate) fn canonical_type(ty: &Type) -> Type {
 }
 
 /// Rename the enclosing contract's parameters and row labels with the same
-/// fresh-name supply as its inner quantifiers. A pure arrow is written `->`
-/// whichever form it has, so two types compare by what they mean.
+/// fresh-name supply as its inner quantifiers.
 pub(crate) fn canonical_type_in(ty: &Type, names: &[(String, String)], next: &mut usize) -> Type {
-    rename(ty, names, next).with_canonical_pure_arrows()
+    let out = rename(ty, names, next);
+    debug_assert!(
+        !out.has_unnormalized_pure_arrow(),
+        "solved type still holds an uncanonicalized empty-row arrow: {out:?}"
+    );
+    out
 }
 
 /// `ty` with its free variables renamed by `names` and those its `forall`s

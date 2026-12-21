@@ -6,8 +6,8 @@ use flick_ir::Lang;
 
 use crate::iface::{Decl, Entity, Export, Namespace};
 use crate::types::{
-    Abi, Body, Builtin, Ctor, Effects, Elem, Form, Fun, Fundep, Index, Instance, Kind, Lit,
-    ModuleNominalKind, ModuleRequirement, ModuleSignature, Op, OpClass, Operation, Ownership,
+    Abi, ArrowStage, Body, Builtin, Ctor, Effects, Elem, Form, Fun, Fundep, Index, Instance, Kind,
+    Lit, ModuleNominalKind, ModuleRequirement, ModuleSignature, Op, OpClass, Operation, Ownership,
     ParamName, Pat, Row, Scope, Term, Type, TypeDef, Variance,
 };
 
@@ -50,6 +50,7 @@ fn existential_dict_and_implicit_kind_binders_alpha_canonicalize() {
                     )])),
                     Type::empty_row(),
                 ))),
+                stage: ArrowStage::Pure,
                 result: Box::new(Type::con(&format!("$exists:{binder_name}.Nested"), "Out")),
             }),
         }),

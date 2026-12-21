@@ -4,7 +4,7 @@ use flick_ir::{EnumLit, JsClass, OpClass};
 
 use crate::types::lang::Lang;
 use crate::types::{
-    Abi, Atom, Binder, Effects, Elem, Elided, Form, Fundep, Kind, ModuleRequirement,
+    Abi, ArrowStage, Atom, Binder, Effects, Elem, Elided, Form, Fundep, Kind, ModuleRequirement,
     ModuleSignature, Operation, Ownership, ParamName, Row, Type, TypeDef, Variance,
 };
 
@@ -141,6 +141,7 @@ fn distinguishes_effects_services_errors_sync_direct_and_provides() {
         param_name: ParamName::none(),
         param: Box::new(int_ty()),
         effects: Some(Box::new(eff)),
+        stage: ArrowStage::Pure,
         result: Box::new(int_ty()),
     };
 
@@ -264,6 +265,7 @@ fn distinguishes_stages_constraint_order_and_gadt_type_eq() {
             param_name: ParamName::none(),
             param: Box::new(int_ty()),
             effects: Some(Box::new(eff.clone())),
+            stage: ArrowStage::Pure,
             result: Box::new(int_ty()),
         },
     );
@@ -271,6 +273,7 @@ fn distinguishes_stages_constraint_order_and_gadt_type_eq() {
         param_name: ParamName::none(),
         param: Box::new(int_ty()),
         effects: Some(Box::new(eff)),
+        stage: ArrowStage::Pure,
         result: Box::new(Type::pure_fun(int_ty(), int_ty())),
     };
     assert_distinct_type(&pure_then_rt, &rt_then_pure);

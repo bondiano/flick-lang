@@ -365,6 +365,7 @@ impl Checker<'_> {
             param_name,
             param: Box::new(param),
             effects,
+            stage: super::ty::ArrowStage::Pure,
             result: Box::new(result),
         }
     }

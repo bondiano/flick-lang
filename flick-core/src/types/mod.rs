@@ -230,8 +230,8 @@ pub(crate) use ts_forms::describe_targets;
 pub(crate) use ts_forms::is_reserved_core_attribute;
 pub use ty::level::*;
 pub use ty::{
-    Binder, Effects, Elided, MetaOccurrence, Ownership, ParamName, Row, Scope, ScopeId, Stage,
-    Type, stage_of,
+    ArrowStage, Binder, Effects, Elided, MetaOccurrence, Ownership, ParamName, Row, Scope, ScopeId,
+    Stage, Type, fun_stage, stage_of,
 };
 pub(crate) use type_let::termination::admits as admits_recursion;
 pub use type_let::{BudgetKind, EvalBudget, EvalStats};

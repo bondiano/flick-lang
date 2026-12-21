@@ -868,9 +868,11 @@ impl<'c> Checker<'c> {
                 Some(Type::Fun {
                     param: ty,
                     effects,
+                    stage,
                     result,
                     ..
                 }) => {
+                    let effects = effects.or_else(|| stage.empty_runtime_effects());
                     rest = Some(*result);
                     last = Some(effects.clone());
                     (*ty, effects)
@@ -1101,10 +1103,13 @@ impl<'c> Checker<'c> {
         for (i, ((param, effects), (held, expected))) in
             stages.into_iter().zip(closures).enumerate().rev()
         {
+            let (effects, stage) =
+                super::ty::canonicalize_fun_effects(effects, super::ty::ArrowStage::Pure);
             ty = Type::Fun {
                 param_name: ParamName::none(),
                 param: Box::new(param),
                 effects,
+                stage,
                 result: Box::new(ty),
             };
             ty = self.close_over(ty, held, expected, "function", span);

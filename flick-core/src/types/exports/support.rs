@@ -4,6 +4,7 @@ use std::mem;
 use super::{Checker, Decl, Entity, Form, Interface, ModuleSignature, TypeDef};
 use crate::iface::{SupportType, support};
 use crate::sort::sort_dyn;
+use crate::types::env::Instance;
 
 impl Checker<'_> {
     pub(in crate::types) fn collect_support_types(
@@ -177,4 +178,30 @@ impl Checker<'_> {
         }
         Some(path)
     }
+
+    pub(super) fn exported_instance(&self, inst: &Instance) -> Instance {
+        let mut out = inst.clone();
+        out.context = out
+            .context
+            .iter()
+            .map(|c| self.settle_arrow_stages(c))
+            .collect();
+        out.head = self.settle_arrow_stages(&out.head);
+        out
+    }
+}
+
+/// The values among the exported ones that `marked` holds, each with the
+/// path `path` gives it, for the tags of the interface.
+pub(super) fn tagged<P>(
+    marked: &HashMap<String, P>,
+    exported: &[&str],
+    path: impl Fn(&P) -> Vec<String>,
+) -> Vec<(String, Vec<String>)> {
+    let mut found: Vec<(String, Vec<String>)> = exported
+        .iter()
+        .filter_map(|n| Some(((*n).to_owned(), path(marked.get(*n)?))))
+        .collect();
+    sort_dyn(&mut found, &mut |a, b| a.cmp(b));
+    found
 }

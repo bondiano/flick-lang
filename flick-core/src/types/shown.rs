@@ -132,6 +132,7 @@ fn stages(t: &Type, kinds: &mut Vec<(String, Kind)>, held: &Atoms) -> Type {
             param_name,
             param,
             effects,
+            stage,
             result,
         } => {
             let later = union(held, &retained(param, kinds));
@@ -153,6 +154,7 @@ fn stages(t: &Type, kinds: &mut Vec<(String, Kind)>, held: &Atoms) -> Type {
                 param_name: param_name.clone(),
                 param: Box::new(stages(param, kinds, &none)),
                 effects: effects.clone(),
+                stage: *stage,
                 result: Box::new(result),
             }
         }

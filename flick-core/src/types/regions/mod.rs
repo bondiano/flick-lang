@@ -526,6 +526,7 @@ fn without_rows(t: &Type) -> Type {
             param_name: ParamName::none(),
             param: Box::new(without_rows(param)),
             effects: None,
+            stage: super::ty::ArrowStage::Pure,
             result: Box::new(without_rows(result)),
         },
         Type::App { .. } if t.spine().0.is_lang(Lang::Eff) => t

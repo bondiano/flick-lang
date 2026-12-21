@@ -290,12 +290,14 @@ impl<'a> Types<'a> {
             fc::Type::Fun {
                 param,
                 effects,
+                stage,
                 result,
                 ..
             } => {
-                let stage = match effects {
-                    None => Stage::Pure,
-                    Some(e) => Stage::Runtime(self.row(&e.services), self.row(&e.errors)),
+                let stage = match (effects, stage) {
+                    (None, fc::ArrowStage::Pure) => Stage::Pure,
+                    (None, _) => Stage::Runtime(Row::none(), Row::none()),
+                    (Some(e), _) => Stage::Runtime(self.row(&e.services), self.row(&e.errors)),
                 };
                 Type::fun(self.ty(param), stage, self.ty(result))
             }

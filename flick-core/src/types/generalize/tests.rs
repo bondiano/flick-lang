@@ -1,7 +1,7 @@
 use super::*;
 use crate::types::Ownership;
 use crate::types::ParamName;
-use crate::types::ty::{Effects, Row};
+use crate::types::ty::{ArrowStage, Effects, Row};
 
 fn row(tail: Type) -> Row {
     Row {
@@ -30,6 +30,7 @@ fn evidence_keeps_first_root_order_and_last_kind_in_preorder() {
                 Type::Union(Box::new(first.clone()), Box::new(second.clone())),
                 Type::Union(Box::new(second.clone()), Box::new(third.clone())),
             ))),
+            stage: ArrowStage::Pure,
             result: Box::new(third),
         },
         Type::Bounded {
@@ -60,6 +61,7 @@ fn a_root_in_both_effect_rows_keeps_the_service_kind() {
             Type::Union(Box::new(service), Box::new(shared.clone())),
             Type::Union(Box::new(shared), Box::new(error)),
         ))),
+        stage: ArrowStage::Pure,
         result: Box::new(Type::Var("b".into())),
     };
     // Nothing after this arrow may overwrite its evidence: reversing the
@@ -85,6 +87,7 @@ fn evidence_from_application_prefixes_and_shared_effect_rows_is_stable() {
             param_name: ParamName::none(),
             param: Box::new(shared.clone()),
             effects: Some(Box::new(Effects::new(shared.clone(), shared))),
+            stage: ArrowStage::Pure,
             result: Box::new(plain),
         },
         app,

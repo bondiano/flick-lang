@@ -56,15 +56,15 @@ impl Checker<'_> {
                 .map(|(name, params, body)| (name.to_owned(), (params.to_vec(), body.clone())))
                 .collect();
             for (at, ty) in mem::take(&mut typing.pending_types) {
-                let ty = self.named_skolems(&self.zonk(&ty));
+                let ty = self.named_skolems(&self.settle_arrow_stages(&self.zonk(&ty)));
                 typing.types.insert(at, ty);
             }
             for (at, ty) in mem::take(&mut typing.pending_fields) {
-                let ty = self.named_skolems(&self.zonk(&ty));
+                let ty = self.named_skolems(&self.settle_arrow_stages(&self.zonk(&ty)));
                 typing.fields.insert(at, ty);
             }
             for (at, ty) in mem::take(&mut typing.pending_refined) {
-                let ty = self.named_skolems(&self.zonk(&ty));
+                let ty = self.named_skolems(&self.settle_arrow_stages(&self.zonk(&ty)));
                 typing.refined.insert(at, ty);
             }
             for (at, parts) in mem::take(&mut typing.pending_result_services) {

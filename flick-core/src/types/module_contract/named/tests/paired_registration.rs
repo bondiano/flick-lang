@@ -1,3 +1,4 @@
+use crate::types::ArrowStage;
 use crate::types::ParamName;
 #[test]
 fn paired_registration_rejects_foreign_issued_and_stale_actual_without_scope_writes() {
@@ -85,6 +86,7 @@ fn paired_actual_dependency_walk_distinguishes_record_tail_keys_from_error_label
             param_name: ParamName::none(),
             param: Box::new(Type::Tuple(Vec::new())),
             effects: Some(Box::new(Effects::new(Type::empty_row(), raw))),
+            stage: ArrowStage::Pure,
             result: Box::new(Type::Tuple(Vec::new())),
         };
         // `Errors` names a core module: a witness takes a fresh name

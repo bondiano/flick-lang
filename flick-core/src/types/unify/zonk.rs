@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::{Store, relabel};
 use crate::types::elem::{Atom, Elem};
-use crate::types::ty::{Fun, Index, Row, Type};
+use crate::types::ty::{Effects, Fun, Index, Row, Type, canonicalize_fun_effects};
 
 type EnvCache = Option<HashMap<usize, (Arc<[Type]>, Arc<[Type]>)>>;
 
@@ -45,6 +45,35 @@ impl Store {
                     *row.tail.expect("checked")
                 } else {
                     Type::Row(row)
+                }
+            }
+            Type::Fun {
+                param_name,
+                param,
+                effects,
+                stage,
+                result,
+            } => {
+                let param = Box::new(self.zonk_with(param, seen));
+                let result = Box::new(self.zonk_with(result, seen));
+                let effects = effects.as_ref().map(|e| {
+                    Box::new(Effects {
+                        services: self.zonk_with(&e.services, seen),
+                        errors: self.zonk_with(&e.errors, seen),
+                        sync: e.sync,
+                        direct: e.direct,
+                        provides: e.provides.as_ref().map(|p| self.zonk_with(p, seen)),
+                        widened_from_pure: e.widened_from_pure,
+                        written: e.written.clone(),
+                    })
+                });
+                let (effects, stage) = canonicalize_fun_effects(effects, *stage);
+                Type::Fun {
+                    param_name: param_name.clone(),
+                    param,
+                    effects,
+                    stage,
+                    result,
                 }
             }
             Type::Captured {

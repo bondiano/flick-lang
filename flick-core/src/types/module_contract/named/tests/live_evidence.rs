@@ -1,6 +1,6 @@
 #[test]
 fn paired_semantic_label_root_follows_late_solution_but_literal_twin_does_not() {
-    use crate::types::{Atom, Effects};
+    use crate::types::{ArrowStage, Atom, Effects};
     test_checker::with_checker(|checker| {
         define(checker, vec![member("E", None)]);
         let a = checker
@@ -53,6 +53,7 @@ fn paired_semantic_label_root_follows_late_solution_but_literal_twin_does_not() 
                             param_name: ParamName::none(),
                             param: Box::new(Type::Tuple(Vec::new())),
                             effects: Some(Box::new(Effects::new(Type::empty_row(), raw))),
+                            stage: ArrowStage::Pure,
                             result: Box::new(Type::Tuple(Vec::new())),
                         },
                     }],

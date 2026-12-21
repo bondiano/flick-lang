@@ -8,7 +8,7 @@ use crate::types::Checker;
 use crate::types::classes::declare::Declared;
 use crate::types::lang::{self, Lang};
 use crate::types::local_storage::slot_parts;
-use crate::types::ty::{Row, Type, stage_of};
+use crate::types::ty::{Row, Type, fun_stage};
 use crate::types::typing::{Constructor, passes_dictionary};
 
 impl Checker<'_> {
@@ -105,6 +105,7 @@ impl Checker<'_> {
             Type::Fun {
                 param,
                 effects,
+                stage,
                 result,
                 ..
             } => {
@@ -117,7 +118,7 @@ impl Checker<'_> {
                         self.show(ty)
                     ));
                 }
-                let stage = stage_of(effects.as_deref());
+                let stage = fun_stage(effects.as_deref(), *stage);
                 let param_plan = self.plan_transport(param, class_param, dir.flip())?;
                 let result_plan = self.plan_transport(result, class_param, dir)?;
                 if matches!(param_plan, ViaTransport::Identity)

@@ -4,7 +4,7 @@ use crate::types::Elem;
 
 use super::super::env::{Form, TypeDef};
 use super::super::kinds::Kind;
-use super::super::ty::{Effects, Row, Type};
+use super::super::ty::{ArrowStage, Effects, Row, Type};
 use super::{has_arrow, has_runtime_arrow};
 
 /// The definition of `S.Impl` for the service definition `def`.
@@ -98,6 +98,7 @@ fn promote_last_arrow(ty: Type) -> Type {
             param_name,
             param,
             effects,
+            stage,
             result,
         } => {
             if has_arrow(&result) {
@@ -105,13 +106,15 @@ fn promote_last_arrow(ty: Type) -> Type {
                     param_name,
                     param,
                     effects,
+                    stage,
                     result: Box::new(promote_last_arrow(*result)),
                 }
             } else {
                 Type::Fun {
                     param_name,
                     param,
-                    effects: Some(Box::new(Effects::new(Type::empty_row(), Type::empty_row()))),
+                    effects: None,
+                    stage: ArrowStage::Runtime,
                     result,
                 }
             }
@@ -187,17 +190,34 @@ fn add_ambient(ty: Type, ambient: &Type, sync: &[super::super::lang::Sync]) -> T
             param_name,
             param,
             effects,
+            stage,
             result,
-        } => Type::Fun {
-            param_name,
-            param,
-            effects: effects.map(|mut e| {
-                e.services = Type::Union(Box::new(ambient.clone()), Box::new(e.services));
-                e.sync = super::super::ty::sync_rows_with(&e.services, &e.errors, sync);
-                e
-            }),
-            result: Box::new(add_ambient(*result, ambient, sync)),
-        },
+        } => {
+            let (effects, stage) = match (effects, stage) {
+                (Some(mut e), _) => {
+                    e.services = Type::Union(Box::new(ambient.clone()), Box::new(e.services));
+                    e.sync = super::super::ty::sync_rows_with(&e.services, &e.errors, sync);
+                    (Some(e), ArrowStage::Pure)
+                }
+                (None, ArrowStage::Runtime) => {
+                    let services =
+                        Type::Union(Box::new(ambient.clone()), Box::new(Type::empty_row()));
+                    let errors = Type::empty_row();
+                    (
+                        Some(Box::new(Effects::new_in(services, errors, sync))),
+                        ArrowStage::Pure,
+                    )
+                }
+                (None, other) => (None, other),
+            };
+            Type::Fun {
+                param_name,
+                param,
+                effects,
+                stage,
+                result: Box::new(add_ambient(*result, ambient, sync)),
+            }
+        }
         other => other,
     }
 }

@@ -8,7 +8,7 @@ mod sensitivity;
 use crate::iface::Namespace;
 use crate::ir::tests::check_text;
 use crate::types::{
-    Atom, Binder, Effects, Elem, Elided, Kind, Ownership, ParamName, Row, Scope, Type,
+    ArrowStage, Atom, Binder, Effects, Elem, Elided, Kind, Ownership, ParamName, Row, Scope, Type,
 };
 
 use super::{
@@ -148,6 +148,7 @@ fn alpha_renames_type_row_region_and_higher_rank_binders_identically() {
                 param_name: ParamName::none(),
                 param: Box::new(inner_rank),
                 effects: Some(Box::new(eff)),
+                stage: ArrowStage::Pure,
                 result: Box::new(Type::Captured {
                     ty: Box::new(Type::pure_fun(Type::Var(a.into()), Type::Var(a.into()))),
                     captures: Box::new(cap_row),
@@ -286,6 +287,7 @@ fn normalizes_capture_rows_and_commutative_unions_after_de_bruijn() {
             param_name: ParamName::none(),
             param: Box::new(unit_ty()),
             effects: Some(Box::new(Effects::new(row, Type::empty_row()))),
+            stage: ArrowStage::Pure,
             result: Box::new(unit_ty()),
         }),
     };
@@ -401,6 +403,7 @@ let second x = Db.read x
             elided: Elided(elided),
         }),
         effects: None,
+        stage: ArrowStage::Pure,
         result: Box::new(Type::Exists {
             scope: Scope::default(),
             binder: "K".into(),

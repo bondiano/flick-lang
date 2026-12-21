@@ -176,10 +176,12 @@ impl Checker<'_> {
         let ty = match self.callable_through(&function, call, self.span(rhs)) {
             Type::Fun {
                 mut param,
-                mut effects,
+                effects,
+                stage,
                 result,
                 ..
             } => {
+                let mut effects = effects.or_else(|| stage.empty_runtime_effects());
                 self.attach_discharged_arrow(&mut param, &mut effects, &result);
                 let subrow_mark = self.cx.subrows.len();
                 if let Type::Erased(inner) = self.whnf(&param) {
@@ -338,10 +340,12 @@ impl Checker<'_> {
         let shape = match self.callable_through(&function, key, operand) {
             Type::Fun {
                 mut param,
-                mut effects,
+                effects,
+                stage,
                 result,
                 ..
             } => {
+                let mut effects = effects.or_else(|| stage.empty_runtime_effects());
                 self.attach_discharged_arrow(&mut param, &mut effects, &result);
                 let since = self.diagnostics.len();
                 let eff = self.eff_parts(&param).is_some();

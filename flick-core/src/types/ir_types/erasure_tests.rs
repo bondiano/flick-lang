@@ -5,7 +5,7 @@ use crate::types::env::{Form, TypeDef};
 use crate::types::lang::Lang;
 use crate::types::ty::Binder;
 use crate::types::unify::test_checker::{with_checker, with_source};
-use crate::types::{Effects, Elem, Elided, Kind, ParamName, Row, Type};
+use crate::types::{ArrowStage, Effects, Elem, Elided, Kind, ParamName, Row, Type};
 
 #[test]
 fn non_layout_kinds_erase_both_the_binder_and_its_constructor_argument() {
@@ -173,6 +173,7 @@ fn local_helper_retains_its_owner_at_declaration_and_instantiation() {
                 param_name: ParamName::none(),
                 param: Box::new(int.clone()),
                 effects: Some(Box::new(Effects::local(local.clone()))),
+                stage: ArrowStage::Pure,
                 result: Box::new(int.clone()),
             },
         ] {

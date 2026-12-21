@@ -271,9 +271,10 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             Type::Fun {
                 param,
                 effects,
+                stage,
                 result,
                 ..
-            } => self.convert_fun(param, effects.as_deref(), result, depth),
+            } => self.convert_fun(param, effects.as_deref(), *stage, result, depth),
             Type::Tuple(items) => {
                 let ir_items: Option<Vec<TypeRef>> =
                     items.iter().map(|t| self.convert(t, depth + 1)).collect();
@@ -320,10 +321,12 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         &mut self,
         param: &Type,
         effects: Option<&super::ty::Effects>,
+        arrow_stage: super::ty::ArrowStage,
         result: &Type,
         depth: u8,
     ) -> Option<TypeRef> {
         if effects.is_none()
+            && arrow_stage.is_pure()
             && let Type::Erased(inner) = param
         {
             let subst = self.checker.erased_var_subst(inner);
@@ -336,7 +339,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         }
         let ir_param = self.convert(param, depth + 1)?;
         let ir_result = self.convert(result, depth + 1)?;
-        let stage = self.checker.resolved_stage(effects);
+        let stage = self.checker.resolved_fun_stage(effects, arrow_stage);
         Some(self.interner.fun(ir_param, stage, ir_result))
     }
 

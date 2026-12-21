@@ -112,6 +112,7 @@ fn outer_kind_witnesses_reach_nested_type_parameters_and_schemes() {
                         param_name: ParamName::none(),
                         param: Box::new(boxed.clone()),
                         effects: None,
+                        stage: ArrowStage::Pure,
                         result: Box::new(boxed),
                     }),
                 },

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::types::{
-    Atom, Body, Effects, Elem, Form, Kind, MetaOccurrence, Op, ParamName, Pat, Row, Scope, Term,
-    Type, TypeDef,
+    ArrowStage, Atom, Body, Effects, Elem, Form, Kind, MetaOccurrence, Op, ParamName, Pat, Row,
+    Scope, Term, Type, TypeDef,
 };
 
 use super::super::{
@@ -35,6 +35,7 @@ fn rejects_all_non_canonical_meta_skolem_and_error_nodes() {
             provides: Some(meta.clone()),
             ..Effects::new(Type::empty_row(), Type::empty_row())
         })),
+        stage: ArrowStage::Pure,
         result: Box::new(unit_ty()),
     };
     assert_eq!(
@@ -183,6 +184,7 @@ fn provenance_distinguishes_packages_and_ignores_application_serial_renumbering(
             )])),
             Type::empty_row(),
         ))),
+        stage: ArrowStage::Pure,
         result: Box::new(unit_ty()),
     };
     let prov_std = BTreeMap::from([(

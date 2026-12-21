@@ -21,7 +21,7 @@ use crate::types::Elem;
 use crate::types::effects::Stage;
 use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
-use crate::types::ty::{Effects, Norm, Row, Type};
+use crate::types::ty::{ArrowStage, Effects, Norm, Row, Type, canonicalize_fun_effects};
 use crate::types::unify::Unified;
 
 /// `t` without `Live`: as messages, interfaces and the emitted code show it,
@@ -46,6 +46,35 @@ pub fn strip_live(t: &Type) -> Type {
                 optional: row.optional.clone(),
                 written: row.written.clone(),
             })
+        }
+        Type::Fun {
+            param_name,
+            param,
+            effects,
+            stage,
+            result,
+        } => {
+            let param = Box::new(strip_live(param));
+            let result = Box::new(strip_live(result));
+            let effects = effects.as_ref().map(|e| {
+                Box::new(Effects {
+                    services: strip_live(&e.services),
+                    errors: strip_live(&e.errors),
+                    sync: e.sync,
+                    direct: e.direct,
+                    provides: e.provides.as_ref().map(strip_live),
+                    widened_from_pure: e.widened_from_pure,
+                    written: e.written.clone(),
+                })
+            });
+            let (effects, stage) = canonicalize_fun_effects(effects, *stage);
+            Type::Fun {
+                param_name: param_name.clone(),
+                param,
+                effects,
+                stage,
+                result,
+            }
         }
         _ => t.map_children(&mut |c| strip_live(c)),
     }
@@ -222,6 +251,7 @@ impl Checker<'_> {
     /// reach in the row of every runtime arrow and `Eff` after them.
     /// `path` holds the aliases it is unfolding: one met again inside its
     /// own unfolding stays as written.
+    #[allow(clippy::too_many_lines)]
     fn elide(
         &self,
         t: &Type,
@@ -265,6 +295,7 @@ impl Checker<'_> {
                 param_name,
                 param,
                 effects,
+                stage,
                 result,
             } => {
                 let param = self.elide(param, &none, kinds, path);
@@ -277,16 +308,35 @@ impl Checker<'_> {
                     )
                 });
                 merge(&mut held, reached);
-                let effects = effects.as_ref().map(|e| {
-                    Box::new(Effects {
-                        services: add_live(&e.services, held.clone()),
-                        ..(**e).clone()
-                    })
-                });
+                let (effects, stage) = match (effects.as_ref(), *stage) {
+                    (Some(e), _) => (
+                        Some(Box::new(Effects {
+                            services: add_live(&e.services, held.clone()),
+                            ..(**e).clone()
+                        })),
+                        ArrowStage::Pure,
+                    ),
+                    (None, s)
+                        if !s.is_pure() && (!held.entries.is_empty() || !held.tails.is_empty()) =>
+                    {
+                        let e = s
+                            .empty_runtime_effects()
+                            .expect("non-pure ArrowStage materializes runtime effects");
+                        (
+                            Some(Box::new(Effects {
+                                services: add_live(&e.services, held.clone()),
+                                ..*e
+                            })),
+                            ArrowStage::Pure,
+                        )
+                    }
+                    (None, s) => (None, s),
+                };
                 Type::Fun {
                     param_name: param_name.clone(),
                     param: Box::new(param),
                     effects,
+                    stage,
                     result: Box::new(self.elide(result, &held, kinds, path)),
                 }
             }

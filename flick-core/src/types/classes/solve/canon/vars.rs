@@ -83,6 +83,7 @@ fn transform_type(ty: &Type, map: &HashMap<String, String>, mode: &mut ForallMod
             param_name,
             param,
             effects,
+            stage,
             result,
         } => Type::Fun {
             param_name: param_name.clone(),
@@ -98,6 +99,7 @@ fn transform_type(ty: &Type, map: &HashMap<String, String>, mode: &mut ForallMod
                     written: e.written.clone(),
                 })
             }),
+            stage: *stage,
             result: Box::new(transform_type(result, map, mode)),
         },
         Type::Tuple(items) => {

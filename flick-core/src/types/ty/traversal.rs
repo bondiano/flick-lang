@@ -56,21 +56,45 @@ impl Type {
         }
     }
 
-    /// The type with every pure arrow written as `->`, so types that differ
-    /// only in how a pure arrow is represented compare equal. Only for
-    /// comparing types: a stage reads the arrow's own form.
+    /// Whether `self` contains any uncanonicalized closed-empty non-sync arrow
+    /// (`effects: Some(empty)`). Solved types must keep this false (`#2350`).
+    pub fn has_unnormalized_pure_arrow(&self) -> bool {
+        self.contains(&mut |t| {
+            matches!(
+                t,
+                Type::Fun {
+                    effects: Some(e), ..
+                } if !e.sync
+                    && !e.direct
+                    && e.provides.is_none()
+                    && arrow_stage::is_empty_closed_row(&e.services)
+                    && arrow_stage::is_empty_closed_row(&e.errors)
+            )
+        })
+    }
+
+    /// The type with every pure arrow written as `->` (`effects: None`),
+    /// preserving any runtime calling-convention stage in [`ArrowStage`].
     #[must_use]
     pub fn with_canonical_pure_arrows(&self) -> Type {
         match self {
             Type::Fun {
                 param_name,
                 param,
+                effects,
+                stage,
                 result,
-                ..
             } if self.is_pure_arrow() => Type::Fun {
                 param_name: param_name.clone(),
                 param: Box::new(param.with_canonical_pure_arrows()),
                 effects: None,
+                stage: match effects.as_deref() {
+                    None => *stage,
+                    Some(e) => match e.widened_from_pure {
+                        Some(id) => ArrowStage::Widened(id),
+                        None => ArrowStage::Runtime,
+                    },
+                },
                 result: Box::new(result.with_canonical_pure_arrows()),
             },
             other => other.map_children(&mut Type::with_canonical_pure_arrows),
@@ -92,6 +116,7 @@ impl Type {
                 param_name,
                 param,
                 effects,
+                stage,
                 result,
             } => Type::Fun {
                 param_name: param_name.clone(),
@@ -107,6 +132,7 @@ impl Type {
                         written: e.written.clone(),
                     })
                 }),
+                stage: *stage,
                 result: Box::new(f(result)),
             },
             Type::Erased(inner) => Type::Erased(Box::new(f(inner))),

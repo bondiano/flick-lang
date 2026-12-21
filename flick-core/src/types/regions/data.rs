@@ -327,6 +327,7 @@ impl Checker<'_> {
             param_name,
             param,
             effects,
+            stage,
             result,
         } = ty
         else {
@@ -337,6 +338,7 @@ impl Checker<'_> {
                 param_name,
                 param,
                 effects,
+                stage,
                 result,
             };
         }
@@ -349,6 +351,7 @@ impl Checker<'_> {
             param_name,
             param,
             effects,
+            stage,
             result: Box::new(Type::Bounded {
                 ty: result,
                 captures: Box::new(captures),
@@ -404,6 +407,7 @@ impl Checker<'_> {
                 param_name,
                 param,
                 effects,
+                stage,
                 result,
             } => {
                 let bound = captures.clone();
@@ -411,6 +415,7 @@ impl Checker<'_> {
                     param_name: param_name.clone(),
                     param: param.clone(),
                     effects: effects.clone(),
+                    stage: *stage,
                     result: Box::new(self.constructor_field(result, &bound)),
                 }
             }

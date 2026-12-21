@@ -4,7 +4,7 @@
 use super::live::add_live;
 use super::{AliasKey, Unfold, leave_alias};
 use crate::types::Checker;
-use crate::types::ty::{Binder, Effects, Norm, Type};
+use crate::types::ty::{ArrowStage, Binder, Effects, Norm, Type};
 
 impl Checker<'_> {
     /// Whether `t` is a function, polymorphic callable, task or lazy whose
@@ -131,11 +131,13 @@ impl Checker<'_> {
                 param_name,
                 param,
                 effects,
+                stage,
                 result,
             } => Type::Fun {
                 param_name: param_name.clone(),
                 param: Box::new(self.place_qualifiers(param)),
                 effects: effects.clone(),
+                stage: *stage,
                 result: Box::new(self.place_qualifiers(result)),
             },
             other => other.map_children(&mut |c| self.place_qualifiers(c)),
@@ -148,9 +150,7 @@ impl Checker<'_> {
             return false;
         }
         let found = match self.qualified_head(t) {
-            Type::Fun {
-                effects: Some(_), ..
-            } => true,
+            Type::Fun { effects, stage, .. } if effects.is_some() || !stage.is_pure() => true,
             Type::Fun {
                 effects: None,
                 result,
@@ -172,9 +172,10 @@ impl Checker<'_> {
         let found = match self.qualified_head(t) {
             Type::Fun {
                 effects: None,
+                stage,
                 result,
                 ..
-            } => self.has_runtime_stage(&result, path),
+            } if stage.is_pure() => self.has_runtime_stage(&result, path),
             Type::Forall { body, .. } => self.starts_with_pure_to_runtime(&body, path),
             Type::Captured { ty, .. } => self.starts_with_pure_to_runtime(&ty, path),
             _ => false,
@@ -193,8 +194,9 @@ impl Checker<'_> {
                 param_name,
                 param,
                 effects: None,
+                stage,
                 result,
-            } => {
+            } if stage.is_pure() => {
                 let result = if self.starts_with_pure_to_runtime(&result, path) {
                     self.push_past_pure_arrows(&result, captures, path)
                 } else {
@@ -204,6 +206,7 @@ impl Checker<'_> {
                     param_name,
                     param,
                     effects: None,
+                    stage,
                     result: Box::new(result),
                 }
             }
@@ -337,6 +340,7 @@ impl Checker<'_> {
                 param_name,
                 param,
                 effects: Some(effects),
+                stage: _,
                 result,
             } => Type::Fun {
                 param_name,
@@ -345,17 +349,41 @@ impl Checker<'_> {
                     services: add_live(&effects.services, atoms.clone()),
                     ..*effects
                 })),
+                stage: ArrowStage::Pure,
                 result,
             },
             Type::Fun {
                 param_name,
                 param,
                 effects: None,
+                stage,
+                result,
+            } if !stage.is_pure() => {
+                let effects = stage
+                    .empty_runtime_effects()
+                    .expect("non-pure ArrowStage materializes runtime effects");
+                Type::Fun {
+                    param_name,
+                    param,
+                    effects: Some(Box::new(Effects {
+                        services: add_live(&effects.services, atoms.clone()),
+                        ..*effects
+                    })),
+                    stage: ArrowStage::Pure,
+                    result,
+                }
+            }
+            Type::Fun {
+                param_name,
+                param,
+                effects: None,
+                stage,
                 result,
             } if through_pure => Type::Fun {
                 param_name,
                 param,
                 effects: None,
+                stage,
                 result: Box::new(self.with_live_atoms(&result, atoms, true)),
             },
             Type::Forall {

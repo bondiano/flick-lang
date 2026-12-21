@@ -106,9 +106,10 @@ impl Checker<'_> {
                 Type::Fun {
                     param,
                     effects,
+                    stage,
                     result,
                     ..
-                } => (param, effects, result),
+                } => (param, effects.or_else(|| stage.empty_runtime_effects()), result),
                 other => return Err(other),
             };
         self.attach_discharged_arrow(&mut param, &mut effects, &result);

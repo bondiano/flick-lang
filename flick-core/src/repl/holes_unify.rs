@@ -47,11 +47,13 @@ fn strip_captures(ty: &Type) -> Type {
             param_name,
             param,
             effects,
+            stage,
             result,
         } => Type::Fun {
             param_name: param_name.clone(),
             param: Box::new(strip_captures(param)),
             effects: effects.clone(),
+            stage: *stage,
             result: Box::new(strip_captures(result)),
         },
         Type::Tuple(items) => Type::Tuple(items.iter().map(strip_captures).collect()),

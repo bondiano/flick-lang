@@ -12,7 +12,7 @@ use crate::types::lang::Lang;
 use crate::types::regions;
 use crate::types::ty::{Effects, ParamName, Row, Type, Written};
 use crate::types::{
-    Elem, Limits, Options, StaticContext, Thresholds, Variance, Watched, builtins,
+    ArrowStage, Elem, Limits, Options, StaticContext, Thresholds, Variance, Watched, builtins,
     check_with_evidence, checker_in,
 };
 
@@ -285,6 +285,7 @@ class ShowFn a =
             widened_from_pure: None,
             written: Written::default(),
         })),
+        stage: ArrowStage::Pure,
         result: Box::new(unit),
     };
     let f1 = Type::pure_fun(pure_fn.clone(), scope_fn.clone());

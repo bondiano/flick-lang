@@ -28,6 +28,7 @@ fn contract_substitution_relabels_service_error_and_capture_rows_canonically() {
         param_name: ParamName::none(),
         param: Box::new(Type::con("Prelude", "Unit")),
         effects: Some(Box::new(Effects::new(row_before, err_row))),
+        stage: ArrowStage::Pure,
         result: Box::new(Type::Captured {
             ty: Box::new(Type::con("Prelude", "Int")),
             captures: Box::new(cap_row),

@@ -3,7 +3,7 @@ source: flick-core/src/iface/tests.rs
 expression: json
 ---
 {
-  "iface-version": 57,
+  "iface-version": 58,
   "compiler": "0.4.0",
   "module": "App.Shapes",
   "exports": [
@@ -503,18 +503,7 @@ expression: json
                     "name": "Unit"
                   }
                 },
-                "effects": {
-                  "services": {
-                    "row": {
-                      "entries": []
-                    }
-                  },
-                  "errors": {
-                    "row": {
-                      "entries": []
-                    }
-                  }
-                },
+                "stage": "runtime",
                 "result": {
                   "con": {
                     "module": "Prelude",

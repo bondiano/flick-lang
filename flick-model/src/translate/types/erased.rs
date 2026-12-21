@@ -134,11 +134,13 @@ impl ErasedWitnesses {
                 param_name,
                 param,
                 effects,
+                stage,
                 result,
             } => fc::Type::Fun {
                 param_name: param_name.clone(),
                 param: param.clone(),
                 effects: effects.clone(),
+                stage: *stage,
                 result: Box::new(self.strip_erased_spine(result, subst)),
             },
             fc::Type::Captured {

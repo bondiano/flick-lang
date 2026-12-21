@@ -62,7 +62,7 @@ impl Checker<'_> {
             .find(|t| t.kind == K::Ident)
             .map(|t| t.text(self.text).to_owned());
         let inner = node.nodes().find(|n| is_type(n.kind));
-        (ParamName(name), inner)
+        (ParamName(name.map(String::into_boxed_str)), inner)
     }
 
     /// The parameter `node` of an arrow, along with its optional documentation

@@ -193,6 +193,7 @@ impl Printer<'_, '_> {
                 param_name,
                 param,
                 effects,
+                stage: _,
                 result,
             } => self.print_fun(
                 param_name.as_deref(),

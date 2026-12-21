@@ -30,14 +30,17 @@ pub enum Type {
         head: Box<Type>,
         arg: Box<Type>,
     },
-    /// `a -> b` when `effects` is `None`, `a ->{r; e} b` otherwise; an empty
-    /// row never makes a runtime arrow pure.
+    /// `a -> b` when `effects` is `None`, `a ->{r; e} b` otherwise; solved
+    /// pure arrows always store `effects: None` and keep any runtime ABI stage
+    /// in `stage` (`#2350`).
     Fun {
         #[serde(default, skip_serializing_if = "ParamName::is_none")]
         param_name: ParamName,
         param: Box<Type>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effects: Option<Box<Effects>>,
+        #[serde(default, skip_serializing_if = "ArrowStage::is_pure_ref")]
+        stage: ArrowStage,
         result: Box<Type>,
     },
     /// `erased W`: compile-time-only witness parameter erased from runtime ABI (#1665).
@@ -536,24 +539,6 @@ impl Type {
         args.into_iter().fold(head, Type::app)
     }
 
-    pub fn pure_fun(param: Type, result: Type) -> Type {
-        Type::Fun {
-            param_name: ParamName::none(),
-            param: Box::new(param),
-            effects: None,
-            result: Box::new(result),
-        }
-    }
-
-    pub fn fun(param: Type, effects: Option<Box<Effects>>, result: Type) -> Type {
-        Type::Fun {
-            param_name: ParamName::none(),
-            param: Box::new(param),
-            effects,
-            result: Box::new(result),
-        }
-    }
-
     pub fn empty_row() -> Type {
         Type::Row(Row::default())
     }
@@ -562,6 +547,12 @@ impl Type {
 include!("ty/traversal.rs");
 
 impl Type {}
+
+mod arrow_stage;
+pub use arrow_stage::{ArrowStage, fun_stage};
+pub(in crate::types) use arrow_stage::{
+    canonicalize_fun_effects, canonicalize_fun_effects_strict, is_empty_closed_row,
+};
 
 mod elided;
 pub use elided::Elided;

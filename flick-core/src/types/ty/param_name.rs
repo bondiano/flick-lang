@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct ParamName(pub Option<String>);
+pub struct ParamName(pub Option<Box<str>>);
 
 impl ParamName {
     pub fn none() -> Self {
@@ -16,7 +16,7 @@ impl ParamName {
     }
 
     pub fn some(name: impl Into<String>) -> Self {
-        Self(Some(name.into()))
+        Self(Some(name.into().into_boxed_str()))
     }
 
     pub fn as_deref(&self) -> Option<&str> {
@@ -50,6 +50,7 @@ impl Type {
             Type::Fun {
                 param,
                 effects,
+                stage,
                 result,
                 ..
             } => Type::Fun {
@@ -66,6 +67,7 @@ impl Type {
                         written: e.written.clone(),
                     })
                 }),
+                stage: *stage,
                 result: Box::new(result.strip_param_names()),
             },
             other => other.map_children(&mut Type::strip_param_names),

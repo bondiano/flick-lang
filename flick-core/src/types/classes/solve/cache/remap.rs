@@ -123,6 +123,7 @@ pub(super) fn remap_skolems(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usiz
             param_name,
             param,
             effects,
+            stage,
             result,
         } => {
             let param = remap_boxed(param, skolems, budget)?;
@@ -135,6 +136,7 @@ pub(super) fn remap_skolems(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usiz
                 param_name: param_name.clone(),
                 param,
                 effects,
+                stage: *stage,
                 result,
             })
         }

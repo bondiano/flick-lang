@@ -209,13 +209,16 @@ impl Checker<'_> {
                 param_name,
                 param,
                 effects,
+                stage,
                 result,
             } => {
-                if effects.is_none() && matches!(param.as_ref(), Type::Erased(_)) {
+                if effects.is_none() && stage.is_pure() && matches!(param.as_ref(), Type::Erased(_))
+                {
                     return Type::Fun {
                         param_name: param_name.clone(),
                         param: param.clone(),
                         effects: None,
+                        stage: *stage,
                         result: Box::new(
                             self.rows_of_stages(result, held, kinds, fresh, depth, quantify),
                         ),
@@ -235,6 +238,7 @@ impl Checker<'_> {
                     param_name: param_name.clone(),
                     param: Box::new(param),
                     effects: effects.clone(),
+                    stage: *stage,
                     result: Box::new(self.rows_of_stages(
                         result,
                         &held,

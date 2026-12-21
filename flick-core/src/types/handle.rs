@@ -443,6 +443,7 @@ impl Checker<'_> {
                     &self.sync_services,
                 )
             })),
+            stage: super::ty::ArrowStage::Pure,
             result: Box::new(result.clone()),
         };
         match region {

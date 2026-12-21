@@ -6,7 +6,7 @@ use super::arrows::{strip_wrapper, subst_type};
 use crate::types::classes::{Dict, Outcome};
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
-use crate::types::ty::{Binder, Effects, Norm, Ownership, Type};
+use crate::types::ty::{ArrowStage, Binder, Effects, Norm, Ownership, Type};
 use crate::types::{Checker, Elem};
 
 impl Checker<'_> {
@@ -198,6 +198,7 @@ impl Checker<'_> {
                 Type::Fun {
                     param: ap,
                     effects: ae,
+                    stage: as_,
                     result: ar,
                     ..
                 },
@@ -208,8 +209,14 @@ impl Checker<'_> {
                     ..
                 },
             ) => {
-                self.match_effects(ae.as_deref(), pe.as_deref(), binders, applied_tag, subst)
-                    && self.match_type(ap, pp, binders, applied_tag, subst)
+                self.match_effects(
+                    ae.as_deref(),
+                    *as_,
+                    pe.as_deref(),
+                    binders,
+                    applied_tag,
+                    subst,
+                ) && self.match_type(ap, pp, binders, applied_tag, subst)
                     && self.match_type(ar, pr, binders, applied_tag, subst)
             }
             (
@@ -256,13 +263,14 @@ impl Checker<'_> {
     fn match_effects(
         &self,
         actual: Option<&Effects>,
+        actual_stage: ArrowStage,
         pat: Option<&Effects>,
         binders: &HashMap<&str, &Binder>,
         applied_tag: Option<u32>,
         subst: &mut HashMap<String, Type>,
     ) -> bool {
         match pat {
-            None => self.effects_are_pure(actual, applied_tag),
+            None => self.effects_are_pure(actual, actual_stage, applied_tag),
             Some(pe) => {
                 let Some(ae) = actual else {
                     return !pe.sync
@@ -290,9 +298,16 @@ impl Checker<'_> {
         }
     }
 
-    fn effects_are_pure(&self, effects: Option<&Effects>, applied_tag: Option<u32>) -> bool {
+    fn effects_are_pure(
+        &self,
+        effects: Option<&Effects>,
+        stage: ArrowStage,
+        applied_tag: Option<u32>,
+    ) -> bool {
         match effects {
-            None => true,
+            None => stage
+                .widened_id()
+                .is_none_or(|id| !self.is_forced_runtime_dyn(id)),
             Some(e) => {
                 if e.sync {
                     return false;

@@ -211,17 +211,23 @@ impl Projection<'_> {
                 param_name,
                 param,
                 effects,
+                stage,
                 result,
             } => {
-                if effects.is_none() && matches!(param.as_ref(), Type::Erased(_)) {
+                if effects.is_none() && stage.is_pure() && matches!(param.as_ref(), Type::Erased(_))
+                {
                     return self.ty(result, vars);
                 }
                 let param = self.parameter(param_name.as_deref(), param, vars)?;
-                let result = match effects {
+                let result = match (effects, stage) {
                     // a Sync function returns its value, read in the context the runtime set
-                    None => self.ty(result, vars)?,
-                    Some(e) if e.sync => self.ty(result, vars)?,
-                    Some(e) => {
+                    (None, s) if s.is_pure() => self.ty(result, vars)?,
+                    (None, _) => {
+                        let a = self.ty(result, vars)?;
+                        effect(&a, "never", "never", self.rt)
+                    }
+                    (Some(e), _) if e.sync => self.ty(result, vars)?,
+                    (Some(e), _) => {
                         let a = self.ty(result, vars)?;
                         let e_row = self.row(&e.errors, vars)?;
                         let r_row = self.row(&e.services, vars)?;

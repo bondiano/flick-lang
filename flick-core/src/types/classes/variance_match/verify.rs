@@ -11,7 +11,9 @@ use crate::types::classes::matching::{Match, Subst, match_neutral};
 use crate::types::effects;
 use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
-use crate::types::ty::{Binder, Effects, Norm, Row, Stage, Type, Written, stage_of};
+use crate::types::ty::{
+    Binder, Effects, Norm, Row, Stage, Type, Written, is_empty_closed_row, stage_of,
+};
 use crate::types::variance::Variance;
 
 impl Checker<'_> {
@@ -446,15 +448,25 @@ impl Checker<'_> {
             (Some(a), Some(b)) => {
                 let services = self.join_rows(&a.services, &b.services).ok_or(())?;
                 let errors = self.join_rows(&a.errors, &b.errors).ok_or(())?;
-                Ok(Some(Box::new(Effects {
-                    services,
-                    errors,
-                    sync: a.sync && b.sync,
-                    direct: a.direct && b.direct,
-                    provides: None,
-                    widened_from_pure: None,
-                    written: Written::default(),
-                })))
+                let sync = a.sync && b.sync;
+                let direct = a.direct && b.direct;
+                if !sync
+                    && !direct
+                    && is_empty_closed_row(&services)
+                    && is_empty_closed_row(&errors)
+                {
+                    Ok(None)
+                } else {
+                    Ok(Some(Box::new(Effects {
+                        services,
+                        errors,
+                        sync,
+                        direct,
+                        provides: None,
+                        widened_from_pure: None,
+                        written: Written::default(),
+                    })))
+                }
             }
         }
     }
@@ -483,20 +495,35 @@ impl Checker<'_> {
     fn meet_effects(&self, e1: Option<&Effects>, e2: Option<&Effects>) -> Option<Box<Effects>> {
         match (e1, e2) {
             (None, _) | (_, None) => None,
-            (Some(a), Some(b)) => Some(Box::new(Effects {
-                services: intersect_norm(
+            (Some(a), Some(b)) => {
+                let services = intersect_norm(
                     &row_without_live_norm(self, &a.services),
                     &row_without_live_norm(self, &b.services),
                 )
-                .into_type(),
-                errors: intersect_norm(&stage_norm(self, &a.errors), &stage_norm(self, &b.errors))
-                    .into_type(),
-                sync: a.sync || b.sync,
-                direct: a.direct || b.direct,
-                provides: None,
-                widened_from_pure: None,
-                written: Written::default(),
-            })),
+                .into_type();
+                let errors =
+                    intersect_norm(&stage_norm(self, &a.errors), &stage_norm(self, &b.errors))
+                        .into_type();
+                let sync = a.sync || b.sync;
+                let direct = a.direct || b.direct;
+                if !sync
+                    && !direct
+                    && is_empty_closed_row(&services)
+                    && is_empty_closed_row(&errors)
+                {
+                    None
+                } else {
+                    Some(Box::new(Effects {
+                        services,
+                        errors,
+                        sync,
+                        direct,
+                        provides: None,
+                        widened_from_pure: None,
+                        written: Written::default(),
+                    }))
+                }
+            }
         }
     }
 }

@@ -12,7 +12,7 @@ use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::lex;
 use crate::syntax::parse_type_at;
-use crate::types::{Binder, Effects, Elided, Kind, ParamName, Scope, Type, lang::Lang};
+use crate::types::{ArrowStage, Binder, Effects, Elided, Kind, ParamName, Scope, Type, lang::Lang};
 
 use super::query_rows::RowDomain;
 
@@ -282,6 +282,7 @@ impl<'a> QueryConverter<'a> {
             param_name: ParamName::none(),
             param: Box::new(param),
             effects,
+            stage: ArrowStage::Pure,
             result: Box::new(result),
         }
     }

@@ -378,6 +378,7 @@ impl Checker<'_> {
                 param_name,
                 param,
                 effects,
+                stage,
                 result,
             } => {
                 let param = self.stages(param, kinds, &Type::empty_row(), path);
@@ -395,6 +396,7 @@ impl Checker<'_> {
                     param_name: param_name.clone(),
                     param: Box::new(param),
                     effects: effects.clone(),
+                    stage: *stage,
                     result: Box::new(result),
                 }
             }

@@ -93,6 +93,7 @@ fn a_function_inside_a_function_of_a_go_type_returns_its_own_values() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn left_nested_operator_chains_grow_linearly_in_go_output() {
     let float_chain = |n: usize| {
         let mut expr = String::from("x0");
@@ -153,14 +154,14 @@ fn left_nested_operator_chains_grow_linearly_in_go_output() {
         );
         release_app(&src)
     };
-    let rf_500 = release_float(500);
-    let rf_1000 = release_float(1000);
+    let float_500 = release_float(500);
+    let float_1000 = release_float(1000);
     // Previously 1,538,571 bytes at n=1000 (#2382); accumulator layout stays ~45 KB.
     assert!(
-        rf_1000.len() < 80_000 && rf_1000.len() * 2 < rf_500.len() * 5,
+        float_1000.len() < 80_000 && float_1000.len() * 2 < float_500.len() * 5,
         "release float let-chain grew super-linearly: n=500 -> {} bytes, n=1000 -> {} bytes",
-        rf_500.len(),
-        rf_1000.len()
+        float_500.len(),
+        float_1000.len()
     );
 
     let release_str = |n: usize| {
@@ -177,13 +178,13 @@ fn left_nested_operator_chains_grow_linearly_in_go_output() {
         );
         release_app(&src)
     };
-    let rs_200 = release_str(200);
-    let rs_400 = release_str(400);
+    let str_200 = release_str(200);
+    let str_400 = release_str(400);
     assert!(
-        rs_400.len() < 40_000 && rs_400.len() * 2 < rs_200.len() * 5,
+        str_400.len() < 40_000 && str_400.len() * 2 < str_200.len() * 5,
         "release string concat let-chain grew super-linearly: n=200 -> {} bytes, n=400 -> {} bytes",
-        rs_200.len(),
-        rs_400.len()
+        str_200.len(),
+        str_400.len()
     );
 
     let release_call = |n: usize| {
@@ -202,12 +203,12 @@ fn left_nested_operator_chains_grow_linearly_in_go_output() {
         );
         release_app(&src)
     };
-    let rc_200 = release_call(200);
-    let rc_400 = release_call(400);
+    let call_200 = release_call(200);
+    let call_400 = release_call(400);
     assert!(
-        rc_400.len() < 50_000 && rc_400.len() * 2 < rc_200.len() * 5,
+        call_400.len() < 50_000 && call_400.len() * 2 < call_200.len() * 5,
         "release nested call let-chain grew super-linearly: n=200 -> {} bytes, n=400 -> {} bytes",
-        rc_200.len(),
-        rc_400.len()
+        call_200.len(),
+        call_400.len()
     );
 }

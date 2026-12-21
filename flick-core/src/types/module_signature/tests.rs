@@ -2,7 +2,7 @@ use super::*;
 use crate::iface::{read, write};
 use crate::types::Ownership;
 use crate::types::ParamName;
-use crate::types::{Atom, Elem};
+use crate::types::{ArrowStage, Atom, Elem};
 
 #[test]
 fn symbolic_interfaces_keep_manifest_aliases_as_bounded_witness_references() {
@@ -239,6 +239,7 @@ fn nominal_row_source(owner: &str) -> Interface {
                     Type::con("Factory", "Failure"),
                 )])),
             ))),
+            stage: ArrowStage::Pure,
             result: Box::new(Type::con("Prelude", "Int")),
         }),
     });

@@ -4,7 +4,7 @@ use flick_ir::Shape;
 
 use crate::types::Checker;
 use crate::types::lang::Lang;
-use crate::types::ty::{Stage, Type, stage_of};
+use crate::types::ty::{Stage, Type, fun_stage};
 
 /// Past this depth a type counts as data: deep enough for any signature of std.
 const MAX_DEPTH: usize = 8;
@@ -91,12 +91,13 @@ impl Checker<'_> {
         while let Type::Fun {
             param,
             effects,
+            stage,
             result,
             ..
         } = self.whnf_captured(&rest).0
         {
             args.push(self.shape(&param, depth + 1));
-            if stage_of(effects.as_deref()) != Stage::Pure {
+            if fun_stage(effects.as_deref(), stage) != Stage::Pure {
                 return Shape::Fun {
                     args,
                     result: Box::new(self.shape(&result, depth + 1)),

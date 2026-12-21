@@ -3,7 +3,7 @@ use crate::diagnostics::Severity;
 use crate::types::Elem;
 use crate::types::Ownership;
 use crate::types::ParamName;
-use crate::types::ty::{Binder, Effects};
+use crate::types::ty::{ArrowStage, Binder, Effects};
 use crate::types::unify::test_checker::with_source;
 use crate::{ir, resolve};
 
@@ -53,6 +53,7 @@ fn late_function_data_and_scope_solutions_reextract_every_foreign_field() {
             )])),
             Type::empty_row(),
         ))),
+        stage: ArrowStage::Pure,
         result: Box::new(Type::lang(Lang::Unit)),
     };
     for (body, scoped) in [(data, false), (callback, false), (scope, true)] {

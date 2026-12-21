@@ -71,12 +71,14 @@ impl Checker<'_> {
                 Type::Fun {
                     param: p1,
                     effects: e1,
+                    stage: s1,
                     result: r1,
                     ..
                 },
                 Type::Fun {
                     param: p2,
                     effects: e2,
+                    stage: s2,
                     result: r2,
                     ..
                 },
@@ -95,6 +97,7 @@ impl Checker<'_> {
                         let site = self.expected_site(&e, Written::default());
                         self.sub_row(&services, &empty, site, span, false);
                         self.sub_row(&x.errors, &empty, site, span, true);
+                        self.link_arrow_stages(Some(x), *s1, None, *s2);
                     }
                     (Some(_), None) => {
                         return Err(Mismatch::Types(a.clone(), e.clone()));
@@ -114,22 +117,15 @@ impl Checker<'_> {
                         self.sub_row(&x.errors, &y.errors, site, span, true);
                     }
                     (Some(x), Some(y)) => {
-                        match (x.widened_from_pure, y.widened_from_pure) {
-                            (Some(id), None) | (None, Some(id)) => {
-                                self.cx.forced_runtime.push(id);
-                            }
-                            (Some(left), Some(right)) if left != right => {
-                                self.cx.widened_links.push((left, right));
-                            }
-                            _ => {}
-                        }
+                        self.link_arrow_stages(Some(x), *s1, Some(y), *s2);
                         let (services, waits) = self.widened_use(x, &x.services);
                         self.tighten_closed_subsumed(&services, &y.services);
                         let site = self.expected_site(&e, self.row_place_at(y, span));
                         self.sub_row_waiting(&services, &y.services, site, span, waits);
                         self.sub_row(&x.errors, &y.errors, site, span, true);
                     }
-                    (None, _) => {}
+                    (None, Some(y)) => self.link_arrow_stages(None, *s1, Some(y), *s2),
+                    (None, None) => self.link_arrow_stages(None, *s1, None, *s2),
                 }
                 self.subsume(p2, p1, span)?;
                 let result = self.value_bound((**r1).clone());

@@ -216,22 +216,29 @@ impl Projection<'_> {
                 param_name,
                 param,
                 effects,
+                stage,
                 result,
             } = ty
             else {
                 return Err("not a runtime function".to_owned());
             };
-            params.push((param_name.0, self.ty(&param, &scope)?));
-            if let Some(effects) = effects {
+            params.push((param_name.0.map(String::from), self.ty(&param, &scope)?));
+            if effects.is_some() || !stage.is_pure() {
                 if params.len() > closures {
                     return Err("an earlier stage may do more than make a closure".to_owned());
                 }
-                if self.row(&effects.services, &scope)? != "never" {
+                let (services_row, error) = match effects {
+                    Some(effects) => (
+                        self.row(&effects.services, &scope)?,
+                        self.row(&effects.errors, &scope)?,
+                    ),
+                    None => ("never".to_owned(), "never".to_owned()),
+                };
+                if services_row != "never" {
                     return Err(
                         "it needs services: provide them in a Flick function first".to_owned()
                     );
                 }
-                let error = self.row(&effects.errors, &scope)?;
                 let value = self.ty(&result, &scope)?;
                 let mut used = HashSet::from(["options".to_owned()]);
                 let args: Vec<String> = params

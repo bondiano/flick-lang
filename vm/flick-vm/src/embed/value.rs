@@ -230,11 +230,13 @@ pub(crate) fn subst_type(ty: &Type, subst: &BTreeMap<String, Type>) -> Type {
             param_name,
             param,
             effects,
+            stage,
             result,
         } => Type::Fun {
             param_name: param_name.clone(),
             param: Box::new(subst_type(param, subst)),
             effects: effects.clone(),
+            stage: *stage,
             result: Box::new(subst_type(result, subst)),
         },
         Type::Tuple(items) => Type::Tuple(items.iter().map(|t| subst_type(t, subst)).collect()),

@@ -6,7 +6,7 @@ use super::super::Checker;
 use super::super::env::Form;
 use super::super::lang::Lang;
 use super::super::regions::{AliasKey, Unfold, leave_alias};
-use super::super::ty::{Stage, Type, stage_of};
+use super::super::ty::{Stage, Type, fun_stage};
 use super::{Constructor, Lift};
 use crate::iface::{Entity, Namespace};
 
@@ -66,9 +66,12 @@ impl Checker<'_> {
                 | Type::Captured { ty: body, .. }
                 | Type::Bounded { ty: body, .. } => ty = *body,
                 Type::Fun {
-                    effects, result, ..
+                    effects,
+                    stage,
+                    result,
+                    ..
                 } => {
-                    out.push(stage_of(effects.as_deref()));
+                    out.push(fun_stage(effects.as_deref(), stage));
                     ty = *result;
                 }
                 _ => break,
@@ -107,6 +110,62 @@ impl Checker<'_> {
         lifted
     }
 
+    fn same_resolved_stages(&self, a: &Type, e: &Type) -> bool {
+        match (a, e) {
+            (
+                Type::Fun {
+                    param: p1,
+                    effects: e1,
+                    stage: s1,
+                    result: r1,
+                    ..
+                },
+                Type::Fun {
+                    param: p2,
+                    effects: e2,
+                    stage: s2,
+                    result: r2,
+                    ..
+                },
+            ) => {
+                self.resolved_fun_stage(e1.as_deref(), *s1)
+                    == self.resolved_fun_stage(e2.as_deref(), *s2)
+                    && self.same_resolved_stages(p1, p2)
+                    && self.same_resolved_stages(r1, r2)
+            }
+            (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
+                self.same_resolved_stages(h1, h2) && self.same_resolved_stages(a1, a2)
+            }
+            (Type::Tuple(t1), Type::Tuple(t2)) if t1.len() == t2.len() => t1
+                .iter()
+                .zip(t2)
+                .all(|(x, y)| self.same_resolved_stages(x, y)),
+            (Type::Record(r1), Type::Record(r2)) | (Type::Row(r1), Type::Row(r2))
+                if r1.entries.len() == r2.entries.len() =>
+            {
+                r1.entries
+                    .iter()
+                    .zip(&r2.entries)
+                    .all(|((_, x), (_, y))| self.same_resolved_stages(x, y))
+                    && match (&r1.tail, &r2.tail) {
+                        (Some(t1), Some(t2)) => self.same_resolved_stages(t1, t2),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            }
+            (Type::Union(a1, b1), Type::Union(a2, b2)) => {
+                self.same_resolved_stages(a1, a2) && self.same_resolved_stages(b1, b2)
+            }
+            (Type::Erased(b1), Type::Erased(b2))
+            | (Type::Forall { body: b1, .. }, Type::Forall { body: b2, .. })
+            | (Type::Captured { ty: b1, .. }, Type::Captured { ty: b2, .. })
+            | (Type::Bounded { ty: b1, .. }, Type::Bounded { ty: b2, .. }) => {
+                self.same_resolved_stages(b1, b2)
+            }
+            _ => true,
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn plan_lift_unfolded(
         &self,
@@ -116,7 +175,7 @@ impl Checker<'_> {
         seen_adts: &mut Vec<(String, String)>,
     ) -> Option<DataLift> {
         let (a, e) = (self.whnf_captured(actual).0, self.whnf_captured(expected).0);
-        if a == e {
+        if a == e && self.same_resolved_stages(&a, &e) {
             return None;
         }
         // `Once f` and `FuncRef f` wrap a callable with zero runtime wrapper.
@@ -147,19 +206,21 @@ impl Checker<'_> {
                 Type::Fun {
                     param: p1,
                     effects: e1,
+                    stage: s1,
                     result: r1,
                     ..
                 },
                 Type::Fun {
                     param: p2,
                     effects: e2,
+                    stage: s2,
                     result: r2,
                     ..
                 },
             ) => {
                 let (from, to) = (
-                    self.resolved_stage(e1.as_deref()),
-                    self.resolved_stage(e2.as_deref()),
+                    self.resolved_fun_stage(e1.as_deref(), *s1),
+                    self.resolved_fun_stage(e2.as_deref(), *s2),
                 );
                 // a pure function is called as a Sync one is
                 let lift = from != to && (from, to) != (Stage::Pure, Stage::Sync);

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::OwnerProductivity;
 use crate::types::env::Form;
 use crate::types::ty::Elided;
-use crate::types::{Binder, Checker, Elem, Kind, MetaOccurrence, Stage, Type, stage_of};
+use crate::types::{Binder, Checker, Elem, Kind, MetaOccurrence, Stage, Type, fun_stage};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OwnerTypeExpr {
@@ -253,10 +253,10 @@ fn kind(ty: &Type) -> OwnerTypeKind {
         Type::Var(name) => OwnerTypeKind::Var(name.clone()),
         Type::Symbol(name) => OwnerTypeKind::Symbol(name.clone()),
         Type::App { .. } => OwnerTypeKind::App,
-        Type::Fun { effects, .. } => OwnerTypeKind::Fun {
-            runtime: effects.is_some(),
+        Type::Fun { effects, stage, .. } => OwnerTypeKind::Fun {
+            runtime: effects.is_some() || !stage.is_pure(),
             sync: effects.as_ref().is_some_and(|e| e.sync),
-            stage: stage_of(effects.as_deref()),
+            stage: fun_stage(effects.as_deref(), *stage),
         },
         Type::Tuple(_) => OwnerTypeKind::Tuple,
         Type::Record(row) => OwnerTypeKind::Record {

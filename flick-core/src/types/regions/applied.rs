@@ -41,7 +41,8 @@ impl Checker<'_> {
         // a value-bounded (`Type::Bounded`) curried function carries its bound
         // across pure stages onto its callable result
         if self.is_callable(&result) {
-            if matches!(self.whnf(function), Type::Fun { effects: None, .. }) {
+            if matches!(self.whnf(function), Type::Fun { effects: None, stage, .. } if stage.is_pure())
+            {
                 return self.carry_bound(function, result);
             }
             return result;
@@ -49,10 +50,7 @@ impl Checker<'_> {
         if !self.refinable_result(&result)
             || matches!(
                 self.whnf(function),
-                Type::Fun {
-                    effects: Some(_),
-                    ..
-                }
+                Type::Fun { effects, stage, .. } if effects.is_some() || !stage.is_pure()
             )
         {
             return result;

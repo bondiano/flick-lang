@@ -397,6 +397,7 @@ impl<'a> Checker<'a> {
                 param_name: ParamName::none(),
                 param: Box::new(param),
                 effects,
+                stage: super::super::ty::ArrowStage::Pure,
                 result: Box::new(ty),
             };
         }

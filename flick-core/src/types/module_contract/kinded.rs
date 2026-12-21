@@ -113,6 +113,7 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
         })
     }
 
+    #[allow(clippy::too_many_lines)]
     fn ty(&mut self, ty: &Type, expected: &Kind) -> Result<Type, Incomplete> {
         // Validate kind evidence before any observation can erase its views.
         let _observed_kind = self.kind(expected)?;
@@ -126,6 +127,7 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
                 param_name,
                 param,
                 effects,
+                stage,
                 result,
             } => Ok(Type::Fun {
                 param_name: param_name.clone(),
@@ -145,6 +147,7 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
                         }))
                     })
                     .transpose()?,
+                stage: *stage,
                 result: Box::new(self.ty(result, &Kind::Type)?),
             }),
             Type::Erased(inner) => Ok(Type::Erased(Box::new(self.ty(inner, &Kind::Type)?))),

@@ -319,12 +319,14 @@ impl Checker<'_> {
                 Type::Fun {
                     param: p1,
                     effects: e1,
+                    stage: s1,
                     result: r1,
                     ..
                 },
                 Type::Fun {
                     param: p2,
                     effects: e2,
+                    stage: s2,
                     result: r2,
                     ..
                 },
@@ -334,15 +336,6 @@ impl Checker<'_> {
                     (Some(e1), Some(e2)) if e1.sync == e2.sync => {
                         self.unify(&e1.services, &e2.services)?;
                         self.unify(&e1.errors, &e2.errors)?;
-                        match (e1.widened_from_pure, e2.widened_from_pure) {
-                            (Some(id), None) | (None, Some(id)) => {
-                                self.cx.forced_runtime.push(id);
-                            }
-                            (Some(a), Some(b)) if a != b => {
-                                self.cx.widened_links.push((a, b));
-                            }
-                            _ => {}
-                        }
                     }
                     (None, Some(e)) if !e.sync => {
                         let empty = Type::empty_row();
@@ -358,6 +351,7 @@ impl Checker<'_> {
                     }
                     _ => return Err(Mismatch::Types(a.clone(), b.clone())),
                 }
+                self.link_arrow_stages(e1.as_deref(), *s1, e2.as_deref(), *s2);
                 self.unify(p1, p2)?;
                 self.unify(r1, r2)
             }
