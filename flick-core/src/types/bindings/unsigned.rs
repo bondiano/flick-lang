@@ -21,6 +21,7 @@ pub(in crate::types) struct UnsignedMark {
     pub operands: (usize, usize),
     pub wanted: u32,
     pub check_mark: usize,
+    pub pure_impls: usize,
 }
 
 impl Checker<'_> {
@@ -29,6 +30,7 @@ impl Checker<'_> {
             operands: (self.cx.operators.len(), self.equalities.len()),
             wanted: self.wanted_mark(),
             check_mark: self.cx.ownership.checks.len(),
+            pure_impls: self.typing.pending_pure_impls.len(),
         }
     }
     /// Whether an unsigned function named `name` (at the current lexical
@@ -175,6 +177,9 @@ impl Checker<'_> {
             // a local cell's uses, all in sight, decide its one type
             if self.store.level > 0 {
                 self.lower_cells(&ty);
+            }
+            if !parts.is_function() && !matches!(self.whnf(&ty), Type::Fun { .. }) {
+                self.keep_pure_impl_rows(mark.pure_impls);
             }
             let prev_in_body = mem::replace(&mut self.cx.ownership.in_body, true);
             let ty = self.generalize_since(&ty, mark.operands, mark.wanted, mark.check_mark);
