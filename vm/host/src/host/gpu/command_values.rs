@@ -36,9 +36,15 @@ pub(super) struct ColorSpec {
     pub(super) a: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ColorTargetSpec {
+    TextureView(i64),
+    Frame(i64),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ColorAttachmentSpec {
-    pub(super) view_id: i64,
+    pub(super) target: ColorTargetSpec,
     pub(super) load_op: LoadOpSpec<ColorSpec>,
     pub(super) store_op: StoreOpSpec,
 }
@@ -238,7 +244,11 @@ fn parse_buffer_slice(heap: &Heap, val: &Value) -> Result<BufferSliceSpec, Failu
     Ok(BufferSliceSpec { offset, size })
 }
 
-fn parse_render_target(heap: &Heap, val: &Value, expected_device: i64) -> Result<i64, Failure> {
+fn parse_render_target(
+    heap: &Heap,
+    val: &Value,
+    expected_device: i64,
+) -> Result<ColorTargetSpec, Failure> {
     let tag = heap
         .tag(val)
         .map_err(|_| Failure::new("Invalid", "invalid render target"))?;
@@ -247,13 +257,21 @@ fn parse_render_target(heap: &Heap, val: &Value, expected_device: i64) -> Result
             let view_val = heap
                 .field(val, 0)
                 .map_err(|_| Failure::new("Invalid", "malformed TextureViewTarget"))?;
-            require_child(
+            Ok(ColorTargetSpec::TextureView(require_child(
                 heap,
                 view_val,
                 TEXTURE_VIEW,
                 expected_device,
                 "texture view",
-            )
+            )?))
+        }
+        "Vm.Graphics.Commands.RenderTarget.FrameTarget" => {
+            let frame_val = heap
+                .field(val, 0)
+                .map_err(|_| Failure::new("Invalid", "malformed FrameTarget"))?;
+            let frame_id = handle_id(heap, frame_val, "$vm_frame")
+                .map_err(|_| Failure::new("Invalid", "expected a window frame"))?;
+            Ok(ColorTargetSpec::Frame(frame_id))
         }
         other => Err(Failure::new(
             "Unsupported",
@@ -275,11 +293,11 @@ fn parse_pass_descriptor(
     for item in color_items {
         let target_val = record_field(heap, item, "target")
             .map_err(|_| Failure::new("Invalid", "missing color attachment target"))?;
-        let view_id = parse_render_target(heap, target_val, expected_device)?;
+        let target = parse_render_target(heap, target_val, expected_device)?;
         let load_op = parse_load_op(heap, item, "load_op", parse_color)?;
         let store_op = parse_store_op(heap, item, "store_op")?;
         color_attachments.push(ColorAttachmentSpec {
-            view_id,
+            target,
             load_op,
             store_op,
         });

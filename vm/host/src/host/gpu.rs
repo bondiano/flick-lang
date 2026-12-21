@@ -4,10 +4,14 @@
 mod binding_values;
 mod bindings;
 #[cfg(test)]
+mod command_frame_tests;
+#[cfg(test)]
 mod command_tests;
 mod command_validate;
 mod command_values;
 mod commands;
+#[cfg(feature = "window")]
+pub(super) mod frame_pass;
 mod native;
 #[cfg(test)]
 mod pipeline_host_tests;
@@ -40,11 +44,17 @@ use flick_core::ir::memory::HostServiceIntrinsic;
 use flick_vm_core::{Error, Heap, Value};
 use flick_vm_stdlib::{HostMode, VmHooks};
 
-use super::error_map::{expect_int, handle_id, ok, record_field, vec_to_string_list};
+use super::error_map::{handle_id, ok, vec_to_string_list};
 use super::graphics_error;
 pub(crate) use native::Gpu;
+#[cfg(feature = "window")]
+pub(crate) use native::RetainedGpuHandle;
+#[cfg(test)]
+use native::test_gpu_lock;
 use table::DeviceResources;
-use values::CopyDirection;
+#[cfg(test)]
+use values::limits;
+use values::{CopyDirection, descriptor};
 
 const DEVICE: &str = "$vm_gpu_device";
 const QUEUE: &str = "$vm_gpu_queue";
@@ -394,44 +404,6 @@ impl Drop for Worker {
     }
 }
 
-fn limits(dimension: i32, bytes: i32) -> Result<wgpu::Limits, Failure> {
-    if dimension < 0 || bytes < 0 {
-        return Err(Failure::new(
-            "Invalid",
-            "graphics limits cannot be negative",
-        ));
-    }
-    let mut limits = wgpu::Limits {
-        max_texture_dimension_2d: wgpu::Limits::default().max_texture_dimension_2d,
-        ..wgpu::Limits::downlevel_defaults()
-    };
-    if dimension != 0 {
-        limits.max_texture_dimension_2d = dimension.unsigned_abs();
-    }
-    if bytes != 0 {
-        limits.max_buffer_size = u64::from(bytes.unsigned_abs());
-    }
-    if limits.max_buffer_size > MAX_DEVICE_BYTES {
-        return Err(Failure::new(
-            "OutOfMemory",
-            "graphics buffer limit exceeds 1 GiB",
-        ));
-    }
-    Ok(limits)
-}
-
-fn descriptor(heap: &Heap, config: &Value) -> Result<wgpu::Limits, Failure> {
-    let field = |name| {
-        record_field(heap, config, name)
-            .and_then(expect_int)
-            .map_err(|_| Failure::new("Invalid", format!("invalid graphics limit {name}")))
-    };
-    limits(
-        field("max_texture_dimension_2d")?,
-        field("max_buffer_size")?,
-    )
-}
-
 fn clamp_i32_u32(val: u32) -> i32 {
     i32::try_from(val.min(i32::MAX.unsigned_abs())).unwrap_or(i32::MAX)
 }
@@ -511,9 +483,11 @@ pub(super) fn run(
         }
         return graphics_error(heap, "Unavailable", "deterministic host has no GPU");
     }
-    let devices = &mut super::table_mut(hooks)
-        .ok_or(Error::UnsupportedOperation("graphics host is unavailable"))?
-        .gpu;
+    let table = super::table_mut(hooks)
+        .ok_or(Error::UnsupportedOperation("graphics host is unavailable"))?;
+    let devices = &mut table.gpu;
+    #[cfg(feature = "window")]
+    let window = table.window.as_ref();
     match op {
         H::GraphicsOpen => {
             let id = match descriptor(heap, &args[0]).and_then(|limits| devices.open(limits)) {
@@ -540,7 +514,14 @@ pub(super) fn run(
             if let Some(res) = pipelines::try_run_destroy(heap, devices, op, &args[0]) {
                 return res;
             }
-            if let Some(res) = commands::try_run(heap, devices, op, args) {
+            if let Some(res) = commands::try_run(
+                heap,
+                devices,
+                #[cfg(feature = "window")]
+                window,
+                op,
+                args,
+            ) {
                 return res;
             }
         }

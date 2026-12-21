@@ -160,25 +160,17 @@ main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line "ready"
 ```
 
-### Native windows
+### Native windows and graphics
 
-Run the [window example](https://github.com/bondiano/flick-lang/tree/main/examples/vm-window) from a checkout with a graphical desktop. Press Space to switch between blue and orange. Holding the key keeps the same color. Escape or the window's close button exits.
+The native VM supports GPU buffers, textures, WGSL shaders, bind groups, render pipelines, pure Flick render-pass command recording, and native windows via [`Vm.Graphics`](../../api/vm.graphics/), [`Vm.Window`](../../api/vm.window/), and [`Vm.Input`](../../api/vm.input/) (`wgpu` 27 and `winit` 0.30). See [VM graphics and windows](../vm-graphics/) for the full guide, runtime/capability matrix, resource lifetime rules, and offscreen/Quickbin workflows.
+
+Run the [triangle example](https://github.com/bondiano/flick-lang/tree/main/examples/vm-triangle) or [window clear example](https://github.com/bondiano/flick-lang/tree/main/examples/vm-window) on a graphical desktop (Space toggles colors; Escape or the close button exits):
 
 ```sh
-flick run --project examples/vm-window --runtime client
+flick run --project examples/vm-triangle --runtime client
 ```
 
-Declare `vm-host` alongside `std` in `[dependencies]` and select `vm/native`. The example uses the local package. A JS or Go program that uses these modules gets `FLICK-P064`. The `server` runtime and builds without the required services reject the program before `main` with `FLICK-P012`. Granting a capability cannot add a missing service.
-
-Import [`Vm.Graphics`](../../api/vm.graphics/), [`Vm.Window`](../../api/vm.window/) and [`Vm.Input`](../../api/vm.input/) as `Graphics`, `Window` and `Input`.
-
-1. Inside a `scope`, call `Graphics.open_device Graphics.defaults`. Opening a device or window yields between readiness checks (4 ms). `Graphics.info` reports the adapter, backend, enabled features and limits. `Graphics.queue` borrows the queue. Neither requires a display.
-2. Call `Window.open_window device Window.defaults` in the same scope. The scope closes the window before releasing the device. `Window.with_frame` lends the callback a frame that cannot escape. Call `Graphics.clear` with linear RGBA components between 0 and 1, then return `Window.Present` or `Window.Discard`. Failure or cancellation discards an unfinished frame. The available drawing operation is a solid clear. There are no widgets, shaders or public command submission operations yet.
-3. Use `Input.poll` for an immediate `Option Event` or `Input.next` to wait cooperatively with 8 ms sleeps. `KeyDown` carries a physical key name and a repeat flag. Handle `Resized` and `Redraw` by repainting, skipping zero-sized surfaces. The example skips `Timeout` and `Outdated` frames and reports other `GraphicsError` messages.
-
-The queue holds `queue_capacity` events (1–4096, default 256) while the debugger is paused. It preserves the earliest events, reports current keys and buttons in `Overflow` after a gap, and gives close requests priority. Only one logical frame can be active, with one pending presentation. The host acquires a surface texture on OS redraw so a pause cannot pin the texture.
-
-The CLI and standalone runner start the window event loop on the main thread when the first window opens. Rust embedders use `flick_vm::run_with_windows` on the main thread. The native backend uses `wgpu` 27 and `winit` 0.30. The WebAssembly host has no native graphics or window services.
+The `server` and `mobile` runtimes reject graphics programs before `main` with `FLICK-P012`, JS/Go targets report `FLICK-P064`, and the WebAssembly host has no native graphics or window services. Rust embedders use `flick_vm::run_with_windows` on the main thread.
 
 ### SQLite (`Vm.Sqlite`)
 

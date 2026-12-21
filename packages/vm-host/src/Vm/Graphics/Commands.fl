@@ -21,6 +21,8 @@ module Vm.Graphics.Commands exposing (
   Submission,
   entire_buffer,
   color_attachment,
+  frame_attachment,
+  target_attachment,
   depth_attachment,
   draw_vertices,
   draw_instanced,
@@ -67,7 +69,7 @@ type IndexFormat = IndexUint16 | IndexUint32
   deriving Eq, Show
 
 /// Color target rendered into by a render pass.
-type RenderTarget (c : CaptureRow) = TextureViewTarget (TextureView^c)
+type RenderTarget (c : CaptureRow) = TextureViewTarget (TextureView^c) | FrameTarget (Frame^c)
 
 /// One color attachment bound for a render pass.
 type alias ColorAttachment (c : CaptureRow) = {
@@ -205,6 +207,18 @@ let entire_buffer = { offset = 0; size = None }
 /// Builds a `ColorAttachment` targeting `view`.
 color_attachment : TextureView^c -> LoadOp Color -> StoreOp -> ColorAttachment c
 let color_attachment view load_op store_op = { target = TextureViewTarget view; load_op; store_op }
+
+/// Builds a `ColorAttachment` targeting a borrowed window `frame`.
+frame_attachment : Frame^c -> LoadOp Color -> StoreOp -> ColorAttachment c
+let frame_attachment frame load_op store_op = { target = FrameTarget frame; load_op; store_op }
+
+/// Builds a `ColorAttachment` from any `RenderTarget`, widening its capture
+/// row so it can share a pass descriptor with device-scoped resources.
+target_attachment : RenderTarget t -> LoadOp Color -> StoreOp -> ColorAttachment (c + t)
+let target_attachment target load_op store_op =
+  match target with
+  | TextureViewTarget view -> { target = TextureViewTarget view; load_op; store_op }
+  | FrameTarget frame -> { target = FrameTarget frame; load_op; store_op }
 
 /// Builds a `DepthStencilAttachment` targeting `target`.
 depth_attachment : TextureView^c -> LoadOp Float -> StoreOp -> DepthStencilAttachment c

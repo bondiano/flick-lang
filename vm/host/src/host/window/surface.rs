@@ -1,5 +1,6 @@
 //! All surface operations happen on the event-loop thread. A texture is
-//! acquired only for a committed color and dropped before any reconfigure.
+//! acquired only for committed frame work and dropped before any reconfigure.
+use std::mem;
 use std::sync::Arc;
 
 use winit::dpi::PhysicalSize;
@@ -7,6 +8,8 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use super::gpu::Gpu;
+use super::gpu::frame_pass::encode_resolved_passes;
+use super::state::FrameWork;
 use super::{Config, Failure, Shared};
 
 pub(super) struct Viewport {
@@ -17,7 +20,7 @@ pub(super) struct Viewport {
     surface: wgpu::Surface<'static>,
     pub configured: bool,
     recovering: bool,
-    displayed: Option<wgpu::Color>,
+    displayed: Option<FrameWork>,
 }
 
 fn surface(gpu: &Gpu, window: &Arc<Window>) -> Result<wgpu::Surface<'static>, Failure> {
@@ -62,10 +65,17 @@ impl Viewport {
     }
 
     pub fn resize(&mut self, size: PhysicalSize<u32>) {
+        let new_size: (u32, u32) = size.into();
         self.configured = false;
         self.retry = false;
         self.recovering = false;
-        self.state.lock().resize(size.into());
+        if matches!(
+            self.displayed,
+            Some(FrameWork::Passes { size: old, .. }) if old != new_size
+        ) {
+            self.displayed = None;
+        }
+        self.state.lock().resize(new_size);
         if size.width > 0 && size.height > 0 {
             self.window.request_redraw();
         }
@@ -95,15 +105,18 @@ impl Viewport {
 
     pub fn redraw(&mut self) -> Result<(), Failure> {
         self.retry = false;
-        let (color, presenting) = {
+        let (work, presenting) = {
             let state = self.state.lock();
             if state.minimized() || state.closed || state.failure.is_some() {
                 return Ok(());
             }
-            (state.pending.or(self.displayed), state.pending.is_some())
-        };
-        let Some(color) = color else {
-            return Ok(());
+            match &state.pending {
+                Some(pending) => (pending.work.clone(), true),
+                None => match &self.displayed {
+                    Some(work) => (work.clone(), false),
+                    None => return Ok(()),
+                },
+            }
         };
         if !self.configured {
             self.configure()?;
@@ -136,11 +149,33 @@ impl Viewport {
                 return Err(Failure::new("Lost", "cannot acquire the window surface"));
             }
         };
+        if let FrameWork::Passes { size, .. } = &work
+            && (texture.texture.width(), texture.texture.height()) != *size
+        {
+            drop(texture);
+            self.resize(self.window.inner_size());
+            return Ok(());
+        }
         self.configured = !texture.suboptimal;
         let command = self
             .gpu
-            .checked(|| encode(&self.gpu.device, &texture.texture, color))?;
-        if let Err(failure) = self.gpu.submit(command) {
+            .checked(|| encode(&self.gpu.device, &texture.texture, &work))?;
+        let retained = match &work {
+            FrameWork::Clear(_) => Vec::new(),
+            FrameWork::Passes { retained, .. } => retained.clone(),
+        };
+        let submit_result = self.gpu.submit_with_done(command, retained, || {
+            if presenting {
+                self.state
+                    .lock()
+                    .pending
+                    .as_mut()
+                    .map_or_default(|pending| mem::take(&mut pending.deferred_seqs))
+            } else {
+                Vec::new()
+            }
+        });
+        if let Err(failure) = submit_result {
             if failure.reason == "Timeout" {
                 self.retry = true;
                 return Ok(());
@@ -150,7 +185,7 @@ impl Viewport {
         self.window.pre_present_notify();
         self.gpu.checked(|| texture.present())?;
         self.recovering = false;
-        self.displayed = Some(color);
+        self.displayed = Some(work);
         let mut state = self.state.lock();
         if presenting {
             state.pending = None;
@@ -160,27 +195,29 @@ impl Viewport {
     }
 }
 
-fn encode(
-    device: &wgpu::Device,
-    texture: &wgpu::Texture,
-    color: wgpu::Color,
-) -> wgpu::CommandBuffer {
+fn encode(device: &wgpu::Device, texture: &wgpu::Texture, work: &FrameWork) -> wgpu::CommandBuffer {
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    {
-        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Vm.Graphics.clear"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(color),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
+    match work {
+        FrameWork::Clear(color) => {
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            {
+                let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Vm.Graphics.clear"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(*color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
+            encoder.finish()
+        }
+        FrameWork::Passes { passes, .. } => encode_resolved_passes(device, &view, passes),
     }
-    encoder.finish()
 }

@@ -5,12 +5,12 @@ use std::collections::BTreeSet;
 
 use super::{
     BoundIndex, CommandLimits, PassContext, PassState, ResourceCatalog, ValidatedColorAttachment,
-    ValidatedCommand, ValidatedDepthAttachment, ViewMeta,
+    ValidatedColorTarget, ValidatedCommand, ValidatedDepthAttachment, ViewMeta,
 };
 use crate::host::gpu::Failure;
 use crate::host::gpu::command_values::{
-    BufferSliceSpec, ColorAttachmentSpec, DepthAttachmentSpec, DrawIndexedSpec, DrawSpec,
-    LoadOpSpec, ScissorSpec, StoreOpSpec, ViewportSpec,
+    BufferSliceSpec, ColorAttachmentSpec, ColorTargetSpec, DepthAttachmentSpec, DrawIndexedSpec,
+    DrawSpec, LoadOpSpec, ScissorSpec, StoreOpSpec, ViewportSpec,
 };
 use crate::host::gpu::values::{non_negative_u32, non_negative_u64};
 
@@ -58,16 +58,33 @@ pub(super) fn validate_color_attachment(
     catalog: &dyn ResourceCatalog,
     dims: &mut Option<(u32, u32)>,
     seen_views: &mut BTreeSet<i64>,
+    seen_frame: &mut bool,
 ) -> Result<(ValidatedColorAttachment, wgpu::TextureFormat), Failure> {
-    let view = catalog.texture_view(ca.view_id).ok_or_else(|| {
-        Failure::new("Closed", "stale or destroyed color attachment texture view")
-    })?;
-    if !seen_views.insert(ca.view_id) {
-        return Err(Failure::new(
-            "Invalid",
-            "duplicate texture view in render pass attachments",
-        ));
-    }
+    let (view, target) = match ca.target {
+        ColorTargetSpec::TextureView(view_id) => {
+            let view = catalog.texture_view(view_id).ok_or_else(|| {
+                Failure::new("Closed", "stale or destroyed color attachment texture view")
+            })?;
+            if !seen_views.insert(view_id) {
+                return Err(Failure::new(
+                    "Invalid",
+                    "duplicate texture view in render pass attachments",
+                ));
+            }
+            (view, ValidatedColorTarget::TextureView(view_id))
+        }
+        ColorTargetSpec::Frame(frame_id) => {
+            let view = catalog.frame(frame_id)?;
+            if *seen_frame {
+                return Err(Failure::new(
+                    "Invalid",
+                    "duplicate window frame target in render pass attachments",
+                ));
+            }
+            *seen_frame = true;
+            (view, ValidatedColorTarget::Frame(frame_id))
+        }
+    };
     if !view.usage.contains(wgpu::TextureUsages::RENDER_ATTACHMENT) {
         return Err(Failure::new(
             "Invalid",
@@ -106,7 +123,7 @@ pub(super) fn validate_color_attachment(
     };
     Ok((
         ValidatedColorAttachment {
-            view_id: ca.view_id,
+            target,
             load,
             store: to_store_op(ca.store_op),
         },
