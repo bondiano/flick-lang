@@ -58,11 +58,7 @@ fn unit_thunk(caps: Caps) -> Type {
         Stage::Runtime(Row::none(), Row::none()),
         unit_ty(),
     );
-    if caps.is_empty() {
-        arrow
-    } else {
-        Type::Captured(Rc::new(arrow), caps)
-    }
+    Type::Captured(Rc::new(arrow), caps)
 }
 
 #[test]
@@ -214,7 +210,28 @@ fn compatibility_checks_region_and_capture_qualifiers() {
         // Widening returned callable's capture qualifier `^∅` -> `^{s}` rejected:
         assert!(check_scheme_compatibility(decls, &ret_s, &ret_empty).is_err());
         // Shrinking returned callable's capture qualifier `^{s}` -> `^∅` accepted:
-        assert!(check_scheme_compatibility(decls, &ret_empty, &ret_s).is_ok());
+        check_scheme_compatibility(decls, &ret_empty, &ret_s)
+            .expect("a returned callback may drop its region");
+    });
+}
+
+/// A bare arrow may capture an owner-local cell. An explicit `^{}` promises
+/// that it does not, so only one direction of replacement is safe.
+#[test]
+fn compatibility_distinguishes_empty_from_bare_callbacks() {
+    GEN.with(|(decls, _)| {
+        let bare = mono(Type::fun(
+            unit_ty(),
+            Stage::Runtime(Row::none(), Row::none()),
+            unit_ty(),
+        ));
+        let empty = mono(unit_thunk(Caps::default()));
+        check_scheme_compatibility(decls, &empty, &bare)
+            .expect("a capture-free callback also fits a bare arrow");
+        let err = check_scheme_compatibility(decls, &bare, &empty)
+            .expect_err("the replacement may hold a cell");
+        assert_eq!(err.rule, "≤-Cap");
+        assert!(err.message.contains("FLICK-G001"), "{err}");
     });
 }
 

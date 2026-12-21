@@ -47,6 +47,8 @@ pub(super) fn owner(s: &Name) -> Type {
 fn caps(regions: &BTreeSet<Name>) -> Caps {
     Caps {
         atoms: regions.iter().cloned().map(Var::Named).collect(),
+        // A written qualifier admits owner-local storage unless it is `^{}` (B′).
+        owner: !regions.is_empty(),
         ..Caps::default()
     }
 }
@@ -446,7 +448,7 @@ pub(super) fn spawn_in(services: &Row) -> Scheme {
     r.elems.insert(scope_service(), Rc::from([region(&t)]));
     let work = Type::Captured(
         Rc::new(Type::Eff(r, Row::none(), Rc::new(unit()))),
-        Caps::var(Var::Named(c.clone())),
+        Caps::var(Var::Named(c.clone())).union(&Caps::owner()),
     );
     let call = Stage::Runtime(services.clone(), Row::none());
     let mut body = Type::fun(owner(&t), Stage::Pure, Type::fun(work, call, unit()));

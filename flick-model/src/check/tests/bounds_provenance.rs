@@ -320,6 +320,58 @@ fn a_capture_row_bound_grows_an_open_allowance_without_inventing_a_type_atom() {
     );
 }
 
+#[test]
+fn an_explicit_empty_qualifier_rejects_a_captured_cell() {
+    let callback = Term::lam("_", let_("_", var("cell"), Term::unit()));
+    let make = Term::lam("cell", callback);
+    let signature = |caps| {
+        let thunk = Type::fun(ty("Unit"), Stage::Pure, ty("Unit"));
+        mono(Type::fun(
+            Type::Ref(Rc::new(ty("Int"))),
+            Stage::Pure,
+            Type::Captured(Rc::new(thunk), caps),
+        ))
+    };
+    check(&make, &signature(Caps::owner())).expect("the owner atom admits a cell");
+    let err = check(&make, &signature(Caps::default())).expect_err("the callback holds a cell");
+    assert_eq!(err.rule, "Cap-Owner");
+    assert!(err.message.contains("FLICK-G001"), "{err}");
+}
+
+/// Skip every qualifier from outside `scope s`. A variable from the call
+/// site can take `s` only if it was created inside.
+#[test]
+fn live_only_grows_a_row_that_can_name_the_region() {
+    let d = decls();
+    for inside in [false, true] {
+        let mut checker = Checker::new(&d);
+        let outer = checker.fresh_caps().union(&checker.fresh_caps());
+        checker
+            .scope(&"s".into(), &Term::unit(), None)
+            .expect("empty scope");
+        if inside {
+            checker.level += 1;
+        }
+        let other = checker.fresh_caps();
+        let region = Caps::atom(Var::Named("s".into()));
+        checker.hold(
+            &[super::regions::live_arg(region.clone())],
+            &[],
+            &outer.union(&other),
+            "Live",
+        );
+        if inside {
+            checker.finish().expect("the call-site row can take s");
+            assert_eq!(checker.zonk_caps(&outer), Caps::default());
+            assert_eq!(checker.zonk_caps(&other), region);
+        } else {
+            let err = checker.finish().expect_err("neither row can take s");
+            assert_eq!(err.rule, "Scope");
+            assert!(err.message.contains("FLICK-G002"), "{err}");
+        }
+    }
+}
+
 /// Reading a signature retains the written capacity of its outer parameter
 /// qualifier. It is an allowance of the stage, not a use of opaque `a`.
 #[test]

@@ -45,14 +45,20 @@ impl Checker<'_> {
     pub(in crate::check) fn inferred_qualifier(&mut self, body: &Term, bound: &[&Name]) -> Caps {
         let names = free_vars(body);
         let captures = (self.locals.iter()).any(|(n, _)| names.contains(n) && !bound.contains(&n));
-        let m = self.meta();
-        let c = Caps::var(Var::Meta(m));
-        if captures {
-            self.capture_owner(body, bound, &c);
-        } else {
-            self.inferred_caps.push(m);
+        if !captures {
+            return self.open_empty_qualifier();
         }
+        let c = self.fresh_caps();
+        self.capture_owner(body, bound, &c);
         c
+    }
+
+    /// An inferred qualifier for a value that holds nothing on its own.
+    /// Close it to ∅ unless a join adds captures before settlement.
+    pub(in crate::check) fn open_empty_qualifier(&mut self) -> Caps {
+        let m = self.meta();
+        self.inferred_caps.push(m);
+        Caps::var(Var::Meta(m))
     }
 
     /// Code that captures a value of a type `generalized`, which becomes a

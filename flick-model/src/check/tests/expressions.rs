@@ -232,6 +232,46 @@ fn seq_iter_checks_supported_sources_and_reports_unsupported_as_translation_gap(
     );
 }
 
+/// A global holds no cell, but a parameter of the same bare type can.
+/// The inferred element type must cover both, in either order.
+#[test]
+fn callback_lists_infer_owner_storage_in_either_order() {
+    use crate::variance::Sign;
+
+    let path = Path::new("App", "global");
+    let global = || Term::Global(path.clone());
+    for bare in [
+        Type::fun(ty("Int"), Stage::Pure, ty("String")),
+        eff(ty("Int")),
+    ] {
+        let mut d = decls();
+        d.values.insert(path.clone(), mono(bare.clone()));
+        d.signs.insert(Path::new("Prelude", "List"), vec![Sign::Pos]);
+        let empty = Type::Captured(Rc::new(bare.clone()), Caps::default());
+        let required = mono(super::expr::list(empty));
+        let mut env = Checker::new(&d);
+        env.locals.push(("local".into(), mono(bare)));
+        for (items, expected) in [
+            ([global(), global()], Caps::default()),
+            ([global(), var("local")], Caps::owner()),
+            ([var("local"), global()], Caps::owner()),
+        ] {
+            let list = Term::List(Rc::from(items));
+            for term in [list.clone(), let_("xs", list, var("xs"))] {
+                let mut checker = env.clone();
+                let (t, _) = checker.infer_top(&term).expect("a common type");
+                assert_eq!(checker.reach(&t), expected, "{t}");
+                let result = env.clone().check_top(&term, &required);
+                if expected.owner {
+                    rejected_by(result, "≤-Cap");
+                } else {
+                    result.expect("globals also meet an explicit empty qualifier");
+                }
+            }
+        }
+    }
+}
+
 /// A call of a pure arrow that a type variable widened to `R⟨?r; ?e⟩` needs
 /// `Live` of its qualifier only if that stage ends up runtime: the call's
 /// placeholder takes `Live C` once `Log` is in `?r`, and nothing once `?r`

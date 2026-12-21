@@ -221,13 +221,24 @@ impl Checker<'_> {
         let unconditional = self.equalities.is_empty()
             && self.row_equalities.is_empty()
             && self.cap_equalities.is_empty();
-        // what code captures fixes no type: generalization reads it after
-        for hold in self
-            .regions
-            .holds
-            .iter()
-            .filter(|h| h.rule != owner::CAPTURE_OWNER)
-        {
+        for hold in &self.regions.holds {
+            // An inferred allowance can still grow at settlement. Closing it
+            // at `let` would lose what later elements of a list contributed.
+            let mut keep_open = |c: Caps| {
+                for v in c.vars {
+                    if let Var::Meta(m) = v {
+                        metas.insert(m);
+                    }
+                }
+            };
+            keep_open(self.zonk_caps(&hold.allowed));
+            for t in &hold.within {
+                keep_open(self.qualifier(t));
+            }
+            // What code captures fixes no type: generalization reads it after.
+            if hold.rule == owner::CAPTURE_OWNER {
+                continue;
+            }
             let unrefined = unconditional && hold.givens.is_empty() && !hold.within.is_empty();
             for held in &hold.held {
                 // When the bound already admits the same type, the hold
