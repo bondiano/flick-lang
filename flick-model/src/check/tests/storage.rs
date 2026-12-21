@@ -570,3 +570,35 @@ fn shared_loans_change_nothing_and_read_only_plain_fields_of_their_views() {
         assert!(err.contains(message), "{err}");
     }
 }
+
+/// A lease of a buffer pool slot of three `Int`s, held by the scope `t`.
+fn lease() -> Type {
+    [
+        Type::con("$test", "t"),
+        Type::con("Buffer", "Managed"),
+        Type::con("Buffer", "Size3"),
+        ty("Int"),
+    ]
+    .into_iter()
+    .fold(Type::con("BufferPool", "Lease"), Type::app)
+}
+
+fn lend_lease(callback: Term) -> Term {
+    Term::lam(
+        "l",
+        konst(
+            Const::Storage(Storage::Borrow("u".into(), true)),
+            vec![var("l"), callback],
+        ),
+    )
+}
+
+#[test]
+fn a_lease_lends_its_slot_for_the_callback_alone() {
+    let signature = mono(Type::Fun(Rc::new(lease()), Stage::Pure, Rc::new(ty("Int"))));
+    check(&lend_lease(Term::lam("v", int(0))), &signature).expect("a scalar leaves the loan");
+    let escape = check(&lend_lease(Term::lam("v", var("v"))), &signature)
+        .expect_err("the slot leaves its loan")
+        .to_string();
+    assert!(escape.contains("leaves its borrow"), "{escape}");
+}

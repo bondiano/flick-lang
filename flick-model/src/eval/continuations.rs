@@ -242,7 +242,11 @@ impl Machine<'_> {
             (Const::Storage(Storage::Block(_) | Storage::Parameter(_)), [thunk]) => {
                 Control::Eval(Term::app(thunk.clone(), Term::unit()))
             }
-            (Const::Storage(Storage::Borrow(..)), [cell @ Term::Loc(_), callback]) => {
+            // a lease is the slot handle its loan lends
+            (
+                Const::Storage(Storage::Borrow(..)),
+                [cell @ (Term::Loc(_) | Term::Cap(..)), callback],
+            ) => {
                 Control::Eval(Term::app(callback.clone(), cell.clone()))
             }
             (Const::Storage(Storage::Alloc(..)), [record @ Term::Record(_)]) => {

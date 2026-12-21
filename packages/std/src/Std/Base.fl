@@ -196,9 +196,7 @@ foreign pure on_missing from "flick:rt" "dslOnMissingEffect"
 
 /// Deprecated alias for `on_missing`.
 on_missing_effect : (Unit ->{r; SchemaError} a)^c -> FieldCodec rd a -> FieldCodec (rd + r) a
-foreign pure on_missing_effect from "flick:rt" "dslOnMissingEffect"
-  arity 2
-  retention call
+let on_missing_effect = on_missing
 
 /// The codec of a `codec` block, dropping keys it does not name instead of
 /// refusing them.
