@@ -227,7 +227,7 @@ impl Checker<'_> {
         self.rigid += 1;
         let p: Name = format!("provide'{}", self.rigid).into();
         let parent = self.regions.nest.last().cloned();
-        self.regions.scopes.insert(p.clone(), (self.level, parent));
+        self.regions.add_scope(p.clone(), self.level, parent);
         self.regions.nest.push(p.clone());
         p
     }

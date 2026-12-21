@@ -58,6 +58,11 @@ pub(super) struct Regions {
     /// Each region a `scope` of the declaration binds: its level and the
     /// region of the `scope` around it.
     scopes: HashMap<Name, (u32, Option<Name>)>,
+    /// Allocation order of each `scope` region, shared with `signature`.
+    scope_order: HashMap<Name, u32>,
+    /// Monotonic counter shared by `scope_order` and `signature` so a
+    /// signature variable outlives only scopes opened after it (#2404).
+    next_order: u32,
     /// The `scope`s around the position being checked, innermost last.
     open: Vec<Name>,
     /// The variables of kind `Region`: a signature's and metas.
@@ -65,9 +70,9 @@ pub(super) struct Regions {
     /// The regions a higher-rank parameter's `∀` binds: a value one bounds
     /// is a lease, which cannot leave the callback whatever its type.
     pub(super) leases: HashSet<Var>,
-    /// The capture variables of the declaration's own signature, which its
-    /// caller keeps live for the whole call (§2.4).
-    pub(super) signature: HashSet<Var>,
+    /// Rigid variables of signatures, with their allocation order: each
+    /// outlives every `scope` opened inside its body, after it (§2.4).
+    pub(super) signature: HashMap<Var, u32>,
     /// The errors of each step under a `scope`, with the `scope`s open.
     raised: Vec<(Row, Vec<Name>)>,
     /// `Outlives C ϱ` an instance needs, with the facts `Θ` in force there.

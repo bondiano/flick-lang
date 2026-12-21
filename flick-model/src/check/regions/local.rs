@@ -21,8 +21,7 @@ impl Checker<'_> {
         let region = Type::Var(Var::Named(s.clone()));
         self.regions.kinds.insert(Var::Named(s.clone()));
         self.regions
-            .scopes
-            .insert(s.clone(), (self.level, self.regions.nest.last().cloned()));
+            .add_scope(s.clone(), self.level, self.regions.nest.last().cloned());
         self.local_blocks.push((region.clone(), 0, false));
         self.tyvars.push((name.clone(), Inst::Type(region)));
         // An erased dictionary or module is a record. Retain the actual
@@ -129,8 +128,7 @@ impl Checker<'_> {
         let region = Type::Var(Var::Named(s.clone()));
         self.regions.kinds.insert(Var::Named(s.clone()));
         self.regions
-            .scopes
-            .insert(s.clone(), (self.level, self.regions.nest.last().cloned()));
+            .add_scope(s.clone(), self.level, self.regions.nest.last().cloned());
         if !exclusive {
             self.shared_loans.push(self.local_blocks.len());
         }
