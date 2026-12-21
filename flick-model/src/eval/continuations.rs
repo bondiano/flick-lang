@@ -39,6 +39,8 @@ impl Machine<'_> {
                 done.push((label, v));
                 self.fields(done, &rest)
             }
+            // a value another fiber kept first stays the reservation
+            Frame::Static(p) => Control::Ret(self.lambda.statics.entry(p).or_insert(v).clone()),
             Frame::Field(l) => match &v {
                 Term::Record(fs) => return read_field(fs, &l),
                 Term::Loc(loc) => match self.mem.get(*loc) {

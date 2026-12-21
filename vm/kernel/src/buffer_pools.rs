@@ -4,6 +4,7 @@
 //! records a pool once, the first time it acquires from it, and returns the
 //! slots it still holds when it closes.
 
+use flick_vm_core::arena_block::{SLOT_BYTES, WIDTHS};
 use flick_vm_core::{DefectSpec, Error};
 
 use crate::arena_blocks::{ArenaBlockHeap, Outcome, count, size};
@@ -15,13 +16,53 @@ use crate::value::KernelValue;
 /// the pair of elements per slot and slots, and the element.
 pub fn make<H: ArenaBlockHeap>(heap: &mut H, execution: usize, args: &[H::Val]) -> Outcome<H::Val> {
     let spec = size(&args[1]).map_err(Err)?;
-    let (align, code) = (spec / 8, u8::try_from(spec % 8).expect("below eight"));
     let elements = size(&heap.k_project(&args[2], 0).map_err(Err)?).map_err(Err)?;
     let slots = size(&heap.k_project(&args[2], 1).map_err(Err)?).map_err(Err)?;
-    let bits = heap.k_element_bits(code, &args[3]).map_err(Err)?;
-    let block = heap.k_arena_block(execution, &args[0])?;
+    let pool = reserve(heap, execution, &args[0], (spec, elements, slots), &args[3])?;
+    heap.k_construct_option(pool).map_err(Err)
+}
+
+/// The storage of a `Static.area`: a pool of one slot in a block the root
+/// owner holds until the execution ends, so every execution has its own.
+/// `args` are alignment times eight plus element code, elements, and the
+/// element.
+pub fn make_static<H: ArenaBlockHeap>(
+    heap: &mut H,
+    execution: usize,
+    owners: &mut [OwnerState<H::Val, H::Cause, H::Id>],
+    args: &[H::Val],
+) -> Outcome<H::Val> {
+    let spec = size(&args[0]).map_err(Err)?;
+    let elements = size(&args[1]).map_err(Err)?;
+    // the pool's record, then its slot's record and elements
+    let budget = WIDTHS
+        .get(spec % 8)
+        .and_then(|&width| elements.checked_mul(width))
+        .and_then(|payload| payload.checked_add(2 * SLOT_BYTES));
+    let Some((_, arena, root)) = budget.and_then(|budget| heap.k_place_arena(execution, budget))
+    else {
+        return Err(Ok(DefectSpec::custom("the host refused a static area")));
+    };
+    owners[0].arenas.push(root);
+    let pool = reserve(heap, execution, &arena, (spec, elements, 1), &args[2]);
+    heap.k_drop(arena).map_err(Err)?;
+    pool?.ok_or_else(|| Ok(DefectSpec::custom("a checked static area did not fit")))
+}
+
+/// Reserves `slots` slots of `elements` each in `arena`, all set to `fill`:
+/// the tuple of their buffers, or `None` with nothing changed.
+fn reserve<H: ArenaBlockHeap>(
+    heap: &mut H,
+    execution: usize,
+    arena: &H::Val,
+    (spec, elements, slots): (usize, usize, usize),
+    fill: &H::Val,
+) -> Outcome<Option<H::Val>> {
+    let (align, code) = (spec / 8, u8::try_from(spec % 8).expect("below eight"));
+    let bits = heap.k_element_bits(code, fill).map_err(Err)?;
+    let block = heap.k_arena_block(execution, arena)?;
     let Some(first) = block.reserve_pool(align, code, elements, slots) else {
-        return heap.k_construct_option(None).map_err(Err);
+        return Ok(None);
     };
     for index in first..first + slots {
         let buffer = block.buffer(index).expect("reserved slot");
@@ -30,11 +71,10 @@ pub fn make<H: ArenaBlockHeap>(heap: &mut H, execution: usize, args: &[H::Val]) 
         }
     }
     let handles = (first..first + slots)
-        .map(|index| heap.k_buffer_handle(execution, &args[0], index))
+        .map(|index| heap.k_buffer_handle(execution, arena, index))
         .collect::<Result<Vec<_>, _>>()
         .map_err(Err)?;
-    let pool = heap.k_construct_tuple(handles).map_err(Err)?;
-    heap.k_construct_option(Some(pool)).map_err(Err)
+    heap.k_construct_tuple(handles).map(Some).map_err(Err)
 }
 
 /// The first slot of `pool`: its arena's id and its index.

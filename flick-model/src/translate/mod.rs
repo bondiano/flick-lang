@@ -31,6 +31,7 @@ use std::{
 };
 
 use flick_core::ir::{self, ItemKind};
+use flick_core::types::lang::{self, Lang};
 use flick_core::types::{Dict, InstanceInfo, OpClass, default_method};
 use flick_ir::StorageFieldMode;
 
@@ -220,7 +221,10 @@ impl<'a> Tr<'a> {
             } => {
                 self.current_item.clone_from(name);
                 let value = lams(dicts.iter().map(|d| given(d)), self.expr(body));
-                globals.insert(self.path(name), value);
+                if reserves(body) {
+                    program.statics.insert(self.path(name));
+                }
+                program.globals.insert(self.path(name), value);
             }
             ItemKind::Destructure { pattern, body, .. } => {
                 self.current_item = format!("destructure {}..{}", item.span.start, item.span.end);
@@ -484,8 +488,19 @@ fn region_op(module: &str, export: &str) -> Option<RegionOp> {
         ("flick:rt", "bufferPoolFree") => RegionOp::PoolFree,
         ("flick:rt", "bufferPoolAcquire") => RegionOp::PoolAcquire,
         ("flick:rt", "bufferPoolRelease") => RegionOp::PoolRelease,
+        ("flick:rt", "staticArea") => RegionOp::StaticArea,
         ("flick:Scope", "flickAddFinalizer") => RegionOp::AddFinalizer,
         ("flick:Scope", "flickAddClose") => RegionOp::AddClose,
         _ => return None,
     })
+}
+
+/// Whether `body` is a `Static.area`, which T138 allows only as the whole
+/// body of a top-level value.
+fn reserves(body: &ir::Expr) -> bool {
+    let mut head = body;
+    while let ir::ExprKind::App { func, .. } = &head.kind {
+        head = func;
+    }
+    matches!(&head.kind, ir::ExprKind::Global { module, name, .. } if lang::is(Lang::StaticArea, module, name))
 }

@@ -297,6 +297,9 @@ lang_items! {
     BorrowOwned = "borrow_owned",
     BorrowRead = "borrow_read",
     BorrowLease = "borrow_lease" in "std",
+    // A reservation of `Static`: allowed only as the whole body of a top-level `let`.
+    StaticArea = "static_area" in "std",
+    StaticTable = "static_table" in "std",
     Queue = "queue" in "std",
     Dup = "dup",
     Discard = "discard",

@@ -17,11 +17,12 @@ use crate::value::KernelValue;
 pub type Outcome<V> = Result<V, Result<DefectSpec, Error>>;
 
 /// The VM reserves only managed memory; device locations need an embedder.
-const LOCATIONS: [&str; 4] = [
+const LOCATIONS: [&str; 5] = [
     "",
     "WebAssembly linear memory",
     "internal RAM",
     "external RAM",
+    "read-only flash",
 ];
 
 /// Why the VM cannot allocate in location `code`, or "" when it can.
@@ -204,6 +205,7 @@ pub fn arena_op<H: ArenaBlockHeap + KernelRuntimeHeap>(
         Op::PoolFree => buffer_pools::free(heap, execution, &args[0])?,
         Op::PoolAcquire => buffer_pools::acquire(heap, execution, owners, current_owner, &args[0])?,
         Op::PoolRelease => buffer_pools::release(heap, execution, &args[0])?,
+        Op::StaticArea => buffer_pools::make_static(heap, execution, owners, args)?,
     };
     Ok(out)
 }

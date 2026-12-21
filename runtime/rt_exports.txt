@@ -143,6 +143,7 @@
 @flick-lang/runtime/core/BufferPool bufferPoolFree
 @flick-lang/runtime/core/BufferPool bufferPoolMake
 @flick-lang/runtime/core/BufferPool bufferPoolRelease
+@flick-lang/runtime/core/BufferPool staticArea
 @flick-lang/runtime/core/Iterable flickFilterMapWhile
 @flick-lang/runtime/core/Iterable flickRepeat
 @flick-lang/runtime/core/Number between
@@ -1390,6 +1391,7 @@
 @flick-lang/runtime/rt snapshot
 @flick-lang/runtime/rt snapshotDefault
 @flick-lang/runtime/rt some
+@flick-lang/runtime/rt staticArea
 @flick-lang/runtime/rt stderrLine
 @flick-lang/runtime/rt stdoutLine
 @flick-lang/runtime/rt stdoutWrite

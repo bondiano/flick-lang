@@ -1,7 +1,7 @@
 // A fixed set of equal buffers in a placed arena, lent one at a time. A lease
 // is the slot's buffer itself. Each slot records the owner holding it, so that
 // owner's close returns every slot it still holds.
-import { type ArenaBuffer, type PlacedArena, SLOT_BYTES, WIDTHS } from "./Arena.ts";
+import { type ArenaBuffer, PlacedArena, SLOT_BYTES, WIDTHS } from "./Arena.ts";
 import { none, type Option, some } from "./data.ts";
 
 const pools = /*#__PURE__*/ new WeakMap<ArenaBuffer, BufferPool>();
@@ -84,4 +84,17 @@ export const bufferPoolRelease = (lease: ArenaBuffer): void => {
   const pool = pools.get(lease);
   if (pool === undefined) throw new Error("the lease belongs to no pool");
   pool.release(lease);
+};
+
+/**
+ * The storage of a `Static.area`: a pool of one slot of `count` elements set
+ * to `fill`, in a block no owner retires. A module is evaluated once per
+ * runtime instance, before `main`.
+ */
+export const staticArea = (spec: number, count: number, fill: unknown): BufferPool => {
+  // the pool's record, then its slot's record and elements
+  const bytes = 2 * SLOT_BYTES + count * (WIDTHS[spec % 8] ?? 0);
+  const pool = bufferPoolMake(new PlacedArena(new ArrayBuffer(bytes)), spec, [count, 1], fill);
+  if (pool._tag === "None") throw new Error("a checked static area did not fit");
+  return pool.value;
 };

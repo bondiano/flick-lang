@@ -1,0 +1,4 @@
+first writes [1, 7, 7]
+first again: Claimed
+second writes [7, 7, 9]
+first keeps [1, 2, 7]

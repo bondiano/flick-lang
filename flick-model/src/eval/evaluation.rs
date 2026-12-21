@@ -146,7 +146,14 @@ impl<'p> Machine<'p> {
         Ok(match e {
             Term::Var(x) => return Err(stuck(format!("free variable `{x}`"))),
             Term::Global(p) => match self.program.globals.get(&p) {
-                Some(def) => Control::Eval(def.clone()),
+                Some(_) if let Some(v) = self.lambda.statics.get(&p) => Control::Ret(v.clone()),
+                Some(def) => {
+                    let def = def.clone();
+                    if self.program.statics.contains(&p) {
+                        self.push(Frame::Static(p));
+                    }
+                    Control::Eval(def)
+                }
                 None => return Err(stuck(format!("no definition of `{p}`"))),
             },
             Term::App(f, a) => {

@@ -16,6 +16,7 @@ module Arena exposing (
   linear_memory,
   internal_ram,
   external_ram,
+  read_only_flash,
   Allocator,
   allocator,
   Budget,
@@ -50,7 +51,7 @@ module Arena exposing (
 
 import Buffer exposing (Fin, Managed, Size)
 import Int
-import Memory.Placement exposing (Aligned, ExternalRam, InternalRam, LinearMemory)
+import Memory.Placement exposing (Aligned, ExternalRam, InternalRam, LinearMemory, ReadOnlyFlash)
 
 /// A collection of strong value slots owned by region `s`.
 type Arena (s : Region)
@@ -95,6 +96,11 @@ let internal_ram = Location 2
 /// External RAM, where the host supplies an allocator for it.
 external_ram : Location ExternalRam
 let external_ram = Location 3
+
+/// Read-only flash. No allocator draws from it: only a `Static.table` may
+/// name it, on a target that can place read-only data there.
+read_only_flash : Location ReadOnlyFlash
+let read_only_flash = Location 4
 
 // The reason this target cannot allocate in the location, or "" when it can.
 support : Int -> String

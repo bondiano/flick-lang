@@ -74,6 +74,7 @@ bufferPoolMake BufferPoolMake
 bufferPoolFree BufferPoolFree
 bufferPoolAcquire *BufferPoolAcquire
 bufferPoolRelease BufferPoolRelease
+staticArea StaticArea
 arenaAlignment ArenaAlignment
 appFail AppFail
 durationNanos DurationNanos
