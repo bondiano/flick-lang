@@ -80,7 +80,7 @@ needs is imported by the user. Its names are its own:
 
 ## What a plugin gives
 
-A plugin is a WebAssembly component of the world `flick:plugin` (`0.6.0`) in
+A plugin is a WebAssembly component of the world `flick:plugin` (`0.7.0`) in
 [`flick-plugin/wit/plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/plugin.wit),
 or a Rust value of the `Plugin` trait of the `flick-plugin` crate linked
 into the compiler. It declares static metadata and expands blocks through pure calls:
@@ -90,6 +90,7 @@ into the compiler. It declares static metadata and expands blocks through pure c
   - `watch`: module values, services, or tags (`Module.name`, `*.name`, `Module.Service`, `@maker`, `@cell`) whose call sites are passed to `check-calls`, merged with any `[package] watch` entries in `flick.toml`;
   - `derives`: qualified class names the plugin derives (such as `Meta.Codec`);
   - `attributes`: custom `@attributes` (`AttributeSpec { name, targets, doc }`) accepted on `AttributeTarget::Declaration`, `Variant`, and/or `RecordField` — either plain (`@rename`) or namespaced (`@pkg.prefix`). Unknown or misplaced attributes fail with `FLICK-S014` at the exact attribute span, and collisions with core/backend/`std`/other-plugin attributes fail with `FLICK-P044` (malformed specs with `FLICK-P036`). Hovering a plugin attribute in the editor displays its `doc`, owning package, and allowed targets;
+  - `projections`: dotted non-reserved target-fact schema names (`namespace.name`, such as `ui.components`) that `project-facts` may emit after typechecking. Malformed or reserved compiler schemas (`flick.javascript`, `flick.typescript`, `flick.go`, `flick.interface`) fail with `FLICK-P036`, and collisions with another plugin fail with `FLICK-P044`;
   - `own_codes`: reserved for `std`'s compiler-owned diagnostic codes; external plugins declaring `own_codes`, colliding with `result` or `std` heads, conflicting with another plugin's syntax for the same head, or supplying malformed specs are rejected (`FLICK-P036` / `FLICK-P044`);
 - `collect(blocks)` learns from all its blocks of a group (the project's
   sources, its tests, or a package), in the order of their modules' names
@@ -171,10 +172,10 @@ and with the span of the block it stands for:
 
 | Kind | Nodes |
 | - | - |
-| expression | name, number, text, boolean, unit, application, lambda, record, field, list, tuple, annotation, hole, concatenation (`a ++ b`), `match` with guards, `if`, `task { … }`, a block of statements and its value, a body with a module open |
-| type | name, application, record, function, tuple, type-level text (`"name"`), `_`, `forall`, row, hole, a type of the signature |
+| expression | name, number, text, boolean, unit, application, lambda, record, record spread (`{ ...base; f = v }`), field, list, tuple, annotation, hole, concatenation (`a ++ b`), `match` with guards, `if`, `task { … }`, `provide l1, l2 { … }`, a block of statements and its value, a body with a module open |
+| type | name, application, record, function (pure or effectful `a ->{s; e} b`), tuple, type-level text (`"name"`), `_`, `forall`, row (closed `{A, B}` or open `{A, B \| r}` / `{r}`), captured (`T^c`), hole, a type of the signature |
 | pattern | variable, wildcard, constructor, record, tuple, hole |
-| declaration | `let`, signature, `type alias`, `type` with constructors and `deriving`, maybe `unboxed`, `instance` with members, a group of several or none, documentation of one, a function with the value that reads a constant given to it, hole |
+| declaration | `let`, signature, `type alias`, `type` with constructors and `deriving` (maybe `unboxed`), `type error` with constructor fields and `deriving`, `service` / `effect` with operations (`tail` / `abort` / `control`), `class` with optional context and functional dependencies, `instance` with members, a group of several or none, documentation of one, a function with the value that reads a constant given to it, hole |
 
 The compiler checks the arena before it uses it: names must lex as names,
 numbers be finite, holes lie in the body and not overlap, an expression or a
@@ -325,6 +326,27 @@ already. The checks of `std` work so, and keep the compiler's own codes: a
 policy bound that is not a positive integer is `FLICK-U001`, and a constant
 that fails the check of its refined type is `FLICK-D006`.
 
+## Target facts projections
+
+A plugin that declares one or more schemas in `metadata().projections` may
+export `project-facts(facts)` to emit per-module `TargetFacts` projections
+after typechecking succeeds:
+
+- `facts` (`ModuleFacts`) carries the module's name, each of the plugin's
+  expanded blocks paired with its inferred `_` type `Fact`s (`BlockFacts`),
+  the group's `collect` `state`, and the module's watched `CallSite`s.
+- Each returned `ProjectionFact { schema, version, payload }` must name a
+  schema declared in `metadata().projections` with a valid `major.minor.patch`
+  version and at most one entry per schema per module; undeclared, malformed,
+  reserved, or duplicate entries fail the module with `FLICK-P036`.
+- Validated projections are stored on `Compiled.projections` (and persisted in
+  `ModuleCache` and `ModuleStore`). When preparing a backend `BuildRequest`,
+  the host automatically attaches every module projection whose `(schema,
+  version)` matches an entry in the backend's `descriptor.projections` as a
+  content-addressed `InputKind::TargetFacts` input
+  (`projection/<schema>/<version>/<sha256>`), deduplicating identical payloads
+  across modules and feeding into the backend build cache key.
+
 ## Derives
 
 A class marked `@derive` is derived by a plugin: that of the class's
@@ -365,7 +387,7 @@ fields (declaration, variant, and record-field attributes, `///` docs, visibilit
 field types, module summary, state, and protocol version), and module check caches
 also key on the active declared plugin attributes. Spans remain relative to the
 declaration or signature for diagnostics and holes. Rebuild native plugins and
-WASM components with `flick:plugin@0.6.0`; a component built for another version
+WASM components with `flick:plugin@0.7.0`; a component built for another version
 is rejected with `FLICK-P035`.
 
 This deterministic metadata is sufficient for third-party derives without exposing
@@ -411,7 +433,7 @@ A plugin project is a library with a dependency on `packages/plugin-sdk`, the `w
 cargo run --locked -p flick-wit -- --plugin-entry flick-plugin/wit plugin Demo.Entry Demo.Hooks metadata expand
 ```
 
-For a plugin with several related hooks, define an instance of `Plugin.Author.CompilerPlugin` and expose its value as `plugin`. The SDK supplies a default for each of the 23 plugin and command methods. The `Hello.Guest` example overrides `expand` and inherits `emit`. Generate its WIT entry with this command from the repository root.
+For a plugin with several related hooks, define an instance of `Plugin.Author.CompilerPlugin` and expose its value as `plugin`. The SDK supplies a default for each of the 24 plugin and command methods. The `Hello.Guest` example overrides `expand` and inherits `emit`. Generate its WIT entry with this command from the repository root.
 
 ```sh
 cargo run --locked -p flick-wit -- --plugin-class-entry flick-plugin/wit plugin Hello.Entry Hello.Guest

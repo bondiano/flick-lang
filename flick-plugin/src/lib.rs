@@ -13,6 +13,7 @@ extern crate self as flick_plugin;
 
 mod builder;
 mod cursor;
+mod decl;
 mod diagnostic;
 mod exports;
 mod facts;
@@ -26,6 +27,7 @@ mod splice;
 pub mod vm_guest;
 mod wit;
 mod wit_arena;
+mod wit_arena_decl;
 mod wit_calls;
 mod wit_metadata;
 mod written;
@@ -34,11 +36,13 @@ use serde::{Deserialize, Serialize};
 
 pub use builder::Builder;
 pub use cursor::Cursor;
+pub use decl::{Case, Decl, Fundep, OpModifier, Operation};
 pub use diagnostic::{Diagnostic, Edit, Fix, Severity};
 pub use exports::Plugin;
 pub use facts::{
-    Argument, Binding, CallSite, Constant, Enclosing, ExpressionFact, ExpressionKind, Fact,
-    FactField, FactType, Lacking, Nesting, Refinement, Structure, Tagged,
+    Argument, Binding, BlockFacts, CallSite, Constant, Enclosing, ExpressionFact, ExpressionKind,
+    Fact, FactField, FactType, Lacking, ModuleFacts, Nesting, ProjectionFact, Refinement,
+    Structure, Tagged,
 };
 /// The records of the commands a plugin adds to `flick`.
 #[cfg(feature = "commands")]
@@ -60,7 +64,7 @@ pub use written::{
 
 /// The version of the interface, as `wit/plugin.wit` declares it. Caches of
 /// expansions key on it.
-pub const VERSION: &str = "0.6.0";
+pub const VERSION: &str = "0.7.0";
 
 /// A UTF-8 byte range in the body of a block.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -235,6 +239,17 @@ pub enum Expr {
         siblings: Option<String>,
         body: NodeId,
     },
+    /// `provide l1, l2 { body }`: provides layers to `body`, a body as of a
+    /// `fun`.
+    Provide {
+        layers: Vec<NodeId>,
+        body: NodeId,
+    },
+    /// `{ ...base; f1 = v1; … }`: record spread / update.
+    RecordSpread {
+        base: NodeId,
+        fields: Vec<Field>,
+    },
 }
 
 /// An arm of a `match`: its pattern, maybe a guard, and its value.
@@ -256,6 +271,10 @@ pub enum Ty {
     Function {
         input: NodeId,
         output: NodeId,
+        #[serde(default)]
+        services: Option<NodeId>,
+        #[serde(default)]
+        errors: Option<NodeId>,
     },
     /// A type-level string, as in `Record.Label "name"`.
     Text(String),
@@ -268,12 +287,22 @@ pub enum Ty {
         vars: Vec<String>,
         body: NodeId,
     },
-    /// A row of types, as the errors `{NotFound, Conflict}`; `{}` without.
-    Row(Vec<NodeId>),
+    /// A row of types, as the errors `{NotFound, Conflict}` or an open row
+    /// `{A, B | r}`; `{}` without items or tail.
+    Row {
+        items: Vec<NodeId>,
+        #[serde(default)]
+        tail: Option<NodeId>,
+    },
     /// The user's type at this span of the block's signature.
     Signed(Span),
     /// `(A, B)`.
     Tuple(Vec<NodeId>),
+    /// `T^c`: a type with a capture qualifier.
+    Captured {
+        ty: NodeId,
+        capture: NodeId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,77 +318,6 @@ pub enum Pat {
     Hole(Span),
     /// `(a, b)`.
     Tuple(Vec<NodeId>),
-}
-
-/// A constructor of a type and the types of its fields.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Case {
-    pub name: String,
-    pub fields: Vec<NodeId>,
-}
-
-/// A declaration of the module.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Decl {
-    /// `let [rec] name params : ty = body`; the parameters are patterns, and
-    /// a `rec` one may name itself.
-    Let {
-        name: String,
-        params: Vec<NodeId>,
-        ty: Option<NodeId>,
-        body: NodeId,
-        #[serde(default)]
-        rec: bool,
-    },
-    /// `name : ty`.
-    Signature { name: String, ty: NodeId },
-    /// `type alias Name params = ty`.
-    Alias {
-        name: String,
-        params: Vec<String>,
-        ty: NodeId,
-    },
-    /// `type Name params = A fields | … deriving C, …`. An `unboxed` one has
-    /// one constructor with one field, and a value of it is the field's value
-    /// when the program runs: a type of its own over another, for nothing.
-    Adt {
-        name: String,
-        params: Vec<String>,
-        cases: Vec<Case>,
-        deriving: Vec<String>,
-        #[serde(default)]
-        unboxed: bool,
-    },
-    /// `instance context => head = members`, the members `let`s and
-    /// signatures.
-    Instance {
-        context: Vec<NodeId>,
-        head: NodeId,
-        members: Vec<NodeId>,
-    },
-    /// Declarations in order: the code of a block that gives several.
-    Group(Vec<NodeId>),
-    /// The user's declaration at this span of the block.
-    Hole(Span),
-    /// A declaration with its documentation, lines joined by `\n`.
-    Doc { text: String, decl: NodeId },
-    /// `decl`, a function, with the value of the module that reads a
-    /// constant given to it, as `Port.check` reads the argument of
-    /// `Port.parse`: a plugin that watches the function is told how that
-    /// value is written wherever the function is applied to a constant.
-    Checked { by: String, decl: NodeId },
-    /// `decl`, an `unboxed` type of the block, whose values its check
-    /// holds for: the companions `check : Base -> Bool` and `value : T ->
-    /// Base` the block declares, and `prove`, the member under which the
-    /// compiler makes a value of the type where it can prove the check
-    /// holds. The compiler validates the relation; it then checks every
-    /// application of the type's constructor, the block's own included.
-    Invariant {
-        check: String,
-        value: String,
-        prove: String,
-        decl: NodeId,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

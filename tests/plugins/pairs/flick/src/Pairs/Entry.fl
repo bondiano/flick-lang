@@ -73,6 +73,10 @@ let check_structure arg0 arg1 = Defaults.check_structure arg0 arg1
 check_calls : List CallSite -> Bytes.Bytes -> List Diagnostic
 let check_calls arg0 arg1 = Hooks.check_calls arg0 arg1
 
+@export "project-facts"
+project_facts : ModuleFacts -> List ProjectionFact
+let project_facts arg0 = Defaults.project_facts arg0
+
 @export "flick:command/command@0.1.0#describe"
 command_describe : Unit -> List CommandDescriptor
 let command_describe arg0 = Hooks.command_describe arg0

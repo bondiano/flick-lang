@@ -60,5 +60,6 @@ pub fn metadata() -> PluginMetadata {
             "T038".into(),
         ],
         attributes: Vec::new(),
+        projections: Vec::new(),
     }
 }

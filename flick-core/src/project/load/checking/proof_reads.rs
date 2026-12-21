@@ -42,10 +42,11 @@ impl ProofReads {
         let lowered = |name: &str| checking.lowered.get(*checking.by_name.get(name)?)?.as_ref();
         self.lemma_modules.iter().all(|(name, present)| {
             let current = lowered(name);
-            current.is_some() == *present && current.is_none_or(|(_, _, proofs)| proofs.is_empty())
+            current.is_some() == *present
+                && current.is_none_or(|(_, _, proofs, _)| proofs.is_empty())
         }) && self.items.iter().all(|((kind, module, name), expected)| {
             let source = lowered(module)
-                .map(|(ir, _, _)| ir.as_ref())
+                .map(|(ir, _, _, _)| ir.as_ref())
                 .or_else(|| checking.precompiled.ir(module))
                 .or_else(|| {
                     builtin_modules_of(checking.stages_by_class)
