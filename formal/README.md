@@ -1089,8 +1089,11 @@ Signature elision reads the callback of `useLease` at its stage `run (caps ρ) r
 reaches no atom that the elided qualifier counts, as the model's `a^{t}` over a variable `a`
 does: `Const.ty_kept` takes that as its hypothesis `hl`.
 
-T6(a) for leases, the elaboration of a lent value and the generated schemes of `ScopedRef.use`
-and the like, is pending: [#2406](https://github.com/bondiano/flick-lang/pull/2406).
+In the elaboration a variable of a lease used at the type of its value reads it, (Lease) of
+`Elab` (`Elab.lease`, `Prog.lease`): the variable elaborates as the program's reader applied to
+it. T6(a) covers the rule, and `Formal/Elab/CoreT6a.lean` types `use (λx. x)` in the core at a
+reader of the type of `leaseGet`. The scheme generator writes the lease of `ScopedRef.use`,
+`Resource.use` and `ScopedCache.use*` (`StdSchemes.lean`).
 
 ## Assumptions and simplifications
 

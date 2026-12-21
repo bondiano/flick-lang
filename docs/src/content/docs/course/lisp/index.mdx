@@ -1,0 +1,52 @@
+---
+title: "Course: Build a Lisp interpreter"
+description: "Build a complete Lisp interpreter in idiomatic Flick — from a 40-line pure evaluator and linear parser to closures, macros, a CLI REPL, a standard library in Lisp, and four runtime targets."
+tableOfContents: false
+---
+
+import CourseContents from "../../../../components/CourseContents.astro";
+import LishpRepl from "../../../../components/LishpRepl.astro";
+
+In this 12-chapter project course you will build **Lishp**, a real, dynamically
+typed Lisp interpreter written in idiomatic Flick — with arbitrary-precision
+integers, lexical closures, currying, variadic functions, macros with safe
+binding restoration, an interactive REPL, a CLI, a standard library written in
+Lishp itself, and an automated test suite. Then you will compile and run that
+exact interpreter across **four targets**: the Flick VM, a standalone Go native
+binary, Node.js, and the browser.
+
+This course adapts the conceptual arc, pedagogy, and exercises of Adam
+Wespiser's [*Write You a Scheme, Version 2.0*](https://www.wespiser.com/writings/wyas/00_overview.html)
+together with the evaluator-first intuition from Dan Plyukhin's
+[*How to write a Lisp evaluator in Haskell*](https://www.cs.toronto.edu/~dplyukhin/2017/01/08/lisph.html),
+re-imagined from the ground up around Flick's algebraic effects, mutable frames,
+structured scopes, and multi-target backends.
+
+## Try what you are about to build
+
+The interactive REPL below runs the finished interpreter from this course right
+inside your browser. Its core `Lishp.*` modules are untouched — only the host
+`FileSystem`, `Terminal`, and `Console` services are swapped for in-memory
+browser layers.
+
+<LishpRepl locale="en" id="lishp-repl-intro" showFiles={false} />
+
+## How the course works
+
+- **Chapters 1–6 (Core language):** Each chapter walks through one layer of the
+  interpreter and is followed by one or two **interactive browser exercises**
+  checked directly by the Flick compiler.
+- **Chapters 7–11 (Real application & targets):** You assemble the local multi-module
+  project (`flick check`, `flick test`, `flick build`), bootstrap `std.lsp`, write
+  deterministic tests with fake service layers, and run your interpreter on the
+  Flick VM, Go, Node.js, and the browser.
+- **Reference project:** The complete working codebase lives in
+  `examples/lishp/` in the Flick repository.
+
+If you are brand new to Flick syntax, skim [Flick foundations](../) or the
+[Tour](../../tour/) first — you only need algebraic data types, pattern matching,
+`Result`, basic effects, and `Ref`.
+
+## Course syllabus and progress
+
+<CourseContents locale="en" course="lisp" />

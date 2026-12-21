@@ -1,0 +1,201 @@
+---
+title: "11. Запуск в четырёх средах"
+description: "Компилируем и запускаем один и тот же интерпретатор Lishp на Flick VM (.fvm и --exe), в виде нативного бинарника Go, в Node.js (rt и effect) и прямо в браузере на слоях в памяти."
+source_hash: "dd4de85130a3f5fc"
+---
+
+import CourseChapter from "../../../../../components/CourseChapter.astro";
+import LishpRepl from "../../../../../components/LishpRepl.astro";
+
+<CourseChapter locale="ru" course="lisp" chapter="11-targets" />
+
+Большинство учебников по интерпретаторам заканчиваются запуском на одной
+машине в одной среде выполнения. Во Flick отделение ядра (`Lishp.*`) от хоста
+через интерфейсы сервисов (`File.FileSystem`, `Terminal.Terminal`, `Host.Console`)
+даёт практический результат: **один исходный код, четыре полноценные среды
+запуска**.
+
+Создадим небольшой сценарий `demo.lsp` в корне проекта, чтобы сравнить
+результат байт в байт во всех четырёх средах:
+
+```lisp
+;; demo.lsp
+(defn fact-tail (n acc)
+  (if (<= n 1) acc (fact-tail (- n 1) (* n acc))))
+
+(defn factorial (n) (fact-tail n 1))
+
+(defn squares (n)
+  (map (fn (x) (* x x)) (range 1 (+ n 1))))
+
+(print (str "squares(5) = " (squares 5)))
+(print (str "25! = " (factorial 25)))
+```
+
+Каждая среда ниже выполняет этот файл целиком (используя `BigInt`, макросы из
+`std.lsp`, хвостовую рекурсию и `(print ...)`) и выдаёт один и тот же вывод:
+
+```text
+"squares(5) = (1 4 9 16 25)"
+"25! = 15511210043330985984000000"
+```
+
+## Среда 1. Flick VM (`--target vm`)
+
+Встроенная виртуальная машина Flick на Rust собирает проект в переносимый образ
+байткода `.fvm` без внешних тулчейнов (Go и Node не нужны):
+
+```sh
+# Собрать образ байткода .fvm
+flick build --target vm
+
+# Запустить выражение или файл в ВМ
+flick run --target vm dist/main.fvm -- run --eval '(range 1 6)'
+flick run --target vm dist/main.fvm -- run demo.lsp
+```
+
+У ВМ есть режимы исполнения и автономная упаковка:
+
+- **`--native off`** запускает чистый интерпретатор байткода без нативной
+  компиляции регионов.
+- **`--vm-tier reference`** включает эталонный интерпретатор с подсчётом ссылок
+  для сверки семантики.
+- **`flick build --target vm --exe`** упаковывает образ `.fvm` в **автономный
+  исполняемый файл** (Quickbin), который запускается на машине без установленного
+  `flick`.
+
+## Среда 2. Нативный бинарник Go (`--target go`)
+
+Нужен быстрый нативный запуск и полноценный интерактивный терминальный REPL? В
+`flick.toml` уже выдано разрешение `[tools] "flick/go" = ["go"]`, поэтому
+сборка нативного бинарника занимает одну команду:
+
+```sh
+flick build --target go --profile release
+./dist/flick-main run demo.lsp
+./dist/flick-main run --eval '(factorial 40)'
+./dist/flick-main repl
+```
+
+Вспомните `App.Stdin.fl` из главы 8: при сборке под `--target go` активируется
+строчка `@native inline "... flickrt.TerminalNode ..." when go`, давая
+`./dist/flick-main repl` построчный интерактивный терминал с обработкой `Ctrl+D`
+и многострочным приглашением `   ...> `.
+
+## Среда 3. Node.js (`--target js`, режимы `rt` и `effect`)
+
+Бэкенд `flick/js` генерирует чистый ESM JavaScript и поддерживает два режима
+среды выполнения без изменения исходного кода на Flick:
+
+- **`runtime = "effect"`:** собирает через адаптер `@flick-lang/effect-ts`,
+  который нужен пакету `cli` (`App.Commands`) на JavaScript.
+- **`runtime = "rt"`:** собирает на лёгком собственном ядре
+  `@flick-lang/runtime` вообще без Effect: именно в этом режиме ниже работает
+  наше ядро `Lishp.*` и браузерный виджет REPL.
+
+Сборка и запуск консольной версии в Node.js с `--runtime effect`:
+
+```sh
+flick build --target js --runtime effect --profile release
+node dist/flick-main.js run demo.lsp
+```
+
+Между Flick VM, Go, Node `rt` и Node `effect` в исходном коде Lishp не меняется
+ни одной строчки.
+
+## Среда 4. Браузер (`js/browser` + слои в памяти)
+
+Последняя проверка архитектуры: **в браузере нет файловой системы ОС, нет
+`/dev/stdin` и нет системного `stdout`**. Тем не менее модули `Lishp.Value`,
+`Lishp.Parser`, `Lishp.Parameters`, `Lishp.Operators` и `Lishp.Eval` работают
+в браузере без каких-либо правок.
+
+Виджет браузерного REPL (`docs/src/widgets/LishpRepl.fl`) просто подставляет
+три компактных слоя `Layer` поверх памяти браузера:
+
+```flick
+# import EqHash
+# import Fail
+# import File
+# import HashMap
+# import Host
+# import Layer
+# import Ref
+# import Terminal
+type alias VirtualFile = { path : String; content : String }
+
+file_map : List VirtualFile -> HashMap.HashMap EqHash.Canonical String String
+let file_map files =
+  let mut table = HashMap.empty
+  for f <- files do table = HashMap.insert f.path f.content table
+  table
+
+memory_fs : List VirtualFile -> Layer none none {File.FileSystem}
+let memory_fs files =
+  let table = file_map files
+  Layer.succeed File.FileSystem {
+    open = fun path -> Fail.fail (File.OpenError "open unsupported: \{path}")
+    read_handle = fun _ -> Fail.fail (File.ReadError "read_handle unsupported")
+    read_file = fun path ->
+      match HashMap.get path table with
+      | Some content -> content
+      | None -> Fail.fail (File.ReadError "virtual file not found: \{path}")
+    write_file = fun path _ -> Fail.fail (File.WriteError "read-only fs: \{path}")
+  }
+
+capture_console : Ref (List String) -> Layer {State} none {Host.Console}
+let capture_console lines =
+  Layer.succeed Host.Console {
+    stdout_line = fun text -> Ref.update lines (++ [text])
+    stderr_line = fun text -> Ref.update lines (++ [text])
+    stdout_write = fun text -> Ref.update lines (++ [text])
+  }
+```
+
+При отправке выражения виджет запускает ту же самую `eval_expr` внутри
+`provide memory_fs m.files, browser_terminal, capture_console out { ... }`.
+Команда `(load "demo.lsp")` читает текст прямо из виртуального словаря
+`HashMap`, а вывод `(print ...)` попадает в `Ref` и отображается в журнале REPL.
+
+### Попробуйте вживую прямо на этой странице
+
+Нажмите **`(load "demo.lsp")`** или **`BigInt 30!`** ниже либо введите
+многострочное определение (например, `(defn cube (x)` в первой отправке и
+`(* x x x))` во второй), чтобы увидеть работу `ParseError.Incomplete`,
+`File.FileSystem` и `Host.Console` прямо в браузере:
+
+<LishpRepl locale="ru" id="lishp-repl-targets" showFiles={true} />
+
+## А как же WebAssembly (`flick/wasm` и `flick-vm-wasm`)?
+
+Возникает естественный вопрос: можно ли собрать Lishp ещё и в WebAssembly? Во
+Flick есть два разных пути в Wasm:
+
+1. **Прямой бэкенд Wasm (`--target wasm`, `wasm/wasi` и `wasm/browser`):**
+   предназначен для низкоуровневых чистых компонентов и WIT-библиотек (вроде
+   плагинов компилятора). Как описано в разделе
+   [Что собирает бэкенд WebAssembly](../../../reference/backends/#что-собирает-бэкенд-webassembly),
+   `flick/wasm` на этапе предпроверки отклоняет `BigInt`, `Show` для `Float` и
+   полные обработчики эффектов с диагностикой `FLICK-P012`. Команда
+   `flick check --target wasm` честно сообщит об этом до генерации кода. Для
+   прямой компиляции в `flick/wasm` потребовалось бы урезанное чистое
+   подмножество на `Int64` и `Result`.
+2. **ВМ в WebAssembly (`flick-vm-wasm`):**
+   чтобы запустить **полный, нетронутый образ `dist/main.fvm`** (вместе с
+   `BigInt`, `Ref`, `scope`/`defer` и эффектами) внутри песочницы WebAssembly с
+   ограничением по топливу (`fuel`) и памяти, достаточно загрузить байты `.fvm`
+   в `VmSession` из `flick-vm-wasm` с точно такой же семантикой байткода, как у
+   нативной `flick-vm`.
+
+## Сводная таблица четырёх сред
+
+| Среда | Команда | Для чего подходит | Слои хоста |
+| - | - | - | - |
+| **Flick VM** | `flick build --target vm` (`--exe`) | Быстрый цикл разработки, переносимый `.fvm`, песочница `flick-vm-wasm` | `File.node`, `App.Stdin.live` |
+| **Go (натив)** | `flick build --target go --profile release` | Автономный CLI-бинарник, мгновенный старт, интерактивный TTY REPL | `File.node`, нативный `TerminalNode` |
+| **Node.js** | `flick build --target js --runtime rt\|effect` | Интеграция с JS/TS, npm и serverless | `File.node`, `App.Stdin.live` |
+| **Браузер** | `Ui.Dom` + `@flick-lang/astro` / `js/browser` | Живые веб-REPL, интерактивная документация, песочницы без бэкенда | Виртуальные `FileSystem`, `Terminal`, `Console` |
+
+В финальной [Главе 12. Итоги и куда расти дальше](../12-conclusion/) подведём
+черту, соберём идеи для расширений и посмотрим, как развивают интерпретатор до
+быстрого компилятора.

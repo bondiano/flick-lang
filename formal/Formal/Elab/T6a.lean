@@ -105,6 +105,7 @@ theorem Elab.free {Γ Δ e τ φ e'} (h : Elab P Γ Δ e τ φ e') {x : Nat} (hx
   | var => have := Tm.free_dapps hx; simpa [Tm.Free, Exp.Free] using this
   | meth => have := Tm.free_dapps hx; simp [Tm.Free] at this
   | const => have := Tm.free_dapps hx; simp [Tm.Free] at this
+  | lease _ _ _ ih => simpa [Exp.Free] using ih hx
   | app _ _ _ ih₁ ih₂ => exact hx.imp ih₁ ih₂
   | lam _ ih | allLam _ ih => exact ih hx
   | allVar | varAll => simpa [Tm.Free, Exp.Free] using hx
@@ -154,6 +155,7 @@ theorem Elab.dbelow {Γ Δ e τ φ e'} (h : Elab P Γ Δ e τ φ e') : e'.DB Δ.
   | meth _ _ _ _ _ h₀ he => exact Tm.dapps_DB (h₀.dbelow _ (.head _)) he.dbelow
   | const _ _ _ he => exact Tm.dapps_DB trivial he.dbelow
   | con _ _ he => exact Tm.dapps_DB trivial he.dbelow
+  | lease _ _ _ ih => exact ih
   | app _ _ _ ih₁ ih₂ => exact ⟨ih₁, ih₂⟩
   | lam _ ih => exact ih
   | allLam _ ih => simpa using ih
@@ -196,6 +198,7 @@ theorem T6a {Γ Δ e τ φ e'} (h : Elab P Γ Δ e τ φ e') :
   | varAll hx hc hb hts hA hus =>
     refine X.varAll ?_ hts hA hus
     rw [List.getElem?_map, hx]; simp [Scheme.tr, hc, hb, dicts]
+  | lease _ _ _ ih => exact ih
   | app _ _ hψ ih₁ ih₂ => exact X.app ih₁ ih₂ hψ
   | ite _ _ _ ihc iha ihb => exact X.ite ihc iha ihb
   | caseOpt _ _ _ ihe ihn ihs => exact X.caseOpt ihe ihn ihs

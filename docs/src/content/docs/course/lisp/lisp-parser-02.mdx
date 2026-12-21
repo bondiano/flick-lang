@@ -1,0 +1,18 @@
+---
+title: Parse lists and quote sugar
+description: Lexing and parsing, exercise 2 of 2.
+tableOfContents: false
+---
+
+import CourseExercise from "../../../../components/CourseExercise.astro";
+
+<CourseExercise locale="en" course="lisp" exercise="lisp-parser/02">
+
+**Lexing and parsing**, exercise 2 of 2.
+
+Complete the `'` branch of `parse_expr` so `'x` desugars into `(quote x)` and
+unfinished quotes propagate `ParseError.Incomplete` for the multiline REPL.
+
+Answer the question, then check your code with **Check answer** or Ctrl+Enter.
+
+</CourseExercise>

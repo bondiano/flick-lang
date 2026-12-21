@@ -1,0 +1,166 @@
+---
+title: "10. Тестирование с подменой слоёв"
+description: "Пишем детерминированные модульные и интеграционные тесты Lishp с встроенным модулем Test, подменой Terminal через Layer, проверкой EvalError и прогоном на нескольких таргетах."
+source_hash: "5c837d732e725fc6"
+---
+
+import CourseChapter from "../../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="ru" course="lisp" chapter="10-testing" />
+
+Интерпретатор без тестов незаметно ломается при первой же правке областей
+видимости, парсера или макросов. В главе 9 *Write You a Scheme, Version 2.0*
+строится набор спецификаций на Hspec; во Flick есть встроенный модуль **`Test`**
+(`suite`, `test`, `expect`, `to`). Поскольку вычислитель общается с
+`Terminal.Terminal` через сервис, мы можем детерминированно тестировать `(read)`,
+`(load)`, ошибки, макросы, `BigInt` и рекурсию глубиной в 5000 шагов за
+миллисекунды, без запуска внешних процессов и мок-фреймворков.
+
+## Чистые тесты парсера (`test/Lishp/ParserTest.fl`)
+
+`Lishp.Parser` целиком чистый, поэтому его тестам не нужны слои и сервисы. Пара
+небольших помощников `shown` и `first` позволяет компактно проверить все крайние
+случаи: отрицательные числа и символ `-`, `λ`, цитирование, экранирование строк,
+комментарии, запятые, `Incomplete`, `Invalid` и `parse_one`:
+
+```flick
+# type ParseError = Incomplete | Invalid String
+# type Value = VNil
+# parse_all : String -> Result ParseError (List Value)
+# let parse_all _ = Ok []
+# show_value : Value -> String
+# let show_value _ = ""
+import Test exposing (expect, to)
+
+shown : Result ParseError (List Value) -> String
+let shown = fun
+  | Err Incomplete -> "incomplete"
+  | Err (Invalid _) -> "invalid"
+  | Ok values -> String.join "|" (List.map show_value values)
+
+suite "parser" {
+  test "numbers, booleans, nil and symbols" {
+    expect (shown (parse_all "42 -7 1.5 true false nil abc - -= \\n"))
+      |> to.equal "42|-7|1.5|true|false|nil|abc|-|-=|\\n"
+  }
+
+  test "an unfinished expression is incomplete" {
+    expect (shown (parse_all "(+ 1")) |> to.equal "incomplete"
+    expect (shown (parse_all "\"abc")) |> to.equal "incomplete"
+    expect (shown (parse_all "'")) |> to.equal "incomplete"
+  }
+
+  test "a closing parenthesis or a malformed number is invalid" {
+    expect (shown (parse_all ")")) |> to.equal "invalid"
+    expect (shown (parse_all "1abc")) |> to.equal "invalid"
+    expect (shown (parse_all "1.2.3")) |> to.equal "invalid"
+  }
+}
+```
+
+## Тесты вычислителя с 6-строчным слоем `fake_terminal`
+
+Как проверить `(read)` в `test/Lishp/EvalTest.fl`, не зависая на реальном
+`stdin`? Достаточно собрать слой `Layer none none {Terminal}`, где `read_line`
+всегда возвращает `"42"`, и подключить его рядом с `File.node` через
+`provide fake_terminal, File.node { ... }`:
+
+```flick
+# import File
+# import Host
+# import Layer
+# import Terminal exposing (Terminal)
+# import Test exposing (expect, to)
+# type error EvalError = EvalError String deriving Eq, Show
+# type Env = Env
+# type Value = VNil
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# env_new : Option Env ->{Alloc} Env
+# let env_new _ = Env
+# eval_text : Env -> String ->{...EvalServices; EvalError} Value
+# let eval_text _ _ = VNil
+# show_value : Value -> String
+# let show_value _ = ""
+fake_terminal : Layer none none {Terminal}
+let fake_terminal =
+  Layer.succeed Terminal {
+    columns = fun () -> 80
+    rows = fun () -> 24
+    read_line = fun () -> "42"
+    display = fun _ -> ()
+  }
+
+run : Env -> String ->EvalServices String
+let run env source =
+  try show_value (eval_text env source) with
+  | EvalError message -> "error: \{message}"
+
+suite "evaluator" {
+  test "operators, closures, and typed errors" {
+    let env = env_new None
+    provide fake_terminal, File.node {
+      expect (run env "(_+_ 1 2)") |> to.equal "3"
+      expect (run env "(_/_ 7 2)") |> to.equal "3.5"
+      expect (run env "(read)") |> to.equal "42"
+      expect (task { eval_text env "(_/_ 1 0)" })
+        |> to.fail_with (EvalError "division by zero")
+    }
+  }
+}
+```
+
+Обратите внимание на последнюю проверку:
+
+```flick
+# import Fail
+# import Test exposing (expect, to)
+# type error EvalError = EvalError String deriving Eq, Show
+# divide_zero : Unit ->{; EvalError} Int
+# let divide_zero () = Fail.fail (EvalError "division by zero")
+suite "typed failure assertion" {
+  test "to.fail_with matches exact EvalError payload" {
+    expect (task { divide_zero () })
+      |> to.fail_with (EvalError "division by zero")
+  }
+}
+```
+
+Обёртка `task { ... }` вместе с `to.fail_with` сверяет точное значение
+типизированной ошибки `EvalError`, поднятой интерпретатором.
+
+## Что обязан проверять набор тестов интерпретатора
+
+В `examples/lishp/test/` 21 тест прикрывает шесть зон, где ошибки чаще всего
+проскальзывают при рефакторинге:
+
+1. **Арифметика и деление:** точное и вещественное деление (`6/2 -> 3`,
+   `7/2 -> 3.5`), деление на ноль и `BigInt` за пределами 32- и 64-битных целых
+   (`(_+_ 2147483647 1)` -> `2147483648`).
+2. **Лексическая область, каррирование и вариадики:** `((add 1) 2)`, счётчики с
+   приватным кадром через `set!` и `(lambda (a . rest) rest)`.
+3. **Откат макросов при ошибке:** после `(def x 10)` и
+   `(def boom (macro (x) (raise x)))` вызов `(boom 99)` падает с `EvalError "99"`,
+   а переменная `x` остаётся равной `10`.
+4. **Отсутствие утечки родительских связываний:** вызов макроса `(idm 1)` внутри
+   лямбды не затеняет внешнюю переменную после завершения `scope`/`defer`.
+5. **Интеграция с `std.lsp`:** загрузка файла и работа `range`, `map`, `filter`,
+   `match`, `+=` и `-=`.
+6. **Глубокая хвостовая рекурсия:** `(sum-tail 5000 0)` возвращает `12502500`,
+   подтверждая работу цикла `Step` в постоянной памяти стека на любом таргете.
+
+## Один набор тестов на трёх целевых платформах
+
+Переключать целевую среду прогона тестов можно одним флагом:
+
+```sh
+flick test --target vm
+flick test --target go
+flick test --target js --runtime effect
+```
+
+На каждом бэкенде прогоняются те же `ParserTest`, `EvalTest` и `StdinTest`, и
+все три отчёта обязаны совпадать.
+
+Переходим к кульминации курса: в
+[Главе 11. Запуск в четырёх средах](../11-targets/) скомпилируем и запустим
+интерпретатор на Flick VM, Go, Node.js и прямо на странице браузера.

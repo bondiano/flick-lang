@@ -1,0 +1,200 @@
+---
+title: "11. Running across four targets"
+description: "Compile and run the exact same Lishp interpreter on the Flick VM (.fvm and standalone --exe), as a native Go binary, on Node.js (rt and effect), and live inside the browser via in-memory service layers."
+---
+
+import CourseChapter from "../../../../components/CourseChapter.astro";
+import LishpRepl from "../../../../components/LishpRepl.astro";
+
+<CourseChapter locale="en" course="lisp" chapter="11-targets" />
+
+Most interpreter tutorials end when the program runs on one machine with one
+runtime. In Flick, keeping our interpreter core (`Lishp.*`) decoupled behind
+service interfaces (`File.FileSystem`, `Terminal.Terminal`, `Host.Console`)
+unlocks something much stronger: **one codebase, four real deployment targets**.
+
+Let's create a small sample script `demo.lsp` in the project root so we can
+compare identical output across every environment:
+
+```lisp
+;; demo.lsp
+(defn fact-tail (n acc)
+  (if (<= n 1) acc (fact-tail (- n 1) (* n acc))))
+
+(defn factorial (n) (fact-tail n 1))
+
+(defn squares (n)
+  (map (fn (x) (* x x)) (range 1 (+ n 1))))
+
+(print (str "squares(5) = " (squares 5)))
+(print (str "25! = " (factorial 25)))
+```
+
+Every environment below runs this exact file — using arbitrary-precision
+`BigInt`, `std.lsp` macros (`defn`), tail recursion, and `(print ...)` — and
+must output:
+
+```text
+"squares(5) = (1 4 9 16 25)"
+"25! = 15511210043330985984000000"
+```
+
+## Target 1: The Flick VM (`--target vm`)
+
+Flick ships with a built-in Rust virtual machine that compiles your project into
+a portable `.fvm` bytecode image with zero external toolchains (no Go or Node
+required):
+
+```sh
+# Build the .fvm bytecode image
+flick build --target vm
+
+# Run expressions or scripts through the VM
+flick run --target vm dist/main.fvm -- run --eval '(range 1 6)'
+flick run --target vm dist/main.fvm -- run demo.lsp
+```
+
+The VM also exposes execution tiers and standalone packaging:
+
+- **`--native off`** forces the bytecode interpreter without native region JIT.
+- **`--vm-tier reference`** runs the reference-counted oracle tier for checking
+  exact semantic parity.
+- **`flick build --target vm --exe`** packages your `.fvm` image into a
+  **standalone executable** (Quickbin) you can hand to someone without `flick`
+  installed!
+
+## Target 2: Native Go binary (`--target go`)
+
+Want native binary startup speed and a full interactive terminal REPL? Because
+`flick.toml` grants `[tools] "flick/go" = ["go"]`, compiling Lishp to a native
+Go binary takes a single command:
+
+```sh
+flick build --target go --profile release
+./dist/flick-main run demo.lsp
+./dist/flick-main run --eval '(factorial 40)'
+./dist/flick-main repl
+```
+
+Remember `App.Stdin.fl` from Chapter 8? On `--target go`, our one-line
+`@native inline "... flickrt.TerminalNode ..." when go` specialization activates
+automatically, giving `./dist/flick-main repl` a smooth interactive line-by-line
+terminal prompt with `Ctrl+D` EOF detection and multiline continuation (`   ...> `).
+
+## Target 3: Node.js (`--target js`, `rt` and `effect`)
+
+Flick's JavaScript backend (`flick/js`) emits clean ESM JavaScript and supports
+two runtime modes independently of your Flick source:
+
+- **`runtime = "effect"`:** compiles through `@flick-lang/effect-ts`, which the
+  `cli` package requires on JavaScript (`App.Commands`).
+- **`runtime = "rt"`:** compiles against Flick's lightweight, zero-Effect
+  `@flick-lang/runtime` kernel — which is exactly how our `Lishp.*` core and
+  browser REPL widget compile in Target 4 below!
+
+Build and run the Node.js CLI with `--runtime effect`:
+
+```sh
+flick build --target js --runtime effect --profile release
+node dist/flick-main.js run demo.lsp
+```
+
+Notice you changed **zero lines of Flick code** between VM, Go, Node `rt`, and
+Node `effect`!
+
+## Target 4: The Browser (`js/browser` + in-memory `Layer`s)
+
+Now for the ultimate test of our architecture: **a web browser has no OS
+filesystem, no `/dev/stdin`, and no process stdout**. Yet we do not need to
+fork or rewrite a single line of `Lishp.Value`, `Lishp.Parser`, `Lishp.Parameters`,
+`Lishp.Operators`, or `Lishp.Eval`!
+
+Instead, our browser REPL widget (`docs/src/widgets/LishpRepl.fl`) writes three
+tiny in-memory `Layer` implementations:
+
+```flick
+# import EqHash
+# import Fail
+# import File
+# import HashMap
+# import Host
+# import Layer
+# import Ref
+# import Terminal
+type alias VirtualFile = { path : String; content : String }
+
+file_map : List VirtualFile -> HashMap.HashMap EqHash.Canonical String String
+let file_map files =
+  let mut table = HashMap.empty
+  for f <- files do table = HashMap.insert f.path f.content table
+  table
+
+memory_fs : List VirtualFile -> Layer none none {File.FileSystem}
+let memory_fs files =
+  let table = file_map files
+  Layer.succeed File.FileSystem {
+    open = fun path -> Fail.fail (File.OpenError "open unsupported: \{path}")
+    read_handle = fun _ -> Fail.fail (File.ReadError "read_handle unsupported")
+    read_file = fun path ->
+      match HashMap.get path table with
+      | Some content -> content
+      | None -> Fail.fail (File.ReadError "virtual file not found: \{path}")
+    write_file = fun path _ -> Fail.fail (File.WriteError "read-only fs: \{path}")
+  }
+
+capture_console : Ref (List String) -> Layer {State} none {Host.Console}
+let capture_console lines =
+  Layer.succeed Host.Console {
+    stdout_line = fun text -> Ref.update lines (++ [text])
+    stderr_line = fun text -> Ref.update lines (++ [text])
+    stdout_write = fun text -> Ref.update lines (++ [text])
+  }
+```
+
+Then submitting an expression simply runs the **exact same `eval_expr`** inside
+`provide memory_fs m.files, browser_terminal, capture_console out { ... }`!
+Every `(load "demo.lsp")` reads straight out of the virtual `HashMap`, and every
+`(print ...)` flows into the `out` `Ref` and renders in the REPL transcript!
+
+### Try it live right here
+
+Click **`(load "demo.lsp")`** or **`BigInt 30!`** below — or type a multiline
+expression (try entering `(defn cube (x)` on one line and `(* x x x))` on the
+next!) to watch `ParseError.Incomplete`, `File.FileSystem`, and `Host.Console`
+all work live inside your browser:
+
+<LishpRepl locale="en" id="lishp-repl-targets" showFiles={true} />
+
+## What about WebAssembly (`flick/wasm` vs `flick-vm-wasm`)?
+
+You might wonder: *"Can I also compile Lishp straight to WebAssembly?"* Flick
+offers two distinct WebAssembly paths, and knowing the difference saves hours:
+
+1. **Direct Wasm backend (`--target wasm`, `wasm/wasi` / `wasm/browser`):**
+   Currently designed for low-level, pure/local-storage components (like compiler
+   plugins and WIT libraries). As documented in the
+   [Backends reference](../../../reference/backends/#webassembly-build-outputs),
+   `flick/wasm` intentionally refuses `BigInt` arithmetic, float `Show`, and
+   full effect handlers at preflight (`FLICK-P012`). If you run
+   `flick check --target wasm` on Lishp, the compiler refuses cleanly up front
+   instead of producing broken Wasm. (To target `flick/wasm` directly, you would
+   build a pure `Int64`-only evaluator subset returning `Result` without `BigInt`
+   or effect handlers.)
+2. **Browser/Wasm VM (`flick-vm-wasm`):**
+   To run the **complete, unmodified Lishp `.fvm` image** (including `BigInt`,
+   `Ref`, `scope`/`defer`, and effects!) inside a sandboxed WebAssembly host with
+   bounded fuel and heap limits, load `dist/main.fvm` into `flick-vm-wasm`'s
+   `VmSession` — the exact same bytecode semantics as native `flick-vm`!
+
+## Comparing all four targets at a glance
+
+| Target | Command | Best for | Host layers used |
+| - | - | - | - |
+| **Flick VM** | `flick build --target vm` (`--exe`) | Fast dev loop, portable `.fvm`, sandboxed embedding (`flick-vm-wasm`) | `File.node`, `App.Stdin.live` |
+| **Go native** | `flick build --target go --profile release` | Standalone CLI binary, fast startup, interactive TTY REPL | `File.node`, native Go `TerminalNode` |
+| **Node.js** | `flick build --target js --runtime rt\|effect` | JS/TS interop, npm ecosystems, serverless functions | `File.node`, `App.Stdin.live` |
+| **Browser** | `Ui.Dom` + `@flick-lang/astro` / `js/browser` | Interactive web REPLs, live docs, zero-backend playgrounds | In-memory `FileSystem`, `Terminal`, `Console` |
+
+You have built a real language interpreter and deployed it across four targets.
+Wrap up and explore where to take Lishp next in
+[Chapter 12: Conclusion and next steps](../12-conclusion/).

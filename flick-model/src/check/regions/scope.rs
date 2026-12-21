@@ -56,7 +56,7 @@ impl Checker<'_> {
     /// closed ones too, whose cells stay in `μ`.
     pub(in crate::check) fn declare_region(&mut self, pi: Name, parent: Option<Name>) {
         self.regions.kinds.insert(Var::Named(pi.clone()));
-        self.regions.scopes.insert(pi, (0, parent));
+        self.regions.add_scope(pi, 0, parent);
     }
 
     fn scoped(
@@ -79,7 +79,7 @@ impl Checker<'_> {
         let region = Var::Named(s.clone());
         if !self.regions.scopes.contains_key(&s) {
             let parent = self.regions.nest.last().cloned();
-            self.regions.scopes.insert(s.clone(), (self.level, parent));
+            self.regions.add_scope(s.clone(), self.level, parent);
             self.regions.kinds.insert(region.clone());
         }
         self.regions.open.push(s.clone());

@@ -1,0 +1,370 @@
+---
+title: "05. Окружения, замыкания и хвостовые вызовы"
+description: "Строим цепочку лексических кадров на Ref и HashMap, разбираем списки параметров (a . rest), реализуем замыкания с каррированием и цикл хвостовых вызовов Step."
+source_hash: "d05545976659ff5a"
+---
+
+import CourseChapter from "../../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="ru" course="lisp" chapter="05-evaluation-and-closures" />
+
+Значения, парсер и типизированные ошибки готовы; пора перейти к сердцу
+интерпретатора: **лексическим окружениям, функциям и вычислению**.
+
+В *Write You a Scheme, Version 2.0* вычисление опирается на лексическую область
+видимости: функция помнит окружение, в котором её *определили*, а не окружение
+места вызова. Чтобы поддержать `def`, `set!`, рекурсивные функции, каррирование,
+вариативные параметры и сколь угодно глубокую хвостовую рекурсию, соберём три
+элемента:
+
+1. Цепочку изменяемых кадров окружения в `Lishp.Value`.
+2. Парсер списков параметров в `Lishp.Parameters`.
+3. Прямой вычислитель с циклом хвостовых шагов в `Lishp.Eval`.
+
+## Лексические кадры окружения (`Ref` + `HashMap`)
+
+Зачем `Env` хранит пару `Ref Frame` и ссылку на родителя `Option Env`, вместо
+одного плоского словаря `HashMap`?
+
+Посмотрите на фабрику счётчиков в Lishp:
+
+```lisp
+(def make-counter (lambda ()
+  (do
+    (def k 0)
+    (lambda () (do (set! k (_+_ k 1)) k)))))
+
+(def c1 (make-counter))
+(def c2 (make-counter))
+(c1) ; => 1
+(c1) ; => 2
+(c2) ; => 1
+```
+
+Каждый вызов `(make-counter)` выделяет **свежий кадр**, привязанный к внешнему
+окружению. Внутренняя лямбда захватывает ссылку на этот кадр. Поскольку словарь
+внутри кадра обёрнут в `Ref`, вызов `(set! k ...)` в `c1` меняет кадр `c1`, не
+задевая `c2` и глобальный кадр.
+
+Полный API окружений в `Lishp.Value`:
+
+```flick
+# import EqHash
+# import Fail
+# import HashMap
+# import Ref
+# type error EvalError = EvalError String
+# type Value = VNil
+type alias Frame = HashMap.HashMap EqHash.Canonical String Value
+
+type Env = Env { frame : Ref Frame; parent : Option Env }
+
+env_new : Option Env ->{Alloc} Env
+let env_new parent = Env { frame = Ref.make HashMap.empty; parent }
+
+env_define : Env -> String -> Value ->{State} Unit
+let env_define (Env e) name value = Ref.update e.frame (HashMap.insert name value)
+
+env_get_local : Env -> String ->{State} Option Value
+let env_get_local (Env e) name = HashMap.get name (Ref.get e.frame)
+
+env_get : Env -> String ->{State} Option Value
+let rec env_get (Env e) name =
+  match HashMap.get name (Ref.get e.frame) with
+  | Some value -> Some value
+  | None ->
+    match e.parent with
+    | Some parent -> env_get parent name
+    | None -> None
+
+env_contains : Env -> String ->{State} Bool
+let env_contains env name = Option.is_some (env_get env name)
+
+env_set : Env -> String -> Value ->{State; EvalError} Unit
+let rec env_set (Env e) name value =
+  if HashMap.has name (Ref.get e.frame) then
+    Ref.update e.frame (HashMap.insert name value)
+  else
+    match e.parent with
+    | Some parent -> env_set parent name value
+    | None -> Fail.fail (EvalError "cannot set undefined variable: \{name}")
+
+env_remove : Env -> String ->{State} Unit
+let env_remove (Env e) name = Ref.update e.frame (HashMap.remove name)
+```
+
+Разница между `def` и `set!` здесь наглядна:
+
+- **`env_define` (`def`)** всегда пишет в **текущий** кадр, создавая локальную
+  переменную (и при совпадении имени затеняя внешнюю).
+- **`env_set` (`set!`)** поднимается по цепочке `parent`, находит **ближайшее
+  существующее связывание** и обновляет его на месте, а если переменная нигде не
+  объявлена, поднимает `EvalError`.
+
+### Рекурсивные замыкания (`bind_closure`)
+
+С лексическими замыканиями есть одна тонкость: как работает рекурсивная функция?
+
+```lisp
+(def fact (lambda (n) (if (_=_ n 0) 1 (_*_ n (fact (_-_ n 1))))))
+```
+
+В момент вычисления `(lambda ...)` имени `fact` ещё нет в `env`: оно попадёт
+туда через мгновение при выполнении `def`. Так как замыкание захватило ссылку на
+`env` с изменяемым `Ref`, последующая вставка `fact` в `env` автоматически
+делает функцию видимой самой себе. На случай, если замыкание было создано в
+другом кадре, небольшой помощник `bind_closure` дублирует имя и в кадре самого
+замыкания:
+
+```flick
+# import EqHash
+# import HashMap
+# import Ref
+# type alias Frame = HashMap.HashMap EqHash.Canonical String Value
+# type Env = Env { frame : Ref Frame; parent : Option Env }
+# type alias Fn = { params : List String; rest : Option String; body : Value; env : Option Env }
+# type Value = VNil | VLambda Fn
+# env_define : Env -> String -> Value ->{State} Unit
+# let env_define (Env e) name value = Ref.update e.frame (HashMap.insert name value)
+bind_closure : String -> Value ->{State} Unit
+let bind_closure name = fun
+  | VLambda fn ->
+    match fn.env with
+    | Some closure_env -> env_define closure_env name (VLambda fn)
+    | None -> ()
+  | VNil -> ()
+```
+
+## Разбор списков параметров (`Lishp.Parameters`)
+
+И `lambda`, и `macro` принимают списки параметров двух видов:
+
+- Фиксированные параметры: `()`, `(x)`, `(a b c)`.
+- Вариативный хвост через точку: `(. args)`, `(first . rest)`, `(a b . rest)`.
+
+Всё остальное вроде `(a 123)`, `(a . b c)` или не-списка `42` должно сразу
+давать понятный `EvalError`. Вынесем эту логику в отдельный чистый 20-строчный
+модуль `src/Lishp/Parameters.fl`:
+
+```flick
+# type error EvalError = EvalError String
+# type Value = VNil | VSymbol String | VList (List Value)
+# show_value : Value -> String
+# let show_value _ = ""
+parse_params : List Value -> Result EvalError (List String, Option String)
+let rec parse_params = fun
+  | [] -> Ok ([], None)
+  | [VSymbol ".", VSymbol name] -> Ok ([], Some name)
+  | [VSymbol ".", ..._] -> Err (EvalError "a `.` must be followed by one symbol")
+  | [VSymbol name, ...rest] ->
+    let (params, variadic) = (parse_params rest)?
+    Ok ([name] ++ params, variadic)
+  | [value, ..._] -> Err (EvalError "a parameter must be a symbol, got: \{show_value value}")
+
+lambda_params : Value -> Result EvalError (List String, Option String)
+let lambda_params = fun
+  | VNil -> Ok ([], None)
+  | VList values -> parse_params values
+  | other -> Err (EvalError "expected a list of arguments, got: \{show_value other}")
+```
+
+## Оптимизация хвостовых вызовов через `Step = Done | Next`
+
+Наивный рекурсивный обход AST переполнит стек хоста на первом же рекурсивном
+цикле:
+
+```lisp
+(def sum-tail (lambda (n acc)
+  (if (_=_ n 0)
+    acc
+    (sum-tail (_-_ n 1) (_+_ acc n)))))
+
+(sum-tail 5000 0)
+```
+
+В Scheme и Lishp хвостовая рекурсия обязана работать в константной памяти стека,
+потому что циклы в языке пишутся рекурсивно. Однако JavaScript, Go и многие
+виртуальные машины не гарантируют сквозную оптимизацию хвостовых вызовов между
+разными функциями.
+
+Решение элегантное: вместо прямого рекурсивного вызова `eval_expr` в хвостовых
+позициях введём тип шага `Step`:
+
+```flick
+# type Env = Env
+# type Value = VNil
+type Step = Done Value | Next Env Value
+```
+
+Каждое правило вычисления возвращает `Step`:
+
+- Готовые значения (`VInt`, `VNil`, `quote`, `def`, `set!`, бинарные операторы)
+  возвращают `Done value`.
+- **Хвостовые позиции** (выбранная ветка `if`, последняя форма `do`, аргумент
+  `eval`, тело вызываемой функции, результат раскрытия макроса и последняя форма
+  `load`) возвращают `Next next_env next_value`.
+
+После этого `eval_expr` крутит обычный локальный цикл, пока `step_expr` не
+вернёт `Done out`:
+
+```flick
+# import File
+# import Host
+# import Terminal
+# type error EvalError = EvalError String
+# type Env = Env
+# type Value = VNil
+# type Step = Done Value | Next Env Value
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# type alias EvalEffects = {...EvalServices; EvalError}
+# type alias EvalFn = Env -> Value ->EvalEffects Value
+# step_expr : EvalFn -> Env -> Value ->EvalEffects Step
+# let step_expr _ _ v = Done v
+eval_expr : Env -> Value ->EvalEffects Value
+let rec eval_expr start_env start_value =
+  let mut env = start_env
+  let mut value = start_value
+  let mut result = VNil
+  loop {
+    match step_expr eval_expr env value with
+    | Done out ->
+      result = out
+      break
+    | Next next_env next_value ->
+      env = next_env
+      value = next_value
+  }
+  result
+```
+
+Этот приём даёт сразу два плюса:
+
+1. **Константный стек для хвостовых вызовов** на всех целевых платформах (Flick
+   VM, Go, Node.js, браузер): `(sum-tail 5000 0)` выполняется в одном кадре
+   стека Flick.
+2. **Никакого гигантского взаимного блока `rec { ... }`:** передача `eval_expr`
+   в помощники параметром `eval : EvalFn` оставляет каждую вспомогательную
+   функцию обычным объявлением верхнего уровня.
+
+## Вызов функций и автоматическое каррирование (`bind_call`)
+
+При вызове замыкания `VLambda fn` с вычисленными аргументами `values`:
+
+1. `eval_call_args` отклоняет лишние аргументы, если `fn.rest` равен `None`.
+2. Выделяется новый дочерний кадр `env_new (Some closure_env)`, родителем
+   которого становится **захваченное** лексическое окружение `closure_env`, а не
+   окружение вызывающей стороны `env`.
+3. `bind_call` привязывает аргументы слева направо. Если передано меньше
+   обязательных аргументов (`given < fixed`), вызов не падает, а возвращает
+   **частично применённое замыкание** с новым кадром и оставшимися параметрами
+   (`List.drop given fn.params`). Иначе привязывается необязательный хвост
+   `rest` через `list_value (List.drop fixed values)`, и шаг переходит в
+   `Next frame fn.body`:
+
+```flick
+# type Env = Env
+# type Value = VNil | VList (List Value) | VLambda Fn
+# type alias Fn = { params : List String; rest : Option String; body : Value; env : Option Env }
+# type Step = Done Value | Next Env Value
+# list_value : List Value -> Value
+# let list_value = fun
+#   | [] -> VNil
+#   | xs -> VList xs
+# env_define : Env -> String -> Value ->{State} Unit
+# let env_define _ _ _ = ()
+bind_params : Env -> List String -> List Value ->{State} Unit
+let bind_params env params values =
+  let mut ps = params
+  let mut vs = values
+  loop {
+    match (ps, vs) with
+    | ([param, ...more_p], [value, ...more_v]) ->
+      env_define env param value
+      ps = more_p
+      vs = more_v
+    | _ -> break
+  }
+
+bind_call : Env -> Fn -> List Value ->{State} Step
+let bind_call frame fn values =
+  let fixed = List.length fn.params
+  let given = List.length values
+  bind_params frame fn.params values
+  if given < fixed then
+    Done (VLambda { ...fn; params = List.drop given fn.params; env = Some frame })
+  else
+    match fn.rest with
+    | Some rest -> env_define frame rest (list_value (List.drop fixed values))
+    | None -> ()
+    Next frame fn.body
+```
+
+Помните каррированное `((add 3) 4)` из игрушечного вычислителя главы 2? Теперь
+оно работает для любой пользовательской `lambda` в Lishp:
+
+```lisp
+(def add (lambda (a b) (_+_ a b)))
+(def add10 (add 10))
+(add10 32) ; => 42
+```
+
+## Управляющие формы: `if`, `do`, `quote` и `eval`
+
+С типом `Step` базовые особые формы записываются коротко и бережно к стеку:
+
+- **`if`**: вычисляет `cond`; если условие истинно, возвращает
+  `Next env then_form`, иначе `Next env else_form` (или `Done VNil` для
+  двухаргументного `(if cond then)`).
+- **`do`**: вычисляет все формы кроме последней ради побочных эффектов, а
+  последнюю отдаёт как `Next env last`, сохраняя хвостовую позицию.
+- **`quote`**: возвращает свой аргумент без вычисления (`Done value`).
+- **`eval`**: вычисляет аргумент, получая `Value`-код, и передаёт его дальше в
+  `Next env form` для вычисления в текущем `env`.
+
+```flick
+# import Fail
+# import File
+# import Host
+# import Terminal
+# type error EvalError = EvalError String
+# type Env = Env
+# type Value = VNil
+# type Step = Done Value | Next Env Value
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# type alias EvalEffects = {...EvalServices; EvalError}
+# type alias EvalFn = Env -> Value ->EvalEffects Value
+# fail : String ->{; EvalError} a
+# let fail m = Fail.fail (EvalError m)
+# truthy : Value -> Bool
+# let truthy _ = false
+special_if : EvalFn -> Env -> List Value ->EvalEffects Step
+let special_if eval env = fun
+  | [cond, then_form] -> if truthy (eval env cond) then Next env then_form else Done VNil
+  | [cond, then_form, else_form] ->
+    if truthy (eval env cond) then Next env then_form else Next env else_form
+  | _ -> fail "if expects a condition, a then and an else"
+
+step_do : EvalFn -> Env -> List Value ->EvalEffects Step
+let step_do eval env forms =
+  let mut pending = None
+  for form <- forms do
+    match pending with
+    | Some prev -> ignore (eval env prev)
+    | None -> ()
+    pending = Some form
+  match pending with
+  | Some last -> Next env last
+  | None -> Done VNil
+```
+
+## Практика
+
+Соберите обе основы этой главы в браузерных упражнениях:
+
+1. **[Упражнение 6: Разбор вариативных списков параметров](../lisp-eval-01/)**:
+   реализуйте `parse_params` для `(a b)` и `(a . rest)`.
+2. **[Упражнение 7: Лексические кадры окружения](../lisp-eval-02/)**: напишите
+   обход цепочки кадров `Ref` + `HashMap` в `env_set`.
+
+После обоих упражнений переходите к
+[Главе 6. Примитивы, операторы и макросы](../06-primitives-and-macros/).

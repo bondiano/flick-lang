@@ -1,0 +1,30 @@
+export = "safe_div"
+argument_types = ["number", "number"]
+return_type = "string"
+output = "5 | error: division by zero"
+starter_error = "FLICK-E001"
+title = "Typed EvalError and try ... with"
+title_ru = "Типизированная ошибка EvalError и try ... with"
+task = "Update `div_eval` to declare `{; EvalError}`, and handle `EvalError` inside `safe_div` with `try ... with` so `safe_div` itself stays pure and returns `\"error: ...\"` on zero division."
+task_ru = "Добавьте `{; EvalError}` в сигнатуру `div_eval` и перехватите `EvalError` внутри `safe_div` через `try ... with`, чтобы `safe_div` осталась чистой и возвращала `\"error: ...\"` при делении на ноль."
+question = "Why does the evaluator use Flick's typed `EvalError` effect instead of threading `Result` through every recursive call?"
+question_ru = "Зачем вычислителю типизированная ошибка `EvalError` вместо ручной протяжки `Result` через каждый рекурсивный вызов?"
+choices = [
+  "Because `EvalError` composes directly with host services in one effect row and discharges cleanly at `try ... with` boundaries",
+  "Because Flick does not support `Result` or `?`",
+  "Because `EvalError` silently ignores failures at runtime"
+]
+choices_ru = [
+  "Потому что `EvalError` свободно комбинируется с сервисами в одной строке эффектов и явно снимается через `try ... with`",
+  "Потому что во Flick нет типа `Result` и оператора `?`",
+  "Потому что `EvalError` молча подавляет ошибки во время выполнения"
+]
+answer = 0
+hints = [
+  "Change `div_eval`'s signature to `Int -> Int ->{; EvalError} Int`.",
+  "Wrap `show (div_eval a b)` in `try ... with | EvalError message -> \"error: \\{message}\"` inside `safe_div`."
+]
+hints_ru = [
+  "Измените сигнатуру `div_eval` на `Int -> Int ->{; EvalError} Int`.",
+  "Оберните `show (div_eval a b)` в `try ... with | EvalError message -> \"error: \\{message}\"` внутри `safe_div`."
+]

@@ -1,0 +1,169 @@
+---
+title: "10. Testing with fake layers"
+description: "Write deterministic unit and integration suites for Lishp using Flick's built-in Test module, fake Terminal layers, typed-error assertions, and cross-target test runs."
+---
+
+import CourseChapter from "../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="en" course="lisp" chapter="10-testing" />
+
+An interpreter without tests silently breaks the moment you refactor scoping,
+parsing, or macro hygiene. Chapter 9 of *Write You a Scheme, Version 2.0*
+builds an Hspec test suite around the Scheme interpreter; in Flick we have the
+built-in **`Test`** module (`suite`, `test`, `expect`, `to`) — and because our
+evaluator talks to `Terminal.Terminal` through a service layer, we can test
+`(read)`, `(load)`, errors, macros, `BigInt`, and 5,000-step tail recursion
+deterministically in milliseconds without spawning subprocesses or monkey-patching!
+
+## Pure parser tests (`test/Lishp/ParserTest.fl`)
+
+Because `Lishp.Parser` is 100% pure, testing it takes zero layers or setup. We
+write two tiny formatting helpers (`shown` and `first`) and cover every corner
+case — negative integers vs `-`, `λ`, quote desugaring, string escapes,
+comments/commas, `Incomplete` vs `Invalid`, and `parse_one`:
+
+```flick
+# type ParseError = Incomplete | Invalid String
+# type Value = VNil
+# parse_all : String -> Result ParseError (List Value)
+# let parse_all _ = Ok []
+# show_value : Value -> String
+# let show_value _ = ""
+import Test exposing (expect, to)
+
+shown : Result ParseError (List Value) -> String
+let shown = fun
+  | Err Incomplete -> "incomplete"
+  | Err (Invalid _) -> "invalid"
+  | Ok values -> String.join "|" (List.map show_value values)
+
+suite "parser" {
+  test "numbers, booleans, nil and symbols" {
+    expect (shown (parse_all "42 -7 1.5 true false nil abc - -= \\n"))
+      |> to.equal "42|-7|1.5|true|false|nil|abc|-|-=|\\n"
+  }
+
+  test "an unfinished expression is incomplete" {
+    expect (shown (parse_all "(+ 1")) |> to.equal "incomplete"
+    expect (shown (parse_all "\"abc")) |> to.equal "incomplete"
+    expect (shown (parse_all "'")) |> to.equal "incomplete"
+  }
+
+  test "a closing parenthesis or a malformed number is invalid" {
+    expect (shown (parse_all ")")) |> to.equal "invalid"
+    expect (shown (parse_all "1abc")) |> to.equal "invalid"
+    expect (shown (parse_all "1.2.3")) |> to.equal "invalid"
+  }
+}
+```
+
+## Testing the evaluator with a 6-line `fake_terminal` layer
+
+Now look at `test/Lishp/EvalTest.fl`. How do we test `(read)` inside Lishp
+without blocking on real stdin? We construct a `Layer none none {Terminal}`
+whose `read_line` always returns `"42"`, and install it alongside `File.node`
+using `provide fake_terminal, File.node { ... }`:
+
+```flick
+# import File
+# import Host
+# import Layer
+# import Terminal exposing (Terminal)
+# import Test exposing (expect, to)
+# type error EvalError = EvalError String deriving Eq, Show
+# type Env = Env
+# type Value = VNil
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# env_new : Option Env ->{Alloc} Env
+# let env_new _ = Env
+# eval_text : Env -> String ->{...EvalServices; EvalError} Value
+# let eval_text _ _ = VNil
+# show_value : Value -> String
+# let show_value _ = ""
+fake_terminal : Layer none none {Terminal}
+let fake_terminal =
+  Layer.succeed Terminal {
+    columns = fun () -> 80
+    rows = fun () -> 24
+    read_line = fun () -> "42"
+    display = fun _ -> ()
+  }
+
+run : Env -> String ->EvalServices String
+let run env source =
+  try show_value (eval_text env source) with
+  | EvalError message -> "error: \{message}"
+
+suite "evaluator" {
+  test "operators, closures, and typed errors" {
+    let env = env_new None
+    provide fake_terminal, File.node {
+      expect (run env "(_+_ 1 2)") |> to.equal "3"
+      expect (run env "(_/_ 7 2)") |> to.equal "3.5"
+      expect (run env "(read)") |> to.equal "42"
+      expect (task { eval_text env "(_/_ 1 0)" })
+        |> to.fail_with (EvalError "division by zero")
+    }
+  }
+}
+```
+
+Look closely at that last assertion:
+
+```flick
+# import Fail
+# import Test exposing (expect, to)
+# type error EvalError = EvalError String deriving Eq, Show
+# divide_zero : Unit ->{; EvalError} Int
+# let divide_zero () = Fail.fail (EvalError "division by zero")
+suite "typed failure assertion" {
+  test "to.fail_with matches exact EvalError payload" {
+    expect (task { divide_zero () })
+      |> to.fail_with (EvalError "division by zero")
+  }
+}
+```
+
+Wrapping an effectful expression in `task { ... }` lets Flick's `to.fail_with`
+matcher verify the *exact* `EvalError` value raised by the interpreter!
+
+## What every interpreter test suite should guard
+
+In `examples/lishp/test/`, our 21 tests cover six critical invariants that tend
+to break silently during refactors:
+
+1. **Arithmetic & division edge cases:** integer vs float division (`6/2 -> 3`,
+   `7/2 -> 3.5`), zero division, and arbitrary-precision `BigInt` past 32-bit
+   and 64-bit bounds (`(_+_ 2147483647 1)` -> `2147483648`).
+2. **Lexical scope, currying, and variadic tails:** `((add 1) 2)`, counter
+   closures capturing private frames via `set!`, and `(lambda (a . rest) rest)`.
+3. **Macro hygiene on failure:** defining `(def x 10)` and running a macro
+   `(def boom (macro (x) (raise x)))` — verifying that `(boom 99)` fails with
+   `EvalError "99"` **and** `x` is still `10` afterwards!
+4. **No parent-frame leakage during macro restore:** calling a macro `(idm 1)`
+   inside a lambda does not accidentally shadow an outer `x` with a local
+   binding when `scope`/`defer` cleans up.
+5. **Standard library integration:** loading `std.lsp` and running `range`,
+   `map`, `filter`, destructuring `match`, `+=`, and `-=`.
+6. **Deep tail recursion:** evaluating `(sum-tail 5000 0)` and asserting
+   `12502500` — proving our `Step` loop runs in constant stack space across
+   every target.
+
+## Running the exact same test suite on three targets
+
+Because Flick separates your program from its backend, you can verify all 21
+tests across the Flick VM, Go, and Node.js with one flag change:
+
+```sh
+flick test --target vm
+flick test --target go
+flick test --target js --runtime effect
+```
+
+Every backend runs the exact same `ParserTest`, `EvalTest`, and `StdinTest`
+assertions and must agree 100%.
+
+Now comes the finale of our engineering journey: let's compile, bundle, and run
+Lishp across **four completely different environments** — including live in your
+browser right on the next page — in
+[Chapter 11: Running across four targets](../11-targets/).

@@ -1,0 +1,29 @@
+export = "parse_pretty"
+argument_types = ["string"]
+return_type = "string"
+output = "(quote x) | (1 (2 3)) | incomplete | invalid"
+title = "Parse lists and quote sugar"
+title_ru = "Разбор списков и сокращения цитаты"
+task = "Finish the `'` (quote) branch of `parse_expr` so `'x` parses as `(quote x)` and propagates `Incomplete` if nothing follows the quote."
+task_ru = "Допишите ветку `'` в `parse_expr`, чтобы `'x` разбиралось как `(quote x)` и возвращало `Incomplete`, если после кавычки нет выражения."
+question = "Why does `ParseError` distinguish `Incomplete` from `Invalid String`?"
+question_ru = "Зачем в `ParseError` различать `Incomplete` и `Invalid String`?"
+choices = [
+  "So the REPL keeps reading more lines on `Incomplete`, but reports an error immediately on `Invalid`",
+  "Because Flick's `Result` type requires at least two constructors",
+  "So the parser can skip mismatched closing parentheses"
+]
+choices_ru = [
+  "Чтобы REPL дочитывал следующие строки при `Incomplete`, но сразу печатал ошибку при `Invalid`",
+  "Потому что тип `Result` во Flick требует не меньше двух конструкторов",
+  "Чтобы парсер пропускал лишние закрывающие скобки"
+]
+answer = 0
+hints = [
+  "Call `parse_expr src (pos + 1)` with `?` to unwrap `Ok (value, next_pos)` or propagate `Err`.",
+  "Return `Ok (VList [VSymbol \"quote\", value], next_pos)`."
+]
+hints_ru = [
+  "Вызовите `(parse_expr src (pos + 1))?`, чтобы получить `(value, next_pos)` или пробросить `Err`.",
+  "Верните `Ok (VList [VSymbol \"quote\", value], next_pos)`."
+]

@@ -1,0 +1,53 @@
+module Main exposing (main, classify_token)
+
+import BigInt
+import Host
+import Platform
+
+char_at : String -> Int -> String
+let char_at src pos = if pos >= String.length src then "" else String.slice pos (pos + 1) src
+
+is_digit : String -> Bool
+let is_digit ch = ch >= "0" && ch <= "9"
+
+all_digits : String -> Int -> Bool
+let all_digits word start =
+  let len = String.length word
+  if start >= len then
+    false
+  else
+    let mut i = start
+    let mut ok = true
+    loop {
+      if i >= len then break
+      if not (is_digit (char_at word i)) then
+        ok = false
+        break
+      i = i + 1
+    }
+    ok
+
+integer_literal : String -> Bool
+let integer_literal word =
+  let start = if char_at word 0 == "-" then 1 else 0
+  all_digits word start
+
+classify_token : String -> String
+let classify_token word =
+  match word with
+  | "nil" | "true" | "false" -> "kw:\{word}"
+  | "lambda" | "λ" -> "kw:lambda"
+  | _ ->
+    if integer_literal word then
+      match BigInt.parse word with
+      | Some n -> "int:\{BigInt.to_string n}"
+      | None -> "invalid"
+    else if is_digit (char_at word 0) then
+      "invalid"
+    else
+      "sym:\{word}"
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let tokens = ["42", "-7", "-", "λ", "1abc"]
+  Platform.stdout_line (String.join " | " (List.map classify_token tokens))

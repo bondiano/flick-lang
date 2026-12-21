@@ -1,0 +1,44 @@
+module Main exposing (main, run_scopes)
+
+import EqHash
+import HashMap
+import Host
+import Platform
+import Ref
+
+type alias Frame = HashMap.HashMap EqHash.Canonical String Int
+
+type Env = Env { frame : Ref Frame; parent : Option Env }
+
+env_new : Option Env ->{Alloc} Env
+let env_new parent = Env { frame = Ref.make HashMap.empty; parent }
+
+env_define : Env -> String -> Int ->{State} Unit
+let env_define (Env e) name value = Ref.update e.frame (HashMap.insert name value)
+
+env_get : Env -> String ->{State} Option Int
+let rec env_get (Env e) name =
+  match HashMap.get name (Ref.get e.frame) with
+  | Some value -> Some value
+  | None ->
+    match e.parent with
+    | Some parent -> env_get parent name
+    | None -> None
+
+env_set : Env -> String -> Int ->{State} Bool
+let env_set (Env e) name value =
+  Ref.update e.frame (HashMap.insert name value)
+  true
+
+run_scopes : Int ->{State} Int
+let run_scopes delta =
+  let outer = env_new None
+  env_define outer "total" 10
+  let inner = env_new (Some outer)
+  env_define inner "local" 5
+  let cur = Option.with_default 0 (env_get inner "total")
+  ignore (env_set inner "total" (cur + delta))
+  Option.with_default 0 (env_get outer "total")
+
+main : Unit ->{State, Host.Console} Unit
+let main () = Platform.stdout_line (show (run_scopes 15))

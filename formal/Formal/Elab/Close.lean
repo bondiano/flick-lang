@@ -157,6 +157,7 @@ theorem T6a_close (hP : P.ConstsClosed) (hC : P.CtorsClosed) {Γ D e τ φ e'}
   | caseKDead _ hK hT hlen _ hC' _ ihe ihr =>
     intro _ _ θ _ hD hρ hg
     exact X.caseKDead (σ := θ) (ihe hD hρ hg) hK hT hlen hC' (ihr hD hρ hg)
+  | lease _ _ _ ih => intro _ _ _ _ hD hρ hg; exact ih hD hρ hg
   | app _ _ hψ ih₁ ih₂ =>
     intro _ _ θ _ hD hρ hg
     exact X.app (ih₁ hD hρ hg) (ih₂ hD hρ hg) (Stage.subst_keeps_or θ hψ)

@@ -1,0 +1,307 @@
+---
+title: "06. Primitives, operators, and macros"
+description: "Implement BigInt and Float operators, list primitives, and Lisp macros with guaranteed binding restoration using Flick's structured scope and defer."
+---
+
+import CourseChapter from "../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="en" course="lisp" chapter="06-primitives-and-macros" />
+
+An evaluator with `lambda`, `if`, and `def` is already Turing-complete in theory
+(Church numerals!), yet useless in practice until it can add numbers, build
+lists, inspect types, and transform syntax. In this chapter we implement:
+
+1. Primitive binary operators and predicates (`src/Lishp/Operators.fl`).
+2. List and reflection primitives (`car`, `cdr`, `cons`, `typeof`, `symbol`,
+   `raise`).
+3. **Macros** — and how Flick's `scope`/`defer` solves a classic macro-expansion
+   bug cleanly and safely.
+
+## Primitive operators (`Lishp.Operators`)
+
+In *Write You a Scheme, Version 2.0*, primitive functions like `+`, `-`, `*`, and
+`<` are wrapped into the initial global environment (`basicEnv`). In Lishp we
+keep the primitive layer even leaner: six binary operators (`_+_`, `_-_`, `_*_`,
+`_/_`, `_%_`, `_++_`) and three binary predicates (`_=_`, `_<_`, `_>_`), all
+represented directly as `VOp` and `VPred` values. In Chapter 9, `std.lsp` wraps
+them into variadic `+`, `-`, `*`, `<`, `>`, `=`, and `str` using `foldl`.
+
+### Exact integer division vs floating-point fallback
+
+Look carefully at how `_/_` handles `BigInt` operands:
+
+- `(_/_ 6 2)` divides evenly (`6n % 2n == 0n`) and returns exact `VInt 3n`.
+- `(_/_ 7 2)` has a remainder and promotes to `VFloat 3.5`.
+- Dividing by `0n` or `0.0` always returns `Err (EvalError "division by zero")`.
+
+```flick
+# import BigInt
+# type error EvalError = EvalError String
+# type Op = OAdd | OSub | OMul | ODiv | OMod | OConcat
+# type Value = VInt BigInt | VFloat Float | VString String
+# op_name : Op -> String
+# let op_name _ = "_/_"
+# type_name : Value -> String
+# let type_name _ = "value"
+# repr : Value -> String
+# let repr _ = ""
+op_error : Op -> Value -> Value -> Result EvalError Value
+let op_error op left right =
+  Err
+    (EvalError
+      "invalid binary operator \{op_name op}: cannot apply to types (\{type_name left}, \{type_name right}) for values (\{repr left}, \{repr right})")
+
+divide_floats : Float -> Float -> Result EvalError Value
+let divide_floats x y = if y == 0.0 then Err (EvalError "division by zero") else Ok (VFloat (x / y))
+
+divide_values : Value -> Value -> Result EvalError Value
+let divide_values left right =
+  match (left, right) with
+  | (VInt x, VInt y) ->
+    if y == 0n then
+      Err (EvalError "division by zero")
+    else if x % y == 0n then
+      Ok (VInt (x / y))
+    else
+      Ok (VFloat (BigInt.to_number x / BigInt.to_number y))
+  | (VFloat x, VFloat y) -> divide_floats x y
+  | (VInt x, VFloat y) -> divide_floats (BigInt.to_number x) y
+  | (VFloat x, VInt y) -> divide_floats x (BigInt.to_number y)
+  | _ -> op_error ODiv left right
+```
+
+The remaining arithmetic operators (`OAdd`, `OSub`, `OMul`) accept matching
+`(VInt, VInt)` or `(VFloat, VFloat)` pairs, `OMod` accepts `(VInt, VInt)` with
+a zero check, and `OConcat` (`_++_`) concatenates `repr left` and `repr right`
+for *any* two values — letting `"count: "` combine directly with `42` into
+`"count: 42"`.
+
+For predicates (`apply_pred`):
+
+- `PEq` (`_=_`) delegates to `eq_value left right` for structural equality across
+  atoms and nested lists.
+- `PLt` (`_<_`) and `PGt` (`_>_`) compare matching `(VInt, VInt)` or
+  `(VFloat, VFloat)` pairs and fail with a descriptive type error otherwise.
+
+## List and reflection primitives
+
+Lists in Lisp are manipulated through three classic primitives — `cons`, `car`,
+and `cdr` — plus `typeof`, `symbol`, and `raise`:
+
+```flick
+# import Fail
+# type error EvalError = EvalError String
+# type Value = VNil | VString String | VSymbol String | VList (List Value)
+# fail : String ->{; EvalError} a
+# let fail msg = Fail.fail (EvalError msg)
+# list_value : List Value -> Value
+# let list_value = fun
+#   | [] -> VNil
+#   | items -> VList items
+# show_value : Value -> String
+# let show_value _ = ""
+car_value : Value ->{; EvalError} Value
+let car_value = fun
+  | VNil -> fail "cannot get car of nil"
+  | VList [head, ..._] -> head
+  | other -> other
+
+cdr_value : Value ->{; EvalError} Value
+let cdr_value = fun
+  | VNil -> fail "cannot get cdr of nil"
+  | VList [_, ...rest] -> list_value rest
+  | VList [] | VString _ | VSymbol _ -> VNil
+
+cons_values : Value -> Value ->{; EvalError} Value
+let cons_values head = fun
+  | VNil -> VList [head]
+  | VList items -> VList ([head] ++ items)
+  | other -> fail "expected list, got: \{show_value other}"
+
+symbol_value : Value ->{; EvalError} Value
+let symbol_value = fun
+  | VString text -> VSymbol text
+  | VNil | VSymbol _ | VList _ -> fail "symbol expects a string"
+```
+
+Notice how `cdr_value` passes `rest` through `list_value` so `(cdr '(1))`
+normalizes straight to `VNil`, preserving our Chapter 2 invariant! And `(raise expr)`
+simply evaluates `expr` and calls `fail (show_value val)`, allowing user Lisp
+code — including `std.lsp` — to signal `EvalError` cleanly.
+
+## Macros: programs that write programs
+
+Why does Lisp need macros when it already has functions? Try writing `unless`
+as an ordinary function:
+
+```lisp
+(def unless-fn (lambda (cond a b) (if cond b a)))
+(unless-fn true (raise "boom!") 42)
+```
+
+Because regular calls evaluate all arguments *before* entering the function body,
+`(raise "boom!")` fires even when `cond` is `true`! A **macro** solves this by
+working in two phases:
+
+1. **Expansion phase:** the evaluator intercepts `(unless true (raise "boom!") 42)`
+   *without* evaluating its arguments, binds `cond = true`, `a = (raise "boom!")`,
+   and `b = 42` as raw syntax values, and evaluates the macro's body to produce
+   a *new AST form* — here `(if true 42 (raise "boom!"))` or directly `42`.
+2. **Evaluation phase:** `step_expr` returns `Next env expanded`, evaluating the
+   generated form right in the caller's environment (and in tail position!).
+
+Look at how `step_expr` checks for a macro *before* evaluating arguments:
+
+```flick
+# type Env = Env
+# type alias Fn = { params : List String }
+# type Value = VNil | VSymbol String | VList (List Value) | VMacro Fn
+# type Step = Done Value | Next Env Value
+# env_get : Env -> String ->{State} Option Value
+# let env_get _ _ = None
+macro_lookup : Env -> Value ->{State} Option Fn
+let macro_lookup env = fun
+  | VSymbol name ->
+    match env_get env name with
+    | Some (VMacro macro) -> Some macro
+    | _ -> None
+  | VNil | VList _ | VMacro _ -> None
+```
+
+### Safe binding restoration with `scope` and `defer`
+
+Why do Lishp macros expand directly inside the caller's `env` rather than a
+fresh child frame? Because macros like `(defn foo (x) ...)` and `(match (a b) xs)`
+need `(def ...)` inside their expansion to define bindings in the **caller's**
+frame!
+
+That creates a subtle hazard: suppose the caller already has `(def x 10)`, and
+calls a macro `(macro (x) ...)` whose parameter happens to be named `x`. If we
+overwrite `x` in `env` during expansion:
+
+- After expansion succeeds, `x` must be restored to `10` (or removed if `x` did
+  not exist locally before).
+- **Even if expansion fails** with `EvalError` (for instance `(def boom (macro (x) (raise x)))`),
+  `x` must *still* be restored to `10`!
+
+In Flick, structured resource cleanup with **`scope` and `defer`** makes that
+guarantee impossible to break:
+
+```flick
+# import Fail
+# import File
+# import Host
+# import Terminal
+# type error EvalError = EvalError String
+# type Env = Env
+# type Value = VNil | VList (List Value)
+# type alias Fn = { params : List String; rest : Option String; body : Value; env : Option Env }
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# type alias EvalEffects = {...EvalServices; EvalError}
+# type alias EvalFn = Env -> Value ->EvalEffects Value
+# fail : String ->{; EvalError} a
+# let fail m = Fail.fail (EvalError m)
+# list_value : List Value -> Value
+# let list_value = fun
+#   | [] -> VNil
+#   | xs -> VList xs
+# env_get_local : Env -> String ->{State} Option Value
+# let env_get_local _ _ = None
+# env_define : Env -> String -> Value ->{State} Unit
+# let env_define _ _ _ = ()
+# env_remove : Env -> String ->{State} Unit
+# let env_remove _ _ = ()
+# bind_params : Env -> List String -> List Value ->{State} Unit
+# let bind_params _ _ _ = ()
+macro_param_names : Fn -> List String
+let macro_param_names fn =
+  match fn.rest with
+  | Some rest -> fn.params ++ [rest]
+  | None -> fn.params
+
+save_local_bindings : Env -> List String ->{State} List (String, Option Value)
+let save_local_bindings env names =
+  let mut saved = []
+  for name <- names do saved = [(name, env_get_local env name)] ++ saved
+  saved
+
+restore_local_bindings : Env -> List (String, Option Value) ->{State} Unit
+let restore_local_bindings env saved =
+  for (name, previous) <- saved do
+    match previous with
+    | Some value -> env_define env name value
+    | None -> env_remove env name
+
+expand_call : EvalFn -> Env -> Fn -> List Value ->EvalEffects Value
+let expand_call eval env fn args =
+  let fixed = List.length fn.params
+  let given = List.length args
+  if given < fixed || (Option.is_none fn.rest && given != fixed) then
+    fail "wrong number of arguments for macro: expected \{show fixed}, got \{show given}"
+  scope {
+    let saved = save_local_bindings env (macro_param_names fn)
+    defer { restore_local_bindings env saved }
+    bind_params env fn.params args
+    match fn.rest with
+    | Some rest -> env_define env rest (list_value (List.drop fixed args))
+    | None -> ()
+    eval env fn.body
+  }
+```
+
+Trace what happens on `(def x 10) (def boom (macro (x) (raise x))) (boom 99)`:
+
+1. `save_local_bindings` snapshots `[("x", Some (VInt 10n))]` using
+   `env_get_local` (so outer parent frames are never copied down into the local
+   frame!).
+2. `defer { restore_local_bindings env saved }` registers the unwind action on
+   the lexical `scope`.
+3. `bind_params` sets local `x` to `99n`.
+4. `eval env fn.body` raises `EvalError "99"`.
+5. Before `EvalError` leaves `scope { ... }`, Flick runs the `defer` block
+   unconditionally — restoring `x` to `10n`!
+
+## Practice
+
+Test your understanding in the last two browser exercises of the core:
+
+1. **[Exercise 8: Exact vs floating division](../lisp-macros-01/)** — implement
+   `divide_values` with `BigInt` remainder checks and zero-division handling.
+2. **[Exercise 9: Restore shadowed macro bindings](../lisp-macros-02/)** — use
+   `scope` and `defer` to guarantee clean unwind on macro errors.
+
+## Bonus challenges (from full Lishp)
+
+Our core keeps the dialect lean, just like *Write You a Scheme, Version 2.0*.
+Once you finish the main course, try adding these two classic Lisp features from
+`lishp-flick`:
+
+<details>
+<summary>Challenge A: Dynamic scoping with `dambda`</summary>
+
+Add `SDambda` to `Special` and `VDambda Fn` to `Value`. Unlike `VLambda` (which
+creates its call frame with `env_new (Some closure_env)`), a `VDambda` creates
+its call frame with `env_new (Some env)` — the **caller's** environment! Test
+that:
+
+```lisp
+(def y 10)
+(def f (dambda () y))
+(def g (lambda (y) (f)))
+(g 5) ; => 5 (dynamic scope!) instead of 10 (lexical scope!)
+```
+
+</details>
+
+<details>
+<summary>Challenge B: Debugging macros with `expand-macro`</summary>
+
+Add `SExpandMacro` to `Special` and write an `expand_loop` helper that
+repeatedly calls `expand_call` while the head of a list resolves to a `VMacro`,
+returning the expanded AST without evaluating it. Try `(expand-macro (and a b c))`
+once you load `std.lsp` in Chapter 9!
+
+</details>
+
+Now that the entire language core works, let's give it a real command line and
+interactive REPL in [Chapter 7: The REPL and command line](../07-repl-and-cli/).

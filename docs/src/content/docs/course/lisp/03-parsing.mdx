@@ -1,0 +1,380 @@
+---
+title: "03. Lexing and parsing"
+description: "Transform raw Lishp source text into Value trees with a linear-time recursive-descent parser, distinguish Incomplete from Invalid for a multiline REPL, and compare indexed descent with parser combinators."
+---
+
+import CourseChapter from "../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="en" course="lisp" chapter="03-parsing" />
+
+In Chapter 2 we constructed syntax trees by hand. Now we need a **reader**
+(`src/Lishp/Parser.fl`) that turns raw Unicode source text like:
+
+```lisp
+;; Compute squares
+(map (fn (x) (* x x)) '(1 2 3))
+```
+
+into a `List Value`. In Lisp terminology this stage is often called the *reader*
+because it reads data structures directly from text — the same function parses
+both source files and runtime `(read)` input.
+
+## Why two error variants: `Incomplete` vs `Invalid`
+
+Before writing a single line of parsing code, think about the REPL we will build
+in Chapter 7. Suppose a user types the first line of a multiline function and
+hits Enter:
+
+```lisp
+lishp> (defn square (x)
+```
+
+That string has an unclosed `(`. It is **not** a syntax error yet — the user is
+simply about to type the second line! On the other hand, if the user types:
+
+```lisp
+lishp> )
+```
+
+no amount of extra lines can ever make a stray closing parenthesis valid.
+Modeling that distinction right in `ParseError` keeps both the parser and the
+REPL dead simple:
+
+```flick
+type ParseError = Incomplete | Invalid String
+  deriving Eq, Show
+
+show_error : ParseError -> String
+let show_error = fun
+  | Incomplete -> "incomplete expression"
+  | Invalid message -> "parse error: \{message}"
+```
+
+Every unfinished construct — an unclosed `(`, an unclosed `"string`, a dangling
+backslash `"abc\`, or a bare `'` at end of input — returns `Err Incomplete`.
+Everything structurally impossible (`)`, `1abc`, `1.2.3`) returns `Err (Invalid ...)`.
+
+## Indexed recursive descent vs parser combinators
+
+If you have read *Write You a Scheme, Version 2.0*, you may remember that it
+uses Haskell's **Parsec** parser combinators (`char`, `many1`, `<|>`, `do`
+notation). You can write parser combinators in Flick too — Flick supports
+`Functor`, `Applicative`, `Monad`, `Alternative`, and `do` notation natively:
+
+```flick
+type Parser a = Parser (String -> Result String (a, String))
+
+run_parser : Parser a -> String -> Result String (a, String)
+let run_parser (Parser f) input = f input
+
+char_p : String -> Parser String
+let char_p expected =
+  Parser (fun input ->
+    if String.starts_with expected input then
+      Ok (expected, String.slice (String.length expected) (String.length input) input)
+    else
+      Err "expected \{expected}"
+  )
+```
+
+Combinators are lovely for grammars with heavy backtracking, and we encourage
+experimenting with them. For Lishp, however, an **index-based recursive-descent
+parser** (`src : String`, `pos : Int`) has three big practical advantages:
+
+1. **Zero intermediate substring allocations** while scanning whitespace,
+   comments, or multi-character tokens — we only slice once at the end of a word.
+2. **Guaranteed `O(N)` time and `O(1)` lexing stack** using Flick's local `let mut`
+   loops, so a 10,000-line file never blows the call stack in `skip_trivia` or
+   `read_string`.
+3. **Zero external dependencies**, and trivial `Incomplete` vs `Invalid` handling
+   at every character boundary.
+
+## Step 1: Character predicates and trivia
+
+In Lishp (like Clojure), **commas count as whitespace**, so `(1, 2, 3)` and
+`(1 2 3)` parse identically. Comments start with `;` and run until `\n` or end
+of input. Delimiters are whitespace, parentheses, `'`, `"`, `;`, and EOF (`""`):
+
+```flick
+char_at : String -> Int -> String
+let char_at src pos = if pos >= String.length src then "" else String.slice pos (pos + 1) src
+
+is_space : String -> Bool
+let is_space ch = ch == "," || String.is_empty (String.trim ch)
+
+is_delimiter : String -> Bool
+let is_delimiter ch =
+  match ch with
+  | "" | "(" | ")" | "'" | "\"" | ";" -> true
+  | _ -> is_space ch
+
+skip_comment : String -> Int -> Int
+let skip_comment src start =
+  let len = String.length src
+  let mut pos = start
+  loop {
+    if pos >= len then break
+    let ch = String.slice pos (pos + 1) src
+    pos = pos + 1
+    if ch == "\n" then break
+  }
+  pos
+
+skip_trivia : String -> Int -> Int
+let skip_trivia src start =
+  let len = String.length src
+  let mut pos = start
+  loop {
+    if pos >= len then break
+    let ch = String.slice pos (pos + 1) src
+    if ch == ";" then
+      pos = skip_comment src (pos + 1)
+    else if is_space ch then
+      pos = pos + 1
+    else
+      break
+  }
+  pos
+```
+
+Notice how Flick's `let mut` stays completely local inside a **pure** function!
+The compiler verifies that local mutation never escapes the function, so
+`skip_trivia` has pure signature `String -> Int -> Int` — no `State` effect
+required.
+
+## Step 2: Reading strings and words
+
+String literals support `\n`, `\r`, `\t`, `\\`, and `\"`. If the input ends
+before the closing quote — or right after a trailing `\` — `read_string` returns
+`Err Incomplete`:
+
+```flick
+# type ParseError = Incomplete | Invalid String
+unescape : String -> String
+let unescape = fun
+  | "n" -> "\n"
+  | "r" -> "\r"
+  | "t" -> "\t"
+  | "\\" -> "\\"
+  | "\"" -> "\""
+  | ch -> ch
+
+read_string : String -> Int -> Result ParseError (String, Int)
+let read_string src start =
+  let len = String.length src
+  let mut pos = start
+  let mut text = ""
+  let mut closed = false
+  loop {
+    if pos >= len then break
+    let ch = String.slice pos (pos + 1) src
+    if ch == "\"" then
+      pos = pos + 1
+      closed = true
+      break
+    else if ch == "\\" then
+      if pos + 1 >= len then break
+      text = text ++ unescape (String.slice (pos + 1) (pos + 2) src)
+      pos = pos + 2
+    else
+      text = text ++ ch
+      pos = pos + 1
+  }
+  if closed then Ok (text, pos) else Err Incomplete
+```
+
+Reading a non-string atom (`read_word`) simply advances `pos` until a delimiter
+and slices once:
+
+```flick
+# is_delimiter : String -> Bool
+# let is_delimiter _ = false
+read_word : String -> Int -> (String, Int)
+let read_word src start =
+  let len = String.length src
+  let mut pos = start
+  loop {
+    if pos >= len || is_delimiter (String.slice pos (pos + 1) src) then break
+    pos = pos + 1
+  }
+  (String.slice start pos src, pos)
+```
+
+## Step 3: Classifying atoms and keywords
+
+Once `read_word` hands us a token like `"-7"`, `"-"`, `"."`, `"1.5"`, `"λ"`,
+`"_+_"`, or `"1abc"`, `classify` decides which `Value` constructor it becomes.
+Pay attention to the tricky edge cases:
+
+- `"-"`, `"-="`, and `"."` are valid **symbols**, not numbers!
+- `"-7"` is an integer (`BigInt`), `"-0.5"` and `".5"` are floats (`Float`).
+- `"1abc"` and `"1.2.3"` start like numbers but fail numeric parsing, so they
+  must return `Err (Invalid ...)` instead of quietly becoming symbols.
+- `"lambda"` and `"λ"` both classify as `VSpecial SLambda`.
+
+```flick
+# import BigInt
+# type ParseError = Incomplete | Invalid String
+# type Special = SLambda | SDef
+# type Op = OAdd
+# type Value = VNil | VInt BigInt | VFloat Float | VBool Bool | VSymbol String | VSpecial Special | VOp Op
+# char_at : String -> Int -> String
+# let char_at src pos = if pos >= String.length src then "" else String.slice pos (pos + 1) src
+is_digit : String -> Bool
+let is_digit ch = ch >= "0" && ch <= "9"
+
+all_digits : String -> Int -> Bool
+let all_digits word start =
+  let len = String.length word
+  if start >= len then
+    false
+  else
+    let mut i = start
+    let mut ok = true
+    loop {
+      if i >= len then break
+      if not (is_digit (String.slice i (i + 1) word)) then
+        ok = false
+        break
+      i = i + 1
+    }
+    ok
+
+integer_literal : String -> Bool
+let integer_literal word =
+  let start = if char_at word 0 == "-" then 1 else 0
+  all_digits word start
+
+numeric_start : String -> Bool
+let numeric_start word =
+  let first = char_at word 0
+  if first == "-" then
+    let second = char_at word 1
+    is_digit second || second == "."
+  else
+    is_digit first || first == "."
+
+keyword : String -> Option Value
+let keyword = fun
+  | "nil" -> Some VNil
+  | "true" -> Some (VBool true)
+  | "false" -> Some (VBool false)
+  | "def" -> Some (VSpecial SDef)
+  | "lambda" | "λ" -> Some (VSpecial SLambda)
+  | "_+_" -> Some (VOp OAdd)
+  | _ -> None
+
+classify : String -> Result ParseError Value
+let classify word =
+  match keyword word with
+  | Some value -> Ok value
+  | None ->
+    if integer_literal word then
+      let Some n = BigInt.parse word else Err (Invalid "invalid integer: \{word}")
+      Ok (VInt n)
+    else if numeric_start word && word != "." then
+      let Some f = Float.parse word else Err (Invalid "invalid number: \{word}")
+      Ok (VFloat f)
+    else if String.is_empty word then
+      Err (Invalid "empty symbol")
+    else if is_digit (char_at word 0) then
+      Err (Invalid "invalid number: \{word}")
+    else
+      Ok (VSymbol word)
+```
+
+Look how clean Flick's refutable `let Some n = ... else ...` guard is here: it
+unwraps `Option` directly with an early `Err` exit, keeping the happy path flat!
+
+## Step 4: Recursive descent for lists and quote sugar
+
+Finally, `parse_expr` and `parse_list` form a tiny mutual `rec` pair. Look at
+how cleanly `'expr` desugars at parse time into `(quote expr)`:
+
+```flick
+# type ParseError = Incomplete | Invalid String
+# type Special = SQuote
+# type Value = VNil | VString String | VSymbol String | VList (List Value) | VSpecial Special
+# list_value : List Value -> Value
+# let list_value = fun
+#   | [] -> VNil
+#   | items -> VList items
+# char_at : String -> Int -> String
+# let char_at src pos = if pos >= String.length src then "" else String.slice pos (pos + 1) src
+# skip_trivia : String -> Int -> Int
+# let skip_trivia _ pos = pos
+# read_string : String -> Int -> Result ParseError (String, Int)
+# let read_string _ pos = Ok ("", pos)
+# read_word : String -> Int -> (String, Int)
+# let read_word _ pos = ("x", pos + 1)
+# classify : String -> Result ParseError Value
+# let classify w = Ok (VSymbol w)
+rec {
+  parse_list : String -> Int -> Result ParseError (Value, Int)
+  let parse_list src start =
+    let len = String.length src
+    let mut pos = skip_trivia src start
+    let mut items = []
+    let mut result = Err Incomplete
+    loop {
+      if pos >= len then break
+      if String.slice pos (pos + 1) src == ")" then
+        result = Ok (list_value items, pos + 1)
+        break
+      match parse_expr src pos with
+      | Err err ->
+        result = Err err
+        break
+      | Ok (value, next_pos) ->
+        items = items ++ [value]
+        pos = skip_trivia src next_pos
+    }
+    result
+
+  parse_expr : String -> Int -> Result ParseError (Value, Int)
+  let parse_expr src start =
+    let pos = skip_trivia src start
+    match char_at src pos with
+    | "" -> Err Incomplete
+    | ")" -> Err (Invalid "unexpected )")
+    | "(" -> parse_list src (pos + 1)
+    | "'" ->
+      let (value, next_pos) = (parse_expr src (pos + 1))?
+      Ok (VList [VSpecial SQuote, value], next_pos)
+    | "\"" ->
+      let (text, next_pos) = (read_string src (pos + 1))?
+      Ok (VString text, next_pos)
+    | _ ->
+      let (word, next_pos) = read_word src pos
+      Ok ((classify word)?, next_pos)
+}
+```
+
+On top of `parse_expr`, our module exposes two entry points:
+
+- **`parse_all : String -> Result ParseError (List Value)`** — reads every
+  top-level form in a file or REPL buffer until `pos >= len`.
+- **`parse_one : String -> Result ParseError (Option Value)`** — reads only the
+  first expression (or `Ok None` on blank/comment-only input), used by Lishp's
+  `(read)` form.
+
+Notice that the entire `Lishp.Parser` module is **100% pure** (`Result ParseError ...`,
+zero effects, zero I/O).
+
+## Practice
+
+Now implement both halves of the reader in the browser:
+
+1. **[Exercise 3: Classify atoms and keywords](../lisp-parser-01/)** — distinguish
+   keywords, `BigInt` literals, symbols like `-`, and malformed numbers.
+2. **[Exercise 4: Parse lists and quote sugar](../lisp-parser-02/)** — wire up
+   `'x` desugaring and `Incomplete` propagation.
+
+<details>
+<summary>Self-study challenge: hex literals or quasiquote</summary>
+
+How would you extend `classify` to parse `0xFF` hexadecimal integers, or extend
+`parse_expr` to turn `` `x `` into `(quasiquote x)`? Notice that adding `,` as
+unquote means removing `,` from `is_space`!
+
+</details>

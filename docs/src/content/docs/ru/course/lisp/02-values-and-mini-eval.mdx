@@ -1,0 +1,387 @@
+---
+title: "02. Значения и первый вычислитель"
+description: "Напишем чистый 35-строчный вычислитель Lisp с каррированием без парсера и эффектов, а затем спроектируем полноценный ADT Value, форматирование и структурное равенство."
+source_hash: "d744b97c51cab2ba"
+---
+
+import CourseChapter from "../../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="ru" course="lisp" chapter="02-values-and-mini-eval" />
+
+Большинство учебников по интерпретаторам начинают с двухсот строк лексического
+анализа и парсинга, и только спустя несколько часов вычисляют первое выражение.
+Мы сделаем иначе, позаимствовав ход из статьи Дэна Плюхина
+[*How to write a Lisp evaluator in Haskell*](https://www.cs.toronto.edu/~dplyukhin/2017/01/08/lisph.html):
+на пять минут отложим парсер, соберём синтаксическое дерево руками как обычные
+значения Flick и напишем чистый вычислитель примерно в 35 строк.
+
+Как только станет ясно, как работает вычисление, перейдём к проектированию
+настоящего модуля `Lishp.Value`.
+
+## Часть 1. Чистый вычислитель в 35 строк (модель из `lisph`)
+
+Как выглядит минимальный вычислитель Lisp? Пусть синтаксис состоит всего из
+трёх конструкций:
+
+- целочисленные литералы (`Lit Int`),
+- имена переменных (`Sym String`),
+- вызов функции с одним аргументом (`Call SExp SExp`).
+
+Результат вычисления опишем типом `MiniVal`: либо число (`Num Int`), либо
+функция Flick, ждущая один аргумент (`Fun (MiniVal -> MiniVal)`). Имена
+переменных хранятся в обычном списке пар `SymbolTable = List (String, MiniVal)`:
+
+```flick
+type SExp =
+  | Lit Int
+  | Sym String
+  | Call SExp SExp
+
+type MiniVal =
+  | Num Int
+  | Fun (MiniVal -> MiniVal)
+
+type alias SymbolTable = List (String, MiniVal)
+
+lookup : String -> SymbolTable -> MiniVal
+let rec lookup name = fun
+  | [] -> Num 0
+  | [(k, v), ...rest] -> if k == name then v else lookup name rest
+
+mini_eval : SymbolTable -> SExp -> MiniVal
+let rec mini_eval table = fun
+  | Lit n -> Num n
+  | Sym name -> lookup name table
+  | Call fn_expr arg_expr ->
+    match mini_eval table fn_expr with
+    | Fun f -> f (mini_eval table arg_expr)
+    | Num _ -> Num 0
+```
+
+Посмотрите на третью ветку `mini_eval`. Хотя `Call` передаёт ровно один
+аргумент, функции с несколькими аргументами вроде `add` спокойно работают через
+**каррирование**: функция принимает `a` и возвращает новую `Fun`, ждущую `b`:
+
+```flick
+# type SExp = Lit Int | Sym String | Call SExp SExp
+# type MiniVal = Num Int | Fun (MiniVal -> MiniVal)
+# type alias SymbolTable = List (String, MiniVal)
+# lookup : String -> SymbolTable -> MiniVal
+# let rec lookup name = fun
+#   | [] -> Num 0
+#   | [(k, v), ...rest] -> if k == name then v else lookup name rest
+# mini_eval : SymbolTable -> SExp -> MiniVal
+# let rec mini_eval table = fun
+#   | Lit n -> Num n
+#   | Sym name -> lookup name table
+#   | Call fn_expr arg_expr ->
+#     match mini_eval table fn_expr with
+#     | Fun f -> f (mini_eval table arg_expr)
+#     | Num _ -> Num 0
+add_fn : MiniVal
+let add_fn =
+  Fun (fun
+    | Num a ->
+      Fun (fun
+        | Num b -> Num (a + b)
+        | Fun _ -> Num 0
+      )
+    | Fun _ -> Num 0
+  )
+
+// Evaluates ((add 3) 4) -> Num 7
+seven : MiniVal
+let seven =
+  let table = [("add", add_fn)]
+  mini_eval table (Call (Call (Sym "add") (Lit 3)) (Lit 4))
+```
+
+Здесь уже видны три базовые идеи любого интерпретатора:
+
+1. **Вычисление сводится к структурной рекурсии по ADT:** каждому конструктору
+   `SExp` отвечает своё правило.
+2. **Таблица символов связывает имена со значениями:** `Sym "add"` достаёт
+   `add_fn` из `table`.
+3. **Частичное применение получается само собой:** вычисление
+   `Call (Sym "add") (Lit 3)` возвращает замыкание с зафиксированным `a = 3`,
+   готовое принять `Lit 4` или сохраниться в переменную `add3`.
+
+Чего не хватает этой игрушечной модели для настоящего Lisp?
+
+- Полного набора типов (`BigInt`, `Float`, булевых, строк и списков) и
+  гомоиконности, при которой невычисленный код хранится в том же `Value`, а не в
+  отдельном `SExp`.
+- Прозрачных замыканий: хост-функцию `MiniVal -> MiniVal` нельзя распечатать
+  как `(lambda (x) (_+_ x 1))`. Запись `{ params; rest; body; env }` решает и
+  печать, и хвостовую рекурсию, и макросы.
+- Явной обработки ошибок вместо молчаливого `Num 0`.
+- Изменяемых лексических кадров окружения для `def`, `set!` и рекурсии.
+
+Переходим к проектированию настоящего `Lishp.Value`.
+
+## Часть 2. Проектируем `Lishp.Value`
+
+В *Write You a Scheme, Version 2.0* весь интерпретатор строится вокруг одного
+центрального алгебраического типа (`LispVal`). У нас он называется `Value` и
+живёт в `src/Lishp/Value.fl`:
+
+```flick
+# import EqHash
+# import HashMap
+type error EvalError = EvalError String
+  deriving Eq, Show
+
+type Special =
+  | SDef
+  | SSet
+  | SIf
+  | SQuote
+  | SEval
+  | SCar
+  | SCdr
+  | SCons
+  | SDo
+  | STypeOf
+  | SRead
+  | SPrint
+  | SSymbol
+  | SLambda
+  | SMacro
+  | SLoad
+  | SRaise
+  deriving Eq
+
+type Op = OAdd | OSub | OMul | ODiv | OMod | OConcat
+  deriving Eq
+
+type Pred = PEq | PLt | PGt
+  deriving Eq
+
+type alias Frame = HashMap.HashMap EqHash.Canonical String Value
+
+type Env = Env { frame : Ref Frame; parent : Option Env }
+
+type alias Fn = {
+  params : List String
+  rest : Option String
+  body : Value
+  env : Option Env
+}
+
+type Value =
+  | VNil
+  | VInt BigInt
+  | VFloat Float
+  | VBool Bool
+  | VString String
+  | VSymbol String
+  | VList (List Value)
+  | VLambda Fn
+  | VMacro Fn
+  | VSpecial Special
+  | VOp Op
+  | VPred Pred
+```
+
+В этом объявлении заложены четыре сознательных инженерных решения:
+
+### 1. Целые числа произвольной точности (`BigInt`)
+Обычные 32- или 64-битные целые переполняются уже на `(factorial 25)`. Тип
+`VInt BigInt` гарантирует одинаковую точную арифметику на Go, Flick VM, Node.js
+и в браузере без скрытого переполнения.
+
+### 2. Особые формы и операторы как значения первого класса
+`VSpecial`, `VOp` и `VPred` входят прямо в `Value`. Поэтому `lambda`, `def` или
+`_+_` можно цитировать, передавать в функции, класть в списки и связывать с
+новыми именами (`(def fn lambda)`). В главе 9 это сильно упростит код `std.lsp`.
+
+### 3. Одно представление пустого списка: `VNil`
+В Lisp `()` и `nil` неразличимы. Если одновременно допускать и `VNil`, и
+`VList []`, придётся проверять оба варианта в сравнении, `car` и `cdr`. Мы
+закрываем эту проблему одним конструктором:
+
+```flick
+# type Value = VNil | VList (List Value)
+list_value : List Value -> Value
+let list_value = fun
+  | [] -> VNil
+  | items -> VList items
+```
+
+Парсер, `cdr` и связывание вариативных аргументов всегда создают списки через
+`list_value`, поэтому пустой список гарантированно превращается в `VNil`.
+
+### 4. Истинность (`truthy`)
+В Lishp ложны только `false` и `nil`; ноль `0`, пустая строка `""`, списки и
+функции считаются истинными. Перечислив все конструкторы `Value` явно, мы
+получаем проверку полноты от компилятора Flick, если позже добавим новый вариант
+(например, `VDambda` в дополнительном задании):
+
+```flick
+# type Special = SDef
+# type Op = OAdd
+# type Pred = PEq
+# type alias Fn = { params : List String }
+# type Value =
+#   | VNil
+#   | VInt BigInt
+#   | VFloat Float
+#   | VBool Bool
+#   | VString String
+#   | VSymbol String
+#   | VList (List Value)
+#   | VLambda Fn
+#   | VMacro Fn
+#   | VSpecial Special
+#   | VOp Op
+#   | VPred Pred
+truthy : Value -> Bool
+let truthy = fun
+  | VBool false | VNil -> false
+  | VBool true
+  | VInt _
+  | VFloat _
+  | VString _
+  | VSymbol _
+  | VList _
+  | VLambda _
+  | VMacro _
+  | VSpecial _
+  | VOp _
+  | VPred _ -> true
+```
+
+## Форматирование: `show_value` и `repr`
+
+Интерпретатору нужны два способа превратить `Value` в строку:
+
+1. **`show_value`** печатает значение в читаемом синтаксисе Lishp: строки в
+   двойных кавычках с экранированием (`"hello\n"`), списки в скобках через
+   пробел (`(1 2 3)`), лямбды в виде `(lambda (a b) (_+_ a b))`.
+2. **`repr`** используется в склейке строк `_++_`: строки выводятся *без*
+   кавычек, чтобы `(_++_ "count: " 42)` возвращало `"count: 42"`.
+
+Функции `show_fn` и `show_value` рекурсивно вызывают друг друга (тело лямбды
+само имеет тип `Value`), поэтому во Flick они объединяются в блок `rec { ... }`:
+
+```flick
+# import BigInt
+# type Special = SDef
+# type Op = OAdd
+# type Pred = PEq
+# special_name : Special -> String
+# let special_name _ = "def"
+# op_name : Op -> String
+# let op_name _ = "_+_"
+# pred_name : Pred -> String
+# let pred_name _ = "_=_"
+# type alias Fn = { params : List String; rest : Option String; body : Value }
+# type Value =
+#   | VNil | VInt BigInt | VFloat Float | VBool Bool | VString String
+#   | VSymbol String | VList (List Value) | VLambda Fn | VMacro Fn
+#   | VSpecial Special | VOp Op | VPred Pred
+escape_char : String -> String
+let escape_char = fun
+  | "\n" -> "\\n"
+  | "\r" -> "\\r"
+  | "\t" -> "\\t"
+  | "\\" -> "\\\\"
+  | "\"" -> "\\\""
+  | ch -> ch
+
+quote_string : String -> String
+let quote_string text =
+  let escaped = String.join "" (List.map escape_char (String.chars text))
+  "\"\{escaped}\""
+
+show_params : Fn -> String
+let show_params fn =
+  match fn.rest with
+  | Some rest ->
+    if List.is_empty fn.params then ". \{rest}" else "\{String.join " " fn.params} . \{rest}"
+  | None -> String.join " " fn.params
+
+rec {
+  show_fn : String -> Fn -> String
+  let show_fn label fn = "(\{label} (\{show_params fn}) \{show_value fn.body})"
+
+  show_value : Value -> String
+  let show_value = fun
+    | VNil -> "nil"
+    | VInt n -> BigInt.to_string n
+    | VFloat f -> show f
+    | VBool true -> "true"
+    | VBool false -> "false"
+    | VString s -> quote_string s
+    | VSymbol name -> name
+    | VList [] -> "nil"
+    | VList items -> "(\{String.join " " (List.map show_value items)})"
+    | VLambda fn -> show_fn "lambda" fn
+    | VMacro fn -> show_fn "macro" fn
+    | VSpecial form -> special_name form
+    | VOp op -> op_name op
+    | VPred pred -> pred_name pred
+}
+
+repr : Value -> String
+let repr = fun
+  | VString s -> s
+  | other -> show_value other
+```
+
+## Структурное равенство (`eq_value`)
+
+Почему на `Value` нельзя просто дописать `deriving Eq`? Внутри `VLambda`
+хранится `Env`, а внутри `Env` лежит мутабельная ячейка `Ref Frame`. У `Ref`
+намеренно нет экземпляра `Eq`, потому что запись в ячейку изменила бы результат
+сравнения. Поэтому пишем структурное равенство `eq_value` явно (замыкания и
+макросы считаются неравными):
+
+```flick
+# type Special = SDef deriving Eq
+# type Op = OAdd deriving Eq
+# type Pred = PEq deriving Eq
+# type Value =
+#   | VNil | VInt BigInt | VFloat Float | VBool Bool | VString String
+#   | VSymbol String | VList (List Value) | VSpecial Special | VOp Op | VPred Pred
+rec {
+  eq_value : Value -> Value -> Bool
+  let eq_value = fun
+    | VNil, VNil -> true
+    | VInt x, VInt y -> x == y
+    | VFloat x, VFloat y -> x == y
+    | VBool x, VBool y -> x == y
+    | VString x, VString y -> x == y
+    | VSymbol x, VSymbol y -> x == y
+    | VList xs, VList ys -> eq_list xs ys
+    | VSpecial x, VSpecial y -> x == y
+    | VOp x, VOp y -> x == y
+    | VPred x, VPred y -> x == y
+    | _, _ -> false
+
+  eq_list : List Value -> List Value -> Bool
+  let eq_list = fun
+    | [], [] -> true
+    | [x, ...xrest], [y, ...yrest] -> eq_value x y && eq_list xrest yrest
+    | _, _ -> false
+}
+```
+
+## Практика
+
+Закрепите обе части главы в браузерных упражнениях:
+
+1. **[Упражнение 1: Форматирование значений Lisp](../lisp-values-01/)**: допишите
+   `show_value` для списков и пустого списка.
+2. **[Упражнение 2: Мини-вычислитель с каррированием](../lisp-values-02/)**:
+   завершите вызов функций в чистом вычислителе в стиле `lisph`.
+
+<details>
+<summary>Задача для самостоятельной работы: добавьте `If` в мини-вычислитель</summary>
+
+Попробуйте добавить четвёртый конструктор `If SExp SExp SExp` в `SExp` нашего
+мини-вычислителя, считая `Num 0` ложью, а любое другое число истиной. Обратите
+внимание, почему ветки `then` и `else` нельзя вычислять заранее до проверки
+условия.
+
+</details>

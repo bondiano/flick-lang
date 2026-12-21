@@ -26,6 +26,7 @@ import Bridge exposing (attributes, highlight_flick)
 import Icons
 import PeerPanel exposing (peer_panel, peer_toggle)
 import Render exposing (render_cell_output, syntax_nodes)
+import SourcePane exposing (save_source_pane, source_pane, source_toggle)
 import State exposing (Backend(..), Cell, Model, running_text, status_text, submission_disabled, tr)
 import Atom
 import Ui.Event
@@ -164,6 +165,7 @@ let toolbar_actions model m = ui {
       }
         Icons.share
         text (tr m.locale "Share" "Поделиться")
+    source_toggle model m
     peer_toggle model m
 }
 
@@ -462,9 +464,11 @@ let view model m = ui {
     hidden_trigger "fr-stream" (fun () -> drain_streams model)
     hidden_trigger "fr-peer" (fun () -> sync_peer model)
     hidden_button "fr-peer-run" (Ui.Event.exhaust (fun _ -> task { run_peer model }))
+    hidden_trigger "fr-source-save" (fun () -> save_source_pane model)
     toolbar model m
     storage_notice m
     peer_panel model m
+    source_pane model m
     load_error_banner model m
     Ui.with_host
       {

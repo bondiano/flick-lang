@@ -2,9 +2,10 @@
 import { expect, type Page, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { replaceSource } from "./helpers.ts";
-import { courses, pageOf } from "../course/load.ts";
+import { courseById, pageOf } from "../course/load.ts";
 
-const exercises = courses().flatMap((course) => course.lessons.flatMap((lesson) => lesson.exercises));
+const foundations = courseById("foundations");
+const exercises = foundations.lessons.flatMap((lesson) => lesson.exercises);
 const ready = async (page: Page): Promise<void> => {
   await expect(page.locator(".fp-status")).not.toHaveClass(/fp-status-loading/, { timeout: 60_000 });
   await expect(page.locator(".fp-cm .cm-content")).toBeVisible();
@@ -86,4 +87,16 @@ test("an exercise that handles its own failure rejects its starter and wrong out
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(lesson).toContainText(message, { timeout: 30_000 });
   }
+});
+
+test("the Lisp interpreter course renders its syllabus, exercises, and live browser REPL", async ({ page }) => {
+  await page.goto("/course/");
+  await expect(page.locator(".course-catalog")).toContainText("Build a Lisp interpreter");
+  await page.goto("/course/lisp/");
+  await expect(page.locator(".course-progress")).toContainText("Exercises done: 0 of 9.", { timeout: 30_000 });
+  await expect(page.locator(".lishp-repl")).toBeVisible({ timeout: 30_000 });
+  await page.locator(".lishp-repl-chip", { hasText: "(load \"demo.lsp\")" }).click();
+  await expect(page.locator(".lishp-repl-log")).toContainText("25! = 15511210043330985984000000", { timeout: 30_000 });
+  await page.goto("/course/lisp/11-targets/");
+  await expect(page.locator(".lishp-repl-files")).toContainText("demo.lsp", { timeout: 30_000 });
 });

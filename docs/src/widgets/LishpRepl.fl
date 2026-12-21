@@ -1,0 +1,352 @@
+/// Interactive in-browser Lishp REPL widget written in Flick.
+/// Runs the exact same `Lishp.*` interpreter as the CLI, swapping OS services
+/// (`FileSystem`, `Terminal`, `Console`) for in-memory browser `Layer`s.
+module LishpRepl exposing (mount)
+
+import App
+import Atom
+import Elements exposing (attributes)
+import EqHash
+import Fail
+import Failure
+import File
+import HashMap
+import Host
+import Layer
+import Lishp.Eval exposing (eval_expr, eval_source)
+import Lishp.Parser exposing (ParseError(..), parse_all)
+import Lishp.Value exposing (Env, EvalError(..), env_new, show_value)
+import Platform
+import RawCause
+import Ref
+import Terminal
+import Ui.Dom
+import Ui.Event
+
+type alias VirtualFile = { path : String; content : String }
+
+type alias Input = {
+  id : String
+  ru : Bool
+  show_files : Bool
+  files : List VirtualFile
+}
+
+type EntryRole = EInput | EStdout | EValue | EError | EInfo
+
+type alias Entry = { role : EntryRole; text : String }
+
+type alias Preset = { label : String; code : String }
+
+type alias Model = {
+  ru : Bool
+  show_files : Bool
+  files : List VirtualFile
+  env : Env
+  draft : String
+  buffer : String
+  entries : List Entry
+}
+
+presets : Bool -> List Preset
+let presets ru = [
+  {
+    label = if ru then "Списки" else "Lists"
+    code = "(map (fn (x) (* x x)) (filter (fn (x) (> x 2)) (range 1 7)))"
+  },
+  {
+    label = if ru then "Замыкание" else "Closure"
+    code = "(do (def add (lambda (a b) (+ a b))) (def add10 (add 10)) (add10 32))"
+  },
+  {
+    label = if ru then "Макрос match" else "Pattern match"
+    code = "(do (match (head . tail) '(10 20 30 40)) (list head (length tail)))"
+  },
+  {
+    label = if ru then "BigInt 30!" else "BigInt 30!"
+    code = "(do (defn fact (n acc) (if (<= n 1) acc (fact (- n 1) (* n acc)))) (fact 30 1))"
+  },
+  {
+    label = "(load \"demo.lsp\")"
+    code = "(load \"demo.lsp\")"
+  },
+]
+
+file_map : List VirtualFile -> HashMap.HashMap EqHash.Canonical String String
+let file_map files =
+  let mut table = HashMap.empty
+  for f <- files do table = HashMap.insert f.path f.content table
+  table
+
+memory_fs : List VirtualFile -> Layer none none {File.FileSystem}
+let memory_fs files =
+  let table = file_map files
+  Layer.succeed File.FileSystem {
+    open = fun path -> Fail.fail (File.OpenError "open unsupported in browser sandbox: \{path}")
+    read_handle = fun _ -> Fail.fail (File.ReadError "read_handle unsupported in browser sandbox")
+    read_file = fun path ->
+      match HashMap.get path table with
+      | Some content -> content
+      | None -> Fail.fail (File.ReadError "virtual file not found: \{path}")
+    write_file = fun path _ -> Fail.fail (File.WriteError "read-only virtual fs: \{path}")
+  }
+
+browser_terminal : Layer none none {Terminal.Terminal}
+let browser_terminal =
+  Layer.succeed Terminal.Terminal {
+    columns = fun () -> 80
+    rows = fun () -> 24
+    read_line = fun () -> "42"
+    display = fun _ -> ()
+  }
+
+capture_console : Ref (List String) -> Layer {State} none {Host.Console}
+let capture_console lines =
+  Layer.succeed Host.Console {
+    stdout_line = fun text -> Ref.update lines (++ [text])
+    stderr_line = fun text -> Ref.update lines (++ [text])
+    stdout_write = fun text -> Ref.update lines (++ [text])
+  }
+
+find_file : String -> List VirtualFile -> Option String
+let find_file target files =
+  match List.find (_.path == target) files with
+  | Some f -> Some f.content
+  | None -> None
+
+boot_env : List VirtualFile ->{State, Async} (Env, Option String)
+let boot_env files =
+  let env = env_new None
+  match find_file "std.lsp" files with
+  | None -> (env, None)
+  | Some std_src ->
+    let out = Ref.make ([] : List String)
+    provide memory_fs files, browser_terminal, capture_console out {
+      try
+        ignore (eval_source env std_src)
+        (env, None)
+      with
+      | EvalError message -> (env, Some "std.lsp: \{message}")
+    }
+
+welcome_entry : Bool -> Option String -> Entry
+let welcome_entry ru boot_err =
+  match boot_err with
+  | Some err -> { role = EError; text = err }
+  | None ->
+    {
+      role = EInfo
+      text =
+        if ru then
+          "std.lsp загружен в память. Введите выражение Lishp или выберите пример выше."
+        else
+          "std.lsp loaded in memory. Type a Lishp expression or click a preset above."
+    }
+
+submit_source : Atom.Writable Model -> String ->{State, Async, Atom.Write} Unit
+let submit_source model raw =
+  let trimmed = String.trim raw
+  if String.is_empty trimmed then
+    ()
+  else
+    let m = Atom.current model
+    let prompt_tag = if String.is_empty m.buffer then "lishp> " else "   ...> "
+    let combined = if String.is_empty m.buffer then raw else "\{m.buffer}\n\{raw}"
+    let input_entry = { role = EInput; text = "\{prompt_tag}\{raw}" }
+    match parse_all combined with
+    | Err Incomplete ->
+      Atom.set model {
+        ...m
+        draft = ""
+        buffer = combined
+        entries = m.entries ++ [input_entry]
+      }
+    | Err (Invalid message) ->
+      Atom.set model {
+        ...m
+        draft = ""
+        buffer = ""
+        entries = m.entries ++ [input_entry, { role = EError; text = "Error: \{message}" }]
+      }
+    | Ok forms ->
+      let out = Ref.make ([] : List String)
+      let mut produced = [input_entry]
+      provide memory_fs m.files, browser_terminal, capture_console out {
+        for form <- forms do
+          Ref.set out []
+          let outcome =
+            try Ok (show_value (eval_expr m.env form)) with
+            | EvalError message -> Err message
+          for printed <- Ref.get out do
+            produced = produced ++ [{ role = EStdout; text = printed }]
+          match outcome with
+          | Ok value_text -> produced = produced ++ [{ role = EValue; text = "=> \{value_text}" }]
+          | Err message -> produced = produced ++ [{ role = EError; text = "Error: \{message}" }]
+      }
+      Atom.set model {
+        ...m
+        draft = ""
+        buffer = ""
+        entries = m.entries ++ produced
+      }
+
+reset_session : Atom.Writable Model ->{State, Async, Atom.Write} Unit
+let reset_session model =
+  let m = Atom.current model
+  let (env, boot_err) = boot_env m.files
+  Atom.set model {
+    ...m
+    env
+    draft = ""
+    buffer = ""
+    entries = [welcome_entry m.ru boot_err]
+  }
+
+clear_log : Atom.Writable Model ->{Atom.Write} Unit
+let clear_log model =
+  let m = Atom.current model
+  Atom.set model { ...m; entries = [] }
+
+entry_class : EntryRole -> String
+let entry_class = fun
+  | EInput -> "lishp-repl-entry lishp-repl-input-line"
+  | EStdout -> "lishp-repl-entry lishp-repl-stdout"
+  | EValue -> "lishp-repl-entry lishp-repl-value"
+  | EError -> "lishp-repl-entry lishp-repl-error"
+  | EInfo -> "lishp-repl-entry lishp-repl-info"
+
+render_entry : Entry -> Ui
+let render_entry entry = ui { div { class_name = entry_class entry.role } (text entry.text) }
+
+render_preset : Atom.Writable Model -> Preset -> Ui
+let render_preset model preset = ui {
+  Ui.with_host
+    { ...Ui.host; class_name = Some "lishp-repl-chip" }
+    button {
+      disabled = false
+      on_click = Ui.Event.exhaust (fun _ -> task { submit_source model preset.code })
+    }
+      text preset.label
+}
+
+render_file_badge : VirtualFile -> Ui
+let render_file_badge file = ui { span { class_name = "lishp-repl-file" } (text file.path) }
+
+header_view : Atom.Writable Model -> Model -> Ui
+let header_view model m =
+  let title = if m.ru then "Lishp REPL в браузере" else "Live Lishp REPL"
+  let badge = if m.ru then "работает на Flick" else "powered by Flick"
+  let clear_label = if m.ru then "Очистить" else "Clear"
+  let reset_label = if m.ru then "Сбросить окружение" else "Reset env"
+  ui {
+    div { class_name = "lishp-repl-head" }
+      div { class_name = "lishp-repl-actions" }
+        span { class_name = "lishp-repl-title" } (text title)
+        span { class_name = "lishp-repl-badge" } (text badge)
+      div { class_name = "lishp-repl-actions" }
+        Ui.with_host
+          { ...Ui.host; class_name = Some "lishp-repl-btn" }
+          button {
+            disabled = false
+            on_click = Ui.Event.latest (fun _ -> task { clear_log model })
+          }
+            text clear_label
+        Ui.with_host
+          { ...Ui.host; class_name = Some "lishp-repl-btn" }
+          button {
+            disabled = false
+            on_click = Ui.Event.exhaust (fun _ -> task { reset_session model })
+          }
+            text reset_label
+  }
+
+files_strip : Model -> Ui
+let files_strip m =
+  if m.show_files then
+    ui {
+      div { class_name = "lishp-repl-files" }
+        span { class_name = "lishp-repl-presets-label" }
+          text (if m.ru then "Виртуальная ФС:" else "In-memory FileSystem:")
+        Ui.fragment (List.map render_file_badge m.files)
+    }
+  else
+    Ui.fragment []
+
+prompt_row : Atom.Writable Model -> Model -> Ui
+let prompt_row model m =
+  let prompt = if String.is_empty m.buffer then "lishp>" else "...>"
+  let run_label = if m.ru then "Выполнить" else "Run"
+  let placeholder =
+    if m.ru then
+      "Например: (map (fn (x) (* x x)) (range 1 6))"
+    else
+      "Try: (map (fn (x) (* x x)) (range 1 6))"
+  ui {
+    div { class_name = "lishp-repl-prompt-row" }
+      span { class_name = "lishp-repl-prompt-tag" } (text prompt)
+      Ui.with_host
+        {
+          ...Ui.host
+          class_name = Some "lishp-repl-textarea"
+          aria_label = Some (if m.ru then "Выражение Lishp" else "Lishp expression")
+        }
+        textarea {
+          value = m.draft
+          placeholder = placeholder
+          on_input =
+            Ui.Event.latest (fun ev ->
+              task {
+                let cur = Atom.current model
+                Atom.set model { ...cur; draft = ev.value }
+              })
+        }
+      Ui.with_host
+        { ...Ui.host; class_name = Some "lishp-repl-btn lishp-repl-btn-primary" }
+        button {
+          disabled = String.is_empty (String.trim m.draft)
+          on_click =
+            Ui.Event.exhaust (fun _ ->
+              task {
+                let cur = Atom.current model
+                submit_source model cur.draft
+              })
+        }
+          text run_label
+  }
+
+view : Atom.Writable Model -> Model -> Ui
+let view model m = ui {
+  div { class_name = "lishp-repl" }
+    header_view model m
+    div { class_name = "lishp-repl-presets" }
+      span { class_name = "lishp-repl-presets-label" }
+        text (if m.ru then "Примеры:" else "Try:")
+      Ui.fragment (List.map (render_preset model) (presets m.ru))
+    files_strip m
+    attributes
+      [("role", "log"), ("aria-live", "polite")]
+      div { class_name = "lishp-repl-log" } (List.map render_entry m.entries)
+    prompt_row model m
+}
+
+report : Failure e ->{Host.Console} Unit
+let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
+
+mount : Input ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+let mount input =
+  match Ui.Dom.container input.id with
+  | None -> App.fail "Missing Lishp REPL container"
+  | Some root ->
+    let (env, boot_err) = boot_env input.files
+    let initial : Model = {
+      ru = input.ru
+      show_files = input.show_files
+      files = input.files
+      env
+      draft = ""
+      buffer = ""
+      entries = [welcome_entry input.ru boot_err]
+    }
+    let model = Atom.make initial
+    let app = Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()
+    provide Atom.layer { ignore (Ui.Dom.mount root report app) }

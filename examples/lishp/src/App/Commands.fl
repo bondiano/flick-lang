@@ -1,0 +1,29 @@
+/// The command line: `run` evaluates an expression or files, `repl` starts an
+/// interactive session. The execution logic lives in `App.Handlers`.
+module App.Commands exposing (command)
+
+import App.Handlers exposing (AppServices)
+import Cli
+
+run_command : Cli.Command AppServices {AppError}
+let run_command = cli "run" {
+  description "Run a Lishp expression or files"
+  /// Evaluate this expression and print its value
+  flag eval "e" : Option String
+  /// The files to run, sharing one environment
+  arg files : List String
+  handle fun { eval; files } -> App.Handlers.run eval files
+}
+
+repl_command : Cli.Command AppServices {AppError}
+let repl_command = cli "repl" {
+  description "Start an interactive read-eval-print loop"
+  handle fun _ -> App.Handlers.repl ()
+}
+
+command : Cli.Command AppServices {AppError}
+let command = cli "lishp" {
+  description "A readable Lisp interpreter with lexical closures, macros, and eval"
+  subcommand run_command
+  subcommand repl_command
+}

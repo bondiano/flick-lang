@@ -1,0 +1,16 @@
+export = "classify_token"
+argument_types = ["string"]
+return_type = "string"
+output = "int:42 | int:-7 | sym:- | kw:lambda | invalid"
+title = "Classify atoms and keywords"
+title_ru = "Классификация атомов и ключевых слов"
+task = "Finish `classify_token`: recognize `nil`, `true`, `false`, `lambda`/`λ`, signed integers via `BigInt.parse`, reject malformed words starting with a digit as `invalid`, and treat everything else (including `-`) as a symbol."
+task_ru = "Допишите `classify_token`: распознайте `nil`, `true`, `false`, `lambda`/`λ`, целые числа со знаком через `BigInt.parse`, отклоните слова вроде `1abc` как `invalid`, а всё остальное (включая `-`) трактуйте как символ."
+hints = [
+  "A lone `\"-\"` is a symbol, not a negative integer: `integer_literal` requires at least one digit after `'-'`.",
+  "If `integer_literal word` is true, parse it with `BigInt.parse word`; otherwise if the first character is a digit, return `\"invalid\"`."
+]
+hints_ru = [
+  "Одиночный `\"-\"` — это символ, а не отрицательное число: после `'-'` должна идти хотя бы одна цифра.",
+  "Если `integer_literal word` истинно, разберите число через `BigInt.parse word`; иначе если первый символ — цифра, верните `\"invalid\"`."
+]

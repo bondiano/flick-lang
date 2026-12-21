@@ -5,7 +5,7 @@ import Formal.Live.Elide
 /-!
 # The model's elision is `Ty.elide`: `std`
 
-Each export of `Seq`, `Option`, `Result` and `List` the core can write, as the model
+Each export of `Seq`, `Option`, `Result`, `List`, `ScopedRef`, `Resource` and `ScopedCache` the core can write, as the model
 takes it (`flick-model/src/translate/types.rs`) and as the model reads it (`check::elided`):
 `Ty.elide K` of the first reads as the second (`Ty.Reads`: each row and stage by what it
 stands for), `K` the binders of kind `Region` and `CaptureRow`
@@ -1186,9 +1186,100 @@ theorem List.match_right :
       (.arrow (.rcons "onEmpty" (.arrow (.base .unit) .pure (.tvar 0) Caps.none) (.rcons "onNonEmpty" (.arrow (.tapp (.adt "Prelude.List") (.tvar 1)) .pure (.arrow (.tvar 1) .pure (.tvar 0) Caps.none) Caps.none) .rnil)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 1)) .pure (.tvar 0) Caps.none) Caps.none) := by
   elide_eq
 
+/-- `ScopedRef.make : forall s a c. (Unit -> a)^c ->{Scope s} ScopedRef s a` -/
+theorem ScopedRef.make :
+    Ty.Reads (Ty.elide (fun x => x = .v 0 ∨ x = .v 2) (.arrow (.arrow (.base .unit) .pure (.tvar 1) (fun x => x = .v 2)) (.rt (.caps (fun x => x = .v 0)) .cnil) (.tapp (.tapp (.adt "ScopedRef.ScopedRef") (.tvar 0)) (.tvar 1)) Caps.none) Caps.none)
+      (.arrow (.arrow (.base .unit) .pure (.tvar 1) (fun x => x = .v 2)) (.rt (.caps (fun x => x = .v 2 ∨ x = .v 0)) .cnil) (.tapp (.tapp (.adt "ScopedRef.ScopedRef") (.tvar 0)) (.tvar 1)) Caps.none) := by
+  elide_eq
+
+/-- `Resource.close : forall a t. Close a => Closing t -> a ->{Async, IO} Unit` -/
+theorem Resource.close :
+    Ty.Reads (Ty.elide (fun x => x = .v 1) (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tapp (.adt "Resource.Closing") (.tvar 1)) .pure (.arrow (.tvar 0) (.rt (.rnm "Prelude.Async" (.adt "Prelude.Async")) .cnil) (.base .unit) Caps.none) Caps.none) Caps.none) Caps.none)
+      (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tapp (.adt "Resource.Closing") (.tvar 1)) .pure (.arrow (.tvar 0) (.rt (.run (.rnm "Prelude.Async" (.adt "Prelude.Async")) (.caps (fun x => x = .v 1))) .cnil) (.base .unit) Caps.none) Caps.none) Caps.none) := by
+  elide_eq
+
+/-- `Resource.close_exit : forall a t e b. Close a => Closing t -> Exit e b -> a ->{Async, IO} Unit` -/
+theorem Resource.close_exit :
+    Ty.Reads (Ty.elide (fun x => x = .v 1) (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tapp (.adt "Resource.Closing") (.tvar 1)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Exit") (.tvar 2)) (.tvar 3)) .pure (.arrow (.tvar 0) (.rt (.rnm "Prelude.Async" (.adt "Prelude.Async")) .cnil) (.base .unit) Caps.none) Caps.none) Caps.none) Caps.none) Caps.none)
+      (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tapp (.adt "Resource.Closing") (.tvar 1)) .pure (.arrow (.tapp (.tapp (.adt "Prelude.Exit") (.tvar 2)) (.tvar 3)) .pure (.arrow (.tvar 0) (.rt (.run (.rnm "Prelude.Async" (.adt "Prelude.Async")) (.caps (fun x => x = .v 1))) .cnil) (.base .unit) Caps.none) Caps.none) Caps.none) Caps.none) := by
+  elide_eq
+
+/-- `Resource.bracket : forall r e a c b. (Eff r e a)^c -> (a ->{r; e} b)^c -> (a ->{r; e} Unit)^c ->{r; e} b` -/
+theorem Resource.bracket :
+    Ty.Reads (Ty.elide (fun x => x = .v 3) (.arrow (.eff (.tvar 0) (.tvar 1) (.tvar 2) (fun x => x = .v 3)) .pure (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) (fun x => x = .v 3)) .pure (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.base .unit) (fun x => x = .v 3)) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) Caps.none) Caps.none) Caps.none) Caps.none)
+      (.arrow (.eff (.tvar 0) (.tvar 1) (.tvar 2) (fun x => x = .v 3)) .pure (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.tvar 4) (fun x => x = .v 3)) .pure (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) (.tvar 1)) (.base .unit) (fun x => x = .v 3)) (.rt (.run (.tvar 0) (.caps (fun x => x = .v 3))) (.tvar 1)) (.tvar 4) Caps.none) Caps.none) Caps.none) := by
+  elide_eq
+
+/-- `Resource.refresh : forall e s a. Resource s e a ->{Async, State; e} Unit` -/
+theorem Resource.refresh :
+    Ty.Reads (Ty.elide (fun x => x = .v 1) (.arrow (.tapp (.tapp (.tapp (.adt "Resource.Resource") (.tvar 1)) (.tvar 0)) (.tvar 2)) (.rt (.rnm "Prelude.Async" (.adt "Prelude.Async")) (.tvar 0)) (.base .unit) Caps.none) Caps.none)
+      (.arrow (.tapp (.tapp (.tapp (.adt "Resource.Resource") (.tvar 1)) (.tvar 0)) (.tvar 2)) (.rt (.run (.rnm "Prelude.Async" (.adt "Prelude.Async")) (.caps (fun x => x = .v 1))) (.tvar 0)) (.base .unit) Caps.none) := by
+  elide_eq
+
+/-- `ScopedCache.set : forall k a s e. k -> a -> ScopedCache s k e a ->{State} Unit` -/
+theorem ScopedCache.set :
+    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.tvar 0) .pure (.arrow (.tvar 1) .pure (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 2)) (.tvar 0)) (.tvar 3)) (.tvar 1)) (.rt .cnil .cnil) (.base .unit) Caps.none) Caps.none) Caps.none) Caps.none)
+      (.arrow (.tvar 0) .pure (.arrow (.tvar 1) .pure (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 2)) (.tvar 0)) (.tvar 3)) (.tvar 1)) (.rt (.caps (fun x => x = .v 2)) .cnil) (.base .unit) Caps.none) Caps.none) Caps.none) := by
+  elide_eq
+
+/-- `ScopedCache.has : forall k s e a. k -> ScopedCache s k e a ->{State} Bool` -/
+theorem ScopedCache.has :
+    Ty.Reads (Ty.elide (fun x => x = .v 1) (.arrow (.tvar 0) .pure (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 1)) (.tvar 0)) (.tvar 2)) (.tvar 3)) (.rt .cnil .cnil) (.base .bool) Caps.none) Caps.none) Caps.none)
+      (.arrow (.tvar 0) .pure (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 1)) (.tvar 0)) (.tvar 2)) (.tvar 3)) (.rt (.caps (fun x => x = .v 1)) .cnil) (.base .bool) Caps.none) Caps.none) := by
+  elide_eq
+
+/-- `ScopedCache.invalidate : forall k s e a. k -> ScopedCache s k e a ->{State} Unit` -/
+theorem ScopedCache.invalidate :
+    Ty.Reads (Ty.elide (fun x => x = .v 1) (.arrow (.tvar 0) .pure (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 1)) (.tvar 0)) (.tvar 2)) (.tvar 3)) (.rt .cnil .cnil) (.base .unit) Caps.none) Caps.none) Caps.none)
+      (.arrow (.tvar 0) .pure (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 1)) (.tvar 0)) (.tvar 2)) (.tvar 3)) (.rt (.caps (fun x => x = .v 1)) .cnil) (.base .unit) Caps.none) Caps.none) := by
+  elide_eq
+
+/-- `ScopedCache.invalidate_when : forall k a c s e. k -> (a -> Bool)^c -> (ScopedCache s k e a ->{State} Bool)^c` -/
+theorem ScopedCache.invalidate_when :
+    Ty.Reads (Ty.elide (fun x => x = .v 2 ∨ x = .v 3) (.arrow (.tvar 0) .pure (.arrow (.arrow (.tvar 1) .pure (.base .bool) (fun x => x = .v 2)) .pure (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 3)) (.tvar 0)) (.tvar 4)) (.tvar 1)) (.rt .cnil .cnil) (.base .bool) (fun x => x = .v 2)) Caps.none) Caps.none) Caps.none)
+      (.arrow (.tvar 0) .pure (.arrow (.arrow (.tvar 1) .pure (.base .bool) (fun x => x = .v 2)) .pure (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 3)) (.tvar 0)) (.tvar 4)) (.tvar 1)) (.rt (.caps (fun x => x = .v 3 ∨ x = .v 2)) .cnil) (.base .bool) (fun x => x = .v 2)) Caps.none) Caps.none) := by
+  elide_eq
+
+/-- `ScopedCache.refresh : forall k e s a. k -> ScopedCache s k e a ->{Async; e} Unit` -/
+theorem ScopedCache.refresh :
+    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.tvar 0) .pure (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 2)) (.tvar 0)) (.tvar 1)) (.tvar 3)) (.rt (.rnm "Prelude.Async" (.adt "Prelude.Async")) (.tvar 1)) (.base .unit) Caps.none) Caps.none) Caps.none)
+      (.arrow (.tvar 0) .pure (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 2)) (.tvar 0)) (.tvar 1)) (.tvar 3)) (.rt (.run (.rnm "Prelude.Async" (.adt "Prelude.Async")) (.caps (fun x => x = .v 2))) (.tvar 1)) (.base .unit) Caps.none) Caps.none) := by
+  elide_eq
+
+/-- `ScopedCache.invalidate_all : forall s k e a. ScopedCache s k e a ->{State} Unit` -/
+theorem ScopedCache.invalidate_all :
+    Ty.Reads (Ty.elide (fun x => x = .v 0) (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 0)) (.tvar 1)) (.tvar 2)) (.tvar 3)) (.rt .cnil .cnil) (.base .unit) Caps.none) Caps.none)
+      (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 0)) (.tvar 1)) (.tvar 2)) (.tvar 3)) (.rt (.caps (fun x => x = .v 0)) .cnil) (.base .unit) Caps.none) := by
+  elide_eq
+
+/-- `ScopedCache.size : forall s k e a. ScopedCache s k e a ->{State} Int` -/
+theorem ScopedCache.size :
+    Ty.Reads (Ty.elide (fun x => x = .v 0) (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 0)) (.tvar 1)) (.tvar 2)) (.tvar 3)) (.rt .cnil .cnil) (.base .int) Caps.none) Caps.none)
+      (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 0)) (.tvar 1)) (.tvar 2)) (.tvar 3)) (.rt (.caps (fun x => x = .v 0)) .cnil) (.base .int) Caps.none) := by
+  elide_eq
+
+/-- `ScopedCache.keys : forall s k e a. ScopedCache s k e a ->{State} List k` -/
+theorem ScopedCache.keys :
+    Ty.Reads (Ty.elide (fun x => x = .v 0) (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 0)) (.tvar 1)) (.tvar 2)) (.tvar 3)) (.rt .cnil .cnil) (.tapp (.adt "Prelude.List") (.tvar 1)) Caps.none) Caps.none)
+      (.arrow (.tapp (.tapp (.tapp (.tapp (.adt "ScopedCache.ScopedCache") (.tvar 0)) (.tvar 1)) (.tvar 2)) (.tvar 3)) (.rt (.caps (fun x => x = .v 0)) .cnil) (.tapp (.adt "Prelude.List") (.tvar 1)) Caps.none) := by
+  elide_eq
+
 end Flick.ElideStdSchemes
 
 /-! ## Skipped -/
 
 -- skip Option.map: a value bound in a scheme with a runtime stage
 -- skip Result.map: a value bound in a scheme with a runtime stage
+-- skip ScopedRef.from_acquire: a `∀` of a parameter binds `t` of kind Region
+-- skip ScopedRef.use: a `∀` of a parameter binds `t` of kind Region
+-- skip ScopedRef.set: a `∀` of a parameter binds `t` of kind Region
+-- skip Resource.own: a value bound in a scheme with a runtime stage
+-- skip Resource.make: a value bound in a scheme with a runtime stage
+-- skip Resource.acquire_release: a value bound in a scheme with a runtime stage
+-- skip Resource.manual: a `∀` of a parameter binds `t` of kind Region
+-- skip Resource.use: a `∀` of a parameter binds `t` of kind Region
+-- skip ScopedCache.make: a `∀` of a parameter binds `t` of kind Region
+-- skip ScopedCache.make_with: a `∀` of a parameter binds `t` of kind Region
+-- skip ScopedCache.use: a `∀` of a parameter binds `t` of kind Region
+-- skip ScopedCache.use_option: a `∀` of a parameter binds `t` of kind Region
+-- skip ScopedCache.use_success: a `∀` of a parameter binds `t` of kind Region

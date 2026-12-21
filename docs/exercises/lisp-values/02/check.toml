@@ -1,0 +1,29 @@
+export = "eval_sample"
+argument_types = ["number"]
+return_type = "number"
+output = "15"
+title = "Curried mini-evaluator"
+title_ru = "Мини-вычислитель с каррированием"
+task = "Finish `eval` for the `Call fn_expr arg_expr` case: evaluate both sub-expressions and apply `Fun f` to the argument."
+task_ru = "Допишите ветку `Call fn_expr arg_expr` в функции `eval`: вычислите оба подвыражения и примените функцию `Fun f` к аргументу."
+question = "Why can `Call (Call (Sym \"add\") (Lit 5)) (Lit 10)` pass two arguments when `Call` takes only one argument?"
+question_ru = "Почему выражение `Call (Call (Sym \"add\") (Lit 5)) (Lit 10)` передаёт два аргумента, хотя `Call` принимает только один?"
+choices = [
+  "Applying `add` to `5` returns a new `Fun` waiting for the second argument (currying)",
+  "The AST automatically flattens nested `Call` nodes into a list",
+  "The symbol table mutates `add` in place after the first call"
+]
+choices_ru = [
+  "Применение `add` к `5` возвращает новую функцию `Fun`, ожидающую второй аргумент (каррирование)",
+  "AST автоматически разворачивает вложенные `Call` в список аргументов",
+  "Таблица символов изменяет `add` на месте после первого вызова"
+]
+answer = 0
+hints = [
+  "Evaluate `fn_expr` first, then `arg_expr`, both against `table`.",
+  "Match the evaluated callee: for `Fun f`, return `f arg_val`; for `Num _`, return `Num 0`."
+]
+hints_ru = [
+  "Сначала вычислите `fn_expr`, затем `arg_expr` с тем же `table`.",
+  "Разберите результат `fn_expr`: если это `Fun f`, верните `f arg_val`; если `Num _`, верните `Num 0`."
+]

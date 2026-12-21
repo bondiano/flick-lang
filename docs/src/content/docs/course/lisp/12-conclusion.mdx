@@ -1,0 +1,88 @@
+---
+title: "12. Conclusion and next steps"
+description: "Review the complete Lishp architecture, pick hands-on language extensions to implement yourself, and see how a tree-walking interpreter evolves into a compiled slot-based runtime."
+---
+
+import CourseChapter from "../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="en" course="lisp" chapter="12-conclusion" />
+
+Congratulations! Starting from a 35-line pure `SExp` evaluator, you designed,
+implemented, tested, and shipped a complete Lisp interpreter across four
+execution environments — in roughly 900 lines of readable, warning-free Flick.
+
+## What you built
+
+Look back at how cleanly every piece of Flick's type and effect system earned
+its keep in `examples/lishp/`:
+
+- **Algebraic data types & exhaustive pattern matching** (`Lishp.Value`,
+  `Lishp.Parser`, `Lishp.Parameters`, `Lishp.Operators`) kept AST nodes, runtime
+  values, and syntax errors (`Incomplete` vs `Invalid`) explicit and impossible
+  to confuse.
+- **Typed errors & flat algebraic effects** (`EvalError`, `EvalServices`,
+  `Alloc ⊆ State ⊆ IO`) replaced nested monad transformer stacks (`ExceptT` +
+  `ReaderT` + `IO`) with direct-style code while still guaranteeing at compile
+  time that every error is handled at REPL and CLI boundaries.
+- **Structured `scope` / `defer`** made macro binding restoration unconditionally
+  safe even when a macro raises an `EvalError` mid-expansion.
+- **Explicit tail-call stepping (`Step = Done | Next`)** eliminated stack growth
+  for recursive loops across every backend.
+- **Declarative `cli` blocks and `Layer`s** let the exact same `Lishp.*` modules
+  run unmodified in deterministic tests (`fake_terminal`), on the Flick VM, as a
+  native Go executable, on Node.js (`rt` and `effect`), and live inside a web
+  browser with an in-memory `FileSystem`.
+
+## Ideas for extending your Lishp
+
+Like Chapter 10 of *Write You a Scheme, Version 2.0*, the best way to cement
+what you learned is to pick two or three extensions and add them to your local
+`lishp` project (writing a failing test in `test/Lishp/EvalTest.fl` first!):
+
+1. **Dynamic scope (`dambda`) and macro inspection (`expand-macro`):**
+   Implement the two bonus forms from Chapter 6 so you can compare lexical
+   closures against dynamic binding and inspect multi-step macro expansions like
+   `(expand-macro (and a b c))`.
+2. **Source spans in `EvalError`:**
+   Attach `(line, column)` offsets to `Value` nodes during `Lishp.Parser` so
+   runtime errors print `line 14, col 7: undefined variable: foo` instead of
+   bare messages.
+3. **Quasiquote and unquote (`` ` ``, `,`, `,@`):**
+   Remove `,` from `is_space` in `Lishp.Parser`, parse `` `x `` as
+   `(quasiquote x)` and `,x` as `(unquote x)`, and watch macros like `cond` and
+   `defn` in `std.lsp` shrink to half their size!
+4. **First-class dictionaries / hash maps:**
+   Add `VMap (HashMap ...)` and primitives `map-new`, `map-get`, `map-set`,
+   `map-keys` so Lishp programs can build JSON-like records and caches.
+5. **String and file-writing primitives:**
+   Add `string-split`, `string-slice`, `read-file`, and `write-file` (reusing
+   `File.write_text` from `File.FileSystem` — which stays sandboxed in the
+   browser automatically!).
+6. **Exception handling inside Lishp (`try` / `catch`):**
+   Right now `(raise ...)` aborts to the host REPL. Add a special form
+   `(try body (catch err handler))` implemented directly via Flick's own
+   `try ... with | EvalError message -> ...`!
+
+## From tree-walking interpreter to fast bytecode runtime
+
+Our interpreter in `examples/lishp/` optimizes for clarity: every variable
+lookup walks `HashMap` frames by name, and every loop iteration walks `Value`
+lists directly. If you ever wonder how production interpreters push performance
+an order of magnitude further without abandoning Flick, look at the techniques
+used by the optimized version of `lishp-flick`:
+
+- **Lexical `(depth, slot)` compilation:** resolve variable names once before
+  execution into integer frame depths and array indices instead of hashing
+  strings on every lookup.
+- **Unboxed `Int` fast path with `BigInt` overflow promotion:** keep small
+  integers in unboxed 32-bit `Int`s and promote to `BigInt` only on overflow.
+- **Guarded macro expansion caching:** cache macro expansions keyed by the
+  macro's identity and invalidate automatically if a macro is redefined.
+- **Specialized fast paths & super-instructions:** fuse common patterns like
+  `(+ x 1)` or `(= x nil)` into single evaluation steps.
+
+You now have both the mental model and the working codebase to explore any of
+those optimizations — or to design a brand-new language of your own in Flick.
+
+Return to the [Course overview](../) or explore more Flick guides in the
+[Handbook](../../../handbook/designing-with-effects/).

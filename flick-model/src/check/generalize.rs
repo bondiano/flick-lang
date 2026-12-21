@@ -123,9 +123,11 @@ impl Checker<'_> {
             .map(|(n, k)| {
                 self.rigid += 1;
                 let name = format!("{n}'{}", self.rigid);
+                let var = Var::Named(name.as_str().into());
                 if *k == Kind::Region {
-                    self.regions.kinds.insert(Var::Named(name.as_str().into()));
+                    self.regions.kinds.insert(var.clone());
                 }
+                self.regions.note_signature_var(var);
                 rigid.push(Name::from(name.as_str()));
                 rigid_inst(&name, k)
             })

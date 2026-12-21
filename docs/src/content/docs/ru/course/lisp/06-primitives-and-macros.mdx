@@ -1,0 +1,308 @@
+---
+title: "06. Примитивы, операторы и макросы"
+description: "Реализуем операторы над BigInt и Float, списочные примитивы и макросы Lisp с гарантированным восстановлением окружения через scope и defer."
+source_hash: "d20d80b915567734"
+---
+
+import CourseChapter from "../../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="ru" course="lisp" chapter="06-primitives-and-macros" />
+
+Вычислитель с `lambda`, `if` и `def` теоретически уже полон по Тьюрингу, но на
+практике бесполезен, пока не умеет складывать числа, собирать списки, проверять
+типы и преобразовывать синтаксис. В этой главе мы добавим:
+
+1. Бинарные операторы и предикаты (`src/Lishp/Operators.fl`).
+2. Примитивы списков и рефлексии (`car`, `cdr`, `cons`, `typeof`, `symbol`,
+   `raise`).
+3. **Макросы** и решение классической проблемы затенения переменных с помощью
+   `scope` и `defer`.
+
+## Бинарные примитивы (`Lishp.Operators`)
+
+В *Write You a Scheme, Version 2.0* примитивы `+`, `-`, `*` и `<` загружаются в
+начальное окружение `basicEnv`. В Lishp примитивный слой ещё компактнее: шесть
+бинарных операторов (`_+_`, `_-_`, `_*_`, `_/_`, `_%_`, `_++_`) и три бинарных
+предиката (`_=_`, `_<_`, `_>_`), представленные прямо конструкторами `VOp` и
+`VPred`. В главе 9 файл `std.lsp` обернёт их в вариативные `+`, `-`, `*`, `<`,
+`>`, `=` и `str` поверх `foldl`.
+
+### Точное целочисленное деление и переход к `Float`
+
+Обратите внимание, как `_/_` работает с числами `BigInt`:
+
+- `(_/_ 6 2)` делится нацело (`6n % 2n == 0n`) и возвращает точное `VInt 3n`.
+- `(_/_ 7 2)` даёт остаток и переходит к `VFloat 3.5`.
+- Деление на `0n` или `0.0` всегда возвращает `Err (EvalError "division by zero")`.
+
+```flick
+# import BigInt
+# type error EvalError = EvalError String
+# type Op = OAdd | OSub | OMul | ODiv | OMod | OConcat
+# type Value = VInt BigInt | VFloat Float | VString String
+# op_name : Op -> String
+# let op_name _ = "_/_"
+# type_name : Value -> String
+# let type_name _ = "value"
+# repr : Value -> String
+# let repr _ = ""
+op_error : Op -> Value -> Value -> Result EvalError Value
+let op_error op left right =
+  Err
+    (EvalError
+      "invalid binary operator \{op_name op}: cannot apply to types (\{type_name left}, \{type_name right}) for values (\{repr left}, \{repr right})")
+
+divide_floats : Float -> Float -> Result EvalError Value
+let divide_floats x y = if y == 0.0 then Err (EvalError "division by zero") else Ok (VFloat (x / y))
+
+divide_values : Value -> Value -> Result EvalError Value
+let divide_values left right =
+  match (left, right) with
+  | (VInt x, VInt y) ->
+    if y == 0n then
+      Err (EvalError "division by zero")
+    else if x % y == 0n then
+      Ok (VInt (x / y))
+    else
+      Ok (VFloat (BigInt.to_number x / BigInt.to_number y))
+  | (VFloat x, VFloat y) -> divide_floats x y
+  | (VInt x, VFloat y) -> divide_floats (BigInt.to_number x) y
+  | (VFloat x, VInt y) -> divide_floats x (BigInt.to_number y)
+  | _ -> op_error ODiv left right
+```
+
+Остальные арифметические операторы (`OAdd`, `OSub`, `OMul`) принимают пары
+`(VInt, VInt)` или `(VFloat, VFloat)`, `OMod` работает с `(VInt, VInt)` и
+проверяет деление на ноль, а `OConcat` (`_++_`) склеивает `repr left` и
+`repr right` для *любых* двух значений: так `"count: "` соединяется с `42` в
+`"count: 42"`.
+
+Предикаты (`apply_pred`):
+
+- `PEq` (`_=_`) вызывает `eq_value left right` для структурного сравнения атомов
+  и вложенных списков.
+- `PLt` (`_<_`) и `PGt` (`_>_`) сравнивают пары `(VInt, VInt)` или
+  `(VFloat, VFloat)` и возвращают ошибку несовместимости типов во всех остальных
+  случаях.
+
+## Примитивы списков и рефлексии
+
+Классическая тройка `cons`, `car`, `cdr` плюс `typeof`, `symbol` и `raise`:
+
+```flick
+# import Fail
+# type error EvalError = EvalError String
+# type Value = VNil | VString String | VSymbol String | VList (List Value)
+# fail : String ->{; EvalError} a
+# let fail msg = Fail.fail (EvalError msg)
+# list_value : List Value -> Value
+# let list_value = fun
+#   | [] -> VNil
+#   | items -> VList items
+# show_value : Value -> String
+# let show_value _ = ""
+car_value : Value ->{; EvalError} Value
+let car_value = fun
+  | VNil -> fail "cannot get car of nil"
+  | VList [head, ..._] -> head
+  | other -> other
+
+cdr_value : Value ->{; EvalError} Value
+let cdr_value = fun
+  | VNil -> fail "cannot get cdr of nil"
+  | VList [_, ...rest] -> list_value rest
+  | VList [] | VString _ | VSymbol _ -> VNil
+
+cons_values : Value -> Value ->{; EvalError} Value
+let cons_values head = fun
+  | VNil -> VList [head]
+  | VList items -> VList ([head] ++ items)
+  | other -> fail "expected list, got: \{show_value other}"
+
+symbol_value : Value ->{; EvalError} Value
+let symbol_value = fun
+  | VString text -> VSymbol text
+  | VNil | VSymbol _ | VList _ -> fail "symbol expects a string"
+```
+
+Обратите внимание: `cdr_value` прогоняет хвост через `list_value`, чтобы
+`(cdr '(1))` давало `VNil` и сохраняло инвариант из главы 2. А `(raise expr)`
+вычисляет `expr` и вызывает `fail (show_value val)`, позволяя коду на Lishp
+(включая `std.lsp`) поднимать `EvalError`.
+
+## Макросы: программы, которые пишут программы
+
+Зачем Lisp нужны макросы, если в языке уже есть функции? Попробуйте написать
+`unless` обычной функцией:
+
+```lisp
+(def unless-fn (lambda (cond a b) (if cond b a)))
+(unless-fn true (raise "boom!") 42)
+```
+
+Обычный вызов вычисляет все аргументы *до* входа в тело функции, поэтому
+`(raise "boom!")` сработает, даже когда `cond` истинно. **Макрос** решает эту
+задачу в два этапа:
+
+1. **Раскрытие:** вычислитель перехватывает `(unless true (raise "boom!") 42)`
+   *без* вычисления аргументов, связывает `cond = true`, `a = (raise "boom!")` и
+   `b = 42` как необработанные AST-значения и вычисляет тело макроса, получая
+   *новую форму AST*.
+2. **Вычисление результата:** `step_expr` возвращает `Next env expanded`,
+   вычисляя порождённый код в окружении места вызова (в хвостовой позиции).
+
+Проверка на макрос в `step_expr` идёт *до* вычисления аргументов:
+
+```flick
+# type Env = Env
+# type alias Fn = { params : List String }
+# type Value = VNil | VSymbol String | VList (List Value) | VMacro Fn
+# type Step = Done Value | Next Env Value
+# env_get : Env -> String ->{State} Option Value
+# let env_get _ _ = None
+macro_lookup : Env -> Value ->{State} Option Fn
+let macro_lookup env = fun
+  | VSymbol name ->
+    match env_get env name with
+    | Some (VMacro macro) -> Some macro
+    | _ -> None
+  | VNil | VList _ | VMacro _ -> None
+```
+
+### Безопасный откат затенённых переменных через `scope` и `defer`
+
+Почему макросы Lishp раскрываются прямо в `env` вызывающей стороны, а не в
+изолированном дочернем кадре? Потому что макросы вроде `(defn foo (x) ...)` и
+`(match (a b) xs)` должны выполнять `(def ...)` в **кадре вызывающего кода**.
+
+Отсюда возникает тонкий риск: допустим, у вызывающей стороны уже есть
+`(def x 10)`, и она вызывает макрос `(macro (x) ...)`, чей параметр тоже
+называется `x`. Если мы временно перезапишем `x` в `env` на время раскрытия:
+
+- После успешного раскрытия `x` обязан вернуться к `10` (или удалиться, если
+  локального `x` до этого не существовало).
+- **Даже если раскрытие завершилось ошибкой `EvalError`** (например,
+  `(def boom (macro (x) (raise x)))`), значение `x` всё равно обязано вернуться
+  к `10`.
+
+Во Flick структурированный блок **`scope` и `defer`** делает эту гарантию
+нерушимой:
+
+```flick
+# import Fail
+# import File
+# import Host
+# import Terminal
+# type error EvalError = EvalError String
+# type Env = Env
+# type Value = VNil | VList (List Value)
+# type alias Fn = { params : List String; rest : Option String; body : Value; env : Option Env }
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# type alias EvalEffects = {...EvalServices; EvalError}
+# type alias EvalFn = Env -> Value ->EvalEffects Value
+# fail : String ->{; EvalError} a
+# let fail m = Fail.fail (EvalError m)
+# list_value : List Value -> Value
+# let list_value = fun
+#   | [] -> VNil
+#   | xs -> VList xs
+# env_get_local : Env -> String ->{State} Option Value
+# let env_get_local _ _ = None
+# env_define : Env -> String -> Value ->{State} Unit
+# let env_define _ _ _ = ()
+# env_remove : Env -> String ->{State} Unit
+# let env_remove _ _ = ()
+# bind_params : Env -> List String -> List Value ->{State} Unit
+# let bind_params _ _ _ = ()
+macro_param_names : Fn -> List String
+let macro_param_names fn =
+  match fn.rest with
+  | Some rest -> fn.params ++ [rest]
+  | None -> fn.params
+
+save_local_bindings : Env -> List String ->{State} List (String, Option Value)
+let save_local_bindings env names =
+  let mut saved = []
+  for name <- names do saved = [(name, env_get_local env name)] ++ saved
+  saved
+
+restore_local_bindings : Env -> List (String, Option Value) ->{State} Unit
+let restore_local_bindings env saved =
+  for (name, previous) <- saved do
+    match previous with
+    | Some value -> env_define env name value
+    | None -> env_remove env name
+
+expand_call : EvalFn -> Env -> Fn -> List Value ->EvalEffects Value
+let expand_call eval env fn args =
+  let fixed = List.length fn.params
+  let given = List.length args
+  if given < fixed || (Option.is_none fn.rest && given != fixed) then
+    fail "wrong number of arguments for macro: expected \{show fixed}, got \{show given}"
+  scope {
+    let saved = save_local_bindings env (macro_param_names fn)
+    defer { restore_local_bindings env saved }
+    bind_params env fn.params args
+    match fn.rest with
+    | Some rest -> env_define env rest (list_value (List.drop fixed args))
+    | None -> ()
+    eval env fn.body
+  }
+```
+
+Проследим вызов `(def x 10) (def boom (macro (x) (raise x))) (boom 99)`:
+
+1. `save_local_bindings` сохраняет `[("x", Some (VInt 10n))]` через
+   `env_get_local`, не копируя переменные из внешних родительских кадров.
+2. `defer { restore_local_bindings env saved }` регистрирует откат в текущем
+   `scope`.
+3. `bind_params` записывает локальный `x = 99n`.
+4. `eval env fn.body` поднимает `EvalError "99"`.
+5. Перед тем как `EvalError` покинет `scope { ... }`, Flick безусловно выполняет
+   блок `defer` и возвращает `x` значение `10n`.
+
+## Практика
+
+Закрепите операторы и восстановление макросов в двух финальных упражнениях ядра:
+
+1. **[Упражнение 8: Точное и вещественное деление](../lisp-macros-01/)**:
+   реализуйте `divide_values` с проверкой остатка `BigInt` и деления на ноль.
+2. **[Упражнение 9: Восстановление затенённых переменных через scope и defer](../lisp-macros-02/)**:
+   защитите временные параметры макроса от утечки при ошибке.
+
+## Дополнительные задания (из полного Lishp)
+
+В основном треке мы держим ядро минимальным, как в *Write You a Scheme, Version 2.0*.
+После прохождения курса попробуйте добавить две классические возможности из
+полного `lishp-flick`:
+
+<details>
+<summary>Задание А: динамическая область видимости (`dambda`)</summary>
+
+Добавьте `SDambda` в `Special` и `VDambda Fn` в `Value`. В отличие от `VLambda`
+(которая создаёт кадр вызова с `env_new (Some closure_env)`), `VDambda` создаёт
+кадр с `env_new (Some env)`, то есть с окружением **вызывающей стороны**.
+Проверьте пример:
+
+```lisp
+(def y 10)
+(def f (dambda () y))
+(def g (lambda (y) (f)))
+(g 5) ; => 5 (динамическая область) вместо 10 (лексическая область)
+```
+
+</details>
+
+<details>
+<summary>Задание Б: отладка макросов через `expand-macro`</summary>
+
+Добавьте `SExpandMacro` в `Special` и напишите цикл `expand_loop`, который
+повторно вызывает `expand_call`, пока голова списка указывает на `VMacro`, и
+возвращает раскрытое дерево без его вычисления. После загрузки `std.lsp` в
+главе 9 проверьте `(expand-macro (and a b c))`.
+
+</details>
+
+Ядро языка полностью готово. В
+[Главе 7. REPL и командная строка](../07-repl-and-cli/) дадим ему удобный
+интерактивный интерфейс и CLI.

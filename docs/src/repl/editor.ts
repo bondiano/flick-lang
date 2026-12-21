@@ -576,6 +576,38 @@ export const createCellEditor = (
   };
 };
 
+/** Creates the source pane's module editor: Enter breaks lines, `Mod-S` saves. */
+export const createSourceEditor = (
+  parent: HTMLElement,
+  initialText: string,
+  label: string,
+  onSave: () => void,
+): ReplCellEditor => {
+  const save = (): boolean => {
+    onSave();
+    return true;
+  };
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: initialText,
+      extensions: [
+        history(),
+        lexColors,
+        EditorView.lineWrapping,
+        keymap.of([{ key: "Mod-s", run: save, preventDefault: true }, ...defaultKeymap, ...historyKeymap]),
+        EditorView.contentAttributes.of({
+          "aria-label": label,
+          autocapitalize: "off",
+          autocorrect: "off",
+          spellcheck: "false",
+        }),
+      ],
+    }),
+  });
+  return { view, setText: (text) => replaceReplEditorText(view, text) };
+};
+
 const replaceReplEditorText = (view: EditorView, text: string): void => {
   if (view.state.doc.toString() === text) return;
   view.dispatch({

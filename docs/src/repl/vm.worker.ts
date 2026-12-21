@@ -52,6 +52,7 @@ import {
   handleReplayDeclaration,
 } from "./vm.worker.commands.ts";
 import { handleMeasureAlloc, handleMeasureTime } from "./vm.worker.measure.ts";
+import { handleReloadSource, handleRunWatches, handleSaveSource } from "./vm.worker.watches.ts";
 
 const STEP_FUEL_SLICE = 50_000;
 
@@ -67,11 +68,14 @@ const CHANGES_SESSION: ReadonlySet<string> = new Set([
   "save_image",
   "load_image",
   "enter_lost_let_bang",
+  "save_source",
 ]);
 
 let wasmLoaded = false;
 let compiler: ReplSession | undefined;
 let vm: ReplVmSession | undefined;
+/** The session's sandbox limits, which watch calculations get too. */
+let sessionConfig: ReplSandboxConfig | undefined;
 let interruptView: Int32Array | undefined;
 let interruptRequested = false;
 let paused: PausedPhrase | undefined;
@@ -104,6 +108,7 @@ const ensureInit = async (
   if (interruptBuffer !== undefined) {
     interruptView = new Int32Array(interruptBuffer);
   }
+  if (config !== undefined) sessionConfig = config;
   if (compiler === undefined) {
     compiler = new ReplSession();
     if (packages !== undefined) compiler.select_packages([...packages]);
@@ -410,6 +415,24 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
     case "measure_time": {
       await ensureInit();
       return handleMeasureTime(compiler, vm, req.expr, req.runs, req.width ?? 80, req.limits);
+    }
+    case "save_source": {
+      await ensureInit();
+      if (compiler === undefined || vm === undefined) throw new Error("VM worker not initialized");
+      return handleSaveSource(compiler, vm, req.text);
+    }
+    case "reload_source": {
+      await ensureInit();
+      if (compiler === undefined || vm === undefined) throw new Error("VM worker not initialized");
+      const saved = handleReloadSource(compiler, vm, req.text);
+      if (saved.ok) paused = undefined;
+      return saved;
+    }
+    case "run_watches": {
+      await ensureInit();
+      if (compiler === undefined) throw new Error("compiler unavailable");
+      const exprs = req.exprs;
+      return handleRunWatches(compiler, sessionConfig, exprs, req.width ?? 80, req.limits, runCooperativeVm);
     }
     case "bytecode": {
       await ensureInit();

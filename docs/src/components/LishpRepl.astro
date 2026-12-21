@@ -1,0 +1,38 @@
+---
+// Live browser Lishp REPL widget: embeds `examples/lishp/{std,demo}.lsp` at build time
+// and runs the Flick-compiled Lishp interpreter in the user's browser with in-memory layers.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+interface Props {
+  locale: "en" | "ru";
+  id?: string;
+  showFiles?: boolean;
+}
+
+const { locale, id = "lishp-repl", showFiles = false } = Astro.props;
+const ru = locale === "ru";
+const examplesDir = path.resolve(process.cwd(), "../examples/lishp");
+const files = [
+  { path: "std.lsp", content: readFileSync(path.join(examplesDir, "std.lsp"), "utf8") },
+  { path: "demo.lsp", content: readFileSync(path.join(examplesDir, "demo.lsp"), "utf8") },
+];
+const input = { id, ru, show_files: showFiles, files };
+---
+
+<div id={id} class="lishp-repl-shell not-content" data-pagefind-ignore>
+  <noscript>
+    <p>{ru ? "Для запуска встроенного Lishp REPL нужен JavaScript." : "JavaScript is required to run the live Lishp REPL."}</p>
+  </noscript>
+</div>
+<script is:inline type="application/json" id={`${id}-input`} set:html={JSON.stringify(input).replaceAll("<", "\\u003c")}></script>
+
+<script>
+  import { run } from "@flick-lang/runtime/rt/runner/browser";
+  import { mount } from "../widgets/LishpRepl.fl";
+
+  document.querySelectorAll<HTMLElement>(".lishp-repl-shell").forEach((root) => {
+    const text = document.getElementById(`${root.id}-input`)?.textContent;
+    if (text) void run(mount, JSON.parse(text));
+  });
+</script>
