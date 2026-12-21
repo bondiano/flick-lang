@@ -3,7 +3,7 @@
     "id": "flick/wasm",
     "version": "0.4.0"
   },
-  "sha256": "48cdf465f83b88db5f7113584dad03d3ec0f233c8e41483f689d1bc11abcdee7",
+  "sha256": "cbfab067766425ab1bfad80551eb5c52e1a29f020f09b44543eed5b3d01f8bee",
   "backend_api": {
     "minimum": "0.1.0",
     "maximum_exclusive": "0.2.0"
