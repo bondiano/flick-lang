@@ -2,6 +2,7 @@
 //! JS and Go (#809, #869).
 
 mod formula_and_callbacks;
+mod inline_baseline;
 mod semantics_and_boundaries;
 
 use std::collections::BTreeMap;

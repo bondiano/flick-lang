@@ -314,3 +314,156 @@ let main () = Platform.stdout_line (show (App.Lib.factor 7))
     fs::write(inc_dir.join("src/App/Lib.fl"), lib_v2).expect("edit imported body");
     assert_four_way_stdout(&inc_dir, &[], "37\n", "incremental_v2");
 }
+
+const BASELINE_2089_LIB: &str = "\
+module App.Lib exposing (Maybe(..), inc, score, shifted, add_by, map_maybe, with_default)
+
+delta : Int
+let delta = 10
+
+inc : Int -> Int
+let inc = (+ 1)
+
+score : { score : Int } -> Int
+let score = .score
+
+shifted : Int -> Int
+let shifted x = x + delta
+
+add_by : Int -> Int -> Int
+let add_by a b = a + b
+
+type Maybe a = Nothing | Just a
+
+map_maybe : (a -> b) -> Maybe a -> Maybe b
+let map_maybe f m =
+  match m with
+  | Nothing -> Nothing
+  | Just x -> Just (f x)
+
+with_default : a -> Maybe a -> a
+let with_default fallback m =
+  match m with
+  | Nothing -> fallback
+  | Just x -> x
+";
+
+const BASELINE_2089_APP: &str = "\
+module App.Main exposing (same, other, known, via_field, via_private, partial_call, maybe_known, maybe_runtime, main)
+
+import App.Lib exposing (Maybe(..))
+import Host
+import List
+import Platform
+
+inc : Int -> Int
+let inc = (+ 1)
+
+same : Int -> Int
+let same x = inc x
+
+other : Int -> Int
+let other x = App.Lib.inc x
+
+known : Int
+let known = App.Lib.inc 41
+
+via_field : { score : Int } -> Int
+let via_field row = App.Lib.score row
+
+via_private : Int -> Int
+let via_private x = App.Lib.shifted x
+
+partial_call : Int -> Int
+let partial_call x =
+  let plus5 = App.Lib.add_by 5
+  plus5 x
+
+maybe_known : Maybe Int -> Int
+let maybe_known value =
+  value
+  |> App.Lib.map_maybe (* 2)
+  |> App.Lib.with_default 0
+
+maybe_runtime : (Int -> Int) -> Maybe Int -> Int
+let maybe_runtime f value =
+  value
+  |> App.Lib.map_maybe f
+  |> App.Lib.with_default 0
+
+choose_cb : Int -> (Int -> Int)
+let choose_cb n = if n % 2 == 0 then (* 3) else (+ 7)
+
+main : Unit ->{Host.Arguments, Host.Console} Unit
+let main () =
+  let n = List.length (Platform.args ())
+  let max_int = if n >= 0 then 2147483647 else 0
+  let dyn_maybe = if n == 0 then Nothing else Just (n * 7)
+  let cb = choose_cb n
+  Platform.stdout_line (show (same n))
+  Platform.stdout_line (show (other n))
+  Platform.stdout_line (show known)
+  Platform.stdout_line (show (via_field { score = n }))
+  Platform.stdout_line (show (same 2147483647))
+  Platform.stdout_line (show (other 2147483647))
+  Platform.stdout_line (show (same max_int))
+  Platform.stdout_line (show (other max_int))
+  Platform.stdout_line (show (via_private n))
+  Platform.stdout_line (show (partial_call n))
+  Platform.stdout_line (show (maybe_known Nothing))
+  Platform.stdout_line (show (maybe_known (Just 21)))
+  Platform.stdout_line (show (maybe_known dyn_maybe))
+  Platform.stdout_line (show (maybe_runtime cb Nothing))
+  Platform.stdout_line (show (maybe_runtime cb (Just 21)))
+  Platform.stdout_line (show (maybe_runtime cb dyn_maybe))
+";
+
+#[test]
+#[ignore = "runs JS and Go debug/release binaries via official components; run `just e2e-tests`"]
+fn unannotated_two_module_inline_eval_call_baseline_2089() {
+    let dir = project(
+        "opt_parity_2089_baseline",
+        &[
+            ("flick.toml", APP),
+            ("src/App/Lib.fl", BASELINE_2089_LIB),
+            ("src/App/Main.fl", BASELINE_2089_APP),
+        ],
+    );
+    let zero_expected = "1\n1\n42\n0\n-2147483648\n-2147483648\n-2147483648\n-2147483648\n10\n5\n0\n42\n0\n0\n63\n0\n";
+    let three_expected = "4\n4\n42\n3\n-2147483648\n-2147483648\n-2147483648\n-2147483648\n13\n8\n0\n42\n42\n0\n28\n28\n";
+    assert_four_way_stdout(&dir, &[], zero_expected, "baseline_2089_zero");
+    assert_four_way_stdout(
+        &dir,
+        &["a", "b", "c"],
+        three_expected,
+        "baseline_2089_three",
+    );
+
+    // Inspect emitted release artifacts before host optimization on both targets.
+    let js_rel = flick_in(&dir, &["build", "--target", "js", "--profile", "release"]);
+    assert!(js_rel.status.success());
+    let js_app = fs::read_to_string(dir.join("dist/App/Main.js")).expect("App/Main.js");
+    assert!(
+        js_app.contains("export const same = (x) => x + 1 | 0;"),
+        "{js_app}"
+    );
+    assert!(js_app.contains("export const known = 42;"), "{js_app}");
+    assert!(js_app.contains("$m_App$Lib.inc("), "{js_app}");
+    assert!(
+        js_app.contains("export const via_field = (row) => row.score;"),
+        "{js_app}"
+    );
+    assert!(!js_app.contains("$m_App$Lib.score("), "{js_app}");
+    assert!(js_app.contains("$m_App$Lib.shifted("), "{js_app}");
+    assert!(js_app.contains("$m_App$Lib.map_maybe"), "{js_app}");
+    assert!(js_app.contains("$m_App$Lib.with_default"), "{js_app}");
+
+    let go_rel = flick_in(&dir, &["build", "--target", "go", "--profile", "release"]);
+    assert!(go_rel.status.success());
+    let go_app = fs::read_to_string(dir.join("dist/go/main/m_App_Main.go")).expect("m_App_Main.go");
+    assert!(go_app.contains("F_App_Lib__inc("), "{go_app}");
+    assert!(!go_app.contains("F_App_Lib__score("), "{go_app}");
+    assert!(go_app.contains("F_App_Lib__shifted("), "{go_app}");
+    assert!(go_app.contains("F_App_Lib__map_maybe"), "{go_app}");
+    assert!(go_app.contains("F_App_Lib__with_default"), "{go_app}");
+}
