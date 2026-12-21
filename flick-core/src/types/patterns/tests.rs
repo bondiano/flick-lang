@@ -65,3 +65,92 @@ let tag x =
         assert_eq!(diags[0].0, codes::T010, "{label}: {diags:?}");
     }
 }
+
+#[test]
+fn char_literal_in_value_pattern_is_rejected_for_every_scrutinee_type() {
+    for (label, ty, pat_arms) in [
+        ("Float", "Float", "| 'a' -> 1\n  | _ -> 2"),
+        ("Int", "Int", "| 'a' -> 1\n  | _ -> 2"),
+        ("String", "String", "| 'x' -> 1\n  | 'y' -> 2\n  | _ -> 3"),
+    ] {
+        let source = format!(
+            "\
+module CharPat exposing (f)
+
+f : {ty} -> Int
+let f x =
+  match x with
+  {pat_arms}
+"
+        );
+        let diags = check(&source);
+        assert!(
+            !diags.is_empty() && diags.iter().all(|(c, _)| *c == codes::S007),
+            "{label}: expected only FLICK-S007, got {diags:?}"
+        );
+    }
+
+    // Type-level character patterns remain valid.
+    let type_level = "\
+module CharPat exposing (IsA)
+
+type IsA : Char -> Nat
+type let IsA c =
+  match c with
+  | 'a' -> 1
+  | _ -> 0
+";
+    assert_eq!(check(type_level), Vec::new());
+}
+
+#[test]
+fn float_patterns_collapse_negative_zero_and_rounding_collisions() {
+    for (label, ty, first, second) in [
+        ("Float 0.0 vs -0.0", "Float", "0.0", "-0.0"),
+        ("Float -0.0 vs 0.0", "Float", "-0.0", "0.0"),
+        ("Float 0 vs -0.0", "Float", "0", "-0.0"),
+        ("Float32 0.0f32 vs -0.0f32", "Float32", "0.0f32", "-0.0f32"),
+        (
+            "Float 2^53 vs 2^53 + 1",
+            "Float",
+            "9007199254740992",
+            "9007199254740993",
+        ),
+        (
+            "Float32 2^24 vs 2^24 + 1",
+            "Float32",
+            "16777216",
+            "16777217",
+        ),
+    ] {
+        let source = format!(
+            "\
+module FloatPat exposing (f)
+
+f : {ty} -> Int
+let f x =
+  match x with
+  | {first} -> 1
+  | {second} -> 2
+  | _ -> 3
+"
+        );
+        let diags = check(&source);
+        assert_eq!(diags.len(), 1, "{label}: {diags:?}");
+        assert_eq!(diags[0].0, codes::T010, "{label}: {diags:?}");
+    }
+
+    // Distinct floats remain reachable without warnings.
+    let distinct = "\
+module FloatPat exposing (f)
+
+f : Float -> Int
+let f x =
+  match x with
+  | 0.0 -> 1
+  | 1.0 -> 2
+  | -1.0 -> 3
+  | _ -> 4
+";
+    assert_eq!(check(distinct), Vec::new());
+}

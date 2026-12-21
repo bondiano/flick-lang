@@ -146,7 +146,7 @@ fn complete_indented_line(
     spec: &ForeignBackendSpec,
     in_entry: bool,
 ) -> Option<Vec<Completion>> {
-    let off = (offset as usize).min(text.len());
+    let off = super::complete::clamp_offset(text, offset) as usize;
     let before = &text[..off];
     let line_start = before.rfind('\n').map_or(0, |i| i + 1);
     let decl_start = (decl.range().0 as usize).min(text.len());
