@@ -112,11 +112,8 @@ impl MemoryRange {
             | StorageOp::ArrayMake { .. }
             | StorageOp::ArrayFromList { .. } => Self::Result,
             StorageOp::Load { .. } | StorageOp::Store { .. } => Self::Field,
-            StorageOp::ArrayLoad { .. }
-            | StorageOp::ArrayStore { .. }
-            | StorageOp::SlotLoad { .. }
-            | StorageOp::SlotStore { .. } => Self::Element,
-            StorageOp::ArrayToList { .. } | StorageOp::SlotToList { .. } => Self::Contents,
+            StorageOp::ArrayLoad { .. } | StorageOp::ArrayStore { .. } => Self::Element,
+            StorageOp::ArrayToList { .. } => Self::Contents,
             _ => return None,
         })
     }
@@ -142,9 +139,7 @@ impl MemoryEvidence {
         let access = match op {
             StorageOp::Load { .. }
             | StorageOp::ArrayLoad { .. }
-            | StorageOp::ArrayToList { .. }
-            | StorageOp::SlotLoad { .. }
-            | StorageOp::SlotToList { .. } => MemoryProperty::Readable,
+            | StorageOp::ArrayToList { .. } => MemoryProperty::Readable,
             _ => MemoryProperty::Writable,
         };
         Some(Self {
@@ -166,10 +161,7 @@ impl MemoryEvidence {
         | StorageOp::ArrayFromList { owner }
         | StorageOp::ArrayLoad { owner }
         | StorageOp::ArrayStore { owner }
-        | StorageOp::ArrayToList { owner }
-        | StorageOp::SlotLoad { owner }
-        | StorageOp::SlotStore { owner }
-        | StorageOp::SlotToList { owner }) = &mut self.operation
+        | StorageOp::ArrayToList { owner }) = &mut self.operation
         else {
             return;
         };
@@ -234,7 +226,6 @@ impl MemoryEvidence {
                     | StorageOp::ArrayMake { .. }
                     | StorageOp::ArrayFromList { .. }
                     | StorageOp::ArrayToList { .. }
-                    | StorageOp::SlotToList { .. }
             )
         {
             return Err("an allocating operation cannot satisfy no-alloc");

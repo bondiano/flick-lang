@@ -42,7 +42,7 @@ impl Tr<'_> {
         let apply = |s, arg| Term::app(Term::konst(Const::Storage(s)), arg);
         let (op, args) = (&expr.op, expr.operands.as_slice());
         match (op, args) {
-            (op, args) if op.is_array() || op.is_slot() => self.local_array(op, args),
+            (op, args) if op.is_array() => self.local_array(op, args),
             (StorageOp::Region { region } | StorageOp::RegionParam { region }, [body]) => {
                 if matches!(op, StorageOp::Region { .. }) {
                     let body = self.with_pure_local(|tr| tr.expr(body));

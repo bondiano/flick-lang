@@ -87,19 +87,14 @@ pub(in crate::types) fn without_region_state(
     norm.into_type()
 }
 
-/// The modules whose primitives are storage operations: local arrays and the
-/// slots a buffer pool lends.
-const STORAGE_MODULES: [&str; 2] = ["Local.Array", "BufferPool"];
-
 impl Checker<'_> {
     /// Whether the foreign `decl` is a storage primitive: a binding of the
-    /// reserved `flick:storage`, which only `Local.Array` and `BufferPool`
-    /// declare and which lowers to a storage operation, so its arrow may be a
-    /// local one.
+    /// reserved `flick:storage`, which only `Local.Array` declares and which
+    /// lowers to a storage operation, so its arrow may be a local one.
     pub(in crate::types) fn storage_primitive(&mut self, decl: &Node) -> bool {
         let binds = (decl.tokens().into_iter())
             .any(|t| t.kind == K::String && t.text(self.text) == "\"flick:storage\"");
-        if binds && !STORAGE_MODULES.contains(&self.env.module.as_str()) {
+        if binds && self.env.module != "Local.Array" {
             let message = "`flick:storage` is reserved for the storage primitives of the core";
             self.error(codes::F001, self.span(decl), message.to_owned());
         }

@@ -105,7 +105,7 @@ foreign pure from_function_batched from "flick:RequestResolver" "fromFunctionBat
 
 /// Deprecated alias for `RequestResolver.from_function`.
 from_effect : (Entry p e a ->{IO, Async; e} a) -> RequestResolver p e a
-let from_effect = from_function
+foreign pure from_effect from "flick:RequestResolver" "fromEffect"
 
 /// A resolver that never completes its requests.
 never : RequestResolver p e a

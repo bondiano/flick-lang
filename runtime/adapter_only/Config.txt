@@ -13,7 +13,7 @@ Config.literal
 Config.literals
 Config.log_level
 Config.map
-Config.map_pure
+Config.map_effect
 Config.nested
 Config.non_empty_string
 Config.number

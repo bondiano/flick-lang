@@ -17,7 +17,6 @@ quantified constraints held by GADT constructors.
 | Unified effects & contravariant stage lifts | #2279 | `55` | `0.30.0` | `[0.30.0, 0.31.0)` | `.iface` v55 adds sealed `Alloc`/`State`/`IO` impurity hierarchy and `ServiceImplIn` with unified pure/empty-row arrows; IR `0.30.0` adds contravariant `param: Option<Box<Lift>>` on `Lift::Stage`. |
 | Budgeted arenas | #2036 | `55` | `0.31.0` | `[0.31.0, 0.32.0)` | IR `0.31.0` adds `Intrinsic::Arena` (`ArenaIntrinsic`) for budgeted arenas and their buffers, so older readers are refused by version rather than misreading an unknown intrinsic; `.iface` is unchanged. |
 | Storage capability contracts | #1280 | `56` | `0.31.0` | `[0.31.0, 0.32.0)` | `.iface` v56 adds the `capabilities` contracts (`Send`, `Share`, `DeepImmutable`) an opaque type publishes from its representation; a v55 reader would drop them and refuse capabilities the type has. IR is unchanged. |
-| Buffer pools | #2037 | `56` | `0.32.0` | `[0.32.0, 0.33.0)` | IR `0.32.0` adds the buffer pool arena intrinsics and the pool slot storage operations, so older readers are refused by version; `.iface` is unchanged. |
 
 ## Fixture Matrix
 
@@ -42,8 +41,7 @@ quantified constraints held by GADT constructors.
 - `ir_0_28_quantified.json` and `ir_0_28_quantified_gadt.json` — IR `0.28.0` before `Pat::As`, rejected with `Error::Version { found: "0.28.0" }` in JSON and CBOR.
 - `ir_0_29_quantified.json` and `ir_0_29_quantified_gadt.json` — IR `0.29.0` before contravariant `Lift::Stage.param`, rejected with `Error::Version { found: "0.29.0" }` in JSON and CBOR.
 - `ir_0_30_quantified.json` and `ir_0_30_quantified_gadt.json` — IR `0.30.0` before the budgeted arena intrinsics, rejected with `Error::Version { found: "0.30.0" }` in JSON and CBOR.
-- `ir_0_31_quantified.json` and `ir_0_31_quantified_gadt.json` — IR `0.31.0` before the buffer pool intrinsics, rejected with `Error::Version { found: "0.31.0" }` in JSON and CBOR.
-- `ir_0_32_quantified.json` — current IR `0.32.0` (`Dict::Lambda` in `InstanceInfo.supers`, `Dict::Apply` in `ExprKind::Method`, `Pat::As`, contravariant `Lift::Stage.param`); accepted in JSON and CBOR, roundtrips losslessly, and passes `flick_ir::validate`.
-- `ir_0_32_quantified_gadt.json` — current IR `0.32.0` emitted for a GADT constructor holding `forall a. Eq a => Eq (f a)`: a quantified `ConstructorDecl.constraints` entry, the `Dict::Lambda` a construction stores and the held dictionary a match binds; accepted, roundtrips and validates like the previous fixture.
-- `ir_0_33_future_unknown_dict.json` — future IR `0.33.0` with unknown `Dict` variant; rejected with `Error::Version { found: "0.33.0" }` in JSON and CBOR.
-- `ir_0_32_malformed_unknown_dict.json` — same-version IR `0.32.0` with unknown `Dict` variant; rejected with `Error::Format(...)` in JSON and CBOR.
+- `ir_0_31_quantified.json` — current IR `0.31.0` (`Dict::Lambda` in `InstanceInfo.supers`, `Dict::Apply` in `ExprKind::Method`, `Pat::As`, contravariant `Lift::Stage.param`); accepted in JSON and CBOR, roundtrips losslessly, and passes `flick_ir::validate`.
+- `ir_0_31_quantified_gadt.json` — current IR `0.31.0` emitted for a GADT constructor holding `forall a. Eq a => Eq (f a)`: a quantified `ConstructorDecl.constraints` entry, the `Dict::Lambda` a construction stores and the held dictionary a match binds; accepted, roundtrips and validates like the previous fixture.
+- `ir_0_32_future_unknown_dict.json` — future IR `0.32.0` with unknown `Dict` variant; rejected with `Error::Version { found: "0.32.0" }` in JSON and CBOR.
+- `ir_0_31_malformed_unknown_dict.json` — same-version IR `0.31.0` with unknown `Dict` variant; rejected with `Error::Format(...)` in JSON and CBOR.

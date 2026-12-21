@@ -84,7 +84,6 @@ pub(in crate::translate) fn has_local_storage_step(e: &ir::Expr) -> bool {
         } => return true,
         ExprKind::Storage(storage) => {
             if storage.op.is_array()
-                || storage.op.is_slot()
                 || matches!(
                     storage.op,
                     flick_ir::StorageOp::Alloc {

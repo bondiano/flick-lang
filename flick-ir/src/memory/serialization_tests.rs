@@ -430,8 +430,6 @@ fn stage2_operations_and_intrinsics_round_trip() {
             Intrinsic::Arena(ArenaIntrinsic::Place),
             Intrinsic::Arena(ArenaIntrinsic::BufferIn),
             Intrinsic::Arena(ArenaIntrinsic::Write),
-            Intrinsic::Arena(ArenaIntrinsic::PoolMake),
-            Intrinsic::Arena(ArenaIntrinsic::PoolAcquire),
             Intrinsic::Record(RecordIntrinsic::Difference),
             Intrinsic::Hamt(HamtIntrinsic::LookupBucket),
             Intrinsic::Hamt(HamtIntrinsic::SetBucket),

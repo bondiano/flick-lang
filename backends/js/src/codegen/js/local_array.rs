@@ -1,6 +1,5 @@
 //! Local arrays are JS arrays: a handle shares one, and a list made from it,
-//! or an array made from a list, is a copy. A lent pool slot is the
-//! runtime's arena buffer, reached through its element functions.
+//! or an array made from a list, is a copy.
 
 use flick_ir::{StorageExpr, StorageOp};
 use flick_pretty::{DocumentArena, docvec};
@@ -58,29 +57,6 @@ impl<'d> Gen<'_, 'd> {
                 self.leaf("undefined")
             }
             _ => unreachable!("an array operation"),
-        }
-    }
-
-    pub(super) fn slot(&mut self, storage: &StorageExpr) -> Js<'d> {
-        let a = self.a;
-        let args = &storage.operands;
-        let (name, arity) = match &storage.op {
-            StorageOp::SlotLength => ("arenaCapacity", 1),
-            StorageOp::SlotLoad { .. } => ("arenaRead", 2),
-            StorageOp::SlotStore { .. } => ("arenaWrite", 3),
-            StorageOp::SlotToList { .. } => ("arenaElements", 1),
-            _ => unreachable!("a slot operation"),
-        };
-        let operands = args[..arity].iter().collect::<Vec<_>>();
-        let values = self.ordered(&operands);
-        let f = self.rt(name);
-        let js = call(a, f, &values);
-        if matches!(storage.op, StorageOp::SlotStore { .. }) {
-            let stmt = self.expr_stmt(js);
-            self.buf.push(stmt);
-            self.leaf("undefined")
-        } else {
-            self.fresh(js)
         }
     }
 

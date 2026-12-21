@@ -9,10 +9,10 @@ use crate::native::{data, prelude};
 use crate::syntax::{Lit, Path, RegionOp, Term};
 
 /// The bytes each request charges for its slot record.
-pub(super) const SLOT_BYTES: i64 = 16;
+const SLOT_BYTES: i64 = 16;
 
 /// The width of each element code: u8 u16 u32 i32 i64 f32 f64.
-pub(super) const WIDTHS: [i64; 7] = [1, 2, 4, 4, 8, 4, 8];
+const WIDTHS: [i64; 7] = [1, 2, 4, 4, 8, 4, 8];
 
 /// The budget of an arena of `make_in` and what it has given out.
 #[derive(Clone, Debug)]
@@ -22,15 +22,6 @@ pub struct Block {
     pub requests: i64,
     /// Each buffer, by the object of its handle.
     pub buffers: BTreeMap<usize, Buffer>,
-    /// Each pool, by the object of its handle.
-    pub pools: BTreeMap<usize, Pool>,
-}
-
-/// Slots of a pool: the handles of their buffers and the region holding each.
-#[derive(Clone, Debug)]
-pub struct Pool {
-    pub slots: Vec<Term>,
-    pub holders: Vec<Option<usize>>,
 }
 
 /// Elements at an offset of a block.
@@ -41,23 +32,23 @@ pub struct Buffer {
 }
 
 impl Block {
-    pub(super) fn remaining(&self) -> i64 {
+    fn remaining(&self) -> i64 {
         self.budget - self.offset - SLOT_BYTES * self.requests
     }
 }
 
-pub(super) fn int(t: &Term) -> Result<i64, Outcome> {
+fn int(t: &Term) -> Result<i64, Outcome> {
     match t {
         Term::Lit(Lit::Int(n)) => Ok(i64::from(*n)),
         other => Err(stuck(format!("an arena size of {other:?}"))),
     }
 }
 
-pub(super) fn lit(n: i64) -> Term {
+fn lit(n: i64) -> Term {
     Term::Lit(Lit::Int(i32::try_from(n).expect("arena sizes fit Int")))
 }
 
-pub(super) fn option(value: Option<Term>) -> Term {
+fn option(value: Option<Term>) -> Term {
     match value {
         Some(v) => data(prelude("Option", "Some", 1), vec![v]),
         None => data(prelude("Option", "None", 0), Vec::new()),
@@ -77,7 +68,7 @@ fn support(code: i64) -> String {
 
 impl Machine<'_> {
     /// The block of the live budgeted arena `id` of `owner`.
-    pub(super) fn block(&mut self, owner: usize, id: usize) -> Result<&mut Block, Outcome> {
+    fn block(&mut self, owner: usize, id: usize) -> Result<&mut Block, Outcome> {
         if self.lambda.regions.get(owner).is_none_or(|r| !r.live) {
             return Err(stuck(format!("use after close of arena {id}")));
         }
@@ -125,7 +116,6 @@ impl Machine<'_> {
                     offset: 0,
                     requests: 0,
                     buffers: BTreeMap::new(),
-                    pools: BTreeMap::new(),
                 };
                 self.lambda
                     .arenas
@@ -182,13 +172,6 @@ impl Machine<'_> {
             (RegionOp::ArenaElements, [Term::Cap(_, Some(owner), id)]) => {
                 Term::List(self.buffer(*owner, *id)?.elements.clone().into())
             }
-            (
-                RegionOp::PoolMake
-                | RegionOp::PoolFree
-                | RegionOp::PoolAcquire
-                | RegionOp::PoolRelease,
-                args,
-            ) => return self.pool_step(p, op, args),
             (op, args) => return Err(stuck(format!("{op:?} of {args:?}"))),
         }))
     }
@@ -200,21 +183,9 @@ impl Machine<'_> {
         p: &Path,
         owner: usize,
         id: usize,
-        layout: (i64, i64),
-        fill: &Term,
-    ) -> Result<Term, Outcome> {
-        Ok(option(self.reserve_buffer(p, owner, id, layout, fill)?))
-    }
-
-    /// The handle of a new buffer, as [`Self::buffer_in`] reserves it.
-    pub(super) fn reserve_buffer(
-        &mut self,
-        p: &Path,
-        owner: usize,
-        id: usize,
         (spec, count): (i64, i64),
         fill: &Term,
-    ) -> Result<Option<Term>, Outcome> {
+    ) -> Result<Term, Outcome> {
         if spec < 0 || count < 0 {
             return Err(stuck(format!("an arena layout {spec} of {count}")));
         }
@@ -223,11 +194,11 @@ impl Machine<'_> {
         // An invalid layout is refused like an exhausted budget.
         let width = WIDTHS.get(usize::try_from(code).expect("below eight"));
         let Some(&width) = width.filter(|&&w| align >= w && align.count_ones() == 1) else {
-            return Ok(None);
+            return Ok(option(None));
         };
         let pad = (align - block.offset % align) % align;
         if pad + count * width + SLOT_BYTES > block.remaining() {
-            return Ok(None);
+            return Ok(option(None));
         }
         let start = block.offset + pad;
         block.offset = start + count * width;
@@ -240,6 +211,6 @@ impl Machine<'_> {
         let elements = vec![fill.clone(); usize::try_from(count).expect("a count")];
         let buffer = Buffer { start, elements };
         self.block(owner, id)?.buffers.insert(handle_id, buffer);
-        Ok(Some(Term::Cap(p.clone(), Some(owner), handle_id)))
+        Ok(option(Some(Term::Cap(p.clone(), Some(owner), handle_id))))
     }
 }

@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::Validator;
 use crate::storage::malformed_storage_type;
 use crate::{
-    BUFFER_POOL_MODULE, Constraint, ConstructorDecl, IrType, ItemKind, Lang, Module, ProgramView,
-    TypeDecl, TypeRef, cmp_utf16,
+    Constraint, ConstructorDecl, IrType, ItemKind, Lang, Module, ProgramView, TypeDecl, TypeRef,
+    cmp_utf16,
 };
 
 /// Declared type parameters and body type of a top-level value or foreign.
@@ -18,9 +18,6 @@ pub(super) struct TypeIndex<'p> {
     pub ctor_decls: BTreeMap<(&'p str, &'p str, &'p str), (&'p TypeDecl, &'p ConstructorDecl)>,
     pub globals: BTreeMap<(&'p str, &'p str), GlobalScheme<'p>>,
     pub lang: BTreeMap<Lang, (&'p str, &'p str)>,
-    /// Whether the built-in `BufferPool` module is in the program or, as
-    /// an external module, beside it.
-    pub buffer_pool: bool,
 }
 
 impl<'p> TypeIndex<'p> {
@@ -68,14 +65,11 @@ impl<'p> TypeIndex<'p> {
                 lang.insert(role, (item.module.as_str(), item.name.as_str()));
             }
         }
-        let buffer_pool = (program.modules.iter())
-            .any(|view| view.builtin && view.module.name == BUFFER_POOL_MODULE);
         TypeIndex {
             type_decls,
             ctor_decls,
             globals,
             lang,
-            buffer_pool,
         }
     }
 
@@ -109,19 +103,6 @@ impl<'p> TypeIndex<'p> {
     pub(super) fn is_lang_con(&self, ty: &IrType, role: Lang) -> bool {
         let (module, name) = self.lang_con(role);
         !name.is_empty() && ty.as_bare_con() == Some((module, name))
-    }
-
-    /// The arguments of `ty` when it is the type `name` of the built-in
-    /// `BufferPool` module.
-    pub(super) fn pool_type<'a>(&self, ty: &'a IrType, name: &str) -> Option<&'a [TypeRef]> {
-        match ty {
-            IrType::Named {
-                module,
-                name: n,
-                args,
-            } if self.buffer_pool && module == BUFFER_POOL_MODULE && n == name => Some(args),
-            _ => None,
-        }
     }
 
     pub(super) fn is_lang_named<'a>(&self, ty: &'a IrType, role: Lang) -> Option<&'a [TypeRef]> {

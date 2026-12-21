@@ -41,9 +41,6 @@ pub(super) fn foreign_intrinsic(value: &Foreign) -> Option<Intrinsic> {
         ("flick:rt", "arenaAlloc", ForeignMode::Sync) => Some(Intrinsic::ArenaAlloc),
         ("flick:rt", "arenaGet", ForeignMode::Sync) => Some(Intrinsic::ArenaGet),
         ("flick:rt", "arenaMakeIn", ForeignMode::Effect) => Some(Intrinsic::Arena(Arena::MakeIn)),
-        ("flick:rt", "bufferPoolAcquire", ForeignMode::Effect) => {
-            Some(Intrinsic::Arena(Arena::PoolAcquire))
-        }
         // the support answer, a capacity and an alignment are fixed, so pure
         (
             "flick:rt",
@@ -67,9 +64,6 @@ fn arena_intrinsic(name: &str) -> Option<Arena> {
         "arenaWrite" => Arena::Write,
         "arenaElements" => Arena::Elements,
         "arenaAlignment" => Arena::Alignment,
-        "bufferPoolMake" => Arena::PoolMake,
-        "bufferPoolFree" => Arena::PoolFree,
-        "bufferPoolRelease" => Arena::PoolRelease,
         _ => return None,
     })
 }

@@ -152,7 +152,6 @@ fn is_single_fiber_rt_export(name: &str) -> bool {
         || name.starts_with("decimal")
         || name.starts_with("duration")
         || name.starts_with("hashMap")
-        || name.starts_with("bufferPool")
         || name.starts_with("hashSet")
         || name.starts_with("eqHash")
         || name.starts_with("json")

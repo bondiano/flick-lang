@@ -296,7 +296,6 @@ lang_items! {
     OwnedStorage = "owned_storage",
     BorrowOwned = "borrow_owned",
     BorrowRead = "borrow_read",
-    BorrowLease = "borrow_lease" in "std",
     Queue = "queue" in "std",
     Dup = "dup",
     Discard = "discard",

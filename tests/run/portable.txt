@@ -187,8 +187,6 @@ runtime/arena_finalizers
 runtime/arena_budget
 runtime/arena_budget_release
 runtime/arena_budget_cancel
-runtime/buffer_pool
-runtime/buffer_pool_reclaim
 codegen/release
 runtime/parallel
 runtime/scope_releases

@@ -34,4 +34,5 @@ foreign pure record from "flick:rt" "codecRecord"
 
 /// Deprecated alias for `Codec.Derive.record`.
 record_effect : String -> Schema r -> Fields rd -> Codec rd none Json r
-let record_effect = record
+foreign pure record_effect from "flick:rt" "codecRecord"
+  arity 3

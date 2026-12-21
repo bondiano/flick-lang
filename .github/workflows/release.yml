@@ -6,8 +6,6 @@ on:
 
 permissions:
   contents: read
-  # the called ci, vm and semantic-identity workflows ask for it
-  pull-requests: read
 
 jobs:
   version:

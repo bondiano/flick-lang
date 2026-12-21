@@ -148,8 +148,6 @@ pub trait KernelHeap: Sized {
         arena_root: &Self::Val,
         detached: &mut Vec<Self::Val>,
     ) -> Result<(), Error>;
-    /// Returns the slots `owner` holds in the pool whose first slot is `slot`.
-    fn k_pool_reclaim(&mut self, slot: &Self::Val, owner: usize) -> Result<(), Error>;
     fn k_alloc_cell(&mut self, execution: usize, contents: Self::Val) -> (Self::Val, Self::Val);
     fn k_cell_read(&mut self, execution: usize, val: &Self::Val) -> Result<Self::Val, Error>;
     fn k_cell_write(

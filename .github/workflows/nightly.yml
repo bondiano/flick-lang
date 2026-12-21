@@ -8,12 +8,6 @@ on:
     - cron: "17 2 * * *"
   workflow_dispatch:
 
-# the called workflows ask for these; a caller must grant them, since the
-# repository's default token has no pull-requests access
-permissions:
-  contents: read
-  pull-requests: read
-
 # a newer nightly replaces the older one, as a pull request replaces its run
 concurrency:
   group: nightly-${{ github.workflow }}-${{ github.ref }}

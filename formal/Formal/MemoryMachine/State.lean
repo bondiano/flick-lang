@@ -157,8 +157,6 @@ inductive DefectKind where
   | resumeTwice
   | arenaOwnerClosed
   | arenaClosed
-  /-- A release of a buffer pool slot no lease holds. -/
-  | leaseNotHeld
   | noMatch
   | divisionByZero
   | missingHandler

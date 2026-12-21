@@ -17,7 +17,6 @@ pub mod arena_blocks;
 pub mod arenas;
 pub mod async_ends;
 pub mod async_types;
-pub mod buffer_pools;
 pub mod c_ffi;
 pub mod cleanup;
 pub mod continuations;

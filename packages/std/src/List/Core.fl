@@ -29,7 +29,6 @@ foreign effect each from "flick:rt" "listEachEffect"
 each_effect :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
   (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
-// stays a foreign binding: an alias cannot state `passes r`, which lets a `mut` block call it as local code
 foreign effect each_effect from "flick:rt" "listEachEffect"
   retention call
   owned 1
@@ -85,7 +84,6 @@ let fold_right f init xs =
 fold_effect :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (b -> a ->{r; e} b)^c -> b -> (List a ->{r; e} b)^c
-// stays a foreign binding: an alias cannot state `passes r`, which lets a `mut` block call it as local code
 foreign effect fold_effect from "flick:rt" "listFoldEffect"
   retention call
   owned 1

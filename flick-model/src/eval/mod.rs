@@ -6,7 +6,6 @@
 //! `regions.rs`.
 
 mod arena_blocks;
-mod buffer_pools;
 mod frames;
 mod handler;
 mod local_array;

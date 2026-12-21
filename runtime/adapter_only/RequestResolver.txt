@@ -1,9 +1,9 @@
 RequestResolver.around
 RequestResolver.as_cache
 RequestResolver.batch_n
+RequestResolver.from_effect
 RequestResolver.from_function
 RequestResolver.from_function_batched
-RequestResolver.from_function_pure
 RequestResolver.grouped
 RequestResolver.make
 RequestResolver.make_grouped

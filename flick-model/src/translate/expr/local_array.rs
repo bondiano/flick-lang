@@ -1,12 +1,11 @@
-//! A local array or lent pool slot operation in the model: a constant of the
-//! primitive whose body it is, so it is typed by that primitive's signature.
-//! Its operands are evaluated once, in order. A slot is the arena buffer it
-//! is, so its operations are those of the buffer.
+//! A local array operation in the model: a constant of the core primitive
+//! whose body it is, so it is typed by that primitive's signature. Its
+//! operands are evaluated once, in order.
 
 use std::rc::Rc;
 
 use super::Tr;
-use crate::syntax::{ArrayOp, Const, Name, Path, RegionOp, Term};
+use crate::syntax::{ArrayOp, Const, Name, Path, Term};
 use flick_ir::{Expr, StorageOp};
 
 fn array_op(op: &StorageOp) -> Option<ArrayOp> {
@@ -21,30 +20,19 @@ fn array_op(op: &StorageOp) -> Option<ArrayOp> {
     })
 }
 
-fn slot_op(op: &StorageOp) -> Option<RegionOp> {
-    Some(match op {
-        StorageOp::SlotLength => RegionOp::ArenaCapacity,
-        StorageOp::SlotLoad { .. } => RegionOp::ArenaRead,
-        StorageOp::SlotStore { .. } => RegionOp::ArenaWrite,
-        StorageOp::SlotToList { .. } => RegionOp::ArenaElements,
-        _ => return None,
-    })
-}
-
 impl Tr<'_> {
     pub(super) fn local_array(&mut self, op: &StorageOp, operands: &[Expr]) -> Term {
-        let path = Path::new(&self.module, &self.current_item);
-        let konst = match (array_op(op), slot_op(op)) {
-            (Some(op), _) => Const::LocalArray(path, op),
-            (None, Some(op)) => Const::Region(path, op),
-            (None, None) => {
-                return Term::Stuck(format!("{op:?} is not an array operation").into());
-            }
+        let Some(op) = array_op(op) else {
+            return Term::Stuck(format!("{op:?} is not an array operation").into());
         };
+        let path = Path::new(&self.module, &self.current_item);
         let names: Vec<Name> = (0..operands.len())
             .map(|i| Name::from(format!("$array{i}")))
             .collect();
-        let body = Term::apps(Term::konst(konst), names.iter().cloned().map(Term::Var));
+        let body = Term::apps(
+            Term::konst(Const::LocalArray(path, op)),
+            names.iter().cloned().map(Term::Var),
+        );
         let values: Vec<Term> = operands.iter().map(|e| self.expr(e)).collect();
         names
             .into_iter()

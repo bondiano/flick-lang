@@ -43,7 +43,6 @@ export {
   arenaSupport,
   arenaWrite,
 } from "@flick-lang/runtime/core/Arena";
-export { bufferPoolFree, bufferPoolMake, bufferPoolRelease } from "@flick-lang/runtime/core/BufferPool";
 export * from "./bytes.ts";
 export * from "@flick-lang/runtime/core/fixed_width";
 export * from "./form.ts";

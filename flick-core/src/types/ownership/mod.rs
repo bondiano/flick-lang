@@ -24,32 +24,19 @@ pub(in crate::types) enum MoveState {
     Live,
     Moved(Span),
     MaybeMoved(Span),
-    /// Lent to a callback from `span`; `lease` marks the slot of a lease.
-    Borrowed {
-        span: Span,
-        exclusive: bool,
-        lease: bool,
-    },
+    Borrowed { span: Span, exclusive: bool },
 }
 
 /// Why a second or forbidden use triggered `FLICK-T106`, or `FLICK-T119` for
-/// a use of an owner lent to a callback (`FLICK-T135` for a lease).
+/// a use of an owner lent to a callback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::types) enum MoveErrorReason {
     Moved,
     Loop,
     Borrowed,
-    Leased,
     ErrdeferRace,
     CompetingCleanup,
     AsPatternAlias,
-}
-
-impl MoveErrorReason {
-    /// A use of an owner lent to a callback.
-    pub(in crate::types) fn lent(lease: bool) -> Self {
-        if lease { Self::Leased } else { Self::Borrowed }
-    }
 }
 
 /// Saved ownership state across a control-flow split or join.
@@ -187,8 +174,7 @@ pub(in crate::types) struct State {
     pub in_borrow_callback: bool,
     /// Each callback loan's region name and where the loan starts: the call
     /// up to its receiver.
-    /// `true` marks a lease's loan of its slot.
-    pub loans: Vec<(String, Span, bool)>,
+    pub loans: Vec<(String, Span)>,
     /// The range of a field path lent by the loan whose receiver is being
     /// checked.
     pub lending_path: Option<(u32, u32)>,

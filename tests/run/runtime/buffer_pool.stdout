@@ -1,9 +1,0 @@
-budget 53: exhausted: requested 54, remaining 53, offset 0
-budget 54: slots 2, remaining 0
-no slots: invalid layout, align 2: invalid layout
-third: exhausted, free 0
-first writes [7, 9, 7]
-free 1
-reacquired keeps [7, 9, 7]
-filled [0, 0, 5]
-free 2 of 2

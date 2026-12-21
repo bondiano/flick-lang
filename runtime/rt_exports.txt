@@ -3,7 +3,6 @@
 @flick-lang/runtime/core/Arena ArenaValue
 @flick-lang/runtime/core/Arena PlacedArena
 @flick-lang/runtime/core/Arena SLOT_BYTES
-@flick-lang/runtime/core/Arena WIDTHS
 @flick-lang/runtime/core/Arena arenaAlignment
 @flick-lang/runtime/core/Arena arenaAlloc
 @flick-lang/runtime/core/Arena arenaBufferIn
@@ -139,10 +138,6 @@
 @flick-lang/runtime/core/Boolean or
 @flick-lang/runtime/core/Boolean some
 @flick-lang/runtime/core/Boolean xor
-@flick-lang/runtime/core/BufferPool BufferPool
-@flick-lang/runtime/core/BufferPool bufferPoolFree
-@flick-lang/runtime/core/BufferPool bufferPoolMake
-@flick-lang/runtime/core/BufferPool bufferPoolRelease
 @flick-lang/runtime/core/Iterable flickFilterMapWhile
 @flick-lang/runtime/core/Iterable flickRepeat
 @flick-lang/runtime/core/Number between
@@ -956,10 +951,6 @@
 @flick-lang/runtime/rt borrowOwned
 @flick-lang/runtime/rt borrowRead
 @flick-lang/runtime/rt bracket
-@flick-lang/runtime/rt bufferPoolAcquire
-@flick-lang/runtime/rt bufferPoolFree
-@flick-lang/runtime/rt bufferPoolMake
-@flick-lang/runtime/rt bufferPoolRelease
 @flick-lang/runtime/rt bytesDecodeBase64Url
 @flick-lang/runtime/rt bytesDecodeUtf8
 @flick-lang/runtime/rt bytesEmpty

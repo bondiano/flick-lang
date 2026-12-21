@@ -167,9 +167,6 @@ impl OwnershipEvidence {
                         | StorageOp::ArrayLoad { .. }
                         | StorageOp::ArrayLength
                         | StorageOp::ArrayToList { .. }
-                        | StorageOp::SlotLoad { .. }
-                        | StorageOp::SlotLength
-                        | StorageOp::SlotToList { .. }
                 ) {
                     return Err("read-only storage operation cannot certify writable exclusivity");
                 }
@@ -258,12 +255,6 @@ fn is_shared_storage_op(op: &StorageOp) -> bool {
         } | StorageOp::ArrayStore {
             owner: StorageOwner::Shared,
         } | StorageOp::ArrayToList {
-            owner: StorageOwner::Shared,
-        } | StorageOp::SlotLoad {
-            owner: StorageOwner::Shared,
-        } | StorageOp::SlotStore {
-            owner: StorageOwner::Shared,
-        } | StorageOp::SlotToList {
             owner: StorageOwner::Shared,
         } | StorageOp::Atomic {
             owner: StorageOwner::Shared,

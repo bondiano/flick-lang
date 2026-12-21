@@ -403,7 +403,7 @@ fn writes(kind: Intrinsic) -> bool {
         kind,
         Intrinsic::PrintLine
             | Intrinsic::RefSet
-            | Intrinsic::Arena(ArenaIntrinsic::Write | ArenaIntrinsic::PoolRelease)
+            | Intrinsic::Arena(ArenaIntrinsic::Write)
             | Intrinsic::Host(HostPrimitive::StderrLine | HostPrimitive::StdoutWrite)
     )
 }

@@ -177,7 +177,6 @@ foreign effect map from "flick:rt" "listMapEffect"
 map_effect :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
   (a ->{r; e} b)^c -> List a ->{r; e} List b
-// stays a foreign binding: an alias cannot state `passes r`, which lets a `mut` block call it as local code
 foreign effect map_effect from "flick:rt" "listMapEffect"
   retention call
   owned 1

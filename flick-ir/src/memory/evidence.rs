@@ -3,8 +3,7 @@
 //! prove region identity or certify a physical address.
 
 use super::{
-    ArenaIntrinsic, Error, Exit, Instruction, Intrinsic, LocalArrayIntrinsic as Array, Operation,
-    Program,
+    Error, Exit, Instruction, Intrinsic, LocalArrayIntrinsic as Array, Operation, Program,
 };
 use crate::{MemoryProperty, StorageOp};
 #[cfg(not(target_arch = "wasm32"))]
@@ -145,13 +144,6 @@ fn matches_storage(value: &Operation, op: &StorageOp) -> bool {
             },
             _,
         ) => Array::from_storage(op) == Some(*array),
-        (
-            Operation::Intrinsic {
-                kind: Intrinsic::Arena(arena),
-                ..
-            },
-            _,
-        ) => ArenaIntrinsic::from_storage(op) == Some(*arena),
         (
             Operation::Intrinsic {
                 kind: Intrinsic::RefGet,

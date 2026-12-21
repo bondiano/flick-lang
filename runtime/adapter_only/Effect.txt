@@ -31,9 +31,9 @@ Effect.Errors.catch_cause_filter
 Effect.Errors.catch_cause_if
 Effect.Errors.ignore_
 Effect.Errors.ignore_cause
-Effect.Errors.match_cause
 Effect.Errors.match_cause_eager
-Effect.Errors.match_cause_eager_pure
+Effect.Errors.match_cause_effect
+Effect.Errors.match_cause_effect_eager
 Effect.Errors.on_error
 Effect.Errors.on_error_filter
 Effect.Errors.on_error_if

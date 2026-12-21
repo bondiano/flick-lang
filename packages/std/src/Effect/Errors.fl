@@ -123,12 +123,16 @@ foreign effect match_cause_eager from "flick:Effect" "flickMatchCauseEffectEager
 /// Deprecated alias for `Effect.match_cause`.
 match_cause_effect :
   (Failure e ->{r2; e2} b)^c -> (a ->{r3; e3} b)^c -> (Eff r e a)^c ->{r + r2 + r3; e2 + e3} b
-let match_cause_effect = match_cause
+foreign effect match_cause_effect from "flick:Effect" "flickMatchCauseEffect"
+  arity 2
+  retention call
 
 /// Deprecated alias for `Effect.match_cause_eager`.
 match_cause_effect_eager :
   (Failure e ->{r2; e2} b)^c -> (a ->{r3; e3} b)^c -> (Eff r e a)^c ->{r + r2 + r3; e2 + e3} b
-let match_cause_effect_eager = match_cause_eager
+foreign effect match_cause_effect_eager from "flick:Effect" "flickMatchCauseEffectEager"
+  arity 2
+  retention call
 
 /// Turns each typed failure of `task` into a defect.
 or_die : ~(Eff r e a)^c ->{r} a

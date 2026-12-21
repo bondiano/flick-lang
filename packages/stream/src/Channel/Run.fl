@@ -69,7 +69,9 @@ foreign effect run_fold from "flick:Channel" "runFoldEffect"
 /// Deprecated alias for `Channel.run_fold`.
 run_fold_effect :
   (Unit -> z) -> (z -> o ->{r2; e2} z) -> (Channel r e i o d none Unit)^c ->{r + r2; e + e2} z
-let run_fold_effect = run_fold
+foreign effect run_fold_effect from "flick:Channel" "runFoldEffect"
+  arity 2
+  retention call
 
 /// Runs `f` on each element; the done value.
 run_for_each : (o ->{r2; e2} Unit) -> (Channel r e i o d none Unit)^c ->{r + r2; e + e2} d

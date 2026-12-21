@@ -13,8 +13,7 @@ the budget, nor the offset, nor the request count.
 Elements are abstract here (`α`): the machine keeps one value per element,
 while the VM keeps their little-endian bytes. The owner's close retires the
 arena and releases its block together with its other arenas
-(`retireOwnerArenas`). A buffer may be a slot of a buffer pool, with the
-owner it is leased to (`BufferPool.lean`).
+(`retireOwnerArenas`).
 -/
 
 namespace Flick.MemoryMachine
@@ -32,10 +31,6 @@ inductive ArenaOp where
   | write
   | elements
   | alignment
-  | poolMake
-  | poolFree
-  | poolAcquire
-  | poolRelease
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- The bytes each request charges for its slot record. -/
@@ -64,20 +59,9 @@ block's start is 8-byte aligned. -/
 def startAlignment (start : Nat) : Nat :=
   if start % 8 = 0 then 8 else if start % 4 = 0 then 4 else if start % 2 = 0 then 2 else 1
 
-/-- What a buffer is to the pools of its block: no slot, the first slot of a
-pool, or a later slot of the pool before it. -/
-inductive SlotRole where
-  | plain
-  | first
-  | next
-  deriving DecidableEq, Repr, BEq, Inhabited
-
 structure ArenaBuffer (α : Type) where
   start : Nat
   elements : List α
-  role : SlotRole := .plain
-  /-- The owner a pool slot is leased to. -/
-  holder : Option Nat := none
   deriving Repr, BEq, Inhabited
 
 structure ArenaBlock (α : Type) where
@@ -120,7 +104,7 @@ def reserveBuffer (b : ArenaBlock α) (align code count : Nat) (fill : α) :
         some ({ b with
                 offset := start + count * width
                 requests := b.requests + 1
-                buffers := b.buffers ++ [{ start, elements := List.replicate count fill }] },
+                buffers := b.buffers ++ [⟨start, List.replicate count fill⟩] },
               b.buffers.length)
       else none
 
@@ -229,9 +213,8 @@ theorem reserveBuffer_some {b b' : ArenaBlock α} {align code count width i : Na
   by_cases hv : validAlign align width = true ∧ b.cost align (count * width) ≤ b.remaining
   · simp only [hw, hv, and_self, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    refine ⟨rfl, ?_, ?_,
-      { start := b.offset + padding b.offset align, elements := List.replicate count fill }, ?_,
-      rfl, padding_aligns b.offset align⟩
+    refine ⟨rfl, ?_, ?_, ⟨b.offset + padding b.offset align, List.replicate count fill⟩, ?_, rfl,
+      padding_aligns b.offset align⟩
     · simp only [used, cost, slotBytes]
       omega
     · have hle := hv.2

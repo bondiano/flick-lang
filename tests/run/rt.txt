@@ -209,8 +209,6 @@ runtime/arena_finalizers
 runtime/arena_budget
 runtime/arena_budget_release
 runtime/arena_budget_cancel
-runtime/buffer_pool
-runtime/buffer_pool_reclaim
 runtime/scope_owners
 runtime/lambda_owners
 runtime/scope_releases

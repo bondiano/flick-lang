@@ -43,7 +43,7 @@ type CapBox (c : CaptureRow) a = CapBox a
         ":t evaluated its argument!\nstdout:\n{out_text}"
     );
     assert!(
-        out_text.contains("(a ->{b; c} d)^e -> List a ->{b; c} List d"),
+        out_text.contains("(a -> b)^c -> List a -> List b"),
         "missing :t List.map:\n{out_text}"
     );
     assert!(
@@ -134,7 +134,7 @@ let my_value = 99
     );
     assert!(
         out_text.contains("module List")
-            && out_text.contains("map : forall r e c (linear a) (linear b). (a ->{r; e} b)^c -> List a ->{r; e} List b"),
+            && out_text.contains("map : (a -> b)^c -> List a -> List b"),
         "missing :browse List:\n{out_text}"
     );
     assert!(
@@ -142,7 +142,7 @@ let my_value = 99
         "missing :browse session markers:\n{out_text}"
     );
     assert!(
-        out_text.contains("Applies `f` to each element"),
+        out_text.contains("Applies a pure function"),
         "missing :doc List.map body:\n{out_text}"
     );
     assert!(
@@ -197,10 +197,8 @@ let catalog_inc text = \"new\" ++ text
         "{output}"
     );
     assert!(
-        output.contains(
-            "  map : forall r e c (linear a) (linear b). (a ->{r; e} b)^c -> List a ->{r; e} List b"
-        ),
+        output.contains("  map : (a -> b)^c -> List a -> List b"),
         "{output}"
     );
-    assert!(output.contains("Applies `f` to each element"), "{output}");
+    assert!(output.contains("Applies a pure function"), "{output}");
 }

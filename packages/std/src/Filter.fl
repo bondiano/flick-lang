@@ -41,7 +41,8 @@ foreign pure make from "flick:Filter" "makeEffect"
 
 /// Deprecated alias for `Filter.make`.
 make_effect : (i ->{r; e} Result f p) -> FilterEffect r e i p f
-let make_effect = make
+foreign pure make_effect from "flick:Filter" "makeEffect"
+  arity 1
 
 /// The failures mapped by `f`.
 map_fail : (f -> f2) -> Filter i p f -> Filter i p f2

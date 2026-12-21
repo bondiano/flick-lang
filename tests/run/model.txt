@@ -112,7 +112,6 @@ runtime/arena_layer_finalizers
 runtime/arena_finalizers
 runtime/arena_budget
 runtime/arena_budget_release
-runtime/buffer_pool
 codegen/loops_state
 codegen/loops
 codegen/loops_for_source

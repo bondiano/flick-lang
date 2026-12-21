@@ -8,7 +8,6 @@ use flick_vm_core::flat::{
 };
 use flick_vm_core::{DefectSpec, Error, ObjectId, Stats};
 
-use crate::buffer_pools;
 use crate::evidence::OwnerEvidence;
 use crate::kernel_heap::{KernelHeap, KernelReason};
 use crate::value::{KernelCause, KernelLazyStep, KernelValue};
@@ -384,9 +383,6 @@ impl KernelHeap for FlatHeap {
         detached: &mut Vec<FlatVal>,
     ) -> Result<(), Error> {
         self.arena_close(*arena_root, detached)
-    }
-    fn k_pool_reclaim(&mut self, slot: &FlatVal, owner: usize) -> Result<(), Error> {
-        buffer_pools::reclaim(self, slot, owner)
     }
     fn k_alloc_cell(&mut self, execution: usize, contents: FlatVal) -> (FlatVal, FlatVal) {
         self.cell_allocate(execution, contents)

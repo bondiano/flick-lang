@@ -43,9 +43,9 @@ theorem runFinalizingSteps_log (s : State) (oid : OwnerId) (exit : ExitPath)
       cases resume with
       | deliverVal prev b v =>
           cases hfr : s.frames <;> cases b <;>
-            simp [finishCloseResume, deliverToFrame, State.setOwner, State.reclaimLeases, hfr]
-      | continueUnwind prev c => simp [finishCloseResume, State.setOwner, State.reclaimLeases]
-      | continueDiscard prev fs ex => cases fs <;> simp [finishCloseResume, State.setOwner, State.reclaimLeases]
+            simp [finishCloseResume, deliverToFrame, State.setOwner, hfr]
+      | continueUnwind prev c => simp [finishCloseResume, State.setOwner]
+      | continueDiscard prev fs ex => cases fs <;> simp [finishCloseResume, State.setOwner]
   | cons fin rest ih =>
       simp only [runFinalizingSteps, stepClosing, hget, hphase]
       let s1 : State :=
@@ -73,13 +73,13 @@ theorem runFinalizingSteps_owner_closed (s : State) (oid : OwnerId) (exit : Exit
         cases resume with
         | deliverVal prev b v =>
             cases hfr : s.frames <;> cases b <;>
-              simp [finishCloseResume, deliverToFrame, State.getOwner, State.setOwner, State.reclaimLeases,
+              simp [finishCloseResume, deliverToFrame, State.getOwner, State.setOwner,
                 retireOwnerArenas, hid, hfr]
         | continueUnwind prev c =>
-            simp [finishCloseResume, State.getOwner, State.setOwner, State.reclaimLeases, retireOwnerArenas, hid]
+            simp [finishCloseResume, State.getOwner, State.setOwner, retireOwnerArenas, hid]
         | continueDiscard prev fs ex =>
             cases fs <;>
-              simp [finishCloseResume, State.getOwner, State.setOwner, State.reclaimLeases, retireOwnerArenas, hid]
+              simp [finishCloseResume, State.getOwner, State.setOwner, retireOwnerArenas, hid]
       · simp [retireOwnerArenas]
       · simp [retireOwnerArenas, OwnerRecord.allArenasRetired]
       · simp [retireOwnerArenas]
@@ -209,9 +209,9 @@ theorem runFullClose_finalizing_eq (s : State) (oid : OwnerId) (exit : ExitPath)
       cases resume with
       | deliverVal prev b v =>
           cases hfr : s.frames <;> cases b <;>
-            simp [finishCloseResume, deliverToFrame, State.setOwner, State.reclaimLeases, hfr]
-      | continueUnwind prev c => simp [finishCloseResume, State.setOwner, State.reclaimLeases]
-      | continueDiscard prev fs ex => cases fs <;> simp [finishCloseResume, State.setOwner, State.reclaimLeases]
+            simp [finishCloseResume, deliverToFrame, State.setOwner, hfr]
+      | continueUnwind prev c => simp [finishCloseResume, State.setOwner]
+      | continueDiscard prev fs ex => cases fs <;> simp [finishCloseResume, State.setOwner]
   | cons fin rest ih =>
       simp only [List.length_cons, runFullClose, runFinalizingSteps, stepClosing, State.getOwner] at hget ⊢
       rw [hget]; dsimp only; rw [hphase]; dsimp only
@@ -286,23 +286,5 @@ theorem closeOwner_c0_c6_lifo (s : State) (oid : OwnerId) (exit : ExitPath)
   have hlogS3 : s3.finalizerLog = s.finalizerLog := by rw [h3log, h2log]; rfl
   rw [hlog4, hlogS3, hlive3, hempty3]
   exact ⟨rfl, hcls4⟩
-
-/-- The close of `holder` leaves no buffer pool slot leased to it, in any
-block of any owner (`ArenaBlock.reclaimHolder_holderOf`). -/
-theorem State.reclaimLeases_holder (s : State) (holder : OwnerId) :
-    ∀ o ∈ (s.reclaimLeases holder).owners, ∀ a ∈ o.arenas, ∀ blk, a.block = some blk →
-      ∀ i, blk.holderOf i ≠ some holder := by
-  intro o ho a ha blk hb i
-  simp only [State.reclaimLeases, List.mem_map] at ho
-  obtain ⟨o0, -, rfl⟩ := ho
-  simp only [List.mem_map] at ha
-  obtain ⟨a0, -, rfl⟩ := ha
-  cases hb0 : a0.block with
-  | none => simp [hb0] at hb
-  | some b0 =>
-      simp only [hb0, Option.map_some, Option.some.injEq] at hb
-      subst hb
-      rw [ArenaBlock.reclaimHolder_holderOf]
-      split <;> simp_all
 
 end Flick.MemoryMachine

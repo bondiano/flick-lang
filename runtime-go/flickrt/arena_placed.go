@@ -33,9 +33,6 @@ type arenaBuffer struct {
 	start int
 	count int
 	code  int
-	// the pool the buffer is a slot of, if any, and its index there
-	pool *bufferPool
-	slot int
 }
 
 func (a *placedArena) close() {

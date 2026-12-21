@@ -2,8 +2,6 @@
 //! payload and `SLOT_BYTES` for its record against one budget, and a refused
 //! request changes nothing. Elements are little-endian on every target.
 
-mod pools;
-
 /// The bytes each request charges for its slot record, on every target.
 pub const SLOT_BYTES: usize = 16;
 
@@ -19,19 +17,6 @@ pub struct BufferDesc {
     pub start: usize,
     pub count: usize,
     pub code: u8,
-    /// Whether the buffer is a slot of a pool, and which.
-    role: Role,
-    /// The holder of a pool slot plus one, or 0 while it is free.
-    holder: u32,
-}
-
-/// A buffer's place in a pool: a pool's slots are consecutive buffers, the
-/// first of them `First` and every later one `Next`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
-    Plain,
-    First,
-    Next,
 }
 
 impl BufferDesc {
@@ -131,13 +116,7 @@ impl ArenaBlock {
         let start = self.offset + pad;
         self.offset = start + count * width;
         self.requests += 1;
-        self.buffers.push(BufferDesc {
-            start,
-            count,
-            code,
-            role: Role::Plain,
-            holder: 0,
-        });
+        self.buffers.push(BufferDesc { start, count, code });
         Some(self.buffers.len() - 1)
     }
 

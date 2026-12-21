@@ -26,8 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use crate::{
-    BUFFER_POOL_MODULE, Expr, ExprKind, FileId, FileMap, Handler, Pat, Program, ProgramView, Span,
-    Stage, Stmt, TypeRef,
+    Expr, ExprKind, FileId, FileMap, Handler, Pat, Program, ProgramView, Span, Stage, Stmt, TypeRef,
 };
 use decls::TypeIndex;
 
@@ -48,11 +47,7 @@ pub fn validate_view(
     external: &dyn Fn(&str) -> bool,
     files: &BTreeSet<FileId>,
 ) -> Vec<String> {
-    let mut type_index = TypeIndex::build_view(program);
-    // a host that keeps its built-in modules outside the program names them
-    // external, and a module of the program's own by that name shadows it
-    type_index.buffer_pool |= external(BUFFER_POOL_MODULE)
-        && !(program.modules.iter()).any(|m| m.module.name == BUFFER_POOL_MODULE);
+    let type_index = TypeIndex::build_view(program);
     let identity = FileMap::Identity;
     let mut v = Validator {
         modules: program

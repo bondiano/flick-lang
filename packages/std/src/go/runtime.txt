@@ -70,10 +70,6 @@ arenaCapacity ArenaCapacity
 arenaRead ArenaRead
 arenaWrite ArenaWrite
 arenaElements ArenaElements
-bufferPoolMake BufferPoolMake
-bufferPoolFree BufferPoolFree
-bufferPoolAcquire *BufferPoolAcquire
-bufferPoolRelease BufferPoolRelease
 arenaAlignment ArenaAlignment
 appFail AppFail
 durationNanos DurationNanos

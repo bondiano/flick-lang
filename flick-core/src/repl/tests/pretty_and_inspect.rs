@@ -243,10 +243,7 @@ fn type_of_expr_checks_polymorphic_constrained_effectful_sections_and_never_muta
     let map_ty = session
         .type_of_expr("List.map")
         .unwrap_or_else(|d| panic!("List.map failed: {}", shown(&d)));
-    assert_eq!(
-        show_signature(&map_ty),
-        "(a ->{b; c} d)^e -> List a ->{b; c} List d"
-    );
+    assert_eq!(show_signature(&map_ty), "(a -> b)^c -> List a -> List b");
 
     // Class-constrained functions (`Eq` and `Show`).
     let eq_ty = session
@@ -423,9 +420,7 @@ fn info_browse_and_doc_cover_instances_shadowing_modules_markdown_and_suggestion
     assert!(list_browse.contains("module List"), "{list_browse}");
     assert!(list_browse.contains("Values:"), "{list_browse}");
     assert!(
-        list_browse.contains(
-            "map : forall r e c (linear a) (linear b). (a ->{r; e} b)^c -> List a ->{r; e} List b"
-        ),
+        list_browse.contains("map : (a -> b)^c -> List a -> List b"),
         "{list_browse}"
     );
     let repl_browse = session.browse_module("").expect(":browse");
@@ -438,7 +433,7 @@ fn info_browse_and_doc_cover_instances_shadowing_modules_markdown_and_suggestion
     let map_doc = session.doc_of("List.map", &plain40).expect(":doc List.map");
     assert!(map_doc.contains("List.map :"), "{map_doc}");
     #[cfg(feature = "native-project")]
-    assert!(map_doc.contains("Applies `f` to each element"), "{map_doc}");
+    assert!(map_doc.contains("Applies a pure function"), "{map_doc}");
     assert!(!map_doc.contains('\x1b'));
 
     accept(
