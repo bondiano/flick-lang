@@ -151,7 +151,7 @@ pub(super) fn hash_dict(dict: &Dict, state: &mut impl Hasher) {
 
 fn elem_is_ground(elem: &Elem) -> bool {
     match elem {
-        Elem::Named(_) | Elem::Live | Elem::ProvidedAny => true,
+        Elem::Named(_) | Elem::Live | Elem::Owner | Elem::ProvidedAny => true,
         Elem::Provided(inner) => elem_is_ground(inner),
         Elem::Capture(_) | Elem::Error(_) | Elem::Service(_) => false,
     }
@@ -220,7 +220,7 @@ fn is_ground_inner(ty: &Type, budget: &mut usize) -> bool {
 
 fn elem_is_cacheable(elem: &Elem, skolems: Option<&mut Vec<u32>>) -> bool {
     match elem {
-        Elem::Named(_) | Elem::Live | Elem::ProvidedAny => true,
+        Elem::Named(_) | Elem::Live | Elem::Owner | Elem::ProvidedAny => true,
         Elem::Provided(inner) => elem_is_cacheable(inner, skolems),
         Elem::Capture(atom) | Elem::Error(atom) | Elem::Service(atom) => match atom {
             Atom::Meta(_) => false,

@@ -106,6 +106,9 @@ impl Checker<'_> {
             } else {
                 "the expected type holds it, and mutable storage keeps its captures exactly"
             };
+            if *label == Elem::Owner {
+                return format!("storage that only its owner may use differs: {detail}");
+            }
             format!("region `{region}` differs: {detail}")
         });
     }
@@ -118,8 +121,7 @@ impl Checker<'_> {
         actual: &Type,
         expected: &Type,
     ) -> (String, String) {
-        let captures =
-            matches!(mismatch, Mismatch::Label { label, .. } if matches!(label, Elem::Capture(_)));
+        let captures = matches!(mismatch, Mismatch::Label { label, .. } if matches!(label, Elem::Capture(_) | Elem::Owner));
         let plain = |t: &Type| uncaptured(&self.zonk(t));
         let polymorphic = |t: &Type| matches!(plain(t), Type::Forall { .. });
         let short = |t: &Type| self.show(&plain(t));
@@ -277,7 +279,7 @@ impl Checker<'_> {
                 });
                 self.explain_assumed_pure(&a, &b, source_types, span);
             }
-            Mismatch::Label { label, left } if matches!(label, Elem::Capture(_)) => {
+            Mismatch::Label { label, left } if matches!(label, Elem::Capture(_) | Elem::Owner) => {
                 self.capture_mismatch(&head, label, *left, span);
             }
             Mismatch::Label { label, left } => {

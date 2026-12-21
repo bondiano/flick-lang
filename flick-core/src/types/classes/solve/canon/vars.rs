@@ -500,6 +500,7 @@ fn elem_kind_rank(elem: &Elem) -> u8 {
         Elem::Error(_) => 2,
         Elem::Service(_) => 3,
         Elem::Live => 4,
+        Elem::Owner => 5,
         Elem::Provided(inner) => 10 + elem_kind_rank(inner),
         Elem::ProvidedAny => 9,
     }
@@ -530,6 +531,7 @@ fn rename_elem(elem: &Elem, map: &HashMap<String, String>) -> Elem {
         Elem::Error(a) => Elem::Error(rename_atom(a, map)),
         Elem::Service(a) => Elem::Service(rename_atom(a, map)),
         Elem::Live => Elem::Live,
+        Elem::Owner => Elem::Owner,
         Elem::Provided(inner) => Elem::Provided(Box::new(rename_elem(inner, map))),
         Elem::ProvidedAny => Elem::ProvidedAny,
     }

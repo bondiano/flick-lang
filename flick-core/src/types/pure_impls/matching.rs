@@ -341,6 +341,12 @@ impl Checker<'_> {
             .retain(|(l, t)| !matches!(l, Elem::Live) && !is_empty_capture(l, t));
         pn.entries
             .retain(|(l, t)| !matches!(l, Elem::Live) && !is_empty_capture(l, t));
+        // storage only its owner may use is a permission: a row that admits it
+        // also takes one without it, but `^{}` still rejects it
+        if pn.entries.iter().any(|(l, _)| *l == Elem::Owner) {
+            an.entries.retain(|(l, _)| *l != Elem::Owner);
+            pn.entries.retain(|(l, _)| *l != Elem::Owner);
+        }
         if pn.entries.is_empty() && pn.tails.is_empty() {
             return an.entries.is_empty() && an.tails.is_empty();
         }

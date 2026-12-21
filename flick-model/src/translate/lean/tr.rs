@@ -236,7 +236,7 @@ impl Tr {
     /// `a^c` on a type variable: `∀v. a^v` of rule 2 is `a`, and a bound on
     /// a variable of the scheme is `a` with the fact `(a, c)` (rule 1).
     fn bound(&mut self, a: &String, captures: &fc::Type) -> Result<Ty, Skip> {
-        if matches!(captures, fc::Type::Var(v) if self.inst.get(v) == Some(a)) {
+        if matches!(unowned(captures), fc::Type::Var(v) if self.inst.get(v) == Some(a)) {
             return Ok(Ty::Var(a.clone()));
         }
         let mut atoms = Vec::new();
@@ -406,7 +406,9 @@ impl Tr {
                 self.atoms(b, out)?;
             }
             fc::Type::Row(row) => {
-                for (_, t) in &row.entries {
+                // shortcut: Lean has no owner atom yet, so its schemes leave
+                // the element out; the #1280 follow-up adds `Atom.o`
+                for (_, t) in row.entries.iter().filter(|(l, _)| *l != fc::Elem::Owner) {
                     self.atoms(t, out)?;
                 }
                 if let Some(tail) = &row.tail {
@@ -482,13 +484,26 @@ impl Tr {
 /// The type variable `a` of `a^v` in `t`.
 fn bound(t: &fc::Type, v: &str) -> Option<String> {
     match t {
-        fc::Type::Bounded { ty, captures } => match (&**ty, &**captures) {
+        fc::Type::Bounded { ty, captures } => match (&**ty, unowned(captures)) {
             (fc::Type::Var(a), fc::Type::Var(w)) if w == v => Some(a.clone()),
             _ => bound(ty, v),
         },
         fc::Type::Fun { param, result, .. } => bound(param, v).or_else(|| bound(result, v)),
         fc::Type::Captured { ty, .. } => bound(ty, v),
         _ => None,
+    }
+}
+
+/// `captures` without the owner element, which Lean does not have yet: a
+/// written `^c` is `{owner | c}`.
+fn unowned(captures: &fc::Type) -> &fc::Type {
+    match captures {
+        fc::Type::Row(fc::Row {
+            entries,
+            tail: Some(tail),
+            ..
+        }) if entries.iter().all(|(l, _)| *l == fc::Elem::Owner) => tail,
+        other => other,
     }
 }
 

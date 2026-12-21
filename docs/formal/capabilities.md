@@ -24,8 +24,12 @@ Each capability is a property of everything a value reaches:
 
 `derive` mirrors `flick-core/src/types/classes/capability.rs`:
 
-- Scalars hold every class; a function, a computation (`Eff`, `Lazy`, `Seq`)
-  or a cell holds none.
+- Scalars hold every class; a cell holds none. A function or computation
+  (`Eff`, `Lazy`, `Seq`) whose qualifier admits storage only its owner may
+  use, one without a qualifier or under any but `^{}`, holds none either.
+  In the model, code under `^{}` (`Ty::Closed`) holds `Send` and `Share`
+  when what it captures does, and never `DeepImmutable`; Lean does not have
+  that shape yet (see the gap in [the Lean README](../../formal/README.md)).
 - A record or tuple holds a class when each field does. A `mut` field holds
   only `Send`, and only as a direct field of an `Owned` record; an `atomic`
   field holds `Send` and `Share` when its payload is `Share`, and never

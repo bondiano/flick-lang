@@ -1,6 +1,8 @@
 //! Capture reachability and stages of checked types.
 
-use super::{AliasKey, HOLD_NOTHING, Unfold, leave_alias, push_atom, qualify, without_rows};
+use super::{
+    AliasKey, HOLD_NOTHING, Unfold, leave_alias, push_atom, push_owner, qualify, without_rows,
+};
 use crate::types::lang::Lang;
 use crate::types::{
     Checker, Elem, Elided,
@@ -69,17 +71,23 @@ impl Checker<'_> {
                 if self.holds_nothing(ty) {
                     self.lease_atoms(captures, out);
                     self.collect_hidden_storage(ty, captures, out);
+                    if self.reaches_owner(ty, true) {
+                        push_owner(out);
+                    }
                     return;
                 }
-                self.capture_row_filtered(captures, out, false, path);
+                self.qualifier_captures(ty, captures, out, false, path);
                 self.collect_bounded_captures(ty, out, true, path);
             }
             Type::Captured { ty, captures, .. } => {
                 if self.holds_nothing(ty) {
                     self.collect_hidden_storage(ty, captures, out);
+                    if self.reaches_owner(ty, true) {
+                        push_owner(out);
+                    }
                     return;
                 }
-                self.capture_row_filtered(captures, out, bounded, path);
+                self.qualifier_captures(ty, captures, out, bounded, path);
                 self.collect_bounded_captures(ty, out, true, path);
             }
             // a capture row not inferred yet is a tail: it may still be empty
@@ -110,10 +118,8 @@ impl Checker<'_> {
             Type::Tuple(items) => items
                 .iter()
                 .for_each(|i| self.collect_bounded_captures(i, out, bounded, path)),
-            Type::Record(row) => row
-                .entries
-                .iter()
-                .for_each(|(_, t)| self.collect_bounded_captures(t, out, bounded, path)),
+            Type::Record(row) => self.record_captures(row, out, bounded, path, false),
+            Type::Con { .. } if self.reaches_owner(&t, bounded) => push_owner(out),
             Type::Fun { param, result, .. } => {
                 if bounded {
                     without_rows(&self.zonk(&t)).visit(&mut |t| {
@@ -122,6 +128,9 @@ impl Checker<'_> {
                         }
                     });
                 } else {
+                    // a function type without a qualifier says nothing of what
+                    // it captures, which may be storage only its owner may use
+                    push_owner(out);
                     self.collect_bounded_captures(param, out, false, path);
                     self.collect_bounded_captures(result, out, false, path);
                 }
@@ -199,6 +208,9 @@ impl Checker<'_> {
         if HOLD_NOTHING.into_iter().any(|n| head.is_lang(n)) {
             return;
         }
+        if self.storage_captures(t, out, bounded, path).is_some() {
+            return;
+        }
         // `f a` holds what `f` stands for, as `Holder h a` holds `h`
         if with_head {
             self.collect_bounded_captures(head, out, bounded, path);
@@ -253,6 +265,9 @@ impl Checker<'_> {
     ) {
         let norm = self.store.normalize(row);
         for (label, t) in &norm.entries {
+            if *label == Elem::Owner {
+                push_owner(out);
+            }
             if matches!(label, Elem::Capture(_)) {
                 match self.store.resolve(t) {
                     // an error-row variable or unknown, held as an atom, may
@@ -434,7 +449,7 @@ impl Checker<'_> {
     pub(super) fn of_errors(&self, row: &Norm) -> bool {
         row.entries
             .iter()
-            .any(|(label, _)| !matches!(label, Elem::Capture(_)))
+            .any(|(label, _)| !matches!(label, Elem::Capture(_) | Elem::Owner))
             || row
                 .tails
                 .iter()

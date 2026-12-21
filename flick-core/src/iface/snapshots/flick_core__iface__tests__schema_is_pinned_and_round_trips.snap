@@ -3,7 +3,7 @@ source: flick-core/src/iface/tests.rs
 expression: json
 ---
 {
-  "iface-version": 56,
+  "iface-version": 57,
   "compiler": "0.4.0",
   "module": "App.Shapes",
   "exports": [
@@ -760,6 +760,12 @@ expression: json
                   "captures": {
                     "row": {
                       "entries": [
+                        [
+                          "^owner-local",
+                          {
+                            "tuple": []
+                          }
+                        ],
                         [
                           "^s",
                           {

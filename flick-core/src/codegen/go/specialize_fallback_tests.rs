@@ -191,7 +191,7 @@ let packed_star = pack StarShow as CustomShow
 shown : Show a => a -> String
 let shown x = "<" ++ show x ++ ">"
 
-set_size_with : (Int -> Int -> Bool) -> (Int -> Int) -> List Int -> Int
+set_size_with : (Int -> Int -> Bool)^{} -> (Int -> Int)^{} -> List Int -> Int
 let set_size_with eq_fn hash_fn xs =
   EqHash.with eq_fn hash_fn (fun w ->
     let s = List.fold_left (HashSet.insert _2 _1) (HashSet.with w) xs

@@ -60,7 +60,7 @@ fn lifted_pass_tracks_a_log_supplied_by_a_later_reader_environment() {
         let source = format!(
             r"from_environment :
   forall c. ReaderT (HeldLog c) (WriterT (HeldLog c) Identity)
-    (Unit, (HeldLog c -> HeldLog c)^{{}})
+    (Unit, HeldLog c -> HeldLog c)
 let from_environment =
   unchanged : (HeldLog c -> HeldLog c)^{{}}
   let unchanged output = output
@@ -70,7 +70,7 @@ let observe () =
   scope resource {{
     action :
       ReaderT (HeldLog {{resource}}) (WriterT (HeldLog {{resource}}) Identity)
-        (Unit, (HeldLog {{resource}} -> HeldLog {{resource}})^{{}})
+        (Unit, HeldLog {{resource}} -> HeldLog {{resource}})
     let action = from_environment
     let handle = Files.open_scoped ()
     let (_, output) = Identity.run (WriterT.run (ReaderT.run (pass action) [fun () -> touch handle]))

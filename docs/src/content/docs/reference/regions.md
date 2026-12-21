@@ -867,6 +867,65 @@ heads follow the same rule:
   a waiting `type let` or higher-kinded application preserves hidden storage
   across module interfaces.
 
+### Storage only its owner may use
+
+A value whose type is not [`Send`](../ownership/#storage-capabilities-send-share-deepimmutable),
+such as a `Ref`, a `Local`, a mutable record or a value of a type variable,
+stays with the owner that made it. A function or a `task` that captures one
+holds *storage that only its owner may use*. Its capture row then has an
+element with no spelling, which messages and hover name in those words.
+
+Only the written qualifier `^{}` rules that storage out. A function type
+without a qualifier admits it, and so does every other written qualifier:
+`^{s}`, `^c` and `^(c + d)` say which regions and rows must be live, and allow
+that storage too. So:
+
+- a closure that keeps a cell fits `Unit -> Int` or `(Unit -> Int)^{s}`, but
+  not `(Unit -> Int)^{}` (`FLICK-G001`);
+- a value whose function type has no qualifier does not fit
+  `(Unit -> Int)^{}` either, whatever it captures: its type admits that
+  storage (`FLICK-G001`). Write `^{}` where its type is written, as in the
+  result of `add_to` below. A partial application of a curried function
+  counts too: `add 1`, with `add : Int -> Int -> Int`, has the bare result
+  arrow `Int -> Int`, so a signature whose partial application must fit
+  `^{}` or be `Send` is written `add : Int -> (Int -> Int)^{}`;
+- code is `Send` and `Share` only under `^{}`, or when it is written where
+  the capability is asked and captures only values that have it. A function
+  typed `^{s}` or `^c` is never `Send`, even when it captures nothing but a
+  region.
+
+That last rule has a cost. Code that names a region or a capture row in its
+qualifier cannot cross fibers, even when it captures nothing owner-local. To
+send it, write `^{}` and pass what it needs as arguments.
+
+```flick
+need_send : forall (affine a). Send a => a -> Unit
+let need_send _ = ()
+
+add_to : Int -> (Int -> Int)^{}
+let add_to n = fun x -> x * 2 + n
+
+sent : Unit -> Unit
+let sent () = need_send (add_to 1)
+```
+
+```flick fail G001
+# import Ref
+#
+counter : Unit ->{Alloc} (Unit ->{State} Int)^{}
+let counter () =
+  let cell = Ref.make 0
+  fun () -> Ref.get cell
+```
+
+```text
+FLICK-G001: this function uses `cell`, which holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
+```
+
+Data whose own type is not `Send` shows that storage itself, so a qualifier
+around it bounds only what its code captures: `(Ref Int)^{}` is still a
+cell, and still not `Send`.
+
 ## Data variance
 
 The checker infers the variance of every parameter of a data type (from its

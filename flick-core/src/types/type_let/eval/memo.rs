@@ -245,6 +245,10 @@ fn mix_closed_elem(state: &mut u64, elem: &Elem) -> bool {
             mix_u64(state, 4);
             true
         }
+        Elem::Owner => {
+            mix_u64(state, 5);
+            true
+        }
         // Capture/Service/Error entries hold open `Atom`s (`Var`/`Skolem`/`Meta`).
         Elem::Capture(_) | Elem::Service(_) | Elem::Error(_) => false,
     }

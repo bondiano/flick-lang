@@ -152,7 +152,7 @@ impl Store {
         let atom = match label {
             Elem::Provided(inner) => return Elem::Provided(Box::new(self.zonk_label(inner))),
             Elem::Capture(atom) | Elem::Error(atom) | Elem::Service(atom) => atom,
-            Elem::Named(_) | Elem::Live | Elem::ProvidedAny => return label.clone(),
+            Elem::Named(_) | Elem::Live | Elem::Owner | Elem::ProvidedAny => return label.clone(),
         };
         let ty = match atom {
             Atom::Meta(meta) => Type::Meta(meta.clone()),

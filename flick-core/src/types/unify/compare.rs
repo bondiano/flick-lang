@@ -11,7 +11,7 @@ use crate::types::{
     env::Form,
     kinds::Kind,
     module_contract,
-    ty::{Row, Type},
+    ty::{Norm, Row, Type},
     type_let::is_call,
 };
 use std::{borrow::Cow, collections::HashSet};
@@ -162,45 +162,6 @@ impl Checker<'_> {
         None
     }
 
-    /// `Errors e` against a single error type or `Never`, with `e` unknown:
-    /// `e` becomes the singleton row of that error, or the empty row.
-    fn unify_errors(&mut self, projection: &Type, other: &Type) -> Option<Unified> {
-        let (head, args) = projection.spine();
-        let [row] = args[..] else { return None };
-        if !head.is_lang(Lang::Errors) {
-            return None;
-        }
-        let norm = self.store.normalize(row);
-        let [tail] = &norm.tails[..] else {
-            return None;
-        };
-        tail.inference_meta_root()?;
-        if matches!(other, Type::Meta(_) | Type::Error) {
-            return None;
-        }
-        if let [(label, entry)] = &norm.entries[..] {
-            if self.error_label(other).as_ref() == Some(label) {
-                return Some(
-                    self.bind_inference(tail, &Type::empty_row())
-                        .and_then(|()| self.unify(entry, other)),
-                );
-            }
-            return None;
-        }
-        if !norm.entries.is_empty() {
-            return None;
-        }
-        if other.is_lang(Lang::Never) {
-            return Some(self.bind_inference(tail, &Type::empty_row()));
-        }
-        Some(match self.error_label(other) {
-            Some(label) => {
-                self.bind_inference(tail, &Type::Row(Row::closed(vec![(label, other.clone())])))
-            }
-            None => Err(Mismatch::Types(projection.clone(), other.clone())),
-        })
-    }
-
     pub fn unify(&mut self, a: &Type, b: &Type) -> Unified {
         self.inference_trial(|this| {
             this.compare_unfolding(a, b, |c| c.unify_unfolded(a, b))
@@ -265,7 +226,18 @@ impl Checker<'_> {
                     captures: cx,
                 },
             ) => {
-                self.unify_qualifiers(cx, cy)?;
+                // a bound that admits storage only its owner may use keeps
+                // it for the value, which need not hold any
+                let (bound, held) = (self.store.normalize(cx), self.store.normalize(cy));
+                if bound.get(&Elem::Owner).is_some() {
+                    let strip = |mut row: Norm| {
+                        row.entries.retain(|(label, _)| *label != Elem::Owner);
+                        row.into_type()
+                    };
+                    self.unify_qualifiers(&strip(bound), &strip(held))?;
+                } else {
+                    self.unify_qualifiers(cx, cy)?;
+                }
                 let (x, y) = (self.capture_identity(x), self.capture_identity(y));
                 return self.unify(&x, &y);
             }
@@ -292,9 +264,16 @@ impl Checker<'_> {
                     let held = if matches!(self.whnf(other), Type::Fun { .. }) {
                         Type::empty_row()
                     } else {
-                        self.captures_of(other).into_type()
+                        // storage only an owner may use is the type's own,
+                        // which no bound around it holds
+                        let mut held = self.captures_of(other);
+                        held.entries.retain(|(label, _)| *label != Elem::Owner);
+                        held.into_type()
                     };
-                    self.unify_qualifiers(captures, &held)?;
+                    // a written bound admits that storage; it holds none of it
+                    let mut bound = self.store.normalize(captures);
+                    bound.entries.retain(|(label, _)| *label != Elem::Owner);
+                    self.unify_qualifiers(&bound.into_type(), &held)?;
                 }
                 let identity = self.capture_identity(ty);
                 return self.unify(&identity, other);
@@ -476,3 +455,4 @@ impl Checker<'_> {
 
 include!("compare/opaque_heads.rs");
 include!("compare/bind.rs");
+include!("compare/errors.rs");

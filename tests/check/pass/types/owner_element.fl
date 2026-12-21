@@ -1,0 +1,92 @@
+// Storage that only its owner may use: a bare function type or a written
+// qualifier other than `^{}` admits it, and only `^{}` makes code `Send`.
+module App.OwnerElement exposing (..)
+
+import Codec
+import Json
+import Ref
+
+need_send : forall (affine a). Send a => a -> Unit
+let need_send _ = ()
+
+need_share : Share a => a -> Unit
+let need_share _ = ()
+
+// `^{}` rules that storage out, so the function may be sent and shared
+add_to : Int -> (Int -> Int)^{}
+let add_to n = fun x -> x * 2 + n
+
+sent_step : Unit -> Unit
+let sent_step () = need_send (add_to 1)
+
+shared_step : Unit -> Unit
+let shared_step () = need_share (add_to 1)
+
+// a closure that captures only values that may be sent may be sent itself
+sent_literal : Int -> Unit
+let sent_literal n = need_send (fun x -> x * 2 + n)
+
+// a bare function type admits a cell: the closure keeps it with its owner
+counter : Unit ->{Alloc} (Unit ->{State} Int)
+let counter () =
+  let cell = Ref.make 0
+  fun () ->
+    Ref.set cell (Ref.get cell + 1)
+    Ref.get cell
+
+// a written qualifier that names a region admits it too
+scoped_counter : Unit ->{Alloc, Scope s} (Unit ->{State} Int)^{s}
+let scoped_counter () =
+  let cell = Ref.make 0
+  fun () -> Ref.get cell
+
+// a task that captures a cell, under a bare type
+read_later : Ref Int -> Eff {State} none Int
+let read_later cell = task { Ref.get cell }
+
+// such a task still finds its instance: a bare head admits that storage
+await_later : Ref Int ->{State} Int
+let await_later cell =
+  let work = task { Ref.get cell }
+  let value = Awaitable.await work
+  value
+
+// a fold of tasks, each awaiting the one before it, which it captures
+sum_later : Ref Int -> List Int -> Eff {State} none Int
+let sum_later cell xs =
+  List.fold_left (fun previous x -> task { await previous + x + Ref.get cell }) (task { 0 }) xs
+
+// a `do` continuation that captures a parameter's data: `flat_map` takes it
+// under a written qualifier, which admits what that data may hold
+decode_later : PureCodec Json a -> String -> Result SchemaError a
+let decode_later c s = do {
+  u <- Json.parse s
+  Codec.decode_result c u
+}
+
+need_closed : (Unit ->{State} Int)^{} -> Unit
+let need_closed f = need_send f
+
+// a top-level function and a closure that captures nothing fit `^{}`
+tick : Unit ->{State} Int
+let tick () = 1
+
+sent_global : Unit -> Unit
+let sent_global () = need_closed tick
+
+sent_closure : Unit -> Unit
+let sent_closure () = need_closed (fun () -> 1)
+
+// a value whose type says `^{}` keeps it through a generic helper
+apply : (a -> b) -> a -> b
+let apply f x = f x
+
+sent_through : (Unit ->{State} Int)^{} -> Unit
+let sent_through f = apply need_closed f
+
+// a written capture row admits what a bare function type admits
+within : forall (c : CaptureRow). (Unit ->{State} Int)^c -> (Unit ->{State} Int)^c
+let within f = f
+
+kept : (Unit ->{State} Int) -> (Unit ->{State} Int)
+let kept f = within f

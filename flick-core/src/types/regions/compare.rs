@@ -4,11 +4,12 @@ use crate::types::Elided;
 use crate::types::{Atom, Elem};
 use std::mem;
 
-use super::{Hold, Visible, capture_mismatch};
+use super::owner::BARE_FUNCTION;
+use super::{Hold, Visible, capture_mismatch, owner_entry};
 use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::types::Checker;
-use crate::types::ty::{Norm, Type, capture_label};
+use crate::types::ty::{Norm, Row, Type, capture_label};
 use crate::types::unify::{Mismatch, Unified};
 
 impl Checker<'_> {
@@ -37,15 +38,56 @@ impl Checker<'_> {
                 self.bind_occurrence(meta, &captured(&a, &ca))
             }
             _ => {
-                // A bare type adds no hidden captures; its own fields and rows
-                // are compared by the types themselves below.
-                let left = ca.unwrap_or_else(Type::empty_row);
-                let right = cb.unwrap_or_else(Type::empty_row);
                 // the types first: what they solve decides what a qualifier holds
                 self.unify(&a, &b)?;
-                self.unify_qualifiers(&left, &right)
+                // A bare type adds no hidden region; its own fields and rows
+                // are compared by the types themselves.
+                match (ca, cb) {
+                    (Some(left), Some(right)) => self.unify_qualifiers(&left, &right),
+                    (Some(qualifier), None) | (None, Some(qualifier)) => {
+                        self.unify_bare_qualifier(&a, &qualifier)
+                    }
+                    (None, None) => Ok(()),
+                }
             }
         }
+    }
+
+    /// Unifies a qualifier with the one the bare type `ty` has: no region,
+    /// while what its functions capture may be storage only its owner may
+    /// use, of which a bare type says nothing. A qualifier not inferred yet
+    /// becomes that one.
+    fn unify_bare_qualifier(&mut self, ty: &Type, captures: &Type) -> Unified {
+        // a variable stands for what it is instantiated with, and a type
+        // known to reach no such storage holds none
+        if self.reach_definitely_holds(ty, false) {
+            return self.unify_qualifiers(captures, &Type::empty_row());
+        }
+        let row = self.store.normalize(&self.expanded(captures));
+        let mut rest = Norm {
+            entries: row.entries,
+            tails: Vec::new(),
+        };
+        // as a bare callable's value does, it admits the capture rows that
+        // may stand for such storage
+        let callable = self.is_callable(ty);
+        rest.entries.retain(|(label, atom)| {
+            *label != Elem::Owner && !(callable && self.is_capture_row_var(label, atom))
+        });
+        for tail in row.tails {
+            if self.bounds_owner_hold(&tail) {
+                if callable && !self.is_bare_closure(&tail) {
+                    self.cx.regions.bare_closures.push(tail);
+                }
+                continue;
+            }
+            if matches!(&tail, Type::Meta(meta) if meta.inference_type_root().is_some()) {
+                self.unify(&tail, &Type::Row(Row::closed(vec![owner_entry()])))?;
+            } else {
+                rest.tails.push(tail);
+            }
+        }
+        self.unify_qualifiers(&rest.into_type(), &Type::empty_row())
     }
 
     /// Unifies two capture qualifiers; inside a subsumption, ones that differ
@@ -183,13 +225,33 @@ impl Checker<'_> {
         } else {
             Visible::Late(e.clone())
         };
-        let bound = ce.unwrap_or_else(Type::empty_row);
-        let written = !matches!(self.store.resolve(&bound), Type::Meta(_));
+        // only what the source writes restricts: an elided row says nothing
+        let qualified = ce.is_some()
+            && !matches!(self.whnf(expected), Type::Captured { elided, .. } if elided.0);
+        let bound = ce.unwrap_or_else(|| self.bare_bound(&e, actual));
+        let written = !self.is_open_bound(&bound);
+        let mark = self.cx.regions.holds.len();
+        // a bare function type admits storage only its owner may use (E1):
+        // its value fits a written qualifier only if that one admits it too.
+        // Data shows such storage by its type, which no qualifier bounds.
+        if ca.is_none() && callable && qualified && written {
+            self.hold(Hold {
+                held: vec![(None, self.zonk(actual))],
+                visible: Visible::Owner,
+                bound: bound.clone(),
+                expected: Some(expected.clone()),
+                written,
+                what: BARE_FUNCTION,
+                span,
+            });
+        }
         // a function or a task, pure ones too, fits only where the reach of
         // the position covers what it holds (`LeLive.arrow` keeps `reach`)
-        let mark = self.cx.regions.holds.len();
         self.hold(Hold {
-            held: vec![(None, actual.clone())],
+            held: vec![(
+                None,
+                self.without_bare_function_rows(&e, &self.zonk(actual)),
+            )],
             visible,
             bound,
             expected: Some(expected.clone()),
@@ -203,6 +265,82 @@ impl Checker<'_> {
         };
         let fits = self.subsume(&a, &e, span);
         self.held_fits(fits, mark, actual, expected, span)
+    }
+
+    /// `actual` without the capture rows its functions hold where `expected`
+    /// has a function type with no qualifier: unifying the two admits them
+    /// there, as such a type admits what may stand for storage only its
+    /// owner may use.
+    pub(super) fn without_bare_function_rows(&self, expected: &Type, actual: &Type) -> Type {
+        let expected = self.whnf(expected);
+        match (&expected, actual) {
+            (
+                _,
+                Type::Captured {
+                    ty,
+                    captures,
+                    value,
+                    elided,
+                },
+            ) => {
+                let mut row = self.store.normalize(captures);
+                if matches!(expected, Type::Fun { .. }) && matches!(**ty, Type::Fun { .. }) {
+                    row.entries
+                        .retain(|(label, atom)| !self.is_capture_row_var(label, atom));
+                }
+                Type::Captured {
+                    ty: Box::new(self.without_bare_function_rows(&expected, ty)),
+                    captures: Box::new(row.into_type()),
+                    value: *value,
+                    elided: *elided,
+                }
+            }
+            (_, Type::Bounded { ty, captures }) => Type::Bounded {
+                ty: Box::new(self.without_bare_function_rows(&expected, ty)),
+                captures: captures.clone(),
+            },
+            (Type::Record(want), Type::Record(row)) => {
+                let mut row = row.clone();
+                for (label, field) in &mut row.entries {
+                    if let Some((_, want)) = want.entries.iter().find(|(l, _)| l == label) {
+                        *field = self.without_bare_function_rows(want, field);
+                    }
+                }
+                Type::Record(row)
+            }
+            (Type::Tuple(want), Type::Tuple(items)) if want.len() == items.len() => Type::Tuple(
+                (want.iter().zip(items))
+                    .map(|(want, item)| self.without_bare_function_rows(want, item))
+                    .collect(),
+            ),
+            (
+                Type::App {
+                    head: want,
+                    arg: wanted,
+                },
+                Type::App { head, arg },
+            ) => Type::App {
+                head: Box::new(self.without_bare_function_rows(want, head)),
+                arg: Box::new(self.without_bare_function_rows(wanted, arg)),
+            },
+            _ => actual.clone(),
+        }
+    }
+
+    /// What a bare `expected` type admits of what `actual` holds. It says
+    /// nothing of storage only its owner may use, so that storage fits
+    /// wherever the type can hold it; a function's type then is not `Send`.
+    /// A bare function type admits the capture rows that may stand for such
+    /// storage too, while bare data adds no hidden row.
+    pub(super) fn bare_bound(&self, expected: &Type, actual: &Type) -> Type {
+        let callable = self.is_callable(expected);
+        if !callable && !self.shows_owner(expected) {
+            return Type::empty_row();
+        }
+        let mut held = self.captures_of(actual);
+        held.entries.retain(|(label, _)| *label == Elem::Owner);
+        held.tails.clear();
+        held.into_type()
     }
 
     /// The outcome of subsuming a value its holds since `mark` are about.

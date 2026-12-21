@@ -7,14 +7,14 @@
 use crate::types::{Elem, MetaOccurrence};
 use std::{collections::HashSet, mem};
 
-use super::{DeferredHold, Hold, Visible};
-use crate::diagnostics::{Diagnostic, Edit, codes};
+use super::{DeferredHold, Hold, Visible, is_owner_atom, owner_entry};
+use crate::diagnostics::codes;
 use crate::source::Span;
+use crate::types::Checker;
 use crate::types::env::Form;
 use crate::types::gadt::row_facts::RowKind;
 use crate::types::kinds::Kind;
 use crate::types::ty::{Norm, Row, Type};
-use crate::types::{Checker, ty};
 
 impl Checker<'_> {
     /// What `hold` holds beyond what its type shows.
@@ -34,9 +34,34 @@ impl Checker<'_> {
                 &late
             }
             Visible::Now(labels) => labels,
-            Visible::Regions => &Vec::new(),
+            Visible::Regions | Visible::Owner => &Vec::new(),
         };
         out.entries.retain(|(label, _)| !visible.contains(label));
+        // data whose own type is not `Send` shows that storage: a qualifier
+        // around it bounds only what its code captures
+        if hold.expected.as_ref().is_some_and(|e| self.shows_owner(e)) {
+            out.entries.retain(|(label, _)| *label != Elem::Owner);
+        }
+        if matches!(hold.visible, Visible::Owner) {
+            // a variable fixed by now may stand for such storage; one not
+            // inferred yet is read again once it is
+            let mut rigid = hold.held.iter().any(|(_, ty)| self.holds_owner_through(ty));
+            // a capture row fixed by now may stand for such storage too, so
+            // the qualifier must name it, unless a function type without a
+            // qualifier took the closure: there it is that storage
+            let bare = self.bare_bound_of(&hold.bound);
+            // a qualifier that admits that storage covers such a row as well
+            let admits = self.bound_of(hold).get(&Elem::Owner).is_some();
+            out.entries.retain(|(label, atom)| {
+                let row = self.is_capture_row_var(label, atom);
+                rigid |= row && bare;
+                *label == Elem::Owner || (row && !bare && !admits)
+            });
+            if rigid && !out.entries.iter().any(|(label, _)| *label == Elem::Owner) {
+                out.entries.push(owner_entry());
+            }
+            out.tails.clear();
+        }
         if matches!(hold.visible, Visible::Refined(_) | Visible::Regions) {
             out.entries
                 .retain(|(_, atom)| self.atom_kind(atom, &[]) == Some(Kind::Region));
@@ -48,6 +73,12 @@ impl Checker<'_> {
     fn bound_of(&self, hold: &Hold) -> Norm {
         let mut out = Norm::default();
         self.capture_row(&hold.bound, &mut out);
+        // the hidden row of a parameter's data stands for what its argument
+        // holds, which may be storage only its owner may use: it admits that
+        // storage, as every qualifier but `^{}` does
+        if out.entries.iter().any(|(_, atom)| self.is_hidden_row(atom)) {
+            out.entries.push(owner_entry());
+        }
         Row::sort_entries(&mut out.entries);
         out.entries.dedup_by(|a, b| a.0 == b.0);
         out
@@ -68,7 +99,7 @@ impl Checker<'_> {
             .collect()
     }
 
-    fn summary(&self, hold: &Hold) -> Summary {
+    pub(super) fn summary(&self, hold: &Hold) -> Summary {
         let bound = self.bound_of(hold);
         let mut hidden = self.hidden(hold);
         if !self.store.row_equalities.is_empty()
@@ -83,7 +114,7 @@ impl Checker<'_> {
         Summary {
             visible: match &hold.visible {
                 Visible::Now(labels) => labels.clone(),
-                Visible::Regions => Vec::new(),
+                Visible::Regions | Visible::Owner => Vec::new(),
                 Visible::Late(ty) | Visible::Refined(ty) => self.shown_by(ty),
             },
             bound,
@@ -216,19 +247,29 @@ impl Checker<'_> {
     pub fn close_holds(&mut self, level: Option<u32>) {
         let mut open = Vec::new();
         for hold in &self.cx.regions.holds {
+            // a closure that captures a value of a type not inferred yet
+            // holds storage only its owner may use once that type is a
+            // variable: generalization, which comes next, makes it one
+            let owner = matches!(hold.visible, Visible::Owner)
+                && (hold.held.iter()).any(|(_, ty)| self.waits_on_type(&self.zonk(ty), level));
             for t in self.store.normalize(&hold.bound).tails {
                 if let Some(m) = t.inference_meta_root() {
-                    open.push(m);
+                    open.push((m, owner));
                 }
             }
         }
-        for m in open {
+        for (m, owner) in open {
             if self
                 .store
                 .meta_level(m)
                 .is_some_and(|l| level.is_none_or(|level| l > level))
             {
-                self.store.set(m, Type::empty_row());
+                let row = if owner {
+                    Type::Row(Row::closed(vec![owner_entry()]))
+                } else {
+                    Type::empty_row()
+                };
+                self.store.set(m, row);
             }
         }
     }
@@ -269,31 +310,6 @@ impl Checker<'_> {
         }
     }
 
-    fn report_one_hold(&mut self, hold: &Hold) {
-        let Summary {
-            hidden: actual,
-            bound,
-            ..
-        } = self.summary(hold);
-        if bound.tails.contains(&Type::Error) || actual.tails.contains(&Type::Error) {
-            return;
-        }
-        let lacking: Vec<Type> = actual
-                .entries
-                .into_iter()
-                .filter(|(label, _)| bound.get(label).is_none())
-                .map(|(_, atom)| atom)
-                // a region never solved comes from an error reported already
-                .filter(|atom| !matches!(self.store.resolve(atom), Type::Meta(_)))
-                .collect();
-        // a body that stands for a native type's binding is G4's to bound
-        let trusted =
-            || (hold.expected.as_ref()).is_some_and(|ty| self.covers_native(ty, hold.span));
-        if let Some(atom) = lacking.first().filter(|_| !trusted()) {
-            self.report_hold(hold, atom, &bound);
-        }
-    }
-
     /// Whether `t` is, or may still become, an error type: a variable
     /// passes, as its callers are checked where they name it, and so does an
     /// error of a module not imported here, which a set from another module
@@ -310,6 +326,7 @@ impl Checker<'_> {
     /// The region `atom` as a diagnostic names it, and the scope it ends with.
     pub(super) fn describe(&self, atom: &Type) -> (String, Option<Span>) {
         match atom {
+            _ if is_owner_atom(atom) => ("storage that only its owner may use".to_owned(), None),
             Type::Skolem(s) if self.cx.regions.lent.contains(s) => (
                 "the reader of a lazy `for` that reads atoms".to_owned(),
                 None,
@@ -327,121 +344,18 @@ impl Checker<'_> {
             other => (format!("`{}`", self.show_exact(other)), None),
         }
     }
-
-    /// An inferred qualifier lacks only what its value takes out of a scope;
-    /// a written one lacks what it does not allow.
-    fn report_hold(&mut self, hold: &Hold, atom: &Type, bound: &Norm) {
-        let label = ty::capture_label(atom).unwrap_or_else(|| Elem::named(""));
-        let holder = hold
-            .held
-            .iter()
-            .find(|(_, ty)| self.captures_of(ty).get(&label).is_some())
-            .and_then(|(name, _)| name.clone());
-        let (region, scope) = self.describe(atom);
-        let subject = match &holder {
-            Some(name) => format!("this {} uses `{name}`, which holds {region}", hold.what),
-            None => format!("this {} holds {region}", hold.what),
-        };
-        if self.diagnostics.iter().any(|d| {
-            d.span
-                .is_some_and(|s| s.start <= hold.span.start && hold.span.end <= s.end)
-                && [codes::G001, codes::G002].contains(&d.code)
-        }) {
-            return;
-        }
-        let reader = matches!(atom, Type::Skolem(s) if self.cx.regions.lent.contains(s));
-        let diagnostic = match hold.expected.as_ref().filter(|_| hold.written) {
-            None if reader => Diagnostic::error(
-                codes::G002,
-                format!("{subject}, so it cannot leave the function whose atoms it reads"),
-                hold.span,
-            )
-            .with_fix(|| {
-                (
-                    "build a list with `[for …]`, or iterate the sequence in that function",
-                    Vec::new(),
-                )
-            }),
-            None if self.handler_region(atom) => Diagnostic::error(
-                codes::G002,
-                format!("{subject}: `resume` stays in the arms of its handler"),
-                hold.span,
-            ),
-            None => Diagnostic::error(
-                codes::G002,
-                format!("{subject}, so it cannot leave the `scope` that owns the region"),
-                hold.span,
-            ),
-            Some(expected) => {
-                let allowed: Vec<String> = bound
-                    .entries
-                    .iter()
-                    .map(|(_, t)| self.describe(t).0)
-                    .collect();
-                let allowed = if allowed.is_empty() {
-                    "holds no captures".to_owned()
-                } else {
-                    format!("allows only {}", allowed.join(", "))
-                };
-                // the bound of a variable is of the whole value, not of its type
-                let whole = matches!(hold.visible, Visible::Regions);
-                let shown = if whole {
-                    self.whnf_captured(expected).0
-                } else {
-                    expected.clone()
-                };
-                let what = format!("the expected type `{}`", self.show_exact(&shown));
-                let mut edits = Vec::new();
-                let advice = if reader {
-                    "build a list with `[for …]`, or iterate the sequence in the function that builds it".to_owned()
-                } else if whole {
-                    "the qualifier of a type variable bounds the whole value it stands for: pass a value that holds no more".to_owned()
-                } else if !self.is_region(atom, &[]) {
-                    let what = match self.atom_kind(atom, &[]) {
-                        Some(Kind::ErrorRow) => "the error row",
-                        _ => "the type variable",
-                    };
-                    format!(
-                        "a qualifier names regions, not {what} `{}`: build the value without what holds it, such as with `match` instead of a callback that uses it",
-                        self.show_exact(atom)
-                    )
-                } else {
-                    let region = self.show_exact(atom);
-                    // shortcut: only a qualifier written in braces gets the edit, not `T` or `T^c`; upgrade when the type of a value leads to where it is written.
-                    edits.extend(
-                        self.local_place(&hold.bound)
-                            .adding(&region, self.text)
-                            .map(|(span, replacement)| Edit { span, replacement }),
-                    );
-                    format!("add the region to the qualifier: `T^{{{region}}}`")
-                };
-                Diagnostic::error(
-                    codes::G001,
-                    format!("{subject}, but {what} {allowed}"),
-                    hold.span,
-                )
-                .with_fix(|| (advice, edits))
-            }
-        };
-        let ends = if self.handler_region(atom) {
-            "the handler ends here"
-        } else {
-            "the region's scope ends here"
-        };
-        let diagnostic = match scope {
-            Some(span) => diagnostic.with_related(span, ends),
-            None => diagnostic,
-        };
-        self.diagnostics.push(diagnostic);
-    }
 }
+
+pub(super) const OWNER_ADVICE: &str = "storage that is not `Send`, such as a `Ref` or a mutable record, keeps a value with its owner: leave the qualifier out to let it hold such storage, or build the value without it";
+
+impl Checker<'_> {}
 
 /// What a hold shows, may hold and holds beyond what it shows.
 #[derive(Debug, PartialEq)]
-struct Summary {
-    visible: Vec<Elem>,
-    bound: Norm,
-    hidden: Norm,
+pub(super) struct Summary {
+    pub(super) visible: Vec<Elem>,
+    pub(super) bound: Norm,
+    pub(super) hidden: Norm,
 }
 
 /// Upper bounds decide which side of an inferred union may retain an atom.

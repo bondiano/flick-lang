@@ -122,12 +122,6 @@ fn derivation_matrix() {
             Ty::restricted(Ty::Scalar),
             [true, false, true],
         ),
-        ("function", Ty::Comp, [false, false, false]),
-        (
-            "record holding a function",
-            Ty::field(Slot::Plain, Ty::Comp),
-            [false, false, false],
-        ),
         (
             "rose tree, a type inside itself",
             adt(ROSE, Ty::Scalar),
@@ -151,6 +145,35 @@ fn derivation_matrix() {
         (
             "opaque store over a cell",
             Ty::Adt(STORE, vec![]),
+            [false, false, false],
+        ),
+    ];
+    for (name, ty, expected) in cases {
+        assert_eq!(verdicts(&env, &ty), expected, "{name}: {ty:?}");
+    }
+}
+
+/// Code is never `DeepImmutable`, and `Send` or `Share` only under `^{}`
+/// with captures that have the class.
+#[test]
+fn code_matrix() {
+    let env = sample();
+    // [Send, Share, DeepImmutable]
+    let cases: [(&str, Ty, [bool; 3]); 4] = [
+        ("function", Ty::Comp, [false, false, false]),
+        (
+            "function under `^{}`",
+            Ty::Closed(Box::new(Ty::Scalar)),
+            [true, true, false],
+        ),
+        (
+            "function under `^{}` capturing a cell",
+            Ty::Closed(Box::new(Ty::Cell)),
+            [false, false, false],
+        ),
+        (
+            "record holding a function",
+            Ty::field(Slot::Plain, Ty::Comp),
             [false, false, false],
         ),
     ];
@@ -258,6 +281,10 @@ fn values(env: &Env, ty: &Ty, depth: usize) -> Vec<Val> {
     let mut out = match ty {
         Ty::Scalar => vec![Val::Scalar],
         Ty::Comp => vec![Val::Comp],
+        Ty::Closed(t) => values(env, t, depth)
+            .into_iter()
+            .map(|v| Val::Closed(Box::new(v)))
+            .collect(),
         Ty::Cell => vec![Val::Cell],
         Ty::Unit => vec![Val::Unit],
         Ty::Field(slot, t) => values(env, t, depth)
@@ -330,6 +357,7 @@ fn ty() -> impl Strategy<Value = Ty> {
             (inner.clone(), inner.clone()).prop_map(|(a, b)| Ty::prod(a, b)),
             inner.clone().prop_map(Ty::owned),
             inner.clone().prop_map(Ty::restricted),
+            inner.clone().prop_map(|t| Ty::Closed(Box::new(t))),
             (
                 prop::sample::select(vec![BOX, LIST, CELL, TREE, ROSE]),
                 inner

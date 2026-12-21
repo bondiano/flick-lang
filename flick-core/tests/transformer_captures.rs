@@ -205,7 +205,9 @@ fn a_zero_bound_cannot_narrow_generic_or_concrete_capture_data() {
         "narrow : forall s. Handle s -> (Handle s)^{}\nlet narrow value = value\n",
         &[codes::G001],
     );
-    accepts(
+    // `Handle s` is opaque and not `Send`, so a closure capturing it holds
+    // owner-local storage and cannot fit `a^{}`; a closed closure still fits
+    rejects(
         r"inside : Unit ->{Files; OpenError} Unit
 let inside () =
   scope {
@@ -213,7 +215,9 @@ let inside () =
     ignore (zero (fun () -> touch handle))
   }
 ",
+        &[codes::G001],
     );
+    accepts("closed : Unit -> Unit\nlet closed () = ignore (zero (fun () -> 1))\n");
 }
 
 #[test]
@@ -279,6 +283,17 @@ let spawn_none owner f =
 
 #[test]
 fn a_zero_bound_on_a_pure_stage_says_nothing() {
+    // a bare arrow admits owner-local storage, so calling a pure function
+    // still needs nothing of `c`'s regions
+    let (_, diagnostics) = check(
+        r"module App.ExplicitZero exposing (..)
+erase : forall c. (Unit -> Float)^c -> Unit -> Float
+let erase f () = f ()
+",
+        &[],
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    // `^c` admits owner-local storage while `^{}` rules it out
     let (_, diagnostics) = check(
         r"module App.ExplicitZero exposing (..)
 erase : forall c. (Unit -> Float)^c -> (Unit -> Float)^{}
@@ -286,8 +301,11 @@ let erase f () = f ()
 ",
         &[],
     );
-    // calling a pure function needs nothing live: its qualifier says nothing
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(
+        diagnostics.iter().any(|d| d.code == codes::G001)
+            && diagnostics.iter().all(|d| d.code == codes::G001),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -429,13 +447,33 @@ let bad read = choose_value (fun () -> 0) (fun () -> read ())
 let get_fn = StateT (fun initial -> Identity (initial, initial))
 unit : StateT (Unit -> Float) Identity Unit
 let unit = pure ()
-deferred : StateT (Unit -> Float) Identity ((Eff none none Float)^{})
+deferred : StateT (Unit -> Float) Identity (Eff none none Float)
 let deferred = do { f <- get_fn and _ <- unit; pure (task { f () }) }
 erase : forall c. (Unit -> Float)^c -> Eff none none Float
 let erase read =
   let Identity (later, _) = state deferred (fun () -> read ())
   later
 ",
+    );
+    accepts(
+        r"get_closed : StateT ((Unit -> Float)^{}) Identity ((Unit -> Float)^{})
+let get_closed = StateT (fun initial -> Identity (initial, initial))
+unit_closed : StateT ((Unit -> Float)^{}) Identity Unit
+let unit_closed = pure ()
+deferred_closed : StateT ((Unit -> Float)^{}) Identity ((Eff none none Float)^{})
+let deferred_closed = do { f <- get_closed and _ <- unit_closed; pure (task { f () }) }
+",
+    );
+    // a bare arrow admits owner-local storage, so closing over it cannot fit `^{}`
+    rejects(
+        r"get_fn : StateT (Unit -> Float) Identity (Unit -> Float)
+let get_fn = StateT (fun initial -> Identity (initial, initial))
+unit : StateT (Unit -> Float) Identity Unit
+let unit = pure ()
+deferred : StateT (Unit -> Float) Identity ((Eff none none Float)^{})
+let deferred = do { f <- get_fn and _ <- unit; pure (task { f () }) }
+",
+        &[codes::G001],
     );
 }
 
@@ -490,7 +528,23 @@ fn a_task_that_reads_a_cell_uses_nothing_it_holds() {
         } else {
             ""
         };
-        let source = format!(
+        let bare = format!(
+            r"module App.RefCapacity exposing (..)
+import Ref
+unsafe : forall c a. a^c -> a^{{}} ->{{State}} Eff {{State}} none Unit
+let unsafe full empty =
+  let ref = Ref.make empty
+  {alias}Ref.set {receiver} full
+  task {{ ignore (Ref.get ref) }}
+"
+        );
+        let (_, diagnostics) = check(&bare, &[]);
+        // the task reads the cell and uses nothing of `c`'s regions
+        assert!(diagnostics.is_empty(), "{receiver}: {diagnostics:?}");
+
+        // a task that captures a `Ref` still holds owner-local storage and
+        // cannot fit `^{}`
+        let closed = format!(
             r"module App.RefCapacity exposing (..)
 import Ref
 unsafe : forall c a. a^c -> a^{{}} ->{{State}} (Eff {{State}} none Unit)^{{}}
@@ -500,9 +554,12 @@ let unsafe full empty =
   task {{ ignore (Ref.get ref) }}
 "
         );
-        let (_, diagnostics) = check(&source, &[]);
-        // the task reads the cell and uses nothing of what the value holds
-        assert!(diagnostics.is_empty(), "{receiver}: {diagnostics:?}");
+        let (_, diagnostics) = check(&closed, &[]);
+        assert!(
+            diagnostics.iter().any(|d| d.code == codes::G001)
+                && diagnostics.iter().all(|d| d.code == codes::G001),
+            "{receiver}: {diagnostics:?}"
+        );
     }
 }
 

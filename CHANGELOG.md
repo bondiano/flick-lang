@@ -8,6 +8,23 @@ break programs.
 
 ### Language and libraries
 
+- **Storage only its owner may use.** A function or `task` that captures a
+  value whose type is not `Send` (a `Ref`, a `Local`, a mutable record, a
+  value of a type variable) holds storage that only its owner may use. Only
+  the written qualifier `^{}` rules it out; a bare function type and every
+  other written qualifier admit it. So a closure that keeps a cell no longer
+  fits `(Unit -> Int)^{}` (`FLICK-G001`), code under `^{}` is `Send` and
+  `Share` when what it captures is, and code typed `^{s}` or `^c` is never
+  `Send`. No function is `DeepImmutable`. Interfaces move to version 57.
+- **Standard library.** `EqHash.with`, the `Schema` builders `unsafe_case`,
+  `suspend`, `recursive`, `unsafe_literals` and `unsafe_refined`, and the
+  `Route` builders `path`, `words` and `nested` take their functions under
+  `^{}`. `EqHash` is `Share`; `HashMap`, `HashSet`, `TxHashMap`, `TxHashSet`,
+  `PureCodec`, `Codec` and `FieldCodec` are `Share` when their parameters
+  are (`HashMap` and `HashSet` also `Send`, the codecs only under `^{}`);
+  `Schema`, `Url` and `Form` are `Share`; `EqHash.Canonical`,
+  `Sql.Pg` and `Sql.Sqlite` are `DeepImmutable`. `Cache` claims nothing yet
+  (#2363).
 - **Budgeted arenas.** `Arena.make_in` reserves a byte budget from an
   explicit `Arena.allocator` of a location (`Arena.managed_memory`,
   `Arena.linear_memory`, `Arena.internal_ram` or `Arena.external_ram`).
