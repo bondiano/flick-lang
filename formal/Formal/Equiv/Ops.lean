@@ -69,6 +69,40 @@ theorem Sim.field {x : Pos} {r r₂ : Tm} (h : Sim W x r r₂) (hx : x = .top) (
   | _ =>
     first | (simp [Tm.field, ORel]; done) | (cases hx; done) | (subst hx; contradiction)
 
+/-- A value related to a spine of fields is one. -/
+theorem Sim.dspine_r {x : Pos} {r r₂ : Tm} (h : Sim W x r r₂) (hx : x = .top) (hs : r.DSpine)
+    (hr : W.B → W.E → r₂.EtaOk) (hv : Value r₂) : r₂.DSpine := by
+  induction h with
+  | rnil => trivial
+  | rcons _ _ _ _ ihr => subst hx; exact ihr rfl hs (fun h h' => (hr h h').2) (value_rcons_tail hv)
+  | @etaC _ f _ _ hB hE hbe hf hf' hs' _ =>
+    rcases etaC_inert (hr hB hE) hbe hf hf' hs' with h | ⟨j, hj⟩ <;>
+      cases f <;> simp_all [Tm.FnShape, Tm.DSpine]
+  | _ =>
+    first
+      | (simp [Tm.DSpine] at hs; done)
+      | (cases hx; done)
+      | (subst hx; contradiction)
+      | (cases hv; done)
+      | exact absurd hv not_value_beta
+
+/-- A value related to a spine of fields is one, the other way round. -/
+theorem Sim.dspine_l {x : Pos} {r r₂ : Tm} (h : Sim W x r r₂) (hx : x = .top) (hs : r₂.DSpine)
+    (hl : W.B → W.E → r.EtaOk) (hv : Value r) : r.DSpine := by
+  induction h with
+  | rnil => trivial
+  | rcons _ _ _ _ ihr => subst hx; exact ihr rfl hs (fun h h' => (hl h h').2) (value_rcons_tail hv)
+  | @etaA _ f f' _ hB hE hbe hf hf' hs' _ =>
+    rcases etaA_inert (hl hB hE) hbe hf hf' hs' with h | ⟨j, hj⟩ <;>
+      cases f' <;> simp_all [Tm.FnShape, Tm.DSpine]
+  | _ =>
+    first
+      | (simp [Tm.DSpine] at hs; done)
+      | (cases hx; done)
+      | (subst hx; contradiction)
+      | (cases hv; done)
+      | exact absurd hv not_value_beta
+
 theorem Sim.setField {v v₂ w w₂ : Tm} (h : Sim W .top v v₂) (hw : Sim W .top w w₂)
     (hl : W.B → W.E → v.EtaOk) (hr : W.B → W.E → v₂.EtaOk) (hvl : W.B → W.E → Value v)
     (hvr : W.B → W.E → Value v₂) (l : Label) :

@@ -6,13 +6,14 @@
 
 mod control;
 mod decl;
+mod ty;
 
-use flick_plugin::{Arena, Expr, Field, Hole, HoleKind, Kind, NodeId, Pat, Place, Span, Ty};
+use flick_plugin::{Arena, Expr, Field, Hole, HoleKind, Kind, NodeId, Pat, Place, Span};
 use fln_literals::{EscapeHexCase, write_escaped_string_with_case};
 
 pub use decl::DECL_PLACEHOLDER;
 
-use super::source::{in_signature, signed};
+use super::source::in_signature;
 use crate::source::FileId;
 use crate::syntax::heads::{OPEN, SIBLINGS};
 use crate::syntax::kind::SyntaxKind as K;
@@ -210,32 +211,82 @@ impl Printer<'_> {
                 through,
                 siblings,
                 body,
-            } => {
-                // the node ends with its own `)`, so that a span of it is the
-                // block's and not the body's
-                self.push(OPEN);
-                self.push(" ");
-                // by the name the file imports it under, as a name of it
-                self.name(module, Names::Module)?;
-                if let Some(child) = child {
-                    self.push(" ");
-                    self.name(child, Names::Type)?;
-                }
-                if let Some(through) = through {
-                    self.push(" ");
-                    self.function(through)?;
-                }
-                if let Some(siblings) = siblings {
-                    self.push(" ");
-                    self.push(SIBLINGS);
-                    self.push(" ");
-                    self.function(siblings)?;
-                }
-                self.push(" (");
-                self.node(*body, Role::Expr, d)?;
-                self.push(")");
-            }
+            } => self.open_expr(
+                module,
+                child.as_deref(),
+                through.as_deref(),
+                siblings.as_deref(),
+                *body,
+                d,
+            )?,
+            Expr::Provide { layers, body } => self.provide_expr(layers, *body, d)?,
+            Expr::RecordSpread { base, fields } => self.record_spread_expr(*base, fields, d)?,
         }
+        Ok(())
+    }
+
+    fn open_expr(
+        &mut self,
+        module: &str,
+        child: Option<&str>,
+        through: Option<&str>,
+        siblings: Option<&str>,
+        body: NodeId,
+        d: u32,
+    ) -> Result<(), String> {
+        // the node ends with its own `)`, so that a span of it is the
+        // block's and not the body's
+        self.push(OPEN);
+        self.push(" ");
+        // by the name the file imports it under, as a name of it
+        self.name(module, Names::Module)?;
+        if let Some(child) = child {
+            self.push(" ");
+            self.name(child, Names::Type)?;
+        }
+        if let Some(through) = through {
+            self.push(" ");
+            self.function(through)?;
+        }
+        if let Some(siblings) = siblings {
+            self.push(" ");
+            self.push(SIBLINGS);
+            self.push(" ");
+            self.function(siblings)?;
+        }
+        self.push(" (");
+        self.node(body, Role::Expr, d)?;
+        self.push(")");
+        Ok(())
+    }
+
+    fn provide_expr(&mut self, layers: &[NodeId], body: NodeId, d: u32) -> Result<(), String> {
+        if layers.is_empty() {
+            return Err("a `provide` without layers".into());
+        }
+        self.push("(provide ");
+        for (i, &layer) in layers.iter().enumerate() {
+            if i > 0 {
+                self.push(", ");
+            }
+            self.around("(", layer, Role::Expr, ")", d)?;
+        }
+        self.push(" { ");
+        self.node(body, Role::Body, d)?;
+        self.push(" })");
+        Ok(())
+    }
+
+    fn record_spread_expr(&mut self, base: NodeId, fields: &[Field], d: u32) -> Result<(), String> {
+        self.push("{ ...");
+        self.node(base, Role::Expr, d)?;
+        for field in fields {
+            self.push("; ");
+            self.name(&field.label, Names::Label)?;
+            self.push(" = ");
+            self.node(field.value, Role::Expr, d)?;
+        }
+        self.push(" }");
         Ok(())
     }
 
@@ -246,64 +297,6 @@ impl Printer<'_> {
             return Err(format!("`{path}` is no function of a module"));
         }
         self.name(path, Names::Value)
-    }
-
-    fn ty(&mut self, ty: &Ty, depth: u32) -> Result<(), String> {
-        let d = depth + 1;
-        match ty {
-            Ty::Name(name) => self.name(name, Names::Type)?,
-            Ty::Apply {
-                function,
-                arguments,
-            } => self.apply(*function, arguments, Role::Ty, d)?,
-            Ty::Record(fields) => self.record(fields, " : ", Role::Ty, d)?,
-            Ty::Function { input, output } => {
-                self.push("(");
-                self.node(*input, Role::Ty, d)?;
-                self.push(" -> ");
-                self.node(*output, Role::Ty, d)?;
-                self.push(")");
-            }
-            Ty::Text(text) => self.string(text),
-            Ty::Wildcard => self.push("_"),
-            Ty::Hole(span) => self.hole(HoleKind::Ty, *span, "Hole")?,
-            Ty::Signed(span) => {
-                if span.start >= span.end {
-                    return Err("an empty hole".into());
-                }
-                self.placeholder(signed(*span), "Hole");
-            }
-            Ty::Tuple(items) => {
-                if items.len() < 2 {
-                    return Err("a tuple of fewer than two items".into());
-                }
-                self.sequence("(", items, ")", Role::Ty, d)?;
-            }
-            Ty::Forall { vars, body } => {
-                if vars.is_empty() {
-                    return Err("a `forall` of no variables".into());
-                }
-                self.push("(forall");
-                for v in vars {
-                    self.push(" ");
-                    self.name(v, Names::Label)?;
-                }
-                self.push(". ");
-                self.node(*body, Role::Ty, d)?;
-                self.push(")");
-            }
-            Ty::Row(entries) => {
-                self.push("{");
-                for (i, e) in entries.iter().enumerate() {
-                    if i > 0 {
-                        self.push(", ");
-                    }
-                    self.node(*e, Role::Ty, d)?;
-                }
-                self.push("}");
-            }
-        }
-        Ok(())
     }
 
     fn pat(&mut self, pat: &Pat, depth: u32) -> Result<(), String> {

@@ -142,7 +142,7 @@ impl Code<'_> {
     /// one. The other companions have the types their code gives them.
     fn check(&self, b: &mut Builder, predicate: Span) -> [NodeId; 2] {
         let (input, output) = (self.base(b), flick!(b, type Bool));
-        let ty = b.ty(Ty::Function { input, output });
+        let ty = b.arrow(input, output);
         let name = self.companion("check");
         let signature = b.decl(Decl::Signature {
             name: name.clone(),

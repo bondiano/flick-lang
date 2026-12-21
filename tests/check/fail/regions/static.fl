@@ -1,0 +1,55 @@
+// A reservation is made before the program runs, so `Static.area` and
+// `Static.table` may only be the whole body of a top-level `let` of a value,
+// with a known location, a constant layout and constant elements (T138).
+module App.StaticFail exposing (..)
+
+import Arena
+import Buffer
+import Memory.Placement
+import Static exposing (Area, Table)
+
+four : Buffer.Size 4
+let four = Buffer.double (Buffer.double Buffer.one)
+
+layout : Arena.Layout UInt8 4
+let layout = { element = Arena.u8; align = 1; capacity = four }
+
+// made inside a function, once per call
+per_call : Unit -> Area Buffer.Managed 4 UInt8
+let per_call () = Static.area Arena.managed_memory { element = Arena.u8; align = 1; capacity = four } 0
+
+// nested inside another expression
+nested : (Area Buffer.Managed 4 UInt8, Int)
+let nested = (Static.area Arena.managed_memory { element = Arena.u8; align = 1; capacity = four } 0, 1)
+
+// a layout that is not written in place
+named_layout : Area Buffer.Managed 4 UInt8
+let named_layout = Static.area Arena.managed_memory layout 0
+
+// an alignment below the element's width
+misaligned : Area Buffer.Managed 4 Int64
+let misaligned = Static.area Arena.managed_memory { element = Arena.i64; align = 4; capacity = four } 0
+
+// an area cannot be read-only
+in_flash : Area Memory.Placement.ReadOnlyFlash 4 UInt8
+let in_flash = Static.area Arena.read_only_flash { element = Arena.u8; align = 1; capacity = four } 0
+
+// a fill read from another value
+zero : UInt8
+let zero = 0
+
+named_fill : Area Buffer.Managed 4 UInt8
+let named_fill = Static.area Arena.managed_memory { element = Arena.u8; align = 1; capacity = four } zero
+
+// a table with one element too few
+short_table : Table Buffer.Managed 4 UInt8
+let short_table = Static.table Arena.managed_memory { element = Arena.u8; align = 1; capacity = four } [1, 2, 3]
+
+
+//~ FLICK-T138 @19:19-19:30
+//~ FLICK-T138 @23:15-23:26
+//~ FLICK-T138 @27:53-27:59
+//~ FLICK-T138 @31:51-31:102
+//~ FLICK-T138 @35:28-35:49
+//~ FLICK-T138 @42:102-42:106
+//~ FLICK-T138 @46:104-46:113

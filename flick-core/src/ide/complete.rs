@@ -137,6 +137,15 @@ const OWN: u8 = 1;
 const IMPORTED: u8 = 2;
 const PRELUDE_NAMES: u8 = 3;
 
+/// Clamps `offset` into `0..=text.len()` and floors it to a UTF-8 char boundary.
+pub(super) fn clamp_offset(text: &str, offset: u32) -> u32 {
+    let mut at = (offset as usize).min(text.len());
+    while at > 0 && !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    u32::try_from(at).unwrap_or(u32::MAX)
+}
+
 impl Ide<'_> {
     /// What the imports `m` does not write bring, `Std.Prelude`'s: the
     /// modules it exposes as qualifiers and its names.
@@ -169,6 +178,7 @@ impl Ide<'_> {
     /// Completions at `offset` of `file`. With `dotted`, `offset` is the end
     /// of what comes before a `.`.
     pub fn complete(&self, file: FileId, offset: u32, dotted: bool) -> Vec<Completion> {
+        let offset = clamp_offset(&self.sources.get(file).text, offset);
         if let Some(items) = self.plugin_complete(file, offset, dotted) {
             return items;
         }
@@ -316,11 +326,8 @@ impl Ide<'_> {
             return Vec::new();
         };
         let text = &self.sources.get(file).text;
-        let mut byte_offset = (offset as usize).min(text.len());
-        while byte_offset > 0 && !text.is_char_boundary(byte_offset) {
-            byte_offset -= 1;
-        }
-        let offset = u32::try_from(byte_offset).unwrap_or(u32::MAX);
+        let offset = clamp_offset(text, offset);
+        let byte_offset = offset as usize;
         // `M.` or `M.N.`: a module, or a service's operations
         let before = &text[..byte_offset];
         let qualifier = &before[before

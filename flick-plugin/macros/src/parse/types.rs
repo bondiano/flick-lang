@@ -27,7 +27,12 @@ impl Parser {
         Ok(quote!({
             let __i = #applied;
             let __o = #output;
-            __b.ty(::flick_plugin::Ty::Function { input: __i, output: __o })
+            __b.ty(::flick_plugin::Ty::Function {
+                input: __i,
+                output: __o,
+                services: ::std::option::Option::None,
+                errors: ::std::option::Option::None,
+            })
         }))
     }
 

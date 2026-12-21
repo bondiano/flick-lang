@@ -1,6 +1,7 @@
 # Modules of vm-host, in dependency order.
 Vm.Host
 Vm.Sqlite
+Vm.Graphics.Core
 Vm.Graphics
 Vm.Window
 Vm.Input

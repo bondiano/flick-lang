@@ -105,6 +105,11 @@ theorem ctorF_reach : ∀ K k ts T, ctorF K = some (k, ts, T) →
     simp [Flick.Ty.reach, effField, listT, seqT, lqT, Caps.none] at ha <;>
     (try rcases ha with ha | ha) <;> (try subst ha) <;> refine ⟨_, ?_, rfl⟩ <;> decide
 
+theorem ctorF_lease_free : ∀ K k ts T, ctorF K = some (k, ts, T) → T ≠ Flick.Ty.leaseName := by
+  intro K k ts T hK
+  unfold ctorF at hK
+  split at hK <;> cases hK <;> simp [Flick.Ty.leaseName]
+
 theorem ty_lt {t : Ty} {k : Nat} (h : ∀ n, t.Occurs n → n < k) : ∀ n, t.Occurs n → n < k := h
 
 theorem methSch_lt {m C s} (h : methSch m = some (C, s)) : ∀ n, s.ty.Occurs n → n < s.k := by
@@ -354,6 +359,7 @@ def Sg : Sig where
   impl _ := .rnil
   ctor_closed := ctorF_closed
   ctor_reach := ctorF_reach
+  lease_free := ctorF_lease_free
   res := resF
   res_closed := resF_closed
   impl_closed _ _ _ := rfl

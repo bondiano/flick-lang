@@ -18,6 +18,7 @@
 ../rt/wake_chain
 bootstrap/app_fail
 codegen/bigints
+codegen/callback_closure_type
 codegen/fixed_width
 codegen/option_scalar_lists
 bootstrap/debug
@@ -192,6 +193,7 @@ runtime/interrupt_after_close
 runtime/interrupt_in_finalizer
 runtime/interrupt_skips
 runtime/lazy_abort_and_defect
+runtime/lease_cells
 runtime/leases
 runtime/use_leases
 runtime/owners
@@ -211,6 +213,9 @@ runtime/arena_budget_release
 runtime/arena_budget_cancel
 runtime/buffer_pool
 runtime/buffer_pool_reclaim
+runtime/static_area
+runtime/static_area_reclaim
+runtime/static_table
 runtime/scope_owners
 runtime/lambda_owners
 runtime/scope_releases
@@ -261,6 +266,7 @@ stdlib/effect/chunk
 stdlib/effect/clock
 stdlib/effect/clock_random
 stdlib/effect/codec
+stdlib/effect/codec_local_rows
 stdlib/effect/combine
 stdlib/effect/config
 stdlib/effect/console

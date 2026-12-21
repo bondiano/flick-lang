@@ -1,6 +1,7 @@
 //! Subsumption of whole-value `Type::Bounded` capture bounds.
 
 use super::{Hold, Visible};
+use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::types::Checker;
 use crate::types::gadt::row_facts::RowKind;
@@ -33,13 +34,16 @@ impl Checker<'_> {
             return Some(self.subsume_bounded_expected(actual, expected, &a, e, span));
         }
         // a position not known yet takes a value bounded by a region with its
-        // bound: what it turns out to be may store the region's resource
+        // bound: what it turns out to be may store the region's resource, and
+        // a lease holds its region whatever its type
         if let Type::Bounded { ty, captures } = &a
             && let Some(m) = e.inference_meta_root()
             && !self.store.is_capture_row(m)
             && !self.store.is_numeric(m)
             && self.bounds_a_region(captures)
-            && (self.hidden_fields(ty, &mut Vec::new()) || !self.captures_of(ty).entries.is_empty())
+            && (self.bounds_a_lease(captures)
+                || self.hidden_fields(ty, &mut Vec::new())
+                || !self.captures_of(ty).entries.is_empty())
         {
             return Some(
                 self.bind_subsumed_meta(actual, expected, false)
@@ -53,7 +57,23 @@ impl Checker<'_> {
             // what a function, task or lazy hides it may hold: its use is in its
             // row (`with_live_bound` carries live regions/capture rows onto runtime stages)
             let callable = self.is_callable(expected);
-            if self.hidden_fields(expected, &mut Vec::new())
+            // a region bound holds whatever the variable under it is, and a
+            // lease whatever its type
+            let variable = matches!(
+                self.bound_head(ty).spine().0,
+                Type::Var(_) | Type::Meta(_) | Type::Skolem(_)
+            );
+            if self.bounds_a_region(captures) && (variable || self.bounds_a_lease(captures)) {
+                self.hold(Hold {
+                    held: vec![(None, actual.clone())],
+                    visible: Visible::Refined(expected.clone()),
+                    bound: Type::empty_row(),
+                    expected: Some(expected.clone()),
+                    written: true,
+                    what: "value",
+                    span,
+                });
+            } else if self.hidden_fields(expected, &mut Vec::new())
                 && (!callable || self.holds_reader(&[(None, actual.clone())]))
             {
                 // the hidden row of data is no region another argument shows
@@ -77,7 +97,7 @@ impl Checker<'_> {
             } else {
                 identity
             };
-            let callable = self.bounded_callable(identity, captures);
+            let callable = self.bounded_callable(identity, &self.result_bound(captures, expected));
             return Some(self.subsume(&callable, expected, span));
         }
         None
@@ -151,12 +171,17 @@ impl Checker<'_> {
             }
             _ => self.capture_identity(a),
         };
+        // data a region bounds keeps its bound where it may store the region's
+        // resource; a lease keeps it also where its type is still unknown,
+        // as a constructor's field holds it whatever it turns out to be
         if bound_depth == 1
-            && !matches!(base, Type::Meta(_))
-            && !self.is_callable(&identity)
-            && self.stores_hidden(&identity)
             && let Some(captures) = self.bound_captures(a)
             && self.bounds_a_region(&captures)
+            && if matches!(base, Type::Meta(_)) {
+                self.bounds_a_lease(&captures)
+            } else {
+                !self.is_callable(&identity) && self.stores_hidden(&identity)
+            }
         {
             return self.subsume(a, &base, span);
         }
@@ -207,6 +232,114 @@ impl Checker<'_> {
                 .all(|(label, _)| allowed.get(label).is_some())
     }
 
+    /// A function stage whose expected type was not known yet takes
+    /// `closure`, its type; the function has the type returned from that
+    /// stage on. A value bound that names no region says nothing about the
+    /// type, as `α^{≤C}` is `α`, so the stage takes the type without it
+    /// when it does not fit, as a known position does. A number literal's
+    /// variable stands for a number only; a loan's region is reported here;
+    /// a mismatch of what the closure holds is `close_over`'s.
+    pub(in crate::types) fn take_unknown_stage(
+        &mut self,
+        stage: &Type,
+        closure: Type,
+        span: Span,
+    ) -> Type {
+        let numeric = (self.store.resolve(stage).inference_meta_root())
+            .is_some_and(|m| self.store.is_numeric(m));
+        let Err(mismatch) = self.unify(stage, &closure) else {
+            return closure;
+        };
+        let zonked = self.store.zonk(&closure);
+        let bare = self.without_value_bounds(&zonked);
+        if bare != zonked && self.unifies(stage, &bare) {
+            return bare;
+        }
+        if self.closure_loan_escape(&mismatch, span) {
+            return closure;
+        }
+        if numeric {
+            let shown = self.show(stage);
+            let message = format!("expected `{shown}`, found a function");
+            self.error(codes::T003, span, message);
+        } else if !super::capture_mismatch(&mismatch) {
+            self.mismatch(&mismatch, &closure, stage, span);
+        }
+        closure
+    }
+
+    fn without_value_bounds(&self, ty: &Type) -> Type {
+        match ty {
+            Type::Bounded { ty, captures } if !self.bounds_a_region(captures) => {
+                self.without_value_bounds(ty)
+            }
+            other => other.map_children(&mut |t| self.without_value_bounds(t)),
+        }
+    }
+
+    /// Records as leases the regions among a higher-rank parameter's
+    /// `skolems` that bound the parameter of its function `body`, as
+    /// `ScopedRef.use` lends its value; a region that bounds what a task
+    /// gives back is an acquisition's.
+    pub(in crate::types) fn note_leases(&mut self, skolems: &[(String, Type)], body: &Type) {
+        let Type::Fun { param, .. } = self.qualified_head(body) else {
+            return;
+        };
+        let Type::Bounded { captures, .. } = self.bound_head(&param) else {
+            return;
+        };
+        let mut norm = Norm::default();
+        self.capture_row(&captures, &mut norm);
+        for (_, skolem) in skolems {
+            if let Type::Skolem(id) = skolem
+                && matches!(self.atom_kind(skolem, &[]), Some(Kind::Region))
+                && norm.entries.iter().any(|(_, atom)| atom == skolem)
+            {
+                self.cx.regions.leases.push(*id);
+            }
+        }
+    }
+
+    /// The leases among the atoms of `captures`: a value they bound holds
+    /// them whatever its type holds.
+    pub(super) fn lease_atoms(&self, captures: &Type, out: &mut Norm) {
+        let mut norm = Norm::default();
+        self.capture_row(captures, &mut norm);
+        for (label, atom) in norm.entries {
+            if self.is_lease(&atom) && !out.entries.iter().any(|(l, _)| *l == label) {
+                out.entries.push((label, atom));
+            }
+        }
+    }
+
+    /// What a bounded callable's result keeps of `captures` where it fits
+    /// `expected`: a result of a rigid type variable keeps no region but a
+    /// lease, as the function returns there only what fits the variable,
+    /// which a region bound does not.
+    fn result_bound(&self, captures: &Type, expected: &Type) -> Type {
+        let Type::Fun { result, .. } = self.whnf(expected) else {
+            return captures.clone();
+        };
+        if !matches!(self.whnf(&result), Type::Var(_) | Type::Skolem(_)) {
+            return captures.clone();
+        }
+        let mut norm = self.store.normalize(captures);
+        norm.entries.retain(|(_, atom)| {
+            self.is_lease(atom) || !matches!(self.atom_kind(atom, &[]), Some(Kind::Region))
+        });
+        norm.into_type()
+    }
+
+    fn bounds_a_lease(&self, captures: &Type) -> bool {
+        let mut norm = Norm::default();
+        self.capture_row(captures, &mut norm);
+        norm.entries.iter().any(|(_, atom)| self.is_lease(atom))
+    }
+
+    fn is_lease(&self, atom: &Type) -> bool {
+        matches!(self.store.resolve(atom), Type::Skolem(s) if self.cx.regions.leases.contains(&s))
+    }
+
     /// Whether a bound names a region, not only variables of generic code.
     fn bounds_a_region(&self, captures: &Type) -> bool {
         let mut norm = Norm::default();
@@ -216,3 +349,7 @@ impl Checker<'_> {
             .any(|(_, atom)| matches!(self.atom_kind(atom, &[]), Some(Kind::Region)))
     }
 }
+
+#[cfg(test)]
+#[path = "bounds_tests.rs"]
+mod tests;

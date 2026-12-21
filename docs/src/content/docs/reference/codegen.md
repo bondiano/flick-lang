@@ -963,9 +963,12 @@ caller checked: `Local.Array` binds them as `foreign` functions of the
 reserved module `flick:storage` and fails with `IndexError` before an index
 outside the array reaches one. JS keeps a JavaScript array, Go a `[]Value`,
 and the VM a list in a cell. A module the host adds to every program as a
-built-in is marked `builtin`: its storage operations count toward the
-program's required capabilities only when a module the program runs refers to
-it.
+built-in is marked `builtin`: of its items, only those the program runs
+count toward the program's required capabilities. Once a module the program
+runs refers to it, its top-level values that are not functions, its
+destructuring bindings and its instances count; a function counts only when
+one of those, or code of the program's own modules, refers to it. Since IR
+0.33 the count is per item: before, every item of a reached built-in counted.
 
 IR 0.24 records the owning package on each `LangItem` (`package: Option<String>`),
 so backends and hosts identify optional official-package roles per project without
@@ -986,8 +989,8 @@ pure-stage specialization (`pure_effects`) so effect-polymorphic helpers called
 with pure callbacks execute as direct `Stage::Pure` calls with zero runtime
 overhead.
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.32.0"`),
-checked against the `ir` version range (`[0.32.0, 0.33.0)`) in its descriptor.
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.34.0"`),
+checked against the `ir` version range (`[0.34.0, 0.35.0)`) in its descriptor.
 The program holds the project's modules and the built-in modules they reach
 (transitively through imports, IR references, entry runners, test roots,
 `Program.lang` owners, and root handlers for reached services), and every

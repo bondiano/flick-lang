@@ -1,5 +1,7 @@
-/// GPU devices for the native VM. A device can be used without opening a
-/// window. Its queue and its resources belong to the same session.
+/// GPU devices, buffers, textures, views, samplers, WGSL shaders, bind groups,
+/// render pipelines and checked transfers for the native VM. A device can be
+/// used without opening a window. Its queue and its resources belong to the
+/// same session.
 @when "vm"
 module Vm.Graphics exposing (
   Device,
@@ -13,73 +15,92 @@ module Vm.Graphics exposing (
   GraphicsError(..),
   Buffer,
   Texture,
+  TextureView,
+  Sampler,
+  ShaderModule,
+  BindGroupLayout,
+  PipelineLayout,
+  BindGroup,
+  RenderPipeline,
+  BufferUsage(..),
+  TextureFormat(..),
+  TextureUsage(..),
+  FilterMode(..),
+  AddressMode(..),
+  ShaderStage(..),
+  BindingType(..),
+  VertexFormat(..),
+  VertexStepMode(..),
+  PrimitiveTopology(..),
+  CullMode(..),
+  FrontFace(..),
+  BlendMode(..),
+  CompareFunction(..),
+  BufferDescriptor,
+  TextureDescriptor,
+  TextureViewDescriptor,
+  SamplerDescriptor,
+  ShaderModuleDescriptor,
+  BindGroupLayoutEntry,
+  BindGroupLayoutDescriptor,
+  PipelineLayoutDescriptor,
+  BindingResource(..),
+  BindGroupEntry,
+  BindGroupDescriptor,
+  VertexAttribute,
+  VertexBufferLayout,
+  ColorTargetState,
+  DepthStencilState,
+  VertexState,
+  FragmentState,
+  PrimitiveState,
+  RenderPipelineDescriptor,
+  BufferCopy,
+  TextureRegion,
+  ImageLayout,
+  TextureCopy,
   Pipeline,
   CommandBuffer,
   RenderPass,
   Submission,
   defaults,
+  copy_buffer_alignment,
+  copy_bytes_per_row_alignment,
+  padded_bytes_per_row,
+  texture_2d,
+  full_region,
+  default_texture_view,
+  default_sampler,
+  default_primitive,
   open_device,
   info,
   queue,
   clear,
+  create_buffer,
+  write_buffer,
+  copy_buffer,
+  read_buffer,
+  create_texture,
+  write_texture,
+  read_texture,
+  copy_buffer_to_texture,
+  copy_texture_to_buffer,
+  create_texture_view,
+  create_sampler,
+  create_shader_module,
+  create_bind_group_layout,
+  create_pipeline_layout,
+  create_bind_group,
+  create_render_pipeline,
 )
 
+import Bytes exposing (Bytes)
 import Duration
 import Effect
-import Result
+import Fiber
 import Resource
-
-/// An adapter and device owned by the current scope.
-type Device
-
-/// The submission queue of a device.
-type Queue
-
-/// The drawing target borrowed by a call to Vm.Window.with_frame.
-type Frame
-
-/// Descriptors for future render commands. The native VM currently supports
-/// clearing a frame. It does not expose constructors for these handles yet.
-type Buffer
-type Texture
-type Pipeline
-type CommandBuffer
-
-type alias RenderPass = {
-  clear_color : Option Color
-  pipeline : Pipeline
-  vertex_buffers : List Buffer
-  textures : List Texture
-}
-
-type alias Submission = { queue : Queue; commands : List CommandBuffer }
-
-/// Minimum capabilities requested from the adapter.
-type alias Config = { max_texture_dimension_2d : Int; max_buffer_size : Int }
-
-/// Features and limits enabled on an open device.
-type alias Info = {
-  adapter : String
-  backend : String
-  features : List String
-  max_texture_dimension_2d : Int
-  max_buffer_size : Int
-}
-
-/// Linear red, green, blue and alpha components in the range from 0 to 1.
-type alias Color = { r : Float; g : Float; b : Float; a : Float }
-
-type Reason = Unavailable | Unsupported | Invalid | Lost | OutOfMemory | Closed | Timeout | Outdated
-  deriving Eq, Show
-
-type alias Failure = { reason : Reason; message : String }
-
-type error GraphicsError = GraphicsError Failure
-  deriving Eq, Show
-
-/// A modest device request for a simple window.
-defaults : Config
-let defaults = { max_texture_dimension_2d = 8192; max_buffer_size = 16777216 }
+import Result
+import Vm.Graphics.Core exposing (..)
 
 raw_open : Config ->{; GraphicsError} Device
 foreign effect raw_open from "flick:vm/Graphics" "open"
@@ -121,3 +142,265 @@ foreign effect queue from "flick:vm/Graphics" "queue"
 clear : Frame^c -> Color ->{; GraphicsError} Unit
 foreign effect clear from "flick:vm/Graphics" "clear"
   retention call
+
+raw_buffer_create : Device^d -> BufferDescriptor ->{; GraphicsError} Buffer
+foreign effect raw_buffer_create from "flick:vm/Graphics" "buffer_create"
+  retention call
+
+raw_buffer_destroy : Buffer ->{IO} Unit
+foreign effect raw_buffer_destroy from "flick:vm/Graphics" "buffer_destroy"
+
+/// Creates a GPU buffer owned by the current scope. Closing the scope
+/// releases the buffer and returns its persistent bytes to the device budget.
+create_buffer :
+  Fiber.Outlives d s => Device^d -> BufferDescriptor ->{IO, Scope s; GraphicsError} Buffer^{s}
+let create_buffer device descriptor =
+  Resource.make (task { raw_buffer_create device descriptor }) (fun b _ -> raw_buffer_destroy b)
+
+/// Uploads `data` into `buffer` at byte `offset`. Both `offset` and
+/// `Bytes.length data` must be multiples of `copy_buffer_alignment` (4 bytes)
+/// and fit within `buffer`. The driver copies `data` into staging storage
+/// before returning, so Flick storage is isolated immediately on return.
+write_buffer : Device^d -> Buffer^b -> Int -> Bytes ->{IO; GraphicsError} Unit
+foreign effect write_buffer from "flick:vm/Graphics" "buffer_write"
+  retention call
+
+/// Copies `copy.size` bytes from `src` at `copy.src_offset` to `dst` at
+/// `copy.dst_offset`. `src` and `dst` must be distinct buffers on `device`,
+/// with offsets and `size` aligned to `copy_buffer_alignment` (4 bytes).
+copy_buffer : Device^d -> Buffer^s -> Buffer^t -> BufferCopy ->{IO; GraphicsError} Unit
+foreign effect copy_buffer from "flick:vm/Graphics" "buffer_copy"
+  retention call
+
+raw_buffer_read : Device^d -> Buffer^b -> BufferRange ->{; GraphicsError} Readback
+foreign effect raw_buffer_read from "flick:vm/Graphics" "buffer_read"
+  retention call
+
+raw_texture_create : Device^d -> TextureDescriptor ->{; GraphicsError} Texture
+foreign effect raw_texture_create from "flick:vm/Graphics" "texture_create"
+  retention call
+
+raw_texture_destroy : Texture ->{IO} Unit
+foreign effect raw_texture_destroy from "flick:vm/Graphics" "texture_destroy"
+
+/// Creates a 2D GPU texture owned by the current scope. Closing the scope
+/// releases the texture and returns its persistent bytes to the device budget.
+create_texture :
+  Fiber.Outlives d s => Device^d -> TextureDescriptor ->{IO, Scope s; GraphicsError} Texture^{s}
+let create_texture device descriptor =
+  Resource.make (task { raw_texture_create device descriptor }) (fun t _ -> raw_texture_destroy t)
+
+raw_texture_write : Device^d -> Texture^t -> TextureTransfer -> Bytes ->{IO; GraphicsError} Unit
+foreign effect raw_texture_write from "flick:vm/Graphics" "texture_write"
+  retention call
+
+pack_transfer : TextureCopy -> TextureTransfer
+let pack_transfer copy = {
+  mip_level = copy.region.mip_level
+  x = copy.region.x
+  y = copy.region.y
+  width = copy.region.width
+  height = copy.region.height
+  offset = copy.layout.offset
+  bytes_per_row = copy.layout.bytes_per_row
+}
+
+/// Uploads 2D image rows from `data` into `copy.region` of `texture` using
+/// `copy.layout`. `copy.layout.bytes_per_row` must be at least one row of
+/// texels for non-empty regions, and `data` must cover all written rows
+/// starting at `copy.layout.offset`. The driver copies `data` into staging
+/// storage before returning.
+write_texture : Device^d -> Texture^t -> TextureCopy -> Bytes ->{IO; GraphicsError} Unit
+let write_texture device texture copy data =
+  raw_texture_write device texture (pack_transfer copy) data
+
+raw_texture_read : Device^d -> Texture^t -> TextureRegion ->{; GraphicsError} Readback
+foreign effect raw_texture_read from "flick:vm/Graphics" "texture_read"
+  retention call
+
+raw_copy_buffer_to_texture :
+  Device^d -> Buffer^b -> Texture^t -> TextureTransfer ->{IO; GraphicsError} Unit
+foreign effect raw_copy_buffer_to_texture from "flick:vm/Graphics" "copy_buffer_to_texture"
+  retention call
+
+/// Copies texel rows from `buffer` into `copy.region` of `texture`.
+/// `copy.layout.bytes_per_row` must be a multiple of
+/// `copy_bytes_per_row_alignment` (256 bytes) and `copy.layout.offset` a
+/// multiple of the texture's pixel byte size.
+copy_buffer_to_texture : Device^d -> Buffer^b -> Texture^t -> TextureCopy ->{IO; GraphicsError} Unit
+let copy_buffer_to_texture device buffer texture copy =
+  raw_copy_buffer_to_texture device buffer texture (pack_transfer copy)
+
+raw_copy_texture_to_buffer :
+  Device^d -> Texture^t -> Buffer^b -> TextureTransfer ->{IO; GraphicsError} Unit
+foreign effect raw_copy_texture_to_buffer from "flick:vm/Graphics" "copy_texture_to_buffer"
+  retention call
+
+/// Copies texel rows from `copy.region` of `texture` into `buffer`.
+/// `copy.layout.bytes_per_row` must be a multiple of
+/// `copy_bytes_per_row_alignment` (256 bytes) and `copy.layout.offset` a
+/// multiple of the texture's pixel byte size.
+copy_texture_to_buffer : Device^d -> Texture^t -> Buffer^b -> TextureCopy ->{IO; GraphicsError} Unit
+let copy_texture_to_buffer device texture buffer copy =
+  raw_copy_texture_to_buffer device texture buffer (pack_transfer copy)
+
+raw_texture_view_create :
+  Device^d -> Texture^t -> TextureViewDescriptor ->{; GraphicsError} TextureView
+foreign effect raw_texture_view_create from "flick:vm/Graphics" "texture_view_create"
+  retention call
+
+raw_texture_view_destroy : TextureView ->{IO} Unit
+foreign effect raw_texture_view_destroy from "flick:vm/Graphics" "texture_view_destroy"
+
+/// Creates a subresource view over a contiguous mip range of `texture`.
+create_texture_view :
+  (Fiber.Outlives d s, Fiber.Outlives t s) =>
+  Device^d -> Texture^t -> TextureViewDescriptor ->{IO, Scope s; GraphicsError} TextureView^{s}
+let create_texture_view device texture descriptor =
+  Resource.make (task { raw_texture_view_create device texture descriptor }) (fun v _ ->
+    raw_texture_view_destroy v
+  )
+
+raw_sampler_create : Device^d -> SamplerDescriptor ->{; GraphicsError} Sampler
+foreign effect raw_sampler_create from "flick:vm/Graphics" "sampler_create"
+  retention call
+
+raw_sampler_destroy : Sampler ->{IO} Unit
+foreign effect raw_sampler_destroy from "flick:vm/Graphics" "sampler_destroy"
+
+/// Creates a texture sampler owned by the current scope.
+create_sampler :
+  Fiber.Outlives d s => Device^d -> SamplerDescriptor ->{IO, Scope s; GraphicsError} Sampler^{s}
+let create_sampler device descriptor =
+  Resource.make (task { raw_sampler_create device descriptor }) (fun s _ -> raw_sampler_destroy s)
+
+raw_shader_module_create : Device^d -> ShaderModuleDescriptor ->{; GraphicsError} ShaderModule
+foreign effect raw_shader_module_create from "flick:vm/Graphics" "shader_module_create"
+  retention call
+
+raw_shader_module_destroy : ShaderModule ->{IO} Unit
+foreign effect raw_shader_module_destroy from "flick:vm/Graphics" "shader_module_destroy"
+
+/// Compiles a WGSL shader module owned by the current scope. Invalid WGSL
+/// raises `GraphicsError` preserving driver diagnostics, labels and locations
+/// without aborting or poisoning the device session.
+create_shader_module :
+  Fiber.Outlives d s =>
+  Device^d -> ShaderModuleDescriptor ->{IO, Scope s; GraphicsError} ShaderModule^{s}
+let create_shader_module device descriptor =
+  Resource.make (task { raw_shader_module_create device descriptor }) (fun m _ ->
+    raw_shader_module_destroy m
+  )
+
+raw_bind_group_layout_create :
+  Device^d -> BindGroupLayoutDescriptor ->{; GraphicsError} BindGroupLayout
+foreign effect raw_bind_group_layout_create from "flick:vm/Graphics" "bind_group_layout_create"
+  retention call
+
+raw_bind_group_layout_destroy : BindGroupLayout ->{IO} Unit
+foreign effect raw_bind_group_layout_destroy from "flick:vm/Graphics" "bind_group_layout_destroy"
+
+/// Creates a bind group layout owned by the current scope.
+create_bind_group_layout :
+  Fiber.Outlives d s =>
+  Device^d -> BindGroupLayoutDescriptor ->{IO, Scope s; GraphicsError} BindGroupLayout^{s}
+let create_bind_group_layout device descriptor =
+  Resource.make (task { raw_bind_group_layout_create device descriptor }) (fun l _ ->
+    raw_bind_group_layout_destroy l
+  )
+
+raw_pipeline_layout_create :
+  Device^d -> PipelineLayoutDescriptor c ->{; GraphicsError} PipelineLayout
+foreign effect raw_pipeline_layout_create from "flick:vm/Graphics" "pipeline_layout_create"
+  retention call
+
+raw_pipeline_layout_destroy : PipelineLayout ->{IO} Unit
+foreign effect raw_pipeline_layout_destroy from "flick:vm/Graphics" "pipeline_layout_destroy"
+
+/// Creates a pipeline layout from ordered bind group layouts owned by the
+/// current scope.
+create_pipeline_layout :
+  (Fiber.Outlives d s, Fiber.Outlives c s) =>
+  Device^d -> PipelineLayoutDescriptor c ->{IO, Scope s; GraphicsError} PipelineLayout^{s}
+let create_pipeline_layout device descriptor =
+  Resource.make (task { raw_pipeline_layout_create device descriptor }) (fun l _ ->
+    raw_pipeline_layout_destroy l
+  )
+
+raw_bind_group_create : Device^d -> BindGroupDescriptor c ->{; GraphicsError} BindGroup
+foreign effect raw_bind_group_create from "flick:vm/Graphics" "bind_group_create"
+  retention call
+
+raw_bind_group_destroy : BindGroup ->{IO} Unit
+foreign effect raw_bind_group_destroy from "flick:vm/Graphics" "bind_group_destroy"
+
+/// Creates a bind group owned by the current scope. Every referenced buffer,
+/// texture view, sampler and layout must belong to `device`. Bind groups may
+/// be reused across frames while their owning scope remains live.
+create_bind_group :
+  (Fiber.Outlives d s, Fiber.Outlives c s) =>
+  Device^d -> BindGroupDescriptor c ->{IO, Scope s; GraphicsError} BindGroup^{s}
+let create_bind_group device descriptor =
+  Resource.make (task { raw_bind_group_create device descriptor }) (fun g _ ->
+    raw_bind_group_destroy g
+  )
+
+raw_render_pipeline_create :
+  Device^d -> RenderPipelineDescriptor c ->{; GraphicsError} RenderPipeline
+foreign effect raw_render_pipeline_create from "flick:vm/Graphics" "render_pipeline_create"
+  retention call
+
+raw_render_pipeline_destroy : RenderPipeline ->{IO} Unit
+foreign effect raw_render_pipeline_destroy from "flick:vm/Graphics" "render_pipeline_destroy"
+
+/// Creates a render pipeline owned by the current scope. Render pipelines may
+/// be reused across frames while their owning scope remains live.
+create_render_pipeline :
+  (Fiber.Outlives d s, Fiber.Outlives c s) =>
+  Device^d -> RenderPipelineDescriptor c ->{IO, Scope s; GraphicsError} RenderPipeline^{s}
+let create_render_pipeline device descriptor =
+  Resource.make (task { raw_render_pipeline_create device descriptor }) (fun p _ ->
+    raw_render_pipeline_destroy p
+  )
+
+raw_readback_poll : Readback^c ->{; GraphicsError} Option Bytes
+foreign effect raw_readback_poll from "flick:vm/Graphics" "readback_poll"
+  retention call
+
+raw_readback_cancel : Readback ->{IO} Unit
+foreign effect raw_readback_cancel from "flick:vm/Graphics" "readback_cancel"
+
+wait_readback : Readback^c ->{Async; GraphicsError} Bytes
+let rec wait_readback req =
+  match raw_readback_poll req with
+  | Some bytes -> bytes
+  | None ->
+    Effect.sleep (Result.with_default Duration.zero (Duration.millis 1))
+    wait_readback req
+
+/// Reads `size` bytes starting at `offset` from `buffer` into a new `Bytes`
+/// value. Works on `BufferCopySrc` buffers (via temporary staging storage
+/// accounted separately from persistent resources) and `BufferMapRead` buffers.
+/// Cancelling the fiber or losing the device while pending releases temporary
+/// storage once.
+read_buffer : Device^d -> Buffer^b -> Int -> Int ->{IO, Async; GraphicsError} Bytes
+let read_buffer device buffer offset size = scope {
+  let req =
+    Resource.make (task { raw_buffer_read device buffer { offset; size } }) (fun r _ ->
+      raw_readback_cancel r
+    )
+  wait_readback req
+}
+
+/// Copies `region` of a `TextureCopySrc` color texture into temporary padded
+/// staging storage and reads the tightly packed pixel rows back into a new
+/// `Bytes` value. Cancelling the fiber or losing the device while pending
+/// releases temporary storage once.
+read_texture : Device^d -> Texture^t -> TextureRegion ->{IO, Async; GraphicsError} Bytes
+let read_texture device texture region = scope {
+  let req =
+    Resource.make (task { raw_texture_read device texture region }) (fun r _ ->
+      raw_readback_cancel r
+    )
+  wait_readback req
+}

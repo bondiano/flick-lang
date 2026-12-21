@@ -490,6 +490,7 @@ showUInt64 @flick-lang/runtime/core/fixed_width
 snapshot @flick-lang/runtime/rt/snapshot
 snapshotDefault @flick-lang/runtime/rt/snapshot
 some @flick-lang/runtime/core/values
+staticArea @flick-lang/runtime/core/BufferPool
 stderrLine @flick-lang/runtime/rt/effects
 stdoutLine @flick-lang/runtime/rt/effects
 stdoutWrite @flick-lang/runtime/rt/effects

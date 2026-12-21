@@ -14,6 +14,7 @@
     reason = "the names of the Omega test's account: a, b, k, x"
 )]
 
+use super::arith::{dark_shadow_reach, eval_without, mod_hat};
 use super::{Linear, Proof, Step};
 
 /// What the facts are: refuted, with a point that satisfies them all, or
@@ -120,12 +121,18 @@ impl Search {
                 }
                 continue;
             }
-            let g = f.gcd();
-            facts.push(if g > 1 {
-                self.derive(steps, Step::Tighten(i, g))?
-            } else {
-                i
-            });
+            let mut idx = i;
+            loop {
+                let g = self.facts[idx].gcd();
+                if g <= 1 {
+                    break;
+                }
+                // `g == 2^127` happens only when every non-zero coefficient is `i128::MIN`;
+                // tightening by `2^126` stays in `i128` and leaves `gcd == 2` for the next step.
+                let d = i128::try_from(g).unwrap_or(1_i128 << 126);
+                idx = self.derive(steps, Step::Tighten(idx, d))?;
+            }
+            facts.push(idx);
         }
         // of facts with the same coefficients, the one with the least
         // constant implies the others
@@ -220,7 +227,7 @@ impl Search {
         steps: &mut Vec<Step>,
     ) -> Result<Res, Stop> {
         let eq = self.facts[e].clone();
-        if let Some(&(x, a)) = eq.coeffs.iter().find(|(_, a)| a.abs() == 1) {
+        if let Some(&(x, a)) = eq.coeffs.iter().find(|(_, a)| a.unsigned_abs() == 1) {
             let mut rest = Vec::new();
             for &h in facts.iter().filter(|&&h| h != e && h != n) {
                 let b = self.facts[h].coeff(x);
@@ -229,7 +236,8 @@ impl Search {
                 } else {
                     // `b * x` cancelled by `|b|` times the side of the equality with `-sign(b) * x`
                     let side = if b.signum() == a.signum() { n } else { e };
-                    self.derive(steps, Step::Comb(vec![(h, 1), (side, b.abs())]))?
+                    let factor = b.checked_abs().ok_or(Stop)?;
+                    self.derive(steps, Step::Comb(vec![(h, 1), (side, factor)]))?
                 });
             }
             return Ok(match self.solve(rest)? {
@@ -243,8 +251,15 @@ impl Search {
             });
         }
         // no unit coefficient: `m * s == form`, where `form` has one
-        let (k, ak) = *eq.coeffs.iter().min_by_key(|(_, a)| a.abs()).ok_or(Stop)?;
-        let m = ak.abs() + 1;
+        let (k, ak) = *eq
+            .coeffs
+            .iter()
+            .min_by_key(|(_, a)| a.unsigned_abs())
+            .ok_or(Stop)?;
+        let m = ak
+            .checked_abs()
+            .and_then(|v| v.checked_add(1))
+            .ok_or(Stop)?;
         let form = Linear::new(
             eq.coeffs.iter().map(|(x, a)| (*x, mod_hat(*a, m))),
             mod_hat(eq.constant, m),
@@ -265,8 +280,12 @@ impl Search {
             form.constant.checked_neg().ok_or(Stop)?,
         )
         .ok_or(Stop)?;
-        let down =
-            Linear::new(form.coeffs.iter().copied().chain([(s, -m)]), form.constant).ok_or(Stop)?;
+        let neg_m = m.checked_neg().ok_or(Stop)?;
+        let down = Linear::new(
+            form.coeffs.iter().copied().chain([(s, neg_m)]),
+            form.constant,
+        )
+        .ok_or(Stop)?;
         self.facts.push(up);
         self.facts.push(down);
         let (up, down) = (self.facts.len() - 2, self.facts.len() - 1);
@@ -302,7 +321,8 @@ impl Search {
                 let mut out = others.clone();
                 for &l in lower {
                     for &u in &upper {
-                        let (a, b) = (s.facts[l].coeff(x), -s.facts[u].coeff(x));
+                        let a = s.facts[l].coeff(x);
+                        let b = s.facts[u].coeff(x).checked_neg().ok_or(Stop)?;
                         out.push(s.derive(steps, Step::Comb(vec![(l, b), (u, a)]))?);
                     }
                 }
@@ -384,11 +404,11 @@ impl Search {
         // past `K`, a point is far enough from this bound for the dark shadow
         let reach = upper
             .iter()
-            .map(|&u| {
-                let b = -self.facts[u].coeff(x);
-                ((a - 1) * (b - 1) + b - 1) / b - 1
-            })
-            .max()
+            .try_fold(None, |best: Option<i128>, &u| {
+                let b = self.facts[u].coeff(x).checked_neg().ok_or(Stop)?;
+                let val = dark_shadow_reach(a, b).ok_or(Stop)?;
+                Ok(Some(best.map_or(val, |cur| cur.max(val))))
+            })?
             .ok_or(Stop)?;
         if k > reach {
             far.push(ge);
@@ -396,9 +416,13 @@ impl Search {
             return self.near(lower, i + 1, far, x, upper, others, steps, next, 0);
         }
         // `P_i >= k + 1`, or `P_i <= k`: with `P_i >= k`, an equality
+        let k_next = k.checked_add(1).ok_or(Stop)?;
         let p = &self.facts[l];
-        let above = Linear::new(p.coeffs.clone(), p.constant.checked_sub(k + 1).ok_or(Stop)?)
-            .ok_or(Stop)?;
+        let above = Linear::new(
+            p.coeffs.clone(),
+            p.constant.checked_sub(k_next).ok_or(Stop)?,
+        )
+        .ok_or(Stop)?;
         let below = Linear::new(
             above.neg().ok_or(Stop)?.coeffs,
             k.checked_sub(p.constant).ok_or(Stop)?,
@@ -416,7 +440,7 @@ impl Search {
             others,
             &mut left_steps,
             mark,
-            k + 1,
+            k_next,
         );
         self.facts.truncate(mark);
         let left = wrap(left?, left_steps);
@@ -450,7 +474,8 @@ impl Search {
         let mut active = others.to_vec();
         for &l in far {
             for &u in upper {
-                let (a, b) = (self.facts[l].coeff(x), -self.facts[u].coeff(x));
+                let a = self.facts[l].coeff(x);
+                let b = self.facts[u].coeff(x).checked_neg().ok_or(Stop)?;
                 active.push(self.derive(steps, Step::Comb(vec![(l, b), (u, a)]))?);
             }
         }
@@ -468,14 +493,18 @@ impl Search {
             let f = &self.facts[l];
             let a = f.coeff(x);
             let r = eval_without(f, x, &m).ok_or(Stop)?;
+            let neg_r = r.checked_neg().ok_or(Stop)?;
             // `a * x + r >= 0`: `x >= ceil(-r / a)`
-            let v = (-r).div_euclid(a) + i128::from((-r).rem_euclid(a) != 0);
+            let v = neg_r
+                .div_euclid(a)
+                .checked_add(i128::from(neg_r.rem_euclid(a) != 0))
+                .ok_or(Stop)?;
             low = Some(low.map_or(v, |w| w.max(v)));
         }
         let mut high: Option<i128> = None;
         for &u in upper {
             let f = &self.facts[u];
-            let b = -f.coeff(x);
+            let b = f.coeff(x).checked_neg().ok_or(Stop)?;
             let r = eval_without(f, x, &m).ok_or(Stop)?;
             // `-b * x + r >= 0`: `x <= floor(r / b)`
             let v = r.div_euclid(b);
@@ -500,21 +529,4 @@ fn wrap(res: Res, steps: Vec<Step>) -> Res {
         Res::Refuted(p) if !steps.is_empty() => Res::Refuted(Proof::Derive(steps, Box::new(p))),
         other => other,
     }
-}
-
-/// `f` at the values `m`, without its `x` term; a free variable is zero.
-fn eval_without(f: &Linear, x: usize, m: &[Option<i128>]) -> Option<i128> {
-    let mut sum = f.constant;
-    for (y, a) in &f.coeffs {
-        if *y != x {
-            let v = m.get(*y).copied().flatten().unwrap_or(0);
-            sum = sum.checked_add(a.checked_mul(v)?)?;
-        }
-    }
-    Some(sum)
-}
-
-/// `a` modulo `m`, between `-m/2` and `m/2`.
-fn mod_hat(a: i128, m: i128) -> i128 {
-    a - m * (2 * a + m).div_euclid(2 * m)
 }

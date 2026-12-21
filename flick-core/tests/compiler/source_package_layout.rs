@@ -52,6 +52,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
         ("js", "JsError"),
         ("vm-host", "Vm.Host"),
         ("vm-host", "Vm.Sqlite"),
+        ("vm-host", "Vm.Graphics.Core"),
         ("vm-host", "Vm.Graphics"),
         ("vm-host", "Vm.Window"),
         ("vm-host", "Vm.Input"),
@@ -99,7 +100,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
     }
     assert_eq!(
         all.len(),
-        268,
+        270,
         "the source split preserves every standard-library module outside the core"
     );
 }

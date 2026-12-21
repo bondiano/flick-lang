@@ -283,6 +283,19 @@ pub fn check_calls(
         .collect()
 }
 
+#[doc(hidden)]
+pub fn project_facts(
+    plugin: &impl Plugin,
+    facts: types::ModuleFacts,
+) -> Vec<types::ProjectionFact> {
+    let facts = convert::from_module_facts(facts);
+    plugin
+        .project_facts(&facts)
+        .into_iter()
+        .map(convert::to_projection_fact)
+        .collect()
+}
+
 /// Exports the plugin `$plugin`, a value of a type implementing [`Plugin`],
 /// as the component a crate of type `cdylib` builds for `wasm32-wasip2`.
 #[macro_export]
@@ -454,6 +467,13 @@ macro_rules! export {
                 state: ::std::vec::Vec<u8>,
             ) -> ::std::vec::Vec<$crate::guest::bindings::flick::plugin::types::Diagnostic> {
                 $crate::guest::check_calls(&$plugin, calls, &state)
+            }
+
+            fn project_facts(
+                facts: $crate::guest::bindings::flick::plugin::types::ModuleFacts,
+            ) -> ::std::vec::Vec<$crate::guest::bindings::flick::plugin::types::ProjectionFact>
+            {
+                $crate::guest::project_facts(&$plugin, facts)
             }
         }
 

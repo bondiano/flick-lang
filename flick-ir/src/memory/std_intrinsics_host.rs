@@ -103,9 +103,37 @@ pub enum HostServiceIntrinsic {
     GraphicsInfo,
     GraphicsQueue,
     GraphicsClear,
+    GraphicsBufferCreate,
+    GraphicsBufferDestroy,
+    GraphicsBufferWrite,
+    GraphicsBufferCopy,
+    GraphicsBufferRead,
+    GraphicsTextureCreate,
+    GraphicsTextureDestroy,
+    GraphicsTextureWrite,
+    GraphicsTextureRead,
+    GraphicsBufferToTexture,
+    GraphicsTextureToBuffer,
+    GraphicsTextureViewCreate,
+    GraphicsTextureViewDestroy,
+    GraphicsSamplerCreate,
+    GraphicsSamplerDestroy,
+    GraphicsReadbackPoll,
+    GraphicsReadbackCancel,
+    GraphicsShaderModuleCreate,
+    GraphicsShaderModuleDestroy,
+    GraphicsBindGroupLayoutCreate,
+    GraphicsBindGroupLayoutDestroy,
+    GraphicsPipelineLayoutCreate,
+    GraphicsPipelineLayoutDestroy,
+    GraphicsBindGroupCreate,
+    GraphicsBindGroupDestroy,
+    GraphicsRenderPipelineCreate,
+    GraphicsRenderPipelineDestroy,
     WindowOpen,
     WindowReady,
     WindowClose,
+    WindowSurfaceFormat,
     WindowAcquire,
     WindowFinish,
     WindowAbandon,
@@ -113,7 +141,57 @@ pub enum HostServiceIntrinsic {
 }
 
 impl HostServiceIntrinsic {
+    const fn graphics_arity(self) -> Option<usize> {
+        Some(match self {
+            Self::GraphicsOpen
+            | Self::GraphicsReady
+            | Self::GraphicsClose
+            | Self::GraphicsInfo
+            | Self::GraphicsQueue
+            | Self::GraphicsBufferDestroy
+            | Self::GraphicsTextureDestroy
+            | Self::GraphicsTextureViewDestroy
+            | Self::GraphicsSamplerDestroy
+            | Self::GraphicsReadbackPoll
+            | Self::GraphicsReadbackCancel
+            | Self::GraphicsShaderModuleDestroy
+            | Self::GraphicsBindGroupLayoutDestroy
+            | Self::GraphicsPipelineLayoutDestroy
+            | Self::GraphicsBindGroupDestroy
+            | Self::GraphicsRenderPipelineDestroy
+            | Self::WindowReady
+            | Self::WindowClose
+            | Self::WindowSurfaceFormat
+            | Self::WindowAcquire
+            | Self::WindowAbandon
+            | Self::InputPoll => 1,
+            Self::GraphicsClear
+            | Self::GraphicsBufferCreate
+            | Self::GraphicsTextureCreate
+            | Self::GraphicsSamplerCreate
+            | Self::GraphicsShaderModuleCreate
+            | Self::GraphicsBindGroupLayoutCreate
+            | Self::GraphicsPipelineLayoutCreate
+            | Self::GraphicsBindGroupCreate
+            | Self::GraphicsRenderPipelineCreate
+            | Self::WindowOpen
+            | Self::WindowFinish => 2,
+            Self::GraphicsBufferRead
+            | Self::GraphicsTextureRead
+            | Self::GraphicsTextureViewCreate => 3,
+            Self::GraphicsBufferWrite
+            | Self::GraphicsBufferCopy
+            | Self::GraphicsTextureWrite
+            | Self::GraphicsBufferToTexture
+            | Self::GraphicsTextureToBuffer => 4,
+            _ => return None,
+        })
+    }
+
     pub fn arity(self) -> usize {
+        if let Some(n) = self.graphics_arity() {
+            return n;
+        }
         match self {
             Self::FileOpen
             | Self::FileClose
@@ -149,17 +227,7 @@ impl HostServiceIntrinsic {
             | Self::HttpAccept
             | Self::HttpHandler
             | Self::SqliteOpen
-            | Self::SqliteClose
-            | Self::GraphicsOpen
-            | Self::GraphicsReady
-            | Self::GraphicsClose
-            | Self::GraphicsInfo
-            | Self::GraphicsQueue
-            | Self::WindowReady
-            | Self::WindowClose
-            | Self::WindowAcquire
-            | Self::WindowAbandon
-            | Self::InputPoll => 1,
+            | Self::SqliteClose => 1,
 
             Self::FileWrite
             | Self::FsAccess
@@ -183,10 +251,7 @@ impl HostServiceIntrinsic {
             | Self::ProcessPipeTo
             | Self::ProcessSetStdin
             | Self::ProcessKillWith
-            | Self::HttpRespond
-            | Self::GraphicsClear
-            | Self::WindowOpen
-            | Self::WindowFinish => 2,
+            | Self::HttpRespond => 2,
 
             Self::FsCopy
             | Self::FsChown
@@ -201,6 +266,7 @@ impl HostServiceIntrinsic {
             | Self::SqliteExecute => 3,
 
             Self::HttpRouteMatch => 4,
+            _ => unreachable!("graphics variants handled above"),
         }
     }
 }

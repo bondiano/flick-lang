@@ -97,7 +97,89 @@ pub fn validate(
         validate_attribute(package, is_std, spec, &mut seen_attributes, &mut issues);
     }
 
+    let mut seen_projections = HashSet::new();
+    for schema in &metadata.projections {
+        if !is_valid_projection_schema(schema) {
+            issues.push(MetadataIssue {
+                code: codes::P036,
+                message: format!(
+                    "plugin `{package}` declared invalid projection schema `{schema}`: expected a dot-separated lowercase schema name such as `pkg.facts`"
+                ),
+            });
+        } else if is_reserved_projection_schema(schema) {
+            issues.push(MetadataIssue {
+                code: codes::P044,
+                message: format!(
+                    "plugin `{package}` cannot declare projection schema `{schema}`: it is reserved by the compiler frontend"
+                ),
+            });
+        } else if !seen_projections.insert(schema.as_str()) {
+            issues.push(MetadataIssue {
+                code: codes::P036,
+                message: format!(
+                    "plugin `{package}` declared duplicate projection schema `{schema}` in metadata"
+                ),
+            });
+        }
+    }
+
     issues
+}
+
+/// Compiler-owned projection schemas that plugins cannot emit.
+const RESERVED_PROJECTION_SCHEMAS: &[&str] = &[
+    "flick.javascript",
+    "flick.typescript",
+    "flick.go",
+    "flick.interface",
+];
+
+/// Whether `schema` is a valid reverse-domain / namespaced projection schema
+/// name: at least two dot-separated lowercase ASCII segments (such as
+/// `flick.ui` or `acme.metrics`).
+#[must_use]
+pub fn is_valid_projection_schema(schema: &str) -> bool {
+    let mut count = 0usize;
+    for segment in schema.split('.') {
+        count += 1;
+        let Some(first) = segment.bytes().next() else {
+            return false;
+        };
+        if !first.is_ascii_lowercase()
+            || segment.ends_with('-')
+            || segment.contains("--")
+            || !segment
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+        {
+            return false;
+        }
+    }
+    count >= 2
+}
+
+/// Whether `schema` is reserved for the compiler's own frontend projections.
+#[must_use]
+pub fn is_reserved_projection_schema(schema: &str) -> bool {
+    RESERVED_PROJECTION_SCHEMAS.contains(&schema)
+}
+
+/// Whether `version` is a strict `major.minor.patch` `SemVer` release string
+/// (non-negative integers without leading zeros).
+#[must_use]
+pub fn is_valid_projection_version(version: &str) -> bool {
+    let mut parts = version.split('.');
+    let valid_num = |s: &str| {
+        !s.is_empty()
+            && s.bytes().all(|b| b.is_ascii_digit())
+            && (s == "0" || !s.starts_with('0'))
+            && s.parse::<u64>().is_ok()
+    };
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(major), Some(minor), Some(patch), None)
+            if valid_num(major) && valid_num(minor) && valid_num(patch)
+    )
 }
 
 fn validate_attribute<'a>(
@@ -296,167 +378,5 @@ pub fn is_watched(watched: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use flick_plugin::{AttributeSpec, AttributeTarget, HeadSpec, PluginMetadata};
-
-    use super::validate;
-    use crate::diagnostics::codes;
-    use crate::plugin::first_party;
-
-    #[test]
-    fn std_metadata_is_valid() {
-        let issues = validate(
-            first_party::PACKAGE,
-            first_party::metadata(),
-            first_party::head_catalog(),
-        );
-        assert!(issues.is_empty(), "{issues:?}");
-    }
-
-    #[test]
-    #[allow(clippy::too_many_lines)]
-    fn external_plugin_rejects_own_codes_conflicts_and_malformed_specs() {
-        let bad = PluginMetadata {
-            heads: vec![
-                HeadSpec {
-                    head: "sql".into(),
-                    module: "Other".into(),
-                    ..HeadSpec::default()
-                },
-                HeadSpec {
-                    head: "result".into(),
-                    module: "Other".into(),
-                    ..HeadSpec::default()
-                },
-                HeadSpec {
-                    head: "bad_combo".into(),
-                    module: "Other".into(),
-                    top: true,
-                    bare: true,
-                    ..HeadSpec::default()
-                },
-                HeadSpec {
-                    head: "BadCap".into(),
-                    module: "not_cap".into(),
-                    ..HeadSpec::default()
-                },
-            ],
-            watch: vec!["not_valid".into()],
-            derives: vec!["Unqualified".into()],
-            own_codes: vec!["U001".into()],
-            attributes: vec![
-                AttributeSpec {
-                    name: "BadCap".into(),
-                    targets: vec![AttributeTarget::Declaration],
-                    doc: String::new(),
-                },
-                AttributeSpec {
-                    name: "a.b.c".into(),
-                    targets: vec![AttributeTarget::Declaration],
-                    doc: String::new(),
-                },
-                AttributeSpec {
-                    name: "cell".into(),
-                    targets: vec![AttributeTarget::Declaration],
-                    doc: String::new(),
-                },
-                AttributeSpec {
-                    name: "inline".into(),
-                    targets: vec![AttributeTarget::Declaration],
-                    doc: String::new(),
-                },
-                AttributeSpec {
-                    name: "empty_targets".into(),
-                    targets: Vec::new(),
-                    doc: String::new(),
-                },
-                AttributeSpec {
-                    name: "dup_targets".into(),
-                    targets: vec![AttributeTarget::RecordField, AttributeTarget::RecordField],
-                    doc: String::new(),
-                },
-                AttributeSpec {
-                    name: "dup_attr".into(),
-                    targets: vec![AttributeTarget::RecordField],
-                    doc: String::new(),
-                },
-                AttributeSpec {
-                    name: "dup_attr".into(),
-                    targets: vec![AttributeTarget::Variant],
-                    doc: String::new(),
-                },
-            ],
-        };
-        let issues = validate("ext", &bad, first_party::head_catalog());
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P036 && i.message.contains("own_codes"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P044 && i.message.contains("`sql`"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P044 && i.message.contains("`@inline`"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P044 && i.message.contains("`result`"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P036 && i.message.contains("contradictory"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P036 && i.message.contains("invalid block head"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P036 && i.message.contains("invalid watched name"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P036 && i.message.contains("invalid derive class"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P036 && i.message.contains("`@BadCap`"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P036 && i.message.contains("`@a.b.c`"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P044 && i.message.contains("`@cell`"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P036 && i.message.contains("no targets"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P036 && i.message.contains("duplicate targets"))
-        );
-        assert!(
-            issues
-                .iter()
-                .any(|i| i.code == codes::P036 && i.message.contains("duplicate attribute"))
-        );
-    }
-}
+#[path = "metadata_tests.rs"]
+mod tests;

@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: "1d3d4d94e542e27a"
+source_hash: "b0a369eb17e503d7"
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -118,6 +118,15 @@ let log_all = List.each (fun n -> Log.info "number")
 комбинаторы `Stream`/`Channel`/`Sink` (`Stream.map_effect_par`,
 `Stream.flatten_effect`, `Stream.from_effect`, `Channel.from_effect`,
 `Channel.acquire_release_effect` и др.).
+
+Значение, связанное `let` без типа, оставляет строки такого вызова
+мономорфными: их определяют использования значения, а строки, которые ничто
+не определило, закрываются пустыми, и чистый вызов берёт свой `@pure_impl`.
+`let c = Codec.transform (* 2) (/ 2) Float.json_finite` — это
+`PureCodec Json Float`, как и с аннотацией `let c : PureCodec Json Float`, и
+строка у `c` одна: использовать его и как `PureCodec`, и там, где ожидается
+`Codec {Names} none Json Float`, — ошибка `FLICK-T003`. Функция вроде
+`let m = List.map f` по-прежнему обобщает свои строки.
 
 Если ожидаемый тип не задан, последняя стрелка лямбды становится эффектной
 тогда и только тогда, когда в её теле есть эффектный вызов.

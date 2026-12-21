@@ -33,6 +33,9 @@ pub struct Program {
     /// The derived instances, which the model writes itself: the checker
     /// trusts them as it trusts natives.
     pub derived: HashSet<Path>,
+    /// The globals that reserve static storage: each is evaluated once per
+    /// run, where the others are evaluated at every use.
+    pub statics: HashSet<Path>,
 }
 
 /// How a run ends (§3.1), or why the model could not take a step.

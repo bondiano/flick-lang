@@ -507,6 +507,76 @@ let reuse () = scope {
 Pools run on the VM, JavaScript and Go. Direct Wasm refuses them with
 `FLICK-P012` at build time, as it refuses arenas.
 
+### Static areas and tables
+
+`Static` reserves storage before the program runs. Each instance of the
+program has its own: a Go process, a JavaScript runtime, a VM session. The
+instance fills every area and table before `main` and again when it is
+reset, and none of them outlives it.
+
+- `Static.area : Arena.Location m -> Arena.Layout a n -> a -> Static.Area m n a`
+  reserves `n` elements of the layout, each set to the fill.
+- `Static.table : Arena.Location m -> Arena.Layout a n -> List a -> Static.Table m n a`
+  holds read-only data: exactly `n` values.
+- `Static.claim : Static.Area m n a ->{State, Scope t} Result Static.Claimed (BufferPool.Lease t m n a)`
+  leases the area to the scope of `t` without waiting. While another lease
+  holds it, it returns `Claimed` at once, so a claim made again from inside
+  the holder cannot wait for itself.
+- `Static.get : Static.Table m n a -> Buffer.Fin n -> a` and
+  `Static.length` are pure.
+
+`area` and `table` may only be the whole body of a top-level `let` that
+takes no parameters (`FLICK-T138`), and the compiler must know everything
+they reserve. The location is an `Arena` witness. The layout is a record
+written in place, with an `Arena` element witness and an alignment that is
+a power of two no smaller than the element. The type of the value fixes
+`n`. An area's fill is a constant number, and a table lists exactly `n`
+constant numbers.
+
+An area is a buffer pool of one slot that no scope owns, and its lease is
+the `BufferPool.Lease` of the previous section: it is released exactly
+once, `BufferPool.borrow` lends its elements, and the scope that claimed it
+returns it if it closes without releasing it. What a holder writes stays in
+the area for the next one. An area is writable, so it cannot be in
+read-only flash. A table may name `Arena.read_only_flash` for a target that
+places read-only data there; every current target refuses that location
+with `FLICK-T133`.
+
+A VM image saves no area: `.fvm` save refuses a lease or a handle of one,
+with its path, and saves a table as image data. A handle from an earlier
+session fails with a checked error, since each session's arenas are its
+own.
+
+```flick
+# import Arena
+# import Buffer
+# import BufferPool
+# import Static exposing (Area, Table)
+#
+three : Buffer.Size 3
+let three = Buffer.next (Buffer.next Buffer.one)
+
+scratch : Area Buffer.Managed 3 UInt8
+let scratch = Static.area Arena.managed_memory { element = Arena.u8; align = 1; capacity = three } 0
+
+primes : Table Buffer.Managed 3 Int
+let primes = Static.table Arena.managed_memory { element = Arena.i32; align = 4; capacity = three } [2, 3, 5]
+
+stamp : Unit ->{State} String
+let stamp () = scope {
+  match Static.claim scratch with
+  | Ok lease ->
+    BufferPool.borrow lease (BufferPool.fill 9 _)
+    let elements = BufferPool.borrow lease (BufferPool.copy_out _)
+    BufferPool.release lease
+    show elements ++ ", " ++ show (Static.length primes) ++ " primes"
+  | Err _ -> "claimed"
+}
+```
+
+Areas and tables run on the VM, JavaScript and Go. Direct Wasm refuses an
+area with `FLICK-P012` at build time, as it refuses pools.
+
 ## Mutable cells, cycles, and in-place reuse
 
 Ordinary `Ref` cells (`Ref.make`, `Ref.get`, `Ref.set`, `Ref.modify`) are owned
@@ -879,6 +949,26 @@ them. `RcRef`, `RcMap` and `Pool` lend their value to the `scope` of the
 call (`Scope t`) and keep it until that scope closes, so their `get` gives
 `a^{t}`; `Pool.use` lends its item to a callback under a lease, as
 `ScopedRef.use` does.
+
+This holds whatever the value's type, and for every part matched or
+projected out of it. The callback cannot return the value, wrap it in
+`Some` or a list, or close over it, even when `a` is `Ref Int`, a type that
+shows no region. Only a value that holds nothing may leave: a `String`, an
+`Int` or data made of them is a copy no release changes, so
+`ScopedRef.use r identity` gives back the string a `ScopedRef s String`
+holds.
+
+Generic code keeps a region bound written on a type variable in the same
+way: a value of type `a^{s}` fits `a^{s}`, not `a` (`FLICK-G001`). Three
+kinds of bound do not stop a value from passing as its type alone:
+
+- a capture-row bound: `a^c` fits `a`;
+- the bound that a value bounded by a region, not by a lease, passes on to
+  its parts: a field of `T^{s}`, or the result of calling a function of
+  type `(A -> B)^{s}`, fits its own type, as each part was checked where it
+  was made;
+- an outer bound over a value already bounded: in `(a^c)^{s}` the inner
+  `c` decides.
 
 With [`use`](../syntax/#expressions) the rest of a block is the callback:
 `use c <- ScopedRef.use r` holds the lease to the end of the block, as

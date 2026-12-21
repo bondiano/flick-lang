@@ -186,6 +186,14 @@ theorem LNest.step {root : Roots} {Λ : List Rgn} {μ : List Tm} {m : Tm}
       rw [nil rfl, List.append_nil]
       exact keep (hn.sub hi hE hnv (fun h => h.elim (fun h => by cases h) (hv.noInsF hrW.2.1))
         fun _ h => Tm.has_scopeRun h)
+    | useLease hv hf =>
+      rw [nil rfl, List.append_nil]
+      exact keep (hn.sub hi hE hnv (fun h => h.elim (fun h => h.elim (fun h => by cases h)
+        (hv.noInsF hrW.1.2.1)) (hf.noInsF hrW.2.1)) fun _ h => Tm.has_useLease h)
+    | leaseGet hw _ _ hx _ _ =>
+      rw [nil rfl, List.append_nil]
+      exact keep (hn.sub hi hE hnv (fun h => h.elim (fun h => by cases h) fun h =>
+        h.elim (fun h => by cases h) (hw.noInsF hrW.2.1.2.1)) fun _ h => .inr (.inr (field_has hx h)))
     | tryRaise hv =>
       rw [nil rfl, List.append_nil]
       exact keep (hn.sub hi hE hnv (fun h => h.elim (hv.noInsF hrW.1) hrW.2.2)

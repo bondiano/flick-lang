@@ -23,6 +23,7 @@ use wasmtime::Store;
 use wasmtime::component::{Component, HasSelf, Linker};
 
 use flick_backend::host::bindings::flick::command::types as command_types;
+use flick_backend::host::runtime::on_call_stack;
 
 use crate::component::{MemoryLimits, engine, memory_limits, prepare, why};
 
@@ -99,7 +100,7 @@ fn read(package: &str, path: &Path) -> Result<Wasm, String> {
 }
 
 /// The version of `flick:plugin` a component imports the compiler of, as
-/// its import `flick:plugin/compiler@0.6.0` names it, read without compiling
+/// its import `flick:plugin/compiler@0.7.0` names it, read without compiling
 /// it: a build from caches calls no plugin.
 fn interface_version(bytes: &[u8]) -> Option<&str> {
     const NAME: &[u8] = b"flick:plugin/compiler@";
@@ -271,32 +272,34 @@ impl Wasm {
     }
 
     /// Runs `call` on a fresh instance with `source`, which comes back.
-    fn run<R>(
+    fn run<R: Send>(
         &self,
         source: BlockSource,
-        call: impl FnOnce(&Plugin, &mut Store<State>) -> wasmtime::Result<R>,
+        call: impl FnOnce(&Plugin, &mut Store<State>) -> wasmtime::Result<R> + Send,
     ) -> (Result<R, String>, BlockSource) {
-        let state = State {
-            source,
-            limits: memory_limits(MEMORY),
-        };
-        let Ok(engine) = engine() else {
-            return (Err("no engine".into()), state.source);
-        };
-        let mut store = plugin_store(engine, state);
-        let result = self.compiled().and_then(|(component, linker)| {
-            let plugin = prepare_plugin(&mut store)
-                .and_then(|()| Plugin::instantiate(&mut store, component, linker))
-                .map_err(|e| {
-                    format!(
-                        "cannot be instantiated, maybe built for another version of \
-                         `flick:plugin` than {}: {e}",
-                        flick_plugin::VERSION
-                    )
-                })?;
-            call(&plugin, &mut store).map_err(|e| why(&e))
-        });
-        (result, store.into_data().source)
+        on_call_stack(|| {
+            let state = State {
+                source,
+                limits: memory_limits(MEMORY),
+            };
+            let Ok(engine) = engine() else {
+                return (Err("no engine".into()), state.source);
+            };
+            let mut store = plugin_store(engine, state);
+            let result = self.compiled().and_then(|(component, linker)| {
+                let plugin = prepare_plugin(&mut store)
+                    .and_then(|()| Plugin::instantiate(&mut store, component, linker))
+                    .map_err(|e| {
+                        format!(
+                            "cannot be instantiated, maybe built for another version of \
+                             `flick:plugin` than {}: {e}",
+                            flick_plugin::VERSION
+                        )
+                    })?;
+                call(&plugin, &mut store).map_err(|e| why(&e))
+            });
+            (result, store.into_data().source)
+        })
     }
 }
 
@@ -526,6 +529,20 @@ impl Expander for Wasm {
             plugin.call_check_calls(store, &calls, state)
         });
         Ok(result?.into_iter().map(convert::from_diagnostic).collect())
+    }
+
+    fn project_facts(
+        &self,
+        facts: &flick_plugin::ModuleFacts,
+    ) -> Result<Vec<flick_plugin::ProjectionFact>, String> {
+        let facts = convert::to_module_facts(facts);
+        let (result, _) = self.run(BlockSource::default(), |plugin, store| {
+            plugin.call_project_facts(store, &facts)
+        });
+        Ok(result?
+            .into_iter()
+            .map(convert::from_projection_fact)
+            .collect())
     }
 }
 

@@ -123,6 +123,7 @@ fn is_single_fiber_rt_export(name: &str) -> bool {
             | "arenaRemaining"
             | "arenaOffset"
             | "arenaPlace"
+            | "staticArea"
             | "arenaBufferIn"
             | "arenaCapacity"
             | "arenaRead"

@@ -200,13 +200,13 @@ fn host_errors_are_typed_and_leave_no_resources() {
         let failure = heap.field(&result, 0).expect("error");
         assert_eq!(
             heap.tag(failure).expect("error tag"),
-            "Vm.Graphics.GraphicsError.GraphicsError"
+            "Vm.Graphics.Core.GraphicsError.GraphicsError"
         );
         let payload = heap.field(failure, 0).expect("failure");
         let tag = record_field(&heap, payload, "reason").expect("reason");
         assert_eq!(
             heap.tag(tag).expect("reason tag"),
-            format!("Vm.Graphics.Reason.{reason}")
+            format!("Vm.Graphics.Core.Reason.{reason}")
         );
         heap.drop_values(vec![arg, result]).expect("release");
         assert_eq!(services.live_handle_count(), 0);

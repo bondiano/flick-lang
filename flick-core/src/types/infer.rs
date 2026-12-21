@@ -261,6 +261,7 @@ impl<'c> Checker<'c> {
         self.store.level += 1;
         let mark = self.classes.givens.len();
         let (body, skolems, givens) = self.skolemize(target);
+        self.note_leases(&skolems, &body);
         let is_borrow = self.cx.regions.pending_borrow.is_some();
         if let Some((call_range, region_name, exclusive)) = self.cx.regions.pending_borrow.take() {
             if let Some((_, Type::Skolem(id))) = skolems.first() {
@@ -1104,26 +1105,7 @@ impl<'c> Checker<'c> {
             if let Some((j, meta)) = unknown
                 && *j == i
             {
-                // a number literal's variable stands for a number only; a
-                // loan's region is reported here; any other failure is the
-                // closure's captures, which `close_over` reports
-                let meta = meta.clone();
-                let numeric = self
-                    .store
-                    .resolve(&meta)
-                    .inference_meta_root()
-                    .is_some_and(|m| self.store.is_numeric(m));
-                if let Err(mismatch) = self.unify(&meta, &ty)
-                    && !self.closure_loan_escape(&mismatch, span)
-                    && numeric
-                {
-                    let shown = self.show(&meta);
-                    self.error(
-                        codes::T003,
-                        span,
-                        format!("expected `{shown}`, found a function"),
-                    );
-                }
+                ty = self.take_unknown_stage(meta, ty, span);
             }
         }
         ty

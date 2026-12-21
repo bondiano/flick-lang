@@ -170,7 +170,7 @@ export const reserveBlock = (code: number, bytes: number): ArrayBuffer | undefin
   }
 };
 
-const LOCATIONS = ["", "WebAssembly linear memory", "internal RAM", "external RAM"];
+const LOCATIONS = ["", "WebAssembly linear memory", "internal RAM", "external RAM", "read-only flash"];
 export const arenaSupport = (code: number): string =>
   code === 0 ? "" : `JavaScript has no allocator for ${LOCATIONS[code] ?? "this location"}`;
 export const arenaRemaining = (arena: PlacedArena): number => arena.remaining;

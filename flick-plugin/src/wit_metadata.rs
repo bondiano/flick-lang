@@ -49,6 +49,7 @@ macro_rules! wit_metadata_conversions {
                         doc: a.doc.clone(),
                     })
                     .collect(),
+                projections: m.projections.clone(),
             }
         }
 
@@ -79,6 +80,7 @@ macro_rules! wit_metadata_conversions {
                         doc: a.doc,
                     })
                     .collect(),
+                projections: m.projections,
             }
         }
 

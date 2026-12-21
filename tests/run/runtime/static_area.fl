@@ -1,0 +1,67 @@
+// A static area is filled before `main` and claimed by one lease at a time;
+// what a holder writes stays there for the next one. Two areas of the same
+// shape are separate.
+module App.Main exposing (main)
+
+import Arena
+import Buffer
+import BufferPool exposing (Lease)
+import Host
+import Platform
+import Static exposing (Area, Claimed(..))
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+three : Buffer.Size 3
+let three = Buffer.next (Buffer.next Buffer.one)
+
+type alias Bytes t = Lease t Buffer.Managed 3 UInt8
+
+first : Area Buffer.Managed 3 UInt8
+let first = Static.area Arena.managed_memory { element = Arena.u8; align = 1; capacity = three } 7
+
+second : Area Buffer.Managed 3 UInt8
+let second = Static.area Arena.managed_memory { element = Arena.u8; align = 1; capacity = three } 7
+
+// writes `x` at index `i` of the area, then shows its elements
+touch : Int -> UInt8 -> Bytes t ->{State} (String, Bytes t)
+let touch i x lease =
+  let seen =
+    BufferPool.borrow lease (fun slot ->
+      match Buffer.fin three i with
+      | Some at -> BufferPool.write at x slot
+      | None -> ()
+      show (BufferPool.copy_out slot)
+    )
+  (seen, lease)
+
+claims : Unit ->{State, Host.Console} Unit
+let claims () = scope {
+  match Static.claim first with
+  | Err Claimed -> say "first: claimed"
+  | Ok lease ->
+    let (seen, lease) = touch 0 1 lease
+    say ("first writes " ++ seen)
+    match Static.claim first with
+    | Ok again ->
+      say "first: claimed twice"
+      BufferPool.release again
+    | Err claimed -> say ("first again: " ++ show claimed)
+    match Static.claim second with
+    | Ok other ->
+      let (wrote, other) = touch 2 9 other
+      say ("second writes " ++ wrote)
+      BufferPool.release other
+    | Err Claimed -> say "second: claimed"
+    BufferPool.release lease
+  match Static.claim first with
+  | Ok lease ->
+    let (seen, lease) = touch 1 2 lease
+    say ("first keeps " ++ seen)
+    BufferPool.release lease
+  | Err Claimed -> say "first: still claimed"
+}
+
+main : Unit ->{State, Host.Console} Unit
+let main () = claims ()

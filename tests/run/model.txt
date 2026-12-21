@@ -11,6 +11,7 @@ bootstrap/inline_pack_nominals
 bootstrap/packed_module
 bootstrap/stderr
 codegen/bare_not
+codegen/callback_closure_type
 codegen/enums
 codegen/bigints
 codegen/fixed_width
@@ -113,6 +114,8 @@ runtime/arena_finalizers
 runtime/arena_budget
 runtime/arena_budget_release
 runtime/buffer_pool
+runtime/static_area
+runtime/static_table
 codegen/loops_state
 codegen/loops
 codegen/loops_for_source

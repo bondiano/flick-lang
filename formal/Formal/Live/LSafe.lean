@@ -1,6 +1,7 @@
 import Formal.Live.LCfg
 import Formal.Live.LNest
 import Formal.Regions
+import Formal.LeaseStep
 
 /-!
 # What the live invariant gives a thread: its place, and no use of a dead region
@@ -72,7 +73,8 @@ theorem LNest.not_dead {c home i E r t} {ψ : Stage} (hn : LNest Ψ c anc home)
       False := fun hv hat => by
     obtain ⟨K, Θ', t', ψ', hr', -, hx⟩ := hole_atm hE hv h
     exact (hn.atm_live hi hE hψ (hx p (hat hr'))).not_dead hd
-  rcases hr with rfl | rfl | ⟨w, rfl⟩ | ⟨w, rfl⟩ | ⟨w, rfl, -⟩ | ⟨ℓ, Ef, al, Ei, o, v, rfl, -⟩
+  rcases hr with rfl | rfl | ⟨w, rfl⟩ | ⟨w, rfl⟩ | ⟨w, rfl, -⟩ | ⟨ℓ, Ef, al, Ei, o, v, rfl, -⟩ |
+    ⟨w, rfl, ho⟩
   · exact byAtm (fun hv => by cases hv <;> simp_all [Const.arity, Tm.head]) open_atm
   · exact byAtm (fun hv => by cases hv <;> simp_all [Const.arity, Tm.head]) op_atm
   · exact byAtm (fin_not_value (.inl rfl)) (fin_atm (.inl rfl))
@@ -82,6 +84,7 @@ theorem LNest.not_dead {c home i E r t} {ψ : Stage} (hn : LNest Ψ c anc home)
       fun hv => by cases hv
     have hw := (fw_of_plug hv hE (hn.thread i _ hi).1).2
     exact (hn.hole_live hi hw.1).not_dead hd
+  · exact byAtm (fun hv => by cases hv <;> simp_all [Const.arity, Tm.head]) (leaseGet_atm ho)
 
 /-- An operation of a thread is answered by a handler of a live region (T4.3). -/
 theorem LNest.handler_live {c home i E Ef o k v q} (hn : LNest Ψ c anc home)

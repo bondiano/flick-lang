@@ -45,6 +45,15 @@ impl Checker<'_> {
             let widened = self.widen_for_meta(&a);
             return self.unify(&widened, &b);
         }
+        // a position not known yet under a bound, as a constructor's field
+        // is, takes a lease with its bound: it may store the value, and a
+        // lease holds its region whatever its type turns out to be
+        if let Type::Bounded(inner, _) = &b
+            && matches!(self.follow(inner), Type::Var(Var::Meta(_)))
+            && self.lent(&a)
+        {
+            self.unify(&a, inner)?;
+        }
         self.subsume_bare(actual, expected)?;
         // the hidden row of data with hidden storage only widens: a region
         // its other arguments show does not stand in for it, the variables

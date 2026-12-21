@@ -1,6 +1,7 @@
 //! Programs of the target sizes reach the official components and run
 //! (#705): an expression nested deeper than a CBOR decoder's default limit
-//! of 256 levels, and a 2000-line function optimized in a release build.
+//! of 256 levels, and a long function optimized in a release build, which
+//! inlines its let chain into one expression as deep as the chain is long.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -38,11 +39,13 @@ fn long_main(lines: usize) -> (String, String) {
 #[test]
 #[ignore = "requires Go and the JS runtime; run `just e2e-tests`"]
 fn programs_of_the_target_sizes_run_on_both_official_components() {
-    let cases = [
-        ("deep", deep_main(120), "debug"),
-        ("long", long_main(2000), "release"),
-    ];
-    for emit in ["js", "go"] {
+    // Go nests a call a level deeper per line, and indents each one, so
+    // its output grows with the square of the chain
+    for (emit, lines) in [("js", 10_000), ("go", 4000)] {
+        let cases = [
+            ("deep", deep_main(120), "debug"),
+            ("long", long_main(lines), "release"),
+        ];
         for (name, (source, expected), profile) in &cases {
             let config =
                 format!("{CONFIG}[build]\ntarget = \"{emit}\"\n[tools]\n\"flick/go\" = [\"go\"]\n");

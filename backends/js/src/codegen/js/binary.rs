@@ -100,6 +100,40 @@ impl<'d> Gen<'_, 'd> {
     }
 
     pub(super) fn binary(&mut self, span: Span, op: BinOp, lhs: &Expr, rhs: &Expr) -> Js<'d> {
+        if matches!(op, BinOp::And | BinOp::Or) {
+            let l = self.expr(lhs);
+            return self.operator(span, op, lhs, rhs, l);
+        }
+        #[cfg(feature = "release-opt")]
+        if let Some(eq) = self.fast_eq(span, op, lhs, rhs) {
+            return eq;
+        }
+        self.left_spine(span, op, lhs, rhs)
+    }
+
+    /// An operator whose left operand compiles first, and the operators
+    /// nested on its left that do too: single-use lets inlined into one
+    /// expression nest them as deep as the chain is long, so they compile
+    /// innermost first with a stack of their own, in the order recursion
+    /// would.
+    fn left_spine(&mut self, span: Span, op: BinOp, lhs: &Expr, rhs: &Expr) -> Js<'d> {
+        let mut spine = vec![(span, op, lhs, rhs)];
+        let mut first = lhs;
+        while let ExprKind::Binary(inner, l, r) = &first.kind
+            && !matches!(inner, BinOp::And | BinOp::Or | BinOp::Eq | BinOp::NotEq)
+        {
+            spine.push((first.span, *inner, l, r));
+            first = l;
+        }
+        let mut l = self.expr(first);
+        while let Some((span, op, lhs, rhs)) = spine.pop() {
+            l = self.operator(span, op, lhs, rhs, l);
+        }
+        l
+    }
+
+    /// The operator `lhs op rhs`, with `lhs` compiled to `l`.
+    fn operator(&mut self, span: Span, op: BinOp, lhs: &Expr, rhs: &Expr, l: Js<'d>) -> Js<'d> {
         // an operand that binds tighter needs no parentheses; on the right an
         // equal one keeps them, as `a + (b + c)` may round otherwise, unless
         // the operator is associative: `&&`, `||`, string `++`, or right `**`
@@ -143,7 +177,7 @@ impl<'d> Gen<'_, 'd> {
             l.starting(doc, &[l, r]).in_parens()
         };
         if matches!(op, BinOp::And | BinOp::Or) {
-            let l = operand(self.expr(lhs), lhs, false);
+            let l = operand(l, lhs, false);
             let (rs, rv) = self.block(|g| g.expr(rhs));
             let rv = operand(rv, rhs, true);
             let symbol = if op == BinOp::And { "&&" } else { "||" };
@@ -152,11 +186,7 @@ impl<'d> Gen<'_, 'd> {
             }
             return self.short_branch(l, rv, rs, op);
         }
-        #[cfg(feature = "release-opt")]
-        if let Some(eq) = self.fast_eq(span, op, lhs, rhs) {
-            return eq;
-        }
-        let mut js = self.ordered(&[lhs, rhs]);
+        let mut js = self.ordered_after(vec![l], &[rhs]);
         let r = operand(js.pop().expect("two operands"), rhs, true);
         let l = operand(js.pop().expect("two operands"), lhs, false);
         let l = l.marked_by(a, mark!(self, span));

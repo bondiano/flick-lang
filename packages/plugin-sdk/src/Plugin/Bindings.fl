@@ -153,6 +153,28 @@ type alias Annot = {
 type alias Arrow = {
   input : NodeId
   output : NodeId
+  services : Option NodeId
+  errors : Option NodeId
+}
+
+type alias RowTy = {
+  items : List NodeId
+  tail : Option NodeId
+}
+
+type alias Captured = {
+  ty : NodeId
+  capture : NodeId
+}
+
+type alias ProvideExpr = {
+  layers : List NodeId
+  body : NodeId
+}
+
+type alias RecordSpread = {
+  base : NodeId
+  fields : List Field
 }
 
 type alias ConPat = {
@@ -211,6 +233,8 @@ type Expr =
   | ExprIf Branches
   | ExprBlock Statements
   | ExprOpen Opened
+  | ExprProvide ProvideExpr
+  | ExprRecordSpread RecordSpread
 
 type alias ForallTy = {
   vars : List String
@@ -226,9 +250,10 @@ type Ty =
   | TyWildcard
   | TyHole Span
   | TyForall ForallTy
-  | TyRow (List NodeId)
+  | TyRow RowTy
   | TySigned Span
   | TyTuple (List NodeId)
+  | TyCaptured Captured
 
 type Pat =
   | PatVar String
@@ -276,6 +301,41 @@ type alias Instance = {
   members : List NodeId
 }
 
+type OpModifier = OpModifierTail | OpModifierAbort | OpModifierControl
+
+type alias Operation = {
+  modifier : Option OpModifier
+  name : String
+  ty : NodeId
+}
+
+type alias ServiceDecl = {
+  name : String
+  params : List String
+  operations : List Operation
+  effect : Bool
+}
+
+type alias ErrorDecl = {
+  name : String
+  params : List String
+  fields : List NodeId
+  deriving_ : List String
+}
+
+type alias Fundep = {
+  from_ : List String
+  to : List String
+}
+
+type alias ClassDecl = {
+  context : List NodeId
+  name : String
+  params : List String
+  fundeps : List Fundep
+  members : List NodeId
+}
+
 type alias Doc = {
   text : String
   decl : NodeId
@@ -304,6 +364,9 @@ type Decl =
   | DeclDoc Doc
   | DeclChecked Checked
   | DeclInvariant Invariant
+  | DeclService ServiceDecl
+  | DeclError ErrorDecl
+  | DeclClass ClassDecl
 
 type Kind = KindExpr Expr | KindTy Ty | KindPat Pat | KindDecl Decl
 
@@ -551,12 +614,31 @@ type alias AttributeSpec = {
   doc : String
 }
 
+type alias BlockFacts = {
+  block : Block
+  facts : List Fact
+}
+
+type alias ModuleFacts = {
+  module_ : String
+  blocks : List BlockFacts
+  state : Bytes.Bytes
+  calls : List CallSite
+}
+
+type alias ProjectionFact = {
+  schema : String
+  version : String
+  payload : Bytes.Bytes
+}
+
 type alias PluginMetadata = {
   heads : List HeadSpec
   watch : List String
   derives : List String
   own_codes : List String
   attributes : List AttributeSpec
+  projections : List String
 }
 
 type alias CaseTarget = {
@@ -756,50 +838,50 @@ service Fetch
 service ReadFile
 
 compiler_parse_expr : UInt32 -> UInt32 -> Result Diagnostic Hole
-foreign pure compiler_parse_expr from "wit:flick:plugin/compiler@0.6.0" "parse-expr"
+foreign pure compiler_parse_expr from "wit:flick:plugin/compiler@0.7.0" "parse-expr"
   arity 2
 
 compiler_parse_type : UInt32 -> UInt32 -> Result Diagnostic Hole
-foreign pure compiler_parse_type from "wit:flick:plugin/compiler@0.6.0" "parse-type"
+foreign pure compiler_parse_type from "wit:flick:plugin/compiler@0.7.0" "parse-type"
   arity 2
 
 compiler_parse_pat : UInt32 -> UInt32 -> Result Diagnostic Hole
-foreign pure compiler_parse_pat from "wit:flick:plugin/compiler@0.6.0" "parse-pat"
+foreign pure compiler_parse_pat from "wit:flick:plugin/compiler@0.7.0" "parse-pat"
   arity 2
 
 compiler_parse_decl : UInt32 -> UInt32 -> Result Diagnostic Hole
-foreign pure compiler_parse_decl from "wit:flick:plugin/compiler@0.6.0" "parse-decl"
+foreign pure compiler_parse_decl from "wit:flick:plugin/compiler@0.7.0" "parse-decl"
   arity 2
 
 compiler_parse_body : UInt32 -> UInt32 -> Result Diagnostic Hole
-foreign pure compiler_parse_body from "wit:flick:plugin/compiler@0.6.0" "parse-body"
+foreign pure compiler_parse_body from "wit:flick:plugin/compiler@0.7.0" "parse-body"
   arity 2
 
 compiler_parse_lines : UInt32 -> UInt32 -> Result Diagnostic Hole
-foreign pure compiler_parse_lines from "wit:flick:plugin/compiler@0.6.0" "parse-lines"
+foreign pure compiler_parse_lines from "wit:flick:plugin/compiler@0.7.0" "parse-lines"
   arity 2
 
 compiler_read_file : String ->{ReadFile} Result ReachError Bytes.Bytes
-foreign compiler_read_file from "wit:flick:plugin/compiler@0.6.0" "read-file"
+foreign compiler_read_file from "wit:flick:plugin/compiler@0.7.0" "read-file"
 
 compiler_env : String ->{Env} Result ReachError (Option String)
-foreign compiler_env from "wit:flick:plugin/compiler@0.6.0" "env"
+foreign compiler_env from "wit:flick:plugin/compiler@0.7.0" "env"
 
 compiler_fetch : Request ->{Fetch} Result ReachError Response
-foreign compiler_fetch from "wit:flick:plugin/compiler@0.6.0" "fetch"
+foreign compiler_fetch from "wit:flick:plugin/compiler@0.7.0" "fetch"
 
 compiler_literal_of : String -> Option String
-foreign pure compiler_literal_of from "wit:flick:plugin/compiler@0.6.0" "literal-of"
+foreign pure compiler_literal_of from "wit:flick:plugin/compiler@0.7.0" "literal-of"
 
 compiler_published : String -> Option Bytes.Bytes
-foreign pure compiler_published from "wit:flick:plugin/compiler@0.6.0" "published"
+foreign pure compiler_published from "wit:flick:plugin/compiler@0.7.0" "published"
 
 compiler_published_names : Unit -> List String
-foreign pure compiler_published_names from "wit:flick:plugin/compiler@0.6.0" "published-names"
+foreign pure compiler_published_names from "wit:flick:plugin/compiler@0.7.0" "published-names"
   arity 0
 
 compiler_in_scope : Namespace -> Option String -> List Completion
-foreign pure compiler_in_scope from "wit:flick:plugin/compiler@0.6.0" "in-scope"
+foreign pure compiler_in_scope from "wit:flick:plugin/compiler@0.7.0" "in-scope"
   arity 2
 
 type alias Exports (r : ServiceRow) = {
@@ -823,6 +905,7 @@ type alias Exports (r : ServiceRow) = {
   check : Block -> Bytes.Bytes -> List Fact ->{r} List Diagnostic
   check_structure : Block -> Structure ->{r} List Diagnostic
   check_calls : List CallSite -> Bytes.Bytes ->{r} List Diagnostic
+  project_facts : ModuleFacts ->{r} List ProjectionFact
   command_describe : Unit ->{r} List CommandDescriptor
   command_run : CommandInvocation ->{r} Result (List CommandDiagnostic) CommandPlan
   command_resume : Bytes.Bytes ->

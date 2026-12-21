@@ -231,11 +231,13 @@ foreign effect each from "flick:rt" "seqEachEffect"
 
 /// Deprecated alias for `Seq.each`.
 each_effect : (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit
+// stays a foreign binding beside `each`: an alias is not local code inside a `mut` block
 foreign effect each_effect from "flick:rt" "seqEachEffect"
   retention call
 
 /// Deprecated alias for `Seq.fold`.
 fold_effect : (b -> a ->{r; e} b)^c -> b -> ((Seq a)^d ->{r; e} b)^c
+// stays a foreign binding beside `fold`: an alias is not local code inside a `mut` block
 foreign effect fold_effect from "flick:rt" "seqFoldEffect"
   retention call
 

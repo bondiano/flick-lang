@@ -177,12 +177,28 @@ theorem Ty.Kept.le_elide {K : Caps} {t : Ty} (h : t.Kept S K) : ∀ H, LeLive S 
 
 /-- Instance types that elision leaves alone, also under the binder of `scope`. -/
 def CArg.Fixed (ι : CArg) : Prop :=
-  (∀ K H, ι.t.elide K H = ι.t) ∧ ∀ K H, (ι.t.up 1).elide K H = ι.t.up 1
+  (∀ K H, ι.t.elide K H = ι.t) ∧ (∀ K H, (ι.t.up 1).elide K H = ι.t.up 1) ∧
+    (∀ K H, ι.s.elide K H = ι.s) ∧ ∀ K H, (ι.s.up 1).elide K H = ι.s.up 1
 
-/-- The live type of a constant that the core types is kept by elision. -/
+/-- An argument that elision leaves alone is never `bare`, so elision goes on into the head. -/
+theorem Ty.elide_tapp_fixed {f a : Ty} (ha : ∀ K H, a.elide K H = a) (K H : Caps) :
+    (Ty.tapp f a).elide K H = .tapp (f.elide K H) a := by
+  cases a with
+  | bare => have := ha K H; simp [Ty.elide] at this
+  | _ => exact congrArg (Ty.tapp _) (ha K Caps.none)
+
+/-- Elision leaves a lease alone when it leaves its region and its value's type alone. -/
+theorem Ty.elide_lease {s t : Ty} (hs : ∀ K H, s.elide K H = s) (ht : ∀ K H, t.elide K H = t)
+    (K H : Caps) : (Ty.lease s t).elide K H = Ty.lease s t := by
+  rw [Ty.lease, Ty.elide_tapp_fixed ht, Ty.elide_tapp_fixed hs]; rfl
+
+/-- The live type of a constant that the core types is kept by elision. The value that
+`useLease` lends reaches nothing `K` counts (`hl`), as the model's `a^{t}` of a plain type
+variable `a` does: its callback's row then holds only the lease's region. -/
 theorem Const.ty_kept {S : Sig} {Θ : Facts} {c : Const} {ι : CArg} {K : Caps}
-    (hc : c.ok Θ ι) (hι : ι.Fixed) : (c.ty ι).Kept S K := by
-  obtain ⟨ht, hup⟩ := hι
+    (hc : c.ok Θ ι) (hι : ι.Fixed) (hl : c = .useLease → ∀ x, K x → ¬ ι.s.reach x) :
+    (c.ty ι).Kept S K := by
+  obtain ⟨ht, hup, hs, hsup⟩ := hι
   have hk := ht K
   cases c with
   | refMake => exact .arrow (by rw [hk]; exact .refl) (.fix fun _ => by simp only [Ty.elide, hk])
@@ -212,19 +228,34 @@ theorem Const.ty_kept {S : Sig} {Θ : Facts} {c : Const} {ι : CArg} {K : Caps}
     refine .equiv (.all (.arrow .refl (.rtob ?_ .refl .refl) .refl))
     exact Ty.Equiv.run_caps_absorb _ _ _ fun x h => h.elim False.elim fun h => by
       simpa [Ty.reach] using h.2
+  | leaseOf =>
+    refine .arrow (by simp only [Ty.elide, hk]; exact .refl) (.fix (Ty.elide_lease hs ht K))
+  | leaseGet => exact .arrow (by rw [Ty.elide_lease hs ht]; exact .refl) (.fix hk)
+  | useLease =>
+    refine .arrow (by rw [hs]; exact .refl) (.arrow ?_ (.fix hk))
+    simp only [Ty.elide, Caps.under_none, hup, Ty.useS,
+      Ty.elide_lease (s := .tvar 0) (fun _ _ => rfl) hsup]
+    refine .equiv (.all (.arrow .refl (.rtob ?_ .refl .refl) .refl))
+    refine Ty.Equiv.run_caps_absorb _ _ _ fun x h => h.elim False.elim fun ⟨⟨b, hb, hx⟩, h⟩ => ?_
+    simp only [Ty.reach] at h ⊢
+    rcases h with (h | h) | h
+    · exact h.elim
+    · exact h
+    · subst hx; exact (hl rfl b hb ((Ty.reach_up_up 1 ι.s b).mp h)).elim
   | perform => exact (hc : False).elim
 
 /-- The elided reading of a constant is a live supertype of its live type. -/
 theorem Const.ty_le_elide {S : Sig} {Θ : Facts} {c : Const} {ι : CArg} {K : Caps}
-    (hc : c.ok Θ ι) (hι : ι.Fixed) (H : Caps) :
+    (hc : c.ok Θ ι) (hι : ι.Fixed) (hl : c = .useLease → ∀ x, K x → ¬ ι.s.reach x) (H : Caps) :
     LeLive S (c.ty ι) ((c.ty ι).elide K H) :=
-  (Const.ty_kept hc hι).le_elide H
+  (Const.ty_kept hc hι hl).le_elide H
 
 /-- The core types a constant at each supertype of its elided reading. -/
 theorem Typ.const_elided {S : Sig} {Ψ : List Ty} {Θ : Facts} {Γ : List Scheme} {c : Const}
-    {ι : CArg} {K : Caps} {T : Ty} {φ : Stage} (hc : c.ok Θ ι) (hι : ι.Fixed) (H : Caps)
+    {ι : CArg} {K : Caps} {T : Ty} {φ : Stage} (hc : c.ok Θ ι) (hι : ι.Fixed)
+    (hl : c = .useLease → ∀ x, K x → ¬ ι.s.reach x) (H : Caps)
     (hT : LeLive S ((c.ty ι).elide K H) T) : Typ S Ψ Θ Γ (.const c) (.ex T φ) :=
-  .const hc ((Const.ty_le_elide hc hι H).trans hT)
+  .const hc ((Const.ty_le_elide hc hι hl H).trans hT)
 
 /-- Whether a type is `bare`. -/
 def Ty.isBare : Ty → Bool

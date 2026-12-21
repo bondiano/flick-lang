@@ -260,13 +260,16 @@ pub enum RegionOp {
     PoolAcquire,
     /// Returns a leased slot to its pool.
     PoolRelease,
+    /// `Static.area`: a pool of one slot in a block of a region that never
+    /// closes.
+    StaticArea,
 }
 
 impl RegionOp {
     pub fn arity(self) -> usize {
         match self {
             RegionOp::PoolMake | RegionOp::ArenaBufferIn => 4,
-            RegionOp::Spawn | RegionOp::ArenaWrite => 3,
+            RegionOp::Spawn | RegionOp::ArenaWrite | RegionOp::StaticArea => 3,
             RegionOp::AcquireRelease
             | RegionOp::ArenaAlloc
             | RegionOp::ArenaMakeIn

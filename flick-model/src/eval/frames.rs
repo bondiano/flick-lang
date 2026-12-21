@@ -13,6 +13,8 @@ use crate::types::Scheme;
 pub enum Frame {
     /// `□ e`.
     AppL(Rc<Term>),
+    /// The definition of a static reservation, whose value this run keeps.
+    Static(Path),
     /// Evaluate an inert candidate (`false`) or raw activation (`true`).
     OwnerOperand(bool, Rc<Term>),
     /// Context evidence, including explicit absence.
@@ -182,7 +184,7 @@ impl Frame {
             })),
             // K[e]: the arm's value goes into the rest of the body
             Frame::Resume(k) => k.iter().rev().fold((*e).clone(), |e, f| f.plug(e)),
-            Frame::KeptHandler(..) | Frame::Discontinue(..) => (*e).clone(),
+            Frame::KeptHandler(..) | Frame::Discontinue(..) | Frame::Static(_) => (*e).clone(),
         }
     }
 }

@@ -1,0 +1,27 @@
+// A lease holds its region whatever its type, but a value that holds
+// nothing is a copy no release can change, so it may leave the callback.
+// A value a region bounds keeps its bound, and a function that only passes
+// a lent value through keeps its signature.
+module App.LeaseCopies exposing (..)
+
+import Ref
+import ScopedRef exposing (ScopedRef)
+
+copied : ScopedRef s String ->{IO} String
+let copied r = ScopedRef.use r identity
+
+maybe : ScopedRef s (Option Int) ->{IO} Option Int
+let maybe r = ScopedRef.use r identity
+
+read : ScopedRef s (Ref Int) ->{IO} Int
+let read r =
+  use cell <- ScopedRef.use r
+  Ref.get cell
+
+type Handle (s : Region) = Handle Int
+
+bounded : Handle s -> a^{s} -> a^{s}
+let bounded _ x = x
+
+lend : ScopedRef s a -> (forall t. a^{t} ->{r; e} b)^c ->{r; e} b
+let lend = ScopedRef.use

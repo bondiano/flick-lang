@@ -34,6 +34,21 @@ break programs.
   Leasing allocates nothing. The VM, JavaScript and Go run pools; direct Wasm
   refuses them with `FLICK-P012`. The IR moves to 0.32.0 for the pool
   intrinsics, so backend components built for 0.31.0 are refused.
+- **Static reservations.** `Static.area` reserves writable storage and
+  `Static.table` read-only data before the program runs, once per instance
+  of the program: a Go process, a JavaScript runtime or a VM session fills
+  each one before `main`. Either may only be the whole body of a top-level
+  `let`, with a known location, a constant layout and constant elements
+  (`FLICK-T138`). `Static.claim` leases an area to the claiming scope
+  without waiting, or fails at once with `Claimed`. The lease is a
+  `BufferPool.Lease`: `BufferPool.borrow` and `release` work on it, and the
+  scope returns it when it closes without a release. `Static.get` and
+  `Static.length` read a table without effects. `Arena.read_only_flash`
+  names read-only flash, which only a table accepts and every current
+  target refuses with `FLICK-T133`. The VM, JavaScript and Go run
+  reservations; direct Wasm refuses an area with `FLICK-P012`, and `.fvm`
+  save refuses one. The IR moves to 0.33.0 for the static area intrinsic,
+  so backend components built for 0.32.0 are refused.
 - **Provider lists.** `[lint] provider-lists` (`FLICK-T141`, an error by
   default) reports a `provide` block whose body is only another `provide`
   block. Its safe fix writes the providers as one list,
@@ -51,6 +66,20 @@ break programs.
 
 ### Tooling
 
+- **Storage capabilities of the code a program runs.** A built-in function
+  demands a storage capability only when code the program runs uses it;
+  before, every function of a built-in module the program reached counted.
+  A program that reached `Codec` without calling `Codec.transform_sync` no
+  longer needs `storage.local`, so a backend without it builds it again
+  instead of failing with `FLICK-P013`. A built-in module's other top-level
+  values and its instances still count once the program uses the module.
+  The IR moves to 0.33.0, so backend components built for 0.32.0, which
+  count the old way, are refused.
+- **Plugin protocol `0.7.0`.** `flick:plugin` moves from `0.6.0` to `0.7.0`,
+  adding `Decl::{Service, Error, Class}`, effectful `Ty::Function`, open
+  `Ty::Row` tails, `Ty::Captured`, `Expr::{Provide, RecordSpread}`, and
+  `project-facts` → `BuildRequest.projections` (`InputKind::TargetFacts`).
+  Rebuild external WASM plugins against `0.7.0` (`FLICK-P035` rejects older).
 - **Damaged caches.** Saved modules, their input records and the files of
   the built-in modules now carry a checksum over their kind, key and bytes,
   as build cache entries do. An entry with a changed byte, one cut short or
@@ -264,7 +293,7 @@ of it.
 
 ## 0.2.0 — 2026-11-24
 
-The second public release: [CHANGELOG-0.2.md](CHANGELOG-0.2.md).
+The second release: [CHANGELOG-0.2.md](CHANGELOG-0.2.md).
 
 ## 0.1.0 — 2026-11-03
 

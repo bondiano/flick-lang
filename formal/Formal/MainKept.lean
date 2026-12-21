@@ -29,6 +29,8 @@ theorem RHead.kept {Λ μ e Λ' μ' e'} (hh : RHead Λ μ e Λ' μ' e')
   | forceDone hl => exact (cell hl (fun _ h => h) h).elim
   | settleVal _ | settleRaise _ | settleUnw | await | finRun => exact h
   | scopeRun => exact Tm.has_scopeRun h
+  | useLease => exact Tm.has_useLease h
+  | leaseGet _ _ _ hx => exact .inr (.inr (field_has hx h))
   | tryRaise => exact h.elim .inl (.inr ·)
   | handleYes _ hm => exact (subst_match_has hm h).elim (fun h => .inr (.inl h)) .inl
   | handleNo => exact h.elim .inl (.inr ∘ .inr)

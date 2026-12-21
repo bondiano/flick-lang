@@ -606,6 +606,9 @@ fn large_tagged_matches_keep_distinct_cases_and_field_bindings() {
     }
 }
 
+#[path = "empty_tests.rs"]
+mod empty_tests;
+
 #[test]
 #[ignore = "manual decision-graph measurement; run without other benchmarks"]
 fn measure_large_tagged_matches() {

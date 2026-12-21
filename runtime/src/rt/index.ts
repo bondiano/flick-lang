@@ -40,7 +40,7 @@ export {
 export { runIn } from "./fiber.ts";
 export { handle, operation, service, tryWith, trySync } from "./handle.ts";
 export { arenaMake, arenaMakeIn, bufferPoolAcquire } from "./arena-owner.ts";
-export { bufferPoolFree, bufferPoolMake, bufferPoolRelease } from "../core/BufferPool.ts";
+export { bufferPoolFree, bufferPoolMake, bufferPoolRelease, staticArea } from "../core/BufferPool.ts";
 export { fiberJoin, fiberSpawn, foreignAsync, foreignSync, scopeCurrent, scopeRun, within } from "./owner.ts";
 export {
   arenaAlignment,

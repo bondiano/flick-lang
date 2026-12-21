@@ -5,7 +5,10 @@
 
 use std::mem;
 
-use super::arena_blocks::{Pool, SLOT_BYTES, WIDTHS, int, lit, option};
+use std::collections::BTreeMap;
+
+use super::arena_blocks::{Block, Pool, SLOT_BYTES, WIDTHS, int, lit, option};
+use super::regions::Region;
 use super::{Control, Machine, Step, stuck};
 use crate::syntax::{Path, RegionOp, Term};
 
@@ -38,43 +41,35 @@ impl Machine<'_> {
                 let [count, slots] = &shape[..] else {
                     return Err(stuck(format!("a pool shape of {} items", shape.len())));
                 };
-                let (spec, count, slots) = (int(spec)?, int(count)?, int(slots)?);
-                let (align, code) = (spec / 8, spec % 8);
-                let width = usize::try_from(code).ok().and_then(|c| WIDTHS.get(c));
-                let valid = width.filter(|&&w| align >= w && align.count_ones() == 1);
-                let (Some(&width), true) = (valid, count >= 0 && slots >= 1) else {
-                    return Ok(Control::Ret(option(None)));
+                let shape = (int(spec)?, int(count)?, int(slots)?);
+                option(self.make_pool(p, *owner, *id, shape, fill)?)
+            }
+            (RegionOp::StaticArea, [spec, count, fill]) => {
+                let (spec, count) = (int(spec)?, int(count)?);
+                let width = usize::try_from(spec % 8).ok().and_then(|c| WIDTHS.get(c));
+                let Some(&width) = width.filter(|_| count >= 0) else {
+                    return Err(stuck(format!(
+                        "a static area of spec {spec} and {count} elements"
+                    )));
                 };
-                let block = self.block(*owner, *id)?;
-                let (mut at, mut cost) = (block.offset, SLOT_BYTES);
-                for _ in 0..slots {
-                    let step = (align - at % align) % align + count * width;
-                    at += step;
-                    cost += step + SLOT_BYTES;
-                }
-                if cost > block.remaining() {
-                    return Ok(Control::Ret(option(None)));
-                }
-                block.requests += 1;
-                let mut handles = Vec::new();
-                for _ in 0..slots {
-                    let slot = self.reserve_buffer(p, *owner, *id, (spec, count), fill)?;
-                    handles.push(slot.ok_or_else(|| stuck("a checked pool slot did not fit"))?);
-                }
-                let Term::Cap(_, _, pool) = self.object(p, Some(*owner)) else {
-                    unreachable!("a pool capability")
+                let owner = self.static_region();
+                let Term::Cap(_, _, id) = self.object(p, Some(owner)) else {
+                    unreachable!("an arena capability")
                 };
-                let holders = vec![None; handles.len()];
-                let pools = &mut self.block(*owner, *id)?.pools;
-                pools.insert(
-                    pool,
-                    Pool {
-                        slots: handles,
-                        holders,
-                    },
-                );
-                self.lambda.pools.insert(pool, *id);
-                option(Some(Term::Cap(p.clone(), Some(*owner), pool)))
+                // the pool's record, then its slot's record and elements
+                let block = Block {
+                    budget: 2 * SLOT_BYTES + count * width,
+                    offset: 0,
+                    requests: 0,
+                    buffers: BTreeMap::new(),
+                    pools: BTreeMap::new(),
+                };
+                self.lambda
+                    .arenas
+                    .insert(id, Self::arena(owner, Some(block)));
+                self.lambda.regions[owner].arenas.push(id);
+                self.make_pool(p, owner, id, (spec, count, 1), fill)?
+                    .ok_or_else(|| stuck("a checked static area did not fit"))?
             }
             (RegionOp::PoolFree, [Term::Cap(_, Some(owner), id)]) => {
                 let pool = self.pool(*owner, *id)?;
@@ -122,6 +117,73 @@ impl Machine<'_> {
             }
             (op, args) => return Err(stuck(format!("{op:?} of {args:?}"))),
         }))
+    }
+
+    /// Reserves a pool of `slots` slots of `count` elements in the arena
+    /// `id` of `owner`, every element `fill`, or nothing when it does not fit.
+    fn make_pool(
+        &mut self,
+        p: &Path,
+        owner: usize,
+        id: usize,
+        (spec, count, slots): (i64, i64, i64),
+        fill: &Term,
+    ) -> Result<Option<Term>, super::Outcome> {
+        let (align, code) = (spec / 8, spec % 8);
+        let width = usize::try_from(code).ok().and_then(|c| WIDTHS.get(c));
+        let valid = width.filter(|&&w| align >= w && align.count_ones() == 1);
+        let (Some(&width), true) = (valid, count >= 0 && slots >= 1) else {
+            return Ok(None);
+        };
+        let block = self.block(owner, id)?;
+        let (mut at, mut cost) = (block.offset, SLOT_BYTES);
+        for _ in 0..slots {
+            let step = (align - at % align) % align + count * width;
+            at += step;
+            cost += step + SLOT_BYTES;
+        }
+        if cost > block.remaining() {
+            return Ok(None);
+        }
+        block.requests += 1;
+        let mut handles = Vec::new();
+        for _ in 0..slots {
+            let slot = self.reserve_buffer(p, owner, id, (spec, count), fill)?;
+            handles.push(slot.ok_or_else(|| stuck("a checked pool slot did not fit"))?);
+        }
+        let Term::Cap(_, _, pool) = self.object(p, Some(owner)) else {
+            unreachable!("a pool capability")
+        };
+        let holders = vec![None; handles.len()];
+        let pools = &mut self.block(owner, id)?.pools;
+        pools.insert(
+            pool,
+            Pool {
+                slots: handles,
+                holders,
+            },
+        );
+        self.lambda.pools.insert(pool, id);
+        Ok(Some(Term::Cap(p.clone(), Some(owner), pool)))
+    }
+
+    /// The region every static area's block belongs to: opened once, at the
+    /// first area, and never closed.
+    fn static_region(&mut self) -> usize {
+        if let Some(pi) = self.lambda.static_region {
+            return pi;
+        }
+        let pi = self.lambda.regions.len();
+        self.lambda.regions.push(Region {
+            live: true,
+            parent: None,
+            finalizers: Vec::new(),
+            children: Vec::new(),
+            arenas: Vec::new(),
+            pools: Vec::new(),
+        });
+        self.lambda.static_region = Some(pi);
+        pi
     }
 
     /// Returns every slot region `pi` still holds. A pool whose arena closed

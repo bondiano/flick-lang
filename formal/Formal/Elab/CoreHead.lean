@@ -26,6 +26,15 @@ theorem live_rel {Λ Λ₂ : List Rgn} (h : All2 (RgR B) Λ Λ₂) {p : Nat} {g 
   obtain ⟨g₂, hg₂, r⟩ := h.getElem? hg
   exact ⟨g₂, hg₂, r.1 ▸ hl, r⟩
 
+/-- A term related to a spine of fields is one. -/
+theorem Cg.dspine {a b : Flick.Tm} (h : Cg B true a b) (hs : a.DSpine) : b.DSpine := by
+  generalize hx : true = x at h
+  induction h with
+  | rnil => trivial
+  | rcons _ _ _ ihr => exact ihr hs hx
+  | base => cases hx
+  | _ => simp [Flick.Tm.DSpine] at hs
+
 /-- **A runtime head step of related terms.** -/
 theorem rhead_sim (hV : BNoVal B) (hR : BNoRaise B) (hA : BNoAlts B) (hC : BClosed B) (hP : BPlain B)
     (hL : BNoCell B) {Λ Λ' Λ₂ : List Rgn} {μ μ' μ₂ : List Flick.Tm} {r r' r₂ : Flick.Tm}
@@ -148,6 +157,39 @@ theorem rhead_sim (hV : BNoVal B) (hR : BNoRaise B) (hA : BNoAlts B) (hC : BClos
       cases h₁ with
       | const =>
         exact .inr ⟨_, _, _, .scopeRun (Cg.value hV hv h₂).1, .scope (.app (h₂.rename hC _) .var), hΛ, hμ⟩
+      | base hb => exact (nb hb .const).elim
+  | useLease hv hf =>
+    cases h with
+    | base hb => exact .inl hb
+    | app h₁ h₂ =>
+      cases h₁ with
+      | app h₃ h₄ =>
+        cases h₃ with
+        | const =>
+          exact .inr ⟨_, _, _, .useLease (Cg.value hV hv h₄).1 (Cg.value hV hf h₂).1,
+            .scope (.app (h₂.rename hC _) (.app .const (.rcons .var (.rcons (h₄.rename hC _) .rnil)))),
+            hΛ, hμ⟩
+        | base hb => exact (nb hb .const).elim
+      | base hb => exact (nb hb (.constApp rfl hv)).elim
+  | leaseGet hw hs ho hx hg hl =>
+    cases h with
+    | base hb => exact .inl hb
+    | app h₁ h₂ =>
+      cases h₁ with
+      | const =>
+        cases h₂ with
+        | app h₃ h₄ =>
+          cases h₃ with
+          | const =>
+            obtain ⟨hw₂, -, hy⟩ := Cg.value hV hw h₄
+            obtain ⟨o₂, ho₂, hor⟩ := ((hy true).field _).some_left ho
+            obtain ⟨x₂, hx₂, hxr⟩ := ((hy true).field _).some_left hx
+            obtain ⟨g₂, hg₂, hl₂, -⟩ := live_rel hΛ hg hl
+            cases hor with
+            | own =>
+              exact .inr ⟨_, _, _, .leaseGet hw₂ ((hy true).dspine hs) ho₂ hx₂ hg₂ hl₂, hxr.lower, hΛ, hμ⟩
+          | base hb => exact (nb hb .const).elim
+        | base hb => exact (nb hb (.constApp rfl hw)).elim
       | base hb => exact (nb hb .const).elim
   | await =>
     cases h with

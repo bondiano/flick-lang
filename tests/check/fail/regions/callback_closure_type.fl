@@ -1,0 +1,24 @@
+// A callback with its own capture row may be checked before the argument
+// that fixes its parameter. A closure it returns over that parameter still
+// has the argument's type, so a `String` is not taken for an `Int`, and a
+// region in that type does not leave its `scope`.
+module App.CallbackClosureType exposing (..)
+
+import Arena
+
+confused : Option (Unit -> Int)
+let confused = Option.map (fun x -> fun () -> x) (Some "text")
+//             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Option (Unit -> Int)`, found `Option (Unit -> String)`: `String` is not `Int`
+
+nested : Option (Unit -> Unit -> Int)
+let nested = Option.map (fun x -> fun () -> fun () -> x) (Some "text")
+//           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Option (Unit -> Unit -> Int)`, found `Option (Unit -> Unit -> String)`
+
+escaped : Unit ->{Alloc} Unit
+let escaped () =
+  let _ = scope s {
+    let v = Arena.alloc (Arena.make ()) "slot"
+    Option.map (fun x -> fun () -> x) (Some v)
+  }
+  ()
+//~ FLICK-G002 @20:5-21:47 the value of this `scope` has type `Option (Unit -> Value s String)`: region `s` ends with its `scope`, so the value cannot leave it

@@ -174,6 +174,9 @@ inductive RHead : List Rgn → List Tm → Tm → List Rgn → List Tm → Tm �
   /-- `Scope.run f` is a `scope` whose body gives `f` the owner. -/
   | scopeRun : Value f → RHead Λ μ (.app (.const .scopeRun) f) Λ μ
       (.scope (.app (f.rename (· + 1)) (.var 0)))
+  /-- `useLease v f` is a `scope` whose body gives `f` a lease of `v` for the scope's region. -/
+  | useLease : Value v → Value f → RHead Λ μ (.app (.app (.const .useLease) v) f) Λ μ
+      (.scope (.app (f.rename (· + 1)) (Tm.lease (.var 0) (v.rename (· + 1)))))
   | scope : RHead Λ μ (.scope e) (Λ ++ [Rgn.new]) μ
       (.inside Λ.length (e.subst (inst [.own Λ.length])))
   | open_ : Λ[p]? = some g → g.live = true →
@@ -181,6 +184,10 @@ inductive RHead : List Rgn → List Tm → Tm → List Rgn → List Tm → Tm �
         (setRgn Λ p ⟨g.live, g.kids, g.fins ++ [.app (.const .op) (.cap p)]⟩) μ (.cap p)
   | op : Λ[p]? = some g → g.live = true →
       RHead Λ μ (.app (.const .op) (.cap p)) Λ μ (.lit .unit)
+  /-- A lease gives its value while its region is live: the fields `own` and `val` of the
+  record `leaseOf` holds, a spine of fields. -/
+  | leaseGet : Value w → w.DSpine → w.field "own" = some (.own p) → w.field "val" = some v →
+      Λ[p]? = some g → g.live = true → RHead Λ μ (.app (.const .leaseGet) (.app (.const .leaseOf) w)) Λ μ v
   | finRun {fs : List Tm} : Λ[p]? = some g → g.live = true → Final w → (∀ k ∈ g.kids, Final k) →
       g.fins = fs ++ [f] →
       RHead Λ μ (.inside p w) (setRgn Λ p ⟨g.live, g.kids ++ [f], fs⟩) μ (.inside p w)

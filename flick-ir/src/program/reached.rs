@@ -54,7 +54,7 @@ impl ProgramView<'_> {
     }
 }
 
-fn reached_with_flags<'a>(
+pub(super) fn reached_with_flags<'a>(
     modules: &[&Module],
     builtin: &[bool],
     roots: impl IntoIterator<Item = &'a str>,
