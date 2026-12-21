@@ -1,0 +1,46 @@
+// A pure `Codec.transform` or `Codec.check` gives a codec that decodes at
+// once, written straight as an argument, bound with its type, or bound
+// without one: an unannotated value keeps the rows of the call for its uses
+// to decide, so `Codec.decode_result` takes it as a `PureCodec`.
+module App.Main exposing (main)
+
+import Codec
+import Json
+import Host
+import Platform
+
+issues : SchemaError -> String
+let issues (SchemaError found) =
+  let first : List SchemaIssue = found
+  "err " ++ String.join "; " (List.map (_1.path ++ ": " ++ _1.message) first)
+
+dec : String -> PureCodec Json Float -> String
+let dec text c =
+  match Json.parse text with
+  | Ok u ->
+    match Codec.decode_result c u with
+    | Ok v -> "ok " ++ show v
+    | Err e -> issues e
+  | Err e -> issues e
+
+wire : Result SchemaError Json -> String
+let wire result =
+  match result with
+  | Ok json -> Json.stringify json
+  | Err e -> issues e
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line ("argument: " ++ dec "2" (Codec.transform (* 2) (/ 2) Float.json_finite))
+  let annotated : PureCodec Json Float = Codec.transform (* 3) (/ 3) Float.json_finite
+  Platform.stdout_line
+    ("annotated: " ++ dec "2" annotated ++ " -> " ++ wire (Codec.encode_result annotated 9))
+  let doubled = Codec.transform (* 2) (/ 2) Float.json_finite
+  Platform.stdout_line
+    ("unannotated: " ++ dec "2" doubled ++ " -> " ++ wire (Codec.encode_result doubled 4))
+  let piped = Float.json_finite |> Codec.transform (+ 1) (_ - 1)
+  Platform.stdout_line ("piped: " ++ dec "2" piped)
+  let positive = Codec.check (> 0) "a positive number" Float.json_finite
+  Platform.stdout_line ("check: " ++ dec "1" positive ++ " | " ++ dec "-1" positive)
+  let both = Codec.check (< 10) "below ten" doubled
+  Platform.stdout_line ("chained: " ++ dec "4" both ++ " | " ++ dec "6" both)

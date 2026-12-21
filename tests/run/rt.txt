@@ -262,6 +262,7 @@ stdlib/effect/chunk
 stdlib/effect/clock
 stdlib/effect/clock_random
 stdlib/effect/codec
+stdlib/effect/codec_local_rows
 stdlib/effect/combine
 stdlib/effect/config
 stdlib/effect/console
