@@ -11,9 +11,11 @@ module PeerIO exposing (
   publish,
   clear_transcript,
   take_updates,
+  share_watches,
+  host_watches,
 )
 
-import State exposing (Cell, PeerStatus)
+import State exposing (Cell, PeerStatus, Watch)
 
 type alias WireCell = {
   id : Int
@@ -67,4 +69,15 @@ foreign clear_transcript from "./peer-session.ts" "peerReset"
 
 take_updates : Unit ->{IO} { replace : Bool; cells : List WireCell }
 foreign take_updates from "./peer-session.ts" "peerTakeUpdates"
+  arity 0
+
+/// Records the session's watches at its accepted revision; when they
+/// changed, every guest gets the whole list under the next sequence number.
+share_watches : Int -> List Watch ->{IO} Unit
+foreign share_watches from "./peer-session.ts" "peerShareWatches"
+  arity 2
+
+/// The host's watches and accepted revision as this guest last received them.
+host_watches : Unit ->{IO} { revision : Int; watches : List Watch }
+foreign host_watches from "./peer-session.ts" "peerHostWatches"
   arity 0

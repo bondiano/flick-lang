@@ -893,6 +893,15 @@ newer one never replaces its result. `:watches` lists the watches, and
 session again: the pane keeps its text, but nothing is accepted until the next
 save, and the watches are gone.
 
+In a [shared session](#classroom) the watches belong to the host's session. A
+guest's **Source** shows the host's watches and accepted revision, read-only,
+and has no editor. `:watch`, `:unwatch` and `:watches` typed by a guest run on
+the host in turn with the other phrases. The host calculates each watch once
+and, after every change, sends each guest the whole list under a growing
+sequence number, as the terminal's `watch/changed` notification does; a guest
+that joins late or reconnects receives the list when it joins. Leaving restores
+the guest's own pane and watches.
+
 #### Browser images, reload persistence, and share links
 
 - **Named VM images in IndexedDB (`:image save <name>`, `:image load <name>`, `:image list`)**:

@@ -314,14 +314,17 @@ let enter_editor m draft history = {
   in_flight = ""
   status_note = ""
   peer_cells = []
+  peer_watches = []
+  peer_watch_revision = 0
 }
 
-switch_peer_editor : Atom.Writable Model -> Model -> PeerStatus ->{IO, Atom.Write} Unit
+switch_peer_editor : Atom.Writable Model -> Model -> PeerStatus ->{IO, Atom.Write, Async} Unit
 let switch_peer_editor model old peer =
   if peer.role == "guest" && old.peer.role != "guest" then
     let draft = if old.editor_open then editor_text () else old.pending
     unmount_cell_editor ()
     use_guest_editor true ""
+    Watches.park_source model
     update model (fun m -> {
       ...(enter_editor m "" [])
       peer_local_draft = draft
@@ -332,11 +335,14 @@ let switch_peer_editor model old peer =
     use_guest_editor false old.peer_local_draft
     update model (fun m -> {
       ...(enter_editor m m.peer_local_draft m.peer_local_history)
+      // the pane's own editor comes back only once the model no longer says guest
+      peer
       peer_local_draft = ""
       peer_local_history = []
     })
+    if (Atom.current model).source_open then Watches.open_source model
 
-sync_peer : Atom.Writable Model ->{IO, Atom.Write} Unit
+sync_peer : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
 let sync_peer model =
   let old = Atom.current model
   let peer = PeerIO.peer_status ()
@@ -354,12 +360,15 @@ let sync_peer model =
   let deltas = PeerIO.take_updates ()
   if peer.role == "guest" then
     let pending = PeerIO.pending_input ()
+    let hosted = PeerIO.host_watches ()
     update model (fun m -> {
       ...m
       running = pending != ""
       in_flight = pending
       peer_cells =
         (if deltas.replace then [] else m.peer_cells) ++ List.map received_cell deltas.cells
+      peer_watches = hosted.watches
+      peer_watch_revision = hosted.revision
     })
     if not (List.is_empty deltas.cells) then scroll_transcript ()
 
@@ -1492,6 +1501,7 @@ let reset_session model =
       next_watch = 1
     })
     PeerIO.clear_transcript ()
+    PeerIO.share_watches 0 []
   with
   | JsError e -> update model ({ ..._; running = false; status_note = e.message })
   ignore (focus_editor ())

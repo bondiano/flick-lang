@@ -299,6 +299,9 @@ type alias Model = {
   peer_cells : List Cell
   peer_local_draft : String
   peer_local_history : List String
+  /// A guest's view of the host's watches and the revision they were calculated over.
+  peer_watches : List Watch
+  peer_watch_revision : Int
   next_id : Int
   pending : String
   revision : Int
@@ -422,6 +425,8 @@ let initial_model config = {
   peer_cells = []
   peer_local_draft = ""
   peer_local_history = []
+  peer_watches = []
+  peer_watch_revision = 0
   next_id = 1
   pending = ""
   revision = 0

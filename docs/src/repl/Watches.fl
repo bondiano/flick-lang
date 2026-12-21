@@ -1,5 +1,6 @@
 module Watches exposing (
   open_source,
+  park_source,
   restore_pane,
   pane_text,
   close_source,
@@ -20,6 +21,7 @@ import Bridge exposing (
   run_watches,
 )
 import JsError exposing (JsError(..))
+import PeerIO
 import State exposing (
   Locale,
   Model,
@@ -36,16 +38,25 @@ import Int
 import List
 import String
 
-/// Opens the source pane and mounts its editor with the text it last had.
+/// Opens the source pane and mounts its editor with the text it last had;
+/// a guest's pane shows the host's watches and has no editor.
 open_source : Atom.Writable Model ->{Atom.Write, Async} Unit
 let open_source model =
   Atom.update model ({ ..._; source_open = true })
   let m = Atom.current model
   let label = tr m.locale "Source module Scratch" "Исходный модуль Scratch"
-  ignore (
-    try mount_source_editor m.source_text label with
-    | JsError _ -> false
-  )
+  if m.peer.role != "guest" then
+    ignore (
+      try mount_source_editor m.source_text label with
+      | JsError _ -> false
+    )
+
+/// Unmounts the pane's editor, keeping its text, while a host owns the session.
+park_source : Atom.Writable Model ->{IO, Atom.Write} Unit
+let park_source model =
+  let text = source_editor_text ()
+  unmount_source_editor ()
+  Atom.update model ({ ..._1; source_text = if text == "" then _1.source_text else text })
 
 /// The pane's text as a link or the autosave keeps it: empty while it is the template.
 pane_text : Model ->{IO} String
@@ -56,7 +67,7 @@ let pane_text m =
 
 /// Fills the pane and the watch list from a link or the autosave without
 /// saving or calculating anything: that waits for the user's Save.
-restore_pane : Atom.Writable Model -> String -> List String ->{Atom.Write, Async} Unit
+restore_pane : Atom.Writable Model -> String -> List String ->{IO, Atom.Write, Async} Unit
 let restore_pane model source exprs =
   let blank =
     ({
@@ -72,16 +83,14 @@ let restore_pane model source exprs =
   let watches = List.map_indexed (fun i expr -> blank expr (i + 1)) exprs
   let text = if source == "" then source_template else source
   Atom.update model ({ ..._; source_text = text; watches; next_watch = List.length exprs + 1 })
+  share model
   if source != "" || not (List.is_empty exprs) then open_source model
 
 /// Closes the source pane, keeping its text for the next time it opens.
 close_source : Atom.Writable Model ->{IO, Atom.Write} Unit
 let close_source model =
-  let text = source_editor_text ()
-  unmount_source_editor ()
-  Atom.update
-    model
-    ({ ..._1; source_open = false; source_text = if text == "" then _1.source_text else text })
+  park_source model
+  Atom.update model ({ ..._; source_open = false })
 
 /// Saves the pane's module. A save that checks is the next accepted
 /// revision and every watch is calculated again at it. One that does not,
@@ -119,7 +128,7 @@ let reload_pane model =
     accept_save model saved
     if saved.ok then Some (reload_report locale saved) else None
 
-accept_save : Atom.Writable Model -> SourceSave ->{Atom.Write, Async} Unit
+accept_save : Atom.Writable Model -> SourceSave ->{IO, Atom.Write, Async} Unit
 let accept_save model saved =
   Atom.update model (fun m -> {
     ...m
@@ -138,6 +147,7 @@ let accept_save model saved =
     refresh_watches model
   else
     Atom.update model ({ ..._1; watches = keep_watches reason _1.watches })
+  share model
 
 save_note : Locale -> SourceSave -> String
 let save_note locale saved =
@@ -174,7 +184,7 @@ let reload_report locale saved =
   String.join "\n" ([head] ++ lost ++ failed)
 
 /// Calculates every watch at the accepted revision.
-refresh_watches : Atom.Writable Model ->{Atom.Write, Async} Unit
+refresh_watches : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
 let refresh_watches model =
   let watches = (Atom.current model).watches
   if List.is_empty watches then
@@ -184,7 +194,7 @@ let refresh_watches model =
 
 /// Calculates the watches `ids` with expressions `exprs` and shows what
 /// came back, unless a watch already shows a later calculation.
-calculate : Atom.Writable Model -> List Int -> List String ->{Atom.Write, Async} Unit
+calculate : Atom.Writable Model -> List Int -> List String ->{IO, Atom.Write, Async} Unit
 let calculate model ids exprs =
   let runs =
     try Ok (run_watches exprs) with
@@ -194,10 +204,11 @@ let calculate model ids exprs =
   | Err message ->
     let failed w = if List.contains w.id ids then ({ ...w; status = "failed"; message }) else w
     Atom.update model ({ ..._1; watches = List.map failed _1.watches })
+  share model
 
 /// Calculates `expr` at the accepted revision and pins it, giving its
 /// line; an expression the watch rules refuse is not pinned.
-add_watch : Atom.Writable Model -> String ->{Atom.Write, Async} Result String String
+add_watch : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Result String String
 let add_watch model expr =
   let runs =
     try Ok (run_watches [expr]) with
@@ -225,16 +236,25 @@ let add_watch model expr =
         watches = apply_watch_runs [id] runs (m.watches ++ pinned)
         next_watch = id + 1
       })
+      share model
       match List.find (_.id == id) (Atom.current model).watches with
       | Some w -> Ok (watch_line w)
       | None -> Ok ""
 
 /// Unpins the watch `id`; whether there was one.
-remove_watch : Atom.Writable Model -> Int ->{Atom.Write} Bool
+remove_watch : Atom.Writable Model -> Int ->{IO, Atom.Write} Bool
 let remove_watch model id =
   let had = List.any (_.id == id) (Atom.current model).watches
   Atom.update model ({ ..._1; watches = List.filter (_.id != id) _1.watches })
+  share model
   had
+
+/// Hands the watches and the accepted revision to the guests of a shared
+/// session; nothing is sent when they did not change.
+share : Atom.Writable Model ->{IO, Atom.Write} Unit
+let share model =
+  let m = Atom.current model
+  PeerIO.share_watches m.source_revision m.watches
 
 /// `#1 expr = value : Type (rev 2)`, with `rev 3 failed` and its message
 /// or `kept: save rejected` after it, as the terminal REPL shows a watch.

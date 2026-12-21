@@ -42,7 +42,7 @@ let source_toggle model m =
       { ...Ui.host; id = Some "fr-source-toggle"; class_name = Some "fr-btn" }
       (Ui.button
         {
-          disabled = m.loading || m.peer.role != "local"
+          disabled = m.loading
           on_click =
             Ui.Event.latest (fun _ -> task {
               if (Atom.current model).source_open then close_source model else open_source model
@@ -51,13 +51,16 @@ let source_toggle model m =
         [Icons.edit, Ui.text (tr m.locale "Source" "Исходник")]))
 
 /// The pane holding the module `Scratch`: its editor, the accepted
-/// revision, what the last save found and every watch over it.
+/// revision, what the last save found and every watch over it. A guest's
+/// pane shows the host's watches instead.
 source_pane : Atom.Writable Model -> Model -> Ui
 let source_pane model m =
   if not m.source_open then
     Ui.with_host
       { ...Ui.host; id = Some "fr-source-pane"; aria_hidden = Some true }
       (Ui.div { class_name = "fr-hidden" } [])
+  else if m.peer.role == "guest" then
+    guest_pane m
   else
     ui {
       Ui.with_host
@@ -101,6 +104,42 @@ let source_pane model m =
               { ...Ui.host; id = Some "fr-watch-list"; aria_live = Some Ui.Polite }
               Ui.div { class_name = "fr-watch-items" } (List.map watch_item m.watches)
     }
+
+/// The host's watches as the guest last received them, read-only: a
+/// guest's `:watch` and `:unwatch` run in the host's session like any phrase.
+guest_pane : Model -> Ui
+let guest_pane m =
+  let revision =
+    if m.peer_watch_revision == 0 then
+      tr m.locale "the host has not saved its source yet" "хозяин ещё не сохранил исходник"
+    else
+      tr m.locale "host's rev " "rev хозяина " ++ Int.to_string m.peer_watch_revision
+  ui {
+    Ui.with_host
+      {
+        ...Ui.host
+        id = Some "fr-source-pane"
+        role = Some "region"
+        aria_label = Some (tr m.locale "Host's watches" "Наблюдения хозяина")
+      }
+      div { class_name = "fr-source-pane" }
+        div { class_name = "fr-source-heading" }
+          Ui.with_host
+            { ...Ui.host; id = Some "fr-source-revision"; role = Some "status" }
+            span { class_name = "fr-source-revision" } (text revision)
+        paragraph
+          text
+            (tr
+              m.locale
+              "The host's watches over its module Scratch; `:watch` and `:unwatch` run in the host's session."
+              "Наблюдения хозяина над его модулем Scratch; `:watch` и `:unwatch` выполняются в сессии хозяина.")
+        if List.is_empty m.peer_watches then
+          empty
+        else
+          Ui.with_host
+            { ...Ui.host; id = Some "fr-watch-list"; aria_live = Some Ui.Polite }
+            Ui.div { class_name = "fr-watch-items" } (List.map watch_item m.peer_watches)
+  }
 
 /// What a refused save would break and the full reload that saves it anyway.
 incompatible_report : Atom.Writable Model -> Model -> Ui

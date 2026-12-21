@@ -24,6 +24,28 @@ function withoutWebRTC(context: BrowserContext) {
   return context.addInitScript(() => Object.defineProperty(window, "RTCPeerConnection", { value: undefined }));
 }
 
+// Counts the watch calculations a tab asks its VM worker for.
+function countWatchRuns(context: BrowserContext) {
+  return context.addInitScript(() => {
+    const scope = window as unknown as { watchRuns: number };
+    scope.watchRuns = 0;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: unknown[]) {
+      if ((message as { action?: unknown } | null)?.action === "run_watches") scope.watchRuns++;
+      return Reflect.apply(post, this, [message, ...rest]);
+    } as typeof post;
+  });
+}
+
+const watchRuns = (page: Page) => page.evaluate(() => (window as unknown as { watchRuns: number }).watchRuns);
+
+async function saveSource(page: Page, body: string) {
+  await page.locator("#fr-source-cm .cm-content").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(`module Scratch exposing (..)\n\n${body}\n`);
+  await page.locator("#fr-source-save-btn").click();
+}
+
 function cell(page: Page, source: string) {
   return page.locator(".fr-cell").filter({ has: page.getByText(source, { exact: true }) });
 }
@@ -231,5 +253,91 @@ test("a class of twelve shares one host VM by invitation even when WebRTC is una
     await expect(guests[0].locator("#fr-peer-panel").getByRole("alert")).toContainText(/closed/i);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
+  }
+});
+
+test("guests see the host's watches, calculated once on the host, through late join, removal, reconnect and leaving", async ({
+  page: host,
+  browser,
+  classroomURL,
+}) => {
+  const guestContext = await browser.newContext();
+  try {
+    await Promise.all([host.context(), guestContext].flatMap(c => [withoutWebRTC(c), countWatchRuns(c)]));
+    const guest = await guestContext.newPage();
+    await Promise.all([host.goto(classroomURL), guest.goto(classroomURL)]);
+    const watches = (page: Page) => page.locator("#fr-watch-list .fr-watch");
+
+    // the guest's own pane and watch, which must come back after it leaves
+    await guest.locator("#fr-source-toggle").click();
+    await saveSource(guest, "own : Int\nlet own = 7");
+    await expect(guest.locator("#fr-source-revision")).toContainText("rev 1", { timeout: 30_000 });
+    await submit(guest, ":watch Scratch.own");
+    await expect(watches(guest)).toHaveText(["#1 Scratch.own = 7 : Int (rev 1)"], { timeout: 30_000 });
+    const guestRuns = await watchRuns(guest);
+
+    await host.locator("#fr-source-toggle").click();
+    await saveSource(host, "price : Int -> Int\nlet price n = n * 2");
+    await expect(host.locator("#fr-source-revision")).toContainText("rev 1", { timeout: 30_000 });
+    await submit(host, ":watch Scratch.price 2");
+    await expect(watches(host)).toHaveText(["#1 Scratch.price 2 = 4 : Int (rev 1)"], { timeout: 30_000 });
+
+    await host.locator("#fr-peer-toggle").click();
+    await host.locator("#fr-room-create").click();
+    const invite = await host.locator("#fr-room-link").inputValue();
+    const join = async () => {
+      await guest.evaluate(href => { location.href = href; }, invite);
+      await guest.locator("#fr-room-join").click();
+      await expect(guest.locator("#fr-peer-status")).toHaveAttribute("data-phase", "idle", { timeout: 30_000 });
+      await expect(guest.locator("#fr-peer-status")).toHaveAttribute("data-role", "guest");
+    };
+    const shared = async (lines: string[]) => {
+      await expect(watches(host)).toHaveText(lines, { timeout: 30_000 });
+      await expect(watches(guest)).toHaveText(lines, { timeout: 30_000 });
+    };
+
+    // a late join gets the watches in the seed
+    await join();
+    await expect(guest.locator("#fr-source-cm")).toHaveCount(0);
+    await expect(guest.locator("#fr-source-revision")).toHaveText("host's rev 1");
+    await shared(["#1 Scratch.price 2 = 4 : Int (rev 1)"]);
+
+    // a guest's :watch runs on the host; a host save recalculates there once
+    await submit(guest, ":watch Scratch.price 5");
+    await shared(["#1 Scratch.price 2 = 4 : Int (rev 1)", "#2 Scratch.price 5 = 10 : Int (rev 1)"]);
+    await saveSource(host, "price : Int -> Int\nlet price n = n * 3");
+    await shared(["#1 Scratch.price 2 = 6 : Int (rev 2)", "#2 Scratch.price 5 = 15 : Int (rev 2)"]);
+    await expect(guest.locator("#fr-source-revision")).toHaveText("host's rev 2");
+    await saveSource(host, 'price : Int -> Int\nlet price n = n ++ ""');
+    await shared([
+      "#1 Scratch.price 2 = 6 : Int (rev 2; kept: save rejected)",
+      "#2 Scratch.price 5 = 15 : Int (rev 2; kept: save rejected)",
+    ]);
+
+    // any peer removes a watch of the session
+    await submit(guest, ":unwatch 1");
+    await shared(["#2 Scratch.price 5 = 15 : Int (rev 2; kept: save rejected)"]);
+
+    // a guest's :watches runs on the host and lists the session's watches, not the guest's own
+    await submit(guest, ":watches");
+    for (const page of [host, guest]) {
+      const listing = cell(page, ":watches");
+      await expect(listing).toContainText("#2 Scratch.price 5 = 15 : Int (rev 2; kept: save rejected)", { timeout: 30_000 });
+      await expect(listing).not.toContainText("Scratch.own");
+    }
+
+    // leaving brings back the guest's own pane; joining again reseeds it
+    await guest.locator("#fr-peer-leave").click();
+    await expect(guest.locator("#fr-peer-status")).toHaveAttribute("data-role", "local");
+    await expect(watches(guest)).toHaveText(["#1 Scratch.own = 7 : Int (rev 1)"]);
+    await expect(guest.locator("#fr-source-cm .cm-content")).toContainText("let own = 7");
+    await expect(watches(host)).toHaveText(["#2 Scratch.price 5 = 15 : Int (rev 2; kept: save rejected)"]);
+    await join();
+    await shared(["#2 Scratch.price 5 = 15 : Int (rev 2; kept: save rejected)"]);
+
+    expect(await watchRuns(host)).toBe(3);
+    expect(await watchRuns(guest)).toBe(guestRuns);
+  } finally {
+    await guestContext.close();
   }
 });

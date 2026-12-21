@@ -18,7 +18,7 @@ export interface WireCell {
   stderr: string;
 }
 
-const FIELD_LIMIT = 16_384;
+export const FIELD_LIMIT = 16_384;
 const SOURCE_BYTES = 64 * 1024;
 const HISTORY_LIMIT = 100;
 const HISTORY_BYTES = 512 * 1024;
@@ -29,7 +29,7 @@ export function isSharedSource(value: unknown): value is string {
     && value.trim().length > 0 && encoder.encode(value).length <= SOURCE_BYTES;
 }
 
-function excerpt(text: string): string {
+export function excerpt(text: string): string {
   return text.length <= FIELD_LIMIT ? text : text.slice(0, FIELD_LIMIT - 2) + "\n…";
 }
 

@@ -1,5 +1,6 @@
 import { PeerTransport } from "./peer-transport.ts";
 import { encodeCell, isSharedSource, isWireCell, recentCells, type LocalCell, type WireCell } from "./peer-cells.ts";
+import { decodeWatches, encodeWatches, isWatchSnapshot, NO_WATCHES, type LocalWatch, type WatchSnapshot } from "./peer-watches.ts";
 import { parseRoomInvite, PIPE_ORIGIN, roomInviteUrl, roomServerOrigin } from "./room-invite.ts";
 import type { RoomClient } from "./room-transport.ts";
 
@@ -51,6 +52,11 @@ let pendingSource = "";
 let replace = false;
 let updates: WireCell[] = [];
 let updateChars = 0;
+
+// The watches this tab shares as a host, and those a guest last received from its host.
+let shared: WatchSnapshot = NO_WATCHES;
+let sharedKey = "";
+let received: WatchSnapshot = NO_WATCHES;
 
 function role(): Role {
   if (host) return "guest";
@@ -118,6 +124,7 @@ function end(link: Link, reason: string): void {
     if (pendingSource && reason) reason += " The host did not acknowledge the pending command.";
     pendingSource = "";
     clearUpdates();
+    received = NO_WATCHES;
   } else if (guests.delete(link)) {
     inputs = inputs.filter(input => input.origin !== link);
     if (classroom) {
@@ -197,7 +204,7 @@ function receiveSubmit(link: Link, packet: Record<string, unknown>): boolean {
 function receiveHost(link: Link, packet: Record<string, unknown>, length: number): boolean {
   if (packet.type === "seed" && !link.seeded) {
     const cells = packet.cells;
-    if (!Array.isArray(cells) || cells.length > 100) return false;
+    if (!Array.isArray(cells) || cells.length > 100 || !isWatchSnapshot(packet.watches)) return false;
     let last = 0;
     for (const cell of cells) {
       if (!isWireCell(cell) || cell.id <= last) return false;
@@ -208,6 +215,7 @@ function receiveHost(link: Link, packet: Record<string, unknown>, length: number
     link.lastCell = last;
     updates = cells;
     updateChars = length;
+    received = packet.watches;
   } else if (!link.seeded) {
     return false;
   } else if (packet.type === "cell") {
@@ -219,6 +227,12 @@ function receiveHost(link: Link, packet: Record<string, unknown>, length: number
   } else if (packet.type === "reset") {
     clearUpdates();
     link.lastCell = 0;
+  } else if (packet.type === "watch/changed") {
+    const snapshot = { seq: packet.seq, revision: packet.revision, watches: packet.watches };
+    if (!isWatchSnapshot(snapshot)) return false;
+    // a snapshot no newer than the one shown changes nothing
+    if (snapshot.seq <= received.seq) return true;
+    received = snapshot;
   } else if (packet.type === "done") {
     if (!link.outstanding || packet.seq !== link.sequence) return false;
     if (packet.error !== undefined && (typeof packet.error !== "string" || packet.error.length > 256)) return false;
@@ -257,6 +271,7 @@ function connected(link: Link): void {
   } else {
     host = link;
     clearUpdates();
+    received = NO_WATCHES;
   }
   refresh();
 }
@@ -273,6 +288,7 @@ function closeClassroom(room: Classroom, reason: string): void {
     host = undefined;
     pendingSource = "";
     clearUpdates();
+    received = NO_WATCHES;
   }
   room.links.clear();
   phase = "idle";
@@ -438,7 +454,7 @@ export function peerNeedsSeed(): boolean {
 export function peerSeed(cells: readonly LocalCell[]): void {
   const snapshot = recentCells(cells);
   for (const link of guests) {
-    if (link.seeded || !send(link, { type: "seed", cells: snapshot })) continue;
+    if (link.seeded || !send(link, { type: "seed", cells: snapshot, watches: shared })) continue;
     link.seeded = true;
     link.lastCell = snapshot.at(-1)?.id ?? 0;
   }
@@ -467,4 +483,23 @@ export function peerTakeUpdates(): { replace: boolean; cells: WireCell[] } {
   replace = false;
   updateChars = 0;
   return result;
+}
+
+/**
+ * Records the watches of this tab's session at its accepted revision and,
+ * when they changed, sends the guests the whole list under the next `seq`,
+ * as the terminal REPL's `watch/changed` does.
+ */
+export function peerShareWatches(revision: number, watches: readonly LocalWatch[]): void {
+  const list = encodeWatches(watches);
+  const key = JSON.stringify([revision, list]);
+  if (key === sharedKey) return;
+  sharedKey = key;
+  shared = { seq: shared.seq + 1, revision, watches: list };
+  for (const link of guests) if (link.seeded) send(link, { type: "watch/changed", ...shared });
+}
+
+/** The host's watches as a guest last received them. */
+export function peerHostWatches(): { revision: number; watches: LocalWatch[] } {
+  return { revision: received.revision, watches: decodeWatches(received.watches) };
 }
