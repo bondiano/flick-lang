@@ -1,5 +1,6 @@
 // Only `^{}` rules out storage that only its owner may use: code that
-// captures it does not fit there and is not `Send`.
+// captures it does not fit there and is not `Send`, and neither does a
+// value of a function type with no qualifier, which admits such storage.
 module App.OwnerElementFail exposing (..)
 
 import Ref
@@ -32,8 +33,36 @@ let leaked_task cell = task { Ref.get cell }
 sent_literal : Ref Int -> Unit
 let sent_literal cell = need_send (fun () -> Ref.get cell)
 
-//~ FLICK-T120 @19:23-19:32 `Unit ->{State} Int` is not `Send`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
-//~ FLICK-T121 @22:25-22:35 `Unit ->{State} Int` is not `Share`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
-//~ FLICK-G001 @27:3-27:25 this function uses `cell`, which holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
-//~ FLICK-G001 @30:24-30:45 this task uses `cell`, which holds storage that only its owner may use, but the expected type `Eff {State} none Int` holds no captures
-//~ FLICK-T120 @33:25-33:34 `Unit ->{State; _} Int` is not `Send`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
+need_closed : (Unit ->{State} Int)^{} -> Unit
+let need_closed f = need_send f
+
+leaked_value : Unit ->{Alloc} Unit
+let leaked_value () = need_closed (counter ())
+
+type alias Job = { run : (Unit ->{State} Int)^{} }
+
+leaked_field : Unit ->{Alloc} Job
+let leaked_field () = { run = counter () }
+
+leaked_result : Unit ->{Alloc} (Unit ->{State} Int)^{}
+let leaked_result () = counter ()
+
+apply : (a -> b) -> a -> b
+let apply f x = f x
+
+leaked_through : Unit ->{Alloc} Unit
+let leaked_through () = apply need_closed (counter ())
+
+leaked_param : (Unit ->{State} Int) -> Unit
+let leaked_param f = need_closed f
+
+//~ FLICK-T120 @20:23-20:32 `Unit ->{State} Int` is not `Send`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
+//~ FLICK-T121 @23:25-23:35 `Unit ->{State} Int` is not `Share`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
+//~ FLICK-G001 @28:3-28:25 this function uses `cell`, which holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
+//~ FLICK-G001 @31:24-31:45 this task uses `cell`, which holds storage that only its owner may use, but the expected type `Eff {State} none Int` holds no captures
+//~ FLICK-T120 @34:25-34:34 `Unit ->{State; _} Int` is not `Send`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
+//~ FLICK-G001 @40:36-40:46 this value of a function type with no qualifier holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
+//~ FLICK-G001 @45:31-45:41 this value of a function type with no qualifier holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
+//~ FLICK-G001 @48:24-48:34 this value of a function type with no qualifier holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
+//~ FLICK-G001 @54:44-54:54 this value of a function type with no qualifier holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
+//~ FLICK-G001 @57:34-57:35 this value of a function type with no qualifier holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures

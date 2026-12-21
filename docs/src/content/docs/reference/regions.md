@@ -745,6 +745,10 @@ that storage too. So:
 
 - a closure that keeps a cell fits `Unit -> Int` or `(Unit -> Int)^{s}`, but
   not `(Unit -> Int)^{}` (`FLICK-G001`);
+- a value whose function type has no qualifier does not fit
+  `(Unit -> Int)^{}` either, whatever it captures: its type admits that
+  storage (`FLICK-G001`). Write `^{}` where its type is written, as in the
+  result of `add_to` below;
 - code is `Send` and `Share` only under `^{}`, or when it is written where
   the capability is asked and captures only values that have it. A function
   typed `^{s}` or `^c` is never `Send`, even when it captures nothing but a

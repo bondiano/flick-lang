@@ -12,6 +12,13 @@ use crate::types::local_storage::slot_parts;
 use crate::types::ty::{Norm, Row, Type};
 use crate::types::{Checker, Elem, Elided};
 
+/// What a value of a function type with no qualifier is to a hold: its type
+/// admits storage only its owner may use, which a written `^{}` rules out.
+pub(super) const BARE_FUNCTION: &str = "value of a function type with no qualifier";
+
+/// What to do about such a value where `^{}` is expected.
+pub(super) const BARE_FUNCTION_ADVICE: &str = "a function type with no qualifier may stand for code that captures storage only its owner may use: write `^{}` on the type this value comes from";
+
 impl Checker<'_> {
     /// Whether `bound` is a qualifier still being inferred: an unknown row,
     /// beside the storage only its owner may use that a written qualifier

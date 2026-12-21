@@ -4,6 +4,7 @@ use crate::types::Elided;
 use crate::types::{Atom, Elem};
 use std::mem;
 
+use super::owner::BARE_FUNCTION;
 use super::{Hold, Visible, capture_mismatch, owner_entry};
 use crate::diagnostics::codes;
 use crate::source::Span;
@@ -224,11 +225,28 @@ impl Checker<'_> {
         } else {
             Visible::Late(e.clone())
         };
+        // only what the source writes restricts: an elided row says nothing
+        let qualified = ce.is_some()
+            && !matches!(self.whnf(expected), Type::Captured { elided, .. } if elided.0);
         let bound = ce.unwrap_or_else(|| self.bare_bound(&e, actual));
         let written = !self.is_open_bound(&bound);
+        let mark = self.cx.regions.holds.len();
+        // a bare function type admits storage only its owner may use (E1):
+        // its value fits a written qualifier only if that one admits it too.
+        // Data shows such storage by its type, which no qualifier bounds.
+        if ca.is_none() && callable && qualified && written {
+            self.hold(Hold {
+                held: vec![(None, self.zonk(actual))],
+                visible: Visible::Owner,
+                bound: bound.clone(),
+                expected: Some(expected.clone()),
+                written,
+                what: BARE_FUNCTION,
+                span,
+            });
+        }
         // a function or a task, pure ones too, fits only where the reach of
         // the position covers what it holds (`LeLive.arrow` keeps `reach`)
-        let mark = self.cx.regions.holds.len();
         self.hold(Hold {
             held: vec![(
                 None,

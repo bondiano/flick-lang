@@ -1,6 +1,7 @@
 //! Reporting a hold whose bound lacks what it holds: `FLICK-G001` where the
 //! bound is written, `FLICK-G002` where it was inferred or a scope ends.
 
+use super::owner::{BARE_FUNCTION, BARE_FUNCTION_ADVICE};
 use super::solve::{OWNER_ADVICE, Summary};
 use super::{Hold, Visible, is_owner_atom};
 use crate::diagnostics::{Diagnostic, Edit, codes};
@@ -158,6 +159,8 @@ impl Checker<'_> {
         if reader {
             "build a list with `[for …]`, or iterate the sequence in the function that builds it"
                 .to_owned()
+        } else if is_owner_atom(atom) && hold.what == BARE_FUNCTION {
+            BARE_FUNCTION_ADVICE.to_owned()
         } else if is_owner_atom(atom) {
             OWNER_ADVICE.to_owned()
         } else if whole {

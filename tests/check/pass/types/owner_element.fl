@@ -66,3 +66,30 @@ let decode_later c s = do {
   u <- Json.parse s
   Codec.decode_result c u
 }
+
+need_closed : (Unit ->{State} Int)^{} -> Unit
+let need_closed f = need_send f
+
+// a top-level function and a closure that captures nothing fit `^{}`
+tick : Unit ->{State} Int
+let tick () = 1
+
+sent_global : Unit -> Unit
+let sent_global () = need_closed tick
+
+sent_closure : Unit -> Unit
+let sent_closure () = need_closed (fun () -> 1)
+
+// a value whose type says `^{}` keeps it through a generic helper
+apply : (a -> b) -> a -> b
+let apply f x = f x
+
+sent_through : (Unit ->{State} Int)^{} -> Unit
+let sent_through f = apply need_closed f
+
+// a written capture row admits what a bare function type admits
+within : forall (c : CaptureRow). (Unit ->{State} Int)^c -> (Unit ->{State} Int)^c
+let within f = f
+
+kept : (Unit ->{State} Int) -> (Unit ->{State} Int)
+let kept f = within f
