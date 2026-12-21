@@ -1592,6 +1592,7 @@ version = "0.4.0"
 dependencies = [
  "flick-core",
  "flick-scalar",
+ "flick-vm-heap",
  "num-bigint",
  "regex-automata",
  "serde",
@@ -1610,6 +1611,14 @@ dependencies = [
  "wasm-encoder 0.262.0",
  "wasmparser 0.262.0",
  "wasmtime",
+]
+
+[[package]]
+name = "flick-vm-heap"
+version = "0.4.0"
+dependencies = [
+ "rustix 1.1.6",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
