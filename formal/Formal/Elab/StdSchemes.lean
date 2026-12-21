@@ -5,7 +5,7 @@ import Formal.Elab.Syntax
 /-!
 # Elaboration: the schemes of `std`
 
-The checker's types of the exports of `Seq`, `Option`, `Result` and `List`
+The checker's types of the exports of `Seq`, `Option`, `Result`, `List`, `ScopedRef`, `Resource` and `ScopedCache`
 translated with `CRow` qualifiers (`docs/formal/elaboration.md`) in `flick-model/src/translate/lean.rs`.
 A `def` takes the numbers of the classes of its context and of the type constructors it
 names. A tuple is `tup` nested to the left, a closed record `rec_ℓ̄` of its fields.
@@ -999,4 +999,120 @@ def List.match_right (rec_onEmpty_onNonEmpty unit list : Nat) : Scheme :=
   ⟨2, [],
     .arr .P (.app (.app (.con rec_onEmpty_onNonEmpty) (.arr .P (.con unit) (.var 0) .cnil)) (.arr .P (.app (.con list) (.var 1)) (.arr .P (.var 1) (.var 0) .cnil) .cnil)) (.arr .P (.app (.con list) (.var 1)) (.var 0) .cnil) .cnil, .cnil, []⟩
 
+/-- `ScopedRef.make : forall s a c. (Unit -> a)^c ->{Scope s} ScopedRef s a` -/
+def ScopedRef.make (scope unit scopedref : Nat) : Scheme :=
+  ⟨3, [],
+    .arr (.R (.run (.cun (.var 2) .cnil) (.rnm scope (.app (.con scope) (.var 0)))) .cnil) (.arr .P (.con unit) (.var 1) (.var 2)) (.app (.app (.con scopedref) (.var 0)) (.var 1)) .cnil, .cnil, []⟩
+
+/-- `ScopedRef.use : forall s a r e b c. ScopedRef s a -> (forall t. a^{t} ->{r; e} b)^c ->{r; e} b` -/
+def ScopedRef.use (scopedref lease : Nat) : Scheme :=
+  ⟨6, [],
+    .arr .P (.app (.app (.con scopedref) (.var 0)) (.var 1)) (.arr (.R (.run (.cun (.cun (.var 0) (.var 5)) .cnil) (.var 2)) (.var 3)) (.all 1 (.arr (.R (.run (.cun (.var 0) .cnil) (.var 3)) (.var 4)) (.app (.app (.con lease) (.var 0)) (.var 2)) (.var 5) (.var 6))) (.var 4) .cnil) .cnil, .cnil, []⟩
+
+/-- `Resource.close : forall a t. Close a => Closing t -> a ->{Async, IO} Unit` -/
+def Resource.close (close closing async io unit : Nat) : Scheme :=
+  ⟨2, [⟨close, [.var 0]⟩],
+    .arr .P (.app (.con closing) (.var 1)) (.arr (.R (.run (.cun (.var 1) .cnil) (.run (.rnm async (.con async)) (.rnm io (.con io)))) .cnil) (.var 0) (.con unit) .cnil) .cnil, .cnil, []⟩
+
+/-- `Resource.close_exit : forall a t e b. Close a => Closing t -> Exit e b -> a ->{Async, IO} Unit` -/
+def Resource.close_exit (close closing exit async io unit : Nat) : Scheme :=
+  ⟨4, [⟨close, [.var 0]⟩],
+    .arr .P (.app (.con closing) (.var 1)) (.arr .P (.app (.app (.con exit) (.var 2)) (.var 3)) (.arr (.R (.run (.cun (.var 1) .cnil) (.run (.rnm async (.con async)) (.rnm io (.con io)))) .cnil) (.var 0) (.con unit) .cnil) .cnil) .cnil, .cnil, []⟩
+
+/-- `Resource.own : forall a s. Close a => a ->{Async, IO, Scope s} a^{s}` -/
+def Resource.own (close async io scope : Nat) : Scheme :=
+  ⟨2, [⟨close, [.var 0]⟩],
+    .arr (.R (.run (.run (.rnm async (.con async)) (.rnm io (.con io))) (.rnm scope (.app (.con scope) (.var 1)))) .cnil) (.var 0) (.var 0) .cnil, .cnil, [(.var 0, .cnil), (.var 0, .var 1)]⟩
+
+/-- `Resource.make : forall r c s e a. (Detached r, Outlives c s, Provided r s) => (Eff r e a)^c -> (forall e2 b. a -> (Exit e2 b ->{r} Unit)^c)^c ->{Scope s | r; e} a^{s}` -/
+def Resource.make (eff scope exit unit : Nat) : Scheme :=
+  ⟨7, [],
+    .arr .P (.app (.app (.con eff) (.var 1)) (.var 4)) (.arr (.R (.run (.cun (.cun (.cun (.var 1) (.var 5)) (.var 6)) .cnil) (.run (.rnm scope (.app (.con scope) (.var 2))) (.var 0))) (.var 3)) (.all 2 (.arr .P (.var 6) (.arr (.R (.var 2) .cnil) (.app (.app (.con exit) (.var 0)) (.var 1)) (.con unit) (.var 7)) (.var 8))) (.var 4) .cnil) .cnil, .cnil, [(.var 4, .var 2)]⟩
+
+/-- `Resource.acquire_release : forall r e a c s. (Outlives c s, Provided r s, Detached r) => (Eff r e a)^c -> (a ->{r} Unit)^c ->{Scope s | r; e} a^{s}` -/
+def Resource.acquire_release (eff scope unit : Nat) : Scheme :=
+  ⟨6, [],
+    .arr .P (.app (.app (.con eff) (.var 3)) (.var 2)) (.arr (.R (.run (.cun (.cun (.var 3) (.var 5)) .cnil) (.run (.rnm scope (.app (.con scope) (.var 4))) (.var 0))) (.var 1)) (.arr (.R (.var 0) .cnil) (.var 2) (.con unit) (.var 5)) (.var 2) .cnil) .cnil, .cnil, [(.var 2, .var 4)]⟩
+
+/-- `Resource.bracket : forall r e a c b. (Eff r e a)^c -> (a ->{r; e} b)^c -> (a ->{r; e} Unit)^c ->{r; e} b` -/
+def Resource.bracket (eff unit : Nat) : Scheme :=
+  ⟨7, [],
+    .arr .P (.app (.app (.con eff) (.var 3)) (.var 2)) (.arr .P (.arr (.R (.var 0) (.var 1)) (.var 2) (.var 4) (.var 5)) (.arr (.R (.run (.cun (.cun (.cun (.var 3) (.var 5)) (.var 6)) .cnil) (.var 0)) (.var 1)) (.arr (.R (.var 0) (.var 1)) (.var 2) (.con unit) (.var 6)) (.var 4) .cnil) .cnil) .cnil, .cnil, []⟩
+
+/-- `Resource.use : forall s e a r e2 b c. Resource s e a -> (forall t. a^{t} ->{r; e2} b)^c ->{State | r; e + e2} b` -/
+def Resource.use (resource state lease : Nat) : Scheme :=
+  ⟨7, [],
+    .arr .P (.app (.app (.app (.con resource) (.var 0)) (.var 1)) (.var 2)) (.arr (.R (.run (.cun (.cun (.var 0) (.var 6)) .cnil) (.run (.rnm state (.con state)) (.var 3))) (.run (.var 1) (.var 4))) (.all 1 (.arr (.R (.run (.cun (.var 0) .cnil) (.var 4)) (.var 5)) (.app (.app (.con lease) (.var 0)) (.var 3)) (.var 6) (.var 7))) (.var 5) .cnil) .cnil, .cnil, []⟩
+
+/-- `Resource.refresh : forall e s a. Resource s e a ->{Async, State; e} Unit` -/
+def Resource.refresh (async state resource unit : Nat) : Scheme :=
+  ⟨3, [],
+    .arr (.R (.run (.cun (.var 1) .cnil) (.run (.rnm async (.con async)) (.rnm state (.con state)))) (.var 0)) (.app (.app (.app (.con resource) (.var 1)) (.var 0)) (.var 2)) (.con unit) .cnil, .cnil, []⟩
+
+/-- `ScopedCache.use : forall k s e a r e2 b c. k -> ScopedCache s k e a -> (forall t. a^{t} ->{r; e2} b)^c ->{State | r; e + e2} b` -/
+def ScopedCache.use (scopedcache state lease : Nat) : Scheme :=
+  ⟨8, [],
+    .arr .P (.var 0) (.arr .P (.app (.app (.app (.app (.con scopedcache) (.var 1)) (.var 0)) (.var 2)) (.var 3)) (.arr (.R (.run (.cun (.cun (.var 1) (.var 7)) .cnil) (.run (.rnm state (.con state)) (.var 4))) (.run (.var 2) (.var 5))) (.all 1 (.arr (.R (.run (.cun (.var 0) .cnil) (.var 5)) (.var 6)) (.app (.app (.con lease) (.var 0)) (.var 4)) (.var 7) (.var 8))) (.var 6) .cnil) .cnil) .cnil, .cnil, []⟩
+
+/-- `ScopedCache.use_option : forall k s e a r e2 b c. k -> ScopedCache s k e a -> (forall t. (Option a)^{t} ->{r; e2} b)^c ->{State | r; e + e2} b` -/
+def ScopedCache.use_option (scopedcache state lease option : Nat) : Scheme :=
+  ⟨8, [],
+    .arr .P (.var 0) (.arr .P (.app (.app (.app (.app (.con scopedcache) (.var 1)) (.var 0)) (.var 2)) (.var 3)) (.arr (.R (.run (.cun (.cun (.var 1) (.var 7)) .cnil) (.run (.rnm state (.con state)) (.var 4))) (.run (.var 2) (.var 5))) (.all 1 (.arr (.R (.run (.cun (.var 0) .cnil) (.var 5)) (.var 6)) (.app (.app (.con lease) (.var 0)) (.app (.con option) (.var 4))) (.var 7) (.var 8))) (.var 6) .cnil) .cnil) .cnil, .cnil, []⟩
+
+/-- `ScopedCache.use_success : forall k s e a r e2 b c. k -> ScopedCache s k e a -> (forall t. (Option a)^{t} ->{r; e2} b)^c ->{State | r; e2} b` -/
+def ScopedCache.use_success (scopedcache state lease option : Nat) : Scheme :=
+  ⟨8, [],
+    .arr .P (.var 0) (.arr .P (.app (.app (.app (.app (.con scopedcache) (.var 1)) (.var 0)) (.var 2)) (.var 3)) (.arr (.R (.run (.cun (.cun (.var 1) (.var 7)) .cnil) (.run (.rnm state (.con state)) (.var 4))) (.var 5)) (.all 1 (.arr (.R (.run (.cun (.var 0) .cnil) (.var 5)) (.var 6)) (.app (.app (.con lease) (.var 0)) (.app (.con option) (.var 4))) (.var 7) (.var 8))) (.var 6) .cnil) .cnil) .cnil, .cnil, []⟩
+
+/-- `ScopedCache.set : forall k a s e. k -> a -> ScopedCache s k e a ->{State} Unit` -/
+def ScopedCache.set (state scopedcache unit : Nat) : Scheme :=
+  ⟨4, [],
+    .arr .P (.var 0) (.arr .P (.var 1) (.arr (.R (.run (.cun (.var 2) .cnil) (.rnm state (.con state))) .cnil) (.app (.app (.app (.app (.con scopedcache) (.var 2)) (.var 0)) (.var 3)) (.var 1)) (.con unit) .cnil) .cnil) .cnil, .cnil, []⟩
+
+/-- `ScopedCache.has : forall k s e a. k -> ScopedCache s k e a ->{State} Bool` -/
+def ScopedCache.has (state scopedcache bool : Nat) : Scheme :=
+  ⟨4, [],
+    .arr .P (.var 0) (.arr (.R (.run (.cun (.var 1) .cnil) (.rnm state (.con state))) .cnil) (.app (.app (.app (.app (.con scopedcache) (.var 1)) (.var 0)) (.var 2)) (.var 3)) (.con bool) .cnil) .cnil, .cnil, []⟩
+
+/-- `ScopedCache.invalidate : forall k s e a. k -> ScopedCache s k e a ->{State} Unit` -/
+def ScopedCache.invalidate (state scopedcache unit : Nat) : Scheme :=
+  ⟨4, [],
+    .arr .P (.var 0) (.arr (.R (.run (.cun (.var 1) .cnil) (.rnm state (.con state))) .cnil) (.app (.app (.app (.app (.con scopedcache) (.var 1)) (.var 0)) (.var 2)) (.var 3)) (.con unit) .cnil) .cnil, .cnil, []⟩
+
+/-- `ScopedCache.invalidate_when : forall k a c s e. k -> (a -> Bool)^c -> (ScopedCache s k e a ->{State} Bool)^c` -/
+def ScopedCache.invalidate_when (bool state scopedcache : Nat) : Scheme :=
+  ⟨5, [],
+    .arr .P (.var 0) (.arr .P (.arr .P (.var 1) (.con bool) (.var 2)) (.arr (.R (.run (.cun (.cun (.var 2) (.var 3)) .cnil) (.rnm state (.con state))) .cnil) (.app (.app (.app (.app (.con scopedcache) (.var 3)) (.var 0)) (.var 4)) (.var 1)) (.con bool) (.var 2)) .cnil) .cnil, .cnil, []⟩
+
+/-- `ScopedCache.refresh : forall k e s a. k -> ScopedCache s k e a ->{Async; e} Unit` -/
+def ScopedCache.refresh (async scopedcache unit : Nat) : Scheme :=
+  ⟨4, [],
+    .arr .P (.var 0) (.arr (.R (.run (.cun (.var 2) .cnil) (.rnm async (.con async))) (.var 1)) (.app (.app (.app (.app (.con scopedcache) (.var 2)) (.var 0)) (.var 1)) (.var 3)) (.con unit) .cnil) .cnil, .cnil, []⟩
+
+/-- `ScopedCache.invalidate_all : forall s k e a. ScopedCache s k e a ->{State} Unit` -/
+def ScopedCache.invalidate_all (state scopedcache unit : Nat) : Scheme :=
+  ⟨4, [],
+    .arr (.R (.run (.cun (.var 0) .cnil) (.rnm state (.con state))) .cnil) (.app (.app (.app (.app (.con scopedcache) (.var 0)) (.var 1)) (.var 2)) (.var 3)) (.con unit) .cnil, .cnil, []⟩
+
+/-- `ScopedCache.size : forall s k e a. ScopedCache s k e a ->{State} Int` -/
+def ScopedCache.size (state scopedcache int : Nat) : Scheme :=
+  ⟨4, [],
+    .arr (.R (.run (.cun (.var 0) .cnil) (.rnm state (.con state))) .cnil) (.app (.app (.app (.app (.con scopedcache) (.var 0)) (.var 1)) (.var 2)) (.var 3)) (.con int) .cnil, .cnil, []⟩
+
+/-- `ScopedCache.keys : forall s k e a. ScopedCache s k e a ->{State} List k` -/
+def ScopedCache.keys (state scopedcache list : Nat) : Scheme :=
+  ⟨4, [],
+    .arr (.R (.run (.cun (.var 0) .cnil) (.rnm state (.con state))) .cnil) (.app (.app (.app (.app (.con scopedcache) (.var 0)) (.var 1)) (.var 2)) (.var 3)) (.app (.con list) (.var 1)) .cnil, .cnil, []⟩
+
 end Flick.Elab.StdSchemes
+
+/-! ## Skipped
+
+`rank`: `∀` of a parameter with a constraint (`docs/formal/elaboration.md#a-polymorphic-parameter-has-no-constraint-in-the-model`).
+-/
+
+-- skip ScopedRef.from_acquire (rank): forall r s e a c. Provided r s => (forall t. Provided r t => Eff {Scope t | r} e a^{t})^c ->{Scope s | r; e} ScopedRef s a
+-- skip ScopedRef.set (rank): forall r s e a c. Provided r s => (forall t. Provided r t => Eff {Scope t | r} e a^{t})^c -> ScopedRef s a ->{r; e} Unit
+-- skip Resource.manual (rank): forall s r e a c. (Outlives c s, Provided r s, Detached r) => (forall t. Provided r t => Eff {Scope t | r} e a^{t})^c ->{Scope s | r} Resource s e a
+-- skip ScopedCache.make (rank): forall r s e k a. Provided r s => { capacity : Int; lookup : forall t. Provided r t => k ->{Scope t | r; e} a^{t}; timeToLive : Option Duration } ->{Scope s | r} ScopedCache s k e a
+-- skip ScopedCache.make_with (rank): forall r s e k a. Provided r s => { capacity : Int; lookup : forall t. Provided r t => k ->{Scope t | r; e} a^{t}; timeToLive : Option (Exit e a -> k -> Duration) } ->{Scope s | r} ScopedCache s k e a

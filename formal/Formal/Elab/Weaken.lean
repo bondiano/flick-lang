@@ -135,6 +135,7 @@ theorem Elab.rename {Γ Δ e τ φ e'} (h : Elab P Γ Δ e τ φ e') {Γ' : List
     rw [Tm.rename_dapps]; exact .var (by rw [hρ]; exact hx) hk hb he
   | meth hm hc hC hk hb h₀ he => rw [Tm.rename_dapps]; exact .meth hm hc hC hk hb h₀ he
   | const hc hk hb he => rw [Tm.rename_dapps]; exact .const hc hk hb he
+  | lease hL hx _ ih => exact .lease hL (by rw [hρ]; exact hx) (ih hρ)
   | app _ _ hψ ih₁ ih₂ => exact .app (ih₁ hρ) (ih₂ hρ) hψ
   | allVar hx hc hb hk => exact .allVar (by rw [hρ]; exact hx) hc hb hk
   | varAll hx hc hb hts hA hus => exact .varAll (by rw [hρ]; exact hx) hc hb hts hA hus
@@ -166,6 +167,7 @@ theorem Elab.anyStage {Γ Δ e τ φ e'} (h : Elab P Γ Δ e τ φ e') (hφ : φ
   | var hx hk hb he => exact .var hx hk hb he
   | meth hm hc hC hk hb h₀ he => exact .meth hm hc hC hk hb h₀ he
   | const hc hk hb he => exact .const hc hk hb he
+  | lease hL hx _ ih => exact .lease hL hx (ih hφ ψ)
   | app _ _ hψ ih₁ ih₂ =>
     subst hφ
     exact .app (ih₁ rfl ψ) (ih₂ rfl ψ) (.inl (by rcases hψ with h | ⟨h, -⟩ <;> first | exact h | exact h.elim))
