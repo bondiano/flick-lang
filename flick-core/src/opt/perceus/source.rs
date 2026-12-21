@@ -440,10 +440,12 @@ fn lower_in<'a>(
         enable_list_fuse.then(|| list_fuse::ListFuseContext::new(&module_vec, &external_globals));
     #[cfg(target_arch = "wasm32")]
     let _ = (allow_native_c_ffi, enable_list_fuse);
-    let reached =
-        flick_ir::Program::reached_from(&module_vec, roots.iter().map(|name| name.module.as_str()));
     #[cfg(not(target_arch = "wasm32"))]
-    let ownership_plans = build_ownership_plans(&module_vec, &reached, enable_reuse);
+    let ownership_plans = {
+        let root_modules = roots.iter().map(|name| name.module.as_str());
+        let reached = flick_ir::Program::reached_from(&module_vec, root_modules);
+        build_ownership_plans(&module_vec, &reached, enable_reuse)
+    };
     let reached_items = flick_ir::Program::reached_items_from(
         &module_vec,
         [],
