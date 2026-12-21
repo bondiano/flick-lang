@@ -238,6 +238,7 @@ impl Body {
         check_evidence(e, op)?;
         let span = e.span;
         let unsupported = || CodegenError::at(span, "unsupported Wasm seed expression: storage");
+        refuse_slot(op, span)?;
         if op.capability() != "storage.local" {
             return Err(unsupported());
         }
@@ -422,4 +423,21 @@ impl Body {
             I::I64Store(mem(0, 3)),
         ]);
     }
+}
+
+/// A buffer pool slot lives in an arena block, and direct Wasm has no arena
+/// allocator.
+fn refuse_slot(op: &StorageOp, span: Span) -> Result<()> {
+    use StorageOp as S;
+    if matches!(
+        op,
+        S::SlotLength | S::SlotLoad { .. } | S::SlotStore { .. } | S::SlotToList { .. }
+    ) {
+        return Err(CodegenError::at(
+            span,
+            "direct Wasm does not support arenas or buffer pools: a pool slot needs the vm, js \
+             or go target",
+        ));
+    }
+    Ok(())
 }

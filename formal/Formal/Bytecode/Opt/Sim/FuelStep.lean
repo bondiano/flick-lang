@@ -334,7 +334,7 @@ theorem stepByteNoFuel_fuel (bp : BProgram) (s : State) (f : Nat) :
     | closing _ _ _ _ =>
         cases x; dsimp only [actionWithFuel] at hm ⊢; subst hm
         unfold stepClosing finishCloseResume deliverToFrame
-        dsimp only [State.getOwner, State.setOwner, actionWithFuel]
+        dsimp only [State.getOwner, State.setOwner, State.reclaimLeases, actionWithFuel]
         repeat' (first | rfl | split)
     | unwinding _ =>
         cases x; dsimp only [actionWithFuel] at hm ⊢; subst hm
