@@ -1,0 +1,176 @@
+---
+title: "04. Errors and algebraic effects"
+description: "Design Lishp's error taxonomy, compare Result with Flick's typed EvalError effect, and contrast Write You a Scheme's monad-transformer stack with Flick's flat effect rows."
+---
+
+import CourseChapter from "../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="en" course="lisp" chapter="04-errors-and-effects" />
+
+Before we write the full evaluator, we need a clear contract for everything that
+can go wrong — and for every side effect evaluation may perform. In *Write You a
+Scheme, Version 2.0*, Chapters 3 and 4 build a Haskell **monad transformer
+stack** (`ExceptT LispException (ReaderT EnvCtx IO) a`) to juggle errors,
+environments, and I/O together. Flick gives us a much more direct tool:
+**typed errors and algebraic effects**.
+
+Understanding *when* to use plain `Result` and *when* to use a typed error or
+service effect is one of the sharpest skills you can take away from this course.
+
+## Three kinds of failure in an interpreter
+
+Not all failures deserve the same representation:
+
+| Failure category | Examples | Representation in Lishp |
+| - | - | - |
+| **Pure value-level branching** | `Incomplete` vs `Invalid` during parsing; operator type mismatch in `Lishp.Operators` | `Result ParseError a` and `Result EvalError a` |
+| **Recoverable evaluation errors** | Undefined variable, wrong arity, division by zero, `(car nil)`, user `(raise ...)` | Typed error `EvalError` in the effect row (`->{...; EvalError}`) |
+| **Application-level exit errors** | Missing CLI arguments, unreadable entry file, invalid flags | `AppError` at the CLI boundary (`App.Handlers`, `App.Main`) |
+
+Notice why `Lishp.Parser`, `Lishp.Parameters`, and `Lishp.Operators` return
+plain `Result` values while `Lishp.Eval` raises `EvalError` through Flick's
+effect system:
+
+- Pure leaf helpers stay **pure** (`->`, no effect row at all), so you can call
+  them anywhere, test them with plain `expect`, and convert them into `EvalError`
+  inside `Lishp.Eval` with a single `?` operator!
+- Meanwhile, `Lishp.Eval` already runs in an effectful context (`State`, `Async`,
+  `File.FileSystem`, `Terminal.Terminal`, `Host.Console`), so raising `EvalError`
+  directly avoids double-wrapping every recursive call in `match ... | Ok ... | Err ...`.
+
+## Declaring and raising `EvalError`
+
+In Flick, a typed error is declared with `type error`:
+
+```flick
+import Fail
+
+type error EvalError = EvalError String
+  deriving Eq, Show
+
+fail : String ->{; EvalError} a
+let fail message = Fail.fail (EvalError message)
+```
+
+Look closely at the arrow `->{; EvalError}`:
+
+- Before the semicolon (`;`) live the **services** a function requires (empty here).
+- After the semicolon live the **typed errors** the function may fail with (`EvalError`).
+- Because `EvalError` is in the signature, the compiler guarantees that **every
+  caller** either propagates `EvalError` in its own signature or explicitly
+  handles it with `try ... with` (or `catch`). You can never accidentally forget
+  to handle an interpreter error in the REPL!
+
+Handling `EvalError` discharges it from the effect row completely:
+
+```flick
+# import Fail
+# type error EvalError = EvalError String
+# fail : String ->{; EvalError} a
+# let fail message = Fail.fail (EvalError message)
+checked_div : Int -> Int ->{; EvalError} Int
+let checked_div a b = if b == 0 then fail "division by zero" else a / b
+
+// `try ... with` discharges `EvalError`, so `format_div` is completely pure!
+format_div : Int -> Int -> String
+let format_div a b =
+  try show (checked_div a b) with
+  | EvalError message -> "Error: \{message}"
+```
+
+## Bridging `Result` into typed errors with `?`
+
+Look at what happens inside `Lishp.Eval` when it calls pure `Lishp.Operators.binary_op`
+or `Lishp.Parameters.lambda_params`, both of which return `Result EvalError a`:
+
+```flick
+# type error EvalError = EvalError String
+parse_arity : Int -> Result EvalError Int
+let parse_arity n = if n < 0 then Err (EvalError "negative arity") else Ok n
+
+// Inside a `->{; EvalError}` function, `?` automatically lifts `Err e` into `Fail.fail e`!
+use_arity : Int ->{; EvalError} Int
+let use_arity n =
+  let count = (parse_arity n)?
+  count + 1
+```
+
+That is why separating pure `Result`-returning helpers from the effectful
+evaluator works so smoothly: `?` bridges the two worlds with zero boilerplate.
+
+## Understanding Flick's `Alloc ⊆ State ⊆ IO` hierarchy
+
+When we introduce mutable lexical environment frames (`Ref`) in Chapter 5, you
+will see two built-in services appear in signatures:
+
+- **`Alloc`** — required by `Ref.make` (allocating a new mutable cell) and `lazy { ... }`.
+- **`State`** — required by `Ref.get`, `Ref.set`, `Ref.update`, and `Ref.modify`.
+- **`IO`** — required by unannotated `foreign` host calls (like browser DOM calls).
+
+These form a built-in hierarchy **`Alloc ⊆ State ⊆ IO`**:
+
+- A function that only creates an empty frame (`env_new : Option Env ->{Alloc} Env`)
+  declares `{Alloc}`.
+- A function that reads or updates frames (`env_get`, `env_set`, `env_define`)
+  declares `{State}`.
+- Because `Alloc ⊆ State`, a function whose signature lists `State` can call
+  *both* `env_new` and `env_define` without listing `Alloc` separately!
+- Unlike custom services (`File.FileSystem`, `Terminal.Terminal`), `Alloc`,
+  `State`, and `IO` are supplied automatically at the program root — you never
+  `provide` them manually, yet the type checker still tracks everywhere mutable
+  state is touched.
+
+## WYAS 2.0 monad transformers vs Flick effect rows
+
+If you have read *Write You a Scheme, Version 2.0* (or Flick's own
+[The Monadic Way](../../../handbook/the-monadic-way/)), compare the two
+architectures side by side:
+
+In Haskell / WYAS 2.0, the evaluator monad stacks three transformers:
+
+```haskell
+newtype Eval a = Eval { unEval :: ExceptT LispException (ReaderT EnvCtx IO) a }
+```
+
+Every time you perform an `IO` action inside `Eval`, you lift it with `liftIO`.
+Every time you want to test `(read)` or `(load)` without hitting the real OS
+terminal or disk, you either refactor the entire stack into tagless-final type
+classes or spawn subprocesses.
+
+In Flick, the entire evaluator signature is a single flat, readable row alias:
+
+```flick
+# import File
+# import Host
+# import Terminal
+# type error EvalError = EvalError String
+/// Host services required by Lishp evaluation (`print`, `read`, `load`, and mutable frames).
+type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+
+/// Effect row of Lishp evaluation: host services plus typed `EvalError`.
+type alias EvalEffects = {...EvalServices; EvalError}
+```
+
+Look at what that flat row buys us:
+
+1. **No lifting (`lift` / `liftIO`)**: calling `File.read_text`, `Terminal.read_line`,
+   `Platform.stdout_line`, `Ref.get`, and `Fail.fail` happens in direct style on
+   consecutive lines.
+2. **Exact granularity**: `special_quote` has signature `List Value ->{; EvalError} Value`
+   (it cannot touch files, console, or mutable state!), `env_get` has `->{State}`
+   (it cannot fail or do I/O!), and only `special_read`, `special_print`, and
+   `special_load` touch host services.
+3. **Zero-cost swappability**: in Chapter 10 we run `eval_text` under
+   `provide fake_terminal, File.node { ... }`; in Chapter 11 we run the *exact
+   same code* in the browser under `provide memory_fs, browser_terminal, capture_console { ... }`.
+
+## Practice
+
+Put Flick's typed errors and `try ... with` to work before writing the full evaluator:
+
+1. **[Exercise 5: Typed EvalError and try ... with](../lisp-errors-01/)** — fix
+   an `FLICK-E001` effect error by adding `{; EvalError}` and discharging it at
+   the boundary.
+
+When that passes, move on to
+[Chapter 5: Environments, closures, and tail calls](../05-evaluation-and-closures/).

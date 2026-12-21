@@ -1,0 +1,200 @@
+---
+title: "01. Overview and architecture"
+description: "Why build a Lisp interpreter, how S-expressions make code and data identical, and how Lishp's modules fit together in a multi-target Flick project."
+---
+
+import CourseChapter from "../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="en" course="lisp" chapter="01-overview" />
+
+Writing an interpreter is one of the fastest ways to demystify programming
+languages — and one of the best projects for learning a statically typed
+functional language like Flick. Every major feature of Flick gets real exercise
+here: algebraic data types model the AST and runtime values, pattern matching
+drives evaluation, typed errors and algebraic effects isolate side effects from
+pure logic, structured `scope`/`defer` guarantees clean macro unwinding, and
+`Layer`s let the same core run on the Flick VM, Go, Node.js, and the browser.
+
+This course draws its chapter progression and language-design narrative from
+[*Write You a Scheme, Version 2.0*](https://www.wespiser.com/writings/wyas/00_overview.html),
+pairs it with the minimal evaluator-first mental model from
+[*How to write a Lisp evaluator in Haskell*](https://www.cs.toronto.edu/~dplyukhin/2017/01/08/lisph.html),
+and builds the clean **Lishp** dialect found in `examples/lishp/`.
+
+## Why Lisp?
+
+Most programming languages require hundreds of grammar rules just to parse an
+`if` statement, operator precedence, declarations, and function calls. Lisp
+replaces all of that surface grammar with a single uniform notation called an
+**S-expression** (symbolic expression):
+
+```lisp
+(+ 1 2 3)
+
+(defn factorial (n)
+  (if (<= n 1)
+    1
+    (* n (factorial (- n 1)))))
+
+(map (fn (x) (* x x)) (range 1 6))
+```
+
+Every expression is either an **atom** (a number, boolean, string, `nil`, or
+symbol) or a **list** of expressions wrapped in parentheses where the first
+element is the operator or function and the rest are its arguments. That gives
+us three immediate superpowers:
+
+1. **Zero precedence ambiguity:** `(* (+ 1 2) 3)` needs no operator-precedence
+   table. A recursive-descent parser fits comfortably in one small module.
+2. **Homoiconicity (code is data):** The syntax tree of a Lishp program *is* a
+   Lishp list. Because programs and data share the exact same `Value` type, we
+   can build `quote`, `eval`, and full Lisp **macros** without inventing a
+   separate AST representation.
+3. **A tiny core that bootstraps itself:** Instead of hardcoding `defn`, `cond`,
+   `when`, `and`, `or`, `map`, `filter`, or `match` in Flick, our interpreter
+   implements just 17 primitive special forms and 9 binary primitives — and then
+   writes the rest of the language in Lishp inside `std.lsp`.
+
+## What Lishp looks like
+
+Our dialect follows a minimalist core-plus-stdlib philosophy:
+
+- **Core primitives** live in the interpreter:
+  - Bindings & mutation: `def`, `set!`
+  - Control & evaluation: `if`, `do`, `quote`, `eval`, `raise`
+  - Lists & reflection: `car`, `cdr`, `cons`, `typeof`, `symbol`
+  - Abstraction & metaprogramming: `lambda` (and `λ`), `macro`
+  - Host I/O: `read`, `print`, `load`
+  - Binary operators and predicates: `_+_`, `_-_`, `_*_`, `_/_`, `_%_`, `_++_`,
+    `_=_`, `_<_`, `_>_`
+- **Values** include `nil`, arbitrary-precision integers (`BigInt`), IEEE-754
+  floats (`Float`), booleans (`true`/`false`), strings, symbols, lists, lexical
+  closures (`lambda`), and macros (`macro`).
+- **Functions curry automatically** when called with fewer arguments than fixed
+  parameters (`((add 1) 2)` evaluates to `3`), and support variadic tails with
+  dot notation (`(lambda (head . rest) ...)`).
+- **The standard library** (`std.lsp`) wraps the binary primitives into variadic
+  `+`, `-`, `*`, `<`, `>`, `=`, `str`, and defines `defn`, `defmacro`, `cond`,
+  `when`, `and`, `or`, `foldl`/`reduce`, `map`, `filter`, `range`, `match`,
+  `+=`, and `-=`.
+
+## The four-stage pipeline
+
+Every expression passed to Lishp travels through four crisp boundaries:
+
+```text
+  Source text  ──▶  Lishp.Parser  ──▶  Value (AST)  ──▶  Lishp.Eval  ──▶  Value
+                                                            │
+                                                            ▼
+                                               EvalServices (host layers):
+                                               Console · Terminal · FileSystem
+```
+
+Notice what happens at the bottom of that diagram. Unlike a traditional
+interpreter that scatters direct `fs.readFileSync` or `console.log` calls across
+its evaluator, our evaluator names its dependencies in a Flick effect row:
+
+```flick
+# import File
+# import Host
+# import Terminal
+type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+```
+
+Every module in `Lishp.*` is completely agnostic to *where* files, stdin, or
+console output come from. In Chapter 10 we swap `Terminal` for a 6-line fake in
+tests; in Chapter 11 we swap all three for in-memory layers to run the exact
+same interpreter inside a web browser.
+
+## Module map of the project
+
+Over the next chapters you will build ten focused Flick modules plus `std.lsp`:
+
+| Module | Responsibility | Chapter |
+| - | - | - |
+| `Lishp.Value` | `Value` ADT, lexical `Env` frames (`Ref` + `HashMap`), formatting, structural equality | Ch. 2, 5 |
+| `Lishp.Parser` | Linear-time `O(N)` recursive-descent reader (`Incomplete` vs `Invalid`) | Ch. 3 |
+| `Lishp.Parameters` | Parameter-list parser for `(a b)` and `(a . rest)` | Ch. 5 |
+| `Lishp.Operators` | `BigInt`/`Float` arithmetic, string concatenation, comparison predicates | Ch. 6 |
+| `Lishp.Eval` | Direct-style evaluator with `EvalError`, `scope`/`defer` macros, and tail-call loop | Ch. 4–6, 8 |
+| `App.Commands` | Declarative `cli` subcommands (`run`, `repl`) | Ch. 7 |
+| `App.Handlers` | Multiline REPL loop, file runner, and `std.lsp` discovery | Ch. 7–9 |
+| `App.Stdin` | Portable `Terminal` layer (`/dev/stdin` fallback + native Go reader) | Ch. 8, 11 |
+| `App.Main` | Composition root (`provide File.node, App.Stdin.live { ... }`) | Ch. 8 |
+| `std.lsp` | Standard library bootstrapped in Lishp itself | Ch. 9 |
+
+## Setting up your local project
+
+You can solve Chapters 2–6 directly in the browser exercises, and build the
+full local project alongside the chapters as you go. To create your workspace:
+
+```sh
+mkdir -p lishp/src/Lishp lishp/src/App lishp/test/Lishp lishp/test/App
+cd lishp
+```
+
+Create `flick.toml` at the project root:
+
+```toml
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "App.Main"
+source-dir = "src"
+test-dir = "test"
+
+[dependencies]
+std = "0.4.0"
+cli = "0.4.0"
+
+[build]
+out-dir = "dist"
+target = "vm"
+
+[target.js]
+runtime = "effect"
+
+[tools]
+"flick/go" = ["go"]
+```
+
+Let's unpack those settings right away:
+
+- `kind = "app"` with `entry = "App.Main"` tells Flick to compile `App.Main.main`
+  as the program entry point.
+- `[dependencies]` declares `std` and `cli` (for our declarative CLI in Chapter 7).
+- `target = "vm"` gives instant edit-run-test cycles on Flick's built-in VM with
+  no external toolchain, while `[target.js]` and `[tools] "flick/go" = ["go"]`
+  let you switch targets at any moment with `--target go` or `--target js`.
+
+If you want to run the Node.js target (`--target js`), also add a `package.json`
+listing `@flick-lang/runtime` (and `@flick-lang/effect-ts` if you also want to
+try `--runtime effect` in Chapter 11):
+
+```json
+{
+  "name": "lishp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@flick-lang/runtime": "0.4.0",
+    "@flick-lang/effect-ts": "0.4.0"
+  }
+}
+```
+
+## Check your understanding
+
+Before moving on, make sure these three ideas feel solid:
+
+1. Why can Lishp represent both unevaluated syntax and evaluated runtime results
+   with one `Value` type?
+2. Why does keeping `Lishp.Eval` parameterized by `EvalServices` instead of
+   calling Node or OS APIs directly matter for testing and browser deployment?
+3. Why does our core only need binary `_+_` instead of baking variadic `+` into
+   Flick?
+
+Ready to write your first evaluator? Continue to
+[Chapter 2: Values and your first evaluator](../02-values-and-mini-eval/).

@@ -4,6 +4,8 @@
       "id": "foundations",
       "en": "Flick foundations",
       "ru": "Основы Flick",
+      "description_en": "41 bite-sized browser exercises covering values, pipes, variants, effects, lists, and type classes — with step-by-step hints and a hint-free capstone.",
+      "description_ru": "41 интерактивное упражнение в браузере: значения, конвейеры, варианты, эффекты, списки и классы типов — с пошаговыми подсказками и финальными задачами без подсказок.",
       "lessons": [
         {
           "id": "values",
@@ -149,6 +151,114 @@
             "capstone/02",
             "capstone/03"
           ]
+        }
+      ]
+    },
+    {
+      "id": "lisp",
+      "base": "lisp",
+      "en": "Build a Lisp interpreter",
+      "ru": "Свой Lisp-интерпретатор",
+      "description_en": "A 12-chapter project course with 9 interactive exercises: build a full Lisp interpreter in Flick with lexical closures, hygienic-restore macros, a CLI REPL, a standard library in Lisp, and four runtime targets.",
+      "description_ru": "Проектный курс из 12 глав и 9 интерактивных упражнений: соберите полноценный Lisp-интерпретатор на Flick с замыканиями, макросами на scope/defer, CLI и REPL, стандартной библиотекой на самом Lisp и запуском в четырёх средах.",
+      "lessons": [
+        {
+          "id": "overview",
+          "en": "Overview and architecture",
+          "ru": "Обзор и архитектура",
+          "page": "01-overview",
+          "exercises": []
+        },
+        {
+          "id": "values-and-mini-eval",
+          "en": "Values and your first evaluator",
+          "ru": "Значения и первый вычислитель",
+          "page": "02-values-and-mini-eval",
+          "exercises": [
+            "lisp-values/01",
+            "lisp-values/02"
+          ]
+        },
+        {
+          "id": "parsing",
+          "en": "Lexing and parsing",
+          "ru": "Лексинг и парсинг",
+          "page": "03-parsing",
+          "exercises": [
+            "lisp-parser/01",
+            "lisp-parser/02"
+          ]
+        },
+        {
+          "id": "errors-and-effects",
+          "en": "Errors and algebraic effects",
+          "ru": "Ошибки и алгебраические эффекты",
+          "page": "04-errors-and-effects",
+          "exercises": [
+            "lisp-errors/01"
+          ]
+        },
+        {
+          "id": "evaluation-and-closures",
+          "en": "Environments, closures, and tail calls",
+          "ru": "Окружения, замыкания и хвостовые вызовы",
+          "page": "05-evaluation-and-closures",
+          "exercises": [
+            "lisp-eval/01",
+            "lisp-eval/02"
+          ]
+        },
+        {
+          "id": "primitives-and-macros",
+          "en": "Primitives, operators, and macros",
+          "ru": "Примитивы, операторы и макросы",
+          "page": "06-primitives-and-macros",
+          "exercises": [
+            "lisp-macros/01",
+            "lisp-macros/02"
+          ]
+        },
+        {
+          "id": "repl-and-cli",
+          "en": "The REPL and command line",
+          "ru": "REPL и командная строка",
+          "page": "07-repl-and-cli",
+          "exercises": []
+        },
+        {
+          "id": "io-and-layers",
+          "en": "File I/O and host layers",
+          "ru": "Файловый ввод-вывод и слои",
+          "page": "08-io-and-layers",
+          "exercises": []
+        },
+        {
+          "id": "stdlib",
+          "en": "Bootstrapping the standard library",
+          "ru": "Стандартная библиотека на Lishp",
+          "page": "09-stdlib",
+          "exercises": []
+        },
+        {
+          "id": "testing",
+          "en": "Testing with fake layers",
+          "ru": "Тестирование с подменой слоёв",
+          "page": "10-testing",
+          "exercises": []
+        },
+        {
+          "id": "targets",
+          "en": "Running across four targets",
+          "ru": "Запуск в четырёх средах",
+          "page": "11-targets",
+          "exercises": []
+        },
+        {
+          "id": "conclusion",
+          "en": "Conclusion and next steps",
+          "ru": "Итоги и куда расти дальше",
+          "page": "12-conclusion",
+          "exercises": []
         }
       ]
     }

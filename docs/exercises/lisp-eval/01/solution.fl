@@ -1,0 +1,39 @@
+module Main exposing (main, parse_param_spec)
+
+import Host
+import Platform
+
+type Value = VSymbol String | VInt Int
+
+parse_params : List Value -> Result String (List String, Option String)
+let rec parse_params = fun
+  | [] -> Ok ([], None)
+  | [VSymbol ".", VSymbol name] -> Ok ([], Some name)
+  | [VSymbol ".", ..._] -> Err "a `.` must be followed by one symbol"
+  | [VSymbol name, ...rest] ->
+    let (params, variadic) = (parse_params rest)?
+    Ok ([name] ++ params, variadic)
+  | [VInt _, ..._] -> Err "a parameter must be a symbol"
+
+format_spec : Result String (List String, Option String) -> String
+let format_spec = fun
+  | Err _ -> "err"
+  | Ok (params, None) -> String.join "," params
+  | Ok (params, Some rest) -> "\{String.join "," params} + \{rest}"
+
+parse_param_spec : String -> String
+let parse_param_spec spec =
+  let tokens =
+    List.map
+      (fun word -> if word == "1" then VInt 1 else VSymbol word)
+      (String.split " " spec)
+  format_spec (parse_params tokens)
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let out = [
+    parse_param_spec "a b",
+    parse_param_spec "a b . rest",
+    parse_param_spec "a . b c",
+  ]
+  Platform.stdout_line (String.join " | " out)

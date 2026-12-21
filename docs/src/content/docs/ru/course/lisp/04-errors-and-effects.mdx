@@ -1,0 +1,179 @@
+---
+title: "04. Ошибки и алгебраические эффекты"
+description: "Проектируем иерархию ошибок Lishp, сравниваем Result с типизированной ошибкой EvalError и сопоставляем стек трансформеров монад WYAS 2.0 с плоскими строками эффектов Flick."
+source_hash: "d61e9bd7c5524a9b"
+---
+
+import CourseChapter from "../../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="ru" course="lisp" chapter="04-errors-and-effects" />
+
+Перед тем как писать полный вычислитель, зададим чёткий контракт для ошибок и
+побочных эффектов. В *Write You a Scheme, Version 2.0* главы 3 и 4 собирают на
+Haskell **стек трансформеров монад**
+(`ExceptT LispException (ReaderT EnvCtx IO) a`), чтобы совместить исключения,
+окружение и ввод-вывод. Во Flick для этого есть прямой встроенный инструмент:
+**типизированные ошибки и алгебраические эффекты**.
+
+Понимание границы между обычным `Result` и типизированной ошибкой в строке
+эффектов пригодится в любой программе на Flick.
+
+## Три уровня ошибок в интерпретаторе
+
+Не каждую неудачу стоит моделировать одинаково:
+
+| Категория | Примеры | Представление в Lishp |
+| - | - | - |
+| **Чистое ветвление по значению** | `Incomplete` против `Invalid` в парсере; несовпадение типов в `Lishp.Operators` | `Result ParseError a` и `Result EvalError a` |
+| **Восстановимые ошибки вычисления** | Необъявленная переменная, лишние аргументы, деление на ноль, `(car nil)`, пользовательский `(raise ...)` | Типизированная ошибка `EvalError` в строке эффектов (`->{...; EvalError}`) |
+| **Ошибки завершения приложения** | Не переданы аргументы CLI, не открылся входной файл, неверные флаги | `AppError` на границе CLI (`App.Handlers`, `App.Main`) |
+
+Почему `Lishp.Parser`, `Lishp.Parameters` и `Lishp.Operators` возвращают
+обычный `Result`, а `Lishp.Eval` поднимает `EvalError` через систему эффектов?
+
+- Чистые вспомогательные модули остаются полностью чистыми (`->`, без строки
+  эффектов): их легко тестировать простым `expect`, а внутри `Lishp.Eval` их
+  результат поднимается в `EvalError` одним символом `?`.
+- Сам `Lishp.Eval` всё равно работает с эффектами (`State`, `Async`,
+  `File.FileSystem`, `Terminal.Terminal`, `Host.Console`), поэтому прямой
+  подъём `EvalError` избавляет каждый рекурсивный вызов от ручной распаковки
+  `Ok`/`Err`.
+
+## Объявление и подъём `EvalError`
+
+Типизированная ошибка объявляется конструкцией `type error`:
+
+```flick
+import Fail
+
+type error EvalError = EvalError String
+  deriving Eq, Show
+
+fail : String ->{; EvalError} a
+let fail message = Fail.fail (EvalError message)
+```
+
+Посмотрите на стрелку `->{; EvalError}`:
+
+- До точки с запятой `;` перечисляются **сервисы**, нужные функции (здесь их нет).
+- После точки с запятой идут **типизированные ошибки**, которыми функция может
+  завершиться (`EvalError`).
+- Поскольку `EvalError` записан в типе, компилятор проверяет, что **каждый
+  вызывающий** либо пробросит `EvalError` дальше в своей сигнатуре, либо явно
+  обработает его через `try ... with` (или `catch`). Забыть перехватить ошибку
+  интерпретатора в REPL не получится.
+
+Перехват `EvalError` полностью снимает ошибку из строки эффектов:
+
+```flick
+# import Fail
+# type error EvalError = EvalError String
+# fail : String ->{; EvalError} a
+# let fail message = Fail.fail (EvalError message)
+checked_div : Int -> Int ->{; EvalError} Int
+let checked_div a b = if b == 0 then fail "division by zero" else a / b
+
+// `try ... with` discharges `EvalError`, so `format_div` is completely pure!
+format_div : Int -> Int -> String
+let format_div a b =
+  try show (checked_div a b) with
+  | EvalError message -> "Error: \{message}"
+```
+
+## Мост из `Result` в типизированные ошибки через `?`
+
+Когда `Lishp.Eval` вызывает чистые `Lishp.Operators.binary_op` или
+`Lishp.Parameters.lambda_params`, возвращающие `Result EvalError a`, оператор
+`?` превращает `Err e` прямо в `Fail.fail e`:
+
+```flick
+# type error EvalError = EvalError String
+parse_arity : Int -> Result EvalError Int
+let parse_arity n = if n < 0 then Err (EvalError "negative arity") else Ok n
+
+// Inside a `->{; EvalError}` function, `?` automatically lifts `Err e` into `Fail.fail e`!
+use_arity : Int ->{; EvalError} Int
+let use_arity n =
+  let count = (parse_arity n)?
+  count + 1
+```
+
+Благодаря этому разделение на чистые модули с `Result` и эффектный вычислитель
+обходится без шаблонного кода.
+
+## Иерархия `Alloc ⊆ State ⊆ IO` во Flick
+
+В главе 5 мы добавим изменяемые кадры окружения на `Ref`, и в сигнатурах
+появятся два встроенных сервиса:
+
+- **`Alloc`** требуется для `Ref.make` (создание ячейки) и `lazy { ... }`.
+- **`State`** требуется для `Ref.get`, `Ref.set`, `Ref.update` и `Ref.modify`.
+- **`IO`** требуется для неаннотированных вызовов `foreign` (например, работы с
+  DOM в браузере).
+
+Они образуют встроенную иерархию **`Alloc ⊆ State ⊆ IO`**:
+
+- Функция, которая только создаёт пустой кадр (`env_new : Option Env ->{Alloc} Env`),
+  указывает `{Alloc}`.
+- Функции чтения и записи кадров (`env_get`, `env_set`, `env_define`) указывают
+  `{State}`.
+- Так как `Alloc ⊆ State`, функция с `{State}` в сигнатуре может вызывать и
+  `env_new`, и `env_define`, не дублируя `Alloc`.
+- В отличие от пользовательских и платформенных сервисов (`File.FileSystem`,
+  `Terminal.Terminal`), сервисы `Alloc`, `State` и `IO` предоставляются корневым
+  раннером автоматически: вы не пишете для них `provide`, но компилятор строго
+  проверяет, где именно используется мутабельное состояние.
+
+## Стек трансформеров в WYAS 2.0 и строки эффектов Flick
+
+Если вы читали *Write You a Scheme, Version 2.0* (или учебник
+[Монадический путь](../../../handbook/the-monadic-way/)), сравните два подхода:
+
+В Haskell / WYAS 2.0 монада вычисления складывается из трёх слоёв:
+
+```haskell
+newtype Eval a = Eval { unEval :: ExceptT LispException (ReaderT EnvCtx IO) a }
+```
+
+Каждый вызов `IO` внутри `Eval` приходится поднимать через `liftIO`. А чтобы
+протестировать `(read)` или `(load)` без реальной консоли и диска, приходится
+либо переписывать стек на классы типов (tagless final), либо запускать дочерний
+процесс.
+
+Во Flick вся сигнатура вычислителя укладывается в один плоский псевдоним строки:
+
+```flick
+# import File
+# import Host
+# import Terminal
+# type error EvalError = EvalError String
+/// Host services required by Lishp evaluation (`print`, `read`, `load`, and mutable frames).
+type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+
+/// Effect row of Lishp evaluation: host services plus typed `EvalError`.
+type alias EvalEffects = {...EvalServices; EvalError}
+```
+
+Что даёт плоская строка эффектов:
+
+1. **Никаких `lift` и `liftIO`:** вызовы `File.read_text`, `Terminal.read_line`,
+   `Platform.stdout_line`, `Ref.get` и `Fail.fail` пишутся подряд в прямом стиле.
+2. **Точная гранулярность:** `special_quote` имеет сигнатуру
+   `List Value ->{; EvalError} Value` (не трогает ни файлы, ни состояние),
+   `env_get` имеет `->{State}` (не падает с ошибкой и не делает ввод-вывод), а
+   сервисы хоста нужны только `special_read`, `special_print` и `special_load`.
+3. **Подмена без переделок:** в главе 10 мы запускаем `eval_text` внутри
+   `provide fake_terminal, File.node { ... }`, а в главе 11 тот же код работает
+   в браузере внутри `provide memory_fs, browser_terminal, capture_console { ... }`.
+
+## Практика
+
+Попробуйте типизированные ошибки и `try ... with` в браузере перед переходом к
+полному вычислителю:
+
+1. **[Упражнение 5: Типизированная ошибка EvalError и try ... with](../lisp-errors-01/)**:
+   исправьте диагностику `FLICK-E001`, добавив `{; EvalError}` и сняв ошибку на
+   границе функции.
+
+Когда тест станет зелёным, переходите к
+[Главе 5. Окружения, замыкания и хвостовые вызовы](../05-evaluation-and-closures/).

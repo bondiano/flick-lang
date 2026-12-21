@@ -1,12 +1,11 @@
 ---
-// A course's contents: its lessons and their exercises, with this browser's progress, which a Flick widget reads.
+// A course's contents: its chapters and their exercises, with this browser's progress, which a Flick widget reads.
 import { loadExercise } from "../../exercises/load.ts";
-import { courses, pageOf } from "../../course/load.ts";
+import { courseById, pageOf } from "../../course/load.ts";
 
 interface Props { locale: "en" | "ru"; course: string }
 const ru = Astro.props.locale === "ru";
-const found = courses().find((course) => course.id === Astro.props.course);
-if (found === undefined) throw new Error(`No course ${Astro.props.course}`);
+const found = courseById(Astro.props.course);
 const lessons = found.lessons.map((lesson) => {
   const title = ru ? lesson.ru : lesson.en;
   const exercises = lesson.exercises.map((id, idx) => {
@@ -20,13 +19,20 @@ const lessons = found.lessons.map((lesson) => {
       chapter_total: lesson.exercises.length,
     };
   });
-  return { ...lesson, title, exercises };
+  return {
+    ...lesson,
+    title,
+    chapterHref: lesson.page !== undefined ? `./${lesson.page}/` : undefined,
+    exercises,
+  };
 });
 const input = {
   id: `course-progress-${found.id}`,
   ru,
   exercises: lessons.flatMap((lesson) => lesson.exercises),
-  groups: lessons.map((lesson) => ({ id: lesson.id, title: lesson.title, keys: lesson.exercises.map((ex) => ex.key) })),
+  groups: lessons
+    .filter((lesson) => lesson.exercises.length > 0)
+    .map((lesson) => ({ id: lesson.id, title: lesson.title, keys: lesson.exercises.map((ex) => ex.key) })),
 };
 const pad = (n: number): string => String(n).padStart(2, "0");
 ---
@@ -39,16 +45,29 @@ const pad = (n: number): string => String(n).padStart(2, "0");
       <div class="learning-chapter-head">
         <span class="learning-chapter-num">{pad(idx + 1)}</span>
         <h2 id={lesson.id}>{lesson.title}</h2>
-        <span class="learning-chapter-progress">0/{lesson.exercises.length}</span>
+        {lesson.exercises.length > 0
+          ? <span class="learning-chapter-progress">0/{lesson.exercises.length}</span>
+          : <span class="learning-chapter-progress">{ru ? "Глава" : "Chapter"}</span>}
       </div>
       <div class="learning-chapter-bar" aria-hidden="true"><span class="learning-chapter-bar-fill"></span></div>
       <ol class="learning-items">
+        {lesson.chapterHref && (
+          <li data-chapter-page={lesson.page}>
+            <a href={lesson.chapterHref}>
+              <span class="learning-dot" aria-hidden="true"></span>
+              <span class="learning-item-index">§</span>
+              <span class="learning-item-title">{ru ? `Читать главу: ${lesson.title}` : `Read chapter: ${lesson.title}`}</span>
+              <span class="learning-kind kind-local">{ru ? "Глава" : "Chapter"}</span>
+            </a>
+          </li>
+        )}
         {lesson.exercises.map((exercise, exIdx) => (
           <li data-exercise-key={exercise.key}>
             <a href={exercise.href}>
               <span class="learning-dot" aria-hidden="true"></span>
               <span class="learning-item-index">{exIdx + 1}.</span>
               <span class="learning-item-title">{exercise.title}</span>
+              {lesson.chapterHref && <span class="learning-kind kind-exercise">{ru ? "Практика" : "Exercise"}</span>}
               <span class="learning-item-state" data-label-done={ru ? "Решено" : "Done"} data-label-next={ru ? "Дальше" : "Next"}></span>
             </a>
           </li>

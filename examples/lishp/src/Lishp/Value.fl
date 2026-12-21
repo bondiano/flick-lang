@@ -1,0 +1,261 @@
+/// Core Lishp values, lexical environments, formatting, and structural equality.
+module Lishp.Value exposing (..)
+
+import BigInt
+import EqHash
+import Fail
+import HashMap
+import Ref
+
+/// An evaluation failure raised while running Lishp code.
+type error EvalError = EvalError String
+  deriving Eq, Show
+
+/// Every runtime value and AST node in Lishp (code is data).
+type Value =
+  | VNil
+  | VInt BigInt
+  | VFloat Float
+  | VBool Bool
+  | VString String
+  | VSymbol String
+  | VList (List Value)
+  | VLambda Fn
+  | VMacro Fn
+  | VSpecial Special
+  | VOp Op
+  | VPred Pred
+
+/// A callable (`lambda` or `macro`): fixed parameters, an optional variadic
+/// rest parameter, an unevaluated body, and (for lexical closures) the captured
+/// environment.
+type alias Fn = { params : List String; rest : Option String; body : Value; env : Option Env }
+
+/// Bindings stored in a single environment frame.
+type alias Frame = HashMap.HashMap EqHash.Canonical String Value
+
+/// A mutable frame of bindings linked to an optional enclosing environment.
+type Env = Env { frame : Ref Frame; parent : Option Env }
+
+/// Built-in special forms whose evaluation rules differ from regular calls.
+type Special =
+  | SDef
+  | SSet
+  | SIf
+  | SQuote
+  | SEval
+  | SCar
+  | SCdr
+  | SCons
+  | SDo
+  | STypeOf
+  | SRead
+  | SPrint
+  | SSymbol
+  | SLambda
+  | SMacro
+  | SLoad
+  | SRaise
+  deriving Eq
+
+/// Primitive binary operators.
+type Op = OAdd | OSub | OMul | ODiv | OMod | OConcat
+  deriving Eq
+
+/// Primitive binary predicates.
+type Pred = PEq | PLt | PGt
+  deriving Eq
+
+/// Wraps a list as a Lishp value; the empty list is always `nil`.
+list_value : List Value -> Value
+let list_value = fun
+  | [] -> VNil
+  | items -> VList items
+
+// --- Environments ---
+
+/// Creates a fresh empty frame chained to `parent`.
+env_new : Option Env ->{Alloc} Env
+let env_new parent = Env { frame = Ref.make HashMap.empty; parent }
+
+/// Binds `name` in the current frame.
+env_define : Env -> String -> Value ->{State} Unit
+let env_define (Env e) name value = Ref.update e.frame (HashMap.insert name value)
+
+/// Looks up `name` in the current frame only (without walking parents).
+env_get_local : Env -> String ->{State} Option Value
+let env_get_local (Env e) name = HashMap.get name (Ref.get e.frame)
+
+/// Looks up `name` through the current frame and its enclosing parents.
+env_get : Env -> String ->{State} Option Value
+let rec env_get (Env e) name =
+  match HashMap.get name (Ref.get e.frame) with
+  | Some value -> Some value
+  | None ->
+    match e.parent with
+    | Some parent -> env_get parent name
+    | None -> None
+
+/// Reports whether `name` is defined anywhere in the environment chain.
+env_contains : Env -> String ->{State} Bool
+let env_contains env name = Option.is_some (env_get env name)
+
+/// Mutates the nearest existing binding of `name`, failing if undefined.
+env_set : Env -> String -> Value ->{State; EvalError} Unit
+let rec env_set (Env e) name value =
+  if HashMap.has name (Ref.get e.frame) then
+    Ref.update e.frame (HashMap.insert name value)
+  else
+    match e.parent with
+    | Some parent -> env_set parent name value
+    | None -> Fail.fail (EvalError "cannot set undefined variable: \{name}")
+
+/// Removes `name` from the current frame.
+env_remove : Env -> String ->{State} Unit
+let env_remove (Env e) name = Ref.update e.frame (HashMap.remove name)
+
+// --- Names, types, and truthiness ---
+
+special_name : Special -> String
+let special_name = fun
+  | SDef -> "def"
+  | SSet -> "set!"
+  | SIf -> "if"
+  | SQuote -> "quote"
+  | SEval -> "eval"
+  | SCar -> "car"
+  | SCdr -> "cdr"
+  | SCons -> "cons"
+  | SDo -> "do"
+  | STypeOf -> "typeof"
+  | SRead -> "read"
+  | SPrint -> "print"
+  | SSymbol -> "symbol"
+  | SLambda -> "lambda"
+  | SMacro -> "macro"
+  | SLoad -> "load"
+  | SRaise -> "raise"
+
+op_name : Op -> String
+let op_name = fun
+  | OAdd -> "_+_"
+  | OSub -> "_-_"
+  | OMul -> "_*_"
+  | ODiv -> "_/_"
+  | OMod -> "_%_"
+  | OConcat -> "_++_"
+
+pred_name : Pred -> String
+let pred_name = fun
+  | PEq -> "_=_"
+  | PLt -> "_<_"
+  | PGt -> "_>_"
+
+type_name : Value -> String
+let type_name = fun
+  | VInt _ -> "integer"
+  | VFloat _ -> "double"
+  | VString _ -> "string"
+  | VBool _ -> "boolean"
+  | VLambda _ -> "lambda"
+  | VMacro _ -> "macro"
+  | VNil | VList _ -> "list"
+  | VSymbol _ | VSpecial _ | VOp _ | VPred _ -> "symbol"
+
+/// Everything except `false` and `nil` is truthy.
+truthy : Value -> Bool
+let truthy = fun
+  | VBool false | VNil -> false
+  | VBool true
+    | VInt _
+    | VFloat _
+    | VString _
+    | VSymbol _
+    | VList _
+    | VLambda _
+    | VMacro _
+    | VSpecial _
+    | VOp _
+    | VPred _ ->
+    true
+
+// --- Formatting ---
+
+escape_char : String -> String
+let escape_char = fun
+  | "\n" -> "\\n"
+  | "\r" -> "\\r"
+  | "\t" -> "\\t"
+  | "\\" -> "\\\\"
+  | "\"" -> "\\\""
+  | ch -> ch
+
+quote_string : String -> String
+let quote_string text =
+  let escaped = String.join "" (List.map escape_char (String.chars text))
+  "\"\{escaped}\""
+
+show_params : Fn -> String
+let show_params fn =
+  match fn.rest with
+  | Some rest ->
+    if List.is_empty fn.params then ". \{rest}" else "\{String.join " " fn.params} . \{rest}"
+  | None -> String.join " " fn.params
+
+show_bool : Bool -> String
+let show_bool = fun
+  | true -> "true"
+  | false -> "false"
+
+rec {
+  show_fn : String -> Fn -> String
+  let show_fn label fn = "(\{label} (\{show_params fn}) \{show_value fn.body})"
+
+  /// Formats a value in readable Lishp syntax (strings include quotes).
+  show_value : Value -> String
+  let show_value = fun
+    | VNil -> "nil"
+    | VInt n -> BigInt.to_string n
+    | VFloat f -> show f
+    | VBool b -> show_bool b
+    | VString s -> quote_string s
+    | VSymbol name -> name
+    | VList [] -> "nil"
+    | VList items -> "(\{String.join " " (List.map show_value items)})"
+    | VLambda fn -> show_fn "lambda" fn
+    | VMacro fn -> show_fn "macro" fn
+    | VSpecial form -> special_name form
+    | VOp op -> op_name op
+    | VPred pred -> pred_name pred
+}
+
+/// Text inserted by `_++_` (strings appear unquoted, other values use `show_value`).
+repr : Value -> String
+let repr = fun
+  | VString s -> s
+  | other -> show_value other
+
+// --- Structural equality ---
+
+rec {
+  /// Structural equality used by `_=_`.
+  eq_value : Value -> Value -> Bool
+  let eq_value = fun
+    | VNil, VNil -> true
+    | VInt x, VInt y -> x == y
+    | VFloat x, VFloat y -> x == y
+    | VBool x, VBool y -> x == y
+    | VString x, VString y -> x == y
+    | VSymbol x, VSymbol y -> x == y
+    | VList xs, VList ys -> eq_list xs ys
+    | VSpecial x, VSpecial y -> x == y
+    | VOp x, VOp y -> x == y
+    | VPred x, VPred y -> x == y
+    | _, _ -> false
+
+  eq_list : List Value -> List Value -> Bool
+  let eq_list = fun
+    | [], [] -> true
+    | [x, ...xrest], [y, ...yrest] -> eq_value x y && eq_list xrest yrest
+    | _, _ -> false
+}

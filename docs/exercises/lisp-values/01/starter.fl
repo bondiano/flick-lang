@@ -1,0 +1,35 @@
+module Main exposing (main, format_sample)
+
+import BigInt
+import Host
+import Platform
+
+type Value =
+  | VNil
+  | VInt BigInt
+  | VBool Bool
+  | VSymbol String
+  | VList (List Value)
+
+show_value : Value -> String
+let rec show_value = fun
+  | VNil -> "nil"
+  | VInt n -> BigInt.to_string n
+  | VBool true -> "true"
+  | VBool false -> "false"
+  | VSymbol name -> name
+  | VList [] -> "nil"
+  | VList items -> List.length items
+
+format_sample : String -> String
+let format_sample op =
+  let samples = [
+    VNil,
+    VInt 42n,
+    VList [VSymbol op, VInt 1n, VInt 2n],
+    VList [],
+  ]
+  String.join " | " (List.map show_value samples)
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (format_sample "+")

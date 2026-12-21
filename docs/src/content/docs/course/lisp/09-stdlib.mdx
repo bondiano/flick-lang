@@ -1,0 +1,268 @@
+---
+title: "09. Bootstrapping the standard library"
+description: "Write std.lsp in Lishp itself — bootstrapping defmacro, defn, cond, when, and/or, variadic arithmetic, higher-order list helpers, and structural pattern matching from our 17 primitive forms."
+---
+
+import CourseChapter from "../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="en" course="lisp" chapter="09-stdlib" />
+
+This chapter is the payoff that every Lisp builder waits for — Chapter 8 of
+*Write You a Scheme, Version 2.0*. Without adding a single line of Flick code,
+we are going to turn our 17-form kernel into a genuinely expressive Lisp by
+writing `std.lsp` **in Lishp itself**.
+
+Because our interpreter already has `def`, `lambda`, `macro`, `eval`, `quote`,
+`cons`/`car`/`cdr`, `if`, `do`, and binary primitives (`_+_`, `_=_`, `_<_`,
+`_++_`), every higher-level construct — multi-body functions, short-circuiting
+boolean operators, multi-way conditionals, variadic arithmetic, list pipelines,
+and even destructuring `match` — builds up in clean layers.
+
+## Layer 1: Building blocks (`fn`, `list`, `nil?`)
+
+Notice our very first four lines of `std.lsp`. Because `lambda` is a first-class
+`Value` (`VSpecial SLambda`), aliasing `fn` to `lambda` is a single `def`! And
+because our parameter parser supports `(. args)`, `list` is literally the
+identity function on its variadic tail:
+
+```lisp
+(def \n "\n")
+(def fn lambda)
+
+(def list (lambda (. args) args))
+(def nil? (lambda (x) (_=_ x nil)))
+```
+
+## Layer 2: Macros that define macros and functions (`defmacro`, `defn`)
+
+So far, defining a multi-expression function required writing:
+
+```lisp
+(def greet (lambda (name) (do (print "hi") (print name))))
+```
+
+Let's bootstrap `defmacro` and `defn` so we can write clean multi-statement
+bodies without explicit `do`:
+
+```lisp
+(def defmacro-codegen (lambda (name args body-list)
+  (list def name (list 'macro args
+    (if (nil? body-list) nil
+      (if (nil? (cdr body-list))
+        (car body-list)
+        (cons do body-list)))))))
+
+(def defmacro (macro (name args . body)
+  (eval (defmacro-codegen name args body))))
+
+(def defn-codegen (lambda (name args body-list)
+  (list def name (list 'lambda args
+    (if (nil? body-list) nil
+      (if (nil? (cdr body-list))
+        (car body-list)
+        (cons do body-list)))))))
+
+(defmacro defn (name args . body)
+  (eval (defn-codegen name args body)))
+```
+
+Pause and trace how `(defn square (x) (* x x))` expands:
+
+1. `defn` is a macro with parameters `(name args . body)`, so `name = square`,
+   `args = (x)`, `body = ((* x x))`.
+2. `defn-codegen` builds the list `(def square (lambda (x) (* x x)))` — notice
+   how single-expression bodies avoid wrapping in `do`, while multi-expression
+   bodies wrap via `(cons do body-list)`.
+3. `(eval ...)` runs `(def square ...)` directly in the caller's environment
+   (remember Chapter 6!), defining `square` right where the user called `defn`!
+
+From this line onward, the rest of `std.lsp` reads like a full modern Lisp:
+
+```lisp
+(defmacro comment (. a) nil)
+
+(defn cadr (l) (car (cdr l)))
+(defn caar (l) (car (car l)))
+(defn cddr (l) (cdr (cdr l)))
+```
+
+## Layer 3: Control-flow macros (`cond`, `when`, `and`, `or`)
+
+Notice why `cond`, `when`, `and`, and `or` **must** be macros rather than
+functions: they must **short-circuit**, never evaluating branches that aren't
+taken!
+
+```lisp
+;; (cond condition body ... [default])
+(defmacro cond (. clauses)
+  (if (nil? clauses)
+    nil
+    (if (nil? (cdr clauses))
+      (car clauses)
+      (list 'if (car clauses) (cadr clauses) (cons 'cond (cddr clauses))))))
+
+(defmacro when (c . body)
+  (list if c (cons do body) nil))
+
+(defmacro and (. args)
+  (if (nil? args)
+    true
+    (if (nil? (cdr args))
+      (car args)
+      (list 'if (car args) (cons 'and (cdr args)) false))))
+
+(defmacro or (. args)
+  (if (nil? args)
+    false
+    (if (nil? (cdr args))
+      (car args)
+      (list 'if (car args) true (cons 'or (cdr args))))))
+```
+
+Look closely at `cond` and `and`: they are **recursive macros**! Expanding
+`(and a b c)` produces `(if a (and b c) false)`, and the evaluator only expands
+`(and b c)` if `a` turns out to be truthy!
+
+## Layer 4: Folds and variadic operators (`foldl`, `+`, `-`, `*`, `<`, `=`)
+
+Next comes the single most useful higher-order function in functional
+programming — left fold (`foldl` / `reduce`), written tail-recursively so our
+Chapter 5 `Step` loop runs it in constant stack space:
+
+```lisp
+(defn foldl (f init lst)
+  (if (nil? lst)
+    init
+    (foldl f (f init (car lst)) (cdr lst))))
+
+(def reduce foldl)
+
+(defn foldr (f init lst)
+  (if (nil? lst)
+    init
+    (f (foldr f init (cdr lst)) (car lst))))
+```
+
+Now every binary primitive upgrades to a variadic operator in two lines each!
+
+```lisp
+(defn str (. xs) (reduce (fn (a b) (_++_ a b)) "" xs))
+(def ++ str)
+
+(defn + (. xs) (reduce (fn (a b) (_+_ a b)) 0 xs))
+(defn * (. xs) (reduce (fn (a b) (_*_ a b)) 1 xs))
+
+(defn - (. xs)
+  (cond
+    (nil? xs) (raise "- requires at least one argument")
+    (nil? (cdr xs)) (_-_ 0 (car xs))
+    (reduce (lambda (a b) (_-_ a b)) (car xs) (cdr xs))))
+
+(defn / (a b) (_/_ a b))
+(defn % (a b) (_%_ a b))
+```
+
+Notice how `(- 5)` works as unary negation (`_-_ 0 5 -> -5`), `(- 10 3 2)` folds
+left to right (`5`), and `(-)` raises a clear `EvalError` via `(raise ...)`.
+
+Chained comparisons (`(< 1 2 3 4)`, `(= a b c)`) follow one shared tail-recursive
+pairwise checker `bp-core`:
+
+```lisp
+(defn bp-core (bp a xs)
+  (if (nil? xs) true
+    (if (bp a (car xs))
+      (bp-core bp (car xs) (cdr xs))
+      false)))
+
+(defn < (. xs) (if (nil? xs) true (bp-core _<_ (car xs) (cdr xs))))
+(defn > (a . xs) (if (nil? xs) true (bp-core _>_ a xs)))
+(defn _<=_ (a b) (if (_<_ a b) true (_=_ a b)))
+(defn <= (a . xs) (if (nil? xs) true (bp-core _<=_ a xs)))
+(defn _>=_ (a b) (if (_>_ a b) true (_=_ a b)))
+(defn >= (a . xs) (if (nil? xs) true (bp-core _>=_ a xs)))
+(defn not (x) (if x false true))
+```
+
+## Layer 5: List toolkit (`range`, `map`, `filter`, `reverse`, `append`)
+
+With `defn`, `cond`, `foldl`, and variadic arithmetic ready, building a rich
+list toolkit is effortless — and notice how `reverse-core`, `range-tail-core`,
+and `map-reverse-core` all exploit our tail-call loop:
+
+```lisp
+(defn range (a b)
+  (if (< a b) (cons a (range (+ 1 a) b)) nil))
+
+(defn range-tail-core (a b acc)
+  (if (< a b) (range-tail-core a (- b 1) (cons (- b 1) acc)) acc))
+(defn range-tail (a b) (range-tail-core a b nil))
+
+(defn map (func xs)
+  (if (nil? xs) nil
+    (cons (func (car xs)) (map func (cdr xs)))))
+
+(defn reverse-core (xs acc)
+  (if (nil? xs) acc
+    (reverse-core (cdr xs) (cons (car xs) acc))))
+(defn reverse (xs) (reverse-core xs nil))
+
+(defn filter (pred xs)
+  (cond
+    (nil? xs) nil
+    (pred (car xs)) (cons (car xs) (filter pred (cdr xs)))
+    (filter pred (cdr xs))))
+
+(defn append-reverse (a b)
+  (if (nil? a) b (append-reverse (cdr a) (cons (car a) b))))
+(defn append (a b) (append-reverse (reverse a) b))
+(defn length (xs) (reduce (fn (a b) (+ a 1)) 0 xs))
+```
+
+## Layer 6: Destructuring `match` and compound assignment (`+=`, `-=`)
+
+The crown jewel of `std.lsp` is a **destructuring pattern-matching macro**
+written completely in Lishp! You can write:
+
+```lisp
+(match (head second . rest) '(10 20 30 40))
+(list head second rest) ; => (10 20 (30 40))
+```
+
+How does it work? A helper `match-bindings` walks the pattern AST and evaluated
+value in lockstep, collecting `(symbol value)` pairs (or calling `raise` on
+mismatch). Then the `match` macro maps each pair into `(def sym 'val)` and
+returns `(do (def head '10) (def second '20) (def rest '(30 40)))`:
+
+```lisp
+(defn binding->def (b)
+  (list 'def (car b) (list 'quote (cadr b))))
+
+(defmacro match (pattern value)
+  (def evaled-value (eval value))
+  (def bindings (match-bindings pattern evaled-value))
+  (cons 'do (map binding->def bindings)))
+
+(defmacro += (x v) (list 'set! x (list '+ x v)))
+(defmacro -= (x v) (list 'set! x (list '- x v)))
+```
+
+Look at the complete `examples/lishp/std.lsp` in the repository to see every
+helper (`take`, `drop`, `flatten`, `distinct`, `zip-with`, `map-n`, `all?`,
+`any?`, `indexof`, `list-ref`) working together.
+
+## Try it locally
+
+Place `std.lsp` in your project root and run a few expressions:
+
+```sh
+flick run --target vm -- run --eval '(map (fn (x) (* x x)) (filter (fn (x) (> x 2)) (range 1 7)))'
+# => (9 16 25 36)
+
+flick run --target vm -- run --eval '(do (match (a b . rest) (range 1 6)) (list a b rest))'
+# => (1 2 (3 4 5))
+```
+
+Next, let's lock down every guarantee of our parser, evaluator, and standard
+library with an automated test suite in
+[Chapter 10: Testing with fake layers](../10-testing/).

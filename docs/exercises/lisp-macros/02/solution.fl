@@ -1,0 +1,38 @@
+module Main exposing (main, run_macro_restore)
+
+import EqHash
+import Fail
+import HashMap
+import Host
+import Platform
+import Ref
+
+type error EvalError = EvalError String
+
+type alias Frame = HashMap.HashMap EqHash.Canonical String Int
+
+restore_binding : Ref Frame -> String -> Option Int ->{State} Unit
+let restore_binding env name = fun
+  | Some value -> Ref.update env (HashMap.insert name value)
+  | None -> Ref.update env (HashMap.remove name)
+
+expand_macro : Ref Frame -> Int ->{State; EvalError} Int
+let expand_macro env shadowed =
+  scope {
+    let previous = HashMap.get "x" (Ref.get env)
+    defer { restore_binding env "x" previous }
+    Ref.update env (HashMap.insert "x" shadowed)
+    if shadowed > 50 then Fail.fail (EvalError "boom") else shadowed
+  }
+
+run_macro_restore : Int ->{State} String
+let run_macro_restore arg =
+  let env = Ref.make (HashMap.insert "x" 10 HashMap.empty)
+  let status =
+    try "ok:\{show (expand_macro env arg)}" with
+    | EvalError msg -> "failed:\{msg}"
+  let outer = Option.with_default (-1) (HashMap.get "x" (Ref.get env))
+  "\{status} | outer=\{show outer}"
+
+main : Unit ->{State, Host.Console} Unit
+let main () = Platform.stdout_line (run_macro_restore 99)

@@ -1,0 +1,16 @@
+export = "format_sample"
+argument_types = ["string"]
+return_type = "string"
+output = "nil | 42 | (+ 1 2) | nil"
+title = "Format Lisp values"
+title_ru = "Форматирование значений Lisp"
+task = "Complete `show_value` so a non-empty `VList` formats as `(a b c)` and an empty `VList []` formats as `nil`."
+task_ru = "Допишите `show_value`, чтобы непустой список `VList` печатался как `(a b c)`, а пустой `VList []` — как `nil`."
+hints = [
+  "Match `VList []` before `VList items` and return `\"nil\"`.",
+  "Use `List.map show_value items` and `String.join \" \"` inside `\"(\\{...})\"`."
+]
+hints_ru = [
+  "Разберите случай `VList []` раньше `VList items` и верните `\"nil\"`.",
+  "Преобразуйте элементы через `List.map show_value items` и склейте через `String.join \" \"` внутри скобок `\"(\\{...})\"`."
+]

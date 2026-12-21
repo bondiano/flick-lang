@@ -3,11 +3,27 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const reference = (name) => ({ slug: `reference/${name}` });
-// The tour's order is its index's, and a course's its own; Back and Next follow the sidebar. From the
+// The tour's order is its index's, and each course's its own; Back and Next follow the sidebar. From the
 // site's root, as their loaders read them: `llms.txt` bundles this module where its own URL means nothing.
 const tour = JSON.parse(readFileSync(path.join(process.cwd(), "tour/index.json"), "utf8"));
-// A course's exercises, a page each, by lesson; `values/01` is `course/values-01`.
-const course = JSON.parse(readFileSync(path.join(process.cwd(), "course/index.json"), "utf8")).courses[0];
+const courseIndex = JSON.parse(readFileSync(path.join(process.cwd(), "course/index.json"), "utf8")).courses;
+
+const courseSlug = (course, page) => (course.base ? `course/${course.base}/${page}` : `course/${page}`);
+const courseSidebar = (course) => ({
+  label: course.en,
+  translations: { ru: course.ru },
+  items: [
+    ...(course.base ? [{ slug: `course/${course.base}` }] : []),
+    ...course.lessons.map((lesson) => ({
+      label: lesson.en,
+      translations: { ru: lesson.ru },
+      items: [
+        ...(lesson.page ? [{ slug: courseSlug(course, lesson.page) }] : []),
+        ...lesson.exercises.map((exercise) => ({ slug: courseSlug(course, exercise.replace("/", "-")) })),
+      ],
+    })),
+  ],
+});
 
 export const sidebar = [
   {
@@ -27,11 +43,7 @@ export const sidebar = [
     translations: { ru: "Курс" },
     items: [
       { slug: "course" },
-      ...course.lessons.map((lesson) => ({
-        label: lesson.en,
-        translations: { ru: lesson.ru },
-        items: lesson.exercises.map((exercise) => ({ slug: `course/${exercise.replace("/", "-")}` })),
-      })),
+      ...courseIndex.map(courseSidebar),
     ],
   },
   {
