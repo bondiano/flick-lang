@@ -21,7 +21,12 @@ impl<'d> Gen<'_, 'd> {
     /// Compiles expressions that are evaluated in order: an operand whose
     /// code needs statements makes the operands before it constants first.
     pub(super) fn ordered(&mut self, exprs: &[&Expr]) -> Vec<Js<'d>> {
-        let mut out: Vec<Js<'d>> = Vec::new();
+        self.ordered_after(Vec::new(), exprs)
+    }
+
+    /// [`ordered`](Self::ordered) for `exprs` written after the operands
+    /// `out` holds, compiled already.
+    pub(super) fn ordered_after(&mut self, mut out: Vec<Js<'d>>, exprs: &[&Expr]) -> Vec<Js<'d>> {
         for e in exprs {
             let mark = self.buf.len();
             let js = self.expr(e);
