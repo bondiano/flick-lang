@@ -9,7 +9,7 @@ use crate::syntax::cst::Node;
 pub(super) struct Comment<'t> {
     pub text: &'t str,
     pub start: u32,
-    /// Only whitespace precedes it on its line.
+    /// Only whitespace and earlier comments precede it on its line.
     pub own_line: bool,
     /// A blank line separates it from what precedes it.
     pub blank: bool,
@@ -29,13 +29,12 @@ pub(super) struct Comments<'t> {
 
 impl<'t> Comments<'t> {
     pub fn new(tree: &Node, text: &'t str) -> Self {
-        let list = tree
-            .tokens()
-            .into_iter()
-            .filter(|t| t.kind.is_comment())
-            .map(|t| {
+        let mut last_code_end = 0usize;
+        let mut list = Vec::new();
+        for t in tree.tokens() {
+            if t.kind.is_comment() {
                 let start = t.start as usize;
-                let line = text[..start].rsplit('\n').next().unwrap_or_default();
+                let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
                 // a line comment ends at the line break, its trailing spaces aside
                 let body = t.text(text);
                 let body = if body.starts_with("//") {
@@ -43,14 +42,16 @@ impl<'t> Comments<'t> {
                 } else {
                     body
                 };
-                Comment {
+                list.push(Comment {
                     text: body,
                     start: t.start,
-                    own_line: line.trim().is_empty(),
+                    own_line: last_code_end <= line_start,
                     blank: blank_before(text, t.start),
-                }
-            })
-            .collect();
+                });
+            } else if !t.kind.is_trivia() {
+                last_code_end = t.end as usize;
+            }
+        }
         Comments {
             text,
             list,

@@ -98,6 +98,14 @@ fn merge_inline_lowering(
     declarations
         .local_schemes
         .extend(child_declarations.local_schemes);
+    for fact in child_output.projections.drain(..) {
+        if !output.projections.iter().any(|f| f.schema == fact.schema) {
+            output.projections.push(fact);
+        }
+    }
+    output
+        .projections
+        .sort_by(|a, b| a.schema.cmp(&b.schema).then_with(|| a.version.cmp(&b.version)));
 }
 
 fn unsupported_inline_applications(inline: &Node, text: &str, file: FileId) -> Vec<Diagnostic> {

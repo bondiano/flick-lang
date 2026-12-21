@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Span;
+use crate::{Block, Span};
 
 /// A type the checker found, as it shows it and qualified with aliases
 /// expanded; `exact` is none for a type with errors or still unknown parts.
@@ -197,4 +197,31 @@ pub struct Tagged {
 pub struct Enclosing {
     pub services: Vec<String>,
     pub open: bool,
+}
+
+/// One expanded block of a module together with the type facts inferred for
+/// the `_` holes of its generated code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockFacts {
+    pub block: Block,
+    pub facts: Vec<Fact>,
+}
+
+/// Checked inputs of one module passed to [`crate::Plugin::project_facts`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModuleFacts {
+    pub module: String,
+    pub blocks: Vec<BlockFacts>,
+    pub state: Vec<u8>,
+    pub calls: Vec<CallSite>,
+}
+
+/// Versioned target-facing facts projected by a plugin after typechecking,
+/// attached to `BuildRequest.projections` as `InputKind::TargetFacts` for
+/// backends requesting a matching `(schema, version)`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProjectionFact {
+    pub schema: String,
+    pub version: String,
+    pub payload: Vec<u8>,
 }

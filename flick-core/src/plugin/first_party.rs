@@ -79,6 +79,17 @@ pub fn watched(seen: Option<&[&str]>) -> types::Watched {
     types::Watched::new(parts.flat_map(|part| part.watch.iter().map(String::as_str)))
 }
 
+/// The projection schemas the linked plugin declares for modules that see the
+/// official packages `seen`, all of them with `None`: those of the parts whose
+/// packages apply.
+pub fn projections(seen: Option<&[&str]>) -> Vec<String> {
+    std_parts()
+        .iter()
+        .filter(|part| (part.heads.first()).is_none_or(|head| applies(seen, &head.module).is_ok()))
+        .flat_map(|part| part.projections.iter().cloned())
+        .collect()
+}
+
 /// The logical plugin owner of a physical source package.
 pub fn plugin_owner(package: &str) -> &str {
     if has_plugin(package) {

@@ -78,6 +78,18 @@ fn check_file_with(
         watched: first_party::watched(Some(&seen)),
     });
     let watching: Vec<_> = watching.into_iter().collect();
+    let std_projections = first_party::projections(Some(&seen));
+    let projecting: Vec<_> = (!std_projections.is_empty())
+        .then(|| {
+            first_party::plugin(first_party::PACKAGE).map(|plugin| Projecting {
+                package: first_party::PACKAGE.to_owned(),
+                plugin,
+                schemas: std_projections,
+            })
+        })
+        .flatten()
+        .into_iter()
+        .collect();
     #[cfg_attr(not(feature = "contracts"), expect(unused_mut))]
     let mut all_contracted = HashSet::new();
     #[cfg(feature = "contracts")]
@@ -119,6 +131,7 @@ fn check_file_with(
         cache: None,
         watching: &watching,
         watched: &watched,
+        projecting: &projecting,
         plugin_attributes: &plugin_attributes,
         privates: &BTreeMap::new(),
         repl_private_access: &BTreeMap::new(),

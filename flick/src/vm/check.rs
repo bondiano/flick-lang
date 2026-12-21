@@ -205,7 +205,7 @@ mod tests {
 
         let wit_source = "module App.Main exposing (main)\n\n\
                           parse_expr : Int -> Result String Int\n\
-                          foreign pure parse_expr from \"wit:flick:plugin/compiler@0.6.0\" \"parse-expr\"\n\n\
+                          foreign pure parse_expr from \"wit:flick:plugin/compiler@0.7.0\" \"parse-expr\"\n\n\
                           main : Unit -> Int\n\
                           let main () = 0\n";
         let mut wit_sources = SourceMap::default();

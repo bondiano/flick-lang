@@ -60,6 +60,9 @@ impl Ide<'_> {
         end: u32,
         check: Option<&mut AnalyzeEdit<'_>>,
     ) -> Vec<Action> {
+        let text = &self.sources.get(file).text;
+        let start = super::complete::clamp_offset(text, start);
+        let end = super::complete::clamp_offset(text, end).max(start);
         let mut out: Vec<Action> = Vec::new();
         #[cfg(not(target_arch = "wasm32"))]
         out.extend(self.scaffold_laws(file, start));

@@ -217,3 +217,60 @@ fn decide_budgeted_shares_and_depletes_one_budget() {
     ));
     assert_eq!(zero, 0);
 }
+
+#[test]
+fn extreme_i128_coefficients_never_overflow_or_panic() {
+    // `i128::MIN` in `gcd` and `Linear::gcd`
+    assert_eq!(super::gcd(0, i128::MIN), 1_u128 << 127);
+    let min_fact = lin(&[(0, i128::MIN)], 0);
+    assert_eq!(min_fact.gcd(), 1_u128 << 127);
+    match decide(&[min_fact], 1, BUDGET) {
+        Outcome::Model(m) => assert!(m[0] <= 0, "expected x <= 0, got {m:?}"),
+        other => panic!("expected model for i128::MIN * x >= 0, got {other:?}"),
+    }
+
+    // `2^126 * x + (2^126 + 1) * y == 1` previously panicked in `mod_hat` (`2 * a + m`);
+    // substituting `s` legitimately overflows `i128` (`2^126 * 2^126`) and must return
+    // `Unknown` (or a valid model), never panic or unsafely refute a satisfiable equation.
+    let a = 1_i128 << 126;
+    let b = (1_i128 << 126) + 1;
+    let pos = lin(&[(0, a), (1, b)], -1);
+    let neg = pos.neg().expect("negates");
+    match decide(&[pos.clone(), neg.clone()], 2, BUDGET) {
+        Outcome::Model(m) => {
+            assert_eq!(pos.eval(&m), Some(0));
+            assert_eq!(neg.eval(&m), Some(0));
+        }
+        Outcome::Unknown => {}
+        Outcome::Refuted(proof) => {
+            panic!("refuted satisfiable equation with proof: {proof:?}");
+        }
+    }
+
+    // `2^60 * x + (2^60 + 1) * y == 1` fits in `i128` and solves cleanly.
+    let a_mid = 1_i128 << 60;
+    let b_mid = (1_i128 << 60) + 1;
+    let pos_mid = lin(&[(0, a_mid), (1, b_mid)], -1);
+    let neg_mid = pos_mid.neg().expect("negates");
+    match decide(&[pos_mid.clone(), neg_mid.clone()], 2, BUDGET) {
+        Outcome::Model(m) => {
+            assert_eq!(pos_mid.eval(&m), Some(0));
+            assert_eq!(neg_mid.eval(&m), Some(0));
+        }
+        other => panic!("expected model for 2^60 * x + (2^60 + 1) * y == 1, got {other:?}"),
+    }
+
+    // Large coefficients hitting `near`'s `(a - 1) * (b - 1)` dark-shadow bound
+    let a2 = (1_i128 << 64) + 1;
+    let b2 = (1_i128 << 64) + 3;
+    let lo = lin(&[(0, a2), (1, -1)], 0);
+    let hi = lin(&[(0, -b2), (1, 1)], -1);
+    match decide(&[lo.clone(), hi.clone()], 2, BUDGET) {
+        Outcome::Model(m) => {
+            assert!(lo.eval(&m).is_some_and(|v| v >= 0));
+            assert!(hi.eval(&m).is_some_and(|v| v >= 0));
+        }
+        Outcome::Refuted(proof) => assert!(check(&[lo, hi], 2, &proof)),
+        Outcome::Unknown => {}
+    }
+}

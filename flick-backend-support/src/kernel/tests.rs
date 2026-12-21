@@ -127,7 +127,7 @@ fn the_plugin_compiler_interface_is_supplied_by_the_host() {
     let manifest = manifest();
     for export in ["parse-expr", "read-file"] {
         assert_eq!(
-            manifest.class("wit:flick:plugin/compiler@0.6.0", export),
+            manifest.class("wit:flick:plugin/compiler@0.7.0", export),
             Some(Class::Host)
         );
     }
