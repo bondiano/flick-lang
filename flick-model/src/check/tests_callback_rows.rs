@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::{Checker, TypeError};
 use crate::decls::Decls;
-use crate::syntax::{Path, Term};
+use crate::syntax::{Lit, Path, Term};
 use crate::types::{Caps, Kind, Scheme, Stage, Type, Var};
 
 fn var(n: &str) -> Type {
@@ -42,6 +42,7 @@ fn callback(p: Type) -> Type {
 }
 
 /// `with : ∀a x. a -> (∀u. a^<=u -> x) -> x`,
+/// `apply_own : ∀a x. (∀u. a^<=u -> x) -> a -> x`, its callback first,
 /// `with_thunk : ∀x. (Unit -> Int) -> (∀u. (Unit -> Int)^u -> x) -> x` and
 /// `keep : ∀c b. b^<=c -> (Unit -> b)^c`, which bounds what it keeps.
 fn decls() -> Decls {
@@ -61,6 +62,15 @@ fn decls() -> Decls {
             var("a"),
             Stage::Pure,
             Type::fun(generic, Stage::Pure, var("x")),
+        ),
+    );
+    value(
+        "apply_own",
+        &[("a", Kind::Type), ("x", Kind::Type)],
+        Type::fun(
+            callback(Type::Bounded(Rc::new(var("a")), row("u"))),
+            Stage::Pure,
+            Type::fun(var("a"), Stage::Pure, var("x")),
         ),
     );
     value(
@@ -129,4 +139,21 @@ fn an_inline_callback_cannot_return_its_closure_parameter() {
     let error = checked.expect_err("the callback's row left it");
     assert_eq!(error.rule, "≤-Cap", "{error}");
     assert!(error.message.contains("{u'"), "{error}");
+}
+
+/// `apply_own (fun x -> fun _ -> x) "text"`: the closure the callback
+/// returns over its parameter has the argument's type, `Unit -> String`,
+/// though the callback is checked first, as flick-core gives it.
+#[test]
+fn a_closure_over_a_callback_parameter_has_the_argument_type() {
+    let body = || {
+        let closure = Term::lam("x", Term::lam("_", x()));
+        let text = Term::Lit(Lit::String("text".into()));
+        call("apply_own", vec![closure, text])
+    };
+    let string = Type::con("Prelude", "String");
+    assert_eq!(check(&body(), &[], thunk(string)), Ok(()));
+    let error = check(&body(), &[], thunk(Type::con("Prelude", "Int")))
+        .expect_err("a String is not an Int");
+    assert_eq!(error.rule, "≡", "{error}");
 }

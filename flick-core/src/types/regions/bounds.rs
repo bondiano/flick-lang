@@ -1,6 +1,7 @@
 //! Subsumption of whole-value `Type::Bounded` capture bounds.
 
 use super::{Hold, Visible};
+use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::types::Checker;
 use crate::types::gadt::row_facts::RowKind;
@@ -207,6 +208,51 @@ impl Checker<'_> {
                 .all(|(label, _)| allowed.get(label).is_some())
     }
 
+    /// A function stage whose expected type was not known yet takes
+    /// `closure`, its type; the function has the type returned from that
+    /// stage on. A value bound that names no region says nothing about the
+    /// type, as `α^{≤C}` is `α`, so the stage takes the type without it
+    /// when it does not fit, as a known position does. A number literal's
+    /// variable stands for a number only; a loan's region is reported here;
+    /// a mismatch of what the closure holds is `close_over`'s.
+    pub(in crate::types) fn take_unknown_stage(
+        &mut self,
+        stage: &Type,
+        closure: Type,
+        span: Span,
+    ) -> Type {
+        let numeric = (self.store.resolve(stage).inference_meta_root())
+            .is_some_and(|m| self.store.is_numeric(m));
+        let Err(mismatch) = self.unify(stage, &closure) else {
+            return closure;
+        };
+        let zonked = self.store.zonk(&closure);
+        let bare = self.without_value_bounds(&zonked);
+        if bare != zonked && self.unifies(stage, &bare) {
+            return bare;
+        }
+        if self.closure_loan_escape(&mismatch, span) {
+            return closure;
+        }
+        if numeric {
+            let shown = self.show(stage);
+            let message = format!("expected `{shown}`, found a function");
+            self.error(codes::T003, span, message);
+        } else if !super::capture_mismatch(&mismatch) {
+            self.mismatch(&mismatch, &closure, stage, span);
+        }
+        closure
+    }
+
+    fn without_value_bounds(&self, ty: &Type) -> Type {
+        match ty {
+            Type::Bounded { ty, captures } if !self.bounds_a_region(captures) => {
+                self.without_value_bounds(ty)
+            }
+            other => other.map_children(&mut |t| self.without_value_bounds(t)),
+        }
+    }
+
     /// Whether a bound names a region, not only variables of generic code.
     fn bounds_a_region(&self, captures: &Type) -> bool {
         let mut norm = Norm::default();
@@ -216,3 +262,7 @@ impl Checker<'_> {
             .any(|(_, atom)| matches!(self.atom_kind(atom, &[]), Some(Kind::Region)))
     }
 }
+
+#[cfg(test)]
+#[path = "bounds_tests.rs"]
+mod tests;
