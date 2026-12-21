@@ -460,3 +460,65 @@ fn an_output_directory_holding_the_project_is_refused_before_anything_is_written
         manifest
     );
 }
+
+#[test]
+fn empty_record_pattern_builds_for_js_and_go_in_debug_and_release() {
+    let files = [
+        (
+            "flick.toml",
+            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+        ),
+        (
+            "src/EmptyRec.fl",
+            "\
+module EmptyRec exposing (f)
+
+f : { a : Int } -> Int -> Int
+let f r n =
+  match r with
+  | {} when n > 0 -> n + 1
+  | _ -> n
+",
+        ),
+    ];
+    let dir = common::project("build_empty_record_pattern", &files);
+    for (out_dir, args) in [
+        (
+            "out-js-dbg",
+            vec!["build", "--profile", "debug", "--out-dir", "out-js-dbg"],
+        ),
+        (
+            "out-js-rel",
+            vec!["build", "--profile", "release", "--out-dir", "out-js-rel"],
+        ),
+        (
+            "out-go-dbg",
+            vec![
+                "build",
+                "--target",
+                "go",
+                "--sources-only",
+                "--profile",
+                "debug",
+                "--out-dir",
+                "out-go-dbg",
+            ],
+        ),
+        (
+            "out-go-rel",
+            vec![
+                "build",
+                "--target",
+                "go",
+                "--sources-only",
+                "--profile",
+                "release",
+                "--out-dir",
+                "out-go-rel",
+            ],
+        ),
+    ] {
+        let out = flick_in(&dir, &args);
+        assert!(out.status.success(), "{out_dir}: {out:?}");
+    }
+}
