@@ -152,7 +152,7 @@ pub(super) fn create_texture_view(
     if let Err(error) = devices.check_resource_allocation(device_id, 0) {
         return render_failure(heap, error);
     }
-    let view = {
+    let (view, format, usage) = {
         let Some(res) = devices.resources(device_id) else {
             return render_failure(heap, Failure::closed());
         };
@@ -166,7 +166,7 @@ pub(super) fn create_texture_view(
             Ok(spec) => spec,
             Err(error) => return render_failure(heap, error),
         };
-        match gpu.checked(|| {
+        let view = match gpu.checked(|| {
             tex.texture.create_view(&wgpu::TextureViewDescriptor {
                 label: None,
                 format: None,
@@ -181,7 +181,8 @@ pub(super) fn create_texture_view(
         }) {
             Ok(view) => view,
             Err(error) => return render_failure(heap, error),
-        }
+        };
+        (view, tex.format, tex.usage)
     };
     let handle_id = match next_handle_id() {
         Ok(id) => id,
@@ -193,6 +194,8 @@ pub(super) fn create_texture_view(
             TextureViewEntry {
                 view,
                 texture_id: tex_id,
+                format,
+                usage,
             },
         );
     }

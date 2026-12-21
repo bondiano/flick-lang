@@ -1,7 +1,16 @@
 //! Per-execution GPU ownership and resource tables. A driver request acquires
 //! a ticket before it starts, so cancellation can always revoke it without
 //! waiting for a GPU.
+mod binding_values;
+mod bindings;
 mod native;
+#[cfg(test)]
+mod pipeline_host_tests;
+#[cfg(test)]
+mod pipeline_tests;
+mod pipeline_validate;
+mod pipeline_values;
+mod pipelines;
 mod readback;
 #[cfg(test)]
 mod resource_tests;
@@ -481,7 +490,7 @@ const fn is_destroy_op(op: HostServiceIntrinsic) -> bool {
             | H::GraphicsTextureViewDestroy
             | H::GraphicsSamplerDestroy
             | H::GraphicsReadbackCancel
-    )
+    ) || pipelines::is_destroy_op(op)
 }
 
 pub(super) fn run(
@@ -522,7 +531,11 @@ pub(super) fn run(
         H::GraphicsSamplerDestroy => return resources::destroy_sampler(heap, devices, &args[0]),
         H::GraphicsReadbackPoll => return readback::poll_readback(heap, devices, &args[0]),
         H::GraphicsReadbackCancel => return readback::cancel_readback(heap, devices, &args[0]),
-        _ => {}
+        _ => {
+            if let Some(res) = pipelines::try_run_destroy(heap, devices, op, &args[0]) {
+                return res;
+            }
+        }
     }
     let id = match device_id(heap, &args[0]) {
         Ok(id) => id,
@@ -569,6 +582,7 @@ pub(super) fn run(
             resources::create_texture_view(heap, devices, id, &args[1], &args[2])
         }
         H::GraphicsSamplerCreate => resources::create_sampler(heap, devices, id, &args[1]),
-        _ => Err(Error::UnsupportedOperation("invalid GPU operation")),
+        _ => pipelines::try_run_device_op(heap, devices, id, op, args)
+            .unwrap_or(Err(Error::UnsupportedOperation("invalid GPU operation"))),
     }
 }

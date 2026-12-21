@@ -125,6 +125,25 @@ fn acquire(heap: &mut Heap, window: &SessionWindow) -> Result<Value, Error> {
     result
 }
 
+fn surface_format(heap: &mut Heap, window: &SessionWindow) -> Result<Value, Error> {
+    let format = {
+        let state = window.state.lock();
+        if let Err(error) = state.check() {
+            return render_failure(heap, error);
+        }
+        state.surface_format
+    };
+    let Some(format) = format else {
+        return render_failure(heap, Failure::new("Invalid", "window surface is not ready"));
+    };
+    let tag = match values::texture_format_tag(format) {
+        Ok(tag) => tag,
+        Err(error) => return render_failure(heap, error),
+    };
+    let value = heap.construct(tag, vec![])?;
+    ok(heap, value)
+}
+
 pub(super) fn run(
     heap: &mut Heap,
     op: HostServiceIntrinsic,
@@ -177,6 +196,7 @@ pub(super) fn run(
         return render_failure(heap, failure);
     }
     let result = match op {
+        H::WindowSurfaceFormat => return surface_format(heap, window),
         H::WindowAcquire => return acquire(heap, window),
         H::InputPoll => {
             let event = {

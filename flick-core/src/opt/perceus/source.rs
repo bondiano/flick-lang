@@ -99,6 +99,7 @@ mod std_hash_map_bucket;
 mod std_hash_map_ops;
 mod std_hash_set;
 mod std_host_vm;
+mod std_host_vm_graphics;
 mod std_http_vm;
 mod std_http_vm_params;
 mod std_http_vm_resp;
