@@ -1,6 +1,8 @@
 //! Deterministic in-memory GPU resource simulator for `Recorder`-based tests
 //! on both Reference and Engine tiers without requiring a physical adapter.
 
+#[path = "sim_commands.rs"]
+mod sim_commands;
 #[path = "sim_pipelines.rs"]
 mod sim_pipelines;
 #[path = "sim_tex.rs"]
@@ -62,6 +64,7 @@ pub(crate) struct SimGpu {
     pub(super) samplers: BTreeMap<i64, i64>,
     pub(super) readbacks: BTreeMap<i64, SimReadback>,
     pipe: sim_pipelines::SimPipelines,
+    pub(crate) cmds: sim_commands::SimCommands,
     pub(super) persistent: u64,
     pub(super) staging: u64,
 }
@@ -78,6 +81,7 @@ impl Default for SimGpu {
             samplers: BTreeMap::new(),
             readbacks: BTreeMap::new(),
             pipe: sim_pipelines::SimPipelines::default(),
+            cmds: sim_commands::SimCommands::default(),
             persistent: 0,
             staging: 0,
         }
@@ -148,6 +152,7 @@ impl SimGpu {
         self.views.retain(|_, (d, _)| *d != id);
         self.samplers.retain(|_, d| *d != id);
         self.pipe.close_device(id);
+        self.cmds.close_device(id);
         let removed_rb: u64 = self
             .readbacks
             .values()
@@ -224,7 +229,12 @@ impl SimGpu {
                 }
                 Ok(Value::Unit)
             }
-            _ => self.run_pipeline_op(heap, op, args),
+            _ => {
+                if let Some(res) = self.try_run_command_op(heap, op, args, pending) {
+                    return res;
+                }
+                self.run_pipeline_op(heap, op, args)
+            }
         }
     }
 

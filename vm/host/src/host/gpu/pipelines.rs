@@ -246,6 +246,13 @@ fn create_render_pipeline(
     if let Some(fs) = handles.fragment_shader {
         retained_shaders.push(fs);
     }
+    let color_formats = spec
+        .fragment
+        .as_ref()
+        .map_or_default(|f| f.targets.iter().map(|t| t.format.format).collect());
+    let depth_format = spec.depth_stencil.map(|d| d.format.format);
+    let vertex_buffer_count = spec.vertex.buffers.len();
+    let topology = spec.primitive.topology;
     if let Some(res) = devices.resources_mut(device_id) {
         res.insert_render_pipeline(
             handle_id,
@@ -253,6 +260,10 @@ fn create_render_pipeline(
                 pipeline,
                 retained_layout: handles.layout,
                 retained_shaders,
+                color_formats,
+                depth_format,
+                vertex_buffer_count,
+                topology,
             },
         );
     }

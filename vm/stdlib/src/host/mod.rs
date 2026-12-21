@@ -349,7 +349,10 @@ pub fn run_service_pure(heap: &mut Heap, op: HostServiceIntrinsic) -> Result<Val
         | H::GraphicsBindGroupLayoutCreate
         | H::GraphicsPipelineLayoutCreate
         | H::GraphicsBindGroupCreate
-        | H::GraphicsRenderPipelineCreate => {
+        | H::GraphicsRenderPipelineCreate
+        | H::GraphicsQueueSubmit
+        | H::GraphicsSubmissionPoll
+        | H::GraphicsQueueLastSubmission => {
             return graphics_error(heap, "Unavailable", "this host has no graphics service");
         }
         H::GraphicsClear

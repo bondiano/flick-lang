@@ -62,6 +62,9 @@ impl TextureEntry {
 pub(super) struct TextureViewEntry {
     pub(super) view: wgpu::TextureView,
     pub(super) texture_id: i64,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) mip_level_count: u32,
     pub(super) format: FormatSpec,
     pub(super) usage: wgpu::TextureUsages,
 }
@@ -136,10 +139,6 @@ pub(super) enum RetainedBinding {
 
 #[derive(Debug)]
 pub(super) struct BindGroupEntry {
-    #[expect(
-        dead_code,
-        reason = "bind group retained for upcoming render pass execution"
-    )]
     pub(super) bind_group: wgpu::BindGroup,
     #[expect(
         dead_code,
@@ -151,14 +150,13 @@ pub(super) struct BindGroupEntry {
         reason = "retains referenced wgpu resource handles through bind group use"
     )]
     pub(super) retained_resources: Vec<RetainedBinding>,
+    pub(super) referenced_buffers: Vec<i64>,
+    pub(super) referenced_views: Vec<i64>,
+    pub(super) referenced_samplers: Vec<i64>,
 }
 
 #[derive(Debug)]
 pub(super) struct RenderPipelineEntry {
-    #[expect(
-        dead_code,
-        reason = "render pipeline retained for upcoming render pass execution"
-    )]
     pub(super) pipeline: wgpu::RenderPipeline,
     #[expect(
         dead_code,
@@ -170,6 +168,10 @@ pub(super) struct RenderPipelineEntry {
         reason = "retains referenced wgpu shader module handles through pipeline use"
     )]
     pub(super) retained_shaders: Vec<wgpu::ShaderModule>,
+    pub(super) color_formats: Vec<wgpu::TextureFormat>,
+    pub(super) depth_format: Option<wgpu::TextureFormat>,
+    pub(super) vertex_buffer_count: usize,
+    pub(super) topology: wgpu::PrimitiveTopology,
 }
 
 #[derive(Debug)]
