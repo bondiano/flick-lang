@@ -249,6 +249,13 @@ impl Expander for CountingMeta {
     ) -> Result<Vec<PluginDiagnostic>, String> {
         self.inner.check_calls(calls, state)
     }
+
+    fn project_facts(
+        &self,
+        facts: &flick_plugin::ModuleFacts,
+    ) -> Result<Vec<flick_plugin::ProjectionFact>, String> {
+        self.inner.project_facts(facts)
+    }
 }
 
 struct MetaHost {

@@ -177,7 +177,7 @@ fn c_attribute_validates_target_forms() {
     let wit_import = check_vm(
         "module Probe exposing (parse_expr)\n\
          parse_expr : Int -> Result String Int\n\
-         foreign pure parse_expr from \"wit:flick:plugin/compiler@0.6.0\" \"parse-expr\"\n",
+         foreign pure parse_expr from \"wit:flick:plugin/compiler@0.7.0\" \"parse-expr\"\n",
     );
     assert!(wit_import.is_empty(), "{wit_import:?}");
 

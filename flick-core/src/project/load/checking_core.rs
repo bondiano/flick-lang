@@ -1,90 +1,4 @@
 impl Checking<'_> {
-    #[cfg(feature = "contracts")]
-    fn proves_contracts(&self, loaded: &Loaded) -> bool {
-        self.prove_contracts
-            && loaded.has_contracts()
-            && self.selected.is_none_or(|s| s.contains(&loaded.path))
-    }
-
-    #[cfg(not(feature = "contracts"))]
-    fn proves_contracts(&self, _: &Loaded) -> bool {
-        let _ = (self.prove_contracts, self.selected);
-        false
-    }
-
-    fn lowers(&self, loaded: &Loaded) -> bool {
-        self.lower && (!self.lower_packages_only || matches!(loaded.root, Root::Package(_)))
-    }
-
-    fn raw_interface<'i>(
-        &'i self,
-        interfaces: &'i [Option<Interface>],
-        name: &str,
-    ) -> Option<&'i Interface> {
-        match self.by_name.get(name) {
-            Some(&i) => interfaces[i].as_ref(),
-            None => self.from_packages.get(name),
-        }
-    }
-
-    /// [`Checking::check`], logging how long it took.
-    fn timed(
-        &self,
-        loaded: &Loaded,
-        lookup: &dyn Fn(&str) -> Option<Interface>,
-        contracts: &dyn Fn(&str) -> Option<Interface>,
-    ) -> Output {
-        let (output, elapsed) = timed(|| self.check(loaded, lookup, contracts));
-        debug!(module = %loaded.name, ?elapsed, micros = micros(elapsed), "module checked");
-        output
-    }
-
-    /// The text checking reads: the module's own, followed by the code of
-    /// its plugin blocks.
-    fn text_of<'l>(&'l self, loaded: &'l Loaded) -> &'l str {
-        loaded
-            .expansion
-            .as_ref()
-            .map_or(&self.sources.get(loaded.file).text, |e| &e.text)
-    }
-
-    fn is_module_template(loaded: &Loaded) -> bool {
-        loaded
-            .syntax
-            .header
-            .as_ref()
-            .is_some_and(|header| !header.parameters.is_empty())
-    }
-
-    fn module_template(loaded: &Loaded) -> Output {
-        // A parsed `InlineModuleDecl` always carries the parser's `ModulePath`,
-        // so this is a defensive recovery: the structure it would check is
-        // gone. Mark what importers see incomplete exactly when parsing failed,
-        // as `check` does on the ordinary path, so they trust names the parser
-        // may have lost. Do not fabricate exports or a parameterized signature.
-        let interface = Interface {
-            module: loaded.name.clone(),
-            ..Interface::default()
-        };
-        Output {
-            proof_reads: None,
-            diagnostics: loaded.parse.diagnostics.clone(),
-            #[cfg(feature = "ide")]
-            typing: Arc::new(types::Typing::default()),
-            #[cfg(feature = "ide")]
-            inline_ide: Vec::new(),
-            exported: Interface {
-                incomplete: !loaded.parse.diagnostics.is_empty(),
-                ..interface.clone()
-            },
-            interface: interface.clone(),
-            ir: None,
-            declarations: Arc::new(interface),
-            proofs: Vec::new(),
-            contracts: Vec::new(),
-        }
-    }
-
     #[allow(clippy::too_many_lines)]
     fn check(
         &self,
@@ -259,11 +173,18 @@ impl Checking<'_> {
             self.validate_official_foreigns(&foreign_backend, &module, &typing, &mut checked);
         }
         self.watched_calls(loaded, &typing, &mut checked);
-        let checked = types::beside_syntax_errors(tree, checked);
-        let clean = !broken
+        let mut checked = types::beside_syntax_errors(tree, checked);
+        let mut clean = !broken
             && resolved_cleanly
             && !checked.iter().any(|d| d.severity == Severity::Error)
             && !diagnostics.iter().any(|d| d.severity == Severity::Error);
+        let projections = if clean {
+            let projected = self.project_facts(loaded, &typing, &mut checked);
+            clean = !checked.iter().any(|d| d.severity == Severity::Error);
+            projected
+        } else {
+            Vec::new()
+        };
         interface.private = loaded.syntax.header.as_ref().is_some_and(|h| h.private);
         interface.member_of.clone_from(&loaded.member_of);
         #[cfg(feature = "native-project")]
@@ -302,11 +223,11 @@ impl Checking<'_> {
                 builtin_laws: &|| builtin_laws(stages),
                 project: &|name| {
                     lowered(name)
-                        .map(|(ir, _, _)| &**ir)
+                        .map(|(ir, _, _, _)| &**ir)
                         .or_else(|| self.precompiled.ir(name))
                 },
                 proven: &|name| {
-                    let proofs = lowered(name).map(|(_, _, p)| p.as_slice());
+                    let proofs = lowered(name).map(|(_, _, p, _)| p.as_slice());
                     if let Some(recorder) = &proof_reads {
                         recorder.borrow_mut().lemmas(name, proofs);
                     }
@@ -444,6 +365,7 @@ impl Checking<'_> {
             declarations,
             proofs,
             contracts: verified_contracts,
+            projections,
         }
     }
 }

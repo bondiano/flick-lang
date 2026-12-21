@@ -1,7 +1,7 @@
 ---
 title: Переход на версию 0.4
 description: Изменения после Flick 0.1.0 и инструкции по обновлению проекта до версии 0.4.
-source_hash: "daef367ef3c7eb80"
+source_hash: "476ded4aceba50b2"
 ---
 
 В проекте на Flick 0.3 сначала обновите до `0.4.0` версии официальных пакетов
@@ -135,6 +135,7 @@ flick check --fix
 | [Тёплые образы `.fvm` на уровнях 1 и 2 ВМ и `:image save` через `--attach`](#тёплые-образы-fvm-на-уровнях-1-и-2-вм-и-image-save-через---attach) | нет | — |
 | [Явные зависимости и импорты `std`](#явные-зависимости-и-импорты-std) | да: `flick migrate explicit-std --write` | `FLICK-R021`, `FLICK-R022`, `FLICK-R016`, `FLICK-P033`, `FLICK-P043`, `FLICK-P068` |
 | [Уровни ВМ называются Эталон и Движок](#уровни-вм-называются-эталон-и-движок) | нет: переименуйте уровень | `FLICK-P058` |
+| [Протокол плагинов `0.7.0`: полные узлы арены AST и проекции `TargetFacts`](#протокол-плагинов-070-полные-узлы-арены-ast-и-проекции-targetfacts) | нет | `FLICK-P035`, `FLICK-P036`, `FLICK-P044` |
 
 Команда `flick check --fix page.md` исправляет блоки кода `flick` на странице
 Markdown. Каждый блок проверяется отдельно.
@@ -1620,3 +1621,30 @@ let main () =
 `regions` переименована в `native`, а методы `set_regions_enabled` и
 `regions_enabled` заменены на `set_native_enabled` и `native_enabled`. Правки
 кода на Flick не требуются.
+
+## Протокол плагинов `0.7.0`: полные узлы арены AST и проекции `TargetFacts`
+
+Протокол компонентов `flick:plugin` обновлён с `0.6.0` до `0.7.0`:
+
+- В арену базового AST добавлены `Decl::Service` (объявления `service` и
+  `effect` с необязательными модификаторами операций `tail` / `abort` /
+  `control`), `Decl::Error` (`type error` с поддержкой `deriving`),
+  `Decl::Class` (с необязательным контекстом и функциональными зависимостями),
+  стрелки `Ty::Function` со строками эффектов (`->{s; e}`), открытые хвосты
+  `Ty::Row` (`{A | r}` / `{r}`), `Ty::Captured` (`T^c`), `Expr::Provide`
+  (`provide l1, l2 { body }`) и `Expr::RecordSpread` (`{ ...base; f = v }`).
+  В `Builder` добавлены соответствующие помощники (`arrow`, `effect_arrow`,
+  `row`, `open_row`, `captured`, `provide`, `record_spread`, `service`,
+  `effect`, `error_decl`, `class_decl`).
+- В `PluginMetadata` добавлено поле `projections: Vec<String>` (в WIT
+  `list<string>`), а в мир `plugin` — экспорт `project-facts: func(facts:
+  module-facts) -> list<projection-fact>;` (`Plugin::project_facts`, по
+  умолчанию возвращает пустой список). Плагины могут объявлять
+  незарезервированные имена схем через точку и формировать помодульные
+  `TargetFacts` после проверки типов; когда `descriptor.projections` бэкенда
+  запрашивает совпадающую пару `(schema, version)`, хост автоматически
+  прикладывает контентно-адресуемые входы `InputKind::TargetFacts`
+  (`projection/<schema>/<version>/<sha256>`) к `BuildRequest.projections`.
+- WASM-компоненты плагинов, собранные под `flick:plugin@0.6.0`, отклоняются с
+  `FLICK-P035` до пересборки с `flick-plugin` (`0.7.0`). Существующим
+  программам на Flick изменения исходников не требуются.

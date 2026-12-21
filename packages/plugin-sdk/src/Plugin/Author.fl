@@ -38,6 +38,8 @@ class CompilerPlugin p (r : ServiceRow) | p -> r =
   let check_structure _ arg0 arg1 = Defaults.check_structure arg0 arg1
   check_calls : Instance p r -> List CallSite -> Bytes.Bytes ->{r} List Diagnostic
   let check_calls _ arg0 arg1 = Defaults.check_calls arg0 arg1
+  project_facts : Instance p r -> ModuleFacts ->{r} List ProjectionFact
+  let project_facts _ arg0 = Defaults.project_facts arg0
   command_describe : Instance p r -> Unit ->{r} List CommandDescriptor
   let command_describe _ arg0 = Defaults.command_describe arg0
   command_run : Instance p r -> CommandInvocation ->{r} Result (List CommandDiagnostic) CommandPlan

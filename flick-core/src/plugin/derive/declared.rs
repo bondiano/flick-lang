@@ -29,69 +29,122 @@ pub fn declared(arena: &Arena, block: &Block, read: &dyn Fn(Span) -> Written) ->
                 cases,
                 deriving,
                 unboxed,
-            }) => {
-                let fields: Option<Vec<Vec<Written>>> = (cases.iter())
-                    .map(|c| c.fields.iter().map(|&f| field(f)).collect())
-                    .collect();
-                let target = fields.map(|fields| {
-                    // a type over another, which only its block's code makes
-                    let wraps = match (&cases[..], &fields[..]) {
-                        ([case], [of]) if *unboxed && case.name.contains('$') => {
-                            of.first().cloned()
-                        }
-                        _ => None,
-                    };
-                    let cases = (cases.iter().zip(fields))
-                        .map(|(c, fields)| CaseTarget {
-                            name: c.name.clone(),
-                            span: Span::default(),
-                            name_span: Span::default(),
-                            docs: String::new(),
-                            attributes: Vec::new(),
-                            constraints: Vec::new(),
-                            fields,
-                            result: None,
-                            literal: None,
-                            literal_value: None,
-                            refined: false,
-                            constrained: false,
-                        })
-                        .collect();
-                    DeriveTarget {
-                        decl: block.clone(),
-                        name: name.clone(),
-                        name_span: Span::default(),
-                        params: params.clone(),
-                        param_spans: vec![Span::default(); params.len()],
-                        kinds: vec![String::new(); params.len()],
-                        cases,
-                        alias: None,
-                        wraps,
-                        modifiers: if *unboxed {
-                            vec!["unboxed".into(), "type".into()]
-                        } else {
-                            vec!["type".into()]
-                        },
-                        deriving: deriving.clone(),
-                        deriving_spans: vec![Span::default(); deriving.len()],
-                        visibility: Visibility::PublicConstructors,
-                        attributes: Vec::new(),
-                        local: true,
-                    }
-                });
-                let why = || {
-                    format!(
-                        "cannot derive for `{name}`: a field of it is no type written in the block"
-                    )
-                };
-                Some(Declared {
-                    target: target.ok_or_else(why),
-                    classes: deriving.clone(),
-                })
-            }
+            }) => Some(declared_adt(
+                block, name, params, cases, deriving, *unboxed, &field,
+            )),
+            Kind::Decl(Decl::Error {
+                name,
+                params,
+                fields,
+                deriving,
+            }) => Some(declared_error(
+                block, name, params, fields, deriving, &field,
+            )),
             _ => None,
         })
         .collect()
+}
+
+fn empty_case(name: String, fields: Vec<Written>) -> CaseTarget {
+    CaseTarget {
+        name,
+        span: Span::default(),
+        name_span: Span::default(),
+        docs: String::new(),
+        attributes: Vec::new(),
+        constraints: Vec::new(),
+        fields,
+        result: None,
+        literal: None,
+        literal_value: None,
+        refined: false,
+        constrained: false,
+    }
+}
+
+fn declared_adt(
+    block: &Block,
+    name: &str,
+    params: &[String],
+    cases: &[flick_plugin::Case],
+    deriving: &[String],
+    unboxed: bool,
+    field: &dyn Fn(u32) -> Option<Written>,
+) -> Declared {
+    let fields: Option<Vec<Vec<Written>>> = (cases.iter())
+        .map(|c| c.fields.iter().map(|&f| field(f)).collect())
+        .collect();
+    let target = fields.map(|fields| {
+        // a type over another, which only its block's code makes
+        let wraps = match (cases, &fields[..]) {
+            ([case], [of]) if unboxed && case.name.contains('$') => of.first().cloned(),
+            _ => None,
+        };
+        let cases = (cases.iter().zip(fields))
+            .map(|(c, fields)| empty_case(c.name.clone(), fields))
+            .collect();
+        DeriveTarget {
+            decl: block.clone(),
+            name: name.to_owned(),
+            name_span: Span::default(),
+            params: params.to_vec(),
+            param_spans: vec![Span::default(); params.len()],
+            kinds: vec![String::new(); params.len()],
+            cases,
+            alias: None,
+            wraps,
+            modifiers: if unboxed {
+                vec!["unboxed".into(), "type".into()]
+            } else {
+                vec!["type".into()]
+            },
+            deriving: deriving.to_vec(),
+            deriving_spans: vec![Span::default(); deriving.len()],
+            visibility: Visibility::PublicConstructors,
+            attributes: Vec::new(),
+            local: true,
+        }
+    });
+    let why =
+        || format!("cannot derive for `{name}`: a field of it is no type written in the block");
+    Declared {
+        target: target.ok_or_else(why),
+        classes: deriving.to_vec(),
+    }
+}
+
+fn declared_error(
+    block: &Block,
+    name: &str,
+    params: &[String],
+    fields: &[u32],
+    deriving: &[String],
+    field: &dyn Fn(u32) -> Option<Written>,
+) -> Declared {
+    let fields: Option<Vec<Written>> = fields.iter().map(|&f| field(f)).collect();
+    let target = fields.map(|fields| DeriveTarget {
+        decl: block.clone(),
+        name: name.to_owned(),
+        name_span: Span::default(),
+        params: params.to_vec(),
+        param_spans: vec![Span::default(); params.len()],
+        kinds: vec![String::new(); params.len()],
+        cases: vec![empty_case(name.to_owned(), fields)],
+        alias: None,
+        wraps: None,
+        modifiers: vec!["type".into(), "error".into()],
+        deriving: deriving.to_vec(),
+        deriving_spans: vec![Span::default(); deriving.len()],
+        visibility: Visibility::PublicConstructors,
+        attributes: Vec::new(),
+        local: true,
+    });
+    let why =
+        || format!("cannot derive for `{name}`: a field of it is no type written in the block");
+    Declared {
+        target: target.ok_or_else(why),
+        classes: deriving.to_vec(),
+    }
 }
 
 #[cfg(test)]
@@ -156,5 +209,45 @@ mod tests {
             found[0].target.as_ref().err().map(String::as_str),
             Some("cannot derive for `Meters`: a field of it is no type written in the block")
         );
+    }
+
+    #[test]
+    fn an_error_decl_exposes_its_constructor_fields_and_deriving_classes() {
+        let span = Span { start: 0, end: 6 };
+        let mut b = Builder::new(span);
+        let field = b.ty(Ty::Hole(span));
+        let root = b.error_decl(
+            "NotFound",
+            vec![],
+            vec![field],
+            vec!["Prelude.Schema".into()],
+        );
+        let block = Block {
+            head: "endpoint".into(),
+            text: "String".into(),
+            body: 6,
+            place: Place::Declaration,
+            tokens: Vec::new(),
+            docs: String::new(),
+            signature: None,
+            module: "App.Main".into(),
+        };
+        let read = |s: Span| Written {
+            kind: WrittenKind::Con {
+                name: "String".into(),
+                args: Vec::new(),
+            },
+            span: s,
+        };
+        let found = declared(&b.finish(root), &block, &read);
+        assert_eq!(found.len(), 1);
+        let target = found[0].target.as_ref().expect("error target");
+        assert_eq!(target.name, "NotFound");
+        assert_eq!(target.modifiers, ["type", "error"]);
+        assert_eq!(target.cases.len(), 1);
+        assert_eq!(target.cases[0].name, "NotFound");
+        assert_eq!(target.cases[0].fields.len(), 1);
+        assert_eq!(target.cases[0].fields[0].span, span);
+        assert_eq!(found[0].classes, ["Prelude.Schema"]);
     }
 }

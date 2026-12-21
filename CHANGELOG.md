@@ -51,6 +51,11 @@ break programs.
 
 ### Tooling
 
+- **Plugin protocol `0.7.0`.** `flick:plugin` moves from `0.6.0` to `0.7.0`,
+  adding `Decl::{Service, Error, Class}`, effectful `Ty::Function`, open
+  `Ty::Row` tails, `Ty::Captured`, `Expr::{Provide, RecordSpread}`, and
+  `project-facts` → `BuildRequest.projections` (`InputKind::TargetFacts`).
+  Rebuild external WASM plugins against `0.7.0` (`FLICK-P035` rejects older).
 - **Damaged caches.** Saved modules, their input records and the files of
   the built-in modules now carry a checksum over their kind, key and bytes,
   as build cache entries do. An entry with a changed byte, one cut short or
