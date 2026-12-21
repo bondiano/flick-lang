@@ -114,7 +114,7 @@ fn resource_handle_limit_and_stale_or_foreign_handles_return_typed_errors() {
     assert_eq!(
         heap.tag(record_field(&heap, payload, "reason").expect("reason"))
             .expect("reason tag"),
-        "Vm.Graphics.Reason.Closed"
+        "Vm.Graphics.Core.Reason.Closed"
     );
     heap.drop_values(vec![stale_rb, polled]).expect("drop");
 
@@ -168,7 +168,7 @@ fn open_live_device_or_skip(
                 .expect("tag")
                 .to_owned();
             heap.drop_values(vec![ready, dev]).expect("drop");
-            if !require_gpu && reason == "Vm.Graphics.Reason.Unavailable" {
+            if !require_gpu && reason == "Vm.Graphics.Core.Reason.Unavailable" {
                 return None;
             }
             panic!("GPU adapter unavailable: {reason}");
@@ -223,10 +223,10 @@ fn offscreen_buffer_and_padded_texture_roundtrip_via_host_ops() {
     };
 
     let copy_dst = heap
-        .construct("Vm.Graphics.BufferUsage.BufferCopyDst", vec![])
+        .construct("Vm.Graphics.Core.BufferUsage.BufferCopyDst", vec![])
         .expect("u");
     let copy_src = heap
-        .construct("Vm.Graphics.BufferUsage.BufferCopySrc", vec![])
+        .construct("Vm.Graphics.Core.BufferUsage.BufferCopySrc", vec![])
         .expect("u");
     let usage = heap
         .construct("$list", vec![copy_dst, copy_src])

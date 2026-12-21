@@ -13,15 +13,15 @@ use super::values::{
 };
 
 fn rgba8() -> FormatSpec {
-    parse_texture_format("Vm.Graphics.TextureFormat.Rgba8Unorm").expect("rgba8")
+    parse_texture_format("Vm.Graphics.Core.TextureFormat.Rgba8Unorm").expect("rgba8")
 }
 
 fn r8() -> FormatSpec {
-    parse_texture_format("Vm.Graphics.TextureFormat.R8Unorm").expect("r8")
+    parse_texture_format("Vm.Graphics.Core.TextureFormat.R8Unorm").expect("r8")
 }
 
 fn depth24() -> FormatSpec {
-    parse_texture_format("Vm.Graphics.TextureFormat.Depth24Plus").expect("depth24")
+    parse_texture_format("Vm.Graphics.Core.TextureFormat.Depth24Plus").expect("depth24")
 }
 
 #[test]
