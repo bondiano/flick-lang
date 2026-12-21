@@ -13,6 +13,7 @@ use std::slice;
 use super::{Check, Checker, error};
 
 mod data;
+mod leases;
 mod live;
 mod local;
 mod provided;
@@ -279,38 +280,6 @@ impl Checker<'_> {
 
     pub(super) fn is_region(&self, v: &Var) -> bool {
         self.regions.kinds.contains(v)
-    }
-
-    /// Whether a bound names a region, which `α ∈ X` does not discharge.
-    pub(super) fn names_region(&self, c: &Caps) -> bool {
-        self.zonk_caps(c).atoms.iter().any(|v| self.is_region(v))
-    }
-
-    /// Records as leases the regions a higher-rank parameter's `∀` binds
-    /// that bound the parameter of its function `body`, as `ScopedRef.use`
-    /// lends its value; one that bounds what a task gives back is an
-    /// acquisition's.
-    pub(super) fn note_leases(&mut self, body: &Type, s: &Scheme, rigid: &[Name]) {
-        let Type::Fun(param, ..) = self.resolve(body) else {
-            return;
-        };
-        // the parameter as written: resolving would look through its bound
-        let (Type::Bounded(_, c) | Type::Captured(_, c)) = &*param else {
-            return;
-        };
-        for ((_, k), r) in s.vars.iter().zip(rigid) {
-            let region = Var::Named(r.clone());
-            if *k == Kind::Region && c.atoms.contains(&region) {
-                self.regions.leases.insert(region);
-            }
-        }
-    }
-
-    fn names_lease(&self, c: &Caps) -> bool {
-        self.zonk_caps(c)
-            .atoms
-            .iter()
-            .any(|v| self.regions.leases.contains(v))
     }
 
     fn scalar(&self, t: &Type) -> bool {
