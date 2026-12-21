@@ -8,10 +8,11 @@ use crate::{Expr, ExprKind, Module, Span};
 pub const ARENA_MODULE: &str = "Arena";
 
 /// Each location witness of `Arena` and the capability it needs.
-const LOCATIONS: [(&str, &str); 3] = [
+const LOCATIONS: [(&str, &str); 4] = [
     ("linear_memory", "memory.linear"),
     ("internal_ram", "memory.internal-ram"),
     ("external_ram", "memory.external-ram"),
+    ("read_only_flash", "memory.read-only-flash"),
 ];
 
 impl Module {

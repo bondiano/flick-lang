@@ -1,0 +1,72 @@
+/// Storage reserved before the program runs. Each instance of the program
+/// (a process, a JavaScript runtime, a VM session) has its own: it fills
+/// every area and table before `main` and again when it is reset, and none
+/// outlives it.
+///
+/// `area` and `table` may only be the whole body of a top-level `let`, with a
+/// known location, a constant layout and constant elements. An area is
+/// writable through one lease at a time; a table is read-only and may be
+/// placed in read-only flash.
+module Static exposing (
+  Area,
+  Table,
+  Claimed(..),
+  area,
+  table,
+  claim,
+  get,
+  length,
+)
+
+import Arena exposing (Layout, Location)
+import Buffer exposing (Fin)
+import BufferPool exposing (Lease)
+
+/// `n` writable elements of `a` in location `m`, filled once per instance.
+type Area m (n : Nat) a
+
+/// `n` read-only elements of `a` in location `m`.
+type Table m (n : Nat) a
+
+/// Another lease holds the area.
+type Claimed = Claimed
+  deriving Show
+
+@lang static_area
+/// Reserves an area of `layout.capacity` elements equal to `fill`.
+area : Location m -> Layout a n -> a -> Area m n a
+foreign pure area from "flick:rt" "staticArea"
+  arity 3
+
+@lang static_table
+/// Reserves a table of exactly `layout.capacity` elements, in order.
+table : Location m -> Layout a n -> List a -> Table m n a
+foreign pure table from "flick:rt" "staticTable"
+  arity 3
+
+take : Area m n a ->{State, Scope t} Option (Lease t m n a)
+foreign effect take from "flick:rt" "staticClaim"
+  retention call
+
+/// The area's elements for the scope of region `t`, without waiting. Lend
+/// them with `BufferPool.borrow` and give them back with
+/// `BufferPool.release`; the scope reclaims a lease it still holds when it
+/// closes. A new lease sees what the previous holder left.
+claim : Area m n a ->{State, Scope t} Result Claimed (Lease t m n a)
+let claim place =
+  match take place with
+  | Some lease -> Ok lease
+  | None -> Err Claimed
+
+get_at : Table m n a -> Int -> a
+foreign pure get_at from "flick:rt" "staticTableGet"
+  retention call
+
+/// The element at a bounded index. Reading allocates nothing.
+get : Table m n a -> Fin n -> a
+let get t i = get_at t (Buffer.index i)
+
+/// The number of elements.
+length : Table m n a -> Int
+foreign pure length from "flick:rt" "staticTableLength"
+  retention call

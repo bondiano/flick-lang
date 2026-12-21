@@ -60,6 +60,8 @@ func arenaLocation(code int32) string {
 		return "Go has no allocator for internal RAM"
 	case 3:
 		return "Go has no allocator for external RAM"
+	case 4:
+		return "Go has no allocator for read-only flash"
 	}
 	return "Go has no allocator for this location"
 }

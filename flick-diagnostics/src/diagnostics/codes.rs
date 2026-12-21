@@ -186,6 +186,7 @@ codes! {
     T133 = Types 133, "an arena location the target cannot allocate in";
     T134 = Types 134, "the slot of a lease outliving its callback";
     T135 = Types 135, "a conflicting use of a lease during its loan";
+    T138 = Types 138, "a static reservation that is not a top-level constant";
     T141 = Types 141, "a `provide` block that holds only another `provide` block";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";

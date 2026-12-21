@@ -17,11 +17,12 @@ use crate::value::KernelValue;
 pub type Outcome<V> = Result<V, Result<DefectSpec, Error>>;
 
 /// The VM reserves only managed memory; device locations need an embedder.
-const LOCATIONS: [&str; 4] = [
+const LOCATIONS: [&str; 5] = [
     "",
     "WebAssembly linear memory",
     "internal RAM",
     "external RAM",
+    "read-only flash",
 ];
 
 /// Why the VM cannot allocate in location `code`, or "" when it can.

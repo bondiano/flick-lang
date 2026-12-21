@@ -1,0 +1,48 @@
+// Storage reserved before the program runs. An area is claimed by one lease
+// at a time, which lends its elements through `BufferPool.borrow`; a table is
+// read without effects through a bounded index.
+module App.StaticPass exposing (..)
+
+import Arena
+import Buffer
+import BufferPool
+import Static exposing (Area, Claimed, Table)
+
+four : Buffer.Size 4
+let four = Buffer.double (Buffer.double Buffer.one)
+
+ring : Area Buffer.Managed 4 UInt8
+let ring = Static.area Arena.managed_memory { element = Arena.u8; align = 4; capacity = four } 0
+
+squares : Table Buffer.Managed 4 Int
+let squares =
+  Static.table Arena.managed_memory { element = Arena.i32; align = 4; capacity = four } [
+    0,
+    1,
+    4,
+    -9,
+  ]
+
+// the first element written through a lease, which goes back before the end
+bump : Unit ->{State, Scope t} Result Claimed UInt8
+let bump () =
+  match Static.claim ring with
+  | Ok lease ->
+    let first =
+      BufferPool.borrow lease (fun slot ->
+        match Buffer.fin four 0 with
+        | Some i ->
+          BufferPool.write i 7 slot
+          BufferPool.read i slot
+        | None -> 0
+      )
+    BufferPool.release lease
+    Ok first
+  | Err claimed -> Err claimed
+
+// a table read is pure
+square : Int -> Int
+let square k =
+  match Buffer.fin four k with
+  | Some i -> Static.get squares i
+  | None -> Static.length squares

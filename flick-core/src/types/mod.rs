@@ -100,6 +100,7 @@ mod passes;
 mod use_tests;
 pub(crate) use module_signature::normalize_module_interface;
 mod static_modules;
+mod static_reservations;
 pub(crate) use module_contract::{
     Mismatch as ModuleMismatch, check as check_module_contract,
     local_dictionaries as module_local_dictionaries,
@@ -589,6 +590,7 @@ fn finish_run_in_mode<'a>(
     }
     checker.typing.declarations =
         Arc::new(checker.static_declarations(module, interface, &static_results));
+    checker.static_reservations(module.tree);
     checker.sugar_lints(module.tree);
     let typing = checker.finish_typing_with(context);
     #[cfg(not(target_arch = "wasm32"))]
