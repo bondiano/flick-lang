@@ -111,7 +111,7 @@ fn offscreen_device_and_submission() {
     }
     let gpu = table.get(id).expect("ready").clone();
     let mut heap = Heap::new();
-    let record = info(&mut heap, &gpu).expect("device properties");
+    let record = stats::device_info_value(&mut heap, &gpu).expect("device properties");
     assert!(matches!(
         record_field(&heap, &record, "max_buffer_size"),
         Ok(Value::Int(268_435_456))
@@ -231,4 +231,10 @@ fn failed_open_allows_immediate_retry_before_the_outer_scope_closes() {
         assert_eq!(devices.live_handle_count(), 0);
         devices.close(id);
     }
+}
+
+#[test]
+fn gpu_stats_snapshot_is_none_until_host_transitions_occur() {
+    let devices = Devices::default();
+    assert!(devices.stats_snapshot().is_none());
 }

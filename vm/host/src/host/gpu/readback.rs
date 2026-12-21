@@ -474,6 +474,9 @@ pub(super) fn poll_readback(
         Ok(bytes) => bytes,
         Err(error) => return render_failure(heap, error),
     };
+    devices
+        .stats
+        .record_readback(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
     let bytes_val = heap.allocate(Data::Bytes(bytes));
     let some = opt_some(heap, bytes_val)?;
     ok(heap, some)

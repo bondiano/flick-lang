@@ -24,6 +24,7 @@ mod readback;
 #[cfg(test)]
 mod resource_tests;
 mod resources;
+mod stats;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -39,12 +40,11 @@ use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::thread;
 
-use flick_core::ir::Lit;
 use flick_core::ir::memory::HostServiceIntrinsic;
 use flick_vm_core::{Error, Heap, Value};
 use flick_vm_stdlib::{HostMode, VmHooks};
 
-use super::error_map::{handle_id, ok, vec_to_string_list};
+use super::error_map::{handle_id, ok};
 use super::graphics_error;
 pub(crate) use native::Gpu;
 #[cfg(feature = "window")]
@@ -137,6 +137,7 @@ pub(super) struct Devices {
     retired_staging: Vec<(u64, Gpu)>,
     max_device_bytes: u64,
     max_session_bytes: u64,
+    stats: stats::GpuCounters,
 }
 
 impl Default for Devices {
@@ -153,6 +154,7 @@ impl Devices {
             retired_staging: Vec::new(),
             max_device_bytes,
             max_session_bytes,
+            stats: stats::GpuCounters::default(),
         }
     }
 }
@@ -169,6 +171,28 @@ impl Drop for Devices {
 }
 
 impl Devices {
+    pub(super) fn enable_timestamps(&mut self) {
+        self.stats.enable_timestamps();
+    }
+
+    pub(super) fn stats_snapshot(&self) -> Option<flick_vm_core::GpuRunStats> {
+        let mut out = 0_usize;
+        let mut peak = 0_usize;
+        for t in self.live.values() {
+            if let Some(Ok(gpu)) = t.result.get() {
+                out += gpu.pending_count();
+                peak = peak.max(gpu.peak_pending());
+            }
+        }
+        for (_, r) in &self.retired {
+            if let Retired::Submitted(gpu) = r {
+                out += gpu.pending_count();
+                peak = peak.max(gpu.peak_pending());
+            }
+        }
+        self.stats.snapshot(self.live_handle_count(), out, peak)
+    }
+
     pub(super) fn live_handle_count(&self) -> usize {
         self.live.len()
             + self
@@ -197,6 +221,14 @@ impl Devices {
 
     fn resources_mut(&mut self, id: i64) -> Option<&mut DeviceResources> {
         self.live.get_mut(&id).map(|ticket| &mut ticket.resources)
+    }
+
+    fn allocated_gpu_bytes(&self) -> u64 {
+        self.live
+            .values()
+            .map(|ticket| ticket.resources.total_bytes())
+            .chain(self.retired_staging.iter().map(|(bytes, _)| *bytes))
+            .fold(0_u64, u64::saturating_add)
     }
 
     fn session_bytes(&self) -> u64 {
@@ -308,11 +340,12 @@ impl Devices {
                 return Err(error);
             }
         };
+        let timestamps = self.stats.timestamp_mode();
         let spawned = thread::Builder::new()
             .name("flick-gpu-open".into())
             .spawn(move || {
                 let _guard = worker;
-                let result = catch_unwind(|| Gpu::open(limits))
+                let result = catch_unwind(|| Gpu::open(limits, timestamps))
                     .unwrap_or_else(|_| Err(Failure::new("Lost", "graphics driver stopped")));
                 let _ = request.set(result);
             });
@@ -326,7 +359,13 @@ impl Devices {
     // A caller can catch the failure inside the owning scope and retry.
     // The later scope finalizer is harmless once we revoke the ticket.
     fn finish_open(&mut self, id: i64) -> Result<bool, Failure> {
+        self.stats.record_ready_poll();
         let result = self.ready(id);
+        if matches!(result, Ok(true))
+            && let Some(Ok(gpu)) = self.live.get(&id).and_then(|t| t.result.get())
+        {
+            self.stats.record_adapter(gpu);
+        }
         if result.is_err() {
             self.close(id);
         }
@@ -358,6 +397,9 @@ impl Devices {
             let in_flight_staging = ticket.resources.drain_on_close();
             match ticket.result.get() {
                 Some(Ok(gpu)) => {
+                    self.stats.record_adapter(gpu);
+                    self.stats.record_peak_outstanding(gpu.peak_pending());
+                    self.stats.flush_device_timestamps(id, gpu);
                     gpu.retire();
                     if gpu.outstanding() {
                         self.retired.push((
@@ -404,59 +446,6 @@ impl Drop for Worker {
     }
 }
 
-fn clamp_i32_u32(val: u32) -> i32 {
-    i32::try_from(val.min(i32::MAX.unsigned_abs())).unwrap_or(i32::MAX)
-}
-
-fn clamp_i32_u64(val: u64) -> i32 {
-    i32::try_from(val.min(u64::from(i32::MAX.unsigned_abs()))).unwrap_or(i32::MAX)
-}
-
-fn info(heap: &mut Heap, gpu: &Gpu) -> Result<Value, Error> {
-    let adapter = gpu.adapter.get_info();
-    let limits = gpu.device.limits();
-    let dimension = clamp_i32_u32(limits.max_texture_dimension_2d);
-    let bytes = clamp_i32_u64(limits.max_buffer_size);
-    let max_uniform = clamp_i32_u32(limits.max_uniform_buffer_binding_size);
-    let min_uniform_align = clamp_i32_u32(limits.min_uniform_buffer_offset_alignment);
-    let names = gpu
-        .device
-        .features()
-        .iter_names()
-        .map(|(name, _)| name.to_owned())
-        .collect();
-    let features = vec_to_string_list(heap, names)?;
-    let name = match heap.literal(&Lit::String(adapter.name)) {
-        Ok(value) => value,
-        Err(error) => {
-            heap.drop_value(features)?;
-            return Err(error);
-        }
-    };
-    let backend = match heap.literal(&Lit::String(format!("{:?}", adapter.backend))) {
-        Ok(value) => value,
-        Err(error) => {
-            heap.drop_values(vec![features, name])?;
-            return Err(error);
-        }
-    };
-    Ok(heap.allocate_record(vec![
-        ("adapter".into(), name),
-        ("backend".into(), backend),
-        ("features".into(), features),
-        ("max_buffer_size".into(), Value::Int(bytes)),
-        ("max_texture_dimension_2d".into(), Value::Int(dimension)),
-        (
-            "max_uniform_buffer_binding_size".into(),
-            Value::Int(max_uniform),
-        ),
-        (
-            "min_uniform_buffer_offset_alignment".into(),
-            Value::Int(min_uniform_align),
-        ),
-    ]))
-}
-
 const fn is_destroy_op(op: HostServiceIntrinsic) -> bool {
     use HostServiceIntrinsic as H;
     matches!(
@@ -476,7 +465,6 @@ pub(super) fn run(
     args: &[Value],
     hooks: &mut dyn VmHooks,
 ) -> Result<Value, Error> {
-    use HostServiceIntrinsic as H;
     if hooks.host_mode() == HostMode::Deterministic {
         if is_destroy_op(op) {
             return Ok(Value::Unit);
@@ -486,8 +474,31 @@ pub(super) fn run(
     let table = super::table_mut(hooks)
         .ok_or(Error::UnsupportedOperation("graphics host is unavailable"))?;
     let devices = &mut table.gpu;
+    devices.stats.record_transition();
     #[cfg(feature = "window")]
     let window = table.window.as_ref();
+    let result = dispatch(
+        heap,
+        devices,
+        #[cfg(feature = "window")]
+        window,
+        op,
+        args,
+    );
+    devices
+        .stats
+        .update_peaks(devices.live_handle_count(), devices.allocated_gpu_bytes());
+    result
+}
+
+fn dispatch(
+    heap: &mut Heap,
+    devices: &mut Devices,
+    #[cfg(feature = "window")] window: Option<&super::window::SessionWindow>,
+    op: HostServiceIntrinsic,
+    args: &[Value],
+) -> Result<Value, Error> {
+    use HostServiceIntrinsic as H;
     match op {
         H::GraphicsOpen => {
             let id = match descriptor(heap, &args[0]).and_then(|limits| devices.open(limits)) {
@@ -542,7 +553,7 @@ pub(super) fn run(
         },
         H::GraphicsInfo => match devices.get(id) {
             Ok(gpu) => {
-                let value = info(heap, gpu)?;
+                let value = stats::device_info_value(heap, gpu)?;
                 ok(heap, value)
             }
             Err(error) => render_failure(heap, error),

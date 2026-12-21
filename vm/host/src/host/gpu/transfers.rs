@@ -68,11 +68,13 @@ pub(super) fn write_buffer(
         Ok(offset) => offset,
         Err(error) => return render_failure(heap, error),
     };
+    let byte_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     if !bytes.is_empty()
         && let Err(error) = gpu.checked(|| gpu.queue.write_buffer(&entry.buffer, offset, bytes))
     {
         return render_failure(heap, error);
     }
+    devices.stats.record_buffer_write(byte_len);
     ok(heap, Value::Unit)
 }
 
@@ -138,6 +140,7 @@ pub(super) fn copy_buffer(
     if let Err(error) = gpu.submit(command) {
         return render_failure(heap, error);
     }
+    devices.stats.record_buffer_copy(copy.size);
     ok(heap, Value::Unit)
 }
 
@@ -178,6 +181,7 @@ pub(super) fn write_texture(
         Ok(non_empty) => non_empty,
         Err(error) => return render_failure(heap, error),
     };
+    let byte_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     if non_empty
         && let Err(error) = gpu.checked(|| {
             gpu.queue.write_texture(
@@ -207,6 +211,7 @@ pub(super) fn write_texture(
     {
         return render_failure(heap, error);
     }
+    devices.stats.record_texture_write(byte_len);
     ok(heap, Value::Unit)
 }
 
@@ -259,6 +264,9 @@ pub(super) fn copy_buffer_texture(
     if !non_empty {
         return ok(heap, Value::Unit);
     }
+    let copy_bytes = u64::from(transfer.region.width)
+        .saturating_mul(u64::from(transfer.region.height))
+        .saturating_mul(u64::from(tex.format.bpp));
     let command = match gpu.checked(|| {
         let mut encoder = gpu
             .device
@@ -302,5 +310,6 @@ pub(super) fn copy_buffer_texture(
     if let Err(error) = gpu.submit(command) {
         return render_failure(heap, error);
     }
+    devices.stats.record_texture_copy(copy_bytes);
     ok(heap, Value::Unit)
 }

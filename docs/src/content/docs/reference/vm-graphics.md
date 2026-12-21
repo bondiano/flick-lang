@@ -154,5 +154,7 @@ Older setups used one default `flick-vm` executable for both headless servers an
 | Recording-host frame & command tests | No | No | `cargo test -p flick-vm --test graphics frame_target` |
 | Host unit & live offscreen GPU tests | No | Lavapipe (`FLICK_TEST_GPU=1`) | `FLICK_TEST_GPU=1 cargo test -p flick-vm-host --features window --lib` |
 | Live offscreen render & triangle tests (all tiers) | No | Lavapipe (`FLICK_TEST_GPU=1`) | `FLICK_TEST_GPU=1 cargo test -p flick-vm --all-features --test graphics` |
+| 10,000-sprite simulated batch regression | No | No | `cargo test -p flick-vm --features "native-host,graphics,window" --test graphics sprites_bench` |
+| 10,000-sprite offscreen benchmark | No | Lavapipe or hardware GPU | `just bench-sprites` |
 | CLI check/fmt/`.fvm`/Quickbin/`server` refusal | No | Optional (`FLICK_TEST_GPU=1` requires pass) | `FLICK_TEST_GPU=1 cargo test -p flick --test cli vm_triangle` |
 | Interactive desktop window examples | Yes (X11/Wayland/macOS/Windows) | Yes (or Lavapipe) | `flick run --project examples/vm-triangle --runtime client` |
