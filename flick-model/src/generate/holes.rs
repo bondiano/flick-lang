@@ -64,7 +64,22 @@ impl Gen<'_> {
             return self.leaf(cx, t);
         };
         // Keep the base small; the replacement may contain generated blocks.
-        let r = self.leaf(cx, t);
+        // A variable from an unannotated `let`/destructure of an unreachable
+        // `Raise` has an unconstrained meta type, which cannot establish
+        // `Record.Overlay` in either checker; pin its record type like
+        // `classes::method` does for class arguments (#2148).
+        let r = match self.leaf(cx, t) {
+            var @ Term::Var(_) => {
+                let x = self.fresh("rec");
+                Term::Let(
+                    x.clone(),
+                    Some(Rc::new(mono(t.clone()))),
+                    Rc::new(var),
+                    Rc::new(Term::Var(x)),
+                )
+            }
+            lit => lit,
+        };
         let e = self.term(cx, &f.fields["a"], budget, size, false);
         Term::Overlay(
             Rc::new(r),
