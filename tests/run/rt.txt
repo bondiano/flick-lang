@@ -18,6 +18,7 @@
 ../rt/wake_chain
 bootstrap/app_fail
 codegen/bigints
+codegen/callback_closure_type
 codegen/fixed_width
 codegen/option_scalar_lists
 bootstrap/debug

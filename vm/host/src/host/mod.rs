@@ -314,6 +314,13 @@ pub(crate) struct NativeHostOpsImpl;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 pub(crate) static NATIVE_HOST_OPS: NativeHostOpsImpl = NativeHostOpsImpl;
 
+/// Returns the process-wide native host operations dispatcher (used by
+/// integration tests that switch between recording and live native hosts).
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+pub fn native_host_ops() -> &'static dyn NativeHostOps {
+    &NATIVE_HOST_OPS
+}
+
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 impl NativeHostOps for NativeHostOpsImpl {
     fn new_state(&self) -> Box<dyn NativeHostState> {
@@ -384,6 +391,10 @@ pub(crate) fn run_with_hooks(
 }
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive dispatch table over HostServiceIntrinsic"
+)]
 pub(crate) fn run_service_with_hooks(
     heap: &mut Heap,
     op: HostServiceIntrinsic,
@@ -397,7 +408,24 @@ pub(crate) fn run_service_with_hooks(
         | H::GraphicsReady
         | H::GraphicsClose
         | H::GraphicsInfo
-        | H::GraphicsQueue => run_gpu(heap, op, args, hooks),
+        | H::GraphicsQueue
+        | H::GraphicsBufferCreate
+        | H::GraphicsBufferDestroy
+        | H::GraphicsBufferWrite
+        | H::GraphicsBufferCopy
+        | H::GraphicsBufferRead
+        | H::GraphicsTextureCreate
+        | H::GraphicsTextureDestroy
+        | H::GraphicsTextureWrite
+        | H::GraphicsTextureRead
+        | H::GraphicsBufferToTexture
+        | H::GraphicsTextureToBuffer
+        | H::GraphicsTextureViewCreate
+        | H::GraphicsTextureViewDestroy
+        | H::GraphicsSamplerCreate
+        | H::GraphicsSamplerDestroy
+        | H::GraphicsReadbackPoll
+        | H::GraphicsReadbackCancel => run_gpu(heap, op, args, hooks),
         H::GraphicsClear
         | H::WindowOpen
         | H::WindowReady
