@@ -120,13 +120,14 @@ theorem Typ.allInv {Ψ Θ Γ e k t φ} (hv : Value e) (h : Typ S Ψ Θ Γ e (.ex
 theorem Facts.up_substT (Θ : Facts) (k : Nat) (ts : List Ty) (h : ts.length = k) :
     (Θ.substT (shiftV k)).substT (instT ts) = Θ := by
   rw [Facts.substT_comp]; conv => rhs; rw [← Θ.substT_ident]
-  congr 1; funext a
+  apply Facts.substT_congr'; intro a
   cases a with
   | v i =>
     have : ¬ i + k < ts.length := by omega
-    simp only [shiftV, Ty.substT, instT, dite_eq_right this, Ty.ident]
+    simp only [Atom.substTy, shiftV, Ty.substT, instT, dite_eq_right this, Ty.ident]
     congr 1; omega
-  | r p => simp [shiftV, Ty.substT, instT, Ty.ident]
+  | r p => simp [Atom.substTy, shiftV, Ty.substT, instT, Ty.ident]
+  | o => rfl
 
 private theorem Typ.instVarCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
     ∀ j k t φ (us : List Ty), e = .var j → J = .ex (.all k t) φ → us.length = k →

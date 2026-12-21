@@ -32,6 +32,7 @@ theorem liftT_add (K k : Nat) (σ : Atom → Ty) : liftT k (liftT K σ) = liftT 
       · simp only [liftT, h₁, h₂, ite_false, show ¬ i < K + k by omega, Ty.up_up]
         congr 3; omega
   | r p => simp [liftT, Ty.up_up]
+  | o => simp [liftT, Ty.up_up]
 
 /-- The instances of an effect that the frames of a context pass to its hole: when none of them
 answers the operation `o` of `Ef`, what the handler around answers holds of the hole. -/

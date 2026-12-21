@@ -15,11 +15,12 @@ namespace Flick
 variable {S : Sig}
 
 /-- `θ` unifies `u` with `w`, keeps the regions `b` writes, and every other such
-unifier is `θ` followed by some `κ`, modulo type congruence. -/
+unifier is `θ` followed by some `κ`, modulo type congruence, at what each puts for an atom
+(`Atom.substTy`). -/
 def Mgu (b : Tm) (θ : Atom → Ty) (u w : Ty) : Prop :=
   Fits θ b ∧ Ty.Equiv (u.substT θ) (w.substT θ) ∧
     ∀ θ', Fits θ' b → Ty.Equiv (u.substT θ') (w.substT θ') →
-      ∃ κ : Atom → Ty, ∀ a, Ty.Equiv (θ' a) ((θ a).substT κ)
+      ∃ κ : Atom → Ty, ∀ a : Atom, Ty.Equiv (a.substTy θ') ((a.substTy θ).substT κ)
 
 theorem PatsTy.substT {qs xs Δ} (σ : Atom → Ty) (h : PatsTy S qs xs Δ) :
     PatsTy S qs (xs.map (Ty.substT σ)) (Δ.map (Ty.substT σ)) := by
@@ -48,17 +49,20 @@ theorem Typ.aref_mgu {Ψ Θ Γ K k ts T₀ qs b r t t' φ Δ θ}
     simp only [dite_eq_left (And.intro hF hu)]
     have hκ := Classical.choose_spec (hθ.2.2 θ' hF hu)
     generalize Classical.choose (hθ.2.2 θ' hF hu) = κ at hκ ⊢
+    have hκ' : ∀ a : Atom, Ty.Equiv (a.substTy fun a => (θ a).substT κ) (a.substTy θ') :=
+      fun a => by rw [Atom.substTy_comp]; exact (hκ a).symm
   · have hp' := hp.substT κ
     simp only [List.map_map, Function.comp_def, Ty.substT_comp] at hp'
-    exact hp'.equiv (Ty.ArgsEquiv.of_subst ts fun a => (hκ a).symm)
+    exact hp'.equiv (Ty.ArgsEquiv.of_subst' ts hκ')
   · have hκF : Fits κ b := ⟨fun p hp => by
         have hr := hκ (.r p)
+        simp only [Atom.substTy] at hr
         rw [hF.1 p hp, hθ.1.1 p hp] at hr
         exact hr.symm.rg_right,
       fun hi => (hn hi).elim, fun hi => (hn hi).elim, fun hi => (hn hi).elim⟩
-    refine Typ.context_instances (Ψ := Ψ.map (Ty.up k)) (Θ := Θ.substT (shiftV k))
+    refine Typ.context_instances' (Ψ := Ψ.map (Ty.up k)) (Θ := Θ.substT (shiftV k))
       (Γ := Γ.map (Scheme.up k)) (t := t'.up k) (φ := φ.substT (shiftV k))
-      (σ := fun a => (θ a).substT κ) ?_ hn (fun a => (hκ a).symm)
+      (σ := fun a => (θ a).substT κ) ?_ hn hκ'
     have hbody := hb.substT κ hκF
     rw [ctx_substT] at hbody
     simpa [List.map_map, Function.comp_def, Ty.substT_comp, Scheme.substT_comp,

@@ -42,30 +42,42 @@ pub enum Kind {
 }
 
 /// `C ::= ∅ | {k₁, …, kₙ} | c | C ∪ C` in normal form: the atoms `k`, regions
-/// and type variables, and the variables `c` of kind `CRow`.
+/// and type variables, the variables `c` of kind `CRow`, and the owner atom
+/// `o`, storage only its owner may use (`regions.md` §2.1). `o` is no
+/// lifetime: it is never live and outlives nothing, so the rules that read
+/// `atoms` leave it out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Caps {
     pub atoms: BTreeSet<Var>,
     pub vars: BTreeSet<Var>,
+    pub owner: bool,
 }
 
 impl Caps {
     pub fn atom(v: Var) -> Caps {
         Caps {
             atoms: BTreeSet::from([v]),
-            vars: BTreeSet::new(),
+            ..Caps::default()
         }
     }
 
     pub fn var(v: Var) -> Caps {
         Caps {
-            atoms: BTreeSet::new(),
             vars: BTreeSet::from([v]),
+            ..Caps::default()
+        }
+    }
+
+    /// `{o}`.
+    pub fn owner() -> Caps {
+        Caps {
+            owner: true,
+            ..Caps::default()
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.atoms.is_empty() && self.vars.is_empty()
+        self.atoms.is_empty() && self.vars.is_empty() && !self.owner
     }
 
     /// `C ∪ C'`.
@@ -74,6 +86,7 @@ impl Caps {
         let mut out = self.clone();
         out.atoms.extend(other.atoms.iter().cloned());
         out.vars.extend(other.vars.iter().cloned());
+        out.owner |= other.owner;
         out
     }
 }
@@ -420,12 +433,15 @@ impl fmt::Display for Row {
 
 impl fmt::Display for Caps {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let parts: Vec<String> = self
+        let mut parts: Vec<String> = self
             .atoms
             .iter()
             .chain(&self.vars)
             .map(ToString::to_string)
             .collect();
+        if self.owner {
+            parts.push("owner".into());
+        }
         write!(f, "{{{}}}", parts.join(", "))
     }
 }

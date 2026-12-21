@@ -150,15 +150,24 @@ theorem LeLiveI.substT {a b : Ty} (σ : Atom → Ty) (h : LeLiveI S a b) :
     refine .inst (us := us.map (Ty.substT σ)) (by simp) ?_
     rw [Ty.inst_substT]; exact ih
 
+/-- The lifetimes of a substituted set come from lifetimes: only `o` gives `o`. -/
+theorem Caps.life_substT {C : Caps} {σ : Atom → Ty} {a : Atom} (h : (C.substT σ).life a) :
+    C.life.substT σ a := by
+  obtain ⟨⟨b, hb, hr⟩, ha⟩ := h
+  refine ⟨b, ⟨hb, ?_⟩, hr⟩
+  rintro rfl; exact ha (by simpa [Atom.substTy, Atom.ty, Ty.reach] using hr)
+
 theorem Row.outlives_substT {Θ r s} (σ : Atom → Ty)
     (h : Row.Outlives Θ r s) : Row.Outlives (Θ.substT σ) (r.substT σ) (s.substT σ) := by
-  simpa [Row.Outlives, Ty.reach_caps, Ty.substT] using h.substT σ
+  intro k hk
+  rw [← Caps.substT_reach] at hk
+  exact Outl.substT σ h k (Caps.life_substT hk)
 
 theorem Const.ok_substT {Θ c ι} (σ : Atom → Ty)
     (h : Const.ok Θ c ι) : Const.ok (Θ.substT σ) c (ι.substT σ) := by
   cases c <;> simp only [Const.ok, CArg.substT] at h ⊢
   case addFin =>
-    exact ⟨h.1.substT σ, Row.outlives_substT σ h.2.1, by
+    exact ⟨fun k hk => h.1.substT σ k (Caps.life_substT hk), Row.outlives_substT σ h.2.1, by
       rw [← Row.ofCaps_substT, Ty.asRow_substT]; exact h.2.2.substT σ⟩
   case spawn =>
     refine ⟨?_, Row.outlives_substT σ h.2.1, by
@@ -166,10 +175,13 @@ theorem Const.ok_substT {Θ c ι} (σ : Atom → Ty)
     have hs := h.1.substT σ
     intro a ha
     apply hs a
+    obtain ⟨ha, hao⟩ := ha
+    have ne : ∀ b : Atom, (b.substTy σ).reach a → b ≠ .o := fun b h' hb => hao (by
+      subst hb; simpa [Atom.substTy, Atom.ty, Ty.reach] using h')
     rcases ha with ⟨b, hb, h'⟩ | ha
-    · exact ⟨b, .inl hb, h'⟩
+    · exact ⟨b, ⟨.inl hb, ne b h'⟩, h'⟩
     · obtain ⟨b, hb, h'⟩ := (Ty.reach_substT σ _ a).mp ha
-      exact ⟨b, .inr hb, h'⟩
+      exact ⟨b, ⟨.inr hb, ne b h'⟩, h'⟩
   case scopeRun | useLease => rw [← Row.ofCaps_substT, Ty.asRow_substT]; exact h.substT σ
   case refMake | refGet | refSet => rw [← Ty.reach_caps]; exact h.substT σ
   all_goals exact h

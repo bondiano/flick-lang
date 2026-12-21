@@ -106,6 +106,7 @@ def vSig : Sig where
     split at hK <;> cases hK <;> simp [Ty.substT, hσ]
   ctor_reach := by
     intro K k ts T hK t ht a ha
+    refine .inr ?_
     unfold vCtor at hK
     split at hK <;> cases hK <;> simp at ht <;>
       (try rcases ht with rfl | rfl) <;> (try subst ht) <;>

@@ -147,6 +147,9 @@ pub struct Checker<'d> {
     /// Fresh open tails added when widening a closed row that fixed a type
     /// variable under subsumption; closed to `none` when settled.
     widened_rows: Vec<Row>,
+    /// Open capture-row metas created for inferred lambdas/tasks; any left
+    /// unsolved after holds settle close to `∅`.
+    inferred_caps: Vec<u32>,
     widened_pure_stages: BTreeSet<(u32, u32)>,
     /// Calls of a value at a still-open widened pure stage `R⟨?r; ?e⟩`: the
     /// placeholder row `?l` that takes `Live C` of its qualifier `C` only if
@@ -239,6 +242,7 @@ impl<'d> Checker<'d> {
             pending: Vec::new(),
             calls: Vec::new(),
             widened_rows: Vec::new(),
+            inferred_caps: Vec::new(),
             widened_pure_stages: BTreeSet::new(),
             deferred_live: Vec::new(),
             row_instances: Vec::new(),
@@ -288,11 +292,19 @@ impl<'d> Checker<'d> {
         self.tyvars.truncate(tyvars);
         checked?;
         self.finish()?;
-        if self.zonk_stage_collapsed(&self.stage.clone()) != Stage::Pure {
-            return error(
-                "Module",
-                format!("the initialization is not pure: {}", self.stage),
-            );
+        let stage = match self.zonk_stage_collapsed(&self.stage.clone()) {
+            Stage::Runtime(r, e) => {
+                let (r, e) = (runtime::least(r), runtime::least(e));
+                if r.is_none() && e.is_none() {
+                    Stage::Pure
+                } else {
+                    Stage::Runtime(r, e)
+                }
+            }
+            Stage::Pure => Stage::Pure,
+        };
+        if stage != Stage::Pure {
+            return error("Module", format!("the initialization is not pure: {stage}"));
         }
         Ok(())
     }

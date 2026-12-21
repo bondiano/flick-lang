@@ -38,7 +38,10 @@ impl Checker<'_> {
         }
         layers.into_iter().rev().fold(inner, |t, (hidden, c)| {
             if hidden {
-                Self::qualify_hidden(t, &[c])
+                match t {
+                    Type::Captured(inner, existing) => Type::Captured(inner, existing.union(&c)),
+                    other => Type::Captured(Rc::new(other), c),
+                }
             } else {
                 Type::Bounded(Rc::new(t), c)
             }

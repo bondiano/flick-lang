@@ -21,8 +21,8 @@ open Flick Flick.Cert
 --       (Box.take ()) }) })
 theorem box_int (S : Sig) (hS : GenSig S) :
     Typ S [] Facts.none [] (.task (.let_ (.rcons "take" (.lam (.lit (.int 1))) .rnil) (.hdl "Fixture.Box" (recArm "take") (.lam (.var 0)) (.app (.const (.perform "Fixture.Box" "take" .tail)) (.lit .unit)))))
-      (.ex (.eff .cnil .cnil (.base .int) Caps.none) .pure) :=
-  (.task (r := .cnil) (ε := .cnil) (t := (.base .int)) (C := Caps.none)
+      (.ex (.eff .cnil .cnil (.base .int) (fun x => x = .o)) .pure) :=
+  (.task (r := .cnil) (ε := .cnil) (t := (.base .int)) (C := (fun x => x = .o))
     (Cert.typ_provide (E := "Fixture.Box") (o := "take") (us := [(.base .int)]) (a' := (.base .unit)) (b' := (.base .int)) (R := (.rcons "take" (.arrow (.base .unit) (.rt .cnil .cnil) (.base .int) Caps.none) .rnil)) (t := (.base .int)) (r := .cnil) (ε := .cnil) (φ₀ := (.rt (fun x => x = .nm "Fixture.Box" (Ty.classOf (.tapp (.adt "Fixture.Box") (.base .int)))) Row.none))
       (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (hS.complete rfl) (by inst_eq) (by inst_eq) rfl
       (.rcons (R := .rnil) trivial (by decide)

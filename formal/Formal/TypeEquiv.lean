@@ -76,7 +76,8 @@ theorem Ty.Equiv.asRow {a b : Ty} (h : Ty.Equiv a b) : a.asRow = b.asRow := by
     funext x; cases x <;>
       simp [Ty.asRow, Row.less, Row.union, Row.inst, Row.ofCaps, Ty.reach] <;> grind
   | caps_nil => funext x; cases x <;> simp [Ty.asRow, Ty.reach, Row.ofCaps, Row.none, Caps.none]
-  | caps_union C D => funext x; cases x <;> simp [Ty.asRow, Ty.reach, Row.ofCaps, Row.union]
+  | caps_union C D =>
+    funext x; cases x <;> simp [Ty.asRow, Ty.reach, Row.ofCaps, Row.union, or_and_right]
   | rless_caps G C => funext x; cases x <;> simp [Ty.asRow, Ty.reach, Row.ofCaps, Row.less]
 
 /-- Atoms already in a row add nothing to it. -/

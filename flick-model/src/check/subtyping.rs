@@ -1,9 +1,10 @@
 //! Subtyping `τ ≤ τ'` (`docs/formal/core.md` §2.2, `docs/formal/regions.md` §2.2).
 
+use std::rc::Rc;
 use std::slice;
 
 use super::generalize::{Inst, names as inst_names, rigid_inst, substitute_all, substitute_caps};
-use super::regions::{add_live, live_arg, live_stage};
+use super::regions::{add_live, live_stage};
 use super::{Check, Checker};
 use crate::syntax::Path;
 use crate::types::{Caps, Kind, Scheme, Stage, Type, Var};
@@ -59,10 +60,30 @@ impl Checker<'_> {
         // its other arguments show does not stand in for it, the variables
         // they show do (`regions.md` §2.2)
         let rows = self.bare_hidden(&self.resolve(&a));
-        let row = |c: Vec<Caps>| live_arg(c.iter().fold(Caps::default(), |o, c| o.union(c)));
+        // data with hidden storage: its hidden row only widens. Under E1/B',
+        // bare data (no qualifier) and a non-empty concrete qualifier (e.g.
+        // elided `Stream^{captures$0}`) admit `owner`; an explicit `^{}`
+        // refuses it, and an open meta `?c` stays open so `Sealed^{s, o}`
+        // grows `?c` to `{s, o}` for the core's `LeLive`.
+        let unit = || Type::con("Prelude", "Unit");
+        let row = |c: Vec<Caps>, for_expected: bool| {
+            let bare = c.is_empty();
+            let all = c.into_iter().fold(Caps::default(), |o, c| o.union(&c));
+            // `qualifiers` already zonks each layer, so any meta left is open
+            let has_open_meta = all.vars.iter().any(|v| matches!(v, Var::Meta(_)));
+            let admits_owner = for_expected && (bare || (!all.is_empty() && !has_open_meta));
+            let caps = Caps {
+                owner: admits_owner || all.owner,
+                ..all
+            };
+            Type::Captured(Rc::new(Type::fun(unit(), Stage::Pure, unit())), caps)
+        };
         for b in self.layers(&b) {
             if rows {
-                let (held, within) = (row(self.qualifiers(&a)), row(self.qualifiers(&b)));
+                let (held, within) = (
+                    row(self.qualifiers(&a), false),
+                    row(self.qualifiers(&b), true),
+                );
                 let mut shown = self.reach(&b);
                 shown.atoms.retain(|v| !self.is_region(v));
                 shown.vars.clear();
@@ -192,14 +213,16 @@ impl Checker<'_> {
                 let s = self
                     .innermost_bound(expected)
                     .map_or(s.clone(), |c| live_stage(&s, &c));
-                let widened = self.widen_for_meta(&Type::Fun(p, s, r));
+                let fun = self.rewrap_qualifiers(actual, Type::Fun(p, s, r));
+                let widened = self.widen_for_meta(&fun);
                 self.unify(&widened, &b)
             }
             (Type::Eff(r, e, t), b @ Type::Var(Var::Meta(_))) => {
                 let r = self
                     .innermost_bound(expected)
                     .map_or(r.clone(), |c| add_live(&r, &c));
-                let widened = self.widen_for_meta(&Type::Eff(r, e, t));
+                let eff = self.rewrap_qualifiers(actual, Type::Eff(r, e, t));
+                let widened = self.widen_for_meta(&eff);
                 self.unify(&widened, &b)
             }
             (a, b @ Type::Var(Var::Meta(_))) if !matches!(&a, Type::Var(Var::Meta(_))) => {

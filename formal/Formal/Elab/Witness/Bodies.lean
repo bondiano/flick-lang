@@ -34,14 +34,14 @@ theorem typ_con0 {K T us φ} (hK : ctorF K = some (us.length, [], T)) :
 theorem typ_con1 {K f T us e φ} (hK : ctorF K = some (us.length, [f], T))
     (he : Typ Sg Ψ Θ Γ e (.ex (f.substT (instT us)) φ)) :
     Typ Sg Ψ Θ Γ (.app (.ctor K) e) (.ex (tc T us) φ) :=
-  .app (ψ := .pure) (Typ.ctor_plain (S := Sg) hK (sg_plain hK) rfl .refl) he trivial .refl
+  .app (ψ := .pure) (Typ.ctor_plain (S := Sg) hK (sg_plain hK) rfl .refl (ctorF_noOwner hK)) he trivial .refl
 
 theorem typ_con2 {K f g T us e e' φ} (hK : ctorF K = some (us.length, [f, g], T))
     (he : Typ Sg Ψ Θ Γ e (.ex (f.substT (instT us)) φ))
     (he' : Typ Sg Ψ Θ Γ e' (.ex (g.substT (instT us)) φ)) :
     Typ Sg Ψ Θ Γ (.app (.app (.ctor K) e) e') (.ex (tc T us) φ) :=
   .app (ψ := .pure)
-    (.app (ψ := .pure) (Typ.ctor_plain (S := Sg) hK (sg_plain hK) rfl .refl) he trivial .refl)
+    (.app (ψ := .pure) (Typ.ctor_plain (S := Sg) hK (sg_plain hK) rfl .refl (ctorF_noOwner hK)) he trivial .refl)
     he' trivial .refl
 
 theorem typ_un1 {K f T us e b n t φ} (hK : ctorF K = some (us.length, [f], T))

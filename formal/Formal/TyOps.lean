@@ -151,8 +151,7 @@ theorem Row.modNames_substT (σ : Atom → Ty) (r : Row) (x : Elem) (hx : r.modN
 
 @[simp] theorem Row.scope_substT (σ : Atom → Ty) (s : Ty) :
     (Row.scope s).substT σ = Row.scope (s.substT σ) := by
-  funext x; apply propext
-  cases x <;> simp [Row.substT, Row.scope, Row.ofCaps, Ty.reach_substT]
+  simp only [Row.scope, Row.ofCaps_substT, Caps.substT_reach]
 
 @[simp] theorem Ty.up_zero (t : Ty) : t.up 0 = t := by
   have : shiftV 0 = Ty.ident := by funext a; cases a <;> rfl
@@ -175,20 +174,23 @@ theorem Ty.up_substT (t : Ty) (k : Nat) (ts : List Ty) (h : ts.length = k) :
     have : ¬ i + k < k := by omega
     simp [shiftV, Ty.substT, instT, this, h, Ty.ident]
   | r p => simp [shiftV, Ty.substT, instT, Ty.ident]
+  | o => exact Ty.substT_oty _
 
 theorem Ty.inst_substT (t : Ty) (σ : Atom → Ty) (ts : List Ty) :
     (t.substT (liftT ts.length σ)).substT (instT (ts.map (Ty.substT σ))) =
       (t.substT (instT ts)).substT σ := by
   simp only [Ty.substT_comp]
-  apply Ty.substT_congr
+  apply Ty.substT_congr'
   intro a
   cases a with
   | v i =>
+    simp only [Atom.substTy]
     by_cases hi : i < ts.length
     · simp [hi, Ty.substT, instT, liftT]
     · simp only [liftT, instT, hi, ite_false]
       exact Ty.up_substT _ _ _ (by simp)
-  | r p => simp only [liftT, instT, Ty.substT]; exact Ty.up_substT _ _ _ (by simp)
+  | r p => simp only [Atom.substTy, liftT, instT, Ty.substT]; exact Ty.up_substT _ _ _ (by simp)
+  | o => rfl
 
 theorem Ty.up_up (t : Ty) (a b : Nat) : (t.up a).up b = t.up (a + b) := by
   simp only [Ty.up_def, Ty.substT_comp]

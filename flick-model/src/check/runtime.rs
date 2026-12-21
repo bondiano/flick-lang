@@ -61,7 +61,7 @@ pub fn check_config(
 
 /// The least solution of what is still unknown: a row or a capture
 /// variable never solved stands for nothing, also in `Live`.
-fn least(mut r: Row) -> Row {
+pub(super) fn least(mut r: Row) -> Row {
     r.vars.retain(|v| !matches!(v, Var::Meta(_)));
     if let Some(args) = r.elems.get(&live_service()) {
         let mut c = arg_caps(&args[0]);

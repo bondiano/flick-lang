@@ -61,6 +61,7 @@ fn release(t: &Type, rigid: &[Var]) -> Type {
                     .filter(|v| !rigid.contains(v))
                     .cloned()
                     .collect(),
+                owner: c.owner,
             };
             let x = release(x, rigid);
             if kept.is_empty() {

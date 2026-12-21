@@ -32,6 +32,7 @@ then the `p` class parameters. -/
 def rot (p kk : Nat) : Atom → Flick.Ty
   | .v j => if j < p then .tvar (j + kk) else if j < p + kk then .tvar (j - p) else .tvar j
   | .r q => .rg q
+  | .o => Atom.o.ty
 
 variable (P : Prog) (S : Sig) (N : Names)
 
@@ -130,7 +131,7 @@ theorem trStage_use_le {ψ φ : Stage} {q : Ty} (h : ψ.Applies φ q) :
       rcases hx with hx | hx
       · exact hx
       · cases x with
-        | atm a => exact trT_kept hk hx
+        | atm a => exact trT_kept hk hx.1
         | _ => exact hx.elim
   · refine ⟨fun x hx => ?_, fun _ h => h⟩
     cases x with
@@ -139,7 +140,7 @@ theorem trStage_use_le {ψ φ : Stage} {q : Ty} (h : ψ.Applies φ q) :
       · exact trT_kept hC hx
       · exact hx.elim
       · exact hx
-      · exact trT_kept hk hx
+      · exact trT_kept hk hx.1
     | nm n =>
       rcases hx with (hx | hx) | hx
       · exact hx.elim
@@ -177,7 +178,7 @@ theorem trStage_use_live (r e c : Ty) :
     | nm n => exact .inr hx
     | rv a => exact .inr hx
   · cases x with
-    | atm a => exact .inl (.inl (.inl hx))
+    | atm a => exact .inl (.inl ⟨.inl hx.1, hx.2⟩)
     | _ => exact hx.elim
 
 end Flick.Elab

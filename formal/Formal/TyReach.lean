@@ -4,15 +4,16 @@ import Formal.TypeEquality
 # Substitution of variables and regions on types, and what types reach
 
 Shifting, lifting under a binder and instantiation; how `⌈·⌉` commutes with a
-substitution, an atom becoming what its image reaches; how substitutions compose; and the congruence `Ty.Equiv`
-under substitution. These are statements about type syntax only: what a row term stands
-for is `Ty.asRow` (`Rows.lean`).
+substitution, an atom becoming what its image reaches. No substitution moves `o`: it reads a
+substitution only at variables and run-time regions (`Atom.substTy`), and substitutions that put
+the same there agree (`Ty.substT_congr'`). How substitutions compose and the congruence
+`Ty.Equiv` under substitution are in `TyReachComp.lean`. These are statements about type syntax
+only: what a row term stands for is `Ty.asRow` (`Rows.lean`).
 
 A substitution under a binder shifts what it puts there by a renaming (`Ty.ren`), so the
-laws go through renamings first: `Ty.reach_ren` before `Ty.reach_substT`, `Ty.substT_ren` and
-`Ty.ren_substT` before `Ty.substT_comp`. An arrow's stage is substituted into only if it is a
-stage term, which a renaming keeps (`Ty.isStage_ren`) and a substitution of a stage term keeps
-(`Ty.isStage_substT`).
+laws go through renamings first: `Ty.reach_ren` before `Ty.reach_substT`. An arrow's stage is
+substituted into only if it is a stage term, which a renaming keeps (`Ty.isStage_ren`) and a
+substitution of a stage term keeps (`Ty.isStage_substT`).
 -/
 
 namespace Flick
@@ -21,12 +22,13 @@ namespace Flick
 def instT (ts : List Ty) : Atom → Ty
   | .v i => if h : i < ts.length then ts[i] else .tvar (i - ts.length)
   | .r p => .rg p
+  | .o => Atom.o.ty
 
 @[simp] theorem Ty.reach_tvar (n : Nat) (a : Atom) : (Ty.tvar n).reach a ↔ a = .v n := Iff.rfl
 @[simp] theorem Ty.reach_rg (p : Nat) (a : Atom) : (Ty.rg p).reach a ↔ a = .r p := Iff.rfl
 
 @[simp] theorem Ty.reach_ident (b a : Atom) : (Ty.ident b).reach a ↔ a = b := by
-  cases b <;> simp [Ty.ident]
+  cases b <;> simp [Ty.ident, Atom.ty, Ty.reach]
 
 /-- A variable below `k` is not an atom under `k` binders. -/
 theorem Atom.up_ne {k i : Nat} {a : Atom} (hi : i < k) : a.up k ≠ .v i := by
@@ -36,7 +38,31 @@ theorem Atom.up_inj {k : Nat} {a b : Atom} (h : a.up k = b.up k) : a = b := by
   cases a <;> cases b <;> simp_all [Atom.up]
 
 theorem Atom.ty_reach (b a : Atom) : b.ty.reach a ↔ a = b := by
-  cases b <;> simp [Atom.ty]
+  cases b <;> simp [Atom.ty, Ty.reach]
+
+@[simp] theorem Ty.reach_oty (a : Atom) : Atom.o.ty.reach a ↔ a = .o := Atom.ty_reach .o a
+
+/-- What a substitution puts for an atom reaches, `o` itself for `o`. -/
+theorem Atom.reach_substTy (σ : Atom → Ty) (b a : Atom) :
+    (b.substTy σ).reach a ↔ (b = .o ∧ a = .o) ∨ (b ≠ .o ∧ (σ b).reach a) := by
+  cases b <;> simp [Atom.substTy]
+
+/-- `o` as a type: no substitution moves it. -/
+@[simp] theorem Ty.substT_oty (σ : Atom → Ty) : Atom.o.ty.substT σ = Atom.o.ty := by
+  simp only [Atom.ty, Ty.substT, Ty.caps.injEq]
+  funext a; apply propext
+  constructor
+  · rintro ⟨b, rfl, h⟩; simpa [Atom.substTy] using h
+  · rintro rfl; exact ⟨.o, rfl, by simp [Atom.substTy]⟩
+
+@[simp] theorem Ty.ren_oty (ξ : Atom → Atom) : Atom.o.ty.ren ξ = Atom.o.ty := by
+  simp only [Atom.ty, Ty.ren, Ty.caps.injEq]
+  funext a; apply propext
+  constructor
+  · rintro ⟨b, rfl, h⟩; simpa [Atom.substTy] using h
+  · rintro rfl; exact ⟨.o, rfl, by simp [Atom.substTy]⟩
+
+@[simp] theorem Ty.up_oty (k : Nat) : Atom.o.ty.up k = Atom.o.ty := Ty.ren_oty _
 
 /-- A renaming never makes a stage term: an atom is a variable or a region. -/
 theorem Ty.isStage_ren (ξ : Atom → Atom) (t : Ty) : (t.ren ξ).isStage = t.isStage := by
@@ -54,12 +80,14 @@ theorem Ty.RowForm.isStage {r : Ty} (h : r.RowForm) : r.isStage = false := by
   cases h <;> rfl
 
 /-- The atoms under `k` binders, and those of a lifted renaming. -/
-theorem liftA_up (k : Nat) (ξ : Atom → Atom) (b : Atom) : liftA k ξ (b.up k) = (ξ b).up k := by
+theorem liftA_up (k : Nat) (ξ : Atom → Atom) (b : Atom) :
+    liftA k ξ (b.up k) = (b.renA ξ).up k := by
   cases b with
   | v i =>
     have : ¬ i + k < k := by omega
-    simp [liftA, Atom.up, this]
+    simp [liftA, Atom.up, Atom.renA, this]
   | r p => rfl
+  | o => rfl
 
 theorem liftA_cases (k : Nat) (ξ : Atom → Atom) (b : Atom) :
     (∃ i, i < k ∧ b = .v i ∧ liftA k ξ b = .v i) ∨ ∃ c : Atom, b = c.up k := by
@@ -69,20 +97,79 @@ theorem liftA_cases (k : Nat) (ξ : Atom → Atom) (b : Atom) :
     · exact .inl ⟨i, hi, rfl, by simp [liftA, hi]⟩
     · exact .inr ⟨.v (i - k), by simp [Atom.up]; omega⟩
   | r p => exact .inr ⟨.r p, rfl⟩
+  | o => exact .inr ⟨.o, rfl⟩
+
+/-- A renaming as a substitution by atoms. -/
+theorem Atom.substTy_ty (ξ : Atom → Atom) (b : Atom) :
+    b.substTy (fun a => (ξ a).ty) = (b.renA ξ).ty := by
+  cases b <;> rfl
+
+theorem Atom.up_renA (k : Nat) (ξ : Atom → Atom) (b : Atom) :
+    (b.up k).renA (liftA k ξ) = (b.renA ξ).up k := by
+  cases b with
+  | v i =>
+    have : ¬ i + k < k := by omega
+    simp [liftA, Atom.up, Atom.renA, this]
+  | r p => rfl
+  | o => rfl
+
+/-- What a substitution puts for each variable and run-time region, and `o` for `o`. -/
+theorem Atom.substTy_norm (σ : Atom → Ty) (b : Atom) :
+    b.substTy (fun a => a.substTy σ) = b.substTy σ := by
+  cases b <;> rfl
+
+theorem Caps.substT_norm (σ : Atom → Ty) (C : Caps) :
+    C.substT (fun a => a.substTy σ) = C.substT σ := by
+  funext x; simp only [Caps.substT, Atom.substTy_norm]
+
+/-- A substitution reads only what it puts for each variable and run-time region. -/
+theorem Ty.substT_norm (σ : Atom → Ty) (t : Ty) : t.substT (fun a => a.substTy σ) = t.substT σ := by
+  induction t generalizing σ with
+  | all k t ih =>
+    simp only [Ty.substT]
+    congr 1
+    rw [← ih (liftT k _), ← ih (liftT k σ)]
+    congr 1
+  | tvar n => rfl
+  | rg p => rfl
+  | _ => simp_all [Ty.substT, Caps.substT_norm]
+
+theorem Ty.substT_congr' {σ σ' : Atom → Ty} (h : ∀ a : Atom, a.substTy σ = a.substTy σ') (t : Ty) :
+    t.substT σ = t.substT σ' := by
+  rw [← Ty.substT_norm σ, ← Ty.substT_norm σ', funext h]
+
+theorem Caps.substT_congr' {σ σ' : Atom → Ty} (h : ∀ a : Atom, a.substTy σ = a.substTy σ')
+    (C : Caps) : C.substT σ = C.substT σ' := by
+  rw [← Caps.substT_norm σ, ← Caps.substT_norm σ', funext h]
+
+theorem liftT_congr' {σ σ' : Atom → Ty} (h : ∀ a : Atom, a.substTy σ = a.substTy σ') (k : Nat)
+    (a : Atom) : a.substTy (liftT k σ) = a.substTy (liftT k σ') := by
+  cases a with
+  | v i =>
+    simp only [Atom.substTy, liftT]
+    split
+    · rfl
+    · exact congrArg (Ty.up k) (h (.v (i - k)))
+  | r p => exact congrArg (Ty.up k) (h (.r p))
+  | o => rfl
 
 /-- A renaming is a substitution by atoms. -/
 theorem Ty.ren_eq (t : Ty) (ξ : Atom → Atom) : t.ren ξ = t.substT fun a => (ξ a).ty := by
   induction t generalizing ξ with
   | all k t ih =>
     simp only [Ty.ren, Ty.substT, ih]
-    congr 2; funext a
+    congr 1; apply Ty.substT_congr'; intro a
     cases a with
     | v i =>
+      simp only [Atom.substTy]
       by_cases hi : i < k
       · simp [liftA, liftT, hi, Atom.ty]
       · simp only [liftA, liftT, hi, ite_false, Ty.up]
-        cases ξ (.v (i - k)) <;> rfl
-    | r p => simp only [liftA, liftT, Ty.up]; cases ξ (.r p) <;> rfl
+        cases ξ (.v (i - k)) <;> first | rfl | exact (Ty.ren_oty _).symm
+    | r p =>
+      simp only [Atom.substTy, liftA, liftT, Ty.up]
+      cases ξ (.r p) <;> first | rfl | exact (Ty.ren_oty _).symm
+    | o => rfl
   | _ => simp_all [Ty.ren, Ty.substT, Atom.ty]
 
 theorem Ty.up_def (k : Nat) (t : Ty) : t.up k = t.substT (shiftV k) := by
@@ -113,74 +200,113 @@ theorem exists_or2 {p q s : Atom → Prop} :
 
 /-- **⌈·⌉ commutes with a renaming.** -/
 theorem Ty.reach_ren (ξ : Atom → Atom) (t : Ty) (a : Atom) :
-    (t.ren ξ).reach a ↔ ∃ b, t.reach b ∧ (ξ b).ty.reach a := by
+    (t.ren ξ).reach a ↔ ∃ b, t.reach b ∧ (b.renA ξ).ty.reach a := by
   induction t generalizing a ξ with
-  | tvar n => simp [Ty.ren]
-  | rg p => simp [Ty.ren]
-  | caps C => simp [Ty.ren, Ty.reach, Caps.substT]
+  | tvar n => simp [Ty.ren, Atom.renA]
+  | rg p => simp [Ty.ren, Atom.renA]
+  | caps C => simp [Ty.ren, Ty.reach, Caps.substT, Atom.substTy_ty]
+  | ref t ih =>
+    simp only [Ty.ren, Ty.reach, ih, Atom.ty_reach]
+    constructor
+    · rintro (rfl | ⟨b, hb, rfl⟩)
+      · exact ⟨.o, .inl rfl, rfl⟩
+      · exact ⟨b, .inr hb, rfl⟩
+    · rintro ⟨b, rfl | hb, rfl⟩
+      · exact .inl rfl
+      · exact .inr ⟨b, hb, rfl⟩
   | arrow x φ y C ihx _ ihy =>
-    simp only [Ty.ren, Ty.reach, Caps.substT, ihx, ihy]
+    simp only [Ty.ren, Ty.reach, Caps.substT, ihx, ihy, Atom.substTy_ty]
     exact exists_or3
-  | ref t ih | funcRef t ih | rnm _ t ih | rless _ t ih | errors t ih | hnd t ih | owner t ih =>
+  | funcRef t ih | rnm _ t ih | rless _ t ih | errors t ih | hnd t ih | owner t ih =>
     simp only [Ty.ren, Ty.reach, ih]
   | tapp f x ihf ihx | rcons _ f x ihf ihx | run f x ihf ihx =>
     simp only [Ty.ren, Ty.reach, ihf, ihx]
     exact exists_or2
   | eff r e t C _ _ ih =>
-    simp only [Ty.ren, Ty.reach, Caps.substT, ih]
+    simp only [Ty.ren, Ty.reach, Caps.substT, ih, Atom.substTy_ty]
     exact exists_or2
   | base | adt | rnil | bare | dict | cnil | pure | rt | rtob => simp [Ty.ren, Ty.reach, Caps.none]
   | lazy r e t C _ ihe iht | lazyCell r e t C _ ihe iht =>
-    simp only [Ty.ren, Ty.reach, Caps.substT, ihe, iht]
+    simp only [Ty.ren, Ty.reach, Caps.substT, ihe, iht, Atom.substTy_ty]
     exact exists_or3
   | all k t ih =>
     simp only [Ty.ren, Ty.reach, ih, Atom.ty_reach]
     constructor
     · rintro ⟨b, hb, h⟩
       rcases liftA_cases k ξ b with ⟨i, hi, rfl, he⟩ | ⟨c, rfl⟩
-      · rw [he] at h; exact (Atom.up_ne hi h).elim
-      · rw [liftA_up] at h; exact ⟨c, hb, Atom.up_inj h⟩
+      · simp only [Atom.renA, he] at h; exact (Atom.up_ne hi h).elim
+      · rw [Atom.up_renA] at h; exact ⟨c, hb, Atom.up_inj h⟩
     · rintro ⟨b, hb, rfl⟩
-      exact ⟨b.up k, hb, (liftA_up k ξ b).symm⟩
+      exact ⟨b.up k, hb, (Atom.up_renA k ξ b).symm⟩
+
+theorem Atom.renA_up (k : Nat) (b : Atom) : b.renA (Atom.up k) = b.up k := by
+  cases b <;> rfl
 
 theorem Ty.reach_up_up (k : Nat) (t : Ty) (a : Atom) : (t.up k).reach (a.up k) ↔ t.reach a := by
   rw [Ty.up, Ty.reach_ren]
   constructor
   · rintro ⟨b, hb, h⟩
     have := (Atom.ty_reach _ _).mp h
+    rw [Atom.renA_up] at this
     rwa [Atom.up_inj this]
-  · exact fun h => ⟨a, h, (Atom.ty_reach _ _).mpr rfl⟩
+  · exact fun h => ⟨a, h, (Atom.ty_reach _ _).mpr (Atom.renA_up k a).symm⟩
+
+theorem liftT_up (k : Nat) (σ : Atom → Ty) (c : Atom) : liftT k σ (c.up k) = (σ c).up k := by
+  cases c with
+  | v i =>
+    have : ¬ i + k < k := by omega
+    simp [liftT, Atom.up, this]
+  | r p => rfl
+  | o => rfl
+
+theorem Atom.up_substTy_liftT (k : Nat) (σ : Atom → Ty) (c : Atom) :
+    (c.up k).substTy (liftT k σ) = (c.substTy σ).up k := by
+  cases c with
+  | o => exact (Ty.up_oty k).symm
+  | v i => exact liftT_up k σ (.v i)
+  | r p => exact liftT_up k σ (.r p)
+
+theorem liftA_v (k i : Nat) (ξ : Atom → Atom) : liftA k ξ (.v (i + k)) = (ξ (.v i)).up k := by
+  have : ¬ i + k < k := by omega
+  simp [liftA, this]
+
+theorem liftT_v (k i : Nat) (σ : Atom → Ty) : liftT k σ (.v (i + k)) = (σ (.v i)).up k := by
+  have : ¬ i + k < k := by omega
+  simp [liftT, this]
 
 /-- What a lifted substitution reaches under the binders. -/
 theorem liftT_reach (k : Nat) (σ : Atom → Ty) (b a : Atom) :
-    (liftT k σ b).reach (a.up k) ↔ ∃ c : Atom, b = c.up k ∧ (σ c).reach a := by
+    (b.substTy (liftT k σ)).reach (a.up k) ↔ ∃ c : Atom, b = c.up k ∧ (c.substTy σ).reach a := by
   rcases liftA_cases k id b with ⟨i, hi, rfl, -⟩ | ⟨c, rfl⟩
-  · simp only [liftT, hi, ite_true, Ty.reach_tvar]
+  · simp only [Atom.substTy, liftT, hi, ite_true, Ty.reach_tvar]
     constructor
     · intro h; exact (Atom.up_ne hi h).elim
     · rintro ⟨c, h, -⟩; exact (Atom.up_ne hi h.symm).elim
-  · have : liftT k σ (c.up k) = (σ c).up k := by
-      cases c with
-      | v i =>
-        have : ¬ i + k < k := by omega
-        simp [liftT, Atom.up, this]
-      | r p => rfl
-    rw [this, Ty.reach_up_up]
+  · rw [Atom.up_substTy_liftT, Ty.reach_up_up]
     constructor
     · exact fun h => ⟨c, rfl, h⟩
     · rintro ⟨c', h, h'⟩; rwa [Atom.up_inj h]
 
-/-- **⌈·⌉ commutes with substitution**: `⌈τ[σ]⌉ = ⋃_{b ∈ ⌈τ⌉} ⌈σ b⌉`. -/
+/-- **⌈·⌉ commutes with substitution**: `⌈τ[σ]⌉ = ⋃_{b ∈ ⌈τ⌉} ⌈σ b⌉`, `o` staying `o`. -/
 theorem Ty.reach_substT (σ : Atom → Ty) (t : Ty) (a : Atom) :
-    (t.substT σ).reach a ↔ ∃ b, t.reach b ∧ (σ b).reach a := by
+    (t.substT σ).reach a ↔ ∃ b, t.reach b ∧ (b.substTy σ).reach a := by
   induction t generalizing a σ with
-  | tvar n => simp [Ty.substT]
-  | rg p => simp [Ty.substT]
+  | tvar n => simp [Ty.substT, Atom.substTy]
+  | rg p => simp [Ty.substT, Atom.substTy]
   | caps C => simp [Ty.substT, Ty.reach, Caps.substT]
   | arrow x φ y C ihx _ ihy =>
     simp only [Ty.substT, Ty.reach, Caps.substT, ihx, ihy]
     exact exists_or3
-  | ref t ih | funcRef t ih | rnm _ t ih | rless _ t ih | errors t ih | hnd t ih | owner t ih =>
+  | ref t ih =>
+    simp only [Ty.substT, Ty.reach, ih]
+    constructor
+    · rintro (rfl | ⟨b, hb, h⟩)
+      · exact ⟨.o, .inl rfl, by simp [Atom.substTy]⟩
+      · exact ⟨b, .inr hb, h⟩
+    · rintro ⟨b, rfl | hb, h⟩
+      · exact .inl (by simpa [Atom.substTy] using h)
+      · exact .inr ⟨b, hb, h⟩
+  | funcRef t ih | rnm _ t ih | rless _ t ih | errors t ih | hnd t ih | owner t ih =>
     simp only [Ty.substT, Ty.reach, ih]
   | tapp f x ihf ihx | rcons _ f x ihf ihx | run f x ihf ihx =>
     simp only [Ty.substT, Ty.reach, ihf, ihx]
@@ -209,187 +335,46 @@ theorem Caps.union_substT (C D : Caps) (σ : Atom → Ty) :
     Caps.substT σ (fun a => C a ∨ D a) = (fun a => C.substT σ a ∨ D.substT σ a) := by
   funext a; apply propext; simp only [Caps.substT]; grind
 
+theorem Atom.ty_substT (a : Atom) (σ : Atom → Ty) : a.ty.substT σ = a.substTy σ := by
+  cases a
+  case o => exact Ty.substT_oty σ
+  all_goals rfl
+
+theorem Atom.substTy_comp (c : Atom) (σ σ' : Atom → Ty) :
+    c.substTy (fun a => (σ a).substT σ') = (c.substTy σ).substT σ' := by
+  cases c
+  case o => exact (Ty.substT_oty σ').symm
+  all_goals rfl
+
+/-- `o` added to a qualifier stays `o` under a substitution. -/
+@[simp] theorem Caps.substT_or_o (C : Caps) (σ : Atom → Ty) :
+    (Caps.substT σ fun a => C a ∨ a = .o) = fun a => C.substT σ a ∨ a = .o := by
+  funext a; apply propext
+  simp only [Caps.substT]
+  constructor
+  · rintro ⟨b, hb | rfl, h⟩
+    · exact .inl ⟨b, hb, h⟩
+    · exact .inr (by simpa [Atom.substTy] using h)
+  · rintro (⟨b, hb, h⟩ | rfl)
+    · exact ⟨b, .inl hb, h⟩
+    · exact ⟨.o, .inr rfl, by simp [Atom.substTy]⟩
+
 theorem Caps.substT_comp (C : Caps) (σ σ' : Atom → Ty) :
     (C.substT σ).substT σ' = C.substT fun a => (σ a).substT σ' := by
   funext a; apply propext
-  simp only [Caps.substT, Ty.reach_substT]
+  simp only [Caps.substT, Atom.substTy_comp, Ty.reach_substT]
   constructor
   · rintro ⟨b, ⟨c, hc, hb⟩, h⟩; exact ⟨c, hc, b, hb, h⟩
   · rintro ⟨c, hc, b, hb, h⟩; exact ⟨b, ⟨c, hc, hb⟩, h⟩
 
+@[simp] theorem Atom.substTy_ident (b : Atom) : b.substTy Ty.ident = b.ty := by
+  cases b <;> rfl
+
 theorem Caps.substT_ident (C : Caps) : C.substT Ty.ident = C := by
-  funext a; apply propext; simp [Caps.substT]
+  funext a; apply propext; simp [Caps.substT, Atom.ty_reach]
 
 theorem Ty.substT_congr {t : Ty} {σ σ' : Atom → Ty} (h : ∀ a, σ a = σ' a) :
     t.substT σ = t.substT σ' := by
   rw [funext h]
-
-theorem Atom.ty_substT (a : Atom) (σ : Atom → Ty) : a.ty.substT σ = σ a := by
-  cases a <;> rfl
-
-theorem liftT_up (k : Nat) (σ : Atom → Ty) (c : Atom) : liftT k σ (c.up k) = (σ c).up k := by
-  cases c with
-  | v i =>
-    have : ¬ i + k < k := by omega
-    simp [liftT, Atom.up, this]
-  | r p => rfl
-
-/-- Substituting after a renaming: the chain to `Ty.substT_comp` under a binder. -/
-theorem Ty.substT_ren (t : Ty) (ξ : Atom → Atom) (σ : Atom → Ty) :
-    (t.ren ξ).substT σ = t.substT fun a => σ (ξ a) := by
-  induction t generalizing ξ σ with
-  | tvar | rg => exact Atom.ty_substT _ _
-  | all k t ih =>
-    simp only [Ty.ren, Ty.substT, ih]
-    congr 2; funext a
-    rcases liftA_cases k ξ a with ⟨i, hi, rfl, he⟩ | ⟨c, rfl⟩
-    · simp [he, liftT, hi]
-    · rw [liftA_up, liftT_up, liftT_up]
-  | arrow a φ b C iha ihφ ihb =>
-    cases h : φ.isStage <;>
-      simp [Ty.ren, Ty.substS, Caps.substT_comp, Atom.ty_substT, h, Ty.isStage_ren, iha, ihφ, ihb]
-  | _ => simp_all [Ty.ren, Ty.substT, Caps.substT_comp, Atom.ty_substT]
-
-theorem Ty.ren_ren (t : Ty) (ξ ξ' : Atom → Atom) : (t.ren ξ).ren ξ' = t.ren fun a => ξ' (ξ a) := by
-  rw [Ty.ren_eq (t.ren ξ), Ty.substT_ren, Ty.ren_eq t]
-
-theorem Ty.ren_substT (t : Ty) (σ : Atom → Ty) (ξ : Atom → Atom) :
-    (t.substT σ).ren ξ = t.substT fun a => (σ a).ren ξ := by
-  induction t generalizing σ ξ with
-  | all k t ih =>
-    simp only [Ty.ren, Ty.substT, ih]
-    congr 2; funext a
-    rcases liftA_cases k ξ a with ⟨i, hi, rfl, -⟩ | ⟨c, rfl⟩
-    · simp [liftT, hi, Ty.ren, liftA, Atom.ty]
-    · rw [liftT_up, liftT_up]
-      simp only [Ty.up, Ty.ren_ren, liftA_up]
-  | arrow a φ b C iha ihφ ihb =>
-    cases h : φ.isStage <;>
-      simp_all [Ty.substT, Caps.substT_comp, Ty.ren_eq, Ty.isStage_substT]
-  | _ => simp_all [Ty.substT, Caps.substT_comp, Ty.ren_eq]
-
-theorem Ty.up_comm (t : Ty) (k : Nat) (σ : Atom → Ty) :
-    (t.up k).substT (liftT k σ) = (t.substT σ).up k := by
-  simp only [Ty.up, Ty.substT_ren, Ty.ren_substT]
-  exact Ty.substT_congr fun c => liftT_up k σ c
-
-theorem liftT_comp (k : Nat) (σ σ' : Atom → Ty) (a : Atom) :
-    (liftT k σ a).substT (liftT k σ') = liftT k (fun b => (σ b).substT σ') a := by
-  cases a with
-  | v i =>
-    by_cases hi : i < k
-    · simp [liftT, hi, Ty.substT]
-    · simp only [liftT, hi, ite_false]; exact Ty.up_comm _ k σ'
-  | r p => simp only [liftT]; exact Ty.up_comm _ k σ'
-
-theorem Ty.substT_comp (t : Ty) (σ σ' : Atom → Ty) :
-    (t.substT σ).substT σ' = t.substT fun a => (σ a).substT σ' := by
-  induction t generalizing σ σ' with
-  | all k t ih =>
-    simp only [Ty.substT, ih]
-    congr 2; funext a
-    exact liftT_comp k σ σ' a
-  | arrow a φ b C iha ihφ ihb =>
-    cases h : φ.isStage <;>
-      simp [Ty.substS, Caps.substT_comp, h, Ty.isStage_substT, iha, ihφ, ihb]
-  | _ => simp_all [Ty.substT, Caps.substT_comp]
-
-theorem Ty.substS_comp (φ : Ty) (σ σ' : Atom → Ty) :
-    (φ.substS σ).substS σ' = φ.substS fun a => (σ a).substT σ' := by
-  cases h : φ.isStage <;> simp [Ty.substS, h, Ty.isStage_substT, Ty.substT_comp]
-
-theorem liftT_ident (k : Nat) : liftT k Ty.ident = Ty.ident := by
-  funext a
-  cases a with
-  | v i =>
-    simp only [liftT]
-    split
-    · rfl
-    · simp only [Ty.ident, Ty.up, Ty.ren, Atom.up, Atom.ty]; congr 1; omega
-  | r p => rfl
-
-theorem Ty.substT_ident (t : Ty) : t.substT Ty.ident = t := by
-  induction t with
-  | all k t ih => simp [Ty.substT, liftT_ident, ih]
-  | arrow a φ b C iha ihφ ihb => simp [Ty.substS, Caps.substT_ident, iha, ihφ, ihb]
-  | _ => simp_all [Ty.substT, Ty.ident, Caps.substT_ident]
-
-theorem Ty.substS_ident (φ : Ty) : φ.substS Ty.ident = φ := by
-  simp [Ty.substS, Ty.substT_ident]
-
-/-! ## Congruence under substitution -/
-
-theorem Ty.Equiv.reach {a b : Ty} (h : Ty.Equiv a b) : a.reach = b.reach := by
-  induction h with
-  | refl => rfl
-  | symm _ ih => exact ih.symm
-  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
-  | run_comm r s => funext x; simp [Ty.reach, or_comm]
-  | run_assoc r s t => funext x; simp [Ty.reach, or_assoc]
-  | run_idem r _ => funext x; simp [Ty.reach]
-  | run_nil r _ => funext x; simp [Ty.reach, Caps.none]
-  | _ => simp_all [Ty.reach]
-
-/-- Congruence keeps a stage term one, and anything else no stage. -/
-theorem Ty.Equiv.isStage {a b : Ty} (h : Ty.Equiv a b) : a.isStage = b.isStage := by
-  induction h with
-  | refl => rfl
-  | symm _ ih => exact ih.symm
-  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
-  | run_idem r hr | run_nil r hr | rless_none r hr => exact hr.isStage.symm
-  | _ => rfl
-
-theorem Ty.Equiv.substS {φ φ' : Ty} (h : Ty.Equiv φ φ') {σ : Atom → Ty}
-    (ih : Ty.Equiv (φ.substT σ) (φ'.substT σ)) : Ty.Equiv (φ.substS σ) (φ'.substS σ) := by
-  unfold Ty.substS; rw [h.isStage]; split
-  · exact ih
-  · exact h
-
-theorem Ty.Equiv.substT {a b : Ty} (h : Ty.Equiv a b) (σ : Atom → Ty) :
-    Ty.Equiv (a.substT σ) (b.substT σ) := by
-  induction h generalizing σ with
-  | refl => exact .refl
-  | symm _ ih => exact .symm (ih σ)
-  | trans _ _ ih₁ ih₂ => exact .trans (ih₁ σ) (ih₂ σ)
-  | arrow _ hφ _ ih₁ ih₂ ih₃ => exact .arrow (ih₁ σ) (hφ.substS (ih₂ σ)) (ih₃ σ)
-  | ref _ ih => exact .ref (ih σ)
-  | funcRef _ ih => exact .funcRef (ih σ)
-  | tapp _ _ ih₁ ih₂ => exact .tapp (ih₁ σ) (ih₂ σ)
-  | rcons _ _ ih₁ ih₂ => exact .rcons (ih₁ σ) (ih₂ σ)
-  | eff _ _ _ ih₁ ih₂ ih₃ => exact .eff (ih₁ σ) (ih₂ σ) (ih₃ σ)
-  | errors _ ih => exact .errors (ih σ)
-  | lazy _ _ _ ih₁ ih₂ ih₃ => exact .lazy (ih₁ σ) (ih₂ σ) (ih₃ σ)
-  | lazyCell _ _ _ ih₁ ih₂ ih₃ => exact .lazyCell (ih₁ σ) (ih₂ σ) (ih₃ σ)
-  | hnd _ ih => exact .hnd (ih σ)
-  | owner _ ih => exact .owner (ih σ)
-  | dict _ ih => exact .dict (ih σ)
-  | @all k _ _ _ ih => exact .all (ih (liftT k σ))
-  | rnm _ ih => exact .rnm (ih σ)
-  | run _ _ ih₁ ih₂ => exact .run (ih₁ σ) (ih₂ σ)
-  | rless G _ ih => exact .rless G (ih σ)
-  | rt _ _ ih₁ ih₂ => exact .rt (ih₁ σ) (ih₂ σ)
-  | rtob _ _ _ ih₁ ih₂ ih₃ => exact .rtob (ih₁ σ) (ih₂ σ) (ih₃ σ)
-  | run_comm r s => exact .run_comm (r.substT σ) (s.substT σ)
-  | run_assoc r s t => exact .run_assoc (r.substT σ) (s.substT σ) (t.substT σ)
-  | run_idem r hr => exact .run_idem (r.substT σ) (hr.substT σ)
-  | run_nil r hr => exact .run_nil (r.substT σ) (hr.substT σ)
-  | rless_nil G => exact .rless_nil G
-  | rless_none r hr => exact .rless_none (r.substT σ) (hr.substT σ)
-  | rless_run G r s => exact .rless_run G (r.substT σ) (s.substT σ)
-  | rless_merge G H r => exact .rless_merge G H (r.substT σ)
-  | rless_keep G N a h => exact .rless_keep G N (a.substT σ) h
-  | rless_drop G N a h =>
-    simpa only [Ty.substT, Caps.substT_reach] using Ty.Equiv.rless_drop G N (a.substT σ) h
-  | caps_nil => simpa only [Ty.substT, Caps.none_substT] using Ty.Equiv.caps_nil
-  | caps_union C D =>
-    simpa only [Ty.substT, Caps.union_substT] using Ty.Equiv.caps_union (C.substT σ) (D.substT σ)
-  | rless_caps G C => exact .rless_caps G (C.substT σ)
-
-theorem Ty.Equiv.ren {a b : Ty} (h : Ty.Equiv a b) (ξ : Atom → Atom) :
-    Ty.Equiv (a.ren ξ) (b.ren ξ) := by
-  simpa only [Ty.ren_eq] using h.substT (fun a => (ξ a).ty)
-
-theorem Ty.Equiv.up {a b : Ty} (h : Ty.Equiv a b) (k : Nat) :
-    Ty.Equiv (a.up k) (b.up k) := h.ren (Atom.up k)
 
 end Flick

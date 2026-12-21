@@ -49,7 +49,7 @@ theorem Row.hBody_substT {E : Name} {A A' : TyClass → Prop} {r : Row} {σ : At
 keeps the handler's region, sends atoms to atoms and brings no names into rows: an obligation
 about `E` the handler discharges never comes in through a variable. -/
 theorem Row.hP_substT {Θ : Facts} {q : Nat} {E : Name} {A A' : TyClass → Prop} {r : Row}
-    {σ : Atom → Ty} (hq : σ (.r q) = .rg q) (hat : ∀ b a, (σ b).reach a → σ b = a.ty)
+    {σ : Atom → Ty} (hq : σ (.r q) = .rg q) (hat : ∀ b a : Atom, (b.substTy σ).reach a → b.substTy σ = a.ty)
     (hn : NoNames σ) (hA : ∀ c, A c → A' (c.substT σ)) (hU : (∀ c, A c) ↔ ∀ c, A' c) :
     Row.Sub ((Row.hP Θ q E A r).substT σ) (Row.hP (Θ.substT σ) q E A' (r.substT σ)) := by
   intro x hx
@@ -61,7 +61,7 @@ theorem Row.hP_substT {Θ : Facts} {q : Nat} {E : Name} {A A' : TyClass → Prop
       have ho := (h₁ h).substT σ
       rw [Atom.ty_substT, hat b a hb] at ho
       intro k hk
-      exact ho k ⟨.r q, rfl, by rw [hq]; exact hk⟩
+      exact ho k ⟨.r q, rfl, by simp only [Atom.substTy]; rw [hq]; exact hk⟩
     · exact (hn v N c hv).elim
   | nm N c =>
     exact Row.hBody_substT (E := E) (r := r) hA hU (.nm N c)
@@ -76,7 +76,8 @@ theorem Row.hP_substT {Θ : Facts} {q : Nat} {E : Name} {A A' : TyClass → Prop
     exact Row.hBody_substT (E := E) (r := r) hA hU (.obv v G a)
       (by simpa only [Row.substT, Row.hP] using hx)
 
-theorem Row.disch_substT {a a' : Atom} {r : Row} {σ : Atom → Ty} (h : ∀ x, (σ a).reach x → x = a') :
+theorem Row.disch_substT {a a' : Atom} {r : Row} {σ : Atom → Ty}
+    (h : ∀ x, (a.substTy σ).reach x → x = a') :
     Row.Sub ((Row.disch a r).substT σ) (Row.disch a' (r.substT σ)) := by
   intro x hx
   cases x with
@@ -87,7 +88,8 @@ theorem Row.disch_substT {a a' : Atom} {r : Row} {σ : Atom → Ty} (h : ∀ x, 
   | obv w H y => obtain ⟨v, G, b, ⟨rfl, h₁⟩, hv, hb⟩ := hx; exact ⟨h y hb, v, G, h₁, hv⟩
   | nm N _ | atm _ | rv _ _ => simp [Row.substT, Row.disch] at hx
 
-theorem Row.disch_substT_eq {a a' : Atom} {r : Row} {σ : Atom → Ty} (h : ∀ x, (σ a).reach x ↔ x = a')
+theorem Row.disch_substT_eq {a a' : Atom} {r : Row} {σ : Atom → Ty}
+    (h : ∀ x, (a.substTy σ).reach x ↔ x = a')
     (hn : NoNames σ) : (Row.disch a r).substT σ = Row.disch a' (r.substT σ) := by
   funext x; apply propext
   cases x with
@@ -146,7 +148,7 @@ theorem Stage.substT_svc_atm {σ : Atom → Ty} {p : Nat} {φ : Stage} (hp : σ 
   | pure => cases h
   | rt r e =>
     simp only [Stage.substT, Stage.svc, Row.substT]
-    exact Or.inl ⟨.r p, h, by rw [hp]; rfl⟩
+    exact Or.inl ⟨.r p, h, by simp only [Atom.substTy]; rw [hp]; rfl, nofun⟩
 
 
 end Flick

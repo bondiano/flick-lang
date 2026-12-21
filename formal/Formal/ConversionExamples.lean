@@ -29,7 +29,7 @@ example (θ : Atom → Ty) : first.substT θ ≠ second.substT θ := by
 example : Mgu .todo Ty.ident first second := by
   refine ⟨fits_todo, same_index.substT _, fun θ' _ _ => ⟨θ', ?_⟩⟩
   intro a
-  cases a <;> exact .refl
+  cases a <;> simp only [Atom.substTy, Ty.ident, Ty.substT_oty] <;> exact .refl
 
 example : ¬ (∀ θ, Fits θ .todo → ¬ Ty.Equiv (first.substT θ) (second.substT θ)) := by
   intro h

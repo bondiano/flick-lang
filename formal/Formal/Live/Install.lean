@@ -45,10 +45,10 @@ theorem hdl_err_live {φ₀ φ : Stage} {E : Name} {U : Ty} {r ε : Row}
 
 /-- Rejected: a handler of an effect indexed by a region `a` is not installed at a stage
 without `a`, as one of a closure that leaves the `scope` of `a`. -/
-example {φ₀ : Stage} {E : Name} {U : Ty} {r ε : Row} {a : Atom} (hU : U.reach a)
+example {φ₀ : Stage} {E : Name} {U : Ty} {r ε : Row} {a : Atom} (hU : U.reach a) (ho : a ≠ .o)
     (hb : Row.Sub (Row.err E U) φ₀.svc)
     (h₀ : φ₀.le (.rt (Row.union (Row.single E) r) ε)) :
     ¬ (Stage.rt r ε).le (.rt Row.none Row.none) :=
-  fun h => hdl_err_live hb h₀ h (.atm a) hU
+  fun h => hdl_err_live hb h₀ h (.atm a) ⟨hU, ho⟩
 
 end Flick

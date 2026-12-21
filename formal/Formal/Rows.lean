@@ -1,4 +1,4 @@
-import Formal.TyReach
+import Formal.TyReachComp
 
 /-!
 # What a row term stands for
@@ -117,9 +117,14 @@ def Row.modNames (r : Row) : Row
   | .rv a _ => ∃ G, r (.rv a G)
   | x => r x
 
-/-- The atoms of a set as row elements: `Scope ϱ` for a region `ϱ`. -/
+/-- The lifetimes of a set: its atoms but `o`. Storage only its owner may use is no
+lifetime: `Send` keeps it on its fiber, not a scope, so it is never live in a row and never
+outlives an owner. -/
+def Caps.life (C : Caps) : Caps := fun a => C a ∧ a ≠ .o
+
+/-- The atoms of a set as row elements: `Scope ϱ` for a region `ϱ`; `o` is no lifetime. -/
 def Row.ofCaps (C : Caps) : Row
-  | .atm a => C a
+  | .atm a => C a ∧ a ≠ .o
   | _ => False
 
 /-- What the errors of a row reach: its atoms and its variables (`⌈Errors ε⌉`). -/
@@ -178,18 +183,27 @@ def Ty.asStage : Ty → Stage
   | .rtob r s e => .rt (Row.union r.asRow (Row.obs r.asRow s)) e.asRow
   | _ => .pure
 
+/-- What a row variable becomes under a substitution: the row `σ b` stands for. `o` is no row
+variable, but no substitution moves it either, so an element `rv o G` stays. -/
+def Atom.substRow (σ : Atom → Ty) : Atom → Row
+  | .v n => (σ (.v n)).asRow
+  | .r p => (σ (.r p)).asRow
+  | .o => fun x => x = .rv .o fun _ => False
+
 /-- A row after a substitution: a named element keeps its name at the substituted
-argument, an atom `a` (also of an obligation) becomes the atoms of `⌈σ a⌉`, a row variable
+argument, an atom `a` (also of an obligation) becomes the atoms of `⌈σ a⌉`, but only `o` gives `o`, a row variable
 `b` without `G` the row `σ b` stands for less the names of `G`, and so does the row variable
-of an obligation: `Provided v ϱ` becomes one for each name and variable of that row. -/
+of an obligation: `Provided v ϱ` becomes one for each name and variable of that row. `o` stays
+(`Atom.substTy`, `Atom.substRow`). -/
 def Row.substT (σ : Atom → Ty) (r : Row) : Row
   | .nm n c => (∃ c₀, r (.nm n c₀) ∧ c₀.substT σ = c) ∨
-      ∃ b G, r (.rv b G) ∧ ¬ G n ∧ (σ b).asRow (.nm n c)
-  | .atm a => (∃ b, r (.atm b) ∧ (σ b).reach a) ∨ ∃ b G, r (.rv b G) ∧ (σ b).asRow (.atm a)
-  | .ob n c a => (∃ c₀ b, r (.ob n c₀ b) ∧ c₀.substT σ = c ∧ (σ b).reach a) ∨
-      ∃ v G b, r (.obv v G b) ∧ ¬ G n ∧ (σ v).asRow (.nm n c) ∧ (σ b).reach a
-  | .obv w H a => ∃ v G b, r (.obv v G b) ∧ (σ v).asRow.less G (.rv w H) ∧ (σ b).reach a
-  | .rv c H => ∃ b G, r (.rv b G) ∧ (σ b).asRow.less G (.rv c H)
+      ∃ b G, r (.rv b G) ∧ ¬ G n ∧ b.substRow σ (.nm n c)
+  | .atm a => (∃ b, r (.atm b) ∧ (b.substTy σ).reach a ∧ (a = .o → b = .o)) ∨
+      ∃ b G, r (.rv b G) ∧ b.substRow σ (.atm a)
+  | .ob n c a => (∃ c₀ b, r (.ob n c₀ b) ∧ c₀.substT σ = c ∧ (b.substTy σ).reach a) ∨
+      ∃ v G b, r (.obv v G b) ∧ ¬ G n ∧ v.substRow σ (.nm n c) ∧ (b.substTy σ).reach a
+  | .obv w H a => ∃ v G b, r (.obv v G b) ∧ (v.substRow σ).less G (.rv w H) ∧ (b.substTy σ).reach a
+  | .rv c H => ∃ b G, r (.rv b G) ∧ (b.substRow σ).less G (.rv c H)
 
 def Stage.substT (σ : Atom → Ty) : Stage → Stage
   | .pure => .pure

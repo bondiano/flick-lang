@@ -59,6 +59,21 @@ theorem sound (E : Env) (hE : ContractsValid E) (s : Nat) :
   | unit => cases hty; exact target_of_sem (Cls.sem_unit c)
   | comp => simp [derive] at hd
   | cell => simp [derive] at hd
+  | closed u =>
+    simp only [Ty.subst] at hty
+    cases hty with
+    | closed hw =>
+      rename_i w
+      have hlt : sizeOf w < s := by subst hv; simp <;> omega
+      simp [derive] at hd
+      obtain ⟨hc, hd⟩ := hd
+      have := ih _ hlt w rfl fuel vis seen G c false u σ B (by omega) hd hseen hgiv hw
+      rw [target_false] at this
+      apply target_of_sem
+      cases c with
+      | send => exact .closed this
+      | share => exact .closed this
+      | frozen => exact absurd rfl hc
   | field sl u =>
     simp only [Ty.subst] at hty
     cases hty with
@@ -319,6 +334,10 @@ example : derive sample sampleVis 8 [] (fun _ => []) .send false (.adt 3 [.owned
 example : derive sample sampleVis 8 [] (fun _ => []) .send false (.restricted .scalar) = true := rfl
 example : derive sample sampleVis 8 [] (fun _ => []) .share false (.restricted .scalar) = false := rfl
 example : derive sample sampleVis 8 [] (fun _ => []) .send false .comp = false := rfl
+example : derive sample sampleVis 8 [] (fun _ => []) .send false (.closed .scalar) = true := rfl
+example : derive sample sampleVis 8 [] (fun _ => []) .share false (.closed (.adt 1 [.scalar])) = true := rfl
+example : derive sample sampleVis 8 [] (fun _ => []) .frozen false (.closed .scalar) = false := rfl
+example : derive sample sampleVis 8 [] (fun _ => []) .send false (.closed .cell) = false := rfl
 example : derive sample sampleVis 8 [] (fun i => if i = 0 then [.cls .frozen, .dup] else [])
     .share false (.adt 1 [.var 0]) = true := rfl
 

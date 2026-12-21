@@ -47,7 +47,7 @@ pub(super) fn owner(s: &Name) -> Type {
 fn caps(regions: &BTreeSet<Name>) -> Caps {
     Caps {
         atoms: regions.iter().cloned().map(Var::Named).collect(),
-        vars: BTreeSet::new(),
+        ..Caps::default()
     }
 }
 

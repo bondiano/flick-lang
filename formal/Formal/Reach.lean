@@ -355,6 +355,7 @@ theorem Tm.has_subst :
 def Atom.down (k : Nat) : Atom → Option Atom
   | .v i => if i < k then none else some (.v (i - k))
   | .r p => some (.r p)
+  | .o => some .o
 
 @[simp] theorem Atom.down_up (k : Nat) (a : Atom) : Atom.down k (a.up k) = some a := by
   cases a <;> simp [Atom.down, Atom.up]
@@ -364,8 +365,8 @@ theorem Ty.reach_up (t : Ty) (k : Nat) (b : Atom) :
   rw [Ty.up_def, Ty.reach_substT]
   constructor
   · rintro ⟨a, ha, h⟩
-    cases a <;> simp [shiftV] at h <;> subst h <;> exact ⟨_, ha, rfl⟩
-  · rintro ⟨a, ha, rfl⟩; exact ⟨a, ha, by cases a <;> simp [shiftV, Atom.up]⟩
+    cases a <;> simp [Atom.substTy, shiftV] at h <;> subst h <;> exact ⟨_, ha, rfl⟩
+  · rintro ⟨a, ha, rfl⟩; exact ⟨a, ha, by cases a <;> simp [Atom.substTy, shiftV, Atom.up]⟩
 
 /-- `⌈σ⌉` of a scheme: the atoms of its type other than its own variables. -/
 def Scheme.reach (s : Scheme) : Caps := fun a => ∃ b, s.t.reach b ∧ Atom.down s.k b = some a
@@ -378,23 +379,27 @@ def Scheme.reach (s : Scheme) : Caps := fun a => ∃ b, s.t.reach b ∧ Atom.dow
 
 /-- `⌈·⌉` of a scheme commutes with substitution. -/
 theorem Scheme.reach_substT (s : Scheme) (σ : Atom → Ty) (a : Atom) :
-    (s.substT σ).reach a ↔ ∃ b, s.reach b ∧ (σ b).reach a := by
+    (s.substT σ).reach a ↔ ∃ b, s.reach b ∧ (b.substTy σ).reach a := by
   simp only [Scheme.reach, Scheme.substT, Ty.reach_substT]
   constructor
   · rintro ⟨b, ⟨c, hc, hb⟩, hd⟩
     cases c with
     | v i =>
       by_cases hi : i < s.k
-      · simp [liftT, hi] at hb; subst hb; simp [Atom.down, hi] at hd
-      · simp only [liftT, hi, ite_false, Ty.reach_up] at hb
+      · simp [Atom.substTy, liftT, hi] at hb; subst hb; simp [Atom.down, hi] at hd
+      · simp only [Atom.substTy, liftT, hi, ite_false, Ty.reach_up] at hb
         obtain ⟨x, hx, rfl⟩ := hb
         rw [Atom.down_up] at hd; cases hd
         exact ⟨.v (i - s.k), ⟨.v i, hc, by simp [Atom.down, hi]⟩, hx⟩
     | r p =>
-      simp only [liftT, Ty.reach_up] at hb
+      simp only [Atom.substTy, liftT, Ty.reach_up] at hb
       obtain ⟨x, hx, rfl⟩ := hb
       rw [Atom.down_up] at hd; cases hd
       exact ⟨.r p, ⟨.r p, hc, rfl⟩, hx⟩
+    | o =>
+      simp only [Atom.substTy, Ty.reach_oty] at hb; subst hb
+      simp [Atom.down] at hd; subst hd
+      exact ⟨.o, ⟨.o, hc, rfl⟩, by simp [Atom.substTy]⟩
   · rintro ⟨b, ⟨c, hc, hd⟩, hb⟩
     refine ⟨a.up s.k, ⟨c, hc, ?_⟩, Atom.down_up _ _⟩
     cases c with
@@ -402,21 +407,23 @@ theorem Scheme.reach_substT (s : Scheme) (σ : Atom → Ty) (a : Atom) :
       by_cases hi : i < s.k
       · simp [Atom.down, hi] at hd
       · simp [Atom.down, hi] at hd; subst hd
-        simp only [liftT, hi, ite_false, Ty.reach_up]; exact ⟨a, hb, rfl⟩
+        simp [Atom.substTy, liftT, hi, Ty.reach_up]; exact ⟨a, hb, rfl⟩
     | r p =>
       simp [Atom.down] at hd; subst hd
-      simp only [liftT, Ty.reach_up]; exact ⟨a, hb, rfl⟩
+      simp [Atom.substTy, liftT, Ty.reach_up]; exact ⟨a, hb, rfl⟩
+    | o =>
+      simp [Atom.down] at hd; subst hd
+      simp [Atom.substTy, Ty.reach_oty] at hb ⊢; subst hb; rfl
 
 theorem Scheme.reach_up (s : Scheme) (k : Nat) (a : Atom) :
     (s.up k).reach (a.up k) ↔ s.reach a := by
   rw [Scheme.up, Scheme.reach_substT]
   constructor
   · rintro ⟨b, hb, h⟩
-    cases b <;> simp [shiftV, Atom.up] at h <;> cases a <;> simp_all
-  · intro h; exact ⟨a, h, by cases a <;> simp [shiftV, Atom.up]⟩
+    cases b <;> simp [Atom.substTy, shiftV, Atom.up] at h <;> cases a <;> simp_all
+  · intro h; exact ⟨a, h, by cases a <;> simp [Atom.substTy, shiftV, Atom.up]⟩
 
-/-- The atoms a term writes down: run-time regions and the cell types of its
-locations. -/
+/-- Run-time regions and cell types of locations written in a term. -/
 def Tm.Atoms (Ψ : List Ty) (e : Tm) : Caps := fun a =>
   (∃ p, e.Has (.rgn p) ∧ a = .r p) ∨ ∃ l t, e.Has (.loc l) ∧ Ψ[l]? = some t ∧ t.reach a
 
@@ -430,6 +437,5 @@ theorem Caps.Sub.refl (C : Caps) : Caps.Sub C C := fun _ h => h
 
 theorem Caps.Sub.trans {a b c : Caps} (h₁ : Caps.Sub a b) (h₂ : Caps.Sub b c) : Caps.Sub a c :=
   fun n h => h₂ n (h₁ n h)
-
 
 end Flick

@@ -37,21 +37,21 @@ theorem trT_reach_sub {t : Ty} {a : Atom} (h : (trT N t).reach a) : ∃ n, a = .
 theorem trT_keeps {r : Ty} {n : Nat} (h : r.Keeps n) : (trT N r).asRow (.atm (.v n)) := by
   induction r using Ty.ind with
   | var m => exact h.elim
-  | rnm c t _ => exact .inr (trT_reach_v N h)
+  | rnm c t _ => exact .inr ⟨trT_reach_v N h, nofun⟩
   | run r r' ihr ihr' =>
     rcases h with h | h
     · exact .inl (ihr h)
     · exact .inr (ihr' h)
   | con c =>
     simp only [Ty.Keeps, Ty.Shown] at h
-  | app t u _ _ => exact trT_reach_v N h
+  | app t u _ _ => exact ⟨trT_reach_v N h, nofun⟩
   | arr φ a b q _ _ _ _ =>
     have := trT_reach_v N h
     rw [trT_arr] at this ⊢
-    exact this
+    exact ⟨this, nofun⟩
   | cnil => exact h.elim
-  | cun q q' _ _ => exact trT_reach_v N h
-  | all k t _ => exact trT_reach_v N h
+  | cun q q' _ _ => exact ⟨trT_reach_v N h, nofun⟩
+  | all k t _ => exact ⟨trT_reach_v N h, nofun⟩
 
 theorem trD_reach (q : Cn) (a : Atom) : ¬ (trD N q).reach a := by
   simp [trD, Flick.Ty.reach, Caps.none]
@@ -89,6 +89,7 @@ theorem trT_subst_of (t : Ty) (σ : Nat → Ty)
         · rfl
         · rw [hσ, Flick.Ty.up_def]
       | r p => simp [trσ, liftT, Flick.Ty.up_def, Flick.Ty.substT, shiftV]
+      | o => exact (Flick.Ty.up_oty k).symm
     simp only [Ty.subst, trT, Flick.Ty.substT]
     rw [iht _ fun j n => ?_, hl]
     simp only [liftTy]
@@ -100,6 +101,7 @@ theorem trT_subst_of (t : Ty) (σ : Nat → Ty)
       cases a with
       | v i => simp [shiftV, Flick.Ty.substT]; omega
       | r p => rfl
+      | o => simp [shiftV]
   | var n => rfl
   | con c => simp only [Ty.subst, trT]; split <;> (try split) <;> rfl
   | app t u iht ihu => simp [Ty.subst, trT, Flick.Ty.substT, iht σ hσ, ihu σ hσ]
@@ -160,6 +162,7 @@ theorem trσ_lift (k : Nat) (σ : Nat → Ty) (a : Atom) : trσ N (lift k σ) a 
     · rfl
     · rw [trT_subst, Flick.Ty.up_def]; apply Flick.Ty.substT_congr; intro b; cases b <;> rfl
   | r p => rfl
+  | o => exact (Flick.Ty.up_oty k).symm
 
 theorem trσ_up (k : Nat) (a : Atom) : trσ N (up k) a = shiftV k a := by
   cases a <;> rfl
@@ -168,6 +171,7 @@ theorem trσ_inst (ts : List Ty) (a : Atom) : trσ N (inst ts) a = instT (ts.map
   cases a with
   | v n => simp only [trσ, inst, instT, List.length_map]; split <;> simp [trT]
   | r p => rfl
+  | o => rfl
 
 theorem trB_var (i : Nat) (D : Ty) : trB N (.var i, D) = Facts.bnd i (trT N D).reach := rfl
 
@@ -270,7 +274,7 @@ theorem RowLe.tr {r₁ r₂ : Ty} (h : RowLe r₁ r₂) :
   | cnil =>
     intro x hx
     cases x with
-    | atm a => exact hx.elim
+    | atm a => exact hx.1.elim
     | _ => exact hx.elim
   | runL _ _ ih₁ ih₂ =>
     intro x hx
@@ -305,9 +309,9 @@ theorem Stage.UseLe.tr {φ₁ φ₂ : Stage} {q₁ q₂ : Ty} (h : Stage.UseLe �
       · exact .inl (hr.tr N x hx)
       · cases x with
         | atm a =>
-          obtain ⟨n, rfl, hn⟩ := (trT_reach N q₁ a).1 hx
+          obtain ⟨n, rfl, hn⟩ := (trT_reach N q₁ a).1 hx.1
           rcases hq n hn with h2 | hk
-          · exact .inr (trT_reach_v N h2)
+          · exact .inr ⟨trT_reach_v N h2, nofun⟩
           · exact .inl (trT_keeps N hk)
         | _ => exact hx.elim
 

@@ -165,6 +165,7 @@ theorem has_caseK (hR : Real P S N) {Γ : List TSch} {Δl Δ : List Cn} {e b r :
       cases a with
       | v n => exact hκ₀ n
       | r p => exact .refl
+      | o => simp only [κ, liftT, trσ, Flick.Ty.up_oty, Flick.Ty.substT_oty]; exact .refl
     have hatom : ∀ a, Flick.Ty.Equiv
         ((shiftV c.k a).substT (fun b => (trσ N θ b).substT κ))
         ((trσ N σ a).substT fun b => (shiftV c.k b).substT θ'') := by
@@ -173,7 +174,7 @@ theorem has_caseK (hR : Real P S N) {Γ : List TSch} {Δl Δ : List Cn} {e b r :
       have hshift : (shiftV c.k a).substT κ =
           (trσ N σ a).substT (fun b => (shiftV c.k b).substT θ'') := by
         dsimp only [κ]
-        rw [← Flick.Ty.substT_comp, shift_lift, ← Flick.Ty.substT_comp, Flick.Ty.up_def]
+        rw [← Flick.Ty.substT_comp, shift_lift, substTy_trσ, ← Flick.Ty.substT_comp, Flick.Ty.up_def]
       rw [hshift] at he
       exact he
     have hup : ∀ a, trσ N (up c.k) a = shiftV c.k a := trσ_up N c.k

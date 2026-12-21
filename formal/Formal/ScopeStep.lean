@@ -27,10 +27,11 @@ structure RtCtx (Ψ : List Ty) (Θ : Facts) (n : Nat) : Prop where
 
 theorem Row.up_inst (r : Row) (x : Ty) : (r.substT (shiftV 1)).substT (instT [x]) = r := by
   rw [Row.substT_comp]; conv => rhs; rw [← r.substT_ident]
-  congr 1; funext a
+  apply Row.substT_congr'; intro a
   cases a with
-  | v i => simp [shiftV, Ty.substT, instT, Ty.ident]
-  | r p => simp [shiftV, Ty.substT, instT, Ty.ident]
+  | v i => simp [Atom.substTy, shiftV, Ty.substT, instT, Ty.ident]
+  | r p => simp [Atom.substTy, shiftV, Ty.substT, instT, Ty.ident]
+  | o => rfl
 
 @[simp] theorem Ty.up_inst1 (t x : Ty) : (t.up 1).substT (instT [x]) = t :=
   Ty.up_substT t 1 [x] rfl
@@ -46,20 +47,22 @@ theorem Caps.kill_fixed {C : Caps} {n : Nat} (h : ∀ q, C (.r q) → q < n) : C
     refine ⟨a, ha, ?_⟩
     cases a with
     | v i => rfl
-    | r q => simp [kill, h q ha]
+    | r q => simp [Atom.substTy, kill, h q ha]
+    | o => simp [Atom.substTy]
 
 theorem Ty.kill_fresh (t : Ty) (n : Nat) : ¬ (t.substT (kill n)).reach (.r n) :=
   fun h => Nat.lt_irrefl n (Ty.reach_kill h)
 
 theorem Row.kill_fresh (ε : Row) (n : Nat) : ¬ (ε.substT (kill n)).reach (.r n) := fun h => by
-  obtain ⟨b, -, hb⟩ := (Row.substT_reach (kill n) ε (.r n)).mp h
+  obtain ⟨b, -, hb, -⟩ := (Row.substT_reach (kill n) ε (.r n)).mp h
   exact Nat.lt_irrefl n (Ty.reach_kill (t := b.ty) (by rwa [Atom.ty_substT]))
 
 theorem instT_rg_noNames (n : Nat) : NoNames (instT [.rg n]) := by
   intro b N c h
   cases b with
-  | v i => cases i <;> simp [instT, Ty.asRow_rg, Ty.asRow_tvar] at h
-  | r p => simp [instT, Ty.asRow_rg] at h
+  | v i => cases i <;> simp [Atom.substRow, instT, Ty.asRow_rg, Ty.asRow_tvar] at h
+  | r p => simp [Atom.substRow, instT, Ty.asRow_rg] at h
+  | o => simp [Atom.substRow] at h
 
 theorem Stage.YF_kill {φ φ' : Stage} {n : Nat} (h : φ.le φ') (hφ' : φ'.substT (kill n) = φ') :
     (φ.substT (kill n)).le φ' := by
@@ -120,21 +123,22 @@ theorem scope_body {Ψ : List Ty} {Θ : Facts} {e : Tm} {t₀ : Ty} {φ' : Stage
       cases i with
       | zero => exact (hv0 hb).elim
       | succ i =>
-        simp only [liftT, show ¬ i + 1 < 1 by omega, ite_false] at hb₁
+        simp only [Atom.substTy, liftT, show ¬ i + 1 < 1 by omega, ite_false] at hb₁
         obtain ⟨a, _, rfl⟩ := (Ty.reach_up _ _ _).mp hb₁
         cases a <;> simp [kill, Atom.up] at *
-        all_goals simp_all [Ty.substT, instT]
+        all_goals simp_all [Atom.substTy, Ty.substT, instT]
     | r q' =>
-      simp only [liftT] at hb₁
+      simp only [Atom.substTy, liftT] at hb₁
       obtain ⟨a, ha, rfl⟩ := (Ty.reach_up _ _ _).mp hb₁
-      obtain ⟨rfl, hlt⟩ := kill_reach ha
-      simp [Atom.up, instT] at hq'
+      obtain ⟨rfl, hlt⟩ := kill_reach (b := .r q') ha
+      simp [Atom.substTy, Atom.up, instT] at hq'
       subst hq'; exact hlt _ rfl
+    | o => simp [Atom.substTy] at hb₁; subst hb₁; simp [Atom.substTy] at hq'
   · have := Stage.le_substT (instT [.rg n]) (Stage.le_substT (liftT 1 (kill n)) hφ')
     have d₁ := Row.disch_substT_eq (a := .v 0) (a' := .v 0) (r := r.substT (shiftV 1))
-      (σ := liftT 1 (kill n)) (fun x => by simp [liftT]) ((kill_noNames n).lift 1)
+      (σ := liftT 1 (kill n)) (fun x => by simp [Atom.substTy, liftT]) ((kill_noNames n).lift 1)
     have d₂ := Row.disch_substT_eq (a := .v 0) (a' := .r n)
-      (r := (r.substT (kill n)).substT (shiftV 1)) (σ := instT [.rg n]) (fun x => by simp [instT])
+      (r := (r.substT (kill n)).substT (shiftV 1)) (σ := instT [.rg n]) (fun x => by simp [Atom.substTy, instT])
       (instT_rg_noNames n)
     simpa [Stage.substT, Row.union_substT, Row.scope_substT, Row.up_comm, d₁, d₂, Row.up_inst,
       Ty.substT, instT, liftT] using this

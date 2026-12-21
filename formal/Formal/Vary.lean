@@ -159,10 +159,8 @@ theorem field_varyD {i : Nat} {s : Variance} {q : Bool} {f : Ty}
     (q = true → LeLive S (f.substT σ) (f.substT σ')) ∧
     (q = false → LeLive S (f.substT σ') (f.substT σ)) := by
   have hpw := reach_pointwise hσ hr
-  have hnw : s = .neg → ∀ b, Caps.Sub (σ' b).reach (σ b).reach := fun hs b => by
-    by_cases hb : b = .v i
-    · subst hb; exact (hn hs).reach
-    · rw [hσ b hb]; exact Caps.Sub.refl _
+  have hnw : s = .neg → ∀ b : Atom, Caps.Sub (b.substTy σ').reach (b.substTy σ).reach :=
+    fun hs => reach_pointwise (fun a ha => (hσ a ha).symm) (hn hs).reach
   have same : ∀ {t : Ty}, t.NoV i → LeLive S (t.substT σ') (t.substT σ) := fun h => by
     rw [h.substT_eq hσ]; exact .refl
   induction hf with

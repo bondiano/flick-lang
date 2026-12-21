@@ -11,11 +11,11 @@ use std::rc::Rc;
 use crate::check::{Inst, substitute};
 use crate::syntax::{Const, Head, Name, Term};
 use crate::translate::lean::elide::{row, stage_pred};
-use crate::types::{Fields, Row, Stage, Type};
+use crate::types::{Caps, Fields, Row, Stage, Type};
 
 use super::Unsupported;
-use super::sig::{Op, Sig, bare};
-use super::term::{Cx, tm};
+use super::sig::{Op, Sig};
+use super::term::{Cx, eff, tm};
 
 /// The service and operation of `(ask_S ()).o`.
 pub(super) fn operation(e: &Term) -> Option<(String, &Name)> {
@@ -120,7 +120,14 @@ impl Cx<'_> {
         };
         let mut wants = Row::none();
         wants.elems.insert(path.clone(), args.into());
-        let at = Type::Fun(a.clone(), Stage::Runtime(wants, Row::none()), b.clone());
+        let at = Type::Captured(
+            Rc::new(Type::Fun(
+                a.clone(),
+                Stage::Runtime(wants, Row::none()),
+                b.clone(),
+            )),
+            Caps::default(),
+        );
         let proof = format!(
             "(Cert.typ_op (E := {svc:?}) (o := {:?}) (us := {us}) (a' := {}) (b' := {}) (hS.arity_of (by decide) rfl) ((hS.op _ _ (by decide)).trans rfl) (by inst_eq) (by inst_eq) (by le_live))",
             o.to_string(),
@@ -151,7 +158,11 @@ impl Cx<'_> {
         };
         let record = Type::Record(Fields {
             excluded: BTreeSet::new(),
-            fields: [(op.name.clone(), at_op.clone())].into(),
+            fields: [(
+                op.name.clone(),
+                Type::Captured(Rc::new(at_op.clone()), Caps::default()),
+            )]
+            .into(),
             tail: None,
         });
         // the row outside fits the body: at once when the service has no parameters
@@ -172,10 +183,13 @@ impl Cx<'_> {
             let built = (node.inferred.clone())
                 .or_else(|| node.expected.clone())
                 .ok_or("a layer's task without its type")?;
-            let Type::Eff(r, e, _) = bare(&built).clone() else {
-                return Err("a layer built of no task".into());
-            };
-            self.await_(imp, &Type::Eff(r, e, Rc::new(record.clone())), col + 2)?
+            let (r, e, _, q) = eff(&built).ok_or("a layer built of no task")?;
+            let (r, e) = (r.clone(), e.clone());
+            self.await_(
+                imp,
+                &Type::Captured(Rc::new(Type::Eff(r, e, Rc::new(record.clone()))), q),
+                col + 2,
+            )?
         } else {
             self.typing(imp, &record, col + 2)?
         };
