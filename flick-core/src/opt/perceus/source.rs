@@ -368,26 +368,24 @@ pub fn lower_roots_with_declarations_without_reuse<'a>(
 }
 
 /// Maps every global of `modules` to its item, rejecting duplicates and the
-/// private storage a reached module needs but the VM does not support.
+/// private storage a reached item needs but the VM does not support.
 fn global_sources<'a>(
     module_vec: &[&'a Module],
-    reached: &[bool],
+    reached: &[Vec<bool>],
 ) -> Result<HashMap<Name, &'a Item>, LowerError> {
     let mut sources = HashMap::new();
-    for (&module, &needed) in module_vec.iter().zip(reached) {
-        if needed {
-            let mut missing = None;
-            module.each_storage_requirement(|name, span| {
-                if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
-                    missing.get_or_insert_with(|| unsupported(name, span));
-                }
-            });
-            module.each_unsupported_private_storage(|name, span| {
+    for (&module, items) in module_vec.iter().zip(reached) {
+        let mut missing = None;
+        module.each_storage_requirement_in(items, |name, span| {
+            if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
                 missing.get_or_insert_with(|| unsupported(name, span));
-            });
-            if let Some(error) = missing {
-                return Err(error);
             }
+        });
+        module.each_unsupported_private_storage_in(items, |name, span| {
+            missing.get_or_insert_with(|| unsupported(name, span));
+        });
+        if let Some(error) = missing {
+            return Err(error);
         }
         for item in &module.items {
             let names = match &item.kind {
@@ -446,7 +444,14 @@ fn lower_in<'a>(
         flick_ir::Program::reached_from(&module_vec, roots.iter().map(|name| name.module.as_str()));
     #[cfg(not(target_arch = "wasm32"))]
     let ownership_plans = build_ownership_plans(&module_vec, &reached, enable_reuse);
-    let sources = global_sources(&module_vec, &reached)?;
+    let reached_items = flick_ir::Program::reached_items_from(
+        &module_vec,
+        [],
+        roots
+            .iter()
+            .map(|name| (name.module.as_str(), name.name.as_str())),
+    );
+    let sources = global_sources(&module_vec, &reached_items)?;
     #[cfg(not(target_arch = "wasm32"))]
     let (c_structs, c_layouts) = c_structs::CStructs::plan(
         allow_native_c_ffi,

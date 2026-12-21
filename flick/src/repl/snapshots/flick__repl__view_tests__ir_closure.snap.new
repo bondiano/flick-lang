@@ -1,0 +1,8 @@
+---
+source: flick/src/repl/view_tests.rs
+assertion_line: 101
+expression: closure
+---
+… 1 line of session code
+module Repl.View
+let it = ((List.map_pure (fun $section -> ($section + 1))) [1, 2])

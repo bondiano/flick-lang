@@ -1,0 +1,8 @@
+---
+source: flick/src/repl/view_tests.rs
+assertion_line: 176
+expression: closure
+---
+… 2 lines of session code
+export const it = /*#__PURE__*/ List.map_pure(($section) => $section + 1 | 0)([1, 2]);
+… 1 line of session code
