@@ -323,10 +323,14 @@ impl BuildCommand {
                 diagnostics,
             };
         }
-        // only a build that compiles reads the built-in modules: a cache hit
-        // restored its artifacts above
+        // only a build that compiles reads the built-in modules and loads the
+        // component, which loads meanwhile: a cache hit restored its artifacts above
         if let Err(outcome) = self.prepare(&progress, plan.stages_by_class) {
             return outcome;
+        }
+        #[cfg(feature = "wasm-backends")]
+        if let Selected::Component(package) = &backend {
+            package.prefetch(plan.stages_by_class);
         }
         progress.stage("Compiling Flick modules");
         let mut kept = self.modules.as_ref().map(|modules| modules.borrow_mut());

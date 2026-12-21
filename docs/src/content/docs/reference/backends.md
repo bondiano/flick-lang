@@ -172,7 +172,7 @@ world backend {
 ### Key contract guarantees
 
 - **Sandboxed pure guest:** `inputs.read` is the only import. WASI filesystem, clock, randomness, network and process APIs are denied and trap if called. Every byte the guest reads must come from the content-addressed request manifest.
-- **Explicit handshake & preflight:** `describe` declares exact `[minimum, maximum_exclusive)` ranges for `backend-api`, `ir`, `language` and `runtime-abis`, supported environments/profiles/modes, options, `launch-runtimes`, `host-tools`, foreign metadata and optional `value-abi`. Unsupported IR constructs are refused with source spans in `check-target` (`FLICK-P012`) before generation runs.
+- **Explicit handshake & preflight:** `describe` declares exact `[minimum, maximum_exclusive)` ranges for `backend-api`, `ir`, `language` and `runtime-abis`, supported environments/profiles/modes, options, `launch-runtimes`, `host-tools`, foreign metadata and optional `value-abi`. Unsupported IR constructs are refused with source spans in `check-target` (`FLICK-P012`). The preflight gates generation: the host may run `generate` beside it, and a refusal discards whatever `generate` returned.
 - **Host tool grants (`[tools]`):** a backend never spawns processes directly. Instead, `BuildResult.steps` declares a DAG of `toolchain-step` records referencing pinned host tools (`node`, `go`, `pnpm`). The project must explicitly grant every tool in `[tools]`:
 
 ```toml

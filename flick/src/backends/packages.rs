@@ -11,7 +11,9 @@ pub(super) mod tests;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read as _;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io, thread};
 
 use flick_backend::command::Dependency;
@@ -338,23 +340,24 @@ fn pin(
             return Err(format!("the backend named an invalid skip entry `{skip}`"));
         }
     }
-    let mut nodes = Vec::new();
-    for node in &graph.nodes {
-        if !supplied_node_dirs.contains(&node.dir) {
-            return Err(format!(
-                "the backend named a runtime directory the host did not supply: `{}`",
-                node.dir
-            ));
-        }
-        nodes.push(Node {
+    if let Some(node) = (graph.nodes.iter()).find(|n| !supplied_node_dirs.contains(&n.dir)) {
+        return Err(format!(
+            "the backend named a runtime directory the host did not supply: `{}`",
+            node.dir
+        ));
+    }
+    let dirs: Vec<&Path> = graph.nodes.iter().map(|n| Path::new(&n.dir)).collect();
+    let nodes: Vec<Node> = (graph.nodes.iter())
+        .zip(contents(&dirs, &graph.skip)?)
+        .map(|(node, content)| Node {
             name: node.name.clone(),
             version: node.version.clone(),
-            content: content(Path::new(&node.dir), &graph.skip)?,
+            content,
             dependencies: (node.dependencies.iter())
                 .map(|(name, index)| (name.clone(), *index as usize))
                 .collect(),
-        });
-    }
+        })
+        .collect();
     let version = (nodes.first())
         .map(|n| n.version.clone())
         .ok_or("an empty runtime graph")?;
@@ -385,78 +388,91 @@ pub(crate) fn remembering_contents<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
-/// The hash of the files of the package at `dir`, outside the directories
-/// `skip` names and `.git`, by their relative names, sizes and bytes. It is
-/// taken from the store while `stat` says every file is unchanged.
-pub(crate) fn content(dir: &Path, skip: &[String]) -> Result<String, String> {
-    let key = format!("{}\0{}", dir.display(), skip.join("\0"));
-    let remembered = REMEMBERED.with_borrow(|m| m.as_ref().and_then(|m| m.get(&key).cloned()));
-    if let Some(digest) = remembered {
-        return Ok(digest);
-    }
-    let digest = stamped_content(dir, skip, &key)?;
-    REMEMBERED.with_borrow_mut(|m| {
-        if let Some(m) = m {
-            m.insert(key, digest.clone());
-        }
+/// The hashes of the files of the packages at `dirs`, each outside the
+/// directories `skip` names and `.git`, by their relative names, sizes and
+/// bytes. Each is taken from the store while `stat` says every file of it is
+/// unchanged. An installed runtime has thousands of files, so the packages
+/// are walked at once on several threads.
+fn contents(dirs: &[&Path], skip: &[String]) -> Result<Vec<String>, String> {
+    let keys: Vec<String> = (dirs.iter())
+        .map(|dir| format!("{}\0{}", dir.display(), skip.join("\0")))
+        .collect();
+    let mut digests: Vec<Option<Result<String, String>>> = REMEMBERED.with_borrow(|m| {
+        (keys.iter())
+            .map(|key| m.as_ref()?.get(key).cloned().map(Ok))
+            .collect()
     });
-    Ok(digest)
+    let todo: Vec<usize> = (0..dirs.len()).filter(|&i| digests[i].is_none()).collect();
+    let next = AtomicUsize::new(0);
+    let threads = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(16)
+        .min(todo.len());
+    let walked: Vec<Vec<(usize, Result<String, String>)>> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    while let Some(&i) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        done.push((i, stamped_content(dirs[i], skip, &keys[i])));
+                    }
+                    done
+                })
+            })
+            .collect();
+        (workers.into_iter())
+            .map(|w| w.join().unwrap_or_else(|panic| resume_unwind(panic)))
+            .collect()
+    });
+    for (i, digest) in walked.into_iter().flatten() {
+        if let Ok(digest) = &digest {
+            REMEMBERED.with_borrow_mut(|m| {
+                m.as_mut()
+                    .map(|m| m.insert(keys[i].clone(), digest.clone()))
+            });
+        }
+        digests[i] = Some(digest);
+    }
+    digests.into_iter().flatten().collect()
 }
 
 fn stamped_content(dir: &Path, skip: &[String], key: &str) -> Result<String, String> {
-    let mut files = Vec::new();
-    collect(dir, Path::new(""), skip, &mut files)
-        .map_err(|e| format!("cannot pin the installed runtime: {e}"))?;
-    files.sort();
-    let stamp = tree_stamp(dir, &files);
+    let files = walked(dir, skip)?;
+    let stamp = tree_stamp(&files);
     if let Some(kept) = (stamp.as_deref()).and_then(|s| stamps::recall("runtime", key, s)) {
         return Ok(kept);
     }
-    let digest = hashed(dir, files)?;
+    let digest = hashed(dir, files.into_iter().map(|(relative, _)| relative))?;
     if let Some(stamp) = stamp {
         stamps::remember("runtime", key, &stamp, &digest);
     }
     Ok(digest)
 }
 
-/// The stamps of `files` under `dir` together, or `None` while one of them
-/// may still change within its clock tick. An installed runtime has
-/// thousands of files, so their `stat` calls run on several threads.
-fn tree_stamp(dir: &Path, files: &[PathBuf]) -> Option<String> {
-    let threads = thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(8);
-    let chunk = files.len().div_ceil(threads).max(1);
-    let stamped: Vec<Option<Vec<String>>> = thread::scope(|scope| {
-        let parts: Vec<_> = (files.chunks(chunk))
-            .map(|part| {
-                scope.spawn(move || {
-                    (part.iter())
-                        .map(|relative| stamps::of(&fs::metadata(dir.join(relative)).ok()?))
-                        .collect::<Option<Vec<_>>>()
-                })
-            })
-            .collect();
-        (parts.into_iter())
-            .map(|part| part.join().ok().flatten())
-            .collect()
-    });
+/// The files of the package at `dir` by their relative paths, in order,
+/// each with its stamp, taken as the walk meets it.
+fn walked(dir: &Path, skip: &[String]) -> Result<Vec<(PathBuf, Option<String>)>, String> {
+    let mut files = Vec::new();
+    collect(dir, Path::new(""), skip, &mut files)
+        .map_err(|e| format!("cannot pin the installed runtime: {e}"))?;
+    files.sort();
+    Ok(files)
+}
+
+/// The stamps of `files` together, or `None` while one of them may still
+/// change within its clock tick.
+fn tree_stamp(files: &[(PathBuf, Option<String>)]) -> Option<String> {
     let mut hash = Sha256::new();
-    let stamps = stamped
-        .into_iter()
-        .collect::<Option<Vec<_>>>()?
-        .into_iter()
-        .flatten();
-    for (relative, stamp) in files.iter().zip(stamps) {
+    for (relative, stamp) in files {
         hash.update(relative.to_string_lossy().as_bytes());
         hash.update([0]);
-        hash.update(stamp.as_bytes());
+        hash.update(stamp.as_ref()?.as_bytes());
         hash.update([0]);
     }
     Some(format!("{:x}", hash.finalize()))
 }
 
-fn hashed(dir: &Path, files: Vec<PathBuf>) -> Result<String, String> {
+fn hashed(dir: &Path, files: impl Iterator<Item = PathBuf>) -> Result<String, String> {
     let mut hash = Sha256::new();
     let mut buf = vec![0_u8; 64 * 1024];
     for relative in files {
@@ -482,7 +498,7 @@ fn collect(
     package: &Path,
     relative: &Path,
     skip: &[String],
-    files: &mut Vec<PathBuf>,
+    files: &mut Vec<(PathBuf, Option<String>)>,
 ) -> io::Result<()> {
     for entry in fs::read_dir(package.join(relative))? {
         let entry = entry?;
@@ -495,7 +511,9 @@ fn collect(
         if kind.is_dir() {
             collect(package, &path, skip, files)?;
         } else if kind.is_file() {
-            files.push(path);
+            // relative to the directory read, so no lookup of the whole path
+            let stamp = entry.metadata().ok().and_then(|meta| stamps::of(&meta));
+            files.push((path, stamp));
         } else {
             return Err(io::Error::other("runtime contains a nonregular file"));
         }

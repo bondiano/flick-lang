@@ -1,14 +1,18 @@
+#[cfg(not(target_arch = "wasm32"))]
+mod calls;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::panic;
+#[cfg(not(target_arch = "wasm32"))]
+use std::thread;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 use std::{error, fmt};
 
 use flick_ir::ProgramView;
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::Inputs;
 use crate::request::measure_size;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::request::{validate_request_program_sized, validate_request_sized};
@@ -20,6 +24,8 @@ use crate::{
     Backend, BuildRequest, BuildResult, DeclaredInputs, Descriptor, Diagnostic, Policy, Severity,
     cache_key, handshake,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use calls::{CallTimings, CheckCall, Checked, GenerateCall};
 
 #[derive(Debug)]
 pub enum Failure {
@@ -68,53 +74,6 @@ impl Generated {
     }
 }
 
-/// One `generate` call made for [`Backend::generate_twice`].
-#[cfg(not(target_arch = "wasm32"))]
-pub struct GenerateCall {
-    pub outcome: Result<BuildResult, Vec<Diagnostic>>,
-    /// From the start of the request's preparation to the call's return.
-    pub took: Duration,
-    /// Its parts, from a host that measures its calls.
-    pub parts: Option<CallTimings>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl GenerateCall {
-    /// One `generate` of `backend`, timed.
-    pub fn run(
-        backend: &(impl Backend + ?Sized),
-        request: &BuildRequest,
-        inputs: &mut dyn Inputs,
-    ) -> Self {
-        let started = Instant::now();
-        let outcome = backend.generate(request, inputs);
-        Self {
-            outcome,
-            took: started.elapsed(),
-            parts: backend.last_call_timings(),
-        }
-    }
-}
-
-/// Where one `check_target` or `generate` of a host that measures its calls
-/// spent its time ([`Backend::last_call_timings`]).
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct CallTimings {
-    /// Preparing the call's state and converting the request.
-    pub prepare: Duration,
-    /// A fresh store and instance of the component.
-    pub instantiate: Duration,
-    /// The guest's own work, from the call to its return.
-    pub guest: Duration,
-    /// Declared inputs hashed by SHA-256 during this call's preparation
-    /// (`0` when borrowing a verified snapshot).
-    pub input_digests: usize,
-    /// Request CBOR size checks performed during this call's preparation
-    /// (`0` when the driver already checked the request size).
-    pub request_size_checks: usize,
-}
-
 /// Per-stage durations collected by [`generate_with_timings`] and
 /// [`generate_program_with_timings`].
 #[cfg(not(target_arch = "wasm32"))]
@@ -143,6 +102,9 @@ pub struct StageTimings {
     pub replay_validation: Duration,
     /// Whether the generation was replayed.
     pub replayed: bool,
+    /// The whole call. The stages above overlap where they run at once, so
+    /// together they take this, not their sum.
+    pub total: Duration,
     /// The parts of `check_target`, when the backend measures its calls.
     pub check_target_call: Option<CallTimings>,
     /// The parts of the first `generate`, when the backend measures its calls.
@@ -160,8 +122,10 @@ pub struct StageTimings {
     pub host_program_decodes: usize,
 }
 
-/// Run static handshake, target preflight and generation in that order.
-/// Cache eligibility requires a second independent, identical generation:
+/// Run the static handshake, then the target preflight and the generation.
+/// The preflight gates generation: a host may run both at once
+/// ([`Backend::check_and_generate`]), and a refused preflight discards
+/// whatever the generation made. Cache eligibility requires a second independent, identical generation:
 /// `verify_determinism` asks for it, which only a result that may be
 /// stored needs.
 pub fn generate(
@@ -218,6 +182,7 @@ pub fn generate_with_timings(
     read: impl FnMut(&str) -> Option<Vec<u8>>,
     verify_determinism: bool,
 ) -> Result<(Generated, StageTimings), Failure> {
+    let started = Instant::now();
     let mut timings = StageTimings::default();
     let generated = generate_inner(
         backend,
@@ -227,6 +192,7 @@ pub fn generate_with_timings(
         verify_determinism,
         Some(&mut timings),
     )?;
+    timings.total = started.elapsed();
     Ok((generated, timings))
 }
 
@@ -240,6 +206,7 @@ pub fn generate_program_with_timings(
     read: impl FnMut(&str) -> Option<Vec<u8>>,
     verify_determinism: bool,
 ) -> Result<(Generated, StageTimings), Failure> {
+    let started = Instant::now();
     let mut timings = StageTimings::default();
     let generated = generate_program_inner(
         backend,
@@ -250,6 +217,7 @@ pub fn generate_program_with_timings(
         verify_determinism,
         Some(&mut timings),
     )?;
+    timings.total = started.elapsed();
     Ok((generated, timings))
 }
 
@@ -339,6 +307,11 @@ fn generate_inner(
     )
 }
 
+/// The encoder's stack: it recurses as deep as the IR, so as deep as the
+/// deepest thread that builds, the REPL worker's.
+#[cfg(not(target_arch = "wasm32"))]
+const ENCODE_STACK: usize = 16 << 20;
+
 #[cfg(not(target_arch = "wasm32"))]
 fn generate_program_inner(
     backend: &dyn Backend,
@@ -362,22 +335,36 @@ fn generate_program_inner(
         record.input_snapshot = t.elapsed();
     }
 
-    let t_validate_req = timings.is_some().then(Instant::now);
-    let validated = validate_request_program_sized(request, program, &mut inputs, policy.limits);
+    // The encoding reads only the program, so it runs beside the validation;
+    // the bytes of a program that fails validation are dropped unsent.
+    let (validated, validation, (encoded, encoding)) = thread::scope(|scope| {
+        let encoding = thread::Builder::new()
+            .stack_size(ENCODE_STACK)
+            .spawn_scoped(scope, || {
+                let started = Instant::now();
+                (program.to_cbor(), started.elapsed())
+            })
+            .expect("a thread to encode the program");
+        let started = Instant::now();
+        let validated =
+            validate_request_program_sized(request, program, &mut inputs, policy.limits);
+        let validation = started.elapsed();
+        let encoded = (encoding.join()).unwrap_or_else(|payload| panic::resume_unwind(payload));
+        (validated, validation, encoded)
+    });
     backend.check_cancelled().map_err(Failure::Rejected)?;
     validated.map_err(protocol)?;
-    if let (Some(t), Some(record)) = (t_validate_req, timings.as_deref_mut()) {
-        record.request_validation = t.elapsed();
+    if let Some(record) = timings.as_deref_mut() {
+        record.request_validation = validation;
         record.host_program_decodes = 0;
     }
 
     let t_encode = timings.is_some().then(Instant::now);
-    request.program = program.to_cbor();
-    backend.check_cancelled().map_err(Failure::Rejected)?;
+    request.program = encoded;
     let request_bytes = measure_size(request, policy.limits).map_err(protocol)?;
     inputs.set_verified_request_size(request, request_bytes);
     if let (Some(t), Some(record)) = (t_encode, timings.as_deref_mut()) {
-        record.program_encode = t.elapsed();
+        record.program_encode = encoding + t.elapsed();
     }
 
     execute_validated(
@@ -413,10 +400,10 @@ fn execute_validated(
         Err(why) => protocol(why),
     };
 
-    let t_check = timings.is_some().then(Instant::now);
-    let support = backend
-        .check_target(request, inputs)
-        .map_err(|d| refused(d, inputs))?;
+    let checked = backend.check_and_generate(request, inputs, verify_determinism);
+    // the preflight's verdict gates the generation, whichever ran first
+    let check = checked.check;
+    let support = check.outcome.map_err(|d| refused(d, inputs))?;
     if request
         .target
         .required_capabilities
@@ -431,21 +418,14 @@ fn execute_validated(
             "target preflight returned inconsistent capabilities".into(),
         ));
     }
-    if let (Some(t), Some(record)) = (t_check, timings.as_deref_mut()) {
-        record.check_target = t.elapsed();
-        record.check_target_call = backend.last_call_timings();
-    }
-
-    let t_generate = timings.is_some().then(Instant::now);
-    let (first, replay) = if verify_determinism {
-        backend.generate_twice(request, inputs)
-    } else {
-        (GenerateCall::run(backend, request, inputs), None)
-    };
-    if let (Some(t), Some(record)) = (t_generate, timings.as_deref_mut()) {
+    let (first, replay) = (checked.generated)
+        .ok_or_else(|| protocol("backend generated nothing after its preflight passed".into()))?;
+    if let Some(record) = timings.as_deref_mut() {
+        record.check_target = check.took;
+        record.check_target_call = check.parts;
         record.generate_first = first.took;
         record.generate_first_call = first.parts;
-        record.generate_replay = t.elapsed().saturating_sub(first.took);
+        record.generate_replay = checked.generation.saturating_sub(first.took);
         record.generate_replay_call = replay.as_ref().and_then(|r| r.parts);
         record.replayed = replay.is_some();
     }

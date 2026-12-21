@@ -83,8 +83,9 @@ impl Package {
     }
 }
 
+/// Records the driver's phases and returns the time they take together:
+/// the whole call, since some of them run at once.
 pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
-    let mut attributed = Duration::ZERO;
     // a generation whose result cannot be stored is not replayed
     let replay = [
         (
@@ -119,7 +120,6 @@ pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
     .into_iter()
     .chain(replay)
     {
-        attributed = attributed.saturating_add(duration);
         timings::phase(label, duration);
     }
     // nested in the calls above, so not attributed again
@@ -140,7 +140,7 @@ pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
             timings::phase(&format!("{call}: {part}"), duration);
         }
     }
-    attributed
+    stages.total
 }
 
 pub(super) fn reserved_outputs(prepared: &Prepared, project: Option<&Project>) -> Vec<String> {

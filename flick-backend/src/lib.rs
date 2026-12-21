@@ -18,7 +18,8 @@ mod wit;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use driver::{
-    CallTimings, GenerateCall, StageTimings, generate_program_with_timings, generate_with_timings,
+    CallTimings, CheckCall, Checked, GenerateCall, StageTimings, generate_program_with_timings,
+    generate_with_timings,
 };
 pub use driver::{Failure, Generated, generate, generate_program};
 pub use handshake::{handshake, validate_foreign_metadata, validate_options, validate_tags};
@@ -247,6 +248,20 @@ pub trait Backend {
         let first = GenerateCall::run(self, request, inputs);
         let replay = (first.outcome.is_ok()).then(|| GenerateCall::run(self, request, inputs));
         (first, replay)
+    }
+    /// The target preflight and the generation of one request, twice for the
+    /// determinism replay when `replay`. The preflight's verdict gates the
+    /// generation: a host whose calls share no state may run them all at
+    /// once and leave the driver to discard a generation the preflight
+    /// refused. This one runs the preflight first, generating only after it.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_and_generate(
+        &self,
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+        replay: bool,
+    ) -> Checked {
+        Checked::in_turn(self, request, inputs, replay)
     }
     /// The files of a project the backend reads to report its packages.
     fn package_files(&self) -> Vec<String> {

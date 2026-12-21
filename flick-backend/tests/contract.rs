@@ -1,4 +1,6 @@
 mod common;
+#[path = "contract/gated.rs"]
+mod gated;
 #[path = "contract/launch.rs"]
 mod launch;
 #[path = "contract/quantified.rs"]
