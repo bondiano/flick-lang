@@ -56,21 +56,21 @@ impl SimGpu {
             return graphics_error(heap, "Invalid", "mip_level_count too large");
         }
         let (bpp, copyable) = match heap.tag(record_field(heap, desc, "format")?)? {
-            "Vm.Graphics.TextureFormat.Rgba8Unorm"
-            | "Vm.Graphics.TextureFormat.Rgba8UnormSrgb"
-            | "Vm.Graphics.TextureFormat.Bgra8Unorm"
-            | "Vm.Graphics.TextureFormat.Bgra8UnormSrgb" => (4, true),
-            "Vm.Graphics.TextureFormat.R8Unorm" => (1, true),
-            "Vm.Graphics.TextureFormat.Depth24Plus" => (4, false),
+            "Vm.Graphics.Core.TextureFormat.Rgba8Unorm"
+            | "Vm.Graphics.Core.TextureFormat.Rgba8UnormSrgb"
+            | "Vm.Graphics.Core.TextureFormat.Bgra8Unorm"
+            | "Vm.Graphics.Core.TextureFormat.Bgra8UnormSrgb" => (4, true),
+            "Vm.Graphics.Core.TextureFormat.R8Unorm" => (1, true),
+            "Vm.Graphics.Core.TextureFormat.Depth24Plus" => (4, false),
             _ => return graphics_error(heap, "Unsupported", "unknown format"),
         };
         let mut usage = 0_u32;
         for item in list_items(heap, record_field(heap, desc, "usage")?)? {
             usage |= match heap.tag(item)? {
-                "Vm.Graphics.TextureUsage.TextureCopySrc" => TEX_COPY_SRC,
-                "Vm.Graphics.TextureUsage.TextureCopyDst" => TEX_COPY_DST,
-                "Vm.Graphics.TextureUsage.TextureBinding" => TEX_BINDING,
-                "Vm.Graphics.TextureUsage.RenderAttachment" => TEX_RENDER,
+                "Vm.Graphics.Core.TextureUsage.TextureCopySrc" => TEX_COPY_SRC,
+                "Vm.Graphics.Core.TextureUsage.TextureCopyDst" => TEX_COPY_DST,
+                "Vm.Graphics.Core.TextureUsage.TextureBinding" => TEX_BINDING,
+                "Vm.Graphics.Core.TextureUsage.RenderAttachment" => TEX_RENDER,
                 _ => return graphics_error(heap, "Invalid", "unknown texture usage"),
             };
         }

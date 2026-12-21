@@ -295,7 +295,7 @@ pub fn run_service_with_hooks(
 
 /// Shared wire representation of a typed GPU, window or input failure.
 pub fn graphics_error(heap: &mut Heap, reason: &str, message: &str) -> Result<Value, Error> {
-    let reason = heap.construct(&format!("Vm.Graphics.Reason.{reason}"), vec![])?;
+    let reason = heap.construct(&format!("Vm.Graphics.Core.Reason.{reason}"), vec![])?;
     let message = match heap.literal(&Lit::String(message.to_owned())) {
         Ok(value) => value,
         Err(error) => {
@@ -305,7 +305,10 @@ pub fn graphics_error(heap: &mut Heap, reason: &str, message: &str) -> Result<Va
     };
     let failure =
         heap.allocate_record(vec![("message".into(), message), ("reason".into(), reason)]);
-    let error = heap.construct("Vm.Graphics.GraphicsError.GraphicsError", vec![failure])?;
+    let error = heap.construct(
+        "Vm.Graphics.Core.GraphicsError.GraphicsError",
+        vec![failure],
+    )?;
     heap.construct("Prelude.Result.Err", vec![error])
 }
 
@@ -319,6 +322,11 @@ pub fn run_service_pure(heap: &mut Heap, op: HostServiceIntrinsic) -> Result<Val
         | H::GraphicsTextureViewDestroy
         | H::GraphicsSamplerDestroy
         | H::GraphicsReadbackCancel
+        | H::GraphicsShaderModuleDestroy
+        | H::GraphicsBindGroupLayoutDestroy
+        | H::GraphicsPipelineLayoutDestroy
+        | H::GraphicsBindGroupDestroy
+        | H::GraphicsRenderPipelineDestroy
         | H::WindowClose
         | H::WindowAbandon => return Ok(Value::Unit),
         H::GraphicsOpen
@@ -336,12 +344,18 @@ pub fn run_service_pure(heap: &mut Heap, op: HostServiceIntrinsic) -> Result<Val
         | H::GraphicsTextureToBuffer
         | H::GraphicsTextureViewCreate
         | H::GraphicsSamplerCreate
-        | H::GraphicsReadbackPoll => {
+        | H::GraphicsReadbackPoll
+        | H::GraphicsShaderModuleCreate
+        | H::GraphicsBindGroupLayoutCreate
+        | H::GraphicsPipelineLayoutCreate
+        | H::GraphicsBindGroupCreate
+        | H::GraphicsRenderPipelineCreate => {
             return graphics_error(heap, "Unavailable", "this host has no graphics service");
         }
         H::GraphicsClear
         | H::WindowOpen
         | H::WindowReady
+        | H::WindowSurfaceFormat
         | H::WindowAcquire
         | H::WindowFinish
         | H::InputPoll => {
