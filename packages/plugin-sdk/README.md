@@ -1,6 +1,6 @@
 # Flick compiler plugin SDK
 
-A Flick package can implement the `flick:plugin/plugin@0.6.0` component
+A Flick package can implement the `flick:plugin/plugin@0.7.0` component
 world. Add the SDK to the plugin's `[dependencies]`, set
 `[build] environment = "wasm/component"`, and select `world = "plugin"`
 in `[target.wasm]`.
@@ -74,7 +74,7 @@ cargo run -p flick-wit -- flick-plugin/wit plugin Plugin.Bindings > packages/plu
 ## Implementing the hook class
 
 `Plugin.Author.CompilerPlugin` provides a default method for each of the
-23 plugin and command exports. Define a type for the plugin, expose a value
+24 plugin and command exports. Define a type for the plugin, expose a value
 named `plugin`, and override the methods that describe its behavior. Each
 method receives the instance as its first argument. For instance:
 

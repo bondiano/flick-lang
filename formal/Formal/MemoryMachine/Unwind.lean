@@ -85,6 +85,13 @@ def retireOwnerArenas (h : Heap) (o : OwnerRecord) : Heap × OwnerRecord :=
   (h', { o with phase := .closed, hooks := [], children := [], finalizers := [],
                 arenas := retiredArenas })
 
+/-- Returns every buffer pool slot leased to `holder`, in every block, as
+the close of `holder` does before its own arenas retire. -/
+def State.reclaimLeases (s : State) (holder : OwnerId) : State :=
+  { s with owners := s.owners.map fun o =>
+      { o with arenas := o.arenas.map fun a =>
+          { a with block := a.block.map (·.reclaimHolder holder) } } }
+
 /-- Single operational step of C0–C6 owner closing. -/
 def stepClosing (s : State) (oid : OwnerId) (exit : ExitPath)
     (pendingFins : List FinalizerEntry) (resume : CloseResume) : RuleName × State :=
@@ -137,7 +144,8 @@ def stepClosing (s : State) (oid : OwnerId) (exit : ExitPath)
               (.scope_close_finalizer, s')
           | [] =>
               let (h', oClosed) := retireOwnerArenas s.heap o
-              let s' := finishCloseResume { s.setOwner oClosed with heap := h' } resume
+              let s' := finishCloseResume { (s.reclaimLeases oid).setOwner oClosed with heap := h' }
+                resume
               (.scope_retire_arenas, s')
 
 /-- Begin C0–C6 closing of `oid` under `exit` with continuation `resume`. -/

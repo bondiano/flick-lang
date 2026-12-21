@@ -130,6 +130,7 @@ change needs.
 | [Warm `.fvm` images on VM tiers 1 and 2 and `:image save` over `--attach`](#warm-fvm-images-on-vm-tiers-1-and-2-and-image-save-over---attach) | no | — |
 | [The VM tiers are Reference and the Engine](#the-vm-tiers-are-reference-and-the-engine) | no: rename the tier | `FLICK-P058` |
 | [Explicit `std` dependencies and imports](#explicit-std-dependencies-and-imports) | yes: `flick migrate explicit-std --write` | `FLICK-R021`, `FLICK-R022`, `FLICK-R016`, `FLICK-P033`, `FLICK-P043`, `FLICK-P068` |
+| [Plugin protocol `0.7.0`: full AST arena nodes and `TargetFacts` projection](#plugin-protocol-070-full-ast-arena-nodes-and-targetfacts-projection) | no | `FLICK-P035`, `FLICK-P036`, `FLICK-P044` |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1538,3 +1539,28 @@ functions with `tier0_`, `tier1_` and `tier2_` in their names take
 `EngineNative`. In `flick-vm-wasm` the session option `regions` is `native`,
 and `set_regions_enabled` and `regions_enabled` are `set_native_enabled` and
 `native_enabled`. Flick sources need no edits.
+
+## Plugin protocol `0.7.0`: full AST arena nodes and `TargetFacts` projection
+
+The `flick:plugin` component protocol moves from `0.6.0` to `0.7.0`:
+
+- The core AST arena adds `Decl::Service` (`service` and `effect` declarations
+  with optional `tail` / `abort` / `control` operation modifiers), `Decl::Error`
+  (`type error` with `deriving` support), `Decl::Class` (with optional context
+  and functional dependencies), effectful `Ty::Function` rows (`->{s; e}`), open
+  `Ty::Row` tails (`{A | r}` / `{r}`), `Ty::Captured` (`T^c`), `Expr::Provide`
+  (`provide l1, l2 { body }`), and `Expr::RecordSpread` (`{ ...base; f = v }`).
+  `Builder` adds matching ergonomic helpers (`arrow`, `effect_arrow`, `row`,
+  `open_row`, `captured`, `provide`, `record_spread`, `service`, `effect`,
+  `error_decl`, `class_decl`).
+- `PluginMetadata` adds `projections: Vec<String>` (WIT `list<string>`), and
+  the `plugin` world adds `export project-facts: func(facts: module-facts) ->
+  list<projection-fact>;` (`Plugin::project_facts`, defaulting to an empty
+  list). Plugins can declare non-reserved dotted schema names and project
+  per-module `TargetFacts` after typechecking; whenever a backend's
+  `descriptor.projections` requests a matching `(schema, version)`, the host
+  automatically attaches content-addressed `InputKind::TargetFacts` inputs
+  (`projection/<schema>/<version>/<sha256>`) to `BuildRequest.projections`.
+- WASM plugin components built for `flick:plugin@0.6.0` are rejected with
+  `FLICK-P035` until rebuilt against `flick-plugin` (`0.7.0`). Existing Flick
+  programs require no source changes.

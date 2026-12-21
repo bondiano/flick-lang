@@ -124,7 +124,7 @@ impl Checker<'_> {
     /// Opens the region `skolem` of the loan named `name` as private storage,
     /// so a closure or a value that reaches the view keeps it in its type.
     pub(in crate::types) fn open_loan(&mut self, skolem: u32, name: &str) {
-        if let Some(&(_, at)) = self.cx.ownership.loans.iter().find(|(n, _)| n == name) {
+        if let Some(&(_, at, _)) = self.cx.ownership.loans.iter().find(|(n, ..)| n == name) {
             self.cx.regions.storage_blocks.push((skolem, at));
         }
     }
@@ -172,28 +172,32 @@ impl Checker<'_> {
     }
 
     /// Reports a value that would take a callback loan's region out of its
-    /// callback (`FLICK-T118`); `false` when `skolem` is no loan's region.
+    /// callback (`FLICK-T118`, or `FLICK-T134` for a lease's slot); `false`
+    /// when `skolem` is no loan's region.
     pub(in crate::types) fn loan_escape(&mut self, skolem: u32, head: &str, span: Span) -> bool {
         let Some(name) = self.typing.borrow_regions.get(&skolem) else {
             return false;
         };
-        let origin = self.cx.ownership.loans.iter().find(|(n, _)| n == name);
+        let origin = self.cx.ownership.loans.iter().find(|(n, ..)| n == name);
         // the value is reported once, where the unifier or a closure saw it first
         if self
             .diagnostics
             .iter()
-            .any(|d| d.code == codes::T118 && d.span == Some(span))
+            .any(|d| (d.code == codes::T118 || d.code == codes::T134) && d.span == Some(span))
         {
             return true;
         }
+        let (code, lent) = if origin.is_some_and(|&(.., lease)| lease) {
+            (codes::T134, "the slot of a lease")
+        } else {
+            (codes::T118, "the view of a borrowed `Owned` record")
+        };
         let mut diagnostic = Diagnostic::error(
-            codes::T118,
-            format!(
-                "{head}: the view of a borrowed `Owned` record cannot outlive the callback it is lent to"
-            ),
+            code,
+            format!("{head}: {lent} cannot outlive the callback it is lent to"),
             span,
         );
-        if let Some(&(_, at)) = origin {
+        if let Some(&(_, at, _)) = origin {
             diagnostic = diagnostic.with_related(at, "the loan starts here");
         }
         self.diagnostics.push(diagnostic);

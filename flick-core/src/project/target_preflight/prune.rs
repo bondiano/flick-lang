@@ -160,22 +160,42 @@ fn compute_tainted(
     }
 
     // Fixed-point backward taint propagation: any item referencing an unavailable
-    // module/facade or a tainted item becomes tainted itself.
+    // module/facade or a tainted item becomes tainted itself. Each item's
+    // references are collected once, and a tainted item is not looked at again.
+    let scanned = |items: &[Item], available: bool, is_user_module: bool| {
+        let items = if available { items } else { &[] };
+        (items.iter())
+            .map(|item| {
+                let mut refs = Vec::new();
+                collect_item_references(item, is_user_module, None, 0, &mut refs);
+                (refs, false)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut user: Vec<_> = (compilation.modules.iter())
+        .map(|c| scanned(&c.ir.items, !unavailable.contains(&c.name), true))
+        .collect();
+    let mut builtin_items: Vec<_> = (builtins.iter())
+        .map(|b| scanned(&b.items, !unavailable.contains(&b.name), false))
+        .collect();
+    for (compiled, items) in compilation.modules.iter().zip(&mut user) {
+        for (idx, (_, tainted)) in items.iter_mut().enumerate() {
+            *tainted = tainted_items.contains(&(compiled.name.clone(), idx));
+        }
+    }
     let mut changed = true;
     while changed {
         changed = false;
-        for compiled in &compilation.modules {
-            if unavailable.contains(&compiled.name) {
-                continue;
-            }
+        for (compiled, items) in compilation.modules.iter().zip(&mut user) {
             let mod_facades = facade_uses
                 .get(&compiled.name)
                 .map_or(&[][..], Vec::as_slice);
-            for (idx, item) in compiled.ir.items.iter().enumerate() {
-                if tainted_items.contains(&(compiled.name.clone(), idx)) {
-                    continue;
-                }
-                if item_is_tainted(item, true, mod_facades, unavailable, &tainted_keys) {
+            for (idx, (refs, tainted)) in items.iter_mut().enumerate() {
+                let item = &compiled.ir.items[idx];
+                if !*tainted
+                    && item_is_tainted(item, refs, true, mod_facades, unavailable, &tainted_keys)
+                {
+                    *tainted = true;
                     tainted_items.insert((compiled.name.clone(), idx));
                     for name in reach::defined(item) {
                         tainted_keys.insert((compiled.name.clone(), name));
@@ -184,20 +204,13 @@ fn compute_tainted(
                 }
             }
         }
-        for builtin in builtins {
-            if unavailable.contains(&builtin.name) {
-                continue;
-            }
-            for item in &builtin.items {
-                let names = reach::defined(item);
-                if names
-                    .iter()
-                    .all(|n| tainted_keys.contains(&(builtin.name.clone(), n.clone())))
+        for (builtin, items) in builtins.iter().zip(&mut builtin_items) {
+            for (idx, (refs, tainted)) in items.iter_mut().enumerate() {
+                let item = &builtin.items[idx];
+                if !*tainted && item_is_tainted(item, refs, false, &[], unavailable, &tainted_keys)
                 {
-                    continue;
-                }
-                if item_is_tainted(item, false, &[], unavailable, &tainted_keys) {
-                    for name in names {
+                    *tainted = true;
+                    for name in reach::defined(item) {
                         if tainted_keys.insert((builtin.name.clone(), name)) {
                             changed = true;
                         }
@@ -212,6 +225,7 @@ fn compute_tainted(
 
 fn item_is_tainted(
     item: &flick_ir::Item,
+    refs: &[Reference],
     is_user_module: bool,
     mod_facades: &[FacadeUse],
     unavailable: &HashSet<String>,
@@ -224,11 +238,9 @@ fn item_is_tainted(
     {
         return true;
     }
-    let mut refs = Vec::new();
-    collect_item_references(item, is_user_module, None, 0, &mut refs);
-    refs.into_iter().any(|r| match r {
-        Reference::Value { key, .. } => unavailable.contains(&key.0) || tainted_keys.contains(&key),
-        Reference::ModuleOnly { module, .. } => unavailable.contains(&module),
+    refs.iter().any(|r| match r {
+        Reference::Value { key, .. } => unavailable.contains(&key.0) || tainted_keys.contains(key),
+        Reference::ModuleOnly { module, .. } => unavailable.contains(module),
     })
 }
 

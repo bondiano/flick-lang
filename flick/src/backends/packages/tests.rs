@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::{env, fs, process};
 
@@ -536,16 +536,12 @@ fn a_runtime_stamp_moves_with_its_files() {
     };
     write("package.json", "{}");
     write("lib/index.js", "export {}");
-    let files = [PathBuf::from("lib/index.js"), PathBuf::from("package.json")];
-    let before = super::tree_stamp(&dir, &files).expect("settled files have a stamp");
-    assert_eq!(super::tree_stamp(&dir, &files), Some(before.clone()));
+    let stamp = || super::tree_stamp(&super::walked(&dir, &[]).expect("a walk"));
+    let before = stamp().expect("settled files have a stamp");
+    assert_eq!(stamp(), Some(before.clone()));
     write("lib/index.js", "export const x = 1");
-    assert_ne!(super::tree_stamp(&dir, &files), Some(before));
+    assert_ne!(stamp(), Some(before));
     fs::write(dir.join("package.json"), "{ }").expect("a fresh write");
-    assert_eq!(
-        super::tree_stamp(&dir, &files),
-        None,
-        "a file of this tick has no stamp"
-    );
+    assert_eq!(stamp(), None, "a file of this tick has no stamp");
     let _ = fs::remove_dir_all(&dir);
 }

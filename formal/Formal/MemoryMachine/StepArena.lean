@@ -17,6 +17,11 @@ alone (location 0), as the VM does: `makeIn` refuses every other location
 and a budget below one byte, as every target does.
 `Option` and `Result` values are tagged objects in declaration order
 (`None`/`Err` 0, `Some`/`Ok` 1).
+
+A buffer pool is the view of its first slot, and a lease is the view of
+the slot it holds. Acquiring leases a slot to the current owner, which must
+be open; releasing a slot no lease holds is a defect, as on the VM. The
+owner's close returns its leases (`State.reclaimLeases`).
 -/
 
 namespace Flick.MemoryMachine
@@ -51,6 +56,15 @@ def storeTagged (s : State) (f : Frame) (rest : List Frame) (binding : Local)
     (tag : Nat) (fields : List Val) : State :=
   let (h, v) := s.heap.alloc (.tagged tag fields.length fields none)
   storeTop { s with heap := h } f rest binding v
+
+/-- The two integers of a pair, held inline or on the heap. -/
+def pairInts (h : Heap) : Val → Option (Int × Int)
+  | .agg _ _ [.int a, .int b] => some (a, b)
+  | .obj id =>
+      match h.get id with
+      | some ⟨_, .tagged _ _ [.int a, .int b] _⟩ => some (a, b)
+      | _ => none
+  | _ => none
 
 /-- Continues with the block of live arena `aid`. -/
 def withBlock (s : State) (vals : List Val) (aid : ArenaId)
@@ -136,6 +150,46 @@ def arenaNext (s : State) (f : Frame) (rest : List Frame) (binding : Local)
         let held := xs.foldl (fun h x => h.dupVal dropFuelConst x) s.heap
         let (h, v) := held.alloc (.tagged 0 xs.length xs none)
         ret { s with heap := h } v
+  | .poolMake, [.arena aid, .int spec, shape, fill] =>
+      match pairInts s.heap shape with
+      | none => arenaFault s vals
+      | some (count, slots) =>
+      withBlock s vals aid fun o ar blk =>
+        if spec < 0 ∨ count < 0 ∨ slots < 0 then arenaFault s vals
+        else
+          let h0 := s.heap.dropVal dropFuelConst shape
+          match blk.reservePool (spec.toNat / 8) (spec.toNat % 8) count.toNat slots.toNat fill with
+          | some (blk', first) =>
+              let held := (List.replicate (count.toNat * slots.toNat) fill).foldl
+                (fun h x => h.dupVal dropFuelConst x) h0
+              let s1 := { s.setArena o { ar with block := some blk' } with
+                heap := held.dropVal dropFuelConst fill }
+              storeTagged s1 f rest binding 1 [.arenaView aid first]
+          | none =>
+              storeTagged { s with heap := h0.dropVal dropFuelConst fill } f rest binding 0 []
+  | .poolFree, [.arenaView aid first] =>
+      withBlock s vals aid fun _ _ blk =>
+        match blk.poolFree first with
+        | some n => ret s (.int n)
+        | none => arenaFault s vals
+  | .poolAcquire, [.arenaView aid first] =>
+      match s.getOwner s.currentOwner with
+      | none => s.enterUnwind (.die .arenaOwnerClosed)
+      | some holder =>
+          if holder.phase == .closed then s.enterUnwind (.die .arenaOwnerClosed)
+          else
+            withBlock s vals aid fun o ar blk =>
+              match blk.poolAcquire first s.currentOwner with
+              | some (some (blk', i)) =>
+                  storeTagged (s.setArena o { ar with block := some blk' }) f rest binding 1
+                    [.arenaView aid i]
+              | some none => storeTagged s f rest binding 0 []
+              | none => arenaFault s vals
+  | .poolRelease, [.arenaView aid i] =>
+      withBlock s vals aid fun o ar blk =>
+        match blk.poolRelease i with
+        | some blk' => ret (s.setArena o { ar with block := some blk' }) .unit
+        | none => s.enterUnwind (.die .leaseNotHeld)
   | _, _ => arenaFault s vals
 
 /-- Executes one budgeted arena operation. -/

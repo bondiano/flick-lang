@@ -313,7 +313,7 @@ fn check_foreign_grant(
     name: &str,
     span: Span,
 ) -> Result<()> {
-    if world.is_plugin() && module == "wit:flick:plugin/compiler@0.6.0" {
+    if world.is_plugin() && module == "wit:flick:plugin/compiler@0.7.0" {
         let grant = match name {
             "fetch" => "net",
             "read-file" => "fs-read",

@@ -321,6 +321,7 @@ fn window_frame_operations_require_graphics_at_link_and_dispatch() {
     for host in [
         H::WindowOpen,
         H::WindowReady,
+        H::WindowSurfaceFormat,
         H::WindowAcquire,
         H::WindowFinish,
         H::WindowAbandon,

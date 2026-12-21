@@ -1,0 +1,27 @@
+// A callback with its own capture row may be checked before the argument
+// that fixes its parameter: a closure it returns over that parameter has
+// the argument's type, and calling it later gives the argument back.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+apply_own : (a^u -> b) -> a -> b
+let apply_own f x = f x
+
+text : Unit -> String
+let text = apply_own (fun x -> fun () -> x) "text"
+
+nested : Unit -> Unit -> Int
+let nested = apply_own (fun x -> fun () -> fun () -> x) 41
+
+mapped : Option (Unit -> String)
+let mapped = Option.map (fun x -> fun () -> x) (Some "mapped")
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (text ())
+  Platform.stdout_line (show (nested () () + 1))
+  match mapped with
+  | Some f -> Platform.stdout_line (f ())
+  | None -> Platform.stdout_line "none"

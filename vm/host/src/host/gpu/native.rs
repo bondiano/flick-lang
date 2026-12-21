@@ -1,7 +1,7 @@
 //! Driver state. Only the request worker may perform adapter discovery and
 //! wait for device creation. Per-frame operations poll for completions once.
 use std::future::Future;
-#[cfg(any(feature = "window", test))]
+use std::iter;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -9,7 +9,6 @@ use std::task::{Context, Poll, Waker};
 
 use super::Failure;
 
-#[cfg(any(feature = "window", test))]
 const MAX_PENDING: usize = 8;
 
 #[derive(Debug, Default)]
@@ -45,11 +44,9 @@ impl Status {
 // A failed submission returns the slot immediately. Once submitted, only the
 // driver's completion callback releases it, even if a concurrent close or a
 // scoped validation error makes the call return an error to Flick.
-#[cfg(any(feature = "window", test))]
 #[derive(Debug)]
 struct Submission(Arc<Status>);
 
-#[cfg(any(feature = "window", test))]
 impl Submission {
     fn reserve(status: &Arc<Status>) -> Result<Self, Failure> {
         status
@@ -62,7 +59,6 @@ impl Submission {
     }
 }
 
-#[cfg(any(feature = "window", test))]
 impl Drop for Submission {
     fn drop(&mut self) {
         self.0.pending.fetch_sub(1, Ordering::AcqRel);
@@ -98,7 +94,6 @@ pub(crate) struct Gpu {
     pub(crate) instance: wgpu::Instance,
     pub(crate) adapter: wgpu::Adapter,
     pub(crate) device: wgpu::Device,
-    #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub(crate) queue: wgpu::Queue,
     status: Arc<Status>,
 }
@@ -153,7 +148,6 @@ impl Gpu {
             && self.status.pending.load(Ordering::Acquire) != 0
     }
 
-    #[cfg(any(feature = "window", test))]
     pub(crate) fn checked<T>(&self, action: impl FnOnce() -> T) -> Result<T, Failure> {
         self.poll()?;
         let filters = [
@@ -176,12 +170,21 @@ impl Gpu {
         result.map_err(|_| Failure::new("Invalid", "driver rejected a graphics operation"))
     }
 
-    #[cfg(any(feature = "window", test))]
     pub(crate) fn submit(&self, command: wgpu::CommandBuffer) -> Result<(), Failure> {
         self.poll()?;
         let slot = Submission::reserve(&self.status)?;
         self.checked(|| {
             self.queue.submit([command]);
+            self.queue.on_submitted_work_done(move || drop(slot));
+        })
+    }
+
+    /// Flushes scheduled `Queue::write_*` transfers so subsequent direct maps observe them.
+    pub(crate) fn flush(&self) -> Result<(), Failure> {
+        self.poll()?;
+        let slot = Submission::reserve(&self.status)?;
+        self.checked(|| {
+            self.queue.submit(iter::empty());
             self.queue.on_submitted_work_done(move || drop(slot));
         })
     }

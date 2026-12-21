@@ -33,7 +33,8 @@ theorem Outside.of_eq {s b s' b' : State} (ho : Outside p bp s b)
 
 macro "core_tac" ho:term : tactic =>
   `(tactic| (rw [($ho).eq]; simp [State.core, State.setGlobal, State.setCell, State.setLazy,
-      State.removeAct, State.setOwner, State.setVar, State.setIter, State.setCont]))
+      State.removeAct, State.setOwner, State.setVar, State.setIter, State.setCont,
+      State.reclaimLeases]))
 
 theorem halt_of {s b : State} (ho : Outside p bp s b) (o : Outcome) :
     StateRel p bp (s.halt o) (b.halt o) :=

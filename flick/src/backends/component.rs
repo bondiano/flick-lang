@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use flick_backend::host::WasmBackend;
@@ -17,10 +18,12 @@ use flick_backend::{
     Backend, BackendId, BackendPin, Descriptor, Failure, Generated, LAUNCH_RUNTIME_PLATFORM,
     Limits, OptionValue, Policy, RuntimeDependency,
 };
+use flick_core::build;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::config::BackendPackage;
 use flick_core::project::{Compilation, Project};
 use flick_core::source::{FileId, SourceMap, Span};
+use flick_core::world::{current_world, enter_world};
 
 use super::request::{Prepared, record_sizes};
 use super::tools::{self, Tool};
@@ -111,6 +114,25 @@ impl Package {
     /// The loaded component, compiled once a process.
     pub(crate) fn wasm(&self) -> Result<Arc<WasmBackend>, String> {
         self.backend.wasm().cloned()
+    }
+
+    /// Starts loading the component and reading the lowered built-in modules
+    /// on other threads, for a build that compiles once the built-in modules
+    /// fit. Their first user waits for each and sees a failed load as if it
+    /// had loaded it itself.
+    pub(crate) fn prefetch(&self, stages_by_class: bool) {
+        let backend = Arc::clone(&self.backend);
+        let world = current_world();
+        // a thread that cannot start leaves the work to the first user
+        let _ = thread::Builder::new()
+            .name("component load".into())
+            .spawn(move || backend.wasm().is_ok());
+        let _ = thread::Builder::new()
+            .name("built-in modules".into())
+            .spawn(move || {
+                enter_world(world);
+                build::builtin_bundle_of(stages_by_class).modules.len()
+            });
     }
 
     pub(crate) fn doctor_packages(&self) -> Vec<(Option<bool>, String, String)> {

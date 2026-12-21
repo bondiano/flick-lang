@@ -26,6 +26,9 @@ pub struct Region {
     pub children: Vec<(Term, Term, Kept)>,
     /// Storage roots, retired only after the last finalizer finishes.
     pub arenas: Vec<usize>,
+    /// Each pool the region has leased from, whose slots it still holds
+    /// go back when it closes.
+    pub pools: Vec<usize>,
 }
 
 /// Strong arena slots. Handles and views are nonowning capabilities; their
@@ -73,6 +76,8 @@ pub struct Lambda {
     pub arenas: BTreeMap<usize, Arena>,
     /// View identity to arena identity: no strong contents edge.
     pub(super) views: HashMap<usize, usize>,
+    /// Pool identity to arena identity, likewise.
+    pub(super) pools: HashMap<usize, usize>,
     /// Kept alive, so no new environment takes the address of one.
     pub ended: Vec<Rc<Env>>,
     /// Handlers that ended: a child that kept one uses it after its end.
@@ -145,6 +150,7 @@ impl Machine<'_> {
             finalizers: Vec::new(),
             children: Vec::new(),
             arenas: Vec::new(),
+            pools: Vec::new(),
         });
         let body = subst_in_region(body, &[(s.clone(), Term::Own(pi))], &s, &region_name(pi));
         self.push(Frame::Inside(pi, s));
@@ -237,6 +243,7 @@ impl Machine<'_> {
         // Detach every payload before dropping any of them. Storage is not
         // an ordinary LIFO finalizer: an earlier finalizer may read a view
         // acquired later through a cell or callback.
+        self.reclaim_leases(pi);
         let arenas = mem::take(&mut self.lambda.regions[pi].arenas);
         let detached: Vec<_> = arenas
             .iter()

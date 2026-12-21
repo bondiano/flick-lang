@@ -15,6 +15,8 @@ use crate::types::typing::Ref;
 /// State saved while checking the arguments of a bounded `borrow_owned` / `borrow_read` call.
 pub(in crate::types) struct ActiveBorrow {
     pub exclusive: bool,
+    /// A lease's loan of its slot rather than a loan of an `Owned` record.
+    pub lease: bool,
     pub local: Option<usize>,
     pub prev_state: Option<MoveState>,
     pub call_range: (u32, u32),
@@ -199,12 +201,14 @@ impl Checker<'_> {
                 MoveState::Moved(first) | MoveState::MaybeMoved(first) => {
                     self.record_use_after_move(outer_idx, first, use_span, MoveErrorReason::Moved);
                 }
-                MoveState::Borrowed { span: loan, .. } => {
+                MoveState::Borrowed {
+                    span: loan, lease, ..
+                } => {
                     self.record_use_after_move(
                         outer_idx,
                         loan,
                         use_span,
-                        MoveErrorReason::Borrowed,
+                        MoveErrorReason::lent(lease),
                     );
                 }
             }
@@ -258,8 +262,8 @@ impl Checker<'_> {
         live.or_else(|| self.cx.ownership.states.get(index).copied())
     }
 
-    /// Detects a direct 2+-arg call to `Prelude.borrow_owned` (`Some(true)`) or
-    /// `Prelude.borrow_read` (`Some(false)`).
+    /// Detects a direct 2+-arg call to `Prelude.borrow_owned` or
+    /// `BufferPool.borrow` (exclusive) or `Prelude.borrow_read` (shared).
     pub(in crate::types) fn begin_borrow_call(
         &mut self,
         head: &Node,
@@ -275,7 +279,8 @@ impl Checker<'_> {
         let Ref::Value { module, name } = self.typing.names.get(&callee.range())? else {
             return None;
         };
-        let exclusive = if lang::is(Lang::BorrowOwned, module, name) {
+        let lease = lang::is(Lang::BorrowLease, module, name);
+        let exclusive = if lease || lang::is(Lang::BorrowOwned, module, name) {
             true
         } else if lang::is(Lang::BorrowRead, module, name) {
             false
@@ -287,6 +292,7 @@ impl Checker<'_> {
         let prev_state = local.and_then(|i| self.effective_move_state(i));
         Some(ActiveBorrow {
             exclusive,
+            lease,
             local,
             prev_state,
             call_range: (head.range().0, args[1].range().1),
@@ -331,6 +337,7 @@ impl Checker<'_> {
                     *slot = MoveState::Borrowed {
                         span,
                         exclusive: borrow.exclusive,
+                        lease: borrow.lease,
                     };
                 }
                 if let Some(loop_frame) = self.cx.ownership.loops.last_mut() {
@@ -352,7 +359,7 @@ impl Checker<'_> {
         self.cx
             .ownership
             .loans
-            .push((region_name.clone(), borrow.origin));
+            .push((region_name.clone(), borrow.origin, borrow.lease));
         self.cx.regions.pending_borrow = Some((borrow.call_range, region_name, borrow.exclusive));
         self.cx.regions.pending_loan = borrow
             .lambda

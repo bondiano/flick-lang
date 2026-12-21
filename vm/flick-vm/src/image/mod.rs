@@ -98,7 +98,7 @@ pub fn memory_ir_hash() -> ImageHash {
     hasher.update(b"local-array:v1\0");
     hasher.update(b"list-sort-by:v1\0");
     hasher.update(b"list-callback:v1\0");
-    hasher.update(b"host-graphics:v1\0");
+    hasher.update(b"host-graphics:v3\0");
     hasher.update(IFACE_VERSION.to_le_bytes());
     hasher.finalize().into()
 }

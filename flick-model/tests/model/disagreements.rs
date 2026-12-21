@@ -535,3 +535,63 @@ let main () =
         "Some [1, 2] Some [1, 2] None\n",
     );
 }
+
+/// A task over a parameter's capture row registered with the owner of a
+/// `scope` of the body (`Vm.Graphics.read_buffer`): the caller keeps the
+/// captures of the declaration's signature live for the whole call, so they
+/// outlive the `scope` (regions §2.4). A capture variable of a local
+/// signature gets no such rule: `start` could be called inside a `scope`
+/// nested in `s` with a buffer of that `scope`, and its release would close
+/// the buffer when `s` ends, after the inner `scope` closed it.
+#[test]
+fn a_signature_capture_outlives_a_scope_of_its_body() {
+    let modules = run::compile_source(
+        r#"module App.Repro exposing (..)
+
+import Resource
+
+type Buffer
+type Readback
+
+raw_one : Buffer^b -> Int ->{IO} Readback
+foreign effect raw_one from "./g.js" "one"
+  retention call
+
+cancel : Readback ->{IO} Unit
+foreign effect cancel from "./g.js" "cancel"
+
+poll : Readback^c ->{IO} Int
+foreign effect poll from "./g.js" "poll"
+  retention call
+
+open_buffer : Int ->{IO} Buffer
+foreign effect open_buffer from "./g.js" "open"
+
+close_buffer : Buffer^b ->{IO} Unit
+foreign effect close_buffer from "./g.js" "close"
+  retention call
+
+read : Buffer^b -> Int ->{IO, Async} Int
+let read buffer n = scope {
+  let req = Resource.make (task { raw_one buffer n }) (fun r _ -> cancel r)
+  poll req
+}
+
+read_local : Int ->{IO, Async} Int
+let read_local n = scope s {
+  start : Buffer^c ->{IO, Async, Scope s} Readback^{s}
+  let start b = Resource.make (task { raw_one b n }) (fun _ _ -> close_buffer b)
+  poll (start (open_buffer n))
+}
+"#,
+    )
+    .expect("flick-core accepts it");
+    let program = run::program(&modules);
+    let errors: Vec<String> = run::check(&modules, &program)
+        .into_iter()
+        .filter(|e| !e.contains("(Translation)"))
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("App.Repro.read_local:"), "{errors:?}");
+    assert!(errors[0].contains("not known to outlive"), "{errors:?}");
+}

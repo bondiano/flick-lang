@@ -20,7 +20,7 @@ use crate::types::lang::Lang;
 mod kinds;
 mod overlay;
 
-use kinds::{kinds_of, param_kinds};
+pub(super) use kinds::{kinds_of, param_kinds};
 
 impl Checker<'_> {
     /// A polymorphic type over a value computed by a runtime call is

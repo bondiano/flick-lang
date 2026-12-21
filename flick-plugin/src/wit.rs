@@ -254,6 +254,54 @@ macro_rules! wit_conversions {
 
             $crate::wit_call_conversions!();
 
+            pub fn to_module_facts(m: &$crate::ModuleFacts) -> w::ModuleFacts {
+                w::ModuleFacts {
+                    module: m.module.clone(),
+                    blocks: m
+                        .blocks
+                        .iter()
+                        .map(|b| w::BlockFacts {
+                            block: to_block(&b.block),
+                            facts: b.facts.iter().map(to_fact).collect(),
+                        })
+                        .collect(),
+                    state: m.state.clone(),
+                    calls: m.calls.iter().map(to_call_site).collect(),
+                }
+            }
+
+            pub fn from_module_facts(m: w::ModuleFacts) -> $crate::ModuleFacts {
+                $crate::ModuleFacts {
+                    module: m.module,
+                    blocks: m
+                        .blocks
+                        .into_iter()
+                        .map(|b| $crate::BlockFacts {
+                            block: from_block(b.block),
+                            facts: b.facts.into_iter().map(from_fact).collect(),
+                        })
+                        .collect(),
+                    state: m.state,
+                    calls: m.calls.into_iter().map(from_call_site).collect(),
+                }
+            }
+
+            pub fn to_projection_fact(p: $crate::ProjectionFact) -> w::ProjectionFact {
+                w::ProjectionFact {
+                    schema: p.schema,
+                    version: p.version,
+                    payload: p.payload,
+                }
+            }
+
+            pub fn from_projection_fact(p: w::ProjectionFact) -> $crate::ProjectionFact {
+                $crate::ProjectionFact {
+                    schema: p.schema,
+                    version: p.version,
+                    payload: p.payload,
+                }
+            }
+
             pub fn to_hover(h: $crate::Hover) -> w::Hover {
                 w::Hover { markdown: h.markdown, span: to_span(h.span) }
             }

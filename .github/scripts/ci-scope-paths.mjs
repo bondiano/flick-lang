@@ -76,6 +76,7 @@ export const DEDICATED_UNIT_CRATES = new Set(["flick", "flick-core", "flick-vm",
 const DOC_ONLY_TOP_LEVEL = new Set([
   "AGENTS.md",
   "CHANGELOG-0.1.md",
+  "CHANGELOG-0.2.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "DESIGN.md",

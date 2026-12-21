@@ -9,7 +9,7 @@ use crate::types::lang::Lang;
 use crate::types::ty::Type;
 
 /// The kinds of the parameters of a type constructor, by its definition.
-pub(super) fn param_kinds(checker: &Checker<'_>, head: &Type) -> Vec<Kind> {
+pub(in crate::types) fn param_kinds(checker: &Checker<'_>, head: &Type) -> Vec<Kind> {
     let Type::Con { module, name } = head else {
         return Vec::new();
     };
@@ -24,7 +24,10 @@ pub(super) fn param_kinds(checker: &Checker<'_>, head: &Type) -> Vec<Kind> {
 
 /// Records kind evidence in the original preorder, keeping the last kind
 /// assigned to each root. Roots without evidence have kind `Type`.
-pub(super) fn kinds_of(ty: &Type, params: &dyn Fn(&Type) -> Vec<Kind>) -> HashMap<u32, Kind> {
+pub(in crate::types) fn kinds_of(
+    ty: &Type,
+    params: &dyn Fn(&Type) -> Vec<Kind>,
+) -> HashMap<u32, Kind> {
     let mut kinds = HashMap::new();
     let mut remember = |t: &Type, kind: Kind| {
         row_metas(t, &mut |root| {

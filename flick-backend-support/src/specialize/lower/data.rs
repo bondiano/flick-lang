@@ -395,6 +395,15 @@ impl LowerCtx<'_, '_> {
             | StorageOp::ArrayToList {
                 owner: StorageOwner::Local(region),
             }
+            | StorageOp::SlotLoad {
+                owner: StorageOwner::Local(region),
+            }
+            | StorageOp::SlotStore {
+                owner: StorageOwner::Local(region),
+            }
+            | StorageOp::SlotToList {
+                owner: StorageOwner::Local(region),
+            }
             | StorageOp::Alloc {
                 owner: StorageOwner::Local(region),
                 ..

@@ -159,9 +159,10 @@ fn builtin_item_kind(root: &Path, module: &str, name: &str) -> String {
 }
 
 /// A built-in module's `@native` clauses are selected for each build: its IR
-/// is lowered once, for the default environment, and `List.map`'s clause
-/// `when js || go` must not bind it on a backend without those tags, nor
-/// under `--no-native-overrides`.
+/// is lowered once, for the default environment, and the clause
+/// `when js || go` of `List.map_pure`, which a pure `List.map` call reaches,
+/// must not bind it on a backend without those tags, nor under
+/// `--no-native-overrides`.
 #[test]
 #[ignore = "requires just wasm-backends"]
 fn a_built_in_native_clause_is_selected_for_the_build_environment() {
@@ -184,7 +185,7 @@ let main () = ignore (List.map (fun x -> x + 1) [1, 2])
             "build {args:?} failed: {}",
             String::from_utf8_lossy(&built.stderr)
         );
-        builtin_item_kind(&root, "List", "map")
+        builtin_item_kind(&root, "List", "map_pure")
     };
     assert_eq!(build(&["--target", "js"]), "Foreign");
     assert_eq!(build(&["--target", "js", "--no-native-overrides"]), "Value");
@@ -209,7 +210,7 @@ let main () = ignore (List.map (fun x -> x + 1) [1, 2])
         "literal build failed: {}",
         String::from_utf8_lossy(&literal.stderr)
     );
-    assert_eq!(builtin_item_kind(&root, "List", "map"), "Value");
+    assert_eq!(builtin_item_kind(&root, "List", "map_pure"), "Value");
     fs::remove_dir_all(&root).expect("cleanup literal");
 }
 
