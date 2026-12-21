@@ -46,12 +46,14 @@ impl CodegenError {
     }
 
     /// A foreign binding this backend cannot import. Arenas and the buffer
-    /// pools carved from them are named: their owner registry and allocator
-    /// exist only on the VM, JavaScript and Go.
+    /// pools carved from them, a static area among them, are named: their
+    /// owner registry and allocator exist only on the VM, JavaScript and Go.
     fn foreign(span: Option<Span>, item: &str, export: Option<(&str, &str)>) -> Self {
         let message = match export {
             Some(("flick:rt", member))
-                if member.starts_with("arena") || member.starts_with("bufferPool") =>
+                if member.starts_with("arena")
+                    || member.starts_with("bufferPool")
+                    || member == "staticArea" =>
             {
                 format!(
                     "direct Wasm does not support arenas or buffer pools: `{item}` needs the vm, js or go target"
