@@ -1082,6 +1082,9 @@ Signature elision reads the callback of `useLease` at its stage `run (caps ρ) r
 reaches no atom that the elided qualifier counts, as the model's `a^{t}` over a variable `a`
 does: `Const.ty_kept` takes that as its hypothesis `hl`.
 
+T6(a) for leases, the elaboration of a lent value and the generated schemes of `ScopedRef.use`
+and the like, is pending: [#2406](https://github.com/bondiano/flick-lang/pull/2406).
+
 ## Assumptions and simplifications
 
 Each item narrows `core.md` or `regions.md` unless it says otherwise.
