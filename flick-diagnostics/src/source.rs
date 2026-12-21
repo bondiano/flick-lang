@@ -36,12 +36,14 @@ impl SourceFile {
     /// 0-based line and UTF-16 column of a byte offset, as an editor counts
     /// them: the line by the index, the column by reading only that line.
     pub fn utf16_position(&self, pos: u32) -> (u32, u32) {
-        let pos = pos.min(offset(self.text.len()));
+        let mut byte = (pos as usize).min(self.text.len());
+        while byte > 0 && !self.text.is_char_boundary(byte) {
+            byte -= 1;
+        }
+        let pos = offset(byte);
         let (line, _) = self.line_col(pos);
         let start = self.line_starts[line as usize] as usize;
-        let units: usize = (self.text[start..pos as usize].chars())
-            .map(char::len_utf16)
-            .sum();
+        let units: usize = (self.text[start..byte].chars()).map(char::len_utf16).sum();
         (line, offset(units))
     }
 
@@ -80,13 +82,15 @@ impl SourceMap {
             Err(err) => {
                 let utf8 = err.utf8_error();
                 let start = utf8.valid_up_to();
-                let len = utf8.error_len().unwrap_or(err.as_bytes().len() - start);
                 let text = String::from_utf8_lossy(err.as_bytes()).into_owned();
                 let file = self.add(path, text);
+                // `from_utf8_lossy` replaces the first invalid byte sequence with one U+FFFD
+                // starting at `start`, so the span must cover that replacement scalar in `text`.
+                let end = start + char::REPLACEMENT_CHARACTER.len_utf8();
                 let diagnostic = Diagnostic::error(
                     codes::S001,
                     "source file is not valid UTF-8",
-                    Span::new(file, offset(start), offset(start + len)),
+                    Span::new(file, offset(start), offset(end)),
                 );
                 (file, Some(diagnostic))
             }
@@ -128,6 +132,7 @@ fn offset(n: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::render::render_human;
 
     fn file(text: &str) -> SourceFile {
         SourceFile::new("t.fl".into(), text.into())
@@ -171,8 +176,28 @@ mod tests {
         let (id, diag) = map.add_bytes("bad.fl", b"ok\n\xffz\xfe".to_vec());
         let diag = diag.expect("invalid UTF-8 is diagnosed");
         assert_eq!(diag.code, codes::S001);
-        assert_eq!(diag.span, Some(Span::new(id, 3, 4)));
-        assert_eq!(map.get(id).text, "ok\n\u{fffd}z\u{fffd}");
+        let span = diag.span.expect("S001 has a span");
+        assert_eq!(span, Span::new(id, 3, 6));
+        let source = map.get(id);
+        assert_eq!(source.text, "ok\n\u{fffd}z\u{fffd}");
+        assert!(source.text.is_char_boundary(span.start as usize));
+        assert!(source.text.is_char_boundary(span.end as usize));
+        assert_eq!(source.utf16_position(span.start), (1, 0));
+        assert_eq!(source.utf16_position(span.end), (1, 1));
+        let rendered = render_human(&map, &[diag], false);
+        assert!(rendered.contains("FLICK-S001"), "{rendered}");
+
+        // 1-byte, 2-byte, and 3-byte invalid UTF-8 sequences all map to a valid U+FFFD span
+        for bytes in [b"\xc3".as_slice(), b"\xe0\x80", b"\xf0\x90\x80"] {
+            let (bad_id, bad_diag) = map.add_bytes("short.fl", bytes.to_vec());
+            let bad_diag = bad_diag.expect("invalid UTF-8");
+            let bad_span = bad_diag.span.expect("span");
+            let bad_src = map.get(bad_id);
+            assert!(bad_src.text.is_char_boundary(bad_span.start as usize));
+            assert!(bad_src.text.is_char_boundary(bad_span.end as usize));
+            let _ = bad_src.utf16_position(bad_span.end);
+            let _ = render_human(&map, &[bad_diag], false);
+        }
 
         let (_, diag) = map.add_bytes("ok.fl", b"fine".to_vec());
         assert!(diag.is_none());
