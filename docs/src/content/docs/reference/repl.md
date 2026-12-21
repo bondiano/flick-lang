@@ -845,11 +845,53 @@ documentation comments as formatted Markdown with highlighted code blocks and
 clickable type signatures. The browser REPL also supports `:t`/`:type`,
 `:k`/`:kind`, `:i`/`:info`, `:browse`/`:b`, `:ls`, `:search [--all]`,
 `:ir [--opt] [--all]`, `:alloc [--check-leaks]` (VM backend), `:time [--runs N]`,
-`:fix`/`:fix!`, `:handle`, `:provide`, and `:backend [vm|js]`. On the VM
+`:fix`/`:fix!`, `:handle`, `:provide`, `:watch`/`:watches`/`:unwatch` (see
+[below](#source-pane-and-watches)), and `:backend [vm|js]`. On the VM
 backend it has the same [breakpoints and stepping](#breakpoints-and-stepping)
 commands, except `:break file.fl:42`, as it loads no files. Its compiler keeps
 no types in the code it lowers, so the browser shows values without their
 types (`n = 3`) and checks a phrase at a stop with inferred types.
+
+#### Source pane and watches
+
+**Source** in the toolbar opens a pane holding one module, `Scratch`. **Save**
+(or `Mod-S` in the pane) checks it as a whole. A save that checks becomes the
+next accepted revision (`rev 1`, `rev 2`, …), and phrases use it after
+`import Scratch`. A save that does not check shows its diagnostics and leaves
+the accepted revision as it was. After an accepted re-save, later phrases see
+the new definitions, and values a phrase already holds keep the code they were
+made with.
+
+A re-save that removes a definition committed phrases use, or changes its type,
+is refused as the terminal's [hot reload](#projects-live-reload-hot-swap-persistence-and-profiling) refuses it: the pane
+shows the report of incompatible definitions and affected phrases, and the
+accepted revision and watches stay. **Save anyway** saves it with a full
+reload, as `:reload!` does: the session starts again at the next revision, its
+declarations, imports, handlers and layers replay against the new module, and
+`let!` bindings are lost. The transcript then lists the lost bindings and the
+phrases that did not replay, each with its first error.
+
+`:watch <expr>` pins an expression over the accepted module, as
+[`:watch`](#watching-project-expressions) does over project code in the
+terminal. Every accepted save computes all watches again and the pane lists
+them in the terminal's line format:
+
+```text
+#1 Scratch.price 21 = 42 : Int (rev 1)
+#1 Scratch.price 21 = 42 : Int (rev 1; kept: save rejected)
+#1 Scratch.price 21 = 42 : Int (rev 1; kept: an incompatible change waits for Save anyway)
+#1 Scratch.price 21 = 63 : Int (rev 2)
+```
+
+A watch is computed in a fresh VM without capabilities and gets 10 seconds; it
+leaves the session's phrases, bindings and heap as they were. It follows the
+terminal's purity rules: an expression that runs effects or uses a name defined
+in the session is refused. When a calculation fails, the watch keeps its last
+value with the revision it came from, and a calculation that finishes after a
+newer one never replaces its result. `:watches` lists the watches, and
+`:unwatch <n>` removes watch `n`. `:reset` and a package change start the
+session again: the pane keeps its text, but nothing is accepted until the next
+save, and the watches are gone.
 
 #### Browser images, reload persistence, and share links
 
@@ -864,13 +906,18 @@ types (`n = 3`) and checks a phrase at a stop with inferred types.
   image of the last session. When loading a VM image is not possible (after a
   compiler build change or a `:backend js` session), the page replays
   declarations and marks `let!` bindings as lost without re-running effects
-  (recoverable via `:rerun <n>`). `:reset` clears the autosaved session.
+  (recoverable via `:rerun <n>`). The source pane's text and watches come back
+  unsaved. `:reset` clears the autosaved session.
 - **Share links (`Share` / `#session=...`) and `Open in REPL`**: compresses the
-  session's phrases and active backend (`vm` or `js`) into a URL-safe `gzip` +
-  `base64url` hash fragment without embedding binary VM images. Opening a share
-  link starts a fresh session, replays declarations and expressions, and renders
-  `let!` phrases as pending cells with an explicit **Run** button so effects
-  never run silently. **Open in REPL** on tour and playground examples uses the
+  session's phrases, active backend (`vm` or `js`), selected packages, and the
+  source pane's text and watches into a URL-safe `gzip` + `base64url` hash
+  fragment without embedding binary VM images. Opening a share link starts a
+  fresh session, replays declarations and expressions, and renders `let!`
+  phrases as pending cells with an explicit **Run** button so effects never run
+  silently. The source pane and its watches come back unsaved: nothing in them
+  is checked or computed until **Save**, and the phrases from the first one
+  that uses `Scratch` on wait for **Run**. Links made by an earlier version of
+  the REPL do not open. **Open in REPL** on tour and playground examples uses the
   same link format: it splits the module's top-level declarations into phrases,
   leaves `main` out of the replayed declarations, and offers `main`'s body as a
   pending `let! () = …` phrase.

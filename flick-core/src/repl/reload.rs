@@ -298,7 +298,7 @@ impl Session {
         out
     }
 
-    fn find_dependent_phrases(
+    pub(super) fn find_dependent_phrases(
         &self,
         incompatible: &[IncompatibleDef],
         incompatible_modules: &BTreeSet<String>,
@@ -364,7 +364,7 @@ pub fn format_incompatible_report(
     out
 }
 
-fn module_unchanged(old: &LoadedModuleState, new: &Compiled) -> bool {
+pub(super) fn module_unchanged(old: &LoadedModuleState, new: &Compiled) -> bool {
     if old.interface != new.interface || old.declarations != new.declarations {
         return false;
     }
@@ -402,7 +402,7 @@ fn collect_new_module_targets(compiled: &Compiled, targets: &mut Vec<HotSwapTarg
     }
 }
 
-fn diff_module(
+pub(super) fn diff_module(
     old: &LoadedModuleState,
     new: &Compiled,
     all_interfaces: &[Interface],

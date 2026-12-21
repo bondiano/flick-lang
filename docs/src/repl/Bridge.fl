@@ -11,6 +11,12 @@ module Bridge exposing (
   mount_cell_editor,
   unmount_cell_editor,
   cell_editor_text,
+  mount_source_editor,
+  unmount_source_editor,
+  source_editor_text,
+  save_source,
+  reload_source,
+  run_watches,
   editor_text,
   set_editor_text,
   use_guest_editor,
@@ -43,7 +49,15 @@ module Bridge exposing (
 )
 
 import JsError exposing (JsError(..))
-import State exposing (BootRestore, Cell, CellOutput, Configuration, SyntaxToken)
+import State exposing (
+  BootRestore,
+  Cell,
+  CellOutput,
+  Configuration,
+  SourceSave,
+  SyntaxToken,
+  WatchRuns,
+)
 
 attributes : List (String, String) -> Ui^c -> Ui^c
 foreign pure attributes from "./bridge.ts" "attributes"
@@ -97,6 +111,39 @@ foreign unmount_cell_editor from "./bridge.ts" "unmountCellEditor"
 cell_editor_text : Unit ->{IO} String
 foreign cell_editor_text from "./bridge.ts" "cellEditorText"
   arity 0
+
+/// Mounts the source pane's module editor with `text` once the pane shows it.
+mount_source_editor : String -> String ->{Async; JsError} Bool
+foreign mount_source_editor from "./bridge.ts" "mountSourceEditor"
+  arity 2
+  catch JsError.from_js
+
+unmount_source_editor : Unit ->{IO} Unit
+foreign unmount_source_editor from "./bridge.ts" "unmountSourceEditor"
+  arity 0
+
+source_editor_text : Unit ->{IO} String
+foreign source_editor_text from "./bridge.ts" "sourceEditorText"
+  arity 0
+
+/// Saves the pane's module; one that checks is the next accepted revision.
+save_source : String ->{Async; JsError} SourceSave
+foreign save_source from "./bridge.ts" "saveSource"
+  arity 1
+  catch JsError.from_js
+
+/// Saves the pane's module with a full reload in the locale given: the
+/// session starts again and its declarations replay against the new module.
+reload_source : String -> String ->{Async; JsError} SourceSave
+foreign reload_source from "./bridge.ts" "reloadSource"
+  arity 2
+  catch JsError.from_js
+
+/// Calculates the watch expressions at the accepted revision, each in a fresh VM.
+run_watches : List String ->{Async; JsError} WatchRuns
+foreign run_watches from "./bridge.ts" "runWatches"
+  arity 1
+  catch JsError.from_js
 
 editor_text : Unit ->{IO} String
 foreign editor_text from "./bridge.ts" "editorText"
@@ -230,9 +277,10 @@ foreign image_list from "./bridge.ts" "imageList"
   arity 1
   catch JsError.from_js
 
-persist_autosave : List Cell -> List String ->{Async; JsError} Bool
+/// Saves the cells, history, source pane text (empty: nothing of its own) and watches.
+persist_autosave : List Cell -> List String -> String -> List String ->{Async; JsError} Bool
 foreign persist_autosave from "./bridge.ts" "persistAutosave"
-  arity 2
+  arity 4
   catch JsError.from_js
 
 clear_autosave_and_hash : Unit ->{Async; JsError} Bool
@@ -240,9 +288,9 @@ foreign clear_autosave_and_hash from "./bridge.ts" "clearAutosaveAndHash"
   arity 0
   catch JsError.from_js
 
-share_session_link : String -> List String ->{Async; JsError} String
+share_session_link : String -> List String -> String -> List String ->{Async; JsError} String
 foreign share_session_link from "./bridge.ts" "shareSessionLink"
-  arity 2
+  arity 4
   catch JsError.from_js
 
 phrase_source_by_id : Int ->{Async; JsError} String

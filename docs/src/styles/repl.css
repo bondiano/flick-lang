@@ -245,6 +245,28 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
 #fr-room-server { max-width: 24rem; }
 .fr-peer-panel :focus-visible { outline: 2px solid var(--sl-color-accent-high); outline-offset: 2px; }
 
+.fr-source-pane {
+  flex: 0 1 auto;
+  max-height: 55dvh;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  padding: 0.65rem var(--flick-gutter);
+  border-bottom: 1px solid var(--fr-rule);
+  background: var(--fr-surface);
+}
+.fr-source-pane p, .fr-source-revision { color: var(--sl-color-gray-2); }
+.fr-source-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.75rem; }
+#flick-repl .fr-source-pane .fr-cm .cm-scroller { max-height: min(18rem, 35dvh); }
+#flick-repl .fr-source-pane .fr-cm .cm-content { min-height: 5rem; padding: 0.55rem 0.65rem; }
+.fr-source-diagnostic, .fr-watch, .fr-watches { margin: 0; font-size: 0.84rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.fr-source-report { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; }
+.fr-source-report pre, .fr-reload { margin: 0; font-size: 0.84rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.fr-watch { color: var(--sl-color-white); }
+.fr-watch-failed { color: var(--fr-err-ink); }
+.fr-source-pane :focus-visible { outline: 2px solid var(--sl-color-accent-high); outline-offset: 2px; }
+
 .fr button {
   display: inline-flex;
   align-items: center;

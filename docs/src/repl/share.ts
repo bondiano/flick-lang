@@ -1,6 +1,7 @@
 // URL-hash session sharing for the browser REPL (#1031).
-// Encodes `{ v: 1, backend, phrases, packages }` as gzip + base64url in
-// `#session=...`; a link without `packages`, from before the picker, selects `std`.
+// Encodes `{ backend, phrases, packages, source, watches }` as gzip + base64url
+// in `#session=...`; a payload missing one of them does not decode. The source
+// pane's text and watches come back unsaved, waiting for the user's Save.
 // Binary VM images are never placed in share links; `let!` phrases are flagged
 // so the host renders them with an explicit "Run" button instead of running
 // effects automatically. Exported for reuse by "Open in REPL" (#1034).
@@ -8,6 +9,8 @@
 import type { ReplBackend } from "./protocol.ts";
 
 export const SHARE_PARAM = "session";
+/** The source pane's module, which phrases import. */
+export const SOURCE_MODULE = "Scratch";
 export const MAX_SHARE_BYTES = 64 * 1024;
 
 export interface SharedReplSession {
@@ -15,6 +18,10 @@ export interface SharedReplSession {
   readonly phrases: ReadonlyArray<string>;
   /** The official packages the phrases see. */
   readonly packages: ReadonlyArray<string>;
+  /** The source pane's module text; empty when the pane holds nothing of its own. */
+  readonly source: string;
+  /** The expressions watched over the source pane's module. */
+  readonly watches: ReadonlyArray<string>;
 }
 
 export type ShareDecodeOutcome =
@@ -24,11 +31,15 @@ export type ShareDecodeOutcome =
   | { readonly status: "too-large" };
 
 interface WireSharePayload {
-  readonly v: 1;
   readonly backend: ReplBackend;
   readonly phrases: ReadonlyArray<string>;
   readonly packages: ReadonlyArray<string>;
+  readonly source: string;
+  readonly watches: ReadonlyArray<string>;
 }
+
+const isStringList = (value: unknown): value is ReadonlyArray<string> =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
 
 const readBoundedStream = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
   const reader = stream.getReader();
@@ -78,10 +89,11 @@ const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
 /** Compresses a REPL session payload into a URL-safe token (without `#session=`). */
 export const encodeReplSharePayload = async (session: SharedReplSession): Promise<string> => {
   const wire: WireSharePayload = {
-    v: 1,
     backend: session.backend,
     phrases: session.phrases,
     packages: session.packages,
+    source: session.source,
+    watches: session.watches,
   };
   const raw = new TextEncoder().encode(JSON.stringify(wire));
   if (raw.byteLength > MAX_SHARE_BYTES) {
@@ -128,27 +140,16 @@ export const decodeReplShareHash = async (hash: string): Promise<ShareDecodeOutc
       return { status: "invalid" };
     }
     const rec = parsed as Record<string, unknown>;
-    if (rec.v !== 1) return { status: "invalid" };
     if ("image" in rec || "imageBytes" in rec || "bytes" in rec) {
       return { status: "invalid" };
     }
-    const backendRaw = rec.backend ?? "vm";
-    if (backendRaw !== "vm" && backendRaw !== "js") return { status: "invalid" };
-    if (!Array.isArray(rec.phrases) || !rec.phrases.every((p) => typeof p === "string")) {
+    const { backend, phrases, packages, source, watches } = rec;
+    if (backend !== "vm" && backend !== "js") return { status: "invalid" };
+    if (!isStringList(phrases) || !isStringList(packages) || !isStringList(watches)) {
       return { status: "invalid" };
     }
-    const packages = rec.packages ?? ["std"];
-    if (!Array.isArray(packages) || !packages.every((p) => typeof p === "string")) {
-      return { status: "invalid" };
-    }
-    return {
-      status: "ok",
-      session: {
-        backend: backendRaw,
-        phrases: rec.phrases,
-        packages,
-      },
-    };
+    if (typeof source !== "string") return { status: "invalid" };
+    return { status: "ok", session: { backend, phrases, packages, source, watches } };
   } catch (error) {
     if (error instanceof RangeError) return { status: "too-large" };
     return { status: "invalid" };

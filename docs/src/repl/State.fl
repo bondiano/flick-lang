@@ -19,12 +19,20 @@ module State exposing (
   Cell,
   BootRestore,
   PeerStatus,
+  SourceDiagnostic,
+  SourceSave,
+  WatchResult,
+  WatchRuns,
+  Watch,
   Model,
   tr,
   locale_code,
   backend_name,
   empty_bytecode,
   initial_model,
+  source_template,
+  apply_watch_runs,
+  keep_watches,
   help_text,
   info_output,
   history_prev,
@@ -202,6 +210,9 @@ type alias BootRestore = {
   hash_changed : Bool
   saved_build : String
   current_build : String
+  /// The source pane's text and watches a link or the autosave brings back, unsaved.
+  source : String
+  watches : List String
 }
 
 type alias PeerStatus = {
@@ -214,6 +225,61 @@ type alias PeerStatus = {
   room_server : String
   room_invited : Bool
   room_active : Bool
+}
+
+/// A diagnostic of a source-pane save, at a 1-based line and column.
+type alias SourceDiagnostic = {
+  severity : String
+  message : String
+  line : Int
+  column : Int
+}
+
+/// A save of the source pane: `ok` when it checked and became `revision`;
+/// otherwise `revision` is the one that stays accepted, and `incompatible`
+/// is the reload report when the save breaks committed phrases. A full
+/// reload gives the `let!` bindings it lost and the phrases that did not
+/// replay.
+type alias SourceSave = {
+  ok : Bool
+  revision : Int
+  diagnostics : List SourceDiagnostic
+  incompatible : String
+  lost : List String
+  failed : List String
+}
+
+/// One watch calculated at a revision, or why it has no value there:
+/// `status` is `current`, `failed`, `interrupted`, or `refused` when the
+/// expression does not check, is not a pure value or needs a capability.
+type alias WatchResult = {
+  status : String
+  value : String
+  ty : String
+  message : String
+}
+
+/// The watches calculated at one accepted revision, in the order asked.
+type alias WatchRuns = {
+  revision : Int
+  results : List WatchResult
+}
+
+/// An expression pinned over the accepted source, with the names the
+/// terminal REPL's watch protocol gives a watch.
+type alias Watch = {
+  id : Int
+  expr : String
+  /// `current`, `failed`, `interrupted`, or `kept` after a save that did not check.
+  status : String
+  /// The last value, its type and the accepted revision it was calculated at (0: none yet).
+  value : String
+  ty : String
+  value_revision : Int
+  /// The newest revision a calculation was tried at, -1 before any.
+  attempted : Int
+  /// Why the latest calculation gave no value, or why the value was kept.
+  message : String
 }
 
 type alias Model = {
@@ -256,6 +322,17 @@ type alias Model = {
   storage_available : Bool
   /// Where a debugger stop paused a phrase, `Module.fn:42`; empty otherwise.
   paused_at : String
+  /// The source pane: its module text, the accepted revision and what the last save found.
+  source_open : Bool
+  source_text : String
+  source_revision : Int
+  source_saving : Bool
+  source_diagnostics : List SourceDiagnostic
+  source_note : String
+  /// The reload report of a refused save that breaks committed phrases.
+  source_report : String
+  watches : List Watch
+  next_watch : Int
 }
 
 tr : Locale -> String -> String -> String
@@ -366,7 +443,52 @@ let initial_model config = {
   load_error = ""
   storage_available = true
   paused_at = ""
+  source_open = false
+  source_text = source_template
+  source_revision = 0
+  source_saving = false
+  source_diagnostics = []
+  source_note = ""
+  source_report = ""
+  watches = []
+  next_watch = 1
 }
+
+/// The source pane's module before its first save; phrases import it as `Scratch`.
+source_template : String
+let source_template = "module Scratch exposing (..)\n\n"
+
+/// `runs` applied to `watches`: each result goes to the watch whose id was
+/// asked at its position, unless that watch already shows a later
+/// calculation, so a stale completion never overwrites a newer result. A
+/// failed calculation keeps the last value with the revision it came from.
+apply_watch_runs : List Int -> WatchRuns -> List Watch -> List Watch
+let apply_watch_runs ids runs watches =
+  let pairs = List.zip ids runs.results
+  let apply w =
+    match List.find (fun (id, _) -> id == w.id) pairs with
+    | None -> w
+    | Some (_, r) ->
+      if runs.revision < w.attempted then
+        w
+      else if r.status == "current" then
+        ({
+          ...w
+          status = r.status
+          value = r.value
+          ty = r.ty
+          value_revision = runs.revision
+          attempted = runs.revision
+          message = ""
+        })
+      else
+        let status = if r.status == "refused" then "failed" else r.status
+        ({ ...w; status; attempted = runs.revision; message = r.message })
+  List.map apply watches
+
+/// Every watch marked as keeping its value after a save that did not check.
+keep_watches : String -> List Watch -> List Watch
+let keep_watches reason watches = List.map ({ ..._; status = "kept"; message = reason }) watches
 
 info_output : String -> String -> CellOutput
 let info_output tag message = {
@@ -408,6 +530,7 @@ let help_lines_ru = [
   "  :provide <expr>                Установить слой сервисов поверх Host.live",
   "  :image save|load <имя> | list  Сохранить, загрузить или показать образы ВМ в IndexedDB",
   "  :rerun <номер>                 Повторно выполнить записанную фразу (напр., после потери let!)",
+  "  :watch <выр> | :watches | :unwatch N  Наблюдать выражение над модулем Scratch из панели «Исходник»",
   "  :break fn | op Effect.op | error  Точка останова в функции, перед операцией или на ошибке (ВМ)",
   "  :breaks | :delete N            Показать точки останова или удалить одну",
   "  :continue | :step | :next | :finish  Продолжить, шаг внутрь, шаг через вызовы или до возврата",
@@ -440,6 +563,7 @@ let help_lines_en = [
   "  :provide <expr>                Install a service layer on top of Host.live",
   "  :image save|load <name> | list Save, load, or list named VM images in IndexedDB",
   "  :rerun <number>                Re-run a recorded phrase (e.g. to recreate a lost let! binding)",
+  "  :watch <expr> | :watches | :unwatch N  Watch an expression over the Source pane's module Scratch",
   "  :break fn | op Effect.op | error  Stop in a function, before an operation or on a failure (VM)",
   "  :breaks | :delete N            List breakpoints or delete one",
   "  :continue | :step | :next | :finish  Run on, step into, step over calls or run to the return",
