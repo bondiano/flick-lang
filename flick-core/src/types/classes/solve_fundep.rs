@@ -479,6 +479,13 @@ fn match_fd_from(
     let mut status = Match::Yes;
     for &i in from {
         let step = match (pattern.get(i), args.get(i)) {
+            // an improvement reads the shape of the type under its qualifier,
+            // which choosing the instance still checks
+            (Some(p), Some(Type::Captured { ty: t, .. }))
+                if !matches!(p, Type::Captured { .. } | Type::Var(_)) =>
+            {
+                match_type_for_vars(bound_vars, p, t, &mut subst)
+            }
             (Some(p), Some(t)) => match_type_for_vars(bound_vars, p, t, &mut subst),
             _ => Match::No,
         };

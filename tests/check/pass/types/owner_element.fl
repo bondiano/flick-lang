@@ -2,6 +2,8 @@
 // qualifier other than `^{}` admits it, and only `^{}` makes code `Send`.
 module App.OwnerElement exposing (..)
 
+import Codec
+import Json
 import Ref
 
 need_send : forall (affine a). Send a => a -> Unit
@@ -41,3 +43,26 @@ let scoped_counter () =
 // a task that captures a cell, under a bare type
 read_later : Ref Int -> Eff {State} none Int
 let read_later cell = task { Ref.get cell }
+
+// such a task still finds its instance: a bare head admits that storage
+await_later : Ref Int ->{State} Int
+let await_later cell =
+  let work = task { Ref.get cell }
+  let value = Awaitable.await work
+  value
+
+// a fold of tasks, each awaiting the one before it, which it captures
+sum_later : Ref Int -> List Int -> Eff {State} none Int
+let sum_later cell xs =
+  List.fold_left
+    (fun previous x -> task { await previous + x + Ref.get cell })
+    (task { 0 })
+    xs
+
+// a `do` continuation that captures a parameter's data: `flat_map` takes it
+// under a written qualifier, which admits what that data may hold
+decode_later : PureCodec Json a -> String -> Result SchemaError a
+let decode_later c s = do {
+  u <- Json.parse s
+  Codec.decode_result c u
+}

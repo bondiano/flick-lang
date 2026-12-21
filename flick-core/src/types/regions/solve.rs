@@ -50,10 +50,12 @@ impl Checker<'_> {
             // the qualifier must name it, unless a function type without a
             // qualifier took the closure: there it is that storage
             let bare = self.bare_bound_of(&hold.bound);
+            // a qualifier that admits that storage covers such a row as well
+            let admits = self.bound_of(hold).get(&Elem::Owner).is_some();
             out.entries.retain(|(label, atom)| {
                 let row = self.is_capture_row_var(label, atom);
                 rigid |= row && bare;
-                *label == Elem::Owner || (row && !bare)
+                *label == Elem::Owner || (row && !bare && !admits)
             });
             if rigid && !out.entries.iter().any(|(label, _)| *label == Elem::Owner) {
                 out.entries.push(owner_entry());
