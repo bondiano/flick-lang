@@ -3,7 +3,7 @@ module App.Shape exposing (..)
 
 import Sql
 import Atom
-import Ui
+import Ui exposing (Ui)
 
 long : Float -> Float
 let long n =

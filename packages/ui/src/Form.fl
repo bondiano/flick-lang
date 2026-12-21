@@ -2,6 +2,8 @@
 /// per field, checked as the record's type when the form is sent.
 ///
 /// ```flick
+/// import Ui exposing (Ui)
+///
 /// type alias Signup = { name : String; age : Option Float }
 ///   deriving Schema, Form
 ///
@@ -38,7 +40,7 @@ module Form exposing (
 )
 
 import Atom
-import Ui
+import Ui exposing (Ui)
 import Option
 
 /// A field of a form's record: `Signup.fields.name`.

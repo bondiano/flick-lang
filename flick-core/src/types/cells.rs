@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use flick_plugin::{Binding, CallSite, Tagged};
 
 use super::ty::Type;
-use super::{Checker, makers};
+use super::{Checker, tags};
 use crate::diagnostics::codes;
 use crate::iface;
 use crate::source::Span;
@@ -24,7 +24,7 @@ impl Checker<'_> {
     /// the cells of other modules that its exports mention, as an importer
     /// may not import those.
     pub fn declare_cells(&mut self, decls: &[&Node]) {
-        self.typing.cells = makers::marked(decls, self.text, iface::CELL, K::Con);
+        self.typing.cells = tags::marked(decls, self.text, iface::CELL, K::Con);
         let mut cells = HashMap::from([(self.env.module.clone(), self.typing.cells.clone())]);
         for interface in self.env.known_interfaces() {
             for (name, of) in interface.tags.get(iface::CELL).into_iter().flatten() {

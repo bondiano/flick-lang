@@ -90,7 +90,7 @@ impl Checker<'_> {
             }
             let effects = Effects {
                 widened_from_pure: tag_id,
-                ..Effects::new(services, Type::empty_row())
+                ..Effects::new_in(services, Type::empty_row(), &self.sync_services)
             };
             self.call_effects(&effects, span);
             let option_ty = Type::app(Type::lang(Lang::Option), elem_ty);
@@ -153,13 +153,17 @@ impl Checker<'_> {
                     self.ownership_read_storage_field("index", elem_ty, span);
                     self.retain_storage(&option_ty, Some(&region))
                 } else {
-                    self.call_effects(&Effects::new(services.clone(), Type::empty_row()), span);
+                    let effects =
+                        Effects::new_in(services.clone(), Type::empty_row(), &self.sync_services);
+                    self.call_effects(&effects, span);
                     option_ty
                 }
             }
             _ => {
                 self.record_dict(span, 0, dict);
-                self.call_effects(&Effects::new(services.clone(), Type::empty_row()), span);
+                let effects =
+                    Effects::new_in(services.clone(), Type::empty_row(), &self.sync_services);
+                self.call_effects(&effects, span);
                 if let Some((region, _)) = local_array_parts(&input) {
                     self.retain_storage(&option_ty, Some(&region))
                 } else {
@@ -229,7 +233,8 @@ impl Checker<'_> {
             if let Some(idx) = index_node {
                 self.check(idx, &key_ty);
             }
-            self.call_effects(&Effects::new(services, errors), assign_span);
+            let effects = Effects::new_in(services, errors, &self.sync_services);
+            self.call_effects(&effects, assign_span);
             if let Some((base_op, op_str)) = compound {
                 self.note_ir_value(target_key, &elem_ty);
                 self.record_compound_operator(assignment, &elem_ty, base_op, op_str);
@@ -328,7 +333,7 @@ impl Checker<'_> {
         if worker.is_none() {
             self.record_dict(target_span, 0, dict);
         }
-        let effects = Effects::new(services.clone(), errors.clone());
+        let effects = Effects::new_in(services.clone(), errors.clone(), &self.sync_services);
         let region = local_array_parts(&input)
             .map(|(r, _)| r)
             .or_else(|| effects.local_region().cloned());

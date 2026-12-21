@@ -40,15 +40,15 @@ impl Checker<'_> {
         Effects {
             written: self.row_written(node),
             direct: self.direct_row(&services, &errors),
-            ..Effects::new(services, errors)
+            ..Effects::new_in(services, errors, &self.sync_services)
         }
     }
 
-    /// Only intrinsically synchronous UI rows are atomic. A closed runtime
+    /// Only intrinsically synchronous rows are atomic. A closed runtime
     /// row can still recurse forever: scheduler preemption is independent of
     /// whether its operations can suspend.
     pub(in crate::types) fn direct_row(&self, services: &Type, errors: &Type) -> bool {
-        self.options.stages_by_class && ty::sync_rows(services, errors)
+        self.options.stages_by_class && ty::sync_rows_with(services, errors, &self.sync_services)
     }
 
     /// Whether the service or effect `module.name` is known, is not `Async` and

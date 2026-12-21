@@ -174,7 +174,7 @@ impl<'p> TypeCatalog<'p> {
                 ("", Primitive::Pointer, Some(1))
             }
             "PureCodec" | "Codec" => ("", Primitive::Pointer, Some(2)),
-            "Unknown" | "JsValue" | "Layer" | "Errors" | "Ui" | "ServiceTag" | "ServiceImpl"
+            "Unknown" | "JsValue" | "Layer" | "Errors" | "ServiceTag" | "ServiceImpl"
             | "Failure" => ("", Primitive::Pointer, Some(0)),
             _ => return None,
         };
@@ -221,7 +221,6 @@ fn lang_role_primitive(role: &str) -> Option<Primitive> {
             | Lang::Layer
             | Lang::Codec
             | Lang::Errors
-            | Lang::Ui
             | Lang::ServiceTag
             | Lang::ServiceImpl
             | Lang::Exit

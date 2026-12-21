@@ -56,7 +56,7 @@ export const uiWatched = (read: (unit: undefined) => unknown, run: (value: unkno
   run,
 });
 
-const SETUP = /*#__PURE__*/ service("Prelude.Setup");
+const SETUP = /*#__PURE__*/ service("Ui.Core.Setup");
 
 /** What an instance renders with: its view, the actions its setup made, its work, and the atoms it owns. */
 interface Instance {

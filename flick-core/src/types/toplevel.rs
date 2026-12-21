@@ -109,6 +109,7 @@ impl<'a> Checker<'a> {
             .nodes()
             .filter(|n| !matches!(n.kind, K::ModuleHeader | K::ImportDecl))
             .collect();
+        self.declare_sync_services(&decls);
         self.declare_types(&decls);
         self.declare_cells(&decls);
         self.declare_labels(&decls);
@@ -156,31 +157,12 @@ impl<'a> Checker<'a> {
         for decl in decls.iter().filter(|d| d.kind == K::ForeignGroup) {
             self.check_foreign_group_header(decl);
         }
-        for i in 0..self.top.items.len() {
-            let (decl, foreign_group, scheme) = (
-                self.top.items[i].decl,
-                self.top.items[i].foreign_group,
-                self.top.items[i].scheme.clone(),
-            );
-            if matches!(decl.kind, K::ForeignDecl | K::ForeignEntry) {
-                if let Some((scheme, _)) = scheme {
-                    self.foreign_info_in(decl, foreign_group, &scheme);
-                    self.settle_operators();
-                } else {
-                    self.check_foreign_meta_words(decl);
-                }
-            } else if decl.kind == K::LetDecl
-                && decl.nodes().any(|n| n.kind == K::NativeOverride)
-                && !(skip_native && scheme.is_some())
-            {
-                self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s));
-            }
-        }
+        self.check_foreign_and_native_items(skip_native);
         for decl in decls.iter().filter(|d| d.kind == K::TypeDecl) {
             self.check_type_native(decl);
         }
         self.check_represented_uses(&decls);
-        self.record_atom_bindings(&decls);
+        self.record_watched_bindings(&decls);
         self.class_defaults(&decls);
         self.solve_rows();
         self.settle_row_steps();
@@ -203,6 +185,29 @@ impl<'a> Checker<'a> {
         self.recursion();
         self.unknown_types();
         self.func_ref_dictionaries();
+    }
+
+    fn check_foreign_and_native_items(&mut self, skip_native: bool) {
+        for i in 0..self.top.items.len() {
+            let (decl, foreign_group, scheme) = (
+                self.top.items[i].decl,
+                self.top.items[i].foreign_group,
+                self.top.items[i].scheme.clone(),
+            );
+            if matches!(decl.kind, K::ForeignDecl | K::ForeignEntry) {
+                if let Some((scheme, _)) = scheme {
+                    self.foreign_info_in(decl, foreign_group, &scheme);
+                    self.settle_operators();
+                } else {
+                    self.check_foreign_meta_words(decl);
+                }
+            } else if decl.kind == K::LetDecl
+                && decl.nodes().any(|n| n.kind == K::NativeOverride)
+                && !(skip_native && scheme.is_some())
+            {
+                self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s));
+            }
+        }
     }
 
     /// Pairs signatures with the definitions right below them and makes

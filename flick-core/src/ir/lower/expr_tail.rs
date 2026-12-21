@@ -31,7 +31,7 @@ impl Lower<'_> {
         func
     }
 
-    fn ui_callable(&self, func: Expr, key: Range) -> Expr {
+    fn callable_through(&self, func: Expr, key: Range) -> Expr {
         let Some(Ref::Value { module, name }) = self.typing.through.get(&key).cloned() else {
             return func;
         };
@@ -217,7 +217,7 @@ impl Lower<'_> {
             Some(K::GtGt | K::LtLt) => return self.composition(node),
             Some(K::PipeGt) if self.typing.erased.calls.contains(&key) => {
                 let rhs = self.expr(children[1]);
-                let mut rhs = self.ui_callable(rhs, key);
+                let mut rhs = self.callable_through(rhs, key);
                 if let Some(ty) = self.ir_type(key) {
                     rhs.ty = Some(ty);
                 }
@@ -229,7 +229,7 @@ impl Lower<'_> {
         let lhs = self.boxed(children[0]);
         let rhs = self.expr(children[1]);
         let rhs = Box::new(if op == Some(K::PipeGt) {
-            self.ui_callable(rhs, key)
+            self.callable_through(rhs, key)
         } else {
             rhs
         });
@@ -396,7 +396,7 @@ impl Lower<'_> {
         for i in applied_order(&operators) {
             let key = composed_key(&operands, &operators, i);
             let at = Span::new(self.file, key.0, key.1);
-            let func = self.ui_callable(functions[i].clone(), key);
+            let func = self.callable_through(functions[i].clone(), key);
             let res_ty = self.ir_type(key).or_else(|| app_result_type(&func));
             let app = ExprKind::App {
                 func: Box::new(func),

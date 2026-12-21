@@ -20,6 +20,7 @@ import Conduit.Client.View as View
 import Atom
 import HttpApi
 import Action
+import Ui exposing (Ui)
 
 /// The fields of the article being written.
 title : Atom.Writable String

@@ -4,17 +4,17 @@
 /// Inside `ui { … }`, omit the `Ui.` prefix. A `Component p` takes props
 /// directly: `badge props` means `Ui.component badge props`.
 @when "js"
-module Ui exposing (.., SafeUrl, SanitizedHtml, safe_url, trusted_html)
+module Ui exposing (.., Ui, Lifecycle, Setup, SafeUrl, SanitizedHtml, safe_url, trusted_html)
 
 import Atom
 import Fiber
 import Host
+import Ui.Core exposing (Lifecycle, Setup, Ui)
 import Ui.Safe exposing (SafeUrl, SanitizedHtml, safe_url, trusted_html)
 import List
 import NonEmpty
 
 @label component
-@lang ui_handler
 /// A task per DOM event with snapshot `s`. Create one with
 /// `Ui.Event.exhaust`, `latest`, `queue`, `concurrent` or their `Action`
 /// forms, each with a concurrency policy. No fire-and-forget. The task writes atoms
@@ -39,7 +39,6 @@ type Tab
 /// `render(node)` and `unmount()`. Importing it mounts nothing.
 type Renderer
 
-@lang ui_component
 /// A `foreign pure` React component with props `p`. Flick only renders it.
 type Component p
 
@@ -285,12 +284,10 @@ foreign effect mount_with from "flick:ui/react" "uiMountWith"
   retention call
 
 @label component
-@lang ui_view
 /// A component that reads atoms while it renders: React renders it again
 /// when one of them changes, or when its props do.
 type View p
 
-@lang view
 @maker
 /// The component of `render`.
 view : (p ->{Atom.Read} Ui^c)^c -> (View p)^c
@@ -322,7 +319,6 @@ type error Detached = Detached
 /// Where a node is on the page, in CSS pixels.
 type alias Rect = { width : Float; height : Float; top : Float; left : Float }
 
-@lang ui_document
 /// The live document of a root: the nodes of elements. A root provides it
 /// to the tasks of its handlers and instances; a server renders without it.
 service Document =

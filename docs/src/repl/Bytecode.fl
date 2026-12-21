@@ -29,6 +29,7 @@ import State exposing (
   tr,
 )
 import Atom
+import Ui exposing (Ui)
 import Ui.Event
 
 /// Renders `source` splitting clickable `:doc` type links at UTF-16 spans.

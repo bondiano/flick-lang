@@ -4,7 +4,6 @@ schema-version = 1
 name = "ui"
 version = "0.4.0"
 flick = ">=0.4, <0.5"
-roles = 1
 when = "js"
 # its runtime half takes Flick values as the JS backend hands them over
 abi = { "flick.javascript-ffi" = "^0.1.0" }

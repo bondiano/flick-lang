@@ -114,7 +114,7 @@ impl Checker<'_> {
         {
             self.bad_meta(
                 decl,
-                "a foreign function returns an Effect, so its arrows cannot be Sync (`->{Atom.Read}`): define the Sync function in Flick around a foreign",
+                "a foreign function returns an Effect, so its arrows cannot be Sync: define the Sync function in Flick around a foreign",
             );
         }
         let mode = if pending.native_override.is_some() {

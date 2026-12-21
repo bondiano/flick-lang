@@ -125,10 +125,6 @@ type Errors (e : ErrorRow)
 /// `pack` and `unpack` are the only ways to construct and open one.
 type Module (sig : Module)
 
-@lang ui
-/// A user interface: see the module `Ui`.
-type Ui
-
 @lang service_tag
 /// A service named as a value, as in `Layer.succeed Clock clock_impl`.
 type ServiceTag (r : ServiceRow)
@@ -167,23 +163,6 @@ effect Fail (e : ErrorRow)
 /// resource of region `s` needs `Scope s`, which the innermost `scope`
 /// provides. It has no operations of its own.
 service Scope (s : Region)
-
-/// Work of a component instance of region `s` that runs while it is
-/// mounted, which `Ui.on_mount` and `Ui.watch` describe: what it uses
-/// outlives `s`, as `Ui.mounted` and `Ui.watched` ask (`Fiber.Outlives`).
-type Lifecycle (s : Region)
-
-@owner
-@sync
-@lang setup
-/// The setup of a component instance, region `s`: it runs once when the
-/// instance mounts, and what it makes lives as long as the instance.
-service Setup (s : Region) =
-  /// `value`, which belongs to the instance from now on: it holds the
-  /// region `s`, so it cannot leave the instance.
-  own : forall a. a -> a^{s}
-  /// Runs `work` from the instance's mount to its unmount.
-  start : forall c. (Lifecycle s)^c -> Unit
 
 @lang service_impl_in
 /// The implementation record of the service in `r`, allowing ambient effects

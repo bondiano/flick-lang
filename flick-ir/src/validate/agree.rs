@@ -34,7 +34,6 @@ const NON_ERROR_LANGS: &[Lang] = &[
     Lang::Lazy,
     Lang::Layer,
     Lang::Codec,
-    Lang::Ui,
     Lang::ServiceTag,
     Lang::ServiceImpl,
     Lang::Option,

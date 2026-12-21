@@ -116,7 +116,7 @@ fn what_a_render_or_a_setup_asks_for_beyond_its_row_is_told_where_it_belongs() {
             .message
             .starts_with("run the task as `Atom.task`")
     );
-    let setup = under("Prelude.Setup", false, &["Atom.Read"]);
+    let setup = under("Ui.Core.Setup", false, &["Atom.Read"]);
     assert_eq!(setup[0].code.as_deref(), Some("E002"));
     assert!(
         setup[0]
@@ -185,7 +185,7 @@ fn a_function_that_reads_atoms_for_a_ui_is_told_of_components() {
         });
         site
     };
-    let found = check(&[named("Prelude.Ui")]);
+    let found = check(&[named("Ui.Core.Ui")]);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].code.as_deref(), Some("U007"));
     assert!(found[0].message.starts_with("`row` reads atoms"));

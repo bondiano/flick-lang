@@ -122,7 +122,12 @@ fn promote_last_arrow(ty: Type) -> Type {
 
 /// Record type of `ServiceImplIn ambient {S args}`: each operation of `S`
 /// instantiated with `args`, with `ambient` unioned into its runtime arrow(s).
-pub fn impl_fields_in(def: &TypeDef, args: &[&Type], ambient: &Type) -> Option<Type> {
+pub fn impl_fields_in(
+    def: &TypeDef,
+    args: &[&Type],
+    ambient: &Type,
+    sync: &[super::super::lang::Sync],
+) -> Option<Type> {
     let Form::Service {
         params, operations, ..
     } = &def.form
@@ -146,13 +151,13 @@ pub fn impl_fields_in(def: &TypeDef, args: &[&Type], ambient: &Type) -> Option<T
             } else {
                 own.substitute(&subst)
             };
-            (Elem::named(&op.name), add_ambient(inst, ambient))
+            (Elem::named(&op.name), add_ambient(inst, ambient, sync))
         })
         .collect();
     Some(Type::Record(Row::closed(fields)))
 }
 
-fn add_ambient(ty: Type, ambient: &Type) -> Type {
+fn add_ambient(ty: Type, ambient: &Type, sync: &[super::super::lang::Sync]) -> Type {
     match ty {
         Type::Captured {
             ty,
@@ -160,13 +165,13 @@ fn add_ambient(ty: Type, ambient: &Type) -> Type {
             value,
             elided,
         } => Type::Captured {
-            ty: Box::new(add_ambient(*ty, ambient)),
+            ty: Box::new(add_ambient(*ty, ambient, sync)),
             captures,
             value,
             elided,
         },
         Type::Bounded { ty, captures } => Type::Bounded {
-            ty: Box::new(add_ambient(*ty, ambient)),
+            ty: Box::new(add_ambient(*ty, ambient, sync)),
             captures,
         },
         Type::Forall {
@@ -176,7 +181,7 @@ fn add_ambient(ty: Type, ambient: &Type) -> Type {
         } => Type::Forall {
             vars,
             constraints,
-            body: Box::new(add_ambient(*body, ambient)),
+            body: Box::new(add_ambient(*body, ambient, sync)),
         },
         Type::Fun {
             param_name,
@@ -188,10 +193,10 @@ fn add_ambient(ty: Type, ambient: &Type) -> Type {
             param,
             effects: effects.map(|mut e| {
                 e.services = Type::Union(Box::new(ambient.clone()), Box::new(e.services));
-                e.sync = super::super::ty::sync_rows(&e.services, &e.errors);
+                e.sync = super::super::ty::sync_rows_with(&e.services, &e.errors, sync);
                 e
             }),
-            result: Box::new(add_ambient(*result, ambient)),
+            result: Box::new(add_ambient(*result, ambient, sync)),
         },
         other => other,
     }

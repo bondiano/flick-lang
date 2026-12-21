@@ -2,7 +2,7 @@
 module App.Views exposing (..)
 
 import Atom
-import Ui
+import Ui exposing (Ui)
 import Host
 
 count : Atom.Writable Float

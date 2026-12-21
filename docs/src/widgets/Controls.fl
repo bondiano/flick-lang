@@ -2,6 +2,7 @@ module Controls exposing (main, shell)
 
 import Elements exposing (attributes)
 import Atom
+import Ui exposing (Ui)
 import Ui.Event
 import Effect
 import Host

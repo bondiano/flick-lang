@@ -5,6 +5,8 @@
 // purpose: `flick fmt` puts each line on a line of its own.
 module App.OneLine exposing (..)
 
+import Ui exposing (Ui)
+
 pair : Ui
 let pair = ui { text "a"; text "b" }
 

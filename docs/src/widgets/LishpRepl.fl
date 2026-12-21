@@ -20,6 +20,7 @@ import Platform
 import RawCause
 import Ref
 import Terminal
+import Ui exposing (Ui)
 import Ui.Dom
 import Ui.Event
 

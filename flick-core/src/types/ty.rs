@@ -181,8 +181,8 @@ pub struct Effects {
     pub services: Type,
     pub errors: Type,
     /// Whether the stage is [`Stage::Sync`]: decided where the arrow is
-    /// written (see [`Effects::new`]), so a row variable solved later to
-    /// `Atom.Read` keeps the runtime stage its function was compiled with.
+    /// written (see [`Effects::new`]), so a row variable solved later to a
+    /// `@sync` service keeps the runtime stage its function was compiled with.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sync: bool,
     /// Calling-convention metadata for intrinsically synchronous rows on the
@@ -294,7 +294,12 @@ impl Effects {
     /// The rows of an arrow as written: Sync when its services are a closed
     /// row of services marked `@sync` and its errors none.
     pub fn new(services: Type, errors: Type) -> Effects {
-        let sync = sync_rows(&services, &errors);
+        Self::new_in(services, errors, &lang::table().sync)
+    }
+
+    /// Like [`Effects::new`], checking `@sync` membership against `sync`.
+    pub fn new_in(services: Type, errors: Type, sync: &[lang::Sync]) -> Effects {
+        let sync = sync_rows_with(&services, &errors, sync);
         Effects {
             services,
             errors,
@@ -332,12 +337,17 @@ fn closed_labels(row: &Type) -> Option<Vec<&Elem>> {
 
 /// Whether `services` and `errors` make a Sync stage. `Live` is no service:
 /// what a stage needs live runs nothing.
+#[cfg(test)]
 pub fn sync_rows(services: &Type, errors: &Type) -> bool {
+    sync_rows_with(services, errors, &lang::table().sync)
+}
+
+/// Like [`sync_rows`], checking `@sync` membership against `sync`.
+pub fn sync_rows_with(services: &Type, errors: &Type, sync: &[lang::Sync]) -> bool {
     closed_labels(services).is_some_and(|mut l| {
         l.retain(|l| **l != Elem::Live);
         !l.is_empty()
             && l.iter().all(|l| {
-                let sync = &lang::table().sync;
                 // local state never suspends either
                 l.name() == Some(super::local_storage::STATE)
                     || sync.iter().any(|s| l.name() == Some(&s.label))

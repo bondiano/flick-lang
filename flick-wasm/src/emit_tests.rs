@@ -287,7 +287,7 @@ fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
         ),
         (
             "ui",
-            "module Main exposing (greeting)\nimport Ui\ngreeting : Ui\nlet greeting = Ui.text \"hello\"\n",
+            "module Main exposing (greeting)\nimport Ui exposing (Ui)\ngreeting : Ui\nlet greeting = Ui.text \"hello\"\n",
             "_flick/Ui.js",
             "_flick/Json.js",
         ),

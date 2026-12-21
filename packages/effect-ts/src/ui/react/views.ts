@@ -64,7 +64,7 @@ interface SetupImpl {
 }
 
 /** The service `Setup s` of an instance's setup, a Sync one. */
-export const SetupService = /*#__PURE__*/ service<SetupImpl>("Prelude.Setup");
+export const SetupService = /*#__PURE__*/ service<SetupImpl>("Ui.Core.Setup");
 
 /**
  * What an instance renders with: its view, the actions its setup made, its

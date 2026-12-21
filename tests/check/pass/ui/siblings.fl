@@ -3,6 +3,7 @@
 module App.Siblings exposing (..)
 
 import Atom
+import Ui exposing (Ui)
 import Ui.Event
 
 title : String -> Ui

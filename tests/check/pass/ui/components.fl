@@ -1,5 +1,7 @@
 module App.Components exposing (..)
 
+import Ui exposing (Ui)
+
 type alias Props = { label : String }
 
 type alias Badge = Ui.Component Props

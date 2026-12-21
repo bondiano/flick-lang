@@ -1,6 +1,6 @@
 ---
 title: "Type-level programming and eDSLs"
-source_hash: 8e094062c786db1e
+source_hash: "d583b75880ae201c"
 ---
 
 Flick's SQL, UI and CLI DSLs — `sql params { … }`, `ui { … }` with `component` declarations, and `cli "name" { … }` — are libraries over one type core: rows, labels, finite kinds, HKT and multiparameter classes with functional dependencies. Their backends are PostgreSQL, React (in the browser and on the server) and Effect CLI.
@@ -88,6 +88,7 @@ A result that may be `NULL` — a nullable column, a column of a `left_join`ed t
 
 ```flick
 import Atom
+import Ui exposing (Ui)
 import Ui.Event
 
 type alias SaveButtonProps c = {

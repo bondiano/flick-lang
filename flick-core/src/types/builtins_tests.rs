@@ -134,9 +134,8 @@ fn builtins_check_cleanly() {
 #[test]
 fn live_in_a_row_keeps_a_read_sync() {
     use crate::types::Elem;
-    use crate::types::lang::{self, Lang};
     use crate::types::ty::{Row, Type, sync_rows};
-    let read = Elem::named(&lang::item(Lang::AtomRead).label);
+    let read = Elem::named("Atom.Read");
     let live = (Elem::Live, Type::Var("d".into()));
     let row = |entries| Type::Row(Row::closed(entries));
     let none = Type::empty_row();

@@ -2,9 +2,9 @@
 //! every one that names such a value, in this module or in one it imports,
 //! whose interface lists it. A client entry must reach none (`FLICK-E009`).
 
+use super::open_blocks::members;
 use super::ty::Type;
 use super::typing::Ref;
-use super::ui::members;
 use super::{Checker, let_parts};
 use crate::iface::{self, Entity, Namespace};
 use crate::syntax::cst::Node;

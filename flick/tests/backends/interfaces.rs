@@ -82,7 +82,7 @@ fn literal_fixture_covers_declared_and_undeclared_interface_inputs() {
         plain_report["builtin_without_interface_count"]
             .as_u64()
             .expect("builtin count")
-            > 100,
+            >= 90,
         "{plain_report}"
     );
     assert!(
@@ -110,7 +110,7 @@ fn literal_fixture_covers_declared_and_undeclared_interface_inputs() {
     let module_count = declared_report["module_count"]
         .as_u64()
         .expect("module_count");
-    assert!(module_count > 100, "{declared_report}");
+    assert!(module_count >= 90, "{declared_report}");
     assert_eq!(
         declared_report["modules_with_interface"].as_u64(),
         Some(module_count),

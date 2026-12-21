@@ -91,6 +91,7 @@ let load_balances user_id =
 
 ```flick
 import Atom
+import Ui exposing (Ui)
 import Ui.Event
 
 type alias SaveButtonProps c = {

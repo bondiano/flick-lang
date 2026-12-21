@@ -200,7 +200,7 @@ fn a_go_server_and_a_js_client_share_a_source_package() {
 
 #[test]
 fn a_source_package_module_is_checked_for_the_target_of_its_dependent() {
-    let ui = "module Shared.View exposing (hello)\n\nimport Ui\n\nhello : Ui\nlet hello = Ui.text \"hi\"\n";
+    let ui = "module Shared.View exposing (hello)\n\nimport Ui exposing (Ui)\n\nhello : Ui\nlet hello = Ui.text \"hi\"\n";
     let main = "module App.Main exposing (main)\n\nimport Shared.View exposing (hello)\n\nmain : Unit -> Unit\nlet main () = ()\n";
     let dir = workspace("source_package_go_only", main, "go", false);
     fs::write(dir.join("contract/src/Shared/View.fl"), ui).expect("write");

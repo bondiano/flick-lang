@@ -12,6 +12,7 @@ import Conduit.Client.View as View
 import Atom
 import HttpApi
 import Action
+import Ui exposing (Ui)
 
 /// The fields of the sign-in and sign-up forms.
 username : Atom.Writable String

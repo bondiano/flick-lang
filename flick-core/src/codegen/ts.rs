@@ -25,10 +25,6 @@ const FLICK_RUNTIME: &str = "@flick-lang/runtime/rt/types";
 /// itself, under `$` and these names.
 const OWN: [&str; 2] = ["Effect", "Result"];
 
-/// The runtime module whose `Ui` a Flick `Ui` value is.
-const EFFECT_RUNTIME_UI: &str = bindings::ADAPTER_UI;
-const FLICK_RUNTIME_UI: &str = "@flick-lang/runtime/rt/types";
-
 /// The specifier a module writes for a file beside it, when nothing moves
 /// the file: its own.
 fn as_written(_: &str, spec: &str) -> String {

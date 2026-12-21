@@ -12,25 +12,22 @@ import CallSite exposing (CallSite)
 import Failure
 import Reactivity.Atom exposing (Registry)
 import Stream.Core
+import Ui.Core exposing (Setup)
 
 @label atom
-@lang atom
 /// A value to read.
 type alias Atom a = Reactivity.Atom.Atom a
 
 @label atom
-@lang atom_writable
 /// A state: a value to read and write.
 type alias Writable a = Reactivity.Atom.Writable a
 
 @sync reader
-@lang atom_read
 /// Reading atoms: the reader depends on what it read.
 service Read =
   /// Reads the atom and tracks it as a dependency of the reader.
   get : forall a d. (Atom a)^d -> a
 
-@lang atom_write
 /// Writing atoms: the task of an action, or a request on a server, writes
 /// states through it; a render, whose only service is `Read`, cannot. A
 /// write names its place in the source, `Module:line`, which a debug log
@@ -71,7 +68,6 @@ fresh : a -> Writable a
 foreign pure fresh from "flick:rt" "atomLocal"
   arity 1
 
-@lang serializable
 @maker
 /// The state `atom`, coded by `wire` so a server can hand its value to
 /// the client. Its key is the name of the top-level binding it defines,
@@ -79,7 +75,6 @@ foreign pure fresh from "flick:rt" "atomLocal"
 serializable : CallSite => PureCodec Json a -> Writable a -> Writable a
 let serializable wire atom = Reactivity.Atom.serializable CallSite.definition wire atom
 
-@lang serializable_family
 @maker
 /// One serializable state per key, made by `f` the first time: the key of
 /// each is `Module.name/key`.
@@ -88,7 +83,6 @@ let serializable_family wire f = Reactivity.Atom.serializable_family CallSite.de
 
 @cell
 @label atom
-@lang atom_browser
 /// A state the browser holds, such as the URL. A server has no browser, so
 /// a view reads one only through `on_server` or `client_only`, which say
 /// what the server renders; a root that hydrates server markup renders
@@ -234,7 +228,6 @@ let ready atom =
   | Failed failure -> Failure.rethrow failure
   | Loading -> pending ()
 
-@lang serializable_task
 @maker
 /// The task atom `atom`, whose loaded value `wire` codes so a server can
 /// hand it to the client: the client starts from it instead of running
@@ -247,7 +240,6 @@ let serializable_task wire atom = serializable_task_at CallSite.definition wire 
 serializable_task_at : String -> PureCodec Json a -> Atom (Async a e) -> Atom (Async a e)
 foreign pure serializable_task_at from "flick:rt" "atomSerializableTask"
 
-@lang serializable_result
 @maker
 /// `serializable_task` whose failure of one typed error, coded by
 /// `error_wire`, is handed over too: the client shows the server's
@@ -270,7 +262,6 @@ serializable_result_at :
 foreign pure serializable_result_at from "flick:rt" "atomSerializableResult"
 
 @cell
-@lang atom_family
 /// Atoms by key: `at family key` makes the atom of `key` the first time
 /// and gives the same one for every equal key after, so a view takes the
 /// atoms of its items from a family, not from `make` while it renders. Keys

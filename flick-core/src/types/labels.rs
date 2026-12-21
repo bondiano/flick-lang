@@ -5,8 +5,8 @@
 
 use flick_ir::Label;
 
+use super::open_blocks::members;
 use super::ty::Type;
-use super::ui::members;
 use super::{Checker, let_parts};
 use crate::iface::{self, Namespace};
 use crate::syntax::attr::attr_parts;

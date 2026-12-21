@@ -12,16 +12,9 @@ use crate::types::lang;
 /// A form or an export with the Effect adapter, and on Flick's own runtime.
 type Pair = (&'static str, &'static str);
 
-/// Where an export a form names comes from.
-#[derive(Clone, Copy)]
-enum Slot {
-    Runtime,
-    Ui,
-}
-
-/// What a form names `$Name` stands for: the slot, `Name` and the export
-/// of each runtime.
-type Imports = &'static [(Slot, &'static str, Pair)];
+/// What a form names `$Name` stands for: `Name` and the export of each
+/// runtime.
+type Imports = &'static [(&'static str, Pair)];
 
 /// Each lang item with a form: its arity, the form (`None`: it has none)
 /// and the exports the form names.
@@ -55,22 +48,16 @@ const FORMS: &[(Lang, usize, Option<Pair>, Imports)] = &[
     (Lang::Once, 1, Some(("{0}", "{0}")), &[]),
     (Lang::Errors, 1, Some(("{0:row}", "{0:row}")), &[]),
     (
-        Lang::Ui,
-        0,
-        Some(("$Ui", "$Ui")),
-        &[(Slot::Ui, "Ui", ("Ui", "Ui"))],
-    ),
-    (
         Lang::Option,
         1,
         Some(("$Option.Option<{0}>", "$Option<{0}>")),
-        &[(Slot::Runtime, "Option", ("Option", "OptionValue"))],
+        &[("Option", ("Option", "OptionValue"))],
     ),
     (
         Lang::Result,
         2,
         Some(("$Result.Result<{1}, {0}>", "$Result<{1}, {0}>")),
-        &[(Slot::Runtime, "Result", ("Result", "ResultValue"))],
+        &[("Result", ("Result", "ResultValue"))],
     ),
     (
         Lang::Eff,
@@ -79,7 +66,7 @@ const FORMS: &[(Lang, usize, Option<Pair>, Imports)] = &[
             "$Effect.Effect<{2}, {1:row}, {0:row}>",
             "$Effect<{2}, {1:row}, {0:row}>",
         )),
-        &[(Slot::Runtime, "Effect", ("Effect", "EffectValue"))],
+        &[("Effect", ("Effect", "EffectValue"))],
     ),
     (
         Lang::Layer,
@@ -88,7 +75,7 @@ const FORMS: &[(Lang, usize, Option<Pair>, Imports)] = &[
             "$Layer.Layer<{2:row}, {1:row}, {0:row}>",
             "$Layer<{2:row}, {1:row}, {0:row}>",
         )),
-        &[(Slot::Runtime, "Layer", ("Layer", "LayerValue"))],
+        &[("Layer", ("Layer", "LayerValue"))],
     ),
     (
         Lang::Stream,
@@ -97,19 +84,19 @@ const FORMS: &[(Lang, usize, Option<Pair>, Imports)] = &[
             "$Stream.Stream<{2}, {1:row}, {0:row}>",
             "$Stream<{2}, {1:row}, {0:row}>",
         )),
-        &[(Slot::Runtime, "Stream", ("Stream", "StreamValue"))],
+        &[("Stream", ("Stream", "StreamValue"))],
     ),
     (
         Lang::Schema,
         1,
         Some(("$Schema.Codec<{0}, {0}>", "$Schema<{0}, {0}>")),
-        &[(Slot::Runtime, "Schema", ("Schema", "SchemaValue"))],
+        &[("Schema", ("Schema", "SchemaValue"))],
     ),
     (
         Lang::PureCodec,
         2,
         Some(("$Schema.Codec<{1}, {0}>", "$Schema<{1}, {0}>")),
-        &[(Slot::Runtime, "Schema", ("Schema", "SchemaValue"))],
+        &[("Schema", ("Schema", "SchemaValue"))],
     ),
     (
         Lang::Codec,
@@ -118,7 +105,7 @@ const FORMS: &[(Lang, usize, Option<Pair>, Imports)] = &[
             "$Schema.Codec<{3}, {2}, {0:row}, {1:row}>",
             "$Schema<{3}, {2}, {0:row}, {1:row}>",
         )),
-        &[(Slot::Runtime, "Schema", ("Schema", "SchemaValue"))],
+        &[("Schema", ("Schema", "SchemaValue"))],
     ),
     (Lang::ServiceTag, 1, None, &[]),
     (Lang::ServiceImpl, 1, None, &[]),
@@ -135,11 +122,8 @@ fn read() -> Result<Read, String> {
         let on = |rt: bool| -> Result<Arc<TsForm>, String> {
             let pick = |(effect, on_rt): Pair| if rt { on_rt } else { effect };
             let imports = (imports.iter())
-                .map(|&(slot, name, export)| Import {
-                    from: match slot {
-                        Slot::Runtime => Origin::Runtime,
-                        Slot::Ui => Origin::Ui,
-                    },
+                .map(|&(name, export)| Import {
+                    from: Origin::Runtime,
                     name: name.to_owned(),
                     export: pick(export).to_owned(),
                 })

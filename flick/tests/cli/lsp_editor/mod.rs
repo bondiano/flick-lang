@@ -293,7 +293,7 @@ import Platform
 import RawCause
 import Failure
 import Atom
-import Ui
+import Ui exposing (Ui)
 import Ui.Dom
 import App
 /// Reports a background failure.

@@ -327,10 +327,9 @@ impl Checker<'_> {
     pub(super) fn describe(&self, atom: &Type) -> (String, Option<Span>) {
         match atom {
             _ if is_owner_atom(atom) => ("storage that only its owner may use".to_owned(), None),
-            Type::Skolem(s) if self.cx.regions.lent.contains(s) => (
-                "the reader of a lazy `for` that reads atoms".to_owned(),
-                None,
-            ),
+            Type::Skolem(s) if self.cx.regions.lent.contains(s) => {
+                ("the reader of a lazy `for`".to_owned(), None)
+            }
             Type::Skolem(s) => {
                 let name = self.store.skolem_name(*s);
                 if name.starts_with(super::hidden_rows::FRESH) {

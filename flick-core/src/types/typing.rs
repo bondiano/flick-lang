@@ -99,11 +99,11 @@ pub struct Typing {
     /// elements of the list their function takes last, by the range of the
     /// application.
     pub gathered: HashMap<Range, usize>,
-    /// The blocks of lines whose expression lines are the list a function
-    /// of them takes, as a `ui` of several: the function, by the block.
+    /// Blocks whose expression lines are gathered into a list argument: the
+    /// function, by the block.
     pub siblings: HashMap<Range, Ref>,
-    /// The applications of a value a block applies through a function, as a
-    /// foreign component inside `ui`: the function, by its module and name.
+    /// Applications of a value applied through an open block's function: the
+    /// function, by its module and name.
     pub through: HashMap<Range, Ref>,
     /// The `and` groups of `do` followed only by `pure e`, whose last
     /// `map2` computes `e`.
@@ -181,21 +181,21 @@ pub struct Typing {
     pub givens: HashMap<Range, Vec<String>>,
     /// The label of each use of `Record.label`.
     pub labels: HashMap<Range, String>,
-    /// The top-level atoms, views and actions, which debugging tools know
-    /// by `Module.name`.
+    /// Top-level tagged definitions identified by `Module.name`.
     pub labelled: BTreeMap<String, Label>,
     #[cfg(not(target_arch = "wasm32"))]
     /// Top-level functions marked with `@export "name"` for host export.
     pub host_exports: Vec<flick_ir::HostExport>,
     /// The `@inline` hint of each top-level function that has one.
     pub inline_hints: Vec<(String, InlineHint)>,
-    /// The top-level functions that make an atom, an action or a view, each
-    /// with the maker of the library it ends at.
+    /// Top-level functions tagged by an enclosing factory.
     pub makers: HashMap<String, String>,
     /// The types of the module marked `@cell`: a value of one holds one value.
     pub cells: Vec<String>,
     /// The services of the module marked `@owner`.
     pub owner_services: Vec<String>,
+    /// The services of the module marked `@sync` (`false`) or `@sync reader` (`true`).
+    pub sync_services: Vec<(String, bool)>,
     /// The top-level values that reach `Server`, each with its path to it.
     pub servers: HashMap<String, Vec<String>>,
     /// Each `foreign`: its calling convention.

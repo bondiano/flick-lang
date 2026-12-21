@@ -15,6 +15,7 @@ For the proposed renderer interfaces and their migration rules, see the
 
 ```flick
 import Atom
+import Ui exposing (Ui)
 import Ui.Event
 
 type alias SaveButtonProps c = {
@@ -97,6 +98,7 @@ them, and one argument that is a list — a value, `List.map row items`,
 `before ++ [last]` — is the list of the children:
 
 ```flick
+# import Ui exposing (Ui)
 row : String -> Ui
 let row label = ui { item (text "row \{label}") }
 
@@ -137,6 +139,7 @@ children written one by one as the one line of the block is
 `FLICK-T086`, a warning whose fix writes them as its lines.
 
 ```flick
+# import Ui exposing (Ui)
 summary : Float -> Ui
 let summary n = ui {
   let shown = show n
@@ -161,6 +164,7 @@ with `foreign pure`; React renders it, Flick never calls it.
 Inside `ui`, write `badge props` instead of `Ui.component badge props`:
 
 ```flick
+# import Ui exposing (Ui)
 badge : Ui.Component { label : String }
 foreign pure badge from "./badge.mjs" "Badge"
 
@@ -558,6 +562,7 @@ still interrupts and joins them.
 ## Running a root
 
 ```flick
+import Ui exposing (Ui)
 import Ui.Dom
 import Atom
 import Host

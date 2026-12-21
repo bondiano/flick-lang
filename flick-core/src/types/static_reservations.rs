@@ -5,9 +5,9 @@
 
 use std::collections::HashSet;
 
+use super::open_blocks::members;
 use super::ty::{Index, Type};
 use super::typing::Ref;
-use super::ui::members;
 use super::{Checker, let_parts};
 use crate::consteval::{self, Const};
 use crate::diagnostics::codes;

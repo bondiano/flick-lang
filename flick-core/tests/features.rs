@@ -160,7 +160,7 @@ fn optional_outputs_have_real_artifacts_only_when_enabled() {
 #[cfg(feature = "native-js")]
 #[test]
 fn shared_browser_and_sql_programs_compile_without_server_modules() {
-    let browser = "module Main exposing (view, fetch, main)\n\nimport Ui\nimport Http.Client\nimport Http.ClientError\nimport Http.ClientResponse\nimport Host\nimport Platform\n\
+    let browser = "module Main exposing (view, fetch, main)\n\nimport Ui exposing (Ui)\nimport Http.Client\nimport Http.ClientError\nimport Http.ClientResponse\nimport Host\nimport Platform\n\
         view : Ui\nlet view = Ui.text \"browser\"\n\
         fetch : String ->{Async, Http.Client.HttpClient; Http.ClientError.HttpClientError} Http.ClientResponse.ClientResponse\n\
         let fetch url = Http.Client.get url\n\

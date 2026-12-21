@@ -248,11 +248,9 @@ pub struct Interface {
     /// a build, so editors find a declaration in a published package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    /// The exported values a tag marks, by tag, each with its path to what
-    /// the tag is of: names of this module, then an imported one whose
-    /// interface goes on. [`MAKER`] marks the functions that make an atom,
-    /// an action or a view, which a render must not call; [`SERVER`], the
-    /// values that reach `Server`.
+    /// The exported declarations a tag marks, by tag, each with its path or
+    /// metadata: names of this module, or an imported module's name with its
+    /// defining module.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tags: BTreeMap<String, Vec<(String, Vec<String>)>>,
     /// The targets a build compiled the module for; empty in an interface
@@ -317,6 +315,13 @@ pub const CELL: &str = "cell";
 pub const LABEL: &str = "label";
 /// The tag of the services whose handler owns what is made under them.
 pub const OWNER: &str = "owner";
+/// The tag of services marked `@sync`: their operations run synchronously.
+pub const SYNC: &str = "sync";
+/// The tag of services marked `@sync reader`: read-only synchronous services
+/// lent to comprehensions.
+pub const SYNC_READER: &str = "sync-reader";
+/// The tag of nominal types marked `@derive` whose companions a plugin derives.
+pub const DERIVE: &str = "derive";
 /// The tag of what reaches `Server`.
 pub const SERVER: &str = "server";
 /// The tag of types carrying a `@c` form on `flick/vm`.

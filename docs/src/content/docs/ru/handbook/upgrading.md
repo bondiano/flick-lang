@@ -1,7 +1,7 @@
 ---
 title: Переход на версию 0.4
 description: Изменения после Flick 0.1.0 и инструкции по обновлению проекта до версии 0.4.
-source_hash: "476ded4aceba50b2"
+source_hash: "9eb70c31f1bed188"
 ---
 
 В проекте на Flick 0.3 сначала обновите до `0.4.0` версии официальных пакетов
@@ -497,6 +497,7 @@ let waits body =
 или на отдельных строках под ним (см. [Элементы](../../reference/ui/)):
 
 ```flick
+# import Ui exposing (Ui)
 # view : Float -> Ui
 # let view n = ui {
 #   let shown = show n

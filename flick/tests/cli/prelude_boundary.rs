@@ -429,7 +429,7 @@ fn release_style_manifestless_files_see_prelude_and_std_only() {
             ),
             (
                 "uses_ui_block.fl",
-                "module Main exposing (page)\n\npage : Ui\nlet page = ui {\n  heading (text \"hi\")\n}\n",
+                "module Main exposing (page)\n\nlet page = ui {\n  heading (text \"hi\")\n}\n",
             ),
         ],
     );
