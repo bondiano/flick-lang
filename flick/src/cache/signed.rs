@@ -6,8 +6,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
-use flick_core::project::cache::{self, Key};
+use flick_core::project::cache::{self, Digests, Key};
 
 /// How many differing inputs a miss names.
 const NAMED: usize = 8;
@@ -20,9 +21,14 @@ pub struct Signed {
     parts: Vec<(String, String)>,
 }
 
+/// The digests of the inputs keyed in this process: a build keys its inputs
+/// again to see that none changed while it ran.
+static HASHED: Mutex<Option<Digests>> = Mutex::new(None);
+
 impl From<Key> for Signed {
     fn from(key: Key) -> Self {
-        let (key, parts) = key.signed();
+        let mut hashed = HASHED.lock().unwrap_or_else(PoisonError::into_inner);
+        let (key, parts) = key.signed_with(Some(hashed.get_or_insert_with(Digests::new)));
         Self { key, parts }
     }
 }

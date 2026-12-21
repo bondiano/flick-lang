@@ -66,6 +66,15 @@ break programs.
 
 ### Tooling
 
+- **Storage capabilities of the code a program runs.** A built-in function
+  demands a storage capability only when code the program runs uses it;
+  before, every function of a built-in module the program reached counted.
+  A program that reached `Codec` without calling `Codec.transform_sync` no
+  longer needs `storage.local`, so a backend without it builds it again
+  instead of failing with `FLICK-P013`. A built-in module's other top-level
+  values and its instances still count once the program uses the module.
+  The IR moves to 0.33.0, so backend components built for 0.32.0, which
+  count the old way, are refused.
 - **Plugin protocol `0.7.0`.** `flick:plugin` moves from `0.6.0` to `0.7.0`,
   adding `Decl::{Service, Error, Class}`, effectful `Ty::Function`, open
   `Ty::Row` tails, `Ty::Captured`, `Expr::{Provide, RecordSpread}`, and
@@ -266,7 +275,7 @@ of it.
 
 ## 0.2.0 — 2026-11-24
 
-The second public release: [CHANGELOG-0.2.md](CHANGELOG-0.2.md).
+The second release: [CHANGELOG-0.2.md](CHANGELOG-0.2.md).
 
 ## 0.1.0 — 2026-11-03
 

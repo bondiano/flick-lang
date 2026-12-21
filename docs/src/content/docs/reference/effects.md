@@ -109,6 +109,14 @@ typed errors. Separate `*_effect` functions remain only where semantics differ:
 (`Stream.map_effect_par`, `Stream.flatten_effect`, `Stream.from_effect`,
 `Channel.from_effect`, `Channel.acquire_release_effect`, etc.).
 
+A value bound by `let` without a type keeps the rows of such a call
+monomorphic: its uses decide them, and rows nothing decides close empty, so
+a pure call takes its helper. `let c = Codec.transform (* 2) (/ 2) Float.json_finite`
+is a `PureCodec Json Float`, as with the annotation `let c : PureCodec Json Float`,
+and `c` has that one row: used both as a `PureCodec` and where
+`Codec {Names} none Json Float` is expected, it is `FLICK-T003`. A function,
+such as `let m = List.map f`, still generalizes its rows.
+
 Where no type is expected, a lambda's last arrow is runtime exactly when its
 body makes a runtime call: `fun x -> normalize_name x` is `String -> String`,
 `fun x -> task { Users.get x }` is a pure builder of an `Eff`, and

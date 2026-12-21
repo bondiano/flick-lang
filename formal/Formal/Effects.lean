@@ -125,7 +125,7 @@ theorem T2b {root Ψ Λ μ e t r ε Λ' μ' e'} (hroot : RootTy S root) (hμ : S
     refine ⟨.refl, fun v he hv => ?_⟩
     subst he
     obtain ⟨ε', hv', hε⟩ := raise_inv hv h
-    obtain ⟨_, _, _, _, U, _, _, _, hU, ht, hsub⟩ := canonical_errors hv hv'
+    obtain ⟨_, U, _, _, hU, ht, hsub⟩ := canonical_errors hv hv'
     exact ⟨Ψ, _, U, hU, ht, fun x hx => Row.le_nameClose _ x (Stage.le_err hε x (hsub x hx))⟩
   | step h₁ _ _ ih =>
     obtain ⟨X, hμ', h', hX⟩ := preservation hroot h hμ hb.main hb.mem hΨ h₁

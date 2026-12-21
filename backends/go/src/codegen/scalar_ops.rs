@@ -1,12 +1,12 @@
 //! Built-in scalar `Eq`/`Ord`/`Hash`/`Show`/`Display` instance method and `Ord`
 //! operator lowering directly to typed Go operations.
 
-use flick_ir::{Arith, Dict, Expr, ExprKind, Lang, Lit, Num, Stage};
+use flick_ir::{Arith, BinOp, Dict, Expr, ExprKind, Lang, Lit, Num, Stage};
 use flick_pretty::docvec;
 
 use super::Gen;
 use super::arith::{Native, arith_name, is_ascii_string_lit};
-use super::go_type::{GoType, Typed};
+use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, call};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,24 +238,61 @@ impl<'a> Gen<'a> {
         if num == Num::BigInt {
             return self.bigint_binary(arith, lhs, rhs);
         }
+        // single-use lets inlined into one expression nest operators on the
+        // left as deep as the chain is long: they compile innermost first with
+        // a stack of their own, in the order and under the spans recursion would
+        let mut spine = vec![(self.conv.span, arith, lhs, rhs)];
+        let mut first = lhs;
+        while let ExprKind::Binary(BinOp::Arith(inner, m), l, r) = &first.kind
+            && *m == num
+        {
+            spine.push((Some(first.span), *inner, l.as_ref(), r.as_ref()));
+            first = l;
+        }
+        let gt = GoType::Scalar(Native::of_num(num));
+        let mut l = self.eval(first, Want::Exact(&gt));
+        while let Some((span, arith, lhs, rhs)) = spine.pop() {
+            self.conv.span = span;
+            l = self.arith_operator(arith, num, lhs, rhs, l);
+        }
+        l
+    }
+
+    /// The operator `lhs arith rhs`, with `lhs` compiled to `l`.
+    fn arith_operator(
+        &mut self,
+        arith: Arith,
+        num: Num,
+        lhs: &Expr,
+        rhs: &Expr,
+        l: Typed<'a>,
+    ) -> Typed<'a> {
         let a = self.a;
         let n = Native::of_num(num);
         if matches!(arith, Arith::Div | Arith::Rem)
             && let Some(divisor) = const_safe_int_divisor(num, rhs)
         {
-            let l = self.expr_into(lhs, Some(&GoType::Scalar(n)));
             let go_op = if arith == Arith::Div { " / " } else { " % " };
             return Typed {
-                code: docvec![a, "(", l.doc, go_op, a.text(a.alloc_str(&divisor)), ")"].into(),
+                code: docvec![
+                    a,
+                    "(",
+                    l.code.doc,
+                    go_op,
+                    a.text(a.alloc_str(&divisor)),
+                    ")"
+                ]
+                .into(),
                 ty: Some(GoType::Scalar(n)),
             };
         }
         // through the runtime's functions, so that operands Go knows
         // are constants are not folded with Go's rules
-        let operands = self.operands(lhs, rhs, n);
+        let gt = Some(GoType::Scalar(n));
+        let go = self.ordered_typed(Some(l), &[lhs, rhs], &[gt.clone(), gt]);
         let f = docvec![a, "flickrt.", arith_name(arith), n.name()];
         Typed {
-            code: call(a, f, operands).into(),
+            code: call(a, f, [go[0].code.doc, go[1].code.doc]).into(),
             ty: Some(GoType::Scalar(n)),
         }
     }

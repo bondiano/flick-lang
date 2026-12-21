@@ -950,6 +950,26 @@ call (`Scope t`) and keep it until that scope closes, so their `get` gives
 `a^{t}`; `Pool.use` lends its item to a callback under a lease, as
 `ScopedRef.use` does.
 
+This holds whatever the value's type, and for every part matched or
+projected out of it. The callback cannot return the value, wrap it in
+`Some` or a list, or close over it, even when `a` is `Ref Int`, a type that
+shows no region. Only a value that holds nothing may leave: a `String`, an
+`Int` or data made of them is a copy no release changes, so
+`ScopedRef.use r identity` gives back the string a `ScopedRef s String`
+holds.
+
+Generic code keeps a region bound written on a type variable in the same
+way: a value of type `a^{s}` fits `a^{s}`, not `a` (`FLICK-G001`). Three
+kinds of bound do not stop a value from passing as its type alone:
+
+- a capture-row bound: `a^c` fits `a`;
+- the bound that a value bounded by a region, not by a lease, passes on to
+  its parts: a field of `T^{s}`, or the result of calling a function of
+  type `(A -> B)^{s}`, fits its own type, as each part was checked where it
+  was made;
+- an outer bound over a value already bounded: in `(a^c)^{s}` the inner
+  `c` decides.
+
 With [`use`](../syntax/#expressions) the rest of a block is the callback:
 `use c <- ScopedRef.use r` holds the lease to the end of the block, as
 `ScopedRef.use r (fun c -> …)` does, and the same `FLICK-T007` and

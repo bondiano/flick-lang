@@ -30,12 +30,13 @@ theorem fnShape_of_applied {Ψ Θ Γ g j J} (h : Typ S Ψ Θ Γ (.app g (.var j)
   obtain ⟨T, φ, rfl⟩ := hJ
   obtain ⟨a, ψ, t, C, hg, -⟩ := h.app_nonvalue g (.var j) T φ rfl rfl not_value_app_var
   rcases canonical_arrow hv hg with ⟨b, rfl⟩ | ⟨f, rfl⟩ | ⟨K, hK⟩ | ⟨c, rfl⟩ |
-    ⟨c, w, rfl, -, -⟩ | ⟨p, ℓ, rfl⟩
+    ⟨c, w, rfl, -, hl, -⟩ | ⟨p, ℓ, rfl⟩
   · trivial
   · trivial
   · cases g <;> simp_all [Tm.head, Tm.FnShape]
+    rintro rfl; simp [Tm.head] at hK
   · trivial
-  · trivial
+  · exact fun h => hl (by cases h; rfl)
   · trivial
 
 theorem _root_.Flick.Tm.EtaOk.frame_swap {F : Frame} {x y : Tm} (h : (F.plug x).EtaOk)
@@ -149,8 +150,13 @@ theorem _root_.Flick.PatTy.patLam_err {Ψ Θ Γ p T Δ v ε} (hp : PatTy S false
       (false = false → ((t'.kind ≠ 7 ∧ t'.kind ≠ 17) ∧ ResBelow S t' (.adt T)) ∧ ∀ b, v ≠ .lam b) →
       PatLam p v)
     (hvv : Value v) (hv : Typ S Ψ Θ Γ v (.ex (.errors ε) .pure)) : PatLam p v := by
-  obtain ⟨K, k, ts, T', U, hK, hS, _, hU, hv', _⟩ := canonical_errors hvv hv
+  obtain ⟨T', U, hh, _, hU, hv', _⟩ := canonical_errors hvv hv
   obtain ⟨K', k', ts', T'', us, hn, hS', hk', hr⟩ := hp.headName rfl
+  -- a lease has no constructor at its head
+  rcases hh with ⟨K, k, ts, hK, hS⟩ | hl
+  rotate_left
+  · exact patLam_head_other hn hvv (by rintro b rfl; simp [Tm.head] at hl)
+      fun h => by rw [hl] at h; cases h
   by_cases hKK : K = K'
   · subst hKK
     rw [hS] at hS'; cases hS'

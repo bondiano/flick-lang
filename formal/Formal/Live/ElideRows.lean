@@ -58,9 +58,10 @@ as to `G`. -/
 
 /-- A signature that builds no `T`, and hides nothing of it, with the hidden row of `T` first. -/
 def storesSig (S : Sig) (T : Name) (hT : ∀ K k ts, S.ctor K ≠ some (k, ts, T))
-    (hS : S.hidden T = none) : Sig :=
+    (hS : S.hidden T = none) (hL : T ≠ Ty.leaseName) : Sig :=
   { S with
     hidden := fun N => if N = T then some 0 else S.hidden N
+    lease_hidden := by simp only [Ne.symm hL, ite_false]; exact S.lease_hidden
     hidden_ok := by
       intro N i h K k ts hK
       by_cases hN : N = T
@@ -75,8 +76,8 @@ def storesSig (S : Sig) (T : Name) (hT : ∀ K k ts, S.ctor K ≠ some (k, ts, T
         · have hT' : T' ≠ T := by rintro rfl; rw [hS] at hj; cases hj
           exact Or.inr (Or.inr (Or.inr ⟨T', us, j, he, by simp [hT', hj], hus⟩)) }
 
-theorem storesSig_hidden (S : Sig) (T : Name) (hT hS) :
-    (storesSig S T hT hS).hidden T = some 0 := by
+theorem storesSig_hidden (S : Sig) (T : Name) (hT hS hL) :
+    (storesSig S T hT hS hL).hidden T = some 0 := by
   simp [storesSig]
 
 /-- `FieldCodec a` written bare. -/

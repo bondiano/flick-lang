@@ -70,6 +70,55 @@ theorem op_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ : O
   exact TRes.last hj (.rt hE₂ (.op hg₂ (hr.live ▸ hl))) (World.le.refl _) (.inl (hfr.plugs .lit))
     (hj.st _ hst) keepO_refl hrg'
 
+/-- The head of an expansion, some times, that typing keeps is function-shaped. -/
+theorem etaN_ok_fn {g : Tm} (hv : Value g) : ∀ k ξ, ((etaN (k + 1) g).rename ξ).EtaOk → g.FnShape
+  | 0, _, h => (eta_head_ok h rfl).1 hv
+  | k + 1, _, h => let ⟨_, _, h'⟩ := eta_head_ok h rfl; etaN_ok_fn hv k _ h'
+
+/-- **A lease gives its value** while its region is live. The right side holds a lease too: an
+expansion of one is none, as a lease is no function (`Tm.FnShape`), and its record is a spine of
+fields, so its field `own` is the same owner. -/
+theorem leaseGet_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ : Option (Nat × Nat)}
+    {E : List Frame} {p : Nat} {g : Rgn} {w x t₂ : Tm} (hE : OkE E) (hw : Value w) (hds : w.DSpine)
+    (ho : w.field "own" = some (.own p)) (hx : w.field "val" = some x) (hg : Λ[p]? = some g)
+    (hl : g.live = true) (ht : Sim W .any (plug E (.app (.const .leaseGet) (.app (.const .leaseOf) w))) t₂)
+    (hst : StR W μ μ₂) (hR : W.R = root)
+    (hcl₁ : (plug E (.app (.const .leaseGet) (.app (.const .leaseOf) w))).Closed)
+    (hcl₂ : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.Closed)
+    (hel : (plug E (.app (.const .leaseGet) (.app (.const .leaseOf) w))).EtaInv)
+    (her : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.EtaInv) (hrg : RgsR W μ τ Λ Λ₂) :
+    TRes root W τ Λ₂ μ₂ t₂ μ Λ μ (plug E x) := by
+  refine focus_cases hE (unary_not_value rfl)
+    (fun _ _ h => by cases h; exact ⟨.const, .constApp rfl hw⟩) (fun _ _ _ h => by cases h) id
+    (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg (.rt hE (.leaseGet hw hds ho hx hg hl)) ?_
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
+  obtain ⟨c₂, o₂, rfl, h₁, h₂⟩ := hs.inv_app (unary_not_value rfl)
+  obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hav.vals.1.notPend)
+  have hv₂ := hav.vals.2
+  have hj := hj.trans ((RJ.unEta (g := .const .leaseGet) hv₂ hk).plug hE₂)
+  have hok : o₂.EtaOk := ((her _ _ hj.ksteps).plug_inner hE₂).1.2
+  obtain ⟨k', f', a', rfl, -, h₃, h₄, hval⟩ := h₂.inv_appV (fun _ _ => hv₂.notPend)
+  have hfa := app_value_parts (hval hv₂)
+  obtain ⟨m, rfl, -⟩ := h₃.inv_const (fun _ _ => hfa.1.notPend)
+  obtain rfl := etaN_const_app (hval hv₂)
+  obtain rfl : k' = 0 := by
+    cases k' with
+    | zero => rfl
+    | succ k' =>
+      exact absurd (etaN_ok_fn (hval hv₂) k' (fun i => i) (by rw [Tm.rename_id']; exact hok))
+        (by simp [Tm.FnShape, etaN])
+  have hwl : w.EtaOk := (hel.plug_inner hE).1.2.2
+  have hs₂ : a'.DSpine := h₄.dspine_r rfl hds (fun _ _ => hok.2) hfa.2
+  have hfl := h₄.field rfl (fun _ _ => hwl) (fun _ _ => hok.2) (fun _ _ => .inl hw) (fun _ _ => .inl hfa.2)
+  obtain ⟨o', ho', hor⟩ := Flick.Elab.ORel.some_left (hfl "own") ho
+  obtain ⟨x', hx', hxr⟩ := Flick.Elab.ORel.some_left (hfl "val") hx
+  obtain rfl := hor.inv_own (fun _ _ => hok.2.field ho')
+    (fun _ _ => (Value.field_dspine hfa.2 hs₂ ho').notPend)
+  have hrg' := hrg.keep hj.le keepO_refl
+  obtain ⟨g₂, hg₂, hr⟩ := hrg'.get hg
+  exact TRes.last hj (.rt hE₂ (.leaseGet hfa.2 hs₂ ho' hx' hg₂ (hr.live ▸ hl))) (World.le.refl _)
+    (.inl (hfr.plugs hxr.lower)) (hj.st _ hst) keepO_refl hrg'
+
 /-- The position of the stepping thread. -/
 def ThreadAt (τ : Option (Nat × Nat)) (Λ : List Rgn) (t : Tm) : Prop :=
   ∀ p j, τ = some (p, j) → ∃ g, Λ[p]? = some g ∧ g.kids[j]? = some t

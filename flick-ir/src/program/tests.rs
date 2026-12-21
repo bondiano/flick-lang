@@ -14,6 +14,7 @@ mod inline_hints;
 mod quantified_compat;
 #[cfg(feature = "cbor")]
 mod serialization_depth;
+mod wire_sharing;
 
 fn program(x: f64) -> Program {
     let span = Span::new(FileId::new(7), 1, 4);
@@ -213,7 +214,7 @@ fn a_reader_takes_only_its_own_minor_version_before_1_0() {
     assert!(!compatible("0.23.0"));
     assert!(!compatible("0.24.0"));
     assert!(!compatible("0.25.0"));
-    for incompatible in ["0.32.0", "0.34.0"] {
+    for incompatible in ["0.33.0", "0.35.0"] {
         let mut p = program(1.0);
         p.ir_version = incompatible.into();
         let error = Error::Version {

@@ -23,6 +23,7 @@ use wasmtime::Store;
 use wasmtime::component::{Component, HasSelf, Linker};
 
 use flick_backend::host::bindings::flick::command::types as command_types;
+use flick_backend::host::runtime::on_call_stack;
 
 use crate::component::{MemoryLimits, engine, memory_limits, prepare, why};
 
@@ -271,32 +272,34 @@ impl Wasm {
     }
 
     /// Runs `call` on a fresh instance with `source`, which comes back.
-    fn run<R>(
+    fn run<R: Send>(
         &self,
         source: BlockSource,
-        call: impl FnOnce(&Plugin, &mut Store<State>) -> wasmtime::Result<R>,
+        call: impl FnOnce(&Plugin, &mut Store<State>) -> wasmtime::Result<R> + Send,
     ) -> (Result<R, String>, BlockSource) {
-        let state = State {
-            source,
-            limits: memory_limits(MEMORY),
-        };
-        let Ok(engine) = engine() else {
-            return (Err("no engine".into()), state.source);
-        };
-        let mut store = plugin_store(engine, state);
-        let result = self.compiled().and_then(|(component, linker)| {
-            let plugin = prepare_plugin(&mut store)
-                .and_then(|()| Plugin::instantiate(&mut store, component, linker))
-                .map_err(|e| {
-                    format!(
-                        "cannot be instantiated, maybe built for another version of \
-                         `flick:plugin` than {}: {e}",
-                        flick_plugin::VERSION
-                    )
-                })?;
-            call(&plugin, &mut store).map_err(|e| why(&e))
-        });
-        (result, store.into_data().source)
+        on_call_stack(|| {
+            let state = State {
+                source,
+                limits: memory_limits(MEMORY),
+            };
+            let Ok(engine) = engine() else {
+                return (Err("no engine".into()), state.source);
+            };
+            let mut store = plugin_store(engine, state);
+            let result = self.compiled().and_then(|(component, linker)| {
+                let plugin = prepare_plugin(&mut store)
+                    .and_then(|()| Plugin::instantiate(&mut store, component, linker))
+                    .map_err(|e| {
+                        format!(
+                            "cannot be instantiated, maybe built for another version of \
+                             `flick:plugin` than {}: {e}",
+                            flick_plugin::VERSION
+                        )
+                    })?;
+                call(&plugin, &mut store).map_err(|e| why(&e))
+            });
+            (result, store.into_data().source)
+        })
     }
 }
 

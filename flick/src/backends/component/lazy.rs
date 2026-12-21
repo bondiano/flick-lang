@@ -14,8 +14,9 @@ use std::time::Duration;
 use flick_backend::command::Dependency;
 use flick_backend::host::{Budget, WasmBackend};
 use flick_backend::{
-    Backend, BackendPin, BuildRequest, BuildResult, CallTimings, Descriptor, Diagnostic,
-    GenerateCall, Inputs, Limits, OptionValue, Packages, ProjectFile, Severity, TargetSupport,
+    Backend, BackendPin, BuildRequest, BuildResult, CallTimings, CheckCall, Checked, Descriptor,
+    Diagnostic, GenerateCall, Inputs, Limits, OptionValue, Packages, ProjectFile, Severity,
+    TargetSupport,
 };
 use flick_core::project::store;
 use sha2::{Digest, Sha256};
@@ -155,8 +156,13 @@ fn bounded(path: &PathBuf) -> Result<Vec<u8>, String> {
 
 /// Where the answer of the component of digest `sha256` to the `packages`
 /// call of exactly this input is kept.
-fn answer_path(sha256: &str, input: &[u8]) -> Option<PathBuf> {
-    let key = format!("{:x}", Sha256::digest(input));
+fn answer_path(
+    sha256: &str,
+    files: &[ProjectFile],
+    dependencies: &[Dependency],
+    options: &[OptionValue],
+) -> Option<PathBuf> {
+    let key = answer_key(files, dependencies, options)?;
     Some(
         store::store_dir()?
             .join("backends")
@@ -164,6 +170,29 @@ fn answer_path(sha256: &str, input: &[u8]) -> Option<PathBuf> {
             .join("packages")
             .join(key),
     )
+}
+
+/// The SHA-256 of a `packages` input, every part framed by its length: the
+/// file bytes are hashed as they are, never encoded on the way.
+fn answer_key(
+    files: &[ProjectFile],
+    dependencies: &[Dependency],
+    options: &[OptionValue],
+) -> Option<String> {
+    let mut rest = Vec::new();
+    ciborium::into_writer(&(dependencies, options), &mut rest).ok()?;
+    let mut hash = Sha256::new();
+    let mut part = |bytes: &[u8]| {
+        hash.update(u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_le_bytes());
+        hash.update(bytes);
+    };
+    part(&rest);
+    for file in files {
+        part(file.path.as_bytes());
+        part(file.real.as_bytes());
+        part(&file.bytes);
+    }
+    Some(format!("{:x}", hash.finalize()))
 }
 
 impl Backend for Lazy {
@@ -222,6 +251,26 @@ impl Backend for Lazy {
         }
     }
 
+    fn check_and_generate(
+        &self,
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+        replay: bool,
+    ) -> Checked {
+        match self.wasm() {
+            Ok(backend) => backend.check_and_generate(request, inputs, replay),
+            Err(why) => Checked {
+                check: CheckCall {
+                    outcome: Err(Self::refused(why)),
+                    took: Duration::ZERO,
+                    parts: None,
+                },
+                generated: None,
+                generation: Duration::ZERO,
+            },
+        }
+    }
+
     fn package_files(&self) -> Vec<String> {
         if let Some(patterns) = foreign::cached(&self.pin.sha256) {
             return patterns;
@@ -237,10 +286,7 @@ impl Backend for Lazy {
         dependencies: &[Dependency],
         options: &[OptionValue],
     ) -> Packages {
-        let mut input = Vec::new();
-        let path = ciborium::into_writer(&(files, dependencies, options), &mut input)
-            .ok()
-            .and_then(|()| answer_path(&self.pin.sha256, &input));
+        let path = answer_path(&self.pin.sha256, files, dependencies, options);
         let kept = (path.as_ref())
             .and_then(|path| fs::read(path).ok())
             .and_then(|bytes| ciborium::from_reader::<Packages, _>(bytes.as_slice()).ok());
@@ -273,5 +319,30 @@ impl Backend for Lazy {
             let _ = saved::write(&path, &bytes);
         }
         answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use flick_backend::ProjectFile;
+
+    use super::answer_key;
+
+    fn file(path: &str, real: &str, bytes: &[u8]) -> ProjectFile {
+        ProjectFile {
+            path: path.into(),
+            real: real.into(),
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    #[test]
+    fn the_answer_key_frames_each_part() {
+        let key = |files: &[ProjectFile]| answer_key(files, &[], &[]).expect("a key");
+        let one = key(&[file("ab", "/r", b"c")]);
+        assert_eq!(one, key(&[file("ab", "/r", b"c")]));
+        // the same bytes cut in other places are another input
+        assert_ne!(one, key(&[file("a", "/r", b"bc")]));
+        assert_ne!(one, key(&[file("ab", "/rc", b"")]));
     }
 }

@@ -25,6 +25,7 @@ pub mod int64_native_diff;
 pub mod ir_let_types;
 pub mod language_only;
 pub mod leaks;
+pub mod lease_escape;
 pub mod live;
 pub mod live_cases;
 pub mod live_core;

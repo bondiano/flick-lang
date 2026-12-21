@@ -32,6 +32,8 @@ jobs:
               'flick-wasm/src/**',
               'vm/wasm/Cargo.toml',
               'vm/wasm/src/**',
+              'vm/heap/Cargo.toml',
+              'vm/heap/src/**',
               'vm/core/Cargo.toml',
               'vm/core/src/**',
               'vm/stdlib/Cargo.toml',

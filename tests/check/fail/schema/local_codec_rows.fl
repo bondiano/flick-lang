@@ -1,0 +1,21 @@
+module App.LocalCodec exposing (..)
+
+import Codec
+
+service Names =
+  known : String -> Bool
+
+needs_names : Codec {Names} none Json Float -> Unknown ->{Names; SchemaError} Float
+let needs_names c u = Codec.decode c u
+
+// an unannotated value keeps the rows of its pure `Codec.transform` call:
+// its uses decide one row, as for `doubled : PureCodec Json Float`
+both : Unknown ->{Names; SchemaError} Float
+let both u =
+  let doubled = Codec.transform (* 2) (/ 2) Float.json_finite
+  let pure =
+    match Codec.decode_result doubled u with
+    | Ok v -> v
+    | Err _ -> 0
+  pure + needs_names doubled u
+//                   ^^^^^^^ FLICK-T003 expected `Codec {Names} none Json Float`, found `Codec none none Json Float`

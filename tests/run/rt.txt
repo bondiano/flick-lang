@@ -193,6 +193,7 @@ runtime/interrupt_after_close
 runtime/interrupt_in_finalizer
 runtime/interrupt_skips
 runtime/lazy_abort_and_defect
+runtime/lease_cells
 runtime/leases
 runtime/use_leases
 runtime/owners
@@ -265,6 +266,7 @@ stdlib/effect/chunk
 stdlib/effect/clock
 stdlib/effect/clock_random
 stdlib/effect/codec
+stdlib/effect/codec_local_rows
 stdlib/effect/combine
 stdlib/effect/config
 stdlib/effect/console

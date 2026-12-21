@@ -42,6 +42,8 @@ theorem sim_case {root : Roots} (hroot : root.Src) {l : Lbl} {Λ Λ' Λ₂ : Lis
       | scope => exact scope_sim hE ht hst hR hcl₁ hcl₂ hrg
       | open_ hg hl => exact open_sim hE hg hl ht hst hR hcl₁ hcl₂ her hrg
       | op hg hl => exact op_sim hE hg hl ht hst hR hcl₁ hcl₂ her hrg
+      | leaseGet hw hds ho hx hg hl =>
+        exact leaseGet_sim hE hw hds ho hx hg hl ht hst hR hcl₁ hcl₂ hel her hrg
       | finRun hg hl hw hk hfs => exact finRun_sim hE hg hl hw hk hfs ht hst hR hcl₁ hcl₂ hrg hpos
       | close hg hl hw hk hfs => exact close_sim hE hg hl hw hk hfs ht hst hR hcl₁ hcl₂ hrg hpos
       | hdl => exact hdl_sim hE ht hst hR hcl₁ hcl₂ hrg

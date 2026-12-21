@@ -18,7 +18,7 @@ variable {W : World}
 /-- The redexes of steps that touch the regions. -/
 def _root_.Flick.Tm.Reg : Tm → Prop
   | .scope _ | .inside _ _ | .hdl _ _ _ _ => True
-  | .app (.const .open_) _ | .app (.const .op) _ => True
+  | .app (.const .open_) _ | .app (.const .op) _ | .app (.const .leaseGet) _ => True
   | _ => False
 
 /-- An answer by one head step that keeps the stores. -/
@@ -229,6 +229,18 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
     obtain ⟨v', al', rfl, h₁, h₂⟩ := h.inv_handle
     rw [h₂.inv_anil]
     exact HAns.one (.refl _ _) (fun _ => .handleNil (her _ _ .refl).handle_value) (.raise h₁.lower) hst
+  | useLease hv hf =>
+    obtain ⟨f₁, f', rfl, h₁, h₂⟩ := h.inv_app (RHead.useLease (Λ := []) (μ := []) hv hf).not_value
+    obtain ⟨hvf₁, hf'⟩ := hav.vals
+    obtain ⟨k₀, c', v', rfl, hk₀, h₃, h₄, hval⟩ := h₁.inv_appV (fun _ _ => hvf₁.notPend)
+    have hca := app_value_parts (hval hvf₁)
+    obtain ⟨m, rfl, -⟩ := h₃.inv_const (fun _ _ => hca.1.notPend)
+    obtain rfl := etaN_const_app (hval hvf₁)
+    exact HAns.one (RJ.unEta (W := W) (μ := μ₂) (g := .app (.const .useLease) v') hf' hk₀)
+      (fun _ => .useLease hca.2 hf')
+      (.scope (.app (by decide) (h₂.lower.rename _) (.app (by decide) .const
+        (.rcons (by decide) (.var (by decide)) (.rcons (by decide) (h₄.lower.rename _) .rnil))))) hst
+  | leaseGet => simp [Tm.Reg] at hreg
   | scopeRun hf =>
     obtain ⟨c', f', rfl, h₁, h₂⟩ := h.inv_app (RHead.scopeRun (Λ := []) (μ := []) hf).not_value
     obtain ⟨hvc, hf'⟩ := hav.vals

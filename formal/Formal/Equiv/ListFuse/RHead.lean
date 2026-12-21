@@ -6,6 +6,17 @@ section PureJoin
 
 open Flick.Elab
 
+/-- A term joined to a value on a spine of fields is one. -/
+theorem JoinTm.dspine {v a : Tm} : ∀ {b}, Value a → a.DSpine → JoinTm v a b → b.DSpine := by
+  induction a with
+  | rnil => intro b ha _ h; cases h with | rnil => trivial | pair _ _ hna _ _ => exact (hna ha).elim
+  | rcons l e r _ ihr =>
+    intro b ha hs h
+    cases h with
+    | rcons _ h₂ => have := ihr (by cases ha; assumption) hs h₂; exact this
+    | pair _ _ hna _ _ => exact (hna ha).elim
+  | _ => intro _ _ hs; simp [Tm.DSpine] at hs
+
 theorem rhead_join {v : Tm} (hv : Value v)
     {root : Roots} {Λ₁ Λ₂ : List Rgn} {μ₁ μ₂ : List Tm} {r₁ r₁' r₂ : Tm}
     {Λ₁' : List Rgn} {μ₁' : List Tm}
@@ -178,6 +189,42 @@ theorem rhead_join {v : Tm} (hv : Value v)
       | const =>
         exact ⟨Λ₂, μ₂, _, .scopeRun (hjf.val hf₁), hΛ, hμ,
           .scope (.app (hjf.rename (· + 1)) .var)⟩
+      | pair _ _ hna _ _ => exact (hna .const).elim
+  | useLease hv₁ hf₁ =>
+    cases hjr with
+    | pair _ _ hna hpa _ => exact (not_pair hna hpa).elim
+    | app hj1 hjf =>
+      cases hj1 with
+      | app hjc hjv =>
+        cases hjc with
+        | const =>
+          exact ⟨Λ₂, μ₂, _, .useLease (hjv.val hv₁) (hjf.val hf₁), hΛ, hμ,
+            .scope (.app (hjf.rename (· + 1)) (.app .const (.rcons .var
+              (.rcons (hjv.rename (· + 1)) .rnil))))⟩
+        | pair _ _ hna _ _ => exact (hna .const).elim
+      | pair _ _ hna _ _ => exact (hna (.constApp rfl hv₁)).elim
+  | leaseGet hw₁ hs₁ ho₁ hx₁ hp₁ hl₁ =>
+    cases hjr with
+    | pair _ _ hna hpa _ => exact (not_pair hna hpa).elim
+    | app hjc hjl =>
+      cases hjc with
+      | const =>
+        cases hjl with
+        | app hjc' hjw =>
+          cases hjc' with
+          | const =>
+            rcases JoinTm.field hw₁ hjw "own" with ⟨hn, -⟩ | ⟨o₁, o₂, ho₁', ho₂, hjo⟩
+            · rw [ho₁] at hn; cases hn
+            rw [ho₁] at ho₁'; cases ho₁'
+            obtain rfl := hjo.own_right_of_val
+            rcases JoinTm.field hw₁ hjw "val" with ⟨hn, -⟩ | ⟨x₁, x₂, hx₁', hx₂, hjx⟩
+            · rw [hx₁] at hn; cases hn
+            rw [hx₁] at hx₁'; cases hx₁'
+            obtain ⟨g₂, hp₂, hg⟩ := all2_getElem? hΛ _ _ hp₁
+            exact ⟨Λ₂, μ₂, x₂, .leaseGet (hjw.val hw₁) (JoinTm.dspine hw₁ hs₁ hjw) ho₂ hx₂ hp₂ (hg.live ▸ hl₁),
+              hΛ, hμ, hjx⟩
+          | pair _ _ hna _ _ => exact (hna .const).elim
+        | pair _ _ hna _ _ => exact (hna (.constApp rfl hw₁)).elim
       | pair _ _ hna _ _ => exact (hna .const).elim
   | scope =>
     cases hjr with

@@ -100,6 +100,11 @@ inductive Ty
   typed by a term that names no local. It reaches what `τ` reaches. -/
   | funcRef (t : Ty)
 
+/-- The name of the core type `Lease ϱ τ` (`Ty.lease`), a value `τ` lent for the region `ϱ`. No
+constructor of a signature builds it (`Sig.lease_free`), so no pattern matches it: it is opaque
+(`Ty.Opaque`), and `leaseGet` is the only way to its value. -/
+abbrev Ty.leaseName : Name := "Lease"
+
 /-- A stage term. In the stage position of an arrow anything else is no stage: it reads as
 `pure` (`Ty.asStage`) and a substitution leaves it as it is, so that what an arrow's stage
 stands for commutes with every substitution although kinds are not checked. -/

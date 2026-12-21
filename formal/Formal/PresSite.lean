@@ -105,7 +105,7 @@ private theorem Typ.runtimeStage {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
     intro Λ μ Λ' μ' e' t hΓ hJ hh; cases hΓ; cases hJ
     have h := Typ.app hf hx hψ hT
     cases hh with
-    | refSet => exact const_app2_rt h fun _ => ⟨_, _, _, _, _, _, rfl, _, _, rfl⟩
+    | refSet | useLease => exact const_app2_rt h fun _ => ⟨_, _, _, _, _, _, rfl, _, _, rfl⟩
     | op => exact const_app_rt h fun ι => op_rt ι
     | _ => exact const_app_rt h fun _ => ⟨_, _, _, _, _, rfl⟩
   | hwith _ _ _ _ _ _ _ _ hφ _ _ =>
@@ -269,7 +269,7 @@ theorem root_field {root Ψ Θ Ef o w f c v t φ} (hroot : RootTy S root) (hr₀
   obtain ⟨hwv, hwt⟩ := hroot.svc _ _ hr₀
   have hne : S.impl Ef ≠ .errors .cnil := fun he => by
     rw [he] at hwt
-    obtain ⟨_, _, _, _, _, _, _, hN, _⟩ := canonical_errors hwv hwt
+    obtain ⟨_, _, _, hN, _⟩ := canonical_errors hwv hwt
     exact hN.elim
   have hc : c = .tail := Classical.byContradiction fun hc => hne (S.op_impl _ _ _ _ _ hop hc)
   subst hc

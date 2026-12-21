@@ -1,5 +1,6 @@
 import Formal.StepFrame
 import Formal.FunctionTyping
+import Formal.LeaseCanon
 
 /-!
 # Progress (core.md §4)
@@ -60,7 +61,7 @@ theorem app_progress {Ψ Θ Λ μ root f e a ψ t C φ} (hμ : μ.length = Ψ.le
   have blocked : Blocks Λ (.app f e) → Value (.app f e) ∨ NV S root Λ μ (.app f e) φ.svc :=
     fun h => .inr (.blocked ⟨[], _, OkE.nil, rfl, h⟩)
   rcases canonical_arrow hvf hf with ⟨b, rfl⟩ | ⟨g, rfl⟩ | ⟨K, hK⟩ | ⟨c, rfl⟩ |
-      ⟨c, w, rfl, hc, hw⟩ | ⟨p, ℓ, rfl⟩
+      ⟨c, w, rfl, hc, hl, hw⟩ | ⟨p, ℓ, rfl⟩
   · exact step (Step.ofP (.beta hve))
   · exact step (Step.ofP (.fix hve))
   · exact .inl (.ctorApp hvf hK hve)
@@ -86,7 +87,14 @@ theorem app_progress {Ψ Θ Λ μ root f e a ψ t C φ} (hμ : μ.length = Ψ.le
       by_cases hv : c.IsCell
       · exact step (Step.ofR (.refGetCell hc hv))
       · exact step (Step.ofR (.refGet hc hv))
-    | refSet => exact .inl (.constApp rfl hve)
+    | refSet | leaseOf | useLease => exact .inl (.constApp rfl hve)
+    | leaseGet =>
+      obtain ⟨_, _, hT'⟩ := hf.const_arrow (by intro E o cl h; cases h)
+      obtain ⟨hdom, -⟩ := LeLive.arrow_inv hT'
+      obtain ⟨w, p, x, rfl, hw, hs, ho, hx⟩ := canonical_lease hve he hdom.lease_hd
+      rcases live_or_dead Λ p with ⟨g, hg, hl⟩ | hd
+      · exact step (Step.ofR (.leaseGet hw hs ho hx hg hl))
+      · exact blocked (.inr ⟨p, hd, .inr (.inr (.inr (.inr (.inr (.inr ⟨w, rfl, ho⟩)))))⟩)
     | addFin => exact .inl (.constApp rfl hve)
     | spawn => exact .inl (.constApp rfl hve)
     | intEq => exact .inl (.constApp rfl hve)
@@ -135,6 +143,8 @@ theorem app_progress {Ψ Θ Λ μ root f e a ψ t C φ} (hμ : μ.length = Ψ.le
       obtain ⟨m, rfl⟩ := canonical_int hw (LeLive.typ_base hdom hw')
       obtain ⟨n, rfl⟩ := canonical_int hve (LeLive.typ_base hdom' he)
       exact step (Step.ofP .intEq)
+    | useLease => exact step (Step.ofR (.useLease hw hve))
+    | leaseOf => exact absurd rfl hl
     | _ => simp [Const.arity] at hc
   · exact step (Step.resumeDie (E := []) OkE.nil hve (by rintro ⟨A, E', _, _, _, _, _, h, _⟩; simp at h))
 

@@ -115,6 +115,16 @@ theorem RHead.caught {Λ : List Rgn} {μ : List Tm} {r Λ' μ' r'} {n : Nat} {H 
   | await => exact keep h (.refl _)
   | scopeRun hv =>
     exact keep (Tm.Caught.noIns fun h' => vn hv ha.2.1 (Tm.has_scopeRun' h')) (.refl _)
+  | useLease hv hf =>
+    refine keep (Tm.Caught.noIns fun h' => ?_) (.refl _)
+    have h'' := Tm.has_useLease h'
+    simp only [Tm.Has] at h''
+    rcases h'' with (h'' | h'') | h''
+    · exact h''
+    · exact vn hv ha.1.2.1 h''
+    · exact vn hf ha.2.1 h''
+  | leaseGet hw _ _ hx _ _ =>
+    exact keep (Tm.Caught.noIns fun h' => vn hw ha.2.1.2.1 (field_has hx h')) (.refl _)
   | tryRaise => exact keep h (.refl _)
   | handleYes _ hm =>
     exact keep (Tm.Caught.noIns fun hi => (subst_match_has hm hi).elim (fun h' => ha.2 (.inl h')) ha.1)

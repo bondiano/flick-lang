@@ -128,6 +128,15 @@ theorem RHead.asc {Λ μ r Λ' μ' r'} {n : Nat} {e : Tm} (hh : RHead Λ μ r Λ
   | await => exact noins hr
   | scopeRun hv =>
     exact noins fun h => vn hv hr.2.1 (Tm.has_scopeRun' h)
+  | useLease hv hf =>
+    refine noins fun h => ?_
+    have h' := Tm.has_useLease h
+    simp only [Tm.Has] at h'
+    rcases h' with (h' | h') | h'
+    · exact h'
+    · exact vn hv hr.1.2.1 h'
+    · exact vn hf hr.2.1 h'
+  | leaseGet hw _ _ hx _ _ => exact noins fun h => vn hw hr.2.1.2.1 (field_has hx h)
   | tryRaise hv => exact noins fun h => h.elim (vn hv hr.1) hr.2
   | hctlRaise hE hk hv =>
     subst hk

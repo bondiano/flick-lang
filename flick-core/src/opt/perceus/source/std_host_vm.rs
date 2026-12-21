@@ -11,6 +11,7 @@ use flick_ir::{Foreign, ForeignMode};
 
 use super::expr_builder::{ExprBuilder, arm};
 use super::lazy_scope::has_standard_shape;
+use super::std_host_vm_graphics::{graphics_foreign, graphics_intrinsic_by_name};
 use super::std_schema_rt::rt;
 use super::{Code, Env, Expr, ExprKind, Local, Lower, LowerError, Pat, Span};
 
@@ -121,82 +122,6 @@ impl Lower<'_> {
     }
 }
 
-/// Graphics finalizers return Unit directly. Other graphics operations
-/// can raise `GraphicsError`.
-fn graphics_foreign(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -> Option<Expr> {
-    Some(match (from, bind, stages) {
-        ("flick:vm/Graphics", "ready", 1) => fallible_1(b, "HostService.GraphicsReady"),
-        ("flick:vm/Graphics", "open", 1) => fallible_1(b, "HostService.GraphicsOpen"),
-        ("flick:vm/Graphics", "close", 1) => b.lam(
-            &["h"],
-            b.app(rt(b, "HostService.GraphicsClose"), b.loc("h")),
-        ),
-        ("flick:vm/Graphics", "info", 1) => fallible_1(b, "HostService.GraphicsInfo"),
-        ("flick:vm/Graphics", "queue", 1) => fallible_1(b, "HostService.GraphicsQueue"),
-        ("flick:vm/Graphics", "clear", 2) => fallible_2(b, "HostService.GraphicsClear"),
-        ("flick:vm/Graphics", "buffer_create", 2) => {
-            fallible_2(b, "HostService.GraphicsBufferCreate")
-        }
-        ("flick:vm/Graphics", "buffer_destroy", 1) => {
-            finalizer_1(b, "HostService.GraphicsBufferDestroy")
-        }
-        ("flick:vm/Graphics", "buffer_write", 4) => {
-            fallible_4(b, "HostService.GraphicsBufferWrite")
-        }
-        ("flick:vm/Graphics", "buffer_copy", 4) => fallible_4(b, "HostService.GraphicsBufferCopy"),
-        ("flick:vm/Graphics", "buffer_read", 3) => fallible_3(b, "HostService.GraphicsBufferRead"),
-        ("flick:vm/Graphics", "texture_create", 2) => {
-            fallible_2(b, "HostService.GraphicsTextureCreate")
-        }
-        ("flick:vm/Graphics", "texture_destroy", 1) => {
-            finalizer_1(b, "HostService.GraphicsTextureDestroy")
-        }
-        ("flick:vm/Graphics", "texture_write", 4) => {
-            fallible_4(b, "HostService.GraphicsTextureWrite")
-        }
-        ("flick:vm/Graphics", "texture_read", 3) => {
-            fallible_3(b, "HostService.GraphicsTextureRead")
-        }
-        ("flick:vm/Graphics", "copy_buffer_to_texture", 4) => {
-            fallible_4(b, "HostService.GraphicsBufferToTexture")
-        }
-        ("flick:vm/Graphics", "copy_texture_to_buffer", 4) => {
-            fallible_4(b, "HostService.GraphicsTextureToBuffer")
-        }
-        ("flick:vm/Graphics", "texture_view_create", 3) => {
-            fallible_3(b, "HostService.GraphicsTextureViewCreate")
-        }
-        ("flick:vm/Graphics", "texture_view_destroy", 1) => {
-            finalizer_1(b, "HostService.GraphicsTextureViewDestroy")
-        }
-        ("flick:vm/Graphics", "sampler_create", 2) => {
-            fallible_2(b, "HostService.GraphicsSamplerCreate")
-        }
-        ("flick:vm/Graphics", "sampler_destroy", 1) => {
-            finalizer_1(b, "HostService.GraphicsSamplerDestroy")
-        }
-        ("flick:vm/Graphics", "readback_poll", 1) => {
-            fallible_1(b, "HostService.GraphicsReadbackPoll")
-        }
-        ("flick:vm/Graphics", "readback_cancel", 1) => {
-            finalizer_1(b, "HostService.GraphicsReadbackCancel")
-        }
-        ("flick:vm/Window", "ready", 1) => fallible_1(b, "HostService.WindowReady"),
-        ("flick:vm/Window", "open", 2) => fallible_2(b, "HostService.WindowOpen"),
-        ("flick:vm/Window", "close", 1) => {
-            b.lam(&["h"], b.app(rt(b, "HostService.WindowClose"), b.loc("h")))
-        }
-        ("flick:vm/Window", "acquire", 1) => fallible_1(b, "HostService.WindowAcquire"),
-        ("flick:vm/Window", "finish", 2) => fallible_2(b, "HostService.WindowFinish"),
-        ("flick:vm/Window", "abandon", 1) => b.lam(
-            &["h"],
-            b.app(rt(b, "HostService.WindowAbandon"), b.loc("h")),
-        ),
-        ("flick:vm/Input", "poll", 1) => fallible_1(b, "HostService.InputPoll"),
-        _ => return None,
-    })
-}
-
 /// The bindings of `Vm.Sqlite` (`packages/vm-host`): the connection's
 /// open, close and statements.
 fn sqlite_foreign(b: &ExprBuilder, bind: &str, mode: ForeignMode, stages: usize) -> Option<Expr> {
@@ -215,25 +140,25 @@ fn unwrap_result(b: &ExprBuilder, call: Expr) -> Expr {
     b.app(rt(b, "Prelude.FromResult"), call)
 }
 
-fn fallible_1(b: &ExprBuilder, op: &str) -> Expr {
+pub(super) fn fallible_1(b: &ExprBuilder, op: &str) -> Expr {
     b.lam(&["a"], unwrap_result(b, b.app(rt(b, op), b.loc("a"))))
 }
 
-fn fallible_2(b: &ExprBuilder, op: &str) -> Expr {
+pub(super) fn fallible_2(b: &ExprBuilder, op: &str) -> Expr {
     b.lam(
         &["a", "c"],
         unwrap_result(b, b.app2(rt(b, op), b.loc("a"), b.loc("c"))),
     )
 }
 
-fn fallible_3(b: &ExprBuilder, op: &str) -> Expr {
+pub(super) fn fallible_3(b: &ExprBuilder, op: &str) -> Expr {
     b.lam(
         &["a", "c", "d"],
         unwrap_result(b, b.app3(rt(b, op), b.loc("a"), b.loc("c"), b.loc("d"))),
     )
 }
 
-fn fallible_4(b: &ExprBuilder, op: &str) -> Expr {
+pub(super) fn fallible_4(b: &ExprBuilder, op: &str) -> Expr {
     b.lam(
         &["a", "c", "d", "e"],
         unwrap_result(
@@ -243,7 +168,7 @@ fn fallible_4(b: &ExprBuilder, op: &str) -> Expr {
     )
 }
 
-fn finalizer_1(b: &ExprBuilder, op: &str) -> Expr {
+pub(super) fn finalizer_1(b: &ExprBuilder, op: &str) -> Expr {
     b.lam(&["h"], b.app(rt(b, op), b.loc("h")))
 }
 
@@ -349,43 +274,6 @@ fn fs_layer_template(b: &ExprBuilder) -> Expr {
         ),
     ]));
     b.lam(&["tag"], b.app2(rt(b, "Layer.Succeed"), b.loc("tag"), ops))
-}
-
-fn graphics_intrinsic_by_name(name: &str) -> Option<HostServiceIntrinsic> {
-    use HostServiceIntrinsic as H;
-    Some(match name {
-        "GraphicsReady" => H::GraphicsReady,
-        "GraphicsOpen" => H::GraphicsOpen,
-        "GraphicsClose" => H::GraphicsClose,
-        "GraphicsInfo" => H::GraphicsInfo,
-        "GraphicsQueue" => H::GraphicsQueue,
-        "GraphicsClear" => H::GraphicsClear,
-        "GraphicsBufferCreate" => H::GraphicsBufferCreate,
-        "GraphicsBufferDestroy" => H::GraphicsBufferDestroy,
-        "GraphicsBufferWrite" => H::GraphicsBufferWrite,
-        "GraphicsBufferCopy" => H::GraphicsBufferCopy,
-        "GraphicsBufferRead" => H::GraphicsBufferRead,
-        "GraphicsTextureCreate" => H::GraphicsTextureCreate,
-        "GraphicsTextureDestroy" => H::GraphicsTextureDestroy,
-        "GraphicsTextureWrite" => H::GraphicsTextureWrite,
-        "GraphicsTextureRead" => H::GraphicsTextureRead,
-        "GraphicsBufferToTexture" => H::GraphicsBufferToTexture,
-        "GraphicsTextureToBuffer" => H::GraphicsTextureToBuffer,
-        "GraphicsTextureViewCreate" => H::GraphicsTextureViewCreate,
-        "GraphicsTextureViewDestroy" => H::GraphicsTextureViewDestroy,
-        "GraphicsSamplerCreate" => H::GraphicsSamplerCreate,
-        "GraphicsSamplerDestroy" => H::GraphicsSamplerDestroy,
-        "GraphicsReadbackPoll" => H::GraphicsReadbackPoll,
-        "GraphicsReadbackCancel" => H::GraphicsReadbackCancel,
-        "WindowOpen" => H::WindowOpen,
-        "WindowReady" => H::WindowReady,
-        "WindowClose" => H::WindowClose,
-        "WindowAcquire" => H::WindowAcquire,
-        "WindowFinish" => H::WindowFinish,
-        "WindowAbandon" => H::WindowAbandon,
-        "InputPoll" => H::InputPoll,
-        _ => return None,
-    })
 }
 
 pub(super) fn host_service_intrinsic_by_name(name: &str) -> Option<HostServiceIntrinsic> {

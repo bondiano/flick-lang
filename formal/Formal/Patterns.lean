@@ -22,57 +22,6 @@ theorem Ty.tcon_inj {T : Name} {us us' : List Ty} (hl : us.length = us'.length)
     (h : Ty.tcon T us = Ty.tcon T us') : us = us' :=
   (Ty.foldl_tapp_inj hl h).2
 
-theorem Ty.tcon_not_eff (T : Name) (us : List Ty) : ∀ r e t C, Ty.tcon T us ≠ .eff r e t C := by
-  intro r e t C h
-  have := Ty.tcon_kind T us; rw [h] at this; cases this
-
-/-- Subtyping keeps the final type of data, up to widening its hidden row. -/
-theorem LeLive.res_tcon {a b : Ty} {T : Name} {us : List Ty}
-    (h : LeLive S a b) (ha : a.res = Ty.tcon T us) :
-    ∃ us', b.res = Ty.tcon T us' ∧ S.Vary T us us' := by
-  induction h with
-  | refl => exact ⟨us, ha, .refl⟩
-  | equiv he =>
-    obtain ⟨vs, hb, hv⟩ := he.res_tcon ha
-    exact ⟨vs, hb, .of_equiv hv⟩
-  | arrow _ _ _ _ _ ih => exact ih ha
-  | eff => exact absurd ha.symm (Ty.tcon_not_eff _ _ _ _ _ _)
-  | rcons => exact absurd ha Ty.rcons_ne_tcon
-  | hide hi hl heq hsub ha' hb' =>
-    subst ha'; subst hb'
-    rw [Ty.tcon_res] at ha ⊢
-    obtain ⟨rfl, rfl⟩ := Ty.tcon_eq ha
-    exact ⟨_, rfl, .of_hide hi hl heq hsub⟩
-  | data hl hr hp hn hi ha' hb' =>
-    subst ha'; subst hb'
-    rw [Ty.tcon_res] at ha ⊢
-    obtain ⟨rfl, rfl⟩ := Ty.tcon_eq ha
-    exact ⟨_, rfl, hl, hr, hp, hn, hi⟩
-  | dict => exact absurd ha Ty.dict_ne_tcon
-
-theorem LeLive.res_tcon' {a b : Ty} {T : Name} {us : List Ty}
-    (h : LeLive S a b) (hb : b.res = Ty.tcon T us) :
-    ∃ us₀, a.res = Ty.tcon T us₀ ∧ S.Vary T us₀ us := by
-  induction h with
-  | refl => exact ⟨us, hb, .refl⟩
-  | equiv he =>
-    obtain ⟨vs, ha, hv⟩ := he.symm.res_tcon hb
-    exact ⟨vs, ha, .of_equiv hv.symm⟩
-  | arrow _ _ _ _ _ ih => exact ih hb
-  | eff => exact absurd hb.symm (Ty.tcon_not_eff _ _ _ _ _ _)
-  | rcons => exact absurd hb Ty.rcons_ne_tcon
-  | hide hi hl heq hsub ha' hb' =>
-    subst ha'; subst hb'
-    rw [Ty.tcon_res] at hb ⊢
-    obtain ⟨rfl, rfl⟩ := Ty.tcon_eq hb
-    exact ⟨_, rfl, .of_hide hi hl heq hsub⟩
-  | data hl hr hp hn hi ha' hb' =>
-    subst ha'; subst hb'
-    rw [Ty.tcon_res] at hb ⊢
-    obtain ⟨rfl, rfl⟩ := Ty.tcon_eq hb
-    exact ⟨_, rfl, hl, hr, hp, hn, hi⟩
-  | dict => exact absurd hb Ty.dict_ne_tcon
-
 /-- The final type of a value's spine is the pattern's, or narrower at the hidden row. -/
 def ResBelow (S : Sig) (t' t : Ty) : Prop :=
   t'.res = t.res ∨ ∃ T ws ws', t.res = Ty.tcon T ws' ∧ t'.res = Ty.tcon T ws ∧ S.Vary T ws ws'
@@ -188,9 +137,10 @@ theorem PatTy.err_match {Ψ Θ Γ p T Δ v δ ε} (hp : PatTy S false p (.adt T)
       (∃ Z, LeLive S Z t' ∧ SpW S Z (.adt T)) ∧ Inst S Ψ Θ Γ δ Δ)
     (hvv : Value v) (hv : Typ S Ψ Θ Γ v (.ex (.errors ε) .pure)) (hm : matchP p v = some δ) :
     Inst S Ψ Θ Γ δ Δ ∧ Typ S Ψ Θ Γ v (.ex (.adt T) .pure) := by
-  obtain ⟨K, k, ts, T, U, hK, hS, _, hU, hv', _⟩ := canonical_errors hvv hv
+  obtain ⟨T, U, hh, _, hU, hv', _⟩ := canonical_errors hvv hv
   obtain ⟨K', k', ts', T', us, hS', hk', hr, hm'⟩ := hp.spine rfl
-  rw [hm' v δ hm] at hK; cases hK
+  obtain ⟨K, k, ts, hK, hS⟩ := hh.resolve_right (by rw [hm' v δ hm]; simp)
+  obtain rfl : K = K' := by rw [hm' v δ hm] at hK; injection hK with h; exact h.symm
   rw [hS] at hS'; cases hS'
   have hU7 : U.kind ≠ 7 ∧ U.kind ≠ 17 := by rw [Ty.kind_of_hd hU]; decide
   obtain ⟨_, _, ws, hr', hw⟩ := hv'.spine_res hvv (hm' v δ hm) hS rfl hU7 (Ty.not_all_of_hd hU)

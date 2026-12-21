@@ -51,8 +51,13 @@ impl Viewport {
             retry: false,
             displayed: None,
         };
-        view.resize(view.window.inner_size());
-        view.configure()?;
+        let size = view.window.inner_size();
+        view.resize(size);
+        if size.width > 0 && size.height > 0 {
+            view.configure()?;
+        } else if let Some(config) = view.surface.get_default_config(&view.gpu.adapter, 1, 1) {
+            view.state.lock().surface_format = Some(config.format);
+        }
         Ok(view)
     }
 
@@ -83,6 +88,7 @@ impl Viewport {
             .ok_or_else(|| Failure::new("Unsupported", "adapter cannot present to this window"))?;
         self.gpu
             .checked(|| self.surface.configure(&self.gpu.device, &config))?;
+        self.state.lock().surface_format = Some(config.format);
         self.configured = true;
         Ok(())
     }

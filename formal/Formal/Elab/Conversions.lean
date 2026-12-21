@@ -48,7 +48,7 @@ theorem typ_returnResult {S : Sig} (h : LzSig S) {Ψ Θ Γ φ e k f src dst a b}
     (.acons (pat_one h.ctorOk h.resOk rfl (by simp [Ty.substT, instT])) hk
       (.acons (pat_one h.ctorErr h.resErr rfl (by simp [Ty.substT, instT]))
         (h.typ_err herr) .anil))
-    (.inl (exh_ctors hall _))
+    (.inl (exh_ctors (S.lease_free _ _ _ _ h.ctorOk) hall _))
 
 /-- Only the success arm enters the continuation. -/
 theorem returnResult_ok {v : Tm} (hv : Value v) (k : Tm) (f : Option Tm) :

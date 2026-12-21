@@ -9,6 +9,7 @@ use flick_backend::{
     NamedRange, Profile, ValueAbi, VersionRange, sha256, validate_request,
 };
 use flick_core::build::Extras;
+use flick_core::diagnostics::codes;
 use flick_core::project;
 use flick_core::source::SourceMap;
 
@@ -36,7 +37,7 @@ fn go_descriptor() -> Descriptor {
             version: "0.4.0".into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.33.0", "0.34.0"),
+        ir: range("0.34.0", "0.35.0"),
         language: range("0.4.0", "0.5.0"),
         runtime_abis: vec![NamedRange {
             name: "flickrt".into(),
@@ -135,6 +136,10 @@ fn write_go_request_fixture(root: &Path) -> &'static str {
 
 fn prepare_go_fixture(root: &Path) -> Prepared {
     let toml_text = write_go_request_fixture(root);
+    prepare_go_project(root, toml_text)
+}
+
+fn prepare_go_project(root: &Path, toml_text: &str) -> Prepared {
     let host = FsHost::new();
     let mut sources = SourceMap::default();
     let config_file = sources.add(root.join("flick.toml").display().to_string(), toml_text);
@@ -265,4 +270,67 @@ fn optional_go_templates_retry_the_valid_request_at_the_protocol_limit() {
     assert_eq!(attempts, 2);
     assert!(!prepared.bytes.contains_key(&id));
     let _ = fs::remove_dir_all(&root);
+}
+
+/// Prepares `main` as the one module of a Go app, for a backend that
+/// advertises no storage capability.
+fn prepare_go_main(name: &str, main: &str) -> Prepared {
+    let root = temp_dir(name);
+    fs::create_dir_all(root.join("src/App")).expect("src dir");
+    let toml_text = "schema-version = 1\n\
+         [tools]\n\
+         \"flick/go\" = [\"go\"]\n\
+         [project]\n\
+         kind = \"app\"\n\
+         entry = \"App.Main\"\n\
+         [build]\n\
+         target = \"go\"\n\
+         [dependencies]\n\
+         std = \"0.4.0\"\n";
+    fs::write(root.join("flick.toml"), toml_text).expect("toml");
+    fs::write(root.join("src/App/Main.fl"), main).expect("main");
+    prepare_go_project(&root, toml_text)
+}
+
+fn storage_local_sites(prepared: &Prepared) -> usize {
+    let required = (prepared.request.target.required_capabilities.iter())
+        .filter(|cap| cap.name == "storage.local")
+        .count();
+    let refused = (prepared.diagnostics.iter())
+        .filter(|d| d.code == codes::P013 && d.message.contains("`storage.local`"))
+        .count();
+    assert_eq!(required, refused, "{:?}", prepared.diagnostics);
+    required
+}
+
+#[test]
+fn a_builtin_function_the_program_never_calls_demands_no_storage() {
+    // `OrderedMap` imports `Codec`, whose `transform_sync` needs `storage.local`
+    let ordered = prepare_go_main(
+        "ordered_map",
+        "module App.Main exposing (main)\n\
+         import OrderedMap\n\
+         main : Unit -> Unit\n\
+         let main () =\n\
+         \x20\x20let _ = OrderedMap.size (OrderedMap.insert 1 \"one\" OrderedMap.empty)\n\
+         \x20\x20()\n",
+    );
+    assert!(ordered.diagnostics.is_empty(), "{:?}", ordered.diagnostics);
+    assert_eq!(storage_local_sites(&ordered), 0);
+    // a decoder that may fail, needing no service, runs `Codec.transform_sync`
+    let transform = prepare_go_main(
+        "transform_sync",
+        "module App.Main exposing (main)\n\
+         import Codec\n\
+         checked : Int ->{; SchemaError} Int\n\
+         let checked n =\n\
+         \x20\x20if n < 0 then Fail.fail (SchemaError [{ path = \"\"; message = \"negative\" }]) else n\n\
+         positive : Unit -> PureCodec Json Int\n\
+         let positive () = Codec.transform checked identity Int.json\n\
+         main : Unit -> Unit\n\
+         let main () =\n\
+         \x20\x20let _ = positive ()\n\
+         \x20\x20()\n",
+    );
+    assert_eq!(storage_local_sites(&transform), 1);
 }
