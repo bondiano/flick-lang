@@ -210,7 +210,7 @@ mod tests {
             free(&value).into_iter().collect::<Vec<_>>(),
             ["body", "captured", "error", "returned"]
         );
-        let ExprKind::Handle(mut handler) = value.kind else {
+        let ExprKind::Handle(mut handler) = value.into_kind() else {
             unreachable!()
         };
         handler.errors.pop();

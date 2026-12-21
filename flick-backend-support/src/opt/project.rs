@@ -70,20 +70,21 @@ struct Projections<'a> {
 
 /// The locals `e` binds with `let` to a projection, with its labels.
 fn bound(e: &Expr, out: &mut HashMap<String, Vec<String>>) {
-    if let ExprKind::Block(stmts, _) = &e.kind {
-        for stmt in stmts {
-            if let Stmt::Let {
-                pat: Pat::Bind(name),
-                value,
-                ..
-            } = stmt
-                && let Some(labels) = lambda_path(value)
-            {
-                out.insert(name.clone(), labels);
+    e.walk_preorder(&mut |node| {
+        if let ExprKind::Block(stmts, _) = &node.kind {
+            for stmt in stmts {
+                if let Stmt::Let {
+                    pat: Pat::Bind(name),
+                    value,
+                    ..
+                } = stmt
+                    && let Some(labels) = lambda_path(value)
+                {
+                    out.insert(name.clone(), labels);
+                }
             }
         }
-    }
-    e.each_child(&mut |c| bound(c, out));
+    });
 }
 
 impl Projections<'_> {
@@ -99,9 +100,22 @@ impl Projections<'_> {
     }
 
     fn rewrite(&self, e: &mut Expr, fresh: &mut usize) -> bool {
+        if !e.any_node(&mut |n| {
+            matches!(
+                n.kind,
+                ExprKind::App {
+                    stage: Stage::Pure,
+                    ..
+                }
+            )
+        }) {
+            return false;
+        }
         let mut changed = false;
-        e.each_child_mut(&mut |c| changed |= self.rewrite(c, fresh));
-        changed | self.applied(e) | self.mapped(e, fresh)
+        e.walk_postorder_mut(&mut |node| {
+            changed |= self.applied(node) | self.mapped(node, fresh);
+        });
+        changed
     }
 
     /// `get a` of a local projection `get`: the reads of `a`. Reading the

@@ -250,7 +250,7 @@ fn foreign_callee(
         body,
         ..
     } = generic;
-    let ExprKind::Lambda { params, body } = body.kind else {
+    let ExprKind::Lambda { params, body } = body.into_kind() else {
         return None;
     };
     if !params
@@ -472,14 +472,17 @@ fn item_refs<'a>(item: &'a Item, module: &str, out: &mut HashMap<&'a str, usize>
 }
 
 fn count_refs<'a>(e: &'a Expr, module: &str, out: &mut HashMap<&'a str, usize>) {
-    if let ExprKind::Global {
-        module: m, name, ..
-    } = &e.kind
-        && m == module
-    {
-        *out.entry(name.as_str()).or_default() += 1;
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Global {
+            module: m, name, ..
+        } = &cur.kind
+            && m == module
+        {
+            *out.entry(name.as_str()).or_default() += 1;
+        }
+        cur.each_child(&mut |c| stack.push(c));
     }
-    e.each_child(&mut |c| count_refs(c, module, out));
 }
 
 fn module_call_edges<'a>(module_name: &str, items: &'a [Item]) -> HashMap<&'a str, Vec<&'a str>> {
@@ -495,15 +498,20 @@ fn module_call_edges<'a>(module_name: &str, items: &'a [Item]) -> HashMap<&'a st
 }
 
 fn collect_own_callees<'a>(e: &'a Expr, module: &str, out: &mut Vec<&'a str>) {
-    if let ExprKind::Global {
-        module: m, name, ..
-    } = &e.kind
-        && m == module
-        && !out.contains(&name.as_str())
-    {
-        out.push(name.as_str());
+    let mut stack = vec![e];
+    let mut children = Vec::new();
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Global {
+            module: m, name, ..
+        } = &cur.kind
+            && m == module
+            && !out.contains(&name.as_str())
+        {
+            out.push(name.as_str());
+        }
+        cur.each_child(&mut |c| children.push(c));
+        stack.extend(children.drain(..).rev());
     }
-    e.each_child(&mut |c| collect_own_callees(c, module, out));
 }
 
 fn reaches_self(start: &str, edges: &HashMap<&str, Vec<&str>>) -> bool {
@@ -523,19 +531,25 @@ fn reaches_self(start: &str, edges: &HashMap<&str, Vec<&str>>) -> bool {
 }
 
 fn dicts_cross_module_safe(e: &Expr, owner_module: &str) -> bool {
-    let mut ok = true;
-    let mut check_dict = |d: &Dict| {
-        d.each_global(&mut |is_instance, m, _| {
-            if !is_instance && m == owner_module {
-                ok = false;
-            }
-        });
-    };
-    match &e.kind {
-        ExprKind::Method { dict, .. } => check_dict(dict),
-        ExprKind::Dicts(_, dicts) => dicts.iter().for_each(&mut check_dict),
-        _ => {}
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        let mut ok = true;
+        let mut check_dict = |d: &Dict| {
+            d.each_global(&mut |is_instance, m, _| {
+                if !is_instance && m == owner_module {
+                    ok = false;
+                }
+            });
+        };
+        match &cur.kind {
+            ExprKind::Method { dict, .. } => check_dict(dict),
+            ExprKind::Dicts(_, dicts) => dicts.iter().for_each(&mut check_dict),
+            _ => {}
+        }
+        if !ok {
+            return false;
+        }
+        cur.each_child(&mut |c| stack.push(c));
     }
-    e.each_child(&mut |c| ok &= dicts_cross_module_safe(c, owner_module));
-    ok
+    true
 }

@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::mem;
 
 use crate::Known;
 use crate::ir::{Expr, ExprKind, Lit, Param, Pat, Stage, Stmt};
@@ -95,6 +96,9 @@ pub(super) fn run_walk(
     work: &mut InlineWorkState,
     telemetry: Option<&mut InlineTelemetry>,
 ) -> bool {
+    if !contains_pure_app(body) {
+        return false;
+    }
     let (res_ctx, at_value_root) = match mode {
         ItemMode::Value => (ResultContext::Natural, true),
         ItemMode::Destructure => (ResultContext::Natural, false),
@@ -123,6 +127,190 @@ pub(super) fn run_walk(
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisitKind {
+    Normal,
+    OwnerCallChildren,
+}
+
+struct EnterStep {
+    expr: Expr,
+    res_ctx: ResultContext,
+    at_value_root: bool,
+    taken_apart: bool,
+    visit: VisitKind,
+}
+
+impl EnterStep {
+    fn plain(expr: Expr, res_ctx: ResultContext) -> Self {
+        Self {
+            expr,
+            res_ctx,
+            at_value_root: false,
+            taken_apart: false,
+            visit: VisitKind::Normal,
+        }
+    }
+
+    fn owner_call_children(expr: Expr) -> Self {
+        Self {
+            visit: VisitKind::OwnerCallChildren,
+            ..Self::plain(expr, ResultContext::Natural)
+        }
+    }
+}
+
+struct ExitStep {
+    parent: Expr,
+    child_count: usize,
+    res_ctx: ResultContext,
+    taken_apart: bool,
+    skip_decide: bool,
+}
+
+struct WalkStacks {
+    /// `true` = pop `enters`; `false` = pop `exits`.
+    ops: Vec<bool>,
+    enters: Vec<EnterStep>,
+    exits: Vec<ExitStep>,
+    done: Vec<Expr>,
+    children: Vec<Expr>,
+}
+
+impl WalkStacks {
+    fn push_enter(&mut self, step: EnterStep) {
+        self.enters.push(step);
+        self.ops.push(true);
+    }
+
+    fn push_exit(
+        &mut self,
+        parent: Expr,
+        child_count: usize,
+        res_ctx: ResultContext,
+        taken_apart: bool,
+        skip_decide: bool,
+    ) {
+        self.exits.push(ExitStep {
+            parent,
+            child_count,
+            res_ctx,
+            taken_apart,
+            skip_decide,
+        });
+        self.ops.push(false);
+    }
+
+    fn push_children(
+        &mut self,
+        mut expr: Expr,
+        exit_ctx: (ResultContext, bool, bool),
+        child_ctx: ResultContext,
+    ) {
+        take_children(&mut expr, &mut self.children);
+        if self.children.is_empty() {
+            self.done.push(expr);
+        } else {
+            self.push_exit(
+                expr,
+                self.children.len(),
+                exit_ctx.0,
+                exit_ctx.1,
+                exit_ctx.2,
+            );
+            while let Some(child) = self.children.pop() {
+                self.enters.push(EnterStep::plain(child, child_ctx));
+                self.ops.push(true);
+            }
+        }
+    }
+}
+
+fn take_children(expr: &mut Expr, out: &mut Vec<Expr>) {
+    expr.each_child_mut(&mut |c| {
+        let span = c.span;
+        out.push(mem::replace(c, Expr::new(ExprKind::Lit(Lit::Unit), span)));
+    });
+}
+
+fn step_enter(
+    st: &mut WalkState<'_, '_>,
+    mut enter: EnterStep,
+    locals: &[(&str, LocalBinding<'_>)],
+    data: &mut Vec<String>,
+    stacks: &mut WalkStacks,
+) -> bool {
+    if enter.visit == VisitKind::OwnerCallChildren {
+        stacks.push_children(
+            enter.expr,
+            (ResultContext::Natural, false, true),
+            ResultContext::Natural,
+        );
+        return false;
+    }
+    if matches!(enter.expr.kind, ExprKind::WithOwnerEvidence(..)) {
+        take_children(&mut enter.expr, &mut stacks.children);
+        debug_assert_eq!(stacks.children.len(), 2);
+        let call = stacks.children.pop().expect("WithOwnerEvidence call");
+        let owner = stacks.children.pop().expect("WithOwnerEvidence owner");
+        stacks.push_exit(enter.expr, 2, enter.res_ctx, enter.taken_apart, true);
+        stacks.push_enter(EnterStep::owner_call_children(call));
+        stacks.push_enter(EnterStep::plain(owner, ResultContext::Natural));
+        return false;
+    }
+    if matches!(enter.expr.kind, ExprKind::Within(..)) {
+        take_children(&mut enter.expr, &mut stacks.children);
+        debug_assert_eq!(stacks.children.len(), 1);
+        let call = stacks.children.pop().expect("Within call");
+        stacks.push_exit(enter.expr, 1, enter.res_ctx, enter.taken_apart, true);
+        stacks.push_enter(EnterStep::owner_call_children(call));
+        return false;
+    }
+    if st.mode != WalkMode::FastOnly {
+        if matches!(
+            enter.expr.kind,
+            ExprKind::Lambda { .. } | ExprKind::Block(..) | ExprKind::Match(..)
+        ) {
+            let changed = walk_structured(
+                st,
+                &mut enter.expr,
+                locals,
+                data,
+                enter.res_ctx,
+                enter.at_value_root,
+            );
+            stacks.done.push(enter.expr);
+            return changed;
+        }
+        if matches!(enter.expr.kind, ExprKind::If(..)) {
+            take_children(&mut enter.expr, &mut stacks.children);
+            debug_assert_eq!(stacks.children.len(), 3);
+            let else_br = stacks.children.pop().expect("If else");
+            let then_br = stacks.children.pop().expect("If then");
+            let cond = stacks.children.pop().expect("If cond");
+            stacks.push_exit(enter.expr, 3, enter.res_ctx, enter.taken_apart, true);
+            stacks.push_enter(EnterStep::plain(else_br, enter.res_ctx));
+            stacks.push_enter(EnterStep::plain(then_br, enter.res_ctx));
+            stacks.push_enter(EnterStep::plain(cond, ResultContext::Natural));
+            return false;
+        }
+        if matches!(enter.expr.kind, ExprKind::List(_) | ExprKind::Tuple(_)) {
+            stacks.push_children(
+                enter.expr,
+                (enter.res_ctx, enter.taken_apart, true),
+                ResultContext::Erased,
+            );
+            return false;
+        }
+    }
+    stacks.push_children(
+        enter.expr,
+        (enter.res_ctx, enter.taken_apart, false),
+        ResultContext::Natural,
+    );
+    false
+}
+
 pub(super) fn walk_expr(
     st: &mut WalkState<'_, '_>,
     e: &mut Expr,
@@ -132,78 +320,75 @@ pub(super) fn walk_expr(
     at_value_root: bool,
     taken_apart: bool,
 ) -> bool {
-    if let ExprKind::WithOwnerEvidence(owner, call) = &mut e.kind {
-        let mut changed = walk_expr(
-            st,
-            owner,
-            locals,
-            data,
-            ResultContext::Natural,
-            false,
-            false,
-        );
-        call.each_child_mut(&mut |c| {
-            changed |= walk_expr(st, c, locals, data, ResultContext::Natural, false, false);
-        });
-        return changed;
+    if !contains_pure_app(e) {
+        return false;
     }
-    if let ExprKind::Within(_, call) = &mut e.kind {
-        let mut changed = false;
-        call.each_child_mut(&mut |c| {
-            changed |= walk_expr(st, c, locals, data, ResultContext::Natural, false, false);
-        });
-        return changed;
-    }
-    if st.mode == WalkMode::FastOnly {
-        let mut changed = false;
-        e.each_child_mut(&mut |c| {
-            changed |= walk_expr(st, c, &[], data, ResultContext::Natural, false, false);
-        });
-        if matches!(
-            e.kind,
-            ExprKind::App {
-                stage: Stage::Pure,
-                ..
-            }
-        ) {
-            let scope = CostScope {
-                module: st.env.lookup.module,
-                result_context: res_ctx,
-                locals: &[],
-            };
-            changed |= decide_call_site(st, e, &scope, &[], false, 0);
-        }
-        return changed;
-    }
-    if matches!(
-        e.kind,
-        ExprKind::Lambda { .. }
-            | ExprKind::Block(..)
-            | ExprKind::Match(..)
-            | ExprKind::If(..)
-            | ExprKind::List(_)
-            | ExprKind::Tuple(_)
-    ) {
-        return walk_structured(st, e, locals, data, res_ctx, at_value_root);
-    }
+    let dummy = Expr::new(ExprKind::Lit(Lit::Unit), e.span);
+    let root = mem::replace(e, dummy);
+    let mut stacks = WalkStacks {
+        ops: vec![true],
+        enters: vec![EnterStep {
+            expr: root,
+            res_ctx,
+            at_value_root,
+            taken_apart,
+            visit: VisitKind::Normal,
+        }],
+        exits: Vec::new(),
+        done: Vec::new(),
+        children: Vec::new(),
+    };
     let mut changed = false;
-    e.each_child_mut(&mut |c| {
-        changed |= walk_expr(st, c, locals, data, ResultContext::Natural, false, false);
-    });
-    if matches!(
-        e.kind,
-        ExprKind::App {
-            stage: Stage::Pure,
-            ..
+
+    while let Some(is_enter) = stacks.ops.pop() {
+        if is_enter {
+            let enter = stacks.enters.pop().expect("matching enter");
+            changed |= step_enter(st, enter, locals, data, &mut stacks);
+        } else {
+            let ExitStep {
+                mut parent,
+                child_count,
+                res_ctx,
+                taken_apart,
+                skip_decide,
+            } = stacks.exits.pop().expect("matching exit");
+            let start = stacks.done.len() - child_count;
+            let mut iter = stacks.done.drain(start..);
+            parent.each_child_mut(&mut |c| {
+                *c = iter.next().expect("child count matches each_child_mut");
+            });
+            debug_assert!(iter.next().is_none());
+            drop(iter);
+            if !skip_decide
+                && matches!(
+                    parent.kind,
+                    ExprKind::App {
+                        stage: Stage::Pure,
+                        ..
+                    }
+                )
+            {
+                if st.mode == WalkMode::FastOnly {
+                    let scope = CostScope {
+                        module: st.env.lookup.module,
+                        result_context: res_ctx,
+                        locals: &[],
+                    };
+                    changed |= decide_call_site(st, &mut parent, &scope, &[], false, 0);
+                } else {
+                    let scope = CostScope {
+                        module: st.env.lookup.module,
+                        result_context: res_ctx,
+                        locals,
+                    };
+                    changed |= decide_call_site(st, &mut parent, &scope, data, taken_apart, 0);
+                }
+            }
+            stacks.done.push(parent);
         }
-    ) {
-        let scope = CostScope {
-            module: st.env.lookup.module,
-            result_context: res_ctx,
-            locals,
-        };
-        changed |= decide_call_site(st, e, &scope, data, taken_apart, 0);
     }
+    *e = stacks.done.pop().expect("root restored");
+    debug_assert!(stacks.done.is_empty());
     changed
 }
 
@@ -278,40 +463,25 @@ fn walk_structured(
             }
             changed
         }
-        ExprKind::If(cond, then_br, else_br) => {
-            let c1 = walk_expr(st, cond, locals, data, ResultContext::Natural, false, false);
-            let c2 = walk_expr(st, then_br, locals, data, res_ctx, false, false);
-            let c3 = walk_expr(st, else_br, locals, data, res_ctx, false, false);
-            c1 | c2 | c3
-        }
-        ExprKind::List(items) | ExprKind::Tuple(items) => {
-            let mut changed = false;
-            for item in items {
-                changed |= walk_expr(st, item, locals, data, ResultContext::Erased, false, false);
-            }
-            changed
-        }
         _ => unreachable!("handled by walk_structured guard"),
     }
 }
 
 fn contains_pure_app(e: &Expr) -> bool {
-    if matches!(
-        e.kind,
-        ExprKind::App {
-            stage: Stage::Pure,
-            ..
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if matches!(
+            cur.kind,
+            ExprKind::App {
+                stage: Stage::Pure,
+                ..
+            }
+        ) {
+            return true;
         }
-    ) {
-        return true;
+        cur.each_child(&mut |c| stack.push(c));
     }
-    let mut found = false;
-    e.each_child(&mut |c| {
-        if !found {
-            found = contains_pure_app(c);
-        }
-    });
-    found
+    false
 }
 
 fn is_stmt_taken_apart(stmt: &Stmt, matched_locals: &HashSet<String>) -> bool {

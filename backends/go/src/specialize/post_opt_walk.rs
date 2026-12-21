@@ -63,11 +63,24 @@ pub(super) fn rewrite_expr(e: &Expr, env: &RewriteEnv<'_>, state: &mut RewriteSt
         ExprKind::Field(r, lbl) => {
             ExprKind::Field(Box::new(rewrite_expr(r, &sub_env, state)), lbl.clone())
         }
-        ExprKind::Binary(op, l, r) => ExprKind::Binary(
-            *op,
-            Box::new(rewrite_expr(l, &sub_env, state)),
-            Box::new(rewrite_expr(r, &sub_env, state)),
-        ),
+        ExprKind::Binary(op, l, r) => {
+            let mut spine = vec![(span, ty, *op, r.as_ref())];
+            let mut cur = l.as_ref();
+            while let ExprKind::Binary(inner_op, inner_l, inner_r) = &cur.kind {
+                spine.push((cur.span, cur.ty.clone(), *inner_op, inner_r.as_ref()));
+                cur = inner_l.as_ref();
+            }
+            let mut acc = rewrite_expr(cur, &sub_env, state);
+            while let Some((sp, t, bop, rhs)) = spine.pop() {
+                let rhs_rewritten = rewrite_expr(rhs, &sub_env, state);
+                acc = Expr {
+                    kind: ExprKind::Binary(bop, Box::new(acc), Box::new(rhs_rewritten)),
+                    span: sp,
+                    ty: t,
+                };
+            }
+            return acc;
+        }
         ExprKind::App { .. } => return rewrite_app(e, env, state),
         _ => return rewrite_other_expr(e, env, &sub_env, state),
     };

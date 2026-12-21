@@ -82,82 +82,99 @@ struct ConstHoister<'a> {
 
 impl ConstHoister<'_> {
     fn visit(&mut self, e: &mut Expr, repeatable: bool) {
-        if repeatable && is_hoistable_constant_ctor(e, self.preserve_types) {
-            let name = self.intern(e);
-            let ty = self.preserve_types.then(|| e.ty.clone()).flatten();
-            *e = Expr::with_ty(
-                ExprKind::Global {
-                    module: self.module.to_owned(),
-                    name,
-                    type_args: Vec::new(),
-                },
-                e.span,
-                ty,
-            );
-            return;
-        }
-        match &mut e.kind {
-            ExprKind::Lambda { body, .. } | ExprKind::Task(body) => {
-                self.visit(body, true);
+        let mut stack = vec![(e, repeatable)];
+        let mut children = Vec::new();
+        while let Some((cur, repeatable)) = stack.pop() {
+            if repeatable && is_hoistable_constant_ctor(cur, self.preserve_types) {
+                let name = self.intern(cur);
+                let ty = self.preserve_types.then(|| cur.ty.clone()).flatten();
+                *cur = Expr::with_ty(
+                    ExprKind::Global {
+                        module: self.module.to_owned(),
+                        name,
+                        type_args: Vec::new(),
+                    },
+                    cur.span,
+                    ty,
+                );
+                continue;
             }
-            ExprKind::Loop { condition, body } => {
-                self.visit(condition, true);
-                self.visit(body, true);
+            if !matches!(
+                cur.kind,
+                ExprKind::Lambda { .. }
+                    | ExprKind::Task(_)
+                    | ExprKind::Loop { .. }
+                    | ExprKind::ControlLoop { .. }
+                    | ExprKind::Each { .. }
+                    | ExprKind::Generate { .. }
+                    | ExprKind::Handle(_)
+                    | ExprKind::Block(..)
+            ) {
+                cur.each_child_mut(&mut |c| children.push((c, repeatable)));
+                stack.extend(children.drain(..).rev());
+                continue;
             }
-            ExprKind::ControlLoop {
-                condition, body, ..
-            } => {
-                if let Some(cond) = condition {
-                    self.visit(cond, true);
+            match &mut cur.kind {
+                ExprKind::Lambda { body, .. } | ExprKind::Task(body) => {
+                    stack.push((body, true));
                 }
-                self.visit(body, true);
-            }
-            ExprKind::Each {
-                stop, source, body, ..
-            } => {
-                if let Some(s) = stop {
-                    self.visit(s, repeatable);
+                ExprKind::Loop { condition, body } => {
+                    stack.push((body, true));
+                    stack.push((condition, true));
                 }
-                self.visit(source, repeatable);
-                self.visit(body, true);
-            }
-            ExprKind::Generate { limit, body, .. } => {
-                if let Some(lim) = limit {
-                    self.visit(lim, repeatable);
-                }
-                self.visit(body, true);
-            }
-            ExprKind::Handle(h) => {
-                for eff in &mut h.effects {
-                    for op in &mut eff.operations {
-                        self.visit(&mut op.function, true);
+                ExprKind::ControlLoop {
+                    condition, body, ..
+                } => {
+                    stack.push((body, true));
+                    if let Some(cond) = condition {
+                        stack.push((cond, true));
                     }
                 }
-                self.visit(&mut h.body, repeatable);
-                if let Some(ret) = &mut h.ret {
-                    self.visit(ret, true);
-                }
-                for arm in &mut h.errors {
-                    if let Some(g) = &mut arm.guard {
-                        self.visit(g, repeatable);
-                    }
-                    self.visit(&mut arm.body, repeatable);
-                }
-            }
-            ExprKind::Block(stmts, tail) => {
-                for stmt in stmts {
-                    match stmt {
-                        Stmt::Fun { value, .. } => self.visit(value, true),
-                        Stmt::Let { value, .. }
-                        | Stmt::Var { value, .. }
-                        | Stmt::Assign(_, value)
-                        | Stmt::Expr(value) => self.visit(value, repeatable),
+                ExprKind::Each {
+                    stop, source, body, ..
+                } => {
+                    stack.push((body, true));
+                    stack.push((source, repeatable));
+                    if let Some(s) = stop {
+                        stack.push((s, repeatable));
                     }
                 }
-                self.visit(tail, repeatable);
-            }
-            _ => {
-                e.each_child_mut(&mut |c| self.visit(c, repeatable));
+                ExprKind::Generate { limit, body, .. } => {
+                    stack.push((body, true));
+                    if let Some(lim) = limit {
+                        stack.push((lim, repeatable));
+                    }
+                }
+                ExprKind::Handle(h) => {
+                    for arm in h.errors.iter_mut().rev() {
+                        stack.push((&mut arm.body, repeatable));
+                        if let Some(g) = &mut arm.guard {
+                            stack.push((g, repeatable));
+                        }
+                    }
+                    if let Some(ret) = &mut h.ret {
+                        stack.push((ret, true));
+                    }
+                    stack.push((&mut h.body, repeatable));
+                    for eff in h.effects.iter_mut().rev() {
+                        for op in eff.operations.iter_mut().rev() {
+                            stack.push((&mut op.function, true));
+                        }
+                    }
+                }
+                ExprKind::Block(stmts, tail) => {
+                    stack.push((tail, repeatable));
+                    for stmt in stmts.iter_mut().rev() {
+                        match stmt {
+                            Stmt::Fun { value, .. } => stack.push((value, true)),
+                            Stmt::Let { value, .. }
+                            | Stmt::Var { value, .. }
+                            | Stmt::Assign(_, value)
+                            | Stmt::Expr(value) => stack.push((value, repeatable)),
+                        }
+                    }
+                }
+                _ => unreachable!("checked above"),
             }
         }
     }
@@ -209,17 +226,20 @@ fn is_const_arg(e: &Expr) -> bool {
 }
 
 fn expr_has_type_var(e: &Expr) -> bool {
-    if e.ty.as_deref().is_some_and(type_has_var) {
-        return true;
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if cur.ty.as_deref().is_some_and(type_has_var) {
+            return true;
+        }
+        if let ExprKind::Con(c) = &cur.kind
+            && (c.fields.iter().any(|t| type_has_var(t))
+                || c.type_args.iter().any(|t| type_has_var(t)))
+        {
+            return true;
+        }
+        cur.each_child(&mut |c| stack.push(c));
     }
-    if let ExprKind::Con(c) = &e.kind
-        && (c.fields.iter().any(|t| type_has_var(t)) || c.type_args.iter().any(|t| type_has_var(t)))
-    {
-        return true;
-    }
-    let mut found = false;
-    e.each_child(&mut |c| found |= expr_has_type_var(c));
-    found
+    false
 }
 
 fn type_has_var(ty: &IrType) -> bool {

@@ -40,29 +40,31 @@ fn later_uses(stmts: &[Stmt], result: &Expr) -> Vec<Option<(usize, usize)>> {
 /// it reads when the walk comes to it. A value reads no local bound after
 /// it, so the counts taken before the walk still hold then.
 fn evidence_operands(e: &Expr, output: &mut HashSet<String>) {
-    if let ExprKind::WithOwnerEvidence(_, call) = &e.kind {
-        let mut operand = |value: &Expr| {
-            if let ExprKind::Local(name) = &value.kind {
-                output.insert(name.clone());
+    e.walk_preorder(&mut |node| {
+        if let ExprKind::WithOwnerEvidence(_, call) = &node.kind {
+            let mut operand = |value: &Expr| {
+                if let ExprKind::Local(name) = &value.kind {
+                    output.insert(name.clone());
+                }
+            };
+            match &call.kind {
+                ExprKind::App { func, arg, .. } => {
+                    operand(func);
+                    operand(arg);
+                }
+                ExprKind::Await(task) => operand(task),
+                _ => {}
             }
-        };
-        match &call.kind {
-            ExprKind::App { func, arg, .. } => {
-                operand(func);
-                operand(arg);
-            }
-            ExprKind::Await(task) => operand(task),
-            _ => {}
         }
-    }
-    e.each_child(&mut |child| evidence_operands(child, output));
+    });
 }
 
 fn dictionary_operands(e: &Expr, output: &mut HashSet<String>) {
-    walk::each_dictionary_use(e, &mut |name| {
-        output.insert(name.to_owned());
+    e.walk_preorder(&mut |node| {
+        walk::each_dictionary_use(node, &mut |name| {
+            output.insert(name.to_owned());
+        });
     });
-    e.each_child(&mut |child| dictionary_operands(child, output));
 }
 
 fn propagate(stmts: &mut Vec<Stmt>, result: &mut Expr, arity: Arity) -> bool {
@@ -222,27 +224,33 @@ fn place_reads(
     metadata: &HashSet<String>,
     aliases: &HashMap<String, String>,
 ) {
-    if let ExprKind::Local(l) = &e.kind
-        && let Some(value) = moving.get(l)
-    {
-        if (evaluated.contains(l) && !matches!(value.kind, ExprKind::Local(_) | ExprKind::Lit(_)))
-            || (metadata.contains(l) && !matches!(value.kind, ExprKind::Local(_)))
+    let mut stack = vec![e];
+    let mut children = Vec::new();
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Local(l) = &cur.kind
+            && let Some(value) = moving.get(l)
         {
-            return;
+            if (evaluated.contains(l)
+                && !matches!(value.kind, ExprKind::Local(_) | ExprKind::Lit(_)))
+                || (metadata.contains(l) && !matches!(value.kind, ExprKind::Local(_)))
+            {
+                continue;
+            }
+            let old_ty = cur.ty.clone();
+            *cur = if atom(value) {
+                value.clone()
+            } else {
+                moving.remove(l).expect("found above")
+            };
+            if cur.ty.is_none() {
+                cur.ty = old_ty;
+            }
+            continue;
         }
-        let old_ty = e.ty.clone();
-        *e = if atom(value) {
-            value.clone()
-        } else {
-            moving.remove(l).expect("found above")
-        };
-        if e.ty.is_none() {
-            e.ty = old_ty;
-        }
-        return;
+        walk::rename_dictionaries(cur, aliases);
+        cur.each_child_mut(&mut |c| children.push(c));
+        stack.extend(children.drain(..).rev());
     }
-    walk::rename_dictionaries(e, aliases);
-    e.each_child_mut(&mut |c| place_reads(c, moving, evaluated, metadata, aliases));
 }
 
 /// `f a b` applied to atoms only.
@@ -277,19 +285,24 @@ fn completes_with_stage(
     pure_only: bool,
 ) -> bool {
     fn applies(e: &Expr, name: &str, rest: usize, pure_only: bool) -> bool {
-        let (mut head, mut args) = (e, 0);
-        while let ExprKind::App { func, stage, .. } = &head.kind {
-            if pure_only && *stage != flick_ir::Stage::Pure {
-                break;
+        let mut stack = vec![e];
+        while let Some(cur) = stack.pop() {
+            let (mut head, mut args) = (cur, 0);
+            while let ExprKind::App { func, stage, .. } = &head.kind {
+                if pure_only && *stage != flick_ir::Stage::Pure {
+                    break;
+                }
+                (head, args) = (func, args + 1);
             }
-            (head, args) = (func, args + 1);
+            if matches!(&head.kind, ExprKind::Local(l) if l == name) {
+                if args >= rest {
+                    return true;
+                }
+                continue;
+            }
+            cur.each_child(&mut |c| stack.push(c));
         }
-        if matches!(&head.kind, ExprKind::Local(l) if l == name) {
-            return args >= rest;
-        }
-        let mut found = false;
-        e.each_child(&mut |c| found |= applies(c, name, rest, pure_only));
-        found
+        false
     }
     let in_stmt = |s: &Stmt| match s {
         Stmt::Let { value: v, .. }

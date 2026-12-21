@@ -134,7 +134,7 @@ pub enum ItemKind {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
@@ -144,7 +144,7 @@ pub struct Expr {
 
 include!("expr_record_field.rs");
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub enum ExprKind {
     Lit(Lit),
     /// A local by its unique name in the enclosing top-level definition.

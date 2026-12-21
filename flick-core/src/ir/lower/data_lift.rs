@@ -149,7 +149,10 @@ impl Lower<'_> {
         span: Span,
         target_ty: Option<TypeRef>,
     ) -> Expr {
-        if let ExprKind::Record(fields) = expr.kind {
+        if matches!(expr.kind, ExprKind::Record(_)) {
+            let ExprKind::Record(fields) = expr.into_kind() else {
+                unreachable!()
+            };
             let lifted: Vec<(String, Expr)> = fields
                 .into_iter()
                 .map(|(label, val)| {
@@ -205,7 +208,7 @@ impl Lower<'_> {
     ) -> Expr {
         let tgt_elems = tuple_elems(target_ty.as_deref());
         if matches!(&expr.kind, ExprKind::Tuple(items) if items.len() == elem_lifts.len()) {
-            let ExprKind::Tuple(items) = expr.kind else {
+            let ExprKind::Tuple(items) = expr.into_kind() else {
                 unreachable!()
             };
             let lifted: Vec<Expr> = items
@@ -261,7 +264,10 @@ impl Lower<'_> {
         target_ty: Option<TypeRef>,
     ) -> Expr {
         let tgt_elem = single_type_arg(target_ty.as_deref());
-        if let ExprKind::List(items) = expr.kind {
+        if matches!(expr.kind, ExprKind::List(_)) {
+            let ExprKind::List(items) = expr.into_kind() else {
+                unreachable!()
+            };
             let lifted: Vec<Expr> = items
                 .into_iter()
                 .map(|item| self.apply_data_lift(item, inner, span, tgt_elem.clone()))

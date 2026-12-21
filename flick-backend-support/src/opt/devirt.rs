@@ -137,7 +137,7 @@ impl<'a> Lookup<'a> {
     ) -> Option<(Vec<String>, Dict)> {
         if module != self.module {
             let g = (self.generics)(module, &format!("{instance}^{super_class}"))?;
-            let ExprKind::Dicts(_, mut dicts) = g.body.kind else {
+            let ExprKind::Dicts(_, mut dicts) = g.body.into_kind() else {
                 return None;
             };
             let dict = (dicts.len() == 1).then(|| dicts.pop()).flatten()?;
@@ -288,12 +288,11 @@ pub fn defaults(module: &mut Module, lookup: &Lookup, fresh: &mut usize) {
 /// literal; elsewhere the method stays, a name of one shared value. Whether
 /// anything changed.
 pub fn methods(e: &mut Expr, lookup: &Lookup, fresh: &mut usize, depth: usize) -> bool {
-    let mut changed = false;
-    e.each_child_mut(&mut |c| changed |= methods(c, lookup, fresh, depth));
-    if depth > DEPTH {
-        return changed;
+    if depth > DEPTH || !e.any_node(&mut |n| matches!(n.kind, ExprKind::Method { .. })) {
+        return false;
     }
-    match &mut e.kind {
+    let mut changed = false;
+    e.walk_postorder_mut(&mut |node| match &mut node.kind {
         ExprKind::Match(taken, _) | ExprKind::Field(taken, _) => {
             changed |= settle(taken, lookup, fresh, depth);
         }
@@ -322,19 +321,19 @@ pub fn methods(e: &mut Expr, lookup: &Lookup, fresh: &mut usize, depth: usize) -
                     *fresh += 1;
                     rename(&mut code, &format!("$m{fresh}"));
                     **func = code;
-                    return true;
+                    changed = true;
                 }
             }
         }
         ExprKind::Method { .. } => {
-            let mut copy = e.clone();
+            let mut copy = node.clone();
             if settle(&mut copy, lookup, fresh, depth) && literal(&copy) {
-                *e = copy;
-                return true;
+                *node = copy;
+                changed = true;
             }
         }
         _ => {}
-    }
+    });
     changed
 }
 

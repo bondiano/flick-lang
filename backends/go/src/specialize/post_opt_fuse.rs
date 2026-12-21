@@ -87,17 +87,17 @@ pub(super) fn make_clean_block(
     for s in stmts {
         flatten_stmt(s, &mut flat);
     }
-    let final_tail = match tail.kind {
-        ExprKind::Block(inner, inner_tail) => {
+    let final_tail = match tail.into_parts() {
+        (ExprKind::Block(inner, inner_tail), _, _) => {
             for s in inner {
                 flatten_stmt(s, &mut flat);
             }
             *inner_tail
         }
-        other => Expr {
+        (other, tail_span, tail_ty) => Expr {
             kind: other,
-            span: tail.span,
-            ty: ty.clone().or(tail.ty),
+            span: tail_span,
+            ty: ty.clone().or(tail_ty),
         },
     };
     let mut aliases: BTreeMap<String, Expr> = BTreeMap::new();
@@ -156,21 +156,28 @@ fn flatten_stmt(stmt: Stmt, out: &mut Vec<Stmt>) {
     if let Stmt::Let {
         pat,
         binder_types,
-        value:
-            Expr {
-                kind: ExprKind::Block(inner_stmts, inner_tail),
-                ..
-            },
+        value,
     } = stmt
     {
-        for s in inner_stmts {
-            flatten_stmt(s, out);
+        if matches!(value.kind, ExprKind::Block(..)) {
+            let ExprKind::Block(inner_stmts, inner_tail) = value.into_kind() else {
+                unreachable!()
+            };
+            for s in inner_stmts {
+                flatten_stmt(s, out);
+            }
+            out.push(Stmt::Let {
+                pat,
+                binder_types,
+                value: *inner_tail,
+            });
+        } else {
+            out.push(Stmt::Let {
+                pat,
+                binder_types,
+                value,
+            });
         }
-        out.push(Stmt::Let {
-            pat,
-            binder_types,
-            value: *inner_tail,
-        });
     } else {
         out.push(stmt);
     }
@@ -206,7 +213,10 @@ pub(super) fn simplify_match(
     ty: Option<TypeRef>,
     counter: &mut u32,
 ) -> Expr {
-    if let ExprKind::Block(stmts, inner_tail) = scrut.kind {
+    if matches!(scrut.kind, ExprKind::Block(..)) {
+        let ExprKind::Block(stmts, inner_tail) = scrut.into_kind() else {
+            unreachable!()
+        };
         let inner_match = simplify_match(*inner_tail, arms, span, ty.clone(), counter);
         return make_clean_block(stmts, inner_match, span, ty);
     }
@@ -244,7 +254,7 @@ pub(super) fn simplify_match(
                 .count()
                 <= 1
         {
-            let ExprKind::Match(inner_scrut, inner_arms) = scrut.kind else {
+            let ExprKind::Match(inner_scrut, inner_arms) = scrut.into_kind() else {
                 unreachable!()
             };
             let pushed: Vec<Arm> = inner_arms

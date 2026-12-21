@@ -23,15 +23,33 @@ impl GoInlineCost<'_> {
         match op {
             BinOp::Arith(_, num) => {
                 let gt = GoType::Scalar(Native::of_num(num));
-                let (_, c1) = self.eval_expr(lhs, CostWant::Exact(Some(&gt)), env);
-                let (_, c2) = self.eval_expr(rhs, CostWant::Exact(Some(&gt)), env);
-                finish(Some(gt), c1 + c2, want)
+                let mut spine = vec![rhs];
+                let mut cur = lhs;
+                while let ExprKind::Binary(BinOp::Arith(_, m), l, r) = &cur.kind
+                    && *m == num
+                {
+                    spine.push(r.as_ref());
+                    cur = l.as_ref();
+                }
+                let mut cost = self.eval_expr(cur, CostWant::Exact(Some(&gt)), env).1;
+                while let Some(r) = spine.pop() {
+                    cost += self.eval_expr(r, CostWant::Exact(Some(&gt)), env).1;
+                }
+                finish(Some(gt), cost, want)
             }
             BinOp::And | BinOp::Or => {
                 let b = GoType::Scalar(Native::Bool);
-                let (_, c1) = self.eval_expr(lhs, CostWant::Exact(Some(&b)), env);
-                let (_, c2) = self.eval_expr(rhs, CostWant::Exact(Some(&b)), env);
-                finish(Some(b), c1 + c2, want)
+                let mut spine = vec![rhs];
+                let mut cur = lhs;
+                while let ExprKind::Binary(BinOp::And | BinOp::Or, l, r) = &cur.kind {
+                    spine.push(r.as_ref());
+                    cur = l.as_ref();
+                }
+                let mut cost = self.eval_expr(cur, CostWant::Exact(Some(&b)), env).1;
+                while let Some(r) = spine.pop() {
+                    cost += self.eval_expr(r, CostWant::Exact(Some(&b)), env).1;
+                }
+                finish(Some(b), cost, want)
             }
             BinOp::ListConcat => {
                 let (lt, c1) = self.eval_any(lhs, env);

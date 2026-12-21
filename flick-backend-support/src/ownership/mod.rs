@@ -333,19 +333,14 @@ pub fn reconcile_module_ownership(module: &mut Module) {
 }
 
 fn expr_has_storage_op(expr: &Expr, target: &flick_ir::StorageOp) -> bool {
-    fn visit(expr: &Expr, target: &flick_ir::StorageOp, found: &mut bool) {
-        if *found {
-            return;
-        }
-        if let ExprKind::Storage(s) = &expr.kind
+    let mut stack = vec![expr];
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Storage(s) = &cur.kind
             && &s.op == target
         {
-            *found = true;
-            return;
+            return true;
         }
-        expr.each_child(&mut |child| visit(child, target, found));
+        cur.each_child(&mut |child| stack.push(child));
     }
-    let mut found = false;
-    visit(expr, target, &mut found);
-    found
+    false
 }

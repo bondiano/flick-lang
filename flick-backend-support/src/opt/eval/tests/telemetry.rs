@@ -84,19 +84,19 @@ fn telemetry_distinguishes_one_shot_repeated_calls_and_bounded_failed_trials() {
             sum_down_item(),
             val_item(
                 "res_one_shot",
-                ex_at(app(global("App", "one_shot"), int(10)).kind, 10, 25),
+                ex_at(app(global("App", "one_shot"), int(10)).into_kind(), 10, 25),
             ),
             val_item(
                 "res_repeated_a",
-                ex_at(app(global("App", "sum_down"), int(5)).kind, 30, 44),
+                ex_at(app(global("App", "sum_down"), int(5)).into_kind(), 30, 44),
             ),
             val_item(
                 "res_repeated_b",
-                ex_at(app(global("App", "sum_down"), int(4)).kind, 50, 64),
+                ex_at(app(global("App", "sum_down"), int(4)).into_kind(), 50, 64),
             ),
             val_item(
                 "res_too_deep",
-                ex_at(app(global("App", "sum_down"), int(200)).kind, 70, 88),
+                ex_at(app(global("App", "sum_down"), int(200)).into_kind(), 70, 88),
             ),
         ],
     );
@@ -208,7 +208,7 @@ fn telemetry_records_constructed_bytes_and_step_budget_and_zero_module_budget() 
                         app(global("App", "grow"), int(14)),
                         ex(ExprKind::Lit(Lit::String("x".to_owned()))),
                     )
-                    .kind,
+                    .into_kind(),
                     100,
                     120,
                 ),
@@ -220,7 +220,7 @@ fn telemetry_records_constructed_bytes_and_step_budget_and_zero_module_budget() 
                         app(global("App", "grow"), int(2)),
                         ex(ExprKind::Lit(Lit::String("a".to_owned()))),
                     )
-                    .kind,
+                    .into_kind(),
                     130,
                     150,
                 ),
@@ -298,8 +298,16 @@ fn inline_telemetry_records_accepted_and_declined_cost_trials() {
     let caller = lam(
         &["y"],
         add_int(
-            ex_at(app(global("App", "helper"), local("y")).kind, 200, 210),
-            ex_at(app(global("App", "helper"), local("y")).kind, 220, 230),
+            ex_at(
+                app(global("App", "helper"), local("y")).into_kind(),
+                200,
+                210,
+            ),
+            ex_at(
+                app(global("App", "helper"), local("y")).into_kind(),
+                220,
+                230,
+            ),
         ),
     );
     let m = empty_module(

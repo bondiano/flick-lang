@@ -41,7 +41,7 @@ fn long_main(lines: usize) -> (String, String) {
 fn programs_of_the_target_sizes_run_on_both_official_components() {
     // Go nests a call a level deeper per line, and indents each one, so
     // its output grows with the square of the chain
-    for (emit, lines) in [("js", 10_000), ("go", 4000)] {
+    for (emit, lines) in [("js", 50_000), ("go", 4000)] {
         let cases = [
             ("deep", deep_main(120), "debug"),
             ("long", long_main(lines), "release"),

@@ -22,14 +22,16 @@ pub(super) enum SubstKind {
 /// Whether `body` reads `name` once, to call it.
 pub(super) fn called_once(body: &Expr, name: &str) -> bool {
     fn called(e: &Expr, name: &str) -> bool {
-        if let ExprKind::App { func, .. } = &e.kind
-            && matches!(&func.kind, ExprKind::Local(l) if l == name)
-        {
-            return true;
+        let mut stack = vec![e];
+        while let Some(cur) = stack.pop() {
+            if let ExprKind::App { func, .. } = &cur.kind
+                && matches!(&func.kind, ExprKind::Local(l) if l == name)
+            {
+                return true;
+            }
+            cur.each_child(&mut |c| stack.push(c));
         }
-        let mut found = false;
-        e.each_child(&mut |c| found |= called(c, name));
-        found
+        false
     }
     body.uses(name) == 1 && called(body, name)
 }
@@ -37,30 +39,24 @@ pub(super) fn called_once(body: &Expr, name: &str) -> bool {
 /// If `body` only reads fields of `name` and reads each field at most once,
 /// returns `Some(distinct_fields_read)`; otherwise returns `None`.
 pub(super) fn record_fields_read_at_most_once(body: &Expr, name: &str) -> Option<usize> {
-    fn visit(e: &Expr, name: &str, seen: &mut Vec<String>, ok: &mut bool) {
-        if !*ok {
-            return;
-        }
-        if let ExprKind::Field(rec, rf) = &e.kind
+    let mut seen = Vec::new();
+    let mut stack = vec![body];
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Field(rec, rf) = &cur.kind
             && matches!(&rec.kind, ExprKind::Local(l) if l == name)
         {
             if seen.contains(&rf.label) {
-                *ok = false;
-            } else {
-                seen.push(rf.label.clone());
+                return None;
             }
-            return;
+            seen.push(rf.label.clone());
+            continue;
         }
-        if matches!(&e.kind, ExprKind::Local(l) if l == name) {
-            *ok = false;
-            return;
+        if matches!(&cur.kind, ExprKind::Local(l) if l == name) {
+            return None;
         }
-        e.each_child(&mut |c| visit(c, name, seen, ok));
+        cur.each_child(&mut |c| stack.push(c));
     }
-    let mut seen = Vec::new();
-    let mut ok = true;
-    visit(body, name, &mut seen, &mut ok);
-    ok.then_some(seen.len())
+    Some(seen.len())
 }
 
 /// Whether `arg` is a record of pure lambdas/atoms whose fields `body` reads at
@@ -141,12 +137,13 @@ pub(super) fn is_known_data(arg: &Expr, data: &[String]) -> bool {
 /// inside `stmts` or `result` in a single linear pass.
 pub(super) fn collect_matched_locals(stmts: &[Stmt], result: &Expr) -> HashSet<String> {
     fn visit_expr(e: &Expr, out: &mut HashSet<String>) {
-        if let ExprKind::Match(scrutinee, _) = &e.kind
-            && let ExprKind::Local(l) = &scrutinee.kind
-        {
-            out.insert(l.clone());
-        }
-        e.each_child(&mut |c| visit_expr(c, out));
+        e.walk_preorder(&mut |node| {
+            if let ExprKind::Match(scrutinee, _) = &node.kind
+                && let ExprKind::Local(l) = &scrutinee.kind
+            {
+                out.insert(l.clone());
+            }
+        });
     }
     let mut out = HashSet::new();
     for stmt in stmts {
@@ -163,13 +160,18 @@ pub(super) fn collect_matched_locals(stmts: &[Stmt], result: &Expr) -> HashSet<S
 
 /// Puts `value` where `e` reads the local `name` (consumed once).
 pub(super) fn substitute_once(e: &mut Expr, name: &str, value: &mut Option<Expr>) {
-    if matches!(&e.kind, ExprKind::Local(l) if l == name) {
-        if let Some(value) = value.take() {
-            *e = value;
+    let mut stack = vec![e];
+    let mut children = Vec::new();
+    while let Some(cur) = stack.pop() {
+        if matches!(&cur.kind, ExprKind::Local(l) if l == name) {
+            if let Some(value) = value.take() {
+                *cur = value;
+            }
+            return;
         }
-        return;
+        cur.each_child_mut(&mut |c| children.push(c));
+        stack.extend(children.drain(..).rev());
     }
-    e.each_child_mut(&mut |c| substitute_once(c, name, value));
 }
 
 /// Replaces each `name.<label>` field read with the corresponding record field expression.
@@ -178,14 +180,19 @@ pub(super) fn substitute_record_fields(
     name: &str,
     fields: &mut HashMap<String, Expr>,
 ) {
-    if let ExprKind::Field(rec, rf) = &e.kind
-        && matches!(&rec.kind, ExprKind::Local(l) if l == name)
-        && let Some(val) = fields.remove(&rf.label)
-    {
-        *e = val;
-        return;
+    let mut stack = vec![e];
+    let mut children = Vec::new();
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Field(rec, rf) = &cur.kind
+            && matches!(&rec.kind, ExprKind::Local(l) if l == name)
+            && let Some(val) = fields.remove(&rf.label)
+        {
+            *cur = val;
+            continue;
+        }
+        cur.each_child_mut(&mut |c| children.push(c));
+        stack.extend(children.drain(..).rev());
     }
-    e.each_child_mut(&mut |c| substitute_record_fields(c, name, fields));
 }
 
 /// Evaluates whether target-neutral shape signals (single-use callable or

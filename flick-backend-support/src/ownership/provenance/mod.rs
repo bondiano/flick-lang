@@ -340,10 +340,49 @@ impl Analyzer<'_> {
             }
             ExprKind::App { .. } => self.eval_app(expr, env, live_after, in_sync_borrow),
             _ => {
-                expr.each_child(&mut |child| {
-                    self.eval_expr(child, env, live_after, in_sync_borrow);
-                });
+                self.eval_plain_children(expr, env, live_after, in_sync_borrow);
                 Provenance::Unknown
+            }
+        }
+    }
+
+    fn eval_plain_children(
+        &mut self,
+        expr: &Expr,
+        env: &mut Env,
+        live_after: &BTreeSet<String>,
+        in_sync_borrow: bool,
+    ) {
+        let mut stack = Vec::new();
+        let mut children = Vec::new();
+        expr.each_child(&mut |c| children.push(c));
+        stack.extend(children.drain(..).rev());
+        while let Some(cur) = stack.pop() {
+            if matches!(
+                cur.kind,
+                ExprKind::Record(_)
+                    | ExprKind::Tuple(_)
+                    | ExprKind::List(_)
+                    | ExprKind::Local(_)
+                    | ExprKind::Var(_)
+                    | ExprKind::Field(..)
+                    | ExprKind::Block(..)
+                    | ExprKind::If(..)
+                    | ExprKind::Match(..)
+                    | ExprKind::Loop { .. }
+                    | ExprKind::ControlLoop { .. }
+                    | ExprKind::Lambda { .. }
+                    | ExprKind::Task(_)
+                    | ExprKind::Generate { .. }
+                    | ExprKind::Storage(_)
+                    | ExprKind::App { .. }
+            ) || (matches!(cur.kind, ExprKind::Update(..) | ExprKind::RecordOverlay(..))
+                && record_update_parts(cur).is_some())
+            {
+                self.eval_expr(cur, env, live_after, in_sync_borrow);
+            } else {
+                cur.each_child(&mut |c| children.push(c));
+                stack.extend(children.drain(..).rev());
             }
         }
     }

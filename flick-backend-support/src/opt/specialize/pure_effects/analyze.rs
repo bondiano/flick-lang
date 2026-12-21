@@ -23,85 +23,45 @@ pub(super) struct SelfTarget<'a> {
 /// Whether evaluating `e` directly executes no runtime, Sync, handler, await,
 /// or storage operations (nested `Lambda`/`Task` bodies are deferred).
 pub(super) fn is_pure_eval(e: &Expr) -> bool {
-    match &e.kind {
-        ExprKind::Lit(_)
-        | ExprKind::Local(_)
-        | ExprKind::Var(_)
-        | ExprKind::Global { .. }
-        | ExprKind::Method { .. }
-        | ExprKind::Con(_)
-        | ExprKind::ServiceTag(_)
-        | ExprKind::Label(_)
-        | ExprKind::Lambda { .. }
-        | ExprKind::Task(_) => true,
-        ExprKind::Perform { .. }
-        | ExprKind::Await(_)
-        | ExprKind::Within(_, _)
-        | ExprKind::ReadOwnerEvidence
-        | ExprKind::WithOwnerEvidence(_, _)
-        | ExprKind::Handle(_)
-        | ExprKind::Storage(_) => false,
-        ExprKind::Generate {
-            strict,
-            sync,
-            limit,
-            body,
-        } => {
-            if *strict {
-                !*sync && is_pure_eval(body)
-            } else {
-                !*sync && limit.as_deref().is_none_or(is_pure_eval)
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        match &cur.kind {
+            ExprKind::Lambda { .. } | ExprKind::Task(_) => {}
+            ExprKind::Perform { .. }
+            | ExprKind::Await(_)
+            | ExprKind::Within(_, _)
+            | ExprKind::ReadOwnerEvidence
+            | ExprKind::WithOwnerEvidence(_, _)
+            | ExprKind::Handle(_)
+            | ExprKind::Storage(_) => return false,
+            ExprKind::Generate {
+                strict,
+                sync,
+                limit,
+                body,
+            } => {
+                if *sync {
+                    return false;
+                }
+                if *strict {
+                    stack.push(body);
+                } else if let Some(lim) = limit {
+                    stack.push(lim);
+                }
             }
-        }
-        ExprKind::App {
-            func, arg, stage, ..
-        } => *stage == Stage::Pure && is_pure_eval(func) && is_pure_eval(arg),
-        ExprKind::Each {
-            stop, source, body, ..
-        } => stop.as_deref().is_none_or(is_pure_eval) && is_pure_eval(source) && is_pure_eval(body),
-        ExprKind::Yield(inner)
-        | ExprKind::Dicts(inner, _)
-        | ExprKind::Abstract(_, inner)
-        | ExprKind::Field(inner, _)
-        | ExprKind::Not(inner)
-        | ExprKind::Unwrap(inner)
-        | ExprKind::Neg(_, inner)
-        | ExprKind::Ignore(inner)
-        | ExprKind::Lift(inner, _) => is_pure_eval(inner),
-        ExprKind::Loop { condition, body } => is_pure_eval(condition) && is_pure_eval(body),
-        ExprKind::ControlLoop {
-            condition, body, ..
-        } => condition.as_deref().is_none_or(is_pure_eval) && is_pure_eval(body),
-        ExprKind::LoopExit { value, .. } => value.as_deref().is_none_or(is_pure_eval),
-        ExprKind::Block(stmts, tail) => stmts.iter().all(is_pure_stmt) && is_pure_eval(tail),
-        ExprKind::If(c, t, f) => is_pure_eval(c) && is_pure_eval(t) && is_pure_eval(f),
-        ExprKind::Match(scrut, arms) => {
-            is_pure_eval(scrut)
-                && arms.iter().all(|arm| {
-                    arm.guard.as_ref().is_none_or(is_pure_eval) && is_pure_eval(&arm.body)
-                })
-        }
-        ExprKind::Tuple(items) | ExprKind::List(items) => items.iter().all(is_pure_eval),
-        ExprKind::Record(fields) | ExprKind::Dictionary(fields) => {
-            fields.iter().all(|(_, v)| is_pure_eval(v))
-        }
-        ExprKind::Update(base, fields) => {
-            is_pure_eval(base) && fields.iter().all(|(_, v)| is_pure_eval(v))
-        }
-        ExprKind::RecordOverlay(a, b) | ExprKind::Binary(_, a, b) => {
-            is_pure_eval(a) && is_pure_eval(b)
+            ExprKind::App {
+                func, arg, stage, ..
+            } => {
+                if *stage != Stage::Pure {
+                    return false;
+                }
+                stack.push(arg);
+                stack.push(func);
+            }
+            _ => cur.each_child(&mut |c| stack.push(c)),
         }
     }
-}
-
-fn is_pure_stmt(stmt: &Stmt) -> bool {
-    match stmt {
-        Stmt::Let { value, .. }
-        | Stmt::Var { value, .. }
-        | Stmt::Assign(_, value)
-        | Stmt::Fun { value, .. }
-        | Stmt::Expr(value) => is_pure_eval(value),
-    }
+    true
 }
 
 /// If `lift` adapts a pure function of `arity` stages into one whose last

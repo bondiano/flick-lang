@@ -305,8 +305,7 @@ fn names_only_linkable(module: &Module, body: &Expr, exported: &dyn Fn(&str) -> 
 }
 
 fn visit<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
-    f(e);
-    e.each_child(&mut |c| visit(c, f));
+    e.walk_preorder(f);
 }
 
 /// Points each call of a generic function with numeric instances at its
@@ -322,9 +321,12 @@ fn calls(
     preserve_types: bool,
     prim_classes: bool,
 ) {
-    e.each_child_mut(&mut |c| {
-        calls(
-            c,
+    if !e.any_node(&mut |n| matches!(n.kind, ExprKind::Dicts(..))) {
+        return;
+    }
+    e.walk_postorder_mut(&mut |node| {
+        calls_here(
+            node,
             module,
             find,
             made,
@@ -334,6 +336,19 @@ fn calls(
             prim_classes,
         );
     });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn calls_here(
+    e: &mut Expr,
+    module: &str,
+    find: &mut dyn FnMut(&str, &str) -> Option<Generic>,
+    made: &mut HashSet<String>,
+    pending: &mut Vec<Pending>,
+    lang: &Known<'_>,
+    preserve_types: bool,
+    prim_classes: bool,
+) {
     let ExprKind::Dicts(inner, dicts) = &e.kind else {
         return;
     };

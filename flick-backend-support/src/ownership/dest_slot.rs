@@ -41,66 +41,69 @@ pub(crate) fn analyze_module_scratch_slots(module: &Module, plan: &mut ModuleOwn
 }
 
 fn scan_expr_slots(item_name: &str, expr: &Expr, plan: &mut ModuleOwnershipPlan) {
-    if let ExprKind::Block(stmts, tail) = &expr.kind {
-        let mut block_plans = Vec::new();
-        for (idx, stmt) in stmts.iter().enumerate() {
-            let Stmt::Var { name, value, .. } = stmt else {
-                continue;
-            };
-            let ExprKind::Record(init_fields) = &value.kind else {
-                continue;
-            };
-            if init_fields.is_empty() {
-                continue;
-            }
-            let labels: Vec<String> = init_fields.iter().map(|(l, _)| l.clone()).collect();
-            let label_set: BTreeSet<&str> = labels.iter().map(String::as_str).collect();
-            let mut check = SlotCheck::default();
-            for s in &stmts[idx + 1..] {
-                check_stmt_slot(s, name, &label_set, false, &mut check);
-            }
-            let dest_return = matches!(&tail.kind, ExprKind::Var(n) if n == name);
-            if !dest_return {
-                check_expr_slot(tail, name, &label_set, false, &mut check);
-            }
-            if matches!(
-                check.disqualified,
-                Some(SlotDisqualify::Captured | SlotDisqualify::Cleanup | SlotDisqualify::Sliced)
-            ) {
-                plan.stats.declined_scratch_slots =
-                    plan.stats.declined_scratch_slots.saturating_add(1);
-                continue;
-            }
-            if check.disqualified.is_some() || !check.has_update {
-                continue;
-            }
-            plan.stats.scratch_slots = plan.stats.scratch_slots.saturating_add(1);
-            if dest_return {
-                plan.stats.dest_aggregates = plan.stats.dest_aggregates.saturating_add(1);
-            }
-            plan.push_evidence(OwnershipEvidence {
-                version: OWNERSHIP_EVIDENCE_VERSION,
-                item: item_name.to_owned(),
-                fact: OwnershipFact::ExclusiveAllocation {
-                    path: SubobjectPath::root(),
-                },
-                site: OwnershipSite::AggregateSlot {
+    expr.walk_preorder(&mut |cur| {
+        if let ExprKind::Block(stmts, tail) = &cur.kind {
+            let mut block_plans = Vec::new();
+            for (idx, stmt) in stmts.iter().enumerate() {
+                let Stmt::Var { name, value, .. } = stmt else {
+                    continue;
+                };
+                let ExprKind::Record(init_fields) = &value.kind else {
+                    continue;
+                };
+                if init_fields.is_empty() {
+                    continue;
+                }
+                let labels: Vec<String> = init_fields.iter().map(|(l, _)| l.clone()).collect();
+                let label_set: BTreeSet<&str> = labels.iter().map(String::as_str).collect();
+                let mut check = SlotCheck::default();
+                for s in &stmts[idx + 1..] {
+                    check_stmt_slot(s, name, &label_set, false, &mut check);
+                }
+                let dest_return = matches!(&tail.kind, ExprKind::Var(n) if n == name);
+                if !dest_return {
+                    check_expr_slot(tail, name, &label_set, false, &mut check);
+                }
+                if matches!(
+                    check.disqualified,
+                    Some(
+                        SlotDisqualify::Captured | SlotDisqualify::Cleanup | SlotDisqualify::Sliced
+                    )
+                ) {
+                    plan.stats.declined_scratch_slots =
+                        plan.stats.declined_scratch_slots.saturating_add(1);
+                    continue;
+                }
+                if check.disqualified.is_some() || !check.has_update {
+                    continue;
+                }
+                plan.stats.scratch_slots = plan.stats.scratch_slots.saturating_add(1);
+                if dest_return {
+                    plan.stats.dest_aggregates = plan.stats.dest_aggregates.saturating_add(1);
+                }
+                plan.push_evidence(OwnershipEvidence {
+                    version: OWNERSHIP_EVIDENCE_VERSION,
+                    item: item_name.to_owned(),
+                    fact: OwnershipFact::ExclusiveAllocation {
+                        path: SubobjectPath::root(),
+                    },
+                    site: OwnershipSite::AggregateSlot {
+                        binding: name.clone(),
+                    },
+                    required_capability: None,
+                });
+                block_plans.push(ScratchSlotPlan {
                     binding: name.clone(),
-                },
-                required_capability: None,
-            });
-            block_plans.push(ScratchSlotPlan {
-                binding: name.clone(),
-                fields: labels,
-                in_loop: check.updated_in_loop,
-                dest_return,
-            });
+                    fields: labels,
+                    in_loop: check.updated_in_loop,
+                    dest_return,
+                });
+            }
+            if !block_plans.is_empty() {
+                plan.scratch_slots.insert(expr_key(cur), block_plans);
+            }
         }
-        if !block_plans.is_empty() {
-            plan.scratch_slots.insert(expr_key(expr), block_plans);
-        }
-    }
-    expr.each_child(&mut |child| scan_expr_slots(item_name, child, plan));
+    });
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -176,22 +179,21 @@ fn check_stmt_slot(
 }
 
 fn uses_binding(expr: &Expr, name: &str) -> bool {
-    let mut found = matches!(&expr.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == name);
-    if !found {
-        if let ExprKind::Block(stmts, _) = &expr.kind
+    let mut stack = vec![expr];
+    while let Some(cur) = stack.pop() {
+        if matches!(&cur.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == name) {
+            return true;
+        }
+        if let ExprKind::Block(stmts, _) = &cur.kind
             && stmts
                 .iter()
                 .any(|s| matches!(s, Stmt::Assign(n, _) if n == name))
         {
             return true;
         }
-        expr.each_child(&mut |c| {
-            if !found && uses_binding(c, name) {
-                found = true;
-            }
-        });
+        cur.each_child(&mut |c| stack.push(c));
     }
-    found
+    false
 }
 
 fn check_expr_slot(
@@ -201,57 +203,62 @@ fn check_expr_slot(
     in_loop: bool,
     out: &mut SlotCheck,
 ) {
-    match &expr.kind {
-        ExprKind::Field(base, field) if matches!(&base.kind, ExprKind::Var(n) if n == var) => {
-            if !fields.contains(field.label.as_str()) {
+    let mut stack = vec![(expr, in_loop)];
+    while let Some((cur, in_loop)) = stack.pop() {
+        match &cur.kind {
+            ExprKind::Field(base, field) if matches!(&base.kind, ExprKind::Var(n) if n == var) => {
+                if !fields.contains(field.label.as_str()) {
+                    out.disqualify(SlotDisqualify::Other);
+                }
+            }
+            ExprKind::Var(n) | ExprKind::Local(n) if n == var => {
                 out.disqualify(SlotDisqualify::Other);
             }
-        }
-        ExprKind::Var(n) | ExprKind::Local(n) if n == var => {
-            out.disqualify(SlotDisqualify::Other);
-        }
-        ExprKind::Lambda { body, .. } | ExprKind::Task(body) | ExprKind::Generate { body, .. } => {
-            if uses_binding(body, var) {
-                out.disqualify(SlotDisqualify::Captured);
-            }
-        }
-        ExprKind::Loop { condition, body } => {
-            check_expr_slot(condition, var, fields, true, out);
-            check_expr_slot(body, var, fields, true, out);
-        }
-        ExprKind::ControlLoop {
-            condition, body, ..
-        } => {
-            if let Some(c) = condition {
-                check_expr_slot(c, var, fields, true, out);
-            }
-            check_expr_slot(body, var, fields, true, out);
-        }
-        ExprKind::Block(stmts, tail) => {
-            for s in stmts {
-                check_stmt_slot(s, var, fields, in_loop, out);
-            }
-            check_expr_slot(tail, var, fields, in_loop, out);
-        }
-        ExprKind::App { .. } => {
-            let (head, args) = app_spine(expr);
-            let head = peel_dicts(head);
-            if let ExprKind::Global { module, name, .. } = &head.kind {
-                if is_cleanup_or_async_global(module, name) && uses_binding(expr, var) {
-                    out.disqualify(SlotDisqualify::Cleanup);
-                    return;
-                }
-                if is_slice_global(module, name) && uses_binding(expr, var) {
-                    out.disqualify(SlotDisqualify::Sliced);
-                    return;
+            ExprKind::Lambda { body, .. }
+            | ExprKind::Task(body)
+            | ExprKind::Generate { body, .. } => {
+                if uses_binding(body, var) {
+                    out.disqualify(SlotDisqualify::Captured);
                 }
             }
-            check_expr_slot(head, var, fields, in_loop, out);
-            for (arg, _) in args {
-                check_expr_slot(arg, var, fields, in_loop, out);
+            ExprKind::Loop { condition, body } => {
+                stack.push((body, true));
+                stack.push((condition, true));
             }
+            ExprKind::ControlLoop {
+                condition, body, ..
+            } => {
+                stack.push((body, true));
+                if let Some(c) = condition {
+                    stack.push((c, true));
+                }
+            }
+            ExprKind::Block(stmts, tail) => {
+                for s in stmts {
+                    check_stmt_slot(s, var, fields, in_loop, out);
+                }
+                stack.push((tail, in_loop));
+            }
+            ExprKind::App { .. } => {
+                let (head, args) = app_spine(cur);
+                let head = peel_dicts(head);
+                if let ExprKind::Global { module, name, .. } = &head.kind {
+                    if is_cleanup_or_async_global(module, name) && uses_binding(cur, var) {
+                        out.disqualify(SlotDisqualify::Cleanup);
+                        continue;
+                    }
+                    if is_slice_global(module, name) && uses_binding(cur, var) {
+                        out.disqualify(SlotDisqualify::Sliced);
+                        continue;
+                    }
+                }
+                for (arg, _) in args.into_iter().rev() {
+                    stack.push((arg, in_loop));
+                }
+                stack.push((head, in_loop));
+            }
+            _ => cur.each_child(&mut |c| stack.push((c, in_loop))),
         }
-        _ => expr.each_child(&mut |c| check_expr_slot(c, var, fields, in_loop, out)),
     }
 }
 
@@ -281,11 +288,10 @@ pub fn scalarize_private_scratch_slots(module: &mut Module) -> usize {
 
 fn scalarize_expr(expr: &mut Expr, fresh: &mut usize) -> usize {
     let mut count = 0usize;
-    if let ExprKind::Block(stmts, tail) = &mut expr.kind {
-        count += scalarize_block(stmts, tail, fresh);
-    }
-    expr.each_child_mut(&mut |child| {
-        count += scalarize_expr(child, fresh);
+    expr.walk_preorder_mut(&mut |cur| {
+        if let ExprKind::Block(stmts, tail) = &mut cur.kind {
+            count += scalarize_block(stmts, tail, fresh);
+        }
     });
     count
 }
@@ -339,7 +345,7 @@ fn scalarize_block(stmts: &mut Vec<Stmt>, tail: &mut Expr, fresh: &mut usize) ->
         else {
             unreachable!();
         };
-        let ExprKind::Record(init_fields) = init_expr.kind else {
+        let ExprKind::Record(init_fields) = init_expr.into_kind() else {
             unreachable!();
         };
         let mut slot_names: BTreeMap<String, (String, Option<TypeRef>)> = BTreeMap::new();
@@ -392,9 +398,9 @@ fn rewrite_stmt(
 ) {
     match stmt {
         Stmt::Assign(target, value) if target == var => {
-            let updates = match value.kind {
+            let updates = match value.into_kind() {
                 ExprKind::Update(_, updates) => updates,
-                ExprKind::RecordOverlay(_, right) => match right.kind {
+                ExprKind::RecordOverlay(_, right) => match right.into_kind() {
                     ExprKind::Record(updates) => updates,
                     _ => unreachable!("checked by SlotCheck"),
                 },

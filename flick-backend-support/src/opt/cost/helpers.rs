@@ -11,11 +11,16 @@ use crate::opt::inline::{reads_mutable_var, used_in_deferred};
 use crate::opt::types::match_type;
 
 pub(super) fn subst_local(e: &mut Expr, name: &str, replacement: &Expr) {
-    if matches!(&e.kind, ExprKind::Local(l) if l == name) {
-        *e = replacement.clone();
-        return;
+    let mut stack = vec![e];
+    let mut children = Vec::new();
+    while let Some(cur) = stack.pop() {
+        if matches!(&cur.kind, ExprKind::Local(l) if l == name) {
+            *cur = replacement.clone();
+            continue;
+        }
+        cur.each_child_mut(&mut |c| children.push(c));
+        stack.extend(children.drain(..).rev());
     }
-    e.each_child_mut(&mut |c| subst_local(c, name, replacement));
 }
 
 pub(super) fn infer_type_args(
@@ -100,11 +105,13 @@ pub(super) fn count_given_uses(e: &Expr, param: &str) -> usize {
             _ => 0,
         }
     }
-    let mut n = match &e.kind {
-        ExprKind::Method { dict, .. } => in_dict(dict, param),
-        ExprKind::Dicts(_, dicts) => dicts.iter().map(|d| in_dict(d, param)).sum(),
-        _ => 0,
-    };
-    e.each_child(&mut |c| n += count_given_uses(c, param));
+    let mut n = 0;
+    e.walk_preorder(&mut |node| {
+        n += match &node.kind {
+            ExprKind::Method { dict, .. } => in_dict(dict, param),
+            ExprKind::Dicts(_, dicts) => dicts.iter().map(|d| in_dict(d, param)).sum(),
+            _ => 0,
+        };
+    });
     n
 }

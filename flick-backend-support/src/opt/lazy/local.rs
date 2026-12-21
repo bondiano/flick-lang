@@ -24,25 +24,26 @@ pub fn localize(e: &mut Expr, lang: &Known<'_>) -> bool {
 
 fn localize_in(e: &mut Expr, local_mod: &str, local_name: &str, lang: &Known<'_>) -> bool {
     let mut changed = false;
-    if let ExprKind::Block(stmts, result) = &mut e.kind {
-        for i in 0..stmts.len() {
-            let (head, rest) = stmts.split_at_mut(i + 1);
-            if let Stmt::Let {
-                pat: Pat::Bind(name),
-                value,
-                ..
-            } = &mut head[i]
-                && is_lazy_make(value, lang)
-                && value.uses(name) == 0
-                && !rest.iter().any(|s| stmt_escapes(s, name, lang))
-                && !escapes(result, name, lang)
-            {
-                rewrite_to_local(value, local_mod, local_name);
-                changed = true;
+    e.walk_preorder_mut(&mut |node| {
+        if let ExprKind::Block(stmts, result) = &mut node.kind {
+            for i in 0..stmts.len() {
+                let (head, rest) = stmts.split_at_mut(i + 1);
+                if let Stmt::Let {
+                    pat: Pat::Bind(name),
+                    value,
+                    ..
+                } = &mut head[i]
+                    && is_lazy_make(value, lang)
+                    && value.uses(name) == 0
+                    && !rest.iter().any(|s| stmt_escapes(s, name, lang))
+                    && !escapes(result, name, lang)
+                {
+                    rewrite_to_local(value, local_mod, local_name);
+                    changed = true;
+                }
             }
         }
-    }
-    e.each_child_mut(&mut |c| changed |= localize_in(c, local_mod, local_name, lang));
+    });
     changed
 }
 
@@ -80,52 +81,93 @@ fn stmt_escapes(stmt: &Stmt, l: &str, lang: &Known<'_>) -> bool {
 /// occurrence of `l` or any occurrence inside a deferred/callable boundary
 /// returns `true`.
 fn escapes(e: &Expr, l: &str, lang: &Known<'_>) -> bool {
-    if let ExprKind::App { func, arg, .. } = &e.kind
-        && (is(func, Lang::LazyForce, lang) || is(func, Lang::LazyRead, lang))
-        && matches!(&arg.kind, ExprKind::Local(name) if name == l)
-    {
-        return false;
-    }
-    if let ExprKind::Ignore(inner) = &e.kind
-        && matches!(&inner.kind, ExprKind::Local(name) if name == l)
-    {
-        return false;
-    }
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::App { func, arg, .. } = &cur.kind
+            && (is(func, Lang::LazyForce, lang) || is(func, Lang::LazyRead, lang))
+            && matches!(&arg.kind, ExprKind::Local(name) if name == l)
+        {
+            continue;
+        }
+        if let ExprKind::Ignore(inner) = &cur.kind
+            && matches!(&inner.kind, ExprKind::Local(name) if name == l)
+        {
+            continue;
+        }
 
-    match &e.kind {
-        ExprKind::Local(name) | ExprKind::Var(name) | ExprKind::Within(name, _) if name == l => {
-            true
-        }
-        ExprKind::Lambda { .. }
-        | ExprKind::Task(_)
-        | ExprKind::Abstract(..)
-        | ExprKind::Lift(..)
-        | ExprKind::Method { .. } => e.uses(l) > 0,
-        ExprKind::Generate {
-            strict: false,
-            limit,
-            body,
-            ..
-        } => limit.as_ref().is_some_and(|lim| escapes(lim, l, lang)) || body.uses(l) > 0,
-        ExprKind::Handle(h) => {
-            h.effects
-                .iter()
-                .any(|eff| eff.operations.iter().any(|op| op.function.uses(l) > 0))
-                || h.ret.as_ref().is_some_and(|r| r.uses(l) > 0)
-                || escapes(&h.body, l, lang)
-                || h.errors.iter().any(|arm| {
-                    arm.guard.as_ref().is_some_and(|g| escapes(g, l, lang))
-                        || escapes(&arm.body, l, lang)
-                })
-        }
-        ExprKind::Dicts(inner, _) => e.uses(l) > inner.uses(l) || escapes(inner, l, lang),
-        ExprKind::Block(stmts, result) => {
-            stmts.iter().any(|s| stmt_escapes(s, l, lang)) || escapes(result, l, lang)
-        }
-        _ => {
-            let mut escaped = false;
-            e.each_child(&mut |c| escaped |= escapes(c, l, lang));
-            escaped
+        match &cur.kind {
+            ExprKind::Local(name) | ExprKind::Var(name) | ExprKind::Within(name, _)
+                if name == l =>
+            {
+                return true;
+            }
+            ExprKind::Lambda { .. }
+            | ExprKind::Task(_)
+            | ExprKind::Abstract(..)
+            | ExprKind::Lift(..)
+            | ExprKind::Method { .. } => {
+                if cur.uses(l) > 0 {
+                    return true;
+                }
+            }
+            ExprKind::Generate {
+                strict: false,
+                limit,
+                body,
+                ..
+            } => {
+                if body.uses(l) > 0 {
+                    return true;
+                }
+                if let Some(lim) = limit {
+                    stack.push(lim);
+                }
+            }
+            ExprKind::Handle(h) => {
+                if h.effects
+                    .iter()
+                    .any(|eff| eff.operations.iter().any(|op| op.function.uses(l) > 0))
+                    || h.ret.as_ref().is_some_and(|r| r.uses(l) > 0)
+                {
+                    return true;
+                }
+                stack.push(&h.body);
+                for arm in &h.errors {
+                    if let Some(g) = &arm.guard {
+                        stack.push(g);
+                    }
+                    stack.push(&arm.body);
+                }
+            }
+            ExprKind::Dicts(inner, _) => {
+                if cur.uses(l) > inner.uses(l) {
+                    return true;
+                }
+                stack.push(inner);
+            }
+            ExprKind::Block(stmts, result) => {
+                for s in stmts {
+                    match s {
+                        Stmt::Fun { value, .. } => {
+                            if value.uses(l) > 0 {
+                                return true;
+                            }
+                        }
+                        Stmt::Assign(name, value) => {
+                            if name == l {
+                                return true;
+                            }
+                            stack.push(value);
+                        }
+                        Stmt::Let { value, .. } | Stmt::Var { value, .. } | Stmt::Expr(value) => {
+                            stack.push(value);
+                        }
+                    }
+                }
+                stack.push(result);
+            }
+            _ => cur.each_child(&mut |c| stack.push(c)),
         }
     }
+    false
 }

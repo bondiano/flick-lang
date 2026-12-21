@@ -148,15 +148,19 @@ pub(in crate::opt) fn strip_pure_at_once(module: &mut Module) {
 }
 
 fn strip_at_once_expr(e: &mut Expr) {
-    e.each_child_mut(&mut strip_at_once_expr);
-    if let ExprKind::Storage(storage) = &mut e.kind
-        && storage.op == StorageOp::AtOnce
-        && storage.operands.len() == 1
-        && is_pure_eval(&storage.operands[0])
-    {
-        let inner = storage.operands.pop().expect("single AtOnce argument");
-        *e = inner;
+    if !e.any_node(&mut |n| matches!(n.kind, ExprKind::Storage(_))) {
+        return;
     }
+    e.walk_postorder_mut(&mut |node| {
+        if let ExprKind::Storage(storage) = &mut node.kind
+            && storage.op == StorageOp::AtOnce
+            && storage.operands.len() == 1
+            && is_pure_eval(&storage.operands[0])
+        {
+            let inner = storage.operands.pop().expect("single AtOnce argument");
+            *node = inner;
+        }
+    });
 }
 
 fn rewrite_calls(
@@ -164,8 +168,25 @@ fn rewrite_calls(
     find: &mut dyn FnMut(&str, &str) -> Option<Generic>,
     state: &mut PureState,
 ) {
-    e.each_child_mut(&mut |c| rewrite_calls(c, find, state));
+    if !e.any_node(&mut |n| {
+        matches!(
+            n.kind,
+            ExprKind::App {
+                stage: Stage::Runtime,
+                ..
+            }
+        )
+    }) {
+        return;
+    }
+    e.walk_postorder_mut(&mut |node| rewrite_calls_here(node, find, state));
+}
 
+fn rewrite_calls_here(
+    e: &mut Expr,
+    find: &mut dyn FnMut(&str, &str) -> Option<Generic>,
+    state: &mut PureState,
+) {
     let ExprKind::App {
         stage: Stage::Runtime,
         ..

@@ -153,10 +153,8 @@ fn handle_layout_modes_and_owner_are_checked_at_each_access() {
             .iter()
             .any(|e| e.contains("explicit storage access"))
     );
-    let fake = Expr {
-        ty: Some(plain),
-        ..at(ExprKind::Record(vec![("n".into(), integer(1))]))
-    };
+    let mut fake = at(ExprKind::Record(vec![("n".into(), integer(1))]));
+    fake.ty = Some(plain);
     assert!(
         errors(load(owner, fake))
             .iter()

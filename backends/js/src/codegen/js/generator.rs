@@ -344,10 +344,12 @@ fn stmt_has_yield(stmt: &IrStmt) -> bool {
 }
 
 fn expr_has_yield(e: &Expr) -> bool {
-    if matches!(e.kind, ExprKind::Yield(_) | ExprKind::Each { .. }) {
-        return true;
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if matches!(cur.kind, ExprKind::Yield(_) | ExprKind::Each { .. }) {
+            return true;
+        }
+        cur.each_child(&mut |c| stack.push(c));
     }
-    let mut found = false;
-    e.each_child(&mut |c| found |= expr_has_yield(c));
-    found
+    false
 }

@@ -477,23 +477,31 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
 }
 
 fn mentions_var(e: &Expr, name: &str) -> bool {
-    match &e.kind {
-        ExprKind::Var(v) => v == name,
-        ExprKind::Block(stmts, res) => {
-            stmts.iter().any(|s| match s {
-                Stmt::Assign(lhs, v) => lhs == name || mentions_var(v, name),
-                Stmt::Let { value: v, .. }
-                | Stmt::Var { value: v, .. }
-                | Stmt::Expr(v)
-                | Stmt::Fun { value: v, .. } => mentions_var(v, name),
-            }) || mentions_var(res, name)
-        }
-        _ => {
-            let mut found = false;
-            e.each_child(&mut |c| found |= mentions_var(c, name));
-            found
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        match &cur.kind {
+            ExprKind::Var(v) if v == name => return true,
+            ExprKind::Block(stmts, res) => {
+                for s in stmts {
+                    match s {
+                        Stmt::Assign(lhs, v) => {
+                            if lhs == name {
+                                return true;
+                            }
+                            stack.push(v);
+                        }
+                        Stmt::Let { value: v, .. }
+                        | Stmt::Var { value: v, .. }
+                        | Stmt::Expr(v)
+                        | Stmt::Fun { value: v, .. } => stack.push(v),
+                    }
+                }
+                stack.push(res);
+            }
+            _ => cur.each_child(&mut |c| stack.push(c)),
         }
     }
+    false
 }
 
 /// A literal or a name: evaluating it runs no code.

@@ -41,11 +41,15 @@ pub fn fold_tuple_matches(module: &mut Module) -> usize {
 /// Folds the tuple matches of `expr` and of everything inside it, giving
 /// how many it folded.
 pub fn fold(expr: &mut Expr) -> usize {
-    let mut folded = 0;
-    expr.each_child_mut(&mut |child| folded += fold(child));
-    if fold_here(expr) {
-        folded += 1;
+    if !expr.any_node(&mut |n| matches!(n.kind, ExprKind::Match(..))) {
+        return 0;
     }
+    let mut folded = 0;
+    expr.walk_postorder_mut(&mut |node| {
+        if fold_here(node) {
+            folded += 1;
+        }
+    });
     folded
 }
 
@@ -60,8 +64,8 @@ fn fold_here(expr: &mut Expr) -> bool {
     else {
         unreachable!("a foldable match was found above");
     };
-    let scrutinee_ty = scrutinee.ty;
-    let ExprKind::Tuple(items) = scrutinee.kind else {
+    let (scrutinee_kind, _, scrutinee_ty) = scrutinee.into_parts();
+    let ExprKind::Tuple(items) = scrutinee_kind else {
         unreachable!("a tuple scrutinee was found above");
     };
     let mut stmts = Vec::new();
@@ -151,12 +155,8 @@ fn bind_tuple(
 /// Binds `item` to `pattern`, flattening a nested tuple whose pattern is a
 /// tuple too, so that no destructuring of a built tuple is left behind.
 fn bind_value(pattern: &Pat, binder_types: &[(String, TypeRef)], item: Expr, out: &mut Vec<Stmt>) {
-    match item {
-        Expr {
-            kind: ExprKind::Tuple(items),
-            span,
-            ty,
-        } => match pattern {
+    match item.into_parts() {
+        (ExprKind::Tuple(items), span, ty) => match pattern {
             Pat::Tuple(patterns) if patterns.len() == items.len() => {
                 for (pattern, item) in patterns.iter().zip(items) {
                     bind_value(pattern, binder_types, item, out);
@@ -172,10 +172,10 @@ fn bind_value(pattern: &Pat, binder_types: &[(String, TypeRef)], item: Expr, out
                 },
             )),
         },
-        item => out.push(Stmt::let_typed(
+        (kind, span, ty) => out.push(Stmt::let_typed(
             pattern.clone(),
             filter_binder_types(pattern, binder_types),
-            item,
+            Expr { kind, span, ty },
         )),
     }
 }

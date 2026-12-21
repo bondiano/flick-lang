@@ -80,20 +80,25 @@ pub fn analyze_module_stats(
 
 impl Analyzer<'_> {
     pub(super) fn walk_expr(&mut self, e: &Expr) {
-        if self.claimed_exprs.contains(&expr_key(e)) {
-            return;
+        let mut stack = vec![e];
+        let mut children = Vec::new();
+        while let Some(cur) = stack.pop() {
+            if self.claimed_exprs.contains(&expr_key(cur)) {
+                continue;
+            }
+            if self.try_fold_session(cur) {
+                continue;
+            }
+            if let ExprKind::Block(stmts, res) = &cur.kind {
+                self.analyze_block(cur, stmts, res);
+                continue;
+            }
+            if self.try_nested_pipeline(cur) {
+                continue;
+            }
+            cur.each_child(&mut |c| children.push(c));
+            stack.extend(children.drain(..).rev());
         }
-        if self.try_fold_session(e) {
-            return;
-        }
-        if let ExprKind::Block(stmts, res) = &e.kind {
-            self.analyze_block(e, stmts, res);
-            return;
-        }
-        if self.try_nested_pipeline(e) {
-            return;
-        }
-        e.each_child(&mut |c| self.walk_expr(c));
     }
 
     fn try_fold_session(&mut self, e: &Expr) -> bool {
