@@ -39,6 +39,7 @@ theorem atom_up_inst (k : Nat) (a : Atom) :
       simp [liftT, hi, Ty.substT, instT, idTs, Ty.ident, Ty.up_def, shiftV, this]
       omega
   | r p => simp [liftT, Ty.up_def, Ty.substT, shiftV, instT, Ty.ident]
+  | o => simp [liftT, shiftV, Ty.ident]
 
 theorem Scheme.up_inst_self (s : Scheme) : (s.up s.k).inst (idTs s.k) = s.t := by
   simp only [Scheme.up, Scheme.substT, Scheme.inst, Ty.substT_comp]

@@ -48,7 +48,7 @@ theorem effField_inst (q b : Flick.Ty) :
   simp only [effField, Flick.Ty.substT]
   congr 1
   funext a; apply propext
-  simp [Caps.substT, instT]
+  simp [Caps.substT, Atom.substTy, instT]
 
 theorem ctorTy_eff (q b : Flick.Ty) :
     Sig.ctorTy [effField] E [q, b] = .arrow (.eff .cnil .cnil b q.reach) .pure (effT E q b) Caps.none := by
@@ -68,7 +68,7 @@ theorem typ_await_var {Ψ Θ Γ i a q} {Q : Caps} (h : Γ[i]? = some (.mono (.ef
     Typ S Ψ Θ Γ (.await (.var i)) (.ex a (useStage Q)) :=
   .await (typ_var_mono h) ⟨fun x hx => hx.elim (fun h => h.elim) fun h => by
     cases x with
-    | atm b => exact .inr (hq b h)
+    | atm b => exact .inr ⟨hq b h.1, h.2⟩
     | _ => exact h.elim, fun _ h => h⟩ .refl
 
 theorem noHas_mkEff {e : Flick.Tm} (h : ∀ s, ¬ e.Has s) : ∀ s, ¬ (mkEff mk e).Has s := by
@@ -85,7 +85,8 @@ omit hone in
 theorem typ_mkEff {Ψ Θ Γ e q b ψ φ} (he : Typ S Ψ Θ Γ e (.ex b ψ))
     (hψ : ψ.le (useStage q.reach)) (hn : ∀ s, ¬ e.Has s) :
     Typ S Ψ Θ Γ (mkEff mk e) (.ex (effT E q b) φ) :=
-  .app (ψ := .pure) (Typ.ctor_plain (S := S) hmk hmkr (us := [q, b]) rfl (by rw [ctorTy_eff]; exact .refl))
+  .app (ψ := .pure) (Typ.ctor_plain (S := S) hmk hmkr (us := [q, b]) rfl (by rw [ctorTy_eff]; exact .refl)
+      (by simp [Sig.NoOwner, effField, Flick.Ty.reach]))
     (.task he hψ (hn .ins) .refl) trivial .refl
 
 theorem typ_unEff {Ψ Θ Γ e b q a t φ} (he : Typ S Ψ Θ Γ e (.ex (effT E q a) φ))

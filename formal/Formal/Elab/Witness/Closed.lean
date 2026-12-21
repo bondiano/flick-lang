@@ -24,9 +24,11 @@ variable (N : Names)
 
 theorem caps_congr {C : Caps} {σ σ' : Atom → Flick.Ty} (h : ∀ b, C b → σ b = σ' b) :
     C.substT σ = C.substT σ' := by
+  have h' : ∀ b, C b → b.substTy σ = b.substTy σ' := fun b hb => by
+    cases b <;> simp only [Atom.substTy] <;> exact h _ hb
   funext a; apply propext; constructor
-  · rintro ⟨b, hb, h'⟩; exact ⟨b, hb, h b hb ▸ h'⟩
-  · rintro ⟨b, hb, h'⟩; exact ⟨b, hb, (h b hb).symm ▸ h'⟩
+  · rintro ⟨b, hb, h''⟩; exact ⟨b, hb, h' b hb ▸ h''⟩
+  · rintro ⟨b, hb, h''⟩; exact ⟨b, hb, (h' b hb).symm ▸ h''⟩
 
 theorem trT_substT_congr {σ σ' : Atom → Flick.Ty} {t : Ty}
     (h : ∀ n, t.Occurs n → σ (.v n) = σ' (.v n)) : (trT N t).substT σ = (trT N t).substT σ' := by
@@ -127,6 +129,7 @@ theorem field_inst (t : Ty) (c kk : Nat) :
   intro a
   cases a with
   | r p => rfl
+  | o => simp [rot, trσ]
   | v j =>
     simp only [rot, trσ, inst, List.length_singleton]
     by_cases h0 : j < 1

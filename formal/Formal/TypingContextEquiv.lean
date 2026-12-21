@@ -186,4 +186,25 @@ theorem Typ.context_instances {Ψ : List Ty} {Θ : Facts} {Γ Δ : List Scheme}
   rw [Stage.substT_equiv he] at hout
   exact hout
 
+/-- `context_instances` for substitutions equivalent at what they put for each atom: each reads
+as its normal form, which puts `o` for `o` (`Atom.substTy`). -/
+theorem Typ.context_instances' {Ψ : List Ty} {Θ : Facts} {Γ Δ : List Scheme}
+    {e : Tm} {t : Ty} {φ : Stage} {σ τ : Atom → Ty}
+    (h : Typ S (Ψ.map (Ty.substT σ)) (Θ.substT σ) (Δ ++ Γ.map (Scheme.substT σ)) e
+      (.ex (t.substT σ) (φ.substT σ)))
+    (hn : e.NoIns) (he : ∀ a : Atom, Ty.Equiv (a.substTy σ) (a.substTy τ)) :
+    Typ S (Ψ.map (Ty.substT τ)) (Θ.substT τ) (Δ ++ Γ.map (Scheme.substT τ)) e
+      (.ex (t.substT τ) (φ.substT τ)) := by
+  have eT : ∀ ρ : Atom → Ty, Ty.substT (fun a => a.substTy ρ) = Ty.substT ρ :=
+    fun ρ => funext (Ty.substT_norm ρ)
+  have eS : ∀ ρ : Atom → Ty, Scheme.substT (fun a => a.substTy ρ) = Scheme.substT ρ :=
+    fun ρ => funext fun _ => Scheme.substT_congr' (Atom.substTy_norm ρ)
+  have eF : ∀ ρ : Atom → Ty, Facts.substT (fun a => a.substTy ρ) = Facts.substT ρ :=
+    fun ρ => funext (Facts.substT_congr' (Atom.substTy_norm ρ))
+  have eP : ∀ ρ : Atom → Ty, Stage.substT (fun a => a.substTy ρ) = Stage.substT ρ :=
+    fun ρ => funext (Stage.substT_congr' (Atom.substTy_norm ρ))
+  have := Typ.context_instances (σ := fun a => a.substTy σ) (τ := fun a => a.substTy τ)
+    (by rwa [eT σ, eS σ, eF σ, eP σ]) hn he
+  rwa [eT τ, eS τ, eF τ, eP τ] at this
+
 end Flick

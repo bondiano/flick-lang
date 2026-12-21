@@ -143,11 +143,12 @@ theorem genCtor_closed : ∀ K k ts T σ, genCtor K = some (k, ts, T) →
   intro K k ts T σ hK hσ
   unfold genCtor at hK
   split at hK <;> cases hK <;> simp [Ty.substT, Ty.isStage, hσ] <;>
-    funext a <;> simp [Caps.substT, hσ]
+    funext a <;> simp [Caps.substT, Atom.substTy, hσ]
 
 theorem genCtor_reach : ∀ K k ts T, genCtor K = some (k, ts, T) →
-    ∀ t ∈ ts, ∀ a, t.reach a → ∃ i, i < k ∧ a = .v i := by
+    ∀ t ∈ ts, ∀ a, t.reach a → a = .o ∨ ∃ i, i < k ∧ a = .v i := by
   intro K k ts T hK t ht a ha
+  refine .inr ?_
   unfold genCtor at hK
   split at hK <;> cases hK <;> simp at ht <;>
     (try rcases ht with rfl | rfl) <;> (try subst ht) <;>

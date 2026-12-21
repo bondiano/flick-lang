@@ -94,6 +94,7 @@ pub(super) fn meet_ty(decls: &Decls, a: &Type, b: &Type) -> Option<Type> {
     let caps = Caps {
         atoms: ca.atoms.intersection(&cb.atoms).cloned().collect(),
         vars: ca.vars.intersection(&cb.vars).cloned().collect(),
+        owner: ca.owner && cb.owner,
     };
     let inner = match (ba, bb) {
         (Type::Fun(p1, s1, r1), Type::Fun(p2, s2, r2)) => {

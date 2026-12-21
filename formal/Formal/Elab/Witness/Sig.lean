@@ -87,7 +87,7 @@ def globF (g : Nat) : Option Flick.Scheme :=
 
 theorem caps_v0 {σ : Atom → Flick.Ty} (h : σ (.v 0) = .tvar 0) :
     Caps.substT σ (fun a => a = .v 0) = fun a => a = .v 0 := by
-  funext a; apply propext; simp [Caps.substT, h]
+  funext a; apply propext; simp [Caps.substT, Atom.substTy, h]
 
 theorem ctorF_closed : ∀ K k ts T σ, ctorF K = some (k, ts, T) →
     (∀ i, i < k → σ (.v i) = .tvar i) → ts.map (Flick.Ty.substT σ) = ts := by
@@ -96,7 +96,8 @@ theorem ctorF_closed : ∀ K k ts T σ, ctorF K = some (k, ts, T) →
   split at hK <;> cases hK <;>
     simp [Flick.Ty.substT, effField, listT, seqT, lqT, hσ, caps_v0]
 
-theorem ctorF_reach : ∀ K k ts T, ctorF K = some (k, ts, T) →
+/-- The fields of these constructors reach only their parameters, no cell. -/
+theorem ctorF_reach_v : ∀ K k ts T, ctorF K = some (k, ts, T) →
     ∀ t ∈ ts, ∀ a, t.reach a → ∃ i, i < k ∧ a = .v i := by
   intro K k ts T hK t ht a ha
   unfold ctorF at hK
@@ -109,6 +110,13 @@ theorem ctorF_lease_free : ∀ K k ts T, ctorF K = some (k, ts, T) → T ≠ Fli
   intro K k ts T hK
   unfold ctorF at hK
   split at hK <;> cases hK <;> simp [Flick.Ty.leaseName]
+
+theorem ctorF_reach : ∀ K k ts T, ctorF K = some (k, ts, T) →
+    ∀ t ∈ ts, ∀ a, t.reach a → a = .o ∨ ∃ i, i < k ∧ a = .v i :=
+  fun K k ts T hK t ht a ha => .inr (ctorF_reach_v K k ts T hK t ht a ha)
+
+theorem ctorF_noOwner {K k ts T} (hK : ctorF K = some (k, ts, T)) : Sig.NoOwner ts :=
+  fun f hf h => by obtain ⟨_, -, h⟩ := ctorF_reach_v K k ts T hK f hf .o h; cases h
 
 theorem ty_lt {t : Ty} {k : Nat} (h : ∀ n, t.Occurs n → n < k) : ∀ n, t.Occurs n → n < k := h
 

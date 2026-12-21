@@ -88,14 +88,18 @@ pub(super) fn tm(e: &Term, ctx: &[Name], sig: &Sig) -> Result<String, Unsupporte
 }
 
 /// The computation `t` is: its rows, result and qualifier.
-fn eff(t: &Type) -> Option<(&Row, &Row, &Type, Caps)> {
+pub(super) fn eff(t: &Type) -> Option<(&Row, &Row, &Type, Caps)> {
     match t {
-        Type::Eff(r, e, a) => Some((r, e, a, Caps::default())),
+        Type::Eff(r, e, a) => Some((r, e, a, Caps::owner())),
         Type::Captured(x, c) => match &**x {
             Type::Eff(r, e, a) => Some((r, e, a, c.clone())),
+            Type::Captured(..) | Type::Bounded(..) => eff(x),
             _ => None,
         },
-        Type::Bounded(x, _) => eff(x),
+        Type::Bounded(x, b) => match &**x {
+            Type::Eff(r, e, a) => Some((r, e, a, b.clone())),
+            _ => eff(x).map(|(r, e, a, _)| (r, e, a, b.clone())),
+        },
         _ => None,
     }
 }
@@ -134,7 +138,14 @@ pub(super) fn lit(l: &Lit) -> Result<String, Unsupported> {
 /// fields and value, which the core's data has not.
 fn plain(t: &Type) -> Type {
     match bare(t) {
-        Type::Fun(p, s, r) => Type::Fun(Rc::new(bare(p).clone()), s.clone(), Rc::new(plain(r))),
+        Type::Fun(p, s, r) => Type::Captured(
+            Rc::new(Type::Fun(
+                Rc::new(bare(p).clone()),
+                s.clone(),
+                Rc::new(plain(r)),
+            )),
+            Caps::default(),
+        ),
         t => t.clone(),
     }
 }
@@ -157,14 +168,17 @@ fn form(e: &Term) -> Unsupported {
 /// The arrow of `t`: its parameter, stage, result and qualifier.
 pub(super) fn arrow(t: &Type) -> Option<(&Type, &Stage, &Type, Caps)> {
     match t {
-        Type::Fun(p, s, r) => Some((p, s, r, Caps::default())),
+        Type::Fun(p, s, r) => Some((p, s, r, Caps::owner())),
         Type::Captured(f, c) => match &**f {
             Type::Fun(p, s, r) => Some((p, s, r, c.clone())),
             // the qualifier nearest the arrow is its own, as the core writes it
             Type::Captured(..) | Type::Bounded(..) => arrow(f),
             _ => None,
         },
-        Type::Bounded(f, _) => arrow(f),
+        Type::Bounded(f, b) => match &**f {
+            Type::Fun(p, s, r) => Some((p, s, r, b.clone())),
+            _ => arrow(f).map(|(p, s, r, _)| (p, s, r, b.clone())),
+        },
         _ => None,
     }
 }
@@ -431,14 +445,20 @@ impl<'t> Cx<'t> {
                 };
                 args.splice(0..0, [x, y]);
                 let (tx, ty_) = (self.inferred(x)?, self.inferred(y)?);
-                let at = Type::fun(
-                    tx.clone(),
-                    Stage::Pure,
-                    Type::fun(
-                        ty_.clone(),
+                let at = Type::Captured(
+                    Rc::new(Type::fun(
+                        tx.clone(),
                         Stage::Pure,
-                        Type::Tuple(Rc::from([tx.clone(), ty_.clone()])),
-                    ),
+                        Type::Captured(
+                            Rc::new(Type::fun(
+                                ty_.clone(),
+                                Stage::Pure,
+                                Type::Tuple(Rc::from([tx.clone(), ty_.clone()])),
+                            )),
+                            Caps::default(),
+                        ),
+                    )),
+                    Caps::default(),
                 );
                 let us = [self.ty(&tx)?, self.ty(&ty_)?];
                 Ok((self.ctor("Tuple", &us)?, at))

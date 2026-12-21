@@ -258,6 +258,7 @@ theorem Sig.builds_vary {K T : Name} {us us' : List Ty} (hw : S.Vary T us us')
     | .v j => if hj : (S.Varies T j ∧ (S.res K)[j]? = some (.tvar j)) ∧ j < us'.length then
         ((us'[j]'hj.2).up k).substT ρ else ρ (.v j)
     | .r p => ρ (.r p)
+    | .o => ρ .o
   have hhi : ∀ j, k ≤ j → ρ' (.v j) = ρ (.v j) := fun j hj => by
     simp only [ρ']
     split
@@ -273,6 +274,7 @@ theorem Sig.builds_vary {K T : Name} {us us' : List Ty} (hw : S.Vary T us us')
         Atom.up_ne (a := a) (by omega : j < k) ha
       exact hhi j this
     | r p => rfl
+    | o => rfl
   refine ⟨ρ', ?_⟩
   rw [Ty.tcon_up_substT] at hρ ⊢
   rw [Ty.tcon_substT] at hρ ⊢
@@ -298,6 +300,7 @@ theorem Sig.builds_vary {K T : Name} {us us' : List Ty} (hw : S.Vary T us us')
       · cases a with
         | v j => exact hhi j (Classical.byContradiction fun h => ha j (by omega) rfl)
         | r p => rfl
+        | o => rfl
       · have hvj : S.Varies T j ∧ (S.res K)[j]? = some (.tvar j) :=
           Classical.byContradiction fun hv => hne (by simp [ρ', hv])
         exact (Sig.varies_ok hvj.1 hK).1 n u hrn fun e => hn (e ▸ hvj)

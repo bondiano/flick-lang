@@ -60,7 +60,8 @@ fn task_holds_a_type_variable() {
     let c = Var::Named("c".into());
     let body = task(let_("_", var("x"), Term::unit()));
     let lam = Term::lam("x", body);
-    let caps = Caps::var(c);
+    // a written `^c` admits storage only its owner may use (B')
+    let caps = Caps::var(c).union(&Caps::owner());
     let bounded = Scheme {
         overlays: Vec::new(),
         vars: vec![("a".into(), Kind::Type), ("c".into(), Kind::Captures)],
@@ -89,9 +90,10 @@ fn an_error_row_variable_is_substituted_in_a_qualifier() {
         body: Type::fun(
             errors("e"),
             Stage::Pure,
+            // a written `^{e}` admits storage only its owner may use (B')
             Type::Captured(
                 Rc::new(unit_to_unit.clone()),
-                Caps::atom(Var::Named("e".into())),
+                Caps::atom(Var::Named("e".into())).union(&Caps::owner()),
             ),
         ),
         outlives: Vec::new(),
@@ -255,7 +257,8 @@ fn comparisons_need_ord() {
     let f = Term::lam("y", int(0));
     rejected_by(infer(&let_("f", f, lt(var("f"), var("f")))), "Prim");
     let (t, _) = infer(&Term::lam("x", lt(var("x"), var("x")))).expect("an Int");
-    assert_eq!(t.to_string(), "Int -> Bool");
+    // a closure that captures no local holds nothing
+    assert_eq!(t.to_string(), "(Int -> Bool)^{}");
     assert!(
         infer(&lt(
             Term::Lit(Lit::String("a".into())),

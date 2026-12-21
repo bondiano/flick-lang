@@ -54,6 +54,7 @@ theorem rot_inst (T : Flick.Ty) {p kk : Nat} (θ : Nat → Ty) :
   intro a
   cases a with
   | r q => rfl
+  | o => simp [rot, trσ]
   | v j =>
     simp only [rot]
     by_cases h1 : j < p
@@ -80,6 +81,7 @@ theorem rot_inst_atom (a : Atom) {p kk : Nat} (θ : Nat → Ty) :
   cases a with
   | v n => exact rot_inst (.tvar n) θ
   | r q => exact rot_inst (.rg q) θ
+  | o => simp [rot, trσ]
 
 theorem has_meth (hR : Real P S N) {Γ Δ e m C s c₀ rest θ φ} (hm : P.methods m = some (C, s))
     (hc₀ : s.ctx = c₀ :: rest) (hb : Bounds.Hold (s.bd.map (Bound.subst θ)))

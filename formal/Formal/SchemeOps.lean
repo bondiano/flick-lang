@@ -131,6 +131,16 @@ theorem Scheme.substT_congr {s : Scheme} {σ σ' : Atom → Ty} (h : ∀ a, σ a
     s.substT σ = s.substT σ' := by
   rw [funext h]
 
+theorem Facts.substT_congr' {σ σ' : Atom → Ty} (h : ∀ a : Atom, a.substTy σ = a.substTy σ')
+    (Θ : Facts) : Θ.substT σ = Θ.substT σ' := by
+  funext C s; simp only [Facts.substT, Caps.substT_congr' h, Ty.substT_congr' h]
+
+/-- A substitution of a scheme reads only what it puts for each variable and run-time region. -/
+theorem Scheme.substT_congr' {s : Scheme} {σ σ' : Atom → Ty}
+    (h : ∀ a : Atom, a.substTy σ = a.substTy σ') : s.substT σ = s.substT σ' := by
+  simp only [Scheme.substT, Facts.substT_congr' (liftT_congr' h s.k),
+    Ty.substT_congr' (liftT_congr' h s.k)]
+
 @[simp] theorem Scheme.up_zero (s : Scheme) : s.up 0 = s := by
   have : shiftV 0 = Ty.ident := by funext a; cases a <;> rfl
   simp only [Scheme.up, this]; exact s.substT_ident
@@ -138,13 +148,14 @@ theorem Scheme.substT_congr {s : Scheme} {σ σ' : Atom → Ty} (h : ∀ a, σ a
 theorem Scheme.up_comm (s : Scheme) (k : Nat) (σ : Atom → Ty) :
     (s.up k).substT (liftT k σ) = (s.substT σ).up k := by
   simp only [Scheme.up, Scheme.substT_comp]
-  apply Scheme.substT_congr
+  apply Scheme.substT_congr'
   intro a
   cases a with
   | v i =>
     have : ¬ i + k < k := by omega
-    simp [shiftV, Ty.substT, liftT, Ty.up_def, this]
-  | r p => simp [shiftV, Ty.substT, liftT, Ty.up_def]
+    simp [Atom.substTy, shiftV, Ty.substT, liftT, Ty.up_def, this]
+  | r p => simp [Atom.substTy, shiftV, Ty.substT, liftT, Ty.up_def]
+  | o => rfl
 
 theorem Scheme.up_substT (s : Scheme) (k : Nat) (ts : List Ty) (h : ts.length = k) :
     (s.up k).substT (instT ts) = s := by
@@ -157,6 +168,7 @@ theorem Scheme.up_substT (s : Scheme) (k : Nat) (ts : List Ty) (h : ts.length = 
     have : ¬ i + k < k := by omega
     simp [shiftV, Ty.substT, instT, h, this, Ty.ident]
   | r p => simp [shiftV, Ty.substT, instT, Ty.ident]
+  | o => exact Ty.substT_oty _
 
 @[simp] theorem List.map_sup_zero (Γ : List Scheme) : Γ.map (Scheme.up 0) = Γ := by
   induction Γ <;> simp_all
@@ -183,9 +195,15 @@ theorem Caps.inst_substT (C : Caps) (σ : Atom → Ty) (ts : List Ty) :
     (C.substT (liftT ts.length σ)).substT (instT (ts.map (Ty.substT σ))) =
       (C.substT (instT ts)).substT σ := by
   rw [Caps.substT_comp, Caps.substT_comp]
-  congr 1; funext a
-  have := Ty.inst_substT (Ty.ident a) σ ts
-  cases a <;> simpa [Ty.substT, Ty.ident] using this
+  apply Caps.substT_congr'; intro a
+  cases a with
+  | o => rfl
+  | v i =>
+    have := Ty.inst_substT (Ty.ident (.v i)) σ ts
+    simpa [Atom.substTy, Ty.substT, Ty.ident] using this
+  | r p =>
+    have := Ty.inst_substT (Ty.ident (.r p)) σ ts
+    simpa [Atom.substTy, Ty.substT, Ty.ident] using this
 
 theorem Scheme.Holds.substT {Θ : Facts} {s : Scheme} {ts : List Ty} (σ : Atom → Ty) (h : s.Holds Θ ts) (hk : ts.length = s.k) :
     (s.substT σ).Holds (Θ.substT σ) (ts.map (Ty.substT σ)) := by

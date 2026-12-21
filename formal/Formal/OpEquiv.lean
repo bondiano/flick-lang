@@ -35,13 +35,13 @@ theorem Ty.Equiv.foldl_tapp : ∀ {vs us : List Ty} {f g : Ty}, vs.length = us.l
 theorem Ty.Equiv.instT_tcon {E : Name} {vs us : List Ty} (hl : vs.length = us.length)
     (h : Ty.Equiv (Ty.tcon E vs) (Ty.tcon E us)) : ∀ x, Ty.Equiv (instT vs x) (instT us x) := by
   have := (Ty.Equiv.foldl_tapp hl h).2
-  rintro (i | p)
+  rintro (i | p | _)
   · by_cases hi : i < vs.length
     · simp only [instT, hi, dite_eq_left, show i < us.length by omega]
       exact this i hi (by omega)
     · simp only [instT, dite_eq_right, show ¬ i < us.length by omega, not_false_eq_true, hl]
       exact .refl
-  · exact .refl
+  all_goals exact .refl
 
 /-- A type over the parameters of `E`, as the type of an operation, is congruent at congruent
 instances. -/

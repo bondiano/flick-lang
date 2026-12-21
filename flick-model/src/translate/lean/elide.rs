@@ -98,12 +98,15 @@ fn disjunction(parts: &[String], empty: &str) -> String {
 }
 
 pub(crate) fn caps(c: &Caps, env: &Env) -> Result<String, String> {
-    let atoms = c
+    let mut atoms = c
         .atoms
         .iter()
         .chain(env.kept(c.vars.iter()))
         .map(|v| Ok(format!("x = .v {}", env.index_of(v)?)))
         .collect::<Result<Vec<_>, String>>()?;
+    if c.owner {
+        atoms.push("x = .o".into());
+    }
     Ok(disjunction(&atoms, "Caps.none"))
 }
 
@@ -144,19 +147,28 @@ pub(crate) fn ty(t: &Type, env: &Env) -> Result<String, String> {
     qualified(t, None, env)
 }
 
+fn code_caps(q: Option<&Caps>, env: &Env) -> Result<String, String> {
+    match q {
+        Some(q) => caps(q, env),
+        // In grounded certificates, bare code types admit the owner element (E1);
+        // capture-free arrows carry an explicit `Type::Captured(..., ∅)`.
+        None if env.ground => Ok("(fun x => x = .o)".into()),
+        None => Ok("Caps.none".into()),
+    }
+}
+
 fn qualified(t: &Type, q: Option<&Caps>, env: &Env) -> Result<String, String> {
-    let c = |env: &Env| q.map_or(Ok("Caps.none".into()), |q| caps(q, env));
     Ok(match t {
         Type::Var(Var::Named(n)) => format!("(.tvar {})", env.index(n)?),
         Type::Var(Var::Meta(_)) if env.ground => "(.base .unit)".into(),
         Type::Con(_) | Type::App(..) => data(t, q, env)?,
         Type::Fun(p, s, r) => {
             let (p, s, r) = (ty(p, env)?, stage(s, env)?, ty(r, env)?);
-            format!("(.arrow {p} {s} {r} {})", c(env)?)
+            format!("(.arrow {p} {s} {r} {})", code_caps(q, env)?)
         }
         Type::Eff(r, e, a) => {
             let (r, e, a) = (row(r, env)?, row(e, env)?, ty(a, env)?);
-            format!("(.eff {r} {e} {a} {})", c(env)?)
+            format!("(.eff {r} {e} {a} {})", code_caps(q, env)?)
         }
         Type::Captured(x, inner) => {
             let combined;

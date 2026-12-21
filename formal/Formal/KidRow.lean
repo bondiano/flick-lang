@@ -74,7 +74,9 @@ theorem Outl.age_mono {a : Atom} {q q₂ : Nat} (h : Outl Facts.age (· = .r q�
   intro q' p hq' hp
   cases hq'
   rcases h (.r q₂) rfl with h' | ⟨C', h₁, h₂⟩
-  · cases a <;> simp [Atom.ty] at h' hp
+  · cases a
+    case o => simp at hp
+    all_goals simp [Atom.ty] at h' hp
     omega
   · exact Nat.lt_trans hlt (h₁ q₂ p h₂ hp)
 

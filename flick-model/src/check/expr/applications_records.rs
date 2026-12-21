@@ -54,6 +54,17 @@ impl Checker<'_> {
         t
     }
 
+    /// `t`, the type of a top-level value, a constructor or a constant,
+    /// with its own outermost arrow capturing nothing: it is code written
+    /// at the top level, which holds no storage only its owner may use.
+    /// The arrows inside it read as written (E1).
+    pub(super) fn own_arrow(&self, t: Type) -> Type {
+        match self.resolve(&t) {
+            Type::Fun(..) | Type::Eff(..) => Type::Captured(Rc::new(t), Caps::default()),
+            _ => t,
+        }
+    }
+
     pub(super) fn constructor(&mut self, module: &str, name: &str) -> Check<Type> {
         match self.decls.constructors.get(&Path::new(module, name)) {
             Some(s) => {
@@ -73,7 +84,10 @@ impl Checker<'_> {
         let r = self.declaring(None, |c| c.infer(body));
         self.locals.pop();
         let inner = mem::replace(&mut self.stage, outer);
-        Ok(Type::fun(p, inner, r?))
+        let r = r?;
+        // its qualifier admits the storage only its owner may use it captures
+        let c = self.inferred_qualifier(body, &[x]);
+        Ok(Type::Captured(Rc::new(Type::fun(p, inner, r)), c))
     }
 
     /// (App): `φ₁ ⊔ φ₂ ⊔ φ`. A callee of unknown type is a pure arrow (`docs/formal/core.md#a-callee-of-unknown-type-is-a-pure-arrow`).

@@ -90,15 +90,21 @@ theorem Ty.reach_tcon_arg {T : Name} {us : List Ty} {u : Ty} (hu : u ∈ us) :
       · exact h₂ u hu
   exact (key us _).2 u hu
 
-/-- A field of a constructor at an instance reaches no more than the instance. -/
+/-- Fields none of which reaches storage only its owner may use itself. -/
+def Sig.NoOwner (ts : List Ty) : Prop := ∀ f ∈ ts, ¬ f.reach .o
+
+/-- A field of a constructor at an instance reaches no more than the instance, and `o` if
+the field reaches it itself. -/
 theorem Sig.field_reach (S : Sig) {K k ts T} (hK : S.ctor K = some (k, ts, T)) {us : List Ty}
-    (hk : us.length = k) : ∀ f ∈ ts, Caps.Sub (f.substT (instT us)).reach (Ty.tcon T us).reach := by
+    (hk : us.length = k) : ∀ f ∈ ts, Caps.Sub (f.substT (instT us)).reach
+      fun a => (a = .o ∧ f.reach .o) ∨ (Ty.tcon T us).reach a := by
   intro f hf a ha
   obtain ⟨b, hb, h⟩ := (Ty.reach_substT _ _ _).mp ha
-  obtain ⟨i, hi, rfl⟩ := S.ctor_reach K k ts T hK f hf b hb
-  have hi' : i < us.length := by omega
-  simp only [instT, hi', dite_eq_left] at h
-  exact Ty.reach_tcon_arg (List.getElem_mem hi') a h
+  rcases S.ctor_reach K k ts T hK f hf b hb with rfl | ⟨i, hi, rfl⟩
+  · exact .inl ⟨by simpa [Atom.substTy] using h, hb⟩
+  · have hi' : i < us.length := by omega
+    simp only [Atom.substTy, instT, hi', dite_eq_left] at h
+    exact .inr (Ty.reach_tcon_arg (List.getElem_mem hi') a h)
 
 /-- The fields of a constructor that builds `T rs`, at the instance `us`, reach no
 more than the value it builds: what a field holds whose type the result does not
@@ -111,11 +117,18 @@ def Sig.Holds (ts : List Ty) (T : Name) (rs us : List Ty) : Prop :=
 fields. -/
 def Sig.Inj (k : Nat) (rs : List Ty) : Prop := ∀ i, i < k → ∃ j : Nat, rs[j]? = some (Ty.tvar i)
 
+/-- An ordinary constructor whose fields reach no storage only its owner may use themselves
+holds at every instance; one with such a field needs a capture-row argument for it. -/
 theorem Sig.holds_plain (S : Sig) {K k ts T} (hK : S.ctor K = some (k, ts, T)) {us : List Ty}
-    (hres : S.res K = idTs k) (hk : us.length = k) : Sig.Holds ts T (S.res K) us := by
+    (hres : S.res K = idTs k) (hk : us.length = k)
+    (ho : Sig.NoOwner ts := by simp [Sig.NoOwner, Ty.reach, Caps.none]) :
+    Sig.Holds ts T (S.res K) us := by
   intro f hf
   rw [hres, idTs_inst hk]
-  exact S.field_reach hK hk f hf
+  intro a ha
+  rcases S.field_reach hK hk f hf a ha with ⟨-, h⟩ | h
+  · exact (ho f hf h).elim
+  · exact h
 
 theorem Sig.inj_plain {k : Nat} : Sig.Inj k (idTs k) :=
   fun i hi => ⟨i, by simp [idTs, hi]⟩
@@ -155,11 +168,11 @@ inductive PatTy : Bool → Pat → Ty → List Ty → Prop
 
 /-- A substitution that fits a term: it keeps the regions the term writes, and if the term has a run-time form, it brings
 in no run-time region, sends each atom to an atom or to a type without one and brings no
-name into a row. -/
+name into a row. It is read at `o` as no substitution moves `o` (`Atom.substTy`). -/
 def Fits (σ : Atom → Ty) (e : Tm) : Prop :=
   (∀ p, e.Has (.rgn p) → σ (.r p) = .rg p) ∧
-    (e.Has .ins → ∀ b p, (σ b).reach (.r p) → b = .r p) ∧
-    (e.Has .ins → ∀ b a, (σ b).reach a → σ b = a.ty) ∧
+    (e.Has .ins → ∀ (b : Atom) p, (b.substTy σ).reach (.r p) → b = .r p) ∧
+    (e.Has .ins → ∀ b a : Atom, (b.substTy σ).reach a → b.substTy σ = a.ty) ∧
     (e.Has .ins → NoNames σ)
 
 theorem Fits.rename_iff (σ : Atom → Ty) (ξ : Nat → Nat) (e : Tm) :

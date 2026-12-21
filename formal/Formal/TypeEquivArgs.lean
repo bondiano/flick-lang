@@ -158,6 +158,7 @@ theorem Ty.ArgsEquiv.instT {as bs} (h : Ty.ArgsEquiv as bs) (a : Atom) :
     Ty.Equiv (instT as a) (instT bs a) := by
   cases a with
   | r p => exact .refl
+  | o => exact .refl
   | v i =>
     by_cases hi : i < as.length
     · have hi' : i < bs.length := h.length ▸ hi

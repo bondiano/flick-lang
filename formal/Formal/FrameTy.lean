@@ -39,7 +39,7 @@ theorem FRel.use_rgn {F φ ψ} {C : Caps}
   svc := fun n hn => by
     rcases Stage.use_svc φ C (Stage.le_svc h n hn) with h' | ⟨a, ha, rfl⟩
     · exact .inl (Row.le_modNames h')
-    · exact .inr (hF a ha)
+    · exact .inr (hF a ha.1)
   err := fun _ => by simpa only [Stage.use_err] using Stage.le_err h
   pure := fun hp => by
     subst hp; simp only [Stage.use_pure] at h; exact Stage.eq_pure h

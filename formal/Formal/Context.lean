@@ -80,7 +80,7 @@ private theorem Typ.frameCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
       · rw [Stage.use_substT_eq _ (Caps.substT_if_rg hp)] at h'
         cases tl <;> simpa [hb, Row.substT_asRow] using h'
       · obtain ⟨C', hl₁, hl₂⟩ := hl h
-        refine ⟨C'.substT σ, ?_, ⟨_, hl₂, by simp [hp]⟩⟩
+        refine ⟨C'.substT σ, ?_, ⟨_, hl₂, by simp [Atom.substTy, hp]⟩⟩
         rw [List.getElem?_append_left (by simpa using getElem?_lt hl₁), List.getElem?_map, hl₁]
         simp [Ty.substT, Ty.isStage, hb]
     all_goals cases hterm
@@ -152,7 +152,7 @@ private theorem Typ.frameCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
       simp only [Flick.J.substT, Stage.use_substT_rg _ hp, Stage.substT_rt, Row.substT_asRow] at h₂
       exact .hres (by simpa [Ty.substT, Ty.isStage] using cell_sx (σ := σ) hℓ X) (by simpa_substT h') hA rfl h₂
         (by rw [List.getElem?_append_left (by simpa using getElem?_lt hl), List.getElem?_map, hl]; rfl)
-        (by exact ⟨.r _, hcp, by rw [hp]; rfl⟩) (by simpa_substT Stage.le_substT σ hφ)
+        (by exact ⟨.r _, hcp, by simp only [Atom.substTy]; rw [hp]; rfl⟩) (by simpa_substT Stage.le_substT σ hφ)
         (hT.substT σ)
     all_goals cases hterm
   | @hdone _ _ _ _ _ _ p ha =>
@@ -337,7 +337,7 @@ private theorem Typ.frameCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
         fun σ hσ X _ h' => ?_, fun _ h => h.elim⟩
       · rcases Stage.le_svc hφ' n hn with h | h | h
         · cases n with
-          | atm a => exact .inr (Frame.provides_of (F := .inside p) ⟨p, rfl, h⟩)
+          | atm a => exact .inr (Frame.provides_of (F := .inside p) ⟨p, rfl, h.1⟩)
           | _ => exact h.elim
         · exact .inl (Row.le_modNames (hr' n h))
         · cases n with
@@ -353,7 +353,7 @@ private theorem Typ.frameCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
         have hav := hσ.2.1 (.inr (.inl rfl))
         rw [List.map_up_zero, liftT_zero, Facts.union_substT] at h'
         refine .inside ?_ h' ?_ (fun h => ht ?_) (fun h => by
-            obtain ⟨b, hb, h'⟩ := (Row.substT_reach σ _ (.r p)).mp h
+            obtain ⟨b, hb, h', -⟩ := (Row.substT_reach σ _ (.r p)).mp h
             rw [hav b _ h'] at hb; exact hε hb)
           (Stage.le_substT σ hφ) (hT.substT σ)
         · rintro C s ⟨C₀, s₀, h₀, rfl, rfl⟩
@@ -365,7 +365,8 @@ private theorem Typ.frameCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
           rintro x (hx | hx | hx)
           · exact .inl hx
           · exact .inr (.inl hx)
-          · exact .inr (.inr (Row.disch_substT (fun y hy => by rw [hp] at hy; exact hy) x hx))
+          · exact .inr (.inr (Row.disch_substT (fun y hy => by
+              simp only [Atom.substTy] at hy; rw [hp] at hy; exact hy) x hx))
         · obtain ⟨b, hb, h''⟩ := (Ty.reach_substT σ _ _).mp h
           rwa [hav b _ h''] at hb
     all_goals cases hterm

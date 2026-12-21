@@ -134,6 +134,7 @@ impl Checker<'_> {
                 .iter()
                 .map(|var| self.import_traced_var(var, metas))
                 .collect(),
+            owner: caps.owner,
         }
     }
 

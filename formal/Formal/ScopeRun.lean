@@ -84,7 +84,7 @@ theorem Typ.scopeRun_of_scope {Ψ Θ Γ b t T φ φ'} {r ε : Ty} (hn : b.NoIns)
   rw [← scopeRun_stage] at hφ'
   -- the lambda uses nothing but its rows: its qualifier is empty
   refine .app (.const (c := .scopeRun) (ι := ⟨t, .base .unit, Caps.none, r, ε⟩)
-    (fun x h => by cases x <;> exact h.elim) .refl) (.allI .lam (.lam ((hb.cut Entails.union_none).sub
+    (fun x h => by cases x <;> first | exact h.elim | exact h.1.elim) .refl) (.allI .lam (.lam ((hb.cut Entails.union_none).sub
       ⟨.refl, Stage.le_trans hφ' (Stage.le_use _ _)⟩) hn .refl)) (by rw [Stage.use_none]; exact hφ) hT
 
 /-- `Scope.run` of a lambda types as a `scope` of its body. -/

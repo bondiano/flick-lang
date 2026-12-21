@@ -100,12 +100,13 @@ theorem Typ.spine_match {Ψ Θ Γ v J} (h : Typ S Ψ Θ Γ v J) :
 theorem Stage.up_substT (φ : Stage) (k : Nat) (us : List Ty) (h : us.length = k) :
     (φ.substT (shiftV k)).substT (instT us) = φ := by
   rw [Stage.substT_comp]; conv => rhs; rw [← φ.substT_ident]
-  congr 1; funext a
+  apply Stage.substT_congr'; intro a
   cases a with
   | v i =>
     have : ¬ i + k < k := by omega
-    simp [shiftV, Ty.substT, instT, this, h, Ty.ident]
-  | r p => simp [shiftV, Ty.substT, instT, Ty.ident]
+    simp [Atom.substTy, shiftV, Ty.substT, instT, this, h, Ty.ident]
+  | r p => simp [Atom.substTy, shiftV, Ty.substT, instT, Ty.ident]
+  | o => rfl
 
 theorem Ty.res_of_hd {t : Ty} {T : Name} (h : t.hd = .adt T) : t.res = t := by
   cases t <;> simp [Ty.hd] at h <;> rfl

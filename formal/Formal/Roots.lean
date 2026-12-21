@@ -35,8 +35,9 @@ structure RootTy (root : Roots) : Prop where
 
 /-- An ordinary constructor at `T us`. -/
 theorem Typ.ctor_plain {Ψ Θ Γ K k ts T₀ us T φ} (hK : S.ctor K = some (k, ts, T₀))
-    (hres : S.res K = idTs k) (hk : us.length = k) (hT : LeLive S (Sig.ctorTy ts T₀ us) T) :
+    (hres : S.res K = idTs k) (hk : us.length = k) (hT : LeLive S (Sig.ctorTy ts T₀ us) T)
+    (ho : Sig.NoOwner ts := by simp [Sig.NoOwner, Ty.reach, Caps.none]) :
     Typ S Ψ Θ Γ (.ctor K) (.ex T φ) :=
-  .ctor hK hk (S.holds_plain hK hres hk) (by rw [Sig.ctorTyR_plain hres hk]; exact hT)
+  .ctor hK hk (S.holds_plain hK hres hk ho) (by rw [Sig.ctorTyR_plain hres hk]; exact hT)
 
 end Flick

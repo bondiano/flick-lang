@@ -20,19 +20,19 @@ theorem use_none_le (r ε : Row) :
   intro x h
   rcases h with h | h
   · exact h
-  · cases x <;> exact h.elim
+  · cases x <;> first | exact h.elim | exact h.1.elim
 
 /-- Under live, showing the region in a parameter must not erase its use obligation. -/
 theorem live_keeps_use : ¬ LeLive S qualified unqualified := by
   intro h
   have hstage := h.arrow_use
-  exact (hstage.1 (.atm (.r 0)) (Or.inr rfl)).elim id id
+  exact (hstage.1 (.atm (.r 0)) (Or.inr ⟨rfl, nofun⟩)).elim id fun h => h.1
 
 /-- An effectful task cannot lose its qualifier just because its result shows the region. -/
 example : ¬ LeLive S (.eff .cnil .cnil (.hnd (.rg 0)) region)
     (.eff .cnil .cnil (.hnd (.rg 0)) Caps.none) := by
   intro h
-  exact (h.eff_use.1 (.atm (.r 0)) (Or.inr rfl)).elim id id
+  exact (h.eff_use.1 (.atm (.r 0)) (Or.inr ⟨rfl, nofun⟩)).elim id fun h => h.1
 
 /-- A qualifier may instead move into the runtime row; this is not a ban on widening. -/
 example : LeLive S qualified
@@ -117,7 +117,7 @@ example (S : Sig) :
   intro x h
   rcases h with h | h
   · exact .inr h
-  · cases x <;> exact h.elim
+  · cases x <;> first | exact h.elim | exact h.1.elim
 
 /-- The source path acquires and uses its capability inside the scope, discharging Live. -/
 example (S : Sig) :
@@ -140,18 +140,18 @@ example (S : Sig) :
 example (S : Sig) :
     ¬ LeLive S (Const.op.ty { (default : CArg) with s := .rg 0 }) unqualified := by
   intro h
-  exact (h.arrow_use.1 (.atm (.r 0)) (Or.inl rfl)).elim id id
+  exact (h.arrow_use.1 (.atm (.r 0)) (Or.inl ⟨rfl, nofun⟩)).elim id fun h => h.1
 
 /-- Both function calls and awaiting tasks with a qualifier need that region in the row. -/
 example : ¬ (Stage.use emptyStage.asStage region).le emptyStage.asStage := by
   intro h
-  exact h.1 (.atm (.r 0)) (Or.inr rfl)
+  exact h.1 (.atm (.r 0)) (Or.inr ⟨rfl, nofun⟩)
 
 /-- Live regions in a finalizer's work row need Outlives, even if its qualifier is empty. -/
 example : ¬ Const.ok Facts.none .addFin
     { (default : CArg) with s := .rg 1, r := .caps region } := by
   intro h
-  rcases h.2.1 (.r 0) rfl with h | ⟨_, h, _⟩
+  rcases h.2.1 (.r 0) ⟨rfl, nofun⟩ with h | ⟨_, h, _⟩
   · cases h
   · exact False.elim (by simp only [Facts.close_none, Facts.none] at h)
 
@@ -159,7 +159,7 @@ example : ¬ Const.ok Facts.none .addFin
 example : ¬ Const.ok Facts.none .spawn
     { (default : CArg) with s := .rg 1, r := .caps region } := by
   intro h
-  rcases h.2.1 (.r 0) rfl with h | ⟨_, h, _⟩
+  rcases h.2.1 (.r 0) ⟨rfl, nofun⟩ with h | ⟨_, h, _⟩
   · cases h
   · exact False.elim (by simp only [Facts.close_none, Facts.none] at h)
 
@@ -168,28 +168,38 @@ example : Const.ok Facts.none .spawn
     { (default : CArg) with s := .rg 0, r := .caps region } := by
   refine ⟨?_, ?_, ?_⟩
   · intro a h
-    exact h.elim (fun h => h.elim) (fun h => h.elim)
+    exact h.1.elim (fun h => h.elim) (fun h => h.elim)
   · intro a h
-    exact .inl h
+    exact .inl h.1
   · intro y hy
-    cases y <;> first | exact (hy : False).elim | simp [Row.ofCaps] at hy
+    cases y <;> first | exact (hy : False).elim | exact hy.1.elim
+
+/-- Storage only its owner may use is no lifetime: a child that holds it needs nothing of its
+owner, and a call of code that holds it needs nothing live. -/
+example : Const.ok Facts.none .spawn { (default : CArg) with s := .rg 1, C := (· = .o) } :=
+  ⟨fun _ ⟨h, ho⟩ => (h.elim ho fun h => h.elim).elim, fun _ h => h.1.elim,
+    fun x h => by cases x <;> first | exact h.elim | exact (h.2 h.1).elim⟩
+
+example (r ε : Row) : (Stage.use (.rt r ε) (· = .o)).le (.rt r ε) :=
+  ⟨fun x h => h.elim id fun h => by cases x <;> first | exact h.elim | exact (h.2 h.1).elim,
+    fun _ h => h⟩
 
 /-- A child's qualifier is part of what it uses: a task that uses its owner's region but does
 not show it in its row is rejected, though its owner outlives it. -/
 example : ¬ Const.ok Facts.none .spawn { (default : CArg) with s := .rg 0, C := region } :=
-  fun h => h.2.2 (.atm (.r 0)) rfl
+  fun h => h.2.2 (.atm (.r 0)) ⟨rfl, nofun⟩
 
 example : Const.ok Facts.none .spawn
     { (default : CArg) with s := .rg 0, C := region, r := .caps region } := by
   refine ⟨?_, ?_, fun _ h => h⟩
   · intro a h
-    exact .inl (h.elim id fun h => h.elim)
+    exact .inl (h.1.elim id fun h => h.elim)
   · intro a h
-    exact .inl h
+    exact .inl h.1
 
 /-- The same holds of a finalizer. -/
 example : ¬ Const.ok Facts.none .addFin { (default : CArg) with s := .rg 0, C := region } :=
-  fun h => h.2.2 (.atm (.r 0)) rfl
+  fun h => h.2.2 (.atm (.r 0)) ⟨rfl, nofun⟩
 /-- A control arm may use its own resume, without leaking the handler's region into its outer row. -/
 example (S : Sig) (hS : S.arity "E" = 0)
     (hop : S.op "E" "op" = some (.control, .base .unit, .base .unit)) :
@@ -208,14 +218,14 @@ namespace Flick.LiveChecks
 /-- A row variable may later contain Live, so it cannot bypass an owner's bound. -/
 example : ¬ Row.Outlives Facts.none (.tvar 0) (.rg 1) := by
   intro h
-  rcases h (.v 0) rfl with h | ⟨_, h, _⟩
+  rcases h (.v 0) ⟨rfl, nofun⟩ with h | ⟨_, h, _⟩
   · cases h
   · exact False.elim (by simp only [Facts.close_none, Facts.none] at h)
 
 /-- `Scope.run` of a function whose qualifier names a region not in the rows around the scope
 is rejected: the scope's rows must keep what its body uses live. -/
 example : ¬ Const.ok Facts.none .scopeRun { (default : CArg) with C := fun a => a = .r 0 } :=
-  fun h => h (.atm (.r 0)) rfl
+  fun h => h (.atm (.r 0)) ⟨rfl, nofun⟩
 
 example : Const.ok Facts.none .scopeRun
     { (default : CArg) with C := fun a => a = .r 0, r := .caps fun a => a = .r 0 } :=
@@ -246,7 +256,7 @@ theorem refSet_needs_capacity (S : Sig) (ι : CArg) (hok : Const.ok Facts.none .
     rcases hok (.r 0) (by rw [ht]; rfl) with h | ⟨_, h, _⟩
     · exact h
     · exact False.elim (by simp only [Facts.close_none, Facts.none] at h)
-  exact (h.arrow_use.1 (.atm (.r 0)) (Or.inr hC)).elim id id
+  exact (h.arrow_use.1 (.atm (.r 0)) (Or.inr ⟨Or.inl hC, nofun⟩)).elim id fun h => h.1
 
 /-! ### The hidden row of data (regions.md §2.2, §6)
 
@@ -305,7 +315,7 @@ theorem kCallback_not_noV : ¬ kCallback.NoV 0 := by
   intro h
   simp only [Ty.NoV, kCallback, Ty.substT, Ty.isStage, ite_true, Ty.arrow.injEq, true_and] at h
   have := congrFun h (.v 0)
-  simp [Caps.substT, kRow, dropV, Ty.reach, Caps.none] at this
+  simp [Caps.substT, kRow, Atom.substTy, dropV, Ty.reach, Caps.none] at this
 
 /-- No signature makes that row hidden: widening it would let a callback that needs a
 region outlive its `scope` (regions.md §6), and `Sig.hidden_ok` asks the row to stand only

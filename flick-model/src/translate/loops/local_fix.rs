@@ -118,7 +118,8 @@ pub(in crate::translate) fn has_local_storage_step(e: &ir::Expr) -> bool {
 
 fn local_fix_scheme() -> Scheme {
     let s = Type::Var(Var::Named("s".into()));
-    let c = Caps::var(Var::Named("c".into()));
+    // `^c` as written: it admits storage only its owner may use (B')
+    let c = Caps::var(Var::Named("c".into())).union(&Caps::owner());
     let a = Type::Var(Var::Named("a".into()));
     let b = Type::Var(Var::Named("b".into()));
     let mut row = Row::none();

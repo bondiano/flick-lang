@@ -66,7 +66,7 @@ pub(super) fn row_live_caps(r: &Row) -> Caps {
 
 /// `C ⊆ C'`.
 pub fn caps_sub(a: &Caps, b: &Caps) -> bool {
-    a.atoms.is_subset(&b.atoms) && a.vars.is_subset(&b.vars)
+    a.atoms.is_subset(&b.atoms) && a.vars.is_subset(&b.vars) && (!a.owner || b.owner)
 }
 
 /// Reach set `⌈τ⌉` (`docs/formal/regions.md` §2.1, Lean `Ty.reach`).
@@ -110,7 +110,11 @@ pub(super) fn reach_into(decls: &Decls, t: &Type, out: &mut Caps) {
             reach_into(decls, a, out);
             *out = out.union(&row_live_caps(r));
         }
-        Type::Ref(a) => reach_into(decls, a, out),
+        // a cell other bindings can alias stays with its owner
+        Type::Ref(a) => {
+            out.owner = true;
+            reach_into(decls, a, out);
+        }
         Type::Record(f) => f.fields.values().for_each(|x| reach_into(decls, x, out)),
         Type::Tuple(ts) => ts.iter().for_each(|x| reach_into(decls, x, out)),
         Type::Stuck(f, ts) => f
@@ -317,7 +321,10 @@ pub fn subst_type(decls: &Decls, t: &Type, sigma: &TypeSubst) -> Type {
 }
 
 pub(super) fn subst_caps(decls: &Decls, c: &Caps, sigma: &TypeSubst) -> Caps {
-    let mut out = Caps::default();
+    let mut out = Caps {
+        owner: c.owner,
+        ..Caps::default()
+    };
     for atom in &c.atoms {
         match atom {
             Var::Named(n) => match sigma.get(n) {

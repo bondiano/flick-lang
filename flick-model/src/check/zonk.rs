@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::dicts::arg;
 use super::generalize::substitute;
-use super::regions::drop_empty_live;
+use super::regions::{arg_caps, drop_empty_live, live_arg, live_service};
 use super::{Checker, Solved};
 use crate::syntax::{Name, Path};
 use crate::types::{Caps, Fields, Row, Scheme, Stage, Type, Var};
@@ -96,7 +96,10 @@ impl Checker<'_> {
     /// `C` with every solved meta replaced: a type meta in an atom by
     /// what its type reaches (`regions.md` §2.1, the reach bound).
     pub(super) fn zonk_caps(&self, c: &Caps) -> Caps {
-        let mut out = Caps::default();
+        let mut out = Caps {
+            owner: c.owner,
+            ..Caps::default()
+        };
         for a in &c.atoms {
             match self.solution(a) {
                 Some(Solved::Type(t)) => out = out.union(&self.reach(t)),
@@ -197,7 +200,21 @@ impl Checker<'_> {
             elems: r
                 .elems
                 .iter()
-                .map(|(n, args)| (n.clone(), args.iter().map(|a| self.zonk(a)).collect()))
+                .map(|(n, args)| {
+                    let args = args.iter().map(|a| self.zonk(a));
+                    // storage only its owner may use is no lifetime: a row
+                    // that grew it since keeps no `Live` of it
+                    let args = if *n == live_service() {
+                        args.map(|a| match a {
+                            Type::Captured(..) => live_arg(arg_caps(&a)),
+                            a => a,
+                        })
+                        .collect()
+                    } else {
+                        args.collect()
+                    };
+                    (n.clone(), args)
+                })
                 .collect(),
             ..Row::default()
         };

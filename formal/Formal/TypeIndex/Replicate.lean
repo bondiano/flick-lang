@@ -55,6 +55,7 @@ def vecSig : Sig where
     · cases hK
   ctor_reach := by
     intro K k ts T hK t ht a ha
+    refine .inr ?_
     unfold vecCtor at hK
     split at hK
     · injection hK with hEq; rcases hEq with ⟨rfl, rfl, rfl⟩; cases ht

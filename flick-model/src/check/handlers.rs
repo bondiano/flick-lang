@@ -174,12 +174,22 @@ impl Checker<'_> {
             _ => (self.fresh_row(), self.fresh_row()),
         };
         let wanted_stage = Stage::Runtime(r.clone(), e.clone());
-        self.close_within(
+        let ty = self.close_within(
             &Type::Eff(r, e, Rc::new(t)),
             &inner,
             &wanted_stage,
             expected,
-        )
+        )?;
+        // its qualifier admits the storage only its owner may use it captures
+        if let Some(full) = expected {
+            for q in self.hidden_qualifiers(full) {
+                self.capture_owner(body, &[], &q);
+            }
+            Ok(ty)
+        } else {
+            let c = self.inferred_qualifier(body, &[]);
+            Ok(Type::Captured(Rc::new(ty), c))
+        }
     }
 
     /// (Await): `φ ⊔ R⟨r; ε⟩`, one layer of `Eff` off.

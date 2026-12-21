@@ -116,7 +116,8 @@ inductive Ty.PolD (var : Name → Nat → Variance) (dvar : Nat → Nat → Vari
 
 /-- Declared ADTs and effects. A constructor has the number of parameters of its
 type, its argument types over them and its type name; its fields mention nothing
-but the parameters (`ctor_closed`, `ctor_reach`). The record type `S.Impl` of an
+but the parameters (`ctor_closed`, `ctor_reach`), and may reach `o`: a value that holds such a
+field shows it in a capture-row argument (`Sig.Holds`). The record type `S.Impl` of an
 effect, what `Σ₀` gives for it, is closed. A class `c` of λFlick⁺ has `k` parameters and fields with their
 schemes, which mention the parameters below their own binders (`dict_closed`); a global
 has a closed scheme. -/
@@ -126,7 +127,7 @@ structure Sig where
   ctor_closed : ∀ K k ts T σ, ctor K = some (k, ts, T) →
     (∀ i, i < k → σ (.v i) = .tvar i) → ts.map (Ty.substT σ) = ts
   ctor_reach : ∀ K k ts T, ctor K = some (k, ts, T) →
-    ∀ t ∈ ts, ∀ a, t.reach a → ∃ i, i < k ∧ a = .v i
+    ∀ t ∈ ts, ∀ a, t.reach a → a = .o ∨ ∃ i, i < k ∧ a = .v i
   /-- No constructor builds a lease (`Ty.lease`): its only values are `leaseOf` applied once. -/
   lease_free : ∀ K k ts T, ctor K = some (k, ts, T) → T ≠ Ty.leaseName
   /-- The arguments of the type a constructor builds, over its `k` variables:
@@ -209,12 +210,14 @@ def Row.scope (s : Ty) : Row := Row.ofCaps s.reach
 
 /-- The type of a constant at an instance. A spawned child and a finalizer are
 `Eff` with qualifier `C`; their owner is `s`. A cell stores `t`, and `C` is its capacity,
-the bound `α^c` of `Ref.*`: storing into a cell needs the capacity live. -/
+the bound `α^c` of `Ref.*`: storing into a cell needs the capacity live. `Ref.set` applied to
+a cell holds it, which only its owner may use: `o` is in that function's qualifier. -/
 def Const.ty : Const → CArg → Ty
   | .refMake, ι => .arrow ι.t (.rt .cnil .cnil) (.ref ι.t) Caps.none
   | .refGet, ι => .arrow (.ref ι.t) (.rt .cnil .cnil) ι.t Caps.none
   | .refSet, ι =>
-    .arrow (.ref ι.t) .pure (.arrow ι.t (.rt .cnil .cnil) (.base .unit) ι.C) Caps.none
+    .arrow (.ref ι.t) .pure (.arrow ι.t (.rt .cnil .cnil) (.base .unit) fun a => ι.C a ∨ a = .o)
+      Caps.none
   | .open_, ι => .arrow (.owner ι.s) (.rt (.caps ι.s.reach) .cnil) (.hnd ι.s) Caps.none
   | .op, ι =>
     .arrow (.hnd ι.s) (.rt (.caps ι.s.reach) .cnil) (.base .unit) Caps.none
@@ -247,18 +250,18 @@ def Const.ty : Const → CArg → Ty
 
 /-- Regions required by a work row must outlive the owner that keeps that work.
 Row variables are included: instantiating one may introduce a Live atom. -/
-def Row.Outlives (Θ : Facts) (r : Ty) (s : Ty) : Prop := Outl Θ r.reach s
+def Row.Outlives (Θ : Facts) (r : Ty) (s : Ty) : Prop := Outl Θ r.reach.life s
 
 /-- Side conditions of a constant at an instance: a finalizer and a child outlive their
-owner, with everything they hold
+owner, with every lifetime they hold
 (`docs/formal/regions.md#spawn-bounds-everything-the-task-holds`); a cell's capacity
 bounds what the cell stores, `⌈t⌉ ⊆ C`, the premise (Inst) gives the value bound `α^c`. -/
 def Const.ok (Θ : Facts) : Const → CArg → Prop
   | .addFin, ι =>
-    Outl Θ ι.C ι.s ∧ Row.Outlives Θ ι.r ι.s ∧ Row.Sub (Row.ofCaps ι.C) ι.r.asRow
+    Outl Θ ι.C.life ι.s ∧ Row.Outlives Θ ι.r ι.s ∧ Row.Sub (Row.ofCaps ι.C) ι.r.asRow
   | .scopeRun, ι | .useLease, ι => Row.Sub (Row.ofCaps ι.C) ι.r.asRow
   | .spawn, ι =>
-    Outl Θ (fun a => ι.C a ∨ ι.t.reach a) ι.s ∧ Row.Outlives Θ ι.r ι.s ∧
+    Outl Θ (Caps.life fun a => ι.C a ∨ ι.t.reach a) ι.s ∧ Row.Outlives Θ ι.r ι.s ∧
       Row.Sub (Row.ofCaps ι.C) ι.r.asRow
   | .refMake, ι | .refGet, ι | .refSet, ι => Outl Θ ι.t.reach (.caps ι.C)
   | .perform _ _ _, _ => False

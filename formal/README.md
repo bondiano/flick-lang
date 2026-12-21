@@ -132,14 +132,18 @@ signature and golden certificates.
   the implications used for givens; `forged_contract_unsound` shows that a
   contract the module did not derive breaks soundness. Pinned in
   `Formal/Axioms.lean` (zero `sorry`); the checker correspondence remains
-  outside these proofs. **Gap:** the owner element of capture rows (#1280)
-  is not in Lean yet. Here every function and computation holds no class,
-  while the checker and `flick-model` (`Ty::Closed`) give code under `^{}`
-  the classes of what it captures, and read a bare qualifier and every
-  written one but `^{}` as admitting storage only its owner may use. A
-  follow-up adds the owner atom (`Atom.o`), what reaches it, the E1 and B'
-  elision rules in `Ty.elide` and `Scheme.elide`, and re-proves the lemmas
-  that case on atoms.
+  outside these proofs. Code under `^{}` (`closed`) holds `Send` and `Share`
+  when what it captures does and is never `DeepImmutable`
+  (`Frozen.not_code`), as in the checker and `flick-model` (`Ty::Closed`);
+  any other function or computation holds no class. The core calculus has
+  the owner element of capture rows (#1280) as the atom `Atom.o`: a cell
+  reaches it, `Ref.set ℓ` holds it in its qualifier, data that holds a cell
+  shows it in a capture-row argument, and no substitution moves it.
+  **Gap:** nothing yet shows that code under `^{}` captures no storage only
+  its owner may use. A follow-up adds a premise on `lam`, `fix` and `task`
+  that code capturing such storage holds `o` in its qualifier, the E1 and B'
+  readings of qualifiers, and the theorem that a value whose type does not
+  reach `o` holds no cell.
 
 - **Record field visitors** (`Formal/RecordFields.lean`). Looking up a field
   after mapping its type gives the mapped lookup. Given one dictionary for
@@ -1109,8 +1113,9 @@ Each item narrows `core.md` or `regions.md` unless it says otherwise.
    with it, so a closure over an error of an unknown row holds that row. What still keeps a
    region out of an error is (Err-Decl) and (Err-Raise) of `regions.md` §2.5 (`FLICK-E005`),
    of which the model needs only the second (item 19). Nominal types have parameters
-   (`Sig.ctor` gives their number); their fields mention only the parameters
-   (`Sig.ctor_closed`, `Sig.ctor_reach`); services have no parameters (`Sig.impl_closed`).
+   (`Sig.ctor` gives their number); their fields mention only the parameters and may reach
+   the owner atom `o` (`Sig.ctor_closed`, `Sig.ctor_reach`), which a capture-row argument of
+   the value then shows (`Sig.Holds`); services have no parameters (`Sig.impl_closed`).
    (Let-Sig) is (Let-Gen) or (Let-Mono) with the annotation erased: terms carry no types,
    and the premise `ᾱ ≠ ∅ ⇒ φ₁ = P` is the premise `P` of (Let-Gen). `let rec` is
    monomorphic in its body and its scope (`σ° = τ_f` and `σ = τ_f`). A type can have a

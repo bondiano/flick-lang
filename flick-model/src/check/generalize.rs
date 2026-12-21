@@ -217,6 +217,7 @@ impl Checker<'_> {
                 )
                 .collect(),
         ));
+        self.generalized_captures(&ms);
         let region_metas = self.open_region_metas();
         // a scheme carries no inclusion: a meta one still waits on stays
         // monomorphic, and the inclusion settles it later
@@ -246,6 +247,17 @@ impl Checker<'_> {
                     && self.slots[m as usize].solved.is_none()
                 {
                     self.slots[m as usize].solved = Some(Solved::Row(Row::none()));
+                }
+            }
+        }
+        let inferred_caps = self.inferred_caps.clone();
+        for m in inferred_caps {
+            for v in self.zonk_caps(&Caps::var(Var::Meta(m))).vars {
+                if let Var::Meta(m) = v
+                    && self.slots[m as usize].level > self.level
+                    && self.slots[m as usize].solved.is_none()
+                {
+                    self.slots[m as usize].solved = Some(Solved::Caps(Caps::default()));
                 }
             }
         }

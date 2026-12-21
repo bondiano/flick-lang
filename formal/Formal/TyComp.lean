@@ -9,12 +9,25 @@ compose (`Row.substT_comp`). The syntactic laws of substitution are in `TyReach.
 
 namespace Flick
 
-theorem Atom.ty_asRow (b : Atom) (x : Elem) : b.ty.asRow x ↔ x = .rv b fun _ => False := by
-  cases b <;> simp [Atom.ty, Ty.asRow]
+theorem Atom.ty_asRow {b : Atom} (hb : b ≠ .o) (x : Elem) :
+    b.ty.asRow x ↔ x = .rv b fun _ => False := by
+  cases b <;> simp_all [Atom.ty, Ty.asRow]
 
 theorem Row.ofCaps_substT (C : Caps) (σ : Atom → Ty) :
     (Row.ofCaps C).substT σ = Row.ofCaps (C.substT σ) := by
-  funext x; cases x <;> simp [Row.substT, Row.ofCaps, Caps.substT]
+  funext x; apply propext
+  cases x with
+  | atm a =>
+    simp only [Row.substT, Row.ofCaps, Caps.substT]
+    constructor
+    · rintro (⟨b, ⟨hb, hbo⟩, h, hab⟩ | ⟨b, G, hb, -⟩)
+      · exact ⟨⟨b, hb, h⟩, fun ha => hbo (hab ha)⟩
+      · exact hb.elim
+    · rintro ⟨⟨b, hb, h⟩, ha⟩
+      refine .inl ⟨b, ⟨hb, ?_⟩, h, fun h' => (ha h').elim⟩
+      rintro rfl
+      exact ha (by simpa [Atom.substTy, Atom.ty, Ty.reach] using h)
+  | _ => simp [Row.substT, Row.ofCaps]
 
 theorem Ty.asRow_tvar (n : Nat) : (Ty.tvar n).asRow = fun x => x = .rv (.v n) fun _ => False :=
   rfl
@@ -75,7 +88,7 @@ theorem Ty.asRow_substT (σ : Atom → Ty) (t : Ty) : (t.substT σ).asRow = t.as
 
 /-- A substitution that brings no name into a row: the instance of each row variable has
 no service and no error. -/
-def NoNames (σ : Atom → Ty) : Prop := ∀ b N c, ¬ (σ b).asRow (.nm N c)
+def NoNames (σ : Atom → Ty) : Prop := ∀ (b : Atom) N c, ¬ b.substRow σ (.nm N c)
 
 theorem Row.substT_nm {σ : Atom → Ty} (h : NoNames σ) (r : Row) (N : Name) (c : TyClass) :
     r.substT σ (.nm N c) ↔ ∃ c₀, r (.nm N c₀) ∧ c₀.substT σ = c :=
@@ -84,12 +97,35 @@ theorem Row.substT_nm {σ : Atom → Ty} (h : NoNames σ) (r : Row) (N : Name) (
 theorem Ty.asRow_substT_iff (σ : Atom → Ty) (t : Ty) (x : Elem) :
     (t.substT σ).asRow x ↔ t.asRow.substT σ x := by rw [Ty.asRow_substT]
 
+/-- What a row variable becomes under two substitutions. -/
+theorem Atom.substRow_comp (b : Atom) (σ σ' : Atom → Ty) :
+    b.substRow (fun a => (σ a).substT σ') = (b.substRow σ).substT σ' := by
+  cases b with
+  | o => exact (Row.var_substT σ' .o).symm
+  | _ => exact Ty.asRow_substT σ' _
+
 /-- Substitutions of a row compose. A variable taken without `G`, whose instance holds a
 variable without `H'`, becomes that one without both; `∨` is associative. -/
 theorem Row.substT_comp (r : Row) (σ σ' : Atom → Ty) :
     (r.substT σ).substT σ' = r.substT fun a => (σ a).substT σ' := by
-  have hr := fun t a => Ty.reach_substT σ' t a
-  have hs := fun t x => Ty.asRow_substT_iff σ' t x
+  have hr : ∀ b a : Atom, (b.substTy fun a => (σ a).substT σ').reach a ↔
+      ∃ c, (b.substTy σ).reach c ∧ (c.substTy σ').reach a := fun b a => by
+    rw [Atom.substTy_comp, Ty.reach_substT]
+  have hra : ∀ b a : Atom,
+      ((b.substTy fun a => (σ a).substT σ').reach a ∧ (a = .o → b = .o)) ↔
+        ∃ c, ((b.substTy σ).reach c ∧ (c = .o → b = .o)) ∧
+          ((c.substTy σ').reach a ∧ (a = .o → c = .o)) := by
+    intro b a
+    rw [hr]
+    constructor
+    · rintro ⟨⟨c, hc, h⟩, hab⟩
+      refine ⟨c, ⟨hc, fun hc' => ?_⟩, h, fun ha => ?_⟩
+      · subst hc'; exact hab (by simpa [Atom.substTy, Atom.ty, Ty.reach] using h)
+      · obtain rfl := hab ha; simpa [Atom.substTy, Atom.ty, Ty.reach] using hc
+    · rintro ⟨c, ⟨hc, hcb⟩, h, hac⟩
+      exact ⟨⟨c, hc, h⟩, fun ha => hcb (hac ha)⟩
+  have hs : ∀ (b : Atom) x, b.substRow (fun a => (σ a).substT σ') x ↔ (b.substRow σ).substT σ' x :=
+    fun b x => by rw [Atom.substRow_comp]
   funext x; apply propext
   cases x with
   | nm N d =>
@@ -106,15 +142,15 @@ theorem Row.substT_comp (r : Row) (σ σ' : Atom → Ty) :
         · exact .inr ⟨c, _, ⟨b, G, hb, H', hc, rfl⟩, fun h' => h'.elim hG hH, h⟩
   | atm a =>
     constructor
-    · rintro (⟨c, (⟨b, hb, hc⟩ | ⟨b, G, hb, hc⟩), h⟩ | ⟨c, K, ⟨b, G, hb, H', hc, -⟩, h⟩)
-      · exact .inl ⟨b, hb, (hr _ a).mpr ⟨c, hc, h⟩⟩
-      · exact .inr ⟨b, G, hb, (hs _ _).mpr (.inl ⟨c, hc, h⟩)⟩
+    · rintro (⟨c, (⟨b, hb, hc, hco⟩ | ⟨b, G, hb, hc⟩), h, hao⟩ | ⟨c, K, ⟨b, G, hb, H', hc, -⟩, h⟩)
+      · exact .inl ⟨b, hb, (hra _ a).mpr ⟨c, ⟨hc, hco⟩, h, hao⟩⟩
+      · exact .inr ⟨b, G, hb, (hs _ _).mpr (.inl ⟨c, hc, h, hao⟩)⟩
       · exact .inr ⟨b, G, hb, (hs _ _).mpr (.inr ⟨c, H', hc, h⟩)⟩
     · rintro (⟨b, hb, h⟩ | ⟨b, G, hb, h⟩)
-      · obtain ⟨c, hc, h⟩ := (hr _ a).mp h
-        exact .inl ⟨c, .inl ⟨b, hb, hc⟩, h⟩
-      · rcases (hs _ _).mp h with ⟨c, hc, h⟩ | ⟨c, H', hc, h⟩
-        · exact .inl ⟨c, .inr ⟨b, G, hb, hc⟩, h⟩
+      · obtain ⟨c, ⟨hc, hco⟩, h, hao⟩ := (hra _ a).mp h
+        exact .inl ⟨c, .inl ⟨b, hb, hc, hco⟩, h, hao⟩
+      · rcases (hs _ _).mp h with ⟨c, hc, h, hao⟩ | ⟨c, H', hc, h⟩
+        · exact .inl ⟨c, .inr ⟨b, G, hb, hc⟩, h, hao⟩
         · exact .inr ⟨c, _, ⟨b, G, hb, H', hc, rfl⟩, h⟩
   | ob N d a =>
     constructor
@@ -154,14 +190,34 @@ theorem Stage.substT_comp (φ : Stage) (σ σ' : Atom → Ty) :
     (φ.substT σ).substT σ' = φ.substT fun a => (σ a).substT σ' := by
   cases φ <;> simp [Stage.substT, Row.substT_comp]
 
-theorem Ty.asRow_ident (b : Atom) : (Ty.ident b).asRow = fun x => x = .rv b fun _ => False := by
+theorem Atom.substRow_ident (b : Atom) : b.substRow Ty.ident = fun x => x = .rv b fun _ => False := by
   cases b <;> rfl
 
 theorem Row.substT_ident (r : Row) : r.substT Ty.ident = r := by
-  funext x; apply propext; cases x <;> simp [Row.substT, Ty.asRow_ident, Row.less_var,
-    TyClass.substT_ident]
+  funext x; apply propext; cases x <;> simp [Row.substT, Atom.substRow_ident, Atom.ty_reach,
+    Row.less_var, TyClass.substT_ident]
+  exact ⟨fun ⟨_, h, rfl, _⟩ => h, fun h => ⟨_, h, rfl, id⟩⟩
 
 theorem Stage.substT_ident (φ : Stage) : φ.substT Ty.ident = φ := by
   cases φ <;> simp [Stage.substT, Row.substT_ident]
+
+theorem TyClass.substT_congr' {σ σ' : Atom → Ty} (h : ∀ a : Atom, a.substTy σ = a.substTy σ')
+    (c : TyClass) : c.substT σ = c.substT σ' := by
+  induction c using Quotient.ind with
+  | _ t => exact congrArg Ty.classOf (Ty.substT_congr' h t)
+
+/-- A substitution of a row reads only what it puts for each variable and run-time region. -/
+theorem Row.substT_congr' {σ σ' : Atom → Ty} (h : ∀ a : Atom, a.substTy σ = a.substTy σ')
+    (r : Row) : r.substT σ = r.substT σ' := by
+  have hr : ∀ b : Atom, b.substRow σ = b.substRow σ' := fun b => by
+    cases b with
+    | v n => exact congrArg Ty.asRow (h (.v n))
+    | r p => exact congrArg Ty.asRow (h (.r p))
+    | o => rfl
+  funext x; cases x <;> simp only [Row.substT, hr, h, TyClass.substT_congr' h]
+
+theorem Stage.substT_congr' {σ σ' : Atom → Ty} (h : ∀ a : Atom, a.substTy σ = a.substTy σ')
+    (φ : Stage) : φ.substT σ = φ.substT σ' := by
+  cases φ <;> simp only [Stage.substT, Row.substT_congr' h]
 
 end Flick

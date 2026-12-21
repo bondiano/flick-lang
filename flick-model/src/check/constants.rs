@@ -9,9 +9,12 @@ use flick_ir::StorageFieldMode;
 use super::expr::{list, mono, option, prelude, runtime, scheme, seq, var};
 use super::generalize::{params, substitute};
 use super::{Check, Checker, error};
+
+mod cells;
 use crate::syntax::{Const, Path, Prim, Term};
 use crate::translate::types::Types;
 use crate::types::{Caps, Kind, Row, Scheme, Stage, Type, Var};
+use cells::ref_constant;
 
 impl Checker<'_> {
     fn row_field_const(&mut self, mode: StorageFieldMode) -> Check<Type> {
@@ -241,58 +244,9 @@ fn seq_constant(c: &Const) -> Scheme {
     }
 }
 
-/// Ref primitives with the capacity `c` of `regions.md` §1.5 inside the
-/// invariant argument of `Ref`; `make` takes the row `alloc`, `get` and
-/// `set` the row `state`.
-fn ref_constant(c: &Const, alloc: Row, state: Row) -> Scheme {
-    let none = Row::none;
-    let a = || var("a");
-    match c {
-        Const::RefMake | Const::CellMake => scheme(
-            &[("c", Kind::Captures), ("a", Kind::Type)],
-            Type::fun(
-                bounded(a()),
-                runtime(alloc, none()),
-                Type::Ref(Rc::new(bounded(a()))),
-            ),
-        ),
-        Const::RefGet | Const::CellGet => scheme(
-            &[("c", Kind::Captures), ("a", Kind::Type)],
-            Type::fun(
-                captured(Type::Ref(Rc::new(a()))),
-                runtime(state, none()),
-                bounded(a()),
-            ),
-        ),
-        Const::RefSet | Const::CellSet => scheme(
-            &[("c", Kind::Captures), ("a", Kind::Type)],
-            Type::fun(
-                captured(Type::Ref(Rc::new(a()))),
-                Stage::Pure,
-                captured(Type::fun(
-                    bounded(a()),
-                    runtime(state, none()),
-                    prelude("Unit"),
-                )),
-            ),
-        ),
-        _ => unreachable!("non-ref constant passed to `ref_constant`"),
-    }
-}
-
 /// The scheme of an operator, a global of a certificate (`crate::cert`).
 pub(crate) fn prim_scheme(p: Prim) -> Scheme {
     prim(p)
-}
-
-/// `τ^c`, `c` the capacity of a cell.
-fn captured(t: Type) -> Type {
-    Type::Captured(Rc::new(t), Caps::var(Var::Named("c".into())))
-}
-
-/// `a^c` as a value bound.
-fn bounded(t: Type) -> Type {
-    Type::Bounded(Rc::new(t), Caps::var(Var::Named("c".into())))
 }
 
 fn num(n: Num) -> Type {

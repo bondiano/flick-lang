@@ -95,7 +95,7 @@ theorem runProg_typed (S : Sig) :
           (by rw [Stage.use_none]; exact ⟨fun _ h => .inl (.inl (.inl h)), fun _ h => h.elim⟩) .refl
       · rw [Stage.use_none]; exact ⟨fun _ h => .inl (.inl (.inl h)), fun _ h => h.elim⟩
   · exact .app (.const (c := .scopeRun) (ι := { (default : CArg) with })
-      (fun x h => by cases x <;> exact h.elim) .refl)
+      (fun x h => by cases x <;> first | exact h.elim | exact h.1.elim) .refl)
       (.allVar (σ := ⟨1, Facts.none, runBodyTy⟩) rfl Nat.one_pos fun _ _ h => h)
       (by simp only [Stage.use_none]; exact Stage.le_refl _) .refl
 
@@ -218,7 +218,7 @@ example (S : Sig) :
       (.var (ts := []) rfl rfl (fun _ _ h => h.elim) .refl)
       (by simp only [Stage.use_none]; exact Stage.le_refl _) .refl
     · refine Scheme.holds_bnd.2 (Outl.caps_of_sub fun k hk => ?_)
-      exact ⟨.v 1, rfl, by simpa [instT, Ty.reach] using hk⟩
+      exact ⟨.v 1, rfl, by simpa [Atom.substTy, instT, Ty.reach] using hk⟩
     · simp [mkSch, Scheme.inst, Ty.substT, instT]; exact .refl
 
 /-- An instance of `mk` whose contents reach more than its capacity is rejected: (Inst) asks
@@ -226,7 +226,7 @@ example (S : Sig) :
 example : ¬ mkSch.Holds Facts.none [.hnd (.rg 0), .caps Caps.none] := by
   intro h
   rcases Scheme.holds_bnd.1 h (.r 0) rfl with ⟨_, rfl, h⟩ | ⟨_, h, _⟩
-  · simp [instT, Ty.reach, Caps.none] at h
+  · simp [Atom.substTy, instT, Ty.reach, Caps.none] at h
   · simp only [Facts.close_none, Facts.none] at h
 
 end Flick

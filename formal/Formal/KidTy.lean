@@ -155,7 +155,7 @@ theorem withs_typing_atm {x r : Tm} {o : Nat} (Q : Prop) (Old : Atom → Prop)
         · exact ⟨G₀, up _ h', hG₀⟩
         · exact h'.elim
       · rcases Stage.le_svc hrow _ h' with h₁ | h₁ | h₁
-        · exact .inr (Frame.provides_of ⟨p, rfl, h₁⟩)
+        · exact .inr (Frame.provides_of ⟨p, rfl, h₁.1⟩)
         · exact .inl (up _ h₁)
         · exact h₁.elim
     | _ =>
@@ -265,9 +265,8 @@ theorem fin_await_atm {Θ : Facts} {c : Const} {p : Nat} {w : Tm} {T : Ty} {φ :
       have h₁ : (Stage.use (.rt r'.asRow e'.asRow) C').svc (.atm a) := by rw [hR]; exact ha
       rcases Stage.use_svc _ _ (Stage.le_svc hle _ h₁) with h₂ | ⟨b, hb, he⟩
       · rcases h₂ with h₂ | h₂
-        · have ha' : a = .r p := by simpa [Ty.asRow, Row.ofCaps, hs, Ty.reach] using h₂
-          subst ha'
-          exact ⟨.inl rfl, Stage.le_svc (Stage.le_trans lφ hψ) _ (by rw [hs]; exact Or.inr rfl)⟩
+        · obtain ⟨rfl, -⟩ : a = .r p ∧ a ≠ .o := by simpa [Ty.asRow, Row.ofCaps, hs, Ty.reach] using h₂
+          exact ⟨.inl rfl, Stage.le_svc (Stage.le_trans lφ hψ) _ (by rw [hs]; exact Or.inr ⟨rfl, nofun⟩)⟩
         · exact ⟨keep_old hΘ hkeep h₂, up _ (.inl h₂)⟩
       · cases he
         have hr := hsub (.atm _) hb

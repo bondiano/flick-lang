@@ -13,19 +13,20 @@ namespace Flick
 
 variable {S : Sig}
 
-/-- The record of a service reaches only its parameters. -/
+/-- The record of a service reaches only its parameters, and `o` if it holds a cell. -/
 theorem Sig.impl_reach (S : Sig) (N : Name) (a : Atom) (h : (S.impl N).reach a) :
-    ∃ i, i < S.arity N ∧ a = .v i := by
+    a = .o ∨ ∃ i, i < S.arity N ∧ a = .v i := by
   let σ : Atom → Ty := fun
     | .v i => if i < S.arity N then .tvar i else .base .unit
-    | .r _ => .base .unit
+    | _ => .base .unit
   rw [← S.impl_closed N σ (fun i hi => by simp [σ, hi]), Ty.reach_substT] at h
   obtain ⟨b, -, h⟩ := h
-  rcases b with i | p
+  rcases b with i | p | _
   · by_cases hi : i < S.arity N
-    · exact ⟨i, hi, by simpa [σ, hi] using h⟩
-    · exact absurd h (by simp [σ, hi, Ty.reach, Caps.none])
-  · exact absurd h (by simp [σ, Ty.reach, Caps.none])
+    · exact .inr ⟨i, hi, by simpa [Atom.substTy, σ, hi] using h⟩
+    · exact absurd h (by simp [Atom.substTy, σ, hi, Ty.reach, Caps.none])
+  · exact absurd h (by simp [Atom.substTy, σ, Ty.reach, Caps.none])
+  · exact .inl (by simpa [Atom.substTy] using h)
 
 /-- The result after all stages of an arrow. -/
 def Ty.res : Ty → Ty
@@ -85,7 +86,7 @@ theorem Sig.ctorTyR_shows {ts : List Ty} {T : Name} {rs us : List Ty}
   exact key ts (List.Subset.refl _)
 
 theorem Sig.ctorTy_shows (S : Sig) {K k ts T} (hK : S.ctor K = some (k, ts, T)) {us : List Ty}
-    (hk : us.length = k) : (Sig.ctorTy ts T us).Shows ∧
+    (hk : us.length = k) (ho : Sig.NoOwner ts) : (Sig.ctorTy ts T us).Shows ∧
       (Sig.ctorTy ts T us).res = Ty.tcon T us := by
   have hres := Ty.arrows_res (ts.map (Ty.substT (instT us))) _ (Ty.tcon_not_arrow T us)
   refine ⟨?_, hres⟩
@@ -97,7 +98,8 @@ theorem Sig.ctorTy_shows (S : Sig) {K k ts T} (hK : S.ctor K = some (k, ts, T)) 
       intro hfs
       refine ⟨?_, ih fun x hx => hfs (List.mem_cons_of_mem _ hx)⟩
       rw [Ty.arrows_res _ _ (Ty.tcon_not_arrow T us)]
-      exact S.field_reach hK hk f (hfs (List.mem_cons_self ..))
+      have hf := hfs (List.mem_cons_self ..)
+      exact fun a ha => (S.field_reach hK hk f hf a ha).elim (fun h => (ho f hf h.2).elim) id
   exact key ts (List.Subset.refl _)
 
 /-- What a constant with one argument shows of it. -/
@@ -108,7 +110,7 @@ theorem Const.shows_first (c : Const) (ι : CArg) (hc : c.arity = 2) :
   case useLease =>
     -- the callback's lease shows the value lent, under its `∀`
     exact .inl (.inl (by simp only [Ty.reach]; exact .inr ((Ty.reach_up_up 1 ι.s x).mpr h)))
-  all_goals simp_all [Ty.reach, Caps.none]
+  all_goals simp_all [Ty.reach, Caps.none] <;> grind
 
 theorem Ty.tcon_hd (T : Name) (us : List Ty) : (Ty.tcon T us).hd = .adt T := by
   have : ∀ (us : List Ty) (f : Ty), f.hd = .adt T → (us.foldl .tapp f).hd = .adt T := by

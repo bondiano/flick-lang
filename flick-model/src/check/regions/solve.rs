@@ -7,6 +7,7 @@ use std::mem;
 
 use super::super::{Check, Checker, Solved, error};
 use super::Hold;
+use super::owner::CAPTURE_OWNER;
 use crate::syntax::Name;
 use crate::types::{Caps, Type, Var};
 
@@ -58,6 +59,15 @@ impl Checker<'_> {
             }
             if !closed {
                 break;
+            }
+        }
+        for m in mem::take(&mut self.inferred_caps) {
+            for v in self.zonk_caps(&Caps::var(Var::Meta(m))).vars {
+                if let Var::Meta(m) = v
+                    && self.slots[m as usize].solved.is_none()
+                {
+                    self.bind_caps(m, Caps::default())?;
+                }
             }
         }
         for h in self.regions.holds.clone() {
@@ -192,6 +202,18 @@ impl Checker<'_> {
             allowed = allowed.union(&c);
             allowed.atoms.extend(b.into_iter().map(|(a, _)| a));
         }
+        // code that captures storage only its owner may use holds it
+        if h.rule == CAPTURE_OWNER {
+            let held = self.owner_held(&held, &bounded);
+            if !held.owner || allowed.owner {
+                return (Caps::default(), None);
+            }
+            let room = allowed.vars.iter().find_map(|v| match v {
+                Var::Meta(m) if self.slots[*m as usize].solved.is_none() => Some(*m),
+                _ => None,
+            });
+            return (held, room);
+        }
         // `α^{≤C}` reaches `α`, and is within what allows `C` (§2.1, `docs/formal/regions.md#a-bounded-variable-reaches-what-the-variable-reaches`)
         for (a, c) in bounded {
             // A generic value is opaque: using it is no inspection of the
@@ -244,6 +266,19 @@ impl Checker<'_> {
         // meta may have learned either such an atom or an actual region.
         if h.rule == "Live" {
             held.atoms.retain(|v| self.is_region(v));
+            held.owner = false;
+        }
+        // data shows storage only its owner may use by its own type, which
+        // a qualifier around it does not bound: only code is bounded there
+        let unwrapped = |t: &Type| {
+            let mut t = self.resolve(t);
+            while let Type::Captured(x, _) | Type::Bounded(x, _) = t {
+                t = self.resolve(&x);
+            }
+            t
+        };
+        if !h.within.is_empty() && !h.within.iter().any(|t| self.is_callable(&unwrapped(t))) {
+            held.owner = false;
         }
         // an atom is a region or a type variable; a meta of a type never
         // inferred holds nothing (`docs/formal/regions.md#bounded-qualifiers-are-compared-after-the-type-is-inferred`). A capture variable of a signature
@@ -251,7 +286,10 @@ impl Checker<'_> {
         if self.caps_implied(&held, &allowed) {
             return (Caps::default(), None);
         }
-        let mut missing = Caps::default();
+        let mut missing = Caps {
+            owner: held.owner && !allowed.owner,
+            ..Caps::default()
+        };
         for a in &held.atoms {
             if !allowed.atoms.contains(a) && (self.is_region(a) || matches!(a, Var::Named(_))) {
                 missing.atoms.insert(a.clone());

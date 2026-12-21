@@ -52,22 +52,27 @@ theorem instT_agree {i : Nat} {us us' : List Ty} (hl : us.length = us'.length)
     · have h2 : ¬ j < us'.length := hl ▸ h1
       simp only [instT, h2, dite_false, hl]
   | r p => rfl
+  | o => rfl
 
 theorem reach_pointwise {i : Nat} {σ σ' : Atom → Ty} (hσ : ∀ a, a ≠ .v i → σ a = σ' a)
-    (hr : Caps.Sub (σ (.v i)).reach (σ' (.v i)).reach) : ∀ b, Caps.Sub (σ b).reach (σ' b).reach := by
+    (hr : Caps.Sub (σ (.v i)).reach (σ' (.v i)).reach) :
+    ∀ b : Atom, Caps.Sub (b.substTy σ).reach (b.substTy σ').reach := by
   intro b
   by_cases hb : b = .v i
   · subst hb; exact hr
-  · rw [hσ b hb]; exact Caps.Sub.refl _
+  · cases b
+    case o => exact Caps.Sub.refl _
+    all_goals (simp only [Atom.substTy]; rw [hσ _ hb]; exact Caps.Sub.refl _)
 
 theorem Ty.reach_substT_mono {t : Ty} {σ σ' : Atom → Ty}
-    (h : ∀ b, Caps.Sub (σ b).reach (σ' b).reach) :
+    (h : ∀ b : Atom, Caps.Sub (b.substTy σ).reach (b.substTy σ').reach) :
     Caps.Sub (t.substT σ).reach (t.substT σ').reach := fun a ha => by
   obtain ⟨b, hb, h'⟩ := (Ty.reach_substT σ t a).mp ha
   exact (Ty.reach_substT σ' t a).mpr ⟨b, hb, h b a h'⟩
 
 theorem Caps.substT_widen {C : Caps} {σ σ' : Atom → Ty}
-    (h : ∀ b, Caps.Sub (σ b).reach (σ' b).reach) : Caps.Sub (C.substT σ) (C.substT σ') :=
+    (h : ∀ b : Atom, Caps.Sub (b.substTy σ).reach (b.substTy σ').reach) :
+    Caps.Sub (C.substT σ) (C.substT σ') :=
   fun x ⟨b, hb, h'⟩ => ⟨b, hb, h b x h'⟩
 
 /-- A field at a narrower hidden row is below the field at a wider one. -/

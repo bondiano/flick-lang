@@ -47,8 +47,12 @@ pub(super) fn fn_rt_empty() -> Type {
     )
 }
 
+/// `t^{cap}` as written: it admits storage only its owner may use (B').
 pub(super) fn cap_fn(t: Type, cap: &str) -> Type {
-    Type::Captured(Rc::new(t), Caps::atom(Var::Named(cap.into())))
+    Type::Captured(
+        Rc::new(t),
+        Caps::atom(Var::Named(cap.into())).union(&Caps::owner()),
+    )
 }
 
 fn add_ctor(d: &mut Decls, ty_name: &str, params: &[(&str, Kind)], k: &str, fields: Vec<Type>) {

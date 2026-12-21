@@ -42,11 +42,28 @@ theorem Facts.union_congr {A A' B B' : Facts} (hA : A = A') (hB : B = B') :
     Facts.union A B = Facts.union A' B' := by
   subst hA; subst hB; rfl
 
-theorem Caps.substT_congr {C : Caps} {σ σ' : Atom → Ty} (h : ∀ b, C b → σ b = σ' b) :
-    C.substT σ = C.substT σ' := by
+/-- Substitutions that put the same for each atom of `C` agree on it; `o` they never move. -/
+theorem Caps.substT_congr {C : Caps} {σ σ' : Atom → Ty}
+    (h : ∀ b, C b → b.substTy σ = b.substTy σ') : C.substT σ = C.substT σ' := by
   funext a
   simp only [Caps.substT, eq_iff_iff]
   exact ⟨fun ⟨b, hb, hr⟩ => ⟨b, hb, h b hb ▸ hr⟩, fun ⟨b, hb, hr⟩ => ⟨b, hb, (h b hb).symm ▸ hr⟩⟩
+
+theorem Row.ofCaps_owner : Row.ofCaps (fun x => x = .o) = Row.none := by
+  funext x; cases x <;> simp [Row.ofCaps, Row.none]
+
+theorem Stage.use_owner (φ : Stage) : Stage.use φ (fun x => x = .o) = φ := by
+  cases φ with
+  | pure => rfl
+  | rt r e =>
+    simp only [Stage.use, Row.ofCaps_owner]
+    congr 1
+    funext x
+    simp [Row.union, Row.none]
+
+theorem Row.Sub.of_none (r : Row) : Row.Sub Row.none r := fun _ h => h.elim
+
+theorem Caps.Sub.of_empty (C : Caps) : Caps.Sub Caps.none C := fun _ h => h.elim
 
 end Flick
 
@@ -54,7 +71,8 @@ namespace Flick.Cert
 
 /-- The simp set of the finite sets of a certificate: elements, atoms, reach, substitution. -/
 macro "cert_simp" : tactic => `(tactic| (simp_all [Row.union, Row.ofCaps, Row.plain, Row.single,
-  Row.inst, Ty.tcon, Elem.nm₀, Row.none, Row.substT, Ty.substT, Caps.substT, Caps.none, Ty.reach, instT,
+  Row.inst, Ty.tcon, Elem.nm₀, Row.none, Row.substT, Ty.substT, Caps.substT, Atom.substTy,
+  Atom.substRow, Caps.none, Ty.reach, instT,
   liftT, Ty.up, Ty.ren, Atom.up, Atom.ty, Ty.asRow, Ty.asStage, Row.err, Row.scope, Row.disch,
   Row.back, Row.nameClose, Row.less, Row.obs, shiftV, and_assoc] <;> omega))
 
@@ -68,11 +86,17 @@ macro "split_mem " h:ident : tactic => `(tactic| (
 
 /-- `C = C'` or `C ⊆ C'` of finite sets of atoms. -/
 macro "caps_set" : tactic => `(tactic| first
-  | (funext x; rcases x with n | p <;> cert_simp)
-  | (simp only [Caps.Sub]; intro x hx; rcases x with n | p <;> split_mem hx <;> cert_simp))
+  | rfl
+  | exact Caps.Sub.refl _
+  | exact Caps.Sub.of_empty _
+  | (funext x; rcases x with n | p | _ <;> cert_simp)
+  | (simp only [Caps.Sub]; intro x hx; rcases x with n | p | _ <;> split_mem hx <;> cert_simp))
 
 /-- `r = r'` or `r ⊆ r'` of finite rows. -/
 macro "row_set" : tactic => `(tactic| first
+  | rfl
+  | exact Row.Sub.refl _
+  | exact Row.Sub.of_none _
   | (funext x
      rcases x with ⟨_, _⟩ | a | ⟨_, _, a⟩ | ⟨a, _⟩ | ⟨v, _, a⟩ <;> (try cases a) <;> (try cases v) <;>
        cert_simp)
@@ -84,7 +108,7 @@ macro "row_set" : tactic => `(tactic| first
 /-- `φ ≤ φ'` of concrete stages, `Stage.use` unfolded. -/
 macro "stage_le" : tactic => `(tactic| first
   | exact Stage.le_refl _
-  | (simp only [Ty.asStage, Stage.use, Stage.le, Stage.use_none] <;>
+  | (simp only [Ty.asStage, Stage.use, Stage.le, Stage.use_none, Stage.use_owner] <;>
      first
      | trivial
      | exact Stage.le_refl _
@@ -109,16 +133,20 @@ macro "closed_tac" : tactic => `(tactic| (
     all_goals first
       | (funext x
          rcases x with ⟨_, _⟩ | a | ⟨_, _, a⟩ | ⟨a, _⟩ | ⟨v, _, a⟩ <;>
-           simp [Row.substT, Caps.substT, hσ, and_assoc])
+           simp [Row.substT, Caps.substT, Atom.substTy, Atom.substRow, hσ, and_assoc])
       | ((repeat' apply And.intro) <;> funext x <;>
          rcases x with ⟨_, _⟩ | a | ⟨_, _, a⟩ | ⟨a, _⟩ | ⟨v, _, a⟩ <;>
-           simp [Row.substT, Caps.substT, hσ, and_assoc])
+           simp [Row.substT, Caps.substT, Atom.substTy, Atom.substRow, hσ, and_assoc])
   · simp only [Facts.single_substT, Facts.bnd_substT, Facts.union_substT, Facts.none_substT]
     repeat' (first | apply Facts.union_congr | apply Facts.single_congr)
     all_goals first
       | rfl
-      | (apply Caps.substT_congr; intro b hb; subst hb; simp [hσ])
-      | (congr 1; apply Caps.substT_congr; intro b hb; subst hb; simp [hσ])
+      | (apply Caps.substT_congr; intro b hb
+         repeat' (obtain hb | hb := (hb : _ ∨ _))
+         all_goals (subst hb; simp [Atom.substTy, hσ]))
+      | (congr 1; apply Caps.substT_congr; intro b hb
+         repeat' (obtain hb | hb := (hb : _ ∨ _))
+         all_goals (subst hb; simp [Atom.substTy, hσ]))
       | simp [Ty.substT, hσ]))
 
 theorem Ty.unspine_eq : ∀ {a : Ty} {T : Name} {us : List Ty}, a.unspine = some (T, us) →
@@ -232,12 +260,13 @@ macro_rules
     | (refine LeLive.rcons' ?_ ?_ <;> le_live)
     | (refine LeLive.dict_of ?_
        simp only [DictArgs]
-       repeat' (first | apply And.intro | intro _)
+       repeat' (first | apply And.intro | intro (_ : Sig.dictVar _ _ _ = _) |
+         intro (_ : Sig.dictVar _ _ _ = _ ∨ _))
        all_goals first | trivial | exact Caps.Sub.refl _ | rfl | le_live | caps_set |
          dict_var_absurd)
     | (refine LeLive.data_of rfl rfl ?_
        simp only [DataArgs]
-       repeat' (first | apply And.intro | intro _)
+       repeat' (first | apply And.intro | intro (_ : _ ≠ _) | intro (_ : Sig.var _ _ _ = _))
        all_goals first | trivial | exact Caps.Sub.refl _ | rfl | le_live | caps_set |
          exact congrArg Ty.caps (by caps_set) | var_absurd))
 
@@ -279,9 +308,10 @@ theorem outl_declared {Θ : Facts} {C : Caps} {s : Ty}
 macro "outl" : tactic => `(tactic| (
   apply Cert.outl_declared
   intro k hk
-  rcases k with n | p <;>
+  rcases k with n | p | _ <;>
     simp_all [Facts.union, Flick.Facts.single, Facts.none, Facts.bnd, Facts.substT, Ty.substT,
-      shiftV, Ty.reach, Caps.substT, Caps.none, instT, liftT, Ty.up, Ty.ren, Atom.up, Atom.ty,
+      shiftV, Ty.reach, Caps.substT, Atom.substTy, Caps.none, instT, liftT, Ty.up, Ty.ren, Atom.up,
+      Atom.ty,
       or_and_right, exists_or] <;>
       omega))
 
@@ -299,6 +329,6 @@ macro "holds" : tactic => `(tactic| first
 macro "cell_ok" : tactic => `(tactic| (
   intro k hk
   left
-  rcases k with n | p <;> cert_simp))
+  rcases k with n | p | _ <;> cert_simp))
 
 end Flick.Cert

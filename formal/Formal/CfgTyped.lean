@@ -134,6 +134,7 @@ theorem Ty.YF.mono {n m : Nat} {t : Ty} (h : t.YF n) (hnm : n ≤ m) : t.YF m :=
   cases a with
   | v i => rfl
   | r p => by_cases hp : p < n <;> simp [kill, hp, Ty.substT, show p < n → p < m from (Nat.lt_of_lt_of_le · hnm)]
+  | o => simp [kill]
 
 theorem Stage.YF_mono {n m : Nat} {φ : Stage} (h : φ.substT (kill n) = φ) (hnm : n ≤ m) :
     φ.substT (kill m) = φ := by
@@ -142,6 +143,7 @@ theorem Stage.YF_mono {n m : Nat} {φ : Stage} (h : φ.substT (kill n) = φ) (hn
   cases a with
   | v i => rfl
   | r p => by_cases hp : p < n <;> simp [kill, hp, Ty.substT, show p < n → p < m from (Nat.lt_of_lt_of_le · hnm)]
+  | o => simp [kill]
 
 /-- A typed configuration at the program's type: the store, the main thread, the
 children and finalizers are typed with the facts of creation, every term writes

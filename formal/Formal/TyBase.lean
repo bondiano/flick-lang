@@ -11,11 +11,14 @@ namespace Flick
 abbrev Label := String
 abbrev Name := String
 
-/-- An atom of a capture set (regions.md §1.2): a variable of any kind, or a
-run-time region `π`. -/
+/-- An atom of a capture set (regions.md §1.2): a variable of any kind, a run-time region
+`π`, or `o`, storage that only its owner may use (ownership.md §3): a value of a type that
+is not `Send` reaches it, and code that captures such a value holds it in its qualifier. No
+substitution moves `o`, and no scope ends it. -/
 inductive Atom
   | v (n : Nat)
   | r (p : Nat)
+  | o
   deriving DecidableEq
 
 /-- A set of atoms: a capture qualifier `C` or `⌈τ⌉`. Equality is extensional. -/
@@ -115,6 +118,7 @@ def Ty.isStage : Ty → Bool
 def Atom.up (k : Nat) : Atom → Atom
   | .v n => .v (n + k)
   | .r p => .r p
+  | .o => .o
 
 /-- `⌈τ⌉` of regions.md §2.1: the atoms a value of type `τ` may reach. Rows of
 services are not in it; a row of errors contributes its atoms and its variables, which
@@ -127,7 +131,9 @@ def Ty.reach : Ty → Caps
   | .run left right => fun a => left.reach a ∨ right.reach a
   | .rless _ r => r.reach
   | .arrow a _ b C => fun x => a.reach x ∨ b.reach x ∨ C x
-  | .ref t | .funcRef t => t.reach
+  -- a cell other bindings can alias stays with its owner
+  | .ref t => fun x => x = .o ∨ t.reach x
+  | .funcRef t => t.reach
   | .tapp f a => fun x => f.reach x ∨ a.reach x
   | .rcons _ t r => fun x => t.reach x ∨ r.reach x
   | .eff _ _ t C => fun x => t.reach x ∨ C x
@@ -139,18 +145,34 @@ def Ty.reach : Ty → Caps
   | .lazy _ e t C | .lazyCell _ e t C => fun x => t.reach x ∨ e.reach x ∨ C x
   | _ => Caps.none
 
-/-- A set of atoms after a substitution: each atom becomes `⌈σ a⌉`. -/
-def Caps.substT (σ : Atom → Ty) (C : Caps) : Caps := fun a => ∃ b, C b ∧ (σ b).reach a
-
 /-- An atom as a type. -/
 def Atom.ty : Atom → Ty
   | .v n => .tvar n
   | .r p => .rg p
+  | .o => .caps (· = .o)
+
+/-- What a substitution puts for an atom: `σ` of a variable or a run-time region, and `o`
+itself, which no substitution moves. -/
+def Atom.substTy (σ : Atom → Ty) : Atom → Ty
+  | .v n => σ (.v n)
+  | .r p => σ (.r p)
+  | .o => Atom.o.ty
+
+/-- A set of atoms after a substitution: each atom becomes `⌈σ a⌉`, and `o` stays. -/
+def Caps.substT (σ : Atom → Ty) (C : Caps) : Caps := fun a => ∃ b, C b ∧ (b.substTy σ).reach a
+
+/-- What a renaming puts for an atom: `ξ` of a variable or a run-time region, and `o`
+itself, which no renaming moves. -/
+def Atom.renA (ξ : Atom → Atom) : Atom → Atom
+  | .v n => ξ (.v n)
+  | .r p => ξ (.r p)
+  | .o => .o
 
 /-- A renaming of atoms under `k` binders. -/
 def liftA (k : Nat) (ξ : Atom → Atom) : Atom → Atom
   | .v i => if i < k then .v i else (ξ (.v (i - k))).up k
   | .r p => (ξ (.r p)).up k
+  | .o => .o
 
 /-- A renaming of atoms: what a substitution under a binder shifts by. An arrow's stage is
 renamed only if it is a stage term (`Ty.isStage`). -/
@@ -188,6 +210,7 @@ def Ty.ren (ξ : Atom → Atom) : Ty → Ty
 def shiftV (k : Nat) : Atom → Ty
   | .v i => .tvar (i + k)
   | .r p => .rg p
+  | .o => Atom.o.ty
 
 /-- Shift the free variables by `k`. -/
 def Ty.up (k : Nat) (t : Ty) : Ty := t.ren (Atom.up k)
@@ -196,6 +219,7 @@ def Ty.up (k : Nat) (t : Ty) : Ty := t.ren (Atom.up k)
 def liftT (k : Nat) (σ : Atom → Ty) : Atom → Ty
   | .v i => if i < k then .tvar i else (σ (.v (i - k))).up k
   | .r p => (σ (.r p)).up k
+  | .o => (σ .o).up k
 
 /-- Parallel substitution of variables and run-time regions. It is homomorphic, except that
 an arrow's stage is substituted into only if it is a stage term (`Ty.isStage`). -/
@@ -250,5 +274,6 @@ theorem Ty.isStage_substS (σ : Atom → Ty) (φ : Ty) : (φ.substS σ).isStage 
 def Ty.ident : Atom → Ty
   | .v n => .tvar n
   | .r p => .rg p
+  | .o => Atom.o.ty
 
 end Flick

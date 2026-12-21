@@ -88,8 +88,8 @@ theorem op_cap_live {Ψ} (p : Nat) : LTy S Ψ (· = p) (.app (.const .op) (.cap 
   refine ⟨_, _, .app (.const (ι := { (default : CArg) with s := .rg p }) trivial
     LeLive.refl) .cap (Stage.le_refl _) LeLive.refl, fun x hx => ?_⟩
   rcases hx with hx | hx
-  · cases hx; rfl
-  · exact hx.elim
+  · obtain ⟨⟨⟩, -⟩ := hx; rfl
+  · exact hx.1.elim
 
 /-- What a place of a thread offers a child registered there: a chain of regions holding the
 atoms of the thread's stage, the regions of its frames and the handlers whose cells it keeps. -/
