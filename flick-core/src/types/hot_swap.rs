@@ -310,22 +310,22 @@ mod tests {
     }
 
     fn region_cap(region: &str) -> Type {
-        Type::Row(Row {
+        super::super::regions::admit_owner(Type::Row(Row {
             entries: vec![(
                 Elem::Capture(Atom::Var(region.to_owned())),
                 Type::Var(region.to_owned()),
             )],
             tail: None,
             ..Row::default()
-        })
+        }))
     }
 
     fn cap_var_row(var: &str) -> Type {
-        Type::Row(Row {
+        super::super::regions::admit_owner(Type::Row(Row {
             entries: Vec::new(),
             tail: Some(Box::new(Type::Var(var.to_owned()))),
             ..Row::default()
-        })
+        }))
     }
 
     #[test]

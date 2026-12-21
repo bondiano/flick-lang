@@ -54,10 +54,7 @@ let await_later cell =
 // a fold of tasks, each awaiting the one before it, which it captures
 sum_later : Ref Int -> List Int -> Eff {State} none Int
 let sum_later cell xs =
-  List.fold_left
-    (fun previous x -> task { await previous + x + Ref.get cell })
-    (task { 0 })
-    xs
+  List.fold_left (fun previous x -> task { await previous + x + Ref.get cell }) (task { 0 }) xs
 
 // a `do` continuation that captures a parameter's data: `flat_map` takes it
 // under a written qualifier, which admits what that data may hold
