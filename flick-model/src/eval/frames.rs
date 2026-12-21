@@ -155,7 +155,6 @@ impl Frame {
                     .chain(rest.iter().cloned())
                     .collect(),
             ),
-            Frame::Static(_) => (*e).clone(),
             Frame::Field(l) => Term::Field(e, l.clone()),
             Frame::UpdateRecord(l, v) => Term::Update(e, l.clone(), v.clone()),
             Frame::UpdateValue(r, l) => Term::Update(Rc::new(r.clone()), l.clone(), e),
@@ -185,7 +184,7 @@ impl Frame {
             })),
             // K[e]: the arm's value goes into the rest of the body
             Frame::Resume(k) => k.iter().rev().fold((*e).clone(), |e, f| f.plug(e)),
-            Frame::KeptHandler(..) | Frame::Discontinue(..) => (*e).clone(),
+            Frame::KeptHandler(..) | Frame::Discontinue(..) | Frame::Static(_) => (*e).clone(),
         }
     }
 }
