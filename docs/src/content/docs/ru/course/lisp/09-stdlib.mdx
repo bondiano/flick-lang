@@ -1,0 +1,267 @@
+---
+title: "09. Стандартная библиотека на Lishp"
+description: "Пишем std.lsp на самом Lishp: собираем defmacro, defn, cond, when, and/or, вариативную арифметику, функции работы со списками и сопоставление с образцом поверх 17 базовых форм."
+source_hash: "4193b9467ddf5ee3"
+---
+
+import CourseChapter from "../../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="ru" course="lisp" chapter="09-stdlib" />
+
+Эта глава соответствует главе 8 *Write You a Scheme, Version 2.0* и показывает
+главное чудо Lisp: не дописывая ни единой строки на Flick, мы превратим ядро из
+17 базовых форм в выразительный язык, написав `std.lsp` **на самом Lishp**.
+
+В ядре уже есть `def`, `lambda`, `macro`, `eval`, `quote`, `cons`/`car`/`cdr`,
+`if`, `do` и бинарные примитивы (`_+_`, `_=_`, `_<_`, `_++_`). Этого хватает,
+чтобы слой за слоем вырастить многострочные функции, короткозамкнутые логические
+операторы, многоветвистый `cond`, вариативную арифметику, конвейеры списков и
+макрос деструктуризации `match`.
+
+## Слой 1. Базовые кирпичики (`fn`, `list`, `nil?`)
+
+Первые четыре строки `std.lsp`. Поскольку `lambda` входит в `Value` как
+значение первого класса (`VSpecial SLambda`), псевдоним `fn` объявляется одним
+`def`. А благодаря вариативному параметру `(. args)` функция `list` просто
+возвращает свой хвост аргументов:
+
+```lisp
+(def \n "\n")
+(def fn lambda)
+
+(def list (lambda (. args) args))
+(def nil? (lambda (x) (_=_ x nil)))
+```
+
+## Слой 2. Макросы, определяющие макросы и функции (`defmacro`, `defn`)
+
+Пока определение функции с несколькими выражениями выглядело громоздко:
+
+```lisp
+(def greet (lambda (name) (do (print "hi") (print name))))
+```
+
+Определим `defmacro` и `defn`, чтобы писать многострочные тела без явного `do`:
+
+```lisp
+(def defmacro-codegen (lambda (name args body-list)
+  (list def name (list 'macro args
+    (if (nil? body-list) nil
+      (if (nil? (cdr body-list))
+        (car body-list)
+        (cons do body-list)))))))
+
+(def defmacro (macro (name args . body)
+  (eval (defmacro-codegen name args body))))
+
+(def defn-codegen (lambda (name args body-list)
+  (list def name (list 'lambda args
+    (if (nil? body-list) nil
+      (if (nil? (cdr body-list))
+        (car body-list)
+        (cons do body-list)))))))
+
+(defmacro defn (name args . body)
+  (eval (defn-codegen name args body)))
+```
+
+Разберём, во что раскрывается `(defn square (x) (* x x))`:
+
+1. `defn` это макрос с параметрами `(name args . body)`, поэтому `name = square`,
+   `args = (x)`, `body = ((* x x))`.
+2. `defn-codegen` строит список `(def square (lambda (x) (* x x)))`: одиночное
+   выражение в теле остаётся без обёртки `do`, а несколько выражений
+   оборачиваются через `(cons do body-list)`.
+3. `(eval ...)` исполняет `(def square ...)` прямо в окружении вызывающей
+   стороны (как мы настроили в главе 6), объявляя `square` именно там, где
+   написан `defn`.
+
+С этого места код `std.lsp` читается как обычный современный Lisp:
+
+```lisp
+(defmacro comment (. a) nil)
+
+(defn cadr (l) (car (cdr l)))
+(defn caar (l) (car (car l)))
+(defn cddr (l) (cdr (cdr l)))
+```
+
+## Слой 3. Управляющие макросы (`cond`, `when`, `and`, `or`)
+
+Формы `cond`, `when`, `and` и `or` обязаны быть именно макросами, а не
+функциями, чтобы вычисляться с **коротким замыканием** и не трогать ветки, до
+которых управление не доходит:
+
+```lisp
+;; (cond условие тело ... [ветка-по-умолчанию])
+(defmacro cond (. clauses)
+  (if (nil? clauses)
+    nil
+    (if (nil? (cdr clauses))
+      (car clauses)
+      (list 'if (car clauses) (cadr clauses) (cons 'cond (cddr clauses))))))
+
+(defmacro when (c . body)
+  (list if c (cons do body) nil))
+
+(defmacro and (. args)
+  (if (nil? args)
+    true
+    (if (nil? (cdr args))
+      (car args)
+      (list 'if (car args) (cons 'and (cdr args)) false))))
+
+(defmacro or (. args)
+  (if (nil? args)
+    false
+    (if (nil? (cdr args))
+      (car args)
+      (list 'if (car args) true (cons 'or (cdr args))))))
+```
+
+Обратите внимание: `cond` и `and` это **рекурсивные макросы**. Раскрытие
+`(and a b c)` даёт `(if a (and b c) false)`, и `(and b c)` раскроется только
+если `a` окажется истинным.
+
+## Слой 4. Свёртки и вариативные операторы (`foldl`, `+`, `-`, `*`, `<`, `=`)
+
+Следом идёт левая свёртка `foldl` (псевдоним `reduce`), написанная хвостово,
+чтобы цикл `Step` из главы 5 крутил её без роста стека:
+
+```lisp
+(defn foldl (f init lst)
+  (if (nil? lst)
+    init
+    (foldl f (f init (car lst)) (cdr lst))))
+
+(def reduce foldl)
+
+(defn foldr (f init lst)
+  (if (nil? lst)
+    init
+    (f (foldr f init (cdr lst)) (car lst))))
+```
+
+Поверх `reduce` каждый бинарный примитив превращается в вариативный оператор за
+две строки:
+
+```lisp
+(defn str (. xs) (reduce (fn (a b) (_++_ a b)) "" xs))
+(def ++ str)
+
+(defn + (. xs) (reduce (fn (a b) (_+_ a b)) 0 xs))
+(defn * (. xs) (reduce (fn (a b) (_*_ a b)) 1 xs))
+
+(defn - (. xs)
+  (cond
+    (nil? xs) (raise "- requires at least one argument")
+    (nil? (cdr xs)) (_-_ 0 (car xs))
+    (reduce (lambda (a b) (_-_ a b)) (car xs) (cdr xs))))
+
+(defn / (a b) (_/_ a b))
+(defn % (a b) (_%_ a b))
+```
+
+Вызов `(- 5)` работает как унарный минус (`_-_ 0 5 -> -5`), `(- 10 3 2)`
+сворачивается слева направо (`5`), а пустой `(-)` поднимает `EvalError` через
+`(raise ...)`.
+
+Цепочки сравнений (`(< 1 2 3 4)`, `(= a b c)`) опираются на один общий
+хвостовой помощник `bp-core`:
+
+```lisp
+(defn bp-core (bp a xs)
+  (if (nil? xs) true
+    (if (bp a (car xs))
+      (bp-core bp (car xs) (cdr xs))
+      false)))
+
+(defn < (. xs) (if (nil? xs) true (bp-core _<_ (car xs) (cdr xs))))
+(defn > (a . xs) (if (nil? xs) true (bp-core _>_ a xs)))
+(defn _<=_ (a b) (if (_<_ a b) true (_=_ a b)))
+(defn <= (a . xs) (if (nil? xs) true (bp-core _<=_ a xs)))
+(defn _>=_ (a b) (if (_>_ a b) true (_=_ a b)))
+(defn >= (a . xs) (if (nil? xs) true (bp-core _>=_ a xs)))
+(defn not (x) (if x false true))
+```
+
+## Слой 5. Библиотека списков (`range`, `map`, `filter`, `reverse`, `append`)
+
+С готовыми `defn`, `cond`, `foldl` и вариативной арифметикой функции работы со
+списками пишутся компактно, а хвостовые варианты (`reverse-core`,
+`range-tail-core`, `map-reverse-core`) работают в константной памяти стека:
+
+```lisp
+(defn range (a b)
+  (if (< a b) (cons a (range (+ 1 a) b)) nil))
+
+(defn range-tail-core (a b acc)
+  (if (< a b) (range-tail-core a (- b 1) (cons (- b 1) acc)) acc))
+(defn range-tail (a b) (range-tail-core a b nil))
+
+(defn map (func xs)
+  (if (nil? xs) nil
+    (cons (func (car xs)) (map func (cdr xs)))))
+
+(defn reverse-core (xs acc)
+  (if (nil? xs) acc
+    (reverse-core (cdr xs) (cons (car xs) acc))))
+(defn reverse (xs) (reverse-core xs nil))
+
+(defn filter (pred xs)
+  (cond
+    (nil? xs) nil
+    (pred (car xs)) (cons (car xs) (filter pred (cdr xs)))
+    (filter pred (cdr xs))))
+
+(defn append-reverse (a b)
+  (if (nil? a) b (append-reverse (cdr a) (cons (car a) b))))
+(defn append (a b) (append-reverse (reverse a) b))
+(defn length (xs) (reduce (fn (a b) (+ a 1)) 0 xs))
+```
+
+## Слой 6. Макрос сопоставления с образцом `match` и операторы `+=`, `-=`
+
+Вершина `std.lsp` это **макрос деструктуризации `match`**, полностью написанный
+на Lishp:
+
+```lisp
+(match (head second . rest) '(10 20 30 40))
+(list head second rest) ; => (10 20 (30 40))
+```
+
+Функция `match-bindings` параллельно обходит дерево образца и вычисленное
+значение, собирая пары `(имя значение)` (или вызывая `raise` при несовпадении).
+Затем макрос `match` превращает каждую пару в `(def имя 'значение)` и возвращает
+`(do (def head '10) (def second '20) (def rest '(30 40)))`:
+
+```lisp
+(defn binding->def (b)
+  (list 'def (car b) (list 'quote (cadr b))))
+
+(defmacro match (pattern value)
+  (def evaled-value (eval value))
+  (def bindings (match-bindings pattern evaled-value))
+  (cons 'do (map binding->def bindings)))
+
+(defmacro += (x v) (list 'set! x (list '+ x v)))
+(defmacro -= (x v) (list 'set! x (list '- x v)))
+```
+
+Полный файл с `take`, `drop`, `flatten`, `distinct`, `zip-with`, `map-n`,
+`all?`, `any?`, `indexof` и `list-ref` лежит в `examples/lishp/std.lsp`.
+
+## Проверка локально
+
+Положите `std.lsp` в корень вашего проекта и запустите пару выражений:
+
+```sh
+flick run --target vm -- run --eval '(map (fn (x) (* x x)) (filter (fn (x) (> x 2)) (range 1 7)))'
+# => (9 16 25 36)
+
+flick run --target vm -- run --eval '(do (match (a b . rest) (range 1 6)) (list a b rest))'
+# => (1 2 (3 4 5))
+```
+
+Теперь закрепим поведение парсера, вычислителя и стандартной библиотеки
+автотестами в [Главе 10. Тестирование с подменой слоёв](../10-testing/).

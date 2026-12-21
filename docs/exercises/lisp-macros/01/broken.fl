@@ -1,0 +1,42 @@
+module Main exposing (main, eval_op)
+
+import BigInt
+import Host
+import Platform
+
+type Value = VInt BigInt | VFloat Float
+
+show_value : Value -> String
+let show_value = fun
+  | VInt n -> BigInt.to_string n
+  | VFloat f -> show f
+
+divide_values : Value -> Value -> Result String Value
+let divide_values left right =
+  match (left, right) with
+  | (VInt x, VInt y) -> if y == 0n then Err "division by zero" else Ok (VInt (x / y))
+  | (VFloat x, VFloat y) -> if y == 0.0 then Err "division by zero" else Ok (VFloat (x / y))
+  | (VInt _, VFloat _) | (VFloat _, VInt _) -> Err "mixed types"
+
+eval_op : String -> Int -> Int -> String
+let eval_op op a b =
+  let left = VInt (into a)
+  let right = VInt (into b)
+  let res =
+    match op with
+    | "_/_" -> divide_values left right
+    | "_+_" -> Ok (VInt (into a + into b))
+    | _ -> Err "unknown op"
+  match res with
+  | Ok v -> show_value v
+  | Err msg -> "err: \{msg}"
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let results = [
+    eval_op "_/_" 6 2,
+    eval_op "_/_" 7 2,
+    eval_op "_/_" 7 0,
+    eval_op "_+_" 4 6,
+  ]
+  Platform.stdout_line (String.join " | " results)

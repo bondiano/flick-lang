@@ -1,0 +1,389 @@
+---
+title: "02. Values and your first evaluator"
+description: "Build a 35-line pure Lisp evaluator with currying first (no parser, no effects), then design Lishp's real Value ADT, formatting, and structural equality."
+---
+
+import CourseChapter from "../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="en" course="lisp" chapter="02-values-and-mini-eval" />
+
+Most interpreter tutorials begin with 200 lines of lexing and parsing before a
+single expression ever evaluates. That makes it easy to lose sight of the heart
+of an interpreter. Instead, we will borrow the brilliant opening move of Dan
+Plyukhin's [*How to write a Lisp evaluator in Haskell*](https://www.cs.toronto.edu/~dplyukhin/2017/01/08/lisph.html):
+skip the parser for five minutes, construct syntax trees directly as Flick
+values, and evaluate them in ~35 lines of pure code.
+
+Once that mental model clicks, we will design the real `Lishp.Value` module
+that powers the rest of the course.
+
+## Part 1: A 35-line pure evaluator (the `lisph` mental model)
+
+What is the smallest possible Lisp evaluator? Suppose our miniature syntax has
+only three constructs:
+
+- integer literals (`Lit Int`),
+- variable names (`Sym String`), and
+- single-argument function calls (`Call SExp SExp`).
+
+And suppose evaluating an expression produces a `MiniVal`: either a number
+(`Num Int`) or a Flick function waiting for one argument (`Fun (MiniVal -> MiniVal)`).
+To resolve symbols, we keep an immutable association list
+`SymbolTable = List (String, MiniVal)`:
+
+```flick
+type SExp =
+  | Lit Int
+  | Sym String
+  | Call SExp SExp
+
+type MiniVal =
+  | Num Int
+  | Fun (MiniVal -> MiniVal)
+
+type alias SymbolTable = List (String, MiniVal)
+
+lookup : String -> SymbolTable -> MiniVal
+let rec lookup name = fun
+  | [] -> Num 0
+  | [(k, v), ...rest] -> if k == name then v else lookup name rest
+
+mini_eval : SymbolTable -> SExp -> MiniVal
+let rec mini_eval table = fun
+  | Lit n -> Num n
+  | Sym name -> lookup name table
+  | Call fn_expr arg_expr ->
+    match mini_eval table fn_expr with
+    | Fun f -> f (mini_eval table arg_expr)
+    | Num _ -> Num 0
+```
+
+Look closely at the third arm of `mini_eval`. Even though `Call` only takes one
+argument, we can represent multi-argument functions like `add` through
+**currying** — a function taking `a` that returns a fresh `Fun` waiting for `b`:
+
+```flick
+# type SExp = Lit Int | Sym String | Call SExp SExp
+# type MiniVal = Num Int | Fun (MiniVal -> MiniVal)
+# type alias SymbolTable = List (String, MiniVal)
+# lookup : String -> SymbolTable -> MiniVal
+# let rec lookup name = fun
+#   | [] -> Num 0
+#   | [(k, v), ...rest] -> if k == name then v else lookup name rest
+# mini_eval : SymbolTable -> SExp -> MiniVal
+# let rec mini_eval table = fun
+#   | Lit n -> Num n
+#   | Sym name -> lookup name table
+#   | Call fn_expr arg_expr ->
+#     match mini_eval table fn_expr with
+#     | Fun f -> f (mini_eval table arg_expr)
+#     | Num _ -> Num 0
+add_fn : MiniVal
+let add_fn =
+  Fun (fun
+    | Num a ->
+      Fun (fun
+        | Num b -> Num (a + b)
+        | Fun _ -> Num 0
+      )
+    | Fun _ -> Num 0
+  )
+
+// Evaluates ((add 3) 4) -> Num 7
+seven : MiniVal
+let seven =
+  let table = [("add", add_fn)]
+  mini_eval table (Call (Call (Sym "add") (Lit 3)) (Lit 4))
+```
+
+Pause and appreciate what just happened:
+
+1. **Evaluation is structural recursion on an ADT.** Every constructor of `SExp`
+   corresponds to one rule of semantics.
+2. **Environment lookup turns names into values.** `Sym "add"` pulls `add_fn`
+   out of `table`.
+3. **Partial application falls out for free.** Evaluating `Call (Sym "add") (Lit 3)`
+   returns a closure capturing `a = 3`, ready to accept `Lit 4` — or to be stored
+   in a variable as `add3`!
+
+Now let's ask what this toy evaluator is *missing* if we want a real Lisp:
+
+- Real numbers (`BigInt`, `Float`), booleans, strings, and lists — and
+  homoiconicity, so unevaluated code *is* a `Value`, not a separate `SExp` type.
+- Printable closures: you cannot inspect or print an opaque host closure
+  `MiniVal -> MiniVal`. Storing `{ params; rest; body; env }` lets `show_value`
+  print `(lambda (x) (_+_ x 1))` and lets our evaluator implement tail-call
+  optimization and macros cleanly.
+- Proper error reporting instead of silently returning `Num 0`.
+- Mutable lexical frames so `def`, `set!`, and recursive functions work.
+
+That brings us straight to `Lishp.Value`.
+
+## Part 2: Designing `Lishp.Value`
+
+In *Write You a Scheme, Version 2.0*, the entire interpreter revolves around one
+central algebraic data type (`LispVal`). In Lishp, we call it `Value` and place
+it in `src/Lishp/Value.fl`:
+
+```flick
+# import EqHash
+# import HashMap
+type error EvalError = EvalError String
+  deriving Eq, Show
+
+type Special =
+  | SDef
+  | SSet
+  | SIf
+  | SQuote
+  | SEval
+  | SCar
+  | SCdr
+  | SCons
+  | SDo
+  | STypeOf
+  | SRead
+  | SPrint
+  | SSymbol
+  | SLambda
+  | SMacro
+  | SLoad
+  | SRaise
+  deriving Eq
+
+type Op = OAdd | OSub | OMul | ODiv | OMod | OConcat
+  deriving Eq
+
+type Pred = PEq | PLt | PGt
+  deriving Eq
+
+type alias Frame = HashMap.HashMap EqHash.Canonical String Value
+
+type Env = Env { frame : Ref Frame; parent : Option Env }
+
+type alias Fn = {
+  params : List String
+  rest : Option String
+  body : Value
+  env : Option Env
+}
+
+type Value =
+  | VNil
+  | VInt BigInt
+  | VFloat Float
+  | VBool Bool
+  | VString String
+  | VSymbol String
+  | VList (List Value)
+  | VLambda Fn
+  | VMacro Fn
+  | VSpecial Special
+  | VOp Op
+  | VPred Pred
+```
+
+Notice four deliberate design decisions hidden inside this type definition:
+
+### 1. Arbitrary-precision integers (`BigInt`)
+Standard 32-bit or 64-bit integers silently wrap or lose precision on factorials
+like `(factorial 25)`. Using Flick's `BigInt` (`VInt BigInt`) means Lishp integer
+arithmetic behaves identically across Go, the Flick VM, Node.js, and the browser
+with zero overflow surprises.
+
+### 2. First-class special forms, operators, and predicates
+Look at `VSpecial`, `VOp`, and `VPred`. Because special forms and operators are
+first-class `Value` constructors, they can be passed around, quoted, stored in
+variables (`(def fn lambda)`), or placed in lists (`(list def name ...)` in
+macros!). That tiny trick makes `std.lsp` remarkably compact in Chapter 9.
+
+### 3. One representation for empty lists: `VNil`
+In Lisp, `()` and `nil` are the same value. Allowing both `VNil` and `VList []`
+to float around invites subtle bugs in equality and `car`/`cdr`. We enforce the
+invariant with a tiny smart constructor:
+
+```flick
+# type Value = VNil | VList (List Value)
+list_value : List Value -> Value
+let list_value = fun
+  | [] -> VNil
+  | items -> VList items
+```
+
+Whenever the parser, `cdr`, or variadic argument binding constructs a list, it
+calls `list_value` so an empty list always normalizes to `VNil`.
+
+### 4. Truthiness
+In Lishp, **only `false` and `nil` are falsy**; `0`, `""`, and every non-empty
+list or function are truthy. Listing every `Value` constructor explicitly lets
+Flick's exhaustiveness checker catch you if you ever add a new `Value` variant
+later (for example, `VDambda` in a bonus exercise!):
+
+```flick
+# type Special = SDef
+# type Op = OAdd
+# type Pred = PEq
+# type alias Fn = { params : List String }
+# type Value =
+#   | VNil
+#   | VInt BigInt
+#   | VFloat Float
+#   | VBool Bool
+#   | VString String
+#   | VSymbol String
+#   | VList (List Value)
+#   | VLambda Fn
+#   | VMacro Fn
+#   | VSpecial Special
+#   | VOp Op
+#   | VPred Pred
+truthy : Value -> Bool
+let truthy = fun
+  | VBool false | VNil -> false
+  | VBool true
+  | VInt _
+  | VFloat _
+  | VString _
+  | VSymbol _
+  | VList _
+  | VLambda _
+  | VMacro _
+  | VSpecial _
+  | VOp _
+  | VPred _ -> true
+```
+
+## Formatting values: `show_value` vs `repr`
+
+An interpreter needs two closely related ways to turn a `Value` into a `String`:
+
+1. **`show_value`** formats values in valid, readable Lishp syntax — strings are
+   wrapped in double quotes with escapes (`"hello\n"`), lists use space-separated
+   parentheses (`(1 2 3)`), and lambdas print `(lambda (a b) (_+_ a b))`.
+2. **`repr`** is used by string concatenation (`_++_`): strings appear *unquoted*
+   so `(_++_ "count: " 42)` produces `"count: 42"` instead of `"\"count: \"42"`.
+
+Notice how `show_fn` and `show_value` call each other (a lambda's body is itself
+a `Value`), so Flick places them together in a mutual `rec { ... }` block:
+
+```flick
+# import BigInt
+# type Special = SDef
+# type Op = OAdd
+# type Pred = PEq
+# special_name : Special -> String
+# let special_name _ = "def"
+# op_name : Op -> String
+# let op_name _ = "_+_"
+# pred_name : Pred -> String
+# let pred_name _ = "_=_"
+# type alias Fn = { params : List String; rest : Option String; body : Value }
+# type Value =
+#   | VNil | VInt BigInt | VFloat Float | VBool Bool | VString String
+#   | VSymbol String | VList (List Value) | VLambda Fn | VMacro Fn
+#   | VSpecial Special | VOp Op | VPred Pred
+escape_char : String -> String
+let escape_char = fun
+  | "\n" -> "\\n"
+  | "\r" -> "\\r"
+  | "\t" -> "\\t"
+  | "\\" -> "\\\\"
+  | "\"" -> "\\\""
+  | ch -> ch
+
+quote_string : String -> String
+let quote_string text =
+  let escaped = String.join "" (List.map escape_char (String.chars text))
+  "\"\{escaped}\""
+
+show_params : Fn -> String
+let show_params fn =
+  match fn.rest with
+  | Some rest ->
+    if List.is_empty fn.params then ". \{rest}" else "\{String.join " " fn.params} . \{rest}"
+  | None -> String.join " " fn.params
+
+rec {
+  show_fn : String -> Fn -> String
+  let show_fn label fn = "(\{label} (\{show_params fn}) \{show_value fn.body})"
+
+  show_value : Value -> String
+  let show_value = fun
+    | VNil -> "nil"
+    | VInt n -> BigInt.to_string n
+    | VFloat f -> show f
+    | VBool true -> "true"
+    | VBool false -> "false"
+    | VString s -> quote_string s
+    | VSymbol name -> name
+    | VList [] -> "nil"
+    | VList items -> "(\{String.join " " (List.map show_value items)})"
+    | VLambda fn -> show_fn "lambda" fn
+    | VMacro fn -> show_fn "macro" fn
+    | VSpecial form -> special_name form
+    | VOp op -> op_name op
+    | VPred pred -> pred_name pred
+}
+
+repr : Value -> String
+let repr = fun
+  | VString s -> s
+  | other -> show_value other
+```
+
+## Structural equality (`eq_value`)
+
+Why can't we just write `deriving Eq` on `Value`? Because `VLambda` holds an
+`Env`, which holds a `Ref Frame` — and as `Ref`'s documentation notes, mutable
+cells intentionally have no `Eq` instance because a write would change equality!
+Instead we write explicit structural equality `eq_value` (ignoring closures and
+macros, which compare unequal):
+
+```flick
+# type Special = SDef deriving Eq
+# type Op = OAdd deriving Eq
+# type Pred = PEq deriving Eq
+# type Value =
+#   | VNil | VInt BigInt | VFloat Float | VBool Bool | VString String
+#   | VSymbol String | VList (List Value) | VSpecial Special | VOp Op | VPred Pred
+rec {
+  eq_value : Value -> Value -> Bool
+  let eq_value = fun
+    | VNil, VNil -> true
+    | VInt x, VInt y -> x == y
+    | VFloat x, VFloat y -> x == y
+    | VBool x, VBool y -> x == y
+    | VString x, VString y -> x == y
+    | VSymbol x, VSymbol y -> x == y
+    | VList xs, VList ys -> eq_list xs ys
+    | VSpecial x, VSpecial y -> x == y
+    | VOp x, VOp y -> x == y
+    | VPred x, VPred y -> x == y
+    | _, _ -> false
+
+  eq_list : List Value -> List Value -> Bool
+  let eq_list = fun
+    | [], [] -> true
+    | [x, ...xrest], [y, ...yrest] -> eq_value x y && eq_list xrest yrest
+    | _, _ -> false
+}
+```
+
+## Practice
+
+Time to write real code in the browser before we build the parser:
+
+1. **[Exercise 1: Format Lisp values](../lisp-values-01/)** — complete
+   `show_value` for lists and empty lists.
+2. **[Exercise 2: Curried mini-evaluator](../lisp-values-02/)** — finish
+   function application in the pure `lisph`-style evaluator.
+
+<details>
+<summary>Self-study challenge: extend the mini-evaluator with `If`</summary>
+
+Try adding a fourth constructor `If SExp SExp SExp` to `SExp` in the toy
+evaluator where `Num 0` is false and any other `Num` is true. Notice how cleanly
+new syntax forms slot into the `match` — and notice what happens if you evaluate
+both branches eagerly instead of only the chosen branch!
+
+</details>

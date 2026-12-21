@@ -1,0 +1,21 @@
+/// The entry point: starts the REPL with no arguments, or dispatches CLI commands.
+module App.Main exposing (main)
+
+import App
+import App.Commands
+import App.Handlers
+import App.Stdin
+import Cli
+import File
+import Host
+import Platform
+
+main : Unit ->{State, Host.Environment, Host.Arguments, Host.Console, Async; AppError} Unit
+let main () = provide File.node, App.Stdin.live {
+  let args = Platform.args ()
+  if List.is_empty args then
+    App.Handlers.repl ()
+  else
+    Cli.run_version "0.1.0" App.Commands.command args catch
+    | Cli.CliError message -> App.fail message
+}

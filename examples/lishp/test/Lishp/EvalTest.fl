@@ -1,0 +1,142 @@
+module Lishp.EvalTest
+
+import File
+import Layer
+import Lishp.Eval exposing (EvalServices, eval_text, read_file_option)
+import Lishp.Value exposing (Env, EvalError(..), env_new, show_value)
+import Terminal exposing (Terminal)
+import Test exposing (expect, to)
+
+/// A terminal that answers every `read` call with `"42"`.
+fake_terminal : Layer none none {Terminal}
+let fake_terminal =
+  Layer.succeed Terminal {
+    columns = fun () -> 80
+    rows = fun () -> 24
+    read_line = fun () -> "42"
+    display = fun _ -> ()
+  }
+
+run : Env -> String ->EvalServices String
+let run env source =
+  try show_value (eval_text env source) with
+  | EvalError message -> "error: \{message}"
+
+std_path : Unit ->{Async, File.FileSystem} String
+let std_path () =
+  match read_file_option "std.lsp" with
+  | Some _ -> "std.lsp"
+  | None -> "examples/lishp/std.lsp"
+
+suite "evaluator" {
+  test "operators and predicates on numbers and text" {
+    let env = env_new None
+    provide fake_terminal, File.node {
+      expect (run env "(_+_ 1 2)") |> to.equal "3"
+      expect (run env "(_-_ 0 3)") |> to.equal "-3"
+      expect (run env "(_*_ 2 3)") |> to.equal "6"
+      expect (run env "(_/_ 6 2)") |> to.equal "3"
+      expect (run env "(_/_ 7 2)") |> to.equal "3.5"
+      expect (run env "(_%_ 7 3)") |> to.equal "1"
+      expect (run env "(_++_ \"a\" 1)") |> to.equal "\"a1\""
+      expect (run env "(_<_ 1 2)") |> to.equal "true"
+      expect (run env "(_=_ '(1 2) '(1 2))") |> to.equal "true"
+      expect (task { eval_text env "(_/_ 1 0)" }) |> to.fail_with (EvalError "division by zero")
+    }
+  }
+
+  test "defines, closures, currying and variadic parameters" {
+    let env = env_new None
+    provide fake_terminal, File.node {
+      expect (run env "(def add (lambda (a b) (_+_ a b)))") |> to.equal "nil"
+      expect (run env "((add 1) 2)") |> to.equal "3"
+      expect (run env "((lambda () 42))") |> to.equal "42"
+      expect (run env "((lambda (a . rest) rest) 1 2 3)") |> to.equal "(2 3)"
+      expect (run env "(def n 0) (def inc (lambda () (set! n (_+_ n 1)))) (inc) (inc) n")
+      |> to.equal "2"
+      expect
+        (run
+          env
+          "(def make (lambda () (do (def k 0) (lambda () (do (set! k (_+_ k 1)) k))))) (def c (make)) (c) (c)")
+      |> to.equal "2"
+    }
+  }
+
+  test "macros expand in the environment of the call" {
+    let env = env_new None
+    provide fake_terminal, File.node {
+      expect (run env "(def unless (macro (c a b) (if c b a)))") |> to.equal "nil"
+      expect (run env "(unless false 1 2)") |> to.equal "1"
+      expect
+        (run
+          env
+          "(def my-and (macro (a b) (cons 'if (cons a (cons b (cons false nil)))))) (my-and 1 true)")
+      |> to.equal "true"
+    }
+  }
+
+  test "macros restore shadowed bindings on failure and do not leak parent bindings" {
+    let env = env_new None
+    provide fake_terminal, File.node {
+      expect (run env "(def x 10) (def boom (macro (x) (raise x)))") |> to.equal "nil"
+      expect (task { eval_text env "(boom 99)" }) |> to.fail_with (EvalError "99")
+      expect (run env "x") |> to.equal "10"
+      expect (run env "(def idm (macro (x) x)) (def f (lambda () (do (idm 1) (set! x 20)))) (f) x")
+      |> to.equal "20"
+    }
+  }
+
+  test "quote, eval, typeof, cons, car, cdr, symbol and read" {
+    let env = env_new None
+    provide fake_terminal, File.node {
+      expect (run env "(quote (1 2))") |> to.equal "(1 2)"
+      expect (run env "(eval '(_+_ 1 2))") |> to.equal "3"
+      expect (run env "(typeof 1)") |> to.equal "\"integer\""
+      expect (run env "(typeof (lambda () 1))") |> to.equal "\"lambda\""
+      expect (run env "(cons 1 nil)") |> to.equal "(1)"
+      expect (run env "(car (cons 1 nil))") |> to.equal "1"
+      expect (run env "(cdr (cons 1 nil))") |> to.equal "nil"
+      expect (run env "(symbol \"abc\")") |> to.equal "abc"
+      expect (run env "(read)") |> to.equal "42"
+      expect (task { eval_text env "(car nil)" })
+      |> to.fail_with (EvalError "cannot get car of nil")
+      expect (task { eval_text env "(raise \"boom\")" }) |> to.fail_with (EvalError "\"boom\"")
+    }
+  }
+
+  test "std.lsp macros, lists and pattern matching" {
+    let env = env_new None
+    provide fake_terminal, File.node {
+      let path = std_path ()
+      expect (run env "(load \"\{path}\") (range 1 5)") |> to.equal "(1 2 3 4)"
+      expect (run env "(map (fn (x) (* x 2)) (filter (fn (x) (> x 1)) '(1 2 3)))")
+      |> to.equal "(4 6)"
+      expect (run env "(match (a b . rest) '(1 2 3 4)) (list a b rest)")
+      |> to.equal "(1 2 (3 4))"
+      expect (run env "(def total 10) (+= total 5) (-= total 3) total") |> to.equal "12"
+    }
+  }
+
+  test "arbitrary-precision integers work without overflow" {
+    let env = env_new None
+    provide fake_terminal, File.node {
+      expect (run env "(_+_ 2147483647 1)") |> to.equal "2147483648"
+      expect (run env "(_-_ -2147483648 1)") |> to.equal "-2147483649"
+      expect (run env "(_*_ 100000 100000)") |> to.equal "10000000000"
+      expect (run env "(_/_ -2147483648 -1)") |> to.equal "2147483648"
+      expect (run env "(_%_ -2147483648 -1)") |> to.equal "0"
+      expect (run env "(_=_ 2147483648 (_+_ 2147483647 1))") |> to.equal "true"
+    }
+  }
+
+  test "deep tail recursion runs in constant stack space" {
+    let env = env_new None
+    provide fake_terminal, File.node {
+      expect
+        (run
+          env
+          "(def sum-tail (lambda (n acc) (if (_=_ n 0) acc (sum-tail (_-_ n 1) (_+_ acc n))))) (sum-tail 5000 0)")
+      |> to.equal "12502500"
+    }
+  }
+}

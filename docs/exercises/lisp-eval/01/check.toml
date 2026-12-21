@@ -1,0 +1,16 @@
+export = "parse_param_spec"
+argument_types = ["string"]
+return_type = "string"
+output = "a,b | a,b + rest | err"
+title = "Parse variadic parameter lists"
+title_ru = "Разбор вариативных списков параметров"
+task = "Complete `parse_params` so `[VSymbol \".\", VSymbol name]` produces `Ok ([], Some name)` and rejects a dot followed by anything else."
+task_ru = "Допишите `parse_params`, чтобы пара `[VSymbol \".\", VSymbol name]` возвращала `Ok ([], Some name)`, а точка перед другим количеством или типом элементов давала `Err`."
+hints = [
+  "Match `[VSymbol \".\", VSymbol name]` before the general `[VSymbol \".\", ..._]` error arm.",
+  "In the `[VSymbol name, ...rest]` arm, unwrap `(parse_params rest)?` and prepend `name` to `params`."
+]
+hints_ru = [
+  "Поставьте ветку `[VSymbol \".\", VSymbol name]` выше ветки ошибки `[VSymbol \".\", ..._]`.",
+  "В ветке `[VSymbol name, ...rest]` используйте `(parse_params rest)?` и допишите `name` в начало `params`."
+]

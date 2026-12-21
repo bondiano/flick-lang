@@ -185,12 +185,13 @@ export const recordTourVisit = (id: string): void => {
 const updateChapterMeters = (board: Element, countDone: (chapter: Element) => [number, number]): void => {
   board.querySelectorAll<HTMLElement>("[data-chapter-id]").forEach((chapter) => {
     const [done, total] = countDone(chapter);
-    const pct = total > 0 ? Math.round((done * 100) / total) : 0;
+    if (total === 0) return;
+    const pct = Math.round((done * 100) / total);
     const meter = chapter.querySelector<HTMLElement>(".learning-chapter-progress");
     if (meter) meter.textContent = `${done}/${total}`;
     const bar = chapter.querySelector<HTMLElement>(".learning-chapter-bar-fill");
     if (bar) bar.style.width = `${pct}%`;
-    chapter.toggleAttribute("data-chapter-done", total > 0 && done === total);
+    chapter.toggleAttribute("data-chapter-done", done === total);
     chapter.toggleAttribute("data-chapter-started", done > 0 && done < total);
   });
 };

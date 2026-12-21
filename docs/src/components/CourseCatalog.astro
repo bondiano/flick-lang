@@ -1,0 +1,43 @@
+---
+// Course catalog cards on `/course/`: introduces every course without breaking Foundations' root URLs.
+import { courses } from "../../course/load.ts";
+
+interface Props { locale: "en" | "ru"; active?: string }
+const { locale, active = "foundations" } = Astro.props;
+const ru = locale === "ru";
+const all = courses().map((course) => {
+  const chapters = course.lessons.filter((l) => l.page !== undefined).length;
+  const exercises = course.lessons.reduce((sum, l) => sum + l.exercises.length, 0);
+  const href = course.base ? `./${course.base}/` : "#foundations-syllabus";
+  const meta = chapters > 0
+    ? (ru ? `${chapters} глав · ${exercises} упражнений` : `${chapters} chapters · ${exercises} exercises`)
+    : (ru ? `${course.lessons.length} уроков · ${exercises} упражнений` : `${course.lessons.length} lessons · ${exercises} exercises`);
+  return {
+    id: course.id,
+    title: ru ? course.ru : course.en,
+    description: (ru ? course.description_ru : course.description_en) ?? "",
+    href,
+    meta,
+    current: course.id === active,
+    external: Boolean(course.base),
+  };
+});
+---
+
+<section class="course-catalog not-content" aria-label={ru ? "Курсы Flick" : "Flick courses"}>
+  {all.map((course, idx) => (
+    <article class:list={["course-card", { "is-current": course.current }]}>
+      <div class="course-card-head">
+        <span class="course-card-num">{String(idx + 1).padStart(2, "0")}</span>
+        <span class="course-card-meta">{course.meta}</span>
+      </div>
+      <h2 class="course-card-title">{course.title}</h2>
+      <p class="course-card-desc">{course.description}</p>
+      <div class="course-card-foot">
+        {course.current
+          ? <a class="course-card-link" href={course.href}>{ru ? "Перейти к программе ↓" : "Jump to syllabus ↓"}</a>
+          : <a class="course-card-cta" href={course.href}>{ru ? "Открыть курс →" : "Open course →"}</a>}
+      </div>
+    </article>
+  ))}
+</section>

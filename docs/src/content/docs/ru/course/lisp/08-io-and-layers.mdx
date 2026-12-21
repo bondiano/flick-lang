@@ -1,0 +1,288 @@
+---
+title: "08. Файловый ввод-вывод и слои"
+description: "Связываем print, read и load с сервисами хоста Flick, добавляем поиск std.lsp через переменные окружения и пишем переносимый слой Terminal для VM, Node и Go."
+source_hash: "8d1205c251ba402e"
+---
+
+import CourseChapter from "../../../../../components/CourseChapter.astro";
+
+<CourseChapter locale="ru" course="lisp" chapter="08-io-and-layers" />
+
+В главе 7 *Write You a Scheme, Version 2.0* файловый ввод-вывод (`load`, `read`,
+`write`) подключается через поднятие действий `IO` в стек монад `Eval`. Во Flick
+вычислитель не обращается к ОС напрямую, а разговаривает с тремя стандартными
+сервисами:
+
+- **`Host.Console`** для `(print expr)` (`Platform.stdout_line`),
+- **`Terminal.Terminal`** для `(read)` (`Terminal.read_line`),
+- **`File.FileSystem`** для `(load "path.lsp")` (`File.read_text`).
+
+В этой главе мы реализуем эти три формы, настроим автоматический поиск `std.lsp`
+через `Host.Environment` и напишем `App.Stdin` и `App.Main`.
+
+## Формы `print`, `read` и `load` в `Lishp.Eval`
+
+В прямом стиле Flick все три операции ввода-вывода занимают три десятка строк:
+
+```flick
+# import Fail
+# import File
+# import Host
+# import Platform
+# import Terminal
+# type error EvalError = EvalError String
+# type ParseError = Incomplete | Invalid String
+# type Env = Env
+# type Value = VNil | VString String
+# type Step = Done Value | Next Env Value
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# type alias EvalEffects = {...EvalServices; EvalError}
+# type alias EvalFn = Env -> Value ->EvalEffects Value
+# fail : String ->{; EvalError} a
+# let fail m = Fail.fail (EvalError m)
+# parse_all : String -> Result ParseError (List Value)
+# let parse_all _ = Ok []
+# parse_one : String -> Result ParseError (Option Value)
+# let parse_one _ = Ok None
+# show_error : ParseError -> String
+# let show_error _ = ""
+# show_value : Value -> String
+# let show_value _ = ""
+# eval_one : String -> EvalFn -> Env -> List Value ->EvalEffects Value
+# let eval_one _ _ _ _ = VNil
+# step_do : EvalFn -> Env -> List Value ->EvalEffects Step
+# let step_do _ _ _ = Done VNil
+read_file_option : String ->{Async, File.FileSystem} Option String
+let read_file_option path =
+  Some (File.read_text path) catch
+  | File.ReadError _ -> None
+
+special_print : EvalFn -> Env -> List Value ->EvalEffects Value
+let special_print eval env args =
+  let value = eval_one "print" eval env args
+  Platform.stdout_line (show_value value)
+  value
+
+special_read : List Value ->EvalEffects Value
+let special_read _args =
+  let line =
+    Terminal.read_line () catch
+    | Terminal.QuitError -> ""
+  match parse_one line with
+  | Err failure -> fail (show_error failure)
+  | Ok None -> VNil
+  | Ok (Some value) -> value
+
+parse_file_forms : String ->EvalEffects List Value
+let parse_file_forms path =
+  let Some text = read_file_option path else fail "failed to read file: \{path}"
+  match parse_all text with
+  | Err failure -> fail (show_error failure)
+  | Ok forms -> forms
+
+special_load : EvalFn -> Env -> List Value ->EvalEffects Step
+let special_load eval env args =
+  let [form] = args else fail "load expects one path"
+  let value = eval env form
+  let VString path = value else fail "load expects a string path, got: \{show_value value}"
+  step_do eval env (parse_file_forms path)
+```
+
+Три аккуратные детали:
+
+1. **`read_file_option`** перехватывает `File.ReadError` через `catch` и
+   возвращает `Option String`, поэтому эта же функция используется и в `(load)`,
+   и при переборе путей к `std.lsp`.
+2. **`special_read`** читает одно S-выражение через `parse_one`, а при конце
+   ввода возвращает `VNil`.
+3. **`special_load`** передаёт формы файла в `step_do`, поэтому последнее
+   выражение файла вычисляется в хвостовой позиции и становится результатом
+   `(load "...")`.
+
+## Поиск `std.lsp` через `Host.Environment`
+
+При запуске `lishp run` или `lishp repl` функция `prepare ()` создаёт пустое
+окружение и ищет `std.lsp` по порядку:
+
+1. Путь из переменной окружения `LISHP_STD_PATH`.
+2. `./std.lsp` в текущем каталоге.
+3. `../std.lsp` в родительском каталоге.
+4. `$HOME/.lishp/std.lsp`.
+
+Если файл не найден нигде, интерпретатор запускается с базовым ядром без ошибки.
+
+```flick
+# import Fail
+# import File
+# import Host
+# import Platform
+# import Terminal
+# type error EvalError = EvalError String
+# type Env = Env
+# type Value = VNil
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# type alias AppServices = {Host.Environment, ...EvalServices}
+# read_file_option : String ->{Async, File.FileSystem} Option String
+# let read_file_option _ = None
+# eval_source : Env -> String ->{...EvalServices; EvalError} Value
+# let eval_source _ _ = VNil
+std_candidates : Unit ->{Host.Environment} List String
+let std_candidates () =
+  match Platform.env "LISHP_STD_PATH" with
+  | Some path -> [path]
+  | None ->
+    match Platform.env "HOME" with
+    | Some home -> ["std.lsp", "../std.lsp", "\{home}/.lishp/std.lsp"]
+    | None -> ["std.lsp", "../std.lsp"]
+
+first_readable : List String ->{Async, File.FileSystem} Option (String, String)
+let rec first_readable = fun
+  | [] -> None
+  | [path, ...rest] ->
+    match read_file_option path with
+    | Some text -> Some (path, text)
+    | None -> first_readable rest
+
+load_std : Env ->{...AppServices; EvalError} Unit
+let load_std env =
+  match first_readable (std_candidates ()) with
+  | None -> ()
+  | Some (path, text) ->
+    ignore (eval_source env text) catch
+    | EvalError message -> Fail.fail (EvalError "loading \{path}: \{message}")
+```
+
+## Переносимый слой `Terminal` (`App.Stdin`)
+
+Здесь хорошо видна практическая польза слоёв `Layer` при сборке под несколько
+бэкендов.
+
+В рантайме Go есть нативный интерактивный читатель терминала
+(`flickrt.TerminalNode`), а во Flick VM встроен только `File.node` (который в
+Unix умеет читать `/dev/stdin`). Чтобы один и тот же `App.Main` собирался под
+VM, Node.js и Go без правок, оформим `src/App/Stdin.fl` как
+`Layer {State} none {Terminal.Terminal}`:
+
+1. Переносимая реализация `stdin_terminal` лениво читает `/dev/stdin` через
+   `File.node`, режет ввод на строки функцией `split_lines` (убирая `\r\n`),
+   кэширует остаток в `Ref` и на конце файла поднимает `Terminal.QuitError`.
+2. При сборке под Go (`when go`) однострочный атрибут `@native inline`
+   подставляет нативный интерактивный `flickrt.TerminalNode`.
+
+```flick
+# import Fail
+# import File
+# import Layer
+# import Ref
+# import Terminal
+strip_cr : String -> String
+let strip_cr line =
+  if String.ends_with "\r" line then String.slice 0 (String.length line - 1) line else line
+
+split_lines : String -> List String
+let split_lines text =
+  if String.is_empty text then
+    []
+  else
+    let body =
+      if String.ends_with "\n" text then String.slice 0 (String.length text - 1) text else text
+    List.map strip_cr (String.split "\n" body)
+
+load_lines : Unit ->{Async} List String
+let load_lines () =
+  let text =
+    provide File.node { File.read_text "/dev/stdin" } catch
+    | File.ReadError _ -> ""
+  split_lines text
+
+read_buffered_line : Ref (Option (List String)) -> Unit ->{State, Async; Terminal.QuitError} String
+let read_buffered_line state () =
+  let lines =
+    match Ref.get state with
+    | Some cached -> cached
+    | None -> load_lines ()
+  match lines with
+  | [] ->
+    Ref.set state (Some [])
+    Fail.fail Terminal.QuitError
+  | [line, ...rest] ->
+    Ref.set state (Some rest)
+    line
+
+stdin_terminal : Layer {State} none {Terminal.Terminal}
+let stdin_terminal =
+  Layer.effect
+    Terminal.Terminal
+    (task {
+      let state = Ref.make (None : Option (List String))
+      {
+        columns = fun () -> 0
+        rows = fun () -> 0
+        read_line = read_buffered_line state
+        display = fun _ -> ()
+      }
+    })
+```
+
+В `examples/lishp/src/App/Stdin.fl` функция `live_of` добавляет специализацию
+для Go поверх `stdin_terminal`:
+
+```flick ignore backend-specific @native inline Go specialization
+live_of : ServiceTag {Terminal.Terminal} -> Layer {State} none {Terminal.Terminal}
+let live_of _tag = stdin_terminal
+  @native inline "func(_ *flickrt.Fiber, key flickrt.Value) flickrt.Value { return flickrt.TerminalNode(key, flickrt.None) }" when go
+
+live : Layer {State} none {Terminal.Terminal}
+let live = live_of Terminal.Terminal
+```
+
+## Корень композиции (`App.Main`)
+
+Все слои соединяются в 15 строках `src/App/Main.fl`. Выражение
+`provide File.node, App.Stdin.live { ... }` закрывает два не-корневых сервиса
+один раз на входе программы, оставляя в сигнатуре `main` только стандартные
+корневые сервисы хоста (`State`, `Host.Environment`, `Host.Arguments`,
+`Host.Console`, `Async`) и `AppError`:
+
+```flick
+# import App
+# import Cli
+# import File
+# import Host
+# import Layer
+# import Platform
+# import Terminal
+# type alias EvalServices = {State, Async, Terminal.Terminal, File.FileSystem, Host.Console}
+# type alias AppServices = {Host.Environment, ...EvalServices}
+# stdin_live : Layer {State} none {Terminal.Terminal}
+# let stdin_live = Layer.succeed Terminal.Terminal { columns = fun () -> 0; rows = fun () -> 0; read_line = fun () -> ""; display = fun _ -> () }
+# repl_handler : Unit ->{...AppServices; AppError} Unit
+# let repl_handler () = ()
+# root_command : Cli.Command AppServices {AppError}
+# let root_command = cli "lishp" { handle fun _ -> () }
+main : Unit ->{State, Host.Environment, Host.Arguments, Host.Console, Async; AppError} Unit
+let main () = provide File.node, stdin_live {
+  let args = Platform.args ()
+  if List.is_empty args then
+    repl_handler ()
+  else
+    Cli.run_version "0.1.0" root_command args catch
+    | Cli.CliError message -> App.fail message
+}
+```
+
+## Проверка локально
+
+Проверьте проект и подайте входное значение в `(read)` через конвейер на Flick
+VM:
+
+```sh
+flick check --warnings-as-errors
+echo '21' | flick run --target vm -- run --eval '(_*_ (read) 2)'
+# => 42
+```
+
+Интерпретатор уже читает файлы, печатает вывод и принимает данные из `stdin`,
+но писать `(_+_ a (_+_ b c))` и `(def f (lambda (x) ...))` руками пока
+неудобно. В [Главе 9. Стандартная библиотека на Lishp](../09-stdlib/) мы
+вырастим полноценный язык прямо поверх нашего 17-форменного ядра.

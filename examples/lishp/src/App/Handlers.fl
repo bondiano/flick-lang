@@ -1,0 +1,111 @@
+/// Command handlers: locating and loading `std.lsp`, running expressions or
+/// files, and driving the interactive REPL.
+module App.Handlers exposing (AppServices, run, repl)
+
+import App
+import Fail
+import File
+import Host
+import Lishp.Eval exposing (EvalServices, eval_expr, eval_source, eval_text, read_file_option)
+import Lishp.Parser exposing (ParseError(..), parse_all)
+import Lishp.Value exposing (Env, EvalError(..), Value, env_new, show_value)
+import Platform
+import Terminal
+
+/// Services required by command handlers and the REPL.
+type alias AppServices = {Host.Environment, ...EvalServices}
+
+/// Candidate paths for `std.lsp`: `LISHP_STD_PATH`, `./std.lsp`, `../std.lsp`,
+/// and `~/.lishp/std.lsp`.
+std_candidates : Unit ->{Host.Environment} List String
+let std_candidates () =
+  match Platform.env "LISHP_STD_PATH" with
+  | Some path -> [path]
+  | None ->
+    match Platform.env "HOME" with
+    | Some home -> ["std.lsp", "../std.lsp", "\{home}/.lishp/std.lsp"]
+    | None -> ["std.lsp", "../std.lsp"]
+
+first_readable : List String ->{Async, File.FileSystem} Option (String, String)
+let rec first_readable = fun
+  | [] -> None
+  | [path, ...rest] ->
+    match read_file_option path with
+    | Some text -> Some (path, text)
+    | None -> first_readable rest
+
+load_std : Env ->{...AppServices; EvalError} Unit
+let load_std env =
+  match first_readable (std_candidates ()) with
+  | None -> ()
+  | Some (path, text) ->
+    ignore (eval_source env text) catch
+    | EvalError message -> Fail.fail (EvalError "loading \{path}: \{message}")
+
+run_files : Env -> List String ->{...AppServices; EvalError} Unit
+let run_files env paths =
+  for path <- paths do
+    let Some text = read_file_option path else Fail.fail (EvalError "failed to read file: \{path}")
+    ignore (eval_source env text) catch
+    | EvalError message -> Fail.fail (EvalError "\{path}: \{message}")
+
+/// Builds a fresh top-level environment with `std.lsp` loaded (when found).
+prepare : Unit ->{...AppServices; EvalError} Env
+let prepare () =
+  let env = env_new None
+  load_std env
+  env
+
+read_line_option : Unit ->{Async, Terminal.Terminal} Option String
+let read_line_option () =
+  Some (Terminal.read_line ()) catch
+  | Terminal.QuitError -> None
+
+eval_all : Env -> List Value ->EvalServices Unit
+let eval_all env forms =
+  for form <- forms do
+    try Platform.stdout_line (show_value (eval_expr env form)) with
+    | EvalError message -> Platform.stderr_line "Error: \{message}"
+
+repl_loop : Env ->AppServices Unit
+let repl_loop env =
+  let mut buffer = ""
+  loop {
+    let prompt = if String.is_empty buffer then "lishp> " else "   ...> "
+    Platform.stdout_write prompt
+    match read_line_option () with
+    | None ->
+      Platform.stdout_line ""
+      break
+    | Some line ->
+      let next = if String.is_empty buffer then line else "\{buffer}\n\{line}"
+      match parse_all next with
+      | Err Incomplete -> buffer = next
+      | Err (Invalid message) ->
+        Platform.stderr_line "Error: \{message}"
+        buffer = ""
+      | Ok forms ->
+        eval_all env forms
+        buffer = ""
+  }
+
+/// `run`: evaluates either `--eval` or the given files in one shared environment.
+run : Option String -> List String ->{...AppServices; AppError} Unit
+let run selected files =
+  try
+    match selected with
+    | Some text ->
+      let env = prepare ()
+      Platform.stdout_line (show_value (eval_text env text))
+    | None ->
+      if List.is_empty files then App.fail "either --eval or file paths must be provided"
+      let env = prepare ()
+      run_files env files
+  with
+  | EvalError message -> App.fail message
+
+/// Starts the interactive REPL.
+repl : Unit ->{...AppServices; AppError} Unit
+let repl () =
+  try repl_loop (prepare ()) with
+  | EvalError message -> App.fail message

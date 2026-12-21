@@ -1,0 +1,67 @@
+/// Live `Terminal.Terminal` layer: Go uses its native interactive stdin reader;
+/// VM and JS targets lazily read lines from `/dev/stdin` via `File.node`.
+module App.Stdin exposing (live, split_lines)
+
+import Fail
+import File
+import Layer
+import Ref
+import Terminal
+
+strip_cr : String -> String
+let strip_cr line =
+  if String.ends_with "\r" line then String.slice 0 (String.length line - 1) line else line
+
+/// Splits stdin text into lines, keeping a trailing empty line only when the
+/// input ends with two line breaks.
+split_lines : String -> List String
+let split_lines text =
+  if String.is_empty text then
+    []
+  else
+    let body =
+      if String.ends_with "\n" text then String.slice 0 (String.length text - 1) text else text
+    List.map strip_cr (String.split "\n" body)
+
+load_lines : Unit ->{Async} List String
+let load_lines () =
+  let text =
+    provide File.node { File.read_text "/dev/stdin" } catch
+    | File.ReadError _ -> ""
+  split_lines text
+
+read_buffered_line : Ref (Option (List String)) -> Unit ->{State, Async; Terminal.QuitError} String
+let read_buffered_line state () =
+  let lines =
+    match Ref.get state with
+    | Some cached -> cached
+    | None -> load_lines ()
+  match lines with
+  | [] ->
+    Ref.set state (Some [])
+    Fail.fail Terminal.QuitError
+  | [line, ...rest] ->
+    Ref.set state (Some rest)
+    line
+
+stdin_terminal : Layer {State} none {Terminal.Terminal}
+let stdin_terminal =
+  Layer.effect
+    Terminal.Terminal
+    (task {
+      let state = Ref.make (None : Option (List String))
+      {
+        columns = fun () -> 0
+        rows = fun () -> 0
+        read_line = read_buffered_line state
+        display = fun _ -> ()
+      }
+    })
+
+live_of : ServiceTag {Terminal.Terminal} -> Layer {State} none {Terminal.Terminal}
+let live_of _tag = stdin_terminal
+  @native inline "func(_ *flickrt.Fiber, key flickrt.Value) flickrt.Value { return flickrt.TerminalNode(key, flickrt.None) }" when go
+
+/// Live terminal layer for the active backend.
+live : Layer {State} none {Terminal.Terminal}
+let live = live_of Terminal.Terminal

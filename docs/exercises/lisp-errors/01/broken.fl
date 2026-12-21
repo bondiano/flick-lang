@@ -1,0 +1,18 @@
+module Main exposing (main, safe_div)
+
+import Fail
+import Host
+import Platform
+
+type error EvalError = EvalError String
+
+div_eval : Int -> Int ->{; EvalError} Int
+let div_eval a b = if b == 0 then Fail.fail (EvalError "division by zero") else a / b
+
+safe_div : Int -> Int -> String
+let safe_div a b =
+  try show (div_eval a b) with
+  | EvalError _ -> "0"
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line "\{safe_div 10 2} | \{safe_div 10 0}"

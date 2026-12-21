@@ -1,0 +1,51 @@
+module Main exposing (main, eval_sample)
+
+import Host
+import Platform
+
+type SExp =
+  | Lit Int
+  | Sym String
+  | Call SExp SExp
+
+type Value =
+  | Num Int
+  | Fun (Value -> Value)
+
+type alias SymbolTable = List (String, Value)
+
+lookup : String -> SymbolTable -> Value
+let rec lookup name = fun
+  | [] -> Num 0
+  | [(k, v), ...rest] -> if k == name then v else lookup name rest
+
+eval : SymbolTable -> SExp -> Value
+let rec eval table = fun
+  | Lit n -> Num n
+  | Sym name -> lookup name table
+  | Call fn_expr arg_expr ->
+    match eval table fn_expr with
+    | Fun f -> f (eval table arg_expr)
+    | Num _ -> Num 0
+
+add_val : Value
+let add_val =
+  Fun (fun
+    | Num a ->
+      Fun (fun
+        | Num b -> Num (a + b)
+        | Fun _ -> Num 0
+      )
+    | Fun _ -> Num 0
+  )
+
+eval_sample : Int -> Int
+let eval_sample x =
+  let table = [("add", add_val)]
+  let expr = Call (Call (Sym "add") (Lit x)) (Lit 10)
+  match eval table expr with
+  | Num n -> n
+  | Fun _ -> 0
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (eval_sample 5))
