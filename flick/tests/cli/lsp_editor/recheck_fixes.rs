@@ -119,7 +119,7 @@ fn inserting_a_record_separator_clears_the_parse_error_without_cascades() {
         let (fixed, after) = recheck_fix("lsp_record_separator", &text, "FLICK-S007", 0..1, 1);
         assert!(after.is_empty(), "{fixed}\n{after:?}");
         let mut expected = text.clone();
-        expected.insert(text.rfind(" email").unwrap(), ';');
+        expected.insert(text.rfind(" email").expect("second field"), ';');
         assert_eq!(fixed, expected);
     }
 }
