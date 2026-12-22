@@ -19,3 +19,15 @@ test("compiler E2E shards share one guest build and still run all recipe prerequ
   const matrix = JSON.parse(shards.match(/shard: (\[.*\])/)[1]);
   assert.deepEqual(matrix, Array.from({ length: Number(count) }, (_, i) => i + 1));
 });
+
+test("plugin host tests reuse the guests even when compiler E2E is skipped", () => {
+  const fixtures = workflow.split("  e2e-fixtures:\n")[1]?.split("\n  e2e-tests:")[0];
+  const plugins = workflow.split("  plugins-host:\n")[1]?.split("\n  plugins-sdk-examples:")[0];
+  assert.ok(fixtures && plugins);
+  assert.match(fixtures, /if: inputs.run_e2e_tests == 'true' \|\| inputs.run_plugins == 'true'/);
+  assert.match(plugins, /needs: e2e-fixtures\n/);
+  assert.match(plugins, /run: just backend-test-runtimes\n/);
+  assert.match(plugins, /name: e2e-backend-fixtures\n +path: target\n/);
+  assert.match(plugins, /run: just --no-deps wasm-plugin-host-tests\n/);
+  assert.match(justfile, /^wasm-plugin-host-tests: backend-fixtures backend-test-runtimes$/m);
+});
