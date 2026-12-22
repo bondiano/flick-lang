@@ -136,7 +136,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: |
           set -o pipefail
-          just perf-suite compiler 2>&1 | tee perf-compiler.log
+          mkdir -p target
+          just perf-suite compiler 2>&1 | tee target/perf-compiler.log
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -145,7 +146,7 @@ jobs:
             target/perf-compiler.json
             target/perf-compiler-errors.json
             target/perf-compiler-environment.json
-            perf-compiler.log
+            target/perf-compiler.log
           if-no-files-found: warn
           retention-days: 14
 
@@ -181,7 +182,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: |
           set -o pipefail
-          just perf-suite vm 2>&1 | tee perf-vm.log
+          mkdir -p target
+          just perf-suite vm 2>&1 | tee target/perf-vm.log
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -191,7 +193,7 @@ jobs:
             target/perf-vm-errors.json
             target/perf-vm-environment.json
             target/perf-vm-comparison.md
-            perf-vm.log
+            target/perf-vm.log
           if-no-files-found: warn
           retention-days: 14
 
@@ -229,7 +231,7 @@ jobs:
           set +e
           mkdir -p target
           errors=()
-          just perf-scaling 2>&1 | tee perf-scaling.log
+          just perf-scaling 2>&1 | tee target/perf-scaling.log
           if [ "${PIPESTATUS[0]}" -ne 0 ]; then
             errors+=("just perf-scaling failed (see perf-scaling.log)")
           fi
@@ -257,7 +259,7 @@ jobs:
           path: |
             target/scaling-and-size.json
             target/scaling-and-size.md
-            perf-scaling.log
+            target/perf-scaling.log
           if-no-files-found: warn
           retention-days: 14
 
@@ -294,7 +296,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: |
           set -o pipefail
-          just perf-suite load 2>&1 | tee perf-load.log
+          mkdir -p target
+          just perf-suite load 2>&1 | tee target/perf-load.log
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -303,7 +306,7 @@ jobs:
             target/perf-load.json
             target/perf-load-errors.json
             target/perf-load-environment.json
-            perf-load.log
+            target/perf-load.log
           if-no-files-found: warn
           retention-days: 30
 
@@ -340,7 +343,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: |
           set -o pipefail
-          just perf-suite flick-bench 2>&1 | tee perf-flick-bench.log
+          mkdir -p target
+          just perf-suite flick-bench 2>&1 | tee target/perf-flick-bench.log
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -350,7 +354,7 @@ jobs:
             target/perf-flick-bench-errors.json
             target/perf-flick-bench-environment.json
             target/perf-flick-bench.md
-            perf-flick-bench.log
+            target/perf-flick-bench.log
           if-no-files-found: warn
           retention-days: 30
 
