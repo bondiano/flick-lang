@@ -17,14 +17,17 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::mem;
 
-use flick_ir::{Expr, ExprKind, Item, ItemKind, Module, Pat, Stage, StorageOp};
+use flick_ir::{Expr, ExprKind, Item, ItemKind, Lift, Lit, Module, Pat, Stage, StorageOp};
 
 use super::Generic;
 use crate::opt::Generics;
 use crate::opt::bodies;
 use crate::opt::walk::{respan, size};
-use analyze::{SelfTarget, body_is_pure_specializable, inspect_app_chain, is_pure_eval};
+use analyze::{
+    SelfTarget, body_is_pure_specializable, inspect_app_chain, is_pure_eval, pure_to_runtime_arity,
+};
 use rewrite::{RewriteTarget, rewrite_app_chain, rewrite_body_pure};
 
 const MAX_PURE_CALLEE_NODES: usize = 256;
@@ -134,7 +137,63 @@ pub(in crate::opt) fn specialize_pure_effects(
             span,
         });
     }
+    for item in &mut module.items {
+        for body in bodies(item) {
+            settle_pure_lifts(body);
+        }
+    }
     strip_pure_at_once(module);
+}
+
+/// Gives a pure function where a pure one is expected, without running it
+/// through the runtime: a lambda written at a runtime stage whose body
+/// performs nothing there, such as a field of a record of callbacks, and a
+/// pure function lifted to that stage and back.
+fn settle_pure_lifts(e: &mut Expr) {
+    if !e.any_node(&mut |n| matches!(&n.kind, ExprKind::Lift(_, lift) if runtime_to_pure(lift))) {
+        return;
+    }
+    e.walk_postorder_mut(&mut |node| {
+        let ExprKind::Lift(inner, lift) = &mut node.kind else {
+            return;
+        };
+        if !runtime_to_pure(lift) {
+            return;
+        }
+        let pure = match &mut inner.kind {
+            ExprKind::Lift(function, back) if pure_to_runtime_arity(back) == Some(1) => {
+                &mut **function
+            }
+            ExprKind::Lambda { params, body } => match &mut params[..] {
+                [param] if param.stage == Stage::Runtime && is_pure_eval(body) => {
+                    param.stage = Stage::Pure;
+                    &mut **inner
+                }
+                _ => return,
+            },
+            _ => return,
+        };
+        let unit = Expr::new(ExprKind::Lit(Lit::Unit), pure.span);
+        let mut pure = mem::replace(pure, unit);
+        if node.ty.is_some() {
+            pure.ty = node.ty.take();
+        }
+        *node = pure;
+    });
+}
+
+/// Whether `lift` runs a function of one stage at once and lifts nothing
+/// else.
+fn runtime_to_pure(lift: &Lift) -> bool {
+    matches!(
+        lift,
+        Lift::Stage {
+            param: None,
+            from: Stage::Runtime,
+            to: Stage::Pure,
+            result: None,
+        }
+    )
 }
 
 /// Removes `StorageOp::AtOnce(inner)` wrappers whose `inner` performs no

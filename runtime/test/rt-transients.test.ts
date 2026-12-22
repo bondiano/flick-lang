@@ -160,38 +160,40 @@ test("insert_many of 10,000 entries into a map of 10,000 copies each shared node
   assert.equal(hashMapSize(united), 3);
 });
 
-test("100,000 vs 200,000 appends in a list session run in linear time and preserve the starting list", () => {
+test("appends to a list session cost the same at any length and preserve the starting list", () => {
   const base: ReadonlyArray<number> = [1, 2, 3];
   const chunk: ReadonlyArray<number> = [42];
-  const measure = (count: number): { elapsed: number; out: ReadonlyArray<number> } => {
-    const started = performance.now();
-    const s = listSessionStart(base);
-    for (let i = 0; i < count; i++) s.append(chunk);
-    const out = s.end();
-    return { elapsed: performance.now() - started, out };
-  };
-
-  for (let w = 0; w < 5; w++) {
-    measure(100_000);
-    measure(200_000);
-  }
-  let best100 = Infinity;
-  let best200 = Infinity;
-  let lastOut: ReadonlyArray<number> = [];
-  for (let r = 0; r < 15; r++) {
-    const r1 = measure(100_000);
-    const r2 = measure(200_000);
-    if (r1.elapsed < best100) best100 = r1.elapsed;
-    if (r2.elapsed < best200) best200 = r2.elapsed;
-    lastOut = r2.out;
-  }
-
+  const session = listSessionStart(base);
+  for (let i = 0; i < 200_000; i++) session.append(chunk);
+  const out = session.end();
   assert.deepEqual(base, [1, 2, 3], "starting list must be unchanged");
-  assert.equal(lastOut.length, 200_003);
-  assert.equal(lastOut[0], 1);
-  assert.equal(lastOut[200_002], 42);
+  assert.equal(out.length, 200_003);
+  assert.equal(out[0], 1);
+  assert.equal(out[200_002], 42);
+
+  // Appending in linear time means that an append does not depend on the length.
+  // One that copied the list would cost about 1,000 times more on the long one,
+  // so the limit leaves room for a pause or a busy machine.
+  const appends = 200;
+  const measure = (list: ReadonlyArray<number>): number => {
+    const s = listSessionStart(list);
+    s.append(chunk); // copies the starting list and leaves room for what follows
+    const started = performance.now();
+    for (let i = 0; i < appends; i++) s.append(chunk);
+    const elapsed = performance.now() - started;
+    assert.equal(s.end().length, list.length + appends + 1);
+    return elapsed;
+  };
+  const short = Array.from({ length: 1_000 }, (_, i) => i);
+  const long = Array.from({ length: 1_000_000 }, (_, i) => i);
+  let bestShort = Infinity;
+  let bestLong = Infinity;
+  for (let round = 0; round < 10 && !(round > 2 && bestLong < bestShort * 20); round++) {
+    bestShort = Math.min(bestShort, measure(short));
+    bestLong = Math.min(bestLong, measure(long));
+  }
   assert.ok(
-    best200 < best100 * 2.5,
-    `list session append not linear: 100k=${best100.toFixed(2)}ms, 200k=${best200.toFixed(2)}ms (ratio=${(best200 / best100).toFixed(2)}x)`,
+    bestLong < bestShort * 20,
+    `list session append depends on the length: 1k=${bestShort.toFixed(3)}ms, 1M=${bestLong.toFixed(3)}ms (ratio=${(bestLong / bestShort).toFixed(1)}x)`,
   );
 });
