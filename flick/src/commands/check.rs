@@ -11,6 +11,7 @@ use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
 
 use crate::args::CheckArguments;
+#[cfg(feature = "wasm-backends")]
 use crate::backends::options as backend_options;
 use crate::command::{Command, Outcome};
 use crate::fln_files;

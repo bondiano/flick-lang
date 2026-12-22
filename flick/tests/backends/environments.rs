@@ -7,7 +7,7 @@ use std::process::Command;
 
 use flick_backend::{Backend as _, BackendId, Descriptor, Environment};
 
-use super::common::{flick_in, project};
+use super::common::{flick_in, project, seal};
 
 fn literal_host_config(sha: &str, env: &str, extra: &str) -> String {
     format!(
@@ -172,7 +172,8 @@ fn write_cached_descriptor(dir: &Path, name: &str, descriptor: &Descriptor) {
     fs::create_dir_all(dir).expect("descriptors dir");
     let mut bytes = Vec::new();
     ciborium::into_writer(descriptor, &mut bytes).expect("cbor");
-    fs::write(dir.join(format!("{name}.cbor")), bytes).expect("write cbor");
+    let record = seal("backend-descriptor-cbor-v1", name, bytes);
+    fs::write(dir.join(format!("{name}.cbor")), record).expect("write cbor");
 }
 
 #[test]
