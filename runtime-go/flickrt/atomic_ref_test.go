@@ -1,6 +1,8 @@
 package flickrt
 
 import (
+	"fmt"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -90,5 +92,47 @@ func TestAtomicRefConcurrentCoherentPairsRaceFree(t *testing.T) {
 	close(errCh)
 	for bad := range errCh {
 		t.Fatalf("observed torn or corrupted snapshot: %+v", bad)
+	}
+}
+
+func TestAtomicRefPausedReaderChurnAndGC(t *testing.T) {
+	ref := AtomicRefMake("v0")
+	paused := make(chan struct{})
+	churnDone := make(chan struct{})
+	readerDone := make(chan error, 1)
+
+	go func() {
+		snap0 := AtomicRefLoad(ref)
+		close(paused)
+		<-churnDone
+		if got := AtomicRefValue(snap0); got != "v0" {
+			readerDone <- fmt.Errorf("paused reader saw %v, expected v0", got)
+			return
+		}
+		if ver := AtomicRefVersion(snap0).(int64); ver != 0 {
+			readerDone <- fmt.Errorf("paused reader version %d, expected 0", ver)
+			return
+		}
+		stale := AtomicRefCompareExchange(snap0, "stale", ref).([]Value)
+		if stale[0].(bool) {
+			readerDone <- fmt.Errorf("stale snapshot committed after churn")
+			return
+		}
+		readerDone <- nil
+	}()
+
+	<-paused
+	for i := 1; i <= 2000; i++ {
+		AtomicRefStore(fmt.Sprintf("v%d", i), ref)
+	}
+	runtime.GC()
+	close(churnDone)
+	if err := <-readerDone; err != nil {
+		t.Fatal(err)
+	}
+	// Quiescence GC pass after reader exits.
+	runtime.GC()
+	if got := AtomicRefValue(AtomicRefLoad(ref)); got != "v2000" {
+		t.Fatalf("expected v2000, got %v", got)
 	}
 }

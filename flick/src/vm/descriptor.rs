@@ -241,6 +241,10 @@ pub(crate) fn descriptor() -> Descriptor {
         modes: vec![Mode::WholeProgram],
         capabilities: flick_ir::PRIVATE_STORAGE_CAPABILITIES
             .into_iter()
+            .chain([
+                flick_ir::STORAGE_PUBLICATION_CAPABILITY,
+                flick_ir::STORAGE_PUBLICATION_RC_STRATEGY,
+            ])
             .map(|name| BackendCapability {
                 name: name.into(),
                 version: flick_ir::STORAGE_CAPABILITY_VERSION.into(),

@@ -841,6 +841,20 @@ accidentally rerun side effects or reuse moved captures under contention:
   attempts right before CAS while keeping the candidate callback pure
   (`flick/tests/atomic_ref_modify.rs`, `flick-model/tests/atomic_ref_modify.rs`).
 
+#### Reader protection and snapshot reclamation per backend
+
+A reader that pauses immediately after `AtomicRef.load` must still read its
+original `Snapshot a` after arbitrary writer replacement and storage churn, and
+retired snapshots may be reclaimed only after all applicable reader protections
+cease (including reader exit or cancellation):
+
+| Backend profile | Advertised capabilities | Protection & retirement strategy | Verified assumptions & evidence |
+| - | - | - | - |
+| `flick/js` | `storage.publication`, `storage.publication.gc` | GC rooting of frozen `AtomicRefSnapshot` nodes across cooperative fiber suspension and cancellation | V8/JS GC keeps every live `Snapshot` reachable until dropped or cancelled; `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_js_1290`) |
+| `flick/go` | `storage.publication`, `storage.publication.gc` | Concurrent GC rooting across lock-free `atomic.Pointer[AtomicRefSnapshot]` reads | Go tri-color GC roots stack/heap pointers across goroutine preemption and never reuses a live snapshot address; `runtime-go/flickrt/atomic_ref_test.go` (`TestAtomicRefPausedReaderChurnAndGC` under `go test -race`), `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_go_1290`) |
+| `flick/vm` | `storage.publication`, `storage.publication.rc` | Protected-acquire Perceus reference counting (`RefGet` dups under the cell step) + verified epoch-based quiescent reclamation protocol (`vm/kernel/src/reclaim.rs`) | Active readers pin their snapshot (`RC >= 1` / epoch guard); cancellation and exit release guards deterministically and quiescence reclaims all retired slots with zero leaks (`Heap::finish()`), bumping versions on slot reuse; `vm/kernel/tests/reclaim.rs`, `flick-model/tests/atomic_reclaim.rs`, `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_vm_1290`) |
+| `flick/wasm` | *(omits `storage.publication`)* | Unsupported — lacks a verified concurrent publication reclamation strategy | Reports `storage.publication` unsupported during `check_target` before execution; `flick/tests/atomic_reclaim.rs` (`enabled_and_unsupported_profiles_report_publication_reclamation_truthfully_1290`) |
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped
