@@ -5,6 +5,7 @@ mod defects;
 pub use batch::inspect_batch;
 mod doc;
 pub use doc::doc;
+mod doc_official;
 mod doc_run;
 
 use std::mem;

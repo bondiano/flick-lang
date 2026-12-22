@@ -7,12 +7,13 @@ use std::sync::Arc;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::doc::{self, DocComment};
 use flick_core::iface::Interface;
-use flick_core::implicit_packages::{OFFICIAL_SOURCE_PACKAGES, moved_to};
+use flick_core::implicit_packages::moved_to;
 use flick_core::plugin::expansion::Expansion;
 use flick_core::project::{self, Compilation, Project};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::types::{builtin_sources, builtins, implicit_package_of};
 
+use super::doc_official::load_official_source_docs;
 use super::doc_run::{DocOrigin, check_doc_examples};
 use super::{Checked, compile, compile_with_extra, failure, write};
 use crate::args::DocArguments;
@@ -20,8 +21,7 @@ use crate::builtins as builtin_cache;
 use crate::command::Outcome;
 use crate::commands::check::select;
 use crate::commands::run_flick::{self, PreparedTarget};
-use crate::sources::{self, FsHost};
-use crate::stdlib;
+use crate::sources::FsHost;
 
 pub fn doc(options: &DocArguments, explicit: Option<&str>) -> Outcome {
     if options.std {
@@ -309,6 +309,7 @@ fn doc_std(options: &DocArguments, explicit: Option<&str>) -> Outcome {
     let mut extra_libraries: Vec<(String, PathBuf)> = Vec::new();
     if let Some(outcome) = load_official_source_docs(
         &host,
+        project.as_ref(),
         explicit,
         &mut interfaces,
         &mut sources,
@@ -330,56 +331,6 @@ fn doc_std(options: &DocArguments, explicit: Option<&str>) -> Outcome {
     }
 
     write_std_docs(options, &interfaces, &sources)
-}
-
-fn load_official_source_docs(
-    host: &FsHost,
-    explicit: Option<&str>,
-    interfaces: &mut Vec<Interface>,
-    sources: &mut Vec<(String, String)>,
-    libraries: &mut Vec<(String, PathBuf)>,
-) -> Option<Outcome> {
-    for &pkg in OFFICIAL_SOURCE_PACKAGES {
-        let Ok(pkg_dir) = stdlib::package_dir(pkg, explicit) else {
-            continue;
-        };
-        let mut pkg_sources = SourceMap::default();
-        let pkg_project = match project::discover(host, &mut pkg_sources, &pkg_dir, Some(&pkg_dir))
-        {
-            Ok(Some(project)) => project,
-            Ok(None) => continue,
-            Err(diag) => {
-                return Some(Outcome {
-                    sources: pkg_sources,
-                    diagnostics: vec![diag],
-                });
-            }
-        };
-        let src_root = pkg_project.source_root();
-        libraries.push((pkg.to_owned(), src_root.clone()));
-        let mut files = Vec::new();
-        sources::source_files(&src_root.to_string_lossy(), &mut files);
-        let roots: Vec<PathBuf> = files
-            .iter()
-            .map(|f| project::normalize(Path::new(f)))
-            .collect();
-        let (diagnostics, compilation) =
-            project::compile(host, &mut pkg_sources, Some(&pkg_project), &roots);
-        if diagnostics.iter().any(|d| d.severity == Severity::Error) {
-            return Some(Outcome {
-                sources: pkg_sources,
-                diagnostics,
-            });
-        }
-        for compiled in compilation.modules {
-            if compiled.package.is_none() && !interfaces.iter().any(|i| i.module == compiled.name) {
-                let text = pkg_sources.get(compiled.file).text.clone();
-                sources.push((compiled.name.clone(), text));
-                interfaces.push(compiled.interface);
-            }
-        }
-    }
-    None
 }
 
 fn check_std_examples(
