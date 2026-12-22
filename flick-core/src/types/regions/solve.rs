@@ -7,7 +7,7 @@
 use crate::types::{Elem, MetaOccurrence};
 use std::{collections::HashSet, mem};
 
-use super::{DeferredHold, Hold, Visible, is_owner_atom, owner_entry};
+use super::{DeferredHold, Hold, Visible, has_owner, is_owner_atom, owner_entry};
 use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::types::Checker;
@@ -38,7 +38,7 @@ impl Checker<'_> {
     }
 
     /// What `hold` holds beyond what its type shows.
-    fn hidden(&self, hold: &DeferredHold) -> Norm {
+    fn hidden(&self, hold: &DeferredHold, visible: &[Elem]) -> Norm {
         let mut out = Norm::default();
         for (_, ty) in &hold.held {
             let captures = self.captures_of(ty);
@@ -47,11 +47,10 @@ impl Checker<'_> {
         }
         Row::sort_entries(&mut out.entries);
         out.entries.dedup_by(|a, b| a.0 == b.0);
-        let visible = self.visible_of(hold);
         out.entries.retain(|(label, _)| !visible.contains(label));
         // data whose own type is not `Send` shows that storage: a qualifier
         // around it bounds only what its code captures
-        if hold.expected.as_ref().is_some_and(|e| self.shows_owner(e)) {
+        if has_owner(&out) && hold.expected.as_ref().is_some_and(|e| self.shows_owner(e)) {
             out.entries.retain(|(label, _)| *label != Elem::Owner);
         }
         if matches!(hold.visible, Visible::Owner) {
@@ -73,7 +72,7 @@ impl Checker<'_> {
                 rigid |= row && bare;
                 *label == Elem::Owner || (row && !bare && !admits)
             });
-            if rigid && !out.entries.iter().any(|(label, _)| *label == Elem::Owner) {
+            if rigid && !has_owner(&out) {
                 out.entries.push(owner_entry());
             }
             out.tails.clear();
@@ -120,7 +119,8 @@ impl Checker<'_> {
 
     pub(super) fn summary(&self, hold: &DeferredHold) -> Summary {
         let bound = self.bound_of(hold);
-        let mut hidden = self.hidden(hold);
+        let visible = self.visible_of(hold);
+        let mut hidden = self.hidden(hold, &visible);
         if !self.store.row_equalities.is_empty()
             && self.row_implied(
                 &hidden.clone().into_type(),
@@ -131,7 +131,7 @@ impl Checker<'_> {
             hidden = Norm::default();
         }
         Summary {
-            visible: self.visible_of(hold),
+            visible,
             bound,
             hidden,
         }
