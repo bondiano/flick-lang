@@ -281,6 +281,41 @@ fn mutual_recursive_adts_and_tuples_preserve_value_slots_and_subst_invariance() 
 }
 
 #[test]
+fn a_tree_that_lists_boxed_nodes_stays_boxed() {
+    let items = adt_lang_items();
+    let lang = Known::of(&items);
+    let list = |item: IrType| named_ir("Prelude", "List", vec![item]);
+    let node = named_ir("App", "Node", vec![]);
+    let map = named_ir(
+        "HashMap",
+        "HashMap",
+        vec![named_ir("Prelude", "Int", vec![])],
+    );
+    let shape = |leaf: IrType, children: IrType| {
+        let decl = TypeDecl {
+            name: "Node".into(),
+            params: vec![],
+            error: false,
+            alias: None,
+            constructors: vec![
+                tagged_ctor("Leaf", vec![leaf]),
+                tagged_ctor("Branch", vec![children]),
+            ],
+            foreign_forms: vec![],
+        };
+        let mut decls = TypeDecls::new();
+        decls.insert(("App", "Node"), own_decl(&decl));
+        AdtShape::of(&lang, &decls, Some(&node)).map(|shape| shape.go_type())
+    };
+    let typed = Some("*AR_App__Node".to_owned());
+    let int = || named_ir("Prelude", "Int", vec![]);
+    assert_eq!(shape(map.clone(), list(node.clone())), None);
+    // no boxed value, or no list of nodes
+    assert_eq!(shape(int(), list(node.clone())), typed);
+    assert_eq!(shape(map, node.clone()), typed);
+}
+
+#[test]
 fn native_repr_adt_stays_erased_and_becomes_value_slot() {
     let items = adt_lang_items();
     let lang = Known::of(&items);
