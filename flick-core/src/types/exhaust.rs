@@ -32,7 +32,8 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns::clause_arity;
 
-/// How many missing patterns the fix of a non-exhaustive `match` adds.
+/// Limit the search for nested and open-ended witnesses independently of
+/// the number of missing top-level variants.
 const MISSING_SHOWN: usize = 8;
 
 impl Checker<'_> {
@@ -74,10 +75,10 @@ impl Checker<'_> {
         }
         let clause = node.kind == K::ClauseFunExpr;
         let arity = if clause { clause_arity(node) } else { 1 };
-        let (missing, _) = self.missing_at(rows, tys, arity);
-        let Some(first) = missing.first() else {
+        let Some(witness) = self.useful_at(&rows, &[Pat::Wild], tys, &Coverage::new(self)) else {
             return;
         };
+        let first = self.show_arm(&witness[0], arity);
         let start = node.range().0;
         let (span, subject) = if clause {
             let keyword = node
@@ -99,7 +100,9 @@ impl Checker<'_> {
         let message = format!("{subject}: `{first}` is not matched");
         self.diagnostics.push(
             diagnostics::Diagnostic::error(codes::T009, message, span).with_fix(|| {
+                let (missing, complete) = self.arm_patterns(rows, arms, ty, arity);
                 let title = match &missing[..] {
+                    _ if !complete => format!("add the first {} missing arms", missing.len()),
                     [one] => format!("add an arm `| {one} -> todo`"),
                     _ => "add the missing arms".to_owned(),
                 };
@@ -109,6 +112,14 @@ impl Checker<'_> {
                 )
             }),
         );
+    }
+
+    fn show_arm(&self, pattern: &Pat, arity: usize) -> String {
+        match pattern {
+            Pat::Ctor(Ctor::Tuple(_), args) if arity > 1 => self.show_pats(args),
+            Pat::Wild if arity > 1 => vec!["_"; arity].join(", "),
+            p => self.show_pat(p, false),
+        }
     }
 
     /// A handful of patterns `rows` miss, each the first one the rows before
@@ -124,16 +135,22 @@ impl Checker<'_> {
         arity: usize,
     ) -> (Vec<String>, bool) {
         let mut missing = Vec::new();
-        while let Some(witness) = self.useful_at(&rows, &[Pat::Wild], tys, &Coverage::new(self)) {
+        while let Some(mut witness) = self.useful_at(&rows, &[Pat::Wild], tys, &Coverage::new(self))
+        {
             if missing.len() == MISSING_SHOWN {
                 return (missing, false);
             }
-            let pattern = match &witness[0] {
-                Pat::Ctor(Ctor::Tuple(_), args) if arity > 1 => self.show_pats(args),
-                Pat::Wild if arity > 1 => vec!["_"; arity].join(", "),
-                p => self.show_pat(p, false),
-            };
-            missing.push(pattern);
+            // Beyond the longest exact list, one rest pattern covers all
+            // remaining lengths. Keep the concrete example in the diagnostic.
+            if !tys.is_empty()
+                && let Pat::Ctor(ctor @ Ctor::List(_), args) = &mut witness[0]
+                && rows
+                    .iter()
+                    .all(|row| matches!(row[0], Pat::Ctor(Ctor::List(n), _) if n < args.len()))
+            {
+                *ctor = Ctor::ListRest(args.len());
+            }
+            missing.push(self.show_arm(&witness[0], arity));
             rows.push(witness);
         }
         (missing, true)
