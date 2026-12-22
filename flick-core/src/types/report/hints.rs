@@ -1,13 +1,15 @@
 //! Advice for a failed type comparison. None of these suggestions applies an edit.
 
-use super::{Checker, Elem, Lang, Type};
+use super::{Checker, Elem, Lang, Type, uncaptured};
 
 impl Checker<'_> {
     /// Only suggest additional arguments when the whole expression is a
     /// function and its result is known to match the required value.
     pub(super) fn missing_arguments(&self, actual: &Type, expected: &Type) -> Option<String> {
-        let actual = self.zonk(actual);
-        let expected = self.zonk(expected);
+        // A returned closure can carry a capture qualifier between arrows.
+        // Match the source types printed by mismatch_types.
+        let actual = uncaptured(&self.zonk(actual));
+        let expected = uncaptured(&self.zonk(expected));
         if !actual.is_pure_arrow()
             || matches!(expected, Type::Fun { .. })
             || actual.contains(&mut |t| matches!(t, Type::Error | Type::Meta(_)))
