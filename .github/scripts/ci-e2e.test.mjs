@@ -3,12 +3,22 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const workflow = readFileSync(new URL("../workflows/ci-e2e.yml", import.meta.url), "utf8");
+const ci = readFileSync(new URL("../workflows/ci.yml", import.meta.url), "utf8");
+const unit = readFileSync(new URL("../workflows/ci-unit.yml", import.meta.url), "utf8");
 const justfile = readFileSync(new URL("../../justfile", import.meta.url), "utf8");
 
-for (const [job, recipe, timeout] of [["unit-vm", "unit-vm-fast", 30], ["unit-flick", "unit-flick", 35]]) {
+test("the unit workflow receives the CLI and VM switches independently", () => {
+  const caller = ci.split("\n  unit:\n")[1]?.split("\n  unit-crates:")[0];
+  assert.ok(caller);
+  assert.match(caller, /if: needs\.changes\.outputs\.run_unit_flick == 'true' \|\| needs\.changes\.outputs\.run_unit_vm == 'true'/);
+  assert.match(caller, /uses: \.\/\.github\/workflows\/ci-unit\.yml/);
+  assert.ok(caller.includes("run_unit_flick: ${{ needs.changes.outputs.run_unit_flick }}"));
+  assert.ok(caller.includes("run_unit_vm: ${{ needs.changes.outputs.run_unit_vm }}"));
+});
+
+for (const [job, recipe, timeout] of [["unit-vm", "unit-vm-fast", 30], ["unit-flick", "--no-deps unit-flick", 35]]) {
   test(`the ${job} matrix covers every partition within the ${timeout}-minute limit`, () => {
-    const ci = readFileSync(new URL("../workflows/ci.yml", import.meta.url), "utf8");
-    const steps = ci.split(`\n  ${job}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0];
+    const steps = unit.split(`\n  ${job}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0];
     assert.ok(steps);
     assert.ok(steps.includes(`timeout-minutes: ${timeout}\n`));
     const run = steps.split(`run: just ${recipe} `)[1];
@@ -27,8 +37,37 @@ test("nextest spreads small test binaries across the entire matrix", () => {
   }
 });
 
+test("the CLI partitions reuse the same standalone VM as local tests", () => {
+  const build = unit.split("\n  unit-flick-build:\n")[1]?.split("\n  unit-flick:")[0];
+  const run = unit.split("\n  unit-flick:\n")[1]?.split(/\n  [\w-]+:\n/)[0];
+  assert.ok(build && run);
+  assert.match(build, /if: inputs\.run_unit_flick == 'true'/);
+  assert.match(build, /run: just e2e-vm\n/);
+  assert.match(build, /name: unit-flick-vm\n +path: target\/e2e\/flick-vm\n/);
+  assert.match(run, /needs: unit-flick-build\n/);
+  assert.match(run, /name: unit-flick-vm\n +path: target\/e2e\n/);
+  assert.match(run, /run: chmod \+x target\/e2e\/flick-vm\n/);
+  assert.match(justfile, /^unit-flick part="": e2e-vm$/m);
+});
+
+test("the compiler and host feature checks share the local recipe's coverage", () => {
+  const job = ci.split("\n  features-core:\n")[1]?.split("\n  features-vm:")[0];
+  assert.ok(job);
+  assert.match(job, /timeout-minutes: 25\n/);
+  assert.match(job, /part: \[compiler, hosts\]/);
+  assert.ok(job.includes("just feature-test-core-${{ matrix.part }}"));
+  assert.match(justfile, /^feature-test-core: feature-test-core-compiler feature-test-core-hosts$/m);
+  const compiler = justfile.split("\nfeature-test-core-compiler:\n")[1]?.split("\n\n")[0];
+  const hosts = justfile.split("\nfeature-test-core-hosts:\n")[1]?.split("\n\n")[0];
+  assert.match(compiler, /--features embedded-std --lib --test features/);
+  assert.match(compiler, /for feature in native-js native-project ide contracts;/);
+  assert.match(hosts, /flick-backend --no-default-features --lib --tests/);
+  assert.match(hosts, /flick-wasmtime-host --no-default-features/);
+  assert.match(hosts, /flick-wasmtime-host --all-features/);
+  assert.match(hosts, /flick-ffi --no-default-features/);
+});
+
 test("Nix builds the release and runs all sandbox checks on separate runners", () => {
-  const ci = readFileSync(new URL("../workflows/ci.yml", import.meta.url), "utf8");
   const nix = ci.split("\n  nix:\n")[1]?.split("\n  model-reference:")[0];
   assert.ok(nix);
   assert.match(nix, /timeout-minutes: 60\n/);
@@ -42,11 +81,10 @@ test("Nix builds the release and runs all sandbox checks on separate runners", (
 });
 
 test("the VM tests consume one archive built with the local recipe's features", () => {
-  const ci = readFileSync(new URL("../workflows/ci.yml", import.meta.url), "utf8");
-  const build = ci.split("\n  unit-vm-build:\n")[1]?.split("\n  unit-vm:")[0];
-  const run = ci.split("\n  unit-vm:\n")[1]?.split("\n  features-core:")[0];
+  const build = unit.split("\n  unit-vm-build:\n")[1]?.split("\n  unit-vm:")[0];
+  const run = unit.split("\n  unit-vm:\n")[1]?.split(/\n  [\w-]+:\n/)[0];
   assert.ok(build && run);
-  assert.match(build, /if: needs\.changes\.outputs\.run_unit_vm == 'true'/);
+  assert.match(build, /if: inputs\.run_unit_vm == 'true'/);
   assert.match(build, /just unit-vm-archive "\$RUNNER_TEMP\/vm-tests\.tar\.zst"/);
   assert.match(build, /upload-artifact@v\d+\n +with:\n +name: vm-tests\n/);
   assert.match(run, /needs: unit-vm-build\n/);

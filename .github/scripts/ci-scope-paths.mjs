@@ -104,6 +104,7 @@ const CI_CORE_FILES = new Set([
   ".github/workflows/ci.yml",
   ".github/workflows/ci-lint.yml",
   ".github/workflows/ci-e2e.yml",
+  ".github/workflows/ci-unit.yml",
   ".github/scripts/ci-scope.mjs",
   ".github/scripts/ci-scope-paths.mjs",
   ".github/scripts/ci-workspace-graph.mjs",
