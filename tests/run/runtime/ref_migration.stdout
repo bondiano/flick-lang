@@ -1,0 +1,4 @@
+confined: (6, 6)
+handed over: (3, 3)
+kept while replaced: (((1, 1), (2, 2)), ((1, 1), (2, 2)))
+exchange after 1, 2, 1: ((true, 3), (false, 1))
