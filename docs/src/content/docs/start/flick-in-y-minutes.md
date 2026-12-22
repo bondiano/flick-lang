@@ -888,9 +888,7 @@ An owner passed to `defer` moves immediately. `errdefer` leaves it available on 
 batch : Unit ->{} List Int
 let batch () = parallel_all 2 [task { 1 }, task { 2 }, task { 3 }]
 
-fastest :
-  (Detached r, Send c, Send a, Send e) =>
-  (Eff r e a)^c -> (Eff r e a)^c ->{r; e} Option a
+fastest : (Detached r, Send c, Send a, Send e) => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} Option a
 let fastest a b = timeout_option 500 (race_success a b)
 ```
 

@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: "a137e9af67de8f2c"
+source_hash: "3463078238ce3229"
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -869,8 +869,8 @@ let greeted () = provide Greeter greeter { Greeter.greet "ada" }
 #   | return () -> []
 #
 both_of :
-  forall r e a c. (Detached r, Send c, Send a, Send e) =>
-  (Eff r e a)^c -> (Eff r e a)^c ->{r; e} (a, a)
+  forall r e c a.
+  (Detached r, Send c, Send a, Send e) => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} (a, a)
 let both_of first second = parallel first second
 
 children : Unit ->{} (List Int, List Int)
