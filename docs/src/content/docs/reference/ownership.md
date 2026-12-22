@@ -980,6 +980,21 @@ disjoint `OwnedArray` partitions using `Parallel.sequential chunk_size`,
   - `Parallel.scan_exclusive` returns `([], zero)` on `[]` and
     `(prefixes_len_n_starting_with_zero, total)` on non-empty inputs, matching
     `Parallel.scan_exclusive_reference`.
+- **`Parallel.sort`, `Parallel.sort_by`:** strictly **stable** deterministic
+  parallel sorting over private disjoint `OwnedArray` scratch partitions
+  (never exposed to callers):
+  - **Tie guarantee:** whenever `cmp left right != GT` (`LT` or `EQ`), `left`
+    precedes `right`, so equal keys preserve original input index order
+    identically across `Sequential`, `Workers 1/2/4/8`, `List.sort_by`, and
+    `Parallel.sort_by_reference`.
+  - **Pure comparator & fallback policy:** comparators have type
+    `(a -> a -> Ordering)^{}`, permitting read-only immutable captures (such
+    as priority tables) while rejecting `IO`/`State`/`Async` and mutable or
+    `Owned` captures (`FLICK-E001`, `FLICK-G001`, `FLICK-T108`, `FLICK-T122`).
+    Single-worker (`Sequential` / `Workers 1`) and small-input fallback paths
+    run the same stable merge discipline with identical results; multi-worker
+    `flick/go` execution is verified race-free with `go run -race` across
+    `Workers 1/2/4/8` in `flick/tests/parallel_sort.rs`.
 
 ## Foreign ownership contracts (FFI)
 
