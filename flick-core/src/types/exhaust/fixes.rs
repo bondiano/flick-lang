@@ -1,7 +1,8 @@
 //! Source edits for missing match arms and function clauses.
 
-use std::{fmt::Write, iter};
+use std::{fmt::Write, iter, slice};
 
+use super::{Coverage, Ctor, Pat, Type, VariantRows, expand};
 use crate::diagnostics::Edit;
 use crate::source::Span;
 use crate::syntax::ast::lower;
@@ -12,7 +13,52 @@ use crate::syntax::parse;
 use crate::types::Checker;
 use crate::types::sections::section_holes;
 
+/// Even when all the arms are guarded, a pattern identifies the family
+/// of constructors to enumerate without covering any of them.
+fn variant_head(pat: &Pat) -> Option<&Ctor> {
+    match pat {
+        Pat::Ctor(c @ Ctor::Variant { .. }, _) => Some(c),
+        Pat::Or(alternatives) => alternatives.iter().find_map(variant_head),
+        _ => None,
+    }
+}
+
 impl Checker<'_> {
+    /// Unmentioned constructors are disjoint, so collect them in declaration
+    /// order in one pass. Keep the bounded witness search for partial payloads.
+    pub(super) fn arm_patterns(
+        &self,
+        mut rows: Vec<Vec<Pat>>,
+        arms: &[(Pat, bool, Span)],
+        ty: &Type,
+        arity: usize,
+    ) -> (Vec<String>, bool) {
+        if rows.iter().any(|r| matches!(r[0], Pat::Or(_))) {
+            rows = rows.iter().flat_map(|r| expand(r)).collect();
+        }
+        let mut missing = Vec::new();
+        if let Some(index) = VariantRows::new(&rows)
+            && let Some(head) = arms.iter().find_map(|(pat, ..)| variant_head(pat))
+            && let Some(variants) = self.constructors(head, ty)
+        {
+            let facts = Coverage::new(self);
+            let uncovered: Vec<_> = variants
+                .into_iter()
+                .filter(|(ctor, n)| {
+                    !index.contains(ctor) && self.columns_after(ctor, ty, *n, &[], &facts).is_some()
+                })
+                .collect();
+            for (ctor, n) in uncovered {
+                let pattern = Pat::Ctor(ctor, vec![Pat::Wild; n]);
+                missing.push(self.show_pat(&pattern, false));
+                rows.push(vec![pattern]);
+            }
+        }
+        let (more, complete) = self.missing_at(rows, slice::from_ref(ty), arity);
+        missing.extend(more);
+        (missing, complete)
+    }
+
     /// Inserts `| pattern -> todo` for each pattern after the last arm, at
     /// its indentation.
     pub(super) fn missing_arms(&self, node: &Node, missing: &[String]) -> Option<Edit> {

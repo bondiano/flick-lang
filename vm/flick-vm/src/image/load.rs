@@ -269,6 +269,33 @@ pub fn execute_sandboxed_image_main_with_sink(
     )
 }
 
+/// Executes `entry` in a standalone [`VmImage`] using the `main` protocol on
+/// Reference under `sandbox`, streaming console writes to `console_sink` and
+/// returning native GPU execution counters when GPU operations ran.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn execute_sandboxed_image_main_with_sink_measured(
+    heap: &mut Heap,
+    image: &VmImage,
+    entry: &Name,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+    sandbox: &SandboxConfig,
+) -> Result<(ExecutionReport, Option<flick_vm_core::GpuRunStats>), ImageError> {
+    let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
+    execute_image_main_opt_sink_inner(
+        heap,
+        image,
+        entry,
+        fuel,
+        host_mode,
+        program_args,
+        Some(console_sink),
+        Some(sandbox),
+        true,
+    )
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "internal standalone image runner"
@@ -283,6 +310,40 @@ fn execute_image_main_opt_sink(
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     sandbox: Option<&SandboxConfig>,
 ) -> Result<ExecutionReport, ImageError> {
+    Ok(execute_image_main_opt_sink_inner(
+        heap,
+        image,
+        entry,
+        fuel,
+        host_mode,
+        program_args,
+        console_sink,
+        sandbox,
+        false,
+    )?
+    .0)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type GpuStatsSlot = Option<flick_vm_core::GpuRunStats>;
+#[cfg(target_arch = "wasm32")]
+type GpuStatsSlot = ();
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal standalone image runner"
+)]
+fn execute_image_main_opt_sink_inner(
+    heap: &mut Heap,
+    image: &VmImage,
+    entry: &Name,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: Option<&SandboxConfig>,
+    measured: bool,
+) -> Result<(ExecutionReport, GpuStatsSlot), ImageError> {
     crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
@@ -309,7 +370,27 @@ fn execute_image_main_opt_sink(
     };
     let execution = allocate_execution_id();
     let persistent = restore_standalone_persistent(heap, image, execution)?;
-    Ok(execute_main_with_persistent_state(
+    #[cfg(not(target_arch = "wasm32"))]
+    if measured {
+        return Ok(flick_vm_reference::execute_image_main_with_bridge_measured(
+            heap,
+            &image.program,
+            execution,
+            entry,
+            image.root_layer(),
+            persistent,
+            fuel,
+            host_mode,
+            program_args,
+            console_sink,
+            sandbox,
+            #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+            bridge.as_mut().map(|b| b as &mut _),
+        ));
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = measured;
+    let report = execute_main_with_persistent_state(
         heap,
         &image.program,
         execution,
@@ -323,7 +404,12 @@ fn execute_image_main_opt_sink(
         sandbox,
         #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
         bridge.as_mut().map(|b| b as &mut _),
-    ))
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    let no_gpu = None;
+    #[cfg(target_arch = "wasm32")]
+    let no_gpu = ();
+    Ok((report, no_gpu))
 }
 
 /// Executes `entry` with `arguments` in a standalone [`VmImage`] on Reference,

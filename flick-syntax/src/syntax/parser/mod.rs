@@ -182,6 +182,9 @@ struct ContextFlags {
     /// Inside the top-level type of a `ForeignEntry`: a trailing `"hostName"`
     /// string or indented lowercase metadata line ends the type.
     in_foreign_entry_type: bool,
+    /// The start of a field in the current record, through its inline body
+    /// but not through nested brackets or aligned blocks.
+    record_field: Option<fn(&Parser) -> bool>,
 }
 
 pub(crate) struct Parser<'t> {
@@ -317,6 +320,7 @@ impl<'t> Parser<'t> {
             self.flags.in_do_bind = false;
             self.flags.in_for_head = false;
             self.flags.in_foreign_entry_type = false;
+            self.flags.record_field = None;
         }
     }
 

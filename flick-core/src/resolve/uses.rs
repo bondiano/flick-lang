@@ -25,6 +25,9 @@ pub(crate) struct Reference {
 pub(super) struct Unused {
     pub name: String,
     pub span: Span,
+    /// The first binder of the enclosing pattern. Equal names in that
+    /// pattern are the same binding across alternatives.
+    pub pattern: u32,
     /// Bound by a record pattern field without `=`: `{ name }`.
     pub punned: bool,
     /// For a `let mut` never assigned, the `mut ` to remove; `span` is its
@@ -76,7 +79,8 @@ struct Local<'a> {
     generated: bool,
     /// `None` for a name whose uses are not counted: a top-level `let`, a
     /// region of `scope`.
-    binder: Option<(Token, bool)>,
+    /// Its token, whether it is punned, and its pattern’s first binder offset.
+    binder: Option<(Token, bool, u32)>,
     used: bool,
     /// The `mut` of a `let mut`, and whether a statement assigns it.
     mutable: Option<(Token, bool)>,
@@ -113,7 +117,7 @@ impl Walker<'_> {
             self.locals.push(Local {
                 name: payload.text(self.text),
                 generated: payload.start >= self.generated,
-                binder: Some((payload, false)),
+                binder: Some((payload, false, payload.start)),
                 mutable: None,
                 mut_fix: false,
                 used: false,
@@ -327,16 +331,17 @@ impl Walker<'_> {
     /// and the `let mut` never assigned.
     fn release(&mut self, mark: usize) {
         for local in self.locals.drain(mark..) {
-            if let (Some((token, _)), true) = (local.binder, local.used) {
+            if let (Some((token, _, _)), true) = (local.binder, local.used) {
                 self.used.push(token.start);
             }
-            if let (Some((token, punned)), false) = (local.binder, local.used)
+            if let (Some((token, punned, pattern)), false) = (local.binder, local.used)
                 && !local.name.starts_with('_')
                 && !self.proof.0
             {
                 self.unused.push(Unused {
                     name: local.name.to_owned(),
                     span: Span::new(self.file, token.start, token.end),
+                    pattern,
                     punned,
                     needless_mut: None,
                     mut_fix: false,
@@ -350,6 +355,7 @@ impl Walker<'_> {
                 self.unused.push(Unused {
                     name: local.name.to_owned(),
                     span: Span::new(self.file, kw.start, kw.end),
+                    pattern: kw.start,
                     punned: false,
                     needless_mut: Some(Span::new(self.file, kw.start, end)),
                     mut_fix: local.mut_fix,
@@ -377,12 +383,15 @@ impl Walker<'_> {
     fn bind(&mut self, pattern: &Node) {
         let mut names = Vec::new();
         binders(pattern, &mut names);
+        let Some(first) = names.first().map(|t| t.start) else {
+            return;
+        };
         let mut puns = Vec::new();
         punned(pattern, &mut puns);
         self.locals.extend(names.into_iter().map(|t| Local {
             name: t.text(self.text),
             generated: t.start >= self.generated,
-            binder: Some((t, puns.contains(&t.start))),
+            binder: Some((t, puns.contains(&t.start), first)),
             used: false,
             mutable: None,
             mut_fix: false,

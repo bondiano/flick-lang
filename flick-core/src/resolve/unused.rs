@@ -1,5 +1,6 @@
 //! Imports nothing uses, and local names nothing refers to.
 
+use std::cell::LazyCell;
 use std::collections::HashSet;
 
 use flick_backend_support::suites::companion_of;
@@ -16,8 +17,25 @@ use crate::syntax::kind::{KEYWORDS, SyntaxKind as K};
 use crate::types::implicit_package_of;
 
 /// Warnings for local names bound and never used.
-pub(super) fn unused_locals(unused: Vec<Unused>) -> impl Iterator<Item = Diagnostic> {
-    unused.into_iter().map(|u| {
+pub(super) fn unused_locals(
+    unused: &[Unused],
+    module: &Module,
+) -> impl Iterator<Item = Diagnostic> {
+    // Collect potential collisions once, and only for a multi-site fix.
+    let taken = LazyCell::new(move || {
+        module
+            .tree
+            .tokens()
+            .into_iter()
+            .filter(|t| t.kind == K::Ident)
+            .map(|t| t.text(module.text))
+            .collect::<HashSet<_>>()
+    });
+    // The walker releases every pattern's binders together, in source order.
+    let locals = unused
+        .chunk_by(|a, b| a.pattern == b.pattern)
+        .flat_map(|pattern| pattern.iter().map(move |u| (u, pattern)));
+    locals.map(move |(u, pattern)| {
         if let Some(removal) = u.needless_mut {
             let message = format!("`{}` is never assigned, so it needs no `mut`", u.name);
             let diagnostic = warning(codes::R020, message, u.span);
@@ -37,25 +55,44 @@ pub(super) fn unused_locals(unused: Vec<Unused>) -> impl Iterator<Item = Diagnos
             return diagnostic;
         }
         diagnostic.with_fix(|| {
-            let start = Span::new(u.span.file, u.span.start, u.span.start);
-            let (message, edit) = if u.punned {
-                (
-                    format!("bind it as `{} = _{}`", u.name, u.name),
-                    Edit {
-                        span: u.span,
-                        replacement: format!("{} = _{}", u.name, u.name),
-                    },
-                )
+            // Keep the warning on each occurrence, but never rename just one
+            // alternative. A repeated binder must not capture an existing `_x`.
+            let sites = pattern.iter().filter(|other| other.name == u.name);
+            let mut name = format!("_{}", u.name);
+            let grouped = sites.clone().nth(1).is_some();
+            if grouped {
+                let mut suffix = 2;
+                while taken.contains(name.as_str()) {
+                    name = format!("_{}{suffix}", u.name);
+                    suffix += 1;
+                }
+            }
+            let message = if u.punned && !grouped {
+                format!("bind it as `{} = {name}`", u.name)
             } else {
-                (
-                    format!("rename it `_{}` if it is unused on purpose", u.name),
-                    Edit {
-                        span: start,
-                        replacement: "_".to_owned(),
-                    },
-                )
+                format!("rename it `{name}` if it is unused on purpose")
             };
-            (message, vec![edit])
+            let edits = sites
+                .map(|site| {
+                    if site.punned {
+                        Edit {
+                            span: site.span,
+                            replacement: format!("{} = {name}", site.name),
+                        }
+                    } else if grouped {
+                        Edit {
+                            span: site.span,
+                            replacement: name.clone(),
+                        }
+                    } else {
+                        Edit {
+                            span: Span::new(site.span.file, site.span.start, site.span.start),
+                            replacement: "_".to_owned(),
+                        }
+                    }
+                })
+                .collect();
+            (message, edits)
         })
     })
 }

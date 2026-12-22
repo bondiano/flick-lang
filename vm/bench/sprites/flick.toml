@@ -1,0 +1,13 @@
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "App.Main"
+
+[build]
+target = "vm"
+environment = "vm/native"
+
+[dependencies]
+std = "0.4.0"
+vm-host = { path = "../../../packages/vm-host" }

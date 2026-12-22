@@ -3,6 +3,8 @@
 //! the locals in scope, the module's own names, imported names and the
 //! Prelude's, constructors included, those that fit the place first.
 
+mod imported;
+
 use std::collections::BTreeMap;
 use std::iter;
 
@@ -12,7 +14,7 @@ use super::{Ide, locals, tree};
 use crate::diagnostics::Edit;
 use crate::iface::{Export, Interface, Namespace};
 use crate::project::Analyzed;
-use crate::resolve::{declarations, import_entries};
+use crate::resolve::declarations;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -162,7 +164,7 @@ impl Ide<'_> {
         out
     }
 
-    fn completion_interface(&self, module: &str, from: &Analyzed) -> Option<&Interface> {
+    pub(super) fn completion_interface(&self, module: &str, from: &Analyzed) -> Option<&Interface> {
         let interface = self.interface(module)?;
         if interface.private
             && self
@@ -269,27 +271,7 @@ impl Ide<'_> {
                 ty,
             );
         }
-        for import in m.tree.nodes().filter(|n| n.kind == K::ImportDecl) {
-            for entry in import_entries(import, text) {
-                let Some(interface) = self.completion_interface(&entry.module, m) else {
-                    continue;
-                };
-                // `import Conduit.Server.Session as Auth` is `Auth` here;
-                // `import Conduit.Server.{Accounts}` binds `Accounts`.
-                let name = entry
-                    .alias
-                    .as_deref()
-                    .unwrap_or_else(|| entry.module.rsplit('.').next().unwrap_or(&entry.module));
-                add(IMPORTED, item(name, CompletionKind::Module, None), None);
-                // the modules it exposes as `module M`, reached as `M` here too
-                for path in &interface.qualifiers {
-                    add(IMPORTED, item(path, CompletionKind::Module, None), None);
-                }
-                for e in exposed(entry.owner(), interface, text) {
-                    add(IMPORTED, completion(e), e.scheme.as_ref());
-                }
-            }
-        }
+        let qualifiers = self.explicit_completions(m, offset, |c, ty| add(IMPORTED, c, ty));
         for (c, ty) in self.implicit_completions(m) {
             add(IMPORTED, c, ty);
         }
@@ -318,7 +300,7 @@ impl Ide<'_> {
                 });
             }
         }
-        out.into_values().collect()
+        out.into_values().chain(qualifiers).collect()
     }
 
     fn after_dot(&self, file: FileId, offset: u32) -> Vec<Completion> {

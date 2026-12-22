@@ -12,6 +12,7 @@ use std::task::{Context, Poll, Waker};
 use super::Failure;
 #[cfg(feature = "window")]
 use super::frame_pass::DeferredSeq;
+use super::stats::TimestampMode;
 
 static INSTANCE: OnceLock<wgpu::Instance> = OnceLock::new();
 
@@ -65,6 +66,7 @@ pub(super) struct Status {
     fault: Mutex<Option<Failure>>,
     closed: AtomicBool,
     pub(super) pending: AtomicUsize,
+    peak_pending: AtomicUsize,
     next_seq: AtomicU64,
     completed_seq: AtomicU64,
     last_ok_seq: AtomicU64,
@@ -76,6 +78,7 @@ impl Default for Status {
             fault: Mutex::new(None),
             closed: AtomicBool::new(false),
             pending: AtomicUsize::new(0),
+            peak_pending: AtomicUsize::new(0),
             next_seq: AtomicU64::new(1),
             completed_seq: AtomicU64::new(0),
             last_ok_seq: AtomicU64::new(0),
@@ -142,12 +145,13 @@ pub(super) struct Submission(Arc<Status>);
 
 impl Submission {
     pub(super) fn reserve(status: &Arc<Status>) -> Result<Self, Failure> {
-        status
+        let prev = status
             .pending
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < MAX_PENDING).then_some(n + 1)
             })
             .map_err(|_| Failure::new("Timeout", "GPU queue at capacity"))?;
+        status.peak_pending.fetch_max(prev + 1, Ordering::AcqRel);
         Ok(Self(status.clone()))
     }
 }
@@ -192,7 +196,7 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    pub(super) fn open(limits: wgpu::Limits) -> Result<Self, Failure> {
+    pub(super) fn open(limits: wgpu::Limits, timestamps: TimestampMode) -> Result<Self, Failure> {
         let instance = INSTANCE
             .get_or_init(|| wgpu::Instance::new(&wgpu::InstanceDescriptor::default()))
             .clone();
@@ -205,7 +209,15 @@ impl Gpu {
                 "requested limits exceed adapter support",
             ));
         }
+        let required_features = if matches!(timestamps, TimestampMode::IfSupported)
+            && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY)
+        {
+            wgpu::Features::TIMESTAMP_QUERY
+        } else {
+            wgpu::Features::empty()
+        };
         let (device, queue) = native_result(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features,
             required_limits: limits,
             ..Default::default()
         }))?
@@ -241,6 +253,14 @@ impl Gpu {
         self.status.pending.load(Ordering::Acquire) != 0
             && self.device.poll(wgpu::PollType::Poll).is_ok()
             && self.status.pending.load(Ordering::Acquire) != 0
+    }
+
+    pub(super) fn pending_count(&self) -> usize {
+        self.status.pending.load(Ordering::Acquire)
+    }
+
+    pub(super) fn peak_pending(&self) -> usize {
+        self.status.peak_pending.load(Ordering::Acquire)
     }
 
     pub(crate) fn checked<T>(&self, action: impl FnOnce() -> T) -> Result<T, Failure> {

@@ -33,6 +33,10 @@ mod foreign;
 mod formatting;
 #[path = "proofs.rs"]
 mod proofs;
+#[path = "quick_fixes.rs"]
+mod quick_fixes;
+#[path = "rename_files.rs"]
+mod rename_files;
 
 pub(super) type Reply = Result<Value, (i64, String)>;
 
@@ -58,6 +62,9 @@ impl Server {
             "flick/validateProofSearch" => self.validate_proof_search(params),
             "textDocument/completion" => self.completion(params),
             "textDocument/codeAction" => self.code_actions(params),
+            "workspace/willRenameFiles" => {
+                Ok(self.will_rename_files(params).unwrap_or(Value::Null))
+            }
             "workspace/symbol" => Ok(self.workspace_symbols(params)),
             _ => self.at_position(method, params),
         }
@@ -199,25 +206,7 @@ impl Server {
         let Some(file) = snapshot.file(&path) else {
             return Ok(json!([]));
         };
-        let mut actions = Vec::new();
-        for d in &snapshot.analysis.diagnostics {
-            let Some(span) = d.span.filter(|s| s.file == file) else {
-                continue;
-            };
-            if span.end < start || end < span.start {
-                continue;
-            }
-            for fix in d.fixes.iter().filter(|f| !f.edits.is_empty()) {
-                actions.push(json!({
-                    "title": fix.message,
-                    "kind": "quickfix",
-                    "diagnostics": [lsp_diagnostic(&snapshot.sources, d)],
-                    // only a fix that keeps the program's meaning is applied unasked
-                    "isPreferred": fix.safe,
-                    "edit": { "changes": changes(&snapshot.sources, &fix.edits) },
-                }));
-            }
-        }
+        let mut actions = quick_fixes::in_range(snapshot, file, start, end);
         let mut overlays = None;
         let mut check = |candidate: &str| {
             let docs = overlays.get_or_insert_with(|| self.docs.clone());
@@ -437,6 +426,9 @@ fn capabilities() -> Value {
             "documentFormattingProvider": true,
             "documentSymbolProvider": true,
             "workspaceSymbolProvider": true,
+            "workspace": { "fileOperations": { "willRename": {
+                "filters": [{ "scheme": "file", "pattern": { "glob": "**/*.fl", "matches": "file" } }]
+            } } },
             "typeDefinitionProvider": true,
             "foldingRangeProvider": true,
             "inlayHintProvider": true,

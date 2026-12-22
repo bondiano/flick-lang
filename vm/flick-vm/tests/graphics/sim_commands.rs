@@ -44,6 +44,8 @@ pub(crate) struct SimPassLog {
 #[derive(Debug, Clone)]
 pub(crate) struct SimSubmitLog {
     pub(crate) seq: i64,
+    pub(crate) live_handles: usize,
+    pub(crate) outstanding_before: i64,
     pub(crate) passes: Vec<SimPassLog>,
 }
 
@@ -59,6 +61,7 @@ pub(crate) struct SimCommands {
     next_frame_id: i64,
     pub(crate) frame_passes: usize,
     pub(crate) submissions: Vec<SimSubmitLog>,
+    pub(crate) write_buffer_sizes: Vec<usize>,
 }
 
 impl Default for SimCommands {
@@ -74,11 +77,18 @@ impl Default for SimCommands {
             next_frame_id: 3,
             frame_passes: 0,
             submissions: Vec::new(),
+            write_buffer_sizes: Vec::new(),
         }
     }
 }
 
 impl SimCommands {
+    pub(crate) fn outstanding_total(&self) -> i64 {
+        self.last_ok_seq
+            .iter()
+            .map(|(d, &last)| last - self.completed_seq.get(d).copied().unwrap_or(0))
+            .sum()
+    }
     pub(super) fn close_device(&mut self, device: i64) {
         self.next_seq.remove(&device);
         self.last_ok_seq.remove(&device);
@@ -418,12 +428,18 @@ impl SimGpu {
         }
         let frame_pass_delta = logged_passes.iter().filter(|p| p.targets_frame).count();
         self.cmds.frame_passes += frame_pass_delta;
+        let live_handles = self.live_handles();
+        let completed = self.cmds.completed_seq.get(&d).copied().unwrap_or(0);
+        let prev_last = self.cmds.last_ok_seq.get(&d).copied().unwrap_or(0);
+        let outstanding_before = prev_last - completed;
         let entry = self.cmds.next_seq.entry(d).or_insert(1);
         let seq = *entry;
         *entry += 1;
         self.cmds.last_ok_seq.insert(d, seq);
         self.cmds.submissions.push(SimSubmitLog {
             seq,
+            live_handles,
+            outstanding_before,
             passes: logged_passes,
         });
         let h = heap.construct(

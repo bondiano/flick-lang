@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use super::Checker;
-use crate::diagnostics::suggest::closest;
+use crate::diagnostics::suggest::closest_all;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
 use crate::syntax::cst::{Node, Token};
@@ -321,7 +321,9 @@ impl Checker<'_> {
                 )
                 .did_you_mean(seg_span, || {
                     let labels = self.labels(parent_ty);
-                    closest(&seg_name, labels.iter().map(String::as_str)).map(str::to_owned)
+                    closest_all(&seg_name, labels.iter().map(String::as_str))
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
                 }),
             );
             return (Type::Error, false);

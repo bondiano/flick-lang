@@ -11,11 +11,14 @@ mod live_pipelines;
 #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
 mod live_render;
 #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+mod live_sprites;
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
 mod live_triangle;
 mod pipelines;
 mod pipelines_errors;
 mod resources;
 mod sim;
+mod sprites_bench;
 
 use std::any::Any;
 #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
