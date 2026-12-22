@@ -217,7 +217,10 @@ pub(super) fn evaluate_shape_benefit(
             Pat::Bind(x)
                 if matches!(&a.kind, ExprKind::Lambda { .. } | ExprKind::Method { .. })
                     && !reads_mutable_var(a)
-                    && !used_in_deferred(&callee.body, x)
+                    // a lambda is applied where it lands, also under a loop's
+                    // step; a method would be looked up there each time
+                    && (matches!(a.kind, ExprKind::Lambda { .. })
+                        || !used_in_deferred(&callee.body, x))
                     && called_once(&callee.body, x) =>
             {
                 SubstKind::Callable
