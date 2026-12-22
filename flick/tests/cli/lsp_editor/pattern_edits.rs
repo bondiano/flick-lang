@@ -21,8 +21,9 @@ let view state =
     let mut lsp = Lsp::start(&dir);
     open_source(&mut lsp, &file, source);
     let diagnostics = lsp.diagnostics(&file);
-    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-    assert_eq!(diagnostics[0]["code"], "FLICK-T010");
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    assert!(diagnostics.iter().any(|d| d["code"] == "FLICK-T010"));
+    assert!(diagnostics.iter().any(|d| d["code"] == "FLICK-T055"));
 
     let cleaned = source.replace("  | A -> \"never\"\n", "");
     let expanded = cleaned.replace("| _", "| B | C");
@@ -61,7 +62,13 @@ let view state =
             }),
         );
         let after = lsp.diagnostics(&file);
-        assert!(after.is_empty(), "{title}\n{text}\n{after:?}");
+        if version == 0 {
+            // The final wildcard still covers B and C until the next edit.
+            assert_eq!(after.len(), 1, "{after:?}");
+            assert_eq!(after[0]["code"], "FLICK-T055");
+        } else {
+            assert!(after.is_empty(), "{title}\n{text}\n{after:?}");
+        }
     }
     lsp.close();
 }
