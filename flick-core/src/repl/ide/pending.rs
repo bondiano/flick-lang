@@ -35,6 +35,14 @@ struct OverlayFiles<'a> {
     package_selection: Option<PackageSelection>,
 }
 
+fn display_repl_path(path: &Path, source_root: &Path) -> String {
+    path.strip_prefix(source_root)
+        .or_else(|_| path.strip_prefix(ROOT))
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
 impl Host for OverlayFiles<'_> {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         if path == self.pending_path {
@@ -58,12 +66,7 @@ impl Host for OverlayFiles<'_> {
 
     fn display(&self, path: &Path) -> String {
         if path == self.pending_path || self.committed.contains_key(path) {
-            return path
-                .strip_prefix(&self.source_root)
-                .or_else(|_| path.strip_prefix(ROOT))
-                .unwrap_or(path)
-                .display()
-                .to_string();
+            return display_repl_path(path, &self.source_root);
         }
         if let Some(ext) = self.external {
             return ext.display(path);
@@ -87,19 +90,17 @@ impl Session {
         let builtin_ifaces = builtins_of(stages_by_class);
 
         let mut sources = SourceMap::default();
-        let source_root = self.project.source_root();
-        let display = pending_path
-            .strip_prefix(&source_root)
-            .or_else(|_| pending_path.strip_prefix(ROOT))
-            .unwrap_or(pending_path)
-            .display()
-            .to_string();
+        let display = display_repl_path(pending_path, &self.project.source_root());
         let pending_file = sources.add(display, layout.text.clone());
         let empty_file = sources.add("<repl:cached>", "");
 
         let catalog = std_head_catalog_arc();
         let parse = parse_with_catalog(&layout.text, pending_file, catalog).into_module();
-        let syntax = module_syntax(&parse.tree, &layout.text, pending_file);
+        let mut syntax = module_syntax(&parse.tree, &layout.text, pending_file);
+        let prelude = self.session_prelude();
+        if let Some(iface) = prelude {
+            syntax.import_implicitly(&iface.module, pending_file);
+        }
 
         // Fall back to full project analysis only if the pending phrase imports
         // an auxiliary `.fl` file registered via `add_file` that has no cached
@@ -117,7 +118,11 @@ impl Session {
             .header
             .as_ref()
             .map_or("Repl.Pending", |h| h.name.as_str());
-        let lookup = |name: &str| self.lookup_pending_interface(name, builtin_ifaces).cloned();
+        let lookup = |name: &str| {
+            self.lookup_pending_interface(name, builtin_ifaces)
+                .or_else(|| prelude.filter(|iface| iface.module == name))
+                .cloned()
+        };
         let module = resolve::Module {
             name: pending_name,
             file: pending_file,
@@ -161,7 +166,11 @@ impl Session {
             interface,
             editing: Vec::new(),
             expansion: None,
-            implicit: Vec::new(),
+            implicit: syntax
+                .implicit
+                .into_iter()
+                .map(|import| import.module)
+                .collect(),
             packages: self.selected_packages().map(<[_]>::to_vec),
         });
         self.push_cached_module_stubs(&mut sources, empty_file, &mut modules);

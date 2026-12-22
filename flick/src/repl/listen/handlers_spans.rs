@@ -173,9 +173,37 @@ pub(super) fn format_eval_response<E: ReplEngine>(
 }
 
 pub(super) fn split_value_and_type(display: &str) -> (Option<&str>, Option<&str>) {
-    display
-        .rsplit_once(" : ")
-        .map_or((Some(display), None), |(v, t)| (Some(v), Some(t)))
+    // The value can contain arbitrary Show output. Walk only the type suffix
+    // backwards, skipping colons inside record fields and named parameters.
+    let mut depth = 0usize;
+    let mut quoted = false;
+    for (i, ch) in display.char_indices().rev() {
+        match ch {
+            '"' if display[..i]
+                .bytes()
+                .rev()
+                .take_while(|b| *b == b'\\')
+                .count()
+                .is_multiple_of(2) =>
+            {
+                quoted = !quoted;
+            }
+            _ if quoted => {}
+            ')' | '}' | ']' => depth += 1,
+            '(' | '{' | '[' => depth = depth.saturating_sub(1),
+            ':' if depth == 0
+                && display[..i].ends_with(' ')
+                && display[i + 1..].starts_with(' ') =>
+            {
+                let value = display[..i]
+                    .strip_suffix("\n  ")
+                    .unwrap_or(&display[..i - 1]);
+                return (Some(value), Some(&display[i + 2..]));
+            }
+            _ => {}
+        }
+    }
+    (Some(display), None)
 }
 
 pub(super) fn collect_diagnostics<E: ReplEngine>(
@@ -239,7 +267,7 @@ pub(crate) fn map_structured_diag(
     };
     let line = range["start"]["line"].as_u64().unwrap_or(0) + 1;
     let column = range["start"]["character"].as_u64().unwrap_or(0) + 1;
-    json!({
+    let mut result = json!({
         "code": diag.code,
         "severity": diag.severity,
         "message": diag.message,
@@ -247,7 +275,18 @@ pub(crate) fn map_structured_diag(
         "line": line,
         "column": column,
         "range": range,
-    })
+    });
+    if origin.is_none()
+        && let Some(raw) = &diag.json
+        && let Ok(event) = serde_json::from_str::<Value>(raw)
+    {
+        result["event"] = event;
+    } else if origin.is_none_or(|o| o.full_text.is_some()) {
+        let base = origin.map_or(0, |o| o.base_offset);
+        result["byteRange"] =
+            json!({"start":base.saturating_add(diag.start),"end":base.saturating_add(diag.end)});
+    }
+    result
 }
 
 fn shift_range(rel: &Value, base_line: u64, base_char: u64) -> Value {

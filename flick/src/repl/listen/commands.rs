@@ -192,7 +192,7 @@ fn eval_colon_command<E: ReplEngine>(
     }
 }
 
-fn parse_search_target(raw: &str, all_param: bool) -> (&str, SearchLimit) {
+pub(super) fn parse_search_target(raw: &str, all_param: bool) -> (&str, SearchLimit) {
     let trimmed = raw.trim();
     if let Some(after) = trimmed.strip_prefix("--all")
         && (after.is_empty() || after.starts_with(char::is_whitespace))

@@ -1,5 +1,7 @@
 //! `flick repl`: interactive REPL session driven by a backend-neutral [`ReplEngine`].
 
+mod one_shot;
+
 use std::env;
 use std::io::{self, IsTerminal as _};
 use std::path::{self, Path, PathBuf};
@@ -8,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use flick_core::diagnostics::{Code, Diagnostic, Severity, codes};
+use flick_core::diagnostics::{Code, Diagnostic, Severity, codes, render};
 #[cfg(feature = "vm")]
 use flick_core::ir::identity::parse_code;
 use flick_core::project;
@@ -17,7 +19,8 @@ use flick_core::source::SourceMap;
 use signal_hook::consts::SIGINT;
 use signal_hook::flag;
 
-use crate::args::{Color, GlobalArguments, ReplArguments};
+use self::one_shot::{finish_action, one_shot_options};
+use crate::args::{Color, DiagnosticsFormat, GlobalArguments, ReplArguments};
 use crate::repl::LoopOptions;
 use crate::repl::backend_switch::{
     BackendResolver, SwitchingReplEngine, resolve_cli_backend_with_project,
@@ -25,6 +28,7 @@ use crate::repl::backend_switch::{
 #[cfg(feature = "vm")]
 use crate::repl::config::Pinning;
 use crate::repl::config::ProjectContext;
+use crate::repl::listen::connect::{self, ConnectAction, ConnectOptions};
 use crate::repl::output::current_terminal_width;
 use crate::repl::transcript::Pins;
 use crate::repl::{self};
@@ -38,6 +42,7 @@ const DEFAULT_EVAL_TIMEOUT: Duration = Duration::from_secs(60);
 pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     if options.attach_token_file.is_some() && options.attach.is_none() {
         return usage_error(
+            options,
             global,
             codes::P007,
             "`--attach-token-file` requires `--attach`",
@@ -46,10 +51,24 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
 
     let project_root = repl::listen::resolve_project_root(global.project.as_deref().map(Path::new));
 
+    let batch = match one_shot_options(options, global) {
+        Ok(batch) => batch,
+        Err(message) => return usage_error(options, global, codes::P007, message),
+    };
     if let Some(connect_raw) = options.connect.as_deref() {
-        return run_connect_mode(connect_raw, &project_root, options, global);
+        let target = repl::listen::parse_listen_target(connect_raw);
+        return finish_action(connect::run_connect(&target, &project_root, &batch), &batch);
     }
 
+    run_local_session(options, global, batch, &project_root)
+}
+
+fn run_local_session(
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    mut batch: ConnectOptions,
+    project_root: &Path,
+) -> ExitCode {
     let target = options.target.as_deref().unwrap_or("vm");
     let vm_flag = [
         ("--runtime", options.runtime.is_some()),
@@ -60,15 +79,15 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     .find_map(|(flag, set)| set.then_some(flag));
     if let Some(flag) = vm_flag.filter(|_| target != "vm") {
         let message = format!("`flick repl {flag}` requires `--target vm`");
-        return usage_error(global, codes::P012, &message);
+        return usage_error(options, global, codes::P012, &message);
     }
     let stdin = io::stdin();
-    let eval_mode = !options.eval.is_empty();
+    let eval_mode = batch.action != ConnectAction::Interactive;
     let listen_mode = options.listen.is_some();
     let interactive = !eval_mode && !listen_mode && options.replay.is_none() && stdin.is_terminal();
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();
-    let color = resolve_repl_color(global.color, interactive, stdout.is_terminal());
+    let color = !batch.json && resolve_repl_color(global.color, interactive, stdout.is_terminal());
     let print_options = PrintOptions::plain()
         .with_width(current_terminal_width())
         .with_color(color);
@@ -103,11 +122,21 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     };
 
     if let Some(listen_raw) = options.listen.as_deref() {
-        return run_listen_mode(engine, listen_raw, &project_root, options.watch);
+        return run_listen_mode(engine, listen_raw, project_root, options.watch);
     }
 
     let interrupt = Arc::new(AtomicBool::new(false));
     let _ = flag::register(SIGINT, Arc::clone(&interrupt));
+
+    if eval_mode
+        && (batch.json
+            || batch.timeout.is_some()
+            || options.eval.is_empty()
+            || options.eval.iter().any(|arg| arg == "-"))
+    {
+        batch.timeout.get_or_insert(DEFAULT_EVAL_TIMEOUT);
+        return finish_action(connect::run_local(&mut engine, &batch, &interrupt), &batch);
+    }
 
     if eval_mode {
         let loop_opts = batch_loop_options(options, global, color, Some(DEFAULT_EVAL_TIMEOUT));
@@ -163,14 +192,40 @@ fn batch_loop_options(
     }
 }
 
-/// Reports a flag combination `flick repl` cannot run and exits with 2.
 fn absolute(path: &Path) -> PathBuf {
     path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn usage_error(global: &GlobalArguments, code: Code, message: &str) -> ExitCode {
+fn render_startup_error(
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    sources: &SourceMap,
+    diagnostics: &[Diagnostic],
+) {
+    if options.format == Some(DiagnosticsFormat::Json) {
+        let events: Vec<_> = render::json_events(sources, diagnostics).collect();
+        let message = render::render_human(sources, diagnostics, false);
+        println!(
+            "{}",
+            serde_json::json!({
+                "status":"error","ok":false, "stdout":"", "stderr":message,
+                "error":message, "diagnostics":events
+            })
+        );
+    } else {
+        report::render(global, sources, diagnostics);
+    }
+}
+
+/// Reports a flag combination `flick repl` cannot run and exits with 2.
+fn usage_error(
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    code: Code,
+    message: &str,
+) -> ExitCode {
     let diag = Diagnostic::new(code, Severity::Error, message);
-    report::render(global, &SourceMap::default(), &[diag]);
+    render_startup_error(options, global, &SourceMap::default(), &[diag]);
     ExitCode::from(2)
 }
 
@@ -221,14 +276,14 @@ fn run_attach_mode(
             Severity::Error,
             "`flick repl --attach` requires `--target vm`",
         );
-        report::render(global, &SourceMap::default(), &[diag]);
+        render_startup_error(options, global, &SourceMap::default(), &[diag]);
         return ExitCode::from(2);
     }
     #[cfg(not(feature = "vm"))]
     {
         let _ = (attach_raw, options, print_options, color, interactive);
         let diag = vm::disabled_diagnostic();
-        report::render(global, &SourceMap::default(), &[diag]);
+        render_startup_error(options, global, &SourceMap::default(), &[diag]);
         ExitCode::from(2)
     }
     #[cfg(feature = "vm")]
@@ -272,11 +327,11 @@ fn run_replay_mode(
             };
             if !pins.codes.is_empty() && target != "vm" {
                 let message = "a transcript with `-- code:` lines runs on `--target vm`";
-                return Err(usage_error(global, codes::P012, message));
+                return Err(usage_error(options, global, codes::P012, message));
             }
             if !pins.codes.is_empty() && pins.store.is_none() {
                 let message = "`-- code:` needs a `-- store:` line or `--store`";
-                return Err(usage_error(global, codes::P071, message));
+                return Err(usage_error(options, global, codes::P071, message));
             }
             open_repl_engine(target, None, options, global, print_options, Some(pins))
         },
@@ -302,45 +357,6 @@ fn run_listen_mode(
     }
 }
 
-fn run_connect_mode(
-    connect_raw: &str,
-    project_root: &Path,
-    options: &ReplArguments,
-    global: &GlobalArguments,
-) -> ExitCode {
-    let target = repl::listen::parse_listen_target(connect_raw);
-    let action = if options.interrupt {
-        repl::listen::connect::ConnectAction::Interrupt
-    } else if options.restart {
-        repl::listen::connect::ConnectAction::Restart
-    } else if options.status {
-        repl::listen::connect::ConnectAction::Status
-    } else if let Some(path) = options.eval_file.clone() {
-        repl::listen::connect::ConnectAction::EvalFile(path)
-    } else if let (Some(file), Some(line)) = (options.file.clone(), options.line) {
-        repl::listen::connect::ConnectAction::EvalPhraseAt { file, line }
-    } else if !options.eval.is_empty() {
-        repl::listen::connect::ConnectAction::Eval(options.eval.clone())
-    } else {
-        repl::listen::connect::ConnectAction::Interactive
-    };
-    let connect_opts = repl::listen::connect::ConnectOptions {
-        action,
-        auto_start: options.start,
-        keep_going: options.keep_going,
-        target_backend: options.target.clone(),
-        explicit_project: global.project.as_deref().map(PathBuf::from),
-    };
-    match repl::listen::connect::run_connect(&target, project_root, &connect_opts) {
-        Ok(true) => ExitCode::from(1),
-        Ok(false) => ExitCode::SUCCESS,
-        Err(err) => {
-            eprintln!("repl connect error: {err}");
-            ExitCode::from(1)
-        }
-    }
-}
-
 fn open_repl_engine(
     target: &str,
     explicit_project: Option<PathBuf>,
@@ -361,7 +377,7 @@ fn open_repl_engine(
             Some(explicit),
         ) {
             let diagnostics = [diagnostic];
-            report::render(global, &sources, &diagnostics);
+            render_startup_error(options, global, &sources, &diagnostics);
             return Err(report::exit_code(&diagnostics));
         }
     }
@@ -405,7 +421,7 @@ fn open_repl_engine(
             }
             Err(message) => {
                 let diag = Diagnostic::new(codes::P012, Severity::Error, message);
-                report::render(global, &SourceMap::default(), &[diag]);
+                render_startup_error(options, global, &SourceMap::default(), &[diag]);
                 Err(ExitCode::from(2))
             }
         }
@@ -424,7 +440,7 @@ fn start_vm_engine(
     {
         let _ = (options, print_options, project_context, resolver, pins);
         let diag = vm::disabled_diagnostic();
-        report::render(global, &SourceMap::default(), &[diag]);
+        render_startup_error(options, global, &SourceMap::default(), &[diag]);
         Err(ExitCode::from(2))
     }
 
@@ -438,11 +454,11 @@ fn start_vm_engine(
                     Severity::Error,
                     "`flick repl --vm-tier engine` is not supported yet; use `--vm-tier reference`",
                 );
-                report::render(global, &SourceMap::default(), &[diag]);
+                render_startup_error(options, global, &SourceMap::default(), &[diag]);
                 return Err(ExitCode::from(2));
             }
             Err(diagnostics) => {
-                report::render(global, &SourceMap::default(), &diagnostics);
+                render_startup_error(options, global, &SourceMap::default(), &diagnostics);
                 return Err(report::exit_code(&diagnostics));
             }
         }
@@ -455,7 +471,7 @@ fn start_vm_engine(
             pins,
         )
         .map_err(|diag| {
-            report::render(global, &sources, &[diag]);
+            render_startup_error(options, global, &sources, &[diag]);
             ExitCode::from(2)
         })?;
         Ok(SwitchingReplEngine::new_vm_with_project(

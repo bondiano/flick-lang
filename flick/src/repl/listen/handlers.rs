@@ -1,16 +1,20 @@
 //! JSON-RPC request handlers and file/region span mapping for `flick-repl/0.1` (`#1023`).
 
+mod inspect;
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::{fs, path};
+use std::time::Duration;
+use std::{fs, path, thread};
 
 use flick_core::diagnostics::Severity;
 use flick_core::repl::BufferDiagnostic;
 use serde_json::{Value, json};
 
+pub(super) use self::inspect::handle_inspect;
 use super::PROTOCOL_VERSION;
-use super::commands::{eval_phrase_or_command, try_inspect_command};
+use super::commands::eval_phrase_or_command;
 use super::handlers_spans::{
     OriginSpan, collect_diagnostics, emit_output, extract_eval_source, format_eval_response,
     resolve_cursor_offset, split_value_and_type,
@@ -18,7 +22,7 @@ use super::handlers_spans::{
 use super::hub::{ERR_INTERNAL, broadcast};
 use super::phrase::{extract_top_level_phrases, phrase_at_line};
 use crate::lsp::protocol;
-use crate::repl::engine::{EngineResponse, ReplEngine, severity_name};
+use crate::repl::engine::{EngineResponse, ExecutionStartGuard, ReplEngine, severity_name};
 
 pub(super) const ERR_INVALID_PARAMS: i64 = -32602;
 pub(super) const ERR_METHOD_NOT_FOUND: i64 = -32601;
@@ -29,12 +33,16 @@ pub(super) fn handle_describe<E: ReplEngine>(engine: &E, watch_files: bool) -> V
         "version": env!("CARGO_PKG_VERSION"),
         "backend": engine.backend_name(),
         "backends": engine.list_backends(),
+        "activeModule": engine.active_module(),
         "capabilities": {
             "eval": true,
             "evalBuffer": true,
+            "stopOnError": true,
+            "timeoutMs": true,
             "checkBuffer": true,
             "phraseAt": true,
             "complete": true,
+            "signatureHelp": true,
             "typeAt": true,
             "hover": true,
             "inspect": true,
@@ -49,6 +57,67 @@ pub(super) fn handle_describe<E: ReplEngine>(engine: &E, watch_files: bool) -> V
     })
 }
 
+fn request_timeout(params: &Value) -> Result<Option<Duration>, (i64, String)> {
+    let Some(ms) = params.get("timeoutMs") else {
+        return Ok(None);
+    };
+    match ms.as_u64() {
+        Some(ms @ 1..=86_400_000) => Ok(Some(Duration::from_millis(ms))),
+        _ => Err((
+            ERR_INVALID_PARAMS,
+            "timeoutMs must be between 1 and 86400000".to_owned(),
+        )),
+    }
+}
+
+/// The hub serializes evaluations. Scope the deadline to this phrase, including
+/// waiting for the timer to stop before the next request can use the interrupt.
+fn evaluate<E: ReplEngine>(
+    engine: &mut E,
+    phrase: &str,
+    interrupt: &Arc<AtomicBool>,
+    timeout: Option<Duration>,
+) -> (EngineResponse, bool) {
+    interrupt.store(false, Ordering::Release);
+    let eval = |engine: &mut E| eval_phrase_or_command(engine, phrase, Arc::clone(interrupt));
+    let outcome = match timeout {
+        None => (eval(engine), false),
+        Some(limit) if engine.backend_name() == "vm" => {
+            engine.set_timeout(Some(limit));
+            let response = eval(engine);
+            let expired = engine.timed_out();
+            engine.set_timeout(None);
+            (response, expired)
+        }
+        // Component engines run directly on the hub thread. Arm their interrupt
+        // only after lowering, as the VM worker does for its own deadlines.
+        Some(limit) => thread::scope(|scope| {
+            let (start, started) = mpsc::channel();
+            let (stop, stopped) = mpsc::channel::<()>();
+            let timer = scope.spawn(move || {
+                if started.recv().is_ok()
+                    && matches!(
+                        stopped.recv_timeout(limit),
+                        Err(mpsc::RecvTimeoutError::Timeout)
+                    )
+                {
+                    return !interrupt.swap(true, Ordering::AcqRel);
+                }
+                false
+            });
+            let guard = ExecutionStartGuard::enter(Some(start));
+            let response = eval(engine);
+            drop(guard);
+            drop(stop);
+            let expired = timer.join().unwrap_or(false)
+                && matches!(response, EngineResponse::Interrupted { .. });
+            (response, expired)
+        }),
+    };
+    interrupt.store(false, Ordering::Release);
+    outcome
+}
+
 pub(super) fn handle_eval<E: ReplEngine>(
     engine: &mut E,
     params: &Value,
@@ -56,18 +125,20 @@ pub(super) fn handle_eval<E: ReplEngine>(
     clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>,
 ) -> Result<Value, (i64, String)> {
     let (phrase, origin) = extract_eval_source(params)?;
+    let timeout = request_timeout(params)?;
     let backend = engine.backend_name().to_owned();
     broadcast(
         clients,
         "state",
         &json!({ "status": "busy", "backend": backend }),
     );
-    interrupt.store(false, Ordering::Release);
-    let response = eval_phrase_or_command(engine, &phrase, Arc::clone(interrupt));
-    interrupt.store(false, Ordering::Release);
+    let (response, expired) = evaluate(engine, &phrase, interrupt, timeout);
     let interrupted = matches!(response, EngineResponse::Interrupted { .. });
-    let payload = format_eval_response(engine, &phrase, origin.as_ref(), response, clients);
-    broadcast_idle_state(clients, engine.backend_name(), interrupted);
+    let mut payload = format_eval_response(engine, &phrase, origin.as_ref(), response, clients);
+    if expired {
+        payload["timedOut"] = json!(true);
+    }
+    broadcast_idle_state(clients, engine, interrupted);
     Ok(payload)
 }
 
@@ -78,6 +149,14 @@ pub(super) fn handle_eval_buffer<E: ReplEngine>(
     clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>,
 ) -> Result<Value, (i64, String)> {
     let (file, text) = read_buffer_source(params)?;
+    let timeout = request_timeout(params)?;
+    let stop_on_error = params
+        .get("stopOnError")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut timed_out = false;
+    let mut all_stdout = String::new();
+    let mut failed_stdout = String::new();
     let phrases = extract_top_level_phrases(&text);
     let backend = engine.backend_name().to_owned();
     broadcast(
@@ -100,12 +179,12 @@ pub(super) fn handle_eval_buffer<E: ReplEngine>(
             base_offset: phrase.start,
         });
         let span_json = file.as_ref().map(|f| json!({ "file": f, "range": range }));
-        interrupt.store(false, Ordering::Release);
-        let resp = eval_phrase_or_command(engine, &phrase.text, Arc::clone(interrupt));
-        interrupt.store(false, Ordering::Release);
+        let (resp, expired) = evaluate(engine, &phrase.text, interrupt, timeout);
+        timed_out |= expired;
         match resp {
             EngineResponse::Output { stdout, result } => {
                 emit_output(clients, &stdout);
+                all_stdout.push_str(&stdout);
                 let (value, ty) = result.as_deref().map_or((None, None), split_value_and_type);
                 let payload = json!({
                     "ok": true,
@@ -121,8 +200,10 @@ pub(super) fn handle_eval_buffer<E: ReplEngine>(
             }
             EngineResponse::Interrupted { stdout } => {
                 emit_output(clients, &stdout);
+                all_stdout.push_str(&stdout);
                 all_ok = false;
                 was_interrupted = true;
+                failed_stdout.push_str(&stdout);
                 break;
             }
             EngineResponse::Error { stdout, message }
@@ -133,9 +214,14 @@ pub(super) fn handle_eval_buffer<E: ReplEngine>(
                 ..
             } => {
                 emit_output(clients, &stdout);
+                all_stdout.push_str(&stdout);
                 let diags = collect_diagnostics(engine, &phrase.text, origin.as_ref(), &message);
                 all_diags.extend(diags);
+                failed_stdout.push_str(&stdout);
                 all_ok = false;
+                if stop_on_error {
+                    break;
+                }
             }
         }
     }
@@ -146,10 +232,13 @@ pub(super) fn handle_eval_buffer<E: ReplEngine>(
             &json!({ "file": file, "diagnostics": all_diags }),
         );
     }
-    broadcast_idle_state(clients, engine.backend_name(), was_interrupted);
+    broadcast_idle_state(clients, engine, was_interrupted);
     Ok(json!({
         "ok": all_ok,
         "interrupted": was_interrupted,
+        "timedOut": timed_out,
+        "stdout": all_stdout,
+        "failedStdout": failed_stdout,
         "evaluated": evaluated,
         "file": file,
         "results": all_results,
@@ -231,14 +320,17 @@ fn read_buffer_source(params: &Value) -> Result<(Option<String>, String), (i64, 
 
 fn broadcast_idle_state(
     clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>,
-    backend: &str,
+    engine: &impl ReplEngine,
     interrupted: bool,
 ) {
-    let payload = if interrupted {
-        json!({ "status": "idle", "backend": backend, "interrupted": true })
-    } else {
-        json!({ "status": "idle", "backend": backend })
-    };
+    let mut payload = json!({
+        "status": "idle",
+        "backend": engine.backend_name(),
+        "activeModule": engine.active_module(),
+    });
+    if interrupted {
+        payload["interrupted"] = json!(true);
+    }
     broadcast(clients, "state", &payload);
 }
 
@@ -299,10 +391,33 @@ pub(super) fn handle_complete<E: ReplEngine>(
                 "label": item.label,
                 "kind": item.kind,
                 "detail": item.detail,
+                "documentation": item.documentation,
             })
         })
         .collect();
     Ok(json!({ "items": items }))
+}
+
+pub(super) fn handle_signature_help<E: ReplEngine>(
+    engine: &E,
+    params: &Value,
+) -> Result<Value, (i64, String)> {
+    let text = params.get("text").and_then(Value::as_str).ok_or_else(|| {
+        (
+            ERR_INVALID_PARAMS,
+            "`signatureHelp` requires `text`".to_owned(),
+        )
+    })?;
+    let Some(help) = engine.signature_help_pending(text, resolve_cursor_offset(text, params))
+    else {
+        return Ok(Value::Null);
+    };
+    let ranges: Vec<_> = help
+        .params
+        .into_iter()
+        .map(|(from, to)| json!({"from":from,"to":to}))
+        .collect();
+    Ok(json!({"label":help.label,"params":ranges,"active":help.active}))
 }
 
 pub(super) fn handle_type_at<E: ReplEngine>(
@@ -338,38 +453,6 @@ pub(super) fn handle_type_at<E: ReplEngine>(
     }
 }
 
-pub(super) fn handle_inspect<E: ReplEngine>(
-    engine: &mut E,
-    params: &Value,
-) -> Result<Value, (i64, String)> {
-    let kind = params
-        .get("kind")
-        .and_then(Value::as_str)
-        .ok_or_else(|| (ERR_INVALID_PARAMS, "`inspect` requires `kind`".to_owned()))?;
-    let target = params.get("target").and_then(Value::as_str).unwrap_or("");
-    let all_param = params.get("all").and_then(Value::as_bool).unwrap_or(false);
-    let Some(resp) = try_inspect_command(engine, kind, target, all_param) else {
-        return Err((ERR_INVALID_PARAMS, format!("unknown inspect kind `{kind}`")));
-    };
-    Ok(match resp {
-        EngineResponse::Output { stdout, result } => json!({
-            "ok": true,
-            "output": result.unwrap_or_default(),
-            "stdout": stdout,
-        }),
-        EngineResponse::Error { stdout, message }
-        | EngineResponse::TypedError { stdout, message }
-        | EngineResponse::UnhandledEffect {
-            stdout,
-            hint: message,
-            ..
-        } => json!({ "ok": false, "error": message, "stdout": stdout }),
-        EngineResponse::Interrupted { stdout } => {
-            json!({ "ok": false, "interrupted": true, "stdout": stdout })
-        }
-    })
-}
-
 pub(super) fn handle_restart<E: ReplEngine>(
     engine: &mut E,
     clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>,
@@ -384,6 +467,7 @@ pub(super) fn handle_restart<E: ReplEngine>(
         "state",
         &json!({
             "status": "restarted",
+            "activeModule": engine.active_module(),
             "backend": backend,
             "lostBindings": lost,
             "summary": summary,
@@ -426,6 +510,7 @@ pub(super) fn handle_set_backend<E: ReplEngine>(
             "state",
             &json!({
                 "status": "restarted",
+                "activeModule": engine.active_module(),
                 "backend": backend,
                 "lostBindings": lost,
                 "summary": summary,

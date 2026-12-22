@@ -1,9 +1,12 @@
 //! Interactive streaming session loop, broadcast notification rendering, and
 //! `SIGINT` forwarding for `flick repl --connect` (`#1024`).
 
+mod terminal;
+
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, ErrorKind, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::{mem, thread};
 
@@ -16,7 +19,9 @@ use signal_hook::iterator::{Handle as SignalHandle, Signals};
 
 use super::connect::{ClientConn, ConnectCommandRoute, next_request_id, route_connect_line};
 use crate::lsp::protocol;
-use crate::repl::validator;
+use crate::repl::editor::TerminalEditor;
+use crate::repl::terminal::available;
+use crate::repl::{DispatchState, validator};
 
 type PendingReplies = Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>;
 
@@ -24,21 +29,31 @@ struct StreamSession {
     writer: Arc<Mutex<ClientConn>>,
     pending: PendingReplies,
     backend: Arc<Mutex<String>>,
-    closed: Arc<AtomicBool>,
+    module: Arc<Mutex<Option<String>>>,
+    closed: AtomicBool,
+    // Reedline consumes and clears its break signal. Keep the EOF flag for
+    // pending requests independent so a late signature lookup cannot hang.
+    break_signal: Arc<AtomicBool>,
     output_lock: Arc<Mutex<()>>,
+    epoch: Arc<AtomicU64>,
+    interrupt: Arc<AtomicBool>,
 }
 
 impl StreamSession {
     fn send_request(&self, method: &str, params: &Value) -> io::Result<Value> {
-        if self.closed.load(Ordering::Acquire) {
-            return Err(io::Error::new(
-                ErrorKind::UnexpectedEof,
-                "REPL server closed connection",
-            ));
-        }
         let id = next_request_id();
         let (tx, rx) = mpsc::channel();
-        if let Ok(mut guard) = self.pending.lock() {
+        {
+            let mut guard = self
+                .pending
+                .lock()
+                .map_err(|_| io::Error::other("REPL pending replies lock poisoned"))?;
+            if self.closed.load(Ordering::Acquire) {
+                return Err(io::Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "REPL server closed connection",
+                ));
+            }
             guard.insert(id, tx);
         }
         let req = json!({
@@ -69,18 +84,25 @@ impl StreamSession {
     }
 }
 
-#[allow(clippy::too_many_lines)]
 pub(super) fn run_interactive_stream(
     writer: ClientConn,
     mut reader: BufReader<ClientConn>,
     keep_going: bool,
+    project_root: &Path,
+    color: bool,
 ) -> io::Result<bool> {
+    let interactive = available();
+    let (notify, messages) = mpsc::channel();
     let session = Arc::new(StreamSession {
         writer: Arc::new(Mutex::new(writer)),
         pending: Arc::new(Mutex::new(BTreeMap::new())),
         backend: Arc::new(Mutex::new("vm".to_owned())),
-        closed: Arc::new(AtomicBool::new(false)),
+        module: Arc::default(),
+        closed: AtomicBool::new(false),
+        break_signal: Arc::default(),
         output_lock: Arc::new(Mutex::new(())),
+        epoch: Arc::default(),
+        interrupt: Arc::default(),
     });
 
     let reader_session = Arc::clone(&session);
@@ -101,23 +123,21 @@ pub(super) fn run_interactive_stream(
                 }
                 if let Some(method) = msg.get("method").and_then(Value::as_str) {
                     let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
-                    handle_broadcast_notification(
-                        method,
-                        &params,
-                        &reader_session.backend,
-                        &reader_session.output_lock,
-                    );
+                    reader_session.notify(method, &params, interactive.then_some(&notify));
                 }
             }
             reader_session.closed.store(true, Ordering::Release);
+            reader_session.break_signal.store(true, Ordering::Release);
             if let Ok(mut guard) = reader_session.pending.lock() {
                 guard.clear();
             }
         })?;
 
     #[cfg(unix)]
-    let sig_guard = install_sigint_forwarder(Arc::clone(&session.writer))?;
+    let sig_guard =
+        install_sigint_forwarder(Arc::clone(&session.writer), Arc::clone(&session.interrupt))?;
 
+    let mut capabilities = Value::Null;
     if let Ok(desc) = session.send_request("describe", &json!({}))
         && let Some(result) = desc.get("result")
     {
@@ -129,6 +149,8 @@ pub(super) fn run_interactive_stream(
         if let Ok(mut guard) = session.backend.lock() {
             guard.clone_from(&backend);
         }
+        capabilities = result["capabilities"].clone();
+        session.update_module(result);
         let proto = result
             .get("protocol")
             .and_then(Value::as_str)
@@ -140,6 +162,26 @@ pub(super) fn run_interactive_stream(
         }
     }
 
+    let result = if interactive {
+        terminal::run(
+            &session,
+            project_root,
+            color,
+            terminal::Notifications(messages),
+            &capabilities,
+        )
+        .map(|()| false)
+    } else {
+        read_stream(&session, keep_going)
+    };
+    session.shutdown();
+    #[cfg(unix)]
+    sig_guard.close();
+    let _ = reader_handle.join();
+    result
+}
+
+fn read_stream(session: &StreamSession, keep_going: bool) -> io::Result<bool> {
     let mut had_error = false;
     let stdin = io::stdin();
     let mut stdin_lock = stdin.lock();
@@ -151,7 +193,7 @@ pub(super) fn run_interactive_stream(
             Ok(0) => {
                 if !pending_buf.trim().is_empty() {
                     let phrase = mem::take(&mut pending_buf);
-                    if !submit_stream_line(&session, phrase.trim())? {
+                    if !submit_stream_line(session, phrase.trim(), None)? {
                         had_error = true;
                     }
                 }
@@ -162,13 +204,7 @@ pub(super) fn run_interactive_stream(
                 pending_buf.clear();
                 continue;
             }
-            Err(err) => {
-                session.shutdown();
-                #[cfg(unix)]
-                sig_guard.close();
-                let _ = reader_handle.join();
-                return Err(err);
-            }
+            Err(err) => return Err(err),
         }
 
         let trimmed = raw_line.trim();
@@ -179,46 +215,27 @@ pub(super) fn run_interactive_stream(
             if matches!(trimmed, ":quit" | ":q") {
                 break;
             }
-            if matches!(
-                validator::validate_phrase(&raw_line),
-                ValidationResult::Incomplete
-            ) {
-                pending_buf.push_str(&raw_line);
-                continue;
-            }
-            if !submit_stream_line(&session, trimmed)? {
-                had_error = true;
-                if !keep_going && session.closed.load(Ordering::Acquire) {
-                    break;
-                }
-            }
-        } else {
-            if trimmed.is_empty() {
-                let phrase = mem::take(&mut pending_buf);
-                if !submit_stream_line(&session, phrase.trim())? {
-                    had_error = true;
-                }
-                continue;
-            }
+        }
+        let continuing = !pending_buf.is_empty();
+        if !trimmed.is_empty() {
             pending_buf.push_str(&raw_line);
             if matches!(
                 validator::validate_phrase(&pending_buf),
-                ValidationResult::Complete
-            ) && !raw_line.starts_with(' ')
-                && !raw_line.starts_with('\t')
+                ValidationResult::Incomplete
+            ) || (continuing && raw_line.starts_with([' ', '\t']))
             {
-                let phrase = mem::take(&mut pending_buf);
-                if !submit_stream_line(&session, phrase.trim())? {
-                    had_error = true;
-                }
+                continue;
+            }
+        }
+        let phrase = mem::take(&mut pending_buf);
+        if !submit_stream_line(session, phrase.trim(), None)? {
+            had_error = true;
+            if !keep_going {
+                break;
             }
         }
     }
 
-    session.shutdown();
-    #[cfg(unix)]
-    sig_guard.close();
-    let _ = reader_handle.join();
     Ok(had_error)
 }
 
@@ -239,13 +256,17 @@ impl SigintGuard {
 }
 
 #[cfg(unix)]
-fn install_sigint_forwarder(writer: Arc<Mutex<ClientConn>>) -> io::Result<SigintGuard> {
+fn install_sigint_forwarder(
+    writer: Arc<Mutex<ClientConn>>,
+    interrupt: Arc<AtomicBool>,
+) -> io::Result<SigintGuard> {
     let mut signals = Signals::new([SIGINT])?;
     let handle = signals.handle();
     let thread = thread::Builder::new()
         .name("flick-repl-connect-sigint".to_owned())
         .spawn(move || {
             for _ in signals.forever() {
+                interrupt.store(true, Ordering::Release);
                 let id = next_request_id();
                 let req = json!({
                     "jsonrpc": "2.0",
@@ -264,8 +285,12 @@ fn install_sigint_forwarder(writer: Arc<Mutex<ClientConn>>) -> io::Result<Sigint
     })
 }
 
-fn submit_stream_line(session: &StreamSession, line: &str) -> io::Result<bool> {
-    let (method, params, broadcasts_output) = match route_connect_line(line, true) {
+fn submit_stream_line(
+    session: &StreamSession,
+    line: &str,
+    tty: Option<(&TerminalEditor, &DispatchState)>,
+) -> io::Result<bool> {
+    let (method, mut params, broadcasts_output) = match route_connect_line(line, true) {
         ConnectCommandRoute::LocalError(msg) => {
             let _out_guard = session.output_lock.lock();
             let mut stderr = io::stderr();
@@ -280,6 +305,11 @@ fn submit_stream_line(session: &StreamSession, line: &str) -> io::Result<bool> {
         } => (method, params, broadcasts_output),
     };
 
+    if method == "eval"
+        && let Some(timeout) = tty.and_then(|(_, state)| state.settings.timeout)
+    {
+        params["timeoutMs"] = json!(timeout.as_millis());
+    }
     let resp = session.send_request(method, &params)?;
     let _out_guard = session.output_lock.lock();
     let mut stdout = io::stdout();
@@ -296,6 +326,16 @@ fn submit_stream_line(session: &StreamSession, line: &str) -> io::Result<bool> {
         return Ok(false);
     }
     let result = resp.get("result").cloned().unwrap_or(Value::Null);
+    if let Some((editor, _)) = tty
+        && !line.trim_start().starts_with(':')
+        && let Some(span) = result["diagnostics"].as_array().and_then(|diags| {
+            diags
+                .iter()
+                .find_map(|diag| terminal::error_range(line, diag))
+        })
+    {
+        editor.note_error(line, span, &mut stderr)?;
+    }
     if method == "describe" {
         let backend = result
             .get("backend")
@@ -348,61 +388,84 @@ fn submit_stream_line(session: &StreamSession, line: &str) -> io::Result<bool> {
     Ok(ok || interrupted)
 }
 
-fn handle_broadcast_notification(
-    method: &str,
-    params: &Value,
-    backend_state: &Arc<Mutex<String>>,
-    output_lock: &Arc<Mutex<()>>,
-) {
-    let _guard = output_lock.lock();
-    let mut stdout = io::stdout();
-    let mut stderr = io::stderr();
-    match method {
-        "output" => {
-            if let Some(text) = params.get("text").and_then(Value::as_str)
-                && !text.is_empty()
-            {
-                let _ = write!(stdout, "{text}");
-                if params.get("truncated").and_then(Value::as_bool) == Some(true) {
-                    let _ = writeln!(stdout, "\n[output truncated]");
+impl StreamSession {
+    fn update_module(&self, params: &Value) {
+        if let Some(module) = params.get("activeModule")
+            && let Ok(mut current) = self.module.lock()
+        {
+            *current = module.as_str().map(str::to_owned);
+        }
+    }
+
+    fn notify(&self, method: &str, params: &Value, editing: Option<&mpsc::Sender<String>>) {
+        let (stderr, message) = match method {
+            "output" => {
+                let Some(text) = params["text"].as_str().filter(|s| !s.is_empty()) else {
+                    return;
+                };
+                let suffix = if params["truncated"] == true {
+                    "\n[output truncated]\n"
+                } else {
+                    ""
+                };
+                (false, format!("{text}{suffix}"))
+            }
+            "result" => {
+                let Some(text) = params["display"].as_str().filter(|s| !s.is_empty()) else {
+                    return;
+                };
+                let prefix = if editing.is_some() { "" } else { "=> " };
+                (false, format!("{prefix}{text}\n"))
+            }
+            "diagnostics" => {
+                let Some(diags) = params["diagnostics"].as_array() else {
+                    return;
+                };
+                let mut lines = diags
+                    .iter()
+                    .map(format_diagnostic_line)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                lines.push('\n');
+                (true, lines)
+            }
+            "state" => {
+                self.update_module(params);
+                let Ok(mut backend) = self.backend.lock() else {
+                    return;
+                };
+                if let Some(b) = params["backend"].as_str() {
+                    b.clone_into(&mut backend);
                 }
-                let _ = stdout.flush();
-            }
-        }
-        "result" => {
-            if let Some(display) = params.get("display").and_then(Value::as_str)
-                && !display.is_empty()
-            {
-                let _ = writeln!(stdout, "=> {display}");
-                let _ = stdout.flush();
-            }
-        }
-        "diagnostics" => {
-            if let Some(diags) = params.get("diagnostics").and_then(Value::as_array) {
-                for diag in diags {
-                    let _ = writeln!(stderr, "{}", format_diagnostic_line(diag));
+                let status = params["status"].as_str().unwrap_or("unknown");
+                if status != "busy" {
+                    self.epoch.fetch_add(1, Ordering::Release);
                 }
-                let _ = stderr.flush();
+                if editing.is_some()
+                    && matches!(status, "busy" | "idle")
+                    && params["interrupted"] != true
+                {
+                    return;
+                }
+                (
+                    true,
+                    format!("{}\n", format_state_line(&backend, status, params)),
+                )
+            }
+            _ => return,
+        };
+        if let Some(sender) = editing {
+            let _ = sender.send(message);
+        } else {
+            let _guard = self.output_lock.lock();
+            if stderr {
+                let mut out = io::stderr();
+                let _ = out.write_all(message.as_bytes()).and_then(|()| out.flush());
+            } else {
+                let mut out = io::stdout();
+                let _ = out.write_all(message.as_bytes()).and_then(|()| out.flush());
             }
         }
-        "state" => {
-            if let Some(b) = params.get("backend").and_then(Value::as_str)
-                && let Ok(mut guard) = backend_state.lock()
-            {
-                b.clone_into(&mut guard);
-            }
-            let backend = backend_state
-                .lock()
-                .map_or_else(|_| "vm".to_owned(), |g| g.clone());
-            let status = params
-                .get("status")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown");
-            let line = format_state_line(&backend, status, params);
-            let _ = writeln!(stderr, "{line}");
-            let _ = stderr.flush();
-        }
-        _ => {}
     }
 }
 

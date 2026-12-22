@@ -30,6 +30,7 @@ pub(crate) use flick_core::repl::debug_command;
 mod dispatch;
 mod dispatch_inspect;
 mod dispatch_runtime;
+mod editing;
 pub mod editor;
 pub mod engine;
 mod engine_types;
@@ -60,6 +61,7 @@ pub mod replay;
 pub mod session_io;
 #[cfg(test)]
 mod session_io_tests;
+mod signature;
 mod terminal;
 pub(crate) mod transcript;
 #[cfg(test)]

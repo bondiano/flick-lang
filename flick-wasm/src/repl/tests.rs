@@ -6,6 +6,7 @@ use flick_core::types::show_signature;
 use serde_json::Value;
 
 use super::ReplSession;
+use crate::ide::signature_help_json;
 
 fn json(text: &str) -> Value {
     serde_json::from_str(text).expect("valid JSON")
@@ -517,4 +518,12 @@ fn a_session_prepared_before_its_first_phrase_still_starts_at_p1() {
     let first = json(&wasm.submit("1 + 2"));
     assert_eq!(first["ok"], true, "{first}");
     assert_eq!(first["phrase"]["module"], "Repl.P1");
+}
+
+#[test]
+fn signature_parameters_use_utf16_offsets_in_the_label() {
+    let encoded = signature_help_json("🐝 : Int -> Int".to_owned(), vec![(7, 10)], 0);
+    let sig = json(&encoded);
+    assert_eq!(sig["params"][0]["from"], 5);
+    assert_eq!(sig["params"][0]["to"], 8);
 }

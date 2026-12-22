@@ -55,6 +55,7 @@ where
     pub(super) last_committed: Option<CommittedPhrase>,
     pub(super) print_options: PrintOptions,
     pub(super) max_value_bytes: usize,
+    pub(super) timed_out: bool,
     pub(super) timeout: Option<Duration>,
 }
 
@@ -73,6 +74,7 @@ where
             last_committed: None,
             print_options,
             max_value_bytes,
+            timed_out: false,
             timeout: None,
         };
         worker.spawn_fresh();
@@ -141,10 +143,7 @@ where
         &self,
         build: impl FnOnce(Sender<Result<T, String>>) -> WorkerRequest,
     ) -> Option<T> {
-        let tx = self.current_tx()?;
-        let (reply_tx, reply_rx) = mpsc::channel();
-        tx.send(build(reply_tx)).ok()?;
-        reply_rx.recv().ok().and_then(Result::ok)
+        super::worker_helpers::query_via_slot(&self.tx, build)
     }
 
     pub(super) fn call_response(
@@ -223,6 +222,7 @@ where
         interrupt: Option<&Arc<AtomicBool>>,
         exec_started_rx: Option<&Receiver<()>>,
     ) -> EngineResponse {
+        self.timed_out = false;
         let Some(tx) = self.current_tx() else {
             self.restart_and_replay();
             return EngineResponse::Error {
@@ -283,6 +283,7 @@ where
         limit: Duration,
         reply_rx: &Receiver<Result<EngineResponse, String>>,
     ) -> EngineResponse {
+        self.timed_out = true;
         let notice = format!("timed out after {}", format_duration(limit));
         match reply_rx.recv_timeout(INTERRUPT_GRACE_PERIOD) {
             Ok(Ok(

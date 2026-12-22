@@ -3,10 +3,12 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use clap::{Args, ValueEnum};
 
-use super::ProfileArgument;
+use super::{DiagnosticsFormat, ProfileArgument};
+use crate::repl::config::parse_timeout;
 use flick_core::project::config::Source;
 
 #[derive(Args, Clone)]
@@ -114,6 +116,9 @@ pub struct RunArguments {
 
 #[derive(Args)]
 #[expect(clippy::struct_excessive_bools, reason = "one per command-line flag")]
+#[command(group(clap::ArgGroup::new("one_shot")
+    .args(["type_expr", "doc", "complete", "search", "deps", "impact", "test_affected"])
+    .conflicts_with_all(["file", "eval_file", "eval", "status", "restart", "interrupt", "replay", "attach", "listen"])))]
 pub struct ReplArguments {
     /// Execution backend for the REPL (`vm`; defaults to `vm`).
     #[arg(long, value_name = "NAME")]
@@ -140,7 +145,43 @@ pub struct ReplArguments {
     #[arg(long = "vm-tier", value_name = "TIER")]
     pub vm_tier: Option<String>,
 
-    /// Evaluate a phrase non-interactively (repeatable; defaults to a 60s per-phrase timeout).
+    /// Check an expression's type without executing it.
+    #[arg(long = "type", value_name = "EXPR")]
+    pub type_expr: Option<String>,
+
+    /// Look up a symbol's documentation in the session.
+    #[arg(long, value_name = "NAME")]
+    pub doc: Option<String>,
+
+    /// List matching completions at the end of the given input.
+    #[arg(long, value_name = "INPUT")]
+    pub complete: Option<String>,
+
+    /// Search by type or fuzzy name.
+    #[arg(long, value_name = "QUERY")]
+    pub search: Option<String>,
+
+    /// List the definitions used by a value.
+    #[arg(long, value_name = "NAME")]
+    pub deps: Option<String>,
+
+    /// Trace the definitions and phrases affected by a change.
+    #[arg(long, value_name = "NAME")]
+    pub impact: Option<String>,
+
+    /// Run tests affected by the last accepted project change.
+    #[arg(long)]
+    pub test_affected: bool,
+
+    /// Output format for one-shot operations.
+    #[arg(long, value_enum, conflicts_with_all = ["attach", "listen", "replay"])]
+    pub format: Option<DiagnosticsFormat>,
+
+    /// Bound each phrase's execution time (e.g. 500ms, 5s or 2m).
+    #[arg(long, value_name = "DURATION", value_parser = repl_timeout, conflicts_with_all = ["attach", "listen", "replay", "status", "restart", "interrupt", "type_expr", "doc", "complete", "search", "deps", "impact"])]
+    pub timeout: Option<Duration>,
+
+    /// Evaluate a phrase (repeatable; "-" reads a buffer from stdin). Local evaluation defaults to 60s per phrase.
     #[arg(long = "eval", value_name = "PHRASE")]
     pub eval: Vec<String>,
 
@@ -203,12 +244,11 @@ pub struct ReplArguments {
     )]
     pub line: Option<usize>,
 
-    /// Evaluate all top-level declarations and bare expressions of a `.fl` file over `--connect`.
+    /// Evaluate a file, stopping at the first failure unless --keep-going is set.
     #[arg(
         long = "eval-file",
         value_name = "PATH",
-        requires = "connect",
-        conflicts_with_all = ["eval", "file", "interrupt", "restart", "status"]
+        conflicts_with_all = ["eval", "file", "interrupt", "restart", "status", "listen", "attach", "replay"]
     )]
     pub eval_file: Option<PathBuf>,
 
@@ -249,6 +289,11 @@ pub struct ReplArguments {
     /// Path to the authentication token file for a TCP `--attach` endpoint.
     #[arg(long = "attach-token-file", value_name = "PATH")]
     pub attach_token_file: Option<PathBuf>,
+}
+
+fn repl_timeout(value: &str) -> Result<Duration, String> {
+    parse_timeout(value)?
+        .ok_or_else(|| "expected a positive duration such as 500ms or 5s".to_owned())
 }
 
 #[derive(Args)]

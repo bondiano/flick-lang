@@ -1,6 +1,8 @@
 //! Client transport, auto-start, and one-shot commands for `flick repl --connect [TARGET]`
 //! attaching to a running `flick repl --listen` server (`#1023`, `#1024`).
 
+mod requests;
+
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::net::{Shutdown, TcpStream};
 #[cfg(unix)]
@@ -17,12 +19,13 @@ use std::{env, fs, thread};
 
 use serde_json::{Value, json};
 
-use super::connect_oneshot::{
-    run_eval_file, run_eval_list, run_eval_phrase_at, run_interrupt, run_restart, run_status,
-};
+use super::connect_oneshot;
 use super::connect_stream::run_interactive_stream;
 use super::{ListenTarget, default_discovery_path, default_socket_path};
+use crate::args::DiagnosticsFormat;
 use crate::lsp::protocol;
+use crate::repl::InterruptHandle;
+use crate::repl::engine::ReplEngine;
 
 static NEXT_REQ_ID: AtomicU64 = AtomicU64::new(1);
 static AUTO_START_LOG_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -41,8 +44,17 @@ pub enum ConnectAction {
     Interactive,
     /// Evaluate one or more literal phrases in sequence.
     Eval(Vec<String>),
+    Inspect {
+        kind: &'static str,
+        target: String,
+    },
+    Complete(String),
+    TestAffected,
     /// Extract the top-level phrase covering 1-based `line` in `file` and evaluate it with origin span.
-    EvalPhraseAt { file: PathBuf, line: usize },
+    EvalPhraseAt {
+        file: PathBuf,
+        line: usize,
+    },
     /// Evaluate all top-level declarations and bare expressions of `file` via `evalBuffer`.
     EvalFile(PathBuf),
     /// Send a non-blocking `interrupt` RPC.
@@ -55,8 +67,13 @@ pub enum ConnectAction {
 
 /// Configuration for [`run_connect`].
 #[derive(Debug, Clone)]
+#[expect(clippy::struct_excessive_bools, reason = "independent CLI switches")]
 pub struct ConnectOptions {
     pub action: ConnectAction,
+    pub color: bool,
+    pub json: bool,
+    pub diagnostics: DiagnosticsFormat,
+    pub timeout: Option<Duration>,
     pub auto_start: bool,
     pub keep_going: bool,
     pub target_backend: Option<String>,
@@ -118,14 +135,31 @@ impl ClientConn {
     }
 }
 
+/// Run a non-interactive query in the current process with the same response
+/// schema and exit codes as a remote one-shot action.
+pub(crate) fn run_local(
+    engine: &mut impl ReplEngine,
+    options: &ConnectOptions,
+    interrupt: &InterruptHandle,
+) -> io::Result<u8> {
+    connect_oneshot::run_local(engine, options, interrupt)
+}
+
 /// Connects to an active `--listen` server (optionally starting one when `options.auto_start`
-/// is set) and runs the requested [`ConnectAction`]. Returns `Ok(true)` when evaluation failed.
+/// is set) and runs the requested [`ConnectAction`]. Returns the CLI exit code.
 pub fn run_connect(
     target: &ListenTarget,
     project_root: &Path,
     options: &ConnectOptions,
-) -> io::Result<bool> {
-    let (mut writer, token) = open_or_start_connection(target, project_root, options)?;
+) -> io::Result<u8> {
+    let (mut writer, token) =
+        open_or_start_connection(target, project_root, options).map_err(|e| {
+            if is_retryable_connect_error(&e) {
+                io::Error::new(ErrorKind::NotConnected, e)
+            } else {
+                e
+            }
+        })?;
     let mut reader = BufReader::new(writer.try_clone()?);
 
     if let Some(tok) = token {
@@ -138,19 +172,17 @@ pub fn run_connect(
         }
     }
 
-    match &options.action {
-        ConnectAction::Status => run_status(&mut writer, &mut reader),
-        ConnectAction::Interrupt => run_interrupt(&mut writer, &mut reader),
-        ConnectAction::Restart => run_restart(&mut writer, &mut reader),
-        ConnectAction::EvalPhraseAt { file, line } => {
-            run_eval_phrase_at(&mut writer, &mut reader, file, *line)
-        }
-        ConnectAction::EvalFile(file) => run_eval_file(&mut writer, &mut reader, file),
-        ConnectAction::Eval(phrases) => {
-            run_eval_list(&mut writer, &mut reader, phrases, options.keep_going)
-        }
-        ConnectAction::Interactive => run_interactive_stream(writer, reader, options.keep_going),
+    if options.action == ConnectAction::Interactive {
+        return run_interactive_stream(
+            writer,
+            reader,
+            options.keep_going,
+            project_root,
+            options.color,
+        )
+        .map(u8::from);
     }
+    requests::execute(&mut writer, &mut reader, options)
 }
 
 struct StartedServer {

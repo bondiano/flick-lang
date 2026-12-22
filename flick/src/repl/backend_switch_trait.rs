@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use flick_core::ide::Help;
 use flick_core::repl::{
-    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, PromoteCommand, Promoted,
-    ReplCompletion, SearchLimit, SessionPhraseKind,
+    CheckedBuffer, DependencyQuery, DocSection, PrintOptions, ProjectRevision, PromoteCommand,
+    Promoted, ReplCompletion, SearchLimit, SearchOutcome, SessionPhraseKind,
 };
 #[cfg(feature = "vm")]
 use flick_vm::runtime::Runtime;
@@ -21,7 +22,7 @@ use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::debug_command::DebugCommand;
 use super::engine::{
     CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReloadMode, ReloadOutcome,
-    ReplEngine, StructuredDiag, WatchReloadHandle,
+    ReplEngine, SignatureHandle, StructuredDiag, WatchReloadHandle,
 };
 use super::view::{CodeViewKind, CodeViewOptions};
 use super::watches::{WatchOp, WatchReply};
@@ -75,6 +76,18 @@ impl ReplEngine for SwitchingReplEngine {
         self.active_mut().list_scope(query)
     }
 
+    fn search_outcome(
+        &mut self,
+        query: &str,
+        limit: SearchLimit,
+    ) -> Result<SearchOutcome, EngineResponse> {
+        self.active_mut().search_outcome(query, limit)
+    }
+
+    fn doc_sections(&mut self, name: &str) -> Option<Vec<DocSection>> {
+        self.active_mut().doc_sections(name)
+    }
+
     fn doc_of(&mut self, name: &str) -> EngineResponse {
         self.active_mut().doc_of(name)
     }
@@ -113,6 +126,10 @@ impl ReplEngine for SwitchingReplEngine {
     fn set_max_value_bytes(&mut self, max_bytes: usize) {
         self.max_value_bytes = max_bytes;
         self.active_mut().set_max_value_bytes(max_bytes);
+    }
+
+    fn timed_out(&self) -> bool {
+        self.active_ref().timed_out()
     }
 
     fn set_timeout(&mut self, timeout: Option<Duration>) {
@@ -260,6 +277,14 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn complete(&self, input: &str, at: u32, dotted: bool) -> Vec<ReplCompletion> {
         self.active_ref().complete(input, at, dotted)
+    }
+
+    fn signature_handle(&self) -> Option<SignatureHandle> {
+        let slot = Arc::clone(&self.signature_slot);
+        Some(Arc::new(move |input, at| {
+            let handle = slot.lock().ok()?.clone()?;
+            handle(input, at)
+        }))
     }
 
     fn completion_handle(&self) -> Option<CompletionHandle> {
@@ -441,8 +466,8 @@ impl ReplEngine for SwitchingReplEngine {
         self.active_ref().lost_binding_names()
     }
 
-    fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {
-        self.active_ref().complete_pending(input, at)
+    fn signature_help_pending(&self, input: &str, at: u32) -> Option<Help> {
+        self.active_ref().signature_help_pending(input, at)
     }
 
     fn hover_pending(&self, input: &str, at: u32) -> Option<(String, (u32, u32))> {

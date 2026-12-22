@@ -99,3 +99,44 @@ fn no_color_mode_emits_zero_ansi_escapes() {
     assert!(!styled.render_simple().contains('\x1b'));
     assert_eq!(styled.raw_string(), "let x = 1 + 2");
 }
+
+#[test]
+fn bracket_highlight_moves_without_changing_the_buffer() {
+    let hl = make_highlighter();
+    let text = "(1 + [2])";
+    let at_open = hl.highlight(text, 0);
+    let at_inner = hl.highlight(text, 5);
+    assert_eq!(at_open.raw_string(), text);
+    assert_eq!(at_inner.raw_string(), text);
+    assert_ne!(at_open.render_simple(), at_inner.render_simple());
+    assert_eq!(
+        at_open.render_simple(),
+        hl.highlight(text, text.len()).render_simple()
+    );
+}
+
+#[test]
+fn recalled_multiline_error_underlines_only_the_original_bytes() {
+    let source = "  let f x =\n    \"Ж\" ++ 1\n";
+    let at = source.trim().find('1').expect("failing literal");
+    let hl = make_highlighter();
+    hl.failure
+        .lock()
+        .expect("failure slot")
+        .replace(super::FailedInput::new(source, at..at + 1));
+    let painted = hl.highlight(source, 0);
+    assert_eq!(painted.raw_string(), source);
+    assert!(
+        painted
+            .buffer
+            .iter()
+            .any(|(s, text)| s.is_underline && text == "1")
+    );
+    let fixed = source.replace('1', "\"!\"");
+    assert!(
+        hl.highlight(&fixed, 0)
+            .buffer
+            .iter()
+            .all(|(s, _)| !s.is_underline)
+    );
+}

@@ -734,6 +734,23 @@ fn repl_connect_eval_and_stream_support_colon_commands() {
         ":tui hit Flick parser:\n{tui_stderr}"
     );
 
+    for prefix in ["1 + \"bad\"\n", "let broken =\n  1 + \"bad\"\n\n"] {
+        let input = format!("{prefix}answer + 24\n");
+        for keep_going in [false, true] {
+            let mut args = vec!["--connect", sock_arg.as_str()];
+            if keep_going {
+                args.push("--keep-going");
+            }
+            let result = super::run_repl_piped_args(&args, &input);
+            assert_eq!(result.status.code(), Some(1), "{input} {result:?}");
+            assert_eq!(
+                super::stdout(&result).contains("123 : Int"),
+                keep_going,
+                "{result:?}"
+            );
+        }
+    }
+
     // Interactive stream also supports :ls, :help, bare :backend, :jobs.
     let mut stream = Command::new(env!("CARGO_BIN_EXE_flick"))
         .args(["repl", "--connect", &sock_arg])
