@@ -399,15 +399,15 @@ fn deep<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
         .expect("the stage ends")
 }
 
-/// `stage` on a function of 4000 lines against one of 1000, each less what
+/// `stage` on a function of `lines` lines against one of a quarter, each less what
 /// the stage takes on a program of one line: the built-in modules every
-/// build emits. That base is several times what 1000 lines add, so the
+/// build emits. That base is several times what a short function adds, so the
 /// sizes are large and the rounds many enough that its jitter of a
 /// millisecond leaves the ratio alone.
-fn assert_stage_linear(name: &'static str, stage: Stage) {
+fn assert_stage_linear(name: &'static str, lines: usize, stage: Stage) {
     let _alone = alone();
     let [base, small, full] = deep(move || {
-        let [base, small, full] = [2, 1000, 4000].map(|lines| compiled(&long_program(lines)));
+        let [base, small, full] = [2, lines / 4, lines].map(|lines| compiled(&long_program(lines)));
         let run = |(sources, compilation): &(SourceMap, Compilation)| stage(compilation, sources);
         fastest_of(
             9,
@@ -434,12 +434,12 @@ fn function_of_2000_lines_checks_and_lowers_in_linear_time() {
 
 #[test]
 fn function_of_4000_lines_optimizes_in_linear_time() {
-    assert_stage_linear("optimizer", optimizing);
+    assert_stage_linear("optimizer", 4000, optimizing);
 }
 
 #[test]
 fn function_of_4000_lines_emits_javascript_in_linear_time() {
-    assert_stage_linear("JavaScript", emitting_js);
+    assert_stage_linear("JavaScript", 4000, emitting_js);
 }
 
 /// TypeScript adds to a module the types of its exports, so a build in it
@@ -464,8 +464,9 @@ fn a_small_program_emits_typescript_near_the_time_of_its_javascript() {
 
 #[cfg(feature = "native-project")]
 #[test]
-fn function_of_4000_lines_emits_go_in_linear_time() {
-    assert_stage_linear("Go", emitting_go);
+fn function_of_16000_lines_emits_go_in_linear_time() {
+    // 1000 lines add less than the base varies by
+    assert_stage_linear("Go", 16_000, emitting_go);
 }
 
 /// The error codes of checking `text` on a thread with the stack a test

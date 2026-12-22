@@ -269,6 +269,10 @@ impl<'b> Env<'b> {
     }
 
     pub fn set_value(&mut self, entity: Entity, scheme: Type) {
+        // the fields of a constructor are part of its type's declaration
+        if entity.namespace == Namespace::Constructor {
+            self.generation = self.generation.wrapping_add(1);
+        }
         self.values.insert(entity, scheme);
     }
 
