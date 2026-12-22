@@ -3,6 +3,11 @@
 //! waiting for a GPU.
 mod binding_values;
 mod bindings;
+#[cfg(test)]
+mod command_tests;
+mod command_validate;
+mod command_values;
+mod commands;
 mod native;
 #[cfg(test)]
 mod pipeline_host_tests;
@@ -533,6 +538,9 @@ pub(super) fn run(
         H::GraphicsReadbackCancel => return readback::cancel_readback(heap, devices, &args[0]),
         _ => {
             if let Some(res) = pipelines::try_run_destroy(heap, devices, op, &args[0]) {
+                return res;
+            }
+            if let Some(res) = commands::try_run(heap, devices, op, args) {
                 return res;
             }
         }

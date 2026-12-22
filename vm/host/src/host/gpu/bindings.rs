@@ -371,6 +371,16 @@ pub(super) fn create_bind_group(
         Ok(bg) => bg,
         Err(error) => return render_failure(heap, error),
     };
+    let mut referenced_buffers = Vec::new();
+    let mut referenced_views = Vec::new();
+    let mut referenced_samplers = Vec::new();
+    for entry in &spec.entries {
+        match entry.resource {
+            BindingResourceSpec::Buffer { buffer_id, .. } => referenced_buffers.push(buffer_id),
+            BindingResourceSpec::TextureView(view_id) => referenced_views.push(view_id),
+            BindingResourceSpec::Sampler(sampler_id) => referenced_samplers.push(sampler_id),
+        }
+    }
     let retained_resources = resolved
         .into_iter()
         .map(|item| match item {
@@ -386,6 +396,9 @@ pub(super) fn create_bind_group(
                 bind_group,
                 retained_layout,
                 retained_resources,
+                referenced_buffers,
+                referenced_views,
+                referenced_samplers,
             },
         );
     }
