@@ -36,6 +36,7 @@ jobs:
     outputs:
       run_vm_fast: ${{ steps.scope.outputs.run_vm_fast }}
       run_vm_graphics_linux: ${{ steps.scope.outputs.run_vm_graphics_linux }}
+      run_vm_release_archives: ${{ steps.scope.outputs.run_vm_release_archives }}
       run_vm_wasm: ${{ steps.scope.outputs.run_vm_wasm }}
       run_vm_cross_platform: ${{ steps.scope.outputs.run_vm_cross_platform }}
       run_vm_heavy: ${{ steps.scope.outputs.run_vm_heavy }}
@@ -133,6 +134,32 @@ jobs:
         run: cargo test --locked -p flick-vm --no-default-features --features dist-client --lib --test sandbox --test graphics
       - name: Build standalone client
         run: cargo build --locked -p flick-vm --no-default-features --features dist-client --bin flick-vm
+
+  vm-release-archives:
+    needs: changes
+    if: needs.changes.outputs.run_vm_release_archives == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: vm-graphics
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      - name: Install software Vulkan adapter
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+          echo "FLICK_TEST_GPU=1" >> "$GITHUB_ENV"
+          echo "XDG_RUNTIME_DIR=$(mktemp -d)" >> "$GITHUB_ENV"
+      - name: Stage and verify server, client, and dev VM release archives
+        run: just vm-release-verify dev --require-gpu
 
   # wasm32 VM build, dependency gate, gzipped size budget, and Node corpus + cooperative stepping harness.
   # Runs when vm/wasm or wasm tools change, or in full/cron mode.

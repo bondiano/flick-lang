@@ -22,7 +22,18 @@ const FORBIDDEN_WASM_DEPS: &[&str] = &[
     "flick-vm-host",
 ];
 
-const NATIVE_GRAPHICS: &[&str] = &["wgpu", "wgpu-core", "wgpu-hal", "winit", "sdl2", "glutin"];
+const NATIVE_GRAPHICS: &[&str] = &[
+    "wgpu",
+    "wgpu-core",
+    "wgpu-hal",
+    "winit",
+    "naga",
+    "ash",
+    "wayland-client",
+    "x11rb",
+    "sdl2",
+    "glutin",
+];
 
 fn collect_runtime_deps(package: &str, extra_args: &[&str]) -> BTreeSet<String> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());

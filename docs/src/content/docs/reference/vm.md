@@ -83,6 +83,26 @@ flick run --target vm --runtime client
 FLICK_VM_BIN="$PWD/target/debug/flick-vm" flick build --target vm --runtime client --exe
 ```
 
+### Release archives and installation
+
+Each compiler release publishes separate standalone VM archives for every desktop and server target triple (`x86_64` and `aarch64` on Linux, macOS, and Windows; `.tar.gz` on Unix, `.zip` on Windows), each with a companion `.sha256` checksum, `manifest.json`, and (on native host builds) `runtime-info.json`:
+
+| Archive | Distribution | Contents and purpose |
+| - | - | - |
+| `flick-<target>.{tar.gz,zip}` | `dev` + CLI | `flick`, legacy sibling `flick-vm` (`dev`), `runtimes/dev/flick-vm[.exe]`, and `seed/` packages. |
+| `flick-vm-server-<target>.{tar.gz,zip}` | `server` | Headless `flick-vm` (`dist-server`: HTTP listener + native host + FFI + native regions; zero `wgpu`/`winit`/window-system crates). |
+| `flick-vm-client-<target>.{tar.gz,zip}` | `client` | Desktop `flick-vm` (`dist-client`: `wgpu` + `winit` graphics/windows/input + native host + FFI + native regions; no HTTP listener). |
+| `flick-vm-dev-<target>.{tar.gz,zip}` | `dev` | Full development `flick-vm` (`dist-dev`: both server and client services). |
+| `flick-vm-<target>.{tar.gz,zip}` | `dev` (legacy alias) | Byte-identical alias of `flick-vm-dev-<target>` for existing installers and scripts. |
+
+Install multiple runtimes side by side under `<install-dir>/runtimes/<name>/flick-vm[.exe]` so `flick build --target vm --runtime server|client|dev --exe` finds the matching distribution automatically without setting `FLICK_VM_BIN`:
+
+- **GitHub Action (`bondiano/flick-lang`):** pass `vm-runtimes: server,client` (the CLI archive already bundles `runtimes/dev/`).
+- **Shell installer (`install.sh`):** set `FLICK_VM_RUNTIMES=server,client` alongside the normal install, or set `FLICK_VM_ONLY=server` (or `client`/`dev`) to install only a standalone VM distribution.
+- **Local staging and verification:** run `just vm-release-verify` (uses `tools/release/vm-archives.mjs` and `tools/release/vm-archives-verify.mjs`) to stage all archives locally, unpack into a fresh directory, verify checksums, service admission/refusals, relocated Quickbins, normal dependency trees, and the `wasm32` audit without publishing. Verification reports keep **recording host** (`SimGpu`), **software adapter** (`FLICK_TEST_GPU=1` Lavapipe/WARP offscreen rendering), and **real presentation** (interactive desktop display) strictly separate.
+
+Target restrictions: `mobile` (`dist-mobile`) is distributed as the `flick-vm-c` static library rather than a standalone executable archive; browser `wasm32` uses `flick-vm-wasm`; SQLite remains an opt-in source build (`--features sqlite`).
+
 ### Embedding on iOS and Android
 
 [Starloom](https://github.com/bondiano/flick-lang/tree/main/examples/vm-mobile) is a game written entirely in Flick. You can connect the stars in one continuous stroke or tap them individually. One module exports `viewport`, `init`, `update` and `view`. The VM keeps the model and calls `view` to get a list of `Vm.Canvas` drawing commands. The iOS and Android views draw the cached frame with platform APIs.
