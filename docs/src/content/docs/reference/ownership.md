@@ -894,6 +894,51 @@ separately.
   - Oracle, failing controls, seeded replay, and litmus matrix: `cargo test -p flick-model --test atomic_oracle`
   - Live trace capture & oracle replay across `flick/js`, `flick/go`, and `flick/vm`: `cargo test -p flick --profile e2e --test atomic_oracle_replay -- --include-ignored`
 
+## Arrays shared on one owner (`MutableArray`)
+
+`MutableArray a` is a fixed-length array that outlives a `mut` block. Every
+binding of one array sees each write to it; two `make` or `from_list` calls
+give independent arrays, and `from_list` and `to_list` copy, so a list never
+changes. `get` and `set` have the bounds of `Local.Array`: an index outside
+`0 .. length - 1` fails with `Local.Array.IndexError` and changes nothing, and
+a negative size makes an empty array.
+
+```flick
+module App.Visits exposing (..)
+
+import Local.Array exposing (IndexError)
+import MutableArray exposing (MutableArray)
+
+/// One counter for each page, which every holder of the array sees.
+visit : MutableArray Int -> Int ->{State; IndexError} Int
+let visit pages page =
+  let count = MutableArray.get pages page + 1
+  MutableArray.set pages page count
+  count
+
+twice : Unit ->{State; IndexError} List Int
+let twice () =
+  let pages = MutableArray.make 3 0
+  let alias = pages
+  let _ = visit pages 1
+  let _ = visit alias 1
+  MutableArray.to_list pages
+```
+
+The array stays with the code that made it. It is not `Send`, so a fiber
+cannot capture one (`FLICK-T120`), and an `Owned` record cannot hold one
+(`FLICK-T117`). To move storage to another owner, fill an `OwnedArray` instead
+and hand it off; `OwnedArray.from_list (MutableArray.to_list a)` copies the
+elements of an existing array. Choose by where the state lives:
+
+| Array | Lives in | Aliases | Crosses to another owner |
+| - | - | - | - |
+| `Local.Array` | one `mut` block | yes, in the block | no |
+| `MutableArray` | the owner that made it | yes | no |
+| `OwnedArray` | the binding that holds it | no | yes, by a move |
+
+The VM, JavaScript and Go run it. Direct Wasm refuses it with `FLICK-P012`.
+
 ## Disjoint owned arrays (`OwnedArray`)
 
 `OwnedArray a` (`affine type OwnedArray a`, `@capability Send when Send a`)

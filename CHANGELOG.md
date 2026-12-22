@@ -20,6 +20,9 @@ break programs.
   `task` field without `^{}` and an opaque handle whose module publishes no
   `Send`, such as `ScopedRef` (`FLICK-T117`). Write `(A -> B)^{}` for code
   an owner keeps.
+- **`MutableArray`.** A fixed-length array that outlives a `mut` block, with
+  the bounds of `Local.Array`. Its bindings share each write, and it cannot
+  cross to another fiber.
 - **Standard library.** `EqHash.with`, the `Schema` builders `unsafe_case`,
   `suspend`, `recursive`, `unsafe_literals` and `unsafe_refined`, and the
   `Route` builders `path`, `words` and `nested` take their functions under

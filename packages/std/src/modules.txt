@@ -201,6 +201,7 @@ Effect.Errors
 Effect.Concurrency
 Effect.Observe
 Effect
+MutableArray
 OwnedArray.Ranges
 OwnedArray.Core
 OwnedArray
