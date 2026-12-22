@@ -4,6 +4,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use super::{APP, MAIN, flick_in, project};
+use crate::common::seal;
 
 #[test]
 fn absent_and_empty_plugin_inputs_have_different_build_keys() {
@@ -443,8 +444,12 @@ let main () = Platform.stdout_line (show (answer 42))
         })
         .expect("cached JS descriptor");
     let original = fs::read(&path).expect("original descriptor");
+    let sha256 = path.file_stem().expect("a digest").to_string_lossy();
     let save = |d: &Descriptor| {
-        ciborium::into_writer(d, File::create(&path).expect("descriptor")).expect("encode");
+        let mut bytes = Vec::new();
+        ciborium::into_writer(d, &mut bytes).expect("encode");
+        let record = seal("backend-descriptor-cbor-v1", &sha256, bytes);
+        fs::write(&path, record).expect("descriptor");
     };
     // A changed memory policy is a new target even when it still accepts this program.
     for version in ["0.1.0", "0.2.0"] {
@@ -472,6 +477,6 @@ let main () = Platform.stdout_line (show (answer 42))
         );
         assert!(!restored(&rejected) && !module.exists(), "{rejected}");
     }
-    fs::write(path, original).expect("restore descriptor");
+    fs::write(&path, original).expect("restore descriptor");
     assert!(restored(&build("debug", true)));
 }

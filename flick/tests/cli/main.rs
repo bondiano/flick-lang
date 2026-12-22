@@ -29,6 +29,8 @@ pub mod cli_toolchain;
 pub mod computed_types;
 pub mod content_mapper;
 pub mod control_handlers;
+#[cfg(feature = "wasm-backends")]
+pub mod damaged_caches;
 pub mod diff_command;
 pub mod doc_run_examples;
 pub mod dts_command;

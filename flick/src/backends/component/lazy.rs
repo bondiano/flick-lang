@@ -4,7 +4,7 @@
 //! the component's digest and the exact input of each call, so it never
 //! reads `component.wasm`: a component answers the same input the same way.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
@@ -22,7 +22,14 @@ use flick_core::project::store;
 use sha2::{Digest, Sha256};
 
 use super::super::{foreign, options, runtimes};
-use crate::{component, saved, timings};
+use crate::cache::verified;
+use crate::{component, timings};
+
+/// The kind of a kept answer, which a checksum binds to its component and input.
+const ANSWER_RECORD: &str = "backend-packages-cbor-v1";
+
+/// The size past which a file is no answer of a component.
+const ANSWER_LIMIT: usize = 256 << 20;
 
 /// Where the bytes of a component are, until a call needs them.
 pub(crate) enum Source {
@@ -154,22 +161,16 @@ fn bounded(path: &PathBuf) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Where the answer of the component of digest `sha256` to the `packages`
-/// call of exactly this input is kept.
-fn answer_path(
+/// The answer of the component of digest `sha256` to the `packages` call of
+/// exactly this input, as its place among the kept files of backends.
+fn answer_action(
     sha256: &str,
     files: &[ProjectFile],
     dependencies: &[Dependency],
     options: &[OptionValue],
-) -> Option<PathBuf> {
+) -> Option<String> {
     let key = answer_key(files, dependencies, options)?;
-    Some(
-        store::store_dir()?
-            .join("backends")
-            .join(sha256)
-            .join("packages")
-            .join(key),
-    )
+    Some(format!("{sha256}/packages/{key}"))
 }
 
 /// The SHA-256 of a `packages` input, every part framed by its length: the
@@ -286,9 +287,10 @@ impl Backend for Lazy {
         dependencies: &[Dependency],
         options: &[OptionValue],
     ) -> Packages {
-        let path = answer_path(&self.pin.sha256, files, dependencies, options);
-        let kept = (path.as_ref())
-            .and_then(|path| fs::read(path).ok())
+        let entry = answer_action(&self.pin.sha256, files, dependencies, options)
+            .and_then(|action| Some((store::store_dir()?.join("backends").join(&action), action)));
+        let kept = (entry.as_ref())
+            .and_then(|(path, action)| verified::read(path, ANSWER_RECORD, action, ANSWER_LIMIT))
             .and_then(|bytes| ciborium::from_reader::<Packages, _>(bytes.as_slice()).ok());
         if let Some(answer) = kept {
             return answer;
@@ -312,11 +314,11 @@ impl Backend for Lazy {
             }
         };
         let mut bytes = Vec::new();
-        if let Some(path) = path
+        if let Some((path, action)) = entry
             && ciborium::into_writer(&answer, &mut bytes).is_ok()
         {
             // a store that cannot be written only costs the next build a call
-            let _ = saved::write(&path, &bytes);
+            let _ = verified::write(&path, ANSWER_RECORD, &action, bytes);
         }
         answer
     }
