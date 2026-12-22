@@ -3,6 +3,7 @@
 #[allow(dead_code, reason = "not every test file uses it")]
 pub mod postgres;
 
+use std::env::consts::EXE_SUFFIX;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 use std::{fs, path};
@@ -70,7 +71,7 @@ pub fn assert_go_race_stdout(root: &path::Path, expected: &str) {
     let build = flick_in(root, &["build", "--target", "go", "--offline"]);
     assert!(build.status.success(), "Go emission failed: {build:?}");
     let dir = root.join("dist/go/main");
-    let exe = root.join(format!("race-test{}", std::env::consts::EXE_SUFFIX));
+    let exe = root.join(format!("race-test{EXE_SUFFIX}"));
     let compile = Command::new("go")
         .args(["build", "-race", "-o"])
         .arg(&exe)
