@@ -1,7 +1,9 @@
 //! Inlining across modules: the small functions of std and core, and the
 //! queries of the plugin of std, whose text their methods build.
 
+use super::eval_primitives_tests::emit_js_with_reviewed_primitives;
 use super::tests::release;
+use flick_backend_support::opt::eval::EvalConfig;
 
 #[test]
 fn a_small_function_of_another_module_is_inlined() {
@@ -88,4 +90,19 @@ fn an_arm_gives_no_second_name_to_what_is_taken_apart() {
     assert!(js.contains("if ((n % 15 | 0) === 0) {"), "{js}");
     assert!(js.contains("if ((n % 3 | 0) === 0) {"), "{js}");
     assert!(!js.contains("n$") && !js.contains("  const "), "{js}");
+}
+
+/// A callback of a library function runs where it is called: no closure is
+/// made for it, and none goes through the runtime.
+#[test]
+fn a_callback_lands_inside_the_loop_or_branch_that_calls_it() {
+    let folded = "sum : List (Option Int) -> Int\nlet sum xs = Option.reduce_compact 0 (+) xs\n";
+    let matched = "pick : Option Int -> Int\n\
+        let pick x = Option.match_ { onNone = fun () -> 1; onSome = (_ % 3) } x\n";
+    for (body, callee) in [(folded, "reduce_compact"), (matched, "match_")] {
+        let text = format!("module App exposing (..)\n\nimport Option\n\n{body}");
+        let js = emit_js_with_reviewed_primitives(&text, &EvalConfig::default()).0;
+        assert!(!js.contains(callee), "{js}");
+        assert!(!js.contains("runIn"), "{js}");
+    }
 }
