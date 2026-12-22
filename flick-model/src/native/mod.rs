@@ -180,12 +180,24 @@ natives! {
     RT, "map2Eff", 3 => effects::map2_eff;
     RT, "fromResult", 1 => effects::from_result;
     RT, "refModify", 2 => effects::ref_modify;
+    // In the sequential machine each of these operations is a single
+    // store step. Keep their public SynchronizedRef signatures and use
+    // the same locations as Ref, reversing the arguments of set.
+    "flick:SynchronizedRef", "make", 1 => |args, _| {
+        Ok(Term::app(Term::konst(Const::RefMake), args[0].clone()))
+    };
+    "flick:SynchronizedRef", "get", 1 => |args, _| {
+        Ok(Term::app(Term::konst(Const::RefGet), args[0].clone()))
+    };
+    "flick:SynchronizedRef", "set", 2 => |args, _| {
+        Ok(Term::apps(Term::konst(Const::RefSet), [args[1].clone(), args[0].clone()]))
+    };
     RT, "atomicFieldLoad", 3 => atomic::field_load;
     RT, "atomicFieldStore", 4 => atomic::field_store;
     RT, "atomicFieldSwap", 4 => atomic::field_swap;
-    RT, "atomicFieldFetchAdd", 5 => atomic::field_fetch_binop;
-    RT, "atomicFieldFetchSub", 5 => atomic::field_fetch_binop;
-    RT, "atomicFieldCompareExchange", 6 => atomic::field_compare_exchange;
+    RT, "atomicFieldFetchAdd", 4 => atomic::field_fetch_binop;
+    RT, "atomicFieldFetchSub", 4 => atomic::field_fetch_binop;
+    RT, "atomicFieldCompareExchange", 4 => atomic::field_compare_exchange;
     RT, "atomicRefMake", 1 => atomic_ref::make;
     RT, "atomicRefLoad", 1 => atomic_ref::load;
     RT, "atomicRefValue", 1 => atomic_ref::value;

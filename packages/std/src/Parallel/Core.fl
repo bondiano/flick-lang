@@ -28,9 +28,9 @@ let workers n chunk_size = OwnedArray.workers_config n chunk_size
 default_config : OwnedArray.ChunkConfig
 let default_config = OwnedArray.workers_config 4 64
 
-tabulate_range : (Int -> a)^{} -> Int -> Int -> Int -> List a -> List a
-let rec tabulate_range f off len i acc =
-  if i >= len then List.reverse acc else tabulate_range f off len (i + 1) ([f (off + i)] ++ acc)
+tabulate_range : (Int -> a)^{} -> Int -> Int -> List a -> List a
+let rec tabulate_range f i stop acc =
+  if i >= stop then List.reverse acc else tabulate_range f (i + 1) stop ([f i] ++ acc)
 
 map_slice : DeepImmutable a => (a -> b)^{} -> OwnedArray.Slice s a -> Int -> List b ->{State} List b
 let rec map_slice f s i acc =
@@ -73,7 +73,7 @@ let tabulate config n f =
       OwnedArray.parallel_chunks config arr (fun (_, s) ->
         let off = OwnedArray.slice_offset s
         let len = OwnedArray.slice_length s
-        tabulate_range f off len 0 []
+        tabulate_range f off (off + len) []
       )
     ignore back
     List.concat chunks

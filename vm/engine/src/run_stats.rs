@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::native::ExecutionCounters;
+#[cfg(not(target_arch = "wasm32"))]
+use flick_vm_core::GpuRunStats;
 use flick_vm_core::Stats as HeapStats;
 
 use super::profile::EngineMetrics;
@@ -20,12 +22,22 @@ pub struct RunStats {
     pub dups: u64,
     pub drops: u64,
     pub reuses: u64,
+    /// High-water mark of live counted VM heap objects during execution.
+    #[serde(default)]
+    pub peak_live_objects: u64,
+    /// High-water mark of tracked VM heap bytes during execution.
+    #[serde(default)]
+    pub peak_live_bytes: u64,
     pub frames: u64,
     pub native_calls: u64,
     pub region_calls: u64,
     pub loop_bailouts: u64,
     pub region_bailouts: u64,
     pub guard_fallbacks: u64,
+    /// Native GPU counters and adapter metadata when the program executed GPU operations.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<GpuRunStats>,
 }
 
 impl RunStats {
@@ -48,12 +60,16 @@ impl RunStats {
             dups: 0,
             drops: 0,
             reuses: 0,
+            peak_live_objects: 0,
+            peak_live_bytes: 0,
             frames: vm.frames,
             native_calls: counters.native_calls,
             region_calls: counters.region_calls,
             loop_bailouts: counters.loop_bailouts,
             region_bailouts: counters.region_bailouts,
             guard_fallbacks: vm.guard_fallbacks,
+            #[cfg(not(target_arch = "wasm32"))]
+            gpu: None,
         };
         stats.refresh_heap(heap);
         stats
@@ -80,6 +96,18 @@ impl RunStats {
         self.dups = usize_to_u64(heap.dups);
         self.drops = usize_to_u64(heap.drops);
         self.reuses = usize_to_u64(heap.reuses);
+        self.peak_live_objects = usize_to_u64(heap.peak_live_objects);
+    }
+
+    /// Updates the tracked VM heap peak-byte high-water mark.
+    pub fn refresh_peak_bytes(&mut self, peak_live_bytes: usize) {
+        self.peak_live_bytes = self.peak_live_bytes.max(usize_to_u64(peak_live_bytes));
+    }
+
+    /// Attaches native GPU execution counters collected during the run.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_gpu(&mut self, gpu: Option<GpuRunStats>) {
+        self.gpu = gpu;
     }
 }
 

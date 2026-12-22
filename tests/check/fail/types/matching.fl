@@ -89,8 +89,8 @@ let warned o =
     | 2 -> 1
 
 //~ FLICK-T009 @7:3-7:14 `match` does not cover every value: `None` is not matched
-//~ FLICK-T009 @12:3-12:14 `match` does not cover every value: `Rect _ _` is not
-//~ FLICK-T009 @18:3-18:14 `match` does not cover every value: `Some None` is not
+//~ FLICK-T009 @12:3-12:14 `match` does not cover every value: `Rect _ _` and `Empty` are not matched
+//~ FLICK-T009 @18:3-18:14 `match` does not cover every value: `Some None` and `Some (Some false)` are not matched
 //~ FLICK-T009 @24:3-24:10 `match` does not cover every value: `_` is not matched
 //~ FLICK-T009 @30:3-30:14 `match` does not cover every value: `[_, _]` is not matched
 //~ FLICK-T010 @38:5-38:9 this arm is never reached: the arms above match every value

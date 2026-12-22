@@ -6,53 +6,90 @@ use super::Diagnostic;
 use super::Edit;
 use crate::source::Span;
 
-/// The candidate within a third of `name`'s length in edits (at least one; a
-/// swap of neighbours is one edit), the closest first and ties in name order,
-/// so the answer does not depend on hash map order.
+/// Maximum number of distinct spelling or qualification alternatives to offer.
+pub const MAX_SUGGESTIONS: usize = 3;
+
+/// The alphabetically first nearest candidate for callers that need one name.
 pub fn closest<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    closest_in(name, &mut candidates.into_iter())
+    closest_all(name, candidates).next()
+}
+
+/// The nearest distinct names within a third of `name`'s length in edits
+/// (at least one, a swap of neighbours is one edit). Ties are alphabetical.
+pub fn closest_all<'a>(
+    name: &str,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> impl Iterator<Item = &'a str> {
+    closest_in(name, &mut candidates.into_iter()).into_iter()
 }
 
 // Candidate sources have different iterator types. Share the distance search
 // rather than specialize its loop for every environment and namespace.
 #[inline(never)]
-fn closest_in<'a>(name: &str, candidates: &mut dyn Iterator<Item = &'a str>) -> Option<&'a str> {
-    let limit = (name.chars().count() / 3).max(1);
-    candidates
-        .filter(|c| *c != name)
-        .map(|c| (osa_distance(name, c), c))
-        .filter(|(d, _)| *d <= limit)
-        .min()
-        .map(|(_, c)| c)
+fn closest_in<'a>(name: &str, candidates: &mut dyn Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut best = (name.chars().count() / 3).max(1);
+    let mut names = Vec::new();
+    for candidate in candidates.filter(|c| *c != name) {
+        let distance = osa_distance(name, candidate);
+        if distance > best {
+            continue;
+        }
+        if distance < best {
+            best = distance;
+            names.clear();
+        }
+        if let Err(index) = names.binary_search(&candidate)
+            && index < MAX_SUGGESTIONS
+        {
+            names.insert(index, candidate);
+            names.truncate(MAX_SUGGESTIONS);
+        }
+    }
+    names
 }
 
 impl Diagnostic {
-    /// Offer `replacement` for `span` as a "did you mean" fix.
+    /// Each replacement is a separate manual choice, never a combined edit.
     #[must_use]
-    pub fn did_you_mean(self, span: Span, replacement: impl FnOnce() -> Option<String>) -> Self {
-        self.with_replacement(span, replacement())
+    pub fn did_you_mean<I: IntoIterator<Item = String>>(
+        self,
+        span: Span,
+        replacements: impl FnOnce() -> I,
+    ) -> Self {
+        replacements()
+            .into_iter()
+            .fold(self, |d, r| d.with_replacement(span, r))
     }
 
     #[inline(never)]
-    fn with_replacement(self, span: Span, replacement: Option<String>) -> Self {
-        match replacement {
-            Some(r) => self.with_fix(|| {
-                (
-                    format!("did you mean `{r}`?"),
-                    vec![Edit {
-                        span,
-                        replacement: r,
-                    }],
-                )
-            }),
-            None => self,
-        }
+    fn with_replacement(self, span: Span, replacement: String) -> Self {
+        self.with_fix(|| {
+            (
+                format!("did you mean `{replacement}`?"),
+                vec![Edit { span, replacement }],
+            )
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::closest;
+    use super::{closest, closest_all};
+
+    #[test]
+    fn closest_ties_are_distinct_bounded_and_independent_of_iteration_order() {
+        let candidates = [
+            "abcxyz", "abcdex", "abcdeq", "abcdea", "abcdea", "abcdeb", "abcdyz",
+        ];
+        for names in [candidates, {
+            let mut reversed = candidates;
+            reversed.reverse();
+            reversed
+        }] {
+            let found: Vec<_> = closest_all("abcdef", names).collect();
+            assert_eq!(found, ["abcdea", "abcdeb", "abcdeq"]);
+        }
+    }
 
     #[test]
     fn replacement_factory_runs_only_for_enabled_fixes() {

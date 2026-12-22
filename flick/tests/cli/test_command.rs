@@ -310,7 +310,7 @@ import Clock
 import Schedule
 import Test
 import Result
-import Ref
+import SynchronizedRef
 
 type error Again = Again
 
@@ -349,39 +349,39 @@ let tests =
       "sleepers wake in order, each run before the clock moves on"
       (task {
         scope s {
-          let order = Ref.make []
+          let order = SynchronizedRef.make []
           let _ = Fiber.spawn s (fun _ -> ()) (task {
             Effect.sleep two_hours
-            Ref.update order (++ ["two"])
+            SynchronizedRef.update (++ ["two"]) order
           })
           let _ = Fiber.spawn s (fun _ -> ()) (task {
             Effect.sleep hour
-            Ref.update order (++ ["one"])
+            SynchronizedRef.update (++ ["one"]) order
           })
           Test.adjust hour
-          Test.check (Test.equal ["one"] (Ref.get order))
+          Test.check (Test.equal ["one"] (SynchronizedRef.get order))
           Test.adjust hour
-          Test.check (Test.equal ["one", "two"] (Ref.get order))
+          Test.check (Test.equal ["one", "two"] (SynchronizedRef.get order))
         }
       }),
     Test.clock_test
       "a retry waits for its schedule's delays"
       (task {
         scope s {
-          let calls = Ref.make 0
+          let calls = SynchronizedRef.make 0
           let retried = Fiber.spawn s (fun _ -> ()) (task {
             try
               Effect.retry
                 (Schedule.spaced hour)
                 (task {
-                  Ref.set calls (Ref.get calls + 1)
-                  if Ref.get calls < 3 then from_result (Err Again) else "done"
+                  let n = SynchronizedRef.update_and_get (+ 1) calls
+                  if n < 3 then from_result (Err Again) else "done"
                 })
             with
             | Again -> "gave up"
           })
           Test.adjust hour
-          Test.check (Test.equal 2 (Ref.get calls))
+          Test.check (Test.equal 2 (SynchronizedRef.get calls))
           Test.adjust hour
           Test.check (Test.equal "done" (Fiber.join retried))
         }

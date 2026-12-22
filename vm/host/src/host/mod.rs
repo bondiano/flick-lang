@@ -292,6 +292,22 @@ impl NativeHostState for NativeHostTable {
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
+
+    fn enable_gpu_timestamps(&mut self) {
+        #[cfg(feature = "graphics")]
+        self.gpu.enable_timestamps();
+    }
+
+    fn gpu_stats(&self) -> Option<flick_vm_core::GpuRunStats> {
+        #[cfg(feature = "graphics")]
+        {
+            self.gpu.stats_snapshot()
+        }
+        #[cfg(not(feature = "graphics"))]
+        {
+            None
+        }
+    }
 }
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]

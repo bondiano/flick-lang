@@ -1,0 +1,332 @@
+/// Offscreen 10,000-sprite benchmark driver separating one-time initialization,
+/// warm-up frames, steady-state per-frame CPU pack / GPU upload+encode / GPU
+/// sync timings, and post-loop readback pixel verification.
+module App.Main exposing (main)
+
+import App
+import App.Sprites as Sprites
+import BigInt
+import Clock
+import Host
+import Int
+import List
+import Platform
+import String
+import Vm.Graphics as Graphics exposing (GraphicsError(..))
+
+type SyncPolicy = PerFrame | Pipelined
+  deriving Eq, Show
+
+type alias CliOptions = {
+  sprites : Int
+  warmup : Int
+  frames : Int
+  width : Int
+  height : Int
+  sync : SyncPolicy
+  verify : Bool
+}
+
+type alias FrameTiming = {
+  pack_ns : BigInt
+  encode_submit_ns : BigInt
+  gpu_sync_ns : BigInt
+}
+
+type RevTimings = RevNil | RevCons FrameTiming RevTimings
+
+default_options : CliOptions
+let default_options = {
+  sprites = 10000
+  warmup = 5
+  frames = 30
+  width = 512
+  height = 512
+  sync = PerFrame
+  verify = true
+}
+
+parse_int_flag : String -> String -> Int ->{; AppError} Int
+let parse_int_flag flag raw min_val =
+  match Int.parse raw with
+  | Some n ->
+    if n < min_val then
+      App.fail (flag ++ " must be >= " ++ Int.to_string min_val ++ ", got " ++ raw)
+    else
+      n
+  | None -> App.fail ("invalid integer for " ++ flag ++ ": " ++ raw)
+
+parse_sync_flag : String ->{; AppError} SyncPolicy
+let parse_sync_flag val =
+  match val with
+  | "per-frame" -> PerFrame
+  | "pipelined" -> Pipelined
+  | _ -> App.fail ("invalid --sync value (expected per-frame or pipelined): " ++ val)
+
+parse_bool_flag : String -> String ->{; AppError} Bool
+let parse_bool_flag flag val =
+  match val with
+  | "on" -> true
+  | "off" -> false
+  | _ -> App.fail ("invalid " ++ flag ++ " value (expected on or off): " ++ val)
+
+apply_flag : String -> String -> CliOptions ->{; AppError} CliOptions
+let apply_flag flag val opts =
+  match flag with
+  | "--sprites" -> { ...opts; sprites = parse_int_flag flag val 4 }
+  | "--warmup" -> { ...opts; warmup = parse_int_flag flag val 0 }
+  | "--frames" -> { ...opts; frames = parse_int_flag flag val 0 }
+  | "--width" -> { ...opts; width = parse_int_flag flag val 128 }
+  | "--height" -> { ...opts; height = parse_int_flag flag val 128 }
+  | "--sync" -> { ...opts; sync = parse_sync_flag val }
+  | "--verify" -> { ...opts; verify = parse_bool_flag flag val }
+  | _ -> App.fail ("unknown flag: " ++ flag)
+
+parse_args : List String -> Int -> CliOptions ->{; AppError} CliOptions
+let rec parse_args args idx opts =
+  match List.get idx args with
+  | None -> opts
+  | Some flag ->
+    match List.get (idx + 1) args with
+    | None -> App.fail ("missing value for flag " ++ flag)
+    | Some val -> parse_args args (idx + 2) (apply_flag flag val opts)
+
+sync_policy_name : SyncPolicy -> String
+let sync_policy_name policy =
+  match policy with
+  | PerFrame -> "per-frame-await-submission"
+  | Pipelined -> "pipelined-4-await-drain"
+
+json_escape_char : Int -> String
+let json_escape_char code =
+  if code == 34 then
+    "\\\""
+  else if code == 92 then
+    "\\\\"
+  else if code == 10 then
+    "\\n"
+  else if code == 13 then
+    "\\r"
+  else if code == 9 then
+    "\\t"
+  else
+    ""
+
+json_escape : String -> String
+let json_escape text =
+  let len = String.length text
+  let mut i = 0
+  let mut out = ""
+  while i < len do
+    match String.char_code_at i text with
+    | Some c ->
+      let esc = json_escape_char c
+      if esc == "" then out = out ++ String.slice i (i + 1) text else out = out ++ esc
+    | None -> ()
+    i = i + 1
+  "\"" ++ out ++ "\""
+
+json_string_list : List String -> String
+let json_string_list items =
+  let count = List.length items
+  let mut i = 0
+  let mut out = "["
+  while i < count do
+    if i > 0 then out = out ++ ","
+    match List.get i items with
+    | Some item -> out = out ++ json_escape item
+    | None -> ()
+    i = i + 1
+  out ++ "]"
+
+reverse_timings : RevTimings -> List FrameTiming -> List FrameTiming
+let rec reverse_timings rev acc =
+  match rev with
+  | RevNil -> acc
+  | RevCons head tail -> reverse_timings tail ([head] ++ acc)
+
+json_bigint_array : List FrameTiming -> (FrameTiming -> BigInt) -> String
+let json_bigint_array items pick =
+  let count = List.length items
+  let mut i = 0
+  let mut out = "["
+  while i < count do
+    if i > 0 then out = out ++ ","
+    match List.get i items with
+    | Some item -> out = out ++ BigInt.to_string (pick item)
+    | None -> ()
+    i = i + 1
+  out ++ "]"
+
+json_verify : Option Sprites.VerifySummary -> String
+let json_verify summary =
+  match summary with
+  | None -> "null"
+  | Some v ->
+    "{\"verified\":true,\"non_bg_samples\":"
+      ++ Int.to_string v.non_bg_samples
+      ++ ",\"total_samples\":"
+      ++ Int.to_string v.total_samples
+      ++ ",\"checksum\":"
+      ++ Int.to_string v.checksum
+      ++ ",\"bg\":"
+      ++ json_escape v.bg
+      ++ ",\"q0\":"
+      ++ json_escape v.q0
+      ++ ",\"q1\":"
+      ++ json_escape v.q1
+      ++ ",\"q2\":"
+      ++ json_escape v.q2
+      ++ ",\"q3\":"
+      ++ json_escape v.q3
+      ++ "}"
+
+run_warmup : Sprites.Scene c -> Int -> SyncPolicy ->{IO, Async; GraphicsError} Unit
+let run_warmup scene count sync =
+  let mut f = 0
+  while f < count do
+    let sub = Sprites.render_steady_frame scene f
+    match sync with
+    | PerFrame -> Graphics.await_submission sub
+    | Pipelined -> if f % 4 == 3 then Graphics.await_submission sub
+    f = f + 1
+  match sync with
+  | PerFrame -> ()
+  | Pipelined -> if count > 0 then Graphics.on_submitted_work_done scene.queue
+
+run_measured :
+  Sprites.Scene c ->
+  Int ->
+  Int ->
+  SyncPolicy ->{Host.Clock, IO, Async; GraphicsError}
+  (List FrameTiming, BigInt)
+let run_measured scene start_frame count sync =
+  let mut rev = RevNil
+  let mut i = 0
+  while i < count do
+    let frame = start_frame + i
+    let t0 = Clock.monotonic_time_nanos ()
+    let bytes = Sprites.pack_instances scene.config.sprite_count frame
+    let t1 = Clock.monotonic_time_nanos ()
+    let sub = Sprites.submit_batch scene bytes
+    let t2 = Clock.monotonic_time_nanos ()
+    match sync with
+    | PerFrame -> Graphics.await_submission sub
+    | Pipelined -> if i % 4 == 3 then Graphics.await_submission sub
+    let t3 = Clock.monotonic_time_nanos ()
+    rev = RevCons { pack_ns = t1 - t0; encode_submit_ns = t2 - t1; gpu_sync_ns = t3 - t2 } rev
+    i = i + 1
+  let drain_ns =
+    match sync with
+    | PerFrame -> 0n
+    | Pipelined ->
+      if count > 0 then
+        let d0 = Clock.monotonic_time_nanos ()
+        Graphics.on_submitted_work_done scene.queue
+        Clock.monotonic_time_nanos () - d0
+      else
+        0n
+  (reverse_timings rev [], drain_ns)
+
+type alias ReportPayload = {
+  opts : CliOptions
+  dev_info : Graphics.Info
+  device_open_ns : BigInt
+  scene_init_ns : BigInt
+  final_drain_ns : BigInt
+  readback_verify_ns : BigInt
+  timings : List FrameTiming
+  verify : Option Sprites.VerifySummary
+}
+
+format_report_json : ReportPayload -> String
+let format_report_json r =
+  "{\"sprites\":"
+    ++ Int.to_string r.opts.sprites
+    ++ ",\"instance_stride_bytes\":"
+    ++ Int.to_string Sprites.instance_stride
+    ++ ",\"width\":"
+    ++ Int.to_string r.opts.width
+    ++ ",\"height\":"
+    ++ Int.to_string r.opts.height
+    ++ ",\"warmup_frames\":"
+    ++ Int.to_string r.opts.warmup
+    ++ ",\"measured_frames\":"
+    ++ Int.to_string r.opts.frames
+    ++ ",\"sync_policy\":"
+    ++ json_escape (sync_policy_name r.opts.sync)
+    ++ ",\"presentation_mode\":\"offscreen\""
+    ++ ",\"adapter\":"
+    ++ json_escape r.dev_info.adapter
+    ++ ",\"backend\":"
+    ++ json_escape r.dev_info.backend
+    ++ ",\"device_features\":"
+    ++ json_string_list r.dev_info.features
+    ++ ",\"device_open_ns\":"
+    ++ BigInt.to_string r.device_open_ns
+    ++ ",\"scene_init_ns\":"
+    ++ BigInt.to_string r.scene_init_ns
+    ++ ",\"final_drain_ns\":"
+    ++ BigInt.to_string r.final_drain_ns
+    ++ ",\"readback_verify_ns\":"
+    ++ BigInt.to_string r.readback_verify_ns
+    ++ ",\"pack_ns\":"
+    ++ json_bigint_array r.timings .pack_ns
+    ++ ",\"encode_submit_ns\":"
+    ++ json_bigint_array r.timings .encode_submit_ns
+    ++ ",\"gpu_sync_ns\":"
+    ++ json_bigint_array r.timings .gpu_sync_ns
+    ++ ",\"verify\":"
+    ++ json_verify r.verify
+    ++ "}"
+
+run_verify :
+  Sprites.Scene c ->
+  CliOptions ->{Host.Clock, IO, Async; GraphicsError, AppError}
+  (Option Sprites.VerifySummary, BigInt)
+let run_verify scene opts =
+  if opts.verify then
+    let verify_frame =
+      if opts.warmup + opts.frames > 0 then
+        opts.warmup + opts.frames - 1
+      else
+        let sub = Sprites.render_steady_frame scene 0
+        Graphics.await_submission sub
+        0
+    let t_rb0 = Clock.monotonic_time_nanos ()
+    let summary = Sprites.verify_offscreen scene verify_frame
+    let t_rb1 = Clock.monotonic_time_nanos ()
+    (Some summary, t_rb1 - t_rb0)
+  else
+    (None, 0n)
+
+main : Unit ->{Host.Console, Host.Clock, Host.Arguments, IO, Async; AppError} Unit
+let main () =
+  let opts = parse_args (Platform.args ()) 0 default_options
+  try
+    scope {
+      let t_open0 = Clock.monotonic_time_nanos ()
+      let device = Graphics.open_device Graphics.defaults
+      let t_open1 = Clock.monotonic_time_nanos ()
+      let dev_info = Graphics.info device
+      let cfg = { sprite_count = opts.sprites; width = opts.width; height = opts.height }
+      let t_init0 = Clock.monotonic_time_nanos ()
+      let scene = Sprites.init_scene device cfg
+      let t_init1 = Clock.monotonic_time_nanos ()
+      run_warmup scene opts.warmup opts.sync
+      let (timings, final_drain_ns) = run_measured scene opts.warmup opts.frames opts.sync
+      let (verify, readback_verify_ns) = run_verify scene opts
+      let report = {
+        opts
+        dev_info
+        device_open_ns = t_open1 - t_open0
+        scene_init_ns = t_init1 - t_init0
+        final_drain_ns
+        readback_verify_ns
+        timings
+        verify
+      }
+      Platform.stdout_line (format_report_json report)
+    }
+  with
+  | GraphicsError failure -> App.fail (show failure.reason ++ ": " ++ failure.message)

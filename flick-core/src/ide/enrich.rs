@@ -13,7 +13,7 @@ use crate::resolve::{import_edit, import_entries};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::{builtins, implicit_package_of, sees_module};
+use crate::types::{builtins, sees_module};
 
 /// The sort group of names that need a qualifier or an import.
 const ELSEWHERE: u8 = 4;
@@ -136,9 +136,8 @@ impl Ide<'_> {
         Some(out)
     }
 
-    /// Values and constructors of modules the file does not import that
-    /// start with the word at `offset`, as `Module.name`, with the `import`
-    /// the module needs: a module of the language package needs none.
+    /// Complete a bare type by exposing it, a module by importing it, and
+    /// values and constructors by qualifying them as `Module.name`.
     pub(super) fn auto_imports(
         &self,
         file: FileId,
@@ -162,6 +161,31 @@ impl Ide<'_> {
         if word.len() < 2 || word.starts_with(|c: char| c.is_ascii_digit()) {
             return Vec::new();
         }
+        let path = tree::path_to(&m.tree, offset);
+        let node = path.last().expect("path includes the root");
+        if node.kind == K::NameType {
+            if node.has_token(K::Dot) {
+                return Vec::new();
+            }
+            let local: HashSet<_> = in_scope
+                .iter()
+                .filter(|c| c.kind == CompletionKind::Type)
+                .map(|c| c.label.as_str())
+                .collect();
+            return self
+                .type_imports(m, &path, |name| {
+                    name.starts_with(word) && !local.contains(name)
+                })
+                .into_iter()
+                .map(|i| {
+                    let mut c = completion(i.export);
+                    c.detail = Some(format!("import {} exposing ({})", i.module, c.label));
+                    c.sort = ELSEWHERE;
+                    c.edits.push(i.edit);
+                    c
+                })
+                .collect();
+        }
         let imported: HashSet<String> = m
             .tree
             .nodes()
@@ -170,37 +194,27 @@ impl Ide<'_> {
             .map(|e| e.module)
             .collect();
         let local: HashSet<&str> = in_scope.iter().map(|c| c.label.as_str()).collect();
-        let project = self
-            .analysis
-            .modules
-            .iter()
-            .filter(|x| !x.inline)
-            .map(|x| (x.name.clone(), true));
-        // shortcut: built-in modules split into parts (`List.Core`) re-export through the whole
-        let builtin = builtins()
-            .iter()
-            .filter(|i| {
-                !i.module.contains('.')
-                    && !matches!(i.module.as_str(), "Prelude" | "Instances")
-                    && sees(m, &i.module)
-            })
-            .map(|i| (i.module.clone(), implicit_package_of(&i.module).is_some()));
         let mut seen: HashSet<Entity> = HashSet::new();
         let mut out = Vec::new();
-        for (module, needs_import) in project.chain(builtin) {
-            if module == m.name || imported.contains(&module) {
+        for (interface, needs_import) in self.importable_modules(m) {
+            let module = &interface.module;
+            if imported.contains(module) {
                 continue;
             }
-            let Some(interface) = self.interface(&module) else {
-                continue;
-            };
-            if interface.private
-                && self
-                    .analysis
-                    .module(&module)
-                    .is_none_or(|owner| owner.package != m.package)
+            if node.kind == K::NameExpr
+                && !node.has_token(K::Dot)
+                && needs_import
+                && module.starts_with(word)
+                && !local.contains(module.as_str())
             {
-                continue;
+                let mut c = item(
+                    module,
+                    CompletionKind::Module,
+                    Some(format!("import {module}")),
+                );
+                c.sort = ELSEWHERE;
+                c.edits.push(import_edit(&m.tree, file, module));
+                out.push(c);
             }
             for e in &interface.exports {
                 let name = &e.entity.name;
@@ -223,7 +237,7 @@ impl Ide<'_> {
                 c.sort =
                     ELSEWHERE + expected.map_or(0, |x| x.misfit(self, c.kind, e.scheme.as_ref()));
                 if needs_import {
-                    c.edits.push(import_edit(&m.tree, file, &module));
+                    c.edits.push(import_edit(&m.tree, file, module));
                 }
                 out.push(c);
             }

@@ -70,14 +70,23 @@ kernel: e2e-compiler
     set -euo pipefail
     pnpm -C runtime build
     pnpm -C packages/effect-ts build
-    modules=$(grep -v '^#' tests/kernel/language.txt | sed 's|.*|test/Language/&.fl|')
     for profile in debug release; do
         for target in "js --runtime rt" "js --runtime effect" go; do
             (cd tests/kernel && {{flick}} test --target $target --profile $profile)
         done
     done
+    # File arguments select suites to run, but release generation optimizes
+    # the whole project. Keep its input bounded to the listed kernel suites.
+    project=$(mktemp -d "$PWD/target/kernel-language.XXXXXX")
+    trap 'rm -rf "$project"' EXIT
+    cp -R tests/language/{flick.toml,src} "$project/"
+    mkdir -p "$project/test/Language"
+    while IFS= read -r module || [[ -n "$module" ]]; do
+        [[ -z "$module" || "$module" == '#'* ]] && continue
+        cp "tests/language/test/Language/$module.fl" "$project/test/Language/"
+    done < tests/kernel/language.txt
     for target in js go; do
-        (cd tests/language && {{flick}} test --target $target --profile release $modules)
+        (cd "$project" && {{flick}} test --target "$target" --profile release)
     done
     cargo test -p flick-vm --test kernel_primitives
     cargo test -p flick-model --test model memory_kernel -- --nocapture

@@ -19,6 +19,7 @@ use super::command_validate::{
 };
 use super::command_values::{construct_submission, parse_batch, parse_queue_id, parse_submission};
 use super::native::RetainedGpuHandle;
+use super::stats::BatchTimestamps;
 use super::table::DeviceResources;
 #[cfg(feature = "window")]
 use super::values::{BufferMeta, format_spec_from_wgpu};
@@ -185,7 +186,12 @@ fn collect_retained_handles(
     retained
 }
 
-fn encode_pass(encoder: &mut wgpu::CommandEncoder, pass: &ValidatedPass, res: &DeviceResources) {
+fn encode_pass(
+    encoder: &mut wgpu::CommandEncoder,
+    pass: &ValidatedPass,
+    res: &DeviceResources,
+    timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+) {
     let color_attachments: Vec<Option<wgpu::RenderPassColorAttachment<'_>>> = pass
         .color_attachments
         .iter()
@@ -218,6 +224,7 @@ fn encode_pass(encoder: &mut wgpu::CommandEncoder, pass: &ValidatedPass, res: &D
         label: None,
         color_attachments: &color_attachments,
         depth_stencil_attachment,
+        timestamp_writes,
         ..Default::default()
     });
     for cmd in &pass.commands {
@@ -274,23 +281,41 @@ fn encode_pass(encoder: &mut wgpu::CommandEncoder, pass: &ValidatedPass, res: &D
     }
 }
 
+type EncodedBatch = (Vec<wgpu::CommandBuffer>, Vec<(wgpu::Buffer, u32)>);
+
 fn encode_batch(
     gpu: &Gpu,
     batch: &[ValidatedCommandBuffer],
     res: &DeviceResources,
-) -> Result<Vec<wgpu::CommandBuffer>, Failure> {
+    collect_timestamps: bool,
+) -> Result<EncodedBatch, Failure> {
     gpu.checked(|| {
         let mut out = Vec::with_capacity(batch.len());
+        let mut ts_readbacks = Vec::new();
         for cb in batch {
             let mut encoder = gpu
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            for pass in &cb.passes {
-                encode_pass(&mut encoder, pass, res);
+            let ts = if collect_timestamps {
+                BatchTimestamps::new(gpu, cb.passes.len())
+            } else {
+                None
+            };
+            for (idx, pass) in cb.passes.iter().enumerate() {
+                let writes = ts.as_ref().and_then(|t| {
+                    u32::try_from(idx)
+                        .ok()
+                        .map(|pass_idx| t.pass_writes(pass_idx))
+                });
+                encode_pass(&mut encoder, pass, res, writes);
+            }
+            if let Some(t) = ts {
+                t.resolve_and_copy(&mut encoder);
+                ts_readbacks.push(t.into_readback());
             }
             out.push(encoder.finish());
         }
-        out
+        (out, ts_readbacks)
     })
 }
 
@@ -314,8 +339,9 @@ fn queue_submit(
         Err(error) => return render_failure(heap, error),
     };
     let limits = CommandLimits::from_wgpu(&gpu.device.limits());
+    let collect_ts = devices.stats.collect_timestamps();
     #[cfg(feature = "window")]
-    {
+    let (validated, commands, retained, ts_readbacks) = {
         let Some(res) = devices.resources(device_id) else {
             return render_failure(heap, Failure::closed());
         };
@@ -345,44 +371,47 @@ fn queue_submit(
                 Ok(seq) => seq,
                 Err(error) => return render_failure(heap, error),
             };
+            devices
+                .stats
+                .record_submission(&validated, gpu.peak_pending());
             let handle = construct_submission(heap, device_id, seq)?;
             return ok(heap, handle);
         }
-        let commands = match encode_batch(&gpu, &validated, res) {
-            Ok(cmds) => cmds,
+        let (commands, ts_readbacks) = match encode_batch(&gpu, &validated, res, collect_ts) {
+            Ok(encoded) => encoded,
             Err(error) => return render_failure(heap, error),
         };
-        let seq = match gpu.submit_batch(commands, retained) {
-            Ok(seq) => seq,
-            Err(error) => return render_failure(heap, error),
-        };
-        let handle = construct_submission(heap, device_id, seq)?;
-        ok(heap, handle)
-    }
+        (validated, commands, retained, ts_readbacks)
+    };
     #[cfg(not(feature = "window"))]
-    {
-        let (commands, retained) = {
-            let Some(res) = devices.resources(device_id) else {
-                return render_failure(heap, Failure::closed());
-            };
-            let validated = match validate_batch(device_id, &batch, res, &limits) {
-                Ok(v) => v,
-                Err(error) => return render_failure(heap, error),
-            };
-            let retained = collect_retained_handles(&validated, res);
-            let commands = match encode_batch(&gpu, &validated, res) {
-                Ok(cmds) => cmds,
-                Err(error) => return render_failure(heap, error),
-            };
-            (commands, retained)
+    let (validated, commands, retained, ts_readbacks) = {
+        let Some(res) = devices.resources(device_id) else {
+            return render_failure(heap, Failure::closed());
         };
-        let seq = match gpu.submit_batch(commands, retained) {
-            Ok(seq) => seq,
+        let validated = match validate_batch(device_id, &batch, res, &limits) {
+            Ok(v) => v,
             Err(error) => return render_failure(heap, error),
         };
-        let handle = construct_submission(heap, device_id, seq)?;
-        ok(heap, handle)
-    }
+        let retained = collect_retained_handles(&validated, res);
+        let (commands, ts_readbacks) = match encode_batch(&gpu, &validated, res, collect_ts) {
+            Ok(encoded) => encoded,
+            Err(error) => return render_failure(heap, error),
+        };
+        (validated, commands, retained, ts_readbacks)
+    };
+    let seq = match gpu.submit_batch(commands, retained) {
+        Ok(seq) => seq,
+        Err(error) => return render_failure(heap, error),
+    };
+    devices
+        .stats
+        .record_submission(&validated, gpu.peak_pending());
+    devices
+        .stats
+        .schedule_timestamp_readbacks(device_id, &gpu, ts_readbacks);
+    devices.stats.reap_timestamps();
+    let handle = construct_submission(heap, device_id, seq)?;
+    ok(heap, handle)
 }
 
 fn submission_poll(
@@ -394,11 +423,14 @@ fn submission_poll(
         Ok(pair) => pair,
         Err(error) => return render_failure(heap, error),
     };
+    devices.stats.record_submission_poll();
     let gpu = match devices.get(device_id) {
-        Ok(gpu) => gpu,
+        Ok(gpu) => gpu.clone(),
         Err(error) => return render_failure(heap, error),
     };
-    match gpu.is_submission_complete(seq) {
+    let done = gpu.is_submission_complete(seq);
+    devices.stats.reap_timestamps();
+    match done {
         Ok(done) => ok(heap, Value::Bool(done)),
         Err(error) => render_failure(heap, error),
     }

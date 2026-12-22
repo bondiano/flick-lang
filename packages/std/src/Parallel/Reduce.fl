@@ -26,24 +26,21 @@ let rec fold_non_empty combine acc xs =
   | [] -> acc
   | [x, ...rest] -> fold_non_empty combine (combine acc x) rest
 
-reduce_slice_loop :
-  DeepImmutable a => (a -> a -> a)^{} -> OwnedArray.Slice s a -> Int -> Int -> a ->{State} a
-let rec reduce_slice_loop combine s len i acc =
-  if i >= len then
-    acc
-  else
-    match OwnedArray.slice_get s i with
-    | Ok x -> reduce_slice_loop combine s len (i + 1) (combine acc x)
-    | Err _ -> acc
-
 reduce_slice : DeepImmutable a => (a -> a -> a)^{} -> OwnedArray.Slice s a ->{State} Option a
 let reduce_slice combine s =
   let len = OwnedArray.slice_length s
+  let rec loop i acc =
+    if i >= len then
+      acc
+    else
+      match OwnedArray.slice_get s i with
+      | Ok x -> loop (i + 1) (combine acc x)
+      | Err _ -> acc
   if len <= 0 then
     None
   else
     match OwnedArray.slice_get s 0 with
-    | Ok first -> Some (reduce_slice_loop combine s len 1 first)
+    | Ok first -> Some (loop 1 first)
     | Err _ -> None
 
 unwrap_somes : List (Option a) -> List a -> List a
@@ -136,28 +133,24 @@ let reduce_reference config zero combine xs =
     let leaves = unwrap_somes (List.map (reduce_leaf_seq combine) (chunk_list size xs [])) []
     reduce_tree_seq zero combine leaves
 
-local_scan_slice_loop :
-  DeepImmutable a =>
-  (a -> a -> a)^{} -> OwnedArray.Slice s a -> Int -> Int -> a -> List a ->{State} (List a, a)
-let rec local_scan_slice_loop combine s len i running acc =
-  if i >= len then
-    (List.reverse acc, running)
-  else
-    match OwnedArray.slice_get s i with
-    | Ok x ->
-      let next = combine running x
-      local_scan_slice_loop combine s len (i + 1) next ([next] ++ acc)
-    | Err _ -> (List.reverse acc, running)
-
 local_scan_slice :
   DeepImmutable a => (a -> a -> a)^{} -> OwnedArray.Slice s a ->{State} Option (List a, a)
 let local_scan_slice combine s =
   let len = OwnedArray.slice_length s
+  let rec loop i running acc =
+    if i >= len then
+      (List.reverse acc, running)
+    else
+      match OwnedArray.slice_get s i with
+      | Ok x ->
+        let next = combine running x
+        loop (i + 1) next ([next] ++ acc)
+      | Err _ -> (List.reverse acc, running)
   if len <= 0 then
     None
   else
     match OwnedArray.slice_get s 0 with
-    | Ok first -> Some (local_scan_slice_loop combine s len 1 first [first])
+    | Ok first -> Some (loop 1 first [first])
     | Err _ -> None
 
 build_block_carries :

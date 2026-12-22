@@ -29,6 +29,16 @@ impl Env<'_> {
                 || absent_package_of(module).is_some())
     }
 
+    /// Import qualifiers that actually export this value. The loader already
+    /// restricted these interfaces to the modules visible to this package.
+    pub(super) fn imported_values(&self, name: &str) -> impl Iterator<Item = &str> {
+        self.imported.iter().filter_map(move |qualifier| {
+            let (_, interface) = self.qualified_module(qualifier)?;
+            interface?.find(Namespace::Value, name)?;
+            Some(qualifier.as_str())
+        })
+    }
+
     /// The shortest qualifier that names `module`.
     pub fn qualifier_of(&self, module: &str) -> Option<&str> {
         let builtin = self

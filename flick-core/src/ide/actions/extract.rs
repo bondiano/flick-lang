@@ -9,7 +9,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 
 /// Expressions that need no parentheses wherever they go.
-const ATOMIC: [K; 9] = [
+pub(super) const ATOMIC: [K; 9] = [
     K::Literal,
     K::NameExpr,
     K::ParenExpr,
@@ -278,7 +278,7 @@ fn collect_deferred(node: &Node, out: &mut Vec<(u32, u32)>) {
 
 /// Pure, total values that perform no work on evaluation and can safely be
 /// duplicated or deferred when free names stay unshadowed.
-fn is_trivial_pure_value(node: &Node) -> bool {
+pub(super) fn is_trivial_pure_value(node: &Node) -> bool {
     match node.kind {
         K::Literal
         | K::UnitExpr
