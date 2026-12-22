@@ -218,4 +218,36 @@ export {
   atomicFieldStore,
   atomicFieldSwap,
 } from "../core/atomic.ts";
+export {
+  atomicRefCompareExchange,
+  atomicRefLoad,
+  atomicRefMake,
+  atomicRefSamePublication,
+  atomicRefStore,
+  atomicRefSwap,
+  atomicRefValue,
+  atomicRefVersion,
+} from "../core/atomic_ref.ts";
+export {
+  ownedArrayAsSlice,
+  ownedArrayBackingId,
+  ownedArrayFromList,
+  ownedArrayGet,
+  ownedArrayIntoList,
+  ownedArrayJoin,
+  ownedArrayLength,
+  ownedArrayMake,
+  ownedArrayRange,
+  ownedArraySameBacking,
+  ownedArraySet,
+  ownedArraySliceBackingId,
+  ownedArraySliceGet,
+  ownedArraySliceLength,
+  ownedArraySliceOffset,
+  ownedArraySliceSet,
+  ownedArraySliceSwap,
+  ownedArraySliceToList,
+  ownedArraySplitAt,
+  ownedArraySwap,
+} from "../core/owned_array.ts";
 export { readOwnerEvidence, withOwnerEvidence } from "./fiber.ts";

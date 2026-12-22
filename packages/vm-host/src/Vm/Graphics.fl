@@ -86,6 +86,8 @@ module Vm.Graphics exposing (
   default_primitive,
   entire_buffer,
   color_attachment,
+  frame_attachment,
+  target_attachment,
   depth_attachment,
   draw_vertices,
   draw_instanced,

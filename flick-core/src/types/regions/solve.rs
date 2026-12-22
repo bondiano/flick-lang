@@ -38,7 +38,7 @@ impl Checker<'_> {
     }
 
     /// What `hold` holds beyond what its type shows.
-    fn hidden(&self, hold: &Hold) -> Norm {
+    fn hidden(&self, hold: &DeferredHold) -> Norm {
         let mut out = Norm::default();
         for (_, ty) in &hold.held {
             let captures = self.captures_of(ty);
@@ -55,9 +55,13 @@ impl Checker<'_> {
             out.entries.retain(|(label, _)| *label != Elem::Owner);
         }
         if matches!(hold.visible, Visible::Owner) {
-            // a variable fixed by now may stand for such storage; one not
-            // inferred yet is read again once it is
-            let mut rigid = hold.held.iter().any(|(_, ty)| self.holds_owner_through(ty));
+            // a variable fixed by now may stand for such storage unless
+            // assumptions in scope prove `Send`; one not inferred yet is read
+            // again once it is
+            let mut rigid = hold
+                .held
+                .iter()
+                .any(|(_, ty)| self.holds_owner_through(ty, &hold.givens));
             // a capture row fixed by now may stand for such storage too, so
             // the qualifier must name it, unless a function type without a
             // qualifier took the closure: there it is that storage
@@ -111,7 +115,7 @@ impl Checker<'_> {
             .collect()
     }
 
-    pub(super) fn summary(&self, hold: &Hold) -> Summary {
+    pub(super) fn summary(&self, hold: &DeferredHold) -> Summary {
         let bound = self.bound_of(hold);
         let mut hidden = self.hidden(hold);
         if !self.store.row_equalities.is_empty()

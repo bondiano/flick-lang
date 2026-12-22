@@ -120,7 +120,7 @@ export const sidebar = [
       { slug: "play" },
       { slug: "repl" },
       { slug: "snippet" },
-      ...["cli", "repl", "project", "backends", "vm", "plugins", "commands", "editor", "codegen", "kernel", "iface"].map(reference),
+      ...["cli", "repl", "project", "backends", "vm", "vm-graphics", "plugins", "commands", "editor", "codegen", "kernel", "iface"].map(reference),
       { slug: "contributing/testing" },
       { slug: "contributing/implementation-decisions" },
     ],

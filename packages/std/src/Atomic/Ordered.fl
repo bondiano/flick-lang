@@ -1,0 +1,378 @@
+/// Explicit memory-order operations on declared `atomic` record fields.
+///
+/// The default `Atomic` API uses sequentially consistent (`SeqCst`) ordering.
+/// Use `Atomic.Ordered` when opting into explicit `Relaxed`, `Acquire`,
+/// `Release`, `AcqRel`, or `SeqCst` orderings:
+///
+/// - Static order tags (`Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst`)
+///   are validated at compile time via `ValidLoadOrder`, `ValidStoreOrder`,
+///   `ValidRmwOrder`, and `ValidCasOrders`.
+/// - Dynamic `MemoryOrder` values are validated before touching storage via
+///   `validate_*` and `try_*`, returning `Err OrderError` for illegal
+///   combinations.
+/// - Lowering never weakens a requested order: cooperative single-threaded
+///   backends (JS, VM) and Go (`sync/atomic`) strengthen legal requests to
+///   `SeqCst`.
+module Atomic.Ordered exposing (
+  Relaxed(..),
+  Acquire(..),
+  Release(..),
+  AcqRel(..),
+  SeqCst(..),
+  LoadOrderProof,
+  StoreOrderProof,
+  RmwOrderProof,
+  CasOrderProof,
+  ValidLoadOrder(..),
+  ValidStoreOrder(..),
+  ValidRmwOrder(..),
+  ValidCasOrders(..),
+  MemoryOrder(..),
+  OrderError(..),
+  validate_load_order,
+  validate_store_order,
+  validate_rmw_order,
+  validate_cas_orders,
+  load_field,
+  store_field,
+  swap_field,
+  fetch_add_field,
+  fetch_sub_field,
+  compare_and_set_field,
+  compare_exchange_field,
+  try_load_field,
+  try_store_field,
+  try_swap_field,
+  try_fetch_add_field,
+  try_fetch_sub_field,
+  try_compare_and_set_field,
+  try_compare_exchange_field,
+)
+
+import Atomic
+import Record
+
+/// Static tag for relaxed atomic ordering (atomicity only; no cross-slot
+/// synchronization edge).
+type Relaxed = Relaxed
+
+/// Static tag for acquire ordering (prevents later reads/writes from moving
+/// before this operation).
+type Acquire = Acquire
+
+/// Static tag for release ordering (prevents earlier reads/writes from moving
+/// after this operation).
+type Release = Release
+
+/// Static tag for acquire-release ordering on read-modify-write operations.
+type AcqRel = AcqRel
+
+/// Static tag for sequentially consistent ordering.
+type SeqCst = SeqCst
+
+/// Non-forgeable witness that a static order is legal for atomic loads.
+opaque type LoadOrderProof = LoadOrderProof Int
+
+/// Non-forgeable witness that a static order is legal for atomic stores.
+opaque type StoreOrderProof = StoreOrderProof Int
+
+/// Non-forgeable witness that a static order is legal for atomic RMW ops.
+opaque type RmwOrderProof = RmwOrderProof Int
+
+/// Non-forgeable witness that a static `(success, failure)` pair is legal for CAS.
+opaque type CasOrderProof = CasOrderProof Int Int
+
+/// Static orderings allowed on atomic loads: `Relaxed`, `Acquire`, `SeqCst`.
+class ValidLoadOrder o =
+  load_order_proof : o -> LoadOrderProof
+
+/// Static orderings allowed on atomic stores: `Relaxed`, `Release`, `SeqCst`.
+class ValidStoreOrder o =
+  store_order_proof : o -> StoreOrderProof
+
+/// Static orderings allowed on atomic RMW (`swap`, `fetch_add`, `fetch_sub`).
+class ValidRmwOrder o =
+  rmw_order_proof : o -> RmwOrderProof
+
+/// Static `(success, failure)` ordering pairs allowed on atomic CAS:
+/// `failure` cannot carry release semantics (`Release`, `AcqRel`) and cannot
+/// be stronger than `success`.
+class ValidCasOrders s f =
+  cas_order_proof : s -> f -> CasOrderProof
+
+instance ValidLoadOrder Relaxed =
+  let load_order_proof _ = LoadOrderProof 0
+
+instance ValidLoadOrder Acquire =
+  let load_order_proof _ = LoadOrderProof 1
+
+instance ValidLoadOrder SeqCst =
+  let load_order_proof _ = LoadOrderProof 4
+
+instance ValidStoreOrder Relaxed =
+  let store_order_proof _ = StoreOrderProof 0
+
+instance ValidStoreOrder Release =
+  let store_order_proof _ = StoreOrderProof 2
+
+instance ValidStoreOrder SeqCst =
+  let store_order_proof _ = StoreOrderProof 4
+
+instance ValidRmwOrder Relaxed =
+  let rmw_order_proof _ = RmwOrderProof 0
+
+instance ValidRmwOrder Acquire =
+  let rmw_order_proof _ = RmwOrderProof 1
+
+instance ValidRmwOrder Release =
+  let rmw_order_proof _ = RmwOrderProof 2
+
+instance ValidRmwOrder AcqRel =
+  let rmw_order_proof _ = RmwOrderProof 3
+
+instance ValidRmwOrder SeqCst =
+  let rmw_order_proof _ = RmwOrderProof 4
+
+instance ValidCasOrders Relaxed Relaxed =
+  let cas_order_proof _ _ = CasOrderProof 0 0
+
+instance ValidCasOrders Acquire Relaxed =
+  let cas_order_proof _ _ = CasOrderProof 1 0
+
+instance ValidCasOrders Acquire Acquire =
+  let cas_order_proof _ _ = CasOrderProof 1 1
+
+instance ValidCasOrders Release Relaxed =
+  let cas_order_proof _ _ = CasOrderProof 2 0
+
+instance ValidCasOrders AcqRel Relaxed =
+  let cas_order_proof _ _ = CasOrderProof 3 0
+
+instance ValidCasOrders AcqRel Acquire =
+  let cas_order_proof _ _ = CasOrderProof 3 1
+
+instance ValidCasOrders SeqCst Relaxed =
+  let cas_order_proof _ _ = CasOrderProof 4 0
+
+instance ValidCasOrders SeqCst Acquire =
+  let cas_order_proof _ _ = CasOrderProof 4 1
+
+instance ValidCasOrders SeqCst SeqCst =
+  let cas_order_proof _ _ = CasOrderProof 4 4
+
+/// Dynamic memory-order value for runtime-selected orderings.
+type MemoryOrder = OrderRelaxed | OrderAcquire | OrderRelease | OrderAcqRel | OrderSeqCst
+
+/// Rejection reported by dynamic memory-order validation.
+type OrderError =
+  | InvalidLoadOrder MemoryOrder
+  | InvalidStoreOrder MemoryOrder
+  | InvalidCasFailureOrder MemoryOrder MemoryOrder
+
+order_tag : MemoryOrder -> Int
+let order_tag order =
+  match order with
+  | OrderRelaxed -> 0
+  | OrderAcquire -> 1
+  | OrderRelease -> 2
+  | OrderAcqRel -> 3
+  | OrderSeqCst -> 4
+
+instance Eq MemoryOrder =
+  let eq a b = order_tag a == order_tag b
+
+instance Show MemoryOrder =
+  let show order =
+    match order with
+    | OrderRelaxed -> "Relaxed"
+    | OrderAcquire -> "Acquire"
+    | OrderRelease -> "Release"
+    | OrderAcqRel -> "AcqRel"
+    | OrderSeqCst -> "SeqCst"
+
+instance Eq OrderError =
+  let eq a b =
+    match (a, b) with
+    | (InvalidLoadOrder x, InvalidLoadOrder y) -> x == y
+    | (InvalidStoreOrder x, InvalidStoreOrder y) -> x == y
+    | (InvalidCasFailureOrder s1 f1, InvalidCasFailureOrder s2 f2) -> s1 == s2 && f1 == f2
+    | _ -> false
+
+instance Show OrderError =
+  let show err =
+    match err with
+    | InvalidLoadOrder o -> "InvalidLoadOrder " ++ show o
+    | InvalidStoreOrder o -> "InvalidStoreOrder " ++ show o
+    | InvalidCasFailureOrder s f -> "InvalidCasFailureOrder " ++ show s ++ " " ++ show f
+
+/// Validates a dynamic load memory order (`Relaxed`, `Acquire`, `SeqCst`).
+validate_load_order : MemoryOrder -> Result OrderError MemoryOrder
+let validate_load_order order =
+  match order with
+  | OrderRelaxed -> Ok order
+  | OrderAcquire -> Ok order
+  | OrderSeqCst -> Ok order
+  | _ -> Err (InvalidLoadOrder order)
+
+/// Validates a dynamic store memory order (`Relaxed`, `Release`, `SeqCst`).
+validate_store_order : MemoryOrder -> Result OrderError MemoryOrder
+let validate_store_order order =
+  match order with
+  | OrderRelaxed -> Ok order
+  | OrderRelease -> Ok order
+  | OrderSeqCst -> Ok order
+  | _ -> Err (InvalidStoreOrder order)
+
+/// Validates a dynamic RMW memory order (all 5 orders are legal).
+validate_rmw_order : MemoryOrder -> Result OrderError MemoryOrder
+let validate_rmw_order order = Ok order
+
+is_valid_cas_pair : MemoryOrder -> MemoryOrder -> Bool
+let is_valid_cas_pair success failure =
+  match failure with
+  | OrderRelaxed -> true
+  | OrderAcquire -> success == OrderAcquire || success == OrderAcqRel || success == OrderSeqCst
+  | OrderSeqCst -> success == OrderSeqCst
+  | OrderRelease -> false
+  | OrderAcqRel -> false
+
+/// Validates a dynamic `(success, failure)` CAS memory-order pair.
+validate_cas_orders : MemoryOrder -> MemoryOrder -> Result OrderError (MemoryOrder, MemoryOrder)
+let validate_cas_orders success failure =
+  if is_valid_cas_pair success failure then
+    Ok (success, failure)
+  else
+    Err (InvalidCasFailureOrder success failure)
+
+/// Atomically loads `label` of `record` with statically validated order `order`.
+load_field :
+  (ValidLoadOrder o, Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
+  o -> Record.Label l -> r ->{State} a
+let load_field order label record =
+  let _ = load_order_proof order
+  Atomic.load_field label record
+
+/// Atomically stores `value` into `label` of `record` with statically validated order `order`.
+store_field :
+  (ValidStoreOrder o, Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
+  o -> Record.Label l -> a -> r ->{State} Unit
+let store_field order label value record =
+  let _ = store_order_proof order
+  Atomic.store_field label value record
+
+/// Atomically swaps `label` of `record` with `value` using statically validated order `order`.
+swap_field :
+  (ValidRmwOrder o, Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
+  o -> Record.Label l -> a -> r ->{State} a
+let swap_field order label value record =
+  let _ = rmw_order_proof order
+  Atomic.swap_field label value record
+
+/// Atomically adds `delta` to integer field `label` with statically validated order `order`.
+fetch_add_field :
+  (ValidRmwOrder o, Record.HasAtomicField l r a, Atomic.AtomicInt a) =>
+  o -> Record.Label l -> a -> r ->{State} a
+let fetch_add_field order label delta record =
+  let _ = rmw_order_proof order
+  Atomic.fetch_add_field label delta record
+
+/// Atomically subtracts `delta` from integer field `label` with statically validated order `order`.
+fetch_sub_field :
+  (ValidRmwOrder o, Record.HasAtomicField l r a, Atomic.AtomicInt a) =>
+  o -> Record.Label l -> a -> r ->{State} a
+let fetch_sub_field order label delta record =
+  let _ = rmw_order_proof order
+  Atomic.fetch_sub_field label delta record
+
+/// Atomically sets `label` of `record` to `desired` if it equals `expected`,
+/// using statically validated `(success, failure)` orders.
+compare_and_set_field :
+  (ValidCasOrders s f, Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
+  s -> f -> Record.Label l -> a -> a -> r ->{State} Bool
+let compare_and_set_field success failure label expected desired record =
+  let _ = cas_order_proof success failure
+  Atomic.compare_and_set_field label expected desired record
+
+/// Atomically exchanges `label` of `record` with `desired` if it equals `expected`,
+/// using statically validated `(success, failure)` orders.
+compare_exchange_field :
+  (ValidCasOrders s f, Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
+  s -> f -> Record.Label l -> a -> a -> r ->{State} Result a a
+let compare_exchange_field success failure label expected desired record =
+  let _ = cas_order_proof success failure
+  Atomic.compare_exchange_field label expected desired record
+
+/// Dynamically validated atomic load; returns `Err (InvalidLoadOrder order)`
+/// without reading storage if `order` is illegal for loads.
+try_load_field :
+  (Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
+  MemoryOrder -> Record.Label l -> r ->{State} Result OrderError a
+let try_load_field order label record =
+  match validate_load_order order with
+  | Ok _ -> Ok (Atomic.load_field label record)
+  | Err err -> Err err
+
+/// Dynamically validated atomic store; returns `Err (InvalidStoreOrder order)`
+/// without mutating storage if `order` is illegal for stores.
+try_store_field :
+  (Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
+  MemoryOrder -> Record.Label l -> a -> r ->{State} Result OrderError Unit
+let try_store_field order label value record =
+  match validate_store_order order with
+  | Ok _ -> Ok (Atomic.store_field label value record)
+  | Err err -> Err err
+
+/// Dynamically validated atomic swap.
+try_swap_field :
+  (Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
+  MemoryOrder -> Record.Label l -> a -> r ->{State} Result OrderError a
+let try_swap_field order label value record =
+  match validate_rmw_order order with
+  | Ok _ -> Ok (Atomic.swap_field label value record)
+  | Err err -> Err err
+
+/// Dynamically validated atomic fetch-add.
+try_fetch_add_field :
+  (Record.HasAtomicField l r a, Atomic.AtomicInt a) =>
+  MemoryOrder -> Record.Label l -> a -> r ->{State} Result OrderError a
+let try_fetch_add_field order label delta record =
+  match validate_rmw_order order with
+  | Ok _ -> Ok (Atomic.fetch_add_field label delta record)
+  | Err err -> Err err
+
+/// Dynamically validated atomic fetch-sub.
+try_fetch_sub_field :
+  (Record.HasAtomicField l r a, Atomic.AtomicInt a) =>
+  MemoryOrder -> Record.Label l -> a -> r ->{State} Result OrderError a
+let try_fetch_sub_field order label delta record =
+  match validate_rmw_order order with
+  | Ok _ -> Ok (Atomic.fetch_sub_field label delta record)
+  | Err err -> Err err
+
+/// Dynamically validated atomic compare-and-set; returns
+/// `Err (InvalidCasFailureOrder success failure)` without touching storage on
+/// an illegal pair.
+try_compare_and_set_field :
+  (Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
+  MemoryOrder -> MemoryOrder -> Record.Label l -> a -> a -> r ->{State} Result OrderError Bool
+let try_compare_and_set_field success failure label expected desired record =
+  match validate_cas_orders success failure with
+  | Ok _ -> Ok (Atomic.compare_and_set_field label expected desired record)
+  | Err err -> Err err
+
+/// Dynamically validated atomic compare-exchange; returns
+/// `Err (InvalidCasFailureOrder success failure)` without touching storage on
+/// an illegal pair.
+try_compare_exchange_field :
+  (Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
+  MemoryOrder ->
+  MemoryOrder ->
+  Record.Label l ->
+  a ->
+  a ->
+  r ->{State}
+  Result OrderError (Result a a)
+let try_compare_exchange_field success failure label expected desired record =
+  match validate_cas_orders success failure with
+  | Ok _ -> Ok (Atomic.compare_exchange_field label expected desired record)
+  | Err err -> Err err

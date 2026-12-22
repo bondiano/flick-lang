@@ -1,0 +1,84 @@
+/// Interactive GPU triangle window with an `--offscreen` verification mode.
+module App.Main exposing (main)
+
+import App
+import App.Scene as Scene
+import Host
+import List
+import Platform
+import Vm.Graphics as Graphics exposing (GraphicsError(..))
+import Vm.Input as Input
+import Vm.Window as Window
+
+type alias LoopState = { warm : Bool; space_down : Bool }
+
+paint : Window.Window^{s} -> Scene.Scene c -> Bool ->{IO, Async; GraphicsError} Unit
+let paint window scene warm =
+  try
+    Window.with_frame window (fun frame ->
+      Scene.draw_triangle scene (Graphics.FrameTarget frame) (Scene.background_color warm)
+      Window.Present
+    )
+  with
+  | GraphicsError failure ->
+    match failure.reason with
+    | Graphics.Timeout -> ()
+    | Graphics.Outdated -> ()
+    | _ -> Fail.fail (GraphicsError failure)
+
+on_space : Window.Window^{s} -> Scene.Scene c -> LoopState ->{IO, Async; GraphicsError} LoopState
+let on_space window scene state =
+  if state.space_down then
+    state
+  else
+    let next_warm = not state.warm
+    paint window scene next_warm
+    { warm = next_warm; space_down = true }
+
+on_resized :
+  Window.Window^{s} -> Scene.Scene c -> Bool -> (Int, Int) ->{IO, Async; GraphicsError} Unit
+let on_resized window scene warm size =
+  match size with
+  | (width, height) -> if width > 0 && height > 0 then paint window scene warm
+
+run : Window.Window^{s} -> Scene.Scene c -> LoopState ->{IO, Async; GraphicsError} Unit
+let rec run window scene state =
+  match Input.next window with
+  | Input.CloseRequested -> ()
+  | Input.KeyDown "Escape" _ -> ()
+  | Input.KeyDown "Space" false -> run window scene (on_space window scene state)
+  | Input.KeyUp "Space" -> run window scene { ...state; space_down = false }
+  | Input.Overflow snapshot ->
+    run window scene { ...state; space_down = List.contains "Space" snapshot.keys }
+  | Input.Resized width height ->
+    on_resized window scene state.warm (width, height)
+    run window scene state
+  | Input.Redraw ->
+    paint window scene state.warm
+    run window scene state
+  | _ -> run window scene state
+
+run_window : Unit ->{IO, Async; AppError} Unit
+let run_window () =
+  try
+    scope {
+      let device = Graphics.open_device Graphics.defaults
+      let window =
+        Window.open_window device {
+          ...Window.defaults
+          title = "Flick Triangle — Space toggles background · Esc closes"
+        }
+      let format = Window.surface_format window
+      let scene = Scene.create_scene device format
+      paint window scene false
+      run window scene { warm = false; space_down = false }
+    }
+  with
+  | GraphicsError failure -> App.fail failure.message
+
+main : Unit ->{Host.Console, Host.Arguments, IO, Async; AppError} Unit
+let main () =
+  if List.contains "--offscreen" (Platform.args ()) then
+    Platform.stdout_line (Scene.render_offscreen ())
+  else
+    run_window ()

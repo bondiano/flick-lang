@@ -746,6 +746,256 @@ and can lose an update when interleaved with another fiber or thread. The
 compiler never lowers a load-plus-store pair into an implicit `fetch_add`; use
 an explicit RMW operation whenever read and update must be indivisible.
 
+### Advanced memory orders (`Atomic.Ordered`)
+
+Callers that need explicit memory orders import `Atomic.Ordered`. Static order
+tags (`Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst`) are checked at
+compile time by `ValidLoadOrder`, `ValidStoreOrder`, `ValidRmwOrder`, and
+`ValidCasOrders`; dynamic `MemoryOrder` selections validate before touching
+storage via `validate_*` and `try_*` (returning `Err OrderError` without
+modifying the field).
+
+Operation-specific legality matrix:
+
+| Operation family | Legal orders | Forbidden orders |
+| - | - | - |
+| `load_field` | `Relaxed`, `Acquire`, `SeqCst` | `Release`, `AcqRel` (`FLICK-C001` / `InvalidLoadOrder`) |
+| `store_field` | `Relaxed`, `Release`, `SeqCst` | `Acquire`, `AcqRel` (`FLICK-C001` / `InvalidStoreOrder`) |
+| `swap_field`, `fetch_add_field`, `fetch_sub_field` | `Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst` | None |
+| `compare_and_set_field`, `compare_exchange_field` | 9 legal `(success, failure)` pairs below | Any `failure` with release semantics (`Release`, `AcqRel`) or `failure` stronger than `success` (`FLICK-C001` / `InvalidCasFailureOrder`) |
+
+Legal CAS `(success, failure)` pairs:
+
+- `(Relaxed, Relaxed)`
+- `(Acquire, Relaxed)`, `(Acquire, Acquire)`
+- `(Release, Relaxed)`
+- `(AcqRel, Relaxed)`, `(AcqRel, Acquire)`
+- `(SeqCst, Relaxed)`, `(SeqCst, Acquire)`, `(SeqCst, SeqCst)`
+
+Backend lowering and strengthening matrix (lowering **never weakens** a
+requested order):
+
+| Backend profile | Legal orders accepted | Lowered synchronization | Evidence |
+| - | - | - | - |
+| `flick/js` (cooperative single-threaded) | All legal load/store/RMW/CAS pairs | Strengthened to `SeqCst` (single-thread total order) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_js_1287`) |
+| `flick/go` (`sync/atomic`) | All legal load/store/RMW/CAS pairs | Strengthened to `SeqCst` (Go memory model guarantees sequential consistency for `sync/atomic`) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_go_1287`), `runtime-go/flickrt/atomic_test.go` |
+| `flick/vm` & reference model | All legal load/store/RMW/CAS pairs | Strengthened to `SeqCst` (indivisible `RefGet`/`RefSet`/`RefModify` steps) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_vm_1287`), `flick-model/tests/atomic_ordered.rs` |
+
+### Versioned snapshot publication (`AtomicRef`)
+
+`AtomicRef a` publishes coherent whole-value `DeepImmutable` snapshots across
+fibers and threads (`@capability Send when DeepImmutable a`,
+`@capability Share when DeepImmutable a`). Every `make`, `load`, `get`,
+`store`, `publish`, `swap`, `compare_and_set`, and `compare_exchange` requires
+`DeepImmutable a`, rejecting nested `Ref` cells, mutable or `atomic` records,
+writable buffers, `SynchronizedRef`, unannotated opaque handles, and
+unconstrained generic payloads (`FLICK-T122` / `FLICK-C001`).
+
+Legacy value-based `Ref.compare_and_set` remains separate in `Ref` (requiring
+`Eq a` and comparing payload equality). `AtomicRef` instead mints an immutable
+`Snapshot a` on every publication:
+
+- **Coherent whole snapshots:** publishing a composite value such as `(n, n)`
+  is atomic; readers never observe a torn pair and may keep an older
+  `Snapshot a` indefinitely (`Snapshot a` is itself `DeepImmutable`, `Send`,
+  and `Share`).
+- **Publication identity and ABA resistance:** `compare_and_set`,
+  `compare_exchange`, and `same_publication` compare publication identity, not
+  payload equality. After `A -> B -> A`, the stale token from the first `A`
+  fails to commit, and payloads require no `Eq` instance.
+- **Token validity domain and wrap/reuse policy:** a `Snapshot a` is valid only
+  for the `AtomicRef` that minted it; presenting a token from another
+  `AtomicRef` always conflicts. On GC backends (`flick/js` and `flick/go`),
+  each publication allocates a fresh immutable snapshot node and CAS checks
+  node identity (which remains live while held by the caller, so neither
+  `A -> B -> A` nor 64-bit `version` wrap can alias live tokens). On VM and the
+  reference model, each snapshot carries `(owning_cell, int64_version, value)`
+  and checks both `RefSame` owner identity and monotonic 64-bit version.
+- **Conformance coverage:** `flick/tests/atomic_ref.rs` (JS, Go, VM whole-pair
+  coherence and `A -> B -> A`), `runtime-go/flickrt/atomic_ref_test.go`
+  (`go test -race`), and `flick-model/tests/atomic_ref.rs` (model + counted VM).
+
+#### One-shot (`try_modify`) vs retrying (`modify_retry`) updates
+
+`AtomicRef` separates single-attempt and retrying updates so callers never
+accidentally rerun side effects or reuse moved captures under contention:
+
+- **`AtomicRef.try_modify` / `try_update` (one-shot):** accepts a pure
+  `Once (a -> (b, a))^c` callback, evaluates it at most once against the current
+  snapshot, and performs a single versioned CAS. On success it returns
+  `Committed result snapshot`; on conflict it discards the unpublished
+  candidate and returns `Conflict observed` without retrying. Callers may move
+  `affine` or `Owned` captures into the single attempt, while runtime effects
+  inside the pure arrow are rejected (`FLICK-E001` / `FLICK-E002`).
+- **`AtomicRef.modify_retry` / `update_retry` (retrying):** requires a pure,
+  reusable `(a -> (b, a))^{}` callback. On CAS conflict it reloads the newer
+  snapshot and recomputes; only the committing attempt's result escapes.
+  Runtime effects (`State`, `IO`, `Async`, `mut s`), mutable external captures
+  (`Ref`, `Local`), and one-shot `Once` captures (`affine`, `linear`, `Owned`)
+  are rejected statically (`FLICK-E001`, `FLICK-E002`, `FLICK-G001`,
+  `FLICK-T108`).
+- **Defects before CAS:** if the callback raises a defect before CAS executes,
+  the current publication and version of the `AtomicRef` stay unchanged.
+- **Deterministic conflict hooks:** `try_modify_before_cas` and
+  `modify_retry_before_cas` let tests and schedules inject contention or count
+  attempts right before CAS while keeping the candidate callback pure
+  (`flick/tests/atomic_ref_modify.rs`, `flick-model/tests/atomic_ref_modify.rs`).
+
+#### Reader protection and snapshot reclamation per backend
+
+A reader that pauses immediately after `AtomicRef.load` must still read its
+original `Snapshot a` after arbitrary writer replacement and storage churn, and
+retired snapshots may be reclaimed only after all applicable reader protections
+cease (including reader exit or cancellation):
+
+| Backend profile | Advertised capabilities | Protection & retirement strategy | Verified assumptions & evidence |
+| - | - | - | - |
+| `flick/js` | `storage.publication`, `storage.publication.gc` | GC rooting of frozen `AtomicRefSnapshot` nodes across cooperative fiber suspension and cancellation | V8/JS GC keeps every live `Snapshot` reachable until dropped or cancelled; `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_js_1290`) |
+| `flick/go` | `storage.publication`, `storage.publication.gc` | Concurrent GC rooting across lock-free `atomic.Pointer[AtomicRefSnapshot]` reads | Go tri-color GC roots stack/heap pointers across goroutine preemption and never reuses a live snapshot address; `runtime-go/flickrt/atomic_ref_test.go` (`TestAtomicRefPausedReaderChurnAndGC` under `go test -race`), `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_go_1290`) |
+| `flick/vm` | `storage.publication`, `storage.publication.rc` | Protected-acquire Perceus reference counting (`RefGet` dups under the cell step) + verified epoch-based quiescent reclamation protocol (`vm/kernel/src/reclaim.rs`) | Active readers pin their snapshot (`RC >= 1` / epoch guard); cancellation and exit release guards deterministically and quiescence reclaims all retired slots with zero leaks (`Heap::finish()`), bumping versions on slot reuse; `vm/kernel/tests/reclaim.rs`, `flick-model/tests/atomic_reclaim.rs`, `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_vm_1290`) |
+| `flick/wasm` | *(omits `storage.publication`)* | Unsupported — lacks a verified concurrent publication reclamation strategy | Reports `storage.publication` unsupported during `check_target` before execution; `flick/tests/atomic_reclaim.rs` (`enabled_and_unsupported_profiles_report_publication_reclamation_truthfully_1290`) |
+
+### Progress guarantees per operation and profile (`Atomic.Progress`)
+
+Semantic atomicity and hardware lock-free progress are reported separately by
+`Atomic.Progress`, backend `describe()` capabilities, and the machine-readable
+report in `flick_backend_support::atomic_progress::profile_report_json`.
+Requesting `RequireLockFreeStrict` fails preflight before execution on any
+ineligible profile or operation; `RequireLockFreeOrFallback` makes permitted
+fallbacks explicitly visible to callers and inspection output. Arbitrary
+`modify_retry` callbacks and heap-allocating snapshot publications never
+inherit an unconditional lock-free claim.
+
+| Profile | Descriptor progress capabilities | Scalar `load`/`store`/`swap`/`fetch_add`/`CAS` | `AtomicRef.load` | `AtomicRef.store`/`swap`/`CAS` | `AtomicRef.try_modify` / `modify_retry` | Key assumptions & evidence |
+| - | - | - | - | - | - | - |
+| `flick/go` | `atomic.progress.scalar-lock-free`, `atomic.progress.snapshot-conditional` | **Lock-free** (`Bool`: 1B; `Int8`/`Int16`/`Int`/`UInt8`/`UInt16`/`UInt32`: 4B aligned; `Int64`/`UInt64`: 8B aligned; `SeqCst`) | **Lock-free** (8B `atomic.Pointer.Load`, zero allocation) | **Conditional** (hardware lock-free pointer op; node allocation + Go GC safepoints can block) | **Conditional** (caller callback, allocation, GC safepoints, and contention retries) | `runtime-go/flickrt/atomic.go`, `atomic_ref.go`, `flick-backend-support/tests/atomic_progress.rs` |
+| `flick/js` | `atomic.progress.cooperative` | **Cooperative atomic** (`SeqCst`, single-threaded event loop — not preemptive lock-free) | **Cooperative atomic** | **Cooperative atomic** | **Cooperative atomic** | `runtime/src/core/atomic.ts`, `atomic_ref.ts`, `flick/tests/atomic_progress.rs` |
+| `flick/vm` | `atomic.progress.cooperative` | **Cooperative atomic** (`SeqCst`, indivisible `RefGet`/`RefSet`/`RefModify` step) | **Cooperative atomic** | **Cooperative atomic** | **Cooperative atomic** | `flick-core/src/opt/perceus/source/std_atomic.rs`, `vm/kernel/src/reclaim.rs` |
+| `flick/wasm` | *(none)* | **Unsupported** | **Unsupported** | **Unsupported** | **Unsupported** | `backends/wasm/src/component.rs`, `flick/tests/atomic_progress.rs` |
+
+### Sequential reference oracle and trace replay (`flick-model::atomic_oracle`)
+
+Actual atomic execution histories are checked against the versioned sequential
+reference oracle (`ORACLE_VERSION = "0.1.0"` in `flick-model/src/atomic_oracle.rs`)
+honoring real-time precedence, versioned snapshot tokens, reclamation
+liveness, and ordering litmus specifications. Evidence categories
+(`model_checking`, `controlled_schedule`, `litmus`, `stress`) are attributed
+separately.
+
+- **Versioned golden & failing-control fixtures (`tests/atomic_oracle/`):**
+  - `golden_valid_concurrent.json` — valid concurrent scalar `fetch_add`, forced `A -> B -> A` snapshot CAS, and retained reader snapshot.
+  - `control_lost_rmw.json`, `control_torn_snapshot.json`, `control_stale_token.json`, `control_premature_reclaim.json` — failing controls that the oracle must reject and minimize cleanly.
+- **Seeded deterministic scenarios & replay:** `ForcedAba`, `PausedReaderChurn`, `CallbackRetryConflict`, and `TwoWriterFetchAdd` record scheduling decisions and replay bit-for-bit from a seed/trace.
+- **Replay commands:**
+  - Oracle, failing controls, seeded replay, and litmus matrix: `cargo test -p flick-model --test atomic_oracle`
+  - Live trace capture & oracle replay across `flick/js`, `flick/go`, and `flick/vm`: `cargo test -p flick --profile e2e --test atomic_oracle_replay -- --include-ignored`
+
+## Disjoint owned arrays (`OwnedArray`)
+
+`OwnedArray a` (`affine type OwnedArray a`, `@capability Send when Send a`)
+represents exclusive ownership of a contiguous half-open range `[start, end)`
+of a mutable backing allocation:
+
+- **Consuming split and zero-copy backing reuse:** `OwnedArray.split_at mid arr`
+  consumes `arr` and returns disjoint `[start, start + mid)` and
+  `[start + mid, end)` sharing the exact same backing (`same_backing == true`,
+  zero element copies). Splitting at `0` or `length` yields a valid empty range
+  that accepts no writes and rejoins cleanly; nested splits work at arbitrary
+  depth. Using the parent after a split or passing an already-consumed piece to
+  `join` is rejected at compile time (`FLICK-T106`).
+- **Checked provenance rejoin and error preservation:** `OwnedArray.join left right`
+  consumes both handles and verifies backing identity (`same_backing`) and
+  exact adjacency (`left.end == right.start`) before reconstructing
+  `[left.start, right.end)`. Unrelated backings (`UnrelatedBacking`),
+  overlapping extents (`Overlapping`), reversed order (`Reordered`), and gaps
+  (`NonAdjacent`) are rejected without minting a second owner, returning both
+  original handles in `Err`. Out-of-bounds `split_at`, `get`, `set`, and `swap`
+  likewise preserve the original owner.
+- **Region-scoped synchronous borrowing:** `OwnedArray.borrow` lends a
+  `Slice s a` tied to rank-2 region `s`, rejecting any attempt to retain or
+  escape the slice after the callback returns.
+- **Deep disjointness boundary:** index disjointness alone does not prevent two
+  slots from reaching the same writable child. `OwnedArray.make`, `initialize`,
+  and `from_list` therefore require `DeepImmutable a` (scalars and immutable
+  data — refusing `Ref`, `Local`, mutable records outside `Owned`,
+  `SynchronizedRef`, `AtomicRef`, and writable `Buffer.Local.Mutable` with
+  `FLICK-T122`), while `from_owned_list` and `initialize_owned` accept
+  exclusive `Owned r` elements (`!Dup`, checked by `FLICK-T117` to reach no
+  shared mutable storage).
+- **Structured parallel chunks (`parallel_chunks`, `try_parallel_chunks`):**
+  partitions an `OwnedArray` into fixed deterministic half-open ranges
+  `OwnedArray.chunk_ranges len chunk_size` (independent of worker count), lends
+  each worker one checked disjoint `Slice s a`, and rejoins all workers before
+  returning the reassembled `OwnedArray` (reusing the same backing) and results
+  in chunk-index order.
+  - **Schedules and worker backends:** `Sequential` and `Workers 1` run
+    deterministically on the calling fiber; `Workers n` (`n > 1`) executes real
+    concurrent goroutines on `flick/go` (verified race-free with `go run -race`
+    across `Workers 1/2/4/8` in `flick/tests/owned_array_parallel.rs`) and
+    bounded structured fibers on `flick/js` and `flick/vm`.
+  - **Capture, effect, and escape rejection:** `^{}` rejects capturing external
+    mutable aliases (`Ref`, `Local`, mutable records -> `FLICK-G001`) and
+    non-reusable `Owned` captures (`FLICK-T108`); rank-2 `forall (s : Region).`
+    rejects retaining or returning `Slice s a` (`FLICK-T007` / `FLICK-G002`);
+    `->{State}` on `parallel_chunks` rejects `IO`/`Async`/`Console`
+    (`FLICK-E002`); out-of-bounds chunk writes return `Err IndexOutOfBounds`
+    without touching neighboring partitions.
+  - **Cancellation, defect, and post-drain recovery:** if a worker fails,
+    defects, or is interrupted while another worker is paused, all sibling
+    workers are interrupted and drained (`live_writers_after_drain == 0`) before
+    exiting; `try_parallel_chunks` exposes the recovered `OwnedArray` in
+    `Err (ChunkFailed/Interrupted { partial_writes = true; live_writers_after_drain = 0 }, arr)`
+    only after every borrow has ended.
+
+## Deterministic parallel collections (`Parallel`)
+
+The `Parallel` module builds deterministic parallel collection operations over
+disjoint `OwnedArray` partitions using `Parallel.sequential chunk_size`,
+`Parallel.workers n chunk_size`, or `Parallel.default_config`:
+
+- **`Parallel.tabulate`, `Parallel.map`, `Parallel.filter`:** require
+  `DeepImmutable` elements and pure `^{}` callbacks. Callbacks may capture
+  immutable read-only data (such as `List` or `HashMap` lookup tables), while
+  runtime effects (`IO`, `State`, `Async`) and mutable or non-duplicable
+  captures (`Ref`, `Local`, mutable records, `Owned`) are rejected statically
+  (`FLICK-E001`, `FLICK-G001`, `FLICK-T108`, `FLICK-T122`). Output order always
+  matches the sequential oracles (`Parallel.tabulate_reference`,
+  `Parallel.map_reference`, `Parallel.filter_reference`) regardless of worker
+  count or worker completion order.
+- **`Parallel.reduce`, `Parallel.scan_inclusive`, `Parallel.scan_exclusive`:**
+  use a fixed logical grouping tree determined solely by `config.chunk_size`,
+  independent of worker count (`Sequential`, `Workers 1/2/3/4/8`):
+  - `Parallel.reduce` returns `zero` on `[]`; on non-empty inputs it reduces
+    each logical leaf of `chunk_size` elements left-to-right and combines leaf
+    summaries in a fixed level-by-level pairwise binary tree
+    (`(L_0 ⊕ L_1), (L_2 ⊕ L_3), ...`), matching `Parallel.reduce_reference`
+    bit-for-bit even on non-associative IEEE-754 floating-point sums (e.g.,
+    `[1e16, -1e16, 1.0]` with `chunk_size = 2` yields `1.0`, while
+    `[0.0, 1e16, -1e16, 1.0]` yields `0.0` at `chunk_size = 2` and `1.0` at
+    `chunk_size = 4`).
+  - `Parallel.scan_inclusive` computes parallel local inclusive prefixes per
+    logical block, scans block totals left-to-right into fixed carries, and
+    shifts blocks `k >= 1` in parallel (`[]` -> `[]`), matching
+    `Parallel.scan_inclusive_reference`.
+  - `Parallel.scan_exclusive` returns `([], zero)` on `[]` and
+    `(prefixes_len_n_starting_with_zero, total)` on non-empty inputs, matching
+    `Parallel.scan_exclusive_reference`.
+- **`Parallel.sort`, `Parallel.sort_by`:** strictly **stable** deterministic
+  parallel sorting over private disjoint `OwnedArray` scratch partitions
+  (never exposed to callers):
+  - **Tie guarantee:** whenever `cmp left right != GT` (`LT` or `EQ`), `left`
+    precedes `right`, so equal keys preserve original input index order
+    identically across `Sequential`, `Workers 1/2/4/8`, `List.sort_by`, and
+    `Parallel.sort_by_reference`.
+  - **Pure comparator & fallback policy:** comparators have type
+    `(a -> a -> Ordering)^{}`, permitting read-only immutable captures (such
+    as priority tables) while rejecting `IO`/`State`/`Async` and mutable or
+    `Owned` captures (`FLICK-E001`, `FLICK-G001`, `FLICK-T108`, `FLICK-T122`).
+    Single-worker (`Sequential` / `Workers 1`) and small-input fallback paths
+    run the same stable merge discipline with identical results; multi-worker
+    `flick/go` execution is verified race-free with `go run -race` across
+    `Workers 1/2/4/8` in `flick/tests/parallel_sort.rs`.
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped

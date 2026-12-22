@@ -1,0 +1,80 @@
+// Positive coverage for `OwnedArray.parallel_chunks` and `try_parallel_chunks`
+// (#1306): sequential & multi-worker schedules, immutable shared lookup
+// capture, exclusive `Owned` elements, and recoverable draining.
+module App.OwnedArrayParallelPass exposing (..)
+
+import List
+import Option
+import OwnedArray
+
+type alias Counter = { id : Int; mut count : Int }
+
+make_counter : Int ->{Alloc} Owned Counter
+let make_counter id = { id; count = 0 }
+
+bump_counter : Owned Counter ->{State} Owned Counter
+let bump_counter c =
+  c.count = c.count + 1
+  c
+
+update_slice_with_table : List Int -> OwnedArray.Slice s Int -> Int ->{State} Int
+let rec update_slice_with_table table s i =
+  let len = OwnedArray.slice_length s
+  if i >= len then
+    len
+  else
+    let scale = Option.with_default 1 (List.get (i % List.length table) table)
+    let _ = OwnedArray.slice_update s i (* scale)
+    update_slice_with_table table s (i + 1)
+
+parallel_with_immutable_table : Unit ->{State, Async} (List Int, List Int)
+let parallel_with_immutable_table () =
+  let table = [2, 3, 5]
+  let arr = OwnedArray.from_list [1, 2, 3, 4, 5, 6, 7]
+  let cfg = OwnedArray.workers_config 4 3
+  let (counts, arr) =
+    OwnedArray.parallel_chunks cfg arr (fun (_, s) -> update_slice_with_table table s 0)
+  (counts, OwnedArray.into_list arr)
+
+// Polymorphic `Send a` given proves `OwnedArray a` / `a` holds no owner-only storage.
+polymorphic_send_capture : Send a => a ->{Async} a
+let polymorphic_send_capture x = scope s {
+  let f = Fiber.spawn s (fun _ -> ()) (task { x })
+  Fiber.join f
+}
+
+bump_owned_slice : (Int, OwnedArray.Slice s (Owned Counter)) ->{State} Int
+let bump_owned_slice (idx, s) =
+  let fresh = make_counter (100 + idx)
+  let (res, s) = OwnedArray.slice_swap s 0 fresh
+  ignore s
+  match res with
+  | Ok old ->
+    let bumped = bump_counter old
+    bumped.count
+  | Err (_, back) ->
+    ignore back
+    0
+
+parallel_owned_elements : Unit ->{State, Async} List Int
+let parallel_owned_elements () =
+  let arr = OwnedArray.initialize_owned 4 make_counter
+  let cfg = OwnedArray.workers_config 2 2
+  let (counts, arr) = OwnedArray.parallel_chunks cfg arr bump_owned_slice
+  ignore arr
+  counts
+
+recoverable_chunks_pass : Unit ->{State, Async} Bool
+let recoverable_chunks_pass () =
+  let arr = OwnedArray.from_list [1, 2, 3, 4]
+  let cfg = OwnedArray.workers_config 2 2
+  match
+    OwnedArray.try_parallel_chunks cfg arr (fun (idx, s) ->
+      let _ = OwnedArray.slice_set s 0 (idx + 10)
+      Ok idx
+    )
+  with
+  | Ok (idxs, back) -> idxs == [0, 1] && OwnedArray.into_list back == [10, 2, 11, 4]
+  | Err (_, back) ->
+    ignore back
+    false
