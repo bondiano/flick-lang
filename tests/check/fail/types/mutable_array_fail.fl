@@ -23,7 +23,7 @@ let spawn_over_array () = scope s {
 own_array : MutableArray Int ->{Alloc} Owned { mut items : MutableArray Int }
 let own_array items = { items }
 
-//~ FLICK-T120 @13:20-13:31 `MutableArray Int` is not `Send`: it publishes no `Send` contract
+//~ FLICK-T120 @13:20-13:29 `MutableArray Int` is not `Send`: it publishes no `Send` contract
 //~ FLICK-T120 @18:15-18:26 the captured environment is not `Send`: it captures storage that only its owner may use
-//~ FLICK-T117 @23:13-23:76 it publishes no `Send` contract
+//~ FLICK-T117 @23:13-23:78 it publishes no `Send` contract
 //~ FLICK-T117 @24:25-24:30 it publishes no `Send` contract
