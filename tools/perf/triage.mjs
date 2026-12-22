@@ -216,13 +216,15 @@ export function triageSuites({ suites = {}, budgets = {}, previousValues = {}, m
     }
 
     if (Object.hasOwn(SUITES, area)) {
+      // no result file at all is one failure of the suite, not one of each metric
+      const measured = input.rows !== null;
       const valueByMetric = new Map((input.rows ?? []).map((r) => [r.metric, r.value]));
       const metrics = [];
       const severe = [];
       const warnings = [];
       const areaSlack = [];
 
-      for (const metric of SUITES[area]) {
+      for (const metric of measured ? SUITES[area] : []) {
         const value = valueByMetric.has(metric) ? valueByMetric.get(metric) : NaN;
         const classified = classifyMetric(metric, value, budgets[metric], {
           cpu,
@@ -244,7 +246,9 @@ export function triageSuites({ suites = {}, budgets = {}, previousValues = {}, m
 
       const knownMetricNames = new Set(SUITES[area]);
       const suiteErrors = (input.errors ?? []).filter((msg) => !knownMetricNames.has(String(msg).split(" ")[0]));
-      if (status === "failure" && severe.length === 0 && warnings.length === 0 && suiteErrors.length === 0) {
+      if (!measured) {
+        suiteErrors.push(`no metric results of \`${area}\` were found`);
+      } else if (status === "failure" && severe.length === 0 && warnings.length === 0 && suiteErrors.length === 0) {
         suiteErrors.push(`job \`${area}\` failed without writing metric results`);
       }
 
@@ -314,14 +318,14 @@ function readJsonIfExists(filePath, fallback) {
   return JSON.parse(readFileSync(filePath, "utf8"));
 }
 
-function loadSuitesFromDir(resultsDir, statusMap) {
+export function loadSuitesFromDir(resultsDir, statusMap) {
   const suites = {};
   for (const area of ALL_AREAS) {
     const status = statusMap[area] ?? "skipped";
     if (Object.hasOwn(SUITES, area)) {
       suites[area] = {
         status,
-        rows: readJsonIfExists(path.join(resultsDir, `perf-${area}.json`), []),
+        rows: readJsonIfExists(path.join(resultsDir, `perf-${area}.json`), null),
         errors: readJsonIfExists(path.join(resultsDir, `perf-${area}-errors.json`), []),
         environment: readJsonIfExists(path.join(resultsDir, `perf-${area}-environment.json`), null),
       };
