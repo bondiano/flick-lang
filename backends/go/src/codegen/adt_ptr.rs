@@ -34,6 +34,19 @@ pub(super) struct PtrAdtGroup {
     pub(super) has_value: Vec<bool>,
 }
 
+impl PtrAdtGroup {
+    /// Whether a member holds a list whose elements hold boxed values, such as
+    /// a tree with a list of its own nodes. Such a list is converted element
+    /// by element where the type crosses into generic or runtime code, at
+    /// every level of the tree, so the type costs less boxed throughout.
+    fn lists_boxed_values(&self) -> bool {
+        let boxed = |slot: &AdtSlot| matches!(slot, AdtSlot::List(elem) if go_type_has_value(elem, &self.entries, &self.has_value));
+        self.entries
+            .iter()
+            .any(|entry| entry.slots.iter().any(boxed))
+    }
+}
+
 pub(super) fn attach_group_adt(adt: &mut AdtShape, group: &Arc<PtrAdtGroup>) {
     if adt.is_pointer()
         && adt.group.is_none()
@@ -522,6 +535,9 @@ impl AdtShape {
 
         if guard.is_owner {
             shape.group = guard.take_group();
+            if (shape.group.as_ref()).is_some_and(|group| group.lists_boxed_values()) {
+                return None;
+            }
             shape.group_index = idx;
         }
         Some(shape)

@@ -120,6 +120,7 @@ let to_list value =
   | None -> []
   | Some x -> [x]
 
+@inline
 /// `Some` of the values when every option is `Some`, `None` otherwise.
 all : List (Option a) -> Option (List a)
 let all options =
@@ -211,6 +212,7 @@ let filter_map f value =
     | Ok y -> Some y
     | Err _ -> None
 
+@inline
 /// The first `Some` of the list.
 first_some_of : List (Option a) -> Option a
 let first_some_of options = flatten (List.Core.find is_some options)
@@ -297,6 +299,7 @@ let product that self = zip_with that (fun a b -> (a, b)) self
 product_many : List (Option a) -> Option a -> Option (NonEmpty.NonEmpty a)
 foreign pure product_many from "flick:Option" "flickProductMany"
 
+@inline
 /// Folds the values of the `Some` elements.
 reduce_compact : b -> (b -> a -> b)^c -> (List (Option a) -> b)^c
 let reduce_compact initial f options =

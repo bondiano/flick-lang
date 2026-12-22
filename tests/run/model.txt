@@ -159,6 +159,8 @@ runtime/lazy_let_state
 runtime/lazy_opt
 runtime/lazy_local
 runtime/defer_core
+runtime/ref_legacy
+runtime/ref_migration
 effect/result_blocks
 schema/prove
 schema/prove_imported
