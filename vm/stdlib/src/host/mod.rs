@@ -59,6 +59,12 @@ pub trait NativeHostState: fmt::Debug + Send {
     fn take_http_handlers(&mut self, roots: &mut Vec<Value>);
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
+    #[cfg(not(target_arch = "wasm32"))]
+    fn enable_gpu_timestamps(&mut self) {}
+    #[cfg(not(target_arch = "wasm32"))]
+    fn gpu_stats(&self) -> Option<flick_vm_core::GpuRunStats> {
+        None
+    }
 }
 
 /// Stateless native OS host operations dispatcher implemented by `flick-vm-host`.
@@ -190,6 +196,19 @@ impl HostServices {
         if let Some(state) = self.state.as_mut() {
             state.take_http_handlers(roots);
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn enable_gpu_timestamps(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            state.enable_gpu_timestamps();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn gpu_stats(&self) -> Option<flick_vm_core::GpuRunStats> {
+        self.state.as_ref().and_then(|s| s.gpu_stats())
     }
 }
 

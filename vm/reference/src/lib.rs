@@ -41,9 +41,9 @@ pub use lean_rules::{
 pub use program::execute_main_with_plugins;
 #[cfg(not(target_arch = "wasm32"))]
 pub use program::{
-    EmbedCallStep, EmbedHostBridge, EmbedHostResult, abandon_embed_call, fail_embed_host_task,
-    has_pending_embed_host_task, list_pending_embed_host_tasks, start_embed_call, step_embed_call,
-    wake_embed_host_task,
+    EmbedCallStep, EmbedHostBridge, EmbedHostResult, abandon_embed_call,
+    execute_image_main_with_bridge_measured, fail_embed_host_task, has_pending_embed_host_task,
+    list_pending_embed_host_tasks, start_embed_call, step_embed_call, wake_embed_host_task,
 };
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 pub use program::{
