@@ -37,7 +37,7 @@ is `FLICK-R021` until you start the REPL in a project that declares it.
 | - | - |
 | `--target <name>` | Selects the execution backend (`vm` by default; `js`, `go`, or an external pinned `[build.backend]`). |
 | `--vm-tier <tier>` | Selects the VM execution tier for `--target vm` (`reference`, the REPL's default and only tier; `engine` fails with `FLICK-P012`, and `0` or `tier0` fails with `FLICK-P058` naming `reference`). |
-| `--eval <phrase>` | Evaluates a phrase non-interactively (repeatable). Uses a 60-second default per-phrase timeout unless changed with `:set timeout`. |
+| `--eval <phrase>`, `--eval -` | Evaluates a phrase or reads a buffer from stdin. Repeatable. Local evaluation defaults to 60 seconds per phrase. |
 | `--keep-going` | Continues evaluating remaining `--eval` or piped phrases after an error instead of stopping on the first failure; still exits with code `1` when any phrase failed. |
 | `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; automatically loads project modules on the VM target and scopes history per canonical project root. |
 | `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt, printing each accepted project revision (`rev N`) and ignoring unchanged saves. With `--listen`, saved project files reload the shared session and editors follow its watches through `watch/changed`. |
@@ -45,10 +45,15 @@ is `FLICK-R021` until you start the REPL in a project that declares it.
 | `--store <dir>` | With `--target vm`, the store that `:pin` and a pinned `:reload` build into. In a replay it replaces the transcript's `-- store:` line ([pinned code](#replaying-pinned-code)). |
 | `--capabilities all\|pure\|untrusted` | With `--target vm`, what phrases and pinned code may use (`all` by default). In a replay it replaces the transcript's `-- capabilities:` line. |
 | `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
-| `--connect [<path>\|tcp]` | Attaches a streaming terminal or one-shot client to a running `flick repl --listen` server; streams broadcast `output`, `=> <value> : <type>` results, `file:line:col` diagnostics, and `[<backend>]` state updates, and forwards `Ctrl-C` (`SIGINT`) as a non-blocking `interrupt` RPC without closing the terminal. |
+| `--connect [<path>\|tcp]` | Connects to the shared project session. In a terminal it opens the same editor as `flick repl`. With piped input it reads lines and prints results and server notifications. During evaluation `Ctrl-C` sends `interrupt`. |
 | `--start` | With `--connect`, starts a background project `flick repl --listen` server automatically when none is listening. |
 | `--file <path> --line <n>` | With `--connect`, extracts the top-level declaration or bare expression covering 1-based line `<n>` of `<path>` and evaluates it with its original file span. |
-| `--eval-file <path>` | With `--connect`, evaluates all top-level declarations and bare expressions of `<path>` in order via `evalBuffer`. |
+| `--eval-file <path>` | Reads a file on the client and evaluates its top-level declarations and expressions in order. |
+| `--type <expr>`, `--doc <name>`, `--complete <input>` | Checks an expression's type without running it, looks up documentation, or completes the end of the given text. |
+| `--search <query>`, `--deps <name>`, `--impact <name>` | Searches by type or name, lists direct dependencies, or traces the impact of an edit. |
+| `--test-affected` | Runs `:test --affected` against the accepted project revision. |
+| `--format human\|json` | Selects the output format of a one-shot command. |
+| `--timeout <duration>` | Limits execution of each phrase for this invocation, e.g. `500ms`, `5s`, or `2m`. |
 | `--interrupt`, `--restart`, `--status` | One-shot `--connect` control flags sending `interrupt`, `restart`, or `describe` RPCs. |
 | `--attach [<addr>]` | Connects to a running VM process started with `flick run --target vm --attach` (owner-only Unix socket by default, `<socket-path>`, or `tcp://host:port`). |
 | `--attach-token-file <path>` | Reads the owner-only authentication token file when connecting to a TCP `--attach` endpoint. |
@@ -58,6 +63,38 @@ When stdin is not a TTY or `--eval` is passed, `flick repl` runs
 non-interactively: it emits no prompts and zero ANSI escapes (unless
 `--color always` is explicitly passed), prints results and diagnostics cleanly
 for scripts, and exits `1` if any phrase fails.
+
+## Automation
+
+Each invocation starts fresh unless you pass `--connect`. To share definitions
+between invocations, start `flick repl --listen` in one terminal and run these
+commands in another terminal in the same project.
+
+```sh
+flick repl --connect --eval 'let double x = x * 2'
+flick repl --connect --type 'double' --format json
+flick repl --connect --complete 'List.ma' --format json
+flick repl --connect --eval 'double 21' --timeout 5s --format json
+printf 'let n = 21\nn * 2\n' | flick repl --eval - --format json
+```
+
+With `--format json` stdout contains one object with `status` (`ok`, `error`,
+`interrupted`, or `timeout`), `ok`, `stdout`, `stderr`, and `diagnostics`.
+For an expression, `value` and `type` hold the printed value and type, such as
+`"42"` and `"Int"`. For a file, stdin, or multiple phrases, read `results`.
+Completions are in `items`, documentation in `sections`, and search results in
+`hits` with a `totalMatches` count. Read the text of a dependency or impact
+report from `output`. For `--test-affected`, `report` contains the test runner's
+JSON report or `null` if no report was produced. The separate `--diagnostics json`
+option controls the format of diagnostics on stderr with human output.
+
+Evaluation stops on the first failure. Accepted definitions remain in the
+session. Use `--keep-going` to continue after an error. Each timeout starts
+when the phrase begins execution and leaves other clients' settings alone.
+If an older server cannot enforce a requested timeout or stop a buffer on
+error, the client asks you to restart the server before running any code.
+Exit codes are `0` for success, `1` for program errors or interruption,
+`2` for invalid arguments, `3` for an unavailable server, and `124` for timeout.
 
 ## Phrases, declarations, and `let!`
 
@@ -170,7 +207,7 @@ User(Ada) : User
   full output to a temporary file deleted on exit. Run `:output` to stream the
   full buffered stdout from the last truncated phrase.
 - **Per-phrase timeout (`:set timeout`)**: interactive sessions have no default
-  timeout (`off`); `--eval` defaults to `60s` (`1m`). Set a limit such as
+  timeout (`off`). Local `--eval` defaults to `60s` (`1m`). Set a limit such as
   `:set timeout 500ms`, `:set timeout 10s`, `:set timeout 2m`, or disable it
   with `:set timeout off`.
 
@@ -189,9 +226,24 @@ per-project deduplicated JSON Lines history (up to `10,000` entries under
 | `Up` / `Down` | Navigates lines inside a multi-line buffer first, then moves through history. |
 | `Ctrl-R` | Starts incremental reverse history search. |
 | `Home` / `End` | Moves to the start or end of the current line. |
+| `Tab` / `Shift+Tab` in leading whitespace | Indents or outdents by two spaces. An open completion menu takes precedence. |
+| `Alt+Q` | Reindents the whole phrase, for instance after pasting. |
+| `Alt+E` | From an empty prompt, restores the last phrase with a diagnostic at the error position. A color terminal underlines the range until the text changes. |
 | `Tab` / `Shift+Tab` | Opens and cycles the live-session IDE completion menu (showing kind badge, signature, and first doc line for earlier phrases, `let!` bindings, open imports, project modules, `Module.` paths, record fields, constructors, service operations, `:` commands, and project-relative `.fl` paths after `:load`). |
 | `:set editmode <emacs\|vi>` | Switches live between Emacs (`flick> `) and Vi (`flick[I]> `, `flick[N]> `, `flick[V]> `) modes and persists the choice in `$FLICK_CONFIG_DIR/repl.json` (or `$XDG_CONFIG_HOME/flick/repl.json`). |
 | `:paste` | Enters raw paste mode; reads verbatim lines until `Ctrl-D` or a line containing `:end` (`Ctrl-C` cancels) and evaluates the block as one phrase. |
+
+Moving the cursor to a bracket highlights its partner. Typing `else`,
+`|`, or `}` at the start of a line removes excess indentation. After a
+short pause the signature appears below a call with the current parameter
+marked. The browser REPL marks the current parameter too.
+
+The `--connect` terminal asks the server for completions and signatures, so
+definitions from other clients are visible. Edit mode, history, `:paste`,
+`:edit`, and `:set timeout` are handled on the client. The full-screen
+debugger, VM image operations, `:fix`, `:output`, `:save` and `:stash` require
+a local session. The connected client supports the `editmode` and `timeout`
+options of `:set`.
 
 A signature or a `///` comment can start an input block. Paste code directly
 in a terminal with bracketed paste support to keep its line breaks and indentation.
@@ -453,14 +505,18 @@ backends:
   flamegraph folded output.
 - **Editor protocol (`--listen` / `--connect`) and clients**: serves one shared
   project session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`,
-  `eval`, `evalBuffer`, `checkBuffer`, `phraseAt`, `complete`, `typeAt`/`hover`,
+  `eval`, `evalBuffer`, `checkBuffer`, `phraseAt`, `complete`, `signatureHelp`, `typeAt`/`hover`,
   `inspect`, `interrupt`, `restart`, `setBackend`, `history`, `shutdown`,
   and `watch/add`, `watch/list`, `watch/remove` with `watch/changed`
   notifications; `inspect` also answers the kinds `deps`, `dependents` and
   `impact`),
   evaluating both declarations and bare expressions in order with exact file
   spans; `checkBuffer` checks an unsaved project file against the accepted
-  revision without running it. First-party
+  revision without running it. `signatureHelp` takes `text` and either a UTF-8
+  byte `offset` or an LSP `position` (UTF-16). It returns `null` or an object
+  with `label`, `params` (UTF-8 byte ranges `from` and `to` in the label) and
+  the zero-based `active` parameter index. Pass `stopOnError: true` to
+  `evalBuffer` to stop at the first error. First-party
   clients ship for VS Code (`editors/vscode/`), Zed (`editors/zed/` slash
   command `/flick-repl` and `tasks.json`), and Emacs
   (`editors/emacs/flick-repl.el`); see [Editors — Interactive
