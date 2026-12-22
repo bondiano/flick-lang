@@ -227,6 +227,22 @@ pub const APP: &str = concat!(
 #[allow(dead_code, reason = "not every test file uses it")]
 pub const BARE_APP: &str = "schema-version = 1\n\n[tools]\n\"flick/go\" = [\"go\"]\n\"flick/js\" = [\"pnpm\"]\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n";
 
+/// The cache record of `payload` as `src/cache/verified.rs` writes it, for a
+/// test that puts an entry of its own in a cache.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn seal(kind: &str, action: &str, mut payload: Vec<u8>) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+
+    let mut hash = Sha256::new();
+    hash.update(b"flick-cache-record-v1");
+    for part in [kind.as_bytes(), action.as_bytes(), &payload] {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part);
+    }
+    payload.extend_from_slice(&hash.finalize());
+    payload
+}
+
 /// Computes the canonical SHA-256 tree hash matching `flick::fetch::seed::strict_tree_hash`.
 #[allow(dead_code, reason = "not every test file uses it")]
 pub fn seed_tree_hash(root: &path::Path) -> String {
