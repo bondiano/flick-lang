@@ -1,4 +1,4 @@
-use crate::diagnostics::{Code, codes};
+use crate::diagnostics::{Code, Diagnostic, codes};
 use crate::source::SourceMap;
 
 fn check(source: &str) -> Vec<(Code, String)> {
@@ -232,7 +232,7 @@ let pick value =
     assert_eq!(diags[0].code, codes::T009);
     assert_eq!(
         diags[0].message,
-        "`match` does not cover every value: `Z _` is not matched"
+        "`match` does not cover every value: `Z _` and `M _` are not matched"
     );
     let [fix] = diags[0].fixes.as_slice() else {
         panic!("one missing-constructor fix: {diags:?}");
@@ -263,4 +263,157 @@ let agree pair =
   | Pair IsBool IsBool -> false
 ";
     assert_eq!(check(source), Vec::new());
+}
+
+fn missing_diagnostic(source: &str) -> Diagnostic {
+    let mut sources = SourceMap::default();
+    let file = sources.add("RecordExhaust.fl", source);
+    let diagnostics = crate::check(&sources, file);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let diagnostic = diagnostics.into_iter().next().expect("one diagnostic");
+    assert_eq!(diagnostic.code, codes::T009, "{diagnostic:?}");
+    diagnostic
+}
+
+#[test]
+fn missing_arms_cover_large_variants_and_partial_payloads_in_one_edit() {
+    let source = "\
+module RecordExhaust exposing (..)
+
+type Choice = Z Bool | A | B | C | D | E | F | G | H | I | J Int | K
+
+pick : Choice -> Int
+let pick value =
+  match value with
+  | A | B -> 0
+  | Z true -> 1
+  | C when false -> 2
+";
+    let diagnostic = missing_diagnostic(source);
+    assert!(
+        diagnostic.message.contains("`I` and `J _`"),
+        "{diagnostic:?}"
+    );
+    assert!(
+        diagnostic.message.ends_with("2 more patterns are missing"),
+        "{diagnostic:?}"
+    );
+    let edit = &diagnostic.fixes[0].edits[0];
+    let expected = ["C", "D", "E", "F", "G", "H", "I", "J _", "K", "Z false"];
+    assert_eq!(
+        edit.replacement,
+        format!("\n  | {} -> todo", expected.join(" -> todo\n  | "))
+    );
+    let mut fixed = source.to_owned();
+    fixed.replace_range(edit.span.range(), &edit.replacement);
+    let after = check(&fixed);
+    // The full match now crosses the complexity threshold as well.
+    let mut codes: Vec<_> = after.iter().map(|(code, _)| *code).collect();
+    codes.sort_unstable();
+    let mut expected_codes = vec![codes::T022; expected.len()];
+    expected_codes.push(codes::T038);
+    assert_eq!(codes, expected_codes, "{after:?}");
+}
+
+#[test]
+fn bounded_list_witnesses_are_not_advertised_as_a_complete_fix() {
+    let source = "\
+module RecordExhaust exposing (..)
+
+pick : List Int -> Int
+let pick xs =
+  match xs with
+  | [_, _, _, _, _, _, _, _, _, _] -> 0
+";
+    let diagnostic = missing_diagnostic(source);
+    assert!(
+        diagnostic
+            .message
+            .ends_with("Other patterns are also missing"),
+        "{diagnostic:?}"
+    );
+    let fix = &diagnostic.fixes[0];
+    assert_eq!(fix.message, "add the first 8 missing arms");
+    assert_eq!(fix.edits[0].replacement.matches("-> todo").count(), 8);
+}
+
+#[test]
+fn redundant_arm_points_only_to_a_sufficient_unguarded_pattern() {
+    let prefix =
+        "module RecordExhaust exposing (..)\n\npick : Bool -> Int\nlet pick b =\n  match b with\n";
+    for (arms, covering) in [
+        (
+            "  | _ when b -> 0\n  | _ -> 1\n  | true -> 2\n",
+            Some("_ -> 1"),
+        ),
+        ("  | true -> 0\n  | false -> 1\n  | _ -> 2\n", None),
+        (
+            "  | true -> 0\n  | false -> 1\n  | true -> 2\n",
+            Some("true -> 0"),
+        ),
+    ] {
+        let text = format!("{prefix}{arms}");
+        let mut sources = SourceMap::default();
+        let file = sources.add("RecordExhaust.fl", text.as_str());
+        let diagnostics = crate::check(&sources, file);
+        let warning = diagnostics
+            .iter()
+            .find(|d| d.code == codes::T010)
+            .expect("dead arm");
+        let expected = covering.map(|needle| {
+            let start = text.find(needle).expect("covering pattern");
+            start..start + needle.find(' ').expect("pattern delimiter")
+        });
+        assert_eq!(
+            warning
+                .related
+                .iter()
+                .map(|r| r.span.range())
+                .collect::<Vec<_>>(),
+            expected.into_iter().collect::<Vec<_>>(),
+            "{warning:?}"
+        );
+    }
+}
+
+#[test]
+fn list_fix_covers_every_longer_length_without_changing_the_example() {
+    let source = "\
+module RecordExhaust exposing (..)
+
+pick : List Int -> Int
+let pick xs =
+  match xs with
+  | [] -> 0
+";
+    let diagnostic = missing_diagnostic(source);
+    assert!(diagnostic.message.contains("`[_]` is not matched"));
+    let edit = &diagnostic.fixes[0].edits[0];
+    assert_eq!(edit.replacement, "\n  | [_, ..._] -> todo");
+    let mut fixed = source.to_owned();
+    fixed.replace_range(edit.span.range(), &edit.replacement);
+    assert!(matches!(check(&fixed).as_slice(), [(codes::T022, _)]));
+}
+
+#[test]
+fn guarded_arms_do_not_hide_missing_reachable_gadt_constructors() {
+    let source = "\
+module RecordExhaust exposing (..)
+
+type Tag a =
+  | IsNat : Tag Int
+  | IsBool : Tag Bool
+  | AlsoNat Int : Tag Int
+
+pick : Tag Int -> Int
+let pick tag =
+  match tag with
+  | IsNat | AlsoNat _ when false -> 0
+";
+    let diagnostic = missing_diagnostic(source);
+    let edit = &diagnostic.fixes[0].edits[0];
+    assert_eq!(
+        edit.replacement,
+        "\n  | IsNat -> todo\n  | AlsoNat _ -> todo"
+    );
 }

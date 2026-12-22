@@ -38,6 +38,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 pub use format::{IMAGE_FORMAT_VERSION, IMAGE_MAGIC};
+#[cfg(not(target_arch = "wasm32"))]
+pub use load::execute_sandboxed_image_main_with_sink_measured;
 pub use load::{
     LoadReport, execute_image_main_with_args, execute_image_main_with_sink, execute_image_program,
     execute_sandboxed_image_main_with_sink, load_image_into_session,

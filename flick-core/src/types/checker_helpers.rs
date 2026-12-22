@@ -40,15 +40,16 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
     }
 
-    /// An error that offers `guess` as the replacement of `span`'s text.
+    /// An error that offers `guesses` as independent replacements of `span`'s text.
     fn error_guess(
         &mut self,
         code: Code,
         span: Span,
         message: impl Into<String>,
-        guess: impl FnOnce(&Self) -> Option<String>,
+        guesses: impl FnOnce(&Self) -> Vec<String>,
     ) {
-        let diagnostic = Diagnostic::error(code, message, span).did_you_mean(span, || guess(self));
+        let diagnostic =
+            Diagnostic::error(code, message, span).did_you_mean(span, || guesses(self));
         self.diagnostic(diagnostic);
     }
 

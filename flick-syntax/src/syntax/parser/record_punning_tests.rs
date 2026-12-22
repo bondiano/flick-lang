@@ -80,3 +80,67 @@ fn optional_record_type_fields_parse_and_reject_mut_or_atomic_modifiers() {
         );
     }
 }
+
+#[test]
+fn missing_record_separator_preserves_both_fields_and_offers_one_edit() {
+    for (src, end, node) in [
+        (
+            r#"let r = { name = "Ada" email = "a@b" }"#,
+            r#""Ada""#,
+            "RecordField",
+        ),
+        (
+            "type alias User = { name : String email : String }",
+            "String",
+            "RecordTypeField",
+        ),
+        (
+            "let r = { name = f x /* note */ email = g y }",
+            "f x",
+            "RecordField",
+        ),
+        (
+            "type alias User a = { name : List a email? : String }",
+            "List a",
+            "RecordTypeField",
+        ),
+    ] {
+        let parsed = super::tests::parse_str(src);
+        let [diagnostic] = parsed.diagnostics.as_slice() else {
+            panic!("{src}: {:?}", parsed.diagnostics);
+        };
+        assert_eq!(diagnostic.code, codes::S007);
+        assert_eq!(&src[diagnostic.span.expect("next field").range()], "email");
+        let at = src.find(end).expect("previous field") + end.len();
+        assert_eq!(diagnostic.related.len(), 1);
+        assert_eq!(diagnostic.related[0].span.range(), at..at);
+        let [fix] = diagnostic.fixes.as_slice() else {
+            panic!("{diagnostic:?}")
+        };
+        assert!(!fix.safe);
+        let [edit] = fix.edits.as_slice() else {
+            panic!("{fix:?}")
+        };
+        assert_eq!(edit.span.range(), at..at);
+        assert_eq!(edit.replacement, ";");
+        let tree = super::tests::sexp_of(&parsed.tree, src);
+        assert_eq!(tree.matches(node).count(), 2, "{tree}");
+        let mut fixed = src.to_owned();
+        fixed.replace_range(edit.span.range(), &edit.replacement);
+        assert_eq!(sexp(&fixed).replacen(" ; ", " ", 1), tree);
+    }
+}
+
+#[test]
+fn record_separator_recovery_keeps_applications_and_nested_contexts() {
+    for source in [
+        "let r = { a = f x; b = y == z }",
+        "let r = { a = x = y; b = g (f x) }",
+        "let r = { a = { x = f y; z = b }; c = x }",
+        "let r = {\n  a = f x\n  b = y\n}",
+        "type alias R a r = { a : List a; b : { name : String } | r }",
+        "type alias R a = {\n  a : List a\n  b : String\n}",
+    ] {
+        assert_eq!(errors(source), Vec::<String>::new(), "{source}");
+    }
+}

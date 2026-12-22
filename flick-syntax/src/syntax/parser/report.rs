@@ -3,7 +3,7 @@
 use std::iter;
 
 use super::{Ctx, K, Parser};
-use crate::diagnostics::{Code, Diagnostic, codes};
+use crate::diagnostics::{Code, Diagnostic, Edit, codes};
 use crate::source::Span;
 use crate::syntax::lexer::placeholder_index;
 
@@ -32,6 +32,27 @@ impl Parser<'_> {
         self.failed = true;
         self.last_error_at = Some(self.pos);
         self.errors.push(diagnostic);
+    }
+
+    pub(super) fn report_record_separator(&mut self) {
+        let at = self.span(self.prev_end(), self.prev_end());
+        self.report(
+            Diagnostic::error(
+                codes::S007,
+                "missing separator between record fields",
+                self.here_span(),
+            )
+            .with_related(at, "separate these fields with `;` or a line break")
+            .with_fix(|| {
+                (
+                    "insert `;` between the fields",
+                    vec![Edit {
+                        span: at,
+                        replacement: ";".into(),
+                    }],
+                )
+            }),
+        );
     }
 
     pub(super) fn error_expected(&mut self, what: &str) {

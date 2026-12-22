@@ -1,7 +1,7 @@
 //! Resolving constructor names in patterns.
 
 use crate::diagnostics::codes;
-use crate::diagnostics::suggest::closest;
+use crate::diagnostics::suggest::closest_all;
 use crate::iface::{self, Namespace};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -42,15 +42,17 @@ impl<'c> Checker<'c> {
                     self.name_span(node),
                     format!("`{qualifier}` does not export constructor `{name}`"),
                     |this| {
-                        let (_, Some(interface)) = this.env.qualified_module(qualifier)? else {
-                            return None;
+                        let Some((_, Some(interface))) = this.env.qualified_module(qualifier)
+                        else {
+                            return Vec::new();
                         };
                         let constructors = interface
                             .exports
                             .iter()
                             .filter(|e| e.entity.namespace == Namespace::Constructor);
-                        closest(name, constructors.map(|e| e.entity.name.as_str()))
+                        closest_all(name, constructors.map(|e| e.entity.name.as_str()))
                             .map(|g| format!("{qualifier}.{g}"))
+                            .collect()
                     },
                 );
                 return None;
@@ -62,8 +64,9 @@ impl<'c> Checker<'c> {
                     self.name_span(node),
                     format!("unknown module `{qualifier}`"),
                     |this| {
-                        closest(qualifier, this.env.qualifier_names())
+                        closest_all(qualifier, this.env.qualifier_names())
                             .map(|g| format!("{g}.{name}"))
+                            .collect()
                     },
                 );
             }
@@ -77,7 +80,11 @@ impl<'c> Checker<'c> {
                     codes::T001,
                     self.name_span(node),
                     format!("cannot find constructor `{name}`"),
-                    |this| closest(name, this.env.names(Namespace::Constructor)).map(str::to_owned),
+                    |this| {
+                        closest_all(name, this.env.names(Namespace::Constructor))
+                            .map(str::to_owned)
+                            .collect()
+                    },
                 );
                 None
             }

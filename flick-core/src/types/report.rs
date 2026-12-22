@@ -6,6 +6,7 @@ use super::unify::Mismatch;
 use crate::types::{Atom, Elem};
 mod async_place;
 mod coercions;
+mod hints;
 
 use crate::diagnostics::{Code, Diagnostic, Edit, codes};
 use crate::source::Span;
@@ -155,57 +156,6 @@ impl Checker<'_> {
         (a, e)
     }
 
-    fn mismatch_hint(&self, a: &Type, b: &Type, actual: &str, expected: &str) -> String {
-        let errors = |ty: &Type| ty.spine().0.is_lang(Lang::Errors);
-        match (a, b) {
-            (Type::Fun { effects: e1, .. }, Type::Fun { effects: e2, .. })
-                if e1.is_some() != e2.is_some() =>
-            {
-                "a pure function `->` and a runtime function `->{…}` are different types".to_owned()
-            }
-            (x, y) if errors(x) || errors(y) => {
-                let (row, other) = if errors(x) { (x, y) } else { (y, x) };
-                let shown = self.show(other);
-                let named = |label: &Elem| {
-                    self.errors_row(row)
-                        .is_some_and(|n| n.entries.iter().any(|(l, _)| l == label))
-                };
-                match self.error_label(other) {
-                    None => format!(
-                        "`{shown}` is not an error; an error row holds types declared with `type error`, so convert the value into one first"
-                    ),
-                    // (Errors-In) types a term, not the types built of it
-                    Some(label) if named(&label) => format!(
-                        "a term of `{shown}` has the type `{}`, but a type built of `{shown}` is not one built of it: build the value again, as `fun x -> f x`",
-                        self.show(row)
-                    ),
-                    Some(_) => {
-                        format!("`{shown}` is not one of the errors of `{}`", self.show(row))
-                    }
-                }
-            }
-            _ => {
-                // here the difference may be the `forall` itself
-                let show = |t: &Type| match t {
-                    Type::Forall { .. } => self.show_exact(t),
-                    _ => self.show(t),
-                };
-                let (sa, sb) = (show(a), show(b));
-                if sa == sb && self.show_qualified(a) != self.show_qualified(b) {
-                    format!(
-                        "`{}` and `{}` are distinct nominal types; use one module result or convert the values explicitly",
-                        self.show_qualified(a),
-                        self.show_qualified(b)
-                    )
-                } else if sa == actual && sb == expected || sa == expected && sb == actual {
-                    String::new()
-                } else {
-                    format!("`{sa}` is not `{sb}`")
-                }
-            }
-        }
-    }
-
     pub fn mismatch(&mut self, mismatch: &Mismatch, actual: &Type, expected: &Type, span: Span) {
         let actual = mismatch.diagnostic_type(actual);
         let expected = mismatch.diagnostic_type(expected);
@@ -275,7 +225,8 @@ impl Checker<'_> {
                 let incomplete = a.contains(&mut |t| matches!(t, Type::Error))
                     || b.contains(&mut |t| matches!(t, Type::Error));
                 self.error_help(codes::T003, span, &head, incomplete, |this| {
-                    this.mismatch_hint(&a, &b, &actual, &expected)
+                    this.missing_arguments(source_types.0, source_types.1)
+                        .unwrap_or_else(|| this.mismatch_hint(&a, &b, &actual, &expected))
                 });
                 self.explain_assumed_pure(&a, &b, source_types, span);
             }

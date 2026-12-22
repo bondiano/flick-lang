@@ -33,6 +33,18 @@ impl Ide<'_> {
         candidate: &str,
         accepts: &mut dyn FnMut(&Diagnostic) -> bool,
     ) -> bool {
+        self.check_with_short_functions(file, candidate, types::ShortFunctions::Off, accepts)
+    }
+
+    /// Some actions create new declarations. Ask for the compiler's
+    /// canonical spelling of just those declarations when generating them.
+    pub(super) fn check_with_short_functions(
+        &self,
+        file: FileId,
+        candidate: &str,
+        short_functions: types::ShortFunctions,
+        accepts: &mut dyn FnMut(&Diagnostic) -> bool,
+    ) -> bool {
         let Some(m) = self.module(file) else {
             return false;
         };
@@ -59,9 +71,8 @@ impl Ide<'_> {
             local: &local,
             limits: types::Limits::default(),
             no_let_assert: false,
-            // the edit is checked for meaning, not for style
             thresholds: types::Thresholds {
-                short_functions: types::ShortFunctions::Off,
+                short_functions,
                 ..types::Thresholds::default()
             },
             watched: Watched::none(),

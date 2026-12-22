@@ -522,6 +522,12 @@ repl-watch-bench samples="20":
     cargo build --release -p flick
     python3 -B vm/bench/watch-latency.py target/release/flick --samples {{samples}}
 
+# Measure the offscreen 10,000-sprite VM batch benchmark (64 vs 10,000 sprites)
+bench-sprites *args:
+    cargo build --release -p flick --bin flick
+    cargo build --release -p flick-vm --bin flick-vm
+    node vm/bench/sprites.mjs --flick target/release/flick --vm target/release/flick-vm --profile release {{args}}
+
 # Budgets go down: those of justfile (`wasm`), tools/perf, tools/bench and tools/bundle-size against a base ref; a looser one needs a `reason` beside it
 ratchet base="origin/main":
     node tools/perf/ratchet.mjs {{base}}

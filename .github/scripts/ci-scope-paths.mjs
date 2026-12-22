@@ -339,6 +339,10 @@ function classifyNonCrateFile(file, state) {
     if (file.startsWith("vm/tools/wasm/")) flags.run_vm_wasm = true;
     if (file.startsWith("vm/tests/plugin-")) flags.run_plugins = true;
     if (file.startsWith("vm/mobile/")) flags.run_vm_graphics_linux = true;
+    if (file.startsWith("vm/bench/sprites")) {
+      flags.run_vm_graphics_linux = true;
+      flags.run_unit_core = true;
+    }
     reasons.add(`vm support (${file})`);
     return;
   }

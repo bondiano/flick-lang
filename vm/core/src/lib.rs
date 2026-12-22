@@ -19,6 +19,8 @@ pub mod cli_data;
 pub mod debug;
 pub mod dict_labels;
 pub mod flat;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod gpu_stats;
 pub mod heap;
 pub mod heap_snap;
 pub mod keyed_slab;
@@ -40,6 +42,8 @@ pub use causes::{
 };
 pub use cli_data::{CliMultiplicity, CliParam, CliSpec};
 pub use dict_labels::DictLabelId;
+#[cfg(not(target_arch = "wasm32"))]
+pub use gpu_stats::GpuRunStats;
 pub use heap::{
     ArenaHandle, ArenaView, AsciiState, CellHandle, ClosureParts, CronData, Data, DateTimeData,
     DictionaryValue, DurationData, Error, ExitData, GraphData, GraphEdge, GraphNode,
