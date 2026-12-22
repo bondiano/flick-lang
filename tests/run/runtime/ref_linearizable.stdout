@@ -5,3 +5,5 @@ no reader saw a transfer half done: true
 after the transfers: (0, 100)
 the modify died: true
 the cell is unchanged: 7
+each fiber's own count: [1, 10, 100, 1000]
+body died: true, log: ["body", "cleanup"]
