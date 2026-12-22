@@ -4,7 +4,8 @@ use std::slice;
 
 use flick_core::ir::memory::Name;
 
-use super::load::{restore_standalone_persistent, verify_loadable};
+use super::load::restore_standalone_persistent;
+use super::plugins::verify_loadable;
 use super::{ImageError, VmImage};
 use crate::engine::native;
 use crate::engine::{self, PrepareOpts, RunStats, session as engine_session};

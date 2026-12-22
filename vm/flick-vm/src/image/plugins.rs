@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_bytes as byte_string;
 
 use super::format::sha256_bytes;
-use super::{ImageError, VmImage, format_hash};
+use super::{ImageError, VmImage, compiler_hash, format_hash, memory_ir_hash};
 
 /// The VM plugin of one package.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,4 +155,27 @@ pub(super) fn foreign_exports<'a>(
         at: None,
         via: Vec::new(),
     })
+}
+
+/// Checks that this build can load `image` and that it needs no VM plugin:
+/// a host that links none must not run the program without them.
+pub(super) fn verify_loadable(image: &VmImage) -> Result<(), ImageError> {
+    let expected_compiler = compiler_hash();
+    if image.compiler_hash != expected_compiler {
+        return Err(ImageError::CompilerHashMismatch {
+            expected: expected_compiler,
+            found: image.compiler_hash,
+        });
+    }
+    let expected_ir = memory_ir_hash();
+    if image.memory_ir_hash != expected_ir {
+        return Err(ImageError::MemoryIrHashMismatch {
+            expected: expected_ir,
+            found: image.memory_ir_hash,
+        });
+    }
+    if let Some(plugin) = image.plugins().first() {
+        return Err(ImageError::Vm(plugin.unsupported("this route")));
+    }
+    Ok(())
 }

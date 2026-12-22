@@ -6,8 +6,9 @@ use std::slice;
 use flick_core::iface::{self, Interface};
 use flick_core::ir::memory::{CodeId, Name};
 
+use super::plugins::verify_loadable;
 use super::save::canonical_closed_interface;
-use super::{ImageError, VmImage, compiler_hash, memory_ir_hash};
+use super::{ImageError, VmImage};
 use crate::ffi::LinkedFfi;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::reference::execute_image_main_measured;
@@ -543,29 +544,6 @@ fn image_capability_roots(image: &VmImage, entries: Option<&[Name]>) -> Option<V
         }
     }
     None
-}
-
-/// Checks that this build can load `image` and that it needs no VM plugin:
-/// a host that links none must not run the program without them.
-pub(super) fn verify_loadable(image: &VmImage) -> Result<(), ImageError> {
-    let expected_compiler = compiler_hash();
-    if image.compiler_hash != expected_compiler {
-        return Err(ImageError::CompilerHashMismatch {
-            expected: expected_compiler,
-            found: image.compiler_hash,
-        });
-    }
-    let expected_ir = memory_ir_hash();
-    if image.memory_ir_hash != expected_ir {
-        return Err(ImageError::MemoryIrHashMismatch {
-            expected: expected_ir,
-            found: image.memory_ir_hash,
-        });
-    }
-    if let Some(plugin) = image.plugins().first() {
-        return Err(ImageError::Vm(plugin.unsupported("this route")));
-    }
-    Ok(())
 }
 
 fn check_interfaces_identical(
