@@ -27,12 +27,12 @@ let view state =
 
     let cleaned = source.replace("  | A -> \"never\"\n", "");
     let expanded = cleaned.replace("| _", "| B | C");
-    let split = expanded.replace("| B | C", "| B -> \"rest\"\n  | C");
+    let split = expanded.replace("| B | C ->", "| B -> \"rest\"\n  | C ->");
     let mut text = source.to_owned();
     for (version, (needle, title, expected)) in [
         ("A -> \"never\"", "remove unreachable arm", &cleaned),
         ("_ ->", "expand wildcard pattern", &expanded),
-        ("B | C", "Split match arm", &split),
+        ("B | C ->", "Split match arm", &split),
         ("C ->", "Merge match arms", &expanded),
     ]
     .into_iter()
