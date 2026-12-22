@@ -60,10 +60,15 @@ jobs:
         with:
           node-version-file: .tool-versions
       - run: just backend-fixtures
+      # Only the compiler shards also need the standalone VM. Its feature
+      # set differs from the CLI's, so Cargo otherwise rebuilds it per shard.
+      - if: inputs.run_e2e_tests == 'true'
+        run: just e2e-vm
       - uses: actions/upload-artifact@v7
         with:
           name: e2e-backend-fixtures
           path: |
+            target/e2e/flick-vm
             target/backends/js.wasm
             target/backends/go.wasm
             target/wasm32-wasip2/release/*.wasm
@@ -99,11 +104,12 @@ jobs:
         with:
           node-version-file: .tool-versions
           cache: pnpm
-      - run: just e2e-prepare
+      - run: just e2e-js-prepare
       - uses: actions/download-artifact@v8
         with:
           name: e2e-backend-fixtures
           path: target
+      - run: chmod +x target/e2e/flick-vm
       - run: just --no-deps e2e-tests ${{ matrix.shard }}/3
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

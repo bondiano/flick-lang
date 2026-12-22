@@ -298,7 +298,9 @@ e2e-go-platform:
 e2e-cli:
     cargo build -p flick --profile e2e --test e2e
 
-e2e-compiler: e2e-cli
+e2e-compiler: e2e-cli e2e-vm
+
+e2e-vm:
     cargo build -p flick-vm --profile e2e --bin flick-vm
 
 # What the e2e suites run against: the compiler in the `e2e` profile, the JS
@@ -693,7 +695,8 @@ wasm-plugin-host-tests: backend-fixtures backend-test-runtimes
     cargo build -p flick-test-pairs -p flick-test-meta --features guest --target wasm32-wasip2 --release
     cargo clippy -p flick-test-pairs -p flick-test-meta --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings
-    cargo build -p flick --profile e2e --features wasm-plugins
+    # Build the CLI with the same dev-dependency features as the tests.
+    cargo build -p flick --profile e2e --features wasm-plugins --test plugins
     FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins
     cargo test -p flick --profile e2e --features wasm-plugins --test cli fetched_source_plugin_rebuilds
     {{flick}} --offline --project tests/plugins/pairs/flick build

@@ -16,14 +16,20 @@ test("the VM matrix covers every nextest partition and keeps the 30-minute limit
   assert.deepEqual(matrix, Array.from({ length: count }, (_, i) => i + 1));
 });
 
-test("compiler E2E shards share one guest build and still run all recipe prerequisites", () => {
+test("compiler E2E shards reuse the VM and guests and run all recipe prerequisites", () => {
   const fixtures = workflow.split("  e2e-fixtures:\n")[1]?.split("\n  e2e-tests:")[0];
   const shards = workflow.split("  e2e-tests:\n")[1]?.split("\n  e2e-cases:")[0];
   assert.ok(fixtures && shards);
   assert.match(fixtures, /run: just backend-fixtures\n/);
+  assert.match(fixtures, /if: inputs.run_e2e_tests == 'true'\n +run: just e2e-vm\n/);
+  assert.match(fixtures, /path: \|\n +target\/e2e\/flick-vm\n/);
   assert.match(shards, /needs: e2e-fixtures\n/);
-  assert.match(shards, /run: just e2e-prepare\n/);
-  // --no-deps skips precisely the two recipes above. Keep new dependencies in sync.
+  assert.match(shards, /run: just e2e-js-prepare\n/);
+  assert.match(shards, /name: e2e-backend-fixtures\n +path: target\n +- run: chmod \+x target\/e2e\/flick-vm\n/);
+  // --no-deps bypasses these recipes. Keep new dependencies in sync.
+  assert.match(justfile, /^e2e-compiler: e2e-cli e2e-vm$/m);
+  assert.match(justfile, /^e2e-js-prepare: e2e-cli$/m);
+  assert.match(justfile, /^e2e-prepare: e2e-compiler e2e-js-prepare$/m);
   assert.match(justfile, /^e2e-tests part="": e2e-prepare backend-fixtures$/m);
   const count = shards.match(/run: just --no-deps e2e-tests \$\{\{ matrix.shard \}\}\/(\d+)/)?.[1];
   assert.ok(count);
@@ -41,4 +47,5 @@ test("plugin host tests reuse the guests even when compiler E2E is skipped", () 
   assert.match(plugins, /name: e2e-backend-fixtures\n +path: target\n/);
   assert.match(plugins, /run: just --no-deps wasm-plugin-host-tests\n/);
   assert.match(justfile, /^wasm-plugin-host-tests: backend-fixtures backend-test-runtimes$/m);
+  assert.match(justfile, /^ +cargo build -p flick --profile e2e --features wasm-plugins --test plugins$/m);
 });
