@@ -1,3 +1,4 @@
+use crate::diagnostics::codes;
 use crate::source::SourceMap;
 
 /// `text` after the first fix of the first diagnostic with `code`.
@@ -115,7 +116,7 @@ fn an_unused_variable_is_renamed_with_an_underscore() {
 
 #[test]
 fn unused_warnings_keep_their_primary_diagnostics() {
-    use crate::diagnostics::{Severity, codes};
+    use crate::diagnostics::Severity;
     let text = format!(
         "{HEAD}import String\nf : Int -> Int\nlet f unused = 1\nprivate : Int\nlet private = 2\n"
     );
@@ -245,7 +246,7 @@ fn unused_or_pattern_fixes_edit_all_and_only_the_same_binding() {
     let diagnostics = crate::check(&sources, file);
     assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
     for d in diagnostics {
-        assert_eq!(d.code, crate::diagnostics::codes::R013, "{d:?}");
+        assert_eq!(d.code, codes::R013, "{d:?}");
         let mut edited = source.clone();
         let fix = &d.fixes[0];
         assert!(!fix.safe);

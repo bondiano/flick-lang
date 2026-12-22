@@ -270,7 +270,7 @@ fn missing_diagnostic(source: &str) -> Diagnostic {
     let file = sources.add("RecordExhaust.fl", source);
     let diagnostics = crate::check(&sources, file);
     assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-    let diagnostic = diagnostics.into_iter().next().unwrap();
+    let diagnostic = diagnostics.into_iter().next().expect("one diagnostic");
     assert_eq!(diagnostic.code, codes::T009, "{diagnostic:?}");
     diagnostic
 }
@@ -299,11 +299,12 @@ let pick value =
     let mut fixed = source.to_owned();
     fixed.replace_range(edit.span.range(), &edit.replacement);
     let after = check(&fixed);
-    assert_eq!(after.len(), expected.len(), "{after:?}");
-    assert!(
-        after.iter().all(|(code, _)| *code == codes::T022),
-        "{after:?}"
-    );
+    // The full match now crosses the complexity threshold as well.
+    let mut codes: Vec<_> = after.iter().map(|(code, _)| *code).collect();
+    codes.sort_unstable();
+    let mut expected_codes = vec![codes::T022; expected.len()];
+    expected_codes.push(codes::T038);
+    assert_eq!(codes, expected_codes, "{after:?}");
 }
 
 #[test]

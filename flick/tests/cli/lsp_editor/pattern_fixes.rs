@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use super::*;
 
 /// Drive a single quick fix through the editor. Only the open buffer changes,
@@ -6,7 +8,7 @@ fn recheck_fix(
     project_name: &str,
     text: &str,
     code: &str,
-    selected: std::ops::Range<usize>,
+    selected: Range<usize>,
     count: usize,
 ) -> (String, Vec<Value>) {
     let dir = project(
@@ -25,7 +27,7 @@ fn recheck_fix(
     let selected = &diagnostics[selected];
     let range = json!({
         "start": selected[0]["range"]["start"],
-        "end": selected.last().unwrap()["range"]["end"]
+        "end": selected.last().expect("selected diagnostic")["range"]["end"]
     });
     let reply = lsp.request(
         "textDocument/codeAction",
@@ -102,7 +104,7 @@ let view state =
     assert_eq!(after.len(), 9);
     let mut expected = text.to_owned();
     for variant in 'B'..='J' {
-        writeln!(expected, "  | {variant} -> todo").unwrap();
+        writeln!(expected, "  | {variant} -> todo").expect("write string");
     }
     assert_eq!(fixed, expected);
 }

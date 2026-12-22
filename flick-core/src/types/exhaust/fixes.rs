@@ -1,6 +1,6 @@
 //! Source edits for missing match arms and function clauses.
 
-use std::{fmt::Write, iter};
+use std::{fmt::Write, iter, slice};
 
 use super::{Coverage, Ctor, Pat, Type, VariantRows, expand};
 use crate::diagnostics::Edit;
@@ -54,7 +54,7 @@ impl Checker<'_> {
                 rows.push(vec![pattern]);
             }
         }
-        let (more, complete) = self.missing_at(rows, std::slice::from_ref(ty), arity);
+        let (more, complete) = self.missing_at(rows, slice::from_ref(ty), arity);
         missing.extend(more);
         (missing, complete)
     }
