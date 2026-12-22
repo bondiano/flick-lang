@@ -48,6 +48,8 @@ test("the CLI partitions reuse the same standalone VM as local tests", () => {
   assert.match(run, /name: unit-flick-vm\n +path: target\/e2e\n/);
   assert.match(run, /run: chmod \+x target\/e2e\/flick-vm\n/);
   assert.match(justfile, /^unit-flick part="": e2e-vm$/m);
+  const recipe = justfile.split('\nunit-flick part="": e2e-vm\n')[1].split("\n\n")[0];
+  assert.match(recipe, /export FLICK_TEST_PREBUILT_VM=1\n +if /);
 });
 
 test("the compiler and host feature checks share the local recipe's coverage", () => {

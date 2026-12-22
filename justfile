@@ -157,6 +157,8 @@ unit-vm-fast part="" archive="":
 unit-flick part="": e2e-vm
     #!/usr/bin/env bash
     set -euo pipefail
+    # e2e-vm (locally) or the downloaded artifact (CI) prepared the sibling binary.
+    export FLICK_TEST_PREBUILT_VM=1
     if [ -z "{{part}}" ]; then
         cargo test --profile e2e -p flick
     else
