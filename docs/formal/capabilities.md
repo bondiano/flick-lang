@@ -152,7 +152,7 @@ outside the Lean files and are covered by checker tests
   every parameter. Over a covering body the checker gives such a parameter
   no class, so a body that stores it fails. Native representations and types
   without a body are outside the model, and their claims are trusted.
-- **Functions and packed modules:** they hold no capability yet, because
-  their types do not show what they capture.
+- **`Owned` fields:** the checker requires `Send` of every field of an
+  `Owned` record (`FLICK-T117`). The Lean files do not state that premise.
 - **Runtime behavior:** the predicates describe what a value reaches, not
   how a backend shares or moves it.

@@ -1,5 +1,6 @@
 //! Mutable storage a type reaches, and the rule that an exclusive owner
-//! holds no state another binding can alias.
+//! holds no state another binding can alias: each field is `Send`, and none
+//! shows such storage.
 
 use std::mem;
 
@@ -16,7 +17,8 @@ enum Reach {
     Any,
     /// Storage other bindings can alias: slots of ordinary records, `Local`
     /// handles and `Ref` cells. A nested `Owned` is moved in, never shared;
-    /// a function or `Eff` type shows no state of its own.
+    /// a function or `Eff` type shows no state of its own, which `Send`
+    /// asks about.
     Shared,
 }
 
@@ -25,15 +27,24 @@ impl Checker<'_> {
         self.reaches_storage(ty, Reach::Any, &mut Vec::new(), 0)
     }
 
+    /// Why an `Owned` record cannot hold a `field`: other bindings may reach
+    /// its state. A type variable is checked where it is instantiated.
+    fn shared_reach(&self, field: &Type) -> Option<String> {
+        if self.reaches_storage(field, Reach::Shared, &mut Vec::new(), 0) {
+            return Some("it reaches mutable storage that other bindings can alias".to_owned());
+        }
+        self.owner_reach(field)
+    }
+
     /// An `Owned` literal or spread rejects each field of `row` that reaches
     /// shared mutable storage (`FLICK-T117`), whatever value fills it. The
     /// span is the field among `items`, or `fallback` for a copied field.
     pub(super) fn check_exclusive_fields(&mut self, row: &Row, items: &[&Node], fallback: Span) {
         for (label, slot) in &row.entries {
             let field = slot_parts(slot).1;
-            if !self.reaches_storage(field, Reach::Shared, &mut Vec::new(), 0) {
+            let Some(why) = self.shared_reach(field) else {
                 continue;
-            }
+            };
             let name = label.to_string();
             let at = items
                 .iter()
@@ -43,7 +54,7 @@ impl Checker<'_> {
                         .is_some_and(|t| t.text(self.text) == name)
                 })
                 .map_or(fallback, |item| self.span(item));
-            self.shared_owned_field(&name, field, at);
+            self.shared_owned_field(&name, field, &why, at);
         }
     }
 
@@ -98,13 +109,13 @@ impl Checker<'_> {
         };
         let shared = row.entries.iter().find_map(|(label, slot)| {
             let field = slot_parts(slot).1;
-            self.reaches_storage(field, Reach::Shared, &mut Vec::new(), 0)
-                .then(|| (label.to_string(), field.clone()))
+            let why = self.shared_reach(field)?;
+            Some((label.to_string(), field.clone(), why))
         });
-        let Some((name, field)) = shared else {
+        let Some((name, field, why)) = shared else {
             return false;
         };
-        self.shared_owned_field(&name, &field, span);
+        self.shared_owned_field(&name, &field, &why, span);
         true
     }
 
@@ -130,14 +141,12 @@ impl Checker<'_> {
         ty.for_each_child(&mut |child| self.owned_payloads(child, keep, found, depth + 1));
     }
 
-    fn shared_owned_field(&mut self, name: &str, field: &Type, at: Span) {
+    fn shared_owned_field(&mut self, name: &str, field: &Type, why: &str, at: Span) {
         let shown = self.show(field);
         self.error(
             codes::T117,
             at,
-            format!(
-                "an `Owned` record cannot hold field `{name}` of type `{shown}`: it reaches mutable storage that other bindings can alias"
-            ),
+            format!("an `Owned` record cannot hold field `{name}` of type `{shown}`: {why}"),
         );
     }
 

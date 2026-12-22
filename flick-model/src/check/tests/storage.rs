@@ -342,7 +342,7 @@ fn exclusive_storage_wraps_owned_and_rejects_local_escapes() {
     );
 }
 
-fn alloc(owner: StorageOwner, field: &str, value: Term) -> Term {
+pub(super) fn alloc(owner: StorageOwner, field: &str, value: Term) -> Term {
     konst(
         Const::Storage(Storage::Alloc(
             owner,
@@ -353,7 +353,7 @@ fn alloc(owner: StorageOwner, field: &str, value: Term) -> Term {
 }
 
 /// A closed record type of one mutable slot of `value`.
-fn mutable_record(field: &str, value: Type) -> Type {
+pub(super) fn mutable_record(field: &str, value: Type) -> Type {
     let slot = Type::app(Type::con("$storage", "Mutable"), value);
     Type::Record(Fields {
         fields: [(field.into(), slot)].into(),
