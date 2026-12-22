@@ -50,6 +50,22 @@ pub enum StorageOrder {
     SeqCst,
 }
 
+impl StorageOrder {
+    /// Returns `true` when `lowered` is at least as strong as `self` in the
+    /// memory-ordering partial order (`Relaxed < {Acquire, Release} < AcqRel < SeqCst`).
+    /// Backends may strengthen a legal request, never weaken it (`#1287`).
+    pub const fn strengthens_to(self, lowered: Self) -> bool {
+        matches!(
+            (self, lowered),
+            (Self::Relaxed, _)
+                | (Self::Acquire, Self::Acquire | Self::AcqRel | Self::SeqCst)
+                | (Self::Release, Self::Release | Self::AcqRel | Self::SeqCst)
+                | (Self::AcqRel, Self::AcqRel | Self::SeqCst)
+                | (Self::SeqCst, Self::SeqCst)
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AtomicAccess {
     Load(StorageOrder),
@@ -71,7 +87,7 @@ pub enum AtomicAccess {
 }
 
 impl AtomicAccess {
-    pub(crate) fn valid_order(self) -> bool {
+    pub const fn valid_order(self) -> bool {
         use StorageOrder::{AcqRel, Acquire, Relaxed, Release, SeqCst};
         match self {
             Self::Load(order) | Self::Observe(order) => matches!(order, Relaxed | Acquire | SeqCst),
@@ -83,7 +99,7 @@ impl AtomicAccess {
             | Self::ComparePublish { success, failure } => match failure {
                 Relaxed => true,
                 Acquire => matches!(success, Acquire | AcqRel | SeqCst),
-                SeqCst => success == SeqCst,
+                SeqCst => matches!(success, SeqCst),
                 Release | AcqRel => false,
             },
         }
