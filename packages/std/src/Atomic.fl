@@ -148,19 +148,21 @@ foreign raw_swap from "flick:rt" "atomicFieldSwap"
   arity 4
   retention call
 
-raw_fetch_add : Int -> (a -> a -> a) -> Record.Label l -> a -> r ->{State} a
+// The VM and the model use the scalar operation. The native runtimes
+// use the representation tag and the operands for one atomic update.
+raw_fetch_add : Int -> Record.Label l -> ((a -> a -> a), a) -> r ->{State} a
 foreign raw_fetch_add from "flick:rt" "atomicFieldFetchAdd"
-  arity 5
+  arity 4
   retention call
 
-raw_fetch_sub : Int -> (a -> a -> a) -> Record.Label l -> a -> r ->{State} a
+raw_fetch_sub : Int -> Record.Label l -> ((a -> a -> a), a) -> r ->{State} a
 foreign raw_fetch_sub from "flick:rt" "atomicFieldFetchSub"
-  arity 5
+  arity 4
   retention call
 
-raw_compare_exchange : Int -> (a -> a -> Bool) -> Record.Label l -> a -> a -> r ->{State} (Bool, a)
+raw_compare_exchange : Int -> Record.Label l -> ((a -> a -> Bool), a, a) -> r ->{State} (Bool, a)
 foreign raw_compare_exchange from "flick:rt" "atomicFieldCompareExchange"
-  arity 6
+  arity 4
   retention call
 
 load_with : ScalarRepr a -> Record.Label l -> r ->{State} a
@@ -172,18 +174,18 @@ let store_with repr label value record = raw_store (scalar_code repr) label valu
 swap_with : ScalarRepr a -> Record.Label l -> a -> r ->{State} a
 let swap_with repr label value record = raw_swap (scalar_code repr) label value record
 
-fetch_add_with : IntRepr a -> (a -> a -> a) -> Record.Label l -> a -> r ->{State} a
-let fetch_add_with repr add label delta record =
-  raw_fetch_add (int_code repr) add label delta record
+fetch_add_with : IntRepr a -> Record.Label l -> ((a -> a -> a), a) -> r ->{State} a
+let fetch_add_with repr label operation record =
+  raw_fetch_add (int_code repr) label operation record
 
-fetch_sub_with : IntRepr a -> (a -> a -> a) -> Record.Label l -> a -> r ->{State} a
-let fetch_sub_with repr sub label delta record =
-  raw_fetch_sub (int_code repr) sub label delta record
+fetch_sub_with : IntRepr a -> Record.Label l -> ((a -> a -> a), a) -> r ->{State} a
+let fetch_sub_with repr label operation record =
+  raw_fetch_sub (int_code repr) label operation record
 
 compare_exchange_with :
-  ScalarRepr a -> (a -> a -> Bool) -> Record.Label l -> a -> a -> r ->{State} (Bool, a)
-let compare_exchange_with repr eq label expected desired record =
-  raw_compare_exchange (scalar_code repr) eq label expected desired record
+  ScalarRepr a -> Record.Label l -> ((a -> a -> Bool), a, a) -> r ->{State} (Bool, a)
+let compare_exchange_with repr label operation record =
+  raw_compare_exchange (scalar_code repr) label operation record
 
 /// Atomically loads the `atomic` field `label` of `record` with `SeqCst` ordering.
 load_field : (Record.HasAtomicField l r a, AtomicScalar a) => Record.Label l -> r ->{State} a
@@ -204,20 +206,20 @@ let swap_field label value record = swap_with scalar_repr label value record
 /// with two's-complement wrapping at the field's width (`SeqCst`), returning
 /// the previous value.
 fetch_add_field : (Record.HasAtomicField l r a, AtomicInt a) => Record.Label l -> a -> r ->{State} a
-let fetch_add_field label delta record = fetch_add_with int_repr int_add label delta record
+let fetch_add_field label delta record = fetch_add_with int_repr label (int_add, delta) record
 
 /// Atomically subtracts `delta` from the integer `atomic` field `label` of
 /// `record` with two's-complement wrapping at the field's width (`SeqCst`),
 /// returning the previous value.
 fetch_sub_field : (Record.HasAtomicField l r a, AtomicInt a) => Record.Label l -> a -> r ->{State} a
-let fetch_sub_field label delta record = fetch_sub_with int_repr int_sub label delta record
+let fetch_sub_field label delta record = fetch_sub_with int_repr label (int_sub, delta) record
 
 /// Atomically sets the `atomic` field `label` of `record` to `desired` if its
 /// current value equals `expected` (`SeqCst`), returning `true` on success.
 compare_and_set_field :
   (Record.HasAtomicField l r a, AtomicScalar a) => Record.Label l -> a -> a -> r ->{State} Bool
 let compare_and_set_field label expected desired record =
-  let (exchanged, _) = compare_exchange_with scalar_repr scalar_eq label expected desired record
+  let (exchanged, _) = compare_exchange_with scalar_repr label (scalar_eq, expected, desired) record
   exchanged
 
 /// Atomically replaces the `atomic` field `label` of `record` with `desired`
@@ -227,5 +229,6 @@ compare_exchange_field :
   (Record.HasAtomicField l r a, AtomicScalar a) =>
   Record.Label l -> a -> a -> r ->{State} Result a a
 let compare_exchange_field label expected desired record =
-  let (exchanged, prev) = compare_exchange_with scalar_repr scalar_eq label expected desired record
+  let (exchanged, prev) =
+    compare_exchange_with scalar_repr label (scalar_eq, expected, desired) record
   if exchanged then Ok prev else Err prev

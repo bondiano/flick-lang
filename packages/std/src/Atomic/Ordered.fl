@@ -289,18 +289,18 @@ let fetch_sub_field order label delta record =
 compare_and_set_field :
   (ValidCasOrders s f, Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
   s -> f -> Record.Label l -> a -> a -> r ->{State} Bool
-let compare_and_set_field success failure label expected desired record =
+let compare_and_set_field success failure =
   let _ = cas_order_proof success failure
-  Atomic.compare_and_set_field label expected desired record
+  Atomic.compare_and_set_field
 
 /// Atomically exchanges `label` of `record` with `desired` if it equals `expected`,
 /// using statically validated `(success, failure)` orders.
 compare_exchange_field :
   (ValidCasOrders s f, Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
   s -> f -> Record.Label l -> a -> a -> r ->{State} Result a a
-let compare_exchange_field success failure label expected desired record =
+let compare_exchange_field success failure =
   let _ = cas_order_proof success failure
-  Atomic.compare_exchange_field label expected desired record
+  Atomic.compare_exchange_field
 
 /// Dynamically validated atomic load; returns `Err (InvalidLoadOrder order)`
 /// without reading storage if `order` is illegal for loads.
@@ -355,7 +355,7 @@ let try_fetch_sub_field order label delta record =
 try_compare_and_set_field :
   (Record.HasAtomicField l r a, Atomic.AtomicScalar a) =>
   MemoryOrder -> MemoryOrder -> Record.Label l -> a -> a -> r ->{State} Result OrderError Bool
-let try_compare_and_set_field success failure label expected desired record =
+let try_compare_and_set_field success failure = fun label expected desired record ->
   match validate_cas_orders success failure with
   | Ok _ -> Ok (Atomic.compare_and_set_field label expected desired record)
   | Err err -> Err err
@@ -372,7 +372,7 @@ try_compare_exchange_field :
   a ->
   r ->{State}
   Result OrderError (Result a a)
-let try_compare_exchange_field success failure label expected desired record =
+let try_compare_exchange_field success failure = fun label expected desired record ->
   match validate_cas_orders success failure with
   | Ok _ -> Ok (Atomic.compare_exchange_field label expected desired record)
   | Err err -> Err err

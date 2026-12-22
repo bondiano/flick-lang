@@ -1121,6 +1121,12 @@ spawn :
 # let spawn owner supervisor child = Fiber.spawn owner supervisor child
 ```
 
+The task and its supervisor must also be safe to send to another fiber
+(`Send c`). The result and the error must meet the same requirement
+(`Send a` and `Send e`). For example, a captured `Ref` belongs to its
+creator even if it lives long enough. Use `SynchronizedRef` for updates
+shared across fibers.
+
 `Fiber.spawn owner supervisor task` registers `task` with `owner`; the
 supervisor observes its failure. A child runs until its owner's scope
 closes, so each region the task and the supervisor use must end no

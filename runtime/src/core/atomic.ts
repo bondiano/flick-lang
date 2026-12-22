@@ -75,9 +75,8 @@ export const atomicFieldSwap = (
 
 export const atomicFieldFetchAdd = (
   tag: number,
-  _add: unknown,
   label: string,
-  delta: unknown,
+  [, delta]: readonly [unknown, unknown],
   record: Fields,
 ): unknown => {
   const prev = record[label];
@@ -87,9 +86,8 @@ export const atomicFieldFetchAdd = (
 
 export const atomicFieldFetchSub = (
   tag: number,
-  _sub: unknown,
   label: string,
-  delta: unknown,
+  [, delta]: readonly [unknown, unknown],
   record: Fields,
 ): unknown => {
   const prev = record[label];
@@ -99,10 +97,8 @@ export const atomicFieldFetchSub = (
 
 export const atomicFieldCompareExchange = (
   _tag: number,
-  _eq: unknown,
   label: string,
-  expected: unknown,
-  desired: unknown,
+  [, expected, desired]: readonly [unknown, unknown, unknown],
   record: Fields,
 ): [boolean, unknown] => {
   const prev = record[label];

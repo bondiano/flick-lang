@@ -70,7 +70,8 @@ let caches () =
   let dropped = Cache.invalidate_when { name = "set"; n = 0 } (> 40) cache
   let kept = Cache.invalidate_when { name = "ab"; n = 1 } (> 40) cache
   Cache.invalidate { name = "bad"; n = -1 } cache
-  say ("refresh: " ++ show (refreshed, SynchronizedRef.get lookups, dropped, kept, Cache.size cache))
+  say
+    ("refresh: " ++ show (refreshed, SynchronizedRef.get lookups, dropped, kept, Cache.size cache))
   say
     ("contents: "
       ++ show (

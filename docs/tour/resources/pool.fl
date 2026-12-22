@@ -3,20 +3,17 @@ module Main exposing (main)
 import Host
 import Pool
 import Effect
-import Ref
+import SynchronizedRef
 
 say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 main : Unit ->{Async, IO; AppError} Unit
 let main () = scope {
-  let count = Ref.make 0
+  let count = SynchronizedRef.make 0
   let pool =
     Pool.make {
-      acquire = task {
-        Ref.set count (Ref.get count + 1)
-        Ref.get count
-      }
+      acquire = task { SynchronizedRef.update_and_get (+ 1) count }
       size = 1
       concurrency = None
       targetUtilization = None

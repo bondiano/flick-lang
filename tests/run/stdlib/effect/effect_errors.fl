@@ -175,7 +175,8 @@ let interruption () =
   Platform.stdout_line ("uninterruptible: " ++ show (raced, SynchronizedRef.get steps))
   let masked =
     Effect.uninterruptible_mask (fun restore ->
-      let inner : Option String = await (restore (task { timeout_option 1 (task { Effect.never () }) }))
+      let inner : Option String =
+        await (restore (task { timeout_option 1 (task { Effect.never () }) }))
       show inner
     )
   Platform.stdout_line ("uninterruptible_mask: " ++ masked)

@@ -100,8 +100,18 @@ fn apply_all_edits(text: &str, action: &Value, file: &Path) -> String {
 
 #[test]
 fn e001_mut_block_safe_fix_applies_via_lsp_and_cli() {
+    check_fixed_program("lsp_e001_mut_fix", "vm");
+}
+
+#[test]
+#[ignore = "needs Node and the installed runtime"]
+fn e001_mut_block_safe_fix_runs_on_js() {
+    check_fixed_program("lsp_e001_mut_fix_js", "js");
+}
+
+fn check_fixed_program(name: &str, target: &str) {
     let dir = project(
-        "lsp_e001_mut_fix",
+        name,
         &[("flick.toml", LIB), ("src/App/Main.fl", IMPLICIT_MUT_OK)],
     );
     let file = dir.join("src/App/Main.fl");
@@ -153,7 +163,17 @@ fn e001_mut_block_safe_fix_applies_via_lsp_and_cli() {
     );
     let recheck = flick_in(&dir, &["check"]);
     assert!(recheck.status.success(), "{recheck:?}");
-    let run = flick_in(&dir, &["run", "--offline", "--entry", "App.Main"]);
+    let run = flick_in(
+        &dir,
+        &[
+            "run",
+            "--offline",
+            "--target",
+            target,
+            "--entry",
+            "App.Main",
+        ],
+    );
     assert!(run.status.success(), "{run:?}");
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),

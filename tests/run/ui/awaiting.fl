@@ -40,21 +40,26 @@ let main () =
   | None -> Platform.stdout_line "no container"
   | Some root -> provide Atom.layer {
     scope s {
-      let _mounted = Fiber.spawn s report (task {
-        let name_view =
-          Ui.awaiting (fun _ -> ui { text "[failed]" }) (ui { text "[waiting]" }) (fun n -> ui {
-            text ("[" ++ n ++ "]")
+      let _mounted =
+        Fiber.spawn
+          s
+          report
+          (task {
+            let name_view =
+              Ui.awaiting (fun _ -> ui { text "[failed]" }) (ui { text "[waiting]" }) (fun n -> ui {
+                text ("[" ++ n ++ "]")
+              })
+            let offline_view =
+              Ui.awaiting
+                (fun _ -> ui { text "[offline]" })
+                (ui { text "[waiting]" })
+                (fun n -> ui { text ("[" ++ n ++ "]") })
+            let app = ui {
+              Ui.render name_view name
+              Ui.render offline_view offline
+            }
+            Ui.Dom.mount root report app
           })
-        let offline_view =
-          Ui.awaiting (fun _ -> ui { text "[offline]" }) (ui { text "[waiting]" }) (fun n -> ui {
-            text ("[" ++ n ++ "]")
-          })
-        let app = ui {
-          Ui.render name_view name
-          Ui.render offline_view offline
-        }
-        Ui.Dom.mount root report app
-      })
       settle ()
       Platform.stdout_line (text ())
       let _ = Deferred.complete_with (task { "ada" }) name_gate

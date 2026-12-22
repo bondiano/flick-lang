@@ -22,7 +22,11 @@ let main () =
   | None -> App.fail "The page has no element flick-snippet"
   | Some root ->
     let model = Atom.make initial
-    let app = Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()
     provide Atom.layer {
-      ignore (parallel (task { Ui.Dom.mount root (report model) app }) (task { boot model }))
+      ignore (parallel
+        (task {
+          let app = Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()
+          Ui.Dom.mount root (report model) app
+        })
+        (task { boot model }))
     }
