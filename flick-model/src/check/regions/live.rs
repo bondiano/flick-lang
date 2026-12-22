@@ -280,7 +280,7 @@ impl Checker<'_> {
             Type::Fun(p, s, r) => {
                 let p = match &**p {
                     p if arrow(p) => self.fresh_rows(p, vars),
-                    p if self.bare_hidden(p) => {
+                    p if self.elides_row(p) => {
                         let name = Name::from(format!("{FRESH}{}", vars.len()));
                         vars.push((name.clone(), Kind::Captures));
                         Type::Captured(Rc::new(p.clone()), Caps::var(Var::Named(name)))
@@ -353,7 +353,7 @@ impl Checker<'_> {
                 };
                 // a result's bare data hides what the parameters before it reach
                 let r = match go(r, &held) {
-                    r if !held.is_empty() && self.bare_hidden(&r) => {
+                    r if !held.is_empty() && self.elides_row(&r) => {
                         Type::Captured(Rc::new(r), held.clone())
                     }
                     r => r,

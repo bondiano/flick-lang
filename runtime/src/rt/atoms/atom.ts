@@ -107,6 +107,8 @@ export const label = <A extends object>(name: string, value: A): A => {
 
 interface Entry<K, A> {
   readonly key: K;
+  // A finalizer can run after the VM providing Hash has closed.
+  readonly hash: number;
   readonly ref: { deref(): A | undefined };
 }
 
@@ -119,7 +121,7 @@ interface Family<K, A> {
 }
 
 const forgetEntry = <K, A>(family: Family<K, A>, entry: Entry<K, A>): void => {
-  const hash = family.dHash.hash(entry.key);
+  const { hash } = entry;
   const rest = (family.entries.get(hash) ?? []).filter((e) => e !== entry);
   if (rest.length > 0) family.entries.set(hash, rest);
   else family.entries.delete(hash);
@@ -148,8 +150,8 @@ export const atomAt = <K, A>(family: Family<K, A>, key: K): A => {
   if (entry !== undefined) forgetEntry(family, entry);
   const atom = family.make(key);
   const weak = typeof atom === "object" && atom !== null && typeof WeakRef !== "undefined";
-  const made: Entry<K, A> = { key, ref: weak ? new WeakRef(atom) : { deref: () => atom } };
   const hash = family.dHash.hash(key);
+  const made: Entry<K, A> = { key, hash, ref: weak ? new WeakRef(atom) : { deref: () => atom } };
   family.entries.set(hash, [...(family.entries.get(hash) ?? []), made]);
   if (weak) family.gone?.register(atom, made);
   return atom;

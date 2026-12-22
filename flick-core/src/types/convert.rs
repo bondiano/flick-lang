@@ -10,7 +10,7 @@ use super::env::{Form, Found};
 use super::kinds::Kind;
 use super::ty::{Binder, Builtin, Fun, Index, Ownership, Row, Scope, Type};
 use crate::diagnostics::codes;
-use crate::diagnostics::suggest::closest;
+use crate::diagnostics::suggest::closest_all;
 use crate::iface::Namespace;
 use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::SyntaxKind as K;

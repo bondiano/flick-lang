@@ -1,3 +1,5 @@
+mod imports;
+
 use super::super::tests::{Fixture, fixture_of};
 use super::Action;
 use crate::diagnostics::{Diagnostic, Severity};
@@ -97,29 +99,6 @@ fn missing_signature_quick_fix_omits_empty_error_rows() {
         "{:?}",
         checked.ide().analysis.diagnostics
     );
-}
-
-#[test]
-fn unresolved_class_can_be_imported() {
-    let src =
-        "module App.Main exposing (Expr(..))\n\ntype Expr a =\n  | Numeric a => Add a a : Expr a\n";
-    let (f, text) = main(src);
-    let at = f.at("App.Main", "Numeric", 0);
-    let a = action(&f, at, at, "import `Numeric`").expect("class import");
-    assert!(applied(&text, &a).contains("import Numeric exposing (Numeric)"));
-
-    let existing = src.replace("\ntype Expr", "\nimport Numeric\n\ntype Expr");
-    let (f, text) = main(&existing);
-    let at = f.at("App.Main", "Numeric a", 0);
-    let a = action(&f, at, at, "import `Numeric`").expect("extend import");
-    assert!(applied(&text, &a).contains("import Numeric exposing (Numeric)"));
-
-    let classes = "module App.Classes exposing (Named)\n\nclass Named a =\n  name : a -> String\n";
-    let needs = "module App.Main exposing (Box(..))\n\nimport App.Classes\n\ntype Box a =\n  | Named a => Box a : Box a\n";
-    let f = fixture_of(&[("src/App/Classes.fl", classes), ("src/App/Main.fl", needs)]);
-    let at = f.at("App.Main", "Named a", 0);
-    let a = action(&f, at, at, "import `Named`").expect("project class import");
-    assert!(applied(needs, &a).contains("import App.Classes exposing (Named)"));
 }
 
 #[test]

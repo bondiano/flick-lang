@@ -2,7 +2,7 @@
 
 use super::syntax::{Import, Item};
 use super::{Decl, Interface, Namespace};
-use crate::diagnostics::suggest::closest;
+use crate::diagnostics::suggest::closest_all;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
 
@@ -34,7 +34,9 @@ pub(super) fn not_exported(interface: &Interface, name: &str, span: Span) -> Dia
     )
     .did_you_mean(span, || {
         let exports = interface.exports.iter().map(|e| e.entity.name.as_str());
-        closest(name, exports).map(str::to_owned)
+        closest_all(name, exports)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
     })
 }
 
