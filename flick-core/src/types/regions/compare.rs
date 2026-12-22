@@ -59,9 +59,12 @@ impl Checker<'_> {
     /// becomes that one.
     fn unify_bare_qualifier(&mut self, ty: &Type, captures: &Type) -> Unified {
         // a variable stands for what it is instantiated with, and a type
-        // known to reach no such storage holds none
+        // known to reach no such storage holds none (stripping `Elem::Owner`
+        // that `admit_owner` attached to a written qualifier on `ty`)
         if self.reach_definitely_holds(ty, false) {
-            return self.unify_qualifiers(captures, &Type::empty_row());
+            let mut row = self.store.normalize(&self.expanded(captures));
+            row.entries.retain(|(label, _)| *label != Elem::Owner);
+            return self.unify_qualifiers(&row.into_type(), &Type::empty_row());
         }
         let row = self.store.normalize(&self.expanded(captures));
         let mut rest = Norm {
@@ -232,9 +235,10 @@ impl Checker<'_> {
         let written = !self.is_open_bound(&bound);
         let mark = self.cx.regions.holds.len();
         // a bare function type admits storage only its owner may use (E1):
-        // its value fits a written qualifier only if that one admits it too.
+        // its value fits a qualifier only if that one admits it too (or grows
+        // an open `Send`-constrained capture row so `Send` can reject it).
         // Data shows such storage by its type, which no qualifier bounds.
-        if ca.is_none() && callable && qualified && written {
+        if ca.is_none() && callable && qualified {
             self.hold(Hold {
                 held: vec![(None, self.zonk(actual))],
                 visible: Visible::Owner,

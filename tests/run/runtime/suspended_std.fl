@@ -5,16 +5,14 @@ module App.Main exposing (main)
 import Effect
 import Host
 import Platform
-import Ref
+import SynchronizedRef
 
-bump : Ref Int ->{State} Int
-let bump cell =
-  Ref.set cell (Ref.get cell + 1)
-  Ref.get cell
+bump : SynchronizedRef.SynchronizedRef Int ->{State, Async} Int
+let bump = SynchronizedRef.update_and_get (+ 1) _
 
 main : Unit ->{State, Host.Console, Async} Unit
 let main () =
-  let cell = Ref.make 0
+  let cell = SynchronizedRef.make 0
   let kept = Effect.or_die (bump cell)
   let timed = timeout_option 1000 (bump cell)
-  Platform.stdout_line "kept: \{kept}, timed: \{show timed}, cell: \{Ref.get cell}"
+  Platform.stdout_line "kept: \{kept}, timed: \{show timed}, cell: \{SynchronizedRef.get cell}"

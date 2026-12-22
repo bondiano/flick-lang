@@ -2,9 +2,9 @@
 // another region cannot become the owner's child.
 module App.Children exposing (..)
 
-import Ref
+import SynchronizedRef
 
-type Handle (s : Region)
+opaque type Handle (s : Region) = Handle Int
 
 service Files =
   open : forall s. String ->{Scope s} Handle s
@@ -12,10 +12,10 @@ service Files =
 report : Failure e ->{} Unit
 let report _ = ()
 
-elsewhere : Unit ->{Files, State} Unit
+elsewhere : Unit ->{Files, State, Async} Unit
 let elsewhere () = scope inner {
-  let cell = Ref.make (Some (Files.open "first"))
-  let t = task { Ref.set cell (Some (Files.open "child")) }
+  let cell = SynchronizedRef.make (Some (Files.open "first"))
+  let t = task { SynchronizedRef.set (Some (Files.open "child")) cell }
   scope inner2 { ignore (Fiber.spawn inner2 report t) }
 }
 //~ FLICK-T008 @19:52-19:53

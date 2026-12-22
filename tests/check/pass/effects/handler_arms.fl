@@ -91,7 +91,7 @@ asked : Unit ->{Ask Int} (Int, Int)
 let asked () = parallel (task { Ask.ask () }) (task { Ask.ask () + 1 })
 
 /// A row variable of the signature is `Detached` by its constraint.
-both_of : Detached r => Eff r e a -> Eff r e a ->{r; e} (a, a)
+both_of : (Detached r, Send a, Send e) => (Eff r e a)^{} -> (Eff r e a)^{} ->{r; e} (a, a)
 let both_of first second = parallel first second
 
 /// A `tail` arm may suspend through what its operation declares, or what a

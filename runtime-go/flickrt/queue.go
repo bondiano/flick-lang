@@ -149,6 +149,45 @@ func (q *Queue) offer(fb *Fiber, x Value) bool {
 	return o.accepted
 }
 
+// offerOwnedOrCancel atomically hands off `x` or runs `onCancel(x)` once
+// uninterruptibly if the caller is interrupted before acceptance.
+func (q *Queue) offerOwnedOrCancel(fb *Fiber, onCancel, x Value) Value {
+	q.mu.Lock()
+	if q.offerLocked(x) {
+		q.mu.Unlock()
+		return Ok(Unit)
+	}
+	if q.state != queueOpen || q.strategy != queueSuspend {
+		q.mu.Unlock()
+		return Err(x)
+	}
+	o := &queueOffer{single: true, message: x, wake: make(chan struct{})}
+	q.offers = append(q.offers, o)
+	q.mu.Unlock()
+	if fail := waitOrFailure(fb, o.wake); fail != nil {
+		q.mu.Lock()
+		accepted := o.accepted
+		if !accepted && q.state != queueDone {
+			q.offers = withoutOne(q.offers, o)
+			if q.state == queueClosing && len(q.offers) == 0 && q.msgLen() == 0 {
+				q.finalize(q.exit)
+			}
+		}
+		q.mu.Unlock()
+		if !accepted {
+			masked(fb, fb.state.mask+1, func() Value { return Run(fb, Apply(fb, onCancel, x)) })
+		}
+		panic(fail)
+	}
+	q.mu.Lock()
+	accepted := o.accepted
+	q.mu.Unlock()
+	if accepted {
+		return Ok(Unit)
+	}
+	return Err(x)
+}
+
 func (q *Queue) offerAllLocked(xs []Value) []Value {
 	if q.state != queueOpen {
 		return append([]Value{}, xs...)

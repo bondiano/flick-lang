@@ -130,7 +130,9 @@ impl Checker<'_> {
     pub(super) fn waits_on_type(&self, ty: &Type, level: Option<u32>) -> bool {
         match ty {
             Type::Meta(meta) => meta.inference_type_root().is_some_and(|m| {
-                (self.store.meta_level(m)).is_some_and(|l| level.is_none_or(|level| l > level))
+                !self.store.is_numeric(m)
+                    && (self.store.meta_level(m))
+                        .is_some_and(|l| level.is_none_or(|level| l > level))
             }),
             Type::Row(_) => false,
             Type::Captured { ty, captures, .. } | Type::Bounded { ty, captures } => {
@@ -281,6 +283,23 @@ impl Checker<'_> {
         let owned = out.entries.iter().any(|(label, _)| *label == Elem::Owner);
         self.capture_row_filtered(captures, out, bounded, path);
         if !owned && self.reach_holds(ty, false) {
+            out.entries.retain(|(label, _)| *label != Elem::Owner);
+        }
+    }
+
+    /// Like `Type::Fun` under a qualifier, a qualified `Eff`'s result keeps
+    /// its regions without marking the task's own captures as owner-local.
+    pub(super) fn bounded_eff_result_captures(
+        &self,
+        args: &[&Type],
+        out: &mut Norm,
+        path: &mut Vec<AliasKey>,
+    ) {
+        let had_owner = out.entries.iter().any(|(label, _)| *label == Elem::Owner);
+        if let Some(result) = args.last() {
+            self.collect_bounded_captures(result, out, true, path);
+        }
+        if !had_owner {
             out.entries.retain(|(label, _)| *label != Elem::Owner);
         }
     }

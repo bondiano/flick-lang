@@ -1,0 +1,183 @@
+// Positive coverage for execution-owner boundaries at fork, send, and join (#1281):
+// shareable snapshots, moved exclusive owners (`Owned` and `linear`), scoped
+// region handles (`Send c` + `Fiber.Outlives c s`), qualified wrappers, and
+// unrestricted immutable results joined multiple times.
+module App.ExecutionOwnerBoundaries exposing (..)
+
+import Deferred
+import Effect
+import FiberHandle
+import FiberMap
+import FiberSet
+import Queue
+import SynchronizedRef
+
+linear type Ticket = Ticket Int
+
+type alias Counter = { id : Int; mut count : Int }
+
+type alias Stats = { atomic hits : Int; label : String }
+
+opaque type Handle (s : Region) = Handle Int
+
+service Files =
+  open : forall s. String ->{Scope s} Handle s
+  read : forall s. Handle s -> String
+
+close_ticket : Ticket -> Int
+let close_ticket t =
+  match t with
+  | Ticket n -> n
+
+make_counter : Int -> Int ->{Alloc} Owned Counter
+let make_counter id count = { id; count }
+
+quiet : Failure e -> Unit
+let quiet _ = ()
+
+// Shareable snapshots (`Deferred`, `SynchronizedRef`, `Queue`, `atomic` records,
+// immutable records, `^{}` closures) cross `Fiber.spawn`, `parallel`, and `Effect.for_each`.
+shareable_snapshots : Stats ->{State, Async} (Int, Int, List Int)
+let shareable_snapshots stats =
+  let sref = SynchronizedRef.make 10
+  let d : Deferred.Deferred none Int = Deferred.make ()
+  step : (Int -> Int)^{}
+  let step = (* 2)
+  let from_fiber = scope s {
+    let f =
+      Fiber.spawn
+        s
+        quiet
+        (task {
+          let prev = SynchronizedRef.get_and_update (+ 5) sref
+          ignore (Deferred.succeed (prev + step 3) d)
+          stats.label
+        })
+    let _ = Fiber.join f
+    Deferred.await_ d
+  }
+  let (a, b) = parallel (task { SynchronizedRef.get sref }) (task { step 4 })
+  let ys = Effect.for_each Effect.Unbounded step [1, 2, 3]
+  (from_fiber, a + b, ys)
+
+// Eligible moved `Owned` and `linear` values transfer across `Fiber.spawn_once`,
+// `Queue.offer_owned`, and `Queue.offer_owned_or_cancel`, and are received once.
+moved_exclusive_owners : Ticket ->{State, Async} Int
+let moved_exclusive_owners t =
+  let c = make_counter 1 10
+  let q : Queue.Queue none (Owned Counter) = Queue.bounded 2
+  let tq : Queue.Queue none Ticket = Queue.bounded 2
+  scope s {
+    let producer =
+      Fiber.spawn_once
+        s
+        quiet
+        (task {
+          let _ = borrow_owned c (fun loc -> loc.count = loc.count + 5)
+          match Queue.offer_owned c q with
+          | Ok () -> 0
+          | Err back ->
+            let v = borrow_owned back (fun loc -> loc.count + loc.id)
+            ignore back
+            v
+        })
+    let ticket_sender =
+      Fiber.spawn_once
+        s
+        quiet
+        (task {
+          match Queue.offer_owned_or_cancel (fun dropped -> ignore (close_ticket dropped)) t tq with
+          | Ok () -> 0
+          | Err back -> close_ticket back
+        })
+    let from_q =
+      match Queue.take q with
+      | Some owned_c ->
+        let v = borrow_owned owned_c (fun loc -> loc.count + loc.id)
+        ignore owned_c
+        v
+      | None -> 0
+    let from_tq =
+      match Queue.take tq with
+      | Some tk -> close_ticket tk
+      | None -> 0
+    Fiber.join producer + Fiber.join ticket_sender + from_q + from_tq
+  }
+
+// Joining an unrestricted immutable result twice still works.
+join_unrestricted_twice : Unit ->{Async} Int
+let join_unrestricted_twice () = scope s {
+  let f = Fiber.spawn s quiet (task { 21 })
+  Fiber.join f + Fiber.join f
+}
+
+// Scoped region handles whose type is `Send`/`Share` pass both `Send c` and `Fiber.Outlives c s`.
+scoped_send_handle : Unit ->{Files, Async} String
+let scoped_send_handle () = scope outer {
+  let h = Files.open "cfg"
+  scope inner {
+    let f = Fiber.spawn inner quiet (task { Files.read h })
+    Fiber.join f
+  }
+}
+
+// Qualified wrappers (`^{}` and `Send c => ...^c`) pass the execution-owner boundary.
+spawn_closed_wrapper : Fiber.Owner s -> (Unit ->{Scope s} Int)^{} ->{} Fiber.Fiber none Int
+let spawn_closed_wrapper owner work = Fiber.spawn owner quiet (task { work () })
+
+spawn_send_wrapper :
+  (Send c, Fiber.Outlives c s, Fiber.Provided r s, Detached r, Send a, Send e) =>
+  Fiber.Owner s -> (Eff {Scope s | r} e a)^c ->{r} Fiber.Fiber e a
+let spawn_send_wrapper owner work = Fiber.spawn owner quiet work
+
+// `FiberHandle`, `FiberSet`, `FiberMap` accept `Send` tasks.
+fiber_collections : Unit ->{State, Async} Unit
+let fiber_collections () = scope s {
+  let h : FiberHandle.FiberHandle s none Int = FiberHandle.make ()
+  let fs : FiberSet.FiberSet s none Int = FiberSet.make ()
+  let fm : FiberMap.FiberMap s String none Int = FiberMap.make ()
+  let opts = { onlyIfMissing = false; propagateInterruption = false; startImmediately = false }
+  let s_opts = { propagateInterruption = false; startImmediately = false }
+  let _ = FiberHandle.run opts (task { 1 }) h
+  let _ = FiberSet.run s_opts (task { 2 }) fs
+  let _ = FiberMap.run opts "k" (task { 3 }) fm
+  ()
+}
+
+// A `lazy` cell capturing only `Share` storage is `Share` and may be awaited in parallel.
+parallel_shared_lazy : Unit ->{State, Async} (Int, Int)
+let parallel_shared_lazy () =
+  let runs = SynchronizedRef.make 0
+  let cell = lazy { SynchronizedRef.update_and_get (+ 1) runs }
+  parallel (task { await cell }) (task { await cell })
+
+// Unifying a `Share` type under a written qualifier (`T^d`) with bare `T` in an
+// invariant container strips the syntactic owner-admission marker while still
+// rejecting real region escapes.
+type Inv p = Inv (p -> p)
+
+touch_qualified : (SynchronizedRef.SynchronizedRef Int)^d -> Unit
+let touch_qualified _ = ()
+
+inv_share_props : Inv { cell : SynchronizedRef.SynchronizedRef Int }
+let inv_share_props =
+  Inv (fun props ->
+    touch_qualified props.cell
+    props
+  )
+
+// Unannotated `Deferred.make ()` crossing into `parallel` solves its value and
+// error-row metas before closing the capture row.
+unannotated_deferred_parallel : Unit ->{State, Async} (Unit, Unit)
+let unannotated_deferred_parallel () =
+  let first = Deferred.make ()
+  let second = Deferred.make ()
+  parallel
+    (task {
+      ignore (Deferred.succeed () first)
+      Deferred.await_ second
+    })
+    (task {
+      ignore (Deferred.succeed () second)
+      Deferred.await_ first
+    })

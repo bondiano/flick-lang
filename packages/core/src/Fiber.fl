@@ -18,9 +18,17 @@ module Fiber exposing (
 )
 
 @lang owner
+// Shared by its children: Go guards its child set with a mutex, and JS and the
+// VM run their fibers on one thread; region `s` keeps its lifetime sound.
+@capability Share
 /// The owner of a `scope`; `scope s { … }` names it `s`.
 type Owner (s : Region)
 
+// A child fiber transfers its result `a` and failure row `e` to its joiner.
+// Moving a non-`Dup` (e.g. `Owned` or `linear`) payload stays `Send` only;
+// unrestricted `Share` payloads allow sharing the handle.
+@capability Send when Send a, Send e
+@capability Share when Share a, Share e
 /// A running child that fails with an error of `e` or succeeds with `a`.
 type Fiber (e : ErrorRow) a
 
@@ -37,9 +45,11 @@ class Outlives (c : CaptureRow) (s : Region)
 class Provided (r : ServiceRow) (s : Region)
 
 /// Starts `task` as a child of `owner`; `supervisor` observes its failure.
-/// Both may hold only what outlives the owner.
+/// Both may hold only what outlives the owner and carries no owner-local
+/// mutable storage (`Send`).
 spawn :
   forall (s : Region) (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
+  (Send c, Send a, Send e) =>
   Owner s -> (Failure e ->{Scope s | r} Unit)^c -> (Eff {Scope s | r} e a)^c ->{r} Fiber e a
 foreign effect spawn from "flick:rt" "fiberSpawn"
   retention owner
@@ -48,6 +58,7 @@ foreign effect spawn from "flick:rt" "fiberSpawn"
 /// child of `owner`, transferring its captures atomically into the child fiber.
 spawn_once :
   forall (s : Region) (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
+  (Send c, Send a, Send e) =>
   Owner s -> (Failure e ->{Scope s | r} Unit)^c -> Once ((Eff {Scope s | r} e a)^c) ->{r} Fiber e a
 foreign effect spawn_once from "flick:rt" "fiberSpawn"
   retention owner

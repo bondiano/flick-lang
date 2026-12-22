@@ -12,33 +12,41 @@ type error ValidationError (e : ErrorRow) = ValidationError (NonEmpty.NonEmpty (
 
 /// Runs `f` on each element, as many at once as `concurrency` lets; the
 /// results in order. The first typed failure stops the others.
-for_each : Detached r => Concurrency -> (a ->{r; e} b)^c -> List a ->{r; e} List b
+for_each :
+  (Detached r, Share c, Send a, Send b, Send e) =>
+  Concurrency -> (a ->{r; e} b)^c -> List a ->{r; e} List b
 foreign effect for_each from "flick:Effect" "flickForEach"
   arity 2
   retention call
 
 /// Runs every task, as many at once as `concurrency` lets; the results in
 /// order. The first typed failure stops the others.
-all : Detached r => Concurrency -> List ((Eff r e a)^c) ->{r; e} List a
+all : (Detached r, Send c, Send a, Send e) => Concurrency -> List ((Eff r e a)^c) ->{r; e} List a
 foreign effect all from "flick:Effect" "flickAll"
   arity 1
   retention call
 
 /// Runs `f` on every element: the results and the typed errors apart, in
 /// order; it fails only with a defect or an interruption.
-partition : Detached r => Concurrency -> (a ->{r; e} b)^c -> List a ->{r} (List b, List (Errors e))
+partition :
+  (Detached r, Share c, Send a, Send b, Send e) =>
+  Concurrency -> (a ->{r; e} b)^c -> List a ->{r} (List b, List (Errors e))
 foreign effect partition from "flick:Effect" "flickPartition"
   arity 2
   retention call
 
 /// Runs `f` on every element: all the results, or every typed error.
-validate : Detached r => Concurrency -> (a ->{r; e} b)^c -> List a ->{r; ValidationError e} List b
+validate :
+  (Detached r, Share c, Send a, Send b, Send e) =>
+  Concurrency -> (a ->{r; e} b)^c -> List a ->{r; ValidationError e} List b
 foreign effect validate from "flick:Effect" "flickValidate"
   arity 2
   retention call
 
 /// The elements `f` keeps, in order.
-filter : Detached r => Concurrency -> (a ->{r; e} Bool)^c -> List a ->{r; e} List a
+filter :
+  (Detached r, Share c, Send a, Send e) =>
+  Concurrency -> (a ->{r; e} Bool)^c -> List a ->{r; e} List a
 foreign effect filter from "flick:Effect" "flickFilter"
   arity 2
   retention call
@@ -57,7 +65,9 @@ let filter_map f xs =
 /// The values the runtime filter passes, in order, under the given
 /// `Concurrency` policy (requiring `Detached r`). Kept separate from
 /// sequential `List.filter_map` because of concurrent execution and `Detached r`.
-filter_map_effect : Detached r => Concurrency -> (a ->{r; e} Result x b)^c -> List a ->{r; e} List b
+filter_map_effect :
+  (Detached r, Share c, Send a, Send b, Send e) =>
+  Concurrency -> (a ->{r; e} Result x b)^c -> List a ->{r; e} List b
 foreign effect filter_map_effect from "flick:Effect" "flickFilterMapEffect"
   arity 2
   retention call

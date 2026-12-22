@@ -13,6 +13,7 @@ import RcRef
 import RcMap
 import ScopedCache
 import Ref
+import SynchronizedRef
 
 service Greeter =
   greet : String -> String
@@ -122,10 +123,11 @@ let acquire_pool_item value = Resource.acquire_release (task { value }) (fun _ -
 
 pool_from_task : Unit ->{State, Async} Unit
 let pool_from_task () =
-  let made = Ref.make 0
+  let made = SynchronizedRef.make 0
   let item = task {
-    Ref.update made (+ 1)
-    acquire_pool_item ("item " ++ show (Ref.get made))
+    let n = SynchronizedRef.get made + 1
+    SynchronizedRef.set n made
+    acquire_pool_item ("item " ++ show n)
   }
   scope s {
     let pool : Pool.Pool s none String =

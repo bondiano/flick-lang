@@ -72,6 +72,10 @@ fn rmake(b: &ExprBuilder, v: Expr) -> Expr {
     b.app(b.global("Ref", "make"), v)
 }
 
+fn rmodify(b: &ExprBuilder, r: Expr, f: Expr) -> Expr {
+    b.app2(b.global("Ref", "modify"), r, f)
+}
+
 fn dmake(b: &ExprBuilder) -> Expr {
     b.app(b.global("Deferred", "make"), b.unit())
 }
@@ -92,6 +96,52 @@ fn await_of(b: &ExprBuilder, t: Expr) -> Expr {
     b.at(ExprKind::Await(Box::new(t)))
 }
 
+fn latch_modify(b: &ExprBuilder, body: Expr) -> Expr {
+    rmodify(
+        b,
+        b.loc("l"),
+        b.lam(
+            &["st"],
+            b.match_(
+                b.loc("st"),
+                vec![arm(
+                    Pat::Tuple(vec![Pat::Bind(b.name("op")), Pat::Bind(b.name("w"))]),
+                    body,
+                )],
+            ),
+        ),
+    )
+}
+
+fn latch_wake(b: &ExprBuilder, next_open: bool) -> Expr {
+    b.lam(
+        &["l"],
+        b.block(
+            vec![b.let_("nw", dmake(b))],
+            b.match_(
+                latch_modify(
+                    b,
+                    b.if_(
+                        b.loc("op"),
+                        b.tuple(vec![b.none(), b.tuple(vec![b.loc("op"), b.loc("w")])]),
+                        b.tuple(vec![
+                            b.some(b.loc("w")),
+                            b.tuple(vec![b.bool_(next_open), b.loc("nw")]),
+                        ]),
+                    ),
+                ),
+                vec![
+                    arm(
+                        b.some_pat("ow"),
+                        b.block(vec![dsucceed(b, b.loc("ow"))], b.bool_(true)),
+                    ),
+                    arm(Pat::Wild, b.bool_(false)),
+                ],
+            ),
+        ),
+    )
+}
+
 fn latch_template(b: &ExprBuilder, bind: &str, mode: ForeignMode, stages: usize) -> Option<Expr> {
     let split = |body: Expr| {
         b.match_(
@@ -110,44 +160,14 @@ fn latch_template(b: &ExprBuilder, bind: &str, mode: ForeignMode, stages: usize)
     }
     match (bind, stages) {
         ("make", 1) => Some(b.lam(&["op"], rmake(b, b.tuple(vec![b.loc("op"), dmake(b)])))),
-        ("open", 1) => Some(b.lam(
-            &["l"],
-            split(b.if_(
-                b.loc("op"),
-                b.bool_(false),
-                b.block(
-                    vec![
-                        rset(b, b.loc("l"), b.tuple(vec![b.bool_(true), dmake(b)])),
-                        dsucceed(b, b.loc("w")),
-                    ],
-                    b.bool_(true),
-                ),
-            )),
-        )),
-        ("release", 1) => Some(b.lam(
-            &["l"],
-            split(b.if_(
-                b.loc("op"),
-                b.bool_(false),
-                b.block(
-                    vec![
-                        rset(b, b.loc("l"), b.tuple(vec![b.bool_(false), dmake(b)])),
-                        dsucceed(b, b.loc("w")),
-                    ],
-                    b.bool_(true),
-                ),
-            )),
-        )),
+        ("open", 1) => Some(latch_wake(b, true)),
+        ("release", 1) => Some(latch_wake(b, false)),
         ("close", 1) => Some(b.lam(
             &["l"],
-            split(b.block(
-                vec![rset(
-                    b,
-                    b.loc("l"),
-                    b.tuple(vec![b.bool_(false), b.loc("w")]),
-                )],
-                b.loc("op"),
-            )),
+            latch_modify(
+                b,
+                b.tuple(vec![b.loc("op"), b.tuple(vec![b.bool_(false), b.loc("w")])]),
+            ),
         )),
         ("await", 1) => Some(b.lam(
             &["l"],
@@ -164,17 +184,24 @@ fn latch_template(b: &ExprBuilder, bind: &str, mode: ForeignMode, stages: usize)
     }
 }
 
-fn sem_split(b: &ExprBuilder, body: Expr) -> Expr {
-    b.match_(
-        rget(b, b.loc("s")),
-        vec![arm(
-            Pat::Tuple(vec![
-                Pat::Bind(b.name("p")),
-                Pat::Bind(b.name("tk")),
-                Pat::Bind(b.name("w")),
-            ]),
-            body,
-        )],
+fn sem_modify(b: &ExprBuilder, body: Expr) -> Expr {
+    rmodify(
+        b,
+        b.loc("s"),
+        b.lam(
+            &["st"],
+            b.match_(
+                b.loc("st"),
+                vec![arm(
+                    Pat::Tuple(vec![
+                        Pat::Bind(b.name("p")),
+                        Pat::Bind(b.name("tk")),
+                        Pat::Bind(b.name("w")),
+                    ]),
+                    body,
+                )],
+            ),
+        ),
     )
 }
 
@@ -198,53 +225,59 @@ fn sem_ensuring_release(b: &ExprBuilder) -> Expr {
 fn sem_resize_template(b: &ExprBuilder) -> Expr {
     b.lam(
         &["n", "s"],
-        sem_split(
-            b,
-            b.if_(
-                b.bin(BinOp::Ge, b.loc("n"), b.loc("tk")),
-                b.block(
-                    vec![
-                        rset(
-                            b,
-                            b.loc("s"),
-                            b.tuple(vec![b.loc("n"), b.loc("tk"), dmake(b)]),
-                        ),
-                        dsucceed(b, b.loc("w")),
-                    ],
-                    b.unit(),
+        b.block(
+            vec![b.let_("nw", dmake(b))],
+            b.match_(
+                sem_modify(
+                    b,
+                    b.if_(
+                        b.bin(BinOp::Ge, b.loc("n"), b.loc("tk")),
+                        b.tuple(vec![
+                            b.some(b.loc("w")),
+                            b.tuple(vec![b.loc("n"), b.loc("tk"), b.loc("nw")]),
+                        ]),
+                        b.tuple(vec![
+                            b.none(),
+                            b.tuple(vec![b.loc("n"), b.loc("tk"), b.loc("w")]),
+                        ]),
+                    ),
                 ),
-                b.block(
-                    vec![rset(
-                        b,
-                        b.loc("s"),
-                        b.tuple(vec![b.loc("n"), b.loc("tk"), b.loc("w")]),
-                    )],
-                    b.unit(),
-                ),
+                vec![
+                    arm(
+                        b.some_pat("ow"),
+                        b.block(vec![dsucceed(b, b.loc("ow"))], b.unit()),
+                    ),
+                    arm(Pat::Wild, b.unit()),
+                ],
             ),
         ),
     )
 }
 
 fn sem_take_template(b: &ExprBuilder) -> Expr {
-    let step = sem_split(
-        b,
-        b.if_(
-            b.bin(BinOp::Ge, b.sub_i(b.loc("p"), b.loc("tk")), b.loc("n")),
-            b.block(
-                vec![rset(
-                    b,
-                    b.loc("s"),
+    let step = b.match_(
+        sem_modify(
+            b,
+            b.if_(
+                b.bin(BinOp::Ge, b.sub_i(b.loc("p"), b.loc("tk")), b.loc("n")),
+                b.tuple(vec![
+                    b.none(),
                     b.tuple(vec![
                         b.loc("p"),
                         b.add_i(b.loc("tk"), b.loc("n")),
                         b.loc("w"),
                     ]),
-                )],
-                b.break_("sem", b.loc("n")),
+                ]),
+                b.tuple(vec![
+                    b.some(b.loc("w")),
+                    b.tuple(vec![b.loc("p"), b.loc("tk"), b.loc("w")]),
+                ]),
             ),
-            dawait(b, b.loc("w")),
         ),
+        vec![
+            arm(b.some_pat("ow"), dawait(b, b.loc("ow"))),
+            arm(Pat::Wild, b.break_("sem", b.loc("n"))),
+        ],
     );
     b.lam(
         &["n", "s"],
@@ -310,55 +343,64 @@ fn semaphore_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr
         )),
         ("release", 2) => Some(b.lam(
             &["n", "s"],
-            sem_split(
-                b,
-                b.block(
-                    vec![
-                        b.let_("nt", b.sub_i(b.loc("tk"), b.loc("n"))),
-                        rset(
-                            b,
-                            b.loc("s"),
-                            b.tuple(vec![b.loc("p"), b.loc("nt"), dmake(b)]),
+            b.block(
+                vec![b.let_("nw", dmake(b))],
+                b.match_(
+                    sem_modify(
+                        b,
+                        b.block(
+                            vec![b.let_("nt", b.sub_i(b.loc("tk"), b.loc("n")))],
+                            b.tuple(vec![
+                                b.tuple(vec![b.sub_i(b.loc("p"), b.loc("nt")), b.loc("w")]),
+                                b.tuple(vec![b.loc("p"), b.loc("nt"), b.loc("nw")]),
+                            ]),
                         ),
-                        dsucceed(b, b.loc("w")),
-                    ],
-                    b.sub_i(b.loc("p"), b.loc("nt")),
+                    ),
+                    vec![arm(
+                        b.tup_pat(&["avail", "ow"]),
+                        b.block(vec![dsucceed(b, b.loc("ow"))], b.loc("avail")),
+                    )],
                 ),
             ),
         )),
         ("releaseAll", 1) => Some(b.lam(
             &["s"],
-            sem_split(
-                b,
-                b.block(
-                    vec![
-                        rset(b, b.loc("s"), b.tuple(vec![b.loc("p"), b.int(0), dmake(b)])),
-                        dsucceed(b, b.loc("w")),
-                    ],
-                    b.loc("p"),
+            b.block(
+                vec![b.let_("nw", dmake(b))],
+                b.match_(
+                    sem_modify(
+                        b,
+                        b.tuple(vec![
+                            b.tuple(vec![b.loc("p"), b.loc("w")]),
+                            b.tuple(vec![b.loc("p"), b.int(0), b.loc("nw")]),
+                        ]),
+                    ),
+                    vec![arm(
+                        b.tup_pat(&["avail", "ow"]),
+                        b.block(vec![dsucceed(b, b.loc("ow"))], b.loc("avail")),
+                    )],
                 ),
             ),
         )),
         ("resize", 2) => Some(sem_resize_template(b)),
         ("takeIfAvailable", 2) => Some(b.lam(
             &["n", "s"],
-            sem_split(
+            sem_modify(
                 b,
                 b.if_(
                     b.bin(BinOp::Lt, b.sub_i(b.loc("p"), b.loc("tk")), b.loc("n")),
-                    b.bool_(false),
-                    b.block(
-                        vec![rset(
-                            b,
-                            b.loc("s"),
-                            b.tuple(vec![
-                                b.loc("p"),
-                                b.add_i(b.loc("tk"), b.loc("n")),
-                                b.loc("w"),
-                            ]),
-                        )],
+                    b.tuple(vec![
+                        b.bool_(false),
+                        b.tuple(vec![b.loc("p"), b.loc("tk"), b.loc("w")]),
+                    ]),
+                    b.tuple(vec![
                         b.bool_(true),
-                    ),
+                        b.tuple(vec![
+                            b.loc("p"),
+                            b.add_i(b.loc("tk"), b.loc("n")),
+                            b.loc("w"),
+                        ]),
+                    ]),
                 ),
             ),
         )),

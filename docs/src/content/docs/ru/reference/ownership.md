@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "c669f2e39c292554"
+source_hash: "30d306656663c062"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -479,14 +479,52 @@ let peek h =
 
 ## Каналы, волокна и стандартная библиотека
 
-- **`Queue`:** `Queue.offer_owned : forall (e : ErrorRow) (linear a). a -> Queue e a ->{Async} Result a Unit`
+- **`Queue`:** `Queue.offer_owned : forall (e : ErrorRow) (linear a). Send a => a -> Queue e a ->{Async} Result a Unit`
   атомарно передаёт владельца в очередь (`Ok ()`) либо возвращает того же
-  владельца при отказе (`Err returned`). `Queue.take` и `Queue.close_drain`
-  детерминированно передают владение обратно. `Queue.peek` требует `Dup`, а
-  `Queue.shutdown` требует `Discard`.
-- **`Fiber`:** `Fiber.spawn_once` запускает одноразовую дочернюю задачу
-  `Once (Eff …)`, а `Fiber.join` однократно передаёт линейный результат
-  (`Fiber.interrupt` требует `Discard`).
+  владельца при отказе (`Err returned`). Для ограниченных очередей `Suspend`,
+  где вызывающий файбер может быть прерван в ожидании места,
+  `Queue.offer_owned_or_cancel : forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a). Send a => (a ->{r} Unit)^c -> a -> Queue e a ->{Async | r} Result a Unit`
+  гарантирует единственного владельца при отмене:
+  - **Отмена до принятия** (прерывание до того, как потребитель или освобождение
+    места примут элемент): рантайм атомарно снимает ожидающую запись и ровно
+    один раз непрерываемо вызывает `on_cancel message` перед пробросом
+    прерывания. Ни один потребитель не увидит значение, а исходное связывание
+    остаётся перемещённым.
+  - **Отмена после принятия** (прерывание после того, как элемент уже попал в
+    буфер очереди или напрямую передан ожидающему потребителю): `on_cancel` не
+    вызывается; единственным владельцем остаётся очередь (и потребитель через
+    `Queue.take` либо восстановление через `Queue.close_drain`).
+  - **Отказ закрытой, упавшей или отбрасывающей очереди:** возвращает
+    `Err message` без вызова `on_cancel`, отдавая исходное значение вызывающему
+    коду для восстановления.
+  `Queue.take` и `Queue.close_drain` детерминированно передают владение обратно
+  (прерванный `Queue.take` не теряет буферизованный элемент и будит следующего
+  потребителя). `Queue.peek` требует `Share a` (и `Dup`), а `Queue.shutdown`
+  требует `Discard`.
+- **`Fiber` и структурированная конкурентность:** `Fiber.spawn`,
+  `Fiber.spawn_once`, `FiberHandle.run`, `FiberSet.run`, `FiberMap.run`,
+  `parallel`, `parallel_all`, `parallel_results`, `parallel_exits`,
+  `race_success`, `race_first`, `timeout`, `timeout_option`,
+  `Effect.race_all`, `Effect.race_all_first`, `Effect.all`, `Effect.for_each`,
+  `Effect.partition`, `Effect.validate`, `Effect.filter`,
+  `Effect.filter_map_effect`, `Effect.replicate_effect` и
+  `Effect.timeout_or_else` проверяют границы владельца выполнения как для
+  захваченного окружения (`Send c` / `Share c`), так и для передаваемых
+  результатов и ошибок (`Send a`, `Send e`). Даже на однопоточных исполнителях
+  (JS и VM) захват локального псевдонима (`Ref`, `Local`, изменяемой записи вне
+  `Owned` или неквалифицированного замыкания/задачи через обёртку) отклоняется
+  (`FLICK-T120` / `FLICK-T121` / `FLICK-G001`), тогда как разделяемые снимки
+  (`SynchronizedRef`, `Deferred`, `Queue`, записи с `atomic`, неизменяемые
+  данные) и переносимые владельцы (`Owned`, `linear` через `Fiber.spawn_once`)
+  проходят. `Fiber.join` однократно передаёт не-`Dup` результат (повторный
+  `join` для `Fiber e (Owned r)` даёт `FLICK-T106`), а неограниченный
+  неизменяемый результат можно соединять многократно (`Fiber.interrupt` требует
+  `Discard`).
+  - **Отказ до принятия:** `Fiber.spawn` и `Fiber.spawn_once` на уже
+    закрывающемся владельце завершаются ошибкой до запуска дочернего файбера.
+  - **Отмена после принятия:** прерывание запущенного дочернего файбера один
+    раз выполняет его очистку `defer`/`errdefer`; исходное связывание,
+    перемещённое в `spawn_once`, остаётся недоступным.
 - **`Option`, `Result` и `List`:** сохраняющие владение комбинаторы
   `Option.map`, `Option.bind`, `Option.to_result`, `Option.to_list`,
   `Option.flatten`, `Option.match_`, `Result.map`, `Result.map_err`,
@@ -585,13 +623,18 @@ let publish = need_share
 без конструктора или через транзитивный интерфейс, вывод читает контракт,
 опубликованный вместе с её определением.
 
-**Строки ошибок.** `Send`, `Share` и `DeepImmutable` (в отличие от `Dup` и
-`Discard`, которые остаются ограниченными киндом `Type`) также принимают
+**Строки ошибок и захватов.** `Send`, `Share` и `DeepImmutable` (в отличие от
+`Dup` и `Discard`, которые остаются ограниченными киндом `Type`) принимают
 аргумент кинда `ErrorRow` (`Send e`, `Share e`, `DeepImmutable e`). Строка
 ошибок обладает классом, когда им обладает каждый тип ошибки в строке и все
 данные в её конструкторе (для пустой строки `none` выполняется тривиально);
 открытая строка проверяет свои конкретные элементы и хвост, а переменной
-строки нужно соответствующее ограничение вроде `Share e =>`.
+строки нужно соответствующее ограничение вроде `Share e =>`. `Send` и `Share`
+(но не `DeepImmutable`) также принимают аргумент кинда `CaptureRow` (`Send c`,
+`Share c`): квалификатор под таким ограничением допускает регионы областей
+(проверяемые через `Fiber.Outlives`), но запрещает локальное изменяемое
+хранилище владельца (`Ref`, `Local`, изменяемые записи и неквалифицированные
+замыкания).
 
 **Заявленные контракты.** У типа, представление которого типизация не видит,
 то есть у типа без тела или нативного типа (`@native when …`), есть только
@@ -635,10 +678,24 @@ type Table k v
 `TxPriorityQueue` — `Share`, когда их параметры — `Share`, а `Semaphore`,
 `Latch`, `TxSemaphore` и `TxReentrantLock` — `Share`: Go охраняет их хранилище
 блокировкой или транзакцией, а JS и VM выполняют файберы в одном потоке.
-`DeepImmutable` они не бывают никогда. `Deferred`, `Queue`, `TxDeferred` и
-`TxQueue` обладают `Share`, когда `Share` обладают и их параметр значения, и
-их строка ошибок (`@capability Share when Share a, Share e`), а `Cache` —
-когда `Share` обладают его ключ, значение и строка ошибок (`Cache.make` и
+`DeepImmutable` они не бывают никогда. `Deferred`, `TxDeferred` и `TxQueue`
+обладают `Share`, когда `Share` обладают и их параметр значения, и их строка
+ошибок (`@capability Share when Share a, Share e`), `Queue` — когда её элементы
+обладают `Send`, а строка ошибок — `Share`
+(`@capability Share when Send a, Share e`, поскольку каждый элемент передаётся
+не более чем одному потребителю, а `Queue.peek` отдельно требует `Share a`),
+`Fiber.Owner` и `Layer.MemoMap` обладают `Share`, `Exit` обладает `Send` при `Send a, Send e` и
+`Share` при `Share a, Share e`, `Failure` обладает `Send` при `Send e` и
+`Share` при `Share e`, `Fiber.Fiber` обладает `Send` при `Send a, Send e`
+и `Share` при `Share a, Share e`, `FiberHandle` и `FiberSet` обладают `Share`
+при `Share a, Share e` (а `FiberMap` также требует `Share k`), `Arena.Value`
+обладает `Send` при `Send a` и `Share` при `Share a`, `BufferPool` обладает
+`Share` при `Share a`, `Pool` обладает `Share` при `Share a, Share e`
+(`Pool.make` и `Pool.make_with_ttl` принимают `acquire` под `^{}`), `Request`
+обладает каждым классом своего полезного значения `p`, `Request.Entry` и
+`RequestResolver` обладают `Share` при `Share p, Share a, Share e` (построители
+`RequestResolver` принимают колбэки и задачи под `^{}`), а `Cache` — когда
+`Share` обладают его ключ, значение и строка ошибок (`Cache.make` и
 `Cache.make_with` принимают колбэки с квалификатором `^{}`, так как кэш их
 хранит).
 
@@ -649,8 +706,9 @@ type Table k v
 `Share`. `Schema`, `Url` и `Form` — `Share` при любом параметре: их
 построители принимают функции под `^{}`. `PureCodec`, `Codec` и `FieldCodec`
 — `Share`, когда их параметры — `Share`, но только под `^{}`, как и другие
-данные `@stores`. Теги `EqHash.Canonical`, `Sql.Pg` и `Sql.Sqlite` не имеют
-значений и заявляют `DeepImmutable`.
+данные `@stores`. Теги `EqHash.Canonical`, `Sql.Pg`, `Sql.Sqlite`,
+`Buffer.Managed`, а также теги расположения и направления `Memory.Placement` не
+имеют значений и заявляют `DeepImmutable`.
 
 ## Контракты владения для FFI
 

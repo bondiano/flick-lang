@@ -415,8 +415,9 @@ fn cancel_offer(
     flat_charge(fuel, offer_cnt)?;
     if let Some(waiter) = heap.with_queue_mut(ptr, |q| q.cancel_offer(wid))? {
         heap.drop_values(vec![waiter.item, waiter.deferred])?;
+        return Ok(FlatVal::from_bool(true));
     }
-    Ok(FlatVal::UNIT)
+    Ok(FlatVal::from_bool(false))
 }
 
 #[inline(never)]

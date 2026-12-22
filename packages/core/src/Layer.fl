@@ -9,6 +9,9 @@ import Fiber
 /// builds them (`build`) or as `Context` puts them together.
 type Context (r : ServiceRow)
 
+// Shared across fibers building layers in one scope: Go guards its entries
+// with a mutex, and JS and the VM run fibers on one thread.
+@capability Share
 /// What a build shares: each layer built through one memo map is built
 /// once, and its services are shared by every layer that needs them.
 type MemoMap

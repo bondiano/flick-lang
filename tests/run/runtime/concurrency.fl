@@ -11,13 +11,13 @@ foreign sleep from "./timers.mjs" "sleep"
 
 type error Oops = Oops String
 
-after : Float -> String -> Eff {Async} none String
+after : Float -> String -> (Eff {Async} none String)^{}
 let after millis text = task {
   sleep millis
   text
 }
 
-failing : String -> Eff none {Oops} Float
+failing : String -> (Eff none {Oops} Float)^{}
 let failing text = task { Fail.fail (Oops text) }
 
 describe : Result Oops Float -> String

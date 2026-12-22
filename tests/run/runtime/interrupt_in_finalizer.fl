@@ -25,7 +25,7 @@ let ping d = ignore (Deferred.succeed () d)
 
 /// Waits to be stopped, and opens `stopped` when it is.
 signal_when_stopped :
-  Deferred.Deferred none Unit -> Deferred.Deferred none Unit -> Eff {State, Async} none Unit
+  Deferred.Deferred none Unit -> Deferred.Deferred none Unit -> (Eff {State, Async} none Unit)^{}
 let signal_when_stopped started stopped = task {
   Effect.ensuring
     (task { ping stopped })

@@ -10,6 +10,7 @@ import Platform
 import LogLevel
 import Deferred
 import Ref
+import SynchronizedRef
 
 type error Boom = Boom Float
   deriving Show
@@ -152,14 +153,14 @@ let finalizers () =
 interruption : Unit ->{IO, Host.Console, Async} Unit
 let interruption () =
   Platform.stdout_line ("interrupt: " ++ ended (task { Effect.interrupt () }))
-  let steps = Ref.make []
+  let steps = SynchronizedRef.make []
   let entered : Deferred.Deferred {} Unit = Deferred.make ()
   let guarded = task {
     Effect.uninterruptible
       (task {
         let _ = Deferred.succeed () entered
         Effect.sleep ms100
-        Ref.update steps (++ ["uninterruptible done"])
+        SynchronizedRef.update (++ ["uninterruptible done"]) steps
       })
     Some "after"
   }
@@ -171,10 +172,10 @@ let interruption () =
         None
       })
       guarded
-  Platform.stdout_line ("uninterruptible: " ++ show (raced, Ref.get steps))
+  Platform.stdout_line ("uninterruptible: " ++ show (raced, SynchronizedRef.get steps))
   let masked =
     Effect.uninterruptible_mask (fun restore ->
-      let inner : Option String = timeout_option 1 (restore (task { Effect.never () }))
+      let inner : Option String = await (restore (task { timeout_option 1 (task { Effect.never () }) }))
       show inner
     )
   Platform.stdout_line ("uninterruptible_mask: " ++ masked)

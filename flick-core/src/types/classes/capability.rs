@@ -371,6 +371,11 @@ impl Checker<'_> {
                         "it may capture storage only its owner may use: only the qualifier `^{}` rules that out"
                             .to_owned(),
                     ),
+                    Some(Kind::CaptureRow)
+                        if self.givens_imply_capability(givens, walk.class, atom) =>
+                    {
+                        Verdict::Holds
+                    }
                     Some(Kind::CaptureRow) => walk.fails(format!(
                         "it captures `{}`, a capture row that may hold storage only its owner may use",
                         self.show(atom)

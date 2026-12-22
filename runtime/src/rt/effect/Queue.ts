@@ -6,7 +6,7 @@
 import { type Option, err, none, ok, some } from "../../core/data.ts";
 import { tag } from "../../tags.ts";
 import { type Cause, cleanExit, fail, fromReasons, interrupt, isFail, isInterrupt, raise } from "../cause.ts";
-import { type Run, Suspend, asExit, atMask, currentFiber, exitOf, schedule } from "../fiber.ts";
+import { type Run, Suspend, asExit, atMask, currentFiber, exitOf, schedule, uninterruptible } from "../fiber.ts";
 import type { Failure } from "../outcome.ts";
 
 /** The error of the cause that ends a queue. */
@@ -414,6 +414,37 @@ export const flickOfferOwned =
   (message: unknown) =>
   (q: Queue): Run =>
     offerOwnedStep(message, q);
+
+function* offerOwnedOrCancelMasked(
+  q: Queue,
+  o: Offer,
+  depth: number,
+  onCancel: (x: unknown) => unknown,
+  message: unknown,
+): Run {
+  try {
+    yield atMask(depth, () => awaitOffer(q, o));
+  } catch (thrown) {
+    if (!o.accepted) {
+      yield onCancel(message);
+    }
+    throw thrown;
+  }
+  return o.accepted ? ok(undefined) : err(message);
+}
+
+function* offerOwnedOrCancelStep(onCancel: (x: unknown) => unknown, message: unknown, q: Queue): Run {
+  if (q.offerNow(message)) return ok(undefined);
+  if (q.state !== OPEN || q.strategy !== "suspend") return err(message);
+  const o: Offer = { single: true, message, remaining: [], offset: 0, accepted: false, left: [], wake: ignore };
+  const depth = currentFiber().mask;
+  return yield uninterruptible(() => offerOwnedOrCancelMasked(q, o, depth, onCancel, message));
+}
+
+export const flickOfferOwnedOrCancel =
+  (onCancel: (x: unknown) => unknown, message: unknown) =>
+  (q: Queue): Run =>
+    offerOwnedOrCancelStep(onCancel, message, q);
 
 export const offerAll =
   (messages: ReadonlyArray<unknown>) =>

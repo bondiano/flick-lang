@@ -40,6 +40,10 @@ func QueueOfferOwned(fb *Fiber, x, q Value) Value {
 	return Err(x)
 }
 
+func QueueOfferOwnedOrCancel(fb *Fiber, onCancel, x, q Value) Value {
+	return queueOf(q).offerOwnedOrCancel(fb, onCancel, x)
+}
+
 func QueueOfferAll(fb *Fiber, xs, q Value) Value { return queueOf(q).offerAll(fb, List(xs)) }
 
 func QueueOfferAllSlice[T any](fb *Fiber, xs []T, q Value) []T {

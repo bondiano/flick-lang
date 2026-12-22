@@ -8,6 +8,7 @@ dropping QueueDropping
 unbounded QueueUnbounded
 offer *QueueOffer
 flickOfferOwned *QueueOfferOwned
+flickOfferOwnedOrCancel *QueueOfferOwnedOrCancel
 offerAll *QueueOfferAll
 fail QueueFail
 flickFailCause QueueFailCause

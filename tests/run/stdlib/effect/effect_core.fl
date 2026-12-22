@@ -12,6 +12,7 @@ import Latch
 import Schedule
 import Tx
 import Ref
+import SynchronizedRef
 import NonEmpty
 
 type error Boom = Boom Float
@@ -113,9 +114,14 @@ let single () =
   let fresh = Ref.make 0
   let copies = Effect.replicate 3 (counting fresh)
   Platform.stdout_line ("replicate: " ++ show (List.length copies))
-  let shared = Ref.make 0
+  let shared = SynchronizedRef.make 0
   Platform.stdout_line
-    ("replicate_effect: " ++ show (Effect.replicate_effect Effect.Sequential 3 (counting shared)))
+    ("replicate_effect: "
+      ++ show
+        (Effect.replicate_effect
+          Effect.Sequential
+          3
+          (task { SynchronizedRef.update_and_get (+ 1) shared })))
   Platform.stdout_line
     ("when_: "
       ++ show (

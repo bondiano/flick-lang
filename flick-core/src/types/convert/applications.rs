@@ -1,14 +1,18 @@
 //! A named type and the arguments applied to it: kinds of the arguments,
 //! saturated aliases, and `Module Sig`.
 
+use std::mem;
+
 use crate::diagnostics::codes;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
-use crate::types::classes::capability::capability_class;
+use crate::types::classes::capability::{capability_class, capability_of};
 use crate::types::convert::Free;
 use crate::types::env::{Form, ModuleRequirement, TypeDef};
 use crate::types::kinds::Kind;
+use crate::types::lang::Lang;
+use crate::types::regions::admit_owner;
 use crate::types::ty::Type;
 use crate::types::type_let::{Stop, is_call, outer_calls};
 
@@ -48,16 +52,16 @@ impl Checker<'_> {
             );
             return (Type::Error, Kind::Type);
         }
-        // Storage capability classes (`Send`, `Share`, `DeepImmutable`) range
-        // over both `Type` and `ErrorRow` arguments (`#2363`); `Dup`/`Discard`
-        // stay restricted to `Type`.
+        // Storage capability classes range over `Type` and `ErrorRow` (`#2363`),
+        // and `Send`/`Share` also range over `CaptureRow` (`#1281`); `Dup` and
+        // `Discard` stay restricted to `Type`.
         if let Type::Con { module, name } = &head
             && args.len() == 1
-            && capability_class(module, name).is_some()
+            && let Some(class) = capability_class(module, name)
         {
             let arg = args[0];
             let is_error_row_syntax = (arg.kind == K::RowType && arg.nodes().next().is_some())
-                || arg.kind == K::UnionType
+                || (arg.kind == K::UnionType && class == Lang::DeepImmutable)
                 || (arg.kind == K::NameType && arg.has_token(K::NoneKw));
             let expected_arg = if is_error_row_syntax {
                 Kind::ErrorRow
@@ -66,8 +70,12 @@ impl Checker<'_> {
             };
             let arg_ty = self.ty(arg, &expected_arg, free);
             if arg_ty != Type::Error && matches!(expected_arg, Kind::Meta(_)) {
-                self.capability_arg_kinds
-                    .push((expected_arg, self.span(arg), self.text_of(arg)));
+                self.capability_arg_kinds.push((
+                    class,
+                    expected_arg,
+                    self.span(arg),
+                    self.text_of(arg),
+                ));
             }
             return (Type::app(head, arg_ty), Kind::Constraint);
         }
@@ -177,5 +185,80 @@ impl Checker<'_> {
             }
         }
         (ty, kind)
+    }
+
+    pub(super) fn validate_capability_arg_kinds(&mut self) {
+        for (class, kind, span, text) in mem::take(&mut self.capability_arg_kinds) {
+            let found = self.kinds.zonk(&kind, true);
+            let allowed = match class {
+                Lang::Send | Lang::Share => {
+                    matches!(found, Kind::Type | Kind::ErrorRow | Kind::CaptureRow)
+                }
+                _ => matches!(found, Kind::Type | Kind::ErrorRow),
+            };
+            if !allowed {
+                let expected = if matches!(class, Lang::Send | Lang::Share) {
+                    "a Type, an ErrorRow or a CaptureRow"
+                } else {
+                    "a Type or an ErrorRow"
+                };
+                self.error(
+                    codes::T002,
+                    span,
+                    format!("`{text}` has kind {found}, but {expected} is expected here"),
+                );
+            }
+        }
+    }
+
+    /// Records capture-row variables constrained by `Send`/`Share` so that
+    /// qualifiers using them do not silently admit `Elem::Owner` (`#1281`).
+    pub(super) fn push_send_capture_vars(&mut self, constraints: &[Type]) -> usize {
+        let mark = self.send_capture_vars.len();
+        for c in constraints {
+            if let Some((class, arg)) = capability_of(c)
+                && matches!(class, Lang::Send | Lang::Share)
+                && let Type::Var(name) = arg
+                && !self.send_capture_vars.contains(name)
+            {
+                self.send_capture_vars.push(name.clone());
+            }
+        }
+        mark
+    }
+
+    /// Converts a written qualifier: qualifiers governed by a `Send`/`Share`
+    /// capture-row variable keep `Elem::Owner` out; all other non-empty
+    /// qualifiers admit owner-local storage as before.
+    pub(super) fn qualify_capture(&self, raw: Type) -> Type {
+        if self.captures_forbid_owner(&raw) {
+            raw
+        } else {
+            admit_owner(raw)
+        }
+    }
+
+    fn captures_forbid_owner(&self, captures: &Type) -> bool {
+        match captures {
+            Type::Var(name) => self.send_capture_vars.contains(name),
+            Type::Union(a, b) => self.captures_forbid_owner(a) && self.captures_forbid_owner(b),
+            Type::Row(row) if row.entries.is_empty() && row.tail.is_none() => true,
+            Type::Row(row) => {
+                let tail_send = row
+                    .tail
+                    .as_deref()
+                    .is_some_and(|t| self.captures_forbid_owner(t));
+                let entry_send = row
+                    .entries
+                    .iter()
+                    .any(|(_, atom)| self.captures_forbid_owner(atom));
+                let all_entries_ok = row.entries.iter().all(|(_, atom)| {
+                    self.captures_forbid_owner(atom)
+                        || self.atom_kind(atom, &[]) == Some(Kind::Region)
+                });
+                (tail_send || entry_send) && all_entries_ok
+            }
+            _ => false,
+        }
     }
 }

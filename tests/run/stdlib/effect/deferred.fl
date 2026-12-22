@@ -10,7 +10,9 @@ import Effect
 import Latch
 import Semaphore
 import PartitionedSemaphore
-import Ref
+import SynchronizedRef
+import Tx
+import TxRef
 
 type error Boom = Boom Float
   deriving Show
@@ -27,7 +29,7 @@ wait_long : Duration.Duration
 let wait_long = Result.with_default Duration.zero (Duration.millis 60)
 
 unexpected : Failure e ->{Host.Console} Unit
-let unexpected failure = Platform.stdout_line "unexpected failure"
+let unexpected _failure = Platform.stdout_line "unexpected failure"
 
 /// How awaiting `d` ends.
 outcome : Deferred.Deferred {Boom} Float ->{State, Async} String
@@ -56,11 +58,8 @@ let deferreds () =
   Platform.stdout_line ("sync: " ++ completed (Deferred.sync (fun () -> 3)))
   Platform.stdout_line ("fail_sync: " ++ completed (Deferred.fail_sync (fun () -> Boom 4)))
   Platform.stdout_line ("complete: " ++ completed (Deferred.complete (task { 5 })))
-  let runs = Ref.make 0
-  let counted = task {
-    Ref.update runs (+ 1)
-    Ref.get runs
-  }
+  let runs = TxRef.make 0
+  let counted = task { Tx.atomically (task { TxRef.modify (_1 + 1, _1 + 1) runs }) }
   let shared : Deferred.Deferred {Boom} Float = Deferred.make ()
   let _ = Deferred.complete_with counted shared
   Platform.stdout_line ("complete_with: " ++ outcome shared ++ ", " ++ outcome shared)
@@ -113,9 +112,9 @@ let deferreds () =
 latches : Unit ->{State, Host.Console, Async} Unit
 let latches () =
   let latch = Latch.make false
-  let log = Ref.make []
-  note : String ->{State} Unit
-  let note s = Ref.update log (++ [s])
+  let log = SynchronizedRef.make []
+  note : (String ->{State, Async} Unit)^{}
+  let note s = SynchronizedRef.update (++ [s]) log
   scope s {
     let child =
       Fiber.spawn
@@ -139,22 +138,21 @@ let latches () =
     Fiber.join child
     note ("closed " ++ show (Latch.close latch) ++ " " ++ show (Latch.is_open latch))
   }
-  Platform.stdout_line ("latch: " ++ show (Ref.get log))
+  Platform.stdout_line ("latch: " ++ show (SynchronizedRef.get log))
 
 semaphores : Unit ->{State, Host.Console, Async} Unit
 let semaphores () =
   let sem = Semaphore.make 2
-  let running = Ref.make 0
-  let most = Ref.make 0
+  let running = SynchronizedRef.make 0
+  let most = SynchronizedRef.make 0
   let work = task {
-    Ref.update running (+ 1)
-    let now = Ref.get running
-    Ref.update most (if now > _1 then now else _1)
+    let now = SynchronizedRef.update_and_get (+ 1) running
+    SynchronizedRef.update (if now > _1 then now else _1) most
     Effect.sleep tick
-    Ref.update running (_ - 1)
+    SynchronizedRef.update (_ - 1) running
   }
   let _ = parallel_all 5 (List.repeat 5 (task { Semaphore.with_permit sem work }))
-  Platform.stdout_line ("with_permit: at most " ++ show (Ref.get most))
+  Platform.stdout_line ("with_permit: at most " ++ show (SynchronizedRef.get most))
   let both =
     Semaphore.with_permits
       sem

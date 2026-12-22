@@ -17,6 +17,26 @@ use crate::types::kinds::Kind;
 use crate::types::ty::{Norm, Row, Type};
 
 impl Checker<'_> {
+    fn visible_of(&self, hold: &Hold) -> Vec<Elem> {
+        match &hold.visible {
+            Visible::Now(labels) => labels.clone(),
+            Visible::Regions | Visible::Owner => Vec::new(),
+            Visible::Late(ty) | Visible::Refined(ty) => {
+                let mut labels = self.shown_by(ty);
+                // A qualified callable's qualifier bounds what it captures,
+                // including owner-local storage; only regions/variables in its
+                // type remain visible.
+                if hold.expected.as_ref().is_some_and(|e| {
+                    let (base, captures) = self.whnf_captured(e);
+                    captures.is_some() && self.is_callable(&base)
+                }) {
+                    labels.retain(|l| *l != Elem::Owner);
+                }
+                labels
+            }
+        }
+    }
+
     /// What `hold` holds beyond what its type shows.
     fn hidden(&self, hold: &Hold) -> Norm {
         let mut out = Norm::default();
@@ -27,15 +47,7 @@ impl Checker<'_> {
         }
         Row::sort_entries(&mut out.entries);
         out.entries.dedup_by(|a, b| a.0 == b.0);
-        let late;
-        let visible = match &hold.visible {
-            Visible::Late(ty) | Visible::Refined(ty) => {
-                late = self.shown_by(ty);
-                &late
-            }
-            Visible::Now(labels) => labels,
-            Visible::Regions | Visible::Owner => &Vec::new(),
-        };
+        let visible = self.visible_of(hold);
         out.entries.retain(|(label, _)| !visible.contains(label));
         // data whose own type is not `Send` shows that storage: a qualifier
         // around it bounds only what its code captures
@@ -112,11 +124,7 @@ impl Checker<'_> {
             hidden = Norm::default();
         }
         Summary {
-            visible: match &hold.visible {
-                Visible::Now(labels) => labels.clone(),
-                Visible::Regions | Visible::Owner => Vec::new(),
-                Visible::Late(ty) | Visible::Refined(ty) => self.shown_by(ty),
-            },
+            visible: self.visible_of(hold),
             bound,
             hidden,
         }

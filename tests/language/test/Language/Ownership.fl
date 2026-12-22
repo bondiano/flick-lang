@@ -3,9 +3,13 @@
 // owned channels, and one-shot fibers.
 module Language.Ownership exposing (tests)
 
+import Deferred
+import Duration
+import Effect
 import Test
 import Queue
 import Ref
+import SynchronizedRef
 
 type error Boom = Boom String
 
@@ -299,5 +303,142 @@ let tests = [
       let singleton_sum =
         List.fold_effect (fun acc t -> acc + close_ticket t) 0 (List.singleton (Ticket 5))
       Test.check (Test.equal (10, 7, 60, 5) (from_opt, merged, total, singleton_sum))
+    }),
+  Test.effect_test
+    "queue offer_owned_or_cancel pre-acceptance cancellation runs cleanup once"
+    (task {
+      let q : Queue.Queue none Ticket = Queue.bounded 1
+      let releases : SynchronizedRef.SynchronizedRef (List Int) = SynchronizedRef.make []
+      let started : Deferred.Deferred none Unit = Deferred.make ()
+      release_tk : (Ticket ->{Async} Unit)^{}
+      let release_tk tk =
+        let n = close_ticket tk
+        SynchronizedRef.update (++ [n]) releases
+      match Queue.offer_owned (Ticket 1) q with
+      | Ok () -> ()
+      | Err back -> release_tk back
+      let drained_sum = scope s {
+        let producer =
+          Fiber.spawn_once
+            s
+            (fun _ -> ())
+            (task {
+              ignore (Deferred.succeed () started)
+              match Queue.offer_owned_or_cancel release_tk (Ticket 2) q with
+              | Ok () -> ()
+              | Err back -> release_tk back
+            })
+        Deferred.await_ started
+        Effect.sleep (Result.with_default Duration.zero (Duration.millis 15))
+        Fiber.interrupt producer
+        let rest = Queue.close_drain q
+        List.fold_effect
+          (fun count tk ->
+            release_tk tk
+            count + 1
+          )
+          0
+          rest
+      }
+      Test.check (Test.equal (1, [2, 1]) (drained_sum, SynchronizedRef.get releases))
+    }),
+  Test.effect_test
+    "queue offer_owned_or_cancel post-acceptance handoff transfers to consumer once"
+    (task {
+      let q : Queue.Queue none Ticket = Queue.bounded 1
+      let releases : SynchronizedRef.SynchronizedRef (List Int) = SynchronizedRef.make []
+      let cancels : SynchronizedRef.SynchronizedRef Int = SynchronizedRef.make 0
+      let started : Deferred.Deferred none Unit = Deferred.make ()
+      release_tk : (Ticket ->{Async} Unit)^{}
+      let release_tk tk =
+        let n = close_ticket tk
+        SynchronizedRef.update (++ [n]) releases
+      match Queue.offer_owned (Ticket 10) q with
+      | Ok () -> ()
+      | Err back -> release_tk back
+      let _ = scope s {
+        let producer =
+          Fiber.spawn_once
+            s
+            (fun _ -> ())
+            (task {
+              ignore (Deferred.succeed () started)
+              let on_cancel tk =
+                SynchronizedRef.update (+ 1) cancels
+                release_tk tk
+              match Queue.offer_owned_or_cancel on_cancel (Ticket 20) q with
+              | Ok () -> ()
+              | Err back -> release_tk back
+            })
+        Deferred.await_ started
+        Effect.sleep (Result.with_default Duration.zero (Duration.millis 15))
+        // Consumer takes filler, accepting Ticket 20 into q; then producer is interrupted.
+        match Queue.take q with
+        | Some tk -> release_tk tk
+        | None -> ()
+        Fiber.interrupt producer
+        match Queue.take q with
+        | Some tk -> release_tk tk
+        | None -> ()
+        let rest = Queue.close_drain q
+        List.each release_tk rest
+      }
+      Test.check (Test.equal (0, [10, 20]) (SynchronizedRef.get cancels, SynchronizedRef.get releases))
+    }),
+  Test.effect_test
+    "queue transfers Owned Counter across fibers with exclusive mutation"
+    (task {
+      let q : Queue.Queue none (Owned Counter) = Queue.bounded 1
+      let c = make_counter 7 10
+      let final_count = scope s {
+        let producer =
+          Fiber.spawn_once
+            s
+            (fun _ -> ())
+            (task {
+              let _ = borrow_owned c bump_local
+              match Queue.offer_owned c q with
+              | Ok () -> ()
+              | Err back -> ignore back
+            })
+        let got =
+          match Queue.take q with
+          | Some owned_c ->
+            let n = borrow_owned owned_c bump_local
+            ignore owned_c
+            n
+          | None -> -1
+        Fiber.join producer
+        got
+      }
+      Test.check (Test.equal 12 final_count)
+    }),
+  Test.effect_test
+    "fiber spawn_once cancellation runs child errdefer release once"
+    (task {
+      let releases : SynchronizedRef.SynchronizedRef (List Int) = SynchronizedRef.make []
+      let started : Deferred.Deferred none Unit = Deferred.make ()
+      let tk = Ticket 77
+      let _ = scope s {
+        let child =
+          Fiber.spawn_once
+            s
+            (fun _ -> ())
+            (task {
+              scope {
+                errdefer {
+                  let n = close_ticket tk
+                  SynchronizedRef.update (++ [n]) releases
+                }
+                ignore (Deferred.succeed () started)
+                Effect.never ()
+                close_ticket tk
+              }
+            })
+        Deferred.await_ started
+        Effect.yield_now ()
+        Fiber.interrupt child
+      }
+      Test.check (Test.equal [77] (SynchronizedRef.get releases))
     }),
 ]

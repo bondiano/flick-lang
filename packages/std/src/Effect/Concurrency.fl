@@ -35,13 +35,13 @@ foreign effect interruptible_mask from "flick:Effect" "interruptibleMask"
 
 /// The result of the first task to succeed; the others are interrupted
 /// and awaited.
-race_all : Detached r => List ((Eff r e a)^c) ->{r; e} a
+race_all : (Detached r, Send c, Send a, Send e) => List ((Eff r e a)^c) ->{r; e} a
 foreign effect race_all from "flick:Effect" "raceAll"
   retention call
 
 /// The first task to end, however it ends; the others are interrupted and
 /// awaited.
-race_all_first : Detached r => List ((Eff r e a)^c) ->{r; e} a
+race_all_first : (Detached r, Send c, Send a, Send e) => List ((Eff r e a)^c) ->{r; e} a
 foreign effect race_all_first from "flick:Effect" "raceAllFirst"
   retention call
 

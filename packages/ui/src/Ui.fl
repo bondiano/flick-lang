@@ -4,12 +4,12 @@
 /// Inside `ui { … }`, omit the `Ui.` prefix. A `Component p` takes props
 /// directly: `badge props` means `Ui.component badge props`.
 @when "js"
-module Ui exposing (.., Ui, Lifecycle, Setup, SafeUrl, SanitizedHtml, safe_url, trusted_html)
+module Ui exposing (.., Ui, Lifecycle, Setup, Renderer, Component, SafeUrl, SanitizedHtml, safe_url, trusted_html)
 
 import Atom
 import Fiber
 import Host
-import Ui.Core exposing (Lifecycle, Setup, Ui)
+import Ui.Core exposing (Component, Lifecycle, Renderer, Setup, Ui)
 import Ui.Safe exposing (SafeUrl, SanitizedHtml, safe_url, trusted_html)
 import List
 import NonEmpty
@@ -34,13 +34,6 @@ type alias InputSnapshot = {
 
 /// A tab of `tabs`: a label and its content.
 type Tab
-
-/// A `foreign pure` React renderer factory. `mount_with` calls it for
-/// `render(node)` and `unmount()`. Importing it mounts nothing.
-type Renderer
-
-/// A `foreign pure` React component with props `p`. Flick only renders it.
-type Component p
 
 /// The props of `div`, `span` and `pre`.
 type alias ElementProps = {

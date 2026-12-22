@@ -8,7 +8,6 @@ use std::mem;
 use super::Checker;
 use super::env::{Form, Found};
 use super::kinds::Kind;
-use super::regions::admit_owner;
 use super::ty::{Binder, Builtin, Fun, Index, Ownership, Row, Scope, Type};
 use crate::diagnostics::codes;
 use crate::diagnostics::suggest::closest;
@@ -138,18 +137,7 @@ impl Checker<'_> {
     /// Kinds of `forall` binders, with what stayed unknown made `Type`.
     pub fn default_kinds(&mut self, t: &Type) -> Type {
         let out = self.default_kinds_inner(t);
-        for (kind, span, text) in mem::take(&mut self.capability_arg_kinds) {
-            let found = self.kinds.zonk(&kind, true);
-            if !matches!(found, Kind::Type | Kind::ErrorRow) {
-                self.error(
-                    codes::T002,
-                    span,
-                    format!(
-                        "`{text}` has kind {found}, but a Type or an ErrorRow is expected here"
-                    ),
-                );
-            }
-        }
+        self.validate_capability_arg_kinds();
         out
     }
 
@@ -285,7 +273,8 @@ impl Checker<'_> {
                 let Some(capture) = children.get(1) else {
                     return base;
                 };
-                let captures = admit_owner(self.capture(capture, free));
+                let raw = self.capture(capture, free);
+                let captures = self.qualify_capture(raw);
                 return if matches!(&base, Type::Var(_) | Type::Meta(_) | Type::Skolem(_)) {
                     Type::Bounded {
                         ty: Box::new(base),
@@ -351,9 +340,11 @@ impl Checker<'_> {
 
             K::ConstrainedType => {
                 let constraints = self.constraints(children[0], free);
+                let mark = self.push_send_capture_vars(&constraints);
                 let body = children
                     .get(1)
                     .map_or(Type::Error, |b| self.ty(b, expected, free));
+                self.send_capture_vars.truncate(mark);
                 return Type::Forall {
                     vars: Vec::new(),
                     constraints,

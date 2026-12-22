@@ -11,6 +11,7 @@ import Test
 import Cause
 import Resource
 import Ref
+import SynchronizedRef
 
 type error NotFound = NotFound String
   deriving Show
@@ -23,6 +24,11 @@ type alias Log = Ref (List String)
 
 note : Log -> String ->{State} Unit
 let note log text = Ref.set log (Ref.get log ++ [text])
+
+type alias SharedLog = SynchronizedRef.SynchronizedRef (List String)
+
+note_shared : SharedLog -> String ->{State, Async} Unit
+let note_shared log text = SynchronizedRef.update (++ [text]) log
 
 nap : Float ->{Async} Unit
 let nap millis =
@@ -143,7 +149,7 @@ let tests = [
               let assert [x] = List.range 0 2 as "one item"
               show x
             })
-        Test.check (Test.equal "defect: Language.Effects:143: one item: [0,1]" outcome)
+        Test.check (Test.equal "defect: Language.Effects:149: one item: [0,1]" outcome)
       }),
     Test.effect_test
       "exits"
@@ -244,14 +250,14 @@ let tests = [
     Test.effect_test
       "a failing branch interrupts its sibling, which ends first"
       (task {
-        let log = Ref.make []
+        let log : SharedLog = SynchronizedRef.make []
         let outcome =
           try
             let _ =
               parallel
                 (task {
                   Effect.ensuring
-                    (task { note log "sibling ended" })
+                    (task { note_shared log "sibling ended" })
                     (task {
                       nap 5000
                       0
@@ -264,8 +270,8 @@ let tests = [
             "both ended"
           with
           | Invalid n -> "failed with " ++ show n
-        note log outcome
-        Test.check (Test.equal ["sibling ended", "failed with 0"] (Ref.get log))
+        note_shared log outcome
+        Test.check (Test.equal ["sibling ended", "failed with 0"] (SynchronizedRef.get log))
       }),
     Test.effect_test
       "results keep the order of the tasks"
@@ -282,24 +288,26 @@ let tests = [
         Test.check (Test.equal [10, 20, 30, 40] made)
       }),
     Test.effect_test
-      "Ref.modify is atomic across fibers"
+      "SynchronizedRef.modify is atomic across fibers"
       (task {
-        let total = Ref.make 0
+        let total = SynchronizedRef.make 0
         let _ =
           parallel_all
             50
-            (List.map (fun _ -> task { Ref.modify total ((), _ + 1) }) (List.range 0 200))
-        Test.check (Test.equal 200 (Ref.get total))
+            (List.map
+              (fun _ -> task { SynchronizedRef.modify ((), _ + 1) total })
+              (List.range 0 200))
+        Test.check (Test.equal 200 (SynchronizedRef.get total))
       }),
     Test.effect_test
       "the loser of a race, once started, is interrupted"
       (task {
-        let log = Ref.make []
+        let log : SharedLog = SynchronizedRef.make []
         let winner =
           race_first
             (task {
               Effect.ensuring
-                (task { note log "loser ended" })
+                (task { note_shared log "loser ended" })
                 (task {
                   nap 5000
                   "slow"
@@ -309,8 +317,8 @@ let tests = [
               nap 20
               "fast"
             })
-        note log winner
-        Test.check (Test.equal ["loser ended", "fast"] (Ref.get log))
+        note_shared log winner
+        Test.check (Test.equal ["loser ended", "fast"] (SynchronizedRef.get log))
       }),
     Test.effect_test
       "timeout"
@@ -472,27 +480,27 @@ let tests = [
     Test.effect_test
       "interruption passes through catch uncaught even with wildcard"
       (task {
-        let log = Ref.make []
+        let log : SharedLog = SynchronizedRef.make []
         let winner =
           race_first
             (task {
               Effect.ensuring
-                (task { note log "loser ended" })
+                (task { note_shared log "loser ended" })
                 (task {
                   nap 5000
                   "slow"
                 })
               catch
               | _ ->
-                note log "caught interrupt"
+                note_shared log "caught interrupt"
                 "caught"
             })
             (task {
               nap 20
               "fast"
             })
-        note log winner
-        Test.check (Test.equal ["loser ended", "fast"] (Ref.get log))
+        note_shared log winner
+        Test.check (Test.equal ["loser ended", "fast"] (SynchronizedRef.get log))
       }),
     Test.effect_test
       "scope finalizers and ensuring run before catch recovery"

@@ -13,16 +13,17 @@ import Random
 import Test
 import Clock
 import Ref
+import SynchronizedRef
 import NonEmpty
 
 type error Flaky = Flaky Int
   deriving Show
 
 /// Lines in the order they were noted.
-type alias Log = Ref (List String)
+type alias SharedLog = SynchronizedRef.SynchronizedRef (List String)
 
-note : Log -> String ->{State} Unit
-let note log text = Ref.set log (Ref.get log ++ [text])
+note_shared : SharedLog -> String ->{State, Async} Unit
+let note_shared log text = SynchronizedRef.update (++ [text]) log
 
 ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
@@ -54,6 +55,12 @@ flaky : Ref Int -> Int -> Eff {State} {Flaky} Int
 let flaky runs failures = task {
   Ref.set runs (Ref.get runs + 1)
   let n = Ref.get runs
+  if n <= failures then Fail.fail (Flaky n) else n
+}
+
+flaky_shared : SynchronizedRef.SynchronizedRef Int -> Int -> (Eff {State, Async} {Flaky} Int)^{}
+let flaky_shared runs failures = task {
+  let n = SynchronizedRef.update_and_get (+ 1) runs
   if n <= failures then Fail.fail (Flaky n) else n
 }
 
@@ -170,7 +177,7 @@ let tests = [
     Test.clock_test
       "sleepers wake in order, each once its time comes"
       (task {
-        let log = Ref.make []
+        let log : SharedLog = SynchronizedRef.make []
         scope owner {
           let slow =
             Fiber.spawn
@@ -178,7 +185,7 @@ let tests = [
               quiet
               (task {
                 Effect.sleep (ms 3000)
-                note log "slow"
+                note_shared log "slow"
               })
           let fast =
             Fiber.spawn
@@ -186,27 +193,27 @@ let tests = [
               quiet
               (task {
                 Effect.sleep (ms 1000)
-                note log "fast"
+                note_shared log "fast"
               })
           Test.adjust (ms 2000)
-          note log "two seconds"
+          note_shared log "two seconds"
           Test.adjust (ms 2000)
           ignore (Fiber.join_all [slow, fast])
         }
-        Test.check (Test.equal ["fast", "two seconds", "slow"] (Ref.get log))
+        Test.check (Test.equal ["fast", "two seconds", "slow"] (SynchronizedRef.get log))
       }),
     Test.clock_test
       "a retry's delays pass in virtual time"
       (task {
-        let runs = Ref.make 0
+        let runs = SynchronizedRef.make 0
         scope owner {
           let retried =
             Fiber.spawn
               owner
               quiet
-              (task { Effect.retry (Schedule.spaced (ms 60000)) (flaky runs 2) })
+              (task { Effect.retry (Schedule.spaced (ms 60000)) (flaky_shared runs 2) })
           Test.adjust (ms 60000)
-          let after_one = Ref.get runs
+          let after_one = SynchronizedRef.get runs
           Test.adjust (ms 60000)
           Test.check (Test.equal (2, 3) (after_one, Fiber.join retried))
         }

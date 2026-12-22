@@ -460,14 +460,50 @@ let peek h =
 
 ## Channels, fibers, and standard library support
 
-- **`Queue`:** `Queue.offer_owned : forall (e : ErrorRow) (linear a). a -> Queue e a ->{Async} Result a Unit`
+- **`Queue`:** `Queue.offer_owned : forall (e : ErrorRow) (linear a). Send a => a -> Queue e a ->{Async} Result a Unit`
   atomically transfers an owner into the queue (`Ok ()`) or returns the exact
-  owner on rejection (`Err returned`). `Queue.take` and `Queue.close_drain`
-  transfer ownership out deterministically. `Queue.peek` requires `Dup`, and
+  owner on rejection (`Err returned`). For bounded `Suspend` queues where the
+  calling fiber may be interrupted while waiting for room,
+  `Queue.offer_owned_or_cancel : forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a). Send a => (a ->{r} Unit)^c -> a -> Queue e a ->{Async | r} Result a Unit`
+  guarantees single ownership across cancellation:
+  - **Pre-acceptance cancellation** (interrupted before a consumer or capacity
+    release accepts the offer): the runtime atomically withdraws the parked
+    offer and runs `on_cancel message` once uninterruptibly before propagating
+    the interruption. No consumer can observe the value, and the caller's old
+    binding remains moved.
+  - **Post-acceptance cancellation** (interrupted after the offer was accepted
+    into the queue buffer or handed to a waiting taker): `on_cancel` does not
+    run; the queue (and its consumer via `Queue.take` or recovery via
+    `Queue.close_drain`) is the sole remaining owner.
+  - **Closed, failed, or dropping queue rejection:** returns `Err message`
+    without invoking `on_cancel`, returning the exact value for caller recovery.
+  `Queue.take` and `Queue.close_drain` transfer ownership out deterministically
+  (an interrupted `Queue.take` never drops a buffered item and wakes the next
+  waiting taker). `Queue.peek` requires `Share a` (and `Dup`), and
   `Queue.shutdown` requires `Discard`.
-- **`Fiber`:** `Fiber.spawn_once` spawns a `Once (Eff …)` child task, and
-  `Fiber.join` transfers a linear result once (`Fiber.interrupt` requires
+- **`Fiber` and structured concurrency:** `Fiber.spawn`, `Fiber.spawn_once`,
+  `FiberHandle.run`, `FiberSet.run`, `FiberMap.run`, `parallel`, `parallel_all`,
+  `parallel_results`, `parallel_exits`, `race_success`, `race_first`, `timeout`,
+  `timeout_option`, `Effect.race_all`, `Effect.race_all_first`, `Effect.all`,
+  `Effect.for_each`, `Effect.partition`, `Effect.validate`, `Effect.filter`,
+  `Effect.filter_map_effect`, `Effect.replicate_effect`, and
+  `Effect.timeout_or_else` enforce execution-owner boundaries on both their
+  captured environments (`Send c` / `Share c`) and their transferred results
+  and errors (`Send a`, `Send e`). Even on single-threaded executors (JS and
+  VM), capturing a confined alias (`Ref`, `Local`, a mutable record outside
+  `Owned`, or an unqualified closure/task passed through a wrapper) is rejected
+  (`FLICK-T120` / `FLICK-T121` / `FLICK-G001`), while shareable snapshots
+  (`SynchronizedRef`, `Deferred`, `Queue`, `atomic` records, immutable values)
+  and eligible moved owners (`Owned`, `linear` via `Fiber.spawn_once`) pass.
+  `Fiber.join` transfers a non-`Dup` result once (joining an exclusive
+  `Fiber e (Owned r)` twice is `FLICK-T106`), while joining an unrestricted
+  immutable result multiple times still works (`Fiber.interrupt` requires
   `Discard`).
+  - **Pre-acceptance refusal:** `Fiber.spawn` and `Fiber.spawn_once` against an
+    already-closing owner fail before starting the child.
+  - **Post-acceptance cancellation:** interrupting a running child triggers its
+    `defer`/`errdefer` cleanup once; the parent's old binding moved into
+    `spawn_once` remains unavailable.
 - **`Option`, `Result`, and `List`:** Ownership-preserving combinators such
   as `Option.map`, `Option.bind`, `Option.to_result`, `Option.to_list`,
   `Option.flatten`, `Option.match_`, `Result.map`, `Result.map_err`,
@@ -566,12 +602,16 @@ failing field; when an error is imported without its constructor or through a
 transitive interface, derivation reads the contract published with its
 definition.
 
-**Error rows.** `Send`, `Share` and `DeepImmutable` (unlike `Dup` and
-`Discard`, which stay restricted to `Type`) also accept an `ErrorRow`
+**Error rows and capture rows.** `Send`, `Share` and `DeepImmutable` (unlike
+`Dup` and `Discard`, which stay restricted to `Type`) accept an `ErrorRow`
 argument (`Send e`, `Share e`, `DeepImmutable e`). An error row holds a class
 when every error type in the row and every payload it carries holds the class
 (vacuously for `none`); an open row checks its concrete entries and its tail,
-and a row variable needs a matching given such as `Share e =>`.
+and a row variable needs a matching given such as `Share e =>`. `Send` and
+`Share` (never `DeepImmutable`) also accept a `CaptureRow` argument (`Send c`,
+`Share c`): a qualifier governed by a `Send`/`Share` capture-row variable
+admits scoped regions (checked by `Fiber.Outlives`) while rejecting owner-local
+mutable storage (`Ref`, `Local`, mutable records, and unqualified closures).
 
 **Claimed contracts.** A type whose representation typing cannot see, one
 without a body or a native type (`@native when …`), has only the contracts
@@ -614,9 +654,23 @@ elements have it. `SynchronizedRef`, `SubscriptionRef`, `PubSub`,
 and `TxPriorityQueue` are `Share` when their parameters are, and
 `Semaphore`, `Latch`, `TxSemaphore` and `TxReentrantLock` are `Share`: Go
 guards their storage with a lock or a transaction, and JS and the VM run
-fibers on one thread. They are never `DeepImmutable`. `Deferred`, `Queue`,
-`TxDeferred` and `TxQueue` are `Share` when both their value parameter and
-their error row are `Share` (`@capability Share when Share a, Share e`), and
+fibers on one thread. `DeepImmutable` they are never. `Deferred`, `TxDeferred` and `TxQueue` are
+`Share` when both their value parameter and their error row are `Share`
+(`@capability Share when Share a, Share e`), `Queue` is `Share` when its items
+are `Send` and its error row is `Share` (`@capability Share when Send a, Share e`,
+because each item moves to at most one taker while `Queue.peek` separately
+requires `Share a`), `Fiber.Owner` is `Share`, `Layer.MemoMap` is `Share`, `Exit` is `Send` when `Send a, Send e` and `Share`
+when `Share a, Share e`, `Failure` is `Send` when `Send e` and `Share` when
+`Share e`, `Fiber.Fiber` is `Send` when its
+result and error row are `Send` and `Share` when both are `Share`,
+`FiberHandle` and `FiberSet` are `Share` when their result and error row are
+`Share` (and `FiberMap` also requires `Share k`), `Arena.Value` is `Send` when
+its value is `Send` and `Share` when it is `Share`, `BufferPool` is `Share`
+when its element type is `Share`, `Pool` is `Share` when its item and error row
+are `Share` (its `make` and `make_with_ttl` take `acquire` under `^{}`),
+`Request` has every class its payload has, `Request.Entry` and
+`RequestResolver` are `Share` when their payload, value and error row are
+`Share` (`RequestResolver` builders take callbacks and tasks under `^{}`), and
 `Cache` is `Share` when its key, value and error row are `Share` (its `make`
 and `make_with` take callbacks qualified `^{}`, since the cache keeps them).
 
@@ -627,8 +681,9 @@ them, and `HashSet` when its elements do. `TxHashMap` and `TxHashSet` are `Share
 parameters are. `Schema`, `Url` and `Form` are `Share` whatever their
 parameter is: their builders take functions under `^{}`. `PureCodec`, `Codec`
 and `FieldCodec` are `Share` when their parameters are, but only under
-`^{}`, as other `@stores` data is. The tags `EqHash.Canonical`, `Sql.Pg`
-and `Sql.Sqlite` have no values and claim `DeepImmutable`.
+`^{}`, as other `@stores` data is. The tags `EqHash.Canonical`, `Sql.Pg`,
+`Sql.Sqlite`, `Buffer.Managed`, and the `Memory.Placement` location and
+direction tags have no values and claim `DeepImmutable`.
 
 ## Foreign ownership contracts (FFI)
 

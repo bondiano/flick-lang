@@ -7,9 +7,10 @@ import NonEmpty
 
 @lang queue
 // Shared by its producers and consumers: Go guards its storage with a lock,
-// and JS and the VM run their fibers on one thread, so both its items and any
-// failure error handed to takers must be `Share`.
-@capability Share when Share a, Share e
+// and JS and the VM run their fibers on one thread. Each message moves to at
+// most one consumer (`Send a`), while any failure error is broadcast to all
+// takers (`Share e`). `peek` requires `Share a` separately.
+@capability Share when Send a, Share e
 /// A queue of messages of `a` that may fail with an error of `e`.
 type Queue (e : ErrorRow) a
 
@@ -43,7 +44,7 @@ foreign effect unbounded from "flick:Queue" "unbounded"
 
 /// Adds `message`, waiting for room in a full `Suspend` queue; whether it
 /// was added.
-offer : forall (e : ErrorRow) (affine a). a -> Queue e a ->{Async} Bool
+offer : forall (e : ErrorRow) (affine a). Send a => a -> Queue e a ->{Async} Bool
 foreign effect offer from "flick:Queue" "offer"
   arity 1
   owned 0
@@ -51,25 +52,39 @@ foreign effect offer from "flick:Queue" "offer"
 /// Transfers ownership of `message` into `queue`, waiting for room in a full
 /// `Suspend` queue. Returns `Ok ()` if accepted, or `Err message` if the queue
 /// was ended, failed, or dropped the offer without accepting it.
-offer_owned : forall (e : ErrorRow) (linear a). a -> Queue e a ->{Async} Result a Unit
+offer_owned : forall (e : ErrorRow) (linear a). Send a => a -> Queue e a ->{Async} Result a Unit
 foreign effect offer_owned from "flick:Queue" "flickOfferOwned"
   arity 1
   owned 0
 
+/// Transfers ownership of `message` into `queue`, waiting for room in a full
+/// `Suspend` queue. Returns `Ok ()` if accepted, or `Err message` if the queue
+/// was ended, failed, or dropped the offer without accepting it. If the calling
+/// fiber is interrupted before acceptance, runs `on_cancel message` once
+/// uninterruptibly before propagating the interruption; if interrupted after
+/// acceptance, `on_cancel` does not run because the queue owns `message`.
+offer_owned_or_cancel :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
+  Send a => (a ->{r} Unit)^c -> a -> Queue e a ->{Async | r} Result a Unit
+foreign effect offer_owned_or_cancel from "flick:Queue" "flickOfferOwnedOrCancel"
+  arity 2
+  retention call
+  owned 1
+
 /// Adds the messages in order; the ones that were not added.
-offer_all : forall (e : ErrorRow) (linear a). List a -> Queue e a ->{Async} List a
+offer_all : forall (e : ErrorRow) (linear a). Send a => List a -> Queue e a ->{Async} List a
 foreign effect offer_all from "flick:Queue" "offerAll"
   arity 1
   owned 0
 
 /// Fails the queue with `error`: takes drain what is left, then fail with
 /// it. Whether this call ended the queue.
-fail : forall (e : ErrorRow) (linear a). Errors e -> Queue e a ->{State} Bool
+fail : forall (e : ErrorRow) (linear a). Share e => Errors e -> Queue e a ->{State} Bool
 foreign effect fail from "flick:Queue" "fail"
   arity 1
 
 /// Fails the queue with the whole cause of `failure`.
-fail_cause : forall (e : ErrorRow) (linear a). Failure e -> Queue e a ->{State} Bool
+fail_cause : forall (e : ErrorRow) (linear a). Share e => Failure e -> Queue e a ->{State} Bool
 foreign effect fail_cause from "flick:Queue" "flickFailCause"
   arity 1
 
@@ -131,7 +146,7 @@ foreign effect poll from "flick:Queue" "poll"
 
 /// The next message without taking it, waiting for one; `None` once the
 /// queue has ended.
-peek : Queue e a ->{Async; e} Option a
+peek : Share a => Queue e a ->{Async; e} Option a
 foreign effect peek from "flick:Queue" "flickPeek"
 
 /// Wakes the tasks waiting to take now, instead of at the queue's next
@@ -155,7 +170,7 @@ foreign effect is_full from "flick:Queue" "isFull"
 /// `task |> Queue.into queue`.
 into :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) x.
-  Queue e a -> (Eff r e x)^c ->{State | r} Bool
+  Share e => Queue e a -> (Eff r e x)^c ->{State | r} Bool
 foreign effect into from "flick:Queue" "into"
   arity 1
   retention call

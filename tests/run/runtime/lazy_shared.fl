@@ -10,7 +10,7 @@ import Duration
 import Effect
 import Host
 import Platform
-import Ref
+import SynchronizedRef
 
 nap : Float ->{Async} Unit
 let nap millis =
@@ -20,22 +20,22 @@ let nap millis =
 
 main : Unit ->{State, Host.Console, Async} Unit
 let main () =
-  let runs = Ref.make 0
+  let runs = SynchronizedRef.make 0
   let shared = lazy {
-    Ref.set runs (Ref.get runs + 1)
+    SynchronizedRef.update (+ 1) runs
     nap 20
     7
   }
   let (a, b) = parallel (task { await shared }) (task { await shared })
-  Platform.stdout_line "together: \{a} \{b}, runs: \{Ref.get runs}"
+  Platform.stdout_line "together: \{a} \{b}, runs: \{SynchronizedRef.get runs}"
   let gate : Deferred.Deferred none Unit = Deferred.make ()
-  let slow_runs = Ref.make 0
+  let slow_runs = SynchronizedRef.make 0
   let slow = lazy {
-    Ref.set slow_runs (Ref.get slow_runs + 1)
+    SynchronizedRef.update (+ 1) slow_runs
     Deferred.await_ gate
     1
   }
   let cut = timeout_option 5 (task { await slow })
   ignore (Deferred.succeed () gate)
   let after = await slow
-  Platform.stdout_line "cut: \{show cut}, after: \{after}, runs: \{Ref.get slow_runs}"
+  Platform.stdout_line "cut: \{show cut}, after: \{after}, runs: \{SynchronizedRef.get slow_runs}"

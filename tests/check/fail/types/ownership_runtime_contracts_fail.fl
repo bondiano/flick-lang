@@ -254,7 +254,7 @@ foreign pure ffi_pure_mint_owned from "host-native" "mintCounter"
 //~ FLICK-E001 @170:7-170:20 requires local state in region `s`
 //~ FLICK-T119 @179:50-179:51 `c` is lent to a callback
 //~ FLICK-T119 @188:20-188:21 `c` is lent to a callback
-//~ FLICK-C001 @199:36-199:46 `Dup Ticket` does not hold
+//~ FLICK-T121 @199:36-199:46 `Ticket` is not `Share`: it is declared `linear` and cannot be duplicated
 //~ FLICK-C001 @202:40-202:54 `Discard Ticket` does not hold
 //~ FLICK-T106 @208:58-208:59 `t` of type `Ticket` was already moved
 //~ FLICK-T106 @211:88-211:89 `f` of type `Fiber none Ticket` was already moved

@@ -8,6 +8,8 @@ import Host
 import Ui.Core exposing (Ui)
 
 /// The DOM element a root renders into.
+@reviewed "ui@0.4.0 sha256:06ad005185a60a19cec5af91b484b4c0f13ac20c27a5fad8f70e729002f8b409"
+@capability Share
 type Container
 
 /// The element with this id in the document.

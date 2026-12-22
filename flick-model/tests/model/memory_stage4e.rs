@@ -148,6 +148,7 @@ fn stage5_lazy_shared_and_service_child_fuel_sweep_has_zero_leaks() {
     let source = r#"
 module App.Main exposing (main)
 import Ref
+import SynchronizedRef
 import Deferred
 import Effect
 import Host
@@ -183,10 +184,10 @@ let main () =
   }
   let e1 = try await failing with | Nope m -> m
   let e2 = try await failing with | Nope m -> m
-  let shared_cnt = Ref.make 0
-  let bump = task { for _ <- List.range 0 20 do Ref.modify shared_cnt ((), _ + 1) }
+  let shared_cnt = SynchronizedRef.make 0
+  let bump = task { for _ <- List.range 0 20 do SynchronizedRef.update (+ 1) shared_cnt }
   let _ = parallel_all 4 (List.repeat 10 bump)
-  Platform.stdout_line (show (x, y, r2, e1, e2, Ref.get runs, Ref.get shared_cnt))
+  Platform.stdout_line (show (x, y, r2, e1, e2, Ref.get runs, SynchronizedRef.get shared_cnt))
 "#;
     let modules = run::compile_source(source).expect("compile stage5 sweep");
     let main = run::main_of(&modules).expect("main");

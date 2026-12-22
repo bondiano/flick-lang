@@ -56,3 +56,19 @@ export const flickOfferOwned =
   <A>(message: A) =>
   <E>(self: FlickQueue<A, E>): Effect.Effect<Result.Result<void, A>> =>
     Effect.map(Queue.offer(self, message), (accepted) => (accepted ? Result.succeed(undefined) : Result.fail(message)));
+
+export const flickOfferOwnedOrCancel =
+  <A, R>(onCancel: (message: A) => Effect.Effect<void, never, R>, message: A) =>
+  <E>(self: FlickQueue<A, E>): Effect.Effect<Result.Result<void, A>, never, R> =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.suspend(() => {
+        let accepted = false;
+        return restore(Queue.offer(self, message)).pipe(
+          Effect.map((ok) => {
+            accepted = ok;
+            return ok ? Result.succeed(undefined) : Result.fail(message);
+          }),
+          Effect.onInterrupt(() => (accepted ? Effect.void : onCancel(message))),
+        );
+      }),
+    );

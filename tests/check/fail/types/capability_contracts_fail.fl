@@ -128,7 +128,7 @@ let chunk_of_cells c = need_frozen c
 //~ FLICK-T121 @80:28-80:38 `Deferred e Int` is not `Share`: `e` is a type variable without `Share e`, reached through argument 1 of `Deferred`
 //~ FLICK-T121 @83:27-83:37 `Deferred {Carry (Ref Int), GoodErr} Int` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Deferred`, error `Carry (Ref Int)`, constructor `Carry` field 1
 //~ FLICK-T002 @85:47-85:48 `e` has kind ErrorRow, but a Type is expected here
-//~ FLICK-T002 @88:55-88:56 `r` has kind ServiceRow, but a Type or an ErrorRow is expected here
+//~ FLICK-T002 @88:55-88:56 `r` has kind ServiceRow, but a Type, an ErrorRow or a CaptureRow is expected here
 //~ FLICK-G001 @95:14-97:20
 //~ FLICK-G001 @108:18-108:83
 //~ FLICK-T122 @112:24-112:35 `Chunk (Ref Int)` is not `DeepImmutable`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Chunk`

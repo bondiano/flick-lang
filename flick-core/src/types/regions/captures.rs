@@ -211,6 +211,10 @@ impl Checker<'_> {
         if self.storage_captures(t, out, bounded, path).is_some() {
             return;
         }
+        if bounded && head.is_lang(Lang::Eff) {
+            self.bounded_eff_result_captures(&args, out, path);
+            return;
+        }
         // `f a` holds what `f` stands for, as `Holder h a` holds `h`
         if with_head {
             self.collect_bounded_captures(head, out, bounded, path);

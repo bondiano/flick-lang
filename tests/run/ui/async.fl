@@ -59,11 +59,13 @@ let main () =
   | None -> Platform.stdout_line "no container"
   | Some root -> provide Atom.layer {
     scope s {
-      let app = ui {
-        Ui.render status_view ()
-        Ui.render greeting_view ()
-      }
-      let _mounted = Fiber.spawn s report (task { Ui.Dom.mount root report app })
+      let _mounted = Fiber.spawn s report (task {
+        let app = ui {
+          Ui.render status_view ()
+          Ui.render greeting_view ()
+        }
+        Ui.Dom.mount root report app
+      })
       settle ()
       Platform.stdout_line (text ())
     }

@@ -2261,6 +2261,7 @@
 @flick-lang/runtime/rt/effect/Queue flickFailCause
 @flick-lang/runtime/rt/effect/Queue flickMake
 @flick-lang/runtime/rt/effect/Queue flickOfferOwned
+@flick-lang/runtime/rt/effect/Queue flickOfferOwnedOrCancel
 @flick-lang/runtime/rt/effect/Queue flickPeek
 @flick-lang/runtime/rt/effect/Queue flickTake
 @flick-lang/runtime/rt/effect/Queue flickTakeAll

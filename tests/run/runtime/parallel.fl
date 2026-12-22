@@ -21,18 +21,18 @@ let nap millis =
   | Ok d -> Effect.sleep d
   | Err _ -> ()
 
-after : Float -> String -> Eff {Async} none String
+after : Float -> String -> (Eff {Async} none String)^{}
 let after millis text = task {
   nap millis
   text
 }
 
-failing : String -> Eff none {Oops} Float
+failing : String -> (Eff none {Oops} Float)^{}
 let failing text = task { Fail.fail (Oops text) }
 
 /// A task that waits long, saying when it is interrupted; it tells
 /// `started` once that saying is in place.
-patient : String -> Deferred.Deferred none Unit -> Eff {State, Host.Console, Async} none Float
+patient : String -> Deferred.Deferred none Unit -> (Eff {State, Host.Console, Async} none Float)^{}
 let patient name started = task {
   Effect.ensuring
     (task { say (name ++ " ended") })

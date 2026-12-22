@@ -17,6 +17,7 @@ import Http.Platform
 import Http.Etag
 import Effect
 import Ref
+import SynchronizedRef
 
 type alias Item = { label : String; size : Float }
   deriving Schema
@@ -111,17 +112,17 @@ interrupted :
   Unit ->{State, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError}
   String
 let interrupted () =
-  let url = Ref.make ""
+  let url = SynchronizedRef.make ""
   let _ =
     timeout_option
       50
       (task {
         scope s {
-          Ref.set url (base (Http.Server.serve options (app ())))
+          SynchronizedRef.set (base (Http.Server.serve options (app ()))) url
           Effect.never ()
         }
       })
-  Ref.get url
+  SynchronizedRef.get url
 
 main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =

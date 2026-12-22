@@ -6,6 +6,17 @@ module Ui.Core exposing (..)
 /// A user interface: see the module `Ui`.
 type Ui
 
+/// A `foreign pure` React renderer factory. `mount_with` calls it for
+/// `render(node)` and `unmount()`. Importing it mounts nothing.
+@reviewed "ui@0.4.0 sha256:06ad005185a60a19cec5af91b484b4c0f13ac20c27a5fad8f70e729002f8b409"
+@capability Share
+type Renderer
+
+/// A `foreign pure` React component with props `p`. Flick only renders it.
+@reviewed "ui@0.4.0 sha256:06ad005185a60a19cec5af91b484b4c0f13ac20c27a5fad8f70e729002f8b409"
+@capability Share
+type Component p
+
 /// Work of a component instance of region `s` that runs while it is
 /// mounted, which `Ui.on_mount` and `Ui.watch` describe: what it uses
 /// outlives `s`, as `Ui.mounted` and `Ui.watched` ask (`Fiber.Outlives`).

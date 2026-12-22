@@ -44,7 +44,7 @@ let make_res name =
 /// Waits to be interrupted, then completes `stopped` so the target's finalizer
 /// continues only after the interrupt request has reached the target.
 signal_when_stopped :
-  Deferred.Deferred none Unit -> Deferred.Deferred none Unit -> Eff {State, Async} none Unit
+  Deferred.Deferred none Unit -> Deferred.Deferred none Unit -> (Eff {State, Async} none Unit)^{}
 let signal_when_stopped started stopped = task {
   Effect.ensuring
     (task { ping stopped })

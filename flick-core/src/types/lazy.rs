@@ -28,6 +28,15 @@ impl Checker<'_> {
             Some(inner) => (inner, true),
             None => (task, false),
         };
+        let qualifier = match &task_inner {
+            Type::Captured {
+                captures,
+                value,
+                elided,
+                ..
+            } => Some((captures.clone(), *value, *elided)),
+            _ => None,
+        };
         let Some((services, errors, result)) = self.eff_parts(&task_inner) else {
             return Type::Error;
         };
@@ -44,6 +53,15 @@ impl Checker<'_> {
         );
         self.call_effects(&cell, span);
         let ty = lazy(services, errors, result);
+        let ty = match qualifier {
+            Some((captures, value, elided)) => Type::Captured {
+                ty: Box::new(ty),
+                captures,
+                value,
+                elided,
+            },
+            None => ty,
+        };
         if wrapped_once { self.wrap_once(ty) } else { ty }
     }
 

@@ -29,7 +29,7 @@ let slow_scope () = scope {
   "never"
 }
 
-waiting : Deferred.Deferred none Unit -> Eff {IO, State, Async} {Oops} Float
+waiting : Deferred.Deferred none Unit -> (Eff {IO, State, Async} {Oops} Float)^{}
 let waiting opened = task {
   scope {
     let file = open_raw "in parallel"
@@ -39,7 +39,7 @@ let waiting opened = task {
   }
 }
 
-fail_after_open : Deferred.Deferred none Unit -> Eff {State, Async} {Oops} Float
+fail_after_open : Deferred.Deferred none Unit -> (Eff {State, Async} {Oops} Float)^{}
 let fail_after_open opened = task {
   Deferred.await_ opened
   Fail.fail (Oops "sibling failed")

@@ -86,7 +86,7 @@ impl Checker<'_> {
     pub(in crate::types) fn sends_counting(&self, ty: &Type, counted: Vec<Type>) -> bool {
         let mut walk = Walk::reach(ty, false);
         walk.reach = Some(counted);
-        matches!(self.capability(ty, &[], &mut walk, 0), Verdict::Holds)
+        !matches!(self.capability(ty, &[], &mut walk, 0), Verdict::Fails(_))
     }
 
     /// The weakest capability every argument of `module.name` must have for

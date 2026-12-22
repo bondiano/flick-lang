@@ -4,7 +4,7 @@ module App.Main exposing (main)
 
 import Host
 import Platform
-import Ref
+import SynchronizedRef
 
 sleep : Float ->{Async} Unit
 foreign sleep from "../runtime/timers.mjs" "sleep"
@@ -27,14 +27,14 @@ let main () =
     let label = show x ++ y
     Platform.stdout_line label
   }
-  let counter = Ref.make 0
+  let counter = SynchronizedRef.make 0
   let stopped =
     timeout_option
       30
       (task {
         for n <- Seq.from 1 do
-          Ref.set counter n
+          SynchronizedRef.set n counter
           sleep 5
       })
   Platform.stdout_line (show stopped)
-  Platform.stdout_line (show (Ref.get counter > 0))
+  Platform.stdout_line (show (SynchronizedRef.get counter > 0))

@@ -8,6 +8,7 @@ import Http.ServerError exposing (HttpServerError)
 import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
 import Codec
+import Effect
 import Host
 import Platform
 import Http.Middleware
@@ -302,13 +303,13 @@ let failures () =
           exits)))
   empty : ServerRequest ->{; HttpServerError} ServerResponse
   let empty = Http.Router.router Http.Router.config []
-  let not_found =
-    parallel_exits [
-      task {
+  let not_found = [
+    Effect.exit
+      (task {
         empty
           (Http.ServerRequest.from_client_request (Http.ClientRequest.get "http://example.com/x"))
-      },
-    ]
+      }),
+  ]
   Platform.stdout_line
     ("cause_response: "
       ++ (show

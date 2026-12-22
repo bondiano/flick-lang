@@ -110,44 +110,49 @@ let _into_identity = Into.dictionary { into = identity }
 
 /// Runs both, as children: on a failure the other one is interrupted and
 /// awaited. The results keep the order of the arguments.
-parallel : Detached r => (Eff r e a)^c -> (Eff r e b)^c ->{r; e} (a, b)
+parallel :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
+  (Detached r, Send c, Send a, Send b, Send e) =>
+  (Eff r e a)^c -> (Eff r e b)^c ->{r; e} (a, b)
 foreign effect parallel from "flick:rt" "parallel"
   retention call
 
 /// Runs every task, at most `limit` at a time; `limit` must be a positive
 /// finite integer. The results keep the order of the input.
-parallel_all : Detached r => Int -> List ((Eff r e a)^c) ->{r; e} List a
+parallel_all :
+  (Detached r, Send c, Send a, Send e) => Int -> List ((Eff r e a)^c) ->{r; e} List a
 foreign effect parallel_all from "flick:rt" "parallelAll"
   retention call
 
 /// Each task's typed failure as an `Err`; a defect or an interruption still
 /// stops the group.
-parallel_results : Detached r => List ((Eff r e a)^c) ->{r} List (Result (Errors e) a)
+parallel_results :
+  (Detached r, Send c, Send a, Send e) => List ((Eff r e a)^c) ->{r} List (Result (Errors e) a)
 foreign effect parallel_results from "flick:rt" "parallelResults"
   retention call
 
 /// The opaque exit of every task.
-parallel_exits : Detached r => List ((Eff r e a)^c) ->{r} List (Exit e a)
+parallel_exits : (Detached r, Send c, Send a, Send e) => List ((Eff r e a)^c) ->{r} List (Exit e a)
 foreign effect parallel_exits from "flick:rt" "parallelExits"
   retention call
 
 /// The first task to succeed; the loser is interrupted and awaited.
-race_success : Detached r => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} a
+race_success : (Detached r, Send c, Send a, Send e) => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} a
 foreign effect race_success from "flick:rt" "raceSuccess"
   retention call
 
 /// The first task to end, however it ends.
-race_first : Detached r => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} a
+race_first : (Detached r, Send c, Send a, Send e) => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} a
 foreign effect race_first from "flick:rt" "raceFirst"
   retention call
 
 /// Fails with `TimeoutError` when `millis` pass before the task ends.
-timeout : Detached r => Float -> ~(Eff r e a)^c ->{r; TimeoutError | e} a
+timeout : (Detached r, Send c, Send a, Send e) => Float -> ~(Eff r e a)^c ->{r; TimeoutError | e} a
 foreign effect timeout from "flick:rt" "timeout"
   retention call
 
 /// `None` when `millis` pass before the task ends; other failures stay.
-timeout_option : Detached r => Float -> ~(Eff r e a)^c ->{r; e} Option a
+timeout_option : (Detached r, Send c, Send a, Send e) => Float -> ~(Eff r e a)^c ->{r; e} Option a
 foreign effect timeout_option from "flick:rt" "timeoutOption"
   retention call
 
