@@ -12,7 +12,6 @@ mod defer;
 mod extract;
 mod extract_function;
 mod function_clauses;
-mod import_class;
 mod let_else;
 mod lexical;
 mod match_on;
@@ -73,7 +72,7 @@ impl Ide<'_> {
         out.extend(self.scaffold_laws(file, start));
         out.extend(self.add_signature(file, start));
         out.extend(self.infer_todo_signature(file, start));
-        out.extend(self.import_class(file, start));
+        out.extend(self.import_type(file, start));
         out.extend(self.let_else_actions(file, start));
         out.extend(self.match_on(file, start));
         out.extend(self.expand_wildcard(file, start));
