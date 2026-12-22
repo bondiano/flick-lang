@@ -91,7 +91,18 @@ mod tests {
             let fixed = applied(&text, &a);
             assert_eq!(fixed, format!("{HEAD}{prefix}{suffix}"));
             let checked = main(&fixed).0;
-            assert!(checked.ide().analysis.diagnostics.is_empty(), "{fixed}");
+            let after = &checked.ide().analysis.diagnostics;
+            // A complete two-arm Bool match now qualifies for the if rewrite.
+            let expected = if suffix.is_empty() {
+                vec![]
+            } else {
+                vec![codes::T046]
+            };
+            assert_eq!(
+                after.iter().map(|d| d.code).collect::<Vec<_>>(),
+                expected,
+                "{fixed}\n{after:?}"
+            );
             let first = f.at("App.Main", "| ", 0);
             assert!(action(&f, first, first, TITLE).is_none());
         }
