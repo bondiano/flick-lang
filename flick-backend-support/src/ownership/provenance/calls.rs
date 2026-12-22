@@ -207,58 +207,61 @@ pub(super) fn bind_pattern(
 }
 
 pub(crate) fn collect_free_vars(expr: &Expr, out: &mut BTreeSet<String>) {
-    match &expr.kind {
-        ExprKind::Local(n) | ExprKind::Var(n) => {
-            out.insert(n.clone());
-        }
-        ExprKind::Lambda { params, body } => {
-            let mut inner = BTreeSet::new();
-            collect_free_vars(body, &mut inner);
-            for p in params {
-                for b in pat_binders(&p.pat) {
-                    inner.remove(b);
-                }
+    let mut stack = vec![expr];
+    while let Some(cur) = stack.pop() {
+        match &cur.kind {
+            ExprKind::Local(n) | ExprKind::Var(n) => {
+                out.insert(n.clone());
             }
-            out.extend(inner);
-        }
-        ExprKind::Block(stmts, tail) => {
-            let mut inner = BTreeSet::new();
-            collect_free_vars(tail, &mut inner);
-            for stmt in stmts.iter().rev() {
-                match stmt {
-                    Stmt::Let { pat, value, .. } => {
-                        for b in pat_binders(pat) {
-                            inner.remove(b);
-                        }
-                        collect_free_vars(value, &mut inner);
-                    }
-                    Stmt::Var { name, value, .. } | Stmt::Fun { name, value, .. } => {
-                        inner.remove(name);
-                        collect_free_vars(value, &mut inner);
-                    }
-                    Stmt::Assign(name, value) => {
-                        inner.insert(name.clone());
-                        collect_free_vars(value, &mut inner);
-                    }
-                    Stmt::Expr(e) => collect_free_vars(e, &mut inner),
-                }
-            }
-            out.extend(inner);
-        }
-        ExprKind::Match(scrut, arms) => {
-            collect_free_vars(scrut, out);
-            for arm in arms {
+            ExprKind::Lambda { params, body } => {
                 let mut inner = BTreeSet::new();
-                if let Some(g) = &arm.guard {
-                    collect_free_vars(g, &mut inner);
-                }
-                collect_free_vars(&arm.body, &mut inner);
-                for b in pat_binders(&arm.pat) {
-                    inner.remove(b);
+                collect_free_vars(body, &mut inner);
+                for p in params {
+                    for b in pat_binders(&p.pat) {
+                        inner.remove(b);
+                    }
                 }
                 out.extend(inner);
             }
+            ExprKind::Block(stmts, tail) => {
+                let mut inner = BTreeSet::new();
+                collect_free_vars(tail, &mut inner);
+                for stmt in stmts.iter().rev() {
+                    match stmt {
+                        Stmt::Let { pat, value, .. } => {
+                            for b in pat_binders(pat) {
+                                inner.remove(b);
+                            }
+                            collect_free_vars(value, &mut inner);
+                        }
+                        Stmt::Var { name, value, .. } | Stmt::Fun { name, value, .. } => {
+                            inner.remove(name);
+                            collect_free_vars(value, &mut inner);
+                        }
+                        Stmt::Assign(name, value) => {
+                            inner.insert(name.clone());
+                            collect_free_vars(value, &mut inner);
+                        }
+                        Stmt::Expr(e) => collect_free_vars(e, &mut inner),
+                    }
+                }
+                out.extend(inner);
+            }
+            ExprKind::Match(scrut, arms) => {
+                stack.push(scrut);
+                for arm in arms {
+                    let mut inner = BTreeSet::new();
+                    if let Some(g) = &arm.guard {
+                        collect_free_vars(g, &mut inner);
+                    }
+                    collect_free_vars(&arm.body, &mut inner);
+                    for b in pat_binders(&arm.pat) {
+                        inner.remove(b);
+                    }
+                    out.extend(inner);
+                }
+            }
+            _ => cur.each_child(&mut |c| stack.push(c)),
         }
-        _ => expr.each_child(&mut |c| collect_free_vars(c, out)),
     }
 }

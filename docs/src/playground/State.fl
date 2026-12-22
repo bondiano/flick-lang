@@ -7,6 +7,7 @@ module State exposing (
   Configuration,
   SyntaxToken,
   Diagnostic,
+  Related,
   Generated,
   Line,
   Execution,
@@ -85,6 +86,7 @@ type alias SyntaxToken = { text : String; class_name : String }
 type alias Edit = { start : Int; end : Int; insert : String }
 type alias Fix = { message : String; edits : List Edit }
 /// `start` and `end` are UTF-16 offsets of the module, or -1 for a place elsewhere.
+type alias Related = { message : String; at : String; start : Int; end : Int }
 type alias Diagnostic = {
   code : String
   severity : String
@@ -93,6 +95,7 @@ type alias Diagnostic = {
   start : Int
   end : Int
   fixes : List Fix
+  related : List Related
 }
 type alias Generated = { code : String; dts : String; diagnostics : List Diagnostic }
 type alias Line = { stream : String; text : String }
@@ -118,7 +121,8 @@ type alias Model = {
   release_tag : String
   profile : Profile
   tab : Tab
-  /// What the last check of `source` says.
+  /// The text whose offsets the last check describes.
+  checked_source : String
   diagnostics : List Diagnostic
   /// What the compiler wrote for `emitted_key`: the compiler, profile and source.
   emitted : Generated
@@ -369,6 +373,7 @@ let initial_model config =
     profile = Debug
     tab = Output
     diagnostics = []
+    checked_source = ""
     emitted = empty_generated
     emitted_key = ""
     execution = empty_execution

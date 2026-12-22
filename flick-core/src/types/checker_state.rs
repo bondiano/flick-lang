@@ -4,6 +4,9 @@ pub(super) enum BuiltinCheckMode {
     Full,
     InterfaceOnly,
     LoweringDefaultJs,
+    /// Full type-checking of a candidate safe-fix rewrite without recursing
+    /// into fix probing, lints, or typing output.
+    FixProbe,
 }
 
 /// An operator whose operand type is checked once inference settles it.

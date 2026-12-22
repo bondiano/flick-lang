@@ -321,7 +321,11 @@ export const mark = (view: EditorView, source: string, diagnostics: ReadonlyArra
       severity: SEVERITIES[d.severity] ?? "info",
       source: d.code,
       message: d.message,
-      renderMessage: (view) => renderMarkdown(d.message, view.dom.ownerDocument),
+      renderMessage: (view) => {
+        const notes = view.state.doc.toString() === source ? d.related : [];
+        const lines = [d.message, ...notes.map((note) => `${note.at} — ${note.message}`)];
+        return renderMarkdown(lines.join("\n\n"), view.dom.ownerDocument);
+      },
       actions: d.fixes.map((fix) => ({
         name: fix.message,
         // a fix's offsets are those of `source`, the text it was found in

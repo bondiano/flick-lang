@@ -121,11 +121,15 @@ fn only(
 }
 
 fn parts(e: &Expr, is_part: &dyn Fn(&Expr) -> bool) -> usize {
-    if is_part(e) {
-        return 1;
-    }
     let mut n = 0;
-    e.each_child(&mut |c| n += parts(c, is_part));
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if is_part(cur) {
+            n += 1;
+            continue;
+        }
+        cur.each_child(&mut |c| stack.push(c));
+    }
     n
 }
 
@@ -145,13 +149,9 @@ fn replace_stmt(
         Stmt::Let {
             pat: Pat::Tuple(pats),
             binder_types,
-            value:
-                Expr {
-                    kind: ExprKind::Local(l),
-                    span,
-                    ty: tup_ty,
-                },
-        } if l == name => {
+            value,
+        } if matches!(&value.kind, ExprKind::Local(l) if l == name) => {
+            let (_, span, tup_ty) = value.into_parts();
             let elem_tys = match tup_ty.as_deref() {
                 Some(IrType::Tuple(ts)) if ts.len() == pats.len() => Some(ts),
                 _ => None,
@@ -224,13 +224,18 @@ fn replace_stmt(
 }
 
 fn replace(e: &mut Expr, name: &str, local: &dyn Fn(&str) -> String) {
-    if let ExprKind::Field(inner, label) = &e.kind
-        && matches!(&inner.kind, ExprKind::Local(l) if l == name)
-    {
-        e.kind = ExprKind::Local(local(label));
-        return;
+    let mut stack = vec![e];
+    let mut children = Vec::new();
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Field(inner, label) = &cur.kind
+            && matches!(&inner.kind, ExprKind::Local(l) if l == name)
+        {
+            cur.kind = ExprKind::Local(local(label));
+            continue;
+        }
+        cur.each_child_mut(&mut |c| children.push(c));
+        stack.extend(children.drain(..).rev());
     }
-    e.each_child_mut(&mut |c| replace(c, name, local));
 }
 
 /// Splits `let (a, b, ...) = <pure branching tuple>` into one `let` per

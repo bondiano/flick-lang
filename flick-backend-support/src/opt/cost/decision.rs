@@ -278,21 +278,22 @@ fn build_fast_replacement(
 fn unwind_fast(st: &mut WalkState<'_, '_>, e: &mut Expr, mode: WalkMode, unwind_depth: u8) {
     let saved_mode = st.mode;
     st.mode = mode;
-    e.each_child_mut(&mut |c| unwind_fast(st, c, mode, unwind_depth));
-    if matches!(
-        e.kind,
-        ExprKind::App {
-            stage: Stage::Pure,
-            ..
+    e.walk_postorder_mut(&mut |node| {
+        if matches!(
+            node.kind,
+            ExprKind::App {
+                stage: Stage::Pure,
+                ..
+            }
+        ) {
+            let scope = CostScope {
+                module: st.env.lookup.module,
+                result_context: super::ResultContext::Natural,
+                locals: &[],
+            };
+            let _ = decide_call_site(st, node, &scope, &[], false, unwind_depth);
         }
-    ) {
-        let scope = CostScope {
-            module: st.env.lookup.module,
-            result_context: super::ResultContext::Natural,
-            locals: &[],
-        };
-        let _ = decide_call_site(st, e, &scope, &[], false, unwind_depth);
-    }
+    });
     st.mode = saved_mode;
 }
 
@@ -325,7 +326,7 @@ fn build_shaped_replacement(
         match (&p.pat, kind) {
             (Pat::Bind(x), SubstKind::Callable) => substitute_once(&mut body, x, &mut Some(a)),
             (Pat::Bind(x), SubstKind::CallbackRecord) => {
-                if let ExprKind::Record(fields) = a.kind {
+                if let ExprKind::Record(fields) = a.into_kind() {
                     let mut map: HashMap<String, Expr> = fields.into_iter().collect();
                     substitute_record_fields(&mut body, x, &mut map);
                 }

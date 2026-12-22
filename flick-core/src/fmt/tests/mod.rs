@@ -140,6 +140,17 @@ fn formats_variant_forall_with_space_after_dot() {
 }
 
 #[test]
+fn formats_long_interpolated_string_without_breaking_holes() {
+    let src = "module M\n\nlet f a b =\n  Err\n    (EvalError\n      \"invalid binary operator \\{op_name a}: cannot apply to types (\\{type_name a}, \\{type_name b}) for values (\\{repr a}, \\{repr b})\")\n";
+    let mut map = SourceMap::default();
+    let file = map.add("Interp.fl", src);
+    let (out, kept) = format_reporting(src, file, &|_| None).expect("formats cleanly");
+    assert!(kept.is_empty(), "declaration left as written: {kept:?}");
+    assert_eq!(out, src);
+    assert_eq!(format(&out, file).as_deref(), Ok(out.as_str()));
+}
+
+#[test]
 fn formats_multiple_block_comments_on_the_same_line() {
     assert_eq!(
         fmt("/* a */ /* b */\nmodule M\nlet x = 1\n"),

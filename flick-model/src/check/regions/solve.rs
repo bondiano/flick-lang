@@ -208,10 +208,7 @@ impl Checker<'_> {
             if !held.owner || allowed.owner {
                 return (Caps::default(), None);
             }
-            let room = allowed.vars.iter().find_map(|v| match v {
-                Var::Meta(m) if self.slots[*m as usize].solved.is_none() => Some(*m),
-                _ => None,
-            });
+            let room = self.capture_room(&allowed, &held, h.rule);
             return (held, room);
         }
         // `α^{≤C}` reaches `α`, and is within what allows `C` (§2.1, `docs/formal/regions.md#a-bounded-variable-reaches-what-the-variable-reaches`)
@@ -300,11 +297,27 @@ impl Checker<'_> {
                 missing.vars.insert(v.clone());
             }
         }
-        let room = allowed.vars.iter().find_map(|v| match v {
+        let room = self.capture_room(&allowed, &missing, h.rule);
+        (missing, room)
+    }
+
+    /// A `Live` row can combine a callable's qualifier from outside a scope
+    /// with a variable instantiated inside it. Prefer the first row that can
+    /// name the region. If none can, binding the first still reports G002.
+    fn capture_room(&self, allowed: &Caps, missing: &Caps, rule: &str) -> Option<u32> {
+        let mut open = allowed.vars.iter().filter_map(|v| match v {
             Var::Meta(m) if self.slots[*m as usize].solved.is_none() => Some(*m),
             _ => None,
         });
-        (missing, room)
+        let first = open.next()?;
+        if rule == "Live" && allowed.vars.len() > 1 && !missing.atoms.is_empty() {
+            let needed = Type::Caps(missing.clone());
+            let fits = |&m: &u32| self.escapes(&needed, self.slots[m as usize].level).is_ok();
+            if !fits(&first) {
+                return open.find(fits).or(Some(first));
+            }
+        }
+        Some(first)
     }
 
     /// `Θ ⊢ Outlives C ϱ` (§2.4).

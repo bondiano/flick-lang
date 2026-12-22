@@ -387,7 +387,7 @@ fn dict_uses(d: &Dict, module: &str, out: &mut BTreeSet<String>) {
 }
 
 fn expr_uses(e: &Expr, module: &str, out: &mut BTreeSet<String>) {
-    match &e.kind {
+    e.walk_preorder(&mut |node| match &node.kind {
         ExprKind::Global {
             module: m, name, ..
         } if m == module => {
@@ -419,6 +419,5 @@ fn expr_uses(e: &Expr, module: &str, out: &mut BTreeSet<String>) {
             }
         }
         _ => {}
-    }
-    e.each_child(&mut |c| expr_uses(c, module, out));
+    });
 }

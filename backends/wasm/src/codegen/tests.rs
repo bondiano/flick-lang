@@ -273,7 +273,8 @@ fn matching_a_list_checks_length_before_reading_and_returns_the_head() {
 fn one_million_saturated_tail_calls_preserve_the_stack_and_arena() {
     let literal = |n| expr(ExprKind::Lit(Lit::Int(n)), int());
     let function_type = lambda(vec![parameter("n", int())], literal(0))
-        .ty
+        .into_parts()
+        .2
         .expect("typed lambda");
     let target = expr(
         ExprKind::Global {

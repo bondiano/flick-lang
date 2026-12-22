@@ -47,8 +47,7 @@ pub(in crate::opt) fn normalize_module_dicts(module: &mut Module, instances: &dy
 }
 
 pub(in crate::opt) fn normalize_expr_dicts(e: &mut Expr, instances: &dyn InstanceLookup) {
-    e.each_child_mut(&mut |c| normalize_expr_dicts(c, instances));
-    match &mut e.kind {
+    e.walk_preorder_mut(&mut |node| match &mut node.kind {
         ExprKind::Method { dict, .. } => {
             *dict = normalize_dict(dict, instances, NormLimits::default()).dict;
         }
@@ -58,27 +57,29 @@ pub(in crate::opt) fn normalize_expr_dicts(e: &mut Expr, instances: &dyn Instanc
             }
         }
         _ => {}
-    }
+    });
 }
 
 /// Counts total `Dict::Apply` and `Dict::Lambda` nodes across all dictionary
 /// positions in `e`.
 pub(in crate::opt) fn count_expr_quant_nodes(e: &Expr) -> usize {
-    let mut total = match &e.kind {
-        ExprKind::Method { dict, .. } => {
-            let (a, l) = count_quant_nodes(dict);
-            a + l
-        }
-        ExprKind::Dicts(_, dicts) => dicts
-            .iter()
-            .map(|d| {
-                let (a, l) = count_quant_nodes(d);
+    let mut total = 0;
+    e.walk_preorder(&mut |node| {
+        total += match &node.kind {
+            ExprKind::Method { dict, .. } => {
+                let (a, l) = count_quant_nodes(dict);
                 a + l
-            })
-            .sum(),
-        _ => 0,
-    };
-    e.each_child(&mut |c| total += count_expr_quant_nodes(c));
+            }
+            ExprKind::Dicts(_, dicts) => dicts
+                .iter()
+                .map(|d| {
+                    let (a, l) = count_quant_nodes(d);
+                    a + l
+                })
+                .sum(),
+            _ => 0,
+        };
+    });
     total
 }
 

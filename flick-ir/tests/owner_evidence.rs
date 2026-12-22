@@ -112,7 +112,10 @@ fn evidence_children_are_visited_owner_before_invocation() {
     ));
     let mut visited = Vec::new();
     expression.each_child(&mut |child| visited.push(child.kind.clone()));
-    assert_eq!(visited, [local("owner").kind, call(Stage::Runtime).kind]);
+    assert_eq!(
+        visited,
+        [local("owner").into_kind(), call(Stage::Runtime).into_kind()]
+    );
     expression.each_child_mut(&mut |child| child.span.start = 1);
     expression.each_child(&mut |child| assert_eq!(child.span.start, 1));
     at(ExprKind::ReadOwnerEvidence).each_child(&mut |_| panic!("a read has no operands"));

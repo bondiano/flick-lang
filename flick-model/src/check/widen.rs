@@ -1,4 +1,4 @@
-//! Widening closed (or rigid-tailed) service and error rows in covariant
+//! Widening service, error and capture rows in covariant
 //! positions when a value fixes an open type variable under subsumption.
 
 use std::mem;
@@ -10,16 +10,25 @@ use crate::types::{Caps, Fields, Row, Stage, Type, Var};
 use crate::variance::Sign;
 
 impl Checker<'_> {
-    /// `ty` with closed (or rigid-tailed) service and error rows in covariant
-    /// positions widened by fresh open row metas (`LeLive` allows growing rows
-    /// covariantly, never in contravariant parameters or invariant `Ref`/data).
+    /// Open closed or rigid-tailed service and error rows, and empty code
+    /// qualifiers, in covariant positions. `LeLive` allows no such growth
+    /// in contravariant parameters or invariant `Ref`/data.
     pub(super) fn widen_for_meta(&mut self, ty: &Type) -> Type {
         let head = self.heads(ty);
         if self.alias(&head).is_some() {
             return head;
         }
         match head {
-            Type::Captured(inner, c) => Type::Captured(Rc::new(self.widen_for_meta(&inner)), c),
+            Type::Captured(inner, c) => {
+                // A capture-free first alternative need not be the only one.
+                // Only the inferred common type grows, never a required `^{}`.
+                let c = if c.is_empty() && matches!(&*inner, Type::Fun(..) | Type::Eff(..)) {
+                    self.open_empty_qualifier()
+                } else {
+                    c
+                };
+                Type::Captured(Rc::new(self.widen_for_meta(&inner)), c)
+            }
             Type::Bounded(inner, c) => Type::Bounded(Rc::new(self.widen_for_meta(&inner)), c),
             Type::Fun(p, Stage::Runtime(r, e), res) => Type::Fun(
                 p,

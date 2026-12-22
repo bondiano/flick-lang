@@ -1,12 +1,12 @@
 //! Built-in scalar `Eq`/`Ord`/`Hash`/`Show`/`Display` instance method and `Ord`
 //! operator lowering directly to typed Go operations.
 
-use flick_ir::{Arith, BinOp, Dict, Expr, ExprKind, Lang, Lit, Num, Stage};
+use flick_ir::{Dict, Expr, ExprKind, Lang, Stage};
 use flick_pretty::docvec;
 
 use super::Gen;
-use super::arith::{Native, arith_name, is_ascii_string_lit};
-use super::go_type::{GoType, Typed, Want};
+use super::arith::{Native, is_ascii_string_lit};
+use super::go_type::{GoType, Typed};
 use super::layout::{Code, call};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,75 +228,6 @@ impl<'a> Gen<'a> {
         }
     }
 
-    pub(super) fn arith_binary(
-        &mut self,
-        arith: Arith,
-        num: Num,
-        lhs: &Expr,
-        rhs: &Expr,
-    ) -> Typed<'a> {
-        if num == Num::BigInt {
-            return self.bigint_binary(arith, lhs, rhs);
-        }
-        // single-use lets inlined into one expression nest operators on the
-        // left as deep as the chain is long: they compile innermost first with
-        // a stack of their own, in the order and under the spans recursion would
-        let mut spine = vec![(self.conv.span, arith, lhs, rhs)];
-        let mut first = lhs;
-        while let ExprKind::Binary(BinOp::Arith(inner, m), l, r) = &first.kind
-            && *m == num
-        {
-            spine.push((Some(first.span), *inner, l.as_ref(), r.as_ref()));
-            first = l;
-        }
-        let gt = GoType::Scalar(Native::of_num(num));
-        let mut l = self.eval(first, Want::Exact(&gt));
-        while let Some((span, arith, lhs, rhs)) = spine.pop() {
-            self.conv.span = span;
-            l = self.arith_operator(arith, num, lhs, rhs, l);
-        }
-        l
-    }
-
-    /// The operator `lhs arith rhs`, with `lhs` compiled to `l`.
-    fn arith_operator(
-        &mut self,
-        arith: Arith,
-        num: Num,
-        lhs: &Expr,
-        rhs: &Expr,
-        l: Typed<'a>,
-    ) -> Typed<'a> {
-        let a = self.a;
-        let n = Native::of_num(num);
-        if matches!(arith, Arith::Div | Arith::Rem)
-            && let Some(divisor) = const_safe_int_divisor(num, rhs)
-        {
-            let go_op = if arith == Arith::Div { " / " } else { " % " };
-            return Typed {
-                code: docvec![
-                    a,
-                    "(",
-                    l.code.doc,
-                    go_op,
-                    a.text(a.alloc_str(&divisor)),
-                    ")"
-                ]
-                .into(),
-                ty: Some(GoType::Scalar(n)),
-            };
-        }
-        // through the runtime's functions, so that operands Go knows
-        // are constants are not folded with Go's rules
-        let gt = Some(GoType::Scalar(n));
-        let go = self.ordered_typed(Some(l), &[lhs, rhs], &[gt.clone(), gt]);
-        let f = docvec![a, "flickrt.", arith_name(arith), n.name()];
-        Typed {
-            code: call(a, f, [go[0].code.doc, go[1].code.doc]).into(),
-            ty: Some(GoType::Scalar(n)),
-        }
-    }
-
     /// Returns the `Int` argument when `e` is a pure `show x` or `Int.to_string x`
     /// call on an unboxed `Int`, enabling single-allocation `ConcatStringInt`.
     pub(super) fn show_int_arg<'e>(&self, e: &'e Expr) -> Option<&'e Expr> {
@@ -325,43 +256,5 @@ impl<'a> Gen<'a> {
             return Some(arg.as_ref());
         }
         None
-    }
-}
-
-/// Returns the typed Go divisor literal (`int32(c)`, `uint64(c)`, etc.) when
-/// `rhs` is a constant integer literal safe for native Go `/` and `%`: non-zero
-/// for all integer widths, and not `-1` for signed integer widths (preserving
-/// `MinInt / -1` wrapping semantics and avoiding Go constant-overflow errors).
-fn const_safe_int_divisor(num: Num, rhs: &Expr) -> Option<String> {
-    let (neg, lit) = match &rhs.kind {
-        ExprKind::Lit(l) => (false, l),
-        ExprKind::Neg(n, inner) if *n == num => match &inner.kind {
-            ExprKind::Lit(l) => (true, l),
-            _ => return None,
-        },
-        _ => return None,
-    };
-    match (num, lit) {
-        (Num::Int, Lit::Int(v)) => {
-            let c = if neg { v.wrapping_neg() } else { *v };
-            (c != 0 && c != -1).then(|| format!("int32({c})"))
-        }
-        (Num::Int8, Lit::Int8(v)) => {
-            let c = if neg { v.wrapping_neg() } else { *v };
-            (c != 0 && c != -1).then(|| format!("int8({c})"))
-        }
-        (Num::Int16, Lit::Int16(v)) => {
-            let c = if neg { v.wrapping_neg() } else { *v };
-            (c != 0 && c != -1).then(|| format!("int16({c})"))
-        }
-        (Num::Int64, Lit::Int64(v)) => {
-            let c = if neg { v.wrapping_neg() } else { *v };
-            (c != 0 && c != -1).then(|| format!("int64({c})"))
-        }
-        (Num::UInt8, Lit::UInt8(v)) if !neg => (*v != 0).then(|| format!("uint8({v})")),
-        (Num::UInt16, Lit::UInt16(v)) if !neg => (*v != 0).then(|| format!("uint16({v})")),
-        (Num::UInt32, Lit::UInt32(v)) if !neg => (*v != 0).then(|| format!("uint32({v})")),
-        (Num::UInt64, Lit::UInt64(v)) if !neg => (*v != 0).then(|| format!("uint64({v})")),
-        _ => None,
     }
 }

@@ -12,7 +12,7 @@ use crate::ir::{Expr, ExprKind, Stmt};
 
 /// How many times `e` reads the variable `x`, and how many times it assigns it.
 fn count(e: &Expr, x: &str, reads: &mut usize, sets: &mut usize) {
-    match &e.kind {
+    e.walk_preorder(&mut |node| match &node.kind {
         ExprKind::Var(v) if v == x => *reads += 1,
         ExprKind::Block(stmts, _) => {
             *sets += stmts
@@ -21,8 +21,7 @@ fn count(e: &Expr, x: &str, reads: &mut usize, sets: &mut usize) {
                 .count();
         }
         _ => {}
-    }
-    e.each_child(&mut |c| count(c, x, reads, sets));
+    });
 }
 
 fn reads(e: &Expr, x: &str) -> usize {
@@ -33,14 +32,16 @@ fn reads(e: &Expr, x: &str) -> usize {
 
 /// Whether `e` assigns a variable anywhere.
 fn assigns(e: &Expr) -> bool {
-    if let ExprKind::Block(stmts, _) = &e.kind
-        && stmts.iter().any(|s| matches!(s, Stmt::Assign(..)))
-    {
-        return true;
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Block(stmts, _) = &cur.kind
+            && stmts.iter().any(|s| matches!(s, Stmt::Assign(..)))
+        {
+            return true;
+        }
+        cur.each_child(&mut |c| stack.push(c));
     }
-    let mut found = false;
-    e.each_child(&mut |c| found |= assigns(c));
-    found
+    false
 }
 
 /// The `match` on `x` itself.
@@ -138,7 +139,7 @@ fn once_block(stmts: &[Stmt], result: &Expr, x: &str) -> bool {
 /// The read of `x` becomes `state`, and its assignment the evaluation of
 /// what it assigned.
 fn rewrite(e: &mut Expr, x: &str, state: &Expr) {
-    match &mut e.kind {
+    e.walk_preorder_mut(&mut |node| match &mut node.kind {
         ExprKind::Match(s, _) if matches!(&s.kind, ExprKind::Var(v) if v == x) => {
             **s = state.clone();
         }
@@ -152,8 +153,7 @@ fn rewrite(e: &mut Expr, x: &str, state: &Expr) {
             }
         }
         _ => {}
-    }
-    e.each_child_mut(&mut |c| rewrite(c, x, state));
+    });
 }
 
 /// O2b in a block: `let mut x = None`, read once, by a `match` that runs at

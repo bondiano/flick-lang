@@ -32,6 +32,18 @@ const input = { id, ru, show_files: showFiles, files };
   import { mount } from "../widgets/LishpRepl.fl";
 
   document.querySelectorAll<HTMLElement>(".lishp-repl-shell").forEach((root) => {
+    root.addEventListener("keydown", (event) => {
+      if (
+        !(event.target instanceof HTMLTextAreaElement) ||
+        !event.target.classList.contains("lishp-repl-textarea")
+      ) {
+        return;
+      }
+      if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing) {
+        event.preventDefault();
+        root.querySelector<HTMLButtonElement>(".lishp-repl-btn-primary")?.click();
+      }
+    });
     const text = document.getElementById(`${root.id}-input`)?.textContent;
     if (text) void run(mount, JSON.parse(text));
   });

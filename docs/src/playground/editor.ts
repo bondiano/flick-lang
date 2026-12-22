@@ -37,6 +37,20 @@ export const markDiagnostics = (source: string, diagnostics: ReadonlyArray<Diagn
   if (view !== undefined) editor?.mark(view, source, diagnostics);
 };
 
+/** The selected range belongs to the source used by the compiler. */
+export const selectRange = (source: string, start: number, end: number): void => {
+  if (view !== undefined) {
+    if (view.state.doc.toString() !== source) return;
+    view.dispatch({ selection: { anchor: start, head: end }, scrollIntoView: true });
+    view.focus();
+  } else {
+    const field = document.querySelector<HTMLTextAreaElement>("#flick-playground textarea");
+    if (field?.value !== source) return;
+    field.focus();
+    field.setSelectionRange(start, end);
+  }
+};
+
 /** Focuses the editor; false when it is not open. */
 export const focusEditor = (): boolean => {
   view?.focus();

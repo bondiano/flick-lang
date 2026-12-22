@@ -189,6 +189,16 @@ impl<'a> Printer<'a> {
             K::ForeignEntry => self.foreign_entry(n),
             // the arguments of a derive are its plugin's words
             K::DerivingArgs => self.as_written(n),
+            // interpolation holes must stay on the line of the string (S004)
+            K::InterpExpr => {
+                let doc = self.generic(n);
+                let flat = doc.to_pretty_string(usize::MAX / 2);
+                if flat.contains('\n') {
+                    doc
+                } else {
+                    self.str(&flat)
+                }
+            }
             K::PluginExpr | K::PluginDecl => self.plugin_block(n),
             _ => self.generic(n),
         }

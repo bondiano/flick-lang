@@ -208,28 +208,30 @@ impl Normalize<'_, '_> {
     }
 
     fn peel_block(e: ir::Expr, lifted: &mut Vec<Stmt>) -> ir::Expr {
-        match e.kind {
+        let (kind, span, ty) = e.into_parts();
+        match kind {
             ExprKind::Block(stmts, tail) => {
                 lifted.extend(stmts);
                 Self::peel_block(*tail, lifted)
             }
             ExprKind::Lift(inner, lift) if Self::has_block_head(&inner) => {
                 let inner = Self::peel_block(*inner, lifted);
-                ir::Expr::with_ty(ExprKind::Lift(Box::new(inner), lift), e.span, e.ty)
+                ir::Expr::with_ty(ExprKind::Lift(Box::new(inner), lift), span, ty)
             }
-            _ => e,
+            other => ir::Expr::with_ty(other, span, ty),
         }
     }
 
     fn lift_spine_blocks(&mut self, e: ir::Expr) -> ir::Expr {
+        let (kind, span, ty) = e.into_parts();
         let ExprKind::App {
             func,
             mut arg,
             stage,
             mut arg_first,
-        } = e.kind
+        } = kind
         else {
-            return e;
+            return ir::Expr::with_ty(kind, span, ty);
         };
         let func = self.lift_spine_blocks(*func);
         if !Self::has_block_head(&func) {
@@ -240,17 +242,17 @@ impl Normalize<'_, '_> {
                     stage,
                     arg_first,
                 },
-                e.span,
-                e.ty,
+                span,
+                ty,
             );
         }
         let mut lifted = Vec::new();
         if arg_first {
             if !self.value(&arg) {
                 let name = self.tr.fresh("resume_arg").to_string();
-                let span = arg.span;
+                let arg_span = arg.span;
                 let value = *arg;
-                *arg = ir::Expr::new(ExprKind::Local(name.clone()), span);
+                *arg = ir::Expr::new(ExprKind::Local(name.clone()), arg_span);
                 lifted.push(Stmt::let_bind(Pat::Bind(name), value));
             }
             arg_first = false;
@@ -263,10 +265,10 @@ impl Normalize<'_, '_> {
                 stage,
                 arg_first,
             },
-            e.span,
-            e.ty.clone(),
+            span,
+            ty.clone(),
         );
-        ir::Expr::with_ty(ExprKind::Block(lifted, Box::new(app)), e.span, e.ty)
+        ir::Expr::with_ty(ExprKind::Block(lifted, Box::new(app)), span, ty)
     }
 
     fn expr(&mut self, e: &ir::Expr) -> ir::Expr {
@@ -283,7 +285,10 @@ impl Normalize<'_, '_> {
         if matches!(out.kind, ExprKind::App { .. }) && mentions(&out, &self.roots) {
             out = self.lift_spine_blocks(out);
             let mut lifted = Vec::new();
-            while let ExprKind::Block(stmts, tail) = out.kind {
+            while matches!(out.kind, ExprKind::Block(..)) {
+                let ExprKind::Block(stmts, tail) = out.into_kind() else {
+                    unreachable!()
+                };
                 lifted.extend(stmts);
                 out = *tail;
             }
@@ -294,7 +299,10 @@ impl Normalize<'_, '_> {
                 out = inlined;
             }
             if !lifted.is_empty() {
-                while let ExprKind::Block(stmts, tail) = out.kind {
+                while matches!(out.kind, ExprKind::Block(..)) {
+                    let ExprKind::Block(stmts, tail) = out.into_kind() else {
+                        unreachable!()
+                    };
                     lifted.extend(stmts);
                     out = *tail;
                 }
@@ -333,7 +341,10 @@ impl Normalize<'_, '_> {
                 if let Pat::Bind(name) = p
                     && self.value_tail(&e)
                 {
-                    while let ExprKind::Block(stmts, tail) = e.kind {
+                    while matches!(e.kind, ExprKind::Block(..)) {
+                        let ExprKind::Block(stmts, tail) = e.into_kind() else {
+                            unreachable!()
+                        };
                         out.extend(stmts);
                         e = *tail;
                     }
@@ -396,7 +407,7 @@ impl Normalize<'_, '_> {
                 (Some(arg), false)
             })
             .collect();
-        let ExprKind::Lambda { params, body } = function.kind else {
+        let ExprKind::Lambda { params, body } = function.into_kind() else {
             unreachable!()
         };
         let mut rest_call_args = call_args.into_iter();

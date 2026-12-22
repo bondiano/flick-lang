@@ -131,39 +131,42 @@ fn count_calls<'a>(
     module: &str,
     out: &mut HashMap<&'a str, HashMap<(usize, usize), usize>>,
 ) {
-    let mut head = e;
-    let mut n = 0;
-    while let ExprKind::App {
-        func,
-        arg_first: false,
-        ..
-    } = &head.kind
-    {
-        head = func;
-        n += 1;
-    }
-    let (d, target) = match &head.kind {
-        ExprKind::Dicts(inner, dicts) => (dicts.len(), &**inner),
-        _ => (0, head),
-    };
-    if let ExprKind::Global {
-        module: m, name, ..
-    } = &target.kind
-        && m == module
-    {
-        *out.entry(name.as_str())
-            .or_default()
-            .entry((d, n))
-            .or_default() += 1;
-        // the spine is counted: only its arguments remain to visit
-        let mut node = e;
-        while let ExprKind::App { func, arg, .. } = &node.kind {
-            count_calls(arg, module, out);
-            node = func;
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        let mut head = cur;
+        let mut n = 0;
+        while let ExprKind::App {
+            func,
+            arg_first: false,
+            ..
+        } = &head.kind
+        {
+            head = func;
+            n += 1;
         }
-        return;
+        let (d, target) = match &head.kind {
+            ExprKind::Dicts(inner, dicts) => (dicts.len(), &**inner),
+            _ => (0, head),
+        };
+        if let ExprKind::Global {
+            module: m, name, ..
+        } = &target.kind
+            && m == module
+        {
+            *out.entry(name.as_str())
+                .or_default()
+                .entry((d, n))
+                .or_default() += 1;
+            // the spine is counted: only its arguments remain to visit
+            let mut node = cur;
+            while let ExprKind::App { func, arg, .. } = &node.kind {
+                stack.push(arg);
+                node = func;
+            }
+            continue;
+        }
+        cur.each_child(&mut |c| stack.push(c));
     }
-    e.each_child(&mut |c| count_calls(c, module, out));
 }
 
 /// The methods of `item` that in release are each a constant

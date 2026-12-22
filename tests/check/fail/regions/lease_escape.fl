@@ -44,6 +44,12 @@ let bound r =
   x
 //^ FLICK-T007 found `Ref Int`: the type variable `t` would escape the scope of its `forall`
 
+use_lease : ScopedRef s a ->{IO} (Unit -> a)
+let use_lease r =
+  use x <- ScopedRef.use r
+  fun () -> x
+//^^^^^^^^^^^ FLICK-T007 found `Unit -> a`: the type variable `t` would escape the scope of its `forall`
+
 type Handle (s : Region) = Handle Int
 
 unbounded : Handle s -> a^{s} -> a

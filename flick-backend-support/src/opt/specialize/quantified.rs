@@ -128,8 +128,17 @@ fn rewrite_calls(
     find: &mut dyn FnMut(&str, &str) -> Option<Generic>,
     state: &mut QuantState<'_>,
 ) {
-    e.each_child_mut(&mut |c| rewrite_calls(c, find, state));
+    if !e.any_node(&mut |n| matches!(n.kind, ExprKind::Dicts(..))) {
+        return;
+    }
+    e.walk_postorder_mut(&mut |node| rewrite_calls_here(node, find, state));
+}
 
+fn rewrite_calls_here(
+    e: &mut Expr,
+    find: &mut dyn FnMut(&str, &str) -> Option<Generic>,
+    state: &mut QuantState<'_>,
+) {
     let ExprKind::Dicts(inner, call_dicts) = &e.kind else {
         return;
     };

@@ -125,6 +125,9 @@ preserves this restriction.
 Flick does not infer a `mut` block: local state used outside a block or a
 `->{mut s}` arrow is `FLICK-E001`, and implicit region insertion is
 [deferred](../../contributing/implementation-decisions/#resolutions-of-gaps-in-the-specification).
+When `FLICK-E001` fires inside a function whose declared signature ends in a
+bare `->`, `flick check --fix` and editor quick fixes offer a safe fix that
+wraps the body in `mut { … }` whenever the wrapped function checks cleanly.
 
 ### Local state that fails
 

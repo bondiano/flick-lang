@@ -37,9 +37,19 @@ pub(super) fn rewrite_expr_matches(
     preserve_types: bool,
     copy_counter: &mut usize,
 ) {
-    e.each_child_mut(&mut |c| {
-        rewrite_expr_matches(c, name, plan, lang, preserve_types, copy_counter);
+    e.walk_postorder_mut(&mut |node| {
+        rewrite_expr_match_here(node, name, plan, lang, preserve_types, copy_counter);
     });
+}
+
+fn rewrite_expr_match_here(
+    e: &mut Expr,
+    name: &str,
+    plan: &SplitPlan,
+    lang: &Known<'_>,
+    preserve_types: bool,
+    copy_counter: &mut usize,
+) {
     let ExprKind::Match(scrut, _) = &e.kind else {
         return;
     };

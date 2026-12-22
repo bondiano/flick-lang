@@ -150,17 +150,17 @@ fn already_evaluated_aliases_and_old_context_owner_can_still_substitute() {
             &mut body,
             &mut HashMap::from([("spilled".into(), replacement.clone())]),
         );
-        let ExprKind::WithOwnerEvidence(_, invocation) = body.kind else {
+        let ExprKind::WithOwnerEvidence(_, invocation) = body.into_kind() else {
             unreachable!()
         };
-        let ExprKind::App { func, .. } = invocation.kind else {
+        let ExprKind::App { func, .. } = invocation.into_kind() else {
             unreachable!()
         };
         assert_eq!(*func, replacement);
     }
     let mut body = bracket(0);
     super::place(&mut body, &mut HashMap::from([("owner".into(), global())]));
-    let ExprKind::WithOwnerEvidence(owner, _) = body.kind else {
+    let ExprKind::WithOwnerEvidence(owner, _) = body.into_kind() else {
         unreachable!()
     };
     assert_eq!(*owner, global(), "candidate is evaluated in the old C");

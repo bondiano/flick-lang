@@ -532,23 +532,30 @@ fn constants(module: &mut Module, lang: &crate::Known<'_>, preserve_types: bool)
 }
 
 fn replace_globals(e: &mut Expr, module: &str, literals: &[(String, Expr)], preserve_types: bool) {
-    if let ExprKind::Global {
-        module: m, name, ..
-    } = &e.kind
-        && m == module
-        && let Some((_, value)) = literals.iter().find(|(n, _)| n == name)
-    {
-        let ty = preserve_types
-            .then(|| e.ty.clone().or_else(|| value.ty.clone()))
-            .flatten();
-        *e = Expr::with_ty(value.kind.clone(), e.span, ty);
-        return;
+    let mut stack = vec![e];
+    let mut children = Vec::new();
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Global {
+            module: m, name, ..
+        } = &cur.kind
+            && m == module
+            && let Some((_, value)) = literals.iter().find(|(n, _)| n == name)
+        {
+            let ty = preserve_types
+                .then(|| cur.ty.clone().or_else(|| value.ty.clone()))
+                .flatten();
+            *cur = Expr::with_ty(value.kind.clone(), cur.span, ty);
+            continue;
+        }
+        cur.each_child_mut(&mut |c| children.push(c));
+        stack.extend(children.drain(..).rev());
     }
-    e.each_child_mut(&mut |c| replace_globals(c, module, literals, preserve_types));
 }
 
 #[cfg(test)]
 mod context_tests;
+#[cfg(test)]
+mod depth_tests;
 #[cfg(test)]
 mod flatten_tests;
 #[cfg(all(test, feature = "typed-ir"))]

@@ -31,13 +31,15 @@ pub fn hoist(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>) -> bool {
 }
 
 fn has_lazy(e: &Expr, lang: &Known<'_>) -> bool {
-    if matches!(&e.kind, ExprKind::App { func, .. } if is(func, Lang::LazyMake, lang) || is(func, Lang::LazyDone, lang))
-    {
-        return true;
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if matches!(&cur.kind, ExprKind::App { func, .. } if is(func, Lang::LazyMake, lang) || is(func, Lang::LazyDone, lang))
+        {
+            return true;
+        }
+        cur.each_child(&mut |c| stack.push(c));
     }
-    let mut found = false;
-    e.each_child(&mut |c| found |= has_lazy(c, lang));
-    found
+    false
 }
 
 fn fresh_name(fresh: &mut usize) -> String {
@@ -46,29 +48,47 @@ fn fresh_name(fresh: &mut usize) -> String {
 }
 
 fn hoist_in(e: &mut Expr, in_runtime: bool, fresh: &mut usize, lang: &Known<'_>) -> bool {
-    match &mut e.kind {
-        ExprKind::Lambda { params, body } => {
-            let body_runtime = params.last().is_some_and(|p| p.stage == Stage::Runtime);
-            hoist_in(body, body_runtime, fresh, lang)
+    let mut changed = false;
+    let mut stack = vec![(e, in_runtime)];
+    let mut children = Vec::new();
+    while let Some((cur, rt)) = stack.pop() {
+        if matches!(
+            cur.kind,
+            ExprKind::ControlLoop { .. } | ExprKind::Loop { .. } | ExprKind::Each { .. }
+        ) {
+            changed |= hoist_loop(cur, rt, fresh, lang);
+            continue;
         }
-        ExprKind::Task(body) => hoist_in(body, true, fresh, lang),
-        ExprKind::Generate { body, limit, .. } => {
-            let mut changed = false;
-            if let Some(limit) = limit {
-                changed |= hoist_in(limit, in_runtime, fresh, lang);
+        if !matches!(
+            cur.kind,
+            ExprKind::Lambda { .. }
+                | ExprKind::Task(_)
+                | ExprKind::Generate { .. }
+                | ExprKind::Block(..)
+        ) {
+            cur.each_child_mut(&mut |c| children.push((c, rt)));
+            stack.extend(children.drain(..).rev());
+            continue;
+        }
+        match &mut cur.kind {
+            ExprKind::Lambda { params, body } => {
+                let body_runtime = params.last().is_some_and(|p| p.stage == Stage::Runtime);
+                stack.push((body, body_runtime));
             }
-            changed | hoist_in(body, false, fresh, lang)
-        }
-        ExprKind::ControlLoop { .. } | ExprKind::Loop { .. } | ExprKind::Each { .. } => {
-            hoist_loop(e, in_runtime, fresh, lang)
-        }
-        ExprKind::Block(stmts, result) => hoist_block(stmts, result, in_runtime, fresh, lang),
-        _ => {
-            let mut changed = false;
-            e.each_child_mut(&mut |c| changed |= hoist_in(c, in_runtime, fresh, lang));
-            changed
+            ExprKind::Task(body) => stack.push((body, true)),
+            ExprKind::Generate { body, limit, .. } => {
+                stack.push((body, false));
+                if let Some(limit) = limit {
+                    stack.push((limit, rt));
+                }
+            }
+            ExprKind::Block(stmts, result) => {
+                changed |= hoist_block(stmts, result, rt, fresh, lang);
+            }
+            _ => unreachable!("checked above"),
         }
     }
+    changed
 }
 
 fn hoist_loop(e: &mut Expr, in_runtime: bool, fresh: &mut usize, lang: &Known<'_>) -> bool {

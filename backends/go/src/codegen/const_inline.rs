@@ -74,19 +74,24 @@ pub(super) fn inline_value_hoisted_constants<'a>(
 }
 
 fn replace_local_globals(e: &mut Expr, module: &str, replacements: &HashMap<String, Expr>) {
-    if let ExprKind::Global {
-        module: m, name, ..
-    } = &e.kind
-        && m == module
-        && let Some(val) = replacements.get(name)
-    {
-        let mut copy = val.clone();
-        copy.span = e.span;
-        if copy.ty.is_none() {
-            copy.ty.clone_from(&e.ty);
+    let mut stack = vec![e];
+    let mut children = Vec::new();
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Global {
+            module: m, name, ..
+        } = &cur.kind
+            && m == module
+            && let Some(val) = replacements.get(name)
+        {
+            let mut copy = val.clone();
+            copy.span = cur.span;
+            if copy.ty.is_none() {
+                copy.ty.clone_from(&cur.ty);
+            }
+            *cur = copy;
+            continue;
         }
-        *e = copy;
-        return;
+        cur.each_child_mut(&mut |c| children.push(c));
+        stack.extend(children.drain(..).rev());
     }
-    e.each_child_mut(&mut |c| replace_local_globals(c, module, replacements));
 }

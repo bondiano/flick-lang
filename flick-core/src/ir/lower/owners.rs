@@ -51,7 +51,7 @@ impl Lower<'_> {
                 Expr::with_ty(ExprKind::Local(name), span, ty)
             }
         };
-        let body = match call.kind {
+        let body = match call.into_kind() {
             ExprKind::App {
                 func,
                 arg,
@@ -81,7 +81,7 @@ impl Lower<'_> {
                 span,
                 call_ty.clone(),
             ),
-            _ => return call,
+            other => return Expr::with_ty(other, span, call_ty),
         };
         let bracket = Expr::with_ty(
             ExprKind::WithOwnerEvidence(Box::new(owner), Box::new(body)),

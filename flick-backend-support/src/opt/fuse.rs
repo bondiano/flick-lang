@@ -31,9 +31,13 @@ pub fn fuse(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>) -> bool {
 }
 
 pub(super) fn fuse_for(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>) -> bool {
+    if !e.any_node(&mut |n| matches!(n.kind, ExprKind::Generate { .. })) {
+        return false;
+    }
     let mut changed = false;
-    e.each_child_mut(&mut |c| changed |= fuse_for(c, fresh, lang));
-    changed |= combinator(e, fresh, lang) || nested(e);
+    e.walk_postorder_mut(&mut |node| {
+        changed |= combinator(node, fresh, lang) || nested(node);
+    });
     changed
 }
 
@@ -371,25 +375,33 @@ fn unit(span: Span) -> Expr {
 
 /// The `Yield`s of a `for`'s body: not those of a `for` or a function in it.
 pub(super) fn yields(body: &Expr) -> usize {
-    match &body.kind {
-        ExprKind::Yield(_) => 1,
-        ExprKind::Generate { .. } | ExprKind::Lambda { .. } => 0,
-        _ => {
-            let mut n = 0;
-            body.each_child(&mut |c| n += yields(c));
-            n
+    let mut n = 0;
+    let mut stack = vec![body];
+    while let Some(cur) = stack.pop() {
+        match &cur.kind {
+            ExprKind::Yield(_) => n += 1,
+            ExprKind::Generate { .. } | ExprKind::Lambda { .. } => {}
+            _ => cur.each_child(&mut |c| stack.push(c)),
         }
     }
+    n
 }
 
 /// Replaces each `Yield v` of a `for`'s body by `f v`.
 pub(super) fn map_yields(body: &mut Expr, f: &mut dyn FnMut(Expr) -> Expr) {
-    match &mut body.kind {
-        ExprKind::Yield(value) => {
-            let value = mem::replace(&mut **value, unit(body.span));
-            *body = f(value);
+    let mut stack = vec![body];
+    let mut children = Vec::new();
+    while let Some(cur) = stack.pop() {
+        match &mut cur.kind {
+            ExprKind::Yield(value) => {
+                let value = mem::replace(&mut **value, unit(cur.span));
+                *cur = f(value);
+            }
+            ExprKind::Generate { .. } | ExprKind::Lambda { .. } => {}
+            _ => {
+                cur.each_child_mut(&mut |c| children.push(c));
+                stack.extend(children.drain(..).rev());
+            }
         }
-        ExprKind::Generate { .. } | ExprKind::Lambda { .. } => {}
-        _ => body.each_child_mut(&mut |c| map_yields(c, f)),
     }
 }

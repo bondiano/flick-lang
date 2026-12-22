@@ -1,5 +1,8 @@
 //! Scalar unboxed Go representation tests for `codegen::go`.
 
+use std::fmt::Write as _;
+
+use super::super::specialize_tests::{build_go_program, find_go_file};
 use super::app;
 
 #[test]
@@ -86,5 +89,125 @@ fn a_function_inside_a_function_of_a_go_type_returns_its_own_values() {
     assert!(
         go.contains("return flickrt.ConcatString(l_word, \"!\")"),
         "{go}"
+    );
+}
+
+#[test]
+fn left_nested_operator_chains_grow_linearly_in_go_output() {
+    let float_chain = |n: usize| {
+        let mut expr = String::from("x0");
+        for i in 1..n {
+            let _ = write!(expr, " + {i}.0");
+        }
+        format!(
+            "module App exposing (main)\nimport Host\nimport Platform\n\
+             run : Float -> Float\nlet run x0 = {expr}\n\
+             main : Unit ->{{Host.Console}} Unit\nlet main () = Platform.stdout_line (show (run 1.0))\n"
+        )
+    };
+    let small = app(&float_chain(200));
+    let large = app(&float_chain(400));
+    // Linear growth: doubling the chain length must stay well below 2.5x bytes
+    // (quadratic indentation grew ~4x, reaching 240 KB at 400 terms and 24 MB at 4000).
+    assert!(
+        large.len() < 30_000 && large.len() * 2 < small.len() * 5,
+        "float chain grew super-linearly: n=200 -> {} bytes, n=400 -> {} bytes",
+        small.len(),
+        large.len()
+    );
+
+    let str_chain = |n: usize| {
+        let terms: Vec<String> = (0..n).map(|i| format!("\"{}\"", i % 10)).collect();
+        format!(
+            "module App exposing (main)\nimport Host\nimport Platform\n\
+             main : Unit ->{{Host.Console}} Unit\nlet main () = Platform.stdout_line ({})\n",
+            terms.join(" ++ ")
+        )
+    };
+    let s_small = app(&str_chain(60));
+    let s_large = app(&str_chain(120));
+    assert!(
+        s_large.len() < 20_000 && s_large.len() * 2 < s_small.len() * 5,
+        "right-nested string concat chain grew super-linearly: n=60 -> {} bytes, n=120 -> {} bytes",
+        s_small.len(),
+        s_large.len()
+    );
+
+    let release_app = |src: &str| {
+        let (arts, diags) = build_go_program(src, true);
+        assert!(diags.is_empty(), "{diags:?}");
+        find_go_file(&arts, "m_App_Main.go").to_owned()
+    };
+
+    let release_float = |n: usize| {
+        let mut src = String::from(
+            "module App.Main exposing (main)\nimport Host\nimport Platform\n\
+             run : Float -> Float\nlet run x0 =\n",
+        );
+        for i in 1..n {
+            let _ = writeln!(src, "  let x{i} = x{} + {i}.0", i - 1);
+        }
+        let _ = writeln!(src, "  x{}", n - 1);
+        src.push_str(
+            "main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (run 1.0))\n",
+        );
+        release_app(&src)
+    };
+    let rf_500 = release_float(500);
+    let rf_1000 = release_float(1000);
+    // Previously 1,538,571 bytes at n=1000 (#2382); accumulator layout stays ~45 KB.
+    assert!(
+        rf_1000.len() < 80_000 && rf_1000.len() * 2 < rf_500.len() * 5,
+        "release float let-chain grew super-linearly: n=500 -> {} bytes, n=1000 -> {} bytes",
+        rf_500.len(),
+        rf_1000.len()
+    );
+
+    let release_str = |n: usize| {
+        let mut src = String::from(
+            "module App.Main exposing (main)\nimport Host\nimport Platform\n\
+             run : String -> String\nlet run x0 =\n",
+        );
+        for i in 1..n {
+            let _ = writeln!(src, "  let x{i} = x{} ++ \"{}\"", i - 1, i % 10);
+        }
+        let _ = writeln!(src, "  x{}", n - 1);
+        src.push_str(
+            "main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (run \"0\")\n",
+        );
+        release_app(&src)
+    };
+    let rs_200 = release_str(200);
+    let rs_400 = release_str(400);
+    assert!(
+        rs_400.len() < 40_000 && rs_400.len() * 2 < rs_200.len() * 5,
+        "release string concat let-chain grew super-linearly: n=200 -> {} bytes, n=400 -> {} bytes",
+        rs_200.len(),
+        rs_400.len()
+    );
+
+    let release_call = |n: usize| {
+        let mut src = String::from(
+            "module App.Main exposing (main)\nimport Host\nimport Platform\n\
+             step : Float -> Float -> Float\n\
+             let rec step a b = if b <= 0.0 then a else step (a + b) (b - b)\n\
+             run : Float -> Float\nlet run x0 =\n",
+        );
+        for i in 1..n {
+            let _ = writeln!(src, "  let x{i} = step x{} {i}.0", i - 1);
+        }
+        let _ = writeln!(src, "  x{}", n - 1);
+        src.push_str(
+            "main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (run 1.0))\n",
+        );
+        release_app(&src)
+    };
+    let rc_200 = release_call(200);
+    let rc_400 = release_call(400);
+    assert!(
+        rc_400.len() < 50_000 && rc_400.len() * 2 < rc_200.len() * 5,
+        "release nested call let-chain grew super-linearly: n=200 -> {} bytes, n=400 -> {} bytes",
+        rc_200.len(),
+        rc_400.len()
     );
 }

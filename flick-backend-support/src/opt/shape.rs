@@ -21,19 +21,30 @@ pub fn shapes(
     primitives: &dyn PrimitiveEval,
     preserve_types: bool,
 ) -> bool {
+    if !e.any_node(&mut |n| {
+        matches!(
+            n.kind,
+            ExprKind::Block(..) | ExprKind::Field(..) | ExprKind::App { .. }
+        )
+    }) {
+        return false;
+    }
     let mut changed = false;
-    e.each_child_mut(&mut |c| changed |= shapes(c, fresh, primitives, preserve_types));
-    if let ExprKind::Block(stmts, result) = &mut e.kind {
-        return changed | bound(stmts, result, fresh, primitives);
-    }
-    if field(e, fresh) {
-        return true;
-    }
-    match folded(e, fresh, primitives, preserve_types) {
-        Some(folded) => *e = folded,
-        None => return changed,
-    }
-    true
+    e.walk_postorder_mut(&mut |node| {
+        if let ExprKind::Block(stmts, result) = &mut node.kind {
+            changed |= bound(stmts, result, fresh, primitives);
+            return;
+        }
+        if field(node, fresh) {
+            changed = true;
+            return;
+        }
+        if let Some(folded) = folded(node, fresh, primitives, preserve_types) {
+            *node = folded;
+            changed = true;
+        }
+    });
+    changed
 }
 
 /// `r.l` of a record literal `r`, or of a block, which [`field`] folds.
@@ -59,7 +70,10 @@ fn field(e: &mut Expr, fresh: &mut usize) -> bool {
     let ExprKind::Field(record, label) = mem::replace(&mut e.kind, ExprKind::Lit(Lit::Unit)) else {
         unreachable!("a field read, as tested")
     };
-    let (parts, value) = if let ExprKind::Block(stmts, end) = record.kind {
+    let (parts, value) = if matches!(record.kind, ExprKind::Block(..)) {
+        let ExprKind::Block(stmts, end) = record.into_kind() else {
+            unreachable!()
+        };
         let mut read = Expr::with_ty(ExprKind::Field(end, label), span, e.ty.clone());
         field(&mut read, fresh);
         (stmts, read)
@@ -79,7 +93,7 @@ fn field(e: &mut Expr, fresh: &mut usize) -> bool {
 fn selected(mut record: Expr, label: &str, fresh: &mut usize) -> (Vec<Stmt>, Expr) {
     let mut parts = Vec::new();
     name_parts(&mut record, fresh, &mut parts);
-    let ExprKind::Record(fields) = record.kind else {
+    let ExprKind::Record(fields) = record.into_kind() else {
         unreachable!("a record, as tested")
     };
     let found = fields.into_iter().find(|(name, _)| name == label);
@@ -139,7 +153,7 @@ fn folded(
     }
     let (mut list, mut parts) = (list.clone(), Vec::new());
     name_parts(&mut list, fresh, &mut parts);
-    let ExprKind::List(items) = list.kind else {
+    let ExprKind::List(items) = list.into_kind() else {
         return None;
     };
     let span = e.span;
@@ -219,10 +233,12 @@ fn bound(
 /// Whether `e` folds over the local `x`.
 fn folds(e: &Expr, x: &str, primitives: &dyn PrimitiveEval) -> bool {
     let over_x = |(_, list): (_, &Expr)| matches!(&list.kind, ExprKind::Local(l) if l == x);
-    if known_call(e, primitives).is_some_and(over_x) {
-        return true;
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if known_call(cur, primitives).is_some_and(over_x) {
+            return true;
+        }
+        cur.each_child(&mut |c| stack.push(c));
     }
-    let mut found = false;
-    e.each_child(&mut |c| found |= folds(c, x, primitives));
-    found
+    false
 }

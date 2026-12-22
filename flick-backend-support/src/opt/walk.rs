@@ -11,11 +11,16 @@ use flick_ir::{Constructor, Dict};
 
 /// Each read of a local in `e`, by its name.
 pub fn each_use<'e>(e: &'e Expr, read: &mut dyn FnMut(&'e str)) {
-    if let ExprKind::Local(l) | ExprKind::Within(l, _) = &e.kind {
-        read(l);
+    let mut stack = vec![e];
+    let mut children = Vec::new();
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Local(l) | ExprKind::Within(l, _) = &cur.kind {
+            read(l);
+        }
+        each_dictionary_use(cur, read);
+        cur.each_child(&mut |c| children.push(c));
+        stack.extend(children.drain(..).rev());
     }
-    each_dictionary_use(e, read);
-    e.each_child(&mut |c| each_use(c, read));
 }
 
 /// Ordinary lexical reads stored in dictionary metadata, not expression children.
@@ -56,75 +61,83 @@ pub(super) fn each_dictionary_use<'e>(e: &'e Expr, read: &mut dyn FnMut(&'e str)
 /// Each read of a local in `e` that is evaluated exactly once whenever `e`
 /// is, by its name: not inside a function, task, branch, arm or handler.
 pub fn each_strict_use<'e>(e: &'e Expr, read: &mut dyn FnMut(&'e str)) {
-    each_dictionary_use(e, read);
-    match &e.kind {
-        ExprKind::Local(l) => read(l),
-        // only catching errors, it runs its body at once
-        ExprKind::Handle(h) if h.is_try() => each_strict_use(&h.body, read),
-        ExprKind::WithOwnerEvidence(owner, _) => each_strict_use(owner, read),
-        ExprKind::Lambda { .. }
-        | ExprKind::Task(_)
-        | ExprKind::Within(..)
-        | ExprKind::Handle(_)
-        | ExprKind::Lift(..)
-        | ExprKind::Abstract(..)
-        | ExprKind::Generate { strict: false, .. }
-        | ExprKind::ControlLoop { .. }
-        | ExprKind::LoopExit { .. }
-        | ExprKind::Loop { .. } => {}
-        // the body runs once per element, maybe never
-        ExprKind::Each { source, .. } => each_strict_use(source, read),
-        ExprKind::If(c, _, _) => each_strict_use(c, read),
-        ExprKind::Match(s, _) => each_strict_use(s, read),
-        // `&&` and `||` may skip their right operand
-        ExprKind::Binary(BinOp::And | BinOp::Or, l, _) => each_strict_use(l, read),
-        ExprKind::Block(stmts, result) => {
-            for s in stmts {
-                match s {
-                    Stmt::Let { value: v, .. }
-                    | Stmt::Var { value: v, .. }
-                    | Stmt::Assign(_, v)
-                    | Stmt::Expr(v) => {
-                        each_strict_use(v, read);
+    let mut stack = vec![e];
+    let mut children = Vec::new();
+    while let Some(cur) = stack.pop() {
+        each_dictionary_use(cur, read);
+        match &cur.kind {
+            ExprKind::Local(l) => read(l),
+            // only catching errors, it runs its body at once
+            ExprKind::Handle(h) if h.is_try() => stack.push(&h.body),
+            ExprKind::WithOwnerEvidence(owner, _) => stack.push(owner),
+            ExprKind::Lambda { .. }
+            | ExprKind::Task(_)
+            | ExprKind::Within(..)
+            | ExprKind::Handle(_)
+            | ExprKind::Lift(..)
+            | ExprKind::Abstract(..)
+            | ExprKind::Generate { strict: false, .. }
+            | ExprKind::ControlLoop { .. }
+            | ExprKind::LoopExit { .. }
+            | ExprKind::Loop { .. } => {}
+            // the body runs once per element, maybe never
+            ExprKind::Each { source, .. } => stack.push(source),
+            ExprKind::If(c, _, _) => stack.push(c),
+            ExprKind::Match(s, _) => stack.push(s),
+            // `&&` and `||` may skip their right operand
+            ExprKind::Binary(BinOp::And | BinOp::Or, l, _) => stack.push(l),
+            ExprKind::Block(stmts, result) => {
+                stack.push(result);
+                for s in stmts.iter().rev() {
+                    match s {
+                        Stmt::Let { value: v, .. }
+                        | Stmt::Var { value: v, .. }
+                        | Stmt::Assign(_, v)
+                        | Stmt::Expr(v) => stack.push(v),
+                        Stmt::Fun { .. } => {}
                     }
-                    Stmt::Fun { .. } => {}
                 }
             }
-            each_strict_use(result, read);
+            _ => {
+                cur.each_child(&mut |c| children.push(c));
+                stack.extend(children.drain(..).rev());
+            }
         }
-        _ => e.each_child(&mut |c| each_strict_use(c, read)),
     }
 }
 
 /// `e` at `span`, every part of it: code copied from another module, whose
 /// spans are of its file.
 pub fn respan(e: &mut Expr, span: Span) {
-    e.span = span;
-    e.each_child_mut(&mut |c| respan(c, span));
+    e.walk_preorder_mut(&mut |node| node.span = span);
 }
 
 /// The number of nodes of `e`, patterns included: a `match` emits a test
 /// per pattern node.
 pub fn size(e: &Expr) -> usize {
-    let mut n = 1;
-    match &e.kind {
-        ExprKind::Match(_, arms) => {
-            n += arms.iter().map(|a| pat_size(&a.pat)).sum::<usize>();
+    let mut n = 0;
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        n += 1;
+        match &cur.kind {
+            ExprKind::Match(_, arms) => {
+                n += arms.iter().map(|a| pat_size(&a.pat)).sum::<usize>();
+            }
+            ExprKind::Handle(h) => n += h.errors.iter().map(|a| pat_size(&a.pat)).sum::<usize>(),
+            ExprKind::Each { pat, .. } => n += pat_size(pat),
+            ExprKind::Block(stmts, _) => {
+                n += stmts
+                    .iter()
+                    .map(|s| match s {
+                        Stmt::Let { pat: p, .. } => pat_size(p),
+                        _ => 0,
+                    })
+                    .sum::<usize>();
+            }
+            _ => {}
         }
-        ExprKind::Handle(h) => n += h.errors.iter().map(|a| pat_size(&a.pat)).sum::<usize>(),
-        ExprKind::Each { pat, .. } => n += pat_size(pat),
-        ExprKind::Block(stmts, _) => {
-            n += stmts
-                .iter()
-                .map(|s| match s {
-                    Stmt::Let { pat: p, .. } => pat_size(p),
-                    _ => 0,
-                })
-                .sum::<usize>();
-        }
-        _ => {}
+        cur.each_child(&mut |c| stack.push(c));
     }
-    e.each_child(&mut |c| n += size(c));
     n
 }
 
@@ -151,36 +164,60 @@ fn pat_size(p: &Pat) -> usize {
 /// no divergence, no allocation anyone could tell apart. Such an expression
 /// may be dropped when its value is unused.
 pub fn droppable(e: &Expr) -> bool {
-    match &e.kind {
-        ExprKind::Lit(_)
-        | ExprKind::Local(_)
-        | ExprKind::Global { .. }
-        | ExprKind::Con(_)
-        | ExprKind::Label(_)
-        | ExprKind::ServiceTag(_)
-        | ExprKind::Lambda { .. }
-        // a task or a sequence is a description: building it runs nothing
-        | ExprKind::Task(_)
-        | ExprKind::Generate {
-            strict: false,
-            limit: None,
-            ..
-        } => true,
-        ExprKind::Tuple(items) | ExprKind::List(items) => items.iter().all(droppable),
-        ExprKind::Record(fields) => fields.iter().all(|(_, v)| droppable(v)),
-        ExprKind::Field(inner, _) | ExprKind::Not(inner) | ExprKind::Neg(_, inner) => droppable(inner),
-        ExprKind::Binary(op, l, r) => total(*op) && droppable(l) && droppable(r),
-        ExprKind::If(c, t, f) => droppable(c) && droppable(t) && droppable(f),
-        ExprKind::Match(s, arms) => {
-            droppable(s)
-                && arms
-                    .iter()
-                    .all(|a| a.guard.as_ref().is_none_or(droppable) && droppable(&a.body))
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        match &cur.kind {
+            ExprKind::Lit(_)
+            | ExprKind::Local(_)
+            | ExprKind::Global { .. }
+            | ExprKind::Con(_)
+            | ExprKind::Label(_)
+            | ExprKind::ServiceTag(_)
+            | ExprKind::Lambda { .. }
+            // a task or a sequence is a description: building it runs nothing
+            | ExprKind::Task(_)
+            | ExprKind::Generate {
+                strict: false,
+                limit: None,
+                ..
+            } => {}
+            ExprKind::Tuple(items) | ExprKind::List(items) => stack.extend(items.iter()),
+            ExprKind::Record(fields) => stack.extend(fields.iter().map(|(_, v)| v)),
+            ExprKind::Field(inner, _) | ExprKind::Not(inner) | ExprKind::Neg(_, inner) => {
+                stack.push(inner);
+            }
+            ExprKind::Binary(op, l, r) => {
+                if !total(*op) {
+                    return false;
+                }
+                stack.push(r);
+                stack.push(l);
+            }
+            ExprKind::If(c, t, f) => {
+                stack.push(f);
+                stack.push(t);
+                stack.push(c);
+            }
+            ExprKind::Match(s, arms) => {
+                for a in arms {
+                    stack.push(&a.body);
+                    if let Some(g) = &a.guard {
+                        stack.push(g);
+                    }
+                }
+                stack.push(s);
+            }
+            // a constructor applied builds a value, and throws nothing
+            ExprKind::App { .. } => {
+                let Some((_, args)) = applied(cur) else {
+                    return false;
+                };
+                stack.extend(args);
+            }
+            _ => return false,
         }
-        // a constructor applied builds a value, and throws nothing
-        ExprKind::App { .. } => applied(e).is_some_and(|(_, args)| args.into_iter().all(droppable)),
-        _ => false,
     }
+    true
 }
 
 /// `C a b` as the constructor and its arguments, in order: pure stages
@@ -217,20 +254,44 @@ pub fn arity(item: &Item) -> Option<(&str, usize)> {
 /// a function applied to fewer arguments than it takes, a method of a
 /// dictionary already built, or a block that binds such values.
 pub fn inert(e: &Expr, arity: Arity) -> bool {
-    match &e.kind {
-        _ if droppable(e) || known_method(e) => true,
-        ExprKind::App { .. } => partial(e, arity).is_some(),
-        ExprKind::Block(stmts, value) => {
-            let bound = |s: &Stmt| {
-                matches!(
-                    s,
-                    Stmt::Let { pat: p, value: v, .. } if p.irrefutable() && inert(v, arity)
-                )
-            };
-            stmts.iter().all(bound) && inert(value, arity)
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if droppable(cur) || known_method(cur) {
+            continue;
         }
-        _ => false,
+        match &cur.kind {
+            ExprKind::App { .. } => {
+                let (head, args) = cur.pure_spine();
+                let ExprKind::Global { module, name, .. } = &head.kind else {
+                    return false;
+                };
+                let Some(taken) = arity(module, name) else {
+                    return false;
+                };
+                if args.is_empty() || args.len() >= taken {
+                    return false;
+                }
+                stack.extend(args);
+            }
+            ExprKind::Block(stmts, value) => {
+                stack.push(value);
+                for s in stmts {
+                    let Stmt::Let {
+                        pat: p, value: v, ..
+                    } = s
+                    else {
+                        return false;
+                    };
+                    if !p.irrefutable() {
+                        return false;
+                    }
+                    stack.push(v);
+                }
+            }
+            _ => return false,
+        }
     }
+    true
 }
 
 /// A method of a dictionary already built: of an instance without a
@@ -307,7 +368,7 @@ fn pat_binders(p: &Pat, names: &mut HashMap<String, String>, suffix: &str) {
 }
 
 fn binders(e: &Expr, names: &mut HashMap<String, String>, suffix: &str) {
-    match &e.kind {
+    e.walk_preorder(&mut |node| match &node.kind {
         ExprKind::ControlLoop { id, .. } => fresh(names, id, suffix),
         ExprKind::Lambda { params, .. } => {
             for p in params {
@@ -335,8 +396,7 @@ fn binders(e: &Expr, names: &mut HashMap<String, String>, suffix: &str) {
         }
         ExprKind::Each { pat, .. } => pat_binders(pat, names, suffix),
         _ => {}
-    }
-    e.each_child(&mut |c| binders(c, names, suffix));
+    });
 }
 
 fn rename_binder_types(
@@ -356,55 +416,56 @@ fn apply(e: &mut Expr, names: &HashMap<String, String>) {
             n.clone_from(to);
         }
     };
-    match &mut e.kind {
-        ExprKind::ControlLoop { id, .. } | ExprKind::LoopExit { id, .. } => new(id),
-        ExprKind::Local(n) | ExprKind::Var(n) | ExprKind::Within(n, _) => new(n),
-        ExprKind::Lambda { params, .. } => {
-            for p in params {
-                apply_pat(&mut p.pat, names);
-                rename_binder_types(&mut p.binder_types, names);
-            }
-        }
-        ExprKind::Block(stmts, _) => {
-            for s in stmts {
-                match s {
-                    Stmt::Let {
-                        pat: p,
-                        binder_types,
-                        ..
-                    } => {
-                        apply_pat(p, names);
-                        rename_binder_types(binder_types, names);
-                    }
-                    Stmt::Var { name, .. } | Stmt::Assign(name, _) | Stmt::Fun { name, .. } => {
-                        new(name);
-                    }
-                    Stmt::Expr(_) => {}
+    e.walk_preorder_mut(&mut |node| {
+        match &mut node.kind {
+            ExprKind::ControlLoop { id, .. } | ExprKind::LoopExit { id, .. } => new(id),
+            ExprKind::Local(n) | ExprKind::Var(n) | ExprKind::Within(n, _) => new(n),
+            ExprKind::Lambda { params, .. } => {
+                for p in params {
+                    apply_pat(&mut p.pat, names);
+                    rename_binder_types(&mut p.binder_types, names);
                 }
             }
-        }
-        ExprKind::Match(_, arms) => {
-            for arm in arms {
-                apply_pat(&mut arm.pat, names);
-                rename_binder_types(&mut arm.binder_types, names);
+            ExprKind::Block(stmts, _) => {
+                for s in stmts {
+                    match s {
+                        Stmt::Let {
+                            pat: p,
+                            binder_types,
+                            ..
+                        } => {
+                            apply_pat(p, names);
+                            rename_binder_types(binder_types, names);
+                        }
+                        Stmt::Var { name, .. } | Stmt::Assign(name, _) | Stmt::Fun { name, .. } => {
+                            new(name);
+                        }
+                        Stmt::Expr(_) => {}
+                    }
+                }
             }
-        }
-        ExprKind::Handle(h) => {
-            for arm in &mut h.errors {
-                apply_pat(&mut arm.pat, names);
-                rename_binder_types(&mut arm.binder_types, names);
+            ExprKind::Match(_, arms) => {
+                for arm in arms {
+                    apply_pat(&mut arm.pat, names);
+                    rename_binder_types(&mut arm.binder_types, names);
+                }
             }
+            ExprKind::Handle(h) => {
+                for arm in &mut h.errors {
+                    apply_pat(&mut arm.pat, names);
+                    rename_binder_types(&mut arm.binder_types, names);
+                }
+            }
+            ExprKind::Each {
+                pat, binder_types, ..
+            } => {
+                apply_pat(pat, names);
+                rename_binder_types(binder_types, names);
+            }
+            _ => {}
         }
-        ExprKind::Each {
-            pat, binder_types, ..
-        } => {
-            apply_pat(pat, names);
-            rename_binder_types(binder_types, names);
-        }
-        _ => {}
-    }
-    rename_dictionaries(e, names);
-    e.each_child_mut(&mut |c| apply(c, names));
+        rename_dictionaries(node, names);
+    });
 }
 
 pub(super) fn rename_dictionaries(e: &mut Expr, names: &HashMap<String, String>) {

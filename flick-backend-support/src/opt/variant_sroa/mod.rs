@@ -33,11 +33,15 @@ use flick_ir::{Constructor, IrType, Lang, Rep, Span, TypeRef};
 /// Splits non-escaping local variants across all blocks in `e`; returns
 /// whether anything changed.
 pub fn split_expr(e: &mut Expr, lang: &Known<'_>, preserve_types: bool) -> bool {
-    let mut changed = false;
-    e.each_child_mut(&mut |c| changed |= split_expr(c, lang, preserve_types));
-    if let ExprKind::Block(stmts, result) = &mut e.kind {
-        changed |= split_block(stmts, result, lang, preserve_types);
+    if !e.any_node(&mut |n| matches!(n.kind, ExprKind::Block(..))) {
+        return false;
     }
+    let mut changed = false;
+    e.walk_postorder_mut(&mut |node| {
+        if let ExprKind::Block(stmts, result) = &mut node.kind {
+            changed |= split_block(stmts, result, lang, preserve_types);
+        }
+    });
     changed
 }
 

@@ -13,6 +13,7 @@ module Actions exposing (
   format,
   explain,
   focus_editor,
+  select_range,
   run_program,
   runtime_messages,
   report,
@@ -140,6 +141,9 @@ foreign from "./editor.ts"
   mark_diagnostics : String -> List Diagnostic ->{IO} Unit "markDiagnostics"
     no catch
     arity 2
+  select_range : String -> Int -> Int ->{IO} Unit "selectRange"
+    no catch
+    arity 3
   /// Focuses the editor; false when it is not open.
   focus_editor : Unit ->{IO} Bool "focusEditor"
     no catch
@@ -278,7 +282,7 @@ let refresh model =
         let failing = List.any (_.severity == "error") diagnostics
         let shown = (Atom.current model).tab
         let tab = if failing && shown == Output then Problems else shown
-        update model ({ ..._; checking = false; diagnostics; tab })
+        update model ({ ..._; checking = false; checked_source = m.source; diagnostics; tab })
         mark_diagnostics m.source diagnostics
         let current = Atom.current model
         if wants_code current && not failing && current.emitted_key != emit_key current then
@@ -431,6 +435,7 @@ let emit model =
         checking = false
         emitted
         emitted_key = emit_key m
+        checked_source = m.source
         diagnostics = emitted.diagnostics
         generated_tokens = []
         dts_tokens = []

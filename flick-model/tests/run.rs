@@ -310,6 +310,14 @@ fn every_case() -> Vec<String> {
     found
 }
 
+#[test]
+fn redaction_context_type_checks_before_the_native_url_call() {
+    let modules = fixture::compile(&root().join("stdlib/http/redaction_context.fl"))
+        .expect("the URL redaction fixture compiles");
+    let errors = run::check(&modules, &run::program(&modules));
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
 /// Why the model does not run `case` as the builds do; `None` when it does.
 fn gap(case: &str, portable: bool) -> Option<String> {
     let file = root().join(format!("{case}.fl"));

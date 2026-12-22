@@ -139,7 +139,7 @@ impl Lower<'_> {
             None,
             span,
         );
-        let params = match lambda.kind {
+        let params = match lambda.into_kind() {
             ExprKind::Lambda { params, .. } => params
                 .into_iter()
                 .map(|p| match p.pat {

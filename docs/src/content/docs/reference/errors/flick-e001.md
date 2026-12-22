@@ -8,6 +8,10 @@ initialized. An empty row `->{}` is the same pure arrow. Name what the call
 needs in the row, such as a service, an error, or `Alloc`, `State` or `IO`, or
 defer the call with `task { … }`.
 
+For local state inside a function whose declared signature ends in a bare `->`,
+`flick check --fix` and editor quick fixes offer a safe fix that wraps the
+function's body in `mut { … }` whenever the wrapped function checks cleanly.
+
 ```flick
 # type UserId = UserId String
 # type User = User { name : String }

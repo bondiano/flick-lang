@@ -98,7 +98,10 @@ pub(super) fn build_init_stmts(
 }
 
 fn unwrap_direct_single(e: Expr, plan: &SplitPlan, preserve_types: bool, out: &mut Vec<Stmt>) {
-    if let ExprKind::Block(stmts, tail) = e.kind {
+    if matches!(e.kind, ExprKind::Block(..)) {
+        let ExprKind::Block(stmts, tail) = e.into_kind() else {
+            unreachable!()
+        };
         out.extend(stmts);
         unwrap_direct_single(*tail, plan, preserve_types, out);
     } else {
@@ -271,17 +274,20 @@ fn rewrite_choice_to_unit(
 fn take_con_args(e: Expr) -> (Constructor, Vec<Expr>) {
     let mut rev_args = Vec::new();
     let mut cur = e;
-    while let ExprKind::App {
-        func,
-        arg,
-        stage: Stage::Pure,
-        ..
-    } = cur.kind
-    {
+    while matches!(
+        cur.kind,
+        ExprKind::App {
+            stage: Stage::Pure,
+            ..
+        }
+    ) {
+        let ExprKind::App { func, arg, .. } = cur.into_kind() else {
+            unreachable!()
+        };
         rev_args.push(*arg);
         cur = *func;
     }
-    let ExprKind::Con(con) = cur.kind else {
+    let ExprKind::Con(con) = cur.into_kind() else {
         unreachable!("validated constructor application");
     };
     rev_args.reverse();

@@ -24,6 +24,7 @@ mod apply;
 mod arith;
 mod bigint;
 mod call;
+mod chains;
 mod closures;
 mod compile;
 mod const_inline;
@@ -331,6 +332,9 @@ struct Gen<'a> {
     /// Nesting depth of Go `for` / `switch` statements that intercept unlabeled
     /// `break` or `continue` (match `for` loops, Go `switch`, direct loops).
     break_barrier_depth: usize,
+    /// Inline expression nesting depth in the current statement, used to spill
+    /// deep call/operator arguments to temporaries so Go output stays linear (#2382).
+    expr_depth: u16,
 }
 
 impl<'a> Gen<'a> {
@@ -396,6 +400,7 @@ impl<'a> Gen<'a> {
             in_go_loop: false,
             direct_loops: Vec::new(),
             break_barrier_depth: 0,
+            expr_depth: 0,
         }
     }
 
@@ -511,7 +516,9 @@ impl<'a> Gen<'a> {
     /// Runs `f` with an empty statement list; its statements and result.
     fn block<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (Vec<StmtItem<'a>>, T) {
         let saved = mem::take(&mut self.buf);
+        let saved_depth = mem::replace(&mut self.expr_depth, 0);
         let result = f(self);
+        self.expr_depth = saved_depth;
         (mem::replace(&mut self.buf, saved), result)
     }
 }

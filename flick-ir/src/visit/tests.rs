@@ -192,3 +192,52 @@ fn quantified_dict_lambda_and_apply_traverse_locals_and_globals() {
     );
     assert_eq!(expr.uses("shared"), 2);
 }
+
+#[test]
+fn iterative_walks_preserve_order_including_arg_first_applications() {
+    let mk = |n| Expr::new(ExprKind::Lit(Lit::Int(n)), at());
+    let arg_first_app = Expr::new(
+        ExprKind::App {
+            func: Box::new(mk(2)),
+            arg: Box::new(mk(1)),
+            stage: Stage::Pure,
+            arg_first: true,
+        },
+        at(),
+    );
+    let mut tree = Expr::new(
+        ExprKind::Binary(
+            crate::BinOp::Arith(crate::Arith::Add, crate::Num::Int),
+            Box::new(arg_first_app),
+            Box::new(mk(3)),
+        ),
+        at(),
+    );
+    let mut pre = Vec::new();
+    tree.walk_preorder(&mut |e| {
+        if let ExprKind::Lit(Lit::Int(n)) = e.kind {
+            pre.push(n);
+        }
+    });
+    assert_eq!(pre, [1, 2, 3]);
+
+    let mut post = Vec::new();
+    tree.walk_postorder_mut(&mut |e| match &mut e.kind {
+        ExprKind::Lit(Lit::Int(n)) => {
+            post.push(*n);
+            *n *= 10;
+        }
+        ExprKind::App { .. } => post.push(-1),
+        ExprKind::Binary(..) => post.push(-2),
+        _ => {}
+    });
+    assert_eq!(post, [1, 2, -1, 3, -2]);
+
+    let mut after = Vec::new();
+    tree.walk_preorder(&mut |e| {
+        if let ExprKind::Lit(Lit::Int(n)) = e.kind {
+            after.push(n);
+        }
+    });
+    assert_eq!(after, [10, 20, 30]);
+}

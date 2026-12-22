@@ -181,7 +181,7 @@ impl Control<'_> {
                 let name = self.hidden("guard");
                 let value = self.guarded_parts(g.clone(), flag);
                 let active = Self::guard(Expr::new(ExprKind::Local(name.clone()), span), flag);
-                let ExprKind::If(c, yes, _) = active.kind else {
+                let ExprKind::If(c, yes, _) = active.into_kind() else {
                     unreachable!("guard")
                 };
                 let selected = Expr::new(ExprKind::If(c, yes, Box::new(boolean(true, span))), span);

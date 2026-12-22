@@ -10,6 +10,10 @@ use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, StmtItem, statement};
 use super::stmt::{plain, reads_variable};
 
+/// Maximum inline expression nesting depth before spilling operands to
+/// temporaries so nested calls produce linear Go output (#2382).
+const NEST_SPILL_DEPTH: u16 = 8;
+
 impl<'a> Gen<'a> {
     /// Compiles expressions in order for erased `flickrt.Value` positions.
     pub(super) fn ordered(&mut self, exprs: &[&Expr]) -> Vec<Code<'a>> {
@@ -74,7 +78,7 @@ impl<'a> Gen<'a> {
             };
             let later = (i + 1..exprs.len())
                 .any(|j| (!plain(e) && reads[j]) || (reads[i] && !plain(exprs[j])));
-            if later && !go.code.atomic {
+            if (later || self.expr_depth >= NEST_SPILL_DEPTH) && !go.code.atomic {
                 let t = self.temp();
                 if let Some(gt) = &go.ty {
                     self.register_go_type(gt);

@@ -127,12 +127,11 @@ pub(super) fn flatten(stmts: &mut Vec<Stmt>, result: &mut Box<Expr>) -> bool {
             Stmt::Let {
                 pat: p,
                 binder_types,
-                value:
-                    Expr {
-                        kind: ExprKind::Block(inner, value),
-                        ..
-                    },
-            } => {
+                value,
+            } if matches!(value.kind, ExprKind::Block(..)) => {
+                let ExprKind::Block(inner, value) = value.into_kind() else {
+                    unreachable!()
+                };
                 out.extend(inner);
                 out.push(Stmt::Let {
                     pat: p,
@@ -140,10 +139,10 @@ pub(super) fn flatten(stmts: &mut Vec<Stmt>, result: &mut Box<Expr>) -> bool {
                     value: *value,
                 });
             }
-            Stmt::Expr(Expr {
-                kind: ExprKind::Block(inner, value),
-                ..
-            }) => {
+            Stmt::Expr(value) if matches!(value.kind, ExprKind::Block(..)) => {
+                let ExprKind::Block(inner, value) = value.into_kind() else {
+                    unreachable!()
+                };
                 out.extend(inner);
                 out.push(Stmt::Expr(*value));
             }

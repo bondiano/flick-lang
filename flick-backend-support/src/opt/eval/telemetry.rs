@@ -399,50 +399,53 @@ pub fn count_expr_ir_shape(expr: &Expr) -> IrShapeCounts {
 }
 
 fn walk_shape(e: &Expr, inside_pure_spine: bool, out: &mut IrShapeCounts) {
-    out.nodes = out.nodes.saturating_add(1);
-    match &e.kind {
-        ExprKind::App {
-            func, arg, stage, ..
-        } => {
-            let is_pure = *stage == Stage::Pure;
-            if is_pure && !inside_pure_spine {
-                let (head, _) = e.pure_spine();
-                if matches!(head.kind, ExprKind::Con(_)) {
-                    out.inferred_allocations = out.inferred_allocations.saturating_add(1);
-                } else {
-                    out.pure_calls = out.pure_calls.saturating_add(1);
+    let mut stack = vec![(e, inside_pure_spine)];
+    while let Some((cur, inside_pure_spine)) = stack.pop() {
+        out.nodes = out.nodes.saturating_add(1);
+        match &cur.kind {
+            ExprKind::App {
+                func, arg, stage, ..
+            } => {
+                let is_pure = *stage == Stage::Pure;
+                if is_pure && !inside_pure_spine {
+                    let (head, _) = cur.pure_spine();
+                    if matches!(head.kind, ExprKind::Con(_)) {
+                        out.inferred_allocations = out.inferred_allocations.saturating_add(1);
+                    } else {
+                        out.pure_calls = out.pure_calls.saturating_add(1);
+                    }
+                } else if !is_pure {
+                    out.effect_calls = out.effect_calls.saturating_add(1);
                 }
-            } else if !is_pure {
-                out.effect_calls = out.effect_calls.saturating_add(1);
+                stack.push((arg, false));
+                stack.push((func, is_pure));
+                continue;
             }
-            walk_shape(func, is_pure, out);
-            walk_shape(arg, false, out);
-            return;
+            ExprKind::If(..) | ExprKind::Match(..) => {
+                out.branches = out.branches.saturating_add(1);
+            }
+            ExprKind::Lambda { .. } | ExprKind::Abstract(..) => {
+                out.closures = out.closures.saturating_add(1);
+            }
+            ExprKind::Method { .. } => {
+                out.method_calls = out.method_calls.saturating_add(1);
+            }
+            ExprKind::Con(ctor) if !inside_pure_spine && ctor.arity > 0 => {
+                out.inferred_allocations = out.inferred_allocations.saturating_add(1);
+            }
+            ExprKind::List(items) | ExprKind::Tuple(items) if !items.is_empty() => {
+                out.inferred_allocations = out.inferred_allocations.saturating_add(1);
+            }
+            ExprKind::Record(fields) | ExprKind::Dictionary(fields) if !fields.is_empty() => {
+                out.inferred_allocations = out.inferred_allocations.saturating_add(1);
+            }
+            ExprKind::Update(..) | ExprKind::RecordOverlay(..) => {
+                out.inferred_allocations = out.inferred_allocations.saturating_add(1);
+            }
+            _ => {}
         }
-        ExprKind::If(..) | ExprKind::Match(..) => {
-            out.branches = out.branches.saturating_add(1);
-        }
-        ExprKind::Lambda { .. } | ExprKind::Abstract(..) => {
-            out.closures = out.closures.saturating_add(1);
-        }
-        ExprKind::Method { .. } => {
-            out.method_calls = out.method_calls.saturating_add(1);
-        }
-        ExprKind::Con(ctor) if !inside_pure_spine && ctor.arity > 0 => {
-            out.inferred_allocations = out.inferred_allocations.saturating_add(1);
-        }
-        ExprKind::List(items) | ExprKind::Tuple(items) if !items.is_empty() => {
-            out.inferred_allocations = out.inferred_allocations.saturating_add(1);
-        }
-        ExprKind::Record(fields) | ExprKind::Dictionary(fields) if !fields.is_empty() => {
-            out.inferred_allocations = out.inferred_allocations.saturating_add(1);
-        }
-        ExprKind::Update(..) | ExprKind::RecordOverlay(..) => {
-            out.inferred_allocations = out.inferred_allocations.saturating_add(1);
-        }
-        _ => {}
+        cur.each_child(&mut |child| stack.push((child, false)));
     }
-    e.each_child(&mut |child| walk_shape(child, false, out));
 }
 
 /// Deterministic combined telemetry for evaluator + inliner decisions.

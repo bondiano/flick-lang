@@ -1,7 +1,126 @@
 //! Traversal of direct children and source spans in evaluation order.
-use crate::{Dict, Expr, ExprKind, ItemKind, Module, Span, Stage, Stmt};
+use std::mem;
+
+use crate::{Dict, Expr, ExprKind, ItemKind, Lit, Module, Span, Stage, Stmt};
 
 impl Expr {
+    /// Calls `f` on `self` and every subexpression in pre-order (evaluation
+    /// order), using an explicit heap stack so deeply nested trees cannot
+    /// overflow the call stack.
+    pub fn walk_preorder<'a>(&'a self, f: &mut dyn FnMut(&'a Expr)) {
+        f(self);
+        let mut children: Vec<&'a Expr> = Vec::new();
+        self.each_child(&mut |c| children.push(c));
+        if children.is_empty() {
+            return;
+        }
+        let mut stack: Vec<&'a Expr> = Vec::with_capacity(children.len());
+        stack.extend(children.drain(..).rev());
+        while let Some(expr) = stack.pop() {
+            f(expr);
+            expr.each_child(&mut |c| children.push(c));
+            stack.extend(children.drain(..).rev());
+        }
+    }
+
+    /// Calls `f` on `self` and every subexpression mutably in pre-order
+    /// (evaluation order), using an explicit heap stack.
+    pub fn walk_preorder_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        f(self);
+        let mut children: Vec<&mut Expr> = Vec::new();
+        self.each_child_mut(&mut |c| children.push(c));
+        if children.is_empty() {
+            return;
+        }
+        let mut stack: Vec<&mut Expr> = Vec::with_capacity(children.len());
+        stack.extend(children.drain(..).rev());
+        while let Some(expr) = stack.pop() {
+            f(expr);
+            expr.each_child_mut(&mut |c| children.push(c));
+            stack.extend(children.drain(..).rev());
+        }
+    }
+
+    /// Returns whether any node in `self` satisfies `pred`, using an explicit
+    /// heap stack with zero allocation for leaf expressions.
+    pub fn any_node(&self, pred: &mut dyn FnMut(&Expr) -> bool) -> bool {
+        if pred(self) {
+            return true;
+        }
+        let mut stack: Vec<&Expr> = Vec::new();
+        self.each_child(&mut |c| stack.push(c));
+        while let Some(expr) = stack.pop() {
+            if pred(expr) {
+                return true;
+            }
+            expr.each_child(&mut |c| stack.push(c));
+        }
+        false
+    }
+
+    /// Calls `f` on every subexpression of `self` and then on `self` mutably
+    /// in post-order (children visited in evaluation order), using an explicit
+    /// heap stack so deeply nested trees cannot overflow the call stack.
+    pub fn walk_postorder_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        let mut children: Vec<Expr> = Vec::new();
+        self.each_child_mut(&mut |c| {
+            let span = c.span;
+            children.push(mem::replace(c, Expr::new(ExprKind::Lit(Lit::Unit), span)));
+        });
+        if children.is_empty() {
+            f(self);
+            return;
+        }
+        let dummy = Expr::new(ExprKind::Lit(Lit::Unit), self.span);
+        let root = mem::replace(self, dummy);
+        // `true` = enter top of `enters`; `false` = exit top of `parents`.
+        let mut ops: Vec<bool> = Vec::with_capacity(children.len() + 1);
+        let mut enters: Vec<Expr> = Vec::with_capacity(children.len());
+        let mut parents: Vec<(Expr, usize)> = vec![(root, children.len())];
+        let mut done: Vec<Expr> = Vec::new();
+        ops.push(false);
+        for child in children.drain(..).rev() {
+            enters.push(child);
+            ops.push(true);
+        }
+        while let Some(is_enter) = ops.pop() {
+            if is_enter {
+                let mut expr = enters.pop().expect("matching enter");
+                expr.each_child_mut(&mut |c| {
+                    let span = c.span;
+                    children.push(mem::replace(c, Expr::new(ExprKind::Lit(Lit::Unit), span)));
+                });
+                let child_count = children.len();
+                if child_count == 0 {
+                    f(&mut expr);
+                    done.push(expr);
+                } else {
+                    parents.push((expr, child_count));
+                    ops.push(false);
+                    for child in children.drain(..).rev() {
+                        enters.push(child);
+                        ops.push(true);
+                    }
+                }
+            } else {
+                let (mut parent, child_count) = parents.pop().expect("matching parent");
+                let start = done.len() - child_count;
+                let mut iter = done.drain(start..);
+                parent.each_child_mut(&mut |c| {
+                    *c = iter.next().expect("child count matches each_child_mut");
+                });
+                debug_assert!(iter.next().is_none());
+                drop(iter);
+                f(&mut parent);
+                done.push(parent);
+            }
+        }
+        *self = done.pop().expect("root restored");
+        debug_assert!(done.is_empty());
+        debug_assert!(enters.is_empty());
+        debug_assert!(parents.is_empty());
+    }
+
     /// How often the expression reads the local `name`.
     pub fn uses(&self, name: &str) -> usize {
         fn dictionary(dict: &Dict, name: &str) -> usize {
@@ -29,14 +148,17 @@ impl Expr {
                 | Dict::Error => 0,
             }
         }
-        let here = matches!(&self.kind, ExprKind::Local(l) | ExprKind::Within(l, _) if l == name);
-        let mut n = usize::from(here);
-        n += match &self.kind {
-            ExprKind::Method { dict, .. } => dictionary(dict, name),
-            ExprKind::Dicts(_, dicts) => dicts.iter().map(|dict| dictionary(dict, name)).sum(),
-            _ => 0,
-        };
-        self.each_child(&mut |c| n += c.uses(name));
+        let mut n = 0;
+        self.walk_preorder(&mut |expr| {
+            if matches!(&expr.kind, ExprKind::Local(l) | ExprKind::Within(l, _) if l == name) {
+                n += 1;
+            }
+            n += match &expr.kind {
+                ExprKind::Method { dict, .. } => dictionary(dict, name),
+                ExprKind::Dicts(_, dicts) => dicts.iter().map(|dict| dictionary(dict, name)).sum(),
+                _ => 0,
+            };
+        });
         n
     }
 
@@ -80,7 +202,13 @@ impl Expr {
 
     /// Calls `f` on each direct subexpression, in evaluation order.
     pub fn each_child<'a>(&'a self, f: &mut dyn FnMut(&'a Expr)) {
-        match &self.kind {
+        self.kind.each_child(f);
+    }
+}
+
+impl ExprKind {
+    pub(crate) fn each_child<'a>(&'a self, f: &mut dyn FnMut(&'a Expr)) {
+        match self {
             ExprKind::Dicts(inner, _)
             | ExprKind::Abstract(_, inner)
             | ExprKind::Field(inner, _)
@@ -257,14 +385,12 @@ impl Module {
 impl Expr {
     /// Calls `f` on the span of this expression and of every one inside.
     pub fn each_span(&self, f: &mut dyn FnMut(Span)) {
-        f(self.span);
-        self.each_child(&mut |child| child.each_span(f));
+        self.walk_preorder(&mut |expr| f(expr.span));
     }
 
     /// Calls `f` on the span of this expression and of every one inside.
     pub fn each_span_mut(&mut self, f: &mut dyn FnMut(&mut Span)) {
-        f(&mut self.span);
-        self.each_child_mut(&mut |child| child.each_span_mut(f));
+        self.walk_preorder_mut(&mut |expr| f(&mut expr.span));
     }
 
     /// Calls `f` on each direct subexpression, mutably, in evaluation order.
@@ -371,9 +497,9 @@ impl Expr {
     }
 }
 
-impl Expr {
+impl ExprKind {
     fn each_loop_child<'a>(&'a self, f: &mut dyn FnMut(&'a Expr)) {
-        match &self.kind {
+        match self {
             ExprKind::LoopExit { value, .. } => {
                 if let Some(value) = value {
                     f(value);

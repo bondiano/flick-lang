@@ -86,13 +86,14 @@ pub fn named_again(e: &mut Expr) -> bool {
 /// Gives every `match name with …` in `e` the data `name` is bound to.
 fn given(e: &mut Expr, name: &str, value: &Expr) -> bool {
     let mut changed = false;
-    if let ExprKind::Match(scrutinee, _) = &mut e.kind
-        && matches!(&scrutinee.kind, ExprKind::Local(l) if l == name)
-    {
-        **scrutinee = value.clone();
-        changed = true;
-    }
-    e.each_child_mut(&mut |c| changed |= given(c, name, value));
+    e.walk_preorder_mut(&mut |node| {
+        if let ExprKind::Match(scrutinee, _) = &mut node.kind
+            && matches!(&scrutinee.kind, ExprKind::Local(l) if l == name)
+        {
+            **scrutinee = value.clone();
+            changed = true;
+        }
+    });
     changed
 }
 
@@ -114,12 +115,17 @@ pub fn ends_in_data(tree: &Expr) -> bool {
 /// Moves every `match` of `e` whose scrutinee is a choice between data into
 /// the branches of the choice; whether one moved.
 pub fn branches(e: &mut Expr, fresh: &mut usize) -> bool {
-    let mut changed = false;
-    e.each_child_mut(&mut |c| changed |= branches(c, fresh));
-    if let ExprKind::Block(stmts, result) = &mut e.kind {
-        changed |= bound_choices(stmts, result, fresh);
+    if !e.any_node(&mut |n| matches!(n.kind, ExprKind::Match(..))) {
+        return false;
     }
-    changed | into_branches(e, fresh)
+    let mut changed = false;
+    e.walk_postorder_mut(&mut |node| {
+        if let ExprKind::Block(stmts, result) = &mut node.kind {
+            changed |= bound_choices(stmts, result, fresh);
+        }
+        changed |= into_branches(node, fresh);
+    });
+    changed
 }
 
 /// `match tree with arms`, where `tree` is a choice between data: the

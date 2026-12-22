@@ -20,6 +20,9 @@ use super::typing::range;
 mod access;
 mod block;
 mod exclusive;
+mod fix;
+#[cfg(test)]
+mod fix_tests;
 mod names;
 mod reach;
 mod spread;

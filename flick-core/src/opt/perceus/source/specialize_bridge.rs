@@ -443,7 +443,8 @@ mod tests {
         };
         for (kind, expected_slot) in [(indexed, Some(1)), (named, None)] {
             let projection = SpecExpr::unboxed(kind, span, Some(int.clone()));
-            let ExprKind::Field(_, field) = spec_expr_to_ir(&projection, &symbols).kind else {
+            let ExprKind::Field(_, field) = spec_expr_to_ir(&projection, &symbols).into_kind()
+            else {
                 panic!("expected a record projection");
             };
             assert_eq!(field.label, "x");

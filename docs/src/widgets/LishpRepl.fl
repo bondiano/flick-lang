@@ -15,7 +15,7 @@ import Host
 import Layer
 import Lishp.Eval exposing (eval_expr, eval_source)
 import Lishp.Parser exposing (ParseError(..), parse_all)
-import Lishp.Value exposing (Env, EvalError(..), env_new, show_value)
+import Lishp.Value exposing (Env, EvalError(..), Value, env_new, show_value)
 import Platform
 import RawCause
 import Ref
@@ -23,6 +23,10 @@ import Terminal
 import Ui exposing (Ui)
 import Ui.Dom
 import Ui.Event
+
+scroll_log_bottom : String ->{IO} Unit
+foreign scroll_log_bottom from "./dom.ts" "scrollLogToBottom"
+  arity 1
 
 type alias VirtualFile = { path : String; content : String }
 
@@ -40,12 +44,11 @@ type alias Entry = { role : EntryRole; text : String }
 type alias Preset = { label : String; code : String }
 
 type alias Model = {
+  id : String
   ru : Bool
   show_files : Bool
   files : List VirtualFile
   env : Env
-  draft : String
-  buffer : String
   entries : List Entry
 }
 
@@ -134,74 +137,74 @@ welcome_entry : Bool -> Option String -> Entry
 let welcome_entry ru boot_err =
   match boot_err with
   | Some err -> { role = EError; text = err }
-  | None ->
-    {
-      role = EInfo
-      text =
-        if ru then
-          "std.lsp загружен в память. Введите выражение Lishp или выберите пример выше."
-        else
-          "std.lsp loaded in memory. Type a Lishp expression or click a preset above."
-    }
+  | None -> {
+    role = EInfo
+    text =
+      if ru then
+        "std.lsp загружен в память. Введите выражение Lishp или выберите пример выше."
+      else
+        "std.lsp loaded in memory. Type a Lishp expression or click a preset above."
+  }
 
-submit_source : Atom.Writable Model -> String ->{State, Async, Atom.Write} Unit
-let submit_source model raw =
+incomplete_message : Bool -> String
+let incomplete_message ru =
+  if ru then
+    "Ошибка: незавершённое выражение (не хватает закрывающей ')' или '\"'). Допишите и нажмите «Выполнить»."
+  else
+    "Error: incomplete expression (missing closing ')' or '\"'). Finish it in the editor and press Run."
+
+eval_forms : Model -> List Value ->{State, Async} List Entry
+let eval_forms m forms =
+  let out = Ref.make ([] : List String)
+  let mut produced = []
+  provide memory_fs m.files, browser_terminal, capture_console out {
+    for form <- forms do
+      Ref.set out []
+      let outcome =
+        try Ok (show_value (eval_expr m.env form)) with
+        | EvalError message -> Err message
+      for printed <- Ref.get out do produced = produced ++ [{ role = EStdout; text = printed }]
+      match outcome with
+      | Ok value_text -> produced = produced ++ [{ role = EValue; text = "=> \{value_text}" }]
+      | Err message -> produced = produced ++ [{ role = EError; text = "Error: \{message}" }]
+  }
+  produced
+
+submit_source :
+  Atom.Writable Model -> Atom.Writable String -> Bool -> String ->{IO, Async, Atom.Write} Unit
+let submit_source model draft clear_draft raw =
   let trimmed = String.trim raw
   if String.is_empty trimmed then
     ()
   else
     let m = Atom.current model
-    let prompt_tag = if String.is_empty m.buffer then "lishp> " else "   ...> "
-    let combined = if String.is_empty m.buffer then raw else "\{m.buffer}\n\{raw}"
-    let input_entry = { role = EInput; text = "\{prompt_tag}\{raw}" }
-    match parse_all combined with
+    let input_entry = { role = EInput; text = "lishp> \{raw}" }
+    match parse_all raw with
     | Err Incomplete ->
-      Atom.set model {
-        ...m
-        draft = ""
-        buffer = combined
-        entries = m.entries ++ [input_entry]
-      }
+      let err_entry = { role = EError; text = incomplete_message m.ru }
+      Atom.set model { ...m; entries = m.entries ++ [input_entry, err_entry] }
+      scroll_log_bottom m.id
     | Err (Invalid message) ->
-      Atom.set model {
-        ...m
-        draft = ""
-        buffer = ""
-        entries = m.entries ++ [input_entry, { role = EError; text = "Error: \{message}" }]
-      }
+      let err_entry = { role = EError; text = "Error: \{message}" }
+      Atom.set model { ...m; entries = m.entries ++ [input_entry, err_entry] }
+      scroll_log_bottom m.id
     | Ok forms ->
-      let out = Ref.make ([] : List String)
-      let mut produced = [input_entry]
-      provide memory_fs m.files, browser_terminal, capture_console out {
-        for form <- forms do
-          Ref.set out []
-          let outcome =
-            try Ok (show_value (eval_expr m.env form)) with
-            | EvalError message -> Err message
-          for printed <- Ref.get out do
-            produced = produced ++ [{ role = EStdout; text = printed }]
-          match outcome with
-          | Ok value_text -> produced = produced ++ [{ role = EValue; text = "=> \{value_text}" }]
-          | Err message -> produced = produced ++ [{ role = EError; text = "Error: \{message}" }]
-      }
-      Atom.set model {
-        ...m
-        draft = ""
-        buffer = ""
-        entries = m.entries ++ produced
-      }
+      let produced = eval_forms m forms
+      Atom.set model { ...m; entries = m.entries ++ [input_entry] ++ produced }
+      if clear_draft then Atom.set draft ""
+      scroll_log_bottom m.id
 
-reset_session : Atom.Writable Model ->{State, Async, Atom.Write} Unit
-let reset_session model =
+reset_session : Atom.Writable Model -> Atom.Writable String ->{IO, Async, Atom.Write} Unit
+let reset_session model draft =
   let m = Atom.current model
   let (env, boot_err) = boot_env m.files
   Atom.set model {
     ...m
     env
-    draft = ""
-    buffer = ""
     entries = [welcome_entry m.ru boot_err]
   }
+  Atom.set draft ""
+  scroll_log_bottom m.id
 
 clear_log : Atom.Writable Model ->{Atom.Write} Unit
 let clear_log model =
@@ -219,13 +222,13 @@ let entry_class = fun
 render_entry : Entry -> Ui
 let render_entry entry = ui { div { class_name = entry_class entry.role } (text entry.text) }
 
-render_preset : Atom.Writable Model -> Preset -> Ui
-let render_preset model preset = ui {
+render_preset : Atom.Writable Model -> Atom.Writable String -> Preset -> Ui
+let render_preset model draft preset = ui {
   Ui.with_host
     { ...Ui.host; class_name = Some "lishp-repl-chip" }
     button {
       disabled = false
-      on_click = Ui.Event.exhaust (fun _ -> task { submit_source model preset.code })
+      on_click = Ui.Event.exhaust (fun _ -> task { submit_source model draft false preset.code })
     }
       text preset.label
 }
@@ -233,8 +236,8 @@ let render_preset model preset = ui {
 render_file_badge : VirtualFile -> Ui
 let render_file_badge file = ui { span { class_name = "lishp-repl-file" } (text file.path) }
 
-header_view : Atom.Writable Model -> Model -> Ui
-let header_view model m =
+header_view : Atom.Writable Model -> Atom.Writable String -> Model -> Ui
+let header_view model draft m =
   let title = if m.ru then "Lishp REPL в браузере" else "Live Lishp REPL"
   let badge = if m.ru then "работает на Flick" else "powered by Flick"
   let clear_label = if m.ru then "Очистить" else "Clear"
@@ -256,78 +259,74 @@ let header_view model m =
           { ...Ui.host; class_name = Some "lishp-repl-btn" }
           button {
             disabled = false
-            on_click = Ui.Event.exhaust (fun _ -> task { reset_session model })
+            on_click = Ui.Event.exhaust (fun _ -> task { reset_session model draft })
           }
             text reset_label
   }
 
 files_strip : Model -> Ui
-let files_strip m =
-  if m.show_files then
-    ui {
-      div { class_name = "lishp-repl-files" }
-        span { class_name = "lishp-repl-presets-label" }
-          text (if m.ru then "Виртуальная ФС:" else "In-memory FileSystem:")
-        Ui.fragment (List.map render_file_badge m.files)
-    }
-  else
-    Ui.fragment []
+let files_strip m = if m.show_files then ui {
+          div { class_name = "lishp-repl-files" }
+            span { class_name = "lishp-repl-presets-label" }
+              text (if m.ru then "Виртуальная ФС:" else "In-memory FileSystem:")
+            Ui.fragment (List.map render_file_badge m.files)
+        } else Ui.fragment []
 
-prompt_row : Atom.Writable Model -> Model -> Ui
-let prompt_row model m =
-  let prompt = if String.is_empty m.buffer then "lishp>" else "...>"
+prompt_row : Atom.Writable Model -> Atom.Writable String -> Model -> String -> Ui
+let prompt_row model draft m current_draft =
   let run_label = if m.ru then "Выполнить" else "Run"
   let placeholder =
     if m.ru then
       "Например: (map (fn (x) (* x x)) (range 1 6))"
     else
       "Try: (map (fn (x) (* x x)) (range 1 6))"
+  let hint =
+    if m.ru then
+      "Enter: выполнить · Shift+Enter: новая строка"
+    else
+      "Enter to run · Shift+Enter for newline"
   ui {
     div { class_name = "lishp-repl-prompt-row" }
-      span { class_name = "lishp-repl-prompt-tag" } (text prompt)
+      span { class_name = "lishp-repl-prompt-tag" } (text "lishp>")
       Ui.with_host
         {
           ...Ui.host
           class_name = Some "lishp-repl-textarea"
           aria_label = Some (if m.ru then "Выражение Lishp" else "Lishp expression")
         }
-        textarea {
-          value = m.draft
+        field_area {
+          bind = draft
           placeholder = placeholder
-          on_input =
-            Ui.Event.latest (fun ev ->
-              task {
-                let cur = Atom.current model
-                Atom.set model { ...cur; draft = ev.value }
-              })
+          on_input = None
         }
       Ui.with_host
         { ...Ui.host; class_name = Some "lishp-repl-btn lishp-repl-btn-primary" }
         button {
-          disabled = String.is_empty (String.trim m.draft)
+          disabled = String.is_empty (String.trim current_draft)
           on_click =
             Ui.Event.exhaust (fun _ ->
               task {
-                let cur = Atom.current model
-                submit_source model cur.draft
+                let raw = Atom.current draft
+                submit_source model draft true raw
               })
         }
           text run_label
+      div { class_name = "lishp-repl-hint" } (text hint)
   }
 
-view : Atom.Writable Model -> Model -> Ui
-let view model m = ui {
+view : Atom.Writable Model -> Atom.Writable String -> Model -> String -> Ui
+let view model draft m current_draft = ui {
   div { class_name = "lishp-repl" }
-    header_view model m
+    header_view model draft m
     div { class_name = "lishp-repl-presets" }
       span { class_name = "lishp-repl-presets-label" }
         text (if m.ru then "Примеры:" else "Try:")
-      Ui.fragment (List.map (render_preset model) (presets m.ru))
+      Ui.fragment (List.map (render_preset model draft) (presets m.ru))
     files_strip m
     attributes
       [("role", "log"), ("aria-live", "polite")]
       div { class_name = "lishp-repl-log" } (List.map render_entry m.entries)
-    prompt_row model m
+    prompt_row model draft m current_draft
 }
 
 report : Failure e ->{Host.Console} Unit
@@ -340,14 +339,15 @@ let mount input =
   | Some root ->
     let (env, boot_err) = boot_env input.files
     let initial : Model = {
+      id = input.id
       ru = input.ru
       show_files = input.show_files
       files = input.files
       env
-      draft = ""
-      buffer = ""
       entries = [welcome_entry input.ru boot_err]
     }
     let model = Atom.make initial
-    let app = Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()
+    let draft = Atom.make ""
+    let app =
+      Ui.render (Ui.view (fun () -> view model draft (Atom.value model) (Atom.value draft))) ()
     provide Atom.layer { ignore (Ui.Dom.mount root report app) }

@@ -135,23 +135,28 @@ pub fn named_scrutinees(
     lang: &crate::Known<'_>,
     preserve_types: bool,
 ) -> bool {
+    if !e.any_node(&mut |n| matches!(n.kind, ExprKind::Match(..))) {
+        return false;
+    }
     let mut changed = false;
-    e.each_child_mut(&mut |c| changed |= named_scrutinees(c, fresh, lang, preserve_types));
-    let (span, ty) = (e.span, e.ty.clone());
-    let taken = match &mut e.kind {
-        ExprKind::Match(scrutinee, arms) => {
-            named(scrutinee, arms, span, ty.as_ref(), fresh, lang, preserve_types)
+    e.walk_postorder_mut(&mut |node| {
+        let (span, ty) = (node.span, node.ty.clone());
+        let taken = match &mut node.kind {
+            ExprKind::Match(scrutinee, arms) => {
+                named(scrutinee, arms, span, ty.as_ref(), fresh, lang, preserve_types)
+            }
+            ExprKind::Block(stmts, result) => {
+                changed |= named_lets(stmts, result, fresh, lang, preserve_types);
+                return;
+            }
+            _ => None,
+        };
+        if let Some((parts, _, taken)) = taken {
+            *node = Expr::with_ty(ExprKind::Block(parts, Box::new(taken)), span, ty);
+            changed = true;
         }
-        ExprKind::Block(stmts, result) => {
-            return changed | named_lets(stmts, result, fresh, lang, preserve_types);
-        }
-        _ => None,
-    };
-    let Some((parts, _, taken)) = taken else {
-        return changed;
-    };
-    *e = Expr::with_ty(ExprKind::Block(parts, Box::new(taken)), span, ty);
-    true
+    });
+    changed
 }
 
 /// `let x = construction` right before `match x with …`, which the parts

@@ -91,7 +91,7 @@ impl Lower<'_> {
     /// A signal or a defect leaves the `await` before `x` is written, so `x`
     /// stays `None`.
     pub(super) fn force_local(&mut self, operand: Expr, span: Span) -> ExprKind {
-        let ExprKind::Var(x) = operand.kind else {
+        let ExprKind::Var(x) = operand.into_kind() else {
             unreachable!("the checker resolved a local force to a let lazy variable");
         };
         let kept = self.hidden("$kept");

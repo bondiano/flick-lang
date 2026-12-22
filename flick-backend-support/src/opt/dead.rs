@@ -57,7 +57,7 @@ fn dict_values(dict: &Dict, module: &str, out: &mut BTreeSet<String>) {
 }
 
 fn globals(e: &Expr, module: &str, out: &mut BTreeSet<String>) {
-    match &e.kind {
+    e.walk_preorder(&mut |node| match &node.kind {
         ExprKind::Global {
             module: m, name, ..
         } if m == module => {
@@ -70,6 +70,5 @@ fn globals(e: &Expr, module: &str, out: &mut BTreeSet<String>) {
             }
         }
         _ => {}
-    }
-    e.each_child(&mut |c| globals(c, module, out));
+    });
 }

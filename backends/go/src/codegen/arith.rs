@@ -452,33 +452,11 @@ impl<'a> Gen<'a> {
         {
             return typed;
         }
-        if op == BinOp::ListConcat
-            && let Some(typed) = self.list_concat_typed(lhs, rhs)
-        {
-            return typed;
+        if op == BinOp::ListConcat {
+            return self.list_concat_binary(lhs, rhs);
         }
-        if op == BinOp::Concat
-            && self.predict_go_type(lhs, &[]) == Some(GoType::Scalar(Native::String))
-            && self.predict_go_type(rhs, &[]) == Some(GoType::Scalar(Native::String))
-        {
-            if let Some(int_arg) = self.show_int_arg(rhs) {
-                let vals = self.ordered_into(
-                    &[lhs, int_arg],
-                    &[
-                        Some(GoType::Scalar(Native::String)),
-                        Some(GoType::Scalar(Native::Int)),
-                    ],
-                );
-                return Typed {
-                    code: call(a, "flickrt.ConcatStringInt", [vals[0].doc, vals[1].doc]).into(),
-                    ty: Some(GoType::Scalar(Native::String)),
-                };
-            }
-            let operands = self.operands(lhs, rhs, Native::String);
-            return Typed {
-                code: call(a, "flickrt.ConcatString", operands).into(),
-                ty: Some(GoType::Scalar(Native::String)),
-            };
+        if op == BinOp::Concat {
+            return self.concat_binary(lhs, rhs);
         }
         let go = self.ordered(&[lhs, rhs]);
         let operands = [go[0].doc, go[1].doc];
@@ -491,9 +469,9 @@ impl<'a> Gen<'a> {
             BinOp::Le => (call(a, "flickrt.Le", operands), true),
             BinOp::Gt => (call(a, "flickrt.Gt", operands), true),
             BinOp::Ge => (call(a, "flickrt.Ge", operands), true),
-            BinOp::Concat => (call(a, "flickrt.Concat", operands), false),
-            BinOp::ListConcat => (call(a, "flickrt.ListConcat", operands), false),
-            BinOp::Arith(..) | BinOp::And | BinOp::Or => unreachable!("handled above"),
+            BinOp::Arith(..) | BinOp::And | BinOp::Or | BinOp::Concat | BinOp::ListConcat => {
+                unreachable!("handled above")
+            }
         };
         Typed {
             code: doc.into(),

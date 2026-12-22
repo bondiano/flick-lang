@@ -169,22 +169,22 @@ fn is_single_fiber_rt_export(name: &str) -> bool {
 }
 
 fn expr_may_spawn_goroutine(e: &Expr) -> bool {
-    let mut spawns = false;
-    if let ExprKind::Perform { effect, op, .. } = &e.kind {
-        let host_safe = match effect.as_str() {
-            "Host.Console" => matches!(op.as_str(), "stdout_line" | "stderr_line" | "stdout_write"),
-            "Host.Arguments" | "Host.Environment" | "Host.Random" => true,
-            "Host.Clock" => matches!(op.as_str(), "now" | "monotonic_nanos"),
-            other => !other.starts_with("Host."),
-        };
-        if !host_safe {
-            return true;
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if let ExprKind::Perform { effect, op, .. } = &cur.kind {
+            let host_safe = match effect.as_str() {
+                "Host.Console" => {
+                    matches!(op.as_str(), "stdout_line" | "stderr_line" | "stdout_write")
+                }
+                "Host.Arguments" | "Host.Environment" | "Host.Random" => true,
+                "Host.Clock" => matches!(op.as_str(), "now" | "monotonic_nanos"),
+                other => !other.starts_with("Host."),
+            };
+            if !host_safe {
+                return true;
+            }
         }
+        cur.each_child(&mut |c| stack.push(c));
     }
-    e.each_child(&mut |c| {
-        if !spawns && expr_may_spawn_goroutine(c) {
-            spawns = true;
-        }
-    });
-    spawns
+    false
 }

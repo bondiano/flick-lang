@@ -107,9 +107,7 @@ impl<'c> Checker<'c> {
                 Some(self.retain_storage(expected, [&actual]))
             }
             K::BinExpr if !super::pipes::composes(node) && !node.has_token(K::OrElse) => {
-                let actual = self.infer(node);
-                self.expect_storage_value(&actual, expected, self.span(node));
-                Some(actual)
+                Some(self.check_inferred(node, expected))
             }
             K::Literal | K::NameExpr | K::UnitExpr => {
                 let actual = self.infer(node);
@@ -242,12 +240,20 @@ impl<'c> Checker<'c> {
             }
             (K::TaskExpr, _) => Some(self.check_task(node, target, expected)),
             (K::LazyExpr, _) => Some(self.check_lazy(node, target, expected)),
-            _ => {
-                let actual = self.infer(node);
-                self.expect_storage_value(&actual, expected, self.span(node));
-                Some(actual)
-            }
+            _ => Some(self.check_inferred(node, expected)),
         }
+    }
+
+    fn check_inferred(&mut self, node: &Node, expected: &Type) -> Type {
+        let fresh = self.store.next_meta_id();
+        let since = self.diagnostics.len();
+        let actual = self.infer(node);
+        if !self.expect_storage_value(&actual, expected, self.span(node))
+            && matches!(node.kind, K::AppExpr | K::BinExpr)
+        {
+            self.explain_callback_return(node, &actual, expected, fresh, since);
+        }
+        actual
     }
 
     /// [`Self::check_value`] against a `forall`: the body against its skolems.

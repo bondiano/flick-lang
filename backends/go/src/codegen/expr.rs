@@ -115,7 +115,9 @@ impl<'a> Gen<'a> {
     /// - `Want::Exact(gt)` guarantees the returned code has Go type `gt`.
     pub(super) fn eval(&mut self, e: &Expr, want: Want<'_>) -> Typed<'a> {
         let prev_span = self.conv.span.replace(e.span);
+        self.expr_depth = self.expr_depth.saturating_add(1);
         let out = self.eval_inner(e, want);
+        self.expr_depth = self.expr_depth.saturating_sub(1);
         self.conv.span = prev_span;
         out
     }

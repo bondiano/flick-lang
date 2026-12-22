@@ -124,15 +124,17 @@ impl Builder<'_> {
                 module_index: self.module_index,
                 item_index: index,
             };
-            let unsupported = |reason| ManifestError::Unsupported {
+            let unsupported = |name: Option<&str>, reason| ManifestError::Unsupported {
                 module: self.module.name.clone(),
                 item: index,
+                name: name.map(str::to_owned),
                 reason,
             };
             match &item.kind {
-                ItemKind::Value { .. } => {
-                    let entry = (self.sidecar.bodies.by_item(item_ref))
-                        .ok_or_else(|| unsupported("a value without a canonical body"))?;
+                ItemKind::Value { name, .. } => {
+                    let entry = (self.sidecar.bodies.by_item(item_ref)).ok_or_else(|| {
+                        unsupported(Some(name), "a value without a canonical body")
+                    })?;
                     let body = canonical_body(item, &origins)
                         .filter(|body| body.hash() == entry.body_hash)
                         .ok_or(ManifestError::InvalidStructure(
@@ -145,12 +147,17 @@ impl Builder<'_> {
                         .initialization
                         .push(InitStep::Value(entry.def_id.clone()));
                 }
-                ItemKind::Instance { .. } => {
+                ItemKind::Instance { info, .. } => {
                     let entry = (self.sidecar.evidence.instances.iter())
                         .find(|entry| entry.item_ref == item_ref)
-                        .ok_or_else(|| unsupported("an instance without an implementation"))?;
+                        .ok_or_else(|| {
+                            unsupported(Some(&info.name), "an instance without an implementation")
+                        })?;
                     let InstanceEvidenceKind::Declared { instance_id, .. } = &entry.kind else {
-                        return Err(unsupported("an instance with dictionary evidence"));
+                        return Err(unsupported(
+                            Some(&info.name),
+                            "an instance with dictionary evidence",
+                        ));
                     };
                     self.payload(entry.instance_hash, &entry.instance_bytes)?;
                     (items.implementations).insert(instance_id.clone(), entry.instance_hash);
@@ -159,9 +166,11 @@ impl Builder<'_> {
                         .push(InitStep::Instance(instance_id.clone()));
                 }
                 ItemKind::Destructure { .. } => {
-                    return Err(unsupported("a destructuring definition"));
+                    return Err(unsupported(None, "a destructuring definition"));
                 }
-                ItemKind::Foreign(_) => return Err(unsupported("a foreign definition")),
+                ItemKind::Foreign(foreign) => {
+                    return Err(unsupported(Some(&foreign.name), "a foreign definition"));
+                }
                 ItemKind::Constructor(_) | ItemKind::Service { .. } => {}
             }
         }

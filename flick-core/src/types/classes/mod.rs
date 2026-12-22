@@ -31,6 +31,7 @@ mod via;
 
 pub use coerce::{CoercedMethod, DictCoercion};
 pub use flick_ir::Dict;
+pub(super) use matching::match_type_for_vars;
 pub use matching::{Match, match_type};
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::Cell;

@@ -217,11 +217,15 @@ impl Lower<'_> {
             let mut params = params;
             if flatten_clause
                 && self.can_flatten_lambda(key, &params, &body)
-                && let ExprKind::Lambda {
+                && matches!(body.kind, ExprKind::Lambda { .. })
+            {
+                let ExprKind::Lambda {
                     params: inner_params,
                     body: inner_body,
-                } = body.kind
-            {
+                } = body.into_kind()
+                else {
+                    unreachable!()
+                };
                 params.extend(inner_params);
                 body = *inner_body;
             }

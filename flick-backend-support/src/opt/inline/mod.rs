@@ -68,14 +68,16 @@ pub(super) fn simple(p: &Pat) -> bool {
 
 /// Whether `e` has an `o?` of its own function, outside nested ones.
 pub(super) fn exits(e: &Expr) -> bool {
-    if matches!(e.kind, ExprKind::Unwrap(_)) {
-        return true;
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if matches!(cur.kind, ExprKind::Unwrap(_)) {
+            return true;
+        }
+        if !matches!(cur.kind, ExprKind::Lambda { .. }) {
+            cur.each_child(&mut |c| stack.push(c));
+        }
     }
-    let mut found = false;
-    if !matches!(e.kind, ExprKind::Lambda { .. }) {
-        e.each_child(&mut |c| found |= exits(c));
-    }
-    found
+    false
 }
 
 /// Compact single-pass purity summary of a candidate callee body.
@@ -122,15 +124,14 @@ impl PuritySummary {
 /// early as soon as a hard context barrier (`Storage`, effects, loops, owners,
 /// handlers, early returns) is found.
 pub(super) fn analyze_purity(e: &Expr) -> PuritySummary {
-    fn visit(e: &Expr, out: &mut PuritySummary) {
-        if out.has_context_barrier() {
-            return;
-        }
-        if !context_free_node(e) {
+    let mut out = PuritySummary::default();
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if !context_free_node(cur) {
             out.set(PuritySummary::CONTEXT_BARRIER);
-            return;
+            return out;
         }
-        match &e.kind {
+        match &cur.kind {
             ExprKind::Dicts(..) | ExprKind::Method { .. } => {
                 out.set(PuritySummary::DICT_OR_METHOD);
             }
@@ -144,10 +145,8 @@ pub(super) fn analyze_purity(e: &Expr) -> PuritySummary {
             }
             _ => {}
         }
-        e.each_child(&mut |c| visit(c, out));
+        cur.each_child(&mut |c| stack.push(c));
     }
-    let mut out = PuritySummary::default();
-    visit(e, &mut out);
     out
 }
 
@@ -181,40 +180,50 @@ fn context_free_node(e: &Expr) -> bool {
 }
 
 pub(super) fn calls(e: &Expr, module: &str, name: &str) -> bool {
-    if matches!(&e.kind, ExprKind::Global { module: m, name: n, .. } if m == module && n == name) {
-        return true;
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if matches!(&cur.kind, ExprKind::Global { module: m, name: n, .. } if m == module && n == name)
+        {
+            return true;
+        }
+        cur.each_child(&mut |c| stack.push(c));
     }
-    let mut found = false;
-    e.each_child(&mut |c| found |= calls(c, module, name));
-    found
+    false
 }
 
 /// Whether `e` reads a mutable `Var` or touches a `Storage` operation.
 pub(super) fn reads_mutable_var(e: &Expr) -> bool {
-    let mut found = matches!(e.kind, ExprKind::Var(_) | ExprKind::Storage(_));
-    if !found {
-        e.each_child(&mut |c| found |= reads_mutable_var(c));
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        if matches!(cur.kind, ExprKind::Var(_) | ExprKind::Storage(_)) {
+            return true;
+        }
+        cur.each_child(&mut |c| stack.push(c));
     }
-    found
+    false
 }
 
 /// Whether `name` appears inside a deferred construct (lambda, loop, generator,
 /// handler, or task) inside `e`.
 pub(super) fn used_in_deferred(e: &Expr, name: &str) -> bool {
-    match &e.kind {
-        ExprKind::Lambda { .. }
-        | ExprKind::Loop { .. }
-        | ExprKind::ControlLoop { .. }
-        | ExprKind::Generate { .. }
-        | ExprKind::Each { .. }
-        | ExprKind::Handle(_)
-        | ExprKind::Task(_) => e.uses(name) > 0,
-        _ => {
-            let mut inside = false;
-            e.each_child(&mut |c| inside |= used_in_deferred(c, name));
-            inside
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        match &cur.kind {
+            ExprKind::Lambda { .. }
+            | ExprKind::Loop { .. }
+            | ExprKind::ControlLoop { .. }
+            | ExprKind::Generate { .. }
+            | ExprKind::Each { .. }
+            | ExprKind::Handle(_)
+            | ExprKind::Task(_) => {
+                if cur.uses(name) > 0 {
+                    return true;
+                }
+            }
+            _ => cur.each_child(&mut |c| stack.push(c)),
         }
     }
+    false
 }
 
 /// Instantiates type parameters and alpha-renames all binders of `(params, body)`
@@ -245,7 +254,7 @@ pub(super) fn prepare_lambda(
         subst_types(&mut lambda, &subst);
     }
     rename(&mut lambda, &suffix);
-    let ExprKind::Lambda { params, body } = lambda.kind else {
+    let ExprKind::Lambda { params, body } = lambda.into_kind() else {
         unreachable!("a lambda stays one when renamed")
     };
     (params, body)

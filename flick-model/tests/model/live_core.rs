@@ -42,6 +42,21 @@ fn rounds() -> u32 {
         .unwrap_or(300)
 }
 
+/// The callback writes an outer cell inside a scope. Its written `^{s}`
+/// admits owner-local storage as well as the region (B′).
+#[test]
+fn generated_region_callback_can_capture_a_cell() {
+    let p = generate::program(&[3, 0, 0, 0, 0, 0, 0, 0, 1, 6, 3, 3, 0, 0, 0, 9, 10, 1, 0, 11]);
+    let source = generate::source(&p);
+    assert!(
+        source.contains("^{s") && source.contains("Ref.set cell"),
+        "{source}"
+    );
+    let errors = core(&p);
+    assert!(errors.is_empty(), "{errors:?}\n{source}");
+    verdict(&p).expect("a region-qualified callback can write an owner-local cell");
+}
+
 /// Every leak of the generator reaches a use after close, so flick-core
 /// rejects each, as the model does.
 #[test]
