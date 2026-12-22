@@ -73,7 +73,7 @@ fn section_directory_checks_tags_and_ranges_before_reading_requirements() {
 #[test]
 fn image_requires_the_exact_services_reachable_from_its_entry() {
     let mut bytes = image_with_listener("make_adder").encode().expect("encode");
-    assert_eq!(read_u32(&bytes, 4), 2);
+    assert_eq!(read_u32(&bytes, 4), 3);
     VmImage::decode(&bytes).expect("verified image");
     let last = requirements_at(&bytes);
     let at = read_offset(&bytes, last + 4);

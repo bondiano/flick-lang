@@ -98,8 +98,8 @@ fn vm_options() -> Vec<OptionDescriptor> {
             false,
             Some("all"),
             &["all", "pure", "untrusted"],
-            &[Verb::Build, Verb::Run],
-            "Base host capability preset of `run` and of `--exe` (`all`, `pure`, or `untrusted`).",
+            &[Verb::Build, Verb::Run, Verb::Test],
+            "Base host capability preset of `run`, `test` and of `--exe` (`all`, `pure`, or `untrusted`).",
         ),
         opt(
             "allow-capability",
@@ -107,8 +107,8 @@ fn vm_options() -> Vec<OptionDescriptor> {
             true,
             None,
             CAPABILITY_CHOICES,
-            &[Verb::Build, Verb::Run],
-            "Grant an additional host capability in `run` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`).",
+            &[Verb::Build, Verb::Run, Verb::Test],
+            "Grant an additional host capability in `run`, `test` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`).",
         ),
         opt(
             "deny-capability",
@@ -116,8 +116,8 @@ fn vm_options() -> Vec<OptionDescriptor> {
             true,
             None,
             CAPABILITY_CHOICES,
-            &[Verb::Build, Verb::Run],
-            "Revoke a host capability in `run` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`).",
+            &[Verb::Build, Verb::Run, Verb::Test],
+            "Revoke a host capability in `run`, `test` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`).",
         ),
         opt(
             "store",

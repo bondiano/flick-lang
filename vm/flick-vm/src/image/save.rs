@@ -164,6 +164,7 @@ fn save_session_modules_inner(
             globals,
             heap,
             repl_meta: None,
+            plugins: Vec::new(),
         },
         lost_globals,
     ))
@@ -282,6 +283,7 @@ pub fn build_static_image(
         globals,
         heap: HeapSnapshot::default(),
         repl_meta: None,
+        plugins: Vec::new(),
     })
 }
 

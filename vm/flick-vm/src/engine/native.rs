@@ -301,19 +301,11 @@ pub fn discover_prepared_tests(
     heap: &mut Heap,
     image: &Prepared,
     fuel_per_test: u64,
-    skip_groups: &[&str],
-    default_timeout_ms: Option<f64>,
+    options: TestRunOptions<'_>,
     host_mode: HostMode,
 ) -> Result<Vec<DiscoveredTest>, Error> {
     crate::ensure_host_installed();
-    engine_native::discover_prepared_tests(
-        heap,
-        image,
-        fuel_per_test,
-        skip_groups,
-        default_timeout_ms,
-        host_mode,
-    )
+    engine_native::discover_prepared_tests(heap, image, fuel_per_test, options, host_mode)
 }
 
 pub fn execute_prepared_tests_with_options(

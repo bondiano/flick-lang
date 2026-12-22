@@ -74,6 +74,7 @@ flick-vm-engine = { path = "../engine" }
 flick-vm-reference = { path = "../reference" }
 flick-vm-stdlib = { path = "../stdlib" }
 serde = { version = "1.0.229", features = ["derive"] }
+serde_bytes = "0.11"
 serde_json = { workspace = true }
 sha2 = "0.10.9"
 

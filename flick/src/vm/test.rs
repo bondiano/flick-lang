@@ -1,9 +1,11 @@
 //! In-process `flick test --target vm` execution on `flick_vm::{reference, engine, engine::native}`.
 //! [`setup`] and [`run_compiled`] are the runner the REPL's `:test` shares.
 
+use std::fmt::Display;
 use std::io::{self, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::slice;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use flick_backend::Verb;
@@ -13,12 +15,15 @@ use flick_core::project::{self, Compilation, Project, TargetOverride};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_vm::engine::{self, native};
 use flick_vm::ffi::link_program;
+use flick_vm::image::ImagePlugin;
 use flick_vm::reference::{
     DiscoveredTest, Heap, HostMode, OnlyMode, TestRunOptions, TestRunOutcome,
     discover_tests_program_with_host, execute_tests_program_with_options, format_forbid_only,
 };
-use flick_vm::sandbox::CapabilitySet;
+use flick_vm::runtime::Service;
+use flick_vm::sandbox::{CapabilitySet, check_program_capabilities};
 
+use super::extensions::{self, SuiteSandbox};
 use super::test_report::{ReportItem, push_suite_results, render_report, use_color};
 use super::{Execution, VmTier, lower, resolve_execution, target_override};
 use crate::args::{GlobalArguments, Reporter, TestArguments};
@@ -33,6 +38,9 @@ use crate::{builtins, package_cache, report};
 /// runtime, the compiler's target and the test files asked for.
 pub(crate) struct TestSetup {
     execution: Execution,
+    capabilities: CapabilitySet,
+    /// The VM plugins of the project's packages.
+    plugins: Vec<ImagePlugin>,
     target: TargetOverride,
     wanted: Vec<PathBuf>,
     release: bool,
@@ -87,6 +95,13 @@ pub(crate) fn setup(
         &options.backend_options,
         Some(project),
     )?;
+    let capabilities =
+        extensions::capabilities(Verb::Test, &options.backend_options, Some(project))?;
+    let plugins = if execution.runtime.has(Service::VmPlugins) {
+        extensions::shipped(Some(project)).map_err(|diagnostic| vec![diagnostic])?
+    } else {
+        Vec::new()
+    };
     let target_overridden = options::resolve_target(options.target.as_deref(), Some(project))
         .is_ok_and(|(_, overridden)| overridden);
     let target = target_override(
@@ -97,6 +112,8 @@ pub(crate) fn setup(
     );
     Ok(TestSetup {
         execution,
+        capabilities,
+        plugins,
         target,
         wanted,
         release: build::release(options.profile, Some(&project.config.build)),
@@ -245,12 +262,26 @@ pub(crate) fn run_compiled(
         &compilation.modules,
     )
     .map_err(|diagnostic| TestError::Diagnostics(vec![diagnostic]))?;
+    if let Err(err) = link_program(&lowered.program, setup.capabilities) {
+        let diagnostic = super::run_attach::ffi_link_diagnostic(&err, sources);
+        return Err(TestError::Diagnostics(vec![diagnostic]));
+    }
+    let interfaces = || extensions::declarations(&compilation.modules);
+    let linked = extensions::link(
+        &setup.plugins,
+        interfaces,
+        &lowered.program,
+        setup.capabilities,
+    )
+    .map_err(|diagnostic| TestError::Diagnostics(vec![diagnostic]))?;
+    let sandbox = linked.map(|plugins| SuiteSandbox::new(plugins, setup.capabilities));
     execute_suites(
         setup.execution.tier,
         &lowered,
         &entries,
         seed,
         options,
+        sandbox.as_ref(),
         color,
         sources,
     )
@@ -277,6 +308,10 @@ fn prepare_error(err: &engine::PrepareError, sources: &SourceMap) -> TestError {
     TestError::Diagnostics(vec![diagnostic])
 }
 
+fn runner_error(entry: &MemoryName, err: &dyn Display) -> TestError {
+    TestError::Runner(format!("vm test runner error in `{}`: {err}", entry.module))
+}
+
 enum PreparedSuite {
     Reference,
     Engine(Box<engine::Prepared>),
@@ -293,24 +328,38 @@ fn discover_suites<'a>(
     tier: VmTier,
     lowered: &lower::LoweredProgram,
     entries: &'a [MemoryName],
-    options: &TestArguments,
+    options: TestRunOptions<'_>,
+    sandbox: Option<&SuiteSandbox>,
     sources: &SourceMap,
 ) -> Result<Vec<DiscoveredSuite<'a>>, TestError> {
+    let program = &lowered.program;
+    let plugins = sandbox.map(|sandbox| &sandbox.plugins);
     let mut discovered = Vec::with_capacity(entries.len());
     for entry in entries {
+        if let Some(sandbox) = sandbox {
+            let capabilities = sandbox.config.capabilities;
+            check_program_capabilities(program, Some(slice::from_ref(entry)), capabilities)
+                .map_err(|err| runner_error(entry, &err))?;
+        }
         let prepared = match tier {
             VmTier::Reference => PreparedSuite::Reference,
             VmTier::Engine => {
-                let image = match lowered.root.as_ref() {
-                    Some(root) => engine::prepare_rooted(&lowered.program, entry, root),
-                    None => engine::prepare(&lowered.program, entry),
+                let image = match (plugins, lowered.root.as_ref()) {
+                    (Some(plugins), root) => {
+                        engine::prepare_with_plugins(program, entry, root, plugins)
+                    }
+                    (None, Some(root)) => engine::prepare_rooted(program, entry, root),
+                    (None, None) => engine::prepare(program, entry),
                 };
                 PreparedSuite::Engine(Box::new(image.map_err(|err| prepare_error(&err, sources))?))
             }
             VmTier::EngineNative => {
-                let image = match lowered.root.as_ref() {
-                    Some(root) => native::prepare_rooted(&lowered.program, entry, root),
-                    None => native::prepare(&lowered.program, entry),
+                let image = match (plugins, lowered.root.as_ref()) {
+                    (Some(plugins), root) => {
+                        native::prepare_with_plugins(program, entry, root, plugins)
+                    }
+                    (None, Some(root)) => native::prepare_rooted(program, entry, root),
+                    (None, None) => native::prepare(program, entry),
                 };
                 PreparedSuite::EngineNative(image.map_err(|err| prepare_error(&err, sources))?)
             }
@@ -323,24 +372,21 @@ fn discover_suites<'a>(
                 entry,
                 lowered.root.as_ref(),
                 u64::MAX,
-                &[],
-                options.timeout,
+                options,
                 HostMode::LiveOs,
             ),
             PreparedSuite::Engine(image) => engine::discover_prepared_tests(
                 &mut heap,
                 image,
                 u64::MAX,
-                &[],
-                options.timeout,
+                options,
                 HostMode::LiveOs,
             ),
             PreparedSuite::EngineNative(image) => native::discover_prepared_tests(
                 &mut heap,
                 image,
                 u64::MAX,
-                &[],
-                options.timeout,
+                options,
                 HostMode::LiveOs,
             ),
         };
@@ -348,10 +394,7 @@ fn discover_suites<'a>(
             Ok(cases) => cases,
             Err(err) => {
                 let _ = heap.finish();
-                return Err(TestError::Runner(format!(
-                    "vm test runner error in `{}`: {err}",
-                    entry.module
-                )));
+                return Err(runner_error(entry, &err));
             }
         };
         if let Err(leak) = heap.finish() {
@@ -369,20 +412,23 @@ fn discover_suites<'a>(
     Ok(discovered)
 }
 
+#[expect(clippy::too_many_arguments, reason = "test-suite execution inputs")]
 fn execute_suites(
     tier: VmTier,
     lowered: &lower::LoweredProgram,
     entries: &[MemoryName],
     seed: u32,
     options: &TestArguments,
+    sandbox: Option<&SuiteSandbox>,
     color: bool,
     sources: &SourceMap,
 ) -> Result<TestReport, TestError> {
-    if let Err(err) = link_program(&lowered.program, CapabilitySet::all()) {
-        let diagnostic = super::run_attach::ffi_link_diagnostic(&err, sources);
-        return Err(TestError::Diagnostics(vec![diagnostic]));
-    }
-    let discovered = discover_suites(tier, lowered, entries, options, sources)?;
+    let run_options = TestRunOptions {
+        default_timeout_ms: options.timeout,
+        sandbox: sandbox.map(SuiteSandbox::as_test),
+        ..TestRunOptions::default()
+    };
+    let discovered = discover_suites(tier, lowered, entries, run_options, sandbox, sources)?;
     if options.forbid_only {
         let marked: Vec<String> = discovered
             .iter()
@@ -422,14 +468,13 @@ fn execute_suites(
     #[allow(clippy::cast_possible_wrap)]
     let seed_i32 = seed as i32;
     let run_options = TestRunOptions {
-        skip_groups: &[],
         filter: options.filter.as_deref(),
         only_mode: if only_marked {
             OnlyMode::ForceOnly
         } else {
             OnlyMode::Auto
         },
-        default_timeout_ms: options.timeout,
+        ..run_options
     };
     let mut ran = Vec::new();
     let mut skipped = Vec::new();
@@ -514,10 +559,7 @@ fn run_discovered_suite(
         }
         Err(err) => {
             let _ = heap.finish();
-            return Err(TestError::Runner(format!(
-                "vm test runner error in `{}`: {err}",
-                suite.entry.module
-            )));
+            return Err(runner_error(suite.entry, &err));
         }
     };
     if let Err(leak) = heap.finish() {

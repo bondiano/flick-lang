@@ -2,6 +2,8 @@
 //! each is checked against its pin and linked to the program before the
 //! program starts, and the run calls one instance of each.
 
+use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::fs;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -9,21 +11,23 @@ use std::sync::Arc;
 use flick_backend::Verb;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::Interface;
-use flick_core::ir::memory::Name as MemoryName;
+use flick_core::ir::memory::{Name as MemoryName, Program};
 use flick_core::project::{self, Compiled, Project};
 use flick_core::source::SourceMap;
 use flick_vm::engine::{self, native};
-use flick_vm::plugins::{ComponentPin, Linked, PluginError, Plugins, WasmtimePlugin};
-use flick_vm::reference::{self, Heap, HostMode};
+use flick_vm::image::ImagePlugin;
+use flick_vm::plugins::{
+    ComponentPin, Linked, PluginError, PluginInvoker, Plugins, WasmtimePlugin,
+};
+use flick_vm::reference::{self, Heap, HostMode, TestSandbox};
 use flick_vm::sandbox::{CapabilitySet, SandboxConfig};
 
 use super::descriptor::parse_sandbox_config;
-use super::lower::LoweredProgram;
 use super::run::prepare_failure;
 use super::run_image::StdioConsoleSink;
 use super::signals::{finish_signalled, interruptible};
 use super::{VmTier, descriptor};
-use crate::args::{GlobalArguments, RunArguments};
+use crate::args::GlobalArguments;
 use crate::backends::options;
 use crate::sources::FsHost;
 
@@ -32,74 +36,98 @@ const PIN: &str = "vm-plugin.json";
 const COMPONENT: &str = "component.wasm";
 
 /// The capabilities `capabilities`, `allow-capability` and
-/// `deny-capability` grant the run: every one by default.
+/// `deny-capability` grant a run or a test run: every one by default.
 pub(super) fn capabilities(
-    options: &RunArguments,
+    verb: Verb,
+    given: &BTreeMap<String, Vec<String>>,
     project: Option<&Project>,
 ) -> Result<CapabilitySet, Vec<Diagnostic>> {
-    let resolved = options::resolve(&descriptor(), Verb::Run, project, &options.backend_options)?;
+    let resolved = options::resolve(&descriptor(), verb, project, given)?;
     parse_sandbox_config(&resolved).map(|sandbox| sandbox.capabilities)
 }
 
-/// Refuses capability options for a `.fvm` image, which runs outside the
-/// sandbox; shortcut: until an image run takes a sandbox and VM plugins.
-pub(super) fn image_capabilities(
-    options: &RunArguments,
-    project: Option<&Project>,
-) -> Result<(), Vec<Diagnostic>> {
-    if capabilities(options, project)? == CapabilitySet::all() {
-        return Ok(());
-    }
-    let message = "capability options of `flick run` do not apply to a `.fvm` image yet";
-    Err(vec![Diagnostic::new(codes::P012, Severity::Error, message)])
-}
-
-/// Loads the VM plugin of each package of `project` that ships one under
-/// `capabilities` and links them to `lowered`, whose modules are
-/// `modules`; `None` when no package ships one and the run grants every
-/// capability, a run the usual path takes.
-pub(super) fn link(
-    project: Option<&Project>,
-    modules: &[Compiled],
-    lowered: &LoweredProgram,
-    capabilities: CapabilitySet,
-) -> Result<Option<Linked>, Diagnostic> {
-    let shipped = project.map_or_else(Vec::new, |project| {
+/// The VM plugin of each package of `project` that ships one, unchecked.
+pub(crate) fn shipped(project: Option<&Project>) -> Result<Vec<ImagePlugin>, Diagnostic> {
+    let packages = project.map_or_else(Vec::new, |project| {
         project::vm_plugins(&FsHost::new(), &mut SourceMap::default(), project)
     });
+    (packages.into_iter())
+        .map(|(package, dir)| {
+            let read = |file: &str| {
+                let path = dir.join(file);
+                fs::read(&path).map_err(|e| {
+                    let reason = format!("cannot read `{}`: {e}", path.display());
+                    failed(Some(&package), reason)
+                })
+            };
+            let pin = String::from_utf8(read(PIN)?).map_err(|e| no_pin(&package, &e))?;
+            let component = read(COMPONENT)?;
+            Ok(ImagePlugin {
+                package,
+                pin,
+                component,
+            })
+        })
+        .collect()
+}
+
+/// Refuses a program one of whose packages ships a plugin on `route`,
+/// which links none.
+pub(crate) fn refuse(shipped: &[ImagePlugin], route: &str) -> Result<(), Diagnostic> {
+    match shipped.first() {
+        Some(plugin) => {
+            let message = plugin.unsupported(route);
+            Err(Diagnostic::new(codes::P012, Severity::Error, message))
+        }
+        None => Ok(()),
+    }
+}
+
+/// The interfaces of `modules` with their private bindings.
+pub(super) fn declarations(modules: &[Compiled]) -> Vec<Interface> {
+    modules.iter().map(|m| (*m.declarations).clone()).collect()
+}
+
+/// Loads the `shipped` plugins under `capabilities`, each checked against
+/// its pin, and links them to `program`, whose modules have `interfaces`;
+/// `None` when there is none and the run grants every capability, a run the
+/// usual path takes.
+pub(super) fn link(
+    shipped: &[ImagePlugin],
+    interfaces: impl FnOnce() -> Vec<Interface>,
+    program: &Program,
+    capabilities: CapabilitySet,
+) -> Result<Option<Linked>, Diagnostic> {
     let mut plugins = Plugins::new();
     // the package that ships each plugin, by the plugin's id
     let mut packages = Vec::new();
-    for (package, dir) in shipped {
-        let refuse = |reason: String| failed(Some(&package), reason);
-        let read = |file: &str| {
-            let path = dir.join(file);
-            fs::read(&path).map_err(|e| refuse(format!("cannot read `{}`: {e}", path.display())))
-        };
-        let pin = String::from_utf8(read(PIN)?)
-            .map_err(|e| e.to_string())
-            .and_then(|text| ComponentPin::from_json(&text))
-            .map_err(|e| refuse(format!("`{PIN}` is no VM plugin pin: {e}")))?;
-        let host =
-            WasmtimePlugin::load(&pin, &read(COMPONENT)?).map_err(|e| refuse(e.to_string()))?;
-        let descriptor =
-            (plugins.load(Arc::new(host), capabilities)).map_err(|e| refuse(e.to_string()))?;
+    for plugin in shipped {
+        let package = plugin.package.as_str();
+        let refuse = |e: PluginError| failed(Some(package), e.to_string());
+        let pin = ComponentPin::from_json(&plugin.pin).map_err(|e| no_pin(package, &e))?;
+        let host = WasmtimePlugin::load(&pin, &plugin.component).map_err(refuse)?;
+        let descriptor = plugins.load(Arc::new(host), capabilities).map_err(refuse)?;
         packages.push((descriptor.id.clone(), package));
     }
     // with no plugin loaded, a plugin binding fails before any type is read
-    let interfaces: Vec<Interface> = if packages.is_empty() {
+    let interfaces = if packages.is_empty() {
         Vec::new()
     } else {
-        modules.iter().map(|m| (*m.declarations).clone()).collect()
+        interfaces()
     };
     // a binding of a plugin no package ships fails here, before the run
-    let linked = plugins.link(&lowered.program, &interfaces).map_err(|e| {
+    let linked = plugins.link(program, &interfaces).map_err(|e| {
         let package = (packages.iter())
             .find(|(id, _)| plugin_of(&e) == Some(id.as_str()))
-            .map(|(_, package)| package.as_str());
+            .map(|(_, package)| *package);
         failed(package, e.to_string())
     })?;
     Ok((!packages.is_empty() || capabilities != CapabilitySet::all()).then_some(linked))
+}
+
+fn no_pin(package: &str, error: &dyn Display) -> Diagnostic {
+    let reason = format!("`{PIN}` is no VM plugin pin: {error}");
+    failed(Some(package), reason)
 }
 
 fn plugin_of(error: &PluginError) -> Option<&str> {
@@ -117,12 +145,38 @@ fn failed(package: Option<&str>, reason: String) -> Diagnostic {
     Diagnostic::new(codes::P035, Severity::Error, message)
 }
 
-/// Runs `entry` of `lowered` on `tier` with `plugins` in a sandbox of
+/// What every suite of a sandboxed test run shares: one instance of each
+/// plugin.
+pub(super) struct SuiteSandbox {
+    pub(super) plugins: Linked,
+    pub(super) config: SandboxConfig,
+    invoker: Arc<dyn PluginInvoker>,
+}
+
+impl SuiteSandbox {
+    pub(super) fn new(plugins: Linked, capabilities: CapabilitySet) -> Self {
+        Self {
+            invoker: plugins.as_invoker(),
+            config: SandboxConfig::unrestricted().with_capabilities(capabilities),
+            plugins,
+        }
+    }
+
+    pub(super) const fn as_test(&self) -> TestSandbox<'_> {
+        TestSandbox {
+            config: &self.config,
+            plugins: &self.invoker,
+        }
+    }
+}
+
+/// Runs `entry` of `program` on `tier` with `plugins` in a sandbox of
 /// `capabilities` and no limit.
 #[expect(clippy::too_many_arguments, reason = "sandboxed VM run inputs")]
 pub(super) fn run(
     tier: VmTier,
-    lowered: &LoweredProgram,
+    program: &Program,
+    root: Option<&MemoryName>,
     entry: &MemoryName,
     plugins: &Linked,
     capabilities: CapabilitySet,
@@ -133,7 +187,7 @@ pub(super) fn run(
     let mut heap = Heap::new();
     let mut sink = StdioConsoleSink;
     let sandbox = SandboxConfig::unrestricted().with_capabilities(capabilities);
-    let (program, root, mode) = (&lowered.program, lowered.root.as_ref(), HostMode::LiveOs);
+    let mode = HostMode::LiveOs;
     let (result, signal) = interruptible(|| match tier {
         VmTier::Reference => Ok(reference::execute_main_with_plugins(
             &mut heap,

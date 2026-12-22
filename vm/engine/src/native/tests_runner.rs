@@ -19,18 +19,10 @@ pub fn discover_prepared_tests(
     heap: &mut Heap,
     image: &Prepared,
     fuel_per_test: u64,
-    skip_groups: &[&str],
-    default_timeout_ms: Option<f64>,
+    options: TestRunOptions<'_>,
     host_mode: HostMode,
 ) -> Result<Vec<DiscoveredTest>, Error> {
-    engine::discover_prepared_tests(
-        heap,
-        &image.bytecode,
-        fuel_per_test,
-        skip_groups,
-        default_timeout_ms,
-        host_mode,
-    )
+    engine::discover_prepared_tests(heap, &image.bytecode, fuel_per_test, options, host_mode)
 }
 
 /// Executes a pre-prepared native test suite image, enforcing [`TestRunOptions`]

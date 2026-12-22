@@ -75,7 +75,7 @@ fn load_selected(
     entries: Option<&[Name]>,
 ) -> Result<LoadReport, ImageError> {
     crate::ensure_host_installed();
-    verify_hashes(image)?;
+    verify_loadable(image)?;
     verify_image(image)?;
     let cap_roots = image_capability_roots(image, entries);
     check_program_capabilities(&image.program, cap_roots.as_deref(), session.capabilities())?;
@@ -284,7 +284,7 @@ fn execute_image_main_opt_sink(
     sandbox: Option<&SandboxConfig>,
 ) -> Result<ExecutionReport, ImageError> {
     crate::ensure_host_installed();
-    verify_hashes(image)?;
+    verify_loadable(image)?;
     verify_image(image)?;
     image.check_compiled_runtime(entry)?;
     #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
@@ -337,7 +337,7 @@ pub fn execute_image_program(
     host_mode: HostMode,
 ) -> Result<ExecutionReport, ImageError> {
     crate::ensure_host_installed();
-    verify_hashes(image)?;
+    verify_loadable(image)?;
     verify_image(image)?;
     image.check_compiled_runtime(entry)?;
     let execution = allocate_execution_id();
@@ -457,7 +457,9 @@ fn image_capability_roots(image: &VmImage, entries: Option<&[Name]>) -> Option<V
     None
 }
 
-pub(super) fn verify_hashes(image: &VmImage) -> Result<(), ImageError> {
+/// Checks that this build can load `image` and that it needs no VM plugin:
+/// a host that links none must not run the program without them.
+pub(super) fn verify_loadable(image: &VmImage) -> Result<(), ImageError> {
     let expected_compiler = compiler_hash();
     if image.compiler_hash != expected_compiler {
         return Err(ImageError::CompilerHashMismatch {
@@ -471,6 +473,9 @@ pub(super) fn verify_hashes(image: &VmImage) -> Result<(), ImageError> {
             expected: expected_ir,
             found: image.memory_ir_hash,
         });
+    }
+    if let Some(plugin) = image.plugins().first() {
+        return Err(ImageError::Vm(plugin.unsupported("this route")));
     }
     Ok(())
 }

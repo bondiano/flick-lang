@@ -8,13 +8,13 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::{Decl, Interface, Namespace};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compilation, Project};
-use flick_vm::image::build_static_image;
+use flick_vm::image::{ImagePlugin, build_static_image};
 use flick_vm::quickbin::{VmExecTier, pack_quickbin};
-use flick_vm::runtime::Runtime;
-use flick_vm::sandbox::SandboxConfig;
+use flick_vm::runtime::{Runtime, Service};
+use flick_vm::sandbox::{CapabilitySet, SandboxConfig};
 
 use super::descriptor::{parse_exec_tier, parse_sandbox_config};
-use super::{RuntimeBinary, lower};
+use super::{RuntimeBinary, extensions, lower};
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::sources::FsHost;
@@ -32,12 +32,7 @@ pub(crate) fn artifacts(
 ) -> Emission {
     let tier = match parse_exec_tier(&output.options) {
         Ok(tier) => tier,
-        Err(diag) => {
-            return Emission {
-                artifacts: Vec::new(),
-                diagnostics: vec![diag],
-            };
-        }
+        Err(diag) => return refused(diag),
     };
     let sandbox = match parse_sandbox_config(&output.options) {
         Ok(config) => config,
@@ -54,18 +49,18 @@ pub(crate) fn artifacts(
         .map(|m| m.interface.clone())
         .collect();
 
+    let shipped = match shipped(project, output) {
+        Ok(shipped) => shipped,
+        Err(diagnostic) => return refused(diagnostic),
+    };
+
     if let Some(binary) = &output.options.vm_binary {
         return emit_executables(compilation, &interfaces, output, tier, &sandbox, binary);
     }
 
     let runtime = match super::selected_runtime(&output.options) {
         Ok(runtime) => runtime,
-        Err(diag) => {
-            return Emission {
-                artifacts: vec![],
-                diagnostics: vec![diag],
-            };
-        }
+        Err(diag) => return refused(diag),
     };
 
     if !output.entries.is_empty() {
@@ -85,6 +80,7 @@ pub(crate) fn artifacts(
                 output.release,
                 &format!("{entry_name}.fvm"),
                 runtime,
+                &shipped,
             ) {
                 Ok(artifact) => built.push(artifact),
                 Err(diagnostic) => {
@@ -113,6 +109,7 @@ pub(crate) fn artifacts(
         output.release,
         &format!("{file_stem}.fvm"),
         runtime,
+        &shipped,
     ) {
         Ok(artifact) => Emission {
             artifacts: vec![artifact],
@@ -122,6 +119,35 @@ pub(crate) fn artifacts(
             artifacts: Vec::new(),
             diagnostics: vec![diagnostic],
         },
+    }
+}
+
+/// The VM plugins the packages of `project` ship, which only a plain image
+/// for a runtime that links them can carry.
+fn shipped(project: Option<&Project>, output: &BuildPlan) -> Result<Vec<ImagePlugin>, Diagnostic> {
+    let shipped = extensions::shipped(project)?;
+    if shipped.is_empty() {
+        return Ok(shipped);
+    }
+    if output.options.vm_binary.is_some() {
+        extensions::refuse(&shipped, "`--exe`")?;
+    }
+    // a pin records no contract for a plugin's binding
+    if output.options.get("store").is_some() {
+        extensions::refuse(&shipped, "a `--store` build")?;
+    }
+    let runtime = super::selected_runtime(&output.options)?;
+    if !runtime.has(Service::VmPlugins) {
+        let route = format!("the runtime `{}`", runtime.distribution);
+        extensions::refuse(&shipped, &route)?;
+    }
+    Ok(shipped)
+}
+
+fn refused(diagnostic: Diagnostic) -> Emission {
+    Emission {
+        artifacts: Vec::new(),
+        diagnostics: vec![diagnostic],
     }
 }
 
@@ -154,6 +180,7 @@ fn emit_executables(
             Some(entry.clone()),
             output.release,
             binary.runtime,
+            &[],
         ) {
             Ok(bytes) => bytes,
             Err(diagnostic) => {
@@ -198,6 +225,7 @@ fn encode_image(
     entry: Option<MemoryName>,
     release: bool,
     runtime: Runtime,
+    shipped: &[ImagePlugin],
 ) -> Result<Vec<u8>, Diagnostic> {
     let lowered = timings::timed("vm lower & specialize", || {
         lower::lower_for_run(compilation, roots, release, false)
@@ -210,6 +238,11 @@ fn encode_image(
         )
     })?;
     super::check::check_lowered(runtime, &lowered, roots, &compilation.modules)?;
+    // an embedder links its own plugins to an image that carries none
+    if !shipped.is_empty() {
+        let interfaces = || extensions::declarations(&compilation.modules);
+        extensions::link(shipped, interfaces, &lowered.program, CapabilitySet::all())?;
+    }
     let declarations: Vec<&Interface> = compilation
         .modules
         .iter()
@@ -218,6 +251,7 @@ fn encode_image(
     timings::timed("vm image encode", || {
         let image = build_static_image(lowered.program, interfaces.to_vec(), entry, lowered.root)
             .and_then(|img| img.with_declaration_foreign_schemes(&declarations))
+            .and_then(|img| img.with_plugins(shipped.to_vec()))
             .map_err(|err| {
                 Diagnostic::new(
                     codes::P012,
@@ -235,6 +269,7 @@ fn encode_image(
     })
 }
 
+#[expect(clippy::too_many_arguments, reason = "VM image artifact inputs")]
 fn emit_one(
     compilation: &Compilation,
     interfaces: &[Interface],
@@ -243,8 +278,17 @@ fn emit_one(
     release: bool,
     path: &str,
     runtime: Runtime,
+    shipped: &[ImagePlugin],
 ) -> Result<Artifact, Diagnostic> {
-    let bytes = encode_image(compilation, interfaces, roots, entry, release, runtime)?;
+    let bytes = encode_image(
+        compilation,
+        interfaces,
+        roots,
+        entry,
+        release,
+        runtime,
+        shipped,
+    )?;
     Ok(Artifact {
         path: path.to_owned(),
         contents: bytes,

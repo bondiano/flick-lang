@@ -2,7 +2,7 @@
 //!
 //! Layout (little-endian):
 //! - `[0..4]`   magic: `b"FLKM"`
-//! - `[4..8]`   `format_version`: `u32` (2)
+//! - `[4..8]`   `format_version`: `u32` (3)
 //! - `[8..40]`  `compiler_hash`: `[u8; 32]`
 //! - `[40..72]` `memory_ir_hash`: `[u8; 32]`
 //! - `[72..76]` `section_count`: `u32`
@@ -24,9 +24,11 @@ use serde::de::DeserializeOwned;
 use sha2::{Digest as _, Sha256};
 
 use super::heap_types::HeapSnapshot;
+#[cfg(not(target_arch = "wasm32"))]
+use super::plugins::foreign_exports;
 use super::{
-    GlobalEntry, ImageError, ImageHash, ImageManifest, ModuleRecord, PreparedMetadata, VmImage,
-    compiler_hash, memory_ir_hash,
+    GlobalEntry, ImageError, ImageHash, ImageManifest, ImagePlugin, ModuleRecord, PreparedMetadata,
+    VmImage, compiler_hash, memory_ir_hash,
 };
 use crate::sandbox::{MAX_IMAGE_BYTES, verify_cbor_budget, verify_image};
 
@@ -34,7 +36,7 @@ use crate::sandbox::{MAX_IMAGE_BYTES, verify_cbor_budget, verify_image};
 pub const IMAGE_MAGIC: &[u8; 4] = b"FLKM";
 
 /// Current binary container format version.
-pub const IMAGE_FORMAT_VERSION: u32 = 2;
+pub const IMAGE_FORMAT_VERSION: u32 = 3;
 
 const HEADER_BYTES: usize = 80;
 const DIR_ENTRY_BYTES: usize = 20;
@@ -48,10 +50,11 @@ const TAG_GLOBALS: u32 = 5;
 const TAG_HEAP: u32 = 6;
 const TAG_REPL_META: u32 = 7;
 const TAG_REQUIREMENTS: u32 = 8;
+const TAG_PLUGINS: u32 = 9;
 
-// Tags in v2 are dense and start at one. Validate the tag before indexing,
+// Tags are dense and start at one. Validate the tag before indexing,
 // so an untrusted directory cannot size the table or address outside it.
-type Sections<'a> = [Option<&'a [u8]>; TAG_REQUIREMENTS as usize + 1];
+type Sections<'a> = [Option<&'a [u8]>; TAG_PLUGINS as usize + 1];
 
 pub(crate) fn sha256_bytes(bytes: &[u8]) -> ImageHash {
     Sha256::digest(bytes).into()
@@ -102,6 +105,9 @@ pub(crate) fn encode(image: &VmImage) -> Result<Vec<u8>, ImageError> {
     sections.push((TAG_HEAP, heap_bytes));
     if let Some(meta) = &image.repl_meta {
         sections.push((TAG_REPL_META, meta.clone()));
+    }
+    if !image.plugins.is_empty() {
+        sections.push((TAG_PLUGINS, cbor_encode(&image.plugins, "VM plugins")?));
     }
 
     sections.push((
@@ -177,6 +183,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
         }
         None => None,
     };
+    let plugins: Vec<ImagePlugin> = match slices[TAG_PLUGINS as usize] {
+        Some(slice) => cbor_decode(slice, "VM plugins")?,
+        None => Vec::new(),
+    };
 
     validate_decoded_image(
         &manifest,
@@ -198,7 +208,9 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
         globals,
         heap,
         repl_meta,
+        plugins,
     };
+    image.check_plugins()?;
     verify_image(&image)?;
     // A producer cannot suppress an unavailable service by omitting it.
     let section = require_section(&slices, TAG_REQUIREMENTS, "service requirements")?;
@@ -282,13 +294,13 @@ fn parse_section_directory(bytes: &[u8], section_count: u32) -> Result<Sections<
     }
 
     let mut ranges: Vec<(usize, usize, u32)> = Vec::with_capacity(section_count as usize);
-    let mut slices: Sections<'_> = [None; TAG_REQUIREMENTS as usize + 1];
+    let mut slices: Sections<'_> = [None; TAG_PLUGINS as usize + 1];
     for i in 0..(section_count as usize) {
         let base = HEADER_BYTES + i * DIR_ENTRY_BYTES;
         let tag = read_u32(bytes, base)?;
         let offset = read_u64(bytes, base + 4)?;
         let length = read_u64(bytes, base + 12)?;
-        if !(TAG_MANIFEST..=TAG_REQUIREMENTS).contains(&tag) {
+        if !(TAG_MANIFEST..=TAG_PLUGINS).contains(&tag) {
             return Err(ImageError::Corrupt(format!("unknown section tag {tag}")));
         }
         if slices[tag as usize].is_some() {
@@ -437,28 +449,11 @@ fn validate_closed_foreign_schemes(
     module: &str,
     foreign_schemes: &BTreeMap<String, Type>,
 ) -> Result<(), ImageError> {
-    use flick_core::iface::{self, Decl, Entity, Export, Interface, Namespace};
+    use flick_core::iface::{self, Interface};
 
-    let exports = foreign_schemes
-        .iter()
-        .map(|(name, scheme)| Export {
-            entity: Entity {
-                module: module.to_owned(),
-                namespace: Namespace::Value,
-                name: name.clone(),
-            },
-            decl: Decl::Foreign,
-            parent: None,
-            scheme: Some(scheme.clone()),
-            definition: None,
-            blocked: None,
-            at: None,
-            via: Vec::new(),
-        })
-        .collect();
     let check_iface = Interface {
         module: module.to_owned(),
-        exports,
+        exports: foreign_exports(module, foreign_schemes).collect(),
         ..Interface::default()
     };
     let _ = iface::fingerprint(&check_iface).map_err(|detail| ImageError::OpenInterface {

@@ -39,7 +39,7 @@ pub use flick_vm_reference::{
     MainReferenceSliceResult, SuspendedMainReference, abort_main_reference,
 };
 pub use flick_vm_stdlib::test_helpers::{
-    DiscoveredTest, OnlyMode, TestRunOptions, TestRunOutcome, format_forbid_only,
+    DiscoveredTest, OnlyMode, TestRunOptions, TestRunOutcome, TestSandbox, format_forbid_only,
 };
 pub use flick_vm_stdlib::{DRAW, HostMode, HostServices, MILLIS, MONOTONIC_NANOS, NANOS};
 
@@ -348,15 +348,13 @@ pub fn execute_tests_program_with_options(
     )
 }
 
-#[expect(clippy::too_many_arguments, reason = "explicit host-mode discovery")]
 pub fn discover_tests_program_with_host(
     heap: &mut Heap,
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
     fuel_per_test: u64,
-    skip_groups: &[&str],
-    default_timeout_ms: Option<f64>,
+    options: TestRunOptions<'_>,
     host_mode: HostMode,
 ) -> Result<Vec<DiscoveredTest>, Error> {
     crate::ensure_host_installed();
@@ -366,8 +364,7 @@ pub fn discover_tests_program_with_host(
         entry,
         root,
         fuel_per_test,
-        skip_groups,
-        default_timeout_ms,
+        options,
         host_mode,
     )
 }

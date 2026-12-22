@@ -1573,6 +1573,7 @@ dependencies = [
  "flick-wasmtime-host",
  "rustix 1.1.6",
  "serde",
+ "serde_bytes",
  "serde_json",
  "sha2",
  "wasmparser 0.262.0",

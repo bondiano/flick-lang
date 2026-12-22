@@ -179,6 +179,10 @@ let tests = [
     let entry = Name::new("App.DiscoverTest", "tests");
     let (program, root) = lower_suite(source, &entry);
 
+    let options = TestRunOptions {
+        default_timeout_ms: Some(1000.0),
+        ..Default::default()
+    };
     let mut heap0 = Heap::new();
     let d0 = reference::discover_tests_program_with_host(
         &mut heap0,
@@ -186,8 +190,7 @@ let tests = [
         &entry,
         root.as_ref(),
         2_000_000,
-        &[],
-        Some(1000.0),
+        options,
         HostMode::Deterministic,
     )
     .expect("reference discover");
@@ -200,8 +203,7 @@ let tests = [
         &entry,
         root.as_ref(),
         2_000_000,
-        &[],
-        Some(1000.0),
+        options,
         HostMode::Deterministic,
     )
     .expect("engine prepare")
@@ -302,10 +304,9 @@ let tests = [
 
     // 2. OnlyMode::Forbid rejects before executing any body, even with a filter excluding `only`.
     let forbid_opts = TestRunOptions {
-        skip_groups: &[],
         filter: Some("ordinary_boom"),
         only_mode: OnlyMode::Forbid,
-        default_timeout_ms: None,
+        ..Default::default()
     };
     let mut heap0 = Heap::new();
     let f0 = reference::execute_tests_program_with_options(
@@ -402,7 +403,7 @@ let tests = [
         2_000_000,
         TestRunOptions {
             only_mode: OnlyMode::Forbid,
-            ..TestRunOptions::default()
+            ..Default::default()
         },
         HostMode::Deterministic,
     )
@@ -425,7 +426,7 @@ let tests = [
         2_000_000,
         TestRunOptions {
             only_mode: OnlyMode::ForceOnly,
-            ..TestRunOptions::default()
+            ..Default::default()
         },
         HostMode::Deterministic,
     )
@@ -442,7 +443,7 @@ let tests = [
         2_000_000,
         TestRunOptions {
             only_mode: OnlyMode::ForceOnly,
-            ..TestRunOptions::default()
+            ..Default::default()
         },
         HostMode::Deterministic,
     )
@@ -505,7 +506,7 @@ let tests = [
     let (program, root) = lower_suite(source, &entry);
     let opts = TestRunOptions {
         default_timeout_ms: Some(10.0),
-        ..TestRunOptions::default()
+        ..Default::default()
     };
 
     let mut heap0 = Heap::new();

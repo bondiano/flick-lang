@@ -9,7 +9,7 @@ pub(crate) mod check;
 pub(crate) mod code;
 mod descriptor;
 #[cfg(feature = "vm")]
-mod extensions;
+pub(crate) mod extensions;
 #[cfg(feature = "vm")]
 mod literal;
 #[cfg(feature = "vm")]

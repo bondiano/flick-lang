@@ -767,8 +767,8 @@ foreign host_greet from "plugin:vm_fixture" "host_greet"
 The VM links the plugins to a program before anything runs. A binding of a
 plugin that is not loaded, of a function the plugin does not declare, or of
 another type than the plugin declares fails to link, naming the binding and
-the plugin. A `.fvm` image keeps the interfaces of exported names only, so a
-binding an image calls is exported. Values cross the boundary in the value ABI `flick.vm-plugin`
+the plugin. An embedder that links plugins to the interfaces of a `.fvm` image
+sees exported names only, so a binding it links is exported. Values cross the boundary in the value ABI `flick.vm-plugin`
 0.1.0, a table of the form a backend's `descriptor.value-abi` has: `Unit`,
 `Bool`, the integers and floats and `String`, copied in and out, and
 `Bytes`, as buffers in the plugin's memory. A record whose fields are
@@ -863,18 +863,23 @@ kind = "lib"
 source-dir = "flick"
 ```
 
-`flick run --target vm` takes the plugin of each dependency that ships one,
-in the order of the dependencies. Before `main` starts it checks each against
+`flick run --target vm` and `flick test --target vm` take the plugin of each
+dependency that ships one, in the order of the dependencies. Before `main` or
+a test starts they check each against
 its pin (sha256, identity and range of `flick:vm-plugin`), checks that the
 component exports `flick:vm-plugin/runtime@0.1.0` with its types and imports
-nothing but the world's types, and links its functions to the program's
+nothing but the world's types, and link its functions to the program's
 bindings. A failed check is `FLICK-P035`, naming the package and the check,
 and nothing of the program runs. A git or url dependency is pinned with the
 rest of its files by its `[[package]]` checksum in `flick.lock`; a path
 dependency by its own `vm-plugin.json`, so a rebuilt component with its new
-pin changes the next run. A run links one instance of each plugin, which
-every call of the run reaches; the next run starts with a fresh one. The run
-grants every capability unless `--capabilities`, `--allow-capability` or
+pin changes the next run. `flick install` also records the hash of a path
+dependency's component under `[[vm-plugin]]` in `flick.lock`, apart from the
+`[[plugin]]` of a compiler plugin of the same package, and
+`flick install --locked` fails when the component is another build. A run links
+one instance of each plugin, which every call of the run reaches, those of
+every suite of a test run included; the next run starts with a fresh one. The
+run grants every capability unless `--capabilities`, `--allow-capability` or
 `--deny-capability` narrow it (see [the VM target](../vm/#manifest-options-targetvm));
 without `plugins` it loads no plugin.
 
@@ -892,9 +897,17 @@ flick run --target vm --tier reference
 # unprepared: hello, vm, 159, calls 1 2
 ```
 
-`flick test`, `.fvm` images, `--attach` and the REPL load no plugin of the
-VM yet; an embedder loads and links them with `flick_vm::plugins`, and the
-Engine without them refuses a plugin's call with `FLICK-P012`.
+`flick build --target vm` makes the same checks and puts the pin and the bytes
+of each component in the `.fvm` image, so the image runs without the project.
+`flick run --target vm app.fvm` checks them again and takes the same
+capability options. An image whose component differs from its pin does not
+decode.
+
+What links no plugin refuses the program or the image with `FLICK-P012`,
+naming the package: the REPL, `--attach`, `flick build` with `--exe`,
+`--store` or a `--runtime` other than `dev`, and the standalone `flick-vm`.
+An embedder loads and links plugins with `flick_vm::plugins`; the Engine
+without them refuses a plugin's call.
 
 ## Commands
 

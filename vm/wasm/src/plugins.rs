@@ -134,11 +134,23 @@ fn run(
     let image = verify_image_bytes(image).map_err(|e| e.to_string())?;
     let entry = image.entry().ok_or("the image names no entry")?.clone();
     let mut loaded = Plugins::new();
+    let mut ids = Vec::new();
     for host in hosts {
         let host = Arc::new(JsPlugin(host.unchecked_into()));
-        loaded
+        let descriptor = loaded
             .load(host, config.sandbox.capabilities)
             .map_err(|e| e.to_string())?;
+        ids.push(descriptor.id.clone());
+    }
+    // the browser cannot load the component an image carries, only its host's
+    for plugin in image.plugins() {
+        let id = plugin.id().map_err(|e| e.to_string())?;
+        if !ids.contains(&id) {
+            let package = &plugin.package;
+            return Err(format!(
+                "package `{package}` ships the VM plugin `{id}`, which this host does not supply"
+            ));
+        }
     }
     let interfaces: Vec<_> = image
         .interfaces()

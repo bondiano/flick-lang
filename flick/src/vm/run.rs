@@ -197,11 +197,7 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
         eprintln!("VM runtime: {}", execution.runtime.distribution);
     }
     if let RunSource::Image(path, _) = &run_source {
-        if let Err(diagnostics) = extensions::image_capabilities(options, project_ref) {
-            report::render(global, &sources, &diagnostics);
-            return report::exit_code(&diagnostics);
-        }
-        return run_image(path, execution, options, &sources, global);
+        return run_image(path, execution, options, project_ref, &sources, global);
     }
     run_source_program(
         &host,
@@ -339,18 +335,28 @@ fn dispatch_lowered_run(
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(1);
     }
-    let capabilities = match extensions::capabilities(options, project_ref) {
-        Ok(capabilities) => capabilities,
-        Err(diagnostics) => {
-            report::render(global, sources, &diagnostics);
-            return report::exit_code(&diagnostics);
-        }
-    };
+    let capabilities =
+        match extensions::capabilities(Verb::Run, &options.backend_options, project_ref) {
+            Ok(capabilities) => capabilities,
+            Err(diagnostics) => {
+                report::render(global, sources, &diagnostics);
+                return report::exit_code(&diagnostics);
+            }
+        };
     if let Err(err) = link_program(&lowered.program, capabilities) {
         return render_ffi_link_error(&err, sources, global);
     }
-    let plugin_project = project_ref.filter(|_| runtime.has(Service::VmPlugins));
-    let linked = match extensions::link(plugin_project, compiled_modules, lowered, capabilities) {
+    let linked = extensions::shipped(project_ref).and_then(|mut shipped| {
+        if options.attach.is_some() {
+            extensions::refuse(&shipped, "`--attach`")?;
+        }
+        if !runtime.has(Service::VmPlugins) {
+            shipped.clear();
+        }
+        let interfaces = || extensions::declarations(compiled_modules);
+        extensions::link(&shipped, interfaces, &lowered.program, capabilities)
+    });
+    let linked = match linked {
         Ok(linked) => linked,
         Err(diagnostic) => {
             report::render(global, sources, slice::from_ref(&diagnostic));
@@ -374,7 +380,8 @@ fn dispatch_lowered_run(
         let args = options.args.clone();
         return extensions::run(
             tier,
-            lowered,
+            &lowered.program,
+            lowered.root.as_ref(),
             entry,
             &plugins,
             capabilities,

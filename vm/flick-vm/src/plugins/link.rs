@@ -34,7 +34,8 @@ impl Linked {
         target_arch = "wasm32",
         expect(clippy::arc_with_non_send_sync, reason = "wasm32 runs one thread")
     )]
-    pub(crate) fn as_invoker(&self) -> Arc<dyn PluginInvoker> {
+    #[must_use]
+    pub fn as_invoker(&self) -> Arc<dyn PluginInvoker> {
         Arc::new(self.clone())
     }
 

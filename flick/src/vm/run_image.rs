@@ -8,18 +8,21 @@ use std::{env, fs};
 use flick_backend::Verb;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
+use flick_core::project::Project;
 use flick_core::source::SourceMap;
 use flick_vm::ffi::link_program;
 use flick_vm::image::{
-    VmImage, execute_image_main_engine_with_sink, execute_image_main_native_with_sink,
-    execute_image_main_with_sink,
+    VmImage, execute_sandboxed_image_main_engine_with_sink,
+    execute_sandboxed_image_main_native_with_sink, execute_sandboxed_image_main_with_sink,
 };
+use flick_vm::plugins::Linked;
 use flick_vm::reference::{ExecutionReport, Heap, HostMode, ProgramOutcome};
-use flick_vm::sandbox::CapabilitySet;
+use flick_vm::runtime::Service;
+use flick_vm::sandbox::{CapabilitySet, SandboxConfig};
 use flick_vm::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
 
-use super::VmTier;
 use super::signals::{finish_signalled, interruptible};
+use super::{Execution, VmTier, extensions};
 use crate::args::{GlobalArguments, ProfileArgument, RunArguments};
 use crate::report;
 
@@ -61,8 +64,9 @@ fn read_image(path: &Path) -> Result<VmImage, Diagnostic> {
 
 pub(super) fn run_image(
     path: &Path,
-    execution: super::Execution,
+    execution: Execution,
     options: &RunArguments,
+    project: Option<&Project>,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
@@ -72,6 +76,7 @@ pub(super) fn run_image(
             &path.display().to_string(),
             execution,
             options,
+            project,
             sources,
             global,
         ),
@@ -107,12 +112,8 @@ pub(super) fn run_pinned(options: &RunArguments, global: &GlobalArguments) -> Ex
     );
     let diagnostics = match (restored, execution) {
         (Ok((image, root)), Ok(execution)) => {
-            if let Err(diagnostics) = super::extensions::image_capabilities(options, None) {
-                diagnostics
-            } else {
-                let label = format!("program {root}");
-                return run_loaded(&image, &label, execution, options, &sources, global);
-            }
+            let label = format!("program {root}");
+            return run_loaded(&image, &label, execution, options, None, &sources, global);
         }
         (Err(diagnostic), _) => vec![diagnostic],
         (_, Err(diagnostics)) => diagnostics,
@@ -124,11 +125,16 @@ pub(super) fn run_pinned(options: &RunArguments, global: &GlobalArguments) -> Ex
 fn run_loaded(
     image: &VmImage,
     label: &str,
-    execution: super::Execution,
+    execution: Execution,
     options: &RunArguments,
+    project: Option<&Project>,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
+    let fail = |diagnostics: &[Diagnostic]| {
+        report::render(global, sources, diagnostics);
+        report::exit_code(diagnostics)
+    };
     let Some(entry) = options
         .entry
         .as_deref()
@@ -149,8 +155,30 @@ fn run_loaded(
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(1);
     }
-    if let Err(err) = link_program(image.program(), CapabilitySet::all()) {
+    let capabilities = match extensions::capabilities(Verb::Run, &options.backend_options, project)
+    {
+        Ok(capabilities) => capabilities,
+        Err(diagnostics) => return fail(&diagnostics),
+    };
+    if let Err(err) = link_program(image.program(), capabilities) {
         return super::run_attach::render_ffi_link_error(&err, sources, global);
+    }
+    let linked = match link_plugins(image, &entry, execution, options, capabilities) {
+        Ok(linked) => linked,
+        Err(diagnostic) => return fail(&[diagnostic]),
+    };
+    if let Some(plugins) = linked {
+        return extensions::run(
+            tier,
+            image.program(),
+            image.root_layer(),
+            &entry,
+            &plugins,
+            capabilities,
+            options.args.clone(),
+            sources,
+            global,
+        );
     }
     if let Some(attach_raw) = options.attach.as_deref() {
         return super::run_attach::execute_image_with_attach(
@@ -164,94 +192,63 @@ fn run_loaded(
             global,
         );
     }
+    let sandbox = SandboxConfig::unrestricted().with_capabilities(capabilities);
+    let execute = match tier {
+        VmTier::Reference => execute_sandboxed_image_main_with_sink,
+        VmTier::Engine => execute_sandboxed_image_main_engine_with_sink,
+        VmTier::EngineNative => execute_sandboxed_image_main_native_with_sink,
+    };
     let mut heap = Heap::new();
     let mut console_sink = StdioConsoleSink;
-    match tier {
-        VmTier::Reference => {
-            let (result, signal) = interruptible(|| {
-                execute_image_main_with_sink(
-                    &mut heap,
-                    image,
-                    &entry,
-                    u64::MAX,
-                    HostMode::LiveOs,
-                    options.args.clone(),
-                    &mut console_sink,
-                )
-            });
-            let report = match result {
-                Ok(report) => report,
-                Err(err) => {
-                    let diagnostic = Diagnostic::new(codes::P012, Severity::Error, err.to_string());
-                    report::render(global, sources, &[diagnostic]);
-                    return ExitCode::from(1);
-                }
-            };
-            finish_signalled(&mut heap, report, signal)
-        }
-        VmTier::Engine => execute_image_bytecode_tier(
+    let (result, signal) = interruptible(|| {
+        execute(
             &mut heap,
             image,
             &entry,
-            false,
+            HostMode::LiveOs,
             options.args.clone(),
-            sources,
-            global,
-        ),
-        VmTier::EngineNative => execute_image_bytecode_tier(
-            &mut heap,
-            image,
-            &entry,
-            true,
-            options.args.clone(),
-            sources,
-            global,
-        ),
+            &mut console_sink,
+            &sandbox,
+        )
+    });
+    match result {
+        Ok(report) => finish_signalled(&mut heap, report, signal),
+        Err(err) => fail(&[Diagnostic::new(
+            codes::P012,
+            Severity::Error,
+            err.to_string(),
+        )]),
     }
 }
 
-fn execute_image_bytecode_tier(
-    heap: &mut Heap,
+/// Links the plugins `image` carries; `None` when it carries none, as an
+/// image with saved state does. An image that calls a plugin it does not
+/// carry fails here.
+fn link_plugins(
     image: &VmImage,
     entry: &MemoryName,
-    use_native: bool,
-    program_args: Vec<String>,
-    sources: &SourceMap,
-    global: &GlobalArguments,
-) -> ExitCode {
-    let mut console_sink = StdioConsoleSink;
-    let (result, signal) = interruptible(|| {
-        if use_native {
-            execute_image_main_native_with_sink(
-                heap,
-                image,
-                entry,
-                u64::MAX,
-                HostMode::LiveOs,
-                program_args,
-                &mut console_sink,
-            )
-        } else {
-            execute_image_main_engine_with_sink(
-                heap,
-                image,
-                entry,
-                u64::MAX,
-                HostMode::LiveOs,
-                program_args,
-                &mut console_sink,
-            )
+    execution: Execution,
+    options: &RunArguments,
+    capabilities: CapabilitySet,
+) -> Result<Option<Linked>, Diagnostic> {
+    let carried = image.plugins();
+    if options.attach.is_some() {
+        extensions::refuse(carried, "`--attach`")?;
+        if capabilities != CapabilitySet::all() {
+            let message = "`--attach` to a `.fvm` image takes no capability options";
+            return Err(Diagnostic::new(codes::P012, Severity::Error, message));
         }
-    });
-    let report = match result {
-        Ok(report) => report,
-        Err(err) => {
-            let diagnostic = Diagnostic::new(codes::P012, Severity::Error, err.to_string());
-            report::render(global, sources, &[diagnostic]);
-            return ExitCode::from(1);
-        }
-    };
-    finish_signalled(heap, report, signal)
+    }
+    if !execution.runtime.has(Service::VmPlugins) {
+        let route = format!("the runtime `{}`", execution.runtime.distribution);
+        extensions::refuse(carried, &route)?;
+    }
+    if image.needs_bridge(entry) {
+        extensions::refuse(carried, "the JS host bridge")?;
+    }
+    let interfaces = || image.declared_interfaces();
+    let linked = extensions::link(carried, interfaces, image.program(), capabilities)?;
+    Ok(linked.filter(|_| !carried.is_empty()))
 }
 
 pub(super) fn finish_report(heap: &mut Heap, report: ExecutionReport) -> ExitCode {

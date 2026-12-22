@@ -14,7 +14,7 @@ Select the VM target with `--target vm`, `[build] target = "vm"`, or `[build] en
 
 | Command | Behavior on `--target vm` |
 | - | - |
-| `flick run --target vm [--runtime <name>] [entry\|file.fl\|app.fvm] [--vm-tier <tier>] [--native on\|off] [--attach [addr]] [--attach-token-file <path>] [-- args…]` | Runs a project entry, standalone `.fl` file, or `.fvm` image in process. Defaults to the Engine, with native code on builds with `native-regions` (interpreted otherwise). `--attach` opens an authenticated `flick-attach/0.1` listener (off by default). For source runs in `dev`, links the [VM plugins](#vm-plugins) the dependencies ship. Capability flags restrict the run. |
+| `flick run --target vm [--runtime <name>] [entry\|file.fl\|app.fvm] [--vm-tier <tier>] [--native on\|off] [--attach [addr]] [--attach-token-file <path>] [-- args…]` | Runs a project entry, standalone `.fl` file, or `.fvm` image in process. Defaults to the Engine, with native code on builds with `native-regions` (interpreted otherwise). `--attach` opens an authenticated `flick-attach/0.1` listener (off by default). In `dev`, links the [VM plugins](#vm-plugins) the dependencies ship or the image carries. Capability flags restrict the run. |
 | `flick test --target vm [--runtime <name>] [--vm-tier <tier>] [--native on\|off] [test flags]` | Executes project tests (pure, effectful, virtual-clock, and seeded 100-draw property tests) in process and checks for zero leaked heap slots and host handles after every suite. |
 | `flick build --target vm [--runtime <name>] [--tier <tier>] [--native on\|off] [--exe] [sandbox flags]` | Writes `.fvm` images to `out-dir` (`--profile debug\|release`), or packs each application entry into a standalone Quickbin executable `flick-<entry>` (`flick-<entry>.exe` on Windows) when `--exe` is set. |
 | `flick doctor --target vm` | Reports built-in VM availability and the default tier without checking Node.js or Go. |
@@ -68,7 +68,7 @@ The `--runtime` flag overrides `runtime` in the `[target.vm]` table of `flick.to
 | `mobile` | `dist-mobile` | Embedded VM for iOS and Android. The app supplies drawing and touch input. |
 | `dev` | `dist-dev` | Server and client services. The CLI provides the REPL, debugger, hot swap and opt-in attach. |
 
-All four builds include Reference and the Engine. The `server`, `client` and `dev` builds also include native regions and C FFI. SQLite is opt-in. Opening a database without SQLite returns `Unavailable`. The embedded CLI supports package plugins when running source in `dev`. Standard standalone builds omit `vm-plugins`, and images contain no package components. Runtime selection does not add plugin linking to tests, REPL or attach.
+All four builds include Reference and the Engine. The `server`, `client` and `dev` builds also include native regions and C FFI. SQLite is opt-in. Opening a database without SQLite returns `Unavailable`. The embedded CLI links package plugins in `dev` when it runs source, tests or an image, which carries the components. Standard standalone builds omit `vm-plugins` and refuse such an image. The REPL and attach refuse a program whose package ships a plugin.
 
 Outbound `Http.FetchClient` calls use the existing Node.js 24 bridge and its worker files from the checkout. Run such an image with `flick-vm run --tier reference app.fvm` in an unrestricted sandbox. An explicit Engine selection never switches to Reference. A standalone Quickbin requires a program free of bridge dependencies. Pure applications and the native HTTP listener run without Node.js.
 
@@ -137,9 +137,9 @@ deny-capability = []
 | `tier` | `--tier` (`build`, `run`, `test`), `--vm-tier` (`run`, `test`, `repl`) | `"reference"`, `"engine"` | `"engine"` (`"reference"` in `repl`) |
 | `native` | `--native on\|off` (`build`, `run`, `test`) | boolean; the Engine only, Reference ignores it | `false` for `mobile`, otherwise `true` with `native-regions` and `false` without it |
 | `exe` | `--exe` (`build`) | boolean | `false` |
-| `capabilities` | `--capabilities` (`build`, `run`) | `"all"`, `"pure"`, `"untrusted"` | `"all"` |
-| `allow-capability` | `--allow-capability` (`build`, `run`, repeatable) | list of `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input` | `[]` |
-| `deny-capability` | `--deny-capability` (`build`, `run`, repeatable) | list of capability names above | `[]` |
+| `capabilities` | `--capabilities` (`build`, `run`, `test`) | `"all"`, `"pure"`, `"untrusted"` | `"all"` |
+| `allow-capability` | `--allow-capability` (`build`, `run`, `test`, repeatable) | list of `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input` | `[]` |
+| `deny-capability` | `--deny-capability` (`build`, `run`, `test`, repeatable) | list of capability names above | `[]` |
 | `fuel` | `--fuel` (`build`) | positive integer string | unlimited |
 | `heap-bytes` | `--heap-bytes` (`build`) | positive integer string (bytes) | unlimited |
 | `wall-time` | `--wall-time` (`build`) | duration string (`"500ms"`, `"5s"`, `"2m"`, or ms) | unlimited |
@@ -320,7 +320,7 @@ An `.fvm` file begins with an 80-byte header followed by a directory of up to `1
 | Offset | Field | Value / size | Role |
 | - | - | - | - |
 | `0..4` | `IMAGE_MAGIC` | `b"FLKM"` (`4` bytes) | Fixed container magic header. |
-| `4..8` | `IMAGE_FORMAT_VERSION` | `2` (`u32`, `4` bytes) | Container binary framing version. |
+| `4..8` | `IMAGE_FORMAT_VERSION` | `3` (`u32`, `4` bytes) | Container binary framing version. |
 | `8..40` | `compiler_hash` | `32` bytes (SHA-256) | Compiler version, `IFACE_VERSION` (`53`), `IMAGE_FORMAT_VERSION`, and optional `FLICK_COMPILER_REV`. |
 | `40..72` | `memory_ir_hash` | `32` bytes (SHA-256) | Memory-IR opcode/schema version, heap snapshot version, HTTP/C-FFI schema tags, and `IFACE_VERSION` (`53`). |
 | `72..76` | `section_count` | `u32` (`4` bytes, `<= 16`) | Number of `20`-byte directory entries (`tag: u32`, `offset: u64`, `length: u64`) starting at byte `80`. |
@@ -336,8 +336,9 @@ An `.fvm` file begins with an 80-byte header followed by a directory of up to `1
 | `6` | `heap-snapshot` | DAG-sharing and cycle-preserving snapshot of heap values (closures, partial applications, ADTs, canonical/shaped records, `Ref` cycles, and `Lazy` cells with exact reference counts). |
 | `7` | `repl-meta` (optional) | Session phrase metadata for REPL `:image save\|load`. |
 | `8` | `requirements` | One record per required service, with a reachable binding and its source span when available. |
+| `9` | `plugins` (optional) | The VM plugin of each package that ships one: the package, the text of its `vm-plugin.json` and the bytes of its component, which must match the pin's `sha256`. An image with saved state carries none. |
 
-All three runtimes share format v2. Rebuild v1 applications. Saved v1 sessions can no longer be loaded. The VM checks requirements against verified code reachable from the entry, including initializers. A warm image also requires the services used by every restored closure, task and generator, even if the selected entry never calls them. An unused import alone requires no service. Overriding the entry or linking partial images triggers a fresh check of reachable code before `main` or any change to the live session.
+All three runtimes share format v3. Rebuild applications of an older format. Sessions saved in one can no longer be loaded. The VM checks requirements against verified code reachable from the entry, including initializers. A warm image also requires the services used by every restored closure, task and generator, even if the selected entry never calls them. An unused import alone requires no service. Overriding the entry or linking partial images triggers a fresh check of reachable code before `main` or any change to the live session.
 
 `VmImage::decode` requires both `compiler_hash` and `memory_ir_hash` to match the running build bit-for-bit, reporting `ImageError::CompilerHashMismatch` or `ImageError::MemoryIrHashMismatch` with both 64-hex digests (no cross-version binary migration is performed). **These digests are structural/ABI compatibility checks only — never cryptographic authentication or a security boundary.** Untrusted `.fvm` bytes are gated by CBOR depth/item budgets, `verify_image`, and `verify_bytecode`.
 
@@ -566,4 +567,4 @@ VM plugins extend `--target vm` with custom intrinsics, host functions, and Engi
 - **Double-run verified passes:** each preparation pass receives and returns the CBOR encoding of `engine::Prepared`. The VM runs every pass twice on the same input, rejects non-deterministic outputs where the two byte streams differ, and checks the result with `verify_bytecode`.
 - **Hot intrinsics:** an intrinsic over `Int`s and records of `Int`s (each record as its fields, in label order) may supply a pure core WebAssembly module (types, functions, and exports only) spliced into the Engine's native regions under a per-call budget, bailing out to the interpreted Engine on exhaustion.
 - **Sandboxing and hosts:** loading or invoking any VM plugin requires `Capability::Plugins`; each component runs in an isolated instance capped at `64 MiB` memory with per-call fuel. Embedders link plugins via `flick_vm::plugins` (native `vm-plugins` feature) or `flick-vm-wasm`'s `run_image_with_plugins` (`vm-plugins` feature, Reference and the interpreted Engine). See [Plugins of the VM](../plugins/#plugins-of-the-vm) for authoring and component pinning details.
-- **Packages:** a library ships a plugin with `[package] vm-plugin = "<dir>"`, a directory holding `component.wasm` and `vm-plugin.json`. When running source, `flick run --target vm --runtime dev` checks each dependency's plugin against its pin, its exported world and its imports, links it before `main` starts, and refuses a failed check with `FLICK-P035` naming the package (see [A package that ships one](../plugins/#a-package-that-ships-one)).
+- **Packages:** a library ships a plugin with `[package] vm-plugin = "<dir>"`, a directory holding `component.wasm` and `vm-plugin.json`. In `dev`, `flick run`, `flick test` and `flick build` with `--target vm` check each dependency's plugin against its pin, its exported world and its imports, link it before anything runs, and refuse a failed check with `FLICK-P035` naming the package; a built image carries the plugin and runs under the same checks (see [A package that ships one](../plugins/#a-package-that-ships-one)).

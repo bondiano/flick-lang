@@ -20,6 +20,8 @@ pub struct Lock {
     pub packages: Vec<Locked>,
     /// The components of the plugins of the dependencies, as `install` found them.
     pub plugins: Vec<LockedPlugin>,
+    /// The components of their VM plugins: a package may ship both.
+    pub vm_plugins: Vec<LockedPlugin>,
     /// The official backend the project builds with when it pins none.
     pub backends: Vec<LockedBackend>,
     /// Third-party templates used by `flick new --from` or `flick init --from`.
@@ -90,6 +92,8 @@ struct Raw {
     package: Vec<Locked>,
     #[serde(default)]
     plugin: Vec<LockedPlugin>,
+    #[serde(default, rename = "vm-plugin")]
+    vm_plugin: Vec<LockedPlugin>,
     #[serde(default)]
     backend: Vec<LockedBackend>,
     #[serde(default)]
@@ -143,6 +147,7 @@ impl Lock {
         Ok(Lock {
             packages: raw.package,
             plugins: raw.plugin,
+            vm_plugins: raw.vm_plugin,
             backends: raw.backend,
             templates: raw.template,
         })
@@ -166,16 +171,18 @@ impl Lock {
                 quote(&p.checksum)
             );
         }
-        let mut plugins: Vec<&LockedPlugin> = self.plugins.iter().collect();
-        plugins.sort_by(|a, b| a.name.cmp(&b.name));
-        for p in plugins {
-            let _ = write!(
-                out,
-                "\n[[plugin]]\nname = {}\ncomponent = {}\nchecksum = {}\n",
-                quote(&p.name),
-                quote(&p.component),
-                quote(&p.checksum)
-            );
+        for (table, plugins) in [("plugin", &self.plugins), ("vm-plugin", &self.vm_plugins)] {
+            let mut plugins: Vec<&LockedPlugin> = plugins.iter().collect();
+            plugins.sort_by(|a, b| a.name.cmp(&b.name));
+            for p in plugins {
+                let _ = write!(
+                    out,
+                    "\n[[{table}]]\nname = {}\ncomponent = {}\nchecksum = {}\n",
+                    quote(&p.name),
+                    quote(&p.component),
+                    quote(&p.checksum)
+                );
+            }
         }
         let mut backends: Vec<&LockedBackend> = self.backends.iter().collect();
         backends.sort_by(|a, b| a.id.cmp(&b.id));
@@ -250,6 +257,11 @@ mod tests {
                 component: "../plugins/mysql/mysql.wasm".into(),
                 checksum: format!("sha256:{}", "1e".repeat(32)),
             }],
+            vm_plugins: vec![LockedPlugin {
+                name: "mysql".into(),
+                component: "../plugins/mysql/vm/component.wasm".into(),
+                checksum: format!("sha256:{}", "2f".repeat(32)),
+            }],
             backends: vec![LockedBackend {
                 id: "flick/js".into(),
                 version: "0.1.0".into(),
@@ -297,5 +309,15 @@ mod tests {
             subdir: Some("packages/std".into()),
         };
         assert!(lock.find("std", &other).is_none());
+    }
+
+    #[test]
+    fn a_lock_from_before_vm_plugins_reads_and_renders_as_it_was() {
+        let text = "# Written by `flick install`; do not edit it by hand.\nversion = 1\n\n\
+                    [[plugin]]\nname = \"p\"\ncomponent = \"p.wasm\"\nchecksum = \"sha256:00\"\n";
+        let file = SourceMap::default().add("flick.lock", text);
+        let lock = Lock::parse(text, file).expect("an older lock");
+        assert!(lock.vm_plugins.is_empty());
+        assert_eq!(lock.render(), text);
     }
 }

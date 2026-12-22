@@ -11,6 +11,7 @@ pub(crate) mod format;
 pub(crate) use flick_vm_core::heap_snap;
 pub(crate) use flick_vm_core::heap_snap as heap_types;
 mod load;
+mod plugins;
 mod save;
 mod services;
 #[cfg(test)]
@@ -19,6 +20,8 @@ mod tests;
 mod tests_hamt;
 #[cfg(test)]
 mod tests_modules;
+#[cfg(test)]
+mod tests_plugins;
 #[cfg(test)]
 mod tests_requirements;
 mod tier_run;
@@ -39,6 +42,7 @@ pub use load::{
     LoadReport, execute_image_main_with_args, execute_image_main_with_sink, execute_image_program,
     execute_sandboxed_image_main_with_sink, load_image_into_session,
 };
+pub use plugins::ImagePlugin;
 pub use save::{
     SaveSelection, build_static_image, save_session_image, save_session_image_lossy,
     save_session_modules,
@@ -181,6 +185,7 @@ pub struct VmImage {
     pub(crate) globals: Vec<GlobalEntry>,
     pub(crate) heap: HeapSnapshot,
     pub(crate) repl_meta: Option<Vec<u8>>,
+    pub(crate) plugins: Vec<ImagePlugin>,
 }
 
 impl VmImage {

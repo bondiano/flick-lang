@@ -13,6 +13,9 @@ use sha2::{Digest, Sha256};
 use crate::common::flick_in;
 use crate::vm::{VM_TIERS, stderr, stdout};
 
+#[path = "vm_extensions/routes.rs"]
+mod routes;
+
 const REFERENCE: &str = "unprepared: hello, vm, 159, calls 1 2\n";
 const PREPARED: &str = "prepared: hello, vm, 159, calls 1 2\n";
 
@@ -180,27 +183,6 @@ fn a_run_without_the_plugins_capability_loads_none() {
         &run(&app, VM_TIERS[0], &["--deny-capability", "plugins"]),
         "package `vm-fixture`: the sandbox does not grant the capability `plugins`",
     );
-}
-
-#[test]
-fn an_image_run_refuses_capability_options_it_cannot_apply() {
-    let app = fixture("vm-extensions-image");
-    let built = flick_in(&app, &["build", "--target", "vm", "--out-dir", "dist"]);
-    assert!(built.status.success(), "{}", stderr(&built));
-    let image = fs::read_dir(app.join("dist"))
-        .expect("dist")
-        .map(|entry| entry.expect("entry").path())
-        .find(|path| path.extension().is_some_and(|ext| ext == "fvm"))
-        .expect("an image");
-    let image = image.to_str().expect("UTF-8 path");
-    let out = flick_in(
-        &app,
-        &["run", "--target", "vm", image, "--deny-capability", "ffi"],
-    );
-    assert!(!out.status.success());
-    let err = stderr(&out);
-    assert!(err.contains("FLICK-P012"), "{err}");
-    assert!(err.contains("do not apply to a `.fvm` image yet"), "{err}");
 }
 
 #[test]

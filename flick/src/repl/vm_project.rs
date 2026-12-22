@@ -23,7 +23,7 @@ use super::output::accelerate_list_range;
 use super::vm_engine::VmReplEngine;
 use super::vm_errors;
 use crate::sources::{self, FsHost};
-use crate::vm::lower;
+use crate::vm::{extensions, lower};
 
 /// Project, reload, and `let!` replay state owned by [`VmReplEngine`].
 #[derive(Default)]
@@ -77,6 +77,14 @@ impl VmReplEngine {
         );
         let explicit_requested = context.explicit_project.is_some();
         engine.project_state.context = Some(context);
+        if let Ok(project) = &discovered
+            && let Err(diagnostic) = extensions::shipped(project.as_ref())
+                .and_then(|shipped| extensions::refuse(&shipped, "the REPL"))
+        {
+            engine.session = Session::with_host(Arc::new(host), "vm");
+            engine.fail_startup(diagnostic, print_options.color);
+            return engine;
+        }
         match discovered {
             Ok(Some(project)) => {
                 let roots = discover_project_roots(&project);

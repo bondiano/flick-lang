@@ -67,15 +67,13 @@ pub fn execute_tests_program_with_host(
 /// # Errors
 /// Returns [`Error`] on invalid program, unknown entry, suite initialization failure,
 /// or unsupported test node tags.
-#[expect(clippy::too_many_arguments, reason = "explicit host-mode discovery")]
 pub fn discover_tests_program_with_host(
     heap: &mut Heap,
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
     fuel_per_test: u64,
-    skip_groups: &[&str],
-    default_timeout_ms: Option<f64>,
+    options: TestRunOptions<'_>,
     host_mode: HostMode,
 ) -> Result<Vec<DiscoveredTest>, Error> {
     with_initialized_suite(
@@ -85,6 +83,7 @@ pub fn discover_tests_program_with_host(
         root,
         fuel_per_test,
         host_mode,
+        options.sandbox,
         #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
         None,
         |machine, tests_val| {
@@ -92,8 +91,8 @@ pub fn discover_tests_program_with_host(
                 machine.heap,
                 &entry.module,
                 tests_val,
-                skip_groups,
-                default_timeout_ms,
+                options.skip_groups,
+                options.default_timeout_ms,
             )
             .map(|nodes| nodes.into_iter().map(|n| n.meta).collect())
         },
@@ -166,10 +165,7 @@ pub fn execute_tests_program_with_bridge(
     }
 }
 
-#[cfg_attr(
-    all(feature = "ffi", not(target_arch = "wasm32")),
-    expect(clippy::too_many_arguments, reason = "shared test-suite machine setup")
-)]
+#[expect(clippy::too_many_arguments, reason = "shared test-suite machine setup")]
 fn with_initialized_suite<T>(
     heap: &mut Heap,
     program: &Program,
@@ -177,6 +173,7 @@ fn with_initialized_suite<T>(
     root: Option<&Name>,
     fuel_per_test: u64,
     host_mode: HostMode,
+    sandbox: Option<TestSandbox<'_>>,
     #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))] bridge: Option<&mut (dyn ForeignBridge + 'static)>,
     run: impl FnOnce(&mut Machine<'_, '_>, &Value) -> Result<T, Error>,
 ) -> Result<T, Error> {
@@ -200,6 +197,15 @@ fn with_initialized_suite<T>(
     #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
     {
         machine.bridge = bridge;
+    }
+    if let Some(TestSandbox { config, plugins }) = sandbox {
+        #[cfg(feature = "vm-plugins")]
+        {
+            machine.plugins = Some(Arc::clone(plugins));
+        }
+        #[cfg(not(feature = "vm-plugins"))]
+        let _ = plugins;
+        machine.configure_sandbox(config);
     }
     let tests_val = match machine
         .link_native_ffi()
@@ -265,6 +271,7 @@ fn execute_tests_program_inner(
         root,
         fuel_per_test,
         host_mode,
+        options.sandbox,
         #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
         bridge,
         |machine, tests_val| {

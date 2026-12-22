@@ -9,6 +9,9 @@ mod discover;
 mod execution;
 mod property;
 
+#[cfg(feature = "vm-plugins")]
+use std::sync::Arc;
+
 use flick_core::ir::memory::{Name, Program};
 
 use crate::flat_cold_boundary::{
@@ -23,7 +26,8 @@ use flick_vm_core::{Error, Heap, ProgramOutcome, TestCaseResult};
 use flick_vm_kernel::value::KernelLanguageExit;
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::test_helpers::{
-    DiscoveredTest, TestRunOptions, TestRunOutcome, describe_test_failure, skipped_case,
+    DiscoveredTest, TestRunOptions, TestRunOutcome, TestSandbox, describe_test_failure,
+    skipped_case,
 };
 
 use self::discover::{
@@ -104,18 +108,13 @@ pub fn execute_tests_program_with_host(
 ///
 /// # Errors
 /// Returns [`PrepareError`] if the suite fails Engine preparation.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches Reference discovery signature"
-)]
 pub fn discover_tests_program_with_host(
     heap: &mut Heap,
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
     fuel_per_test: u64,
-    skip_groups: &[&str],
-    default_timeout_ms: Option<f64>,
+    options: TestRunOptions<'_>,
     host_mode: HostMode,
 ) -> Result<Result<Vec<DiscoveredTest>, Error>, PrepareError> {
     let image = match root {
@@ -126,8 +125,7 @@ pub fn discover_tests_program_with_host(
         heap,
         &image,
         fuel_per_test,
-        skip_groups,
-        default_timeout_ms,
+        options,
         host_mode,
     ))
 }
@@ -175,8 +173,7 @@ pub fn discover_prepared_tests(
     heap: &mut Heap,
     image: &Prepared,
     fuel_per_test: u64,
-    skip_groups: &[&str],
-    default_timeout_ms: Option<f64>,
+    options: TestRunOptions<'_>,
     host_mode: HostMode,
 ) -> Result<Vec<DiscoveredTest>, Error> {
     with_prepared_suite(
@@ -185,13 +182,14 @@ pub fn discover_prepared_tests(
         None,
         fuel_per_test,
         host_mode,
+        options.sandbox,
         |machine, suite_module, tests_val| {
             discover_on_cold(
                 machine.heap,
                 suite_module,
                 tests_val,
-                skip_groups,
-                default_timeout_ms,
+                options.skip_groups,
+                options.default_timeout_ms,
             )
         },
     )
@@ -324,6 +322,7 @@ fn execute_prepared_tests_with_options_inner<'p>(
         native,
         fuel_per_test,
         host_mode,
+        options.sandbox,
         |machine, suite_module, tests_val| match plan_and_import_tests(
             machine.heap,
             suite_module,
@@ -360,6 +359,7 @@ fn with_prepared_suite<'p, T>(
     native: Option<NativeRuntime<'p>>,
     fuel_per_test: u64,
     host_mode: HostMode,
+    sandbox: Option<TestSandbox<'_>>,
     run: impl FnOnce(&mut Machine<'p, '_>, &str, FlatVal) -> Result<T, Error>,
 ) -> Result<T, Error> {
     if let Err(err) = verify_bytecode(image) {
@@ -378,6 +378,15 @@ fn with_prepared_suite<'p, T>(
             false,
         );
         machine.native = native;
+        if let Some(TestSandbox { config, plugins }) = sandbox {
+            #[cfg(feature = "vm-plugins")]
+            {
+                machine.plugins = Some(Arc::clone(plugins));
+            }
+            #[cfg(not(feature = "vm-plugins"))]
+            let _ = plugins;
+            machine.configure_sandbox(config);
+        }
         if image.root.is_some() {
             machine.main_stage = MainStage::RootValue { main: image.entry };
         }
