@@ -256,7 +256,7 @@ jobs:
         run: just effect-coverage from-run >> "$GITHUB_STEP_SUMMARY"
 
   unit-vm:
-    name: unit-vm (${{ matrix.shard }}/2)
+    name: unit-vm (${{ matrix.shard }}/3)
     needs: changes
     if: needs.changes.outputs.run_unit_vm == 'true'
     runs-on: ubuntu-26.04
@@ -264,7 +264,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
@@ -274,7 +274,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0,cargo-nextest@0.9.148
-      - run: just unit-vm-fast ${{ matrix.shard }}/2
+      - run: just unit-vm-fast ${{ matrix.shard }}/3
 
   features-core:
     needs: changes

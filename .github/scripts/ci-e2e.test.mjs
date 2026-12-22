@@ -5,6 +5,17 @@ import { test } from "node:test";
 const workflow = readFileSync(new URL("../workflows/ci-e2e.yml", import.meta.url), "utf8");
 const justfile = readFileSync(new URL("../../justfile", import.meta.url), "utf8");
 
+test("the VM matrix covers every nextest partition and keeps the 30-minute limit", () => {
+  const ci = readFileSync(new URL("../workflows/ci.yml", import.meta.url), "utf8");
+  const vm = ci.split("  unit-vm:\n")[1]?.split("\n  features-core:")[0];
+  assert.ok(vm);
+  assert.match(vm, /timeout-minutes: 30\n/);
+  const count = Number(vm.match(/run: just unit-vm-fast \$\{\{ matrix.shard \}\}\/(\d+)/)?.[1]);
+  assert.ok(count >= 3, "the two-way VM split timed out during nextest");
+  const matrix = JSON.parse(vm.match(/shard: (\[.*\])/)[1]);
+  assert.deepEqual(matrix, Array.from({ length: count }, (_, i) => i + 1));
+});
+
 test("compiler E2E shards share one guest build and still run all recipe prerequisites", () => {
   const fixtures = workflow.split("  e2e-fixtures:\n")[1]?.split("\n  e2e-tests:")[0];
   const shards = workflow.split("  e2e-tests:\n")[1]?.split("\n  e2e-cases:")[0];
