@@ -4,11 +4,12 @@
 use super::super::{Ide, expect::type_of, hints::strip, tree};
 use super::orelse::has_comment;
 use super::{Action, edit, indent_at, lexical, starts_line, to_u32};
+use crate::diagnostics::{Severity, codes};
 use crate::project::Analyzed;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::{Ref, Type, lang::Lang};
+use crate::types::{Range, Ref, ShortFunctions, Type, lang::Lang};
 
 #[cfg(test)]
 mod tests;
@@ -37,21 +38,39 @@ impl Ide<'_> {
         {
             return None;
         }
-        let mut params = Vec::new();
-        parameters(m, expr, text, &mut params)?;
-        let args = if params.is_empty() {
-            "()".to_owned()
-        } else {
-            params.join(" ")
-        };
-
         let (block, statement, at, indent) = insertion_site(&path[..=index], text)?;
         let stmt = statement.range().0;
         if lexical::captures_at_sites(self, m, expr, &[stmt], text) {
             return None;
         }
-        let taken = lexical::taken_extract_names(self, m, block, statement, start, text);
+        let mut taken = lexical::taken_extract_names(self, m, block, statement, start, text);
         let name = lexical::pick_fresh_name("extracted", &taken);
+        taken.insert(name.clone());
+        let mut sites = Vec::new();
+        parameters(m, expr, text, &mut sites)?;
+        let mut args = Vec::new();
+        let mut params = Vec::new();
+        let mut rewritten = String::new();
+        let mut cursor = start;
+        for (local, (from, to)) in sites {
+            let index = args.iter().position(|&n| n == local).unwrap_or_else(|| {
+                let fresh = lexical::pick_fresh_name(local, &taken);
+                taken.insert(fresh.clone());
+                params.push(fresh);
+                args.push(local);
+                args.len() - 1
+            });
+            rewritten.push_str(text.get(cursor as usize..from as usize)?);
+            rewritten.push_str(&params[index]);
+            cursor = to;
+        }
+        rewritten.push_str(text.get(cursor as usize..end as usize)?);
+        if args.is_empty() {
+            args.push("()");
+            params.push("()".to_owned());
+        }
+        let args = args.join(" ");
+        let params = params.join(" ");
         let mut call = format!("{name} {args}");
         if !matches!(
             path[index - 1].kind,
@@ -66,16 +85,63 @@ impl Ide<'_> {
             format!("{newline}{indent}")
         };
         let before = &text[stmt as usize..start as usize];
-        let replacement =
-            format!("{leading}let {name} {args} = {body}{newline}{indent}{before}{call}");
-        let mut candidate = text.to_owned();
-        candidate.replace_range(at as usize..end as usize, &replacement);
-        self.candidate_checks(file, &candidate, None)
-            .then(|| Action {
-                title: format!("extract function `{name}`"),
-                kind: "refactor.extract",
-                edits: vec![edit(file, at, end, replacement)],
-            })
+        let mut replacement =
+            format!("{leading}let {name} {params} = {rewritten}{newline}{indent}{before}{call}");
+        self.check_helper(
+            file,
+            (at, end),
+            at + to_u32(leading.len()),
+            &mut replacement,
+        )?;
+        Some(Action {
+            title: format!("extract function `{name}`"),
+            kind: "refactor.extract",
+            edits: vec![edit(file, at, end, replacement)],
+        })
+    }
+
+    // A freshly written forwarding function can itself trigger T097. Use
+    // only a checked shortening of this helper, leaving existing code alone.
+    fn check_helper(
+        &self,
+        file: FileId,
+        (at, end): Range,
+        helper: u32,
+        replacement: &mut String,
+    ) -> Option<()> {
+        let mut candidate = self.text(file).to_owned();
+        candidate.replace_range(at as usize..end as usize, replacement);
+        let mut shorter = None;
+        self.check_with_short_functions(file, &candidate, ShortFunctions::Warn, &mut |d| {
+            if d.code == codes::T097 && d.span.is_some_and(|s| s.file == file && s.start == helper)
+            {
+                let Some(fix) = d.fixes.iter().find(|f| f.safe && f.current(&candidate)) else {
+                    return false;
+                };
+                let [edit] = fix.edits.as_slice() else {
+                    return false;
+                };
+                shorter = Some(edit.clone());
+            }
+            d.severity != Severity::Error
+        })
+        .then_some(())?;
+        if let Some(change) = shorter {
+            let span = change.span;
+            if span.file != file || span.start < helper || span.end > at + to_u32(replacement.len())
+            {
+                return None;
+            }
+            candidate.replace_range(span.range(), &change.replacement);
+            if !self.candidate_checks(file, &candidate, None) {
+                return None;
+            }
+            replacement.replace_range(
+                (span.start - at) as usize..(span.end - at) as usize,
+                &change.replacement,
+            );
+        }
+        Some(())
     }
 }
 
@@ -111,7 +177,12 @@ fn scalar(ty: &Type) -> bool {
         .any(|item| ty.is_lang(item))
 }
 
-fn parameters<'a>(m: &Analyzed, node: &Node, text: &'a str, out: &mut Vec<&'a str>) -> Option<()> {
+fn parameters<'a>(
+    m: &Analyzed,
+    node: &Node,
+    text: &'a str,
+    out: &mut Vec<(&'a str, Range)>,
+) -> Option<()> {
     let mut children = node.nodes();
     match node.kind {
         K::Literal | K::UnitExpr | K::ParenExpr | K::PrefixExpr | K::BinExpr => {}
@@ -139,9 +210,7 @@ fn parameters<'a>(m: &Analyzed, node: &Node, text: &'a str, out: &mut Vec<&'a st
                     {
                         return None;
                     }
-                    if !out.contains(&name) {
-                        out.push(name);
-                    }
+                    out.push((name, node.range()));
                 }
                 Ref::Value { .. } | Ref::Constructor(_) => {}
                 _ => return None,

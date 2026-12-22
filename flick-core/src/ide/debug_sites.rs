@@ -88,16 +88,15 @@ let run n =
   if n > 0 then echo (n |> echo) else todo "echo"
 
 next : Int
-let next = todo
-
+let next = todo "later"
 "#;
         let other = "module App.Other exposing (..)\n\nrun : Int -> Int\nlet run n = if n > 0 then echo n else todo\n";
-        let f = fixture_of(&[("src/App/Main.fl", main), ("src/App/Other.fl", other)]);
+        let f = fixture_of(&[("src/App/Other.fl", other), ("src/App/Main.fl", main)]);
         let ide = f.ide();
         let file = f.file("App.Main");
         for (marker, left, right, word) in [
             ("echo (", "echo (", "echo)", "echo"),
-            ("todo \"", "todo \"", "todo\n\n", "todo"),
+            ("todo \"", "todo \"", "todo \"later", "todo"),
         ] {
             let at = f.at("App.Main", marker, 0) + 1;
             let hits = ide.debug_references(file, at).expect("expression");
@@ -122,7 +121,7 @@ let next = todo
                 ranges
             );
         }
-        for marker in ["// todo", "todo\nlet", "echo 𝄞", "echo\""] {
+        for marker in ["todo echo", "todo\nlet", "echo 𝄞", "echo\""] {
             let at = f.at("App.Main", marker, 0) + 1;
             assert!(ide.debug_references(file, at).is_none());
         }

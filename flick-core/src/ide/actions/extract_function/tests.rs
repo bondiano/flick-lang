@@ -1,6 +1,6 @@
 use super::super::tests::{action, applied, main};
 use super::super::to_u32;
-use crate::diagnostics::Severity;
+use crate::diagnostics::{Severity, codes};
 
 fn extract(src: &str, selection: &str) -> Option<String> {
     let (f, text) = main(src);
@@ -10,6 +10,7 @@ fn extract(src: &str, selection: &str) -> Option<String> {
     let edited = applied(&text, &a);
     let checked = main(&edited).0;
     for d in &checked.ide().analysis.diagnostics {
+        assert_ne!(d.code, codes::R015, "{edited}\n{d:?}");
         assert_ne!(d.severity, Severity::Error, "{edited}\n{d:?}");
     }
     Some(edited)
@@ -29,7 +30,7 @@ let run x y =
         edited,
         src.replace(
             "extracted + (y * x + y)",
-            "let extracted2 y x = y * x + y\n  extracted + (extracted2 y x)"
+            "let extracted2 y2 x2 = y2 * x2 + y2\n  extracted + (extracted2 y x)"
         )
     );
 }
@@ -39,15 +40,25 @@ fn keeps_a_pure_call_in_the_original_branch() {
     let src = "module App.Main exposing (run)
 
 double : Int -> Int
-let double n = n * 2
+let double n = n + n
 
 run : Bool -> Int -> Int
 let run ok x =
   if ok then double x else 0
 ";
     let edited = extract(src, "double x").expect("extract call");
-    assert!(edited.contains("let extracted x = double x"), "{edited}");
+    assert!(edited.contains("let extracted = double"), "{edited}");
     assert!(edited.contains("if ok then extracted x else 0"), "{edited}");
+}
+
+#[test]
+fn uses_a_canonical_section_when_the_helper_would_trigger_t097() {
+    let src = "module App.Main exposing (run)\n\nrun : Int -> Int\nlet run x = x + 1\n";
+    let edited = extract(src, "x + 1").expect("extract and shorten");
+    assert_eq!(
+        edited,
+        src.replace(" = x + 1", " =\n  let extracted = (+ 1)\n  extracted x")
+    );
 }
 
 #[test]
@@ -64,6 +75,8 @@ fn expands_a_single_line_body_and_uses_unit_for_no_parameters() {
 fn refuses_effects_mutation_comments_partial_selections_and_linear_values() {
     let src = "module App.Main exposing (..)
 
+import Ref
+
 linear type Ticket = Ticket Int
 
 close : Ticket -> Int
@@ -78,7 +91,7 @@ let run ticket =
   let value = close ticket
   value + count
 
-read : Unit ->{} Int
+read : Unit ->{State} Int
 let read () =
   let r = Ref.make 1
   Ref.get r
