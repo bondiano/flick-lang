@@ -59,7 +59,7 @@ impl Checker<'_> {
         // the hidden row of data with hidden storage only widens: a region
         // its other arguments show does not stand in for it, the variables
         // they show do (`regions.md` §2.2)
-        let rows = self.bare_hidden(&self.resolve(&a));
+        let rows = self.elides_row(&self.resolve(&a));
         // data with hidden storage: its hidden row only widens. Under E1/B',
         // bare data (no qualifier) and a non-empty concrete qualifier (e.g.
         // elided `Stream^{captures$0}`) admit `owner`; an explicit `^{}`

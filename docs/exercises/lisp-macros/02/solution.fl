@@ -17,13 +17,12 @@ let restore_binding env name = fun
   | None -> Ref.update env (HashMap.remove name)
 
 expand_macro : Ref Frame -> Int ->{State; EvalError} Int
-let expand_macro env shadowed =
-  scope {
-    let previous = HashMap.get "x" (Ref.get env)
-    defer { restore_binding env "x" previous }
-    Ref.update env (HashMap.insert "x" shadowed)
-    if shadowed > 50 then Fail.fail (EvalError "boom") else shadowed
-  }
+let expand_macro env shadowed = scope {
+  let previous = HashMap.get "x" (Ref.get env)
+  defer { restore_binding env "x" previous }
+  Ref.update env (HashMap.insert "x" shadowed)
+  if shadowed > 50 then Fail.fail (EvalError "boom") else shadowed
+}
 
 run_macro_restore : Int ->{State} String
 let run_macro_restore arg =

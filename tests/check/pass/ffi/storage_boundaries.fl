@@ -49,7 +49,5 @@ let run_safe_boundaries () =
   }
   let owner : Owned Counter = { id = 3; count = 30 }
   let transferred = take_owned owner
-  scope s {
-    register_hook (task { () })
-  }
+  scope s { register_hook (task { () }) }
   from_snap + local_sum + transferred

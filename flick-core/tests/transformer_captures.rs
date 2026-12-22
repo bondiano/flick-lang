@@ -270,15 +270,15 @@ type error CopyError = CopyError { details : Detail String; label : Option Strin
 }
 
 #[test]
-fn pure_function_dependencies_need_nothing_of_child_lifetimes() {
-    accepts(
-        r"report : Failure none ->{} Unit
+fn pure_function_dependencies_need_send_but_no_child_lifetime() {
+    let body = r"report : Failure none ->{} Unit
 let report _ = ()
-spawn_none : forall s a. Fiber.Owner s -> (Option a -> Float) ->{} Unit
+spawn_none : forall s a. Fiber.Owner s -> (Option a -> Float)^{} ->{} Unit
 let spawn_none owner f =
   ignore (Fiber.spawn owner report (task { ignore (f None) }))
-",
-    );
+";
+    accepts(body);
+    rejects(&body.replace("^{}", ""), &[codes::T120]);
 }
 
 #[test]
@@ -384,19 +384,19 @@ fn capture_unions_choose_an_unblocked_tail_independently_of_order() {
                 let combined = format!("(Unit -> Float)^({union})");
                 let consumers = "((Unit -> Float)^c -> Float) -> ((Unit -> Float)^d -> Float)";
                 let accept_d = if close_d {
-                    "empty"
+                    "bounded"
                 } else {
                     "(fun callback -> callback ())"
                 };
                 let (parameters, arguments) = if union_first {
                     (
                         format!("{combined} -> {consumers} -> Float"),
-                        format!("(fun () -> touch handle) empty {accept_d}"),
+                        format!("(fun () -> touch handle) bounded {accept_d}"),
                     )
                 } else {
                     (
                         format!("{consumers} -> {combined} -> Float"),
-                        format!("empty {accept_d} (fun () -> touch handle)"),
+                        format!("bounded {accept_d} (fun () -> touch handle)"),
                     )
                 };
                 let source = format!(
@@ -406,8 +406,8 @@ touch : forall s. Handle s -> Float
 let touch handle =
   ignore handle
   1
-empty : (Unit -> Float)^{{}} -> Float
-let empty callback = callback ()
+bounded : forall r. (Unit -> Float)^{{r}} -> Float
+let bounded callback = callback ()
 accept_union : forall c d. {parameters}
 let accept_union _ _ _ = 0
 inside : forall s. Handle s -> Float
@@ -418,10 +418,18 @@ let inside handle = accept_union {arguments}
                 // the callbacks whose captures are the subject: T097 would shorten them
                 diagnostics.retain(|d| d.code != codes::T097);
                 let case = format!("{union}, union_first={union_first}, close_d={close_d}");
-                // a pure callback over a handle uses nothing of it, whichever
-                // tail of the union takes it
+                // A fixed region bounds each tail without prohibiting owner-local
+                // storage. A pure callback uses no region of the handle.
                 assert!(diagnostics.is_empty(), "{case}: {diagnostics:?}");
-                let _ = close_d;
+                let closed = source.replace("forall r. (Unit -> Float)^{r}", "(Unit -> Float)^{}");
+                let (_, diagnostics) = check(&closed, &[]);
+                assert!(
+                    diagnostics.iter().any(|d| d.code == codes::G001)
+                        && diagnostics
+                            .iter()
+                            .all(|d| [codes::G001, codes::T097].contains(&d.code)),
+                    "{case}: {diagnostics:?}"
+                );
             }
         }
     }

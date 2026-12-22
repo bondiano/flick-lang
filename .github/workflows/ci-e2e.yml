@@ -41,9 +41,44 @@ on:
         default: "false"
 
 jobs:
-  # Sharded compiler e2e suites (3 parallel shards instead of one 45+ minute job).
+  # Building the same JS, Go and WASI guests in each shard used up to eight
+  # minutes of the 45-minute budget before nextest could start.
+  e2e-fixtures:
+    if: inputs.run_e2e_tests == 'true' || inputs.run_plugins == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e-fixtures
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      - run: just backend-fixtures
+      # Only the compiler shards also need the standalone VM. Its feature
+      # set differs from the CLI's, so Cargo otherwise rebuilds it per shard.
+      - if: inputs.run_e2e_tests == 'true'
+        run: just e2e-vm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-backend-fixtures
+          path: |
+            target/e2e/flick-vm
+            target/backends/js.wasm
+            target/backends/go.wasm
+            target/wasm32-wasip2/release/*.wasm
+            target/wasm32-wasip2/release/examples/*.wasm
+          if-no-files-found: error
+          retention-days: 3
+
   e2e-tests:
     name: e2e-tests (${{ matrix.shard }}/3)
+    needs: e2e-fixtures
     if: inputs.run_e2e_tests == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -69,7 +104,13 @@ jobs:
         with:
           node-version-file: .tool-versions
           cache: pnpm
-      - run: just e2e-tests ${{ matrix.shard }}/3
+      - run: just e2e-js-prepare
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-backend-fixtures
+          path: target
+      - run: chmod +x target/e2e/flick-vm
+      - run: just --no-deps e2e-tests ${{ matrix.shard }}/3
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -242,6 +283,7 @@ jobs:
       - run: just wasm-backend-tests
 
   plugins-host:
+    needs: e2e-fixtures
     if: inputs.run_plugins == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 50
@@ -263,7 +305,12 @@ jobs:
         with:
           node-version-file: .tool-versions
           cache: pnpm
-      - run: just wasm-plugin-host-tests
+      - run: just backend-test-runtimes
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-backend-fixtures
+          path: target
+      - run: just --no-deps wasm-plugin-host-tests
 
   plugins-sdk-examples:
     if: inputs.run_plugins == 'true'

@@ -7,7 +7,7 @@
 use crate::types::{Elem, MetaOccurrence};
 use std::{collections::HashSet, mem};
 
-use super::{DeferredHold, Hold, Visible, is_owner_atom, owner_entry};
+use super::{DeferredHold, Hold, Visible, has_owner, is_owner_atom, owner_entry};
 use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::types::Checker;
@@ -38,7 +38,7 @@ impl Checker<'_> {
     }
 
     /// What `hold` holds beyond what its type shows.
-    fn hidden(&self, hold: &DeferredHold) -> Norm {
+    fn hidden(&self, hold: &DeferredHold, visible: &[Elem]) -> Norm {
         let mut out = Norm::default();
         for (_, ty) in &hold.held {
             let captures = self.captures_of(ty);
@@ -47,11 +47,10 @@ impl Checker<'_> {
         }
         Row::sort_entries(&mut out.entries);
         out.entries.dedup_by(|a, b| a.0 == b.0);
-        let visible = self.visible_of(hold);
         out.entries.retain(|(label, _)| !visible.contains(label));
         // data whose own type is not `Send` shows that storage: a qualifier
         // around it bounds only what its code captures
-        if hold.expected.as_ref().is_some_and(|e| self.shows_owner(e)) {
+        if has_owner(&out) && hold.expected.as_ref().is_some_and(|e| self.shows_owner(e)) {
             out.entries.retain(|(label, _)| *label != Elem::Owner);
         }
         if matches!(hold.visible, Visible::Owner) {
@@ -73,7 +72,7 @@ impl Checker<'_> {
                 rigid |= row && bare;
                 *label == Elem::Owner || (row && !bare && !admits)
             });
-            if rigid && !out.entries.iter().any(|(label, _)| *label == Elem::Owner) {
+            if rigid && !has_owner(&out) {
                 out.entries.push(owner_entry());
             }
             out.tails.clear();
@@ -103,21 +102,25 @@ impl Checker<'_> {
     /// Each hold as solving reads it, until a qualifier is bound.
     fn summaries(&mut self) -> Vec<Summary> {
         (0..self.cx.regions.holds.len())
-            .map(|i| {
-                let hold = &self.cx.regions.holds[i];
-                if hold.givens.is_empty() {
-                    self.summary(hold)
-                } else {
-                    let hold = hold.clone();
-                    self.under(&hold.givens, |this| this.summary(&hold))
-                }
-            })
+            .map(|i| self.summary_at(i))
             .collect()
+    }
+
+    /// The summary of the hold at `i`, under what its place assumes.
+    fn summary_at(&mut self, i: usize) -> Summary {
+        let hold = &self.cx.regions.holds[i];
+        if hold.givens.is_empty() {
+            self.summary(hold)
+        } else {
+            let hold = hold.clone();
+            self.under(&hold.givens, |this| this.summary(&hold))
+        }
     }
 
     pub(super) fn summary(&self, hold: &DeferredHold) -> Summary {
         let bound = self.bound_of(hold);
-        let mut hidden = self.hidden(hold);
+        let visible = self.visible_of(hold);
+        let mut hidden = self.hidden(hold, &visible);
         if !self.store.row_equalities.is_empty()
             && self.row_implied(
                 &hidden.clone().into_type(),
@@ -128,7 +131,7 @@ impl Checker<'_> {
             hidden = Norm::default();
         }
         Summary {
-            visible: self.visible_of(hold),
+            visible,
             bound,
             hidden,
         }
@@ -161,7 +164,16 @@ impl Checker<'_> {
             bound.tails.iter().any(|t| matches!(t, Type::Meta(_)))
                 || self.lone_open_region(&bound).is_some()
         };
-        if !self.cx.regions.holds.iter().any(open_bound) {
+        let open: Vec<usize> = (self.cx.regions.holds.iter().enumerate())
+            .filter_map(|(i, hold)| open_bound(hold).then_some(i))
+            .collect();
+        // the other holds only choose which qualifier grows, once one does:
+        // most calls find none that has to
+        let grows = open.into_iter().any(|i| {
+            let Summary { bound, hidden, .. } = self.summary_at(i);
+            (hidden.entries.iter()).any(|(label, _)| bound.get(label).is_none())
+        });
+        if !grows {
             return false;
         }
         let mut changed = false;

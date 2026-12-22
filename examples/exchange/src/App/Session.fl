@@ -22,7 +22,7 @@ type alias Line = (Int, String)
 
 /// What the sequencer calls after each command: the number of commands
 /// submitted and the tally so far.
-type alias Progress = Int -> Tally ->{Exchange, Async, Host.Console} Unit
+type alias Progress = (Int -> Tally ->{Exchange, Async, Host.Console} Unit)^{}
 
 /// Trader `t` sends the commands numbered `t` modulo the traders, in order.
 trade : Settings -> Queue none Line -> Int ->{Async; SchemaError} Unit

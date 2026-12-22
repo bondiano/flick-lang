@@ -383,7 +383,8 @@ let tests = [
         let rest = Queue.close_drain q
         List.each release_tk rest
       }
-      Test.check (Test.equal (0, [10, 20]) (SynchronizedRef.get cancels, SynchronizedRef.get releases))
+      Test.check
+        (Test.equal (0, [10, 20]) (SynchronizedRef.get cancels, SynchronizedRef.get releases))
     }),
   Test.effect_test
     "queue transfers Owned Counter across fibers with exclusive mutation"

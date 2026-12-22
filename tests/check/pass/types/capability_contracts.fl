@@ -137,8 +137,7 @@ shared_deferred_union :
 let shared_deferred_union d = need_share d
 
 shared_cache_builder : Unit ->{Alloc} Cache String {PlainErr} Int
-let shared_cache_builder () =
-  Cache.make { lookup = String.length; capacity = 8; timeToLive = None }
+let shared_cache_builder () = Cache.make { lookup = String.length; capacity = 8; timeToLive = None }
 
 shared_cache_with_synchronized_counter : Unit ->{Alloc, Async} String
 let shared_cache_with_synchronized_counter () =
