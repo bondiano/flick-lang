@@ -1,0 +1,151 @@
+// Positive coverage for validated memory-order arguments (`Atomic.Ordered`, #1287):
+// all 3 legal load orders, all 3 legal store orders, all 5 legal RMW orders,
+// all 9 legal CAS `(success, failure)` pairs, acquire/release publication, and
+// dynamic `try_*` validation.
+module App.AtomicOrdered exposing (..)
+
+import Atomic
+import Atomic.Ordered as Ordered
+import Effect
+import Record
+
+type alias Slot = { atomic val : Int; atomic ready : Bool }
+
+make_slot : Unit ->{Alloc} Slot
+let make_slot () = { val = 0; ready = false }
+
+all_legal_loads : Slot ->{State} Int
+let all_legal_loads s =
+  let a = Ordered.load_field Ordered.Relaxed (Record.label : Record.Label "val") s
+  let b = Ordered.load_field Ordered.Acquire (Record.label : Record.Label "val") s
+  let c = Ordered.load_field Ordered.SeqCst (Record.label : Record.Label "val") s
+  a + b + c
+
+all_legal_stores : Slot ->{State} Unit
+let all_legal_stores s =
+  Ordered.store_field Ordered.Relaxed (Record.label : Record.Label "val") 1 s
+  Ordered.store_field Ordered.Release (Record.label : Record.Label "val") 2 s
+  Ordered.store_field Ordered.SeqCst (Record.label : Record.Label "val") 3 s
+
+all_legal_rmw : Slot ->{State} Int
+let all_legal_rmw s =
+  let _ = Ordered.swap_field Ordered.Relaxed (Record.label : Record.Label "val") 10 s
+  let _ = Ordered.fetch_add_field Ordered.Acquire (Record.label : Record.Label "val") 1 s
+  let _ = Ordered.fetch_add_field Ordered.Release (Record.label : Record.Label "val") 1 s
+  let _ = Ordered.fetch_sub_field Ordered.AcqRel (Record.label : Record.Label "val") 1 s
+  Ordered.fetch_add_field Ordered.SeqCst (Record.label : Record.Label "val") 1 s
+
+legal_cas_pairs_relaxed_and_acq : Slot ->{State} Bool
+let legal_cas_pairs_relaxed_and_acq s =
+  let c1 =
+    Ordered.compare_and_set_field
+      Ordered.Relaxed
+      Ordered.Relaxed
+      (Record.label : Record.Label "val")
+      0
+      1
+      s
+  let c2 =
+    Ordered.compare_and_set_field
+      Ordered.Acquire
+      Ordered.Relaxed
+      (Record.label : Record.Label "val")
+      1
+      2
+      s
+  let c3 =
+    Ordered.compare_and_set_field
+      Ordered.Acquire
+      Ordered.Acquire
+      (Record.label : Record.Label "val")
+      2
+      3
+      s
+  let c4 =
+    Ordered.compare_and_set_field
+      Ordered.Release
+      Ordered.Relaxed
+      (Record.label : Record.Label "val")
+      3
+      4
+      s
+  c1 && c2 && c3 && c4
+
+legal_cas_pairs_acqrel_and_seqcst : Slot ->{State} Bool
+let legal_cas_pairs_acqrel_and_seqcst s =
+  let c5 =
+    Ordered.compare_and_set_field
+      Ordered.AcqRel
+      Ordered.Relaxed
+      (Record.label : Record.Label "val")
+      4
+      5
+      s
+  let c6 =
+    Ordered.compare_and_set_field
+      Ordered.AcqRel
+      Ordered.Acquire
+      (Record.label : Record.Label "val")
+      5
+      6
+      s
+  let c7 =
+    Ordered.compare_and_set_field
+      Ordered.SeqCst
+      Ordered.Relaxed
+      (Record.label : Record.Label "val")
+      6
+      7
+      s
+  let c8 =
+    Ordered.compare_and_set_field
+      Ordered.SeqCst
+      Ordered.Acquire
+      (Record.label : Record.Label "val")
+      7
+      8
+      s
+  let c9 =
+    Ordered.compare_exchange_field
+      Ordered.SeqCst
+      Ordered.SeqCst
+      (Record.label : Record.Label "val")
+      8
+      9
+      s
+  c5 && c6 && c7 && c8 && c9 == Ok 8
+
+all_legal_cas_pairs : Slot ->{State} Bool
+let all_legal_cas_pairs s = legal_cas_pairs_relaxed_and_acq s && legal_cas_pairs_acqrel_and_seqcst s
+
+quiet : Failure e -> Unit
+let quiet _ = ()
+
+wait_ready : Slot ->{State, Async} Int
+let rec wait_ready s =
+  if Ordered.load_field Ordered.Acquire (Record.label : Record.Label "ready") s then
+    Ordered.load_field Ordered.Relaxed (Record.label : Record.Label "val") s
+  else
+    Effect.yield_now ()
+    wait_ready s
+
+acquire_release_publish : Unit ->{State, Async} Int
+let acquire_release_publish () = scope sc {
+  let s = make_slot ()
+  let writer =
+    Fiber.spawn
+      sc
+      quiet
+      (task {
+        Ordered.store_field Ordered.Relaxed (Record.label : Record.Label "val") 42 s
+        Ordered.store_field Ordered.Release (Record.label : Record.Label "ready") true s
+      })
+  let reader = Fiber.spawn sc quiet (task { wait_ready s })
+  Fiber.join writer
+  Fiber.join reader
+}
+
+dynamic_ordered : Slot ->{State} Result Ordered.OrderError Int
+let dynamic_ordered s =
+  let _ = Atomic.load_field (Record.label : Record.Label "val") s
+  Ordered.try_load_field Ordered.OrderAcquire (Record.label : Record.Label "val") s

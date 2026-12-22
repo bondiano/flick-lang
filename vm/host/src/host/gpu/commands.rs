@@ -1,34 +1,113 @@
 //! Batched `wgpu` command encoding, resource retention, queue submission, and
 //! non-blocking submission completion polling.
 
+#[cfg(feature = "window")]
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use flick_core::ir::memory::HostServiceIntrinsic;
 use flick_vm_core::{Error, Heap, Value};
 
 use super::super::error_map::{ok, opt_none, opt_some};
+#[cfg(feature = "window")]
+use super::super::window::{FramePassBatch, SessionWindow};
+#[cfg(feature = "window")]
+use super::command_validate::{BindGroupMeta, PipelineMeta, ResourceCatalog, ViewMeta};
 use super::command_validate::{
-    CommandLimits, ValidatedCommand, ValidatedCommandBuffer, ValidatedPass, validate_batch,
+    CommandLimits, ValidatedColorTarget, ValidatedCommand, ValidatedCommandBuffer, ValidatedPass,
+    validate_batch,
 };
 use super::command_values::{construct_submission, parse_batch, parse_queue_id, parse_submission};
 use super::native::RetainedGpuHandle;
 use super::table::DeviceResources;
+#[cfg(feature = "window")]
+use super::values::{BufferMeta, format_spec_from_wgpu};
 use super::{Devices, Failure, Gpu, render_failure};
 
 pub(super) fn try_run(
     heap: &mut Heap,
     devices: &mut Devices,
+    #[cfg(feature = "window")] window: Option<&SessionWindow>,
     op: HostServiceIntrinsic,
     args: &[Value],
 ) -> Option<Result<Value, Error>> {
     use HostServiceIntrinsic as H;
     let res = match op {
-        H::GraphicsQueueSubmit => queue_submit(heap, devices, &args[0], &args[1]),
+        H::GraphicsQueueSubmit => queue_submit(
+            heap,
+            devices,
+            #[cfg(feature = "window")]
+            window,
+            &args[0],
+            &args[1],
+        ),
         H::GraphicsSubmissionPoll => submission_poll(heap, devices, &args[0]),
         H::GraphicsQueueLastSubmission => queue_last_submission(heap, devices, &args[0]),
         _ => return None,
     };
     Some(res)
+}
+
+#[cfg(feature = "window")]
+struct BatchCatalog<'a> {
+    res: &'a DeviceResources,
+    device_id: i64,
+    window: Option<&'a SessionWindow>,
+    frame_target: Cell<Option<(i64, u32, u32)>>,
+}
+
+#[cfg(feature = "window")]
+impl ResourceCatalog for BatchCatalog<'_> {
+    fn buffer(&self, id: i64) -> Option<BufferMeta> {
+        self.res.buffer(id)
+    }
+
+    fn texture_view(&self, id: i64) -> Option<ViewMeta> {
+        self.res.texture_view(id)
+    }
+
+    fn sampler_exists(&self, id: i64) -> bool {
+        self.res.sampler_exists(id)
+    }
+
+    fn bind_group(&self, id: i64) -> Option<BindGroupMeta<'_>> {
+        self.res.bind_group(id)
+    }
+
+    fn render_pipeline(&self, id: i64) -> Option<PipelineMeta> {
+        self.res.render_pipeline(id)
+    }
+
+    fn frame(&self, id: i64) -> Result<ViewMeta, Failure> {
+        let window = self
+            .window
+            .ok_or_else(|| Failure::new("Closed", "closed or foreign window or frame"))?;
+        let (width, height, raw_format) = window.frame_target_info(self.device_id, id)?;
+        if let Some((prev_id, prev_w, prev_h)) = self.frame_target.get() {
+            if prev_id != id {
+                return Err(Failure::new(
+                    "Invalid",
+                    "submission batch cannot reference multiple window frames",
+                ));
+            }
+            if (prev_w, prev_h) != (width, height) {
+                return Err(Failure::new(
+                    "Outdated",
+                    "the window changed while recording a frame",
+                ));
+            }
+        } else {
+            self.frame_target.set(Some((id, width, height)));
+        }
+        let format = format_spec_from_wgpu(raw_format)?;
+        Ok(ViewMeta {
+            width,
+            height,
+            mip_level_count: 1,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        })
+    }
 }
 
 fn collect_retained_handles(
@@ -43,8 +122,9 @@ fn collect_retained_handles(
     for cb in batch {
         for pass in &cb.passes {
             for ca in &pass.color_attachments {
-                if seen_views.insert(ca.view_id)
-                    && let Some(view) = res.texture_views.get(&ca.view_id)
+                if let ValidatedColorTarget::TextureView(view_id) = ca.target
+                    && seen_views.insert(view_id)
+                    && let Some(view) = res.texture_views.get(&view_id)
                 {
                     retained.push(RetainedGpuHandle::TextureView(view.view.clone()));
                 }
@@ -110,8 +190,11 @@ fn encode_pass(encoder: &mut wgpu::CommandEncoder, pass: &ValidatedPass, res: &D
         .color_attachments
         .iter()
         .map(|ca| {
+            let ValidatedColorTarget::TextureView(view_id) = ca.target else {
+                unreachable!("frame targets are deferred to window redraw");
+            };
             Some(wgpu::RenderPassColorAttachment {
-                view: &res.texture_views[&ca.view_id].view,
+                view: &res.texture_views[&view_id].view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -214,6 +297,7 @@ fn encode_batch(
 fn queue_submit(
     heap: &mut Heap,
     devices: &mut Devices,
+    #[cfg(feature = "window")] window: Option<&SessionWindow>,
     queue_val: &Value,
     list_val: &Value,
 ) -> Result<Value, Error> {
@@ -230,27 +314,75 @@ fn queue_submit(
         Err(error) => return render_failure(heap, error),
     };
     let limits = CommandLimits::from_wgpu(&gpu.device.limits());
-    let (commands, retained) = {
+    #[cfg(feature = "window")]
+    {
         let Some(res) = devices.resources(device_id) else {
             return render_failure(heap, Failure::closed());
         };
-        let validated = match validate_batch(device_id, &batch, res, &limits) {
+        let catalog = BatchCatalog {
+            res,
+            device_id,
+            window,
+            frame_target: Cell::new(None),
+        };
+        let validated = match validate_batch(device_id, &batch, &catalog, &limits) {
             Ok(v) => v,
             Err(error) => return render_failure(heap, error),
         };
         let retained = collect_retained_handles(&validated, res);
+        if let Some((frame_id, width, height)) = catalog.frame_target.get() {
+            let passes = super::frame_pass::resolve_frame_passes(&validated, res);
+            let win = window.expect("validated frame requires active window");
+            let frame_batch = FramePassBatch {
+                device_id,
+                frame_id,
+                expected_size: (width, height),
+                passes,
+                retained,
+            };
+            let seq = match win.record_frame_passes(frame_batch, || gpu.begin_deferred_submission())
+            {
+                Ok(seq) => seq,
+                Err(error) => return render_failure(heap, error),
+            };
+            let handle = construct_submission(heap, device_id, seq)?;
+            return ok(heap, handle);
+        }
         let commands = match encode_batch(&gpu, &validated, res) {
             Ok(cmds) => cmds,
             Err(error) => return render_failure(heap, error),
         };
-        (commands, retained)
-    };
-    let seq = match gpu.submit_batch(commands, retained) {
-        Ok(seq) => seq,
-        Err(error) => return render_failure(heap, error),
-    };
-    let handle = construct_submission(heap, device_id, seq)?;
-    ok(heap, handle)
+        let seq = match gpu.submit_batch(commands, retained) {
+            Ok(seq) => seq,
+            Err(error) => return render_failure(heap, error),
+        };
+        let handle = construct_submission(heap, device_id, seq)?;
+        ok(heap, handle)
+    }
+    #[cfg(not(feature = "window"))]
+    {
+        let (commands, retained) = {
+            let Some(res) = devices.resources(device_id) else {
+                return render_failure(heap, Failure::closed());
+            };
+            let validated = match validate_batch(device_id, &batch, res, &limits) {
+                Ok(v) => v,
+                Err(error) => return render_failure(heap, error),
+            };
+            let retained = collect_retained_handles(&validated, res);
+            let commands = match encode_batch(&gpu, &validated, res) {
+                Ok(cmds) => cmds,
+                Err(error) => return render_failure(heap, error),
+            };
+            (commands, retained)
+        };
+        let seq = match gpu.submit_batch(commands, retained) {
+            Ok(seq) => seq,
+            Err(error) => return render_failure(heap, error),
+        };
+        let handle = construct_submission(heap, device_id, seq)?;
+        ok(heap, handle)
+    }
 }
 
 fn submission_poll(

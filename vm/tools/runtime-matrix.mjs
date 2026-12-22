@@ -119,6 +119,19 @@ try {
   writeFileSync(join(demo, "flick.toml"), manifest);
   run(flick, ["build", "--offline", "--runtime", "client", "--out-dir", "out"], demo);
   const windowImage = join(demo, "out/main.fvm");
+  const triangle = join(stage, "triangle");
+  cpSync(join(root, "examples/vm-triangle/src"), join(triangle, "src"), { recursive: true });
+  const triManifest = readFileSync(join(root, "examples/vm-triangle/flick.toml"), "utf8")
+    .replace("../../packages/vm-host", join(root, "packages/vm-host").replaceAll("\\", "/"));
+  writeFileSync(join(triangle, "flick.toml"), triManifest);
+  const triMainPath = join(triangle, "src/App/Main.fl");
+  const triMain = readFileSync(triMainPath, "utf8");
+  writeFileSync(
+    triMainPath,
+    triMain.replace("let main () =\n", 'let main () =\n  Platform.stdout_line "MARKER:triangle"\n'),
+  );
+  run(flick, ["build", "--offline", "--runtime", "client", "--out-dir", "out"], triangle);
+  const triangleImage = join(triangle, "out/main.fvm");
   const fixtures = ["debug", "release"].map(profile => {
     const build = ["build", "--offline", "--target", "vm", "--profile", profile, "--out-dir", profile];
     run(flick, [...build, "Pure.fl"]);
@@ -148,10 +161,13 @@ try {
     }
     if (dist === "server" || dist === "mobile") {
       checkRefusal(runtime, ["run", windowImage], [dist, "does not provide service", "Vm."]);
+      checkRefusal(runtime, ["run", triangleImage], [dist, "does not provide service", "Vm."]);
       checkRefusal(flick, ["build", "--offline", "--runtime", dist, "--exe"], [dist, "Vm."], demo);
+      checkRefusal(flick, ["build", "--offline", "--runtime", dist, "--exe"], [dist, "Vm."], triangle);
     } else {
       for (const cap of ["graphics", "window", "input"]) {
         checkRefusal(runtime, ["run", "--deny", cap, windowImage], ["denied", cap]);
+        checkRefusal(runtime, ["run", "--deny", cap, triangleImage], ["denied", cap]);
       }
       // Building an executable replaces the output directory. Keep the
       // original .fvm for the next distribution's denial checks.
@@ -159,6 +175,14 @@ try {
       run(flick, ["build", "--offline", "--runtime", dist, "--exe", "--out-dir", bin,
         "--deny-capability", "input"], demo);
       checkRefusal(join(demo, bin, "flick-main" + suffix), [], ["denied", "input"]);
+      const triBin = "bin-" + dist;
+      run(flick, ["build", "--offline", "--runtime", dist, "--exe", "--out-dir", triBin], triangle);
+      const relocatedTri = join(stage, `triangle-${dist}${suffix}`);
+      copyFileSync(join(triangle, triBin, "flick-main" + suffix), relocatedTri);
+      if (process.env.FLICK_TEST_GPU) {
+        const triOut = run(relocatedTri, ["--offscreen"], stage);
+        assert(triOut.includes("offscreen ok: interior="), triOut);
+      }
     }
     contract ??= current;
     assert.deepEqual(current, contract);

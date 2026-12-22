@@ -207,7 +207,13 @@ function classifyCrateFile(file, crate, state) {
   }
   if (crate === "flick-vm-host") flags.run_vm_graphics_linux = true;
   if (crate === "flick-vm") {
-    if (file === "vm/flick-vm/tests/graphics.rs" || file === "vm/flick-vm/tests/sandbox.rs") flags.run_vm_graphics_linux = true;
+    if (
+      file === "vm/flick-vm/tests/graphics.rs" ||
+      file.startsWith("vm/flick-vm/tests/graphics/") ||
+      file === "vm/flick-vm/tests/sandbox.rs"
+    ) {
+      flags.run_vm_graphics_linux = true;
+    }
     if (file === "vm/flick-vm/tests/wasm_deps.rs") flags.run_vm_wasm = true;
   }
   if (crate === "flick-plugin-sql" || file === "flick/tests/sql_postgres.rs") flags.run_postgres = true;
@@ -365,9 +371,18 @@ function classifyNonCrateFile(file, state) {
     if (file.startsWith("examples/conduit/")) flags.run_conduit = true;
     else if (TYPE_LEVEL_EXAMPLES.some((p) => file.startsWith(p))) flags.run_type_level_examples = true;
     else if (file.startsWith("examples/typed-dsl/")) flags.run_plugins = true;
-    else if (file.startsWith("examples/embed-") || file.startsWith("examples/vm-mobile/")) {
+    else if (
+      file.startsWith("examples/embed-") ||
+      file.startsWith("examples/vm-mobile/") ||
+      file.startsWith("examples/vm-triangle/") ||
+      file.startsWith("examples/vm-window/")
+    ) {
       flags.run_vm_fast = true;
-      if (file.startsWith("examples/vm-mobile/")) flags.run_vm_graphics_linux = true;
+      if (!file.startsWith("examples/embed-")) flags.run_vm_graphics_linux = true;
+      if (file.startsWith("examples/vm-triangle/") || file.startsWith("examples/vm-window/")) {
+        flags.run_unit_flick = true;
+        flags.run_unit_core = true;
+      }
     } else {
       flags.run_e2e_tests = true;
       flags.run_unit_flick = true;

@@ -123,7 +123,11 @@ impl Checker<'_> {
                 (self.store.normalize(&hold.bound).tails.iter())
                     .any(|t| t.inference_meta_root() == Some(root))
             })
-            .any(|hold| hold.held.iter().any(|(_, ty)| self.holds_owner_through(ty)))
+            .any(|hold| {
+                hold.held
+                    .iter()
+                    .any(|(_, ty)| self.holds_owner_through(ty, &hold.givens))
+            })
     }
     /// Whether `ty` has a type not inferred yet deeper than `level`. Rows and
     /// qualifiers say what is captured, which the hold reads itself.
@@ -175,7 +179,7 @@ impl Checker<'_> {
     /// Whether holding a value of `ty` may keep its holder with an owner: it
     /// is not `Send` while its type variables stand for any type. A capture
     /// row or a region counts where it occurs, as the bound names it.
-    pub(super) fn holds_owner_through(&self, ty: &Type) -> bool {
+    pub(super) fn holds_owner_through(&self, ty: &Type, givens: &[Type]) -> bool {
         // a qualifier bounds the whole value it wraps, and the hold reads it
         let ty = unqualified(&self.zonk(ty));
         let mut counted = Vec::new();
@@ -190,7 +194,7 @@ impl Checker<'_> {
                 counted.push(t.clone());
             }
         });
-        !self.sends_counting(&ty, counted)
+        !self.sends_counting(&ty, counted, givens)
     }
     /// Whether `atom` is the hidden row of a parameter's data.
     pub(crate) fn is_hidden_row(&self, atom: &Type) -> bool {

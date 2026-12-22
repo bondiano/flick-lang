@@ -37,6 +37,7 @@ pub(super) struct SimPipe {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SimPassLog {
+    pub(crate) targets_frame: bool,
     pub(crate) commands: Vec<String>,
 }
 
@@ -46,12 +47,35 @@ pub(crate) struct SimSubmitLog {
     pub(crate) passes: Vec<SimPassLog>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct SimCommands {
     next_seq: BTreeMap<i64, i64>,
     last_ok_seq: BTreeMap<i64, i64>,
     completed_seq: BTreeMap<i64, i64>,
+    pub(crate) window_device: Option<i64>,
+    pub(crate) window_size: (usize, usize),
+    pub(crate) surface_format: &'static str,
+    pub(crate) active_frame: Option<i64>,
+    next_frame_id: i64,
+    pub(crate) frame_passes: usize,
     pub(crate) submissions: Vec<SimSubmitLog>,
+}
+
+impl Default for SimCommands {
+    fn default() -> Self {
+        Self {
+            next_seq: BTreeMap::new(),
+            last_ok_seq: BTreeMap::new(),
+            completed_seq: BTreeMap::new(),
+            window_device: None,
+            window_size: (800, 500),
+            surface_format: "Bgra8UnormSrgb",
+            active_frame: None,
+            next_frame_id: 3,
+            frame_passes: 0,
+            submissions: Vec::new(),
+        }
+    }
 }
 
 impl SimCommands {
@@ -59,6 +83,82 @@ impl SimCommands {
         self.next_seq.remove(&device);
         self.last_ok_seq.remove(&device);
         self.completed_seq.remove(&device);
+        if self.window_device == Some(device) {
+            self.window_device = None;
+            self.active_frame = None;
+        }
+    }
+
+    pub(crate) fn on_window_open(&mut self, heap: &Heap, dev_val: &Value) -> Result<(), Error> {
+        let d = handle1(heap, dev_val, "$vm_gpu_device")?;
+        self.window_device = Some(d);
+        self.window_size = (800, 500);
+        self.active_frame = None;
+        Ok(())
+    }
+
+    pub(crate) fn on_window_close(&mut self) {
+        self.window_device = None;
+        self.active_frame = None;
+    }
+
+    pub(crate) fn on_frame_acquire(&mut self) -> i64 {
+        let id = self.next_frame_id;
+        self.next_frame_id += 1;
+        self.active_frame = Some(id);
+        id
+    }
+
+    pub(crate) fn on_frame_end(&mut self) {
+        self.active_frame = None;
+    }
+
+    pub(crate) fn set_window_size(&mut self, width: usize, height: usize) {
+        self.window_size = (width, height);
+    }
+
+    pub(crate) fn try_run_window_op(
+        &mut self,
+        heap: &mut Heap,
+        op: H,
+        args: &[Value],
+        finishes: &mut Vec<String>,
+    ) -> Option<Result<Value, Error>> {
+        let res = match op {
+            H::WindowOpen => self
+                .on_window_open(heap, &args[0])
+                .and_then(|()| heap.construct("$vm_window", vec![Value::Int64(2)]))
+                .and_then(|v| ok(heap, v)),
+            H::WindowSurfaceFormat => heap
+                .construct(
+                    &format!("Vm.Graphics.Core.TextureFormat.{}", self.surface_format),
+                    vec![],
+                )
+                .and_then(|v| ok(heap, v)),
+            H::WindowAcquire => {
+                let fid = self.on_frame_acquire();
+                heap.construct("$vm_frame", vec![Value::Int64(fid)])
+                    .and_then(|v| ok(heap, v))
+            }
+            H::WindowFinish => {
+                self.on_frame_end();
+                let tag = heap.tag(&args[1]).map(str::to_owned);
+                tag.and_then(|t| {
+                    finishes.push(t);
+                    ok(heap, Value::Unit)
+                })
+            }
+            H::WindowAbandon => {
+                self.on_frame_end();
+                Ok(Value::Unit)
+            }
+            H::WindowClose => {
+                self.on_window_close();
+                Ok(Value::Unit)
+            }
+            _ => return None,
+        };
+        Some(res)
     }
 }
 
@@ -107,6 +207,7 @@ struct PassCheck {
     height: usize,
     color_count: usize,
     has_depth: bool,
+    targets_frame: bool,
     att_views: BTreeSet<i64>,
     pipe: Option<SimPipe>,
     vb_slots: BTreeSet<usize>,
@@ -171,20 +272,47 @@ impl SimGpu {
         }
         let mut dims = None;
         let mut att_views = BTreeSet::new();
+        let mut seen_frame = false;
         for ca in colors {
             let target = record_field(heap, ca, "target")?;
-            if heap.tag(target)? != "Vm.Graphics.Commands.RenderTarget.TextureViewTarget" {
-                return Ok(Err(("Unsupported", "unknown render target")));
-            }
-            if let Err(e) = self.check_view(
-                heap,
-                d,
-                heap.field(target, 0)?,
-                true,
-                &mut dims,
-                &mut att_views,
-            )? {
-                return Ok(Err(e));
+            match heap.tag(target)? {
+                "Vm.Graphics.Commands.RenderTarget.TextureViewTarget" => {
+                    if let Err(e) = self.check_view(
+                        heap,
+                        d,
+                        heap.field(target, 0)?,
+                        true,
+                        &mut dims,
+                        &mut att_views,
+                    )? {
+                        return Ok(Err(e));
+                    }
+                }
+                "Vm.Graphics.Commands.RenderTarget.FrameTarget" => {
+                    let fid = handle1(heap, heap.field(target, 0)?, "$vm_frame")?;
+                    if self.cmds.active_frame != Some(fid) {
+                        return Ok(Err(("Closed", "stale or foreign window frame")));
+                    }
+                    if self.cmds.window_device != Some(d) {
+                        return Ok(Err(("Invalid", "window frame belongs to different device")));
+                    }
+                    if seen_frame {
+                        return Ok(Err(("Invalid", "duplicate window frame target in pass")));
+                    }
+                    let (fw, fh) = self.cmds.window_size;
+                    if fw == 0 || fh == 0 {
+                        return Ok(Err(("Invalid", "window surface is minimized")));
+                    }
+                    if let Some((w, h)) = dims {
+                        if w != fw || h != fh {
+                            return Ok(Err(("Invalid", "mismatched attachment dimensions")));
+                        }
+                    } else {
+                        dims = Some((fw, fh));
+                    }
+                    seen_frame = true;
+                }
+                _ => return Ok(Err(("Unsupported", "unknown render target"))),
             }
             let load = record_field(heap, ca, "load_op")?;
             if heap.tag(load)? == "Vm.Graphics.Commands.LoadOp.Clear" {
@@ -224,6 +352,7 @@ impl SimGpu {
             height,
             color_count: colors.len(),
             has_depth,
+            targets_frame: seen_frame,
             att_views,
             pipe: None,
             vb_slots: BTreeSet::new(),
@@ -281,9 +410,14 @@ impl SimGpu {
                         Err((r, m)) => return graphics_error(heap, r, m),
                     }
                 }
-                logged_passes.push(SimPassLog { commands: cmd_log });
+                logged_passes.push(SimPassLog {
+                    targets_frame: st.targets_frame,
+                    commands: cmd_log,
+                });
             }
         }
+        let frame_pass_delta = logged_passes.iter().filter(|p| p.targets_frame).count();
+        self.cmds.frame_passes += frame_pass_delta;
         let entry = self.cmds.next_seq.entry(d).or_insert(1);
         let seq = *entry;
         *entry += 1;

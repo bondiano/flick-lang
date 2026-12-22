@@ -284,7 +284,7 @@ impl Lower<'_> {
         )
     }
 
-    fn emit_atomic_tuple(
+    pub(super) fn emit_atomic_tuple(
         &self,
         fields: Vec<Local>,
         block: &mut Code,

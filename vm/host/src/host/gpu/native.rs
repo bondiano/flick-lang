@@ -3,19 +3,33 @@
 use std::future::Future;
 use std::iter;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+#[cfg(test)]
+use std::sync::MutexGuard;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use super::Failure;
+#[cfg(feature = "window")]
+use super::frame_pass::DeferredSeq;
+
+static INSTANCE: OnceLock<wgpu::Instance> = OnceLock::new();
+
+#[cfg(test)]
+pub(super) fn test_gpu_lock() -> MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
 
 pub(super) const MAX_PENDING: usize = 8;
 
 /// Cloned `wgpu` handles held alive inside a submission's completion callback
 /// so resources dropped in Flick after `submit` remain valid until the GPU
 /// finishes reading them.
-#[derive(Debug)]
-pub(super) enum RetainedGpuHandle {
+#[derive(Clone, Debug)]
+pub(crate) enum RetainedGpuHandle {
     Buffer(
         #[expect(
             dead_code,
@@ -179,7 +193,9 @@ pub(crate) struct Gpu {
 
 impl Gpu {
     pub(super) fn open(limits: wgpu::Limits) -> Result<Self, Failure> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let instance = INSTANCE
+            .get_or_init(|| wgpu::Instance::new(&wgpu::InstanceDescriptor::default()))
+            .clone();
         let adapter =
             native_result(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?
                 .map_err(|why| Failure::new("Unavailable", why.to_string()))?;
@@ -255,6 +271,33 @@ impl Gpu {
         self.checked(|| {
             self.queue.submit([command]);
             self.queue.on_submitted_work_done(move || drop(slot));
+        })
+    }
+
+    #[cfg(feature = "window")]
+    pub(super) fn begin_deferred_submission(&self) -> Result<DeferredSeq, Failure> {
+        let seq = self.status.reserve_seq()?;
+        self.status.mark_submitted(seq);
+        Ok(DeferredSeq::new(self.status.clone(), seq))
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn submit_with_done(
+        &self,
+        command: wgpu::CommandBuffer,
+        retained: Vec<RetainedGpuHandle>,
+        take_deferred: impl FnOnce() -> Vec<DeferredSeq>,
+    ) -> Result<(), Failure> {
+        self.poll()?;
+        let slot = Submission::reserve(&self.status)?;
+        let deferred = take_deferred();
+        self.checked(|| {
+            self.queue.submit([command]);
+            self.queue.on_submitted_work_done(move || {
+                drop(retained);
+                drop(deferred);
+                drop(slot);
+            });
         })
     }
 
