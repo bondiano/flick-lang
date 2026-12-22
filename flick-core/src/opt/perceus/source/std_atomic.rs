@@ -39,8 +39,8 @@ impl Lower<'_> {
             ("atomicFieldLoad", 3) => (AtomicFieldOp::Load, 3),
             ("atomicFieldStore", 4) => (AtomicFieldOp::Store, 4),
             ("atomicFieldSwap", 4) => (AtomicFieldOp::Swap, 4),
-            ("atomicFieldFetchAdd" | "atomicFieldFetchSub", 5) => (AtomicFieldOp::FetchBinOp, 5),
-            ("atomicFieldCompareExchange", 6) => (AtomicFieldOp::CompareExchange, 6),
+            ("atomicFieldFetchAdd" | "atomicFieldFetchSub", 4) => (AtomicFieldOp::FetchBinOp, 4),
+            ("atomicFieldCompareExchange", 4) => (AtomicFieldOp::CompareExchange, 4),
             _ => return None,
         };
         Some(self.atomic_curried(op, arity, vec![], block, span))
@@ -153,8 +153,9 @@ impl Lower<'_> {
         block: &mut Code,
         span: Span,
     ) -> Result<Local, LowerError> {
-        // args: [_tag, binop, label, delta, record]
-        let cell = emit_record_cell(args[2], args[4], block, span)?;
+        // args: [_tag, label, (binop, delta), record]
+        let cell = emit_record_cell(args[1], args[3], block, span)?;
+        let captures = self.atomic_operands(args[2], 2, block, span)?;
         let cb_code = self.reserve(span)?;
         let mut cb = Code::new(vec![0, 1]);
         let binop = cb.emit(
@@ -192,7 +193,7 @@ impl Lower<'_> {
         let closure = block.emit(
             Operation::Closure {
                 code: cb_code,
-                captures: vec![args[1], args[3]],
+                captures,
             },
             span,
         )?;
@@ -211,8 +212,9 @@ impl Lower<'_> {
         block: &mut Code,
         span: Span,
     ) -> Result<Local, LowerError> {
-        // args: [_tag, eq, label, expected, desired, record]
-        let cell = emit_record_cell(args[2], args[5], block, span)?;
+        // args: [_tag, label, (eq, expected, desired), record]
+        let cell = emit_record_cell(args[1], args[3], block, span)?;
+        let captures = self.atomic_operands(args[2], 3, block, span)?;
         let cb_code = self.reserve(span)?;
         let mut cb = Code::new(vec![0, 1]);
         let eq = cb.emit(
@@ -271,7 +273,7 @@ impl Lower<'_> {
         let closure = block.emit(
             Operation::Closure {
                 code: cb_code,
-                captures: vec![args[1], args[3], args[4]],
+                captures,
             },
             span,
         )?;
@@ -284,17 +286,27 @@ impl Lower<'_> {
         )
     }
 
+    // Project the operand tuple before capturing its fields in the modify closure.
+    fn atomic_operands(
+        &self,
+        object: Local,
+        count: usize,
+        block: &mut Code,
+        span: Span,
+    ) -> Result<Vec<Local>, LowerError> {
+        let rep = self.atomic_tuple_rep();
+        (0..count)
+            .map(|field| block.emit(Operation::Project { object, field, rep }, span))
+            .collect()
+    }
+
     pub(super) fn emit_atomic_tuple(
         &self,
         fields: Vec<Local>,
         block: &mut Code,
         span: Span,
     ) -> Result<Local, LowerError> {
-        let rep = if self.aggregates.is_aggregate_tag("$tuple") {
-            ValueRep::Aggregate
-        } else {
-            ValueRep::Cell
-        };
+        let rep = self.atomic_tuple_rep();
         let layout = if rep.is_cell() {
             self.aggregates.cell_layout("$tuple")
         } else {

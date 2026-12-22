@@ -343,6 +343,22 @@ fn ir_carries_the_checker_types() {
 }
 
 #[test]
+fn binary_lowering_preserves_precedence_and_effectful_operands() {
+    let ir = lower_text(
+        "App",
+        "module App exposing (..)\n\
+         say : Int ->{IO} Int\nforeign say from \"./io.js\" \"say\"\n\
+         run : Int ->{IO} Int\nlet run x = say x - say 2 - say 3 * say 4\n",
+    )
+    .expect("lowers");
+    let printed = super::print(&ir);
+    assert!(
+        printed.contains("(((App.say x)! - (App.say 2)!) - ((App.say 3)! * (App.say 4)!))"),
+        "{printed}"
+    );
+}
+
+#[test]
 fn compositions_lower_to_one_closure_and_left_pipes_to_calls() {
     let ir = lower_text(
         "App",

@@ -1,7 +1,7 @@
 //! End-to-end tests for deterministic fixed-grouping `Parallel.reduce`,
 //! `Parallel.scan_inclusive`, and `Parallel.scan_exclusive` (`#1308`) across
 //! `flick/js`, `flick/go` (real multi-goroutine workers verified under
-//! `go run -race`), and `flick/vm`:
+//! the Go race detector), and `flick/vm`:
 //! - IEEE-754 Binary64 floating-point golden vectors (`[1e16, -1e16, 1.0]`,
 //!   `[0.0, 1e16, -1e16, 1.0]`, `[1.0, 1e16, -1e16, 1.0]`) proving exact
 //!   bit-identical results independent of worker count (`Sequential`,
@@ -161,26 +161,7 @@ fn parallel_reduce_runs_on_go_with_race_1308() {
         "parallel_reduce_1308_go",
         &[("flick.toml", APP), ("src/App/Main.fl", MAIN_FL)],
     );
-    let build = flick_in(&root, &["build", "--target", "go", "--offline"]);
-    assert!(
-        build.status.success(),
-        "Go build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let go_dir = root.join("dist/go/main");
-    let run = Command::new("go")
-        .args(["run", "-race", "."])
-        .current_dir(&go_dir)
-        .output()
-        .expect("go run -race executes");
-    assert!(
-        run.status.success(),
-        "go run -race failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&run.stdout), EXPECTED_STDOUT);
+    common::assert_go_race_stdout(&root, EXPECTED_STDOUT);
 }
 
 #[test]

@@ -229,6 +229,10 @@
       "@flick-lang/runtime/rt/effect/Struct"
     ],
     [
+      "flick:SynchronizedRef",
+      "@flick-lang/runtime/rt/effect/SynchronizedRef"
+    ],
+    [
       "flick:Terminal",
       "@flick-lang/runtime/rt/effect/Terminal"
     ],

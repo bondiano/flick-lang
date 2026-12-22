@@ -328,15 +328,18 @@ func AtomicFieldSwap(_, label, val, rec Value) Value {
 	return atomicSlotOf(rec, label).Swap(val)
 }
 
-func AtomicFieldFetchAdd(_, _, label, delta, rec Value) Value {
-	return atomicSlotOf(rec, label).FetchAdd(delta, false)
+// The first tuple element is the scalar callback used by the VM and model.
+// Go performs the operation directly on the atomic slot.
+func AtomicFieldFetchAdd(_, label, update, rec Value) Value {
+	return atomicSlotOf(rec, label).FetchAdd(update.([]Value)[1], false)
 }
 
-func AtomicFieldFetchSub(_, _, label, delta, rec Value) Value {
-	return atomicSlotOf(rec, label).FetchAdd(delta, true)
+func AtomicFieldFetchSub(_, label, update, rec Value) Value {
+	return atomicSlotOf(rec, label).FetchAdd(update.([]Value)[1], true)
 }
 
-func AtomicFieldCompareExchange(_, _, label, expected, desired, rec Value) Value {
-	ok, prev := atomicSlotOf(rec, label).CompareExchange(expected, desired)
+func AtomicFieldCompareExchange(_, label, update, rec Value) Value {
+	args := update.([]Value)
+	ok, prev := atomicSlotOf(rec, label).CompareExchange(args[1], args[2])
 	return []Value{ok, prev}
 }

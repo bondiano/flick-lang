@@ -42,7 +42,7 @@ let captured fallback = fun
   | Some n -> n
   | None -> fallback
 
-//~ FLICK-T009 @4:18-4:21 is not matched
+//~ FLICK-T009 @4:18-4:21 function clauses do not cover every input: `false, true` and `true, false` are not matched
 //~ FLICK-T009 @9:20-9:23 is not matched
 //~ FLICK-T010 @15:5-15:16 this arm is never reached
 //~ FLICK-T003 @19:12-19:13 expected

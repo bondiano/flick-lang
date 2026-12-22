@@ -2,19 +2,20 @@ module Main exposing (main, label)
 
 import Host
 import Platform
-import Ref
+import SynchronizedRef
 
 label : String -> String
 let label name = "[\{name}]"
 
-load : Ref Int ->{State} String
+load : SynchronizedRef.SynchronizedRef Int ->{Async} String
 let load loads =
-  Ref.update loads (+ 1)
+  SynchronizedRef.update (+ 1) loads
   "dev"
 
 main : Unit ->{Host.Console, Async, State} Unit
 let main () =
-  let loads = Ref.make 0
+  let loads = SynchronizedRef.make 0
   let config = lazy { load loads }
-  let (a, b) = parallel (task { label (await config) }) (task { label (await config) })
-  Platform.stdout_line "\{a} \{b}, loads: \{show (Ref.get loads)}"
+  let read = task { label (await config) }
+  let (a, b) = parallel read read
+  Platform.stdout_line "\{a} \{b}, loads: \{show (SynchronizedRef.get loads)}"

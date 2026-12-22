@@ -1,6 +1,6 @@
 //! End-to-end tests for deterministic stable `Parallel.sort` and
 //! `Parallel.sort_by` (`#1309`) across `flick/js`, `flick/go` (real
-//! multi-goroutine execution verified under `go run -race`), and `flick/vm`:
+//! multi-goroutine execution verified with the Go race detector), and `flick/vm`:
 //! - Differential equivalence against `List.sort`, `List.sort_by`,
 //!   `Parallel.sort_reference`, and `Parallel.sort_by_reference` across
 //!   `Sequential`, `Workers 1`, `Workers 2`, `Workers 4`, and `Workers 8` on
@@ -207,26 +207,7 @@ fn parallel_sort_runs_on_go_with_race_1309() {
         "parallel_sort_1309_go",
         &[("flick.toml", APP), ("src/App/Main.fl", MAIN_FL)],
     );
-    let build = flick_in(&root, &["build", "--target", "go", "--offline"]);
-    assert!(
-        build.status.success(),
-        "Go build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let go_dir = root.join("dist/go/main");
-    let run = Command::new("go")
-        .args(["run", "-race", "."])
-        .current_dir(&go_dir)
-        .output()
-        .expect("go run -race executes");
-    assert!(
-        run.status.success(),
-        "go run -race failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&run.stdout), EXPECTED_STDOUT);
+    common::assert_go_race_stdout(&root, EXPECTED_STDOUT);
 }
 
 #[test]

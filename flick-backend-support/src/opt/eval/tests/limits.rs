@@ -18,6 +18,40 @@ use crate::Known;
 use crate::opt::{Generic, devirt};
 
 #[test]
+fn nested_binary_walk_skips_dead_operands_but_folds_below_a_dynamic_parent() {
+    let eq = || bin(BinOp::Eq, int(1), int(2));
+    let yes = || ex(ExprKind::Lit(Lit::Bool(true)));
+    // Neither dead equality should consume an evaluation trial.
+    let left = bin(BinOp::And, eq(), eq());
+    let right = bin(BinOp::Or, yes(), eq());
+    let expr = bin(BinOp::And, local("x"), bin(BinOp::Or, left, right));
+    let mut module = empty_module("App", vec![val_item("res", lam(&["x"], expr))]);
+    let known = Known::of(&[]);
+    let generics = |_: &str, _: &str| None;
+    let lookup = devirt::Lookup::new(&module, &generics, &known);
+    let config = EvalConfig::default();
+    let mut steps = config.max_module_steps;
+    let mut counters = EvalCounters::default();
+    assert!(run_module_pass(
+        &mut module,
+        &|_| true,
+        &lookup,
+        &generics,
+        &known,
+        &NoPrimitives,
+        &config,
+        &mut steps,
+        &mut RetryTracker::default(),
+        &mut counters,
+    ));
+    assert_eq!(counters.success, 2);
+    let ItemKind::Value { body, .. } = &module.items[0].kind else {
+        unreachable!()
+    };
+    assert_eq!(*body, lam(&["x"], bin(BinOp::And, local("x"), yes())));
+}
+
+#[test]
 fn failing_let_pattern_match_commits_module_step_budget() {
     // Nested 8-level tuple pattern: matching consumes > 6 steps and hits `ModuleBudget`.
     let mut pat = Pat::Bind("leaf".into());
