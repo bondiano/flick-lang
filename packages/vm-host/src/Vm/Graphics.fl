@@ -59,9 +59,21 @@ module Vm.Graphics exposing (
   TextureRegion,
   ImageLayout,
   TextureCopy,
-  Pipeline,
-  CommandBuffer,
+  LoadOp(..),
+  StoreOp(..),
+  IndexFormat(..),
+  RenderTarget(..),
+  ColorAttachment,
+  DepthStencilAttachment,
+  RenderPassDescriptor,
+  Viewport,
+  ScissorRect,
+  BufferSlice,
+  DrawArgs,
+  DrawIndexedArgs,
+  CommandEncoder,
   RenderPass,
+  CommandBuffer,
   Submission,
   defaults,
   copy_buffer_alignment,
@@ -72,6 +84,15 @@ module Vm.Graphics exposing (
   default_texture_view,
   default_sampler,
   default_primitive,
+  entire_buffer,
+  color_attachment,
+  frame_attachment,
+  target_attachment,
+  depth_attachment,
+  draw_vertices,
+  draw_instanced,
+  draw_indices,
+  draw_indices_instanced,
   open_device,
   info,
   queue,
@@ -92,6 +113,24 @@ module Vm.Graphics exposing (
   create_pipeline_layout,
   create_bind_group,
   create_render_pipeline,
+  create_command_encoder,
+  begin_render_pass,
+  end_render_pass,
+  with_render_pass,
+  set_viewport,
+  set_scissor_rect,
+  set_pipeline,
+  set_bind_group,
+  set_vertex_buffer,
+  set_index_buffer,
+  draw,
+  draw_indexed,
+  finish,
+  submit,
+  submission_done,
+  await_submission,
+  latest_submission,
+  on_submitted_work_done,
 )
 
 import Bytes exposing (Bytes)
@@ -100,6 +139,7 @@ import Effect
 import Fiber
 import Resource
 import Result
+import Vm.Graphics.Commands exposing (..)
 import Vm.Graphics.Core exposing (..)
 
 raw_open : Config ->{; GraphicsError} Device

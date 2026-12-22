@@ -31,8 +31,72 @@ let render = show
 render_any : Show a => a -> String
 let render_any = show
 
-render_later : Http.Url.Url -> Unit -> String
+render_later : Http.Url.Url -> (Unit -> String)^{}
 let render_later url = fun () -> render url
+
+make_native_renderers : Http.Url.Url -> String -> String -> String -> String -> Bool
+let make_native_renderers url private =
+  let combining = Combiner.make (fun _ _ -> render url)
+  let reducing = Reducer.make (fun _ _ -> render url) ""
+  let flipped = Combiner.flip combining
+  let intercalated = Combiner.intercalate "-" combining
+  let optional = Combiner.option_fail_fast combining
+  let tuple = Combiner.tuple2 (combining, Combiner.last ())
+  let fields = Combiner.struct { secret = combining }
+  let flipped_reducer = Reducer.flip reducing
+  let optional_reducer = Reducer.option combining
+  let strict_reducer = Reducer.option_fail_fast reducing
+  let tuple_reducer = Reducer.tuple2 (reducing, Reducer.string_concat)
+  let fields_reducer = Reducer.struct { secret = reducing }
+  let records = Reducer.record_union combining
+  let common = Reducer.record_intersection combining
+  contextual_order : Order.Order String
+  let contextual_order =
+    Order.make (fun _ _ -> if String.contains "private_key=REDACTED" (render url) then LT else GT)
+  retained_order : Order.Order String
+  let retained_order = Order.flip (Order.flip contextual_order)
+  let minimum = Combiner.min retained_order
+  let maximum = Combiner.max retained_order
+  normalize : (String -> String)^{}
+  let normalize value =
+    if String.contains "private_key=REDACTED" (render url) then String.to_lower value else value
+  witness_eq : (String -> String -> Bool)^{}
+  let witness_eq a b = normalize a == normalize b
+  witness_hash : (String -> Int)^{}
+  let witness_hash value = hash (normalize value)
+  witness_probe : Unit -> Int
+  let witness_probe () =
+    EqHash.with witness_eq witness_hash (fun witness ->
+      HashSet.size (HashSet.from_list witness ["a", "A"])
+    )
+  fun expected first second ->
+    Combiner.combine combining "" "" == expected
+      && Combiner.combine flipped "" "" == expected
+      && Combiner.combine intercalated "" "" == expected
+      && Combiner.combine optional (Some "") (Some "") == Some expected
+      && Combiner.combine tuple ("", "a") ("", "b") == (expected, "b")
+      && (Combiner.combine fields { secret = "" } { secret = "" }).secret == expected
+      && Reducer.combine_all reducing ["", ""] == expected
+      && Reducer.combine_all flipped_reducer [""] == expected
+      && Reducer.combine_all optional_reducer [Some "", Some ""] == Some expected
+      && Reducer.combine_all strict_reducer [Some ""] == Some expected
+      && Reducer.combine_all tuple_reducer [("", "")] == (expected, "")
+      && (Reducer.combine_all fields_reducer [{ secret = "" }]).secret == expected
+      && Record.to_entries
+        (Reducer.combine_all records [
+          Record.from_entries [("key", "")],
+          Record.from_entries [("key", "")],
+        ])
+        == [("key", expected)]
+      && Record.to_entries
+        (Reducer.combine
+          common
+          (Record.from_entries [("key", "")])
+          (Record.from_entries [("key", "")]))
+        == [("key", expected)]
+      && Combiner.combine minimum "first" "second" == first
+      && Combiner.combine maximum "first" "second" == second
+      && witness_probe () == (if expected == private then 1 else 2)
 
 check : String -> Bool ->{Host.Console} Unit
 let check label passed = Platform.stdout_line (label ++ ": " ++ show passed)
@@ -145,73 +209,12 @@ let main () =
   match Http.Url.from_string raw with
   | Err _ -> check "valid URL" false
   | Ok url ->
-    later : Unit -> String
+    later : (Unit -> String)^{}
     let later = render_later url
     let renderers = [render, render_any, fun value -> show value]
     let mapped = Seq.map render (Seq.of_list [url])
     let generated = for { value <- [url] } yield render value
-    let combining = Combiner.make (fun _ _ -> render url)
-    let reducing = Reducer.make (fun _ _ -> render url) ""
-    let flipped = Combiner.flip combining
-    let intercalated = Combiner.intercalate "-" combining
-    let optional = Combiner.option_fail_fast combining
-    let tuple = Combiner.tuple2 (combining, Combiner.last ())
-    let fields = Combiner.struct { secret = combining }
-    let flipped_reducer = Reducer.flip reducing
-    let optional_reducer = Reducer.option combining
-    let strict_reducer = Reducer.option_fail_fast reducing
-    let tuple_reducer = Reducer.tuple2 (reducing, Reducer.string_concat)
-    let fields_reducer = Reducer.struct { secret = reducing }
-    let records = Reducer.record_union combining
-    let common = Reducer.record_intersection combining
-    contextual_order : Order.Order String
-    let contextual_order =
-      Order.make (fun _ _ -> if String.contains "private_key=REDACTED" (render url) then LT else GT)
-    retained_order : Order.Order String
-    let retained_order = Order.flip (Order.flip contextual_order)
-    let minimum = Combiner.min retained_order
-    let maximum = Combiner.max retained_order
-    normalize : String -> String
-    let normalize value =
-      if String.contains "private_key=REDACTED" (render url) then String.to_lower value else value
-    witness_eq : String -> String -> Bool
-    let witness_eq a b = normalize a == normalize b
-    witness_hash : String -> Int
-    let witness_hash value = hash (normalize value)
-    witness_probe : Unit -> Int
-    let witness_probe () =
-      EqHash.with witness_eq witness_hash (fun witness ->
-        HashSet.size (HashSet.from_list witness ["a", "A"])
-      )
-    native_renderers : String -> String -> String -> Bool
-    let native_renderers expected first second =
-      Combiner.combine combining "" "" == expected
-        && Combiner.combine flipped "" "" == expected
-        && Combiner.combine intercalated "" "" == expected
-        && Combiner.combine optional (Some "") (Some "") == Some expected
-        && Combiner.combine tuple ("", "a") ("", "b") == (expected, "b")
-        && (Combiner.combine fields { secret = "" } { secret = "" }).secret == expected
-        && Reducer.combine_all reducing ["", ""] == expected
-        && Reducer.combine_all flipped_reducer [""] == expected
-        && Reducer.combine_all optional_reducer [Some "", Some ""] == Some expected
-        && Reducer.combine_all strict_reducer [Some ""] == Some expected
-        && Reducer.combine_all tuple_reducer [("", "")] == (expected, "")
-        && (Reducer.combine_all fields_reducer [{ secret = "" }]).secret == expected
-        && Record.to_entries
-          (Reducer.combine_all records [
-            Record.from_entries [("key", "")],
-            Record.from_entries [("key", "")],
-          ])
-          == [("key", expected)]
-        && Record.to_entries
-          (Reducer.combine
-            common
-            (Record.from_entries [("key", "")])
-            (Record.from_entries [("key", "")]))
-          == [("key", expected)]
-        && Combiner.combine minimum "first" "second" == first
-        && Combiner.combine maximum "first" "second" == second
-        && witness_probe () == (if expected == private then 1 else 2)
+    let native_renderers = make_native_renderers url private
     check "defaults" (show url == defaults)
     Http.UrlParams.with_redacted_names
       ["PRIVATE_KEY"]
@@ -252,6 +255,8 @@ let main () =
     let (left, right) =
       parallel
         (task {
+          let branch_mapped = Seq.map render (Seq.of_list [url])
+          let branch_renderers = make_native_renderers url private
           Http.UrlParams.with_redacted_names
             ["private_key"]
             (task {
@@ -260,12 +265,14 @@ let main () =
               (
                 later (),
                 show (Wrapped url),
-                Seq.to_list mapped,
-                native_renderers private "first" "second",
+                Seq.to_list branch_mapped,
+                branch_renderers private "first" "second",
               )
             })
         })
         (task {
+          let branch_mapped = Seq.map render (Seq.of_list [url])
+          let branch_renderers = make_native_renderers url private
           Http.UrlParams.with_redacted_names
             ["other_key"]
             (task {
@@ -274,8 +281,8 @@ let main () =
               (
                 later (),
                 show (Wrapped url),
-                Seq.to_list mapped,
-                native_renderers other "second" "first",
+                Seq.to_list branch_mapped,
+                branch_renderers other "second" "first",
               )
             })
         })

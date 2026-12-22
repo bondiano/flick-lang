@@ -1,0 +1,235 @@
+/// Shared triangle WGSL shader, vertex data, pipeline setup, and render-pass
+/// submission parameterized over any `Vm.Graphics.RenderTarget`.
+module App.Scene exposing (
+  Scene,
+  triangle_wgsl,
+  triangle_vertices,
+  background_color,
+  create_scene,
+  draw_triangle,
+  render_offscreen,
+)
+
+import App
+import Bytes
+import Fiber
+import Int
+import List
+import Result
+import Vm.Graphics as Graphics exposing (GraphicsError(..))
+
+/// GPU resources needed to draw the colored triangle into any render target.
+type alias Scene (c : CaptureRow) = {
+  device : Graphics.Device^c
+  queue : Graphics.Queue^c
+  pipeline : Graphics.RenderPipeline^c
+  vertex_buffer : Graphics.Buffer^c
+}
+
+/// WGSL vertex and fragment shaders for a 2D RGB-colored triangle.
+triangle_wgsl : String
+let triangle_wgsl = """
+struct VsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) color: vec3<f32>,
+}
+
+@vertex
+fn vs_main(@location(0) pos: vec2<f32>, @location(1) color: vec3<f32>) -> VsOut {
+  var out: VsOut;
+  out.pos = vec4<f32>(pos, 0.0, 1.0);
+  out.color = color;
+  return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+  return vec4<f32>(in.color, 1.0);
+}
+"""
+
+f_0 : List Int
+let f_0 = [0, 0, 0, 0]
+
+f_p05 : List Int
+let f_p05 = [0, 0, 0, 63]
+
+f_n05 : List Int
+let f_n05 = [0, 0, 0, 191]
+
+f_p1 : List Int
+let f_p1 = [0, 0, 128, 63]
+
+/// Packed IEEE-754 little-endian vertices: `(x, y, r, g, b)` for 3 vertices.
+triangle_vertices : Bytes.Bytes
+let triangle_vertices =
+  let top = f_0 ++ f_p05 ++ f_p1 ++ f_0 ++ f_0
+  let bottom_left = f_n05 ++ f_n05 ++ f_0 ++ f_p1 ++ f_0
+  let bottom_right = f_p05 ++ f_n05 ++ f_0 ++ f_0 ++ f_p1
+  Result.with_default Bytes.empty (Bytes.from_list (top ++ bottom_left ++ bottom_right))
+
+/// Linear RGBA clear color toggled by the interactive window loop.
+background_color : Bool -> Graphics.Color
+let background_color warm =
+  if warm then
+    ({ r = 0.25; g = 0.1; b = 0.15; a = 1.0 })
+  else
+    ({ r = 0.1; g = 0.15; b = 0.25; a = 1.0 })
+
+/// Compiles the triangle shader and pipeline for `format` and uploads the
+/// vertex buffer in the current scope.
+create_scene :
+  Fiber.Outlives d s =>
+  Graphics.Device^d -> Graphics.TextureFormat ->{IO, Scope s; GraphicsError} Scene (d + {s})
+let create_scene device format =
+  let queue = Graphics.queue device
+  let shader =
+    Graphics.create_shader_module device {
+      label = "triangle.wgsl"
+      source = triangle_wgsl
+    }
+  let pipeline =
+    Graphics.create_render_pipeline device {
+      label = "triangle_pipeline"
+      layout = None
+      vertex = {
+        shader
+        entry_point = "vs_main"
+        buffers = [
+          {
+            array_stride = 20
+            step_mode = Graphics.StepVertex
+            attributes = [
+              { format = Graphics.Float32x2; offset = 0; shader_location = 0 },
+              { format = Graphics.Float32x3; offset = 8; shader_location = 1 },
+            ]
+          },
+        ]
+      }
+      fragment =
+        Some {
+          shader
+          entry_point = "fs_main"
+          targets = [{ format; blend = Graphics.BlendNone }]
+        }
+      primitive = Graphics.default_primitive
+      depth_stencil = None
+    }
+  let vertex_buffer =
+    Graphics.create_buffer device {
+      size = 60
+      usage = [Graphics.BufferVertex, Graphics.BufferCopyDst]
+    }
+  Graphics.write_buffer device vertex_buffer 0 triangle_vertices
+  { device; queue; pipeline; vertex_buffer }
+
+/// Records and submits one render pass drawing the triangle into `target`
+/// (either an offscreen `TextureViewTarget` or a window `FrameTarget`).
+draw_triangle : Scene c -> Graphics.RenderTarget t -> Graphics.Color ->{IO; GraphicsError} Unit
+let draw_triangle scene target clear_color =
+  let encoder = Graphics.create_command_encoder scene.device
+  Graphics.with_render_pass
+    encoder
+    {
+      color_attachments = [
+        Graphics.target_attachment target (Graphics.Clear clear_color) Graphics.Store,
+      ]
+      depth_stencil = None
+    }
+    (fun pass ->
+      Graphics.set_pipeline pass scene.pipeline
+      Graphics.set_vertex_buffer pass 0 scene.vertex_buffer Graphics.entire_buffer
+      Graphics.draw pass (Graphics.draw_vertices 3)
+    )
+  let _ = Graphics.submit scene.queue [Graphics.finish encoder]
+  ()
+
+type alias PixelExpect = {
+  width : Int
+  x : Int
+  y : Int
+  r : Int
+  g : Int
+  b : Int
+  tol : Int
+}
+
+byte_at : List Int -> Int -> Int
+let byte_at xs i =
+  match List.get i xs with
+  | Some v -> v
+  | None -> -999
+
+abs_diff : Int -> Int -> Int
+let abs_diff a b = if a >= b then a - b else b - a
+
+format_rgba : Int -> Int -> Int -> Int -> String
+let format_rgba r g b a =
+  "("
+    ++ Int.to_string r
+    ++ ","
+    ++ Int.to_string g
+    ++ ","
+    ++ Int.to_string b
+    ++ ","
+    ++ Int.to_string a
+    ++ ")"
+
+check_pixel : String -> List Int -> PixelExpect ->{; AppError} String
+let check_pixel label pixels exp =
+  let base = (exp.y * exp.width + exp.x) * 4
+  let r = byte_at pixels base
+  let g = byte_at pixels (base + 1)
+  let b = byte_at pixels (base + 2)
+  let a = byte_at pixels (base + 3)
+  let rendered = format_rgba r g b a
+  if abs_diff r exp.r > exp.tol
+    || abs_diff g exp.g > exp.tol
+    || abs_diff b exp.b > exp.tol
+    || abs_diff a 255 > exp.tol then
+    App.fail (label ++ " pixel mismatch: got " ++ rendered)
+  else
+    rendered
+
+/// Renders the triangle into a 64x64 offscreen `Rgba8Unorm` texture using
+/// `draw_triangle`, reads back the pixels, and verifies interior and background.
+render_offscreen : Unit ->{IO, Async; AppError} String
+let render_offscreen () =
+  try
+    scope {
+      let device = Graphics.open_device Graphics.defaults
+      let scene = create_scene device Graphics.Rgba8Unorm
+      let texture =
+        Graphics.create_texture
+          device
+          (Graphics.texture_2d 64 64 Graphics.Rgba8Unorm [
+            Graphics.RenderAttachment,
+            Graphics.TextureCopySrc,
+          ])
+      let view = Graphics.create_texture_view device texture Graphics.default_texture_view
+      draw_triangle scene (Graphics.TextureViewTarget view) (background_color false)
+      let pixels = Bytes.to_list (Graphics.read_texture device texture (Graphics.full_region 64 64))
+      let interior =
+        check_pixel "interior" pixels {
+          width = 64
+          x = 32
+          y = 32
+          r = 124
+          g = 62
+          b = 70
+          tol = 3
+        }
+      let background =
+        check_pixel "background" pixels {
+          width = 64
+          x = 2
+          y = 2
+          r = 26
+          g = 38
+          b = 64
+          tol = 2
+        }
+      "offscreen ok: interior=" ++ interior ++ " background=" ++ background
+    }
+  with
+  | GraphicsError failure -> App.fail (show failure.reason ++ ": " ++ failure.message)

@@ -7,7 +7,7 @@ import Platform
 import Duration
 import Effect
 import Cause
-import Ref
+import SynchronizedRef
 
 type error Boom = Boom Float
   deriving Show
@@ -64,9 +64,9 @@ let main () =
     List.map ended (Fiber.await_all [ok, bad, slow])
   }
   say (show awaited)
-  let noted = Ref.make []
-  note : String ->{State} Unit
-  let note text = Ref.modify noted ((), _ ++ [text])
+  let noted = SynchronizedRef.make []
+  note : (String ->{State, Async} Unit)^{}
+  let note text = SynchronizedRef.update (++ [text]) noted
   let watched : Eff none {Boom} Float = task { 8 }
   let _ =
     try Effect.on_exit (fun e -> note ("exit " ++ ended e)) watched with
@@ -82,4 +82,4 @@ let main () =
             0
           })
       })
-  say (show (Ref.get noted))
+  say (show (SynchronizedRef.get noted))

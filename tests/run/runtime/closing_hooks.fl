@@ -21,7 +21,7 @@ flags : { propagateInterruption : Bool; startImmediately : Bool }
 let flags = { propagateInterruption = false; startImmediately = true }
 
 /// Waits to be stopped, then says `name` stopped; opens `started` first.
-until_stopped : String -> Deferred.Deferred none Unit -> Eff {IO, State, Async} none Unit
+until_stopped : String -> Deferred.Deferred none Unit -> (Eff {IO, State, Async} none Unit)^{}
 let until_stopped name started = task {
   Effect.ensuring
     (task { say (name ++ " stopped") })

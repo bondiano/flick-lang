@@ -60,7 +60,7 @@ let synchronized () =
     | Refused n -> "refused at " ++ show n
   // updates that sleep run one after another: neither loses the other's
   let slow = SynchronizedRef.make []
-  add : Float -> Eff {State, Async} none Unit
+  add : Float -> (Eff {State, Async} none Unit)^{}
   let add x = task {
     SynchronizedRef.update_effect
       (fun xs ->

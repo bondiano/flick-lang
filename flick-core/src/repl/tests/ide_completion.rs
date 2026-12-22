@@ -424,3 +424,39 @@ fn non_char_boundary_and_out_of_bounds_offsets_do_not_panic() {
         }
     }
 }
+
+#[test]
+fn live_signatures_follow_the_cursor_across_pending_arguments() {
+    let mut session = Session::with_target("vm");
+    accept(&mut session, "let join x n = x ++ show (n + 1)");
+    for (input, active) in [
+        ("join ", 0),
+        ("join \"🐝\" ", 1),
+        (":t join \"a\" ", 1),
+        ("join \"a\" 2", 1),
+    ] {
+        let help = session
+            .signature_help_pending(input, u32::MAX)
+            .unwrap_or_else(|| panic!("missing help for {input:?}"));
+        assert_eq!(help.active, active, "{input:?}");
+        let (start, end) = help.params[active];
+        assert_eq!(
+            &help.label[start as usize..end as usize],
+            ["String", "Int"][active]
+        );
+    }
+    let input = "List.map (fun x -> x + 1) ";
+    let help = session
+        .signature_help_pending(input, u32::MAX)
+        .expect("implicit std prelude");
+    assert_eq!(help.active, 1);
+    let (from, to) = help.params[1];
+    assert_eq!(&help.label[from as usize..to as usize], "List Int");
+    for input in ["join \"x\" 1 ", "// join ", "let x = 1", "1 + 2"] {
+        assert_eq!(
+            session.signature_help_pending(input, u32::MAX),
+            None,
+            "{input:?}"
+        );
+    }
+}

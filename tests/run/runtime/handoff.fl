@@ -9,7 +9,7 @@ import Duration
 import Effect
 import Deferred
 import Latch
-import Ref
+import SynchronizedRef
 
 type error Oops = Oops String
 
@@ -54,7 +54,7 @@ let main () =
     // the fiber the gate lets through runs on its own, on Go beside this one
     say (Fiber.join through)
   }
-  let count = Ref.make 0
-  let bump = task { Ref.modify count ((), _ + 1) }
+  let count = SynchronizedRef.make 0
+  let bump = task { SynchronizedRef.update (+ 1) count }
   let _ = parallel_all 50 (List.repeat 200 bump)
-  say ("count: " ++ show (Ref.get count))
+  say ("count: " ++ show (SynchronizedRef.get count))

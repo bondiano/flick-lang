@@ -130,6 +130,9 @@ pub enum HostServiceIntrinsic {
     GraphicsBindGroupDestroy,
     GraphicsRenderPipelineCreate,
     GraphicsRenderPipelineDestroy,
+    GraphicsQueueSubmit,
+    GraphicsSubmissionPoll,
+    GraphicsQueueLastSubmission,
     WindowOpen,
     WindowReady,
     WindowClose,
@@ -159,6 +162,8 @@ impl HostServiceIntrinsic {
             | Self::GraphicsPipelineLayoutDestroy
             | Self::GraphicsBindGroupDestroy
             | Self::GraphicsRenderPipelineDestroy
+            | Self::GraphicsSubmissionPoll
+            | Self::GraphicsQueueLastSubmission
             | Self::WindowReady
             | Self::WindowClose
             | Self::WindowSurfaceFormat
@@ -174,6 +179,7 @@ impl HostServiceIntrinsic {
             | Self::GraphicsPipelineLayoutCreate
             | Self::GraphicsBindGroupCreate
             | Self::GraphicsRenderPipelineCreate
+            | Self::GraphicsQueueSubmit
             | Self::WindowOpen
             | Self::WindowFinish => 2,
             Self::GraphicsBufferRead

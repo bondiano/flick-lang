@@ -1,0 +1,96 @@
+{
+  "oracle_version": "0.1.0",
+  "seed": 1292,
+  "profile": "reference-golden",
+  "category": "controlled_schedule",
+  "require_coherent_pairs": true,
+  "initial_scalars": { "hits": 0 },
+  "initial_snapshots": { "cfg": [1, 1] },
+  "events": [
+    {
+      "id": 0,
+      "actor": "writer_a",
+      "invoke_seq": 0,
+      "return_seq": 2,
+      "op": { "kind": "scalar_fetch_add", "field": "hits", "order": "seq_cst", "delta": 1, "previous": 1 }
+    },
+    {
+      "id": 1,
+      "actor": "writer_b",
+      "invoke_seq": 0,
+      "return_seq": 2,
+      "op": { "kind": "scalar_fetch_add", "field": "hits", "order": "seq_cst", "delta": 1, "previous": 0 }
+    },
+    {
+      "id": 2,
+      "actor": "main",
+      "invoke_seq": 3,
+      "return_seq": 4,
+      "op": { "kind": "scalar_load", "field": "hits", "order": "seq_cst", "observed": 2 }
+    },
+    {
+      "id": 3,
+      "actor": "reader",
+      "invoke_seq": 5,
+      "return_seq": 6,
+      "op": { "kind": "snapshot_load", "cell": "cfg", "observed_version": 0, "observed_pair": [1, 1] }
+    },
+    {
+      "id": 4,
+      "actor": "writer",
+      "invoke_seq": 7,
+      "return_seq": 8,
+      "op": { "kind": "snapshot_store", "cell": "cfg", "value": [2, 2], "published_version": 1 }
+    },
+    {
+      "id": 5,
+      "actor": "writer",
+      "invoke_seq": 9,
+      "return_seq": 10,
+      "op": { "kind": "snapshot_store", "cell": "cfg", "value": [1, 1], "published_version": 2 }
+    },
+    {
+      "id": 6,
+      "actor": "reader",
+      "invoke_seq": 11,
+      "return_seq": 12,
+      "op": {
+        "kind": "snapshot_cas",
+        "cell": "cfg",
+        "expected_version": 0,
+        "desired": [3, 3],
+        "committed": false,
+        "result_version": 2,
+        "result_pair": [1, 1]
+      }
+    },
+    {
+      "id": 7,
+      "actor": "reader",
+      "invoke_seq": 13,
+      "return_seq": 14,
+      "op": {
+        "kind": "snapshot_cas",
+        "cell": "cfg",
+        "expected_version": 2,
+        "desired": [3, 3],
+        "committed": true,
+        "result_version": 3,
+        "result_pair": [3, 3]
+      }
+    },
+    {
+      "id": 8,
+      "actor": "reader",
+      "invoke_seq": 15,
+      "return_seq": 16,
+      "op": {
+        "kind": "snapshot_reader_use",
+        "cell": "cfg",
+        "token_version": 0,
+        "observed_pair": [1, 1],
+        "retired_already": false
+      }
+    }
+  ]
+}

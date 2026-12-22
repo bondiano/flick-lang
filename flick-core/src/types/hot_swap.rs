@@ -231,6 +231,7 @@ pub(in crate::types) fn standalone_checker<'a>(
         error_rows: None,
         unfolding: Vec::new(),
         capability_arg_kinds: Vec::new(),
+        send_capture_vars: Vec::new(),
         skip_ir_types: true,
         mode: super::BuiltinCheckMode::Full,
     };

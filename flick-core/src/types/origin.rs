@@ -36,6 +36,32 @@ impl Checker<'_> {
         }
     }
 
+    /// Keep the call site for inference and coercions. On a type error only
+    /// the immediately preceding stage produced the input in question.
+    pub(super) fn explain_pipe(&mut self, since: usize, lhs: &Node, rhs: &Node, param: &Type) {
+        if self.diagnostics.len() == since {
+            return;
+        }
+        let input = self.span(lhs);
+        let stage = super::sugar_lints::unparen(lhs);
+        let producer = if stage.kind == K::BinExpr && stage.has_token(K::PipeGt) {
+            stage.nodes().last().map_or(input, |last| self.span(last))
+        } else {
+            input
+        };
+        let consumer = self.span(rhs);
+        let expected = self.show(param);
+        for d in &mut self.diagnostics[since..] {
+            if d.code == codes::T003 && d.span == Some(input) {
+                d.span = Some(producer);
+                d.related.push(Related {
+                    span: consumer,
+                    message: format!("this pipeline stage expects `{expected}`"),
+                });
+            }
+        }
+    }
+
     /// Explains mismatches of argument `index` (from 0) of `head` since
     /// diagnostic `since` by the parameter type `param` it was checked against.
     pub(super) fn explain_argument(
@@ -242,3 +268,43 @@ mod tests {
 
 #[cfg(test)]
 mod tests_callback;
+
+#[cfg(test)]
+mod pipeline_tests {
+    use crate::diagnostics::codes;
+    use crate::types::lint_tests::{HEAD, check};
+
+    #[test]
+    fn mismatch_connects_only_the_two_adjacent_pipeline_stages() {
+        let text = format!(
+            "{HEAD}total : List Int -> Int\nlet total ns = List.sum ns\n\nf : List Int -> Int\nlet f xs =\n  xs\n  |> List.map show\n  |> total\n"
+        );
+        let diagnostics = check(&text);
+        let [error] = diagnostics.as_slice() else {
+            panic!("{diagnostics:?}")
+        };
+        assert_eq!(error.code, codes::T003);
+        assert_eq!(error.message, "expected `List Int`, found `List String`");
+        assert_eq!(
+            &text[error.span.expect("producer").range()],
+            "List.map show"
+        );
+        let [note] = error.related.as_slice() else {
+            panic!("{error:?}")
+        };
+        assert_eq!(&text[note.span.range()], "total");
+        assert_eq!(note.message, "this pipeline stage expects `List Int`");
+    }
+
+    #[test]
+    fn a_single_pipe_keeps_the_input_span_and_names_its_consumer() {
+        let text = format!("{HEAD}f : Int -> Int\nlet f x = x |> String.length\n");
+        let diagnostics = check(&text);
+        let [error] = diagnostics.as_slice() else {
+            panic!("{diagnostics:?}")
+        };
+        assert_eq!(error.code, codes::T003);
+        assert_eq!(&text[error.span.expect("input").range()], "x");
+        assert_eq!(&text[error.related[0].span.range()], "String.length");
+    }
+}

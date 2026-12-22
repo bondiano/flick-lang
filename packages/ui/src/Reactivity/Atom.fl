@@ -11,16 +11,22 @@ import Reactivity.AsyncResult
 
 @cell
 @label atom
+@reviewed "ui@0.4.0 sha256:06ad005185a60a19cec5af91b484b4c0f13ac20c27a5fad8f70e729002f8b409"
+@capability Share when Share a
 /// A value a registry computes and keeps.
 type Atom a
 
 @cell
 @label atom
+@reviewed "ui@0.4.0 sha256:06ad005185a60a19cec5af91b484b4c0f13ac20c27a5fad8f70e729002f8b409"
+@capability Share when Share a
 /// An atom that also takes writes: a state.
 type Writable a
 
 /// What a read function gets: the atoms it reads through it are its
 /// dependencies.
+@reviewed "ui@0.4.0 sha256:06ad005185a60a19cec5af91b484b4c0f13ac20c27a5fad8f70e729002f8b409"
+@capability Share
 type Context
 
 /// A writable atom holding `value`, whatever its type: a function or a task

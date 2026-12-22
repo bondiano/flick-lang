@@ -1,0 +1,189 @@
+// Negative coverage for execution-owner boundaries at fork, send, and join (#1281):
+// confined aliases (`Ref`, mutable record, `Local`), unqualified wrappers on
+// single-threaded executors, non-`Send` payloads/errors, double join of an
+// exclusive owner, reuse after move, and peeking an exclusive queue.
+module App.ExecutionOwnerBoundariesFail exposing (..)
+
+import Deferred
+import Effect
+import FiberHandle
+import FiberSet
+import Queue
+import Ref
+
+type alias Counter = { id : Int; mut count : Int }
+
+type error Carry a = Carry a
+
+make_counter : Int ->{Alloc} Owned Counter
+let make_counter count = { id = 1; count }
+
+quiet : Failure e -> Unit
+let quiet _ = ()
+
+// 1. Forking over a confined `Ref` fails across spawn, parallel, FiberHandle, FiberSet, Effect.for_each.
+fork_ref : Unit ->{State, Async} Unit
+let fork_ref () = scope s {
+  let cell = Ref.make 0
+  let _ = Fiber.spawn s quiet (task { Ref.set cell 1 })
+  ()
+}
+
+parallel_ref : Unit ->{State, Async} (Int, Int)
+let parallel_ref () =
+  let cell = Ref.make 0
+  parallel (task { Ref.get cell }) (task { 1 })
+
+for_each_ref : Unit ->{State, Async} List Int
+let for_each_ref () =
+  let cell = Ref.make 0
+  Effect.for_each Effect.Unbounded (fun x -> x + Ref.get cell + x) [1, 2]
+
+fiber_handle_ref : Unit ->{State, Async} Unit
+let fiber_handle_ref () = scope s {
+  let cell = Ref.make 0
+  let h : FiberHandle.FiberHandle s none Unit = FiberHandle.make ()
+  let opts = { onlyIfMissing = false; propagateInterruption = false; startImmediately = false }
+  let _ = FiberHandle.run opts (task { Ref.set cell 1 }) h
+  ()
+}
+
+fiber_set_ref : Unit ->{State, Async} Unit
+let fiber_set_ref () = scope s {
+  let cell = Ref.make 0
+  let fs : FiberSet.FiberSet s none Unit = FiberSet.make ()
+  let opts = { propagateInterruption = false; startImmediately = false }
+  let _ = FiberSet.run opts (task { Ref.set cell 1 }) fs
+  ()
+}
+
+// 2. Forking over a confined mutable record fails.
+fork_mut_record : Counter ->{Async} Unit
+let fork_mut_record c = scope s {
+  let _ = Fiber.spawn s quiet (task { c.id })
+  ()
+}
+
+// 3. Forking over a `Local` borrow fails.
+fork_local_borrow : Local t Counter ->{Async} Int
+let fork_local_borrow loc = scope s {
+  let f = Fiber.spawn s quiet (task { loc.id })
+  Fiber.join f
+}
+
+// 4. Forking through an unqualified wrapper (bare function or bare Eff) fails.
+bare_wrapper : Fiber.Owner s -> (Unit ->{Scope s, State} Int) ->{State} Fiber.Fiber none Int
+let bare_wrapper owner f = Fiber.spawn owner quiet (task { f () })
+
+bare_task_wrapper : Fiber.Owner s -> Eff {Scope s, State} none Int ->{State} Fiber.Fiber none Int
+let bare_task_wrapper owner t = Fiber.spawn owner quiet t
+
+closed_wrapper : Fiber.Owner s -> (Unit ->{Scope s, State} Int)^{} ->{State} Fiber.Fiber none Int
+let closed_wrapper owner f = Fiber.spawn owner quiet (task { f () })
+
+call_closed_wrapper_with_ref : Unit ->{State} Unit
+let call_closed_wrapper_with_ref () = scope s {
+  let cell = Ref.make 0
+  let _ = closed_wrapper s (fun () -> Ref.get cell)
+  ()
+}
+
+// 5. Sending non-`Send` values or non-`Share` errors across Queue / Deferred / Fiber fails.
+queue_send_ref : Queue.Queue none (Ref Int) ->{State, Async} Bool
+let queue_send_ref q = Queue.offer (Ref.make 0) q
+
+queue_send_mut_record : Counter -> Queue.Queue none Counter ->{Async} Result Counter Unit
+let queue_send_mut_record c q = Queue.offer_owned c q
+
+queue_fail_ref_error : Queue.Queue {Carry (Ref Int)} Int ->{State} Bool
+let queue_fail_ref_error q = Queue.fail (Carry (Ref.make 0)) q
+
+deferred_succeed_ref : Deferred.Deferred none (Ref Int) ->{State} Bool
+let deferred_succeed_ref d = Deferred.succeed (Ref.make 0) d
+
+fiber_return_ref : Unit ->{State, Async} Fiber.Fiber none (Ref Int)
+let fiber_return_ref () = scope s { Fiber.spawn s quiet (task { Ref.make 0 }) }
+
+fiber_fail_ref : Unit ->{State, Async} Fiber.Fiber {Carry (Ref Int)} Unit
+let fiber_fail_ref () = scope s { Fiber.spawn s quiet (task { Fail.fail (Carry (Ref.make 0)) }) }
+
+// 6. Exclusive owner cannot be joined twice, reused after handoff, or peeked.
+join_owned_twice : Unit ->{State, Async} Int
+let join_owned_twice () = scope s {
+  let c = make_counter 5
+  let f = Fiber.spawn_once s quiet (task { c })
+  let a = Fiber.join f
+  let b = Fiber.join f
+  let res = borrow_read a .id + borrow_read b .id
+  ignore a
+  ignore b
+  res
+}
+
+reuse_after_spawn_once : Unit ->{State, Async} Int
+let reuse_after_spawn_once () = scope s {
+  let c = make_counter 5
+  let f = Fiber.spawn_once s quiet (task { c })
+  let bad = borrow_read c .id
+  let back = Fiber.join f
+  ignore back
+  bad
+}
+
+reuse_after_offer_owned_or_cancel : Queue.Queue none (Owned Counter) ->{State, Async} Int
+let reuse_after_offer_owned_or_cancel q =
+  let c = make_counter 5
+  let _ = Queue.offer_owned_or_cancel (ignore _) c q
+  let bad = borrow_read c .id
+  bad
+
+peek_owned_queue : Queue.Queue none (Owned Counter) ->{Async} Option (Owned Counter)
+let peek_owned_queue q = Queue.peek q
+
+// 7. `DeepImmutable` does not accept a `CaptureRow`.
+deep_immutable_capture_row : forall (c : CaptureRow). DeepImmutable c => (Unit -> Int)^c -> Unit
+let deep_immutable_capture_row _ = ()
+
+// 8. `let`-bound tasks and `List.map`-built tasks capturing `Ref` cannot bypass `Send c`.
+parallel_all_let_task_ref : Unit ->{State, Async} List Int
+let parallel_all_let_task_ref () =
+  let cell = Ref.make 0
+  let t = task { Ref.get cell }
+  parallel_all 2 [t]
+
+parallel_all_list_map_ref : Unit ->{State, Async} List Int
+let parallel_all_list_map_ref () =
+  let cell = Ref.make 0
+  parallel_all 2 (List.map (fun _ -> task { Ref.get cell }) [1, 2])
+
+// 9. A `lazy` cell capturing owner-local `Ref` cannot cross into `parallel`.
+parallel_ref_lazy : Unit ->{State, Async} (Int, Int)
+let parallel_ref_lazy () =
+  let cell = Ref.make 0
+  let bad = lazy { Ref.get cell }
+  parallel (task { await bad }) (task { await bad })
+
+//~ FLICK-T120 @28:11-28:22 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @35:3-35:11 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T121 @40:3-40:18 the captured environment is not `Share`: it captures storage that only its owner may use
+//~ FLICK-T120 @47:11-47:26 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @56:11-56:23 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @63:11-63:22 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @70:11-70:22 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @76:28-76:39 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @79:33-79:44 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-G001 @87:29-87:51 this function uses `cell`, which holds storage that only its owner may use, but the expected type `Unit ->{Scope s, State} Int` holds no captures
+//~ FLICK-T120 @93:24-93:35 `Ref Int` is not `Send`: it is a cell that other bindings can alias
+//~ FLICK-T120 @96:33-96:50 `{ mut count : Int; id : Int }` is not `Send`: field `count` is mutable
+//~ FLICK-T121 @99:30-99:40 `{Carry (Ref Int)}` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through error `Carry (Ref Int)`, constructor `Carry` field 1
+//~ FLICK-T121 @102:30-102:46 `Ref Int` is not `Share`: it is a cell that other bindings can alias
+//~ FLICK-T120 @105:37-105:48 `Ref Int` is not `Send`: it is a cell that other bindings can alias
+//~ FLICK-T120 @108:35-108:46 `{Carry (Ref Int)}` is not `Send`: `Ref Int` is a cell that other bindings can alias, reached through error `Carry (Ref Int)`, constructor `Carry` field 1
+//~ FLICK-T106 @116:22-116:23 `f` of type `Fiber none (Owned Counter)` was already moved
+//~ FLICK-T106 @127:25-127:26 `c` of type `Owned Counter` was already moved
+//~ FLICK-T106 @137:25-137:26 `c` of type `Owned Counter` was already moved
+//~ FLICK-T121 @141:26-141:36 `Owned Counter` is not `Share`: it is an exclusive owner, which moves but is never shared
+//~ FLICK-T002 @144:69-144:70 `c` has kind CaptureRow, but a Type or an ErrorRow is expected here
+//~ FLICK-T120 @152:3-152:15 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @157:3-157:15 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @164:3-164:11 the captured environment is not `Send`: it captures storage that only its owner may use

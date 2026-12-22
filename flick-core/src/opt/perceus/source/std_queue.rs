@@ -58,6 +58,7 @@ fn queue_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
         ("unbounded", 1) => Some(b.lam(&["_u"], q_make_expr(b, b.int(-1), b.int(0)))),
         ("offer", 2) => Some(offer::offer_template(b)),
         ("flickOfferOwned", 2) => Some(offer::offer_owned_template(b)),
+        ("flickOfferOwnedOrCancel", 3) => Some(offer::offer_owned_or_cancel_template(b)),
         ("offerAll", 2) => Some(offer::offer_all_template(b)),
         ("fail", 2) => Some(b.lam(
             &["e", "q"],

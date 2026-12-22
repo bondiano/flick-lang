@@ -179,10 +179,11 @@ let counted () =
 
 pools : Unit ->{IO, Async} Unit
 let pools () =
-  let made = Ref.make 0
+  let made = SynchronizedRef.make 0
   let item = task {
-    Ref.update made (+ 1)
-    acquire ("item " ++ show (Ref.get made))
+    let n = SynchronizedRef.get made + 1
+    SynchronizedRef.set n made
+    acquire ("item " ++ show n)
   }
   scope s {
     let pool : Pool.Pool s none String =

@@ -170,6 +170,7 @@ impl Checker<'_> {
             self.piped_late = Some(Vec::new());
         }
         let function = self.infer(rhs);
+        self.remove_pipe_echo(lhs, rhs);
         let layer_run_ro = self.layer_run_outputs(rhs, &function);
         let late = self.piped_late.take().unwrap_or_default();
         let call = (lhs.range().0, rhs.range().1);
@@ -187,7 +188,9 @@ impl Checker<'_> {
                 if let Type::Erased(inner) = self.whnf(&param) {
                     self.check_erased_pipe(&arg, lhs, &inner, call);
                 } else if !early {
+                    let since = self.diagnostics.len();
                     self.meeting_parameter(rhs, 0, &param, |c| c.expect(&arg, &param, c.span(lhs)));
+                    self.explain_pipe(since, lhs, rhs, &param);
                 }
                 if let Some(e) = effects {
                     let (start, _) = lhs.range();

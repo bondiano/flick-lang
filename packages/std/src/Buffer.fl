@@ -31,6 +31,8 @@ module Buffer exposing (
 import Int
 import List
 
+// Phantom placement tag with no runtime values.
+@capability DeepImmutable
 /// Ordinary target-managed storage. No physical placement is promised.
 type Managed
 

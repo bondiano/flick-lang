@@ -141,10 +141,12 @@ outside the Lean files and are covered by checker tests
   Its named types are applied types; the model's monomorphic constructor
   lists stand for the instantiated constructors the checker unfolds.
 - **Kinds:** storage-capability contracts constrain parameters of kind `Type`
-  or `ErrorRow` (and type constructors returning them); arguments of other
-  kinds (`ServiceRow`, `CaptureRow`, `Region`, symbols, numbers) hold no
-  storage, and the model has none. `Dup` and `Discard` remain restricted to
-  `Type` (and `Row Type`).
+  or `ErrorRow` (and type constructors returning them); `Send` and `Share`
+  constraints also accept `CaptureRow` arguments (allowing `Kind::Region` atoms
+  checked by `Fiber.Outlives` while rejecting `Elem::Owner` and unconstrained
+  capture-row variables, corresponding to `Ty::Closed` in the model and Lean).
+  `DeepImmutable` stays restricted to `Type` and `ErrorRow`, and `Dup`/`Discard`
+  remain restricted to `Type` (and `Row Type`).
 - **Claimed contracts:** a claim's `when` may leave a parameter out, which
   says the type holds none of its values; a model contract names a class for
   every parameter. Over a covering body the checker gives such a parameter

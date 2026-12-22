@@ -56,6 +56,21 @@ let leaked_through () = apply need_closed (counter ())
 leaked_param : (Unit ->{State} Int) -> Unit
 let leaked_param f = need_closed f
 
+need_closed_task : (Eff {State} none Int)^{} -> Unit
+let need_closed_task t = need_send t
+
+leaked_let_fun : Unit ->{Alloc} Unit
+let leaked_let_fun () =
+  let cell = Ref.make 0
+  let f = fun () -> Ref.get cell
+  need_closed f
+
+leaked_let_task : Unit ->{Alloc} Unit
+let leaked_let_task () =
+  let cell = Ref.make 0
+  let t = task { Ref.get cell }
+  need_closed_task t
+
 //~ FLICK-T120 @20:23-20:32 `Unit ->{State} Int` is not `Send`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
 //~ FLICK-T121 @23:25-23:35 `Unit ->{State} Int` is not `Share`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
 //~ FLICK-G001 @28:3-28:25 this function uses `cell`, which holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
@@ -66,3 +81,5 @@ let leaked_param f = need_closed f
 //~ FLICK-G001 @48:24-48:34 this value of a function type with no qualifier holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
 //~ FLICK-G001 @54:44-54:54 this value of a function type with no qualifier holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
 //~ FLICK-G001 @57:34-57:35 this value of a function type with no qualifier holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
+//~ FLICK-G001 @66:15-66:16 this value holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
+//~ FLICK-G001 @72:20-72:21 this value holds storage that only its owner may use, but the expected type `Eff {State} none Int` holds no captures

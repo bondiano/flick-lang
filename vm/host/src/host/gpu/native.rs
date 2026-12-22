@@ -3,22 +3,115 @@
 use std::future::Future;
 use std::iter;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(test)]
+use std::sync::MutexGuard;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use super::Failure;
+#[cfg(feature = "window")]
+use super::frame_pass::DeferredSeq;
 
-const MAX_PENDING: usize = 8;
+static INSTANCE: OnceLock<wgpu::Instance> = OnceLock::new();
 
-#[derive(Debug, Default)]
-struct Status {
+#[cfg(test)]
+pub(super) fn test_gpu_lock() -> MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(super) const MAX_PENDING: usize = 8;
+
+/// Cloned `wgpu` handles held alive inside a submission's completion callback
+/// so resources dropped in Flick after `submit` remain valid until the GPU
+/// finishes reading them.
+#[derive(Clone, Debug)]
+pub(crate) enum RetainedGpuHandle {
+    Buffer(
+        #[expect(
+            dead_code,
+            reason = "retains wgpu buffer handle until GPU submission completes"
+        )]
+        wgpu::Buffer,
+    ),
+    TextureView(
+        #[expect(
+            dead_code,
+            reason = "retains wgpu texture view handle until GPU submission completes"
+        )]
+        wgpu::TextureView,
+    ),
+    BindGroup(
+        #[expect(
+            dead_code,
+            reason = "retains wgpu bind group handle until GPU submission completes"
+        )]
+        wgpu::BindGroup,
+    ),
+    RenderPipeline(
+        #[expect(
+            dead_code,
+            reason = "retains wgpu render pipeline handle until GPU submission completes"
+        )]
+        wgpu::RenderPipeline,
+    ),
+}
+
+#[derive(Debug)]
+pub(super) struct Status {
     fault: Mutex<Option<Failure>>,
     closed: AtomicBool,
-    pending: AtomicUsize,
+    pub(super) pending: AtomicUsize,
+    next_seq: AtomicU64,
+    completed_seq: AtomicU64,
+    last_ok_seq: AtomicU64,
+}
+
+impl Default for Status {
+    fn default() -> Self {
+        Self {
+            fault: Mutex::new(None),
+            closed: AtomicBool::new(false),
+            pending: AtomicUsize::new(0),
+            next_seq: AtomicU64::new(1),
+            completed_seq: AtomicU64::new(0),
+            last_ok_seq: AtomicU64::new(0),
+        }
+    }
 }
 
 impl Status {
+    pub(super) fn reserve_seq(&self) -> Result<u64, Failure> {
+        self.next_seq
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < i64::MAX.unsigned_abs()).then_some(n + 1)
+            })
+            .map_err(|_| Failure::new("OutOfMemory", "GPU submission sequence exhausted"))
+    }
+
+    pub(super) fn mark_submitted(&self, seq: u64) {
+        let _ = self.last_ok_seq.fetch_max(seq, Ordering::AcqRel);
+    }
+
+    pub(super) fn mark_completed(&self, seq: u64) {
+        let _ = self.completed_seq.fetch_max(seq, Ordering::AcqRel);
+    }
+
+    pub(super) fn is_seq_complete(&self, seq: u64) -> Result<bool, Failure> {
+        if seq == 0 || seq > self.last_ok_seq.load(Ordering::Acquire) {
+            return Err(Failure::new("Invalid", "unknown GPU submission handle"));
+        }
+        Ok(self.completed_seq.load(Ordering::Acquire) >= seq)
+    }
+
+    pub(super) fn latest_seq(&self) -> Option<u64> {
+        let seq = self.last_ok_seq.load(Ordering::Acquire);
+        (seq > 0).then_some(seq)
+    }
+
     fn record(&self, fault: Failure) {
         let mut current = self.fault.lock().unwrap_or_else(PoisonError::into_inner);
         if current.is_none() || fault.reason == "Lost" {
@@ -45,10 +138,10 @@ impl Status {
 // driver's completion callback releases it, even if a concurrent close or a
 // scoped validation error makes the call return an error to Flick.
 #[derive(Debug)]
-struct Submission(Arc<Status>);
+pub(super) struct Submission(Arc<Status>);
 
 impl Submission {
-    fn reserve(status: &Arc<Status>) -> Result<Self, Failure> {
+    pub(super) fn reserve(status: &Arc<Status>) -> Result<Self, Failure> {
         status
             .pending
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
@@ -100,7 +193,9 @@ pub(crate) struct Gpu {
 
 impl Gpu {
     pub(super) fn open(limits: wgpu::Limits) -> Result<Self, Failure> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let instance = INSTANCE
+            .get_or_init(|| wgpu::Instance::new(&wgpu::InstanceDescriptor::default()))
+            .clone();
         let adapter =
             native_result(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?
                 .map_err(|why| Failure::new("Unavailable", why.to_string()))?;
@@ -177,6 +272,64 @@ impl Gpu {
             self.queue.submit([command]);
             self.queue.on_submitted_work_done(move || drop(slot));
         })
+    }
+
+    #[cfg(feature = "window")]
+    pub(super) fn begin_deferred_submission(&self) -> Result<DeferredSeq, Failure> {
+        let seq = self.status.reserve_seq()?;
+        self.status.mark_submitted(seq);
+        Ok(DeferredSeq::new(self.status.clone(), seq))
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn submit_with_done(
+        &self,
+        command: wgpu::CommandBuffer,
+        retained: Vec<RetainedGpuHandle>,
+        take_deferred: impl FnOnce() -> Vec<DeferredSeq>,
+    ) -> Result<(), Failure> {
+        self.poll()?;
+        let slot = Submission::reserve(&self.status)?;
+        let deferred = take_deferred();
+        self.checked(|| {
+            self.queue.submit([command]);
+            self.queue.on_submitted_work_done(move || {
+                drop(retained);
+                drop(deferred);
+                drop(slot);
+            });
+        })
+    }
+
+    pub(super) fn submit_batch(
+        &self,
+        commands: Vec<wgpu::CommandBuffer>,
+        retained: Vec<RetainedGpuHandle>,
+    ) -> Result<u64, Failure> {
+        self.poll()?;
+        let slot = Submission::reserve(&self.status)?;
+        let seq = self.status.reserve_seq()?;
+        let status = self.status.clone();
+        self.checked(|| {
+            self.queue.submit(commands);
+            self.queue.on_submitted_work_done(move || {
+                drop(retained);
+                status.mark_completed(seq);
+                drop(slot);
+            });
+        })?;
+        self.status.mark_submitted(seq);
+        Ok(seq)
+    }
+
+    pub(super) fn is_submission_complete(&self, seq: u64) -> Result<bool, Failure> {
+        self.poll()?;
+        self.status.is_seq_complete(seq)
+    }
+
+    pub(super) fn latest_submission_seq(&self) -> Result<Option<u64>, Failure> {
+        self.poll()?;
+        Ok(self.status.latest_seq())
     }
 
     /// Flushes scheduled `Queue::write_*` transfers so subsequent direct maps observe them.

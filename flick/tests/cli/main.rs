@@ -124,6 +124,7 @@ pub mod vm_static;
 pub mod vm_std_cli;
 pub mod vm_test_runner;
 pub mod vm_tiers;
+pub mod vm_triangle;
 pub mod wasm_demo;
 pub mod workflows;
 pub mod workspace;

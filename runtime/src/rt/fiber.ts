@@ -526,23 +526,28 @@ export class Suspend extends Instruction {
   exec(fiber: Fiber): boolean {
     const slot = fiber.w ?? waitSlot(fiber);
     slot.s = 1;
-    fiber._s = true;
     let cancel: (() => void) | void;
     try {
       cancel = this.s(slot.r, slot.j);
     } catch (err) {
       slot.s = 0;
       fiber.w = undefined;
-      fiber._s = false;
       throw err;
     }
     if (slot.s === 0) {
-      fiber._s = false;
       cancel?.();
+      return false;
+    }
+    if (fiber._q !== 0 && fiber.mask === 0) {
+      slot.s = 0;
+      cancel?.();
+      fiber.mode = THROW;
+      fiber.value = new Raise(interrupt(fiber._q));
       return false;
     }
     slot.s = 2;
     slot.c = cancel ?? undefined;
+    fiber._s = true;
     fiber._c = slot.x;
     return true;
   }

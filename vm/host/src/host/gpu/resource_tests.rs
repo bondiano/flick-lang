@@ -9,6 +9,7 @@ use flick_vm_core::{Data, Heap, Value};
 use flick_vm_stdlib::{HostContext, HostEnv as _, HostMode, HostServices};
 
 use super::super::NATIVE_HOST_OPS;
+use super::super::error_map::record_field;
 use super::table::MAX_RESOURCES_PER_DEVICE;
 use super::values::{BUFFER, READBACK, SAMPLER, TEXTURE, TEXTURE_VIEW, construct_child_handle};
 use super::*;
@@ -209,6 +210,7 @@ fn poll_readback_bytes(
 
 #[test]
 fn offscreen_buffer_and_padded_texture_roundtrip_via_host_ops() {
+    let _gpu_lock = test_gpu_lock();
     let require_gpu = env::var_os("FLICK_TEST_GPU").is_some();
     let mut heap = Heap::new();
     let mut services = HostServices::with_ops(&NATIVE_HOST_OPS);

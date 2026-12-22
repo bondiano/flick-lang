@@ -8,6 +8,7 @@ use super::{Wanted, WantedSite, args_of, split};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::source::Span;
 use crate::types::Checker;
+use crate::types::Elem;
 use crate::types::lang::Lang;
 use crate::types::ty::Type;
 
@@ -141,7 +142,20 @@ impl Checker<'_> {
         }
         let capability = capability_of(part);
         let mut diagnostic = if let Some((class, arg)) = capability {
+            let resolved = self.store.resolve(arg);
+            let is_capture_row = matches!(
+                &resolved,
+                Type::Row(row)
+                    if row
+                        .entries
+                        .iter()
+                        .any(|(e, _)| matches!(e, Elem::Owner | Elem::Capture(_)))
+            );
             let message = match reason {
+                Some(reason) if is_capture_row => format!(
+                    "the captured environment is not `{}`: {reason}",
+                    class_name(class)
+                ),
                 Some(reason) => format!(
                     "`{}` is not `{}`: {reason}",
                     self.show(&self.unhide_rows(arg)),

@@ -190,6 +190,11 @@ fn runtime_abis() -> Vec<NamedRange> {
 fn storage_capabilities() -> Vec<flick_backend::Capability> {
     flick_ir::PRIVATE_STORAGE_CAPABILITIES
         .into_iter()
+        .chain([
+            flick_ir::STORAGE_PUBLICATION_CAPABILITY,
+            flick_ir::STORAGE_PUBLICATION_GC_STRATEGY,
+            flick_ir::ATOMIC_PROGRESS_COOPERATIVE,
+        ])
         .map(|name| flick_backend::Capability {
             name: name.into(),
             version: flick_ir::STORAGE_CAPABILITY_VERSION.into(),

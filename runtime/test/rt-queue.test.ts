@@ -1,9 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bounded, flickTake, offer, offerAll, type Queue } from "../src/rt/effect/Queue.ts";
-import { fail } from "../src/rt/cause.ts";
-import { isRun, type Run } from "../src/rt/fiber.ts";
+import {
+  bounded,
+  dropping,
+  end,
+  flickOfferOwned,
+  flickOfferOwnedOrCancel,
+  flickTake,
+  offer,
+  offerAll,
+  type Queue,
+} from "../src/rt/effect/Queue.ts";
+import { fail, isInterrupt } from "../src/rt/cause.ts";
+import { asExit, exitOf, isRun, type Run, yieldNow } from "../src/rt/fiber.ts";
+import { flickInterrupt } from "../src/rt/effect/Fiber.ts";
+import { fiberSpawn, scopeRun } from "../src/rt/owner.ts";
 import { root } from "./rt-support.ts";
 
 const ITEMS = 5000;
@@ -106,4 +118,107 @@ test("offerAll overtaken by an end gives back what it did not add", () => {
   q.offerNow(1);
   assert.deepEqual(overtaken(offerAll([2, 3])(q), () => q.failCause(fail("closed"))), [2, 3]);
   assert.equal(q.offers.length, 0);
+});
+
+test("offerOwnedOrCancel preserves counted release on rejection, pre-acceptance cancel, and post-acceptance handoff", async () => {
+  // 1. Rejection on dropping/ended queue returns Err(token) for caller recovery.
+  const qDrop = dropping(1);
+  qDrop.offerNow("fill");
+  let dropReleases = 0;
+  let dropCancels = 0;
+  const dropRes = await root(function* () {
+    const res = (yield flickOfferOwnedOrCancel(() => {
+      dropCancels += 1;
+    }, "tok-drop")(qDrop)) as { _tag: string; failure?: unknown };
+    if (res._tag === "Failure" && res.failure === "tok-drop") dropReleases += 1;
+    return res._tag;
+  });
+  assert.equal(dropRes.cause, undefined);
+  assert.equal(dropRes.value, "Failure");
+  assert.equal(dropReleases, 1);
+  assert.equal(dropCancels, 0);
+
+  // 2. Pre-acceptance cancellation withdraws offer and runs onCancel exactly once.
+  const qPre = bounded(1);
+  qPre.offerNow("fill");
+  const releases = new Map<string, number>();
+  const release = (tok: string): void => {
+    releases.set(tok, (releases.get(tok) ?? 0) + 1);
+  };
+  let preCancelCalled = 0;
+  const preExit = await root(function* () {
+    return yield scopeRun(function* (owner) {
+      const child = fiberSpawn(
+        owner,
+        () => undefined,
+        function* () {
+          return yield flickOfferOwnedOrCancel((tok) => {
+            preCancelCalled += 1;
+            release(String(tok));
+          }, "tok-pre")(qPre);
+        },
+      );
+      // Let child park in qPre.offers, then interrupt before any consumer takes.
+      while (qPre.offers.length === 0) yield yieldNow();
+      assert.equal(qPre.offers.length, 1);
+      yield flickInterrupt(child);
+      const first = yield flickTake(qPre);
+      end(qPre);
+      const second = yield flickTake(qPre);
+      return [first, second];
+    });
+  });
+  assert.equal(preExit.cause, undefined);
+  assert.equal(preCancelCalled, 1);
+  assert.equal(releases.get("tok-pre"), 1);
+  assert.deepEqual(preExit.value, [
+    { _tag: "Some", value: "fill" },
+    { _tag: "None" },
+  ]);
+
+  // 3. Post-acceptance handoff: consumer takes "fill" and admits "tok-post"
+  // before producer is interrupted — onCancel does not run and consumer releases once.
+  const qPost = bounded(1);
+  qPost.offerNow("fill");
+  let postCancelCalled = 0;
+  const postExit = await root(function* () {
+    return yield scopeRun(function* (owner) {
+      const child = fiberSpawn(
+        owner,
+        () => undefined,
+        function* () {
+          return yield flickOfferOwnedOrCancel((tok) => {
+            postCancelCalled += 1;
+            release(String(tok));
+          }, "tok-post")(qPost);
+        },
+      );
+      // Wait for child to park on full queue.
+      while (qPost.offers.length === 0) yield yieldNow();
+      assert.equal(qPost.offers.length, 1);
+      // Consumer takes "fill", moving "tok-post" into qPost.messages (accepted!).
+      const filler = yield flickTake(qPost);
+      assert.deepEqual(filler, { _tag: "Some", value: "fill" });
+      // Interrupt producer immediately after acceptance.
+      yield flickInterrupt(child);
+      const handed = (yield flickTake(qPost)) as { _tag: string; value?: string };
+      if (handed._tag === "Some" && handed.value !== undefined) release(handed.value);
+      return handed;
+    });
+  });
+  assert.equal(postExit.cause, undefined);
+  assert.equal(postCancelCalled, 0);
+  assert.equal(releases.get("tok-post"), 1);
+  assert.deepEqual(postExit.value, { _tag: "Some", value: "tok-post" });
+
+  // 4. Closed queue returns Err(token) on flickOfferOwned too.
+  const qClosed = bounded(1);
+  end(qClosed);
+  const closedExit = await root(function* () {
+    return yield exitOf(() => flickOfferOwned("tok-closed")(qClosed));
+  });
+  const ex = asExit(closedExit.value);
+  assert.equal(ex.cause, undefined);
+  assert.deepEqual(ex.value, { _tag: "Failure", failure: "tok-closed" });
+  assert.equal(isInterrupt(fail("x")), false);
 });

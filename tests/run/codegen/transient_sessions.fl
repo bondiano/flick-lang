@@ -13,7 +13,7 @@ import Host
 import List
 import Option
 import Platform
-import Ref
+import SynchronizedRef
 import Trie
 
 type error Boom = Boom String
@@ -68,9 +68,11 @@ let main () =
   let rec_snap = { saved = a }
   let seen_unknown = inspect_trie a
   let b = Trie.insert "y" 20 a
-  let fiber_cell = Ref.make None
-  scope owner { ignore (Fiber.spawn owner quiet (task { Ref.set fiber_cell (Trie.get "y" a) })) }
-  let fiber_seen = Ref.get fiber_cell
+  let fiber_cell = SynchronizedRef.make None
+  scope owner {
+    ignore (Fiber.spawn owner quiet (task { SynchronizedRef.set (Trie.get "y" a) fiber_cell }))
+  }
+  let fiber_seen = SynchronizedRef.get fiber_cell
   // Mid-chain failure recovered by `try`.
   let orig_trie = Trie.insert "seed" 42 Trie.empty
   let trie_outcome =

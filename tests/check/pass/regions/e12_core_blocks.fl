@@ -5,7 +5,7 @@
 // Also pins valid `Layer.run` usages so soundness checks produce no false positives.
 module App.E12CoreBlocks exposing (..)
 
-type File (s : Region)
+opaque type File (s : Region) = File String
 
 service Files =
   open_scoped : forall s. String ->{Scope s} File s

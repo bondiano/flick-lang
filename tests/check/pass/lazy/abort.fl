@@ -8,7 +8,7 @@ effect Stop =
   abort stop : forall a. String -> a
 
 /// Concrete `abort` inside `lazy` is accepted.
-aborts : Unit ->{Alloc} Lazy {Stop} none Int
+aborts : Unit ->{Alloc} (Lazy {Stop} none Int)^{}
 let aborts () = lazy { Stop.stop "no" }
 
 /// Polymorphic helper accepting any `NoControl r` (including `abort` rows).

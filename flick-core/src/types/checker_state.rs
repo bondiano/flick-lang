@@ -190,9 +190,12 @@ struct Checker<'a> {
     /// type is converted: a row may name one declared further down.
     control_effects: HashSet<String>,
     /// Pending argument kinds for storage capability constraints (`Send`,
-    /// `Share`, `DeepImmutable`), validated to be `Type` or `ErrorRow` once
-    /// the surrounding signature finishes kind inference (`#2363`).
-    capability_arg_kinds: Vec<(kinds::Kind, Span, String)>,
+    /// `Share`, `DeepImmutable`), validated once the surrounding signature
+    /// finishes kind inference (`#2363`, `#1281`).
+    capability_arg_kinds: Vec<(lang::Lang, kinds::Kind, Span, String)>,
+    /// Capture-row variables constrained by `Send` or `Share` in the enclosing
+    /// signature (`#1281`): qualifiers mentioning them do not admit `Elem::Owner`.
+    send_capture_vars: Vec<String>,
     /// Skip building interned IR types when lowering will not run.
     #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
     skip_ir_types: bool,

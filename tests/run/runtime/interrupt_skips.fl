@@ -12,7 +12,7 @@ import Deferred
 import Cause
 import Schedule
 import Stream
-import Ref
+import SynchronizedRef
 
 type error A = A Float
   deriving Eq, Show
@@ -51,7 +51,7 @@ let view f =
 /// Runs `body` in a child that is interrupted once `late` tells it is masked.
 probe :
   String ->
-  (Deferred.Deferred none Unit -> Eff {State, Host.Console, Async} none Unit) ->{State, Host.Console, Async}
+  (Deferred.Deferred none Unit -> (Eff {State, Host.Console, Async} none Unit)^{}) ->{State, Host.Console, Async}
   Unit
 let probe name body =
   let entered : Deferred.Deferred none Unit = Deferred.make ()
@@ -79,21 +79,21 @@ let main () =
     let s = Effect.match_cause (fun _ -> "failed") (fun _ -> "ok") (task { late entered })
     say ("match_cause ran: " ++ s)
   })
-  let attempts = Ref.make 0
+  let attempts = SynchronizedRef.make 0
   probe "retry" (fun entered -> task {
     try
       let v =
         Effect.retry
           (Schedule.recurs 2)
           (task {
-            Ref.set attempts (Ref.get attempts + 1)
+            SynchronizedRef.update (+ 1) attempts
             late entered
           })
       say ("retry gave " ++ show v)
     with
     | A _ -> say "retry handler ran"
   })
-  say ("retry attempts: " ++ show (Ref.get attempts))
+  say ("retry attempts: " ++ show (SynchronizedRef.get attempts))
   probe "race" (fun entered -> task {
     try
       let v =

@@ -3,12 +3,20 @@
 /// same time and completes each one's `Entry`.
 module Request exposing (..)
 
+// Immutable wrapper around the request payload `p`.
+@capability Send when Send p
+@capability Share when Share p
+@capability DeepImmutable when DeepImmutable p
 /// A request of payload `p` for an `a`, failing with `e`.
 type Request p (e : ErrorRow) a
 
+// Synchronized entry completed at most once across fibers.
+@capability Share when Share p, Share a, Share e
 /// A request waiting for its resolver, which completes it once.
 type Entry p (e : ErrorRow) a
 
+// Shared batching resolver: all builder callbacks are qualified `^{}`.
+@capability Share when Share p, Share a, Share e
 /// Resolves requests of `p` in batches: see the module `RequestResolver`.
 type RequestResolver p (e : ErrorRow) a
 
@@ -31,27 +39,27 @@ foreign effect run from "flick:Request" "flickRun"
   arity 1
 
 /// Completes `entry` as `exit` ended.
-complete : Exit e a -> Entry p e a ->{State} Unit
+complete : (Share a, Share e) => Exit e a -> Entry p e a ->{State} Unit
 foreign effect complete from "flick:Request" "flickComplete"
   arity 1
 
 /// Completes `entry` by running an `Eff` task; kept separate from `complete`
 /// because it accepts an `Eff` rather than an already settled `Exit`.
-complete_effect : Eff r e a -> Entry p e a ->{State | r} Unit
+complete_effect : (Share a, Share e) => Eff r e a -> Entry p e a ->{State | r} Unit
 foreign effect complete_effect from "flick:Request" "completeEffect"
   arity 1
 
 /// Completes `entry` with the value.
-succeed : a -> Entry p e a ->{State} Unit
+succeed : Share a => a -> Entry p e a ->{State} Unit
 foreign effect succeed from "flick:Request" "succeed"
   arity 1
 
 /// Fails `entry` with the error.
-fail : Errors e -> Entry p e a ->{State} Unit
+fail : Share e => Errors e -> Entry p e a ->{State} Unit
 foreign effect fail from "flick:Request" "fail"
   arity 1
 
 /// Fails `entry` as `failure` failed, defects included.
-fail_cause : Failure e -> Entry p e a ->{State} Unit
+fail_cause : Share e => Failure e -> Entry p e a ->{State} Unit
 foreign effect fail_cause from "flick:Request" "flickFailCause"
   arity 1

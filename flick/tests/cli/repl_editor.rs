@@ -234,3 +234,100 @@ fn set_editmode_persists_across_restarts() {
 
     let _ = fs::remove_dir_all(&cfg_dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn local_and_connected_terminals_show_signatures_and_reopen_failed_phrases() {
+    // Exercise the line editor, including redraws between keystrokes, on a
+    // real terminal. The RPC server is a separate, explicitly owned process.
+    let driver = r#"
+import fcntl, os, pty, re, select, signal, struct, subprocess, sys, tempfile, termios, time
+
+binary = sys.argv[1]
+ansi = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07|[78@-Z\\-_])")
+
+def exercise(*args):
+    with tempfile.TemporaryDirectory() as work:
+        pid, master = pty.fork()
+        if pid == 0:
+            os.chdir(work)
+            os.environ.update(TERM="xterm-256color", FLICK_DATA_DIR=work, FLICK_CONFIG_DIR=work)
+            os.execv(binary, [binary, "repl", "--color", "never", *args])
+
+        raw = bytearray()
+        def pump():
+            if not select.select([master], [], [], 0.1)[0]:
+                return True
+            try:
+                chunk = os.read(master, 16384)
+            except OSError:
+                return False
+            if not chunk:
+                return False
+            # Crossterm asks where the cursor is before painting the prompt.
+            for _ in range((raw[-3:] + chunk).count(b"\x1b[6n")):
+                os.write(master, b"\x1b[1;1R")
+            raw.extend(chunk)
+            return True
+
+        def expect(needle, keys=b"", then=b""):
+            start = len(raw)
+            if keys:
+                os.write(master, keys)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and pump():
+                text = ansi.sub(b"", raw[start:])
+                if needle in text and then in text.partition(needle)[2]:
+                    return
+            raise AssertionError(f"{args} expected {needle!r} then {then!r}, saw {raw[-1500:]!r}")
+
+        try:
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0))
+            expect(b"flick>")
+            expect(b"vm \xc2\xb7", b"let join x n = x ++ show (n + 1)\r")
+            expect(b"join : String -> [Int] -> String", b'join "a" ')
+            expect(b'"a2" : String', b"1\r", b"flick>")
+            expect(b'1 + "oops"', b'\x1b[200~let broken =\n1 + "oops"\n\x1b[201~')
+            expect(b'..   1 + "oops"', b"\x1bq")
+            expect(b"Alt-E at an empty prompt", b"\r", b"flick>")
+            expect(b"let broken =", b"\x1be", b'1 + "oops"')
+            expect(b'1 + z"oops"', b"z")
+            expect(b"flick>", b"\x03")
+            expect(b'"xy4" : String', b'join "xy" 3\r', b"flick>")
+            os.write(master, b":quit\r")
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if os.waitpid(pid, os.WNOHANG)[0]:
+                    pid = None
+                    return
+                if not pump():
+                    time.sleep(0.02)
+            raise AssertionError(f"{args} did not exit after :quit: {raw[-800:]!r}")
+        finally:
+            os.close(master)
+            if pid:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+
+exercise()
+with tempfile.TemporaryDirectory(dir="/tmp") as work:
+    sock = os.path.join(work, "session.sock")
+    server = subprocess.Popen([binary, "repl", "--listen", sock], cwd=work, stdout=subprocess.PIPE)
+    try:
+        assert select.select([server.stdout], [], [], 60)[0], "no server ready message"
+        assert server.stdout.readline(), "server exited during startup"
+        exercise("--connect", sock)
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
+"#;
+    let out = Command::new("python3")
+        .args(["-c", driver, env!("CARGO_BIN_EXE_flick")])
+        .output()
+        .expect("run the python3 PTY driver");
+    assert!(out.status.success(), "{}", stderr(&out));
+}

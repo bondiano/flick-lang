@@ -73,11 +73,13 @@ let main () =
   | Some root ->
     provide Atom.layer {
       scope s {
-        let app = ui {
-          Ui.render counter_view ()
-          Ui.render doubled_view ()
-        }
-        let _mounted = Fiber.spawn s report (task { Ui.Dom.mount root report app })
+        let _mounted = Fiber.spawn s report (task {
+          let app = ui {
+            Ui.render counter_view ()
+            Ui.render doubled_view ()
+          }
+          Ui.Dom.mount root report app
+        })
         settle ()
         Platform.stdout_line (text ())
         click "+1"

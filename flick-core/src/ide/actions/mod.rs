@@ -4,10 +4,13 @@
 
 mod accessor;
 mod alternatives;
+mod branches;
+mod callback;
 mod catch_try;
 mod checked;
 mod defer;
 mod extract;
+mod extract_function;
 mod function_clauses;
 mod import_class;
 mod let_else;
@@ -15,11 +18,13 @@ mod lexical;
 mod match_on;
 mod optional_path;
 mod orelse;
+mod pipeline;
 mod qualify;
 mod result_block;
 mod section;
 mod signature;
 mod to_ref;
+mod unreachable;
 
 use super::Ide;
 use crate::diagnostics::{Diagnostic, Edit};
@@ -71,11 +76,20 @@ impl Ide<'_> {
         out.extend(self.import_class(file, start));
         out.extend(self.let_else_actions(file, start));
         out.extend(self.match_on(file, start));
+        out.extend(self.expand_wildcard(file, start));
+        out.extend(self.merge_arms(file, start));
+        out.extend(self.split_arm(file, start));
+        out.extend(self.remove_unreachable_arm(file, start));
         out.extend(self.function_clauses(file, start, end, check));
         out.extend(self.expand_orelse(file, start));
         out.extend(self.fold_match_to_orelse(file, start));
         out.extend(self.qualify(file, start));
         out.extend(self.extract(file, start, end));
+        out.extend(self.extract_function(file, start, end));
+        out.extend(self.to_use(file, start));
+        out.extend(self.to_callback(file, start));
+        out.extend(self.to_pipeline(file, start));
+        out.extend(self.to_call(file, start));
         out.extend(self.inline(file, start));
         out.extend(self.to_ref(file, start));
         out.extend(self.defer_actions(file, start));

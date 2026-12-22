@@ -9,6 +9,7 @@ use super::typing::range;
 use crate::diagnostics::{Diagnostic, Edit, Severity, codes};
 use crate::source::Span;
 use crate::syntax::cst::{Node, Token};
+use crate::syntax::kind::SyntaxKind as K;
 use crate::types::lang::Lang;
 
 impl Checker<'_> {
@@ -46,6 +47,37 @@ impl Checker<'_> {
         let ty = self.infer(operand);
         self.note_type(self.span(node), &ty);
         ty
+    }
+
+    /// Here the entire pipe stage is the identity apart from tracing.
+    /// Keep a comment on either side of the pipe by declining the edit.
+    pub(super) fn remove_pipe_echo(&mut self, lhs: &Node, rhs: &Node) {
+        if rhs.kind != K::PrefixExpr || !rhs.has_token(K::EchoKw) || rhs.nodes().next().is_some() {
+            return;
+        }
+        let span = self.span(rhs);
+        let start = lhs.range().1;
+        if self
+            .text
+            .get(start as usize..span.start as usize)
+            .map(str::trim)
+            == Some("|>")
+            && self
+                .diagnostics
+                .last()
+                .is_some_and(|d| d.code == codes::T023 && d.span == Some(span))
+            && let Some(warning) = self.diagnostics.pop()
+        {
+            self.diagnostic(warning.with_fix(|| {
+                (
+                    "remove the `echo` stage",
+                    vec![Edit {
+                        span: Span::new(self.file, start, span.end),
+                        replacement: String::new(),
+                    }],
+                )
+            }));
+        }
     }
 
     /// The variable for a `_` in a type, of the kind its place expects; an
@@ -111,6 +143,45 @@ impl Checker<'_> {
                         (format!("write `{shown}`"), vec![Edit { span, replacement }])
                     }),
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::diagnostics::codes;
+    use crate::types::lint_tests::{HEAD, check};
+
+    #[test]
+    fn only_a_bare_pipeline_stage_can_be_removed_with_its_pipe() {
+        for (expr, expected) in [
+            ("n |> echo", Some("n")),
+            ("n |> echo |> echo", Some("n |> echo")),
+            ("n |> /* trace */ echo", None),
+            ("n /* keep */ |> echo", None),
+            ("(echo) n", None),
+        ] {
+            let text = format!("{HEAD}f : Int -> Int\nlet f n = {expr}\n");
+            let diagnostics = check(&text);
+            let d = diagnostics
+                .iter()
+                .find(|d| d.code == codes::T023)
+                .expect("echo warning");
+            let Some(replacement) = expected else {
+                assert!(d.fixes.is_empty(), "{expr}: {d:?}");
+                continue;
+            };
+            let [fix] = d.fixes.as_slice() else {
+                panic!("{d:?}")
+            };
+            assert!(!fix.safe);
+            let [edit] = fix.edits.as_slice() else {
+                panic!("{fix:?}")
+            };
+            let mut fixed = text.clone();
+            fixed.replace_range(edit.span.range(), &edit.replacement);
+            assert_eq!(fixed, text.replace(expr, replacement));
+            assert_eq!(check(&fixed).len(), diagnostics.len() - 1);
         }
     }
 }

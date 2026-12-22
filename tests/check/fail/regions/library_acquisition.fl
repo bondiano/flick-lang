@@ -66,3 +66,4 @@ let pool () = scope {
 //~ FLICK-T007 @29:21-29:27 the type variable `t` would escape
 //~ FLICK-T007 @43:21-43:27 the type variable `t` would escape
 //~ FLICK-T007 @57:21-57:27 the type variable `t` would escape
+//~ FLICK-G001 @55:15-59:6 this task uses `cell`, which holds storage that only its owner may use, but the expected type `Eff {IO, Scope t} none Raw^{t}` holds no captures

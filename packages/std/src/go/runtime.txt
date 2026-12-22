@@ -2,6 +2,40 @@
 # `[module]`, an export and the function of package `flickrt`.
 
 [flick:rt]
+atomicFieldLoad AtomicFieldLoad
+atomicFieldStore AtomicFieldStore
+atomicFieldSwap AtomicFieldSwap
+atomicFieldFetchAdd AtomicFieldFetchAdd
+atomicFieldFetchSub AtomicFieldFetchSub
+atomicFieldCompareExchange AtomicFieldCompareExchange
+atomicRefMake AtomicRefMake
+atomicRefLoad AtomicRefLoad
+atomicRefValue AtomicRefValue
+atomicRefVersion AtomicRefVersion
+atomicRefSamePublication AtomicRefSamePublication
+atomicRefStore AtomicRefStore
+atomicRefSwap AtomicRefSwap
+atomicRefCompareExchange AtomicRefCompareExchange
+ownedArrayMake OwnedArrayMake
+ownedArrayFromList OwnedArrayFromList
+ownedArrayLength OwnedArrayLength
+ownedArrayRange OwnedArrayRange
+ownedArrayBackingId OwnedArrayBackingId
+ownedArraySameBacking OwnedArraySameBacking
+ownedArrayGet OwnedArrayGet
+ownedArraySet OwnedArraySet
+ownedArraySwap OwnedArraySwap
+ownedArraySplitAt OwnedArraySplitAt
+ownedArrayJoin OwnedArrayJoin
+ownedArrayIntoList OwnedArrayIntoList
+ownedArrayAsSlice OwnedArrayAsSlice
+ownedArraySliceLength OwnedArraySliceLength
+ownedArraySliceOffset OwnedArraySliceOffset
+ownedArraySliceBackingId OwnedArraySliceBackingId
+ownedArraySliceGet OwnedArraySliceGet
+ownedArraySliceSet OwnedArraySliceSet
+ownedArraySliceSwap OwnedArraySliceSwap
+ownedArraySliceToList OwnedArraySliceToList
 checkEmail CheckEmail
 checkNonEmpty CheckNonEmpty
 checkPositive CheckPositive

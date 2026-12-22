@@ -6,7 +6,7 @@ use super::memory_m2_arenas::assert_source_and_fuel_sweep;
 const MEMO_ABORT_REBUILD_OVERLAPPING_SOURCE: &str = r#"
 module App.Main exposing (main)
 
-import Ref
+import SynchronizedRef
 import Arena
 import Host
 import Effect
@@ -19,6 +19,9 @@ effect Halt =
 service Box =
   label : Unit -> String
 
+service SharedLayer =
+  get : Unit -> Layer {IO, Host.Console, Async, Halt} none {Box}
+
 build_exited :
   Fiber.Provided {IO, Host.Console, Async, Halt} s =>
   Layer.MemoMap -> Layer {IO, Host.Console, Async, Halt} none {Box} ->{Scope s, IO, Host.Console, Async, Halt} Exit none (Layer.Context {Box})
@@ -27,8 +30,8 @@ let build_exited m l = Effect.exit (task { Layer.build_with_memo_map m l })
 main : Unit ->{IO, Host.Console, Async} Unit
 let main () =
   let memo = Layer.make_memo_map ()
-  let attempts = Ref.make 0
-  let fin2_ran = Ref.make false
+  let attempts = SynchronizedRef.make 0
+  let fin2_ran = SynchronizedRef.make false
   let build1_entered = Deferred.make ()
   let waiter_ready = Deferred.make ()
   let c1_aborted = Deferred.make ()
@@ -38,13 +41,12 @@ let main () =
   let shared_layer =
     Layer.from_build_memo
       (fun _m ->
-        let n = Ref.get attempts + 1
-        Ref.set attempts n
+        let n = SynchronizedRef.update_and_get (+ 1) attempts
         let a = Arena.make ()
         let v = Arena.alloc a ("build-" ++ show n)
         Scope.add_finalizer
           (task {
-            if n == 2 then Ref.set fin2_ran true else ()
+            if n == 2 then SynchronizedRef.set true fin2_ran else ()
             Host.raw_stdout_line ("fin-" ++ show n ++ " " ++ Arena.get v)
           })
         if n == 1 then
@@ -57,61 +59,64 @@ let main () =
           Context.make Box { label = fun () -> "ok-2" }
       )
 
-  scope root {
-    let f1 =
-      Fiber.spawn
-        root
-        (fun _ -> ())
-        (task {
-          let res =
-            try
-              scope {
-                let _ = Layer.build_with_memo_map memo shared_layer
-                "unexpected"
-              }
-            with
-            | Halt.halt msg -> "c1:" ++ msg
-          Host.raw_stdout_line res
-          let _ = Deferred.succeed () c1_aborted
-          ()
-        })
+  let shared_svc = Layer.succeed SharedLayer { get = fun () -> shared_layer }
+  provide shared_svc {
+    scope root {
+      let f1 =
+        Fiber.spawn
+          root
+          (fun _ -> ())
+          (task {
+            let res =
+              try
+                scope {
+                  let _ = Layer.build_with_memo_map memo (SharedLayer.get ())
+                  "unexpected"
+                }
+              with
+              | Halt.halt msg -> "c1:" ++ msg
+            Host.raw_stdout_line res
+            let _ = Deferred.succeed () c1_aborted
+            ()
+          })
 
-    let f_waiter =
-      Fiber.spawn
-        root
-        (fun _ -> ())
-        (task {
-          let _ =
-            try
-              scope {
-                let _ = Deferred.await_ build1_entered
-                let _ = Deferred.succeed () waiter_ready
-                let ex = build_exited memo shared_layer
-                Host.raw_stdout_line ("waiter fail=" ++ show (Exit.is_failure ex))
-                let _ = Deferred.await_ c2_built
-                ()
-              }
-            with
-            | Halt.halt _ -> ()
-          let _ = Deferred.succeed () waiter_closed
-          ()
-        })
+      let f_waiter =
+        Fiber.spawn
+          root
+          (fun _ -> ())
+          (task {
+            let _ =
+              try
+                scope {
+                  let _ = Deferred.await_ build1_entered
+                  let _ = Deferred.succeed () waiter_ready
+                  let ex = build_exited memo (SharedLayer.get ())
+                  Host.raw_stdout_line ("waiter fail=" ++ show (Exit.is_failure ex))
+                  let _ = Deferred.await_ c2_built
+                  ()
+                }
+              with
+              | Halt.halt _ -> ()
+            let _ = Deferred.succeed () waiter_closed
+            ()
+          })
 
-    let _ = Deferred.await_ c1_aborted
-    let _ =
-      try
-        scope {
-          let _ctx = Layer.build_with_memo_map memo shared_layer
-          let _ = Deferred.succeed () c2_built
-          let _ = Deferred.await_ waiter_closed
-          Host.raw_stdout_line ("c2-live fin2=" ++ show (Ref.get fin2_ran))
-        }
-      with
-      | Halt.halt _ -> ()
-    Host.raw_stdout_line ("after-c2 fin2=" ++ show (Ref.get fin2_ran))
-    let _ = Fiber.join f1
-    let _ = Fiber.join f_waiter
-    ()
+      let _ = Deferred.await_ c1_aborted
+      let _ =
+        try
+          scope {
+            let _ctx = Layer.build_with_memo_map memo (SharedLayer.get ())
+            let _ = Deferred.succeed () c2_built
+            let _ = Deferred.await_ waiter_closed
+            Host.raw_stdout_line ("c2-live fin2=" ++ show (SynchronizedRef.get fin2_ran))
+          }
+        with
+        | Halt.halt _ -> ()
+      Host.raw_stdout_line ("after-c2 fin2=" ++ show (SynchronizedRef.get fin2_ran))
+      let _ = Fiber.join f1
+      let _ = Fiber.join f_waiter
+      ()
+    }
   }
 "#;
 

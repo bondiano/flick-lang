@@ -56,6 +56,11 @@ import Memory.Placement exposing (Aligned, ExternalRam, InternalRam, LinearMemor
 /// A collection of strong value slots owned by region `s`.
 type Arena (s : Region)
 
+// A nonowning read-only view into an immutable arena slot of region `s`:
+// Go synchronizes reads on the arena mutex, JS and the VM run on one thread,
+// and region `s` keeps the arena alive while any fiber holding the view runs.
+@capability Send when Send a
+@capability Share when Share a
 /// A nonowning view of a slot. Dropping or ignoring a view never reads it.
 type Value (s : Region) a
 

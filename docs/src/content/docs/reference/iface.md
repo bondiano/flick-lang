@@ -253,6 +253,47 @@ Every written qualifier but `^{}` admits it, so `T^{s}` and `a^c` carry it
 and `T^{}` does not. A version 56 reader would read `^{s}` as ruling that
 storage out. Rebuild packages that supply version 56 or earlier interfaces.
 
+### Storage effects, field modes, and ownership contracts
+
+An `.iface` file publishes every storage and ownership contract an importer
+needs to check calls identically to whole-source compilation:
+
+- **Field modes:** mutable and atomic record fields travel in exported schemes,
+  aliases, constructors, and `type module` requirements as `$storage.Mutable`
+  and `$storage.Atomic` applications. Changing a public field between
+  immutable, `mut`, and `atomic` changes the interface fingerprint (`MAJOR` in
+  `api_diff`) and invalidates dependent caches.
+- **Local storage regions and borrows:** `mut s` (`$storage.State s`),
+  `Local s`, `Owned`, `Once`, `^c` capture rows (with `^owner-local` where
+  admitted), and `passes` travel in exported schemes and top-level interface
+  fields so imported borrows, escape checks (`FLICK-G001`), and move checks
+  (`FLICK-T106`) agree with whole-source builds.
+- **Consumption and capability contracts:** `linear` and `affine` qualifiers
+  travel on `TypeDef.ownership`, class `param_ownership`, `forall` binders, and
+  `ModuleRequirement::Type`. Opaque, error, and `@native` types publish their
+  derived or declared storage capabilities (`send`, `share`, `deep_immutable`)
+  in `definition.capabilities`, while `abi.values[].ownership` carries checked
+  per-value ownership summaries (`OwnershipSummary`).
+- **Module ascription projection:** sealing a module through a `type module`
+  signature enforces exact field modes, local effects, and ownership modes.
+  Abstract `type T` projections clear underlying `capabilities`, `stores`, and
+  `native` metadata so an implementation never leaks unadvertised storage
+  guarantees through an abstract boundary, while keeping exported service tags
+  (`@owner`, `@sync`, `@sync-reader`).
+- **Private edits vs. public changes:** edits confined to private function
+  bodies or private mutable helpers keep the module's `.iface` fingerprint
+  unchanged (`PATCH` in `api_diff`) and allow dependent modules in `ModuleStore`
+  to reuse cached checks.
+- **Malformed, incomplete, or older interfaces:** on read (`iface::read`),
+  older `iface-version` files fail closed with `FLICK-P010` instructing a
+  rebuild; malformed `capabilities` entries (unknown or duplicate class,
+  contract on a non-opaque/non-error/non-`@native` form, out-of-range or
+  duplicate parameter index, non-capability parameter kind such as `Region`, or
+  unknown `when` class) and stale or malformed `abi.values[].ownership`
+  summaries are rejected with an actionable error naming the offending module,
+  declaration, and field; corrupt on-disk `ModuleStore` cache files are ignored
+  safely and rebuilt cleanly from source.
+
 A reader trusts the bodies of type-level functions only once they could
 have come from the checker. Every binder a body names is in scope, and every
 constructor pattern has as many fields as its constructor. A parameter's

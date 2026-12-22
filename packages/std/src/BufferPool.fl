@@ -30,6 +30,9 @@ import Fiber
 import Int
 
 // The runtime pool: its slots, their states and their holders.
+// Synchronized across fibers by its mutex in Go and single-threaded on JS/VM;
+// each slot is lent exclusively via a linear `Lease`.
+@capability Share when Share a
 type Pool (s : Region) m (n : Nat) a
 
 /// A pool of region `s` whose slots hold `n` elements of `a` in a block of

@@ -600,6 +600,7 @@ let! () = Platform.stdout_line \"done\"
     );
 }
 
+mod automation;
 mod backend_session;
 mod inspect;
 mod listen;

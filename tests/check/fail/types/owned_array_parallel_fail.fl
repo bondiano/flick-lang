@@ -1,0 +1,123 @@
+// Negative coverage for `OwnedArray.parallel_chunks` capture, effect,
+// ownership, and slice-escape contracts (#1306):
+// 1. Capturing an outside `Ref Int` fails `^{}` (`FLICK-G001`).
+// 2. Capturing an outside mutable record fails `^{}` (`FLICK-G001`).
+// 3. Capturing an `Owned` handle fails reusability (`FLICK-T108`).
+// 4. Performing `Host.Console` (`IO`) effect inside chunk callback fails `FLICK-E002`.
+// 5. Retaining/returning borrowed `Slice s a` escapes `forall s` (`FLICK-T007`).
+// 6. Returning a closure capturing `Slice s a` fails `Send` (`FLICK-T120`) and region escape (`FLICK-G002`).
+// 7. Using parent `OwnedArray` after moving it into `parallel_chunks` fails `FLICK-T106`.
+// 8. Polymorphic capture without `Send a` still fails `FLICK-T120`.
+module App.OwnedArrayParallelFail exposing (..)
+
+import Host
+import OwnedArray
+import Platform
+import Ref
+
+type alias Box = { mut n : Int }
+
+make_box : Unit ->{Alloc} Owned Box
+let make_box () = { n = 0 }
+
+// 1. Capturing outside `Ref Int` fails `Share`.
+bad_capture_ref : Unit ->{State, Async} Unit
+let bad_capture_ref () =
+  let side = Ref.make 0
+  let arr = OwnedArray.from_list [1, 2, 3, 4]
+  let (_, arr) =
+    OwnedArray.parallel_chunks (OwnedArray.workers_config 2 2) arr (fun (_, _) ->
+      Ref.set side 1
+      ()
+    )
+  ignore arr
+
+// 2. Capturing outside mutable record fails `Share`.
+bad_capture_mut_record : Unit ->{State, Async} Unit
+let bad_capture_mut_record () =
+  let cell : Box = { n = 0 }
+  let arr = OwnedArray.from_list [1, 2, 3, 4]
+  let (_, arr) =
+    OwnedArray.parallel_chunks (OwnedArray.workers_config 2 2) arr (fun (_, _) ->
+      cell.n = 1
+      ()
+    )
+  ignore arr
+
+// 3. Capturing an `Owned` handle inside reusable worker callback fails `Share` / `Once`.
+bad_capture_owned : Unit ->{State, Async} Unit
+let bad_capture_owned () =
+  let own = make_box ()
+  let arr = OwnedArray.from_list [1, 2, 3, 4]
+  let (_, arr) =
+    OwnedArray.parallel_chunks (OwnedArray.workers_config 2 2) arr (fun (_, _) ->
+      ignore own
+      ()
+    )
+  ignore arr
+
+// 4. Performing `Host.Console` inside chunk callback fails `FLICK-E001`.
+bad_io_in_chunk : Unit ->{State, Async, Host.Console} Unit
+let bad_io_in_chunk () =
+  let arr = OwnedArray.from_list [1, 2, 3, 4]
+  let (_, arr) =
+    OwnedArray.parallel_chunks (OwnedArray.workers_config 2 2) arr (fun (idx, _) ->
+      Platform.stdout_line (show idx)
+    )
+  ignore arr
+
+// 5. Returning borrowed `Slice s a` out of chunk callback escapes `forall s`.
+bad_escape_slice : Unit ->{State, Async} Unit
+let bad_escape_slice () =
+  let arr = OwnedArray.from_list [1, 2, 3, 4]
+  let (leaked, arr) =
+    OwnedArray.parallel_chunks (OwnedArray.workers_config 2 2) arr (fun (_, s) -> (s, 1))
+  ignore leaked
+  ignore arr
+
+// 6. Returning a closure capturing borrowed `Slice s a` fails region escape.
+bad_escape_slice_closure : Unit ->{State, Async} Unit
+let bad_escape_slice_closure () =
+  let arr = OwnedArray.from_list [1, 2, 3, 4]
+  let (readers, arr) =
+    OwnedArray.parallel_chunks
+      (OwnedArray.workers_config 2 2)
+      arr
+      (fun (_, s) -> fun () -> OwnedArray.slice_length s)
+  ignore readers
+  ignore arr
+
+// 7. Using parent `OwnedArray` after moving into `parallel_chunks` fails `FLICK-T106`.
+bad_use_parent_after_parallel : Unit ->{State, Async} Int
+let bad_use_parent_after_parallel () =
+  let arr = OwnedArray.from_list [1, 2, 3, 4]
+  let (_, back) =
+    OwnedArray.parallel_chunks (OwnedArray.workers_config 2 2) arr (fun (idx, _) -> idx)
+  ignore back
+  let (n, again) = OwnedArray.length arr
+  ignore again
+  n
+
+// 8. Polymorphic capture without `Send a` still rejects sending across a fiber.
+bad_polymorphic_without_send : a ->{Async} Int
+let bad_polymorphic_without_send x = scope s {
+  let f =
+    Fiber.spawn
+      s
+      (fun _ -> ())
+      (task {
+        ignore x
+        1
+      })
+  Fiber.join f
+}
+
+//~ FLICK-G001 @29:69-31:9
+//~ FLICK-G001 @41:69-43:9
+//~ FLICK-T108 @53:69-55:9
+//~ FLICK-E002 @65:7-65:38
+//~ FLICK-T007 @74:83-74:89
+//~ FLICK-T120 @83:5-83:31
+//~ FLICK-G002 @86:32-86:57
+//~ FLICK-T106 @97:38-97:41
+//~ FLICK-T120 @105:5-105:16

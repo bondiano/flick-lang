@@ -338,7 +338,7 @@ impl Checker<'_> {
             args: params
                 .iter()
                 .take(arity)
-                .map(|p| self.holds_data(p))
+                .map(|p| self.copies_foreign_param(p, body))
                 .collect(),
             result: self
                 .call_result(body, arity)
@@ -487,6 +487,9 @@ mod group_tests;
 #[cfg(test)]
 #[path = "ffi/metadata_tests.rs"]
 mod metadata_tests;
+#[cfg(test)]
+#[path = "ffi/ownership_tests.rs"]
+mod ownership_tests;
 #[cfg(test)]
 #[path = "ffi/pending_tests.rs"]
 mod pending_tests;

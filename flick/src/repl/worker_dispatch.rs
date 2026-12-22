@@ -177,6 +177,8 @@ pub(super) fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerReq
         | WorkerRequest::SetRedefMode(_)
         | WorkerRequest::RedefMode { .. }
         | WorkerRequest::SupportsRedef { .. }
+        | WorkerRequest::SearchOutcome { .. }
+        | WorkerRequest::DocSections { .. }
         | WorkerRequest::ListJobs { .. }
         | WorkerRequest::PrepareFix { .. }
         | WorkerRequest::PrepareCompare { .. }
@@ -199,7 +201,7 @@ pub(super) fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerReq
         | WorkerRequest::Promote { .. }
         | WorkerRequest::PhraseSource { .. }
         | WorkerRequest::LastDiagnostics { .. }
-        | WorkerRequest::CompletePending { .. }
+        | WorkerRequest::SignatureHelp { .. }
         | WorkerRequest::HoverPending { .. }
         | WorkerRequest::SessionHistory { .. }
         | WorkerRequest::SessionLogSnapshot { .. }

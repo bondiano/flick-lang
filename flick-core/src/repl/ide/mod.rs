@@ -173,6 +173,15 @@ impl Session {
     }
 
     fn signature_help_flick(&self, input: &str, at: u32, allow_handle_arms: bool) -> Option<Help> {
+        // A trailing space lies outside the call's syntax range. Give the
+        // pending module a typed hole there so the next argument has a node.
+        let with_hole;
+        let input = if at as usize == input.len() && input.ends_with([' ', '\t']) {
+            with_hole = format!("{input}_");
+            &with_hole
+        } else {
+            input
+        };
         let pending = self.analyze_pending_phrase(input, allow_handle_arms)?;
         let mod_at = pending.layout.to_module(at)?;
         let ide = Ide {

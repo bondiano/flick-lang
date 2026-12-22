@@ -43,7 +43,7 @@ let ms20 = Result.with_default Duration.zero (Duration.millis 20)
 ms50 : Duration.Duration
 let ms50 = Result.with_default Duration.zero (Duration.millis 50)
 
-after : Duration.Duration -> String -> Eff {Async} {Boom} String
+after : Duration.Duration -> String -> (Eff {Async} {Boom} String)^{}
 let after d value = task {
   Effect.sleep d
   value

@@ -296,11 +296,17 @@ class Awaitable (linear t) (r : ServiceRow) (e : ErrorRow) (linear a) | t -> r e
   /// requirements and typed errors.
   await : t ->{r; e} a
 
+// An exit holds either a value of `a` or an immutable `Failure e`.
+@capability Send when Send a, Send e
+@capability Share when Share a, Share e
 @lang exit
 /// How a computation ended: its value, or how it failed (`Exit.value`,
 /// `Exit.failure`).
 type Exit (e : ErrorRow) a
 
+// A failure carries immutable cause metadata and any typed error in `e`.
+@capability Send when Send e
+@capability Share when Share e
 @lang failure
 /// How a computation failed, as a supervisor or `Exit.failure` sees it:
 /// opaque, read through `Failure.primary` and `Failure.inspect`.

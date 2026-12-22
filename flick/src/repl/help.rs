@@ -6,7 +6,10 @@ Writing and editing
   Blank line + Enter     Submit a complete multiline phrase
   Alt+Enter              Submit even when the phrase looks incomplete
   Shift+Enter            Insert a newline (terminal support varies)
-  Tab / Shift+Tab        Complete names and commands
+  Tab / Shift+Tab        Indent or dedent leading whitespace, otherwise complete
+  Alt+Q                  Reindent the current phrase
+  Alt+E                  Recall the last error at its location from an empty prompt
+  While typing           Show the matching bracket and the active argument type
   ↑ / ↓                  Move within the phrase, then through history
   Home / End             Move to the start or end of the current line
   Ctrl+R                 Search the history

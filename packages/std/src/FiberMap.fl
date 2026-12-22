@@ -5,6 +5,7 @@ module FiberMap exposing (..)
 
 import Fiber
 
+@capability Share when Share k, Share a, Share e
 /// Children of region `s` by keys of `k`, failing with `e` or giving `a`.
 type FiberMap (s : Region) k (e : ErrorRow) a
 
@@ -26,9 +27,9 @@ foreign effect make from "flick:FiberMap" "flickMake"
   arity 0
 
 /// Runs `task` as the child of `key`; it may hold only what outlives the
-/// map's region.
+/// map's region and carries no owner-local storage.
 run :
-  Fiber.Outlives c s =>
+  (Send c, Send a, Send e, Fiber.Outlives c s) =>
   RunOptions -> k -> (Eff {Scope s | r} e a)^c -> FiberMap s k e a ->{State | r} Fiber.Fiber e a
 foreign effect run from "flick:FiberMap" "flickRun"
   arity 1

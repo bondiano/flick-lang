@@ -52,6 +52,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
         ("vm-host", "Vm.Host"),
         ("vm-host", "Vm.Sqlite"),
         ("vm-host", "Vm.Graphics.Core"),
+        ("vm-host", "Vm.Graphics.Commands"),
         ("vm-host", "Vm.Graphics"),
         ("vm-host", "Vm.Window"),
         ("vm-host", "Vm.Input"),

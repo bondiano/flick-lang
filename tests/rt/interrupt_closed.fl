@@ -4,7 +4,7 @@ module App.Main exposing (main)
 import Host
 import Effect
 import Platform
-import Ref
+import SynchronizedRef
 
 effect Probe =
   tail ping : Unit -> Unit
@@ -17,12 +17,12 @@ let rec tail_loop n = tail_loop (n + 1)
 
 main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
-  let finalizers = Ref.make 0
-  let done = task { Ref.update finalizers (+ 1) }
+  let finalizers = SynchronizedRef.make 0
+  let done = task { SynchronizedRef.update (+ 1) finalizers }
   let first = timeout_option 10 (task { Effect.ensuring done (task { empty_loop 0 }) })
   let second =
     try timeout_option 10 (task { Effect.ensuring done (task { tail_loop 0 }) }) with
     | Probe.ping () -> ()
   Platform.stdout_line (show first)
   Platform.stdout_line (show second)
-  Platform.stdout_line (show (Ref.get finalizers))
+  Platform.stdout_line (show (SynchronizedRef.get finalizers))

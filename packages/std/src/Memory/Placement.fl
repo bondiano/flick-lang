@@ -13,15 +13,20 @@ module Memory.Placement exposing (
   DmaCapable,
 )
 
+// Phantom placement and direction tags with no runtime values.
+@capability DeepImmutable
 /// Internal writable RAM. Device access is a separate capability.
 type InternalRam
 
+@capability DeepImmutable
 /// External RAM, only where the profile supplies it.
 type ExternalRam
 
+@capability DeepImmutable
 /// Read-only flash. A readable range grants no permission to update it.
 type ReadOnlyFlash
 
+@capability DeepImmutable
 /// A range in the guest's WebAssembly linear memory.
 type LinearMemory
 
@@ -29,9 +34,11 @@ type LinearMemory
 /// produces a new range whose alignment must be checked again.
 type Aligned (boundary : Nat) range
 
+@capability DeepImmutable
 /// A peripheral reads the supplied range.
 type ToDevice
 
+@capability DeepImmutable
 /// A peripheral writes into the supplied range.
 type FromDevice
 

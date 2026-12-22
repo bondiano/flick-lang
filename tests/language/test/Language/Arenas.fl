@@ -9,6 +9,7 @@ import Test
 import Deferred
 import Cause
 import Ref
+import SynchronizedRef
 
 type error FailE = FailE String
   deriving Show
@@ -30,6 +31,11 @@ type alias Log = Ref (List String)
 
 note : Log -> String ->{State} Unit
 let note log text = Ref.set log (Ref.get log ++ [text])
+
+type alias SharedLog = SynchronizedRef.SynchronizedRef (List String)
+
+note_shared : SharedLog -> String ->{State, Async} Unit
+let note_shared log text = SynchronizedRef.update (++ [text]) log
 
 nap : Float ->{Async} Unit
 let nap millis =
@@ -155,36 +161,36 @@ let tests = [
     Test.effect_test
       "child fiber cleanup reads parent arena and finishes before parent LIFO finalizer"
       (task {
-        let log = Ref.make []
+        let log : SharedLog = SynchronizedRef.make []
         scope owner {
           let a = Arena.make ()
           let v = Arena.alloc a "parent-data"
-          Scope.add_finalizer (task { note log ("parent-fin:" ++ Arena.get v) })
+          Scope.add_finalizer (task { note_shared log ("parent-fin:" ++ Arena.get v) })
           let started : Deferred.Deferred none Unit = Deferred.make ()
           let _child =
             Fiber.spawn
               owner
-              (fun f -> note log ("sup-int:" ++ show (Cause.has_interrupts f)))
+              (fun f -> note_shared log ("sup-int:" ++ show (Cause.has_interrupts f)))
               (task {
                 Effect.ensuring
-                  (task { note log ("child-clean:" ++ Arena.get v) })
+                  (task { note_shared log ("child-clean:" ++ Arena.get v) })
                   (task {
                     ignore (Deferred.succeed () started)
                     Effect.never ()
                   })
               })
           Deferred.await_ started
-          note log "body"
+          note_shared log "body"
         }
         Test.check
           (Test.equal
             ["body", "child-clean:parent-data", "sup-int:true", "parent-fin:parent-data"]
-            (Ref.get log))
+            (SynchronizedRef.get log))
       }),
     Test.effect_test
       "parallel sibling failure and timeout cancel inner arena scopes cleanly"
       (task {
-        let log = Ref.make []
+        let log : SharedLog = SynchronizedRef.make []
         let par_out =
           try
             let _ =
@@ -193,7 +199,7 @@ let tests = [
                   scope {
                     let a = Arena.make ()
                     let v = Arena.alloc a "par-arena"
-                    Scope.add_finalizer (task { note log ("par-fin:" ++ Arena.get v) })
+                    Scope.add_finalizer (task { note_shared log ("par-fin:" ++ Arena.get v) })
                     nap 5000
                     0
                   }
@@ -213,7 +219,7 @@ let tests = [
                 scope {
                   let a = Arena.make ()
                   let v = Arena.alloc a "to-arena"
-                  Scope.add_finalizer (task { note log ("to-fin:" ++ Arena.get v) })
+                  Scope.add_finalizer (task { note_shared log ("to-fin:" ++ Arena.get v) })
                   nap 5000
                   "never"
                 }
@@ -221,7 +227,8 @@ let tests = [
           with
           | TimeoutError -> "timed"
         Test.check (Test.equal ("caught:sib", "timed") (par_out, time_out))
-        Test.check (Test.equal ["par-fin:par-arena", "to-fin:to-arena"] (Ref.get log))
+        Test.check
+          (Test.equal ["par-fin:par-arena", "to-fin:to-arena"] (SynchronizedRef.get log))
       }),
   ],
   Test.group "persistent contexts and layers" [

@@ -46,12 +46,16 @@ let nested () = scope {
 }
 
 /// Consumers in fibers, each with a nested `provide`, share the outer build.
+shared_base : Layer {IO, Async, Scope s} none {Base}
+let shared_base = base_layer ()
+
 in_fibers : Unit ->{IO, Async} Unit
 let in_fibers () = scope {
-  let base = base_layer ()
-  provide base {
+  provide shared_base {
     let (a, b) =
-      parallel (task { provide base { Base.base () } }) (task { provide base { Base.base () } })
+      parallel
+        (task { provide shared_base { Base.base () } })
+        (task { provide shared_base { Base.base () } })
     say (a ++ ", " ++ b)
   }
   say "in_fibers: closed"

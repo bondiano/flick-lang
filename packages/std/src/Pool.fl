@@ -6,6 +6,10 @@ module Pool exposing (..)
 import Duration
 import Fiber
 
+// Shared across fibers: `acquire` captures no owner-local storage (`^{}`),
+// and lent items and acquisition errors may be read from any fiber, so both
+// must be `Share`.
+@capability Share when Share a, Share e
 /// A pool of items of `a` of region `s`, whose acquisition fails with `e`.
 type Pool (s : Region) (e : ErrorRow) a
 
@@ -22,7 +26,7 @@ type TimeToLiveStrategy = Creation | Usage
 make :
   Fiber.Provided r s =>
   {
-    acquire : forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t}
+    acquire : forall t. Fiber.Provided r t => (Eff {Scope t | r} e a^{t})^{}
     size : Int
     concurrency : Option Int
     targetUtilization : Option Float
@@ -35,7 +39,7 @@ foreign effect make from "flick:Pool" "flickMake"
 make_with_ttl :
   Fiber.Provided r s =>
   {
-    acquire : forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t}
+    acquire : forall t. Fiber.Provided r t => (Eff {Scope t | r} e a^{t})^{}
     min : Int
     max : Int
     concurrency : Option Int

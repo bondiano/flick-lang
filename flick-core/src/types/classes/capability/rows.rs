@@ -7,6 +7,7 @@ use crate::types::Checker;
 use crate::types::classes::solve::Givens;
 use crate::types::elem::Elem;
 use crate::types::env::Form;
+use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
 use crate::types::local_storage::slot_parts;
 use crate::types::ty::{Row, Type};
@@ -120,6 +121,22 @@ impl Checker<'_> {
                 walk.path.pop();
                 verdict
             }
+            Elem::Owner => walk.fails("it captures storage that only its owner may use".to_owned()),
+            Elem::Capture(_) => match self.atom_kind(slot, &[]) {
+                Some(Kind::Region) => Verdict::Holds,
+                Some(Kind::CaptureRow) if self.is_hidden_row(slot) => walk.fails(
+                    "it may capture storage only its owner may use: only the qualifier `^{}` rules that out"
+                        .to_owned(),
+                ),
+                Some(Kind::CaptureRow) => {
+                    if self.givens_imply_capability(givens, class, slot) {
+                        Verdict::Holds
+                    } else {
+                        self.capability(slot, givens, walk, depth + 1)
+                    }
+                }
+                _ => self.capability(slot, givens, walk, depth + 1),
+            },
             _ => Verdict::Holds,
         }
     }

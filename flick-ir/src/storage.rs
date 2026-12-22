@@ -50,6 +50,22 @@ pub enum StorageOrder {
     SeqCst,
 }
 
+impl StorageOrder {
+    /// Returns `true` when `lowered` is at least as strong as `self` in the
+    /// memory-ordering partial order (`Relaxed < {Acquire, Release} < AcqRel < SeqCst`).
+    /// Backends may strengthen a legal request, never weaken it (`#1287`).
+    pub const fn strengthens_to(self, lowered: Self) -> bool {
+        matches!(
+            (self, lowered),
+            (Self::Relaxed, _)
+                | (Self::Acquire, Self::Acquire | Self::AcqRel | Self::SeqCst)
+                | (Self::Release, Self::Release | Self::AcqRel | Self::SeqCst)
+                | (Self::AcqRel, Self::AcqRel | Self::SeqCst)
+                | (Self::SeqCst, Self::SeqCst)
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AtomicAccess {
     Load(StorageOrder),
@@ -71,7 +87,7 @@ pub enum AtomicAccess {
 }
 
 impl AtomicAccess {
-    pub(crate) fn valid_order(self) -> bool {
+    pub const fn valid_order(self) -> bool {
         use StorageOrder::{AcqRel, Acquire, Relaxed, Release, SeqCst};
         match self {
             Self::Load(order) | Self::Observe(order) => matches!(order, Relaxed | Acquire | SeqCst),
@@ -83,7 +99,7 @@ impl AtomicAccess {
             | Self::ComparePublish { success, failure } => match failure {
                 Relaxed => true,
                 Acquire => matches!(success, Acquire | AcqRel | SeqCst),
-                SeqCst => success == SeqCst,
+                SeqCst => matches!(success, SeqCst),
                 Release | AcqRel => false,
             },
         }
@@ -503,4 +519,15 @@ pub const PRIVATE_STORAGE_CAPABILITIES: [&str; 5] = [
     "storage.borrow",
     "storage.atomic",
 ];
+/// Generic versioned snapshot publication capability (`AtomicRef`) gated on a
+/// verified reader-protection and reclamation strategy (`#1290`).
+pub const STORAGE_PUBLICATION_CAPABILITY: &str = "storage.publication";
+/// Verified GC rooting strategy for `AtomicRef` snapshots (`flick/js`, `flick/go`).
+pub const STORAGE_PUBLICATION_GC_STRATEGY: &str = "storage.publication.gc";
+/// Verified protected-acquire reference-counting / quiescent-epoch strategy (`flick/vm`).
+pub const STORAGE_PUBLICATION_RC_STRATEGY: &str = "storage.publication.rc";
+/// Atomic progress capabilities advertised in backend `describe()` (`#1291`).
+pub const ATOMIC_PROGRESS_SCALAR_LOCK_FREE: &str = "atomic.progress.scalar-lock-free";
+pub const ATOMIC_PROGRESS_SNAPSHOT_CONDITIONAL: &str = "atomic.progress.snapshot-conditional";
+pub const ATOMIC_PROGRESS_COOPERATIVE: &str = "atomic.progress.cooperative";
 pub const STORAGE_CAPABILITY_VERSION: &str = "0.1.0";

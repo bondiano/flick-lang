@@ -48,6 +48,7 @@ pub mod manual_scope;
 pub mod observer;
 pub mod plugins;
 pub mod race;
+pub mod reclaim;
 pub mod recovery;
 pub mod resources;
 pub mod sandbox;

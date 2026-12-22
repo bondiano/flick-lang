@@ -192,6 +192,6 @@ fn resolve_mode(
     }
     scope.unused_imports(&references, &mut diagnostics);
     diagnostics.extend(dead::dead_values(module, &all, &interface, &references));
-    diagnostics.extend(unused::unused_locals(unused));
+    diagnostics.extend(unused::unused_locals(&unused, module));
     (interface, diagnostics)
 }

@@ -9,7 +9,7 @@ import Host
 import Duration
 import Effect
 import Pool
-import Ref
+import SynchronizedRef
 
 type error Oops = Oops
 
@@ -23,7 +23,7 @@ let nap ms =
   | Err _ -> ()
 
 /// A lease of the pool's one item, in a scope that ends as `ending` does.
-lease : Pool.Pool s none Int -> String -> Eff {Async} e Unit ->{IO, Async; e} Unit
+lease : Pool.Pool s none Int -> String -> (Eff {Async} e Unit)^{} ->{IO, Async; e} Unit
 let lease pool name ending = scope {
   let item = Pool.get pool
   say (name ++ ": item " ++ show item)
@@ -32,13 +32,10 @@ let lease pool name ending = scope {
 
 main : Unit ->{IO, Async; AppError} Unit
 let main () = scope owner {
-  let count = Ref.make 0
+  let count = SynchronizedRef.make 0
   let pool =
     Pool.make {
-      acquire = task {
-        Ref.set count (Ref.get count + 1)
-        Ref.get count
-      }
+      acquire = task { SynchronizedRef.update_and_get (+ 1) count }
       size = 1
       concurrency = None
       targetUtilization = None

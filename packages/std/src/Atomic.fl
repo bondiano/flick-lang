@@ -1,0 +1,231 @@
+/// Typed scalar operations on declared `atomic` record fields.
+///
+/// Every default operation uses sequentially consistent (`SeqCst`) ordering.
+/// Use `Record.label : Record.Label "<field>"` to address an `atomic` field
+/// statically checked by `Record.HasAtomicField`.
+///
+/// A `load_field` followed by a `store_field` executes as two separate atomic
+/// events and can lose an update under concurrent interleaving; the compiler
+/// never rewrites a load-plus-store sequence into an implicit read-modify-write.
+/// Use `fetch_add_field`, `fetch_sub_field`, `swap_field`,
+/// `compare_and_set_field`, or `compare_exchange_field` for indivisible RMW.
+module Atomic exposing (
+  ScalarRepr,
+  IntRepr,
+  AtomicScalar(..),
+  AtomicInt(..),
+  load_field,
+  store_field,
+  swap_field,
+  fetch_add_field,
+  fetch_sub_field,
+  compare_and_set_field,
+  compare_exchange_field,
+)
+
+import Record
+
+/// Opaque runtime tag for a supported atomic scalar representation.
+/// Constructors stay private to `Atomic` so user code cannot forge instances
+/// for unsupported types.
+opaque type ScalarRepr a = ScalarRepr Int
+
+/// Opaque runtime tag for a supported atomic integer representation.
+opaque type IntRepr a = IntRepr Int
+
+scalar_code : ScalarRepr a -> Int
+let scalar_code repr =
+  match repr with
+  | ScalarRepr tag -> tag
+
+int_code : IntRepr a -> Int
+let int_code repr =
+  match repr with
+  | IntRepr tag -> tag
+
+/// Scalar representations supported by atomic field load, store, swap, and CAS:
+/// `Bool`, `Int`, `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`.
+class AtomicScalar a =
+  scalar_repr : ScalarRepr a
+  scalar_eq : a -> a -> Bool
+
+/// Fixed-width integer representations supported by atomic `fetch_add_field`
+/// and `fetch_sub_field` (two's-complement wrapping arithmetic at the type's width):
+/// `Int`, `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`.
+class AtomicScalar a => AtomicInt a =
+  int_repr : IntRepr a
+  int_add : a -> a -> a
+  int_sub : a -> a -> a
+
+instance AtomicScalar Bool =
+  let scalar_repr = ScalarRepr 0
+  let scalar_eq a b = a == b
+
+instance AtomicScalar Int =
+  let scalar_repr = ScalarRepr 1
+  let scalar_eq a b = a == b
+
+instance AtomicScalar Int8 =
+  let scalar_repr = ScalarRepr 2
+  let scalar_eq a b = a == b
+
+instance AtomicScalar Int16 =
+  let scalar_repr = ScalarRepr 3
+  let scalar_eq a b = a == b
+
+instance AtomicScalar Int64 =
+  let scalar_repr = ScalarRepr 4
+  let scalar_eq a b = a == b
+
+instance AtomicScalar UInt8 =
+  let scalar_repr = ScalarRepr 5
+  let scalar_eq a b = a == b
+
+instance AtomicScalar UInt16 =
+  let scalar_repr = ScalarRepr 6
+  let scalar_eq a b = a == b
+
+instance AtomicScalar UInt32 =
+  let scalar_repr = ScalarRepr 7
+  let scalar_eq a b = a == b
+
+instance AtomicScalar UInt64 =
+  let scalar_repr = ScalarRepr 8
+  let scalar_eq a b = a == b
+
+instance AtomicInt Int =
+  let int_repr = IntRepr 1
+  let int_add a b = a + b
+  let int_sub a b = a - b
+
+instance AtomicInt Int8 =
+  let int_repr = IntRepr 2
+  let int_add a b = a + b
+  let int_sub a b = a - b
+
+instance AtomicInt Int16 =
+  let int_repr = IntRepr 3
+  let int_add a b = a + b
+  let int_sub a b = a - b
+
+instance AtomicInt Int64 =
+  let int_repr = IntRepr 4
+  let int_add a b = a + b
+  let int_sub a b = a - b
+
+instance AtomicInt UInt8 =
+  let int_repr = IntRepr 5
+  let int_add a b = a + b
+  let int_sub a b = a - b
+
+instance AtomicInt UInt16 =
+  let int_repr = IntRepr 6
+  let int_add a b = a + b
+  let int_sub a b = a - b
+
+instance AtomicInt UInt32 =
+  let int_repr = IntRepr 7
+  let int_add a b = a + b
+  let int_sub a b = a - b
+
+instance AtomicInt UInt64 =
+  let int_repr = IntRepr 8
+  let int_add a b = a + b
+  let int_sub a b = a - b
+
+raw_load : Int -> Record.Label l -> r ->{State} a
+foreign raw_load from "flick:rt" "atomicFieldLoad"
+  arity 3
+  retention call
+
+raw_store : Int -> Record.Label l -> a -> r ->{State} Unit
+foreign raw_store from "flick:rt" "atomicFieldStore"
+  arity 4
+  retention call
+
+raw_swap : Int -> Record.Label l -> a -> r ->{State} a
+foreign raw_swap from "flick:rt" "atomicFieldSwap"
+  arity 4
+  retention call
+
+raw_fetch_add : Int -> (a -> a -> a) -> Record.Label l -> a -> r ->{State} a
+foreign raw_fetch_add from "flick:rt" "atomicFieldFetchAdd"
+  arity 5
+  retention call
+
+raw_fetch_sub : Int -> (a -> a -> a) -> Record.Label l -> a -> r ->{State} a
+foreign raw_fetch_sub from "flick:rt" "atomicFieldFetchSub"
+  arity 5
+  retention call
+
+raw_compare_exchange : Int -> (a -> a -> Bool) -> Record.Label l -> a -> a -> r ->{State} (Bool, a)
+foreign raw_compare_exchange from "flick:rt" "atomicFieldCompareExchange"
+  arity 6
+  retention call
+
+load_with : ScalarRepr a -> Record.Label l -> r ->{State} a
+let load_with repr label record = raw_load (scalar_code repr) label record
+
+store_with : ScalarRepr a -> Record.Label l -> a -> r ->{State} Unit
+let store_with repr label value record = raw_store (scalar_code repr) label value record
+
+swap_with : ScalarRepr a -> Record.Label l -> a -> r ->{State} a
+let swap_with repr label value record = raw_swap (scalar_code repr) label value record
+
+fetch_add_with : IntRepr a -> (a -> a -> a) -> Record.Label l -> a -> r ->{State} a
+let fetch_add_with repr add label delta record =
+  raw_fetch_add (int_code repr) add label delta record
+
+fetch_sub_with : IntRepr a -> (a -> a -> a) -> Record.Label l -> a -> r ->{State} a
+let fetch_sub_with repr sub label delta record =
+  raw_fetch_sub (int_code repr) sub label delta record
+
+compare_exchange_with :
+  ScalarRepr a -> (a -> a -> Bool) -> Record.Label l -> a -> a -> r ->{State} (Bool, a)
+let compare_exchange_with repr eq label expected desired record =
+  raw_compare_exchange (scalar_code repr) eq label expected desired record
+
+/// Atomically loads the `atomic` field `label` of `record` with `SeqCst` ordering.
+load_field : (Record.HasAtomicField l r a, AtomicScalar a) => Record.Label l -> r ->{State} a
+let load_field label record = load_with scalar_repr label record
+
+/// Atomically stores `value` into the `atomic` field `label` of `record` with
+/// `SeqCst` ordering.
+store_field :
+  (Record.HasAtomicField l r a, AtomicScalar a) => Record.Label l -> a -> r ->{State} Unit
+let store_field label value record = store_with scalar_repr label value record
+
+/// Atomically replaces the `atomic` field `label` of `record` with `value`
+/// (`SeqCst`), returning the previous value.
+swap_field : (Record.HasAtomicField l r a, AtomicScalar a) => Record.Label l -> a -> r ->{State} a
+let swap_field label value record = swap_with scalar_repr label value record
+
+/// Atomically adds `delta` to the integer `atomic` field `label` of `record`
+/// with two's-complement wrapping at the field's width (`SeqCst`), returning
+/// the previous value.
+fetch_add_field : (Record.HasAtomicField l r a, AtomicInt a) => Record.Label l -> a -> r ->{State} a
+let fetch_add_field label delta record = fetch_add_with int_repr int_add label delta record
+
+/// Atomically subtracts `delta` from the integer `atomic` field `label` of
+/// `record` with two's-complement wrapping at the field's width (`SeqCst`),
+/// returning the previous value.
+fetch_sub_field : (Record.HasAtomicField l r a, AtomicInt a) => Record.Label l -> a -> r ->{State} a
+let fetch_sub_field label delta record = fetch_sub_with int_repr int_sub label delta record
+
+/// Atomically sets the `atomic` field `label` of `record` to `desired` if its
+/// current value equals `expected` (`SeqCst`), returning `true` on success.
+compare_and_set_field :
+  (Record.HasAtomicField l r a, AtomicScalar a) => Record.Label l -> a -> a -> r ->{State} Bool
+let compare_and_set_field label expected desired record =
+  let (exchanged, _) = compare_exchange_with scalar_repr scalar_eq label expected desired record
+  exchanged
+
+/// Atomically replaces the `atomic` field `label` of `record` with `desired`
+/// if its current value equals `expected` (`SeqCst`), returning `Ok previous`
+/// on success or `Err observed` on conflict.
+compare_exchange_field :
+  (Record.HasAtomicField l r a, AtomicScalar a) =>
+  Record.Label l -> a -> a -> r ->{State} Result a a
+let compare_exchange_field label expected desired record =
+  let (exchanged, prev) = compare_exchange_with scalar_repr scalar_eq label expected desired record
+  if exchanged then Ok prev else Err prev

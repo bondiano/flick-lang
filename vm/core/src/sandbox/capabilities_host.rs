@@ -123,6 +123,9 @@ pub const fn graphics_host_binding(op: HostServiceIntrinsic) -> Option<(Capabili
         H::GraphicsRenderPipelineCreate | H::GraphicsRenderPipelineDestroy => {
             (Capability::Graphics, "Vm.Graphics.create_render_pipeline")
         }
+        H::GraphicsQueueSubmit => (Capability::Graphics, "Vm.Graphics.submit"),
+        H::GraphicsSubmissionPoll => (Capability::Graphics, "Vm.Graphics.submission_done"),
+        H::GraphicsQueueLastSubmission => (Capability::Graphics, "Vm.Graphics.latest_submission"),
         H::WindowOpen | H::WindowReady | H::WindowClose => {
             (Capability::Window, "Vm.Window.open_window")
         }

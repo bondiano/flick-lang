@@ -1,0 +1,112 @@
+// Compile-fail foreign mutation, retention, callback, transfer, and opaque
+// handle capability boundary checks (`#1283`).
+module App.FfiStorageBoundariesFail exposing (..)
+
+type alias Counter = { id : Int; mut count : Int }
+type alias Metrics = { atomic hits : Int }
+
+// Unannotated opaque foreign handle: never inferred DeepImmutable, Share, or Send.
+type ForeignHandle
+
+// 1. Retained borrowed `Local` reference (`retention owner`) is rejected.
+retain_local : Local s Counter ->{IO, mut s} Unit
+foreign retain_local from "./host.mjs" "retainLocal"
+  retention owner
+  reviewed "./host.mjs@1.0.0"
+
+// 2. Transferring ownership of a borrowed `Local` reference (`owned 0`) is rejected.
+own_local : Local s Counter ->{IO, mut s} Unit
+foreign own_local from "./host.mjs" "ownLocal"
+  owned 0
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+// 3. Suspending `Async` foreign call borrowing `Local` is rejected.
+async_local : Local s Counter ->{Async, mut s} Int
+foreign async_local from "./host.mjs" "asyncLocal"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+// 4. Suspending `Async` foreign call borrowing `Owned` (`retention call`) is rejected.
+async_borrow_owned : Owned Counter ->{Async} Int
+foreign async_borrow_owned from "./host.mjs" "asyncBorrowOwned"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+// 5. External foreign borrowing `Local` without `reviewed` is rejected.
+unreviewed_local : Local s Counter ->{IO, mut s} Int
+foreign unreviewed_local from "./host.mjs" "unreviewedLocal"
+  retention call
+
+// 6. External foreign returning borrowed `Local` is rejected.
+return_local : Local s Counter ->{IO, mut s} Local s Counter
+foreign return_local from "./host.mjs" "returnLocal"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+// 7. Bare mutable and atomic storage records cannot cross foreign boundaries unwrapped.
+bare_mut_record : Counter ->{IO} Unit
+foreign bare_mut_record from "./host.mjs" "bareMut"
+
+bare_atomic_record : Metrics ->{IO} Unit
+foreign bare_atomic_record from "./host.mjs" "bareAtomic"
+
+// 8. Suspending `Async` callback cannot cross a direct non-`effect` foreign call.
+suspending_callback : (Int ->{Async} Int) ->{IO} Int
+foreign suspending_callback from "./host.mjs" "callAsyncCb"
+  retention call
+
+// 9. Callback using local storage state cannot use `retention owner`.
+escaping_local_cb : (Unit ->{mut s} Unit)^c ->{IO} Unit
+foreign escaping_local_cb from "./host.mjs" "keepLocalCb"
+  retention owner
+
+// 10. Unverified transfer of `Owned` into an aliasable `JsValue` without `reviewed` is rejected.
+unverified_alias_transfer : Owned Counter ->{IO} JsValue
+foreign unverified_alias_transfer from "./host.mjs" "toHostAlias"
+  owned 0
+
+// 11. Escaping closure over a `Local` view passed to a bare foreign callback is rejected.
+run_bare_cb : (Unit ->{IO} Int) ->{IO} Int
+foreign run_bare_cb from "./host.mjs" "runBareCb"
+
+leak_local_via_cb : Unit ->{IO} Int
+let leak_local_via_cb () = mut s {
+  let c : Local s Counter = { id = 1; count = 0 }
+  run_bare_cb (fun () -> c.id)
+}
+
+// 12. Opaque foreign handle without `@capability` is never inferred DeepImmutable, Share, or Send.
+need_frozen : forall (affine a). DeepImmutable a => a -> Unit
+let need_frozen _ = ()
+
+need_share : Share a => a -> Unit
+let need_share _ = ()
+
+need_send : forall (affine a). Send a => a -> Unit
+let need_send _ = ()
+
+bad_frozen_handle : ForeignHandle -> Unit
+let bad_frozen_handle h = need_frozen h
+
+bad_share_handle : ForeignHandle -> Unit
+let bad_share_handle h = need_share h
+
+bad_send_handle : ForeignHandle -> Unit
+let bad_send_handle h = need_send h
+
+//~ FLICK-F002 @13:1-15:30 cannot be retained past the call with `retention owner`
+//~ FLICK-F002 @19:1-22:30 cannot transfer ownership with `owned 0`
+//~ FLICK-F002 @26:1-28:30 cannot cross a suspending `Async` foreign call
+//~ FLICK-F002 @32:1-34:30 cannot cross a suspending `Async` foreign call
+//~ FLICK-F002 @38:1-39:17 requires `reviewed "<fingerprint>"`
+//~ FLICK-F002 @43:1-45:30 cannot return borrowed local storage
+//~ FLICK-F002 @49:1-49:52 contains a mutable or atomic storage record that cannot cross a foreign boundary directly
+//~ FLICK-F002 @52:1-52:58 contains a mutable or atomic storage record that cannot cross a foreign boundary directly
+//~ FLICK-F002 @56:1-57:17 suspends with `Async` and cannot cross a direct foreign call
+//~ FLICK-F002 @61:1-62:18 uses local storage state and cannot be retained past the call with `retention owner`
+//~ FLICK-F002 @66:1-67:10 requires `reviewed "<fingerprint>"`
+//~ FLICK-G002 @76:3-76:31 the destination can outlive the stored value: private storage cannot leave its `mut` block
+//~ FLICK-T122 @90:27-90:38 `ForeignHandle` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
+//~ FLICK-T121 @93:26-93:36 `ForeignHandle` is not `Share`: it publishes no `Share` contract
+//~ FLICK-T120 @96:25-96:34 `ForeignHandle` is not `Send`: it publishes no `Send` contract

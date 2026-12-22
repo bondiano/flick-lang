@@ -11,15 +11,6 @@ let render item = "𝄞" ++ (fun value ->
 ) item
 "#;
 
-fn open_source(lsp: &mut Lsp, file: &str, text: &str) {
-    lsp.notify(
-        "textDocument/didOpen",
-        &json!({ "textDocument": {
-            "uri": file, "languageId": "flick", "version": 1, "text": text
-        } }),
-    );
-}
-
 fn check_project(dir: &Path) {
     let check = flick_in(dir, &["check", "--warnings-as-errors", "--offline"]);
     assert!(
@@ -44,28 +35,6 @@ fn clause_action(lsp: &mut Lsp, file: &str, text: &str, needle: &str) -> Option<
         .iter()
         .find(|a| a["title"] == "Convert match to function clauses")
         .cloned()
-}
-
-fn apply_action(text: &str, file: &str, action: &Value) -> String {
-    let mut edits: Vec<_> = action["edit"]["changes"][file]
-        .as_array()
-        .expect("edits")
-        .iter()
-        .map(|edit| {
-            let range = &edit["range"];
-            (
-                byte_offset(text, &range["start"]),
-                byte_offset(text, &range["end"]),
-                edit["newText"].as_str().expect("replacement"),
-            )
-        })
-        .collect();
-    edits.sort_by_key(|&(start, _, _)| start);
-    let mut rewritten = text.to_owned();
-    for (start, end, replacement) in edits.into_iter().rev() {
-        rewritten.replace_range(start..end, replacement);
-    }
-    rewritten
 }
 
 #[test]

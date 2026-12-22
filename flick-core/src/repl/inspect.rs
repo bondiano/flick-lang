@@ -73,6 +73,14 @@ pub(super) struct ExportMatch {
 }
 
 impl Session {
+    /// Pending queries use the same implicit imports as a submitted phrase.
+    pub(super) fn session_prelude(&self) -> Option<&'static Interface> {
+        std_prelude().filter(|_| match self.selected_packages() {
+            Some(selected) => selected.contains(&STD),
+            None => self.project.config.imports_std_prelude(),
+        })
+    }
+
     /// Checks `:t <expr>` as a throwaway phrase without evaluating it or
     /// mutating the session, returning its generalized type scheme.
     pub fn type_of_expr(&mut self, expr: &str) -> Result<Type, Vec<Diagnostic>> {
@@ -153,12 +161,7 @@ impl Session {
         let head_file = self.sources.add(format!("repl:kind-head:{q}"), &head);
         let parsed_head = parse(&head, head_file);
         let mut syntax = module_syntax(&parsed_head.tree, &head, head_file);
-        // a session outside a project that selects `std`, or in one with
-        // std's prelude, has it
-        let prelude = std_prelude().filter(|_| match self.selected_packages() {
-            Some(selected) => selected.contains(&STD),
-            None => self.project.config.imports_std_prelude(),
-        });
+        let prelude = self.session_prelude();
         if prelude.is_some() {
             syntax.import_implicitly(STD_PRELUDE, head_file);
         }

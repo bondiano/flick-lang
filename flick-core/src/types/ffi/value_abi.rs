@@ -291,6 +291,16 @@ impl AbiCheck<'_, '_> {
             self.refuse(ty, direction, &reason);
             return true;
         }
+        if matches!(lang, Lang::LocalStorage | Lang::OwnedStorage) {
+            if !self.table.admits_copied_data {
+                self.refuse(
+                    ty,
+                    direction,
+                    "storage handle requires a host adapter that upholds Flick's borrow/ownership contract",
+                );
+            }
+            return true;
+        }
         false
     }
 

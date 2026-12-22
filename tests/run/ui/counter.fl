@@ -94,8 +94,10 @@ let main () =
     Platform.stdout_line ("after the scope: [" ++ text () ++ "]")
     scope s {
       let custom = Atom.make 7
-      let shown = Ui.view (fun () -> Ui.text ("custom " ++ show (Atom.value custom)))
-      let _ui = Fiber.spawn s report (task { Ui.mount_with renderer report (Ui.render shown ()) })
+      let _ui = Fiber.spawn s report (task {
+        let shown = Ui.view (fun () -> Ui.text ("custom " ++ show (Atom.value custom)))
+        Ui.mount_with renderer report (Ui.render shown ())
+      })
       settle ()
       Platform.stdout_line (text ())
     }

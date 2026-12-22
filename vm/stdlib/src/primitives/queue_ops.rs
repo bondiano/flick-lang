@@ -470,8 +470,9 @@ fn cancel_offer(
     if let Some(waiter) = queue_mut(heap, id)?.cancel_offer(wid) {
         heap.refresh_object_bytes(id)?;
         heap.drop_values(vec![waiter.item, waiter.deferred])?;
+        return Ok(Value::Bool(true));
     }
-    Ok(Value::Unit)
+    Ok(Value::Bool(false))
 }
 
 fn cancel_take(

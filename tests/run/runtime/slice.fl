@@ -10,6 +10,7 @@ import Platform
 import Duration
 import Effect
 import Ref
+import SynchronizedRef
 
 type Shape = Circle Float | Rect Float Float
   deriving Show, Eq
@@ -48,11 +49,11 @@ let nap millis =
 
 /// A parallel group whose failing branch stops the slow one, which ends
 /// before the failure reaches the caller.
-fail_fast : Ref (List String) ->{State, Async} String
+fail_fast : SynchronizedRef.SynchronizedRef (List String) ->{State, Async} String
 let fail_fast stopped =
   let slow = task {
     Effect.ensuring
-      (task { Ref.modify stopped ((), _ ++ ["slow branch stopped"]) })
+      (task { SynchronizedRef.update (++ ["slow branch stopped"]) stopped })
       (task {
         nap 2000
         "slow"
@@ -78,10 +79,10 @@ let main () =
   let first = await counted
   let second = await counted
   say ("awaited twice: " ++ show (first, second))
-  let shared = Ref.make 0
-  let bump = task { for _ <- List.range 0 100 do Ref.modify shared ((), _ + 1) }
+  let shared = SynchronizedRef.make 0
+  let bump = task { for _ <- List.range 0 100 do SynchronizedRef.update (+ 1) shared }
   let _ = parallel_all 8 (List.repeat 50 bump)
-  say ("shared: " ++ show (Ref.get shared))
+  say ("shared: " ++ show (SynchronizedRef.get shared))
   say ("tail calls: " ++ show (count_down 0 10000000))
-  let stopped = Ref.make []
-  say (fail_fast stopped ++ ", " ++ show (Ref.get stopped))
+  let stopped = SynchronizedRef.make []
+  say (fail_fast stopped ++ ", " ++ show (SynchronizedRef.get stopped))

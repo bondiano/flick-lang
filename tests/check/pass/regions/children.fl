@@ -4,7 +4,7 @@ module App.Children exposing (..)
 
 type alias Path = String
 
-type File (s : Region)
+opaque type File (s : Region) = File String
 
 type error OpenError = OpenError Path
 

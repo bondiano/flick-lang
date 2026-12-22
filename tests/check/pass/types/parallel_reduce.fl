@@ -1,0 +1,19 @@
+// Positive coverage for `Parallel.reduce`, `Parallel.scan_inclusive`, and
+// `Parallel.scan_exclusive` (#1308), including IEEE-754 floats, grouping-
+// sensitive string combiners, and read-only immutable captures.
+module App.ParallelReducePass exposing (..)
+
+import Parallel
+
+reduce_floats : List Float ->{State, Async} Float
+let reduce_floats xs = Parallel.reduce (Parallel.workers 4 2) 0.0 (+) xs
+
+scan_ints_inclusive : List Int ->{State, Async} List Int
+let scan_ints_inclusive xs = Parallel.scan_inclusive (Parallel.workers 4 3) (+) xs
+
+scan_ints_exclusive : List Int ->{State, Async} (List Int, Int)
+let scan_ints_exclusive xs = Parallel.scan_exclusive (Parallel.workers 4 3) 0 (+) xs
+
+reduce_with_immutable_sep : String -> List String ->{State, Async} String
+let reduce_with_immutable_sep sep xs =
+  Parallel.reduce (Parallel.workers 2 2) "" (fun a b -> "(" ++ a ++ sep ++ b ++ ")") xs

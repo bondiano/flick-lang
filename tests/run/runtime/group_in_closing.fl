@@ -46,7 +46,7 @@ let late_group name =
       })
   say (name ++ " started: " ++ show ran)
 
-until_stopped : Deferred.Deferred none Unit -> Eff {State, Async} none Unit
+until_stopped : Deferred.Deferred none Unit -> (Eff {State, Async} none Unit)^{}
 let until_stopped started = task {
   ping started
   Effect.never ()

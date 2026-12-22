@@ -8,6 +8,7 @@ import Host
 import Platform
 import Failure
 import Ref
+import SynchronizedRef
 import NonEmpty
 
 type error Flaky = Flaky Float
@@ -126,14 +127,14 @@ let main () =
       (fun (Flaky n) out -> "fallback " ++ show (n, out))
       (flaky other 10)
   Platform.stdout_line fallback
-  let defects = Ref.make 0
+  let defects = SynchronizedRef.make 0
   let died =
     parallel_exits [
       task {
         Effect.retry
           (Schedule.recurs 5)
           (task {
-            Ref.set defects (Ref.get defects + 1)
+            SynchronizedRef.update (+ 1) defects
             // dividing by zero is a defect, not a typed failure
             Int.unsafe_div 1 0
           })
@@ -146,7 +147,8 @@ let main () =
       | Some failure -> if Option.is_some (Failure.primary failure) then "some" else "none"
       | None -> "succeeded"
     | _ -> "?"
-  Platform.stdout_line ("defect runs " ++ show (Ref.get defects) ++ ", typed error " ++ defect)
+  Platform.stdout_line
+    ("defect runs " ++ show (SynchronizedRef.get defects) ++ ", typed error " ++ defect)
   let recovered =
     Effect.repeat_or_else
       (Schedule.recurs 3)

@@ -439,7 +439,7 @@ fn acquire() -> Term {
     )
 }
 
-/// `spawn_in : forall t c. (Fiber.Outlives c t, Fiber.Provided r t) =>
+/// `spawn_in : forall t c. (Send c, Fiber.Outlives c t, Fiber.Provided r t) =>
 /// Fiber.Owner t -> (Eff {Scope t | r} none Unit)^c ->{r;} Unit`, `r` the
 /// services; without them, no `Provided`.
 pub(super) fn spawn_in(services: &Row) -> Scheme {
@@ -448,7 +448,7 @@ pub(super) fn spawn_in(services: &Row) -> Scheme {
     r.elems.insert(scope_service(), Rc::from([region(&t)]));
     let work = Type::Captured(
         Rc::new(Type::Eff(r, Row::none(), Rc::new(unit()))),
-        Caps::var(Var::Named(c.clone())).union(&Caps::owner()),
+        Caps::var(Var::Named(c.clone())),
     );
     let call = Stage::Runtime(services.clone(), Row::none());
     let mut body = Type::fun(owner(&t), Stage::Pure, Type::fun(work, call, unit()));

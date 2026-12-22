@@ -405,6 +405,9 @@ pub(crate) fn project(contract: &TypeDef, actual: &Interface) -> Interface {
                     let mut export = export.clone();
                     if let Some(def) = &mut export.definition {
                         def.variance.clear();
+                        def.capabilities.clear();
+                        def.stores = false;
+                        def.native = None;
                         def.ownership = *ownership;
                         def.form = manifest.as_ref().map_or(Form::NOMINAL, |ty| Form::Alias {
                             params: params.iter().map(|p| p.name.clone()).collect(),
@@ -453,10 +456,15 @@ pub(crate) fn project(contract: &TypeDef, actual: &Interface) -> Interface {
             ),
         }
     }
-    let kept =
-        |(name, _): &&(String, Vec<String>)| projected.find(Namespace::Value, name).is_some();
+    let kept = |(name, _): &&(String, Vec<String>)| {
+        projected.find(Namespace::Value, name).is_some()
+            || projected.find(Namespace::Type, name).is_some()
+    };
     projected.tags = (actual.tags.iter())
-        .map(|(tag, marked)| (tag.clone(), marked.iter().filter(kept).cloned().collect()))
+        .filter_map(|(tag, marked)| {
+            let entries: Vec<_> = marked.iter().filter(kept).cloned().collect();
+            (!entries.is_empty()).then(|| (tag.clone(), entries))
+        })
         .collect();
     projected.targets.clone_from(&actual.targets);
     support::prune(&mut projected);
@@ -467,6 +475,9 @@ include!("module_contract/shape.rs");
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod storage_tests;
 
 pub(in crate::types) mod context;
 

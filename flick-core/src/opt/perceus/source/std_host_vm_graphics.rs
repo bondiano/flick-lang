@@ -108,6 +108,9 @@ fn graphics_pipeline_foreign(
         ("render_pipeline_destroy", 1) => {
             finalizer_1(b, "HostService.GraphicsRenderPipelineDestroy")
         }
+        ("queue_submit", 2) => fallible_2(b, "HostService.GraphicsQueueSubmit"),
+        ("submission_poll", 1) => fallible_1(b, "HostService.GraphicsSubmissionPoll"),
+        ("queue_last_submission", 1) => fallible_1(b, "HostService.GraphicsQueueLastSubmission"),
         _ => return None,
     })
 }
@@ -169,6 +172,9 @@ pub(super) fn graphics_intrinsic_by_name(name: &str) -> Option<HostServiceIntrin
         "GraphicsBindGroupDestroy" => H::GraphicsBindGroupDestroy,
         "GraphicsRenderPipelineCreate" => H::GraphicsRenderPipelineCreate,
         "GraphicsRenderPipelineDestroy" => H::GraphicsRenderPipelineDestroy,
+        "GraphicsQueueSubmit" => H::GraphicsQueueSubmit,
+        "GraphicsSubmissionPoll" => H::GraphicsSubmissionPoll,
+        "GraphicsQueueLastSubmission" => H::GraphicsQueueLastSubmission,
         "WindowOpen" => H::WindowOpen,
         "WindowReady" => H::WindowReady,
         "WindowClose" => H::WindowClose,

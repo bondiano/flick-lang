@@ -323,6 +323,7 @@ pub fn host_resource_tag_kind(tag: &str) -> Option<&'static str> {
         "$vm_gpu_pipeline_layout" => Some("GPU pipeline layout"),
         "$vm_gpu_bind_group" => Some("GPU bind group"),
         "$vm_gpu_render_pipeline" => Some("GPU render pipeline"),
+        "$vm_gpu_submission" => Some("GPU submission"),
         "$vm_window" => Some("window"),
         "$vm_frame" => Some("frame"),
         "$vm_file" => Some("open file handle"),

@@ -72,12 +72,16 @@ pub(crate) fn hover_json(src: &str, text: &str, start: u32, end: u32) -> String 
 
 #[inline(never)]
 pub(crate) fn signature_help_json(label: String, params: Vec<(u32, u32)>, active: usize) -> String {
+    let mut cursor = Utf16Cursor::new(&label);
     let out = SignatureHelpObj {
-        label,
         params: params
             .into_iter()
-            .map(|(from, to)| SpanObj { from, to })
+            .map(|(from, to)| SpanObj {
+                from: cursor.offset(from),
+                to: cursor.offset(to),
+            })
             .collect(),
+        label,
         active,
     };
     serde_json::to_string(&out).unwrap_or_default()

@@ -123,14 +123,20 @@ impl Checker<'_> {
                 (self.store.normalize(&hold.bound).tails.iter())
                     .any(|t| t.inference_meta_root() == Some(root))
             })
-            .any(|hold| hold.held.iter().any(|(_, ty)| self.holds_owner_through(ty)))
+            .any(|hold| {
+                hold.held
+                    .iter()
+                    .any(|(_, ty)| self.holds_owner_through(ty, &hold.givens))
+            })
     }
     /// Whether `ty` has a type not inferred yet deeper than `level`. Rows and
     /// qualifiers say what is captured, which the hold reads itself.
     pub(super) fn waits_on_type(&self, ty: &Type, level: Option<u32>) -> bool {
         match ty {
             Type::Meta(meta) => meta.inference_type_root().is_some_and(|m| {
-                (self.store.meta_level(m)).is_some_and(|l| level.is_none_or(|level| l > level))
+                !self.store.is_numeric(m)
+                    && (self.store.meta_level(m))
+                        .is_some_and(|l| level.is_none_or(|level| l > level))
             }),
             Type::Row(_) => false,
             Type::Captured { ty, captures, .. } | Type::Bounded { ty, captures } => {
@@ -173,7 +179,7 @@ impl Checker<'_> {
     /// Whether holding a value of `ty` may keep its holder with an owner: it
     /// is not `Send` while its type variables stand for any type. A capture
     /// row or a region counts where it occurs, as the bound names it.
-    pub(super) fn holds_owner_through(&self, ty: &Type) -> bool {
+    pub(super) fn holds_owner_through(&self, ty: &Type, givens: &[Type]) -> bool {
         // a qualifier bounds the whole value it wraps, and the hold reads it
         let ty = unqualified(&self.zonk(ty));
         let mut counted = Vec::new();
@@ -188,7 +194,7 @@ impl Checker<'_> {
                 counted.push(t.clone());
             }
         });
-        !self.sends_counting(&ty, counted)
+        !self.sends_counting(&ty, counted, givens)
     }
     /// Whether `atom` is the hidden row of a parameter's data.
     pub(crate) fn is_hidden_row(&self, atom: &Type) -> bool {
@@ -281,6 +287,23 @@ impl Checker<'_> {
         let owned = out.entries.iter().any(|(label, _)| *label == Elem::Owner);
         self.capture_row_filtered(captures, out, bounded, path);
         if !owned && self.reach_holds(ty, false) {
+            out.entries.retain(|(label, _)| *label != Elem::Owner);
+        }
+    }
+
+    /// Like `Type::Fun` under a qualifier, a qualified `Eff`'s result keeps
+    /// its regions without marking the task's own captures as owner-local.
+    pub(super) fn bounded_eff_result_captures(
+        &self,
+        args: &[&Type],
+        out: &mut Norm,
+        path: &mut Vec<AliasKey>,
+    ) {
+        let had_owner = out.entries.iter().any(|(label, _)| *label == Elem::Owner);
+        if let Some(result) = args.last() {
+            self.collect_bounded_captures(result, out, true, path);
+        }
+        if !had_owner {
             out.entries.retain(|(label, _)| *label != Elem::Owner);
         }
     }

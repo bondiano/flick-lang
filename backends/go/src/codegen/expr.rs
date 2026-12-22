@@ -284,7 +284,7 @@ impl<'a> Gen<'a> {
                 self.run(t)
             }
             ExprKind::Task(body) => self.task(body),
-            ExprKind::Storage(storage) => self.storage(storage, e.span),
+            ExprKind::Storage(storage) => self.storage(storage, e.ty.as_deref(), e.span),
             ExprKind::ReadOwnerEvidence => self.read_owner_evidence(),
             ExprKind::WithOwnerEvidence(owner, inner) => self.with_owner_evidence(owner, inner),
             ExprKind::Within(owner, inner) => self.within(owner, inner),

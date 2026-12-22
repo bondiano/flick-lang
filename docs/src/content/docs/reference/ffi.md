@@ -421,6 +421,55 @@ emits keys in canonical order, and decoding any JSON object key order produces
 a canonical structural record; `codec` blocks keep their declared wire key
 order on encoding and canonicalize the decoded structural record.
 
+### Storage mutation, borrowing, and retention at the boundary
+
+Ordinary immutable records always cross untrusted foreign calls as deep copies:
+a host mutation of the copy cannot change the Flick original. Mutable or
+atomic storage records cannot cross external foreign bindings unwrapped
+(`FLICK-F002`); use one of three explicit boundary contracts instead:
+
+- **Snapshot copy:** pass an ordinary immutable record (or read incoming
+  `JsValue` through `Js.snapshot` / `Js.snapshot_with`) when the host only
+  needs detached data.
+- **Bounded borrow (`Local s r`):** borrow a `Local s r` view for the call
+  only (`retention call` and `reviewed "<fingerprint>"`). When the signature
+  declares `mut s` in its effect row (for example `Local s Counter ->{IO, mut s} Int`),
+  the JS boundary passes the live reference so the host can perform its
+  declared write during that synchronous call; without `mut s`, the boundary
+  copies the view so host writes cannot corrupt it. External bindings cannot
+  retain a `Local` with `retention owner`, transfer it with `owned i`, borrow
+  it across a suspending `Async` call, or return a `Local` (`FLICK-F002`).
+- **Transferred ownership (`Owned r`):** transfer an exclusive `Owned r` with
+  `owned i` and `reviewed "<fingerprint>"`; the caller's binding is consumed
+  (`FLICK-T106` on reuse). Call-borrowing `Owned r` via `retention call` also
+  forbids `Async` (`FLICK-F002`). On direct Go (`flick.go-ffi`) and C
+  (`flick.c-ffi`) value-ABI bindings that cannot uphold Flick's storage
+  representation, `Local` and `Owned` are refused with `FLICK-F013`.
+- **Callbacks and opaque handles:** direct non-`effect` external bindings
+  reject suspending `Async` callbacks (use `Js.promise_callback` or
+  `foreign effect`) and reject `retention owner` on callbacks using local
+  `mut s` state (`FLICK-F002`). Imported or opaque foreign handles without
+  `@reviewed` + `@capability` claims are never inferred `DeepImmutable`,
+  `Share`, or `Send` (`FLICK-T122`, `FLICK-T121`, `FLICK-T120`).
+
+```flick
+type alias Counter = { id : Int; mut count : Int }
+
+bump_borrowed : Local s Counter ->{IO, mut s} Int
+foreign bump_borrowed from "./host.mjs" "bumpBorrowed"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+take_counter : Owned Counter ->{IO} Int
+foreign take_counter from "./host.mjs" "takeCounter"
+  owned 0
+  reviewed "./host.mjs@1.0.0"
+
+attach_scoped : (Int -> Int)^c ->{Scope s} Unit
+foreign effect attach_scoped from "./host.mjs" "attachScoped"
+  retention owner
+```
+
 ## Native overrides
 
 A top-level function with a Flick body and paired signature may carry one or more

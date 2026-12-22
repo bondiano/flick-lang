@@ -10,7 +10,7 @@ use flick_core::project::{self, Host};
 use flick_core::repl;
 use flick_core::source::SourceMap;
 
-struct App(&'static str);
+pub(super) struct App(pub(super) &'static str);
 
 impl Host for App {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -47,7 +47,7 @@ fn the_window_example_lowers_without_a_foreign_bridge() {
         .expect("all drawing, window and input bindings lower for the native VM");
 }
 
-fn frame_error(source: &'static str) -> Diagnostic {
+pub(super) fn frame_error(source: &'static str) -> Diagnostic {
     let (diagnostics, _) = project::compile(
         &App(source),
         &mut SourceMap::default(),

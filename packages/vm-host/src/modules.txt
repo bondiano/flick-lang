@@ -2,6 +2,7 @@
 Vm.Host
 Vm.Sqlite
 Vm.Graphics.Core
+Vm.Graphics.Commands
 Vm.Graphics
 Vm.Window
 Vm.Input

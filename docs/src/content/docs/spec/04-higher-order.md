@@ -1,6 +1,6 @@
 ---
 title: "Higher-order functions and collection traversal"
-source_hash: "6b9302e854ac9972"
+source_hash: "7f5a51126fba2ff1"
 ---
 
 ## Pure and effectful traversal
@@ -20,7 +20,7 @@ let normalize_names = List.map normalize_name _
 load_users : List UserId ->{Users; NotFound} List User
 let load_users = List.map Users.get _
 
-requests_for : List UserId -> List (Eff {Users} {NotFound} User)
+requests_for : List UserId -> List ((Eff {Users} {NotFound} User)^{})
 let requests_for user_ids =
   List.map
     (fun id -> task { Users.get id })

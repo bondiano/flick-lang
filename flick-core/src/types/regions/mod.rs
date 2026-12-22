@@ -256,7 +256,11 @@ impl Checker<'_> {
     }
 
     pub fn hold(&mut self, hold: Hold) {
-        let givens = self.equalities_in_scope();
+        let givens = if matches!(hold.visible, Visible::Owner) {
+            self.classes.givens.clone()
+        } else {
+            self.equalities_in_scope()
+        };
         self.cx.regions.holds.push(DeferredHold { hold, givens });
     }
 

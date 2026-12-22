@@ -5,6 +5,8 @@ module Http.Url exposing (..)
 import Http.UrlParams
 
 /// An absolute URL.
+@reviewed "http@0.4.0 sha256:2d99cf6e3754040c7ba9ae0af83de296151a3dd66c44792caf0f9c762260a443"
+@capability DeepImmutable
 type Url
 
 /// A text that is not a URL, with the parser's message.

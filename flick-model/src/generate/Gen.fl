@@ -19,6 +19,8 @@ service Counter =
   next : Unit ->{} Int
 
 // A capability of region `s`: acquired into it, released when it closes.
+@reviewed "fixture@0.0.0 sha256:0000000000000000000000000000000000000000000000000000000000000000"
+@capability Share
 type Handle (s : Region)
 
 open_scoped : String ->{Scope s} Handle s
@@ -48,6 +50,8 @@ opaque type Sealed = Sealed (Unit ->{IO} Unit)
 type error Leaked a = Leaked a
 
 // An object without a region, which `Resource.acquire_release` gives one.
+@reviewed "fixture@0.0.0 sha256:0000000000000000000000000000000000000000000000000000000000000000"
+@capability Share
 type Raw
 
 make_conn : String ->{IO} Raw

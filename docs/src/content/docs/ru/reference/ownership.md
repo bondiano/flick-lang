@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "c669f2e39c292554"
+source_hash: "80ac953cfd250d5c"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -297,9 +297,31 @@ let pack c = { inner = c }
 
 У каждого займа свой свежий регион `s`, который существует, только пока
 выполняется колбэк. Когда колбэк возвращается, владелец снова доступен и
-видит всё, что колбэк записал. Такие займы через колбэк — форма заимствования
-в языке; будущий синтаксис заимствования должен раскрываться в тот же
-ограниченный заём.
+видит всё, что колбэк записал. Многострочные и вложенные займы можно также
+записывать плоско с помощью существующего синтаксиса продолжений `use p <- e`,
+который раскрывается напрямую в тот же вызов с колбэком с идентичным
+однократным вычислением получателя, временем жизни займа и диагностиками
+(отдельный блочный синтаксис заимствования оценён и отложен после заморозки
+грамматики в `docs/architecture/borrow-syntax.md`, чтобы не расширять ядро
+грамматики, а базовый API с колбэками остаётся самостоятельным):
+
+```flick
+# type alias Counter = { id : Int; mut count : Int }
+# make_counter : Int ->{Alloc} Owned Counter
+# let make_counter id = { id = id; count = 0 }
+borrow_with_use : Unit ->{State} Int
+let borrow_with_use () =
+  let c = make_counter 10
+  let n =
+    use loc <- borrow_owned c
+    loc.count = loc.count + 1
+    loc.count
+  let id =
+    use view <- borrow_read c
+    view.id
+  ignore c
+  n + id
+```
 
 Проверка типов разделяет владельца и представление:
 
@@ -479,14 +501,52 @@ let peek h =
 
 ## Каналы, волокна и стандартная библиотека
 
-- **`Queue`:** `Queue.offer_owned : forall (e : ErrorRow) (linear a). a -> Queue e a ->{Async} Result a Unit`
+- **`Queue`:** `Queue.offer_owned : forall (e : ErrorRow) (linear a). Send a => a -> Queue e a ->{Async} Result a Unit`
   атомарно передаёт владельца в очередь (`Ok ()`) либо возвращает того же
-  владельца при отказе (`Err returned`). `Queue.take` и `Queue.close_drain`
-  детерминированно передают владение обратно. `Queue.peek` требует `Dup`, а
-  `Queue.shutdown` требует `Discard`.
-- **`Fiber`:** `Fiber.spawn_once` запускает одноразовую дочернюю задачу
-  `Once (Eff …)`, а `Fiber.join` однократно передаёт линейный результат
-  (`Fiber.interrupt` требует `Discard`).
+  владельца при отказе (`Err returned`). Для ограниченных очередей `Suspend`,
+  где вызывающий файбер может быть прерван в ожидании места,
+  `Queue.offer_owned_or_cancel : forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a). Send a => (a ->{r} Unit)^c -> a -> Queue e a ->{Async | r} Result a Unit`
+  гарантирует единственного владельца при отмене:
+  - **Отмена до принятия** (прерывание до того, как потребитель или освобождение
+    места примут элемент): рантайм атомарно снимает ожидающую запись и ровно
+    один раз непрерываемо вызывает `on_cancel message` перед пробросом
+    прерывания. Ни один потребитель не увидит значение, а исходное связывание
+    остаётся перемещённым.
+  - **Отмена после принятия** (прерывание после того, как элемент уже попал в
+    буфер очереди или напрямую передан ожидающему потребителю): `on_cancel` не
+    вызывается; единственным владельцем остаётся очередь (и потребитель через
+    `Queue.take` либо восстановление через `Queue.close_drain`).
+  - **Отказ закрытой, упавшей или отбрасывающей очереди:** возвращает
+    `Err message` без вызова `on_cancel`, отдавая исходное значение вызывающему
+    коду для восстановления.
+  `Queue.take` и `Queue.close_drain` детерминированно передают владение обратно
+  (прерванный `Queue.take` не теряет буферизованный элемент и будит следующего
+  потребителя). `Queue.peek` требует `Share a` (и `Dup`), а `Queue.shutdown`
+  требует `Discard`.
+- **`Fiber` и структурированная конкурентность:** `Fiber.spawn`,
+  `Fiber.spawn_once`, `FiberHandle.run`, `FiberSet.run`, `FiberMap.run`,
+  `parallel`, `parallel_all`, `parallel_results`, `parallel_exits`,
+  `race_success`, `race_first`, `timeout`, `timeout_option`,
+  `Effect.race_all`, `Effect.race_all_first`, `Effect.all`, `Effect.for_each`,
+  `Effect.partition`, `Effect.validate`, `Effect.filter`,
+  `Effect.filter_map_effect`, `Effect.replicate_effect` и
+  `Effect.timeout_or_else` проверяют границы владельца выполнения как для
+  захваченного окружения (`Send c` / `Share c`), так и для передаваемых
+  результатов и ошибок (`Send a`, `Send e`). Даже на однопоточных исполнителях
+  (JS и VM) захват локального псевдонима (`Ref`, `Local`, изменяемой записи вне
+  `Owned` или неквалифицированного замыкания/задачи через обёртку) отклоняется
+  (`FLICK-T120` / `FLICK-T121` / `FLICK-G001`), тогда как разделяемые снимки
+  (`SynchronizedRef`, `Deferred`, `Queue`, записи с `atomic`, неизменяемые
+  данные) и переносимые владельцы (`Owned`, `linear` через `Fiber.spawn_once`)
+  проходят. `Fiber.join` однократно передаёт не-`Dup` результат (повторный
+  `join` для `Fiber e (Owned r)` даёт `FLICK-T106`), а неограниченный
+  неизменяемый результат можно соединять многократно (`Fiber.interrupt` требует
+  `Discard`).
+  - **Отказ до принятия:** `Fiber.spawn` и `Fiber.spawn_once` на уже
+    закрывающемся владельце завершаются ошибкой до запуска дочернего файбера.
+  - **Отмена после принятия:** прерывание запущенного дочернего файбера один
+    раз выполняет его очистку `defer`/`errdefer`; исходное связывание,
+    перемещённое в `spawn_once`, остаётся недоступным.
 - **`Option`, `Result` и `List`:** сохраняющие владение комбинаторы
   `Option.map`, `Option.bind`, `Option.to_result`, `Option.to_list`,
   `Option.flatten`, `Option.match_`, `Result.map`, `Result.map_err`,
@@ -585,13 +645,18 @@ let publish = need_share
 без конструктора или через транзитивный интерфейс, вывод читает контракт,
 опубликованный вместе с её определением.
 
-**Строки ошибок.** `Send`, `Share` и `DeepImmutable` (в отличие от `Dup` и
-`Discard`, которые остаются ограниченными киндом `Type`) также принимают
+**Строки ошибок и захватов.** `Send`, `Share` и `DeepImmutable` (в отличие от
+`Dup` и `Discard`, которые остаются ограниченными киндом `Type`) принимают
 аргумент кинда `ErrorRow` (`Send e`, `Share e`, `DeepImmutable e`). Строка
 ошибок обладает классом, когда им обладает каждый тип ошибки в строке и все
 данные в её конструкторе (для пустой строки `none` выполняется тривиально);
 открытая строка проверяет свои конкретные элементы и хвост, а переменной
-строки нужно соответствующее ограничение вроде `Share e =>`.
+строки нужно соответствующее ограничение вроде `Share e =>`. `Send` и `Share`
+(но не `DeepImmutable`) также принимают аргумент кинда `CaptureRow` (`Send c`,
+`Share c`): квалификатор под таким ограничением допускает регионы областей
+(проверяемые через `Fiber.Outlives`), но запрещает локальное изменяемое
+хранилище владельца (`Ref`, `Local`, изменяемые записи и неквалифицированные
+замыкания).
 
 **Заявленные контракты.** У типа, представление которого типизация не видит,
 то есть у типа без тела или нативного типа (`@native when …`), есть только
@@ -635,10 +700,24 @@ type Table k v
 `TxPriorityQueue` — `Share`, когда их параметры — `Share`, а `Semaphore`,
 `Latch`, `TxSemaphore` и `TxReentrantLock` — `Share`: Go охраняет их хранилище
 блокировкой или транзакцией, а JS и VM выполняют файберы в одном потоке.
-`DeepImmutable` они не бывают никогда. `Deferred`, `Queue`, `TxDeferred` и
-`TxQueue` обладают `Share`, когда `Share` обладают и их параметр значения, и
-их строка ошибок (`@capability Share when Share a, Share e`), а `Cache` —
-когда `Share` обладают его ключ, значение и строка ошибок (`Cache.make` и
+`DeepImmutable` они не бывают никогда. `Deferred`, `TxDeferred` и `TxQueue`
+обладают `Share`, когда `Share` обладают и их параметр значения, и их строка
+ошибок (`@capability Share when Share a, Share e`), `Queue` — когда её элементы
+обладают `Send`, а строка ошибок — `Share`
+(`@capability Share when Send a, Share e`, поскольку каждый элемент передаётся
+не более чем одному потребителю, а `Queue.peek` отдельно требует `Share a`),
+`Fiber.Owner` и `Layer.MemoMap` обладают `Share`, `Exit` обладает `Send` при `Send a, Send e` и
+`Share` при `Share a, Share e`, `Failure` обладает `Send` при `Send e` и
+`Share` при `Share e`, `Fiber.Fiber` обладает `Send` при `Send a, Send e`
+и `Share` при `Share a, Share e`, `FiberHandle` и `FiberSet` обладают `Share`
+при `Share a, Share e` (а `FiberMap` также требует `Share k`), `Arena.Value`
+обладает `Send` при `Send a` и `Share` при `Share a`, `BufferPool` обладает
+`Share` при `Share a`, `Pool` обладает `Share` при `Share a, Share e`
+(`Pool.make` и `Pool.make_with_ttl` принимают `acquire` под `^{}`), `Request`
+обладает каждым классом своего полезного значения `p`, `Request.Entry` и
+`RequestResolver` обладают `Share` при `Share p, Share a, Share e` (построители
+`RequestResolver` принимают колбэки и задачи под `^{}`), а `Cache` — когда
+`Share` обладают его ключ, значение и строка ошибок (`Cache.make` и
 `Cache.make_with` принимают колбэки с квалификатором `^{}`, так как кэш их
 хранит).
 
@@ -649,24 +728,342 @@ type Table k v
 `Share`. `Schema`, `Url` и `Form` — `Share` при любом параметре: их
 построители принимают функции под `^{}`. `PureCodec`, `Codec` и `FieldCodec`
 — `Share`, когда их параметры — `Share`, но только под `^{}`, как и другие
-данные `@stores`. Теги `EqHash.Canonical`, `Sql.Pg` и `Sql.Sqlite` не имеют
-значений и заявляют `DeepImmutable`.
+данные `@stores`. Теги `EqHash.Canonical`, `Sql.Pg`, `Sql.Sqlite`,
+`Buffer.Managed`, а также теги расположения и направления `Memory.Placement` не
+имеют значений и заявляют `DeepImmutable`.
+
+## Атомарные поля записей
+
+Поля, объявленные с модификатором `atomic` в типе записи (например,
+`{ atomic hits : Int; label : String }`), нельзя читать или записывать через
+обычное обращение `.field`, присваивание `.field =` или составное присваивание
+(`FLICK-T003`, `FLICK-T069`). Каждый доступ выполняется через модуль `Atomic` с
+типизированной меткой поля, проверяемой ограничением
+`Record.HasAtomicField l r a`.
+
+Поддерживаемые скалярные представления:
+
+- **`AtomicScalar` (`load_field`, `store_field`, `swap_field`, `compare_and_set_field`, `compare_exchange_field`):**
+  `Bool`, `Int` (32-битное знаковое), `Int8`, `Int16`, `Int64`, `UInt8`,
+  `UInt16`, `UInt32`, `UInt64`.
+- **`AtomicInt` (`fetch_add_field`, `fetch_sub_field`):** `Int`, `Int8`,
+  `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64` с арифметикой
+  переполнения в дополнительном коде по ширине типа.
+- Записи, у которых все изменяемые поля объявлены как `atomic` и имеют типы с
+  `Share`, автоматически выводят `Share` и `Send`, поэтому их можно напрямую
+  разделять между `Fiber.spawn`.
+- На целевой платформе Go каждый `atomic`-слот выровнен по своей разрядности и
+  опирается на аппаратные примитивы `sync/atomic`; в кооперативных однопоточных
+  средах (JS и VM) каждая операция выполняется как один неделимый шаг.
+
+Все операции по умолчанию используют последовательно согласованное
+упорядочение (`SeqCst`):
+
+| Операция | Ограничения | Эффект | Результат |
+| - | - | - | - |
+| `Atomic.load_field label r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | Текущее значение `a` |
+| `Atomic.store_field label value r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | `Unit` |
+| `Atomic.swap_field label value r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | Предыдущее значение `a` |
+| `Atomic.fetch_add_field label delta r` | `HasAtomicField l r a`, `AtomicInt a` | `State` | Предыдущее значение `a` (сложение с переполнением) |
+| `Atomic.fetch_sub_field label delta r` | `HasAtomicField l r a`, `AtomicInt a` | `State` | Предыдущее значение `a` (вычитание с переполнением) |
+| `Atomic.compare_and_set_field label expected desired r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | `Bool` (`true`, если обмен выполнен) |
+| `Atomic.compare_exchange_field label expected desired r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | `Ok previous` при совпадении, `Err observed` при конфликте |
+
+Последовательность `load_field` и последующего `store_field` всегда остаётся
+двумя раздельными атомарными событиями и может потерять обновление при
+чередовании с другим файбером или потоком. Компилятор никогда не сворачивает
+пару чтение+запись в неявный `fetch_add`; используйте явную RMW-операцию, когда
+чтение и обновление должны быть неделимы.
+
+### Расширенные порядки памяти (`Atomic.Ordered`)
+
+Код, которому нужны явные порядки памяти, импортирует `Atomic.Ordered`.
+Статические теги (`Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst`)
+проверяются на этапе компиляции через классы `ValidLoadOrder`,
+`ValidStoreOrder`, `ValidRmwOrder` и `ValidCasOrders`; динамический выбор
+`MemoryOrder` проверяется до обращения к хранилищу через `validate_*` и `try_*`
+(возвращая `Err OrderError` без изменения поля).
+
+Таблица допустимости по семействам операций:
+
+| Семейство операций | Допустимые порядки | Запрещённые порядки |
+| - | - | - |
+| `load_field` | `Relaxed`, `Acquire`, `SeqCst` | `Release`, `AcqRel` (`FLICK-C001` / `InvalidLoadOrder`) |
+| `store_field` | `Relaxed`, `Release`, `SeqCst` | `Acquire`, `AcqRel` (`FLICK-C001` / `InvalidStoreOrder`) |
+| `swap_field`, `fetch_add_field`, `fetch_sub_field` | `Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst` | Нет |
+| `compare_and_set_field`, `compare_exchange_field` | 9 допустимых пар `(success, failure)` ниже | Любой `failure` с release-семантикой (`Release`, `AcqRel`) или `failure` сильнее `success` (`FLICK-C001` / `InvalidCasFailureOrder`) |
+
+Допустимые пары `(success, failure)` для CAS:
+
+- `(Relaxed, Relaxed)`
+- `(Acquire, Relaxed)`, `(Acquire, Acquire)`
+- `(Release, Relaxed)`
+- `(AcqRel, Relaxed)`, `(AcqRel, Acquire)`
+- `(SeqCst, Relaxed)`, `(SeqCst, Acquire)`, `(SeqCst, SeqCst)`
+
+Матрица понижения и усиления по бэкендам (понижение **никогда не ослабляет**
+запрошенный порядок):
+
+| Профиль бэкенда | Принимаемые законные порядки | Фактическая синхронизация | Подтверждение |
+| - | - | - | - |
+| `flick/js` (кооперативный однопоточный) | Все законные пары load/store/RMW/CAS | Усиливается до `SeqCst` (единый последовательный порядок потока) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_js_1287`) |
+| `flick/go` (`sync/atomic`) | Все законные пары load/store/RMW/CAS | Усиливается до `SeqCst` (модель памяти Go гарантирует `SeqCst` для `sync/atomic`) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_go_1287`), `runtime-go/flickrt/atomic_test.go` |
+| `flick/vm` и эталонная модель | Все законные пары load/store/RMW/CAS | Усиливается до `SeqCst` (неделимые шаги `RefGet`/`RefSet`/`RefModify`) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_vm_1287`), `flick-model/tests/atomic_ordered.rs` |
+
+### Версионированная публикация снимков (`AtomicRef`)
+
+`AtomicRef a` публикует целостные `DeepImmutable`-снимки между файберами и
+потоками (`@capability Send when DeepImmutable a`,
+`@capability Share when DeepImmutable a`). Операции `make`, `load`, `get`,
+`store`, `publish`, `swap`, `compare_and_set` и `compare_exchange` требуют
+`DeepImmutable a`, отклоняя вложенные `Ref`, записи с `mut`- или
+`atomic`-полями, изменяемые буферы, `SynchronizedRef`, неаннотированные
+непрозрачные дескрипторы и неограниченные обобщённые параметры (`FLICK-T122` /
+`FLICK-C001`).
+
+Прежний `Ref.compare_and_set` по значению остаётся отдельно в модуле `Ref` (он
+требует `Eq a` и сравнивает содержимое). В отличие от него `AtomicRef` выдаёт
+неизменяемый `Snapshot a` при каждой публикации:
+
+- **Целостность снимка:** публикация составного значения, например `(n, n)`,
+  атомарна; читатели никогда не видят разорванную пару и могут удерживать
+  старый `Snapshot a` сколь угодно долго (`Snapshot a` сам обладает
+  `DeepImmutable`, `Send` и `Share`).
+- **Идентичность публикации и защита от ABA:** `compare_and_set`,
+  `compare_exchange` и `same_publication` сравнивают идентичность публикации, а
+  не равенство значений. После `A -> B -> A` устаревший токен от первого `A`
+  не может выполнить запись, а типу данных не требуется экземпляр `Eq`.
+- **Область действия токена и политика переполнения/переиспользования:**
+  `Snapshot a` действителен только для того `AtomicRef`, который его создал;
+  токен от другого `AtomicRef` всегда даёт конфликт. На бэкендах со сборкой
+  мусора (`flick/js`, `flick/go`) каждая публикация создаёт новый неизменяемый
+  узел снимка и CAS сравнивает идентичность узла (пока вызывающий держит токен,
+  узел остаётся живым и не может совпасть ни при `A -> B -> A`, ни при
+  переполнении 64-битного счётчика `version`). В VM и эталонной модели снимок
+  хранит `(ячейка_владельца, int64_версия, значение)` и проверяет как
+  `RefSame` владельца, так и монотонную 64-битную версию.
+- **Тесты соответствия:** `flick/tests/atomic_ref.rs` (JS, Go, VM: целостность
+  пар и `A -> B -> A`), `runtime-go/flickrt/atomic_ref_test.go` (`go test -race`)
+  и `flick-model/tests/atomic_ref.rs` (модель + VM с подсчётом ссылок).
+
+#### Однократные (`try_modify`) и повторяющиеся (`modify_retry`) обновления
+
+`AtomicRef` разделяет однократные и повторяющиеся обновления, чтобы при
+конкуренции никогда не повторялись побочные эффекты и не переиспользовались
+перемещённые захваты:
+
+- **`AtomicRef.try_modify` / `try_update` (одна попытка):** принимает чистый
+  одноразовый колбэк `Once (a -> (b, a))^c`, вычисляет его не более одного раза
+  и выполняет единственный версионированный CAS. При успехе возвращает
+  `Committed result snapshot`; при конфликте отбрасывает неопубликованного
+  кандидата и возвращает `Conflict observed` без повтора. Допускает перемещение
+  `affine`- или `Owned`-захватов в единственную попытку; эффекты времени
+  выполнения внутри чистой стрелки отклоняются (`FLICK-E001` / `FLICK-E002`).
+- **`AtomicRef.modify_retry` / `update_retry` (с повтором):** требует чистый
+  многоразовый колбэк `(a -> (b, a))^{}`. При конфликте CAS загружает новый
+  снимок и пересчитывает кандидата; наружу выходит только результат успешной
+  попытки. Эффекты времени выполнения (`State`, `IO`, `Async`, `mut s`),
+  внешние изменяемые захваты (`Ref`, `Local`) и одноразовые `Once`-захваты
+  (`affine`, `linear`, `Owned`) отклоняются статически (`FLICK-E001`,
+  `FLICK-E002`, `FLICK-G001`, `FLICK-T108`).
+- **Дефект до CAS:** если колбэк завершается дефектом до выполнения CAS,
+  текущая публикация и версия `AtomicRef` остаются неизменными.
+- **Детерминированные перехватчики конфликтов:** `try_modify_before_cas` и
+  `modify_retry_before_cas` позволяют тестам и расписаниям вводить конкуренцию
+  или считать попытки непосредственно перед CAS, сохраняя сам колбэк чистым
+  (`flick/tests/atomic_ref_modify.rs`, `flick-model/tests/atomic_ref_modify.rs`).
+
+#### Защита читателей и освобождение устаревших снимков по бэкендам
+
+Читатель, приостановившийся сразу после `AtomicRef.load`, обязан по-прежнему
+читать исходный `Snapshot a` после произвольного числа замен и оборота памяти,
+а устаревшие снимки освобождаются только после снятия всех защит (включая
+завершение или отмену читателя):
+
+| Профиль бэкенда | Заявляемые возможности | Стратегия защиты и освобождения | Проверенные допущения и подтверждение |
+| - | - | - | - |
+| `flick/js` | `storage.publication`, `storage.publication.gc` | Корневые ссылки GC на неизменяемые узлы `AtomicRefSnapshot` через кооперативные приостановки и отмену | GC V8/JS удерживает каждый живой `Snapshot` до освобождения или отмены; `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_js_1290`) |
+| `flick/go` | `storage.publication`, `storage.publication.gc` | Конкурентные корни GC поверх неблокирующих чтений `atomic.Pointer[AtomicRefSnapshot]` | Трёхцветный GC Go удерживает указатели на стеке/в куче при вытеснении горутин и не переиспользует адрес живого снимка; `runtime-go/flickrt/atomic_ref_test.go` (`TestAtomicRefPausedReaderChurnAndGC` под `go test -race`), `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_go_1290`) |
+| `flick/vm` | `storage.publication`, `storage.publication.rc` | Защищённый захват с подсчётом ссылок Perceus (`RefGet` увеличивает счётчик в шаге ячейки) + проверенный протокол эпох покоя (`vm/kernel/src/reclaim.rs`) | Активные читатели удерживают снимок (`RC >= 1` / охранник эпохи); отмена и выход детерминированно снимают защиту, покой освобождает все устаревшие слоты без утечек (`Heap::finish()`), переиспользование слота повышает версию; `vm/kernel/tests/reclaim.rs`, `flick-model/tests/atomic_reclaim.rs`, `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_vm_1290`) |
+| `flick/wasm` | *(без `storage.publication`)* | Не поддерживается — нет проверенной стратегии освобождения для конкурентной публикации | Отклоняет `storage.publication` на этапе `check_target` до запуска; `flick/tests/atomic_reclaim.rs` (`enabled_and_unsupported_profiles_report_publication_reclamation_truthfully_1290`) |
+
+### Гарантии прогресса по операциям и профилям (`Atomic.Progress`)
+
+Семантическая атомарность и аппаратный прогресс без блокировок (lock-free)
+отражаются раздельно через `Atomic.Progress`, возможности `describe()` бэкендов
+и машиночитаемый отчёт `flick_backend_support::atomic_progress::profile_report_json`.
+Запрос `RequireLockFreeStrict` отклоняется на предпроверке до запуска на любом
+неподходящем профиле или операции; `RequireLockFreeOrFallback` явно показывает
+допущенный запасной режим вызывающему коду и инструментам. Произвольные
+повторяемые колбэки `modify_retry` и операции публикации с выделением памяти
+никогда не наследуют безусловную гарантию lock-free.
+
+| Профиль | Возможности прогресса в `describe()` | Скалярные `load`/`store`/`swap`/`fetch_add`/`CAS` | `AtomicRef.load` | `AtomicRef.store`/`swap`/`CAS` | `AtomicRef.try_modify` / `modify_retry` | Допущения и подтверждение |
+| - | - | - | - | - | - | - |
+| `flick/go` | `atomic.progress.scalar-lock-free`, `atomic.progress.snapshot-conditional` | **Lock-free** (`Bool`: 1Б; `Int8`/`Int16`/`Int`/`UInt8`/`UInt16`/`UInt32`: выравн. 4Б; `Int64`/`UInt64`: 8Б; `SeqCst`) | **Lock-free** (8Б `atomic.Pointer.Load`, без выделений) | **Условно** (аппаратный lock-free указатель; выделение узла и safepoints GC Go могут блокировать) | **Условно** (колбэк вызывающего, выделения, GC и повторы при конкуренции) | `runtime-go/flickrt/atomic.go`, `atomic_ref.go`, `flick-backend-support/tests/atomic_progress.rs` |
+| `flick/js` | `atomic.progress.cooperative` | **Кооперативная атомарность** (`SeqCst`, однопоточный цикл событий — не вытесняющий lock-free) | **Кооперативная атомарность** | **Кооперативная атомарность** | **Кооперативная атомарность** | `runtime/src/core/atomic.ts`, `atomic_ref.ts`, `flick/tests/atomic_progress.rs` |
+| `flick/vm` | `atomic.progress.cooperative` | **Кооперативная атомарность** (`SeqCst`, неделимый шаг `RefGet`/`RefSet`/`RefModify`) | **Кооперативная атомарность** | **Кооперативная атомарность** | **Кооперативная атомарность** | `flick-core/src/opt/perceus/source/std_atomic.rs`, `vm/kernel/src/reclaim.rs` |
+| `flick/wasm` | *(нет)* | **Не поддерживается** | **Не поддерживается** | **Не поддерживается** | **Не поддерживается** | `backends/wasm/src/component.rs`, `flick/tests/atomic_progress.rs` |
+
+### Последовательный эталонный оракул и воспроизведение трасс (`flick-model::atomic_oracle`)
+
+Реальные истории атомарных операций проверяются версионированным
+последовательным эталонным оракулом (`ORACLE_VERSION = "0.1.0"` в
+`flick-model/src/atomic_oracle.rs`) с учётом предшествования в реальном
+времени, версионированных токенов снимков, корректности освобождения памяти и
+литмус-правил порядков памяти. Категории свидетельств (`model_checking`,
+`controlled_schedule`, `litmus`, `stress`) атрибутируются раздельно.
+
+- **Версионированные эталонные и контрольные фикстуры (`tests/atomic_oracle/`):**
+  - `golden_valid_concurrent.json` — корректный конкурентный `fetch_add`, принудительный `A -> B -> A` CAS и чтение удержанного снимка.
+  - `control_lost_rmw.json`, `control_torn_snapshot.json`, `control_stale_token.json`, `control_premature_reclaim.json` — намеренно сломанные контрольные истории, которые оракул обязан отклонять и минимизировать.
+- **Детерминированные сценарии и воспроизведение по seed/трассе:** `ForcedAba`, `PausedReaderChurn`, `CallbackRetryConflict` и `TwoWriterFetchAdd` записывают решения планировщика и побитово воспроизводят историю.
+- **Команды воспроизведения:**
+  - Оракул, контрольные отказы, воспроизведение по seed и литмус-матрица: `cargo test -p flick-model --test atomic_oracle`
+  - Сбор и проверка живых трасс `flick/js`, `flick/go` и `flick/vm`: `cargo test -p flick --profile e2e --test atomic_oracle_replay -- --include-ignored`
+
+## Непересекающиеся владеемые массивы (`OwnedArray`)
+
+`OwnedArray a` (`affine type OwnedArray a`, `@capability Send when Send a`)
+представляет исключительное владение непрерывным полуоткрытым диапазоном
+`[start, end)` изменяемого буфера:
+
+- **Потребляющее разбиение и переиспользование буфера без копирования:**
+  `OwnedArray.split_at mid arr` потребляет `arr` и возвращает непересекающиеся
+  диапазоны `[start, start + mid)` и `[start + mid, end)` поверх того же
+  исходного буфера (`same_backing == true`, без копирования элементов).
+  Разбиение по `0` или `length` даёт допустимый пустой диапазон, не принимающий
+  записей и корректно соединяемый обратно; вложенные разбиения поддерживаются
+  на любой глубине. Повторное использование родителя после `split_at` или уже
+  потреблённой части в `join` отклоняется статически (`FLICK-T106`).
+- **Проверка происхождения при соединении и сохранение владения при ошибках:**
+  `OwnedArray.join left right` потребляет оба дескриптора и проверяет
+  идентичность буфера (`same_backing`) и точную смежность
+  (`left.end == right.start`) перед восстановлением `[left.start, right.end)`.
+  Чужие буферы (`UnrelatedBacking`), перекрытия (`Overlapping`), обратный
+  порядок (`Reordered`) и разрывы (`NonAdjacent`) отклоняются без создания
+  второго владельца и возвращают оба исходных дескриптора в `Err`. Выход за
+  границы в `split_at`, `get`, `set` и `swap` также сохраняет исходного
+  владельца.
+- **Синхронное заимствование в регионе:** `OwnedArray.borrow` одалживает
+  `Slice s a`, привязанный к региону `s` ранга 2, статически запрещая удержание
+  или утечку среза за пределы колбэка.
+- **Граница глубокой непересекаемости:** непересекаемость индексов сама по себе
+  не исключает псевдонимов на общий изменяемый объект внутри элементов.
+  Поэтому `OwnedArray.make`, `initialize` и `from_list` требуют
+  `DeepImmutable a` (скаляры и неизменяемые данные — отклоняя `Ref`, `Local`,
+  обычные изменяемые записи вне `Owned`, `SynchronizedRef`, `AtomicRef` и
+  `Buffer.Local.Mutable` ошибкой `FLICK-T122`), а `from_owned_list` и
+  `initialize_owned` принимают исключительно владеемые элементы `Owned r`
+  (`!Dup`, проверенные `FLICK-T117` на отсутствие разделяемого изменяемого
+  состояния).
+- **Структурированные параллельные чанки (`parallel_chunks`, `try_parallel_chunks`):**
+  разбивают `OwnedArray` на детерминированные полуоткрытые диапазоны
+  `OwnedArray.chunk_ranges len chunk_size` (независимые от числа воркеров),
+  одалживают каждому воркеру проверенный непересекающийся `Slice s a` и
+  дожидаются завершения всех воркеров до возврата собранного обратно
+  `OwnedArray` (с переиспользованием буфера) и результатов в порядке индексов
+  чанков.
+  - **Расписания и параллельные профили:** `Sequential` и `Workers 1` выполняются
+    детерминированно в вызывающем файбере; `Workers n` (`n > 1`) запускает
+    реальные конкурентные горутины на `flick/go` (проверено без гонок через
+    `go run -race` для `Workers 1/2/4/8` в `flick/tests/owned_array_parallel.rs`)
+    и ограниченные структурированные файберы на `flick/js` и `flick/vm`.
+  - **Запрет захватов, эффектов и утечки срезов:** `^{}` отклоняет захват
+    внешних изменяемых псевдонимов (`Ref`, `Local`, изменяемые записи ->
+    `FLICK-G001`) и недублируемых `Owned` (`FLICK-T108`); `forall (s : Region).`
+    ранга 2 отклоняет удержание или возврат `Slice s a` (`FLICK-T007` /
+    `FLICK-G002`); `->{State}` в `parallel_chunks` отклоняет
+    `IO`/`Async`/`Console` (`FLICK-E002`); запись вне границ чанка возвращает
+    `Err IndexOutOfBounds`, не затрагивая соседние диапазоны.
+  - **Отмена, дефекты и восстановление после дренажа:** при ошибке, дефекте или
+    прерывании одного воркера во время паузы другого все соседние воркеры
+    прерываются и дожидаются полного завершения (`live_writers_after_drain == 0`);
+    `try_parallel_chunks` возвращает восстановленный `OwnedArray` в
+    `Err (ChunkFailed/Interrupted { partial_writes = true; live_writers_after_drain = 0 }, arr)`
+    только после окончания всех заимствований.
+
+## Детерминированные параллельные коллекции (`Parallel`)
+
+Модуль `Parallel` реализует детерминированные параллельные операции над
+коллекциями поверх непересекающихся разделов `OwnedArray` с конфигурациями
+`Parallel.sequential chunk_size`, `Parallel.workers n chunk_size` и
+`Parallel.default_config`:
+
+- **`Parallel.tabulate`, `Parallel.map`, `Parallel.filter`:** требуют элементы
+  с `DeepImmutable` и чистые колбэки `^{}`. Колбэки могут захватывать
+  неизменяемые таблицы поиска (`List`, `HashMap`), тогда как эффекты времени
+  выполнения (`IO`, `State`, `Async`) и изменяемые или недублируемые захваты
+  (`Ref`, `Local`, изменяемые записи, `Owned`) отклоняются статически
+  (`FLICK-E001`, `FLICK-G001`, `FLICK-T108`, `FLICK-T122`). Порядок результата
+  всегда совпадает с последовательными оракулами (`Parallel.tabulate_reference`,
+  `Parallel.map_reference`, `Parallel.filter_reference`) независимо от числа
+  воркеров и порядка их завершения.
+- **`Parallel.reduce`, `Parallel.scan_inclusive`, `Parallel.scan_exclusive`:**
+  используют фиксированное логическое дерево группировки, определяемое только
+  размером чанка `config.chunk_size` и независимое от числа воркеров
+  (`Sequential`, `Workers 1/2/3/4/8`):
+  - `Parallel.reduce` возвращает `zero` на `[]`; на непустом входе сворачивает
+    каждый логический лист из `chunk_size` элементов слева направо и объединяет
+    результаты листов поуровнево в фиксированном попарном бинарном дереве
+    (`(L_0 ⊕ L_1), (L_2 ⊕ L_3), ...`), побитово совпадая с
+    `Parallel.reduce_reference` даже на неассоциативном сложении IEEE-754
+    (например, `[1e16, -1e16, 1.0]` при `chunk_size = 2` даёт `1.0`, а
+    `[0.0, 1e16, -1e16, 1.0]` даёт `0.0` при `chunk_size = 2` и `1.0` при
+    `chunk_size = 4`).
+  - `Parallel.scan_inclusive` вычисляет локальные инклюзивные префиксы по
+    логическим блокам параллельно, прогоняет суммы блоков слева направо в
+    фиксированные переносы и параллельно сдвигает блоки `k >= 1` (`[]` -> `[]`),
+    совпадая с `Parallel.scan_inclusive_reference`.
+  - `Parallel.scan_exclusive` возвращает `([], zero)` на `[]` и
+    `(префиксы_длины_n_начинающиеся_с_zero, total)` на непустых входах, совпадая
+    с `Parallel.scan_exclusive_reference`.
+- **`Parallel.sort`, `Parallel.sort_by`:** строго **стабильная**
+  детерминированная параллельная сортировка поверх приватного непересекающегося
+  временного буфера `OwnedArray` (никогда не выдаваемого наружу):
+  - **Гарантия порядка равных ключей:** когда `cmp left right != GT` (`LT` или
+    `EQ`), `left` всегда идёт раньше `right`, поэтому равные ключи сохраняют
+    исходный порядок индексов идентично для `Sequential`, `Workers 1/2/4/8`,
+    `List.sort_by` и `Parallel.sort_by_reference`.
+  - **Чистота компаратора и fallback:** компаратор имеет тип
+    `(a -> a -> Ordering)^{}`, разрешая захват неизменяемых таблиц приоритетов
+    и отклоняя `IO`/`State`/`Async` и изменяемые либо `Owned`-захваты
+    (`FLICK-E001`, `FLICK-G001`, `FLICK-T108`, `FLICK-T122`). Однопоточный
+    режим (`Sequential` / `Workers 1`) и короткие входы используют ту же
+    стабильную схему слияния с идентичным результатом; многопоточное выполнение
+    на `flick/go` проверено без гонок через `go run -race` для `Workers 1/2/4/8`
+    в `flick/tests/parallel_sort.rs`.
 
 ## Контракты владения для FFI
 
-Каждое объявление `foreign`, затрагивающее недублируемый тип (`linear`,
-`affine`, `Owned` или `Once`), обязано явно описать владение:
+Каждое объявление `foreign`, затрагивающее заимствованное хранилище (`Local`),
+записи хранилища или недублируемый тип (`linear`, `affine`, `Owned` или `Once`),
+обязано явно описать владение и удержание:
 
+- Обычные записи пересекают недоверенные внешние привязки как глубокие копии;
+  необёрнутые записи с `mut`- или `atomic`-полями не допускаются на внешней
+  границе FFI (`FLICK-F002`).
+- Заимствованные параметры `Local s r` требуют `retention call` и (для внешних
+  источников) `reviewed "<fingerprint>"`; `retention owner`, `owned <index>`,
+  приостанавливающиеся `Async`-вызовы и возврат `Local` отклоняются
+  (`FLICK-F002`). По живой ссылке `Local s r` передаётся только при объявлении
+  `mut s`; заимствования только для чтения без `mut s` копируются на границе.
 - Каждый недублируемый параметр должен иметь `owned <index>` (вызываемый код
-  потребляет его) либо `retention call` (временное заимствование на время
-  вызова) (`FLICK-F002`).
+  потребляет его) либо `retention call` (только синхронное заимствование;
+  `Async` запрещён для заимствованного `Owned`) (`FLICK-F002`).
 - `retention owner` для недублируемого параметра требует `owned <index>`
   (`FLICK-F002`).
-- Константа `foreign pure` не может иметь недублируемый тип, а `foreign pure`-функция
-  не может создавать изменяемое хранилище `Owned` (`FLICK-F001`); используйте
-  `foreign effect` (`->{}`).
-- Внешние (не `"flick:*"`) объявления с недублируемыми типами требуют аннотацию
-  аудита `reviewed "<fingerprint>"` (`FLICK-F002`).
+- Прямые внешние привязки без `effect` отклоняют приостанавливающиеся
+  `Async`-колбэки (используйте `Js.promise_callback` или `foreign effect`) и
+  `retention owner` для колбэков с `mut s` (`FLICK-F002`).
+- Константа `foreign pure` не может иметь недублируемый тип, а
+  `foreign pure`-функция не может создавать изменяемое хранилище `Owned`
+  (`FLICK-F001`); используйте `foreign effect` (`->{}`).
+- Внешние (не `"flick:*"`) объявления с заимствованным или недублируемым
+  хранилищем требуют аннотацию аудита `reviewed "<fingerprint>"` (`FLICK-F002`).
+  Неаннотированные непрозрачные внешние дескрипторы никогда не получают
+  выведенные возможности `DeepImmutable`, `Share` или `Send` (`FLICK-T122`,
+  `FLICK-T121`, `FLICK-T120`).
 
 ## Руководство по миграции обобщённого кода
 

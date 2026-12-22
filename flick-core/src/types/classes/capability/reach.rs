@@ -81,12 +81,19 @@ impl Checker<'_> {
         )
     }
 
-    /// Whether `ty` is `Send` when only the variables in `counted` stand for
-    /// what they hold where they occur.
-    pub(in crate::types) fn sends_counting(&self, ty: &Type, counted: Vec<Type>) -> bool {
+    /// Whether `ty` is `Send` under `givens` when only the variables in
+    /// `counted` stand for what they hold where they occur.
+    pub(in crate::types) fn sends_counting(
+        &self,
+        ty: &Type,
+        counted: Vec<Type>,
+        givens: &[Type],
+    ) -> bool {
         let mut walk = Walk::reach(ty, false);
         walk.reach = Some(counted);
-        matches!(self.capability(ty, &[], &mut walk, 0), Verdict::Holds)
+        let closed = (!givens.is_empty()).then(|| self.closure_cached(givens));
+        let slice = closed.as_deref().map_or(&[][..], |c| c.atomic.as_slice());
+        !matches!(self.capability(ty, slice, &mut walk, 0), Verdict::Fails(_))
     }
 
     /// The weakest capability every argument of `module.name` must have for

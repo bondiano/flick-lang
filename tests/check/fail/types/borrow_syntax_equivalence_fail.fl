@@ -1,0 +1,114 @@
+// Comparative fail cases for `#1284`: return escape, closure capture escape,
+// conflicting owner reuse, and suspension/effect rejection match identically
+// between explicit callbacks and `use` continuation sugar.
+module BorrowSyntaxEquivalenceFail exposing (..)
+
+type alias Counter = { id : Int; mut count : Int }
+
+make_counter : Int ->{Alloc} Owned Counter
+let make_counter n = { id = n; count = 0 }
+
+sleep_tick : Unit ->{Async} Int
+foreign sleep_tick from "./tick.mjs" "sleepTick"
+  arity 0
+
+// 1. Returning the view (`FLICK-T118`): explicit callback vs `use` sugar.
+return_view_callback : Unit ->{State} Int
+let return_view_callback () =
+  let c = make_counter 1
+  let held =
+    borrow_owned c (fun loc ->
+      loc.count = 1
+      { view = loc }
+    )
+  ignore held
+  ignore c
+  0
+
+return_view_use_sugar : Unit ->{State} Int
+let return_view_use_sugar () =
+  let c = make_counter 1
+  let held =
+    use loc <- borrow_owned c
+    loc.count = 1
+    { view = loc }
+  ignore held
+  ignore c
+  0
+
+// 2. Capturing the view in a returned closure (`FLICK-T118`): explicit callback vs `use` sugar.
+capture_view_callback : Unit ->{State} Int
+let capture_view_callback () =
+  let c = make_counter 1
+  let read =
+    borrow_owned c (fun loc ->
+      loc.count = 2
+      fun () -> loc.count
+    )
+  ignore c
+  read ()
+
+capture_view_use_sugar : Unit ->{State} Int
+let capture_view_use_sugar () =
+  let c = make_counter 1
+  let read =
+    use loc <- borrow_owned c
+    loc.count = 2
+    fun () -> loc.count
+  ignore c
+  read ()
+
+// 3. Conflicting use of the borrowed owner (`FLICK-T119`): explicit callback vs `use` sugar.
+conflict_owner_callback : Unit ->{State} Int
+let conflict_owner_callback () =
+  let c = make_counter 1
+  let n =
+    borrow_owned c (fun loc ->
+      loc.count = 3
+      borrow_read c .id
+    )
+  ignore c
+  n
+
+conflict_owner_use_sugar : Unit ->{State} Int
+let conflict_owner_use_sugar () =
+  let c = make_counter 1
+  let n =
+    use loc <- borrow_owned c
+    loc.count = 3
+    borrow_read c .id
+  ignore c
+  n
+
+// 4. Suspending (`Async`) inside a scoped borrow (`FLICK-E002`): explicit callback vs `use` sugar.
+suspend_callback : Unit ->{State, Async} Int
+let suspend_callback () =
+  let c = make_counter 1
+  let n =
+    borrow_owned c (fun loc ->
+      let v = sleep_tick ()
+      loc.count = v
+      loc.count
+    )
+  ignore c
+  n
+
+suspend_use_sugar : Unit ->{State, Async} Int
+let suspend_use_sugar () =
+  let c = make_counter 1
+  let n =
+    use loc <- borrow_owned c
+    let v = sleep_tick ()
+    loc.count = v
+    loc.count
+  ignore c
+  n
+
+//~ FLICK-T118 @22:7-22:21 cannot outlive the callback it is lent to
+//~ FLICK-T118 @34:5-34:19 cannot outlive the callback it is lent to
+//~ FLICK-T118 @46:7-46:26 cannot outlive the callback it is lent to
+//~ FLICK-T118 @57:5-57:24 cannot outlive the callback it is lent to
+//~ FLICK-T119 @68:19-68:20 is lent to a callback
+//~ FLICK-T119 @79:17-79:18 is lent to a callback
+//~ FLICK-E002 @89:15-89:28 does not allow service `Async`
+//~ FLICK-E002 @101:13-101:26 does not allow service `Async`

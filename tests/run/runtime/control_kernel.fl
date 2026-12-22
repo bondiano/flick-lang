@@ -12,7 +12,7 @@ import Duration
 import Effect
 import Cause
 import Clock
-import Ref
+import SynchronizedRef
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
@@ -36,15 +36,15 @@ let ended ex =
   | None -> "succeeded"
 
 /// Appends `name` to `log`.
-note : Ref (List String) -> String ->{State} Unit
-let note log name = Ref.modify log ((), _ ++ [name])
+note : SynchronizedRef.SynchronizedRef (List String) -> String ->{State, Async} Unit
+let note log name = SynchronizedRef.update (++ [name]) log
 
 main : Unit ->{State, Host.Console, Host.Clock, Async} Unit
 let main () =
   Effect.sleep Duration.zero
   Effect.yield_now ()
   say "a zero delay and a yield return"
-  let log : Ref (List String) = Ref.make []
+  let log : SynchronizedRef.SynchronizedRef (List String) = SynchronizedRef.make []
   scope owner {
     let slow =
       Fiber.spawn
@@ -64,7 +64,7 @@ let main () =
         })
     ignore (Fiber.await_all [slow, fast])
   }
-  say ("timers fire by delay: " ++ String.join ", " (Ref.get log))
+  say ("timers fire by delay: " ++ String.join ", " (SynchronizedRef.get log))
   let waits = scope owner {
     let waiting = Fiber.spawn owner quiet (task { (Effect.never () : Unit) })
     Effect.yield_now ()

@@ -37,6 +37,9 @@ impl Ide<'_> {
         if let Some(flow) = let_else_highlights(&m.tree, offset) {
             return flow;
         }
+        if let Some(sites) = self.debug_highlights(file, offset) {
+            return sites;
+        }
         if let Some(uses) = self.placeholder_uses(file, offset) {
             let read = |(start, end)| Highlight {
                 start,

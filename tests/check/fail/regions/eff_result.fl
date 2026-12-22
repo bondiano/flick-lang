@@ -5,7 +5,7 @@ module App.EffResult exposing (..)
 
 import Ref
 
-type Handle (s : Region)
+opaque type Handle (s : Region) = Handle Int
 
 service Files =
   open : forall s. String ->{Scope s} Handle s
@@ -21,7 +21,7 @@ spawned : Unit ->{Files} Unit
 let spawned () = scope outer {
   scope inner {
     let h = Files.open "inner"
-    let t : Eff {Files} none (Handle inner) = task {
+    let t : (Eff {Files} none (Handle inner))^{} = task {
       Files.touch h
       h
     }
@@ -34,7 +34,7 @@ let stored () =
   let cell = Ref.make (task { () })
   scope inner {
     let h = Files.open "inner"
-    let t : Eff {Files} none (Handle inner) = task {
+    let t : (Eff {Files} none (Handle inner))^{} = task {
       Files.touch h
       h
     }
@@ -45,7 +45,7 @@ in_row : Unit ->{Files} Unit
 let in_row () = scope outer {
   scope inner {
     let h = Files.open "inner"
-    let t : Eff {Files, Scope inner} none Unit = task { Files.touch h }
+    let t : (Eff {Files, Scope inner} none Unit)^{} = task { Files.touch h }
     ignore (Fiber.spawn outer report t)
   }
 }

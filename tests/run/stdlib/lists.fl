@@ -6,6 +6,7 @@ module App.Main exposing (main)
 import Host
 import Platform
 import Ref
+import SynchronizedRef
 
 sleep : Float ->{Async} Unit
 foreign sleep from "../runtime/timers.mjs" "sleep"
@@ -16,12 +17,16 @@ let logged log n =
   n * 10
 
 /// Tracks how many tasks run at once, and the most at any time.
-track : Ref Float -> Ref Float -> Float -> Eff {State, Async} none Float
+track :
+  SynchronizedRef.SynchronizedRef Float ->
+  SynchronizedRef.SynchronizedRef Float ->
+  Float ->
+  (Eff {State, Async} none Float)^{}
 let track active peak n = task {
-  let now = Ref.modify active (_1 + 1, _1 + 1)
-  Ref.modify peak ((), if now > _1 then now else _1)
+  let now = SynchronizedRef.update_and_get (+ 1) active
+  SynchronizedRef.update (if now > _1 then now else _1) peak
   sleep 5
-  Ref.modify active ((), _ - 1)
+  SynchronizedRef.update (_ - 1) active
   n
 }
 
@@ -34,11 +39,12 @@ let main () =
   let started = Ref.make 0
   let requests = List.map (fun n -> task { Ref.modify started ((), _ + 1) }) [1, 2, 3]
   Platform.stdout_line ("built, started " ++ show (Ref.get started))
-  let active = Ref.make 0
-  let peak = Ref.make 0
+  let active = SynchronizedRef.make 0
+  let peak = SynchronizedRef.make 0
   let results =
     parallel_all 8 (List.map (track active peak) (List.map Int.to_float (List.range 0 20)))
-  Platform.stdout_line ("sum " ++ show (List.sum results) ++ ", at most " ++ show (Ref.get peak))
+  Platform.stdout_line
+    ("sum " ++ show (List.sum results) ++ ", at most " ++ show (SynchronizedRef.get peak))
   Platform.stdout_line (show (List.sort [3, Float.nan, 1, -Float.infinity, 2, Float.infinity, 0]))
   let pairs = [(2, "a"), (1, "b"), (2, "c"), (1, "d")]
   let by_first = List.sort_by (fun (a, _) (b, _) -> compare a b) pairs

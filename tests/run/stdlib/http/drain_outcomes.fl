@@ -88,22 +88,41 @@ let outcome name ending =
 interrupted : Unit ->{IO, Host.Console, Async} Unit
 let interrupted () =
   say "== interruption"
-  let request = Ref.make None
+  let url : Deferred.Deferred {} String = Deferred.make ()
   let closing : Deferred.Deferred {} Unit = Deferred.make ()
-  scope owner {
+  let req = scope owner {
     let server =
       Fiber.spawn
         owner
         (fun _ -> ())
         (task {
-          try serving request closing (task { Effect.sleep (ms 100000) }) with
-          | Oops -> ()
+          try
+            scope s {
+              let options = {
+                host = "127.0.0.1"
+                port = 0
+                openapi = None
+                swagger = None
+                scalar = None
+              }
+              let started : Deferred.Deferred {} Unit = Deferred.make ()
+              let srv = HttpApi.listen options api { work = { slow = handle started } }
+              ignore (Deferred.succeed ("http://127.0.0.1:" ++ show (HttpApi.port srv) ++ "/slow") url)
+              Deferred.await_ started
+              say "closing the server"
+              ignore (Deferred.succeed () closing)
+              Effect.sleep (ms 100000)
+            }
+          with
           | HttpApi.ServeError _ -> ()
         })
+    let pending = start (Deferred.await_ url)
     Deferred.await_ closing
     Fiber.interrupt server
+    pending
   }
-  answered request
+  say "closed"
+  say ("response " ++ wait req)
 
 main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =

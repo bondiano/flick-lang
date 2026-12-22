@@ -31,6 +31,7 @@ fn validate_variance_nodes(mut pending: Vec<VarianceNode<'_>>) -> Result<(), Str
         match node {
             VarianceNode::Definition(module, name, definition) => {
                 validate_variance(module, name, definition)?;
+                super::capabilities::validate_capabilities(module, name, definition)?;
                 match &definition.form {
                     Form::ModuleContract { requirements } => pending.extend(
                         requirements

@@ -101,7 +101,7 @@ let main () =
     try Tx.atomically (task { show (TxQueue.take c) }) with
     | Closed why -> "take fails: " ++ why
   Platform.stdout_line ("fail_cause: " ++ show caused ++ ", " ++ via_cause)
-  let i = TxQueue.unbounded ()
+  let i : TxQueue.TxQueue Float {Closed} = TxQueue.unbounded ()
   let closing =
     Tx.atomically
       (task {
