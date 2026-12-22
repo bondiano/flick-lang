@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "f238914e87015b41"
+source_hash: "00b35134126cb770"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -774,6 +774,41 @@ type Table k v
 чередовании с другим файбером или потоком. Компилятор никогда не сворачивает
 пару чтение+запись в неявный `fetch_add`; используйте явную RMW-операцию, когда
 чтение и обновление должны быть неделимы.
+
+### Расширенные порядки памяти (`Atomic.Ordered`)
+
+Код, которому нужны явные порядки памяти, импортирует `Atomic.Ordered`.
+Статические теги (`Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst`)
+проверяются на этапе компиляции через классы `ValidLoadOrder`,
+`ValidStoreOrder`, `ValidRmwOrder` и `ValidCasOrders`; динамический выбор
+`MemoryOrder` проверяется до обращения к хранилищу через `validate_*` и `try_*`
+(возвращая `Err OrderError` без изменения поля).
+
+Таблица допустимости по семействам операций:
+
+| Семейство операций | Допустимые порядки | Запрещённые порядки |
+| - | - | - |
+| `load_field` | `Relaxed`, `Acquire`, `SeqCst` | `Release`, `AcqRel` (`FLICK-C001` / `InvalidLoadOrder`) |
+| `store_field` | `Relaxed`, `Release`, `SeqCst` | `Acquire`, `AcqRel` (`FLICK-C001` / `InvalidStoreOrder`) |
+| `swap_field`, `fetch_add_field`, `fetch_sub_field` | `Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst` | Нет |
+| `compare_and_set_field`, `compare_exchange_field` | 9 допустимых пар `(success, failure)` ниже | Любой `failure` с release-семантикой (`Release`, `AcqRel`) или `failure` сильнее `success` (`FLICK-C001` / `InvalidCasFailureOrder`) |
+
+Допустимые пары `(success, failure)` для CAS:
+
+- `(Relaxed, Relaxed)`
+- `(Acquire, Relaxed)`, `(Acquire, Acquire)`
+- `(Release, Relaxed)`
+- `(AcqRel, Relaxed)`, `(AcqRel, Acquire)`
+- `(SeqCst, Relaxed)`, `(SeqCst, Acquire)`, `(SeqCst, SeqCst)`
+
+Матрица понижения и усиления по бэкендам (понижение **никогда не ослабляет**
+запрошенный порядок):
+
+| Профиль бэкенда | Принимаемые законные порядки | Фактическая синхронизация | Подтверждение |
+| - | - | - | - |
+| `flick/js` (кооперативный однопоточный) | Все законные пары load/store/RMW/CAS | Усиливается до `SeqCst` (единый последовательный порядок потока) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_js_1287`) |
+| `flick/go` (`sync/atomic`) | Все законные пары load/store/RMW/CAS | Усиливается до `SeqCst` (модель памяти Go гарантирует `SeqCst` для `sync/atomic`) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_go_1287`), `runtime-go/flickrt/atomic_test.go` |
+| `flick/vm` и эталонная модель | Все законные пары load/store/RMW/CAS | Усиливается до `SeqCst` (неделимые шаги `RefGet`/`RefSet`/`RefModify`) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_vm_1287`), `flick-model/tests/atomic_ordered.rs` |
 
 ## Контракты владения для FFI
 

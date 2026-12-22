@@ -746,6 +746,41 @@ and can lose an update when interleaved with another fiber or thread. The
 compiler never lowers a load-plus-store pair into an implicit `fetch_add`; use
 an explicit RMW operation whenever read and update must be indivisible.
 
+### Advanced memory orders (`Atomic.Ordered`)
+
+Callers that need explicit memory orders import `Atomic.Ordered`. Static order
+tags (`Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst`) are checked at
+compile time by `ValidLoadOrder`, `ValidStoreOrder`, `ValidRmwOrder`, and
+`ValidCasOrders`; dynamic `MemoryOrder` selections validate before touching
+storage via `validate_*` and `try_*` (returning `Err OrderError` without
+modifying the field).
+
+Operation-specific legality matrix:
+
+| Operation family | Legal orders | Forbidden orders |
+| - | - | - |
+| `load_field` | `Relaxed`, `Acquire`, `SeqCst` | `Release`, `AcqRel` (`FLICK-C001` / `InvalidLoadOrder`) |
+| `store_field` | `Relaxed`, `Release`, `SeqCst` | `Acquire`, `AcqRel` (`FLICK-C001` / `InvalidStoreOrder`) |
+| `swap_field`, `fetch_add_field`, `fetch_sub_field` | `Relaxed`, `Acquire`, `Release`, `AcqRel`, `SeqCst` | None |
+| `compare_and_set_field`, `compare_exchange_field` | 9 legal `(success, failure)` pairs below | Any `failure` with release semantics (`Release`, `AcqRel`) or `failure` stronger than `success` (`FLICK-C001` / `InvalidCasFailureOrder`) |
+
+Legal CAS `(success, failure)` pairs:
+
+- `(Relaxed, Relaxed)`
+- `(Acquire, Relaxed)`, `(Acquire, Acquire)`
+- `(Release, Relaxed)`
+- `(AcqRel, Relaxed)`, `(AcqRel, Acquire)`
+- `(SeqCst, Relaxed)`, `(SeqCst, Acquire)`, `(SeqCst, SeqCst)`
+
+Backend lowering and strengthening matrix (lowering **never weakens** a
+requested order):
+
+| Backend profile | Legal orders accepted | Lowered synchronization | Evidence |
+| - | - | - | - |
+| `flick/js` (cooperative single-threaded) | All legal load/store/RMW/CAS pairs | Strengthened to `SeqCst` (single-thread total order) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_js_1287`) |
+| `flick/go` (`sync/atomic`) | All legal load/store/RMW/CAS pairs | Strengthened to `SeqCst` (Go memory model guarantees sequential consistency for `sync/atomic`) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_go_1287`), `runtime-go/flickrt/atomic_test.go` |
+| `flick/vm` & reference model | All legal load/store/RMW/CAS pairs | Strengthened to `SeqCst` (indivisible `RefGet`/`RefSet`/`RefModify` steps) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_vm_1287`), `flick-model/tests/atomic_ordered.rs` |
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped

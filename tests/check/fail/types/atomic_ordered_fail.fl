@@ -1,0 +1,109 @@
+// Negative coverage for forbidden static memory orders (`Atomic.Ordered`, #1287):
+// Release/AcqRel loads, Acquire/AcqRel stores, CAS failure with release
+// semantics, and CAS failure stronger than success.
+module App.AtomicOrderedFail exposing (..)
+
+import Atomic.Ordered as Ordered
+import Record
+
+type alias Slot = { atomic val : Int }
+
+make_slot : Unit ->{Alloc} Slot
+let make_slot () = { val = 0 }
+
+bad_release_load : Unit ->{State} Int
+let bad_release_load () =
+  let s = make_slot ()
+  Ordered.load_field Ordered.Release (Record.label : Record.Label "val") s
+
+bad_acqrel_load : Unit ->{State} Int
+let bad_acqrel_load () =
+  let s = make_slot ()
+  Ordered.load_field Ordered.AcqRel (Record.label : Record.Label "val") s
+
+bad_acquire_store : Unit ->{State} Unit
+let bad_acquire_store () =
+  let s = make_slot ()
+  Ordered.store_field Ordered.Acquire (Record.label : Record.Label "val") 1 s
+
+bad_acqrel_store : Unit ->{State} Unit
+let bad_acqrel_store () =
+  let s = make_slot ()
+  Ordered.store_field Ordered.AcqRel (Record.label : Record.Label "val") 1 s
+
+bad_cas_release_failure : Unit ->{State} Bool
+let bad_cas_release_failure () =
+  let s = make_slot ()
+  Ordered.compare_and_set_field
+    Ordered.SeqCst
+    Ordered.Release
+    (Record.label : Record.Label "val")
+    0
+    1
+    s
+
+bad_cas_acqrel_failure : Unit ->{State} Result Int Int
+let bad_cas_acqrel_failure () =
+  let s = make_slot ()
+  Ordered.compare_exchange_field
+    Ordered.AcqRel
+    Ordered.AcqRel
+    (Record.label : Record.Label "val")
+    0
+    1
+    s
+
+bad_cas_failure_stronger_relaxed_acquire : Unit ->{State} Bool
+let bad_cas_failure_stronger_relaxed_acquire () =
+  let s = make_slot ()
+  Ordered.compare_and_set_field
+    Ordered.Relaxed
+    Ordered.Acquire
+    (Record.label : Record.Label "val")
+    0
+    1
+    s
+
+bad_cas_failure_stronger_release_acquire : Unit ->{State} Bool
+let bad_cas_failure_stronger_release_acquire () =
+  let s = make_slot ()
+  Ordered.compare_and_set_field
+    Ordered.Release
+    Ordered.Acquire
+    (Record.label : Record.Label "val")
+    0
+    1
+    s
+
+bad_cas_failure_stronger_acquire_seqcst : Unit ->{State} Bool
+let bad_cas_failure_stronger_acquire_seqcst () =
+  let s = make_slot ()
+  Ordered.compare_and_set_field
+    Ordered.Acquire
+    Ordered.SeqCst
+    (Record.label : Record.Label "val")
+    0
+    1
+    s
+
+bad_cas_failure_stronger_acqrel_seqcst : Unit ->{State} Result Int Int
+let bad_cas_failure_stronger_acqrel_seqcst () =
+  let s = make_slot ()
+  Ordered.compare_exchange_field
+    Ordered.AcqRel
+    Ordered.SeqCst
+    (Record.label : Record.Label "val")
+    0
+    1
+    s
+
+//~ FLICK-C001 @17:3-17:21 no instance for `ValidLoadOrder Release`
+//~ FLICK-C001 @22:3-22:21 no instance for `ValidLoadOrder AcqRel`
+//~ FLICK-C001 @27:3-27:22 no instance for `ValidStoreOrder Acquire`
+//~ FLICK-C001 @32:3-32:22 no instance for `ValidStoreOrder AcqRel`
+//~ FLICK-C001 @37:3-37:32 no instance for `ValidCasOrders SeqCst Release`
+//~ FLICK-C001 @48:3-48:33 no instance for `ValidCasOrders AcqRel AcqRel`
+//~ FLICK-C001 @59:3-59:32 no instance for `ValidCasOrders Relaxed Acquire`
+//~ FLICK-C001 @70:3-70:32 no instance for `ValidCasOrders Release Acquire`
+//~ FLICK-C001 @81:3-81:32 no instance for `ValidCasOrders Acquire SeqCst`
+//~ FLICK-C001 @92:3-92:33 no instance for `ValidCasOrders AcqRel SeqCst`
