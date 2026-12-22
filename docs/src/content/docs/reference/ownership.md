@@ -947,6 +947,22 @@ of a mutable backing allocation:
     `Err (ChunkFailed/Interrupted { partial_writes = true; live_writers_after_drain = 0 }, arr)`
     only after every borrow has ended.
 
+## Deterministic parallel collections (`Parallel`)
+
+The `Parallel` module builds deterministic parallel collection operations over
+disjoint `OwnedArray` partitions using `Parallel.sequential chunk_size`,
+`Parallel.workers n chunk_size`, or `Parallel.default_config`:
+
+- **`Parallel.tabulate`, `Parallel.map`, `Parallel.filter`:** require
+  `DeepImmutable` elements and pure `^{}` callbacks. Callbacks may capture
+  immutable read-only data (such as `List` or `HashMap` lookup tables), while
+  runtime effects (`IO`, `State`, `Async`) and mutable or non-duplicable
+  captures (`Ref`, `Local`, mutable records, `Owned`) are rejected statically
+  (`FLICK-E001`, `FLICK-G001`, `FLICK-T108`, `FLICK-T122`). Output order always
+  matches the sequential oracles (`Parallel.tabulate_reference`,
+  `Parallel.map_reference`, `Parallel.filter_reference`) regardless of worker
+  count or worker completion order.
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped

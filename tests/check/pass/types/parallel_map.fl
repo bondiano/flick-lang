@@ -1,0 +1,37 @@
+// Positive coverage for `Parallel.tabulate`, `Parallel.map`, and
+// `Parallel.filter` (#1307), including capturing read-only immutable lookup
+// tables and structured immutable records.
+module App.ParallelMapPass exposing (..)
+
+import EqHash
+import HashMap
+import List
+import Option
+import Parallel
+
+type alias Item = { key : String; value : Int }
+
+tabulate_with_table : Unit ->{State, Async} List Int
+let tabulate_with_table () =
+  let weights = [3, 5, 7]
+  let cfg = Parallel.workers 4 3
+  Parallel.tabulate cfg 10 (fun i ->
+    let w = Option.with_default 1 (List.get (i % List.length weights) weights)
+    i * w
+  )
+
+map_with_immutable_lookup : Unit ->{State, Async} List Item
+let map_with_immutable_lookup () =
+  let lookup = HashMap.from_list EqHash.canonical [("a", 10), ("b", 20)]
+  let cfg = Parallel.workers 4 2
+  Parallel.map
+    cfg
+    (fun item ->
+      let bonus = Option.with_default 0 (HashMap.get item.key lookup)
+      { key = item.key; value = item.value + bonus }
+    )
+    [{ key = "a"; value = 1 }, { key = "b"; value = 2 }, { key = "c"; value = 3 }]
+
+filter_with_threshold : Int -> List Int ->{State, Async} List Int
+let filter_with_threshold limit xs =
+  Parallel.filter (Parallel.sequential 4) (fun x -> x >= limit && x % 2 == 0) xs
