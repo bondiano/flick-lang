@@ -131,7 +131,7 @@ const TYPE_LEVEL_EXAMPLES = [
   "examples/advent-of-typescript-2023/",
 ];
 
-const BACKEND_CRATES = new Set([
+export const BACKEND_CRATES = new Set([
   "flick-backend-js",
   "flick-backend-go",
   "flick-backend-wasm",
@@ -222,7 +222,6 @@ function classifyCrateFile(file, crate, state) {
   }
   if (file === "flick/src/vm/binary.rs") flags.run_vm_release_archives = true;
   if (crate === "flick-plugin-sql" || file === "flick/tests/sql_postgres.rs") flags.run_postgres = true;
-  if (BACKEND_CRATES.has(crate)) flags.run_backends = true;
   if (file.startsWith("backends/js/package/") || file === "flick/tests/default_backend.rs" || file.startsWith("flick/src/backends/")) {
     flags.run_default_backend_release = true;
   }

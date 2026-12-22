@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   ALL_FLAGS,
+  BACKEND_CRATES,
   classifyChangedPaths,
   CORE_FEATURE_CRATES,
   DEDICATED_UNIT_CRATES,
@@ -258,6 +259,9 @@ export function computeScope({
     : affectedCrates(crateSeeds, graph);
   const hasAffected = (name) => affected.has(name);
   const anyAffected = (set) => [...set].some((c) => affected.has(c));
+
+  // The pinned components also change when a dependency such as flick-syntax changes.
+  if (anyAffected(BACKEND_CRATES)) flags.run_backends = true;
 
   if (workspaceWideRust) {
     Object.assign(flags, {

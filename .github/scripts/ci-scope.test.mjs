@@ -118,6 +118,27 @@ test("Go backend edit runs targeted Rust + Go/backends checks and skips VM, JS, 
   assert.equal(scope.flags.run_go_cross_platform, false);
 });
 
+test("parser changes recheck the components that link the parser", () => {
+  const scope = computeScope({
+    changedFiles: ["flick-syntax/src/syntax/parser/expr.rs"],
+    isPr: true,
+    graph,
+  });
+  for (const backend of ["flick-backend-js", "flick-backend-go", "flick-backend-wasm"]) {
+    assert.ok(scope.affected_crates.includes(backend), backend);
+  }
+  assert.equal(scope.flags.run_backends, true);
+});
+
+test("IDE-only changes skip backend component checks", () => {
+  const scope = computeScope({
+    changedFiles: ["flick-core/src/ide/actions/match_on.rs"],
+    isPr: true,
+    graph,
+  });
+  assert.equal(scope.flags.run_backends, false);
+});
+
 test("docs site edit runs only docs site and docs_examples_check", () => {
   const scope = computeScope({
     changedFiles: ["docs/src/content/docs/handbook/getting-started.md"],
