@@ -3,7 +3,7 @@
 //! backend is taken without the network: a project's own pin, or an
 //! official one a checkout or the store holds; without one there is none.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,7 +20,8 @@ use flick_core::source::{FileId, Span};
 use super::component::{Lazy, Source};
 use super::options::{self, TargetChoice};
 use super::{foreign_cache, native, official, packages, runtimes};
-use crate::{cache, component, saved, toolchain};
+use crate::cache::verified;
+use crate::{cache, component, toolchain};
 
 pub(crate) fn foreign(project: &Project) -> Foreign {
     let Some((pin, patterns, backend)) = packages_backend(project) else {
@@ -472,6 +473,12 @@ pub(super) fn load(pin: &BackendPin, bytes: &[u8]) -> Option<Arc<WasmBackend>> {
     Some(backend)
 }
 
+/// The kind of a backend's kept patterns, which a checksum binds to its digest.
+const PATTERNS_RECORD: &str = "backend-package-files-json-v1";
+
+/// The size past which a file holds no patterns of a backend.
+const PATTERNS_LIMIT: usize = 16 << 20;
+
 fn patterns_path(sha256: &str) -> Option<PathBuf> {
     store::store_dir().map(|d| d.join("backends").join(format!("{sha256}.files.json")))
 }
@@ -480,8 +487,9 @@ pub(super) fn cached(sha256: &str) -> Option<Vec<String>> {
     if let Some(patterns) = foreign_cache::get_patterns(sha256) {
         return Some(patterns);
     }
-    let patterns: Vec<String> =
-        serde_json::from_slice(&fs::read(patterns_path(sha256)?).ok()?).ok()?;
+    let path = patterns_path(sha256)?;
+    let bytes = verified::read(&path, PATTERNS_RECORD, sha256, PATTERNS_LIMIT)?;
+    let patterns: Vec<String> = serde_json::from_slice(&bytes).ok()?;
     foreign_cache::put_patterns(sha256, &patterns);
     Some(patterns)
 }
@@ -497,8 +505,7 @@ pub(super) fn package_patterns(pin: &BackendPin, backend: &WasmBackend) -> Optio
 fn keep(sha256: &str, patterns: &[String]) {
     foreign_cache::put_patterns(sha256, patterns);
     if let (Some(path), Ok(bytes)) = (patterns_path(sha256), serde_json::to_vec(patterns)) {
-        let _ = path.parent().map(fs::create_dir_all);
-        let _ = saved::write(&path, &bytes);
+        let _ = verified::write(&path, PATTERNS_RECORD, sha256, bytes);
     }
 }
 
