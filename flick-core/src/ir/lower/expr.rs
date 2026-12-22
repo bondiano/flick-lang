@@ -28,40 +28,42 @@ impl Lower<'_> {
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.expr(app));
         }
+        if node.kind == K::BinExpr {
+            return self.binary(node);
+        }
+        let site = self.begin_expr(node);
+        let expr = self.expr_kind(node);
+        self.finish_expr(site, expr)
+    }
+
+    fn begin_expr(&mut self, node: &Node) -> ExprSite {
         let key = node.range();
-        let first = self.consumed.insert((key, false));
-        let lift = first
-            .then(|| self.typing.lifts.get(&key).cloned())
-            .flatten();
-        let data_lift = first
-            .then(|| self.typing.data_lifts.get(&key).cloned())
-            .flatten();
-        let coercion = first
-            .then(|| self.typing.coercions.get(&key).cloned())
-            .flatten();
-        let dicts = self
-            .consumed
-            .insert((key, true))
-            .then(|| self.typing.givens.get(&key).cloned())
-            .flatten();
-        let span = self.span(node);
-        let mut expr = self.expr_kind(node);
+        ExprSite {
+            key,
+            first: self.consumed.insert((key, false)),
+            givens: self.consumed.insert((key, true)),
+        }
+    }
+
+    fn finish_expr(&mut self, site: ExprSite, mut expr: Expr) -> Expr {
+        let ExprSite { key, first, givens } = site;
+        let span = Span::new(self.file, key.0, key.1);
         if let Some(ty) = self.ir_type(key) {
             expr.ty = Some(ty);
         }
-        if let Some(lift) = lift {
+        if first && let Some(lift) = self.typing.lifts.get(&key).cloned() {
             let lifted_ty = expr.ty.as_ref().map(|t| apply_lift_type(t, &lift));
             expr = Expr::with_ty(ExprKind::Lift(Box::new(expr), lift), span, lifted_ty);
         }
-        if let Some(data_lift) = data_lift {
+        if first && let Some(data_lift) = self.typing.data_lifts.get(&key).cloned() {
             let target = self.ir_data_lift_target(key);
             expr = self.apply_data_lift(expr, &data_lift, span, target);
         }
-        if let Some(coercion) = coercion {
+        if first && let Some(coercion) = self.typing.coercions.get(&key).cloned() {
             let target = self.ir_coercion_target(key);
             expr = Self::coercion_expr(expr, coercion.dict, coercion.method, span, target);
         }
-        if let Some(dicts) = dicts {
+        if givens && let Some(dicts) = self.typing.givens.get(&key).cloned() {
             expr = super::abstraction::abstract_value(dicts, expr);
             expr.span = span;
         }
@@ -220,7 +222,6 @@ impl Lower<'_> {
             K::HoleExpr | K::PlaceholderExpr => return self.hole_expr(node, span),
             K::SectionExpr => return self.section(node, &children, span),
             K::OperatorSection => return self.operator_section(node, &children, span),
-            K::BinExpr => return self.binary(node, &children),
             K::TodoExpr => return self.todo(node),
             K::PrefixExpr if node.has_token(K::EchoKw) => {
                 return self.echo(node, children.first().copied());
@@ -472,6 +473,7 @@ impl Lower<'_> {
     }
 }
 
+include!("binary.rs");
 include!("block.rs");
 include!("expr_tail.rs");
 include!("record_expr.rs");

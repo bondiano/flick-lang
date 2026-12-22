@@ -2,7 +2,7 @@
 
 #![cfg(feature = "native-project")]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::{env, fs, process};
 
@@ -27,39 +27,8 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
         ]
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
-    let expected = [
-        ("std", "Buffer"),
-        ("std", "Buffer.Local"),
-        ("std", "Duration"),
-        ("std", "Fln"),
-        ("std", "Fln.Entity.Fields"),
-        ("std", "Fln.Parse.State"),
-        ("std", "List"),
-        ("std", "Memory.Layout"),
-        ("std", "Memory.Placement"),
-        ("std", "String.Normalize"),
-        ("std", "Std.Base"),
-        ("stream", "Stream"),
-        ("process", "ChildProcess"),
-        ("ui", "Ui.Core"),
-        ("ui", "Ui"),
-        ("http", "HttpApi"),
-        ("rpc", "Rpc"),
-        ("rpc", "Config"),
-        ("observability", "Prometheus"),
-        ("cli", "Cli"),
-        ("js", "Js"),
-        ("js", "Js.Array"),
-        ("js", "JsError"),
-        ("vm-host", "Vm.Host"),
-        ("vm-host", "Vm.Sqlite"),
-        ("vm-host", "Vm.Graphics.Core"),
-        ("vm-host", "Vm.Graphics.Commands"),
-        ("vm-host", "Vm.Graphics"),
-        ("vm-host", "Vm.Window"),
-        ("vm-host", "Vm.Input"),
-    ];
-    let mut all = BTreeSet::new();
+    let mut owners = BTreeMap::new();
+    let mut source_count = 0;
     for name in IMPLICIT_PACKAGES {
         let dir = root.join(name);
         let package = types::read_package(name, &dir).expect("a complete source package");
@@ -75,7 +44,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
         );
         for module in &listed {
             assert!(
-                all.insert(module.clone()),
+                owners.insert(module.clone(), *name).is_none(),
                 "{module} belongs to more than one package"
             );
         }
@@ -96,15 +65,31 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
             listed.is_subset(&files),
             "every listed module of {name} has its source"
         );
-        for (_, module) in expected.iter().filter(|(owner, _)| owner == name) {
-            assert!(listed.contains(*module), "{module} belongs to {name}");
-        }
+        source_count += files.len() - expected_ordinary.len();
     }
     assert_eq!(
-        all.len(),
-        271,
-        "the source split preserves every standard-library module outside the core"
+        owners.len(),
+        source_count,
+        "every built-in source has an owner"
     );
+
+    // Preserve each module of the source split, including its original owner.
+    // A total alone misses a replacement and rejects every unrelated addition.
+    // New modules still go through the full file and manifest checks above.
+    let baseline = include_str!("source_package_owners.txt");
+    assert_eq!(
+        baseline.lines().count(),
+        281,
+        "incomplete source split baseline"
+    );
+    for entry in baseline.lines() {
+        let (owner, module) = entry.split_once(' ').expect("package and module");
+        assert_eq!(
+            owners.remove(module),
+            Some(owner),
+            "{module} belongs to {owner}"
+        );
+    }
 }
 
 /// Each official package declares, in its own `[dependencies]`, exactly the

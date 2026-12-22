@@ -4,12 +4,7 @@ import BigInt
 import Host
 import Platform
 
-type Value =
-  | VNil
-  | VInt BigInt
-  | VBool Bool
-  | VSymbol String
-  | VList (List Value)
+type Value = VNil | VInt BigInt | VBool Bool | VSymbol String | VList (List Value)
 
 show_value : Value -> String
 let rec show_value = fun

@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: "cc95cdb4b7fa5e9a"
+source_hash: "d4fab5089ac18067"
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -83,6 +83,26 @@ target/debug/flick-vm --runtime-info
 flick run --target vm --runtime client
 FLICK_VM_BIN="$PWD/target/debug/flick-vm" flick build --target vm --runtime client --exe
 ```
+
+### Релизные архивы и установка
+
+Каждый релиз компилятора публикует отдельные автономные архивы ВМ для всех поддерживаемых серверных и десктопных таргетов (`x86_64` и `aarch64` на Linux, macOS и Windows; `.tar.gz` в Unix, `.zip` в Windows), каждый с контрольной суммой `.sha256`, файлом `manifest.json` и (при нативной сборке на хосте) `runtime-info.json`:
+
+| Архив | Вариант | Содержимое и назначение |
+| - | - | - |
+| `flick-<target>.{tar.gz,zip}` | `dev` + CLI | `flick`, совместимый соседний `flick-vm` (`dev`), `runtimes/dev/flick-vm[.exe]` и пакеты `seed/`. |
+| `flick-vm-server-<target>.{tar.gz,zip}` | `server` | Серверный `flick-vm` без дисплея (`dist-server`: HTTP-сервер, нативный хост, FFI и нативные регионы; ноль крейтов `wgpu`/`winit` и оконных библиотек). |
+| `flick-vm-client-<target>.{tar.gz,zip}` | `client` | Клиентский `flick-vm` (`dist-client`: графика, окна и ввод на `wgpu` + `winit`, нативный хост, FFI и нативные регионы; без HTTP-сервера). |
+| `flick-vm-dev-<target>.{tar.gz,zip}` | `dev` | Полный `flick-vm` для разработки (`dist-dev`: сервисы сервера и клиента вместе). |
+| `flick-vm-<target>.{tar.gz,zip}` | `dev` (совместимый псевдоним) | Побайтно идентичная копия `flick-vm-dev-<target>` для существующих установщиков и скриптов. |
+
+Устанавливайте несколько вариантов рядом по пути `<каталог-установки>/runtimes/<имя>/flick-vm[.exe]`, чтобы команда `flick build --target vm --runtime server|client|dev --exe` сама находила нужный рантайм без переменной `FLICK_VM_BIN`:
+
+- **GitHub Action (`bondiano/flick-lang`):** укажите `vm-runtimes: server,client` (архив CLI уже включает `runtimes/dev/`).
+- **Установщик `install.sh`:** задайте `FLICK_VM_RUNTIMES=server,client` при обычной установке или `FLICK_VM_ONLY=server` (либо `client`/`dev`), чтобы поставить только автономную ВМ.
+- **Локальная сборка и проверка архивов:** выполните `just vm-release-verify` (вызывает `tools/release/vm-archives.mjs` и `tools/release/vm-archives-verify.mjs`) — команда собирает все архивы локально без публикации, распаковывает их в чистый каталог и проверяет контрольные суммы, допуск и отказ сервисов, перенесённые Quickbin, граф обычных зависимостей и аудит `wasm32`. В отчёте проверки строго разделяются **записывающий хост** (`SimGpu`), **программный адаптер** (рендеринг вне экрана под `FLICK_TEST_GPU=1` с Lavapipe/WARP) и **реальный вывод на экран** (интерактивная графическая сессия ОС).
+
+Ограничения таргетов: `mobile` (`dist-mobile`) поставляется как статическая библиотека `flick-vm-c`, а не автономный архив; браузерный `wasm32` использует `flick-vm-wasm`; SQLite остаётся опциональной сборкой из исходников (`--features sqlite`).
 
 ### Встраивание в приложения для iOS и Android
 
