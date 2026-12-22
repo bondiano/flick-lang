@@ -82,7 +82,7 @@
                 tests = package.overrideAttrs {
                   dontBuild = true;
                   doCheck = true;
-                  installPhase = ''touch "$out"'';
+                  installPhase = ''mkdir -p "$out"'';
                 };
               };
             };
