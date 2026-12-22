@@ -21,6 +21,7 @@ mod list_initialize;
 mod list_ops;
 mod list_slice;
 mod numbers;
+mod owned_array;
 pub(crate) mod seq;
 mod show;
 mod string;
@@ -193,6 +194,26 @@ natives! {
     RT, "atomicRefStore", 2 => atomic_ref::store;
     RT, "atomicRefSwap", 2 => atomic_ref::swap;
     RT, "atomicRefCompareExchange", 3 => atomic_ref::compare_exchange;
+    RT, "ownedArrayMake", 2 => owned_array::make;
+    RT, "ownedArrayFromList", 1 => owned_array::from_list;
+    RT, "ownedArrayLength", 1 => owned_array::length;
+    RT, "ownedArrayRange", 1 => owned_array::range;
+    RT, "ownedArrayBackingId", 1 => owned_array::backing_id;
+    RT, "ownedArraySameBacking", 2 => owned_array::same_backing;
+    RT, "ownedArrayGet", 2 => owned_array::get;
+    RT, "ownedArraySet", 3 => owned_array::set;
+    RT, "ownedArraySwap", 3 => owned_array::swap;
+    RT, "ownedArraySplitAt", 2 => owned_array::split_at;
+    RT, "ownedArrayJoin", 2 => owned_array::join;
+    RT, "ownedArrayIntoList", 1 => owned_array::into_list;
+    RT, "ownedArrayAsSlice", 1 => owned_array::as_slice;
+    RT, "ownedArraySliceLength", 1 => owned_array::slice_length;
+    RT, "ownedArraySliceOffset", 1 => owned_array::slice_offset;
+    RT, "ownedArraySliceBackingId", 1 => owned_array::slice_backing_id;
+    RT, "ownedArraySliceGet", 2 => owned_array::slice_get;
+    RT, "ownedArraySliceSet", 3 => owned_array::slice_set;
+    RT, "ownedArraySliceSwap", 3 => owned_array::slice_swap;
+    RT, "ownedArraySliceToList", 1 => owned_array::into_list;
     RT, "refSame", 2 => |args, _| match args {
         [Term::Loc(a), Term::Loc(b)] => Ok(Term::bool(a == b)),
         _ => Err(format!("{args:?}")),

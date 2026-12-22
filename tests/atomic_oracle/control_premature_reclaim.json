@@ -1,0 +1,38 @@
+{
+  "oracle_version": "0.1.0",
+  "seed": 4,
+  "profile": "failing-control-premature-reclaim",
+  "category": "controlled_schedule",
+  "require_coherent_pairs": true,
+  "initial_scalars": {},
+  "initial_snapshots": { "doc": [0, 0] },
+  "events": [
+    {
+      "id": 0,
+      "actor": "paused",
+      "invoke_seq": 0,
+      "return_seq": 1,
+      "op": { "kind": "snapshot_load", "cell": "doc", "observed_version": 0, "observed_pair": [0, 0] }
+    },
+    {
+      "id": 1,
+      "actor": "writer",
+      "invoke_seq": 2,
+      "return_seq": 3,
+      "op": { "kind": "snapshot_store", "cell": "doc", "value": [1, 1], "published_version": 1 }
+    },
+    {
+      "id": 2,
+      "actor": "paused",
+      "invoke_seq": 4,
+      "return_seq": 5,
+      "op": {
+        "kind": "snapshot_reader_use",
+        "cell": "doc",
+        "token_version": 0,
+        "observed_pair": [0, 0],
+        "retired_already": true
+      }
+    }
+  ]
+}

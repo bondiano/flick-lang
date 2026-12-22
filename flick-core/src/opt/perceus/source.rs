@@ -115,6 +115,7 @@ mod std_observe_refs;
 mod std_observe_span;
 mod std_observe_trace;
 mod std_outcome;
+mod std_owned_array;
 mod std_part_sem;
 mod std_path;
 mod std_pool;

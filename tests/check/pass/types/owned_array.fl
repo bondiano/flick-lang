@@ -1,0 +1,90 @@
+// Positive coverage for `OwnedArray` consuming split, checked rejoin,
+// zero-copy backing reuse, exclusive `Owned` elements, and region-scoped
+// `borrow` (#1305).
+module App.OwnedArrayPass exposing (..)
+
+import List
+import OwnedArray
+
+type alias Counter = { id : Int; mut count : Int }
+
+make_counter : Int ->{Alloc} Owned Counter
+let make_counter id = { id; count = 0 }
+
+bump_counter : Owned Counter ->{State} Owned Counter
+let bump_counter c =
+  c.count = c.count + 1
+  c
+
+split_mutate_and_rejoin : Unit ->{State} List Int
+let split_mutate_and_rejoin () =
+  let arr = OwnedArray.from_list [1, 2, 3, 4]
+  let (bid0, arr) = OwnedArray.backing_id arr
+  match OwnedArray.split_at 2 arr with
+  | Err (_, orig) -> OwnedArray.into_list orig
+  | Ok (left, right) ->
+    let left =
+      match OwnedArray.set 0 10 left with
+      | Ok updated -> updated
+      | Err (_, unchanged) -> unchanged
+    let right =
+      match OwnedArray.set 1 40 right with
+      | Ok updated -> updated
+      | Err (_, unchanged) -> unchanged
+    match OwnedArray.join left right with
+    | Ok whole ->
+      let (bid1, whole) = OwnedArray.backing_id whole
+      let _ = OwnedArray.same_backing bid0 bid1
+      OwnedArray.into_list whole
+    | Err (_, l, r) -> OwnedArray.into_list l ++ OwnedArray.into_list r
+
+split_empty_edges : Unit ->{State} List Int
+let split_empty_edges () =
+  let arr = OwnedArray.from_list [7, 8]
+  match OwnedArray.split_at 0 arr with
+  | Err (_, orig) -> OwnedArray.into_list orig
+  | Ok (empty_prefix, rest) ->
+    match OwnedArray.join empty_prefix rest with
+    | Ok whole -> OwnedArray.into_list whole
+    | Err (_, l, r) -> OwnedArray.into_list l ++ OwnedArray.into_list r
+
+borrow_slice_update : Unit ->{State} (Int, List Int)
+let borrow_slice_update () =
+  let arr = OwnedArray.make 3 5
+  let (sum, arr) =
+    OwnedArray.borrow arr (fun s ->
+      let _ = OwnedArray.slice_update s 1 (+ 10)
+      let len = OwnedArray.slice_length s
+      len
+    )
+  (sum, OwnedArray.into_list arr)
+
+owned_elements_disjoint : Unit ->{State} Int
+let owned_elements_disjoint () =
+  let arr = OwnedArray.initialize_owned 2 make_counter
+  match OwnedArray.split_at 1 arr with
+  | Err (_, orig) ->
+    let (n, orig) = OwnedArray.length orig
+    ignore orig
+    n
+  | Ok (left, right) ->
+    let fresh = make_counter 99
+    let left =
+      match OwnedArray.swap 0 fresh left with
+      | Ok (old, l) ->
+        let _ = bump_counter old
+        l
+      | Err (_, back, l) ->
+        ignore back
+        l
+    match OwnedArray.join left right with
+    | Ok whole ->
+      let (n, whole) = OwnedArray.length whole
+      ignore whole
+      n
+    | Err (_, l, r) ->
+      let (nl, l) = OwnedArray.length l
+      let (nr, r) = OwnedArray.length r
+      ignore l
+      ignore r
+      nl + nr

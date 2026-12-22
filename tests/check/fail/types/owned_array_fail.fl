@@ -1,0 +1,107 @@
+// Negative coverage for `OwnedArray` ownership, region-escape, and deep
+// disjointness boundaries (#1305):
+// 1. Using parent after `split_at` fails with FLICK-T106.
+// 2. Reusing an already-consumed piece in `join` fails with FLICK-T106.
+// 3. Elements reaching shared writable state (`Ref`, mutable record,
+//    `SynchronizedRef`, `AtomicRef`, `Buffer.Local.Mutable`) fail FLICK-T122.
+// 4. Returning a borrowed `Slice s a` out of `OwnedArray.borrow` fails escape.
+module App.OwnedArrayFail exposing (..)
+
+import AtomicRef
+import Buffer
+import Buffer.Local as LocalBuffer
+import OwnedArray
+import Ref
+import SynchronizedRef
+
+// 1. Parent use after successful split is rejected (`FLICK-T106`).
+use_parent_after_split : Unit ->{State} Int
+let use_parent_after_split () =
+  let arr = OwnedArray.from_list [1, 2, 3]
+  let _ = OwnedArray.split_at 1 arr
+  let (n, again) = OwnedArray.length arr
+  ignore again
+  n
+
+// 2. Already-consumed piece cannot be passed twice to `join` (`FLICK-T106`).
+join_same_piece_twice : Unit ->{State} Int
+let join_same_piece_twice () =
+  let arr = OwnedArray.from_list [1, 2]
+  match OwnedArray.split_at 1 arr with
+  | Err (_, orig) ->
+    ignore orig
+    0
+  | Ok (left, right) ->
+    ignore right
+    match OwnedArray.join left left with
+    | Ok whole ->
+      ignore whole
+      1
+    | Err (_, a, b) ->
+      ignore a
+      ignore b
+      0
+
+// 3. Array elements aliasing a `Ref Int` fail `DeepImmutable` (`FLICK-T122`).
+bad_ref_elements : Unit ->{Alloc} OwnedArray.OwnedArray (Ref Int)
+let bad_ref_elements () =
+  let shared = Ref.make 0
+  OwnedArray.from_list [shared, shared]
+
+// 4. Array elements aliasing a mutable record fail `DeepImmutable` (`FLICK-T122`).
+bad_mut_record_elements : Unit ->{Alloc} OwnedArray.OwnedArray { mut x : Int }
+let bad_mut_record_elements () =
+  let cell : { mut x : Int } = { x = 0 }
+  OwnedArray.from_list [cell, cell]
+
+// 5. Array elements aliasing a `SynchronizedRef` fail `DeepImmutable` (`FLICK-T122`).
+bad_sync_ref_elements :
+  Unit ->{Alloc, Async} OwnedArray.OwnedArray (SynchronizedRef.SynchronizedRef Int)
+let bad_sync_ref_elements () =
+  let sr = SynchronizedRef.make 0
+  OwnedArray.from_list [sr, sr]
+
+// 6. Array elements aliasing an `AtomicRef` fail `DeepImmutable` (`FLICK-T122`).
+bad_atomic_ref_elements : Unit ->{Alloc} OwnedArray.OwnedArray (AtomicRef.AtomicRef Int)
+let bad_atomic_ref_elements () =
+  let ar = AtomicRef.make 0
+  OwnedArray.from_list [ar, ar]
+
+// 7. Array elements holding writable `Buffer.Local.Mutable` fail `DeepImmutable` (`FLICK-T122`).
+bad_local_buffer_elements :
+  LocalBuffer.Mutable s Buffer.Managed 8 Int ->{Alloc}
+  OwnedArray.OwnedArray (LocalBuffer.Mutable s Buffer.Managed 8 Int)
+let bad_local_buffer_elements buf = OwnedArray.make 2 buf
+
+// 8. Nested `Ref` inside an immutable record fails `DeepImmutable` (`FLICK-T122`).
+bad_nested_ref_elements : Unit ->{Alloc} OwnedArray.OwnedArray { tag : String; cell : Ref Int }
+let bad_nested_ref_elements () =
+  let shared = Ref.make 0
+  OwnedArray.from_list [{ tag = "a"; cell = shared }, { tag = "b"; cell = shared }]
+
+// 9. Retaining a borrowed `Slice s a` after `borrow` escapes its region.
+escape_borrowed_slice : Unit ->{State} Unit
+let escape_borrowed_slice () =
+  let arr = OwnedArray.from_list [1, 2]
+  let (leaked, arr) = OwnedArray.borrow arr (_, 1)
+  ignore leaked
+  ignore arr
+
+// 10. Returning a closure capturing a borrowed `Slice s a` escapes its region.
+escape_borrowed_slice_closure : Unit ->{State} Int
+let escape_borrowed_slice_closure () =
+  let arr = OwnedArray.from_list [1, 2]
+  let (read_later, arr) = OwnedArray.borrow arr (fun s -> fun () -> OwnedArray.slice_length s)
+  ignore arr
+  read_later ()
+
+//~ FLICK-T106 @22:38-22:41 `arr` of type `OwnedArray Int` was already moved
+//~ FLICK-T106 @36:32-36:36 `left` of type `OwnedArray Int` was already moved
+//~ FLICK-T122 @49:3-49:23 `Ref Int` is not `DeepImmutable`
+//~ FLICK-T122 @55:3-55:23 `{ mut x : Int }` is not `DeepImmutable`
+//~ FLICK-T122 @62:3-62:23 `SynchronizedRef Int` is not `DeepImmutable`
+//~ FLICK-T122 @68:3-68:23 `AtomicRef Int` is not `DeepImmutable`
+//~ FLICK-T122 @74:37-74:52 `Mutable s Managed 8 Int` is not `DeepImmutable`
+//~ FLICK-T122 @80:3-80:23 `{ cell : Ref Int; tag : String }` is not `DeepImmutable`
+//~ FLICK-T007 @86:45-86:51 would escape the scope of its `forall`
+//~ FLICK-G002 @94:69-94:94 this uses `s`, which the type of this function does not keep live

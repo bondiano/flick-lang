@@ -15,9 +15,10 @@ use flick_vm_stdlib::host::run_service_pure;
 use flick_vm_stdlib::{HostMode, VmHooks};
 
 use super::error_map::{handle_id, ok};
-use super::gpu::{self, Failure, render_failure};
+use super::gpu::{self, Failure, frame_pass::DeferredSeq, render_failure};
 use super::{NativeHostTable, graphics_error, table_mut};
 pub use driver::run_with_windows;
+pub(crate) use state::FramePassBatch;
 use state::State;
 use values::Config;
 
@@ -85,6 +86,26 @@ impl SessionWindow {
             state,
             driver,
         })
+    }
+
+    pub(super) fn frame_target_info(
+        &self,
+        device_id: i64,
+        frame_id: i64,
+    ) -> Result<(u32, u32, wgpu::TextureFormat), Failure> {
+        self.state
+            .lock()
+            .check_frame_target(self.device, device_id, frame_id)
+    }
+
+    pub(super) fn record_frame_passes(
+        &self,
+        batch: FramePassBatch,
+        reserve_seq: impl FnOnce() -> Result<DeferredSeq, Failure>,
+    ) -> Result<u64, Failure> {
+        self.state
+            .lock()
+            .record_passes(self.device, batch, reserve_seq)
     }
 }
 

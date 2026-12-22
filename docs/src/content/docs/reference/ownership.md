@@ -873,6 +873,56 @@ inherit an unconditional lock-free claim.
 | `flick/vm` | `atomic.progress.cooperative` | **Cooperative atomic** (`SeqCst`, indivisible `RefGet`/`RefSet`/`RefModify` step) | **Cooperative atomic** | **Cooperative atomic** | **Cooperative atomic** | `flick-core/src/opt/perceus/source/std_atomic.rs`, `vm/kernel/src/reclaim.rs` |
 | `flick/wasm` | *(none)* | **Unsupported** | **Unsupported** | **Unsupported** | **Unsupported** | `backends/wasm/src/component.rs`, `flick/tests/atomic_progress.rs` |
 
+### Sequential reference oracle and trace replay (`flick-model::atomic_oracle`)
+
+Actual atomic execution histories are checked against the versioned sequential
+reference oracle (`ORACLE_VERSION = "0.1.0"` in `flick-model/src/atomic_oracle.rs`)
+honoring real-time precedence, versioned snapshot tokens, reclamation
+liveness, and ordering litmus specifications. Evidence categories
+(`model_checking`, `controlled_schedule`, `litmus`, `stress`) are attributed
+separately.
+
+- **Versioned golden & failing-control fixtures (`tests/atomic_oracle/`):**
+  - `golden_valid_concurrent.json` — valid concurrent scalar `fetch_add`, forced `A -> B -> A` snapshot CAS, and retained reader snapshot.
+  - `control_lost_rmw.json`, `control_torn_snapshot.json`, `control_stale_token.json`, `control_premature_reclaim.json` — failing controls that the oracle must reject and minimize cleanly.
+- **Seeded deterministic scenarios & replay:** `ForcedAba`, `PausedReaderChurn`, `CallbackRetryConflict`, and `TwoWriterFetchAdd` record scheduling decisions and replay bit-for-bit from a seed/trace.
+- **Replay commands:**
+  - Oracle, failing controls, seeded replay, and litmus matrix: `cargo test -p flick-model --test atomic_oracle`
+  - Live trace capture & oracle replay across `flick/js`, `flick/go`, and `flick/vm`: `cargo test -p flick --profile e2e --test atomic_oracle_replay -- --include-ignored`
+
+## Disjoint owned arrays (`OwnedArray`)
+
+`OwnedArray a` (`affine type OwnedArray a`, `@capability Send when Send a`)
+represents exclusive ownership of a contiguous half-open range `[start, end)`
+of a mutable backing allocation:
+
+- **Consuming split and zero-copy backing reuse:** `OwnedArray.split_at mid arr`
+  consumes `arr` and returns disjoint `[start, start + mid)` and
+  `[start + mid, end)` sharing the exact same backing (`same_backing == true`,
+  zero element copies). Splitting at `0` or `length` yields a valid empty range
+  that accepts no writes and rejoins cleanly; nested splits work at arbitrary
+  depth. Using the parent after a split or passing an already-consumed piece to
+  `join` is rejected at compile time (`FLICK-T106`).
+- **Checked provenance rejoin and error preservation:** `OwnedArray.join left right`
+  consumes both handles and verifies backing identity (`same_backing`) and
+  exact adjacency (`left.end == right.start`) before reconstructing
+  `[left.start, right.end)`. Unrelated backings (`UnrelatedBacking`),
+  overlapping extents (`Overlapping`), reversed order (`Reordered`), and gaps
+  (`NonAdjacent`) are rejected without minting a second owner, returning both
+  original handles in `Err`. Out-of-bounds `split_at`, `get`, `set`, and `swap`
+  likewise preserve the original owner.
+- **Region-scoped synchronous borrowing:** `OwnedArray.borrow` lends a
+  `Slice s a` tied to rank-2 region `s`, rejecting any attempt to retain or
+  escape the slice after the callback returns.
+- **Deep disjointness boundary:** index disjointness alone does not prevent two
+  slots from reaching the same writable child. `OwnedArray.make`, `initialize`,
+  and `from_list` therefore require `DeepImmutable a` (scalars and immutable
+  data — refusing `Ref`, `Local`, mutable records outside `Owned`,
+  `SynchronizedRef`, `AtomicRef`, and writable `Buffer.Local.Mutable` with
+  `FLICK-T122`), while `from_owned_list` and `initialize_owned` accept
+  exclusive `Owned r` elements (`!Dup`, checked by `FLICK-T117` to reach no
+  shared mutable storage).
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped

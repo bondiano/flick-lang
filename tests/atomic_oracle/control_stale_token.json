@@ -1,0 +1,47 @@
+{
+  "oracle_version": "0.1.0",
+  "seed": 3,
+  "profile": "failing-control-stale-token",
+  "category": "controlled_schedule",
+  "require_coherent_pairs": true,
+  "initial_scalars": {},
+  "initial_snapshots": { "cfg": [1, 1] },
+  "events": [
+    {
+      "id": 0,
+      "actor": "reader",
+      "invoke_seq": 0,
+      "return_seq": 1,
+      "op": { "kind": "snapshot_load", "cell": "cfg", "observed_version": 0, "observed_pair": [1, 1] }
+    },
+    {
+      "id": 1,
+      "actor": "writer",
+      "invoke_seq": 2,
+      "return_seq": 3,
+      "op": { "kind": "snapshot_store", "cell": "cfg", "value": [2, 2], "published_version": 1 }
+    },
+    {
+      "id": 2,
+      "actor": "writer",
+      "invoke_seq": 4,
+      "return_seq": 5,
+      "op": { "kind": "snapshot_store", "cell": "cfg", "value": [1, 1], "published_version": 2 }
+    },
+    {
+      "id": 3,
+      "actor": "reader",
+      "invoke_seq": 6,
+      "return_seq": 7,
+      "op": {
+        "kind": "snapshot_cas",
+        "cell": "cfg",
+        "expected_version": 0,
+        "desired": [3, 3],
+        "committed": true,
+        "result_version": 3,
+        "result_pair": [3, 3]
+      }
+    }
+  ]
+}
