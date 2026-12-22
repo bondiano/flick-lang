@@ -29,6 +29,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
     let expected = [
         ("std", "Atomic"),
+        ("std", "Atomic.Ordered"),
         ("std", "Buffer"),
         ("std", "Buffer.Local"),
         ("std", "Duration"),
@@ -103,7 +104,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
     }
     assert_eq!(
         all.len(),
-        273,
+        274,
         "the source split preserves every standard-library module outside the core"
     );
 }

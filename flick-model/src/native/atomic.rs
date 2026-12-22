@@ -63,13 +63,21 @@ pub(super) fn field_swap(args: &[Term], _: &mut String) -> Result<Term, String> 
     ))
 }
 
+fn operands(term: &Term) -> Result<&[Term], String> {
+    match term {
+        Term::Tuple(items) => Ok(items),
+        other => Err(format!("expected atomic operands, got {other:?}")),
+    }
+}
+
 pub(super) fn field_fetch_binop(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let op = args[1].clone();
-    let field = label_name(&args[2])?;
-    let delta = args[3].clone();
-    let rec = args[4].clone();
+    let field = label_name(&args[1])?;
+    let [op, delta] = operands(&args[2])? else {
+        return Err("expected an operation and a delta".into());
+    };
+    let rec = args[3].clone();
     let load = atomic_load_term(field.clone(), rec.clone());
-    let next = Term::apps(op, [Term::Var("$prev".into()), delta]);
+    let next = Term::apps(op.clone(), [Term::Var("$prev".into()), delta.clone()]);
     let store = atomic_store_term(field, rec, Term::Var("$next".into()));
     Ok(Term::Let(
         "$prev".into(),
@@ -90,14 +98,14 @@ pub(super) fn field_fetch_binop(args: &[Term], _: &mut String) -> Result<Term, S
 }
 
 pub(super) fn field_compare_exchange(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let eq = args[1].clone();
-    let field = label_name(&args[2])?;
-    let expected = args[3].clone();
-    let desired = args[4].clone();
-    let rec = args[5].clone();
+    let field = label_name(&args[1])?;
+    let [eq, expected, desired] = operands(&args[2])? else {
+        return Err("expected equality, expected and desired values".into());
+    };
+    let rec = args[3].clone();
     let load = atomic_load_term(field.clone(), rec.clone());
-    let store = atomic_store_term(field, rec, desired);
-    let matched = Term::apps(eq, [Term::Var("$prev".into()), expected]);
+    let store = atomic_store_term(field, rec, desired.clone());
+    let matched = Term::apps(eq.clone(), [Term::Var("$prev".into()), expected.clone()]);
     let then_branch = Term::Let(
         "_".into(),
         None,

@@ -181,9 +181,9 @@ natives! {
     RT, "atomicFieldLoad", 3 => atomic::field_load;
     RT, "atomicFieldStore", 4 => atomic::field_store;
     RT, "atomicFieldSwap", 4 => atomic::field_swap;
-    RT, "atomicFieldFetchAdd", 5 => atomic::field_fetch_binop;
-    RT, "atomicFieldFetchSub", 5 => atomic::field_fetch_binop;
-    RT, "atomicFieldCompareExchange", 6 => atomic::field_compare_exchange;
+    RT, "atomicFieldFetchAdd", 4 => atomic::field_fetch_binop;
+    RT, "atomicFieldFetchSub", 4 => atomic::field_fetch_binop;
+    RT, "atomicFieldCompareExchange", 4 => atomic::field_compare_exchange;
     RT, "refSame", 2 => |args, _| match args {
         [Term::Loc(a), Term::Loc(b)] => Ok(Term::bool(a == b)),
         _ => Err(format!("{args:?}")),
