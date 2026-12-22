@@ -2,7 +2,8 @@
 // handling, and Markdown report generation in tools/perf/triage.mjs.
 //   node --test tools/perf/triage.test.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { METRICS, SUITES } from "./metrics.mjs";
 import {
   classifyMetric,
+  loadSuitesFromDir,
   regressionFingerprint,
   renderRegressionIssue,
   renderStepSummary,
@@ -150,6 +152,31 @@ test("fast nightly triage skips weekly suites without marking them missing or fa
   assert.match(issue.body, /<!-- flick-perf-regression:vm -->/);
   assert.match(issue.body, /just perf-suite vm/);
   assert.equal(issue.fingerprint, regressionFingerprint(triage.areas.vm));
+});
+
+test("a suite whose result file is missing is one failure, not a regression of each metric", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "perf-triage-"));
+  try {
+    writeFileSync(path.join(dir, "perf-compiler.json"), JSON.stringify([{ metric: "check.corpus", value: 3000 }]));
+    const suites = loadSuitesFromDir(dir, { compiler: "success", vm: "success" });
+    const triage = triageSuites({ suites, budgets: realBudgets });
+    assert.deepEqual(triage.areas.vm.severe, []);
+    assert.deepEqual(triage.areas.vm.suiteErrors, ["no metric results of `vm` were found"]);
+    assert.ok(triage.areas.vm.hasSevere);
+    // a metric absent from a file that exists is still severe
+    assert.ok(triage.areas.compiler.severe.some((m) => m.metric === "fmt.corpus"));
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("each suite uploads every file from target/, so its artifact keeps no directory prefix", () => {
+  const workflow = readFileSync(path.join(root, ".github/workflows/perf.yml"), "utf8");
+  const uploads = [...workflow.matchAll(/name: perf-suite-[\w-]+\n\s+path: \|\n((?: {12}\S+\n)+)/g)];
+  assert.equal(uploads.length, 6);
+  for (const [, paths] of uploads) {
+    for (const file of paths.trim().split(/\s+/)) assert.match(file, /^target\/[^/]+$/);
+  }
 });
 
 test("suite crash without metric rows still surfaces as a severe area failure", () => {

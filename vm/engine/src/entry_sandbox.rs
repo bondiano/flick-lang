@@ -7,7 +7,9 @@ use std::slice;
 use std::sync::Arc;
 
 use flick_core::ir::memory::{Name, Program};
-use flick_vm_core::flat::{FlatCause, FlatVal};
+#[cfg(not(target_arch = "wasm32"))]
+use flick_vm_core::GpuRunStats;
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatVal};
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_abi::PluginInvoker;
 use flick_vm_core::sandbox::{SandboxConfig, check_program_capabilities};
@@ -427,15 +429,48 @@ pub fn execute_prepared_sandboxed_native_measured(
     )
 }
 
-fn finish_measured(
-    machine: &mut Machine<'_, '_>,
-) -> (
-    KernelOutcome<FlatVal, FlatCause>,
-    super::profile::EngineMetrics,
-    ExecutionCounters,
-    String,
-    String,
-) {
+struct MeasuredResult {
+    outcome: KernelOutcome<FlatVal, FlatCause>,
+    vm_metrics: super::profile::EngineMetrics,
+    t2_counters: ExecutionCounters,
+    stdout: String,
+    stderr: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    gpu: Option<GpuRunStats>,
+}
+
+fn finalize_measured(
+    flat: &mut FlatHeap,
+    heap: &mut Heap,
+    with_native: bool,
+    measured: MeasuredResult,
+) -> (ExecutionReport, RunStats) {
+    let outcome = export_outcome_preserving_error(flat, heap, measured.outcome);
+    if let Ok(stats) = flat.finish() {
+        heap.merge_external_stats(&stats, flat.peak_live_bytes());
+    }
+    let mut stats = RunStats::from_parts(
+        with_native,
+        heap.stats(),
+        measured.vm_metrics,
+        &measured.t2_counters,
+    );
+    stats.refresh_peak_bytes(heap.peak_live_bytes());
+    #[cfg(not(target_arch = "wasm32"))]
+    stats.set_gpu(measured.gpu);
+    (
+        ExecutionReport {
+            outcome,
+            stdout: measured.stdout,
+            stderr: measured.stderr,
+        },
+        stats,
+    )
+}
+
+fn finish_measured(machine: &mut Machine<'_, '_>) -> MeasuredResult {
+    #[cfg(not(target_arch = "wasm32"))]
+    machine.host_services.enable_gpu_timestamps();
     machine.instrumentation = Some(Box::new(Instrumentation::new(None)));
     let start_res = machine.start_entry();
     let result = machine
@@ -446,20 +481,24 @@ fn finish_measured(
             }
             machine.run_instrumented()
         });
-    let k_outcome = machine.finish(result);
+    let outcome = machine.finish(result);
     let mut vm_metrics = machine
         .instrumentation
         .take()
         .map_or_default(|inst| inst.metrics);
     machine.record_reads.snapshot(&mut vm_metrics);
     let t2_counters = machine.take_counters();
-    (
-        k_outcome,
+    #[cfg(not(target_arch = "wasm32"))]
+    let gpu = machine.host_services.gpu_stats();
+    MeasuredResult {
+        outcome,
         vm_metrics,
         t2_counters,
-        mem::take(&mut machine.stdout),
-        mem::take(&mut machine.stderr),
-    )
+        stdout: mem::take(&mut machine.stdout),
+        stderr: mem::take(&mut machine.stderr),
+        #[cfg(not(target_arch = "wasm32"))]
+        gpu,
+    }
 }
 
 #[expect(
@@ -501,7 +540,7 @@ fn execute_prepared_sandboxed_measured<'p>(
         }
     };
     let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
-    let (k_outcome, vm_metrics, t2_counters, stdout, stderr) = {
+    let measured = {
         let mut machine = Machine::new(
             &mut flat,
             image,
@@ -522,19 +561,7 @@ fn execute_prepared_sandboxed_measured<'p>(
         machine.configure_sandbox(sandbox);
         finish_measured(&mut machine)
     };
-    let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
-    let stats = RunStats::from_parts(with_native, heap.stats(), vm_metrics, &t2_counters);
-    (
-        ExecutionReport {
-            outcome,
-            stdout,
-            stderr,
-        },
-        stats,
-    )
+    finalize_measured(&mut flat, heap, with_native, measured)
 }
 
 /// Instrumented variant of [`super::session::execute_prepared_main_with_persistent`]
@@ -575,7 +602,7 @@ pub fn execute_prepared_main_with_persistent_measured(
                 );
             }
         };
-    let (k_outcome, vm_metrics, t2_counters, stdout, stderr) = {
+    let measured = {
         let mut machine = Machine::new(
             &mut flat,
             image,
@@ -608,17 +635,5 @@ pub fn execute_prepared_main_with_persistent_measured(
         }
         finish_measured(&mut machine)
     };
-    let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
-    let stats = RunStats::from_parts(with_native, heap.stats(), vm_metrics, &t2_counters);
-    (
-        ExecutionReport {
-            outcome,
-            stdout,
-            stderr,
-        },
-        stats,
-    )
+    finalize_measured(&mut flat, heap, with_native, measured)
 }

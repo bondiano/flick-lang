@@ -12,7 +12,7 @@ import {
   offerAll,
   type Queue,
 } from "../src/rt/effect/Queue.ts";
-import { fail, isInterrupt } from "../src/rt/cause.ts";
+import { fail, hasInterrupts } from "../src/rt/cause.ts";
 import { asExit, exitOf, isRun, type Run, yieldNow } from "../src/rt/fiber.ts";
 import { flickInterrupt } from "../src/rt/effect/Fiber.ts";
 import { fiberSpawn, scopeRun } from "../src/rt/owner.ts";
@@ -126,10 +126,11 @@ test("offerOwnedOrCancel preserves counted release on rejection, pre-acceptance 
   qDrop.offerNow("fill");
   let dropReleases = 0;
   let dropCancels = 0;
-  const dropRes = await root(function* () {
-    const res = (yield flickOfferOwnedOrCancel(() => {
+  const dropRes = await root(function* (): Run {
+    const res = yield flickOfferOwnedOrCancel(() => {
       dropCancels += 1;
-    }, "tok-drop")(qDrop)) as { _tag: string; failure?: unknown };
+    }, "tok-drop")(qDrop);
+    assert.deepEqual(res, { _tag: "Failure", failure: "tok-drop" });
     if (res._tag === "Failure" && res.failure === "tok-drop") dropReleases += 1;
     return res._tag;
   });
@@ -146,12 +147,12 @@ test("offerOwnedOrCancel preserves counted release on rejection, pre-acceptance 
     releases.set(tok, (releases.get(tok) ?? 0) + 1);
   };
   let preCancelCalled = 0;
-  const preExit = await root(function* () {
-    return yield scopeRun(function* (owner) {
+  const preExit = await root(function* (): Run {
+    return yield scopeRun(function* (owner): Run {
       const child = fiberSpawn(
         owner,
         () => undefined,
-        function* () {
+        function* (): Run {
           return yield flickOfferOwnedOrCancel((tok) => {
             preCancelCalled += 1;
             release(String(tok));
@@ -181,12 +182,12 @@ test("offerOwnedOrCancel preserves counted release on rejection, pre-acceptance 
   const qPost = bounded(1);
   qPost.offerNow("fill");
   let postCancelCalled = 0;
-  const postExit = await root(function* () {
-    return yield scopeRun(function* (owner) {
+  const postExit = await root(function* (): Run {
+    return yield scopeRun(function* (owner): Run {
       const child = fiberSpawn(
         owner,
         () => undefined,
-        function* () {
+        function* (): Run {
           return yield flickOfferOwnedOrCancel((tok) => {
             postCancelCalled += 1;
             release(String(tok));
@@ -201,7 +202,8 @@ test("offerOwnedOrCancel preserves counted release on rejection, pre-acceptance 
       assert.deepEqual(filler, { _tag: "Some", value: "fill" });
       // Interrupt producer immediately after acceptance.
       yield flickInterrupt(child);
-      const handed = (yield flickTake(qPost)) as { _tag: string; value?: string };
+      const handed = yield flickTake(qPost);
+      assert.deepEqual(handed, { _tag: "Some", value: "tok-post" });
       if (handed._tag === "Some" && handed.value !== undefined) release(handed.value);
       return handed;
     });
@@ -214,11 +216,11 @@ test("offerOwnedOrCancel preserves counted release on rejection, pre-acceptance 
   // 4. Closed queue returns Err(token) on flickOfferOwned too.
   const qClosed = bounded(1);
   end(qClosed);
-  const closedExit = await root(function* () {
+  const closedExit = await root(function* (): Run {
     return yield exitOf(() => flickOfferOwned("tok-closed")(qClosed));
   });
   const ex = asExit(closedExit.value);
   assert.equal(ex.cause, undefined);
   assert.deepEqual(ex.value, { _tag: "Failure", failure: "tok-closed" });
-  assert.equal(isInterrupt(fail("x")), false);
+  assert.equal(hasInterrupts(fail("x")), false);
 });

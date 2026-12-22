@@ -85,26 +85,22 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .tool-versions
-      - run: |
-          cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
-          cargo build-vm-release --locked --target ${{ matrix.target }}
+      - run: cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
       - name: Seed official packages
         run: node tools/release/seed.mjs --out "target/${{ matrix.target }}/release/seed"
-      - name: Package
-        if: runner.os != 'Windows'
+      - name: Build and package VM runtimes and CLI archives
         run: |
-          tar -czf flick-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release flick flick-vm seed
-          tar -czf flick-vm-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release flick-vm
-      - name: Package
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Compress-Archive -Path target/${{ matrix.target }}/release/flick.exe,target/${{ matrix.target }}/release/flick-vm.exe,target/${{ matrix.target }}/release/seed -DestinationPath flick-${{ matrix.target }}.zip
-          Compress-Archive -Path target/${{ matrix.target }}/release/flick-vm.exe -DestinationPath flick-vm-${{ matrix.target }}.zip
+          node tools/release/vm-archives.mjs stage \
+            --target "${{ matrix.target }}" \
+            --out "target/release-archives/${{ matrix.target }}" \
+            --with-cli \
+            --seed-dir "target/${{ matrix.target }}/release/seed"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
-          path: flick*-${{ matrix.target }}.*
+          path: |
+            target/release-archives/${{ matrix.target }}/flick*-${{ matrix.target }}.tar.gz
+            target/release-archives/${{ matrix.target }}/flick*-${{ matrix.target }}.zip
           if-no-files-found: error
 
   npm:
@@ -218,7 +214,11 @@ jobs:
           merge-multiple: true
       # install.sh and the Homebrew formula verify the archives against these;
       # the VSIX, which matches the same glob, is attached with its digest
-      - run: for archive in flick-*; do sha256sum "$archive" > "$archive.sha256"; done
+      - run: |
+          for archive in flick-*.tar.gz flick-*.zip flick-*.vsix; do
+            [ -f "$archive" ] || continue
+            sha256sum "$archive" > "$archive.sha256"
+          done
       # `--latest`: a package release, such as `std-v0.1.0`, is a release of
       # this repository too, and `releases/latest` must name the compiler
       - run: gh release create "$GITHUB_REF_NAME" flick-* --repo "$GITHUB_REPOSITORY" --generate-notes --latest
@@ -308,7 +308,9 @@ jobs:
           node-version-file: .tool-versions
       - run: |
           node --test .github/actions/setup-flick/install.test.mjs
+          node --test .github/actions/setup-flick/vm-runtimes.test.mjs
           node --test tools/release/seed.test.mjs
+          node --test tools/release/vm-archives.test.mjs
 
   # the action of this release, as a workflow of another repository uses it
   installer:
@@ -329,6 +331,7 @@ jobs:
       - uses: ./
         with:
           version: ${{ matrix.version == 'latest' && 'latest' || github.ref_name }}
+          vm-runtimes: server,client
       - name: It is on PATH, and it is this release
         shell: bash
         run: |

@@ -1,6 +1,6 @@
 ---
 title: "Графика и окна в ВМ"
-source_hash: "2e80f924a3c665cf"
+source_hash: "f80c42ed792bf12e"
 ---
 
 Нативная ВМ Flick предоставляет GPU-ресурсы, шейдеры WGSL, конвейеры рендеринга, чистую запись команд проходов рендеринга на Flick, нативные окна и ввод через модули [`Vm.Graphics`](../../api/vm.graphics/), [`Vm.Window`](../../api/vm.window/) и [`Vm.Input`](../../api/vm.input/) из `packages/vm-host`. Нативный бэкенд основан на `wgpu` 27 и `winit` 0.30.
@@ -155,5 +155,7 @@ let paint_window window scene color =
 | Тесты кадров и команд на записывающем хосте | Нет | Нет | `cargo test -p flick-vm --test graphics frame_target` |
 | Модульные и живые внеэкранные тесты хоста | Нет | Lavapipe (`FLICK_TEST_GPU=1`) | `FLICK_TEST_GPU=1 cargo test -p flick-vm-host --features window --lib` |
 | Живые внеэкранные тесты рендеринга и треугольника | Нет | Lavapipe (`FLICK_TEST_GPU=1`) | `FLICK_TEST_GPU=1 cargo test -p flick-vm --all-features --test graphics` |
+| Регрессионный тест батчинга 10 000 спрайтов (симуляция) | Нет | Нет | `cargo test -p flick-vm --features "native-host,graphics,window" --test graphics sprites_bench` |
+| Внеэкранный бенчмарк 10 000 спрайтов | Нет | Lavapipe или аппаратный GPU | `just bench-sprites` |
 | CLI check/fmt/`.fvm`/Quickbin/отказ `server` | Нет | Опционально (`FLICK_TEST_GPU=1` обязателен для GPU) | `FLICK_TEST_GPU=1 cargo test -p flick --test cli vm_triangle` |
 | Интерактивные настольные примеры с окном | Да (X11/Wayland/macOS/Windows) | Да (или Lavapipe) | `flick run --project examples/vm-triangle --runtime client` |

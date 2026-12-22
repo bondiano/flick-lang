@@ -1,0 +1,561 @@
+/// Application-level instanced textured sprite batcher built strictly on
+/// `Vm.Graphics` primitives (shared quad mesh, procedural RGBA8 atlas texture,
+/// sampler, bind group, WGSL render pipeline, and a single per-instance buffer).
+module App.Sprites exposing (
+  Config,
+  Scene,
+  VerifySummary,
+  instance_stride,
+  atlas_size,
+  default_config,
+  sprite_wgsl,
+  make_atlas_bytes,
+  init_scene,
+  pack_instances,
+  submit_batch,
+  render_steady_frame,
+  verify_offscreen,
+)
+
+import App
+import Bytes
+import Fiber
+import Int
+import List
+import Result
+import Vm.Graphics as Graphics exposing (GraphicsError(..))
+
+/// Geometry and render-target dimensions for one sprite benchmark run.
+type alias Config = { sprite_count : Int; width : Int; height : Int }
+
+/// Persistent GPU resources created once during initialization and reused
+/// across every warm-up and measured steady-state frame.
+type alias Scene (c : CaptureRow) = {
+  device : Graphics.Device^c
+  queue : Graphics.Queue^c
+  pipeline : Graphics.RenderPipeline^c
+  bind_group : Graphics.BindGroup^c
+  quad_vb : Graphics.Buffer^c
+  quad_ib : Graphics.Buffer^c
+  instance_buffer : Graphics.Buffer^c
+  target_texture : Graphics.Texture^c
+  target_view : Graphics.TextureView^c
+  config : Config
+}
+
+/// Deterministic offscreen pixel verification summary.
+type alias VerifySummary = {
+  non_bg_samples : Int
+  total_samples : Int
+  checksum : Int
+  bg : String
+  q0 : String
+  q1 : String
+  q2 : String
+  q3 : String
+}
+
+/// Packed instance stride in bytes: `(packed_pos: u32, packed_size: u32, uv_rect: unorm8x4, tint: unorm8x4)`.
+instance_stride : Int
+let instance_stride = 16
+
+/// Side length in texels of the procedural 2x2-tile RGBA8 sprite atlas.
+atlas_size : Int
+let atlas_size = 64
+
+/// Default 10,000-sprite offscreen benchmark configuration (512x512).
+default_config : Config
+let default_config = { sprite_count = 10000; width = 512; height = 512 }
+
+/// WGSL vertex and fragment shaders for instanced textured 2D sprites.
+sprite_wgsl : String
+let sprite_wgsl = """
+@group(0) @binding(0) var atlas_tex: texture_2d<f32>;
+@group(0) @binding(1) var atlas_samp: sampler;
+
+struct VsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+  @location(1) tint: vec4<f32>,
+}
+
+@vertex
+fn vs_main(
+  @location(0) corner: vec2<f32>,
+  @location(1) corner_uv: vec2<f32>,
+  @location(2) packed_pos: u32,
+  @location(3) packed_size: u32,
+  @location(4) uv_rect: vec4<f32>,
+  @location(5) tint: vec4<f32>,
+) -> VsOut {
+  let x = f32(packed_pos & 0xFFFFu) / 65535.0;
+  let y = f32(packed_pos >> 16u) / 65535.0;
+  let w = f32(packed_size & 0xFFFFu) / 65535.0;
+  let h = f32(packed_size >> 16u) / 65535.0;
+  let nx = (x + corner.x * w) * 2.0 - 1.0;
+  let ny = 1.0 - (y + corner.y * h) * 2.0;
+  var out: VsOut;
+  out.pos = vec4<f32>(nx, ny, 0.0, 1.0);
+  out.uv = uv_rect.xy + corner_uv * uv_rect.zw;
+  out.tint = tint;
+  return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+  return textureSample(atlas_tex, atlas_samp, in.uv) * in.tint;
+}
+"""
+
+clear_bg : Graphics.Color
+let clear_bg = {
+  r = 16.0 / 255.0
+  g = 24.0 / 255.0
+  b = 36.0 / 255.0
+  a = 1.0
+}
+
+f_0 : List Int
+let f_0 = [0, 0, 0, 0]
+
+f_1 : List Int
+let f_1 = [0, 0, 128, 63]
+
+quad_vertex_bytes : Bytes.Bytes
+let quad_vertex_bytes =
+  let v0 = f_0 ++ f_0 ++ f_0 ++ f_0
+  let v1 = f_1 ++ f_0 ++ f_1 ++ f_0
+  let v2 = f_1 ++ f_1 ++ f_1 ++ f_1
+  let v3 = f_0 ++ f_1 ++ f_0 ++ f_1
+  Result.with_default Bytes.empty (Bytes.from_list (v0 ++ v1 ++ v2 ++ v3))
+
+quad_index_bytes : Bytes.Bytes
+let quad_index_bytes =
+  Result.with_default Bytes.empty (Bytes.from_list [0, 0, 1, 0, 2, 0, 0, 0, 2, 0, 3, 0])
+
+grid_cols : Int -> Int
+let grid_cols sprite_count =
+  let mut cols = 2
+  while cols * cols < sprite_count do cols = cols + 1
+  cols
+
+tile_rgb : Int -> (Int, Int, Int)
+let tile_rgb tile =
+  match tile with
+  | 0 -> (240, 120, 80)
+  | 1 -> (80, 220, 120)
+  | 2 -> (80, 140, 240)
+  | _ -> (232, 208, 72)
+
+/// Builds a deterministic procedural 64x64 RGBA8 2x2-tile atlas texture (16,384 bytes).
+make_atlas_bytes : Unit -> Bytes.Bytes
+let make_atlas_bytes () =
+  let pixels =
+    List.initialize (atlas_size * atlas_size) (fun i ->
+      let x = i % atlas_size
+      let y = i / atlas_size
+      let tile = (if x < 32 then 0 else 1) + (if y < 32 then 0 else 2)
+      let (r, g, b) = tile_rgb tile
+      [r, g, b, 255]
+    )
+  Result.with_default Bytes.empty (Bytes.from_list (List.concat pixels))
+
+create_atlas_binding :
+  Fiber.Outlives d s =>
+  Graphics.Device^d ->{IO, Scope s; GraphicsError}
+  (Graphics.BindGroupLayout^{s}, Graphics.BindGroup^{s})
+let create_atlas_binding device =
+  let atlas_tex =
+    Graphics.create_texture
+      device
+      (Graphics.texture_2d atlas_size atlas_size Graphics.Rgba8Unorm [
+        Graphics.TextureBinding,
+        Graphics.TextureCopyDst,
+      ])
+  Graphics.write_texture
+    device
+    atlas_tex
+    {
+      region = Graphics.full_region atlas_size atlas_size
+      layout = { offset = 0; bytes_per_row = atlas_size * 4 }
+    }
+    (make_atlas_bytes ())
+  let atlas_view = Graphics.create_texture_view device atlas_tex Graphics.default_texture_view
+  let sampler = Graphics.create_sampler device Graphics.default_sampler
+  let bgl =
+    Graphics.create_bind_group_layout device {
+      label = "sprites_bgl"
+      entries = [
+        { binding = 0; visibility = Graphics.StageFragment; binding_type = Graphics.Texture2D },
+        {
+          binding = 1
+          visibility = Graphics.StageFragment
+          binding_type = Graphics.SamplerBinding
+        },
+      ]
+    }
+  let bind_group =
+    Graphics.create_bind_group device {
+      label = "sprites_bg"
+      layout = bgl
+      entries = [
+        { binding = 0; resource = Graphics.TextureViewResource atlas_view },
+        { binding = 1; resource = Graphics.SamplerResource sampler },
+      ]
+    }
+  (bgl, bind_group)
+
+create_sprite_pipeline :
+  (Fiber.Outlives d s, Fiber.Outlives b s) =>
+  Graphics.Device^d ->
+  Graphics.BindGroupLayout^b ->{IO, Scope s; GraphicsError}
+  Graphics.RenderPipeline^{s}
+let create_sprite_pipeline device bgl =
+  let pl =
+    Graphics.create_pipeline_layout device {
+      label = "sprites_pl"
+      bind_group_layouts = [bgl]
+    }
+  let shader =
+    Graphics.create_shader_module device {
+      label = "sprites.wgsl"
+      source = sprite_wgsl
+    }
+  Graphics.create_render_pipeline device {
+    label = "sprites_pipeline"
+    layout = Some pl
+    vertex = {
+      shader
+      entry_point = "vs_main"
+      buffers = [
+        {
+          array_stride = 16
+          step_mode = Graphics.StepVertex
+          attributes = [
+            { format = Graphics.Float32x2; offset = 0; shader_location = 0 },
+            { format = Graphics.Float32x2; offset = 8; shader_location = 1 },
+          ]
+        },
+        {
+          array_stride = instance_stride
+          step_mode = Graphics.StepInstance
+          attributes = [
+            { format = Graphics.Uint32; offset = 0; shader_location = 2 },
+            { format = Graphics.Uint32; offset = 4; shader_location = 3 },
+            { format = Graphics.Unorm8x4; offset = 8; shader_location = 4 },
+            { format = Graphics.Unorm8x4; offset = 12; shader_location = 5 },
+          ]
+        },
+      ]
+    }
+    fragment =
+      Some {
+        shader
+        entry_point = "fs_main"
+        targets = [{ format = Graphics.Rgba8Unorm; blend = Graphics.BlendNone }]
+      }
+    primitive = Graphics.default_primitive
+    depth_stencil = None
+  }
+
+/// Creates all long-lived GPU resources once outside the steady-state frame loop.
+init_scene :
+  Fiber.Outlives d s => Graphics.Device^d -> Config ->{IO, Scope s; GraphicsError} Scene (d + {s})
+let init_scene device config =
+  let queue = Graphics.queue device
+  let (bgl, bind_group) = create_atlas_binding device
+  let pipeline = create_sprite_pipeline device bgl
+  let quad_vb =
+    Graphics.create_buffer device {
+      size = 64
+      usage = [Graphics.BufferVertex, Graphics.BufferCopyDst]
+    }
+  Graphics.write_buffer device quad_vb 0 quad_vertex_bytes
+  let quad_ib =
+    Graphics.create_buffer device {
+      size = 12
+      usage = [Graphics.BufferIndex, Graphics.BufferCopyDst]
+    }
+  Graphics.write_buffer device quad_ib 0 quad_index_bytes
+  let instance_buffer =
+    Graphics.create_buffer device {
+      size = config.sprite_count * instance_stride
+      usage = [Graphics.BufferVertex, Graphics.BufferCopyDst]
+    }
+  let target_texture =
+    Graphics.create_texture
+      device
+      (Graphics.texture_2d config.width config.height Graphics.Rgba8Unorm [
+        Graphics.RenderAttachment,
+        Graphics.TextureCopySrc,
+      ])
+  let target_view = Graphics.create_texture_view device target_texture Graphics.default_texture_view
+  {
+    device
+    queue
+    pipeline
+    bind_group
+    quad_vb
+    quad_ib
+    instance_buffer
+    target_texture
+    target_view
+    config
+  }
+
+/// Packs `sprite_count` deterministic dynamic sprite instances for `frame` into
+/// one contiguous `sprite_count * 16`-byte buffer without quadratic copying or
+/// execution-rooted `Local.Array` retention.
+pack_instances : Int -> Int -> Bytes.Bytes
+let pack_instances sprite_count frame =
+  let cols = grid_cols sprite_count
+  let half = cols / 2
+  let cell_q = 57344 / cols
+  let size_q = cell_q + 64
+  let size_lo = size_q % 256
+  let size_hi = size_q / 256
+  let b_tint = 192 + ((frame * 13) % 64)
+  let chunks =
+    List.initialize sprite_count (fun i ->
+      let col = i % cols
+      let row = i / cols
+      let wx = ((frame * 17 + row * 7) % 3) * 32
+      let wy = ((frame * 23 + col * 11) % 3) * 32
+      let x_q = 4096 + col * cell_q + wx
+      let y_q = 4096 + row * cell_q + wy
+      let qx = if col < half then 0 else 1
+      let qy = if row < half then 0 else 2
+      let tile = (qx + qy + frame) % 4
+      let u0 = if tile == 1 || tile == 3 then 136 else 8
+      let v0 = if tile >= 2 then 136 else 8
+      let r_tint = 180 + (col * 75) / cols
+      let g_tint = 180 + (row * 75) / cols
+      [
+        x_q % 256,
+        x_q / 256,
+        y_q % 256,
+        y_q / 256,
+        size_lo,
+        size_hi,
+        size_lo,
+        size_hi,
+        u0,
+        v0,
+        112,
+        112,
+        r_tint,
+        g_tint,
+        b_tint,
+        255,
+      ]
+    )
+  Result.with_default Bytes.empty (Bytes.from_list (List.concat chunks))
+
+/// Uploads one packed instance buffer and submits one instanced `draw_indexed`
+/// render pass for all sprites in `scene` (two GPU host calls total).
+submit_batch : Scene c -> Bytes.Bytes ->{IO; GraphicsError} Graphics.Submission
+let submit_batch scene instance_bytes =
+  Graphics.write_buffer scene.device scene.instance_buffer 0 instance_bytes
+  let encoder = Graphics.create_command_encoder scene.device
+  Graphics.with_render_pass
+    encoder
+    {
+      color_attachments = [
+        Graphics.color_attachment scene.target_view (Graphics.Clear clear_bg) Graphics.Store,
+      ]
+      depth_stencil = None
+    }
+    (fun pass ->
+      Graphics.set_pipeline pass scene.pipeline
+      Graphics.set_bind_group pass 0 scene.bind_group
+      Graphics.set_vertex_buffer pass 0 scene.quad_vb Graphics.entire_buffer
+      Graphics.set_vertex_buffer pass 1 scene.instance_buffer Graphics.entire_buffer
+      Graphics.set_index_buffer pass scene.quad_ib Graphics.IndexUint16 Graphics.entire_buffer
+      Graphics.draw_indexed pass (Graphics.draw_indices_instanced 6 scene.config.sprite_count)
+    )
+  Graphics.submit scene.queue [Graphics.finish encoder]
+
+/// Packs `frame` on the CPU and submits one batched instanced draw call.
+render_steady_frame : Scene c -> Int ->{IO; GraphicsError} Graphics.Submission
+let render_steady_frame scene frame =
+  let bytes = pack_instances scene.config.sprite_count frame
+  submit_batch scene bytes
+
+byte_at : Bytes.Bytes -> Int -> Int
+let byte_at bytes idx =
+  match Bytes.get idx bytes with
+  | Some v -> v
+  | None -> -999
+
+abs_diff : Int -> Int -> Int
+let abs_diff a b = if a >= b then a - b else b - a
+
+format_rgba : Int -> Int -> Int -> Int -> String
+let format_rgba r g b a =
+  "("
+    ++ Int.to_string r
+    ++ ","
+    ++ Int.to_string g
+    ++ ","
+    ++ Int.to_string b
+    ++ ","
+    ++ Int.to_string a
+    ++ ")"
+
+type alias Probe = {
+  width : Int
+  x : Int
+  y : Int
+  r : Int
+  g : Int
+  b : Int
+  tol : Int
+}
+
+check_pixel : String -> Bytes.Bytes -> Probe ->{; AppError} String
+let check_pixel label pixels probe =
+  let base = (probe.y * probe.width + probe.x) * 4
+  let r = byte_at pixels base
+  let g = byte_at pixels (base + 1)
+  let b = byte_at pixels (base + 2)
+  let a = byte_at pixels (base + 3)
+  let rendered = format_rgba r g b a
+  let expected = format_rgba probe.r probe.g probe.b 255
+  if abs_diff r probe.r > probe.tol
+    || abs_diff g probe.g > probe.tol
+    || abs_diff b probe.b > probe.tol
+    || abs_diff a 255 > probe.tol then
+    App.fail (label ++ " pixel mismatch: expected " ++ expected ++ ", got " ++ rendered)
+  else
+    rendered
+
+expected_quadrant_rgb : Int -> Int -> Int -> Int -> (Int, Int, Int)
+let expected_quadrant_rgb sprite_count frame qx_pos qy_pos =
+  let cols = grid_cols sprite_count
+  let half = cols / 2
+  let cell_q = 57344 / cols
+  let col_raw = (qx_pos - 4096) / cell_q
+  let row_raw = (qy_pos - 4096) / cell_q
+  let col = Int.max 0 (Int.min (cols - 1) col_raw)
+  let row = Int.max 0 (Int.min (cols - 1) row_raw)
+  let qx = if col < half then 0 else 1
+  let qy = if row < half then 0 else 2
+  let tile = (qx + qy + frame) % 4
+  let (tr, tg, tb) = tile_rgb tile
+  let tint_r = 180 + (col * 75) / cols
+  let tint_g = 180 + (row * 75) / cols
+  let tint_b = 192 + ((frame * 13) % 64)
+  ((tr * tint_r + 127) / 255, (tg * tint_g + 127) / 255, (tb * tint_b + 127) / 255)
+
+type alias QuadrantSpec = {
+  label : String
+  px : Int
+  py : Int
+  qx_pos : Int
+  qy_pos : Int
+}
+
+check_quadrant : Bytes.Bytes -> Config -> Int -> QuadrantSpec ->{; AppError} String
+let check_quadrant pixels cfg frame spec =
+  let (r, g, b) = expected_quadrant_rgb cfg.sprite_count frame spec.qx_pos spec.qy_pos
+  check_pixel spec.label pixels {
+    width = cfg.width
+    x = spec.px
+    y = spec.py
+    r
+    g
+    b
+    tol = 5
+  }
+
+scan_coverage_grid : Bytes.Bytes -> Int -> Int ->{; AppError} (Int, Int, Int)
+let scan_coverage_grid pixels w h =
+  let grid = 32
+  let total_samples = grid * grid
+  let mut non_bg = 0
+  let mut checksum = 17
+  let mut gy = 0
+  while gy < grid do
+    let py = (gy * h + h / 2) / grid
+    let mut gx = 0
+    while gx < grid do
+      let px = (gx * w + w / 2) / grid
+      let base = (py * w + px) * 4
+      let r = byte_at pixels base
+      let g = byte_at pixels (base + 1)
+      let b = byte_at pixels (base + 2)
+      let a = byte_at pixels (base + 3)
+      if abs_diff r 16 > 6 || abs_diff g 24 > 6 || abs_diff b 36 > 6 then non_bg = non_bg + 1
+      checksum = (checksum * 31 + r * 3 + g * 5 + b * 7 + a) % 16777213
+      gx = gx + 1
+    gy = gy + 1
+  if non_bg < 700 then
+    App.fail
+      ("insufficient non-background sprite coverage: "
+        ++ Int.to_string non_bg
+        ++ "/"
+        ++ Int.to_string total_samples)
+  (non_bg, total_samples, checksum)
+
+/// Reads back the rendered offscreen target and validates background corners,
+/// all four textured atlas quadrants, non-empty sprite coverage, and a pixel checksum.
+verify_offscreen : Scene c -> Int ->{IO, Async; GraphicsError, AppError} VerifySummary
+let verify_offscreen scene frame =
+  let cfg = scene.config
+  let w = cfg.width
+  let h = cfg.height
+  let pixels = Graphics.read_texture scene.device scene.target_texture (Graphics.full_region w h)
+  let bg =
+    check_pixel "bg_tl" pixels {
+      width = w
+      x = 4
+      y = 4
+      r = 16
+      g = 24
+      b = 36
+      tol = 2
+    }
+  let _ =
+    check_pixel "bg_br" pixels {
+      width = w
+      x = w - 5
+      y = h - 5
+      r = 16
+      g = 24
+      b = 36
+      tol = 2
+    }
+  let q0 =
+    check_quadrant pixels cfg frame {
+      label = "q0"
+      px = w / 4
+      py = h / 4
+      qx_pos = 16384
+      qy_pos = 16384
+    }
+  let q1 =
+    check_quadrant pixels cfg frame {
+      label = "q1"
+      px = (w * 3) / 4
+      py = h / 4
+      qx_pos = 49152
+      qy_pos = 16384
+    }
+  let q2 =
+    check_quadrant pixels cfg frame {
+      label = "q2"
+      px = w / 4
+      py = (h * 3) / 4
+      qx_pos = 16384
+      qy_pos = 49152
+    }
+  let q3 =
+    check_quadrant pixels cfg frame {
+      label = "q3"
+      px = (w * 3) / 4
+      py = (h * 3) / 4
+      qx_pos = 49152
+      qy_pos = 49152
+    }
+  let (non_bg_samples, total_samples, checksum) = scan_coverage_grid pixels w h
+  { non_bg_samples; total_samples; checksum; bg; q0; q1; q2; q3 }

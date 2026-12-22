@@ -343,6 +343,7 @@ impl SimGpu {
             return graphics_error(heap, "Invalid", "buffer write out of bounds");
         }
         buf.data[off..off + bytes.len()].copy_from_slice(&bytes);
+        self.cmds.write_buffer_sizes.push(bytes.len());
         ok(heap, Value::Unit)
     }
 

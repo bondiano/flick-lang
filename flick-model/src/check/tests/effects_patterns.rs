@@ -52,6 +52,61 @@ fn task_and_await() {
     rejected_by(infer(&task(await_(int(1)))), "≡");
 }
 
+#[test]
+fn capturing_a_closed_callback_does_not_store_its_generic_arguments() {
+    let task_body = Term::lam("x", task(let_("_", var("x"), int(0))));
+    let closed = |t| Type::Captured(Rc::new(t), Caps::default());
+    let callback = Type::fun(a(), Stage::Pure, a());
+    let signature = |p| poly(Type::fun(p, Stage::Pure, closed(eff(ty("Int")))));
+    check(&task_body, &signature(closed(callback.clone()))).expect("only the callback is stored");
+    for held in [
+        a(),
+        callback.clone(),
+        Type::Captured(Rc::new(callback), Caps::owner()),
+        Type::Ref(Rc::new(ty("Int"))),
+    ] {
+        rejected_by(check(&task_body, &signature(held)), "Cap-Owner");
+    }
+}
+
+#[test]
+fn lazy_cells_keep_the_initializers_actual_owner_capture() {
+    let qualify = |t, caps| Type::Captured(Rc::new(t), caps);
+    let lazy = || Type::app(ty("Lazy"), ty("Int"));
+    let mut d = decls();
+    d.hidden.insert(Path::new("Prelude", "Lazy"));
+    // The elided result of the Prelude primitive names the same capture
+    // row as an atom, while the written input has a row variable.
+    let c = Var::Named("c".into());
+    let input = Caps::var(c.clone()).union(&Caps::owner());
+    let output = Caps::atom(c).union(&Caps::owner());
+    let make = Scheme::new(
+        vec![("c".into(), Kind::Captures)],
+        Type::fun(qualify(eff(ty("Int")), input), rt(), qualify(lazy(), output)),
+    );
+    for name in ["lazy_make", "lazy_make_local"] {
+        let path = Path::new("Prelude", name);
+        d.values.insert(path.clone(), make.clone());
+        let body = |value| Term::lam("cell", Term::app(Term::Global(path.clone()), task(value)));
+        let signature = |captures| {
+            mono(Type::fun(
+                Type::Ref(Rc::new(ty("Int"))),
+                rt(),
+                qualify(lazy(), captures),
+            ))
+        };
+        let closed = signature(Caps::default());
+        Checker::new(&d)
+            .check_top(&body(int(1)), &closed)
+            .expect("an initializer with no captures yields a closed lazy");
+        let held = body(let_("_", var("cell"), int(1)));
+        assert!(Checker::new(&d).check_top(&held, &closed).is_err());
+        Checker::new(&d)
+            .check_top(&held, &signature(Caps::owner()))
+            .expect("the owner-qualified lazy can store the captured cell");
+    }
+}
+
 /// (Task) with a generic value (`regions.md` §2.1, `docs/formal/regions.md#a-bounded-variable-reaches-what-the-variable-reaches`): a task
 /// that only holds a value uses nothing of it, so both `a^{≤c}` and a bare
 /// `a` may go into a bare `Eff`.

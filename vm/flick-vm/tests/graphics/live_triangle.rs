@@ -30,7 +30,7 @@ thread_local! {
     static LAST_NATIVE_HANDLES: Cell<usize> = const { Cell::new(0) };
 }
 
-fn live_gpu_lock() -> MutexGuard<'static, ()> {
+pub(crate) fn live_gpu_lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
         .lock()
@@ -73,6 +73,14 @@ impl NativeHostState for CountedNativeState {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self.0.as_any_mut()
+    }
+
+    fn enable_gpu_timestamps(&mut self) {
+        self.0.enable_gpu_timestamps();
+    }
+
+    fn gpu_stats(&self) -> Option<flick_vm_core::GpuRunStats> {
+        self.0.gpu_stats()
     }
 }
 

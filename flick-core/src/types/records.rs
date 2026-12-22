@@ -5,7 +5,7 @@ use super::Checker;
 use super::env::Form;
 use super::ty::{Row, Type};
 use super::typing::Range;
-use crate::diagnostics::suggest::closest;
+use crate::diagnostics::suggest::closest_all;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
 use crate::syntax::cst::{Node, Token};
@@ -128,7 +128,9 @@ impl Checker<'_> {
                 Diagnostic::error(codes::T003, format!("`{shown}` has no field `{label}`"), at)
                     .did_you_mean(label_span, || {
                         let labels = self.labels(record);
-                        closest(&label, labels.iter().map(String::as_str)).map(str::to_owned)
+                        closest_all(&label, labels.iter().map(String::as_str))
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
                     }),
             );
             return Type::Error;

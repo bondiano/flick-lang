@@ -48,6 +48,60 @@ fn comments_doc_comments_and_strings_offer_no_completion() {
 }
 
 #[test]
+fn bare_type_completion_and_quick_fix_apply_the_same_import() {
+    let src = "module App.Main exposing (keep)\n\nkeep : NonEmpty Int -> NonEmpty Int\nlet keep xs = xs\n";
+    let dir = project(
+        "lsp_type_import",
+        &[("flick.toml", LIB), ("src/App/Main.fl", src)],
+    );
+    let file = uri(&dir.join("src/App/Main.fl"));
+    let doc = json!({ "uri": file });
+    let mut lsp = Lsp::start(&dir);
+    lsp.notify("textDocument/didOpen", &json!({ "textDocument": { "uri": file, "languageId": "flick", "version": 1, "text": src } }));
+    let diagnostics = lsp.diagnostics(&file);
+    let unknown = diagnostics
+        .iter()
+        .find(|d| d["code"] == "FLICK-T001")
+        .expect("unknown type");
+    let reply = lsp.request(
+        "textDocument/completion",
+        &json!({ "textDocument": doc, "position": unknown["range"]["end"] }),
+    );
+    let item = reply["result"]
+        .as_array()
+        .expect("completions")
+        .iter()
+        .find(|c| c["label"] == "NonEmpty" && c["kind"] == 7)
+        .expect("type");
+    assert!(item.get("insertText").is_none(), "{item}");
+    let actions = lsp.request(
+        "textDocument/codeAction",
+        &json!({ "textDocument": doc, "range": unknown["range"], "context": { "diagnostics": [unknown] } }),
+    );
+    let fix = actions["result"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .find(|a| a["title"] == "import `NonEmpty` from `NonEmpty`")
+        .expect("import");
+    assert_eq!(fix["kind"], "quickfix");
+    let edits = &fix["edit"]["changes"][&file];
+    assert_eq!(edits, &item["additionalTextEdits"]);
+    assert_eq!(edits.as_array().expect("edits").len(), 1);
+    let edit = &edits[0];
+    assert_eq!(edit["newText"], "\n\nimport NonEmpty exposing (NonEmpty)");
+    let mut fixed = src.to_owned();
+    fixed.replace_range(
+        byte_offset(src, &edit["range"]["start"])..byte_offset(src, &edit["range"]["end"]),
+        edit["newText"].as_str().expect("import"),
+    );
+    lsp.notify("textDocument/didChange", &json!({ "textDocument": { "uri": file, "version": 2 }, "contentChanges": [{ "text": fixed }] }));
+    assert_eq!(lsp.diagnostics(&file), Vec::<Value>::new(), "{fixed}");
+    lsp.notify("textDocument/didClose", &json!({ "textDocument": doc }));
+    lsp.close();
+}
+
+#[test]
 fn completion_after_multibyte_characters_preserves_auto_imports() {
     let helpers =
         "module App.Helpers exposing (shout)\n\nshout : String -> String\nlet shout s = s\n";
