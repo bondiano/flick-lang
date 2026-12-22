@@ -244,6 +244,7 @@ pub(crate) fn descriptor() -> Descriptor {
             .chain([
                 flick_ir::STORAGE_PUBLICATION_CAPABILITY,
                 flick_ir::STORAGE_PUBLICATION_RC_STRATEGY,
+                flick_ir::ATOMIC_PROGRESS_COOPERATIVE,
             ])
             .map(|name| BackendCapability {
                 name: name.into(),
