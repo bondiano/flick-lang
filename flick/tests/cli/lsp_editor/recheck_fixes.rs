@@ -123,3 +123,11 @@ fn inserting_a_record_separator_clears_the_parse_error_without_cascades() {
         assert_eq!(fixed, expected);
     }
 }
+
+#[test]
+fn t023_removes_only_the_bare_echo_stage() {
+    let text = "module App.Main exposing (..)\n\nrender : Int -> String\nlet render n =\n  n\n  |> echo\n  |> show\n";
+    let (fixed, after) = recheck_fix("lsp_echo_stage", text, "FLICK-T023", 0..1, 1);
+    assert_eq!(fixed, text.replace("  |> echo\n", ""));
+    assert!(after.is_empty(), "{fixed}\n{after:?}");
+}
