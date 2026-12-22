@@ -6,6 +6,7 @@ mod actions;
 mod complete;
 mod complete_foreign;
 mod complete_section;
+mod debug_sites;
 mod enrich;
 mod expect;
 mod fields;
