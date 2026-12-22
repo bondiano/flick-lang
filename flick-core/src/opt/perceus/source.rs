@@ -68,6 +68,7 @@ mod std_arbitrary_run;
 mod std_arbitrary_schema;
 mod std_async;
 mod std_atomic;
+mod std_atomic_ref;
 mod std_cache;
 mod std_channel_control;
 mod std_channel_core;

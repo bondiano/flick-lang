@@ -781,6 +781,40 @@ requested order):
 | `flick/go` (`sync/atomic`) | All legal load/store/RMW/CAS pairs | Strengthened to `SeqCst` (Go memory model guarantees sequential consistency for `sync/atomic`) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_go_1287`), `runtime-go/flickrt/atomic_test.go` |
 | `flick/vm` & reference model | All legal load/store/RMW/CAS pairs | Strengthened to `SeqCst` (indivisible `RefGet`/`RefSet`/`RefModify` steps) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_vm_1287`), `flick-model/tests/atomic_ordered.rs` |
 
+### Versioned snapshot publication (`AtomicRef`)
+
+`AtomicRef a` publishes coherent whole-value `DeepImmutable` snapshots across
+fibers and threads (`@capability Send when DeepImmutable a`,
+`@capability Share when DeepImmutable a`). Every `make`, `load`, `get`,
+`store`, `publish`, `swap`, `compare_and_set`, and `compare_exchange` requires
+`DeepImmutable a`, rejecting nested `Ref` cells, mutable or `atomic` records,
+writable buffers, `SynchronizedRef`, unannotated opaque handles, and
+unconstrained generic payloads (`FLICK-T122` / `FLICK-C001`).
+
+Legacy value-based `Ref.compare_and_set` remains separate in `Ref` (requiring
+`Eq a` and comparing payload equality). `AtomicRef` instead mints an immutable
+`Snapshot a` on every publication:
+
+- **Coherent whole snapshots:** publishing a composite value such as `(n, n)`
+  is atomic; readers never observe a torn pair and may keep an older
+  `Snapshot a` indefinitely (`Snapshot a` is itself `DeepImmutable`, `Send`,
+  and `Share`).
+- **Publication identity and ABA resistance:** `compare_and_set`,
+  `compare_exchange`, and `same_publication` compare publication identity, not
+  payload equality. After `A -> B -> A`, the stale token from the first `A`
+  fails to commit, and payloads require no `Eq` instance.
+- **Token validity domain and wrap/reuse policy:** a `Snapshot a` is valid only
+  for the `AtomicRef` that minted it; presenting a token from another
+  `AtomicRef` always conflicts. On GC backends (`flick/js` and `flick/go`),
+  each publication allocates a fresh immutable snapshot node and CAS checks
+  node identity (which remains live while held by the caller, so neither
+  `A -> B -> A` nor 64-bit `version` wrap can alias live tokens). On VM and the
+  reference model, each snapshot carries `(owning_cell, int64_version, value)`
+  and checks both `RefSame` owner identity and monotonic 64-bit version.
+- **Conformance coverage:** `flick/tests/atomic_ref.rs` (JS, Go, VM whole-pair
+  coherence and `A -> B -> A`), `runtime-go/flickrt/atomic_ref_test.go`
+  (`go test -race`), and `flick-model/tests/atomic_ref.rs` (model + counted VM).
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped

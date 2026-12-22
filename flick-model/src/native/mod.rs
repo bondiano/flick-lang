@@ -11,6 +11,7 @@
 )]
 
 mod atomic;
+mod atomic_ref;
 mod binary;
 mod effects;
 mod exit;
@@ -184,6 +185,14 @@ natives! {
     RT, "atomicFieldFetchAdd", 5 => atomic::field_fetch_binop;
     RT, "atomicFieldFetchSub", 5 => atomic::field_fetch_binop;
     RT, "atomicFieldCompareExchange", 6 => atomic::field_compare_exchange;
+    RT, "atomicRefMake", 1 => atomic_ref::make;
+    RT, "atomicRefLoad", 1 => atomic_ref::load;
+    RT, "atomicRefValue", 1 => atomic_ref::value;
+    RT, "atomicRefVersion", 1 => atomic_ref::version;
+    RT, "atomicRefSamePublication", 2 => atomic_ref::same_publication;
+    RT, "atomicRefStore", 2 => atomic_ref::store;
+    RT, "atomicRefSwap", 2 => atomic_ref::swap;
+    RT, "atomicRefCompareExchange", 3 => atomic_ref::compare_exchange;
     RT, "refSame", 2 => |args, _| match args {
         [Term::Loc(a), Term::Loc(b)] => Ok(Term::bool(a == b)),
         _ => Err(format!("{args:?}")),

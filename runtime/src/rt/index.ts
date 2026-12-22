@@ -218,4 +218,14 @@ export {
   atomicFieldStore,
   atomicFieldSwap,
 } from "../core/atomic.ts";
+export {
+  atomicRefCompareExchange,
+  atomicRefLoad,
+  atomicRefMake,
+  atomicRefSamePublication,
+  atomicRefStore,
+  atomicRefSwap,
+  atomicRefValue,
+  atomicRefVersion,
+} from "../core/atomic_ref.ts";
 export { readOwnerEvidence, withOwnerEvidence } from "./fiber.ts";

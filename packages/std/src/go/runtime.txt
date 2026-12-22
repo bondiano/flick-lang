@@ -8,6 +8,14 @@ atomicFieldSwap AtomicFieldSwap
 atomicFieldFetchAdd AtomicFieldFetchAdd
 atomicFieldFetchSub AtomicFieldFetchSub
 atomicFieldCompareExchange AtomicFieldCompareExchange
+atomicRefMake AtomicRefMake
+atomicRefLoad AtomicRefLoad
+atomicRefValue AtomicRefValue
+atomicRefVersion AtomicRefVersion
+atomicRefSamePublication AtomicRefSamePublication
+atomicRefStore AtomicRefStore
+atomicRefSwap AtomicRefSwap
+atomicRefCompareExchange AtomicRefCompareExchange
 checkEmail CheckEmail
 checkNonEmpty CheckNonEmpty
 checkPositive CheckPositive

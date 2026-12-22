@@ -1,0 +1,48 @@
+// Positive coverage for versioned `AtomicRef` snapshot publication (#1288):
+// `DeepImmutable` payloads including types without `Eq`, `A -> B -> A` CAS,
+// retained old snapshots, and sharing both `AtomicRef` and `Snapshot` across fibers.
+module App.AtomicRefPass exposing (..)
+
+import AtomicRef
+import Effect
+
+// Intentionally has NO `Eq` instance: `AtomicRef` compares publication identity.
+type NoEqPayload = Alpha Int | Beta String | Gamma
+
+label_of : NoEqPayload -> Int
+let label_of p =
+  match p with
+  | Alpha n -> n
+  | Beta _ -> -1
+  | Gamma -> 0
+
+aba_without_eq : Unit ->{State} (Bool, Int, Int64)
+let aba_without_eq () =
+  let ref = AtomicRef.make (Alpha 1)
+  let s0 = AtomicRef.load ref
+  AtomicRef.store (Beta "mid") ref
+  let s2 = AtomicRef.publish (Alpha 1) ref
+  let stale_ok = AtomicRef.compare_and_set s0 Gamma ref
+  let committed =
+    match AtomicRef.compare_exchange s2 Gamma ref with
+    | Ok next -> AtomicRef.version next
+    | Err _ -> -1i64
+  (stale_ok || AtomicRef.same_publication s0 s2, label_of (AtomicRef.value s0), committed)
+
+quiet : Failure e -> Unit
+let quiet _ = ()
+
+shared_across_fibers : Unit ->{State, Async} (Int, Int)
+let shared_across_fibers () = scope s {
+  let ref = AtomicRef.make (10, 10)
+  let retained = AtomicRef.load ref
+  let writer = Fiber.spawn s quiet (task { AtomicRef.store (20, 20) ref })
+  let reader = Fiber.spawn s quiet (task { AtomicRef.value retained })
+  Fiber.join writer
+  let (old_first, _) = Fiber.join reader
+  let (_, cur_second) = AtomicRef.get ref
+  (old_first, cur_second)
+}
+
+generic_publish : DeepImmutable a => a -> AtomicRef.AtomicRef a ->{State} AtomicRef.Snapshot a
+let generic_publish v ref = AtomicRef.publish v ref

@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "00b35134126cb770"
+source_hash: "11ccb7e40d8eebdc"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -809,6 +809,42 @@ type Table k v
 | `flick/js` (кооперативный однопоточный) | Все законные пары load/store/RMW/CAS | Усиливается до `SeqCst` (единый последовательный порядок потока) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_js_1287`) |
 | `flick/go` (`sync/atomic`) | Все законные пары load/store/RMW/CAS | Усиливается до `SeqCst` (модель памяти Go гарантирует `SeqCst` для `sync/atomic`) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_go_1287`), `runtime-go/flickrt/atomic_test.go` |
 | `flick/vm` и эталонная модель | Все законные пары load/store/RMW/CAS | Усиливается до `SeqCst` (неделимые шаги `RefGet`/`RefSet`/`RefModify`) | `flick/tests/atomic_ordered.rs` (`atomic_ordered_runs_on_vm_1287`), `flick-model/tests/atomic_ordered.rs` |
+
+### Версионированная публикация снимков (`AtomicRef`)
+
+`AtomicRef a` публикует целостные `DeepImmutable`-снимки между файберами и
+потоками (`@capability Send when DeepImmutable a`,
+`@capability Share when DeepImmutable a`). Операции `make`, `load`, `get`,
+`store`, `publish`, `swap`, `compare_and_set` и `compare_exchange` требуют
+`DeepImmutable a`, отклоняя вложенные `Ref`, записи с `mut`- или
+`atomic`-полями, изменяемые буферы, `SynchronizedRef`, неаннотированные
+непрозрачные дескрипторы и неограниченные обобщённые параметры (`FLICK-T122` /
+`FLICK-C001`).
+
+Прежний `Ref.compare_and_set` по значению остаётся отдельно в модуле `Ref` (он
+требует `Eq a` и сравнивает содержимое). В отличие от него `AtomicRef` выдаёт
+неизменяемый `Snapshot a` при каждой публикации:
+
+- **Целостность снимка:** публикация составного значения, например `(n, n)`,
+  атомарна; читатели никогда не видят разорванную пару и могут удерживать
+  старый `Snapshot a` сколь угодно долго (`Snapshot a` сам обладает
+  `DeepImmutable`, `Send` и `Share`).
+- **Идентичность публикации и защита от ABA:** `compare_and_set`,
+  `compare_exchange` и `same_publication` сравнивают идентичность публикации, а
+  не равенство значений. После `A -> B -> A` устаревший токен от первого `A`
+  не может выполнить запись, а типу данных не требуется экземпляр `Eq`.
+- **Область действия токена и политика переполнения/переиспользования:**
+  `Snapshot a` действителен только для того `AtomicRef`, который его создал;
+  токен от другого `AtomicRef` всегда даёт конфликт. На бэкендах со сборкой
+  мусора (`flick/js`, `flick/go`) каждая публикация создаёт новый неизменяемый
+  узел снимка и CAS сравнивает идентичность узла (пока вызывающий держит токен,
+  узел остаётся живым и не может совпасть ни при `A -> B -> A`, ни при
+  переполнении 64-битного счётчика `version`). В VM и эталонной модели снимок
+  хранит `(ячейка_владельца, int64_версия, значение)` и проверяет как
+  `RefSame` владельца, так и монотонную 64-битную версию.
+- **Тесты соответствия:** `flick/tests/atomic_ref.rs` (JS, Go, VM: целостность
+  пар и `A -> B -> A`), `runtime-go/flickrt/atomic_ref_test.go` (`go test -race`)
+  и `flick-model/tests/atomic_ref.rs` (модель + VM с подсчётом ссылок).
 
 ## Контракты владения для FFI
 

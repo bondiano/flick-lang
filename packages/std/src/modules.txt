@@ -138,6 +138,7 @@ Jwt
 # concurrency
 Atomic
 Atomic.Ordered
+AtomicRef
 SynchronizedRef
 SubscriptionRef
 Deferred
