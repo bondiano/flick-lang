@@ -1114,12 +1114,18 @@ written.
 ```flick
 spawn :
   forall s c r e a.
-  (Fiber.Outlives c s, Fiber.Provided r s, Detached r) =>
+  (Fiber.Outlives c s, Fiber.Provided r s, Detached r, Send c, Send a, Send e) =>
   Fiber.Owner s ->
   (Failure e ->{Scope s | r; none} Unit)^c ->
   (Eff {Scope s | r} e a)^c ->{r; none} Fiber.Fiber e a
 # let spawn owner supervisor child = Fiber.spawn owner supervisor child
 ```
+
+The task and its supervisor must also be safe to send to another fiber
+(`Send c`). The result and the error must meet the same requirement
+(`Send a` and `Send e`). For example, a captured `Ref` belongs to its
+creator even if it lives long enough. Use `SynchronizedRef` for updates
+shared across fibers.
 
 `Fiber.spawn owner supervisor task` registers `task` with `owner`; the
 supervisor observes its failure. A child runs until its owner's scope

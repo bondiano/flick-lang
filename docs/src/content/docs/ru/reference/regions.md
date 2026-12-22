@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: "be096854e564028f"
+source_hash: "5bd39214cdad10cc"
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -1142,12 +1142,18 @@ let both () = scope {
 ```flick
 spawn :
   forall s c r e a.
-  (Fiber.Outlives c s, Fiber.Provided r s, Detached r) =>
+  (Fiber.Outlives c s, Fiber.Provided r s, Detached r, Send c, Send a, Send e) =>
   Fiber.Owner s ->
   (Failure e ->{Scope s | r; none} Unit)^c ->
   (Eff {Scope s | r} e a)^c ->{r; none} Fiber.Fiber e a
 # let spawn owner supervisor child = Fiber.spawn owner supervisor child
 ```
+
+Задачу и супервизор можно передать другому файберу, только если все
+захваченные значения допускают такую передачу (`Send c`). То же требование
+действует для результата и ошибки (`Send a` и `Send e`). Например, даже
+если `Ref` живёт достаточно долго, обращаться к нему может только создавший
+его файбер. Для совместных обновлений используйте `SynchronizedRef`.
 
 `Fiber.spawn owner supervisor task` регистрирует `task` у `owner`;
 супервизор наблюдает за сбоем задачи. Дочерний файбер работает до закрытия

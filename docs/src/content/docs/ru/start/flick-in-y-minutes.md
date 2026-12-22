@@ -1,7 +1,7 @@
 ---
 title: Flick за несколько минут
 description: От первой функции до эффектов, библиотек и инструментов Flick на коротких примерах.
-source_hash: "eb6823ddf51711a5"
+source_hash: "c1d15082f404dbbe"
 ---
 
 Начнём со списка станций и напишем приложение командной строки.
@@ -898,7 +898,9 @@ let transaction job = scope {
 batch : Unit ->{} List Int
 let batch () = parallel_all 2 [task { 1 }, task { 2 }, task { 3 }]
 
-fastest : Detached r => Eff r e a -> Eff r e a ->{r; e} Option a
+fastest :
+  (Detached r, Send c, Send a, Send e) =>
+  (Eff r e a)^c -> (Eff r e a)^c ->{r; e} Option a
 let fastest a b = timeout_option 500 (race_success a b)
 ```
 
