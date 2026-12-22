@@ -257,9 +257,10 @@ pub struct State {
     /// Bounded closure, ground, and canonical-context entailment caches.
     pub(in crate::types::classes) cache: solve::SolverCache,
     /// What each named type asks of its arguments to reach no storage only
-    /// its owner may use, inside a qualifier or not (`capability/reach.rs`).
+    /// its owner may use, inside a qualifier or not, and the generation of
+    /// the environment it was read at (`capability/reach.rs`).
     pub(in crate::types::classes) owner_heads:
-        RefCell<HashMap<(String, String, bool), Option<Lang>>>,
+        RefCell<HashMap<(String, String, bool), (u64, Option<Lang>)>>,
     /// Maximum derivation depth reached inside the active `entail` call
     /// (preserves `Limits::depth` across cache hits).
     pub(super) derivation_max_depth: u32,
