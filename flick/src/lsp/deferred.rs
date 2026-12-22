@@ -60,7 +60,7 @@ impl Server {
         {
             return false;
         }
-        if method == "workspace/symbol" {
+        if matches!(method, "workspace/symbol" | "workspace/willRenameFiles") {
             return true;
         }
         let Some(path) = params["textDocument"]["uri"]

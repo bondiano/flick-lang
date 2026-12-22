@@ -72,12 +72,20 @@ impl<'p> VariantRows<'p> {
         rows: &'r [Vec<Pat>],
         ctor: &'r Ctor,
     ) -> impl Iterator<Item = &'r Vec<Pat>> {
+        self.matching_indices(rows.len(), ctor)
+            .map(move |at| &rows[at])
+    }
+
+    pub(super) fn matching_indices<'r>(
+        &'r self,
+        limit: usize,
+        ctor: &'r Ctor,
+    ) -> impl Iterator<Item = usize> + 'r {
         let named = variant_key(ctor).map_or(&[][..], |key| {
             let start = self.named.partition_point(|(other, _)| *other < key);
             let count = self.named[start..].partition_point(|(other, _)| *other == key);
             &self.named[start..start + count]
         });
-        let limit = rows.len();
         let mut named = named
             .iter()
             .map(|(_, at)| *at)
@@ -95,7 +103,6 @@ impl<'p> VariantRows<'p> {
             (_, Some(_)) => wildcards.next(),
             _ => named.next(),
         })
-        .map(move |at| &rows[at])
     }
 }
 

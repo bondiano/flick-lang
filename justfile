@@ -130,6 +130,8 @@ unit-core-fast part="":
 
 # Fast PR/main `flick-vm` tests in the `e2e` profile under nextest: excludes
 # `fuzz_vm` (nightly fuzz), `queue_perf` and `engine_opt_benches` (cron perf).
+# Use slice across binaries. Counting from one in each small binary put
+# 152 tests on the first of three runners and only 103 on the last.
 unit-vm-fast part="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -139,7 +141,7 @@ unit-vm-fast part="":
     else
         cargo nextest run --cargo-profile e2e --profile ci -p flick-vm --features flick-core/default \
             -E 'not (binary_id(flick-vm::fuzz_vm) | binary_id(flick-vm::queue_perf) | binary_id(flick-vm::engine_opt_benches))' \
-            --partition "count:{{part}}"
+            --partition "slice:{{part}}"
     fi
 
 # `flick`'s tests in the `e2e` profile (optimized, with debug assertions and
@@ -155,7 +157,7 @@ unit-flick part="":
         if [[ "{{part}}" == 1/* ]]; then
             cargo test --profile e2e -p flick --bin flick
         fi
-        cargo nextest run --cargo-profile e2e --profile ci -p flick -E 'not binary_id(flick::bin/flick)' --partition "count:{{part}}"
+        cargo nextest run --cargo-profile e2e --profile ci -p flick -E 'not binary_id(flick::bin/flick)' --partition "slice:{{part}}"
     fi
 
 # The reference model of λFlick: its unit tests, the cases of
@@ -298,7 +300,9 @@ e2e-go-platform:
 e2e-cli:
     cargo build -p flick --profile e2e --test e2e
 
-e2e-compiler: e2e-cli
+e2e-compiler: e2e-cli e2e-vm
+
+e2e-vm:
     cargo build -p flick-vm --profile e2e --bin flick-vm
 
 # What the e2e suites run against: the compiler in the `e2e` profile, the JS
@@ -348,7 +352,7 @@ e2e-docs-site: e2e-js-prepare
 # beside it, and `flick/tests/ignored_tests.rs` holds this recipe to that.
 e2e-tests part="": e2e-prepare backend-fixtures
     cargo nextest run --cargo-profile e2e --profile ci --run-ignored only -p flick -p flick-core \
-      {{ if part != "" { "--partition count:" + part } else { "" } }} \
+      {{ if part != "" { "--partition slice:" + part } else { "" } }} \
       -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts) | test(~measure_typed_dsl_plugins))'
 
 # The documented commands of the type-level examples, run in the checkout
@@ -429,6 +433,12 @@ vm-runtime-matrix:
     pnpm -C packages/effect-ts build
     cargo test --locked -p flick-vm --test wasm_deps
     node vm/tools/runtime-matrix.mjs
+
+# Build, stage, and verify separate server/client/dev VM release archives locally (no publishing)
+vm-release-verify profile="dev" extra="":
+    cargo build --locked -p flick {{ if profile == "release" { "--release --features wasm-plugins" } else { "" } }}
+    node tools/release/vm-archives.mjs stage --profile {{profile}} --host-target-dir --with-cli --out target/vm-release-archives
+    node tools/release/vm-archives-verify.mjs --archives target/vm-release-archives --report target/vm-release-archives/verify-report.json {{extra}}
 
 # The tests/run/model.txt corpus executed in process via `flick run --target vm`
 # in debug and release profiles with empty PATH (no node or go spawned)
@@ -699,7 +709,8 @@ wasm-plugin-host-tests: backend-fixtures backend-test-runtimes
     cargo build -p flick-test-pairs -p flick-test-meta --features guest --target wasm32-wasip2 --release
     cargo clippy -p flick-test-pairs -p flick-test-meta --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings
-    cargo build -p flick --profile e2e --features wasm-plugins
+    # Build the CLI with the same dev-dependency features as the tests.
+    cargo build -p flick --profile e2e --features wasm-plugins --test plugins
     FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins
     cargo test -p flick --profile e2e --features wasm-plugins --test cli fetched_source_plugin_rebuilds
     {{flick}} --offline --project tests/plugins/pairs/flick build

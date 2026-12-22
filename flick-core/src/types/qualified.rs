@@ -6,7 +6,7 @@ use super::gadt::scheme::dicts;
 use super::ty::{Row, Type};
 use super::typing::{Constructor, Ref, range};
 use crate::diagnostics::codes;
-use crate::diagnostics::suggest::closest;
+use crate::diagnostics::suggest::closest_all;
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
 use crate::types::Elem;
@@ -178,8 +178,9 @@ impl Checker<'_> {
                     span,
                     format!("`{qualifier}` does not export `{name}`"),
                     |this| {
-                        let (_, Some(interface)) = this.env.qualified_module(qualifier)? else {
-                            return None;
+                        let Some((_, Some(interface))) = this.env.qualified_module(qualifier)
+                        else {
+                            return Vec::new();
                         };
                         let exports = interface
                             .exports
@@ -455,7 +456,9 @@ impl Checker<'_> {
             }
             None => {
                 self.error_guess(codes::T001, span, unknown_module(qualifier), |this| {
-                    closest(qualifier, this.env.qualifier_names()).map(|g| format!("{g}.{name}"))
+                    closest_all(qualifier, this.env.qualifier_names())
+                        .map(|g| format!("{g}.{name}"))
+                        .collect()
                 });
                 Type::Error
             }
@@ -479,6 +482,8 @@ fn qualified_guess<'a>(
     qualifier: &str,
     name: &str,
     candidates: impl Iterator<Item = &'a str>,
-) -> Option<String> {
-    closest(name, candidates).map(|g| format!("{qualifier}.{g}"))
+) -> Vec<String> {
+    closest_all(name, candidates)
+        .map(|g| format!("{qualifier}.{g}"))
+        .collect()
 }

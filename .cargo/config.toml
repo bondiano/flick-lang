@@ -4,5 +4,10 @@
 FLICK_STD_PATH = { value = "packages/std", relative = true }
 
 # Keep the standalone runtime's release and perf builds identical.
+# Each distribution must be built in its own Cargo invocation with one `dist-*`
+# feature and staged before building the next.
 [alias]
 build-vm-release = "build --config vm/flick-vm/release.toml --release -p flick-vm --bin flick-vm"
+build-vm-server = "build --config vm/flick-vm/release.toml --release -p flick-vm --bin flick-vm --no-default-features --features dist-server"
+build-vm-client = "build --config vm/flick-vm/release.toml --release -p flick-vm --bin flick-vm --no-default-features --features dist-client"
+build-vm-dev = "build --config vm/flick-vm/release.toml --release -p flick-vm --bin flick-vm --no-default-features --features dist-dev"
