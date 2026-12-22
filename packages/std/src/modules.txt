@@ -140,6 +140,7 @@ Atomic
 Atomic.Ordered
 Atomic.Progress
 AtomicRef
+OwnedArray
 SynchronizedRef
 SubscriptionRef
 Deferred
