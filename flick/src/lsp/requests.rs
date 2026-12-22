@@ -35,6 +35,8 @@ mod formatting;
 mod proofs;
 #[path = "quick_fixes.rs"]
 mod quick_fixes;
+#[path = "rename_files.rs"]
+mod rename_files;
 
 pub(super) type Reply = Result<Value, (i64, String)>;
 
@@ -60,6 +62,9 @@ impl Server {
             "flick/validateProofSearch" => self.validate_proof_search(params),
             "textDocument/completion" => self.completion(params),
             "textDocument/codeAction" => self.code_actions(params),
+            "workspace/willRenameFiles" => {
+                Ok(self.will_rename_files(params).unwrap_or(Value::Null))
+            }
             "workspace/symbol" => Ok(self.workspace_symbols(params)),
             _ => self.at_position(method, params),
         }
@@ -421,6 +426,9 @@ fn capabilities() -> Value {
             "documentFormattingProvider": true,
             "documentSymbolProvider": true,
             "workspaceSymbolProvider": true,
+            "workspace": { "fileOperations": { "willRename": {
+                "filters": [{ "scheme": "file", "pattern": { "glob": "**/*.fl", "matches": "file" } }]
+            } } },
             "typeDefinitionProvider": true,
             "foldingRangeProvider": true,
             "inlayHintProvider": true,

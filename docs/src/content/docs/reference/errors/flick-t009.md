@@ -2,10 +2,13 @@
 title: "FLICK-T009"
 ---
 
-A `match` must cover every value of its scrutinee; the diagnostic shows a value
-no arm matches. Arms with `when` guards cover nothing, since the guard may be
-false. A pattern in `let` or in a parameter must match every value: use `match`
-for a pattern that can fail.
+A `match` must cover every possible input. The diagnostic shows up to eight
+missing patterns and indicates when more remain. The quick fix can add
+more arms than the message lists. Replace each `todo` with the intended result.
+An arm with a `when` guard can fail, so cover its inputs with unguarded arms too.
+
+A pattern in a `let` binding or a parameter must match every possible value.
+Use `match` to handle a pattern that can fail.
 
 ```flick
 describe : Option Float -> String

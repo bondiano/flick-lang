@@ -22,7 +22,20 @@ let view state =
     open_source(&mut lsp, &file, source);
     let diagnostics = lsp.diagnostics(&file);
     assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
-    assert!(diagnostics.iter().any(|d| d["code"] == "FLICK-T010"));
+    let unreachable = diagnostics
+        .iter()
+        .find(|d| d["code"] == "FLICK-T010")
+        .expect("unreachable arm");
+    let first = source.find("A ->").expect("covering arm");
+    let related = &unreachable["relatedInformation"][0]["location"];
+    assert_eq!(related["uri"], file);
+    assert_eq!(
+        related["range"],
+        json!({
+            "start": position(source, first),
+            "end": position(source, first + 1)
+        })
+    );
     assert!(diagnostics.iter().any(|d| d["code"] == "FLICK-T055"));
 
     let cleaned = source.replace("  | A -> \"never\"\n", "");
@@ -70,5 +83,53 @@ let view state =
             assert!(after.is_empty(), "{title}\n{text}\n{after:?}");
         }
     }
+    lsp.close();
+}
+
+#[test]
+fn match_on_nonempty_from_list_evaluates_the_call_once() {
+    let source = "module App.Main exposing (..)\n\nimport NonEmpty\n\nkeep : List Int -> Int\nlet keep xs =\n  NonEmpty.from_list xs\n";
+    let dir = project(
+        "lsp_match_on_call",
+        &[("flick.toml", LIB), ("src/App/Main.fl", source)],
+    );
+    let file = uri(&dir.join("src/App/Main.fl"));
+    let mut lsp = Lsp::start(&dir);
+    open_source(&mut lsp, &file, source);
+    let cursor = position(source, source.find("from_list").expect("callee"));
+    let reply = lsp.request(
+        "textDocument/codeAction",
+        &json!({
+            "textDocument": { "uri": file }, "range": { "start": cursor, "end": cursor },
+            "context": { "diagnostics": [] }
+        }),
+    );
+    let action = reply["result"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .find(|a| a["title"] == "pattern match on `NonEmpty.from_list xs`")
+        .unwrap_or_else(|| panic!("{reply}"));
+    let fixed = apply_action(source, &file, action);
+    assert_eq!(fixed.matches("NonEmpty.from_list xs").count(), 1);
+    assert!(
+        fixed.contains("  match NonEmpty.from_list xs with\n"),
+        "{fixed}"
+    );
+    for arm in ["| None -> todo", "| Some _ -> todo"] {
+        assert!(fixed.contains(arm), "{fixed}");
+    }
+    lsp.notify(
+        "textDocument/didChange",
+        &json!({
+            "textDocument": { "uri": file, "version": 2 }, "contentChanges": [{ "text": fixed }]
+        }),
+    );
+    let after = lsp.diagnostics(&file);
+    assert_eq!(
+        after.iter().map(|d| &d["code"]).collect::<Vec<_>>(),
+        ["FLICK-T022", "FLICK-T022"],
+        "{after:?}"
+    );
     lsp.close();
 }
