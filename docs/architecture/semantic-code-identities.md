@@ -1627,13 +1627,16 @@ reads as a miss, and the clean compiler path produces the result again.
 | Build cache, `.flick/cache/*.entry` | SHA-256 over kind, key and payload (`flick/src/cache/verified.rs`) | a miss; the next build replaces it |
 | Saved modules and their input records (`modules/`, `module-inputs/`) | the same checksum, kinds `module-json-v1` and `module-inputs-json-v1` | the module is checked again; the next save replaces the entry |
 | Built-in module files (`builtins-*.jsonl`, `.preflight.cbor`, `.ir.cbor`) | the same checksum, a kind each, keyed by the file name | the built-in modules are checked or lowered again and saved anew |
+| Plugin call results (`plugins/`) | the same checksum, kind `plugin-result-v1`, keyed by the file name | the plugin is called again |
+| Backend descriptors, package answers and file patterns (`descriptors/`, `backends/`) | the same checksum, a kind each, keyed by the component's digest (an answer also by its input) | the component is asked again |
+| Digests of tools and runtimes (`stamps/`) | the same checksum, kind `stamp-v1`, keyed by the file they are of | the file is hashed again |
 
 Before this change the module cache and the built-in module files were
 read as plain JSON and CBOR. A changed string that still parsed was
 compiled: `label = "AAAAMARK"` built as `"BBBBMARK"` after one cached
 module was edited, and `Markdown.escape` emitted `&LT;` after the saved IR
 of the built-in modules was. The plugin, descriptor, package-answer,
-pattern and stamp caches still read unchecked files; #2241 tracks them.
+pattern and stamp caches read unchecked files until #2241.
 
 **Quarantine.** `ContentStore::get` verifies the bytes the host returns.
 Bytes that are not the object go to `StoreHost::quarantine(id, bad)`, and
