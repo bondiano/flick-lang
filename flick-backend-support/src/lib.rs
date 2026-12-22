@@ -1,6 +1,7 @@
 //! Portable code generation helpers shared by the JS/Go emitters and frontend.
 //! These Rust modules are build dependencies, not a public plugin ABI.
 
+pub mod atomic_progress;
 mod bridge;
 pub mod bridge_select;
 pub mod effects;

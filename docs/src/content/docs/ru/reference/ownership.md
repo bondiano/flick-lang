@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "3534d312f528edfe"
+source_hash: "9e0486f57cfb1fc8"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -886,6 +886,24 @@ type Table k v
 | `flick/go` | `storage.publication`, `storage.publication.gc` | Конкурентные корни GC поверх неблокирующих чтений `atomic.Pointer[AtomicRefSnapshot]` | Трёхцветный GC Go удерживает указатели на стеке/в куче при вытеснении горутин и не переиспользует адрес живого снимка; `runtime-go/flickrt/atomic_ref_test.go` (`TestAtomicRefPausedReaderChurnAndGC` под `go test -race`), `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_go_1290`) |
 | `flick/vm` | `storage.publication`, `storage.publication.rc` | Защищённый захват с подсчётом ссылок Perceus (`RefGet` увеличивает счётчик в шаге ячейки) + проверенный протокол эпох покоя (`vm/kernel/src/reclaim.rs`) | Активные читатели удерживают снимок (`RC >= 1` / охранник эпохи); отмена и выход детерминированно снимают защиту, покой освобождает все устаревшие слоты без утечек (`Heap::finish()`), переиспользование слота повышает версию; `vm/kernel/tests/reclaim.rs`, `flick-model/tests/atomic_reclaim.rs`, `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_vm_1290`) |
 | `flick/wasm` | *(без `storage.publication`)* | Не поддерживается — нет проверенной стратегии освобождения для конкурентной публикации | Отклоняет `storage.publication` на этапе `check_target` до запуска; `flick/tests/atomic_reclaim.rs` (`enabled_and_unsupported_profiles_report_publication_reclamation_truthfully_1290`) |
+
+### Гарантии прогресса по операциям и профилям (`Atomic.Progress`)
+
+Семантическая атомарность и аппаратный прогресс без блокировок (lock-free)
+отражаются раздельно через `Atomic.Progress`, возможности `describe()` бэкендов
+и машиночитаемый отчёт `flick_backend_support::atomic_progress::profile_report_json`.
+Запрос `RequireLockFreeStrict` отклоняется на предпроверке до запуска на любом
+неподходящем профиле или операции; `RequireLockFreeOrFallback` явно показывает
+допущенный запасной режим вызывающему коду и инструментам. Произвольные
+повторяемые колбэки `modify_retry` и операции публикации с выделением памяти
+никогда не наследуют безусловную гарантию lock-free.
+
+| Профиль | Возможности прогресса в `describe()` | Скалярные `load`/`store`/`swap`/`fetch_add`/`CAS` | `AtomicRef.load` | `AtomicRef.store`/`swap`/`CAS` | `AtomicRef.try_modify` / `modify_retry` | Допущения и подтверждение |
+| - | - | - | - | - | - | - |
+| `flick/go` | `atomic.progress.scalar-lock-free`, `atomic.progress.snapshot-conditional` | **Lock-free** (`Bool`: 1Б; `Int8`/`Int16`/`Int`/`UInt8`/`UInt16`/`UInt32`: выравн. 4Б; `Int64`/`UInt64`: 8Б; `SeqCst`) | **Lock-free** (8Б `atomic.Pointer.Load`, без выделений) | **Условно** (аппаратный lock-free указатель; выделение узла и safepoints GC Go могут блокировать) | **Условно** (колбэк вызывающего, выделения, GC и повторы при конкуренции) | `runtime-go/flickrt/atomic.go`, `atomic_ref.go`, `flick-backend-support/tests/atomic_progress.rs` |
+| `flick/js` | `atomic.progress.cooperative` | **Кооперативная атомарность** (`SeqCst`, однопоточный цикл событий — не вытесняющий lock-free) | **Кооперативная атомарность** | **Кооперативная атомарность** | **Кооперативная атомарность** | `runtime/src/core/atomic.ts`, `atomic_ref.ts`, `flick/tests/atomic_progress.rs` |
+| `flick/vm` | `atomic.progress.cooperative` | **Кооперативная атомарность** (`SeqCst`, неделимый шаг `RefGet`/`RefSet`/`RefModify`) | **Кооперативная атомарность** | **Кооперативная атомарность** | **Кооперативная атомарность** | `flick-core/src/opt/perceus/source/std_atomic.rs`, `vm/kernel/src/reclaim.rs` |
+| `flick/wasm` | *(нет)* | **Не поддерживается** | **Не поддерживается** | **Не поддерживается** | **Не поддерживается** | `backends/wasm/src/component.rs`, `flick/tests/atomic_progress.rs` |
 
 ## Контракты владения для FFI
 

@@ -526,4 +526,8 @@ pub const STORAGE_PUBLICATION_CAPABILITY: &str = "storage.publication";
 pub const STORAGE_PUBLICATION_GC_STRATEGY: &str = "storage.publication.gc";
 /// Verified protected-acquire reference-counting / quiescent-epoch strategy (`flick/vm`).
 pub const STORAGE_PUBLICATION_RC_STRATEGY: &str = "storage.publication.rc";
+/// Atomic progress capabilities advertised in backend `describe()` (`#1291`).
+pub const ATOMIC_PROGRESS_SCALAR_LOCK_FREE: &str = "atomic.progress.scalar-lock-free";
+pub const ATOMIC_PROGRESS_SNAPSHOT_CONDITIONAL: &str = "atomic.progress.snapshot-conditional";
+pub const ATOMIC_PROGRESS_COOPERATIVE: &str = "atomic.progress.cooperative";
 pub const STORAGE_CAPABILITY_VERSION: &str = "0.1.0";

@@ -855,6 +855,24 @@ cease (including reader exit or cancellation):
 | `flick/vm` | `storage.publication`, `storage.publication.rc` | Protected-acquire Perceus reference counting (`RefGet` dups under the cell step) + verified epoch-based quiescent reclamation protocol (`vm/kernel/src/reclaim.rs`) | Active readers pin their snapshot (`RC >= 1` / epoch guard); cancellation and exit release guards deterministically and quiescence reclaims all retired slots with zero leaks (`Heap::finish()`), bumping versions on slot reuse; `vm/kernel/tests/reclaim.rs`, `flick-model/tests/atomic_reclaim.rs`, `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_vm_1290`) |
 | `flick/wasm` | *(omits `storage.publication`)* | Unsupported — lacks a verified concurrent publication reclamation strategy | Reports `storage.publication` unsupported during `check_target` before execution; `flick/tests/atomic_reclaim.rs` (`enabled_and_unsupported_profiles_report_publication_reclamation_truthfully_1290`) |
 
+### Progress guarantees per operation and profile (`Atomic.Progress`)
+
+Semantic atomicity and hardware lock-free progress are reported separately by
+`Atomic.Progress`, backend `describe()` capabilities, and the machine-readable
+report in `flick_backend_support::atomic_progress::profile_report_json`.
+Requesting `RequireLockFreeStrict` fails preflight before execution on any
+ineligible profile or operation; `RequireLockFreeOrFallback` makes permitted
+fallbacks explicitly visible to callers and inspection output. Arbitrary
+`modify_retry` callbacks and heap-allocating snapshot publications never
+inherit an unconditional lock-free claim.
+
+| Profile | Descriptor progress capabilities | Scalar `load`/`store`/`swap`/`fetch_add`/`CAS` | `AtomicRef.load` | `AtomicRef.store`/`swap`/`CAS` | `AtomicRef.try_modify` / `modify_retry` | Key assumptions & evidence |
+| - | - | - | - | - | - | - |
+| `flick/go` | `atomic.progress.scalar-lock-free`, `atomic.progress.snapshot-conditional` | **Lock-free** (`Bool`: 1B; `Int8`/`Int16`/`Int`/`UInt8`/`UInt16`/`UInt32`: 4B aligned; `Int64`/`UInt64`: 8B aligned; `SeqCst`) | **Lock-free** (8B `atomic.Pointer.Load`, zero allocation) | **Conditional** (hardware lock-free pointer op; node allocation + Go GC safepoints can block) | **Conditional** (caller callback, allocation, GC safepoints, and contention retries) | `runtime-go/flickrt/atomic.go`, `atomic_ref.go`, `flick-backend-support/tests/atomic_progress.rs` |
+| `flick/js` | `atomic.progress.cooperative` | **Cooperative atomic** (`SeqCst`, single-threaded event loop — not preemptive lock-free) | **Cooperative atomic** | **Cooperative atomic** | **Cooperative atomic** | `runtime/src/core/atomic.ts`, `atomic_ref.ts`, `flick/tests/atomic_progress.rs` |
+| `flick/vm` | `atomic.progress.cooperative` | **Cooperative atomic** (`SeqCst`, indivisible `RefGet`/`RefSet`/`RefModify` step) | **Cooperative atomic** | **Cooperative atomic** | **Cooperative atomic** | `flick-core/src/opt/perceus/source/std_atomic.rs`, `vm/kernel/src/reclaim.rs` |
+| `flick/wasm` | *(none)* | **Unsupported** | **Unsupported** | **Unsupported** | **Unsupported** | `backends/wasm/src/component.rs`, `flick/tests/atomic_progress.rs` |
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped
