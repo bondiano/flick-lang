@@ -1,0 +1,64 @@
+// Negative coverage for `Parallel.reduce`, `Parallel.scan_inclusive`, and
+// `Parallel.scan_exclusive` (#1308):
+// 1. Combiner capturing outside `Ref Int` fails `FLICK-G001` and `FLICK-E001`.
+// 2. Combiner capturing outside mutable record fails `FLICK-G001` and `FLICK-E001`.
+// 3. Combiner capturing `Owned` fails `FLICK-T108`.
+// 4. Combiner performing `Host.Console` fails `FLICK-E001`.
+// 5. Non-`DeepImmutable` elements (`Ref Int`) fail `FLICK-T122`.
+module App.ParallelReduceFail exposing (..)
+
+import Host
+import Parallel
+import Platform
+import Ref
+
+type alias Box = { mut n : Int }
+
+make_box : Unit ->{Alloc} Owned Box
+let make_box () = { n = 0 }
+
+bad_reduce_ref_capture : Unit ->{State, Async} Int
+let bad_reduce_ref_capture () =
+  let cell = Ref.make 0
+  Parallel.reduce (Parallel.workers 2 2) 0 (fun a b -> a + b + Ref.get cell) [1, 2, 3, 4]
+
+bad_scan_mut_capture : Unit ->{State, Async} List Int
+let bad_scan_mut_capture () =
+  let b : Box = { n = 1 }
+  Parallel.scan_inclusive (Parallel.workers 2 2) (fun a x -> a + x + b.n) [1, 2, 3]
+
+bad_scan_owned_capture : Unit ->{State, Async} (List Int, Int)
+let bad_scan_owned_capture () =
+  let own = make_box ()
+  Parallel.scan_exclusive
+    (Parallel.workers 2 2)
+    0
+    (fun a x ->
+      ignore own
+      a + x
+    )
+    [1, 2]
+
+bad_reduce_console : Unit ->{State, Async, Host.Console} Int
+let bad_reduce_console () =
+  Parallel.reduce
+    (Parallel.workers 2 2)
+    0
+    (fun a b ->
+      Platform.stdout_line (show a)
+      a + b
+    )
+    [1, 2]
+
+bad_reduce_non_deep_immutable : Unit ->{State, Async} Ref Int
+let bad_reduce_non_deep_immutable () =
+  let c = Ref.make 0
+  Parallel.reduce (Parallel.workers 2 2) c (fun a _ -> a) [c]
+
+//~ FLICK-G001 @23:45-23:76
+//~ FLICK-E001 @23:64-23:76
+//~ FLICK-G001 @28:51-28:73
+//~ FLICK-E001 @28:70-28:73
+//~ FLICK-T108 @36:6-38:12
+//~ FLICK-E001 @48:7-48:36
+//~ FLICK-T122 @56:3-56:18

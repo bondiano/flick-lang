@@ -180,6 +180,7 @@ fn call_create_shader(
 
 #[test]
 fn offscreen_shader_validation_preserves_label_and_recovers_for_valid_shader() {
+    let _gpu_lock = super::test_gpu_lock();
     let require_gpu = env::var_os("FLICK_TEST_GPU").is_some();
     let mut heap = Heap::new();
     let mut services = HostServices::with_ops(&NATIVE_HOST_OPS);

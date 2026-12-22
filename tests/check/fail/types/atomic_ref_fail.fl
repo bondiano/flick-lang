@@ -1,0 +1,73 @@
+// Negative coverage for `AtomicRef` `DeepImmutable` enforcement (#1288):
+// rejects Ref cells, nested mutable cells, mutable/atomic records, writable
+// buffers, SynchronizedRef, unannotated opaque foreign handles, and
+// unconstrained generic wrappers.
+module App.AtomicRefFail exposing (..)
+
+import AtomicRef
+import Buffer
+import Buffer.Local as LocalBuffer
+import Ref
+import SynchronizedRef
+
+type OpaqueHandle
+
+opaque_handle : Unit ->{IO} OpaqueHandle
+foreign opaque_handle from "./host.mjs" "makeHandle"
+  arity 0
+
+// 1. Direct `Ref` fails `DeepImmutable`.
+bad_ref : Unit ->{Alloc} AtomicRef.AtomicRef (Ref Int)
+let bad_ref () = AtomicRef.make (Ref.make 0)
+
+// 2. Nested `Ref` inside an immutable record fails `DeepImmutable`.
+bad_nested_ref : Unit ->{Alloc} AtomicRef.AtomicRef { tag : String; cell : Ref Int }
+let bad_nested_ref () = AtomicRef.make { tag = "x"; cell = Ref.make 0 }
+
+// 3. Nested `Ref` inside a `List` fails `DeepImmutable`.
+bad_list_ref : Unit ->{Alloc} AtomicRef.AtomicRef (List (Ref Int))
+let bad_list_ref () = AtomicRef.make [Ref.make 1]
+
+// 4. Record with a `mut` field fails `DeepImmutable`.
+bad_mut_record : Unit ->{Alloc} AtomicRef.AtomicRef { mut n : Int }
+let bad_mut_record () =
+  let r : { mut n : Int } = { n = 0 }
+  AtomicRef.make r
+
+// 5. Record with an `atomic` field fails `DeepImmutable` (Share, not DeepImmutable).
+bad_atomic_record : Unit ->{Alloc} AtomicRef.AtomicRef { atomic hits : Int }
+let bad_atomic_record () =
+  let r : { atomic hits : Int } = { hits = 0 }
+  AtomicRef.make r
+
+// 6. Writable `Buffer.Local.Mutable` buffer fails `DeepImmutable`.
+bad_buffer :
+  LocalBuffer.Mutable s Buffer.Managed 8 Int ->{Alloc}
+  AtomicRef.AtomicRef (LocalBuffer.Mutable s Buffer.Managed 8 Int)
+let bad_buffer buf = AtomicRef.make buf
+
+// 7. `SynchronizedRef` fails `DeepImmutable`.
+bad_sync_ref : Unit ->{Alloc, Async} AtomicRef.AtomicRef (SynchronizedRef.SynchronizedRef Int)
+let bad_sync_ref () =
+  let sr = SynchronizedRef.make 0
+  AtomicRef.make sr
+
+// 8. Unannotated opaque foreign handle lacks `DeepImmutable`.
+bad_opaque_handle : Unit ->{Alloc, IO} AtomicRef.AtomicRef OpaqueHandle
+let bad_opaque_handle () =
+  let h = opaque_handle ()
+  AtomicRef.make h
+
+// 9. Generic wrapper without `DeepImmutable a =>` fails.
+bad_generic : a ->{Alloc} AtomicRef.AtomicRef a
+let bad_generic x = AtomicRef.make x
+
+//~ FLICK-T122 @21:18-21:32 `Ref Int` is not `DeepImmutable`
+//~ FLICK-T122 @25:25-25:39 `{ cell : Ref Int; tag : String }` is not `DeepImmutable`
+//~ FLICK-T122 @29:23-29:37 `List (Ref Int)` is not `DeepImmutable`
+//~ FLICK-T122 @35:3-35:17 `{ mut n : Int }` is not `DeepImmutable`
+//~ FLICK-T122 @41:3-41:17 `{ atomic hits : Int }` is not `DeepImmutable`
+//~ FLICK-T122 @47:22-47:36 `Mutable s Managed 8 Int` is not `DeepImmutable`
+//~ FLICK-T122 @53:3-53:17 `SynchronizedRef Int` is not `DeepImmutable`
+//~ FLICK-T122 @59:3-59:17 `OpaqueHandle` is not `DeepImmutable`
+//~ FLICK-T122 @63:21-63:35 cannot deduce `DeepImmutable a`

@@ -1,0 +1,279 @@
+/// Exclusive owned contiguous array ranges with consuming split, checked
+/// provenance rejoin (`#1305`), and structured parallel chunk execution
+/// (`#1306`).
+module OwnedArray exposing (
+  OwnedArray,
+  Slice,
+  BackingId,
+  BoundsError(..),
+  JoinError(..),
+  Schedule(..),
+  ChunkConfig,
+  ChunkFailure(..),
+  make,
+  initialize,
+  from_list,
+  from_owned_list,
+  initialize_owned,
+  length,
+  range,
+  backing_id,
+  same_backing,
+  get,
+  set,
+  swap,
+  split_at,
+  join,
+  into_list,
+  borrow,
+  slice_length,
+  slice_offset,
+  slice_backing_id,
+  slice_get,
+  slice_set,
+  slice_swap,
+  slice_update,
+  slice_to_list,
+  sequential_config,
+  workers_config,
+  chunk_ranges,
+  parallel_chunks,
+  try_parallel_chunks,
+)
+
+import Atomic
+import Effect
+import Exit
+import Fail
+import List
+import OwnedArray.Core exposing (..)
+import OwnedArray.Ranges exposing (..)
+import Record
+import Std.Base exposing (parallel_all)
+
+// Internal Send-capable partition handle used only inside `try_parallel_chunks`
+// to pass disjoint slices to `parallel_all` while `OwnedArray` retains the
+// parent owner until every worker drains. Never exported.
+@capability Send when Send a
+type WorkerSlice a
+
+type error ChunkAbort = ChunkAbort Int
+
+type alias WriterCounters = { atomic live : Int; atomic entered : Int; atomic exited : Int }
+
+raw_worker_from_owned : OwnedArray a ->{State} (WorkerSlice a, OwnedArray a)
+foreign raw_worker_from_owned from "flick:rt" "ownedArrayAsSlice"
+  arity 1
+  retention call
+  owned 0
+
+raw_worker_split : WorkerSlice a -> Int -> (WorkerSlice a, WorkerSlice a)
+foreign pure raw_worker_split from "flick:rt" "ownedArraySplitAt"
+  arity 2
+
+raw_worker_len : WorkerSlice a ->{State} Int
+foreign raw_worker_len from "flick:rt" "ownedArraySliceLength"
+  arity 1
+  retention call
+
+raw_worker_to_slice : forall (s : Region) a. WorkerSlice a ->{State} (Slice s a, WorkerSlice a)
+foreign raw_worker_to_slice from "flick:rt" "ownedArrayAsSlice"
+  arity 1
+  retention call
+
+quiet_supervisor : (Failure e -> Unit)^{}
+let quiet_supervisor _ = ()
+
+split_owned_chunks :
+  forall (affine a). Int -> OwnedArray a -> List (OwnedArray a) -> List (OwnedArray a)
+let rec split_owned_chunks size arr acc =
+  let (len, arr) = raw_length arr
+  if len <= size then
+    reverse_linear ([arr] ++ acc) []
+  else
+    let (head_chunk, rest) = raw_split_at arr size
+    split_owned_chunks size rest ([head_chunk] ++ acc)
+
+split_batch :
+  forall (affine a).
+  Int -> List (OwnedArray a) -> List (OwnedArray a) -> (List (OwnedArray a), List (OwnedArray a))
+let rec split_batch n remaining acc =
+  if n <= 0 then
+    (reverse_linear acc [], remaining)
+  else
+    match remaining with
+    | [] -> (reverse_linear acc [], [])
+    | [chunk, ...rest] -> split_batch (n - 1) rest ([chunk] ++ acc)
+
+join_chunk_fibers : List (Fiber.Fiber none b) -> List b ->{Async} List b
+let rec join_chunk_fibers fibers acc =
+  match fibers with
+  | [] -> List.reverse acc
+  | [fiber, ...rest] ->
+    let res = Fiber.join fiber
+    join_chunk_fibers rest ([res] ++ acc)
+
+/// Splits `arr` into deterministic disjoint half-open partitions of size
+/// `config.chunk_size`, lends each partition to `f (chunk_index, slice)`, joins
+/// all workers before returning the reassembled `OwnedArray` (reusing the same
+/// backing), and returns chunk results in chunk-index order.
+///
+/// Capturing outside mutable state is rejected statically by `^{}` (`FLICK-G001` /
+/// `FLICK-T108`); retaining or returning a borrowed `Slice s a` is rejected by
+/// rank-2 region quantification; runtime effects (`IO`, `Async`, `Console`) are
+/// rejected by `->{State}`.
+parallel_chunks :
+  forall (affine a) b.
+  (Send a, Send b) =>
+  ChunkConfig ->
+  OwnedArray a ->
+  (forall (s : Region). ((Int, Slice s a) ->{State} b)^{}) ->{State, Async}
+  (List b, OwnedArray a)
+let parallel_chunks config arr f =
+  let (len, arr) = raw_length arr
+  if len == 0 then
+    ([], arr)
+  else
+    let size = normalize_chunk_size config.chunk_size
+    let workers = worker_count config.schedule
+    let (work_handle, owner_arr) = raw_lend_owner arr
+    let chunks = split_owned_chunks size work_handle []
+    let rec run_seq idx remaining acc =
+      match remaining with
+      | [] -> List.reverse acc
+      | [chunk, ...rest] ->
+        let (slice, back) = raw_as_slice chunk
+        let out = f (idx, slice)
+        ignore back
+        run_seq (idx + 1) rest ([out] ++ acc)
+    let results =
+      if workers <= 1 || len <= size then
+        run_seq 0 chunks []
+      else
+        scope sc {
+          let rec run_batches base_idx remaining acc =
+            match remaining with
+            | [] -> acc
+            | [first, ...tail] ->
+              let (more, rest_batches) = split_batch (workers - 1) tail []
+              let batch = [first] ++ more
+              let rec spawn_batch idx items fibers =
+                match items with
+                | [] -> (idx, reverse_linear fibers [])
+                | [chunk, ...rest] ->
+                  let child =
+                    Fiber.spawn_once
+                      sc
+                      quiet_supervisor
+                      (task {
+                        let (slice, back) = raw_as_slice chunk
+                        let out = f (idx, slice)
+                        ignore back
+                        out
+                      })
+                  spawn_batch (idx + 1) rest ([child] ++ fibers)
+              let (next_idx, fibers) = spawn_batch base_idx batch []
+              let batch_out = join_chunk_fibers fibers []
+              run_batches next_idx rest_batches (acc ++ batch_out)
+          run_batches 0 chunks []
+        }
+    (results, owner_arr)
+
+split_worker_slices : Int -> WorkerSlice a -> List (WorkerSlice a) ->{State} List (WorkerSlice a)
+let rec split_worker_slices size ws acc =
+  let len = raw_worker_len ws
+  if len <= size then
+    List.reverse ([ws] ++ acc)
+  else
+    let (head_ws, rest_ws) = raw_worker_split ws size
+    split_worker_slices size rest_ws ([head_ws] ++ acc)
+
+run_tasks_seq :
+  List ((Eff {State, Async} {ChunkAbort} b)^{}) -> List b ->{State, Async; ChunkAbort} List b
+let rec run_tasks_seq tasks acc =
+  match tasks with
+  | [] -> List.reverse acc
+  | [t, ...rest] ->
+    let v = await t
+    run_tasks_seq rest ([v] ++ acc)
+
+classify_try_exit :
+  Exit {ChunkAbort} (List b) ->
+  Int ->
+  OwnedArray a ->
+  Result (ChunkFailure, OwnedArray a) (List b, OwnedArray a)
+let classify_try_exit ex live owner_arr =
+  match Exit.value ex with
+  | Some results -> Ok (results, owner_arr)
+  | None ->
+    if Exit.has_interrupts ex then
+      Err (Interrupted { partial_writes = true; live_writers_after_drain = live }, owner_arr)
+    else
+      match Exit.find_error_option ex with
+      | Some (ChunkAbort idx) ->
+        Err (
+          ChunkFailed {
+            failed_chunk = idx
+            partial_writes = true
+            live_writers_after_drain = live
+          },
+          owner_arr,
+        )
+      | None ->
+        Err (
+          ChunkFailed { failed_chunk = -1; partial_writes = true; live_writers_after_drain = live },
+          owner_arr,
+        )
+
+/// Structured parallel chunk runner with explicit cancellation, draining, and
+/// post-drain owner recovery. When any worker returns `Err _`, defects, or is
+/// interrupted while siblings are running or paused, all siblings are
+/// interrupted and drained (`live_writers_after_drain == 0`) before `owner_arr`
+/// is returned in `Err (failure, owner_arr)`.
+try_parallel_chunks :
+  (DeepImmutable a, Send b) =>
+  ChunkConfig ->
+  OwnedArray a ->
+  (forall (s : Region). ((Int, Slice s a) ->{State, Async} Result String b)^{}) ->{State, Async}
+  Result (ChunkFailure, OwnedArray a) (List b, OwnedArray a)
+let try_parallel_chunks config arr f =
+  let (len, arr) = raw_length arr
+  if len == 0 then
+    Ok ([], arr)
+  else
+    let size = normalize_chunk_size config.chunk_size
+    let workers = worker_count config.schedule
+    let writers : WriterCounters = { live = 0; entered = 0; exited = 0 }
+    let (ws, owner_arr) = raw_worker_from_owned arr
+    let slices = split_worker_slices size ws []
+    build_tasks :
+      Int ->
+      List (WorkerSlice a) ->
+      List ((Eff {State, Async} {ChunkAbort} b)^{}) ->
+      List ((Eff {State, Async} {ChunkAbort} b)^{})
+    let rec build_tasks idx remaining acc =
+      match remaining with
+      | [] -> List.reverse acc
+      | [w, ...rest] ->
+        let t : (Eff {State, Async} {ChunkAbort} b)^{} = task {
+          scope child_sc {
+            let _ = Atomic.fetch_add_field (Record.label : Record.Label "live") 1 writers
+            let _ = Atomic.fetch_add_field (Record.label : Record.Label "entered") 1 writers
+            defer {
+              let _ = Atomic.fetch_sub_field (Record.label : Record.Label "live") 1 writers
+              let _ = Atomic.fetch_add_field (Record.label : Record.Label "exited") 1 writers
+              ()
+            }
+            let (slice, _) = raw_worker_to_slice w
+            match f (idx, slice) with
+            | Ok out -> out
+            | Err _ -> Fail.fail (ChunkAbort idx)
+          }
+        }
+        build_tasks (idx + 1) rest ([t] ++ acc)
+    let tasks = build_tasks 0 slices []
+    let ex =
+      Effect.exit
+        (task { if workers <= 1 then run_tasks_seq tasks [] else parallel_all workers tasks })
+    let live = Atomic.load_field (Record.label : Record.Label "live") writers
+    classify_try_exit ex live owner_arr

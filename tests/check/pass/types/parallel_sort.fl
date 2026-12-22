@@ -1,0 +1,30 @@
+// Positive coverage for `Parallel.sort` and `Parallel.sort_by` (#1309),
+// including `Ord` sorting, key-projected stable sorting, and immutable lookup
+// priority capture.
+module App.ParallelSortPass exposing (..)
+
+import EqHash
+import HashMap
+import Option
+import Parallel
+
+type alias Entry = { key : Int; orig : Int; tag : String }
+
+sort_ints : List Int ->{State, Async} List Int
+let sort_ints xs = Parallel.sort (Parallel.workers 4 8) xs
+
+sort_entries_by_key : List Entry ->{State, Async} List Entry
+let sort_entries_by_key xs =
+  Parallel.sort_by (Parallel.workers 4 4) (fun a b -> compare a.key b.key) xs
+
+sort_by_immutable_priority : List String ->{State, Async} List String
+let sort_by_immutable_priority xs =
+  let prio = HashMap.from_list EqHash.canonical [("high", 0), ("mid", 1), ("low", 2)]
+  Parallel.sort_by
+    (Parallel.workers 4 3)
+    (fun a b ->
+      let pa = Option.with_default 99 (HashMap.get a prio)
+      let pb = Option.with_default 99 (HashMap.get b prio)
+      compare pa pb
+    )
+    xs

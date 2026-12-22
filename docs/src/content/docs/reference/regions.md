@@ -1114,7 +1114,7 @@ written.
 ```flick
 spawn :
   forall s c r e a.
-  (Fiber.Outlives c s, Fiber.Provided r s, Detached r) =>
+  (Fiber.Outlives c s, Fiber.Provided r s, Detached r, Send c, Send a, Send e) =>
   Fiber.Owner s ->
   (Failure e ->{Scope s | r; none} Unit)^c ->
   (Eff {Scope s | r} e a)^c ->{r; none} Fiber.Fiber e a

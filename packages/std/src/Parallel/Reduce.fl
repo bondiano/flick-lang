@@ -1,0 +1,281 @@
+/// Deterministic fixed-grouping parallel reduction and prefix scans (`#1308`).
+///
+/// Both `reduce` and `scan_inclusive` / `scan_exclusive` depend only on the
+/// logical `config.chunk_size` and never on the worker count (`Sequential`,
+/// `Workers 1`, `Workers 2`, `Workers 4`, ...), matching their sequential
+/// reference oracles bit-for-bit even for non-associative operators such as
+/// IEEE-754 floating-point addition.
+private module Parallel.Reduce exposing (
+  reduce,
+  reduce_reference,
+  scan_inclusive,
+  scan_inclusive_reference,
+  scan_exclusive,
+  scan_exclusive_reference,
+)
+
+import List
+import OwnedArray
+
+norm_chunk : Int -> Int
+let norm_chunk size = if size < 1 then 1 else size
+
+fold_non_empty : (a -> a -> a)^c -> a -> List a -> a
+let rec fold_non_empty combine acc xs =
+  match xs with
+  | [] -> acc
+  | [x, ...rest] -> fold_non_empty combine (combine acc x) rest
+
+reduce_slice_loop :
+  DeepImmutable a => (a -> a -> a)^{} -> OwnedArray.Slice s a -> Int -> Int -> a ->{State} a
+let rec reduce_slice_loop combine s len i acc =
+  if i >= len then
+    acc
+  else
+    match OwnedArray.slice_get s i with
+    | Ok x -> reduce_slice_loop combine s len (i + 1) (combine acc x)
+    | Err _ -> acc
+
+reduce_slice : DeepImmutable a => (a -> a -> a)^{} -> OwnedArray.Slice s a ->{State} Option a
+let reduce_slice combine s =
+  let len = OwnedArray.slice_length s
+  if len <= 0 then
+    None
+  else
+    match OwnedArray.slice_get s 0 with
+    | Ok first -> Some (reduce_slice_loop combine s len 1 first)
+    | Err _ -> None
+
+unwrap_somes : List (Option a) -> List a -> List a
+let rec unwrap_somes xs acc =
+  match xs with
+  | [] -> List.reverse acc
+  | [Some x, ...rest] -> unwrap_somes rest ([x] ++ acc)
+  | [None, ...rest] -> unwrap_somes rest acc
+
+reduce_tree_par :
+  DeepImmutable a => OwnedArray.Schedule -> a -> (a -> a -> a)^{} -> List a ->{State, Async} a
+let rec reduce_tree_par sched zero combine level =
+  match level with
+  | [] -> zero
+  | [single] -> single
+  | _ ->
+    let arr = OwnedArray.from_list level
+    let pair_cfg = { schedule = sched; chunk_size = 2 }
+    let (opts, back) =
+      OwnedArray.parallel_chunks pair_cfg arr (fun (_, s) -> reduce_slice combine s)
+    ignore back
+    reduce_tree_par sched zero combine (unwrap_somes opts [])
+
+/// Reduces `xs` using a fixed logical grouping tree determined solely by
+/// `config.chunk_size`:
+/// - Empty `[]` returns `zero`.
+/// - Non-empty inputs are partitioned into logical leaves of `chunk_size`
+///   elements reduced left-to-right, then combined level-by-level in adjacent
+///   pairs `(L_0 + L_1), (L_2 + L_3), ...` (carrying an unpaired tail node up
+///   unchanged).
+///
+/// The result is identical across `Sequential` and any `Workers n`, and matches
+/// `reduce_reference` bit-for-bit.
+reduce :
+  DeepImmutable a => OwnedArray.ChunkConfig -> a -> (a -> a -> a)^{} -> List a ->{State, Async} a
+let reduce config zero combine xs =
+  match xs with
+  | [] -> zero
+  | _ ->
+    let arr = OwnedArray.from_list xs
+    let (opts, back) = OwnedArray.parallel_chunks config arr (fun (_, s) -> reduce_slice combine s)
+    ignore back
+    reduce_tree_par config.schedule zero combine (unwrap_somes opts [])
+
+take_chunk : Int -> List a -> List a -> (List a, List a)
+let rec take_chunk n xs acc =
+  if n <= 0 then
+    (List.reverse acc, xs)
+  else
+    match xs with
+    | [] -> (List.reverse acc, [])
+    | [x, ...rest] -> take_chunk (n - 1) rest ([x] ++ acc)
+
+chunk_list : Int -> List a -> List (List a) -> List (List a)
+let rec chunk_list size xs acc =
+  match xs with
+  | [] -> List.reverse acc
+  | _ ->
+    let (head, rest) = take_chunk size xs []
+    chunk_list size rest ([head] ++ acc)
+
+reduce_pairs_seq : (a -> a -> a)^c -> List a -> List a -> List a
+let rec reduce_pairs_seq combine xs acc =
+  match xs with
+  | [] -> List.reverse acc
+  | [single] -> List.reverse ([single] ++ acc)
+  | [a, b, ...rest] -> reduce_pairs_seq combine rest ([combine a b] ++ acc)
+
+reduce_tree_seq : a -> (a -> a -> a)^c -> List a -> a
+let rec reduce_tree_seq zero combine level =
+  match level with
+  | [] -> zero
+  | [single] -> single
+  | _ -> reduce_tree_seq zero combine (reduce_pairs_seq combine level [])
+
+reduce_leaf_seq : (a -> a -> a)^c -> List a -> Option a
+let reduce_leaf_seq combine chunk =
+  match chunk with
+  | [] -> None
+  | [first, ...rest] -> Some (fold_non_empty combine first rest)
+
+/// Sequential oracle implementing the exact same logical grouping tree as
+/// `Parallel.reduce`.
+reduce_reference : OwnedArray.ChunkConfig -> a -> (a -> a -> a)^c -> List a -> a
+let reduce_reference config zero combine xs =
+  match xs with
+  | [] -> zero
+  | _ ->
+    let size = norm_chunk config.chunk_size
+    let leaves = unwrap_somes (List.map (reduce_leaf_seq combine) (chunk_list size xs [])) []
+    reduce_tree_seq zero combine leaves
+
+local_scan_slice_loop :
+  DeepImmutable a =>
+  (a -> a -> a)^{} -> OwnedArray.Slice s a -> Int -> Int -> a -> List a ->{State} (List a, a)
+let rec local_scan_slice_loop combine s len i running acc =
+  if i >= len then
+    (List.reverse acc, running)
+  else
+    match OwnedArray.slice_get s i with
+    | Ok x ->
+      let next = combine running x
+      local_scan_slice_loop combine s len (i + 1) next ([next] ++ acc)
+    | Err _ -> (List.reverse acc, running)
+
+local_scan_slice :
+  DeepImmutable a => (a -> a -> a)^{} -> OwnedArray.Slice s a ->{State} Option (List a, a)
+let local_scan_slice combine s =
+  let len = OwnedArray.slice_length s
+  if len <= 0 then
+    None
+  else
+    match OwnedArray.slice_get s 0 with
+    | Ok first -> Some (local_scan_slice_loop combine s len 1 first [first])
+    | Err _ -> None
+
+build_block_carries :
+  (a -> a -> a)^c ->
+  List (List a, a) ->
+  Option a ->
+  List (Option a, List a) ->
+  List (Option a, List a)
+let rec build_block_carries combine blocks carry acc =
+  match blocks with
+  | [] -> List.reverse acc
+  | [(prefixes, block_total), ...rest] ->
+    let next_carry =
+      match carry with
+      | None -> Some block_total
+      | Some prev -> Some (combine prev block_total)
+    build_block_carries combine rest next_carry ([(carry, prefixes)] ++ acc)
+
+shift_block : (a -> a -> a)^c -> (Option a, List a) -> List a
+let shift_block combine (carry, prefixes) =
+  match carry with
+  | None -> prefixes
+  | Some c -> List.map (combine c) prefixes
+
+shift_slice :
+  DeepImmutable a => (a -> a -> a)^{} -> OwnedArray.Slice s (Option a, List a) ->{State} List a
+let shift_slice combine s =
+  match OwnedArray.slice_get s 0 with
+  | Ok entry -> shift_block combine entry
+  | Err _ -> []
+
+/// Fixed-block deterministic parallel inclusive prefix scan:
+/// - Empty `[]` returns `[]`.
+/// - Phase 1 computes local inclusive prefixes per logical block of
+///   `config.chunk_size` in parallel.
+/// - Phase 2 scans block totals left-to-right into fixed exclusive carries.
+/// - Phase 3 shifts blocks `k >= 1` in parallel by their block carry.
+///
+/// The result depends only on `config.chunk_size` (never on worker count) and
+/// matches `scan_inclusive_reference` bit-for-bit.
+scan_inclusive :
+  DeepImmutable a => OwnedArray.ChunkConfig -> (a -> a -> a)^{} -> List a ->{State, Async} List a
+let scan_inclusive config combine xs =
+  match xs with
+  | [] -> []
+  | _ ->
+    let arr = OwnedArray.from_list xs
+    let (opts, back) =
+      OwnedArray.parallel_chunks config arr (fun (_, s) -> local_scan_slice combine s)
+    ignore back
+    let blocks = unwrap_somes opts []
+    let entries = build_block_carries combine blocks None []
+    let entries_arr = OwnedArray.from_list entries
+    let shift_cfg = { schedule = config.schedule; chunk_size = 1 }
+    let (shifted, back2) =
+      OwnedArray.parallel_chunks shift_cfg entries_arr (fun (_, s) -> shift_slice combine s)
+    ignore back2
+    List.concat shifted
+
+local_scan_list_loop : (a -> a -> a)^c -> List a -> a -> List a -> (List a, a)
+let rec local_scan_list_loop combine xs running acc =
+  match xs with
+  | [] -> (List.reverse acc, running)
+  | [x, ...rest] ->
+    let next = combine running x
+    local_scan_list_loop combine rest next ([next] ++ acc)
+
+local_scan_list : (a -> a -> a)^c -> List a -> Option (List a, a)
+let local_scan_list combine xs =
+  match xs with
+  | [] -> None
+  | [first, ...rest] -> Some (local_scan_list_loop combine rest first [first])
+
+/// Sequential oracle implementing the exact same fixed-block grouping as
+/// `Parallel.scan_inclusive`.
+scan_inclusive_reference : OwnedArray.ChunkConfig -> (a -> a -> a)^c -> List a -> List a
+let scan_inclusive_reference config combine xs =
+  match xs with
+  | [] -> []
+  | _ ->
+    let size = norm_chunk config.chunk_size
+    let blocks = unwrap_somes (List.map (local_scan_list combine) (chunk_list size xs [])) []
+    let entries = build_block_carries combine blocks None []
+    List.concat (List.map (shift_block combine) entries)
+
+split_init_last : List a -> List a -> Option (List a, a)
+let rec split_init_last xs acc =
+  match xs with
+  | [] -> None
+  | [last] -> Some (List.reverse acc, last)
+  | [x, ...rest] -> split_init_last rest ([x] ++ acc)
+
+exclusive_from_inclusive : a -> List a -> (List a, a)
+let exclusive_from_inclusive zero inc =
+  match split_init_last inc [] with
+  | None -> ([], zero)
+  | Some (init, total) -> ([zero] ++ init, total)
+
+/// Fixed-block deterministic parallel exclusive prefix scan returning
+/// `(prefixes, total)`:
+/// - Empty `[]` returns `([], zero)`.
+/// - Non-empty inputs of length `n` return `prefixes` of length `n` starting
+///   with `zero` followed by the first `n - 1` inclusive prefixes, and `total`
+///   equal to the final inclusive prefix.
+///
+/// Matches `scan_exclusive_reference` bit-for-bit across all worker counts.
+scan_exclusive :
+  DeepImmutable a =>
+  OwnedArray.ChunkConfig -> a -> (a -> a -> a)^{} -> List a ->{State, Async} (List a, a)
+let scan_exclusive config zero combine xs =
+  match xs with
+  | [] -> ([], zero)
+  | _ -> exclusive_from_inclusive zero (scan_inclusive config combine xs)
+
+/// Sequential oracle implementing the exact same fixed-block grouping as
+/// `Parallel.scan_exclusive`.
+scan_exclusive_reference : OwnedArray.ChunkConfig -> a -> (a -> a -> a)^c -> List a -> (List a, a)
+let scan_exclusive_reference config zero combine xs =
+  match xs with
+  | [] -> ([], zero)
+  | _ -> exclusive_from_inclusive zero (scan_inclusive_reference config combine xs)

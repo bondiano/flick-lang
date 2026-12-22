@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 use std::{env, slice};
 
+use super::super::error_map::record_field;
 use super::*;
 
 fn pending(table: &mut Devices, bytes: u64) -> (i64, Arc<Request>) {
@@ -100,6 +101,7 @@ fn offscreen_device_and_submission() {
     if env::var_os("FLICK_TEST_GPU").is_none() {
         return;
     }
+    let _gpu_lock = test_gpu_lock();
     let mut table = Devices::default();
     let id = table.open(limits(0, 0).expect("limits")).expect("ticket");
     let deadline = Instant::now() + Duration::from_secs(30);

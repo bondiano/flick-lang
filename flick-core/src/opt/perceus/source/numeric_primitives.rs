@@ -137,6 +137,12 @@ impl Lower<'_> {
         if let Some(result) = self.std_atomic_foreign(value, span, block) {
             return Some(result);
         }
+        if let Some(result) = self.std_atomic_ref_foreign(value, span, block) {
+            return Some(result);
+        }
+        if let Some(result) = self.std_owned_array_foreign(value, span, block) {
+            return Some(result);
+        }
         if let Some(result) = self.std_effect_ops_foreign(value, span, block) {
             return Some(result);
         }

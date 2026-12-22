@@ -1,0 +1,114 @@
+// Negative coverage for `AtomicRef.try_modify` and `AtomicRef.modify_retry`
+// callback contracts (#1289): rejects runtime effects (State, IO, Async),
+// local mutable reads/writes, mutable external captures (Ref, Local), and
+// one-shot (`Once` / affine / linear / Owned) captures in `modify_retry`.
+module App.AtomicRefModifyFail exposing (..)
+
+import AtomicRef
+import Host
+import Platform
+import Ref
+
+affine type Ticket = Ticket Int
+
+use_ticket : Ticket -> Int
+let use_ticket t =
+  match t with
+  | Ticket n -> n
+
+type alias Counter = { mut count : Int }
+
+// 1. Callback with `State` effect (`Ref.set`) rejected in `modify_retry`.
+bad_retry_state_effect : Unit ->{State} Int
+let bad_retry_state_effect () =
+  let ref = AtomicRef.make 0
+  let side = Ref.make 0
+  AtomicRef.modify_retry
+    (fun cur ->
+      Ref.set side (cur + 1)
+      (cur, cur + 1)
+    )
+    ref
+
+// 2. Callback with `Host.Console` (`IO`) effect rejected in `modify_retry`.
+bad_retry_io_effect : Unit ->{State, Host.Console} Int
+let bad_retry_io_effect () =
+  let ref = AtomicRef.make 0
+  AtomicRef.modify_retry
+    (fun cur ->
+      Platform.stdout_line (show cur)
+      (cur, cur + 1)
+    )
+    ref
+
+// 3. Callback with `State` effect rejected in `try_modify` too (candidate must be pure).
+bad_try_state_effect : Unit ->{State} AtomicRef.ModifyOutcome Int Int
+let bad_try_state_effect () =
+  let ref = AtomicRef.make 0
+  let side = Ref.make 0
+  AtomicRef.try_modify
+    (fun cur ->
+      Ref.set side 1
+      (cur, cur + 1)
+    )
+    ref
+
+// 4. Callback mutating or reading a local `mut s` region rejected in `modify_retry`.
+bad_retry_local_mut : Unit ->{State} Int
+let bad_retry_local_mut () =
+  let ref = AtomicRef.make 0
+  mut s {
+    let c : Local s Counter = { count = 0 }
+    AtomicRef.modify_retry
+      (fun cur ->
+        c.count = cur + 1
+        (cur, cur + 1)
+      )
+      ref
+  }
+
+// 5. Callback capturing an external mutable `Ref` (even without calling `Ref.set`)
+//    is rejected by `modify_retry`'s `^{}` closed capture contract.
+bad_retry_captures_ref : Unit ->{State} Int
+let bad_retry_captures_ref () =
+  let ref = AtomicRef.make 0
+  let side = Ref.make 0
+  AtomicRef.modify_retry
+    (fun cur ->
+      let _ = Ref.same side side
+      (cur, cur + 1)
+    )
+    ref
+
+// 6. One-shot (`Once`) closure capturing an `affine` value is rejected in `modify_retry`
+//    because a retry would reuse the moved capture.
+bad_retry_once_capture : Unit ->{State} Int
+let bad_retry_once_capture () =
+  let ref = AtomicRef.make 0
+  let ticket = Ticket 7
+  AtomicRef.modify_retry (fun cur -> (cur, cur + use_ticket ticket)) ref
+
+// 7. One-shot closure capturing an `Owned` handle is rejected in `modify_retry`.
+make_counter : Unit ->{Alloc} Owned Counter
+let make_counter () = { count = 0 }
+
+bad_retry_owned_capture : Unit ->{State} Int
+let bad_retry_owned_capture () =
+  let ref = AtomicRef.make 0
+  let own = make_counter ()
+  AtomicRef.modify_retry
+    (fun cur ->
+      ignore own
+      (cur, cur + 1)
+    )
+    ref
+
+//~ FLICK-G001 @27:6-29:21 holds no captures
+//~ FLICK-E001 @28:7-28:29 requires service `State`
+//~ FLICK-E001 @39:7-39:38 requires service `Console`
+//~ FLICK-E001 @51:7-51:21 requires service `State`
+//~ FLICK-G001 @63:8-65:23 holds no captures
+//~ FLICK-E001 @64:9-64:26 requires local state in region `s`
+//~ FLICK-G001 @77:6-79:21 holds no captures
+//~ FLICK-T108 @89:27-89:68 can only run once (`Once`)
+//~ FLICK-T108 @100:6-102:21 can only run once (`Once`)

@@ -1,0 +1,35 @@
+// Positive coverage for separated one-shot (`try_modify`) and retrying
+// (`modify_retry`) `AtomicRef` callbacks (#1289).
+module App.AtomicRefModifyPass exposing (..)
+
+import AtomicRef
+
+affine type Token = Token Int
+
+unwrap_token : Token -> Int
+let unwrap_token tok =
+  match tok with
+  | Token n -> n
+
+// One-shot `try_modify` accepts a `Once` callback capturing an affine value.
+one_shot_with_affine_capture : Unit ->{State} Int
+let one_shot_with_affine_capture () =
+  let ref = AtomicRef.make 10
+  let tok = Token 5
+  match AtomicRef.try_modify (fun cur -> (cur, cur + unwrap_token tok)) ref with
+  | AtomicRef.Committed old snap -> old + AtomicRef.value snap
+  | AtomicRef.Conflict obs -> AtomicRef.value obs
+
+// Retrying `modify_retry` accepts a pure reusable callback capturing plain immutable values.
+retry_with_immutable_capture : Int ->{State} Int
+let retry_with_immutable_capture delta =
+  let ref = AtomicRef.make 0
+  AtomicRef.modify_retry (fun cur -> (cur + delta, cur + delta)) ref
+
+// `try_update` and `update_retry` work on pure state transitions.
+updates_clean : Unit ->{State} Int
+let updates_clean () =
+  let ref = AtomicRef.make 1
+  let _ = AtomicRef.try_update (+ 1) ref
+  let snap = AtomicRef.update_retry (* 3) ref
+  AtomicRef.value snap

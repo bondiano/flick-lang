@@ -1,0 +1,32 @@
+{
+  "oracle_version": "0.1.0",
+  "seed": 1,
+  "profile": "failing-control-lost-rmw",
+  "category": "controlled_schedule",
+  "require_coherent_pairs": false,
+  "initial_scalars": { "hits": 0 },
+  "initial_snapshots": {},
+  "events": [
+    {
+      "id": 0,
+      "actor": "writer_a",
+      "invoke_seq": 0,
+      "return_seq": 2,
+      "op": { "kind": "scalar_fetch_add", "field": "hits", "order": "seq_cst", "delta": 1, "previous": 0 }
+    },
+    {
+      "id": 1,
+      "actor": "writer_b",
+      "invoke_seq": 0,
+      "return_seq": 2,
+      "op": { "kind": "scalar_fetch_add", "field": "hits", "order": "seq_cst", "delta": 1, "previous": 0 }
+    },
+    {
+      "id": 2,
+      "actor": "main",
+      "invoke_seq": 3,
+      "return_seq": 4,
+      "op": { "kind": "scalar_load", "field": "hits", "order": "seq_cst", "observed": 1 }
+    }
+  ]
+}

@@ -832,7 +832,9 @@ constraint, is `FLICK-E017`:
 #   | Emit.emit x -> [x] ++ resume ()
 #   | return () -> []
 #
-both_of : forall r e a. Detached r => Eff r e a -> Eff r e a ->{r; e} (a, a)
+both_of :
+  forall r e c a.
+  (Detached r, Send c, Send a, Send e) => (Eff r e a)^c -> (Eff r e a)^c ->{r; e} (a, a)
 let both_of first second = parallel first second
 
 children : Unit ->{} (List Int, List Int)

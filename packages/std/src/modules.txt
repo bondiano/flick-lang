@@ -137,6 +137,9 @@ Jwt
 # end of time
 # concurrency
 Atomic
+Atomic.Ordered
+Atomic.Progress
+AtomicRef
 SynchronizedRef
 SubscriptionRef
 Deferred
@@ -198,6 +201,13 @@ Effect.Errors
 Effect.Concurrency
 Effect.Observe
 Effect
+OwnedArray.Ranges
+OwnedArray.Core
+OwnedArray
+Parallel.Core
+Parallel.Reduce
+Parallel.Sort
+Parallel
 FiberHandle
 FiberMap
 FiberSet

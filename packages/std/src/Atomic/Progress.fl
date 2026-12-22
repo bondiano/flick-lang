@@ -1,0 +1,192 @@
+/// Queryable per-operation progress guarantees and preflight checks per
+/// backend profile (`#1291`).
+///
+/// Distinguishes semantic atomicity, hardware preemptive lock-free progress,
+/// cooperative single-threaded execution, conditional progress (where
+/// allocation, GC safepoints, or arbitrary caller retry callbacks enter the
+/// cost model), blocking fallback, and unsupported operations.
+module Atomic.Progress exposing (
+  Profile(..),
+  Operation(..),
+  Representation(..),
+  Guarantee(..),
+  Requirement(..),
+  Claim,
+  PreflightOutcome(..),
+  profile_id,
+  representation_width_bits,
+  representation_alignment_bytes,
+  claim_for,
+  preflight,
+  is_lock_free,
+)
+
+/// Backend/runtime profile whose atomic progress guarantees are queried.
+type Profile = GoNative | JsCooperative | VmCooperative | WasmCore
+
+/// Atomic operation family.
+type Operation =
+  | ScalarLoad
+  | ScalarStore
+  | ScalarSwap
+  | ScalarFetchAddSub
+  | ScalarCompareExchange
+  | SnapshotLoad
+  | SnapshotStore
+  | SnapshotSwap
+  | SnapshotCompareExchange
+  | SnapshotTryModify
+  | SnapshotModifyRetry
+
+/// Physical representation of the atomic operand.
+type Representation =
+  | ReprBool
+  | ReprInt8
+  | ReprInt16
+  | ReprInt32
+  | ReprInt64
+  | ReprUInt8
+  | ReprUInt16
+  | ReprUInt32
+  | ReprUInt64
+  | ReprSnapshotPointer
+
+/// Progress classification of an operation on a profile.
+type Guarantee = LockFree | CooperativeAtomic | BlockingFallback | Conditional String | Unsupported
+
+/// Preflight progress requirement requested before execution.
+type Requirement = RequireSemanticAtomic | RequireLockFreeStrict | RequireLockFreeOrFallback
+
+/// Structured progress claim for one `(Profile, Operation, Representation)`.
+type alias Claim = {
+  profile : Profile
+  operation : Operation
+  representation : Representation
+  width_bits : Int
+  alignment_bytes : Int
+  lowered_order : String
+  semantic_atomicity : Bool
+  guarantee : Guarantee
+}
+
+/// Result of preflight progress checking before execution.
+type PreflightOutcome = Satisfied Claim | SatisfiedWithFallback Claim String | Rejected Claim String
+
+/// Stable backend descriptor identifier matching `describe()`.
+profile_id : Profile -> String
+let profile_id profile =
+  match profile with
+  | GoNative -> "flick/go"
+  | JsCooperative -> "flick/js"
+  | VmCooperative -> "flick/vm"
+  | WasmCore -> "flick/wasm"
+
+/// Bit width of `repr`.
+representation_width_bits : Representation -> Int
+let representation_width_bits repr =
+  match repr with
+  | ReprBool -> 8
+  | ReprInt8 -> 8
+  | ReprUInt8 -> 8
+  | ReprInt16 -> 16
+  | ReprUInt16 -> 16
+  | ReprInt32 -> 32
+  | ReprUInt32 -> 32
+  | ReprInt64 -> 64
+  | ReprUInt64 -> 64
+  | ReprSnapshotPointer -> 64
+
+/// Required natural slot alignment in bytes for `repr`.
+representation_alignment_bytes : Representation -> Int
+let representation_alignment_bytes repr =
+  match repr with
+  | ReprBool -> 1
+  | ReprInt8 -> 4
+  | ReprInt16 -> 4
+  | ReprInt32 -> 4
+  | ReprUInt8 -> 4
+  | ReprUInt16 -> 4
+  | ReprUInt32 -> 4
+  | ReprInt64 -> 8
+  | ReprUInt64 -> 8
+  | ReprSnapshotPointer -> 8
+
+go_guarantee : Operation -> Guarantee
+let go_guarantee op =
+  match op with
+  | ScalarLoad -> LockFree
+  | ScalarStore -> LockFree
+  | ScalarSwap -> LockFree
+  | ScalarFetchAddSub -> LockFree
+  | ScalarCompareExchange -> LockFree
+  | SnapshotLoad -> LockFree
+  | SnapshotStore -> Conditional "node allocation and Go GC safepoints can block"
+  | SnapshotSwap -> Conditional "node allocation and Go GC safepoints can block"
+  | SnapshotCompareExchange -> Conditional "node allocation and Go GC safepoints can block"
+  | SnapshotTryModify ->
+    Conditional "bounded by caller callback evaluation, allocation, and Go GC safepoints"
+  | SnapshotModifyRetry ->
+    Conditional "arbitrary retry callback and allocator do not inherit unconditional lock-free"
+
+/// Returns the truthful progress claim for `(profile, operation, repr)`.
+claim_for : Profile -> Operation -> Representation -> Claim
+let claim_for profile operation repr =
+  let (atomic_ok, order, guarantee) =
+    match profile with
+    | WasmCore -> (false, "none", Unsupported)
+    | JsCooperative -> (true, "SeqCst", CooperativeAtomic)
+    | VmCooperative -> (true, "SeqCst", CooperativeAtomic)
+    | GoNative -> (true, "SeqCst", go_guarantee operation)
+  {
+    profile
+    operation
+    representation = repr
+    width_bits = representation_width_bits repr
+    alignment_bytes = representation_alignment_bytes repr
+    lowered_order = order
+    semantic_atomicity = atomic_ok
+    guarantee
+  }
+
+/// Returns `true` iff `claim` guarantees unconditional preemptive lock-free progress.
+is_lock_free : Claim -> Bool
+let is_lock_free claim =
+  match claim.guarantee with
+  | LockFree -> true
+  | _ -> false
+
+preflight_strict : Claim -> PreflightOutcome
+let preflight_strict claim =
+  match claim.guarantee with
+  | LockFree -> Satisfied claim
+  | CooperativeAtomic ->
+    Rejected claim ("cooperative single-threaded profile " ++ profile_id claim.profile)
+  | BlockingFallback -> Rejected claim "uses blocking fallback"
+  | Conditional why -> Rejected claim why
+  | Unsupported -> Rejected claim "unsupported on profile"
+
+preflight_with_fallback : Claim -> PreflightOutcome
+let preflight_with_fallback claim =
+  match claim.guarantee with
+  | LockFree -> Satisfied claim
+  | CooperativeAtomic ->
+    SatisfiedWithFallback
+      claim
+      ("fallback: cooperative single-threaded atomicity on " ++ profile_id claim.profile)
+  | BlockingFallback -> SatisfiedWithFallback claim "fallback: blocking atomic fallback"
+  | Conditional why -> SatisfiedWithFallback claim ("fallback: conditional (" ++ why ++ ")")
+  | Unsupported -> Rejected claim "unsupported on profile"
+
+/// Checks a progress requirement before execution, rejecting ineligible
+/// profiles under `RequireLockFreeStrict` and exposing explicit fallback
+/// notices under `RequireLockFreeOrFallback`.
+preflight : Profile -> Operation -> Representation -> Requirement -> PreflightOutcome
+let preflight profile operation repr req =
+  let claim = claim_for profile operation repr
+  if not claim.semantic_atomicity then
+    Rejected claim ("unsupported on profile " ++ profile_id profile)
+  else
+    match req with
+    | RequireSemanticAtomic -> Satisfied claim
+    | RequireLockFreeStrict -> preflight_strict claim
+    | RequireLockFreeOrFallback -> preflight_with_fallback claim

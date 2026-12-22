@@ -21,3 +21,4 @@ pub mod module_contract_publication;
 pub mod service_implementation_contracts;
 pub mod source_package_layout;
 pub mod vm_graphics;
+pub mod vm_graphics_commands;

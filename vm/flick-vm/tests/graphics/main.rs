@@ -3,12 +3,15 @@
 
 mod commands;
 mod commands_errors;
+mod frame_target;
 #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
 mod live;
 #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
 mod live_pipelines;
 #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
 mod live_render;
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+mod live_triangle;
 mod pipelines;
 mod pipelines_errors;
 mod resources;
@@ -134,7 +137,7 @@ impl NativeHostOps for Recorder {
     fn new_state(&self) -> Box<dyn NativeHostState> {
         #[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
         if use_native() {
-            return native_host_ops().new_state();
+            return live_triangle::wrap_native_state(native_host_ops().new_state());
         }
         Box::new(Self)
     }
@@ -186,7 +189,10 @@ impl Trace {
             2 => ("KeyDown", vec![space(heap)?, Value::Bool(true)]),
             4 => ("KeyUp", vec![space(heap)?]),
             5 => ("PointerMove", vec![Value::Float(10.), Value::Float(2.)]),
-            6 => ("Resized", vec![Value::Int(900), Value::Int(600)]),
+            6 => {
+                self.sim.cmds.set_window_size(900, 600);
+                ("Resized", vec![Value::Int(900), Value::Int(600)])
+            }
             8 => ("CloseRequested", vec![]),
             _ => panic!("read past close"),
         };
@@ -200,6 +206,13 @@ impl Trace {
             return graphics_error(heap, "Lost", "injected loss");
         }
         let pending = self.pending == Some(op);
+        if let Some(res) = self
+            .sim
+            .cmds
+            .try_run_window_op(heap, op, args, &mut self.finishes)
+        {
+            return res;
+        }
         let value = match op {
             H::GraphicsOpen => {
                 let id = self.sim.open_device();
@@ -212,11 +225,6 @@ impl Trace {
                 }
                 return Ok(Value::Unit);
             }
-            H::WindowOpen => heap.construct("$vm_window", vec![Value::Int64(2)])?,
-            H::WindowSurfaceFormat => {
-                heap.construct("Vm.Graphics.Core.TextureFormat.Bgra8UnormSrgb", vec![])?
-            }
-            H::WindowAcquire => heap.construct("$vm_frame", vec![Value::Int64(3)])?,
             H::GraphicsClear => {
                 let rgba = ["r", "g", "b", "a"].map(|field| {
                     let Value::Float(component) =
@@ -229,11 +237,6 @@ impl Trace {
                 self.colors.push(rgba);
                 Value::Unit
             }
-            H::WindowFinish => {
-                self.finishes.push(heap.tag(&args[1])?.to_owned());
-                Value::Unit
-            }
-            H::WindowAbandon | H::WindowClose => return Ok(Value::Unit),
             H::InputPoll if pending => heap.construct("Prelude.Option.None", vec![])?,
             H::InputPoll => self.next_event(heap)?,
             _ => return self.sim.run(heap, op, args, pending),

@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: "be096854e564028f"
+source_hash: "d1e1fcd15ceeeceb"
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -1142,7 +1142,7 @@ let both () = scope {
 ```flick
 spawn :
   forall s c r e a.
-  (Fiber.Outlives c s, Fiber.Provided r s, Detached r) =>
+  (Fiber.Outlives c s, Fiber.Provided r s, Detached r, Send c, Send a, Send e) =>
   Fiber.Owner s ->
   (Failure e ->{Scope s | r; none} Unit)^c ->
   (Eff {Scope s | r} e a)^c ->{r; none} Fiber.Fiber e a

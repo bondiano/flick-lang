@@ -1,0 +1,120 @@
+/// Core deterministic parallel collection primitives (`#1307`):
+/// `tabulate`, `map`, and `filter`, plus their sequential reference oracles.
+private module Parallel.Core exposing (
+  sequential,
+  workers,
+  default_config,
+  tabulate,
+  map,
+  filter,
+  tabulate_reference,
+  map_reference,
+  filter_reference,
+)
+
+import List
+import OwnedArray
+
+/// Deterministic sequential schedule with fixed logical `chunk_size`.
+sequential : Int -> OwnedArray.ChunkConfig
+let sequential chunk_size = OwnedArray.sequential_config chunk_size
+
+/// Multi-worker schedule with at most `n` concurrent workers and fixed logical
+/// `chunk_size`.
+workers : Int -> Int -> OwnedArray.ChunkConfig
+let workers n chunk_size = OwnedArray.workers_config n chunk_size
+
+/// Default parallel configuration (4 workers, logical chunk size 64).
+default_config : OwnedArray.ChunkConfig
+let default_config = OwnedArray.workers_config 4 64
+
+tabulate_range : (Int -> a)^{} -> Int -> Int -> Int -> List a -> List a
+let rec tabulate_range f off len i acc =
+  if i >= len then List.reverse acc else tabulate_range f off len (i + 1) ([f (off + i)] ++ acc)
+
+map_slice : DeepImmutable a => (a -> b)^{} -> OwnedArray.Slice s a -> Int -> List b ->{State} List b
+let rec map_slice f s i acc =
+  let len = OwnedArray.slice_length s
+  if i >= len then
+    List.reverse acc
+  else
+    match OwnedArray.slice_get s i with
+    | Ok x -> map_slice f s (i + 1) ([f x] ++ acc)
+    | Err _ -> List.reverse acc
+
+filter_slice :
+  DeepImmutable a => (a -> Bool)^{} -> OwnedArray.Slice s a -> Int -> List a ->{State} List a
+let rec filter_slice pred s i acc =
+  let len = OwnedArray.slice_length s
+  if i >= len then
+    List.reverse acc
+  else
+    match OwnedArray.slice_get s i with
+    | Ok x ->
+      let next_acc = if pred x then [x] ++ acc else acc
+      filter_slice pred s (i + 1) next_acc
+    | Err _ -> List.reverse acc
+
+/// Builds `[f 0, f 1, ..., f (n - 1)]` deterministically across disjoint index
+/// chunks (`[]` for `n <= 0`). Completion order of workers never affects the
+/// output order.
+///
+/// The pure callback `(Int -> a)^{}` may read immutable shared data (such as
+/// lookup tables) but is statically prevented from performing runtime effects
+/// (`IO`, `State`, `Async`) or capturing mutable aliases (`Ref`, `Local`,
+/// mutable records, `Owned`).
+tabulate : DeepImmutable a => OwnedArray.ChunkConfig -> Int -> (Int -> a)^{} ->{State, Async} List a
+let tabulate config n f =
+  if n <= 0 then
+    []
+  else
+    let arr = OwnedArray.make n 0
+    let (chunks, back) =
+      OwnedArray.parallel_chunks config arr (fun (_, s) ->
+        let off = OwnedArray.slice_offset s
+        let len = OwnedArray.slice_length s
+        tabulate_range f off len 0 []
+      )
+    ignore back
+    List.concat chunks
+
+/// Maps `f` over `xs` across disjoint partitions while preserving exact input
+/// index order regardless of worker completion order.
+map :
+  (DeepImmutable a, DeepImmutable b) =>
+  OwnedArray.ChunkConfig -> (a -> b)^{} -> List a ->{State, Async} List b
+let map config f xs =
+  match xs with
+  | [] -> []
+  | _ ->
+    let arr = OwnedArray.from_list xs
+    let (chunks, back) = OwnedArray.parallel_chunks config arr (fun (_, s) -> map_slice f s 0 [])
+    ignore back
+    List.concat chunks
+
+/// Keeps every element of `xs` for which `pred` returns `true`, preserving
+/// exact original order across disjoint partitions regardless of worker
+/// completion order.
+filter :
+  DeepImmutable a => OwnedArray.ChunkConfig -> (a -> Bool)^{} -> List a ->{State, Async} List a
+let filter config pred xs =
+  match xs with
+  | [] -> []
+  | _ ->
+    let arr = OwnedArray.from_list xs
+    let (chunks, back) =
+      OwnedArray.parallel_chunks config arr (fun (_, s) -> filter_slice pred s 0 [])
+    ignore back
+    List.concat chunks
+
+/// Sequential reference oracle for `Parallel.tabulate`.
+tabulate_reference : Int -> (Int -> a)^c -> List a
+let tabulate_reference n f = if n <= 0 then [] else List.initialize n f
+
+/// Sequential reference oracle for `Parallel.map`.
+map_reference : (a -> b)^c -> List a -> List b
+let map_reference f xs = List.map f xs
+
+/// Sequential reference oracle for `Parallel.filter`.
+filter_reference : (a -> Bool)^c -> List a -> List a
+let filter_reference pred xs = List.filter pred xs

@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use super::Failure;
 use super::command_validate::{
     BindGroupMeta, CommandLimits, PipelineMeta, ResourceCatalog, ViewMeta, validate_batch,
 };
 use super::command_values::{
-    BufferSliceSpec, ColorAttachmentSpec, ColorSpec, CommandBufferSpec, DepthAttachmentSpec,
-    DrawIndexedSpec, DrawSpec, LoadOpSpec, MAX_COMMAND_BUFFERS_PER_BATCH, MAX_COMMANDS_PER_BATCH,
-    MAX_PASSES_PER_BATCH, RecordedCmdSpec, RecordedPassSpec, RenderPassDescSpec, ScissorSpec,
-    StoreOpSpec, ViewportSpec,
+    BufferSliceSpec, ColorAttachmentSpec, ColorSpec, ColorTargetSpec, CommandBufferSpec,
+    DepthAttachmentSpec, DrawIndexedSpec, DrawSpec, LoadOpSpec, MAX_COMMAND_BUFFERS_PER_BATCH,
+    MAX_COMMANDS_PER_BATCH, MAX_PASSES_PER_BATCH, RecordedCmdSpec, RecordedPassSpec,
+    RenderPassDescSpec, ScissorSpec, StoreOpSpec, ViewportSpec,
 };
 use super::native::{MAX_PENDING, Status, Submission};
 use super::values::{BufferMeta, FormatSpec};
@@ -64,6 +65,9 @@ impl ResourceCatalog for MockCatalog {
     }
     fn render_pipeline(&self, id: i64) -> Option<PipelineMeta> {
         self.pipelines.get(&id).cloned()
+    }
+    fn frame(&self, _id: i64) -> Result<ViewMeta, Failure> {
+        Err(Failure::new("Closed", "closed or foreign window or frame"))
     }
 }
 
@@ -173,7 +177,7 @@ fn base_catalog() -> MockCatalog {
 
 fn ca(view_id: i64, load_op: LoadOpSpec<ColorSpec>) -> ColorAttachmentSpec {
     ColorAttachmentSpec {
-        view_id,
+        target: ColorTargetSpec::TextureView(view_id),
         load_op,
         store_op: StoreOpSpec::Store,
     }
