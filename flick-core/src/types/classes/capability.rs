@@ -52,11 +52,17 @@ pub(in crate::types) fn capability_class(module: &str, name: &str) -> Option<Lan
         .find(|&class| lang::is(class, module, name))
 }
 
+/// Whether `name` is the serialized lang-item name of a storage capability
+/// (`"send"`, `"share"`, or `"deep_immutable"`).
+pub(crate) fn is_storage_capability_name(name: &str) -> bool {
+    CLASSES.iter().any(|class| class.name() == name)
+}
+
 /// Whether a parameter of `kind` can carry values that reach storage, so
 /// storage capabilities (`Send`, `Share`, `DeepImmutable`) may constrain it.
 /// Extends [`kind_supports_ownership`] with `Kind::ErrorRow` (`#2363`);
 /// `Dup`/`Discard` remain restricted to [`kind_supports_ownership`].
-pub(in crate::types) fn kind_supports_capability(kind: &Kind) -> bool {
+pub(crate) fn kind_supports_capability(kind: &Kind) -> bool {
     match kind {
         Kind::ErrorRow => true,
         Kind::Arrow(_, result) => kind_supports_capability(result),

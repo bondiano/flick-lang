@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
+mod capabilities;
 mod variance;
 
 use super::{Entity, Interface, Namespace};

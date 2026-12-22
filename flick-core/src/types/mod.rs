@@ -169,6 +169,7 @@ pub use builtins::{
 };
 pub use class_members::class_defaults;
 use classes::capability::unreviewed_claims;
+pub(crate) use classes::capability::{is_storage_capability_name, kind_supports_capability};
 pub(crate) use classes::super_slot;
 pub use classes::{
     CoercedMethod, Dict, DictCoercion, Match, STRUCTURAL, ViaDirection, ViaInstance, ViaMethod,
@@ -182,8 +183,8 @@ pub use display::{show_signature, show_type};
 pub use do_notation::{bind_key, guard_key};
 pub use elem::{Atom, Elem};
 pub use env::{
-    Abi, EnumLit, Form, Fundep, Instance, JsClass, ModuleNominalKind, ModuleRequirement,
-    ModuleSignature, Rep, TypeDef,
+    Abi, CapabilityContract, EnumLit, Form, Fundep, Instance, JsClass, ModuleNominalKind,
+    ModuleRequirement, ModuleSignature, Rep, TypeDef,
 };
 pub use ffi::*;
 pub use gadt::branch::dict_local;
