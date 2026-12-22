@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "1c3f1f4b80b34b64"
+source_hash: "3534d312f528edfe"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -872,6 +872,20 @@ type Table k v
   `modify_retry_before_cas` позволяют тестам и расписаниям вводить конкуренцию
   или считать попытки непосредственно перед CAS, сохраняя сам колбэк чистым
   (`flick/tests/atomic_ref_modify.rs`, `flick-model/tests/atomic_ref_modify.rs`).
+
+#### Защита читателей и освобождение устаревших снимков по бэкендам
+
+Читатель, приостановившийся сразу после `AtomicRef.load`, обязан по-прежнему
+читать исходный `Snapshot a` после произвольного числа замен и оборота памяти,
+а устаревшие снимки освобождаются только после снятия всех защит (включая
+завершение или отмену читателя):
+
+| Профиль бэкенда | Заявляемые возможности | Стратегия защиты и освобождения | Проверенные допущения и подтверждение |
+| - | - | - | - |
+| `flick/js` | `storage.publication`, `storage.publication.gc` | Корневые ссылки GC на неизменяемые узлы `AtomicRefSnapshot` через кооперативные приостановки и отмену | GC V8/JS удерживает каждый живой `Snapshot` до освобождения или отмены; `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_js_1290`) |
+| `flick/go` | `storage.publication`, `storage.publication.gc` | Конкурентные корни GC поверх неблокирующих чтений `atomic.Pointer[AtomicRefSnapshot]` | Трёхцветный GC Go удерживает указатели на стеке/в куче при вытеснении горутин и не переиспользует адрес живого снимка; `runtime-go/flickrt/atomic_ref_test.go` (`TestAtomicRefPausedReaderChurnAndGC` под `go test -race`), `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_go_1290`) |
+| `flick/vm` | `storage.publication`, `storage.publication.rc` | Защищённый захват с подсчётом ссылок Perceus (`RefGet` увеличивает счётчик в шаге ячейки) + проверенный протокол эпох покоя (`vm/kernel/src/reclaim.rs`) | Активные читатели удерживают снимок (`RC >= 1` / охранник эпохи); отмена и выход детерминированно снимают защиту, покой освобождает все устаревшие слоты без утечек (`Heap::finish()`), переиспользование слота повышает версию; `vm/kernel/tests/reclaim.rs`, `flick-model/tests/atomic_reclaim.rs`, `flick/tests/atomic_reclaim.rs` (`atomic_reclaim_runs_on_vm_1290`) |
+| `flick/wasm` | *(без `storage.publication`)* | Не поддерживается — нет проверенной стратегии освобождения для конкурентной публикации | Отклоняет `storage.publication` на этапе `check_target` до запуска; `flick/tests/atomic_reclaim.rs` (`enabled_and_unsupported_profiles_report_publication_reclamation_truthfully_1290`) |
 
 ## Контракты владения для FFI
 

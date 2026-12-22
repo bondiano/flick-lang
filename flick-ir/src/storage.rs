@@ -519,4 +519,11 @@ pub const PRIVATE_STORAGE_CAPABILITIES: [&str; 5] = [
     "storage.borrow",
     "storage.atomic",
 ];
+/// Generic versioned snapshot publication capability (`AtomicRef`) gated on a
+/// verified reader-protection and reclamation strategy (`#1290`).
+pub const STORAGE_PUBLICATION_CAPABILITY: &str = "storage.publication";
+/// Verified GC rooting strategy for `AtomicRef` snapshots (`flick/js`, `flick/go`).
+pub const STORAGE_PUBLICATION_GC_STRATEGY: &str = "storage.publication.gc";
+/// Verified protected-acquire reference-counting / quiescent-epoch strategy (`flick/vm`).
+pub const STORAGE_PUBLICATION_RC_STRATEGY: &str = "storage.publication.rc";
 pub const STORAGE_CAPABILITY_VERSION: &str = "0.1.0";
