@@ -687,18 +687,33 @@ direction tags have no values and claim `DeepImmutable`.
 
 ## Foreign ownership contracts (FFI)
 
-Every `foreign` declaration involving a non-duplicable (`linear`, `affine`,
-`Owned`, or `Once`) type must declare explicit ownership behavior:
+Every `foreign` declaration involving borrowed storage (`Local`), unwrapped
+storage records, or a non-duplicable (`linear`, `affine`, `Owned`, or `Once`)
+type must declare explicit ownership and retention behavior:
 
+- Ordinary records cross untrusted foreign bindings as deep copies; unwrapped
+  records containing `mut` or `atomic` fields cannot cross external foreign
+  boundaries (`FLICK-F002`).
+- Borrowed `Local s r` parameters require `retention call` and (for external
+  sources) `reviewed "<fingerprint>"`; `retention owner`, `owned <index>`,
+  suspending `Async` calls, and returning `Local` are rejected (`FLICK-F002`).
+  Only bindings declaring `mut s` pass `Local s r` by live reference; read-only
+  borrows without `mut s` copy on the boundary.
 - Every non-duplicable parameter needs `owned <index>` (callee consumes it)
-  or `retention call` (callee borrows it for the call only) (`FLICK-F002`).
+  or `retention call` (synchronous borrow only; `Async` is rejected on
+  call-borrowed `Owned`) (`FLICK-F002`).
 - `retention owner` on a non-duplicable parameter requires `owned <index>`
   (`FLICK-F002`).
+- Direct external non-`effect` bindings reject suspending `Async` callbacks
+  (use `Js.promise_callback` or `foreign effect`) and `retention owner` on
+  callbacks using `mut s` (`FLICK-F002`).
 - `foreign pure` constants cannot have non-duplicable types, and `foreign pure`
   functions cannot mint mutable `Owned` storage (`FLICK-F001`); use
   `foreign effect` (`->{}`).
-- External (non-`"flick:*"`) foreigns touching non-duplicable types require
-  `reviewed "<fingerprint>"` (`FLICK-F002`).
+- External (non-`"flick:*"`) foreigns touching borrowed or non-duplicable
+  storage require `reviewed "<fingerprint>"` (`FLICK-F002`). Unannotated
+  opaque foreign handles never receive inferred `DeepImmutable`, `Share`, or
+  `Send` capabilities (`FLICK-T122`, `FLICK-T121`, `FLICK-T120`).
 
 ## Migration guide for generic code
 

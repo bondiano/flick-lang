@@ -1,0 +1,55 @@
+// Safe foreign mutation, borrowing, ownership transfer, explicit owner
+// retention, and reviewed capability contracts (`#1283`).
+module App.FfiStorageBoundariesPass exposing (..)
+
+type alias Snapshot = { id : Int; count : Int }
+type alias Counter = { id : Int; mut count : Int }
+
+// 1. Ordinary record: copied across the foreign boundary by default.
+inspect_snapshot : Snapshot ->{IO} Int
+foreign inspect_snapshot from "./host.mjs" "inspectSnapshot"
+
+// 2. Mutable borrowed view (`Local s Counter` with `mut s`): live write during call only.
+bump_local : Local s Counter ->{IO, mut s} Int
+foreign bump_local from "./host.mjs" "bumpLocal"
+  retention call
+  reviewed "./host.mjs@1.0.0"
+
+// 3. Transferred exclusive owner (`Owned Counter` with `owned 0` + `reviewed`).
+take_owned : Owned Counter ->{IO} Int
+foreign take_owned from "./host.mjs" "takeOwned"
+  owned 0
+  reviewed "./host.mjs@1.0.0"
+
+// 4. Explicit `retention owner` for a scoped resource with `Outlives` / `Provided` / `Detached`.
+register_hook : (Eff r none Unit)^c ->{Scope s | r} Unit
+foreign effect register_hook from "./host.mjs" "registerHook"
+  retention owner
+
+// 5. Reviewed opaque handle claiming `DeepImmutable`.
+@reviewed "host-tokens@1.0.0 sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+@capability DeepImmutable
+type ImmutableToken
+
+need_frozen : forall (affine a). DeepImmutable a => a -> Unit
+let need_frozen _ = ()
+
+use_immutable_token : ImmutableToken -> Unit
+let use_immutable_token = need_frozen
+
+run_safe_boundaries : Unit ->{IO, State} Int
+let run_safe_boundaries () =
+  let snap = { id = 1; count = 10 }
+  let from_snap = inspect_snapshot snap
+  let local_sum = mut s {
+    let c : Local s Counter = { id = 2; count = 20 }
+    let snap_of_local = inspect_snapshot { id = c.id; count = c.count }
+    let w = bump_local c
+    snap_of_local + w + c.count
+  }
+  let owner : Owned Counter = { id = 3; count = 30 }
+  let transferred = take_owned owner
+  scope s {
+    register_hook (task { () })
+  }
+  from_snap + local_sum + transferred
