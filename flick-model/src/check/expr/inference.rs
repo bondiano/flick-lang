@@ -144,8 +144,14 @@ impl Checker<'_> {
 
     /// `Γ ⊢ e : τ'` with `τ ≤ τ'` (Sub): the expected type is pushed into
     /// λs, `let` bodies and arms, where it fixes stages and parameters.
-    #[allow(clippy::too_many_lines)]
     pub(super) fn check(&mut self, e: &Term, expected: &Type) -> Check<()> {
+        self.check_curried(e, expected, &Caps::default())
+    }
+
+    /// Only adjacent pure parameters belong to the same curried signature.
+    /// A nested callable in an argument or local binding starts afresh.
+    #[allow(clippy::too_many_lines)]
+    fn check_curried(&mut self, e: &Term, expected: &Type, earlier: &Caps) -> Check<()> {
         if self.trace.is_some() {
             let expected = expected.clone();
             self.note(e, |n| n.expected = Some(expected));
@@ -169,8 +175,9 @@ impl Checker<'_> {
             // own captured task (`Live` of the parameter's reach) without changing
             // the arrow's external `Stage::Pure`.
             (Term::Lam(x, body), Type::Fun(p, s, r)) => {
+                let mut caps = Caps::default();
                 let body_stage = if *s == Stage::Pure {
-                    let (mut caps, _) = self.reach_bounded(p);
+                    caps = earlier.union(&self.reach_bounded(p).0);
                     if let Type::Captured(_, c) | Type::Bounded(_, c) = &**p {
                         caps = caps.union(c);
                     }
@@ -186,7 +193,8 @@ impl Checker<'_> {
                 };
                 let outer = mem::replace(&mut self.stage, Stage::Pure);
                 self.locals.push((x.clone(), mono((**p).clone())));
-                let checked = self.declaring(Some(&body_stage), |c| c.check(body, r));
+                let checked =
+                    self.declaring(Some(&body_stage), |c| c.check_curried(body, r, &caps));
                 self.locals.pop();
                 let inner = mem::replace(&mut self.stage, outer);
                 checked?;

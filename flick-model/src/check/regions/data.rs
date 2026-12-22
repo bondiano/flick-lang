@@ -8,29 +8,39 @@ use super::SCALARS;
 use crate::syntax::Path;
 use crate::types::{Type, Var};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Storage {
+    Value,
+    Private,
+    Elision,
+}
+
 impl Checker<'_> {
     /// Whether a value of `t` stores what its type does not show: a
     /// function, a computation, a cell, a type without constructors, or
     /// data with such a field (§1.2).
     pub(super) fn hidden(&self, t: &Type, seen: &mut Vec<Path>) -> bool {
-        self.can_hide(t, seen, false)
+        self.can_hide(t, seen, Storage::Value)
     }
 
     pub(in crate::check) fn can_hide_storage(&self, t: &Type) -> bool {
-        self.can_hide(t, &mut Vec::new(), true)
+        self.can_hide(t, &mut Vec::new(), Storage::Private)
     }
 
-    fn can_hide(&self, t: &Type, seen: &mut Vec<Path>, private: bool) -> bool {
+    fn can_hide(&self, t: &Type, seen: &mut Vec<Path>, mode: Storage) -> bool {
         match self.resolve(t) {
-            Type::Var(_) | Type::Module(_) | Type::OpenedModule(..) => private,
-            Type::Bounded(t, _) => self.can_hide(&t, seen, private),
-            Type::Tuple(ts) => ts.iter().any(|t| self.can_hide(t, seen, private)),
+            // A cell reaches its owner and contents directly (§2.1).
+            // It is not a stored function whose lifetime needs elision.
+            Type::Ref(_) => mode != Storage::Elision,
+            Type::Var(_) | Type::Module(_) | Type::OpenedModule(..) => mode == Storage::Private,
+            Type::Bounded(t, _) => self.can_hide(&t, seen, mode),
+            Type::Tuple(ts) => ts.iter().any(|t| self.can_hide(t, seen, mode)),
             Type::Record(f) => {
                 let f = self.zonk_fields(&f);
-                f.tail.is_some() || f.fields.values().any(|t| self.can_hide(t, seen, private))
+                f.tail.is_some() || f.fields.values().any(|t| self.can_hide(t, seen, mode))
             }
-            Type::Forall(s) => self.can_hide(&s.body, seen, private),
-            Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => self.can_hide(&b, seen, private),
+            Type::Forall(s) => self.can_hide(&s.body, seen, mode),
+            Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => self.can_hide(&b, seen, mode),
             t @ (Type::Con(_) | Type::App(..)) => {
                 let mut args = Vec::new();
                 let mut head = t;
@@ -44,7 +54,7 @@ impl Checker<'_> {
                     return false;
                 }
                 if p == Path::new("Prelude", "List") {
-                    return args.iter().any(|t| self.can_hide(t, seen, private));
+                    return args.iter().any(|t| self.can_hide(t, seen, mode));
                 }
                 if seen.contains(&p) {
                     return false;
@@ -52,11 +62,17 @@ impl Checker<'_> {
                 if self.decls.hidden.contains(&p) {
                     return true;
                 }
+                // §1.4 reads no hidden row for a foreign handle without
+                // @stores, even inside a constructor. Its explicitly written
+                // captures still count for (Con), reach and projection.
+                if mode == Storage::Elision && !self.decls.variants.contains_key(&p) {
+                    return false;
+                }
                 let Some(fields) = self.fields_of(&p, &args) else {
                     return true;
                 };
                 seen.push(p);
-                fields.iter().any(|t| self.can_hide(t, seen, private))
+                fields.iter().any(|t| self.can_hide(t, seen, mode))
             }
             _ => true,
         }
@@ -77,7 +93,7 @@ impl Checker<'_> {
         self.decls.hidden.contains(p)
             || (self.decls.variants.contains_key(p)
                 && !self.decls.errors.contains(p)
-                && self.hidden(t, &mut Vec::new()))
+                && self.can_hide(t, &mut Vec::new(), Storage::Elision))
     }
 
     /// The fields of every constructor of the declared type `p` at `args`;
