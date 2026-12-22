@@ -168,7 +168,8 @@ pub struct Checker<'d> {
     overlay_givens: Vec<[Type; 3]>,
     /// Operands of `<`, `<=`, `>`, `>=`, checked once their type is known.
     ordered: Vec<Type>,
-    /// `Owned` payloads that instantiating a scheme fixed, checked at the end.
+    /// `Owned` payloads checked at the end: those that instantiating a scheme
+    /// fixed, and those of literals, whose code has its captures only then.
     owned_forms: Vec<Type>,
     /// `for` sources whose container type was still a meta at `Const::SeqIter`:
     /// `(source_type, element_meta, Iterable givens in scope)`.
@@ -353,13 +354,14 @@ impl<'d> Checker<'d> {
         }
         self.settle_calls()?;
         self.settle()?;
-        self.settle_owned_forms()?;
         self.check_row_instances()?;
         self.close_widened_rows()?;
         self.settle_deferred_live()?;
         self.solve_overlays(true)?;
         self.solve_row_primitives(true)?;
-        self.solve_regions()
+        self.solve_regions()?;
+        // after the holds: what captured code holds is known only now
+        self.settle_owned_forms()
     }
 }
 

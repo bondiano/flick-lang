@@ -191,10 +191,14 @@ where the record is built, where a signature or annotation names an `Owned`
 type, and where using a generic function fixes a type variable so that its
 `Owned` type would hold such a field. Nested `Owned` fields, linear values
 and immutable data are allowed, so two aliases of one mutable record cannot
-be repackaged as one exclusive value. Opaque standard library handles over
-mutable state, such as `SynchronizedRef` or `ScopedRef`, do not show that
-state in their types and are not covered yet: capability contracts for
-opaque types will close that gap.
+be repackaged as one exclusive value.
+
+Every field must also be [`Send`](#storage-capabilities-send-share-deepimmutable),
+because a type can reach shared state without showing it. A function or
+`task` field needs the qualifier `^{}`: under any other type, its code may
+capture a cell that its maker still writes. An opaque type needs a `Send`
+contract from its module. `SynchronizedRef` has one, since it orders the
+writes of every binding that shares it; `ScopedRef` has none and is rejected.
 
 A transfer consumes the previous binding implicitly. Binding the owner to a
 new name, passing it as an argument, destructuring a result that holds it,

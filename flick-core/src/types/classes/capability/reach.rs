@@ -94,6 +94,16 @@ impl Checker<'_> {
             )
     }
 
+    /// Why a value of `ty` reaches storage that only its owner may use, apart
+    /// from what the variables of `ty` stand for; `None` when it does not.
+    pub(in crate::types) fn owner_reach(&self, ty: &Type) -> Option<String> {
+        let ty = self.zonk(ty);
+        match self.capability(&ty, &[], &mut Walk::reach(&ty, false), 0) {
+            Verdict::Fails(why) => Some(why),
+            _ => None,
+        }
+    }
+
     /// Whether a value of `ty` is already known to reach no storage that only
     /// its owner may use (`Verdict::Holds`, not waiting on an unsolved meta).
     pub(in crate::types) fn reach_definitely_holds(&self, ty: &Type, bounded: bool) -> bool {

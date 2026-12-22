@@ -123,12 +123,12 @@ let join_with_exit ok =
   take_owned o
 
 // An owner may hold nested owners, linear values, immutable data and
-// functions, whose types show no state of their own.
+// functions whose qualifier rules out storage of the code that made them.
 linear type Ticket = Ticket Int
 
 type alias Cell = { mut x : Int }
 
-with_handler : (Cell -> Int) ->{Alloc} Owned { mut handler : Cell -> Int }
+with_handler : (Cell -> Int)^{} ->{Alloc} Owned { mut handler : (Cell -> Int)^{} }
 let with_handler f = { handler = f }
 
 nest :
