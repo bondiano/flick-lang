@@ -36,13 +36,13 @@ fn recheck_fix(
             "context": { "diagnostics": selected, "only": ["quickfix"] }
         }),
     );
-    let fixes: Vec<_> = reply["result"]
+    let actions: Vec<_> = reply["result"]
         .as_array()
         .expect("actions")
         .iter()
         .filter(|a| a["kind"] == "quickfix" && a["diagnostics"][0]["code"] == code)
         .collect();
-    let [fix] = fixes.as_slice() else {
+    let [fix] = actions.as_slice() else {
         panic!("expected one quick fix for {selected:?}: {reply}");
     };
     assert_eq!(fix["diagnostics"], json!(selected));
@@ -85,7 +85,7 @@ let view state =
 
 #[test]
 fn t009_rechecks_with_only_the_nine_new_todo_warnings() {
-    let text = r#"module App.Main exposing (..)
+    let text = "module App.Main exposing (..)
 
 type State = A | B | C | D | E | F | G | H | I | J
 
@@ -93,7 +93,7 @@ view : State -> Int
 let view state =
   match state with
   | A -> 1 // 𝄞
-"#;
+";
     let (fixed, after) = recheck_fix("lsp_missing_arms_fix", text, "FLICK-T009", 0..1, 1);
     assert!(
         after
