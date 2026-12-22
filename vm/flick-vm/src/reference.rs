@@ -403,8 +403,12 @@ pub fn execute_main_with_plugins(
 }
 
 // Crate-internal session, image, attach, and embed hooks.
+#[cfg(all(not(feature = "ffi"), not(target_arch = "wasm32")))]
+pub(crate) use flick_vm_reference::execute_image_main_measured;
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub(crate) use flick_vm_reference::execute_image_main_with_bridge as execute_main_with_persistent_state;
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+pub(crate) use flick_vm_reference::execute_image_main_with_bridge_measured as execute_image_main_measured;
 #[cfg(not(all(feature = "ffi", not(target_arch = "wasm32"))))]
 pub(crate) use flick_vm_reference::execute_main_with_persistent_state;
 pub(crate) use flick_vm_reference::{
