@@ -27,6 +27,20 @@ test("nextest spreads small test binaries across the entire matrix", () => {
   }
 });
 
+test("Nix builds the release and runs all sandbox checks on separate runners", () => {
+  const ci = readFileSync(new URL("../workflows/ci.yml", import.meta.url), "utf8");
+  const nix = ci.split("\n  nix:\n")[1]?.split("\n  model-reference:")[0];
+  assert.ok(nix);
+  assert.match(nix, /timeout-minutes: 60\n/);
+  assert.match(nix, /part: \[binaries, tests\]/);
+  assert.match(nix, /nix build .*\.#flick\.ci\.\$\{\{ matrix\.part \}\}/);
+  assert.match(nix, /nix flake check --all-systems --no-build/);
+  assert.match(nix, /"\$out\/bin\/flick" --project examples\/first-slice check/);
+  const pkg = readFileSync(new URL("../../nix/package.nix", import.meta.url), "utf8");
+  assert.match(pkg, /doCheck = true;/);
+  assert.match(pkg, /nativeCheckInputs = \[[^\]]+nodejs_24/);
+});
+
 test("the VM tests consume one archive built with the local recipe's features", () => {
   const ci = readFileSync(new URL("../workflows/ci.yml", import.meta.url), "utf8");
   const build = ci.split("\n  unit-vm-build:\n")[1]?.split("\n  unit-vm:")[0];

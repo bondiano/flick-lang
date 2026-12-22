@@ -368,6 +368,10 @@ jobs:
     if: needs.changes.outputs.run_nix == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [binaries, tests]
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v31
@@ -375,15 +379,18 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
       - name: Evaluate every supported platform
+        if: matrix.part == 'binaries'
         run: nix flake check --all-systems --no-build
-      - name: Build the package and its tests
-        run: nix build .#flick --no-link
+      - name: Build the package or run its sandbox tests
+        run: nix build -L --no-link .#flick.ci.${{ matrix.part }}
       - name: Smoke-test the binary
+        if: matrix.part == 'binaries'
         run: |
-          out=$(nix build .#flick --no-link --print-out-paths)
+          out=$(nix build .#flick.ci.binaries --no-link --print-out-paths)
           "$out/bin/flick" --version
           FLICK_STD_PATH="$PWD/packages/std" "$out/bin/flick" --project examples/first-slice check
       - name: Dev shell versions
+        if: matrix.part == 'binaries'
         run: |
           nix develop --command bash -euo pipefail -c '
             want_rust=$(sed -n "s/^channel = \"\(.*\)\"/\1/p" rust-toolchain.toml)
