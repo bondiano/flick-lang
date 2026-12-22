@@ -229,13 +229,14 @@ fn not_in_v1(p: &mut Parser, message: &str) -> Done {
 
 fn app(p: &mut Parser) -> Option<Done> {
     let head = postfix(p)?;
-    if !at_arg_start(p) && !at_children(p) {
+    let more = |p: &Parser| at_arg_start(p) && !p.missing_record_separator();
+    if !more(p) && !at_children(p) {
         return Some(head);
     }
     let m = p.precede(head);
     let mut has_hole = false;
     let mut placeholder = None;
-    while at_arg_start(p) && !at_children(p) {
+    while more(p) && !at_children(p) {
         if p.at(K::Placeholder) {
             placeholder.get_or_insert(p.here_span());
         }
@@ -503,6 +504,7 @@ fn record(p: &mut Parser) -> K {
         return K::RecordExpr;
     }
     p.push_aligned_here();
+    p.flags.record_field = Some(|p| p.at(K::Ident) && p.nth(1) == K::Eq);
     p.items(record_entry, true, Parser::at_aligned_catch);
     p.pop();
     p.expect_closer(K::RBrace, opener);
