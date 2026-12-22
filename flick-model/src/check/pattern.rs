@@ -98,7 +98,7 @@ impl Checker<'_> {
         // take as the core's (Pat-Adt) does (`con_fields`), not (Proj)
         if !matches!(p, Pat::Var(_) | Pat::Wild)
             && !matches!(self.qualifier(t), q if q.is_empty())
-            && !self.bare_hidden(&self.resolve(t))
+            && !self.has_hidden_fields(&self.resolve(t))
         {
             // (Proj): the parts of `(T ῡ)^C` have `C` too
             let whole = t.clone();

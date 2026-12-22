@@ -437,6 +437,34 @@ fn signature_elision_does_not_leak_a_nested_forall_capacity_or_type_atom() {
 }
 
 #[test]
+fn a_curried_pure_body_can_use_only_the_live_regions_of_its_parameters() {
+    let callback = |region: &str| {
+        Type::Captured(
+            Rc::new(Type::fun(ty("Unit"), rt(), ty("Unit"))),
+            Caps::atom(Var::Named(region.into())),
+        )
+    };
+    let target = Path::new("App", "unrelated");
+    let mut d = decls();
+    d.values.insert(target.clone(), mono(callback("closed")));
+    let signature = mono(Type::fun(
+        callback("s"),
+        Stage::Pure,
+        Type::fun(ty("Unit"), Stage::Pure, ty("Unit")),
+    ));
+    let check_call = |callee| {
+        let body = Term::lam("f", Term::lam("x", Term::app(callee, var("x"))));
+        let mut checker = Checker::new(&d);
+        for region in ["s", "closed"] {
+            checker.regions.kinds.insert(Var::Named(region.into()));
+        }
+        checker.check_top(&body, &signature)
+    };
+    check_call(var("f")).expect("the first parameter supplies Live s");
+    rejected_by(check_call(Term::Global(target)), "Live");
+}
+
+#[test]
 fn signature_elision_does_not_allow_an_unrelated_closed_region() {
     let closed = Var::Named("closed".into());
     let target = Path::new("App", "closed");

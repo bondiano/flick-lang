@@ -50,7 +50,7 @@ func TestQueueOfferOwnedOrCancelCountedRelease(t *testing.T) {
 				runtime.Gosched()
 			}
 			FiberInterrupt(fb, child)
-			if got := QueueTake(fb, qPre); got.(*Data).Fields()[0] != "fill" {
+			if got, ok := some(QueueTake(fb, qPre)); !ok || got != "fill" {
 				t.Errorf("expected fill, got %#v", got)
 			}
 			QueueEnd(qPre)
@@ -89,12 +89,12 @@ func TestQueueOfferOwnedOrCancelCountedRelease(t *testing.T) {
 				}
 				runtime.Gosched()
 			}
-			if got := QueueTake(fb, qPost); got.(*Data).Fields()[0] != "fill" {
+			if got, ok := some(QueueTake(fb, qPost)); !ok || got != "fill" {
 				t.Errorf("expected fill, got %#v", got)
 			}
 			FiberInterrupt(fb, child)
 			got := QueueTake(fb, qPost)
-			if d, ok := got.(*Data); ok && d.Tag == "Some" && len(d.Fields()) == 1 && d.Fields()[0] == "tok-post" {
+			if token, ok := some(got); ok && token == "tok-post" {
 				postReceived.Add(1)
 			} else {
 				t.Errorf("expected Some(tok-post), got %#v", got)

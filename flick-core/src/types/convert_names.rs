@@ -217,7 +217,11 @@ impl Checker<'_> {
                         codes::T001,
                         self.name_span(node),
                         format!("unknown type `{name}`"),
-                        |this| closest(name, this.env.names(Namespace::Type)).map(str::to_owned),
+                        |this| {
+                            closest_all(name, this.env.names(Namespace::Type))
+                                .map(str::to_owned)
+                                .collect()
+                        },
                     );
                     return None;
                 }
@@ -235,8 +239,9 @@ impl Checker<'_> {
                     self.name_span(node),
                     super::qualified::unknown_module(qualifier),
                     |this| {
-                        closest(qualifier, this.env.qualifier_names())
+                        closest_all(qualifier, this.env.qualifier_names())
                             .map(|g| format!("{g}.{name}"))
+                            .collect()
                     },
                 );
                 return None;
@@ -248,15 +253,17 @@ impl Checker<'_> {
                     self.name_span(node),
                     format!("`{qualifier}` does not export type `{name}`"),
                     |this| {
-                        let (_, Some(interface)) = this.env.qualified_module(qualifier)? else {
-                            return None;
+                        let Some((_, Some(interface))) = this.env.qualified_module(qualifier)
+                        else {
+                            return Vec::new();
                         };
                         let types = interface
                             .exports
                             .iter()
                             .filter(|e| e.entity.namespace == Namespace::Type);
-                        closest(name, types.map(|e| e.entity.name.as_str()))
+                        closest_all(name, types.map(|e| e.entity.name.as_str()))
                             .map(|g| format!("{qualifier}.{g}"))
+                            .collect()
                     },
                 );
                 return None;

@@ -228,10 +228,12 @@ let main () =
   | None -> App.fail "Missing homepage example container"
   | Some root ->
     let model = Atom.make initial
-    let app = Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()
     provide Atom.layer {
       // the first render, synchronous, shows the server's markup; ready renders again
       ignore (parallel
-        (task { ignore (Ui.Dom.mount root report app) })
+        (task {
+          let app = Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()
+          ignore (Ui.Dom.mount root report app)
+        })
         (task { Atom.set model { ...initial; ready = true } }))
     }

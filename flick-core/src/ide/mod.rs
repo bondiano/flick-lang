@@ -13,6 +13,7 @@ mod fields;
 mod highlights;
 mod hints;
 mod hover;
+mod imports;
 mod locals;
 mod navigate;
 mod paths;
