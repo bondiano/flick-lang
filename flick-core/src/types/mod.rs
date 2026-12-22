@@ -208,6 +208,8 @@ pub(crate) use lints::canonical::{
     section_text as format_section_text,
 };
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "ide")]
+pub(crate) use local_storage::{field_payload, stored_record};
 pub(crate) use options::ModuleFileLookup;
 pub use options::{Limits, Options, PluginAttribute};
 pub use patterns::is_pattern;

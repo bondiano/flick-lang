@@ -26,6 +26,7 @@ mod quick_fix;
 mod recheck_fixes;
 mod sections;
 mod sql_table;
+mod storage;
 mod workspace;
 
 use super::*;
