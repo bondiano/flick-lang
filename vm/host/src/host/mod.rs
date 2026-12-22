@@ -58,7 +58,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs as std_fs;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::path::PathBuf;
-#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -71,12 +71,6 @@ use flick_vm_core::sandbox::required_capability_for_host_primitive;
 use flick_vm_core::{Error, Heap, Value};
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 use flick_vm_stdlib::HostServices;
-#[cfg(all(
-    feature = "native-host",
-    not(feature = "window"),
-    not(target_arch = "wasm32")
-))]
-use flick_vm_stdlib::host::run_service_pure;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_stdlib::host::{NativeHostOps, NativeHostState, validate_service};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
