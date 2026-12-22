@@ -81,6 +81,7 @@ natives! {
     RT, "toFloat64", 1 => numbers::number;
     RT, "toBigInt", 1 => numbers::bigint;
     RT, "bytesLength", 1 => list_length;
+    RT, "bytesGet", 2 => list_get;
     RT, "bytesFromList", 1 => binary::bytes_from_list;
     RT, "bytesToList", 1 => binary::bytes_to_list;
     RT, "bitAnd", 2 => binary::bit_and;

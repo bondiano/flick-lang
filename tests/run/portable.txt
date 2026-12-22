@@ -260,6 +260,7 @@ stdlib/mutable_array
 stdlib/index_proven
 stdlib/map_proven
 stdlib/sort_once
+stdlib/index_proven_chunks
 stdlib/storage_choice
 stdlib/http/spa
 stdlib/http/error_cases
