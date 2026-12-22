@@ -90,24 +90,13 @@ impl<'a> PassCtx<'a, '_> {
                 }
                 Hint::NonConcrete
             }
-            ExprKind::Binary(op @ (BinOp::And | BinOp::Or), lhs, rhs) => {
-                let op = *op;
-                let lhs_hint = self.visit_expr(lhs, env, false, depth + 1);
-                let short = matches!(
-                    (op, &lhs.kind),
-                    (BinOp::And, ExprKind::Lit(Lit::Bool(false)))
-                        | (BinOp::Or, ExprKind::Lit(Lit::Bool(true)))
-                );
-                if short {
-                    *e = mem::replace(lhs, Expr::new(ExprKind::Lit(Lit::Unit), e.span));
-                    self.changed = true;
-                    return Hint::Concrete;
-                }
-                let rhs_hint = self.visit_expr(rhs, env, false, depth + 1);
-                if lhs_hint == Hint::Concrete && rhs_hint == Hint::Concrete {
-                    return self.eval_attempt_hint(e, env);
-                }
-                Hint::NonConcrete
+            // Keep simple strict operators on the allocation-free child walk.
+            ExprKind::Binary(op, left, right)
+                if matches!(op, BinOp::And | BinOp::Or)
+                    || matches!(left.kind, ExprKind::Binary(..))
+                    || matches!(right.kind, ExprKind::Binary(..)) =>
+            {
+                self.visit_binary(e, env, depth)
             }
             ExprKind::App {
                 func,
@@ -215,6 +204,59 @@ impl<'a> PassCtx<'a, '_> {
                 });
                 Hint::NonConcrete
             }
+        }
+    }
+
+    /// Propagation can turn a long sequence of lets into one operator tree.
+    /// Keep its pending nodes on the heap. Even the bounded walk can exhaust
+    /// a small native stack before reaching `MAX_WALK_DEPTH` in debug builds.
+    fn visit_binary<'e>(&mut self, e: &'e mut Expr, env: &Env<'e>, mut depth: u32) -> Hint
+    where
+        'a: 'e,
+    {
+        let take =
+            |child: &mut Expr| mem::replace(child, Expr::new(ExprKind::Lit(Lit::Unit), child.span));
+        let mut current = take(e);
+        let mut pending = Vec::new();
+        'descend: loop {
+            while depth < MAX_WALK_DEPTH
+                && let ExprKind::Binary(_, left, _) = &mut current.kind
+            {
+                let child = take(left);
+                pending.push((current, None));
+                current = child;
+                depth += 1;
+            }
+            let mut hint = self.visit_expr(&mut current, env, false, depth);
+            while let Some((mut parent, left_hint)) = pending.pop() {
+                let ExprKind::Binary(op, left, right) = &mut parent.kind else {
+                    unreachable!("only operators are pending");
+                };
+                if let Some(lhs) = left_hint {
+                    **right = current;
+                    current = parent;
+                    hint = if lhs == Hint::Concrete && hint == Hint::Concrete {
+                        self.eval_attempt_hint(&mut current, env)
+                    } else {
+                        Hint::NonConcrete
+                    };
+                } else if matches!(
+                    (*op, &current.kind),
+                    (BinOp::And, ExprKind::Lit(Lit::Bool(false)))
+                        | (BinOp::Or, ExprKind::Lit(Lit::Bool(true)))
+                ) {
+                    self.changed = true;
+                    hint = Hint::Concrete;
+                } else {
+                    **left = current;
+                    current = take(right);
+                    pending.push((parent, Some(hint)));
+                    continue 'descend;
+                }
+                depth -= 1;
+            }
+            *e = current;
+            return hint;
         }
     }
 

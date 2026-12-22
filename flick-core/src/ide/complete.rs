@@ -180,6 +180,25 @@ impl Ide<'_> {
     /// Completions at `offset` of `file`. With `dotted`, `offset` is the end
     /// of what comes before a `.`.
     pub fn complete(&self, file: FileId, offset: u32, dotted: bool) -> Vec<Completion> {
+        self.complete_inner(file, offset, dotted, true)
+    }
+
+    pub(crate) fn complete_in_scope(
+        &self,
+        file: FileId,
+        offset: u32,
+        dotted: bool,
+    ) -> Vec<Completion> {
+        self.complete_inner(file, offset, dotted, false)
+    }
+
+    fn complete_inner(
+        &self,
+        file: FileId,
+        offset: u32,
+        dotted: bool,
+        auto_imports: bool,
+    ) -> Vec<Completion> {
         let offset = clamp_offset(&self.sources.get(file).text, offset);
         if let Some(items) = self.plugin_complete(file, offset, dotted) {
             return items;
@@ -203,7 +222,9 @@ impl Ide<'_> {
         } else {
             let expected = self.expected(file, offset);
             let mut items = self.complete_names(file, offset, expected.as_ref());
-            items.extend(self.auto_imports(file, offset, &items, expected.as_ref()));
+            if auto_imports {
+                items.extend(self.auto_imports(file, offset, &items, expected.as_ref()));
+            }
             items
         };
         self.enrich(&mut items);
