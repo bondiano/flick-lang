@@ -922,6 +922,30 @@ of a mutable backing allocation:
   `FLICK-T122`), while `from_owned_list` and `initialize_owned` accept
   exclusive `Owned r` elements (`!Dup`, checked by `FLICK-T117` to reach no
   shared mutable storage).
+- **Structured parallel chunks (`parallel_chunks`, `try_parallel_chunks`):**
+  partitions an `OwnedArray` into fixed deterministic half-open ranges
+  `OwnedArray.chunk_ranges len chunk_size` (independent of worker count), lends
+  each worker one checked disjoint `Slice s a`, and rejoins all workers before
+  returning the reassembled `OwnedArray` (reusing the same backing) and results
+  in chunk-index order.
+  - **Schedules and worker backends:** `Sequential` and `Workers 1` run
+    deterministically on the calling fiber; `Workers n` (`n > 1`) executes real
+    concurrent goroutines on `flick/go` (verified race-free with `go run -race`
+    across `Workers 1/2/4/8` in `flick/tests/owned_array_parallel.rs`) and
+    bounded structured fibers on `flick/js` and `flick/vm`.
+  - **Capture, effect, and escape rejection:** `^{}` rejects capturing external
+    mutable aliases (`Ref`, `Local`, mutable records -> `FLICK-G001`) and
+    non-reusable `Owned` captures (`FLICK-T108`); rank-2 `forall (s : Region).`
+    rejects retaining or returning `Slice s a` (`FLICK-T007` / `FLICK-G002`);
+    `->{State}` on `parallel_chunks` rejects `IO`/`Async`/`Console`
+    (`FLICK-E002`); out-of-bounds chunk writes return `Err IndexOutOfBounds`
+    without touching neighboring partitions.
+  - **Cancellation, defect, and post-drain recovery:** if a worker fails,
+    defects, or is interrupted while another worker is paused, all sibling
+    workers are interrupted and drained (`live_writers_after_drain == 0`) before
+    exiting; `try_parallel_chunks` exposes the recovered `OwnedArray` in
+    `Err (ChunkFailed/Interrupted { partial_writes = true; live_writers_after_drain = 0 }, arr)`
+    only after every borrow has ended.
 
 ## Foreign ownership contracts (FFI)
 

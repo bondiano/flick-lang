@@ -140,7 +140,6 @@ Atomic
 Atomic.Ordered
 Atomic.Progress
 AtomicRef
-OwnedArray
 SynchronizedRef
 SubscriptionRef
 Deferred
@@ -202,6 +201,9 @@ Effect.Errors
 Effect.Concurrency
 Effect.Observe
 Effect
+OwnedArray.Ranges
+OwnedArray.Core
+OwnedArray
 FiberHandle
 FiberMap
 FiberSet

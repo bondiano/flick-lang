@@ -3,7 +3,7 @@
 
 use super::owner::{BARE_FUNCTION, BARE_FUNCTION_ADVICE};
 use super::solve::{OWNER_ADVICE, Summary};
-use super::{Hold, Visible, is_owner_atom};
+use super::{DeferredHold, Hold, Visible, is_owner_atom};
 use crate::diagnostics::{Diagnostic, Edit, codes};
 use crate::types::kinds::Kind;
 use crate::types::ty::{self, Norm, Type};
@@ -107,7 +107,7 @@ impl Checker<'_> {
         };
         self.diagnostics.push(diagnostic);
     }
-    pub(super) fn report_one_hold(&mut self, hold: &Hold) {
+    pub(super) fn report_one_hold(&mut self, hold: &DeferredHold) {
         let Summary {
             hidden: actual,
             bound,
