@@ -24,9 +24,7 @@ let format_spec = fun
 parse_param_spec : String -> String
 let parse_param_spec spec =
   let tokens =
-    List.map
-      (fun word -> if word == "1" then VInt 1 else VSymbol word)
-      (String.split " " spec)
+    List.map (fun word -> if word == "1" then VInt 1 else VSymbol word) (String.split " " spec)
   format_spec (parse_params tokens)
 
 main : Unit ->{Host.Console} Unit

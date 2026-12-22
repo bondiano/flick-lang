@@ -163,7 +163,7 @@ import Codec
 import Json
 import Arbitrary
 import Platform
-import Ref
+import SynchronizedRef
 import List
 import String
 
@@ -260,15 +260,14 @@ let cond_block flag =
 
 test_pool_closed_record : Unit ->{IO, Async} String
 let test_pool_closed_record () =
-  let made = Ref.make 0
-  let released = Ref.make 0
+  let made = SynchronizedRef.make 0
+  let released = SynchronizedRef.make 0
   scope {
     let pool =
       Pool.make {
         acquire = task {
-          let n = Ref.get made + 1
-          Ref.set made n
-          Scope.add_finalizer (task { Ref.set released (Ref.get released + 1) })
+          let n = SynchronizedRef.update_and_get (+ 1) made
+          Scope.add_finalizer (task { SynchronizedRef.update (+ 1) released })
           { id = n; label = "c" ++ show n }
         }
         size = 1
@@ -285,7 +284,7 @@ let test_pool_closed_record () =
       let c = Pool.get pool
       c.label
     }
-    first ++ "/" ++ show (Ref.get released) ++ "/" ++ second
+    first ++ "/" ++ show (SynchronizedRef.get released) ++ "/" ++ second
   }
 
 main : Unit ->{IO, Async, Host.Console} Unit

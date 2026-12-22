@@ -265,12 +265,16 @@ let header_view model draft m =
   }
 
 files_strip : Model -> Ui
-let files_strip m = if m.show_files then ui {
-          div { class_name = "lishp-repl-files" }
-            span { class_name = "lishp-repl-presets-label" }
-              text (if m.ru then "Виртуальная ФС:" else "In-memory FileSystem:")
-            Ui.fragment (List.map render_file_badge m.files)
-        } else Ui.fragment []
+let files_strip m =
+  if m.show_files then
+    ui {
+      div { class_name = "lishp-repl-files" }
+        span { class_name = "lishp-repl-presets-label" }
+          text (if m.ru then "Виртуальная ФС:" else "In-memory FileSystem:")
+        Ui.fragment (List.map render_file_badge m.files)
+    }
+  else
+    Ui.fragment []
 
 prompt_row : Atom.Writable Model -> Atom.Writable String -> Model -> String -> Ui
 let prompt_row model draft m current_draft =
@@ -296,7 +300,7 @@ let prompt_row model draft m current_draft =
         }
         field_area {
           bind = draft
-          placeholder = placeholder
+          placeholder
           on_input = None
         }
       Ui.with_host
@@ -304,11 +308,10 @@ let prompt_row model draft m current_draft =
         button {
           disabled = String.is_empty (String.trim current_draft)
           on_click =
-            Ui.Event.exhaust (fun _ ->
-              task {
-                let raw = Atom.current draft
-                submit_source model draft true raw
-              })
+            Ui.Event.exhaust (fun _ -> task {
+              let raw = Atom.current draft
+              submit_source model draft true raw
+            })
         }
           text run_label
       div { class_name = "lishp-repl-hint" } (text hint)

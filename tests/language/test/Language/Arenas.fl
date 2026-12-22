@@ -227,8 +227,7 @@ let tests = [
           with
           | TimeoutError -> "timed"
         Test.check (Test.equal ("caught:sib", "timed") (par_out, time_out))
-        Test.check
-          (Test.equal ["par-fin:par-arena", "to-fin:to-arena"] (SynchronizedRef.get log))
+        Test.check (Test.equal ["par-fin:par-arena", "to-fin:to-arena"] (SynchronizedRef.get log))
       }),
   ],
   Test.group "persistent contexts and layers" [
