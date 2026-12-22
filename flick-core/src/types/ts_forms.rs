@@ -115,18 +115,23 @@ impl Checker<'_> {
         }
     }
 
-    fn walk_attributes(&mut self, node: &Node) {
-        let children: Vec<&Node> = node.nodes().collect();
-        for (index, &child) in children.iter().enumerate() {
-            if child.kind == K::Attribute {
-                let next = children
-                    .iter()
-                    .skip(index + 1)
-                    .copied()
-                    .find(|n| n.kind != K::Attribute);
-                self.check_attribute(node.kind, child, next);
+    /// Every attribute under `root`, in source order. A loop: a long chain of
+    /// binary operators nests as deep as it is long.
+    fn walk_attributes(&mut self, root: &Node) {
+        let mut pending = vec![(root, root.kind, None)];
+        while let Some((node, parent, next)) = pending.pop() {
+            if node.kind == K::Attribute {
+                self.check_attribute(parent, node, next);
             }
-            self.walk_attributes(child);
+            // the first node after each child that is not an attribute
+            let mut next = None;
+            let children: Vec<&Node> = node.nodes().collect();
+            for &child in children.iter().rev() {
+                pending.push((child, node.kind, next));
+                if child.kind != K::Attribute {
+                    next = Some(child);
+                }
+            }
         }
     }
 

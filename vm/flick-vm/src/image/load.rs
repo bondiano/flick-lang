@@ -9,6 +9,8 @@ use flick_core::ir::memory::{CodeId, Name};
 use super::save::canonical_closed_interface;
 use super::{ImageError, VmImage, compiler_hash, memory_ir_hash};
 use crate::ffi::LinkedFfi;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::reference::execute_image_main_measured;
 use crate::reference::{
     ExecutionReport, Heap, HostMode, SessionPersistentState, Value, allocate_execution_id,
     execute_main_with_persistent_state, execute_program_with_persistent_state,
@@ -372,7 +374,7 @@ fn execute_image_main_opt_sink_inner(
     let persistent = restore_standalone_persistent(heap, image, execution)?;
     #[cfg(not(target_arch = "wasm32"))]
     if measured {
-        return Ok(flick_vm_reference::execute_image_main_with_bridge_measured(
+        return Ok(execute_image_main_measured(
             heap,
             &image.program,
             execution,

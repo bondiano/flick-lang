@@ -239,6 +239,9 @@ impl SolverStats {
     }
 }
 
+/// What a type needs of its arguments, with the generation it was read at.
+pub(in crate::types::classes) type ReadNeed = (u64, Option<Lang>);
+
 #[derive(Debug, Default)]
 pub struct State {
     /// Constraints of the definition being checked, not solved yet.
@@ -257,9 +260,9 @@ pub struct State {
     /// Bounded closure, ground, and canonical-context entailment caches.
     pub(in crate::types::classes) cache: solve::SolverCache,
     /// What each named type asks of its arguments to reach no storage only
-    /// its owner may use, inside a qualifier or not (`capability/reach.rs`).
-    pub(in crate::types::classes) owner_heads:
-        RefCell<HashMap<(String, String, bool), Option<Lang>>>,
+    /// its owner may use, inside a qualifier or not, and the generation of
+    /// the environment it was read at (`capability/reach.rs`).
+    pub(in crate::types::classes) owner_heads: RefCell<HashMap<(String, String, bool), ReadNeed>>,
     /// Maximum derivation depth reached inside the active `entail` call
     /// (preserves `Limits::depth` across cache hits).
     pub(super) derivation_max_depth: u32,
