@@ -1118,6 +1118,85 @@ VM, JavaScript и Go его поддерживают. Прямой Wasm откл
   выведенные возможности `DeepImmutable`, `Share` или `Send` (`FLICK-T122`,
   `FLICK-T121`, `FLICK-T120`).
 
+## Пошаговый переход с `Ref`
+
+`Ref` по-прежнему поддерживается, и переносить ничего не обязательно. Смысл его
+операций не меняется: `Ref.same` сравнивает ячейки, а не содержимое;
+`Ref.compare_and_set` сравнивает содержимое через его экземпляр `Eq`;
+`Ref.modify` вызывает колбэк один раз. Переносите по одной ячейке, когда другое
+хранилище точнее описывает, как она используется:
+
+| Использование `Ref` | На что перейти | Условие | Что меняется |
+| - | - | - | - |
+| Ячейка не покидает одну функцию: накопитель, счётчик цикла | Запись `Local` в блоке `mut s { … }` | После блока ячейку не удерживают ни замыкание, ни задача, ни результат | `State` уходит из типа функции |
+| Ячейкой в каждый момент пользуется кто-то один, её передают от этапа к этапу | Запись `Owned`, которую каждый этап принимает и возвращает | После передачи никто не читает второй дескриптор; из полей не достижимы `Ref`, изменяемая запись или `Local` (`FLICK-T117`) | Использование старого дескриптора — `FLICK-T106`; владельца можно передать другому файберу, если содержимое `Send` |
+| Значение заменяют целиком, а читатели сохраняют прочитанную версию | `AtomicRef` | Содержимое `DeepImmutable` | `AtomicRef.load` возвращает `Snapshot`; обмен сравнивает публикации, а не значения |
+| Все псевдонимы ячейки должны видеть каждую запись в пределах одного файбера | Оставить `Ref` | | |
+
+```flick
+import AtomicRef
+import Ref
+
+type alias Counter = { mut count : Int }
+
+// before: a shared cell
+sum_ref : List Int ->{State} Int
+let sum_ref xs =
+  let total = Ref.make 0
+  for x <- xs do Ref.update total (+ x)
+  Ref.get total
+
+// confined: the cell never leaves the block, so the function is pure
+sum_confined : List Int -> Int
+let sum_confined xs = mut s {
+  let total : Local s Counter = { count = 0 }
+  for x <- xs do total.count = total.count + x
+  total.count
+}
+
+// owner transfer: each stage takes the counter and gives it back
+bump_owned : Owned Counter ->{State} Owned Counter
+let bump_owned counter =
+  counter.count = counter.count + 1
+  counter
+
+// snapshot: a reader keeps the pair it loaded while a writer replaces it
+kept_snapshot : Unit ->{State} ((Int, Int), (Int, Int))
+let kept_snapshot () =
+  let cell = AtomicRef.make (1, 1)
+  let kept = AtomicRef.load cell
+  AtomicRef.store (2, 2) cell
+  (AtomicRef.value kept, AtomicRef.get cell)
+```
+
+Второй дескриптор исключает передачу владельца:
+
+```flick fail T106
+# type alias Counter = { mut count : Int }
+# bump_owned : Owned Counter ->{State} Owned Counter
+# let bump_owned counter =
+#   counter.count = counter.count + 1
+#   counter
+two_handles : Owned Counter ->{State} Int
+let two_handles counter =
+  let bumped = bump_owned counter
+  bumped.count + counter.count
+```
+
+Для части свойств `Ref` механической замены нет. Такие места перепишите вручную
+или оставьте в них `Ref`:
+
+| `Ref` | Почему замена не механическая |
+| - | - |
+| `Ref.compare_and_set cell expected next` | Обмен проходит, если содержимое равно `expected` по `Eq`, даже когда `expected` построено отдельно или между чтением и обменом в ячейку писали. `AtomicRef.compare_and_set` принимает `Snapshot` и отказывает после любой публикации, в том числе равного значения. Если у вызывающего есть только значение, передать ему нечего. |
+| `Ref.modify cell f` | `f` выполняется один раз и может захватить `Ref`. `AtomicRef.modify_retry` повторяет `f` после каждого конфликта и принимает только колбэк без захвата изменяемых и одноразовых значений. `AtomicRef.try_modify` выполняет его не более одного раза, но вызывающий должен обработать `Conflict`. |
+| `Ref.same a b` | Для записей `Local` и `Owned` такой проверки нет. `AtomicRef.same_publication` сравнивает снимки, поэтому для двух публикаций одной ячейки даёт `false`. |
+| Содержимое с функцией, `Ref` или изменяемой записью | Оно не `DeepImmutable`, и `AtomicRef` его отклоняет (`FLICK-T122`). |
+
+Эти сравнения выполняют `tests/run/runtime/ref_legacy.fl` и `ref_migration.fl`
+на JS, Go, VM и эталонной модели. `ref_callback_calls.fl` считает вызовы колбэка
+на JS и Go, потому что счётчик — функция хоста.
+
 ## Руководство по миграции обобщённого кода
 
 Неограниченный код не требует правок: неаннотированные переменные типа по-прежнему
