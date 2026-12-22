@@ -25,6 +25,7 @@ mod proofs;
 mod provider_lists;
 mod quick_fix;
 mod recheck_fixes;
+mod rename_files;
 mod sections;
 mod sql_table;
 mod workspace;
