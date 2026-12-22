@@ -7,10 +7,11 @@ use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use flick_core::ide::Help;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{
-    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, ProjectRevision, PromoteCommand,
-    Promoted, ReplCompletion, SearchLimit, Session,
+    CheckedBuffer, DependencyQuery, DocSection, PrintOptions, PrintableValue, ProjectRevision,
+    PromoteCommand, Promoted, ReplCompletion, SearchLimit, SearchOutcome, Session,
 };
 use flick_core::types::show_signature;
 use flick_vm::repl_host::{ReplHost, ReplHostConfig};
@@ -281,6 +282,21 @@ impl ReplEngine for VmReplEngine {
         }
     }
 
+    fn search_outcome(
+        &mut self,
+        query: &str,
+        limit: SearchLimit,
+    ) -> Result<SearchOutcome, EngineResponse> {
+        self.last_diagnostics.clear();
+        self.session
+            .search(query, limit)
+            .map_err(|d| self.diagnostics_error(&d))
+    }
+
+    fn doc_sections(&mut self, name: &str) -> Option<Vec<DocSection>> {
+        self.session.doc_sections(name).ok()
+    }
+
     fn doc_of(&mut self, name: &str) -> EngineResponse {
         self.last_diagnostics.clear();
         let options = self.print_options;
@@ -532,14 +548,8 @@ impl ReplEngine for VmReplEngine {
         self.last_diagnostics.clone()
     }
 
-    fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {
-        let mut idx = (at as usize).min(input.len());
-        while idx > 0 && !input.is_char_boundary(idx) {
-            idx -= 1;
-        }
-        let dotted = input[..idx].ends_with('.');
-        self.session
-            .complete_pending(input, u32::try_from(idx).unwrap_or(u32::MAX), dotted)
+    fn signature_help_pending(&self, input: &str, at: u32) -> Option<Help> {
+        self.session.signature_help_pending(input, at)
     }
 
     fn hover_pending(&self, input: &str, at: u32) -> Option<(String, (u32, u32))> {

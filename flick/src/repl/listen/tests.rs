@@ -912,3 +912,73 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
     hub.shutdown_sync();
     hub.unregister_client(cid);
 }
+
+#[cfg(feature = "vm")]
+#[test]
+fn rpc_live_signatures_and_dotted_completions() {
+    use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
+    use flick_core::repl::PrintOptions;
+    let engine = SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
+    let hub = SessionHub::start(engine, None);
+    let (tx, rx) = mpsc::channel::<Value>();
+    let request = |method: &str, params: Value| {
+        hub.handle_message(
+            None,
+            &json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}),
+            &tx,
+        );
+        loop {
+            let msg = rx.recv_timeout(Duration::from_secs(60)).expect("RPC reply");
+            if msg["id"] == 1 {
+                assert!(msg.get("error").is_none(), "{msg}");
+                break msg["result"].clone();
+            }
+        }
+    };
+    assert_eq!(
+        request(
+            "eval",
+            json!({"text":"let user = { name = \"ada\"; age = 36 }"})
+        )["ok"],
+        true
+    );
+    for (text, label) in [
+        ("List.", "map"),
+        ("List.ma", "map"),
+        ("user.", "name"),
+        ("user.na", "name"),
+    ] {
+        let result = request("complete", json!({"text":text}));
+        let items = result["items"].as_array().expect("items");
+        assert!(
+            items.iter().any(|i| i["label"] == label),
+            "{text}: {result}"
+        );
+        let (_, prefix) = text.split_once('.').expect("qualified name");
+        assert!(
+            items
+                .iter()
+                .all(|i| i["label"].as_str().expect("name").starts_with(prefix))
+        );
+    }
+    // A non-ASCII separator pasted from documentation must leave the hub
+    // available for the next request.
+    assert!(request("complete", json!({"text":":doc\u{2003}List"}))["items"].is_array());
+    assert_eq!(
+        request("describe", json!({}))["capabilities"]["signatureHelp"],
+        true
+    );
+    assert_eq!(
+        request("eval", json!({"text":"let join x n = x ++ show (n + 1)"}))["ok"],
+        true
+    );
+    let help = request(
+        "signatureHelp",
+        json!({"text":"join \"🐝\" 123", "position":{"line":0,"character":10}}),
+    );
+    assert_eq!(help["active"], 1, "{help}");
+    assert_eq!(help["label"], "join : String -> Int -> String");
+    assert_eq!(help["params"][1], json!({"from":17,"to":20}));
+    assert!(request("signatureHelp", json!({"text":"1"})).is_null());
+    hub.shutdown_sync();
+}

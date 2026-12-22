@@ -12,12 +12,10 @@ thread_local! {
 /// thread. Dropping the guard without calling [`notify_execution_start`]
 /// closes the channel so the caller knows the request finished before runtime
 /// execution began.
-#[cfg(any(feature = "vm", test))]
 pub(super) struct ExecutionStartGuard {
     prev: Option<Sender<()>>,
 }
 
-#[cfg(any(feature = "vm", test))]
 impl ExecutionStartGuard {
     pub(super) fn enter(tx: Option<Sender<()>>) -> Self {
         let prev = EXECUTION_START_TX.with(|slot| slot.replace(tx));
@@ -25,7 +23,6 @@ impl ExecutionStartGuard {
     }
 }
 
-#[cfg(any(feature = "vm", test))]
 impl Drop for ExecutionStartGuard {
     fn drop(&mut self) {
         let prev = self.prev.take();

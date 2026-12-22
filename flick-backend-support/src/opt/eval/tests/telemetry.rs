@@ -265,28 +265,28 @@ fn telemetry_records_constructed_bytes_and_step_budget_and_zero_module_budget() 
     );
 }
 
+struct AlwaysSaveCost {
+    max_call_growth: u32,
+    savings: u32,
+}
+impl InlineCost for AlwaysSaveCost {
+    fn is_enabled(&self) -> bool {
+        true
+    }
+    fn budget(&self) -> InlineBudget {
+        InlineBudget {
+            max_callee_nodes: 64,
+            max_call_growth: self.max_call_growth,
+            max_module_growth: 256,
+        }
+    }
+    fn boundary_savings(&self, _call: &Expr, _inlined: &Expr, _scope: &CostScope<'_>) -> u32 {
+        self.savings
+    }
+}
+
 #[test]
 fn inline_telemetry_records_accepted_and_declined_cost_trials() {
-    struct AlwaysSaveCost {
-        max_call_growth: u32,
-        savings: u32,
-    }
-    impl InlineCost for AlwaysSaveCost {
-        fn is_enabled(&self) -> bool {
-            true
-        }
-        fn budget(&self) -> InlineBudget {
-            InlineBudget {
-                max_callee_nodes: 64,
-                max_call_growth: self.max_call_growth,
-                max_module_growth: 256,
-            }
-        }
-        fn boundary_savings(&self, _call: &Expr, _inlined: &Expr, _scope: &CostScope<'_>) -> u32 {
-            self.savings
-        }
-    }
-
     // Medium non-small (> 8 nodes) exported helper called twice with dynamic arg.
     let helper_body = lam(
         &["x"],

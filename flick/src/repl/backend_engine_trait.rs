@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use flick_core::ide::Help;
 use flick_core::repl::{
-    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, PromoteCommand, Promoted,
-    ReplCompletion, SearchLimit,
+    CheckedBuffer, DependencyQuery, DocSection, PrintOptions, PrintableValue, PromoteCommand,
+    Promoted, ReplCompletion, SearchLimit, SearchOutcome,
 };
 use flick_core::types::show_signature;
 
@@ -19,7 +20,8 @@ use super::compare::ComparePlan;
 use super::compare::history::{HistoryEntry, build_compare_plan, find_missing_let_bang_binders};
 use super::config::ReplayEffectsPolicy;
 use super::engine::{
-    CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReplEngine, StructuredDiag,
+    CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReplEngine, SignatureHandle,
+    StructuredDiag,
 };
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions, render_code_view};
@@ -195,6 +197,19 @@ impl ReplEngine for BackendReplEngine {
         }
     }
 
+    fn search_outcome(
+        &mut self,
+        query: &str,
+        limit: SearchLimit,
+    ) -> Result<SearchOutcome, EngineResponse> {
+        let outcome = self.session_lock().search(query, limit);
+        outcome.map_err(|d| self.diag_error(&d))
+    }
+
+    fn doc_sections(&mut self, name: &str) -> Option<Vec<DocSection>> {
+        self.session_lock().doc_sections(name).ok()
+    }
+
     fn doc_of(&mut self, name: &str) -> EngineResponse {
         let options = self.print_options;
         let res = self.session_lock().doc_of(name, &options);
@@ -317,6 +332,13 @@ impl ReplEngine for BackendReplEngine {
 
     fn complete(&self, input: &str, at: u32, dotted: bool) -> Vec<ReplCompletion> {
         self.session_lock().complete_pending(input, at, dotted)
+    }
+
+    fn signature_handle(&self) -> Option<SignatureHandle> {
+        let session = Arc::clone(&self.session);
+        Some(Arc::new(move |input, at| {
+            session.lock().ok()?.signature_help_pending(input, at)
+        }))
     }
 
     fn completion_handle(&self) -> Option<CompletionHandle> {
@@ -470,14 +492,8 @@ impl ReplEngine for BackendReplEngine {
         Ok(self.session_lock().check_buffer(path, text))
     }
 
-    fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {
-        let mut idx = (at as usize).min(input.len());
-        while idx > 0 && !input.is_char_boundary(idx) {
-            idx -= 1;
-        }
-        let dotted = input[..idx].ends_with('.');
-        self.session_lock()
-            .complete_pending(input, u32::try_from(idx).unwrap_or(u32::MAX), dotted)
+    fn signature_help_pending(&self, input: &str, at: u32) -> Option<Help> {
+        self.session_lock().signature_help_pending(input, at)
     }
 
     fn hover_pending(&self, input: &str, at: u32) -> Option<(String, (u32, u32))> {

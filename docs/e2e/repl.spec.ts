@@ -1077,3 +1077,19 @@ test("editing an earlier cell embeds CodeMirror with syntax highlighting, keyboa
   await expect(page.locator("#fr-cell-edit-cm")).toHaveCount(0);
   await expect(page.locator(".fr-cell").nth(3)).toContainText("42 : Int", { timeout: 20_000 });
 });
+
+test("REPL signature help follows the active argument without running the phrase", async ({ page }) => {
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+  await submitRepl(page, "let join x n = x ++ show (n + 1)");
+  await expect(page.locator(".fr-cell").first()).toContainText("Added to the session", { timeout: 20_000 });
+  await page.locator("#fr-cm .cm-content").click();
+  const active = page.locator("#fr-cm .fp-ide-signature strong");
+  await page.keyboard.insertText("join ");
+  await expect(active).toHaveText("String");
+  await page.keyboard.insertText('"🐝" ');
+  await expect(active).toHaveText("Int");
+  await page.keyboard.press("Home");
+  await expect(active).toHaveCount(0);
+  await expect(page.locator(".fr-cell")).toHaveCount(1);
+});

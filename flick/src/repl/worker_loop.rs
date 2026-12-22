@@ -7,9 +7,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
+use flick_core::ide::Help;
 use flick_core::repl::{
-    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, PromoteCommand, Promoted,
-    ReplCompletion, SearchLimit,
+    CheckedBuffer, DependencyQuery, DocSection, PrintOptions, ProjectRevision, PromoteCommand,
+    Promoted, ReplCompletion, SearchLimit, SearchOutcome,
 };
 
 #[cfg(feature = "vm")]
@@ -83,6 +84,15 @@ pub(super) enum WorkerRequest {
     ListScope {
         query: String,
         reply: Sender<Result<EngineResponse, String>>,
+    },
+    SearchOutcome {
+        query: String,
+        limit: SearchLimit,
+        reply: Sender<Result<Result<SearchOutcome, EngineResponse>, String>>,
+    },
+    DocSections {
+        name: String,
+        reply: Sender<Result<Option<Vec<DocSection>>, String>>,
     },
     DocOf {
         name: String,
@@ -249,10 +259,10 @@ pub(super) enum WorkerRequest {
     LastDiagnostics {
         reply: Sender<Result<Vec<StructuredDiag>, String>>,
     },
-    CompletePending {
+    SignatureHelp {
         input: String,
         at: u32,
-        reply: Sender<Result<Vec<ReplCompletion>, String>>,
+        reply: Sender<Result<Option<Help>, String>>,
     },
     HoverPending {
         input: String,
@@ -312,6 +322,20 @@ pub(super) fn worker_main<E, F>(
                     .unwrap_or_else(|p| Err(panic_message(&p)));
                 let _ = reply.send(res);
                 return;
+            }
+            WorkerRequest::SearchOutcome {
+                query,
+                limit,
+                reply,
+            } => {
+                if send_guarded(&reply, || engine.search_outcome(&query, limit)) {
+                    return;
+                }
+            }
+            WorkerRequest::DocSections { name, reply } => {
+                if send_guarded(&reply, || engine.doc_sections(&name)) {
+                    return;
+                }
             }
             WorkerRequest::ListJobs { reply } => {
                 if send_guarded(&reply, || engine.list_jobs()) {
@@ -455,8 +479,8 @@ pub(super) fn worker_main<E, F>(
                     return;
                 }
             }
-            WorkerRequest::CompletePending { input, at, reply } => {
-                if send_guarded(&reply, || engine.complete_pending(&input, at)) {
+            WorkerRequest::SignatureHelp { input, at, reply } => {
+                if send_guarded(&reply, || engine.signature_help_pending(&input, at)) {
                     return;
                 }
             }

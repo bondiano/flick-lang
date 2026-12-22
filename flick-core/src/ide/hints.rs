@@ -79,10 +79,10 @@ impl Ide<'_> {
             from = at + p.len();
         }
         let before = nodes.iter().filter(|a| a.range().1 < offset).count();
-        Some(Help {
+        (before < params.len()).then_some(Help {
             label,
             params: ranges,
-            active: before.min(params.len() - 1),
+            active: before,
         })
     }
 

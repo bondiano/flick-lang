@@ -11,7 +11,9 @@ pub use super::backend_catalog::resolve_cli_backend;
 pub use super::backend_catalog::resolve_cli_backend_with_project;
 use super::backend_engine::{BackendReplEngine, capability_label};
 use super::config::{ProjectContext, RedefMode, ReplayEffectsPolicy};
-use super::engine::{CompletionHandle, EngineResponse, ReplEngine, WatchReloadHandle};
+use super::engine::{
+    CompletionHandle, EngineResponse, ReplEngine, SignatureHandle, WatchReloadHandle,
+};
 use super::output::DEFAULT_MAX_VALUE_BYTES;
 use super::recovery::{SessionLog, restore_session};
 #[cfg(feature = "vm")]
@@ -47,6 +49,7 @@ pub struct SwitchingReplEngine {
     pub(super) redef_mode: RedefMode,
     pub(super) resolver: BackendResolver,
     pub(super) completion_slot: Arc<Mutex<Option<CompletionHandle>>>,
+    pub(super) signature_slot: Arc<Mutex<Option<SignatureHandle>>>,
     pub(super) watch_slot: Arc<Mutex<Option<WatchReloadHandle>>>,
     pub(super) project_context: Option<ProjectContext>,
     #[cfg(feature = "vm")]
@@ -85,6 +88,7 @@ impl SwitchingReplEngine {
             project_context.clone(),
         );
         let handle = worker.completion_handle();
+        let signature = worker.signature_handle();
         let watch_handle = worker.watch_reload_handle();
         Self {
             active: ActiveEngine::Vm(Box::new(worker)),
@@ -96,6 +100,7 @@ impl SwitchingReplEngine {
             redef_mode: RedefMode::Shadow,
             resolver,
             completion_slot: Arc::new(Mutex::new(handle)),
+            signature_slot: Arc::new(Mutex::new(signature)),
             watch_slot: Arc::new(Mutex::new(watch_handle)),
             project_context,
             vm_context_error: None,
@@ -134,6 +139,7 @@ impl SwitchingReplEngine {
         engine.set_print_options(print_options);
         engine.set_max_value_bytes(max_value_bytes);
         let handle = engine.completion_handle();
+        let signature = engine.signature_handle();
         Self {
             active: ActiveEngine::Backend(engine),
             active_name,
@@ -144,6 +150,7 @@ impl SwitchingReplEngine {
             redef_mode: RedefMode::Shadow,
             resolver,
             completion_slot: Arc::new(Mutex::new(handle)),
+            signature_slot: Arc::new(Mutex::new(signature)),
             watch_slot: Arc::new(Mutex::new(None)),
             project_context,
             #[cfg(feature = "vm")]
@@ -172,6 +179,9 @@ impl SwitchingReplEngine {
     pub(super) fn sync_handles(&self) {
         let completion = self.active_ref().completion_handle();
         let watch = self.active_ref().watch_reload_handle();
+        if let Ok(mut slot) = self.signature_slot.lock() {
+            *slot = self.active_ref().signature_handle();
+        }
         if let Ok(mut slot) = self.completion_slot.lock() {
             *slot = completion;
         }

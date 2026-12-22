@@ -7,9 +7,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use flick_core::ide::Help;
 use flick_core::repl::{
-    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, PromoteCommand, Promoted,
-    ReplCompletion, SearchLimit, SessionPhraseKind,
+    CheckedBuffer, DependencyQuery, DocSection, PrintOptions, ProjectRevision, PromoteCommand,
+    Promoted, ReplCompletion, SearchLimit, SearchOutcome, SessionPhraseKind,
 };
 
 #[cfg(feature = "vm")]
@@ -19,13 +20,13 @@ use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::debug_command::DebugCommand;
 use super::engine::{
     CompletionHandle, EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine,
-    StructuredDiag, WatchReloadHandle,
+    SignatureHandle, StructuredDiag, WatchReloadHandle,
 };
 use super::recovery::{CommittedPhrase, SessionLog};
 use super::view::{CodeViewKind, CodeViewOptions};
 use super::watches::{WatchOp, WatchReply};
 use super::worker::SessionWorker;
-use super::worker_helpers::{complete_via_slot, reload_via_slot};
+use super::worker_helpers::{complete_via_slot, reload_via_slot, signature_via_slot};
 use super::worker_loop::WorkerRequest;
 
 impl<E, F> ReplEngine for SessionWorker<E, F>
@@ -43,21 +44,9 @@ where
                 reply,
             }
         });
-        if matches!(response, EngineResponse::Output { .. }) {
-            let committed = self.pull_committed().or_else(|| {
-                matches!(response, EngineResponse::Output { result: None, .. }).then(|| {
-                    CommittedPhrase {
-                        kind: SessionPhraseKind::Declaration,
-                        source: input.to_owned(),
-                        let_bang_binders: Vec::new(),
-                    }
-                })
-            });
-            if let Some(phrase) = committed {
-                self.journal.record(phrase.clone());
-                self.last_committed = Some(phrase);
-            }
-        }
+        let fallback = matches!(response, EngineResponse::Output { result: None, .. })
+            .then_some((SessionPhraseKind::Declaration, input));
+        self.record_output(&response, fallback);
         response
     }
 
@@ -72,15 +61,7 @@ where
                 reply,
             }
         });
-        if matches!(response, EngineResponse::Output { .. }) {
-            let phrase = self.pull_committed().unwrap_or_else(|| CommittedPhrase {
-                kind: SessionPhraseKind::Handle,
-                source: expr.to_owned(),
-                let_bang_binders: Vec::new(),
-            });
-            self.journal.record(phrase.clone());
-            self.last_committed = Some(phrase);
-        }
+        self.record_output(&response, Some((SessionPhraseKind::Handle, expr)));
         response
     }
 
@@ -95,15 +76,7 @@ where
                 reply,
             }
         });
-        if matches!(response, EngineResponse::Output { .. }) {
-            let phrase = self.pull_committed().unwrap_or_else(|| CommittedPhrase {
-                kind: SessionPhraseKind::Provide,
-                source: expr.to_owned(),
-                let_bang_binders: Vec::new(),
-            });
-            self.journal.record(phrase.clone());
-            self.last_committed = Some(phrase);
-        }
+        self.record_output(&response, Some((SessionPhraseKind::Provide, expr)));
         response
     }
 
@@ -170,6 +143,32 @@ where
             query: query.to_owned(),
             reply,
         })
+    }
+
+    fn search_outcome(
+        &mut self,
+        query: &str,
+        limit: SearchLimit,
+    ) -> Result<SearchOutcome, EngineResponse> {
+        self.call_query(|reply| WorkerRequest::SearchOutcome {
+            query: query.to_owned(),
+            limit,
+            reply,
+        })
+        .unwrap_or_else(|| {
+            Err(EngineResponse::Error {
+                stdout: String::new(),
+                message: "could not reach the REPL worker for search".to_owned(),
+            })
+        })
+    }
+
+    fn doc_sections(&mut self, name: &str) -> Option<Vec<DocSection>> {
+        self.call_query(|reply| WorkerRequest::DocSections {
+            name: name.to_owned(),
+            reply,
+        })
+        .flatten()
     }
 
     fn doc_of(&mut self, name: &str) -> EngineResponse {
@@ -242,7 +241,12 @@ where
         }
     }
 
+    fn timed_out(&self) -> bool {
+        self.timed_out
+    }
+
     fn set_timeout(&mut self, timeout: Option<Duration>) {
+        self.timed_out = false;
         self.timeout = timeout;
     }
 
@@ -323,12 +327,7 @@ where
             }
         });
         // A paused phrase commits when the debugger lets it finish.
-        if matches!(response, EngineResponse::Output { .. })
-            && let Some(phrase) = self.pull_committed()
-        {
-            self.journal.record(phrase.clone());
-            self.last_committed = Some(phrase);
-        }
+        self.record_output(&response, None);
         response
     }
 
@@ -368,12 +367,7 @@ where
                 decl: decl.to_owned(),
                 reply,
             });
-        if matches!(response, EngineResponse::Output { .. })
-            && let Some(phrase) = self.pull_committed()
-        {
-            self.journal.record(phrase.clone());
-            self.last_committed = Some(phrase);
-        }
+        self.record_output(&response, None);
         response
     }
 
@@ -386,12 +380,7 @@ where
                 reply,
             }
         });
-        if matches!(response, EngineResponse::Output { .. })
-            && let Some(phrase) = self.pull_committed()
-        {
-            self.journal.record(phrase.clone());
-            self.last_committed = Some(phrase);
-        }
+        self.record_output(&response, None);
         response
     }
 
@@ -549,13 +538,15 @@ where
             .unwrap_or_default()
     }
 
-    fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {
-        self.call_query(|reply| WorkerRequest::CompletePending {
-            input: input.to_owned(),
-            at,
-            reply,
-        })
-        .unwrap_or_default()
+    fn signature_help_pending(&self, input: &str, at: u32) -> Option<Help> {
+        signature_via_slot(&self.tx, input, at)
+    }
+
+    fn signature_handle(&self) -> Option<SignatureHandle> {
+        let slot = Arc::clone(&self.tx);
+        Some(Arc::new(move |input, at| {
+            signature_via_slot(&slot, input, at)
+        }))
     }
 
     fn hover_pending(&self, input: &str, at: u32) -> Option<(String, (u32, u32))> {

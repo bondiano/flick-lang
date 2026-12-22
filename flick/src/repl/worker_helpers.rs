@@ -6,10 +6,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Sender};
 
+use flick_core::ide::Help;
 use flick_core::repl::{ReplCompletion, SessionPhraseKind};
 
-use super::engine::{ReloadMode, ReloadOutcome};
-use super::recovery::SessionLog;
+use super::engine::{EngineResponse, ReloadMode, ReloadOutcome, ReplEngine};
+use super::recovery::{CommittedPhrase, SessionLog};
+use super::worker::SessionWorker;
 use super::worker_loop::{WorkerRequest, WorkerTxSlot};
 
 pub(super) fn panic_message(payload: &Box<dyn Any + Send>) -> String {
@@ -36,32 +38,38 @@ pub(super) fn format_panic_report(phrase: &str, panic_msg: &str) -> String {
     )
 }
 
+pub(super) fn query_via_slot<T>(
+    slot: &WorkerTxSlot,
+    build: impl FnOnce(Sender<Result<T, String>>) -> WorkerRequest,
+) -> Option<T> {
+    let tx = slot.lock().ok()?.clone()?;
+    let (reply_tx, reply_rx) = mpsc::channel();
+    tx.send(build(reply_tx)).ok()?;
+    reply_rx.recv().ok()?.ok()
+}
+
 pub(super) fn complete_via_slot(
     slot: &WorkerTxSlot,
     input: &str,
     at: u32,
     dotted: bool,
 ) -> Vec<ReplCompletion> {
-    let Some(tx) = slot.lock().ok().and_then(|g| g.clone()) else {
-        return Vec::new();
-    };
-    let (reply_tx, reply_rx) = mpsc::channel();
-    if tx
-        .send(WorkerRequest::Complete {
-            input: input.to_owned(),
-            at,
-            dotted,
-            reply: reply_tx,
-        })
-        .is_err()
-    {
-        return Vec::new();
-    }
-    reply_rx
-        .recv()
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default()
+    query_via_slot(slot, |reply| WorkerRequest::Complete {
+        input: input.to_owned(),
+        at,
+        dotted,
+        reply,
+    })
+    .unwrap_or_default()
+}
+
+pub(super) fn signature_via_slot(slot: &WorkerTxSlot, input: &str, at: u32) -> Option<Help> {
+    query_via_slot(slot, |reply| WorkerRequest::SignatureHelp {
+        input: input.to_owned(),
+        at,
+        reply,
+    })
+    .flatten()
 }
 
 pub(super) fn reload_via_slot(slot: &WorkerTxSlot, mode: ReloadMode) -> ReloadOutcome {
@@ -203,6 +211,35 @@ pub(super) fn replay_journal_on_worker(tx: &Sender<WorkerRequest>, journal: &Ses
                 }
             }
             SessionPhraseKind::Expression => {}
+        }
+    }
+}
+
+impl<E, F> SessionWorker<E, F>
+where
+    E: ReplEngine + 'static,
+    F: Fn() -> E + Send + Sync + 'static,
+{
+    /// Prefer the engine's committed phrase. Some engines omit metadata
+    /// for declarations, handlers and service layers.
+    pub(super) fn record_output(
+        &mut self,
+        response: &EngineResponse,
+        fallback: Option<(SessionPhraseKind, &str)>,
+    ) {
+        if !matches!(response, EngineResponse::Output { .. }) {
+            return;
+        }
+        let committed = self.pull_committed().or_else(|| {
+            fallback.map(|(kind, source)| CommittedPhrase {
+                kind,
+                source: source.to_owned(),
+                let_bang_binders: Vec::new(),
+            })
+        });
+        if let Some(phrase) = committed {
+            self.journal.record(phrase.clone());
+            self.last_committed = Some(phrase);
         }
     }
 }

@@ -274,37 +274,45 @@ fn run_query(
     query_fn: &(dyn Fn(&str, u32, bool) -> Vec<ReplCompletion> + Send + Sync),
     query: &CompletionQuery,
 ) -> Vec<Suggestion> {
-    let raw = query_fn(&query.line, query.query_at, query.dotted);
-    let mut items = filter_and_format(raw, &query.prefix, query.span_start, query.span_end);
-    // For `:doc Host.Co` / `:i Host.Co`, fall back to full qualified module completion
-    // when the segment before `.` is not yet a complete module or service name.
+    let (items, span) = query_items(query_fn, query);
+    items
+        .into_iter()
+        .map(|item| format_suggestion(item, span))
+        .collect()
+}
+
+/// RPC and terminal requests must agree on both the prefix to replace and
+/// the position of the dot that separates it from a module or record.
+pub(super) fn complete_at(
+    input: &str,
+    at: u32,
+    complete: impl Fn(&str, u32, bool) -> Vec<ReplCompletion>,
+) -> Vec<ReplCompletion> {
+    let query = build_query(input, clamp_char_boundary(input, at as usize));
+    query_items(complete, &query).0
+}
+
+fn query_items(
+    complete: impl Fn(&str, u32, bool) -> Vec<ReplCompletion>,
+    query: &CompletionQuery,
+) -> (Vec<ReplCompletion>, Span) {
+    let mut items = complete(&query.line, query.query_at, query.dotted);
+    items.retain(|item| item.label.starts_with(&query.prefix));
+    // For `:doc Host.Co` / `:i Host.Co`, fall back to full qualified module completion.
     if items.is_empty()
         && query.dotted
-        && let Some(word_start) = query.fallback_word_start
+        && let Some(start) = query.fallback_word_start
     {
-        let full_prefix = &query.line[word_start..query.span_end];
-        let fallback_raw = query_fn(
+        let prefix = &query.line[start..query.span_end];
+        items = complete(
             &query.line,
             u32::try_from(query.span_end).unwrap_or(u32::MAX),
             false,
         );
-        items = filter_and_format(fallback_raw, full_prefix, word_start, query.span_end);
+        items.retain(|item| item.label.starts_with(prefix));
+        return (items, Span::new(start, query.span_end));
     }
-    items
-}
-
-fn filter_and_format(
-    items: Vec<ReplCompletion>,
-    prefix: &str,
-    span_start: usize,
-    span_end: usize,
-) -> Vec<Suggestion> {
-    let span = Span::new(span_start, span_end);
-    items
-        .into_iter()
-        .filter(|item| item.label.starts_with(prefix))
-        .map(|item| format_suggestion(item, span))
-        .collect()
+    (items, Span::new(query.span_start, query.span_end))
 }
 
 /// Formats one [`ReplCompletion`] into a reedline [`Suggestion`] with its kind
@@ -403,7 +411,10 @@ fn build_query(line: &str, pos: usize) -> CompletionQuery {
                 fallback_word_start: None,
             };
         }
-        let ws_word_start = line[..pos].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+        let ws_word_start = line[..pos]
+            .rmatch_indices(char::is_whitespace)
+            .next()
+            .map_or(0, |(i, sep)| i + sep.len());
         if line[ws_word_start..pos].starts_with('-')
             && matches!(
                 cmd,

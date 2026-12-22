@@ -9,9 +9,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use flick_core::ide::Help;
 use flick_core::repl::{
-    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, ProjectRevision, PromoteCommand,
-    Promoted, ReplCompletion, SearchLimit,
+    CheckedBuffer, DependencyQuery, DocSection, PrintOptions, PrintableValue, ProjectRevision,
+    PromoteCommand, Promoted, ReplCompletion, SearchLimit, SearchOutcome,
 };
 
 #[cfg(feature = "vm")]
@@ -23,19 +24,16 @@ pub use super::engine_types::{
     CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReloadMode, ReloadOutcome,
     StructuredDiag, WatchReloadHandle, extract_structured_diags_with_sources, severity_name,
 };
-#[cfg(any(feature = "vm", test))]
 pub(super) use super::execution_start::ExecutionStartGuard;
 pub(super) use super::execution_start::notify_execution_start;
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
 use super::watches::{WatchOp, WatchReply};
 
-fn unavailable(backend: &str) -> EngineResponse {
-    EngineResponse::Error {
-        stdout: String::new(),
-        message: format!("not available on {backend}"),
-    }
-}
+/// Queries the live session while the line editor is waiting for input.
+pub type SignatureHandle = Arc<dyn Fn(&str, u32) -> Option<Help> + Send + Sync>;
+
+mod unsupported;
 
 /// Shared interface for REPL execution backends.
 pub trait ReplEngine {
@@ -69,14 +67,11 @@ pub trait ReplEngine {
     /// Answers `:deps`, `:dependents` or `:impact` about the value `name`.
     fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
         let _ = name;
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!(
-                "`{}` is not supported by the {} REPL engine",
-                query.command(),
-                self.backend_name()
-            ),
-        }
+        unsupported::error(format!(
+            "`{}` is not supported by the {} REPL engine",
+            query.command(),
+            self.backend_name()
+        ))
     }
 
     /// Lists exports of `module` (or the current session when empty) (`:browse [Module]`).
@@ -87,6 +82,19 @@ pub trait ReplEngine {
 
     /// Renders documentation for `name` (`:doc <name>`).
     fn doc_of(&mut self, name: &str) -> EngineResponse;
+
+    /// Return ranked matches or an engine response (including errors).
+    fn search_outcome(
+        &mut self,
+        query: &str,
+        limit: SearchLimit,
+    ) -> Result<SearchOutcome, EngineResponse> {
+        Err(self.search(query, limit))
+    }
+
+    fn doc_sections(&mut self, _name: &str) -> Option<Vec<DocSection>> {
+        None
+    }
 
     /// Searches visible interfaces by type signature or fuzzy name (`:search [--all] <query>`).
     fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse;
@@ -99,13 +107,10 @@ pub trait ReplEngine {
         expr: &str,
         _options: CodeViewOptions,
     ) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!(
-                "`{}` is not supported by this REPL engine (phrase `{expr}`)",
-                kind.command()
-            ),
-        }
+        unsupported::error(format!(
+            "`{}` is not supported by this REPL engine (phrase `{expr}`)",
+            kind.command()
+        ))
     }
 
     /// Compiles a read-only structured bytecode view for the terminal.
@@ -131,6 +136,11 @@ pub trait ReplEngine {
 
     /// Updates the per-phrase evaluation timeout (`None` disables timeouts).
     fn set_timeout(&mut self, _timeout: Option<Duration>) {}
+
+    /// Whether the last evaluation hit its worker deadline.
+    fn timed_out(&self) -> bool {
+        false
+    }
 
     /// Whether this engine calls [`notify_execution_start`] once compilation
     /// and lowering finish, deferring the `:set timeout` deadline until runtime
@@ -177,27 +187,18 @@ pub trait ReplEngine {
 
     /// Switches the active execution backend (`:backend <name>`).
     fn switch_backend(&mut self, name: &str) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("switching to backend `{name}` is not supported by this REPL host"),
-        }
+        unsupported::host(format_args!("switching to backend `{name}`"))
     }
 
     /// Restarts the active execution backend and restores the session under the
     /// unified 3-step policy (`:restart`).
     fn restart(&mut self) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: "`:restart` is not supported by this REPL host".to_owned(),
-        }
+        unsupported::host("`:restart`")
     }
 
     /// Pins the session to code by hash, or lists the pin (`:pin`).
     fn pin(&mut self, _args: &str) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: "`:pin` is not supported by this REPL host".to_owned(),
-        }
+        unsupported::host("`:pin`")
     }
 
     /// The lines `:stash` writes before the first step to pin a replay to
@@ -208,10 +209,7 @@ pub trait ReplEngine {
 
     /// Re-runs a recorded phrase by its 1-based phrase number (`:rerun <N>`).
     fn rerun(&mut self, phrase_id: usize, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("`:rerun {phrase_id}` is not supported by this REPL host"),
-        }
+        unsupported::host(format_args!("`:rerun {phrase_id}`"))
     }
 
     /// Takes metadata for the most recently committed phrase for the host session log.
@@ -272,10 +270,7 @@ pub trait ReplEngine {
 
     /// Compares an expression across available or selected backends (`:compare`).
     fn compare(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: "`:compare` is not supported by this REPL host".to_owned(),
-        }
+        unsupported::host("`:compare`")
     }
 
     /// Completes a pending REPL input at UTF-8 byte offset `at` against the live session.
@@ -290,12 +285,14 @@ pub trait ReplEngine {
         None
     }
 
+    /// Returns a thread-safe handle for signature help, when available.
+    fn signature_handle(&self) -> Option<SignatureHandle> {
+        None
+    }
+
     /// Checks and loads a `.fl` file into the live session (`:load <file>`).
     fn load_file(&mut self, path: &str) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("`:load {path}` is not supported by this REPL engine"),
-        }
+        unsupported::engine(format_args!(":load {path}"))
     }
 
     /// Re-checks changed project/`:load`ed modules and hot-swaps compatible
@@ -339,10 +336,7 @@ pub trait ReplEngine {
     /// Focuses a loaded module's scope including non-exported names (`:module <M>`),
     /// or clears focus when `module` is empty, `"-"`, or `"Repl"`.
     fn set_module(&mut self, module: &str) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("`:module {module}` is not supported by this REPL engine"),
-        }
+        unsupported::engine(format_args!(":module {module}"))
     }
 
     /// Returns the currently focused `:module <M>` name, if any.
@@ -367,18 +361,12 @@ pub trait ReplEngine {
 
     /// Hot-swaps an existing definition in place (`:redef <decl> [with <fn>]`).
     fn redef(&mut self, decl: &str) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("`:redef {decl}` is not supported by this REPL engine"),
-        }
+        unsupported::engine(format_args!(":redef {decl}"))
     }
 
     /// Migrates a live state cell atomically (`:migrate <cell> <fn>`).
     fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("`:migrate {cell} {expr}` is not supported by this REPL engine"),
-        }
+        unsupported::engine(format_args!(":migrate {cell} {expr}"))
     }
 
     /// Resolves a user-supplied `:load <path>` against the active project root
@@ -400,22 +388,22 @@ pub trait ReplEngine {
 
     /// Measures wall time (and VM counts or replay build/run split) for an expression (`:time`).
     fn measure_time(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        unavailable(self.backend_name())
+        unsupported::unavailable(self.backend_name())
     }
 
     /// Runs the project's tests as the accepted revision has them (`:test`).
     fn run_tests(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        unavailable(self.backend_name())
+        unsupported::unavailable(self.backend_name())
     }
 
     /// Measures exact Reference VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects (`:alloc`).
     fn measure_alloc(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        unavailable(self.backend_name())
+        unsupported::unavailable(self.backend_name())
     }
 
     /// Runs a deterministic VM instruction-interval stack profile (`:profile`).
     fn measure_profile(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        unavailable(self.backend_name())
+        unsupported::unavailable(self.backend_name())
     }
 
     /// Synthesizes a standalone `.fl` module from committed session declarations
@@ -443,24 +431,12 @@ pub trait ReplEngine {
 
     /// Saves the live VM session image to `path` (`:image save <path.fvm>`).
     fn save_image(&mut self, _path: &Path) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!(
-                "`:image` is only available on vm (active backend: {})",
-                self.backend_name()
-            ),
-        }
+        unsupported::image(self.backend_name())
     }
 
     /// Loads a VM session image from `path` (`:image load <path.fvm>`).
     fn load_image(&mut self, _path: &Path) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!(
-                "`:image` is only available on vm (active backend: {})",
-                self.backend_name()
-            ),
-        }
+        unsupported::image(self.backend_name())
     }
 
     /// Structured compile diagnostics from the most recent `eval` failure, if any.
@@ -469,8 +445,15 @@ pub trait ReplEngine {
     }
 
     /// Computes completions for a pending phrase at UTF-8 byte offset `at`.
-    fn complete_pending(&self, _input: &str, _at: u32) -> Vec<ReplCompletion> {
-        Vec::new()
+    fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {
+        super::completer::complete_at(input, at, |text, pos, dotted| {
+            self.complete(text, pos, dotted)
+        })
+    }
+
+    /// Infers the signature and active parameter at UTF-8 byte offset `at`.
+    fn signature_help_pending(&self, _input: &str, _at: u32) -> Option<Help> {
+        None
     }
 
     /// Computes hover/type info `(markdown, (byte_start, byte_end))` at UTF-8 byte offset `at`.
@@ -500,10 +483,7 @@ pub trait ReplEngine {
 
     /// Runs a debugger command, which only the VM engine has.
     fn debugger(&mut self, _command: DebugCommand, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: NEEDS_VM.to_owned(),
-        }
+        unsupported::error(NEEDS_VM.to_owned())
     }
 
     /// Where a paused phrase stopped, `Module.fn:42`, for the prompt.

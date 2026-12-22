@@ -30,6 +30,7 @@ import {
 } from "@codemirror/view";
 
 import { highlight } from "../playground/highlight.ts";
+import type { Signature } from "../playground/ide-worker.ts";
 import { renderMarkdown } from "../playground/markdown.ts";
 import {
   filterWebReplCompletions,
@@ -54,10 +55,6 @@ interface HoverPayload {
   readonly text: string;
   readonly from: number;
   readonly to: number;
-}
-
-interface SignaturePayload {
-  readonly label: string;
 }
 
 export interface ReplEditorCallbacks {
@@ -145,18 +142,26 @@ class LexColors {
 const lexColors = ViewPlugin.fromClass(LexColors, { decorations: (p) => p.decorations });
 
 class SignatureLabel extends WidgetType {
-  readonly text: string;
-  constructor(text: string) {
+  readonly help: Signature;
+  constructor(help: Signature) {
     super();
-    this.text = text;
+    this.help = help;
   }
   eq(other: SignatureLabel): boolean {
-    return other.text === this.text;
+    return other.help.label === this.help.label && other.help.active === this.help.active;
   }
   toDOM(): HTMLElement {
     const span = document.createElement("span");
     span.className = "fp-ide-signature";
-    span.textContent = this.text;
+    const { label, params, active } = this.help;
+    const range = params[active];
+    if (range === undefined) {
+      span.textContent = label;
+    } else {
+      const current = document.createElement("strong");
+      current.textContent = label.slice(range.from, range.to);
+      span.append(label.slice(0, range.from), current, label.slice(range.to));
+    }
     return span;
   }
   ignoreEvent(): boolean {
@@ -165,7 +170,7 @@ class SignatureLabel extends WidgetType {
 }
 
 const showTokens = StateEffect.define<{ readonly text: string; readonly tokens: TokensPayload }>();
-const showSignature = StateEffect.define<{ readonly text: string; readonly at: number; readonly help: SignaturePayload | null }>();
+const showSignature = StateEffect.define<{ readonly text: string; readonly at: number; readonly help: Signature | null }>();
 
 const clamp = (at: number, len: number): number => Math.max(0, Math.min(at, len));
 
@@ -199,7 +204,7 @@ const semanticField = StateField.define<{ readonly text: string; readonly decora
 const signatureField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
-    if (tr.docChanged) return Decoration.none;
+    if (tr.docChanged || tr.selection) return Decoration.none;
     let next = value;
     for (const eff of tr.effects) {
       if (eff.is(showSignature)) {
@@ -207,8 +212,8 @@ const signatureField = StateField.define<DecorationSet>({
         next = text !== tr.state.doc.toString() || help === null
           ? Decoration.none
           : Decoration.set([
-              Decoration.widget({ widget: new SignatureLabel(help.label), side: 1 }).range(
-                clamp(at, tr.state.doc.length),
+              Decoration.widget({ widget: new SignatureLabel(help), side: 1 }).range(
+                tr.state.doc.lineAt(at).to,
               ),
             ]);
       }
@@ -309,20 +314,24 @@ const createIdeExtensions = (
       const source = this.view.state.doc.toString();
       if (source.trim().length === 0 || isDisabled()) return;
       const at = this.view.state.selection.main.head;
-      const before = at > 0 ? source.slice(at - 1, at) : "";
       const gen = ++this.generation;
       const [toks, sig] = await Promise.all([
         host.semanticTokens(source).catch(() => null),
-        before === "(" || before === "," || before === " "
+        at > 0 && this.view.state.selection.main.empty
           ? host.signatureHelp(source, at).catch(() => null)
           : Promise.resolve(null),
       ]);
-      if (this.destroyed || gen !== this.generation || this.view.state.doc.toString() !== source) return;
+      if (
+        this.destroyed ||
+        gen !== this.generation ||
+        this.view.state.doc.toString() !== source ||
+        this.view.state.selection.main.head !== at
+      ) return;
       if (toks !== null) {
         this.view.dispatch({ effects: showTokens.of({ text: source, tokens: toks as TokensPayload }) });
       }
       this.view.dispatch({
-        effects: showSignature.of({ text: source, at, help: sig as SignaturePayload | null }),
+        effects: showSignature.of({ text: source, at, help: sig as Signature | null }),
       });
     }
   }

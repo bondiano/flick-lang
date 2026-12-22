@@ -85,7 +85,7 @@ pub enum Commands {
     /// Run the language server.
     Lsp(LspArguments),
     /// Start an interactive Flick REPL session.
-    Repl(ReplArguments),
+    Repl(Box<ReplArguments>),
     /// A command the project's backend or one of its plugins adds, flat or
     /// as `contributor:command`.
     #[command(external_subcommand)]

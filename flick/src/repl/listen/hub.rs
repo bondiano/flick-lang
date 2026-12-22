@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::handlers::{
     ERR_METHOD_NOT_FOUND, handle_check_buffer, handle_complete, handle_describe, handle_eval,
     handle_eval_buffer, handle_history, handle_inspect, handle_phrase_at, handle_restart,
-    handle_set_backend, handle_type_at,
+    handle_set_backend, handle_signature_help, handle_type_at,
 };
 use super::watches::{WatchFeed, handle_watch_method};
 use crate::lsp::protocol;
@@ -290,6 +290,7 @@ fn dispatch_job<E: ReplEngine>(
         "checkBuffer" => handle_check_buffer(engine, params),
         "phraseAt" => handle_phrase_at(params),
         "complete" => handle_complete(engine, params),
+        "signatureHelp" => handle_signature_help(engine, params),
         "typeAt" | "hover" => handle_type_at(engine, params),
         "inspect" => handle_inspect(engine, params),
         "restart" => Ok(handle_restart(engine, clients)),

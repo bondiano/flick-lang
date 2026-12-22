@@ -870,6 +870,12 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
   color: var(--sl-color-gray-2);
 }
 
+#flick-repl .fr-cm .fp-ide-signature strong {
+  color: var(--sl-color-accent-high);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
 .fr-prompt-hint {
   margin-top: 0.4rem;
   display: flex;
