@@ -43,6 +43,8 @@ pub(super) struct Read {
     at: Range,
     key: Value,
     collection: Value,
+    /// The collection it has the length of.
+    counted: Value,
     facts: Vec<Fact>,
     span: Span,
     /// The two arguments as written.
@@ -52,7 +54,12 @@ pub(super) struct Read {
 /// What `is_empty xs` of a module that counts is: `length xs < 1`.
 pub(super) fn emptiness(module: &str, name: &str, of: &Value) -> Option<Formula<Atom>> {
     let (_, length) = (OPERATIONS.into_iter())
-        .find(|(_, l)| name == "is_empty" && lang::item(*l).module == module)?;
+        .filter(|_| name == "is_empty")
+        .find(|(_, l)| {
+            lang::table()
+                .find(*l)
+                .is_some_and(|item| item.module == module)
+        })?;
     Some(Formula::Atom(Atom::Compare {
         value: Value::Length(length, Rc::new(of.clone())),
         op: Op::Lt,
@@ -117,7 +124,7 @@ impl Checker<'_> {
             return None;
         };
         let (_, length) = (OPERATIONS.into_iter()).find(|(_, l)| lang::is(*l, module, name))?;
-        let of = self.proof_value(argument)?;
+        let of = self.proof_counted(argument)?;
         Some(Value::Length(length, Rc::new(of)))
     }
 
@@ -139,12 +146,16 @@ impl Checker<'_> {
                 .or_else(|| self.proof_literal(node).map(Value::Lit))
                 .unwrap_or_else(|| Value::Once(unparen(node).range()))
         };
+        let read = value(collection);
         self.proofs.reads.push(Read {
             operation,
             proof: length.map_or_else(|| Proof::Member(of.clone()), Proof::Within),
             at,
             key: value(key),
-            collection: value(collection),
+            counted: self
+                .proof_counted(collection)
+                .unwrap_or_else(|| read.clone()),
+            collection: read,
             facts: self.cx.facts.clone(),
             span: Span::new(self.file, at.0, collection.range().1),
             arguments: [self.span(key), self.span(collection)],
@@ -176,8 +187,12 @@ impl Checker<'_> {
     }
 
     fn decide_read(&mut self, read: &Read, summaries: &[Option<Formula<Atom>>]) {
+        // each goal, and how it reads of the collection as written
         let goals = match &read.proof {
-            Proof::Within(length) => within(*length, &read.key, &read.collection),
+            Proof::Within(length) => within(*length, &read.key, &read.counted)
+                .into_iter()
+                .zip(within(*length, &read.key, &read.collection))
+                .collect(),
             Proof::Member(of) => {
                 let (_, written) = self.store.spine(of);
                 let canonical = written.first().is_some_and(|witness| {
@@ -189,13 +204,14 @@ impl Checker<'_> {
                     self.error(codes::T142, read.span, message.to_owned());
                     return;
                 }
-                vec![Formula::Atom(Atom::Member {
+                let has = Formula::Atom(Atom::Member {
                     key: read.key.clone(),
                     map: read.collection.clone(),
-                })]
+                });
+                vec![(has.clone(), has)]
             }
         };
-        let lengths = goals.iter().filter_map(|goal| match goal {
+        let lengths = goals.iter().filter_map(|(goal, _)| match goal {
             Formula::Atom(Atom::Order { right, .. }) => Some(right),
             Formula::Atom(Atom::Compare { value, .. }) => Some(value),
             _ => None,
@@ -206,8 +222,8 @@ impl Checker<'_> {
             .collect();
         let knowledge = self.established(&read.facts, &subjects, summaries);
         let missing: Vec<String> = (goals.iter())
-            .filter(|goal| knowledge.holds(goal) != Some(true))
-            .map(|goal| format!("`{}`", self.proof_shown(goal)))
+            .filter(|(goal, _)| knowledge.holds(goal) != Some(true))
+            .map(|(_, shown)| format!("`{}`", self.proof_shown(shown)))
             .collect();
         if missing.is_empty() {
             return;

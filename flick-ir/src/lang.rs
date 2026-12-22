@@ -226,6 +226,8 @@ lang_items! {
     ListRange = "list_range" in "std",
     ListFilterMap = "list_filter_map" in "std",
     ListTake = "list_take" in "std",
+    ListReverse = "list_reverse" in "std",
+    ListSort = "list_sort" in "std",
     ListFoldLeft = "list_fold_left" in "std",
     ListLength = "list_length" in "std",
     ListSum = "list_sum" in "std",

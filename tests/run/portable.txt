@@ -259,6 +259,7 @@ stdlib/markdown
 stdlib/mutable_array
 stdlib/index_proven
 stdlib/map_proven
+stdlib/sort_once
 stdlib/storage_choice
 stdlib/http/spa
 stdlib/http/error_cases

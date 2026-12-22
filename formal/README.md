@@ -443,7 +443,7 @@ signature and golden certificates.
   path from a typed configuration a settled cell keeps its outcome, and a later force of it
   steps to the term of that outcome without changing the store (`Step.done_stays`,
   `Step.force_done`).
-- **The logic of `T.prove`** (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`, `Formal/Refine/Bounds.lean`, [`refinements.md`](../docs/formal/refinements.md)
+- **The logic of `T.prove`** (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`, `Formal/Refine/Bounds.lean`, `Formal/Refine/Order.lean`, [`refinements.md`](../docs/formal/refinements.md)
   §4–§5): formulas run left to right with three-valued evaluation (`eval`: true, false, or a
   call that never returns). `sound`: in a world where every fact ran to its result, what
   `holds` decides from the learned knowledge (`assume`, `learn`, any budget) is what the

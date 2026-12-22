@@ -245,6 +245,16 @@ is written. `HashMap.get_proven key m` works the same way under
 about the type of the result, not the speed. Use `get` for an index the code
 does not check.
 
+`List.map`, `List.reverse` and `List.sort` keep the length, so after
+`let ys = List.map f xs` a check against `List.length xs` also proves a read
+of `ys`. `List.filter` and `List.take` may shorten the list, and nothing is
+assumed of a function of your own; check against the length of their result.
+
+A release build also keeps a single sort of `Int`s in
+`xs |> List.sort |> List.filter p |> List.take n |> List.sort`: the second
+one would change nothing. A sort by another order, by a key or after a
+`List.map` stays.
+
 ## Class-to-instance matrix
 
 Shipped collections are implemented in `core` and `std`.

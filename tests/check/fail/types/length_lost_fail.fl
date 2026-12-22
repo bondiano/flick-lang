@@ -1,0 +1,40 @@
+// The length of a list is not the length of what a filter, a prefix or a
+// function of the program made of it.
+module App.LengthLost exposing (..)
+
+import List
+
+filtered : Int -> List Int -> Int
+let filtered i xs =
+  let ys = List.filter (> 0) xs
+  if i >= 0 && i < List.length xs then List.get_proven i ys else 0
+
+prefix : Int -> List Int -> Int
+let prefix i xs =
+  let ys = xs |> List.map (* 2) |> List.take 3
+  if i >= 0 && i < List.length xs then List.get_proven i ys else 0
+
+// the same as `List.map`, but nothing says so of a function by its name
+doubled : List Int -> List Int
+let doubled xs = List.map (* 2) xs
+
+helper : Int -> List Int -> Int
+let helper i xs =
+  let ys = doubled xs
+  if i >= 0 && i < List.length xs then List.get_proven i ys else 0
+
+of_another : Int -> List Int -> List Int -> Int
+let of_another i xs zs =
+  let ys = List.map (* 2) zs
+  if i >= 0 && i < List.length xs then List.get_proven i ys else 0
+
+emptied : List Int -> Int
+let emptied xs =
+  let ys = List.filter (> 0) xs
+  if List.is_empty xs then 0 else List.get_proven 0 ys
+
+//~ FLICK-T142 @10:40-10:60 nothing here establishes `i < List.length ys`
+//~ FLICK-T142 @15:40-15:60 nothing here establishes `i < List.length ys`
+//~ FLICK-T142 @24:40-24:60 nothing here establishes `i < List.length ys`
+//~ FLICK-T142 @29:40-29:60 nothing here establishes `i < List.length ys`
+//~ FLICK-T142 @34:35-34:55 nothing here establishes `List.length ys > 0`

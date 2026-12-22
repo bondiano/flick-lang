@@ -29,6 +29,7 @@ codegen/local_array
 stdlib/mutable_array
 stdlib/index_proven
 stdlib/map_proven
+stdlib/sort_once
 stdlib/storage_choice
 codegen/local_helper_region
 codegen/local_helpers

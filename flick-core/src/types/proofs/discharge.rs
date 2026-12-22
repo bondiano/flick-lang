@@ -145,7 +145,9 @@ impl Checker<'_> {
             else {
                 return None;
             };
-            if let Some(definition) = emptiness(module, name, argument) {
+            if let Some(definition) =
+                emptiness(module, name, &self.proofs.counted(argument.clone()))
+            {
                 return Some(definition);
             }
             let index = self.proofs.checked_by(module, name)?;
