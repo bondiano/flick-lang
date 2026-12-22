@@ -17,7 +17,8 @@ test("release batches reproduce the single debug report in module order", () => 
   const second = { ...report, passed: 462, tests: report.tests.slice(400) };
   assert.deepEqual(combineReports([first, second]), report);
   assert.throws(() => combineReports([first, { ...second, seed: 1 }]));
-  assert.throws(() => validateReport(combineReports([first, { ...second, failed: 1 }]), "rt-release"));
+  assert.throws(() => combineReports([{ ...first, passed: 431 }, { ...second, passed: 431 }]));
+  assert.throws(() => combineReports([first, { ...second, failed: 1 }]));
 });
 
 test("a uniformly truncated corpus is refused", () => {

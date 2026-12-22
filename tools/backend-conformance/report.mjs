@@ -4,6 +4,8 @@ export function combineReports(reports) {
   const combined = { seed: 42, passed: 0, failed: 0, tests: [] };
   for (const report of reports) {
     assert.equal(report.seed, combined.seed);
+    assert.equal(report.failed, 0);
+    assert.equal(report.passed, report.tests.length, "each release batch must account for its own assertions");
     combined.passed += report.passed;
     combined.failed += report.failed;
     combined.tests.push(...report.tests);
