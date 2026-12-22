@@ -2,6 +2,8 @@
 //! storage reads, and effect continuations (`OWN-02`, `OWN-05`, `OWN-09`, `OWN-15`).
 
 mod borrow;
+#[cfg(test)]
+mod borrow_syntax_tests;
 mod control_flow;
 mod generalize;
 mod loans;

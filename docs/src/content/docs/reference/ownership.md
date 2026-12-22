@@ -289,8 +289,30 @@ a synchronous callback with a callback loan from `Prelude`:
 
 Each loan has a fresh region `s` that exists only while the callback runs.
 When the callback returns, the owner is usable again and sees every write the
-callback made. These callback loans are the borrowing form of the language;
-a later borrow syntax is meant to elaborate to the same scoped loan.
+callback made. Multi-line and nested loans can also be written flat with
+Flick's existing continuation syntax `use p <- e`, which elaborates directly to
+the same callback call with identical single receiver evaluation, loan
+lifetime, and diagnostics (dedicated borrow-block syntax was evaluated and
+deferred post-freeze in `docs/architecture/borrow-syntax.md` so the core
+grammar stays minimal and the callback API remains directly usable):
+
+```flick
+# type alias Counter = { id : Int; mut count : Int }
+# make_counter : Int ->{Alloc} Owned Counter
+# let make_counter id = { id = id; count = 0 }
+borrow_with_use : Unit ->{State} Int
+let borrow_with_use () =
+  let c = make_counter 10
+  let n =
+    use loc <- borrow_owned c
+    loc.count = loc.count + 1
+    loc.count
+  let id =
+    use view <- borrow_read c
+    view.id
+  ignore c
+  n + id
+```
 
 The checker keeps the owner and the view apart:
 

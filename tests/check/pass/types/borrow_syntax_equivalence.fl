@@ -1,0 +1,92 @@
+// Comparative pass cases for `#1284`: explicit `borrow_owned` / `borrow_read`
+// callbacks vs. flat `use p <- borrow_owned recv` continuation sugar.
+module BorrowSyntaxEquivalencePass exposing (..)
+
+import Ref
+
+type alias Counter = { id : Int; mut count : Int }
+type alias Holder = { tag : Int; inner : Owned Counter }
+
+make_counter : Int ->{Alloc} Owned Counter
+let make_counter n = { id = n; count = 0 }
+
+make_holder : Int -> Int ->{Alloc} Owned Holder
+let make_holder tag id = { tag; inner = make_counter id }
+
+// 1. Passing update: explicit callback vs `use` continuation sugar.
+update_callback : Unit ->{State} Int
+let update_callback () =
+  let c = make_counter 1
+  let first =
+    borrow_owned c (fun loc ->
+      loc.count = loc.count + 5
+      loc.count
+    )
+  let second = borrow_read c (_.id + first)
+  ignore c
+  second
+
+update_use_sugar : Unit ->{State} Int
+let update_use_sugar () =
+  let c = make_counter 1
+  let first =
+    use loc <- borrow_owned c
+    loc.count = loc.count + 5
+    loc.count
+  let second =
+    use view <- borrow_read c
+    view.id + first
+  ignore c
+  second
+
+// 2. Nested loans and field loans: explicit callback vs `use` sugar.
+nested_callback : Unit ->{State} Int
+let nested_callback () =
+  let h = make_holder 10 2
+  let d = make_counter 3
+  let total =
+    borrow_owned h (fun lo ->
+      borrow_owned lo.inner (fun li ->
+        let delta = borrow_read d (_.id + li.count)
+        li.count = li.count + delta
+        li.count
+      )
+    )
+  ignore h
+  ignore d
+  total
+
+nested_use_sugar : Unit ->{State} Int
+let nested_use_sugar () =
+  let h = make_holder 10 2
+  let d = make_counter 3
+  let total =
+    use lo <- borrow_owned h
+    use li <- borrow_owned lo.inner
+    let delta =
+      use dv <- borrow_read d
+      dv.id + li.count
+    li.count = li.count + delta
+    li.count
+  ignore h
+  ignore d
+  total
+
+// 3. Receiver with observable evaluation: evaluated once in both forms.
+next_owner : Ref Int ->{State} Owned Counter
+let next_owner calls =
+  Ref.update calls (+ 1)
+  make_counter (Ref.get calls)
+
+observable_receiver_callback : Ref Int ->{State} Int
+let observable_receiver_callback calls =
+  borrow_owned (next_owner calls) (fun loc ->
+    loc.count = loc.id * 10
+    loc.count
+  )
+
+observable_receiver_use_sugar : Ref Int ->{State} Int
+let observable_receiver_use_sugar calls =
+  use loc <- borrow_owned (next_owner calls)
+  loc.count = loc.id * 10
+  loc.count
