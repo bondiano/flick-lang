@@ -113,3 +113,115 @@ fn unresolved_class_can_be_imported() {
     let a = action(&f, at, at, "import `Named`").expect("project class import");
     assert!(applied(needs, &a).contains("import App.Classes exposing (Named)"));
 }
+
+#[test]
+fn define_missing_type_counts_only_arguments_of_the_selected_head() {
+    for (usage, declaration) in [
+        ("Page", "type Page"),
+        ("Page Int", "type Page a"),
+        ("List (Page Int (List String))", "type Page a b"),
+        ("List Page", "type Page"),
+        ("(Page Int) String", "type Page a b"),
+    ] {
+        let src = format!(
+            "module App.Main exposing (keep)\n\n/// Keep the value.\nkeep : {usage} -> {usage}\nlet keep xs = xs // end\n"
+        );
+        let (f, _) = main(&src);
+        let at = f.at("App.Main", "Page", 0);
+        let fix = action(&f, at + 4, at + 4, "define type `Page`").expect(usage);
+        assert_eq!(fix.kind, "quickfix");
+        let fixed = applied(&src, &fix);
+        assert_eq!(fixed, format!("{src}\n{declaration}\n"));
+        let (checked, _) = main(&fixed);
+        assert!(
+            checked.analysis.diagnostics.is_empty(),
+            "{usage}: {:?}",
+            checked.analysis.diagnostics
+        );
+        assert!(action(&checked, at, at, "define type").is_none());
+    }
+}
+
+#[test]
+fn define_missing_type_preserves_line_endings_and_unrelated_errors() {
+    let src = "module App.Main exposing (keep)\r\n\r\nkeep : Page Int -> Page Int\r\nlet keep x = missing x";
+    let (f, _) = main(src);
+    let at = f.at("App.Main", "Page", 0);
+    let fix = action(&f, at, at, "define type `Page`").expect("define Page");
+    assert_eq!(applied(src, &fix), format!("{src}\r\n\r\ntype Page a"));
+}
+
+#[test]
+fn define_missing_type_skips_imports_classes_qualified_names_and_conflicting_arities() {
+    for (signature, name) in [
+        ("NonEmpty Int -> NonEmpty Int", "NonEmpty"),
+        ("AbsentClass a => a -> a", "AbsentClass"),
+        ("Other.Page Int -> Other.Page Int", "Page"),
+        ("Page Int -> Page Int String", "Page"),
+        ("Int -> Int", "Int"),
+    ] {
+        let src =
+            format!("module App.Main exposing (keep)\n\nkeep : {signature}\nlet keep x = x\n");
+        let (f, _) = main(&src);
+        let at = f.at("App.Main", name, 0);
+        assert!(action(&f, at, at, "define type").is_none(), "{signature}");
+    }
+}
+
+#[test]
+fn define_missing_type_can_reveal_an_unknown_argument() {
+    let src = "module App.Main exposing (keep)\n\nkeep : Page User -> Page User\nlet keep x = x\n";
+    let (f, _) = main(src);
+    let at = f.at("App.Main", "Page", 0);
+    let fixed = applied(
+        src,
+        &action(&f, at, at, "define type `Page`").expect("Page"),
+    );
+    assert_eq!(fixed, format!("{src}\ntype Page a\n"));
+    let (f, _) = main(&fixed);
+    let at = f.at("App.Main", "User", 0);
+    let fixed = applied(
+        &fixed,
+        &action(&f, at, at, "define type `User`").expect("User"),
+    );
+    assert!(fixed.ends_with("\ntype User\n"));
+    assert!(main(&fixed).0.analysis.diagnostics.is_empty());
+}
+
+#[test]
+fn define_missing_type_does_not_shadow_an_import_blocked_by_an_alias() {
+    let src = "module App.Main exposing (keep)\n\nimport App.Shapes as NonEmpty\n\nkeep : NonEmpty Int -> NonEmpty Int\nlet keep x = x\n";
+    let (f, _) = main(src);
+    let at = f.at("App.Main", "NonEmpty Int", 0);
+    assert!(action(&f, at, at, "import `NonEmpty`").is_none());
+    assert!(action(&f, at, at, "define type").is_none());
+}
+
+#[test]
+fn define_missing_type_prefers_an_unimported_project_module() {
+    let src = "module App.Main exposing (keep)\n\nkeep : Shape -> Shape\nlet keep x = x\n";
+    // fixture_of follows the last file's imports. Load both siblings into
+    // the same analysis, as the LSP does, without importing Shapes in Main.
+    let f = fixture_of(&[
+        ("src/App/Shapes.fl", super::SHAPES),
+        ("src/App/Main.fl", src),
+        (
+            "src/App/Root.fl",
+            "module App.Root exposing (..)\nimport App.Shapes\nimport App.Main\n",
+        ),
+    ]);
+    let at = f.at("App.Main", "Shape", 0);
+    assert!(action(&f, at, at, "define type").is_none());
+    let import = action(&f, at, at, "import `Shape` from `App.Shapes`").expect("project type");
+    let fixed = applied(src, &import);
+    assert_eq!(
+        fixed,
+        src.replace("\n\nkeep", "\n\nimport App.Shapes exposing (Shape)\n\nkeep")
+    );
+    let (checked, _) = main(&fixed);
+    assert!(
+        checked.analysis.diagnostics.is_empty(),
+        "{:?}",
+        checked.analysis.diagnostics
+    );
+}

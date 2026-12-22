@@ -1,5 +1,5 @@
 //! Visible import candidates and the edits shared by type completion and
-//! the quick fix for an unknown type or class.
+//! the quick fixes for an unknown type or class.
 
 use std::collections::HashSet;
 
@@ -52,7 +52,7 @@ impl Ide<'_> {
             })
     }
 
-    pub(super) fn import_type(&self, file: FileId, offset: u32) -> Vec<Action> {
+    pub(super) fn missing_type_actions(&self, file: FileId, offset: u32) -> Vec<Action> {
         let Some(m) = self.module(file) else {
             return Vec::new();
         };
@@ -72,7 +72,18 @@ impl Ide<'_> {
             return Vec::new();
         }
         let name = token.text(self.text(file));
-        self.type_imports(m, &path, |candidate| candidate == name)
+        // Even when a qualifier collision prevents a safe import edit,
+        // a matching public type should not be shadowed by a new one.
+        let mut known = false;
+        let imports = self.type_imports(m, &path, |candidate| {
+            let exact = candidate == name;
+            known |= exact;
+            exact
+        });
+        if !known && !class_head(&path) {
+            return self.define_type(file, &path, name).into_iter().collect();
+        }
+        imports
             .into_iter()
             .map(|i| Action {
                 title: format!("import `{name}` from `{}`", i.module),
@@ -86,7 +97,7 @@ impl Ide<'_> {
         &self,
         m: &Analyzed,
         path: &[&Node],
-        matches: impl Fn(&str) -> bool,
+        mut matches: impl FnMut(&str) -> bool,
     ) -> Vec<TypeImport<'_>> {
         let text = self.text(m.file);
         let imports: Vec<_> = m

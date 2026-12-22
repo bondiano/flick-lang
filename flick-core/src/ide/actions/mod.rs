@@ -9,6 +9,7 @@ mod callback;
 mod catch_try;
 mod checked;
 mod defer;
+mod define_type;
 mod extract;
 mod extract_function;
 mod function_clauses;
@@ -72,7 +73,7 @@ impl Ide<'_> {
         out.extend(self.scaffold_laws(file, start));
         out.extend(self.add_signature(file, start));
         out.extend(self.infer_todo_signature(file, start));
-        out.extend(self.import_type(file, start));
+        out.extend(self.missing_type_actions(file, start));
         out.extend(self.let_else_actions(file, start));
         out.extend(self.match_on(file, start));
         out.extend(self.expand_wildcard(file, start));

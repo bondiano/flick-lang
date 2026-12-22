@@ -12,6 +12,7 @@ mod fields;
 mod foreign;
 mod manifests;
 mod mutable;
+mod name_fixes;
 mod operators;
 mod optional_fields;
 mod pattern_edits;
