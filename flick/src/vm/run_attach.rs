@@ -1,30 +1,32 @@
 //! Authenticated REPL attach session host for `flick run --target vm --attach`.
 
 use std::io::{self, Write as _};
-use std::iter;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::{iter, slice};
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::Namespace;
 use flick_core::ir::memory::{Name as MemoryName, Program};
-use flick_core::project::Compiled;
+use flick_core::project::{Compiled, Project};
 use flick_core::repl::Session as ReplSession;
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_vm::attach::{AttachAddress, AttachConfig, AttachServer};
 use flick_vm::ffi::FfiLinkError;
 use flick_vm::image::VmImage;
 use flick_vm::runtime::{Service, requirements::requirements};
+use flick_vm::sandbox::CapabilitySet;
 use flick_vm::session::{ExecutionTier, StateCellSpec, VmSession};
 use flick_vm::stdlib::HostBridge;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::{flag, low_level};
 
+use super::extensions::{self, LoadedProjectPlugins};
 use super::run_image::StdioConsoleSink;
 use super::{VmTier, lower};
-use crate::args::GlobalArguments;
+use crate::args::{GlobalArguments, RunArguments};
 use crate::report;
 
 pub(super) fn needs_bridge(
@@ -96,11 +98,63 @@ pub(super) fn ffi_link_diagnostic(err: &FfiLinkError, sources: &SourceMap) -> Di
     }
 }
 
+/// Loads project VM plugins (if any) and dispatches a source `--attach` run.
+#[expect(clippy::too_many_arguments, reason = "CLI attach dispatch inputs")]
+pub(super) fn dispatch_attached_source(
+    attach_raw: &str,
+    options: &RunArguments,
+    execution: super::Execution,
+    capabilities: CapabilitySet,
+    plugin_project: Option<&Project>,
+    needs_bridge: bool,
+    modules: &[Compiled],
+    lowered: &lower::LoweredProgram,
+    entry: &MemoryName,
+    sources: &SourceMap,
+    global: &GlobalArguments,
+) -> ExitCode {
+    let loaded_plugins = match plugin_project {
+        Some(project) => match extensions::load_for_project(project, capabilities) {
+            Ok(loaded) => loaded,
+            Err(diagnostic) => {
+                report::render(global, sources, slice::from_ref(&diagnostic));
+                return ExitCode::from(1);
+            }
+        },
+        None => None,
+    };
+    if needs_bridge && (loaded_plugins.is_some() || capabilities != CapabilitySet::all()) {
+        let diagnostic = Diagnostic::new(
+            codes::P012,
+            Severity::Error,
+            "a run with VM plugins or capability options does not support `foreign` calls \
+             through the JS host bridge",
+        );
+        report::render(global, sources, &[diagnostic]);
+        return ExitCode::from(1);
+    }
+    execute_with_attach(
+        attach_raw,
+        options.attach_token_file.clone(),
+        execution,
+        capabilities,
+        loaded_plugins,
+        modules,
+        lowered,
+        entry,
+        options.args.clone(),
+        sources,
+        global,
+    )
+}
+
 #[expect(clippy::too_many_arguments, reason = "CLI attach execution inputs")]
-pub(super) fn execute_with_attach(
+fn execute_with_attach(
     attach_raw: &str,
     token_file: Option<PathBuf>,
     execution: super::Execution,
+    capabilities: CapabilitySet,
+    loaded_plugins: Option<LoadedProjectPlugins>,
     modules: &[Compiled],
     lowered: &lower::LoweredProgram,
     entry: &MemoryName,
@@ -115,8 +169,12 @@ pub(super) fn execute_with_attach(
     };
     let mut session = VmSession::new();
     session.set_runtime(execution.runtime);
+    session.set_capabilities(capabilities);
     session.set_program_args(program_args);
     session.set_tier(tier);
+    if let Some(loaded) = loaded_plugins {
+        session.install_vm_plugins(loaded.plugins, loaded.packages, loaded.bundled);
+    }
     session.load_program(&lowered.program);
     for compiled in modules {
         if compiled.test {
@@ -147,6 +205,11 @@ pub(super) fn execute_with_attach(
             }
         }
     }
+    if let Err(err) = session.relink_vm_plugins() {
+        let diagnostic = Diagnostic::new(codes::P035, Severity::Error, err);
+        report::render(global, sources, &[diagnostic]);
+        return ExitCode::from(1);
+    }
 
     let server = match bind_attach_server(attach_raw, token_file, sources, global) {
         Ok(server) => server,
@@ -169,6 +232,7 @@ pub(super) fn execute_image_with_attach(
     attach_raw: &str,
     token_file: Option<PathBuf>,
     execution: super::Execution,
+    capabilities: CapabilitySet,
     image: &VmImage,
     entry: &MemoryName,
     program_args: Vec<String>,
@@ -177,6 +241,7 @@ pub(super) fn execute_image_with_attach(
 ) -> ExitCode {
     let mut session = VmSession::new();
     session.set_runtime(execution.runtime);
+    session.set_capabilities(capabilities);
     session.set_program_args(program_args);
     if let Err(err) = session.load_image_for_entry(image, entry) {
         let diagnostic = Diagnostic::new(codes::P012, Severity::Error, err.to_string());

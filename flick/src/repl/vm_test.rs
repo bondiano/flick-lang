@@ -125,8 +125,16 @@ impl VmReplEngine {
         let color = self.print_options.color;
         let sources = self.session.sources();
         notify_execution_start();
+        let project = self.session.project();
         let run = with_host_interrupt(Arc::clone(interrupt), || {
-            run_compiled(&setup, &compilation, &options, color, sources)
+            run_compiled(
+                &setup,
+                Some(project),
+                &compilation,
+                &options,
+                color,
+                sources,
+            )
         });
         let report = match run {
             Ok(report) => report,

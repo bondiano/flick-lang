@@ -153,6 +153,10 @@ fn save_session_modules_inner(
         code_owners,
     };
 
+    #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+    let vm_plugins = session.bundled_vm_plugins().to_vec();
+    #[cfg(not(all(feature = "vm-plugins", not(target_arch = "wasm32"))))]
+    let vm_plugins = Vec::new();
     Ok((
         VmImage {
             compiler_hash: compiler_hash(),
@@ -164,6 +168,7 @@ fn save_session_modules_inner(
             globals,
             heap,
             repl_meta: None,
+            vm_plugins,
         },
         lost_globals,
     ))
@@ -282,6 +287,7 @@ pub fn build_static_image(
         globals,
         heap: HeapSnapshot::default(),
         repl_meta: None,
+        vm_plugins: Vec::new(),
     })
 }
 

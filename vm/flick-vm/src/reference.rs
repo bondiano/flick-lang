@@ -375,6 +375,8 @@ pub fn discover_tests_program_with_host(
 #[cfg(feature = "vm-plugins")]
 use crate::plugins::Linked;
 #[cfg(feature = "vm-plugins")]
+use crate::sandbox::CapabilitySet;
+#[cfg(feature = "vm-plugins")]
 use flick_vm_core::PluginInvoker;
 
 #[cfg(feature = "vm-plugins")]
@@ -402,6 +404,72 @@ pub fn execute_main_with_plugins(
         &invoker,
         program_args,
         console_sink,
+    )
+}
+
+#[cfg(feature = "vm-plugins")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "plugin test discovery entrypoint"
+)]
+pub fn discover_tests_with_plugins(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    fuel_per_test: u64,
+    skip_groups: &[&str],
+    default_timeout_ms: Option<f64>,
+    host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: &Linked,
+) -> Result<Vec<DiscoveredTest>, Error> {
+    crate::ensure_host_installed();
+    let invoker: Arc<dyn PluginInvoker> = plugins.as_invoker();
+    flick_vm_reference::discover_tests_with_plugins(
+        heap,
+        program,
+        entry,
+        root,
+        fuel_per_test,
+        skip_groups,
+        default_timeout_ms,
+        host_mode,
+        capabilities,
+        &invoker,
+    )
+}
+
+#[cfg(feature = "vm-plugins")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "plugin test execution entrypoint"
+)]
+pub fn execute_tests_with_plugins(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    seed: i32,
+    fuel_per_test: u64,
+    options: TestRunOptions<'_>,
+    host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: &Linked,
+) -> Result<TestRunOutcome, Error> {
+    crate::ensure_host_installed();
+    let invoker: Arc<dyn PluginInvoker> = plugins.as_invoker();
+    flick_vm_reference::execute_tests_with_plugins(
+        heap,
+        program,
+        entry,
+        root,
+        seed,
+        fuel_per_test,
+        options,
+        host_mode,
+        capabilities,
+        &invoker,
     )
 }
 

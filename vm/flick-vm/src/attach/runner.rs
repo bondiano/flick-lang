@@ -8,9 +8,13 @@ use std::time::Duration;
 
 use flick_core::ir::memory::{CodeId, Name, Program};
 
+#[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+use crate::engine::PrepareError;
 use crate::engine::opcode::{PrepareOpts, Prepared};
 use crate::engine::session as engine_session;
 use crate::engine::stepper::{EngineStepResult, SuspendedEngine};
+#[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+use crate::plugins;
 use crate::reference::{
     ClosureParts, Error, ExecutionReport, Heap, MainReferenceSliceResult, ProgramOutcome,
     SessionRunSpec, SuspendedMainReference, Value, abort_main_reference, execute_session_step,
@@ -354,36 +358,65 @@ impl VmSession {
                 closure_spec: false,
                 ..PrepareOpts::all()
             };
-            engine_session::prepare_session_with_opts(
-                self.program.program(),
-                entry,
-                root,
-                &extra_codes,
-                opts,
-            )
-            .map_err(|_| Error::UnsupportedOperation("unsupported operation on the Engine"))
-            .and_then(|img| {
-                verify_bytecode(&img).map_err(|e| Error::VerificationFailed(e.to_string()))?;
-                SuspendedEngine::start_main(
-                    &mut self.heap,
-                    img,
-                    self.execution,
-                    &mut self.persistent,
-                    self.fuel,
-                    self.host_mode,
-                    self.program_args.clone(),
-                    process_interrupt,
-                    console_sink,
-                )
-            })
-            .map(|t1| ActiveMainTask::Engine(Box::new(t1)))
-            .map_err(|err| {
-                Box::new(ExecutionReport {
-                    outcome: ProgramOutcome::Fault(err),
-                    stdout: String::new(),
-                    stderr: String::new(),
+            let prepared = {
+                #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+                {
+                    if let Some(linked) = self.linked_vm_plugins() {
+                        engine_session::prepare_session_for_plugins_with_opts(
+                            self.program.program(),
+                            entry,
+                            root,
+                            &extra_codes,
+                            opts,
+                        )
+                        .and_then(|img| {
+                            plugins::apply_passes(img, linked).map_err(PrepareError::Plugin)
+                        })
+                    } else {
+                        engine_session::prepare_session_with_opts(
+                            self.program.program(),
+                            entry,
+                            root,
+                            &extra_codes,
+                            opts,
+                        )
+                    }
+                }
+                #[cfg(not(all(feature = "vm-plugins", not(target_arch = "wasm32"))))]
+                {
+                    engine_session::prepare_session_with_opts(
+                        self.program.program(),
+                        entry,
+                        root,
+                        &extra_codes,
+                        opts,
+                    )
+                }
+            };
+            prepared
+                .map_err(|_| Error::UnsupportedOperation("unsupported operation on the Engine"))
+                .and_then(|img| {
+                    verify_bytecode(&img).map_err(|e| Error::VerificationFailed(e.to_string()))?;
+                    SuspendedEngine::start_main(
+                        &mut self.heap,
+                        img,
+                        self.execution,
+                        &mut self.persistent,
+                        self.fuel,
+                        self.host_mode,
+                        self.program_args.clone(),
+                        process_interrupt,
+                        console_sink,
+                    )
                 })
-            })
+                .map(|t1| ActiveMainTask::Engine(Box::new(t1)))
+                .map_err(|err| {
+                    Box::new(ExecutionReport {
+                        outcome: ProgramOutcome::Fault(err),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    })
+                })
         } else {
             start_main_reference(
                 &mut self.heap,

@@ -11,6 +11,8 @@ pub(crate) mod format;
 pub(crate) use flick_vm_core::heap_snap;
 pub(crate) use flick_vm_core::heap_snap as heap_types;
 mod load;
+#[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+mod plugins;
 mod save;
 mod services;
 #[cfg(test)]
@@ -40,6 +42,12 @@ pub use load::execute_sandboxed_image_main_with_sink_measured;
 pub use load::{
     LoadReport, execute_image_main_with_args, execute_image_main_with_sink, execute_image_program,
     execute_sandboxed_image_main_with_sink, load_image_into_session,
+};
+#[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+pub use plugins::{
+    execute_sandboxed_image_main_engine_with_plugins,
+    execute_sandboxed_image_main_native_with_plugins, execute_sandboxed_image_main_with_plugins,
+    link_image_plugins, load_image_plugins,
 };
 pub use save::{
     SaveSelection, build_static_image, save_session_image, save_session_image_lossy,
@@ -171,6 +179,48 @@ pub(crate) struct ImageManifest {
     pub(crate) code_owners: BTreeMap<CodeId, String>,
 }
 
+/// Compact CBOR byte-string serialization for raw WebAssembly components so a
+/// bundled plugin counts as a single CBOR item instead of one integer per byte.
+mod raw_bytes {
+    use std::fmt;
+
+    use serde::{Deserializer, Serializer, de};
+
+    pub(super) fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(bytes)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<u8>, D::Error> {
+        struct Visitor;
+        impl de::Visitor<'_> for Visitor {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a CBOR byte string")
+            }
+            fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Vec<u8>, E> {
+                Ok(v.to_vec())
+            }
+            fn visit_byte_buf<E: de::Error>(self, v: Vec<u8>) -> Result<Vec<u8>, E> {
+                Ok(v)
+            }
+        }
+        deserializer.deserialize_byte_buf(Visitor)
+    }
+}
+
+/// A `[package] vm-plugin` component bundled into a [`VmImage`] alongside its
+/// `vm-plugin.json` pin so standalone `.fvm` and Quickbin runs verify the pin
+/// and link the component without reading project files from disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BundledVmPlugin {
+    pub package: String,
+    pub pin_json: String,
+    #[serde(with = "raw_bytes")]
+    pub component_wasm: Vec<u8>,
+}
+
 /// Decoded or freshly built VM module image.
 #[derive(Debug, Clone)]
 pub struct VmImage {
@@ -183,6 +233,7 @@ pub struct VmImage {
     pub(crate) globals: Vec<GlobalEntry>,
     pub(crate) heap: HeapSnapshot,
     pub(crate) repl_meta: Option<Vec<u8>>,
+    pub(crate) vm_plugins: Vec<BundledVmPlugin>,
 }
 
 impl VmImage {
@@ -232,6 +283,19 @@ impl VmImage {
     #[must_use]
     pub fn prepared(&self) -> Option<&PreparedMetadata> {
         self.prepared.as_ref()
+    }
+
+    /// Returns the `[package] vm-plugin` components bundled into this image.
+    #[must_use]
+    pub fn vm_plugins(&self) -> &[BundledVmPlugin] {
+        &self.vm_plugins
+    }
+
+    /// Attaches bundled `[package] vm-plugin` components to this image.
+    #[must_use]
+    pub fn with_vm_plugins(mut self, plugins: Vec<BundledVmPlugin>) -> Self {
+        self.vm_plugins = plugins;
+        self
     }
 
     /// Returns whether any global in this image carries a snapshotted initial value.
@@ -286,6 +350,24 @@ impl VmImage {
         self.compiler_hash = compiler;
         self.memory_ir_hash = memory_ir;
         self
+    }
+
+    pub(crate) fn verify_hashes(&self) -> Result<(), ImageError> {
+        let expected_compiler = compiler_hash();
+        if self.compiler_hash != expected_compiler {
+            return Err(ImageError::CompilerHashMismatch {
+                expected: expected_compiler,
+                found: self.compiler_hash,
+            });
+        }
+        let expected_ir = memory_ir_hash();
+        if self.memory_ir_hash != expected_ir {
+            return Err(ImageError::MemoryIrHashMismatch {
+                expected: expected_ir,
+                found: self.memory_ir_hash,
+            });
+        }
+        Ok(())
     }
 }
 

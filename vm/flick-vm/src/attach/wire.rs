@@ -133,7 +133,11 @@ pub fn prepare_client_bytecode(
         }
     }
     let extra = BTreeSet::new();
-    match engine_session::prepare_session(&standalone, entry, None, &extra) {
+    #[cfg(feature = "vm-plugins")]
+    let prep = engine_session::prepare_session_for_plugins(&standalone, entry, None, &extra);
+    #[cfg(not(feature = "vm-plugins"))]
+    let prep = engine_session::prepare_session(&standalone, entry, None, &extra);
+    match prep {
         Ok(prepared) => {
             verify_bytecode(&prepared)
                 .map_err(|err| format!("bytecode verification failed: {err}"))?;

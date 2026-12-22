@@ -19,6 +19,7 @@ use crate::native::region::CompiledRegionModule;
 use crate::native::{BailoutHook, RegionBailoutHook};
 use crate::verify_bytecode::verify_bytecode;
 use flick_vm_core::flat::FlatVal;
+use flick_vm_core::sandbox::CapabilitySet;
 use flick_vm_core::{Error, Heap, ProgramOutcome, TestCaseResult};
 use flick_vm_kernel::value::KernelLanguageExit;
 use flick_vm_stdlib::HostMode;
@@ -30,7 +31,7 @@ use self::discover::{
     FlatDiscoveredCase, FlatLeafNode, FlatPlannedCase, PlannedOrForbidden, discover_on_cold,
     drop_planned_cases, plan_and_import_tests,
 };
-use super::machine::{Machine, MainStage};
+use super::machine::{LinkedPlugins, Machine, MainStage};
 use super::machine_native::NativeRuntime;
 use super::opcode::{PrepareError, Prepared};
 use super::prepare::{prepare, prepare_rooted};
@@ -185,6 +186,8 @@ pub fn discover_prepared_tests(
         None,
         fuel_per_test,
         host_mode,
+        CapabilitySet::all(),
+        None,
         |machine, suite_module, tests_val| {
             discover_on_cold(
                 machine.heap,
@@ -243,6 +246,8 @@ pub fn execute_prepared_tests_with_options(
         fuel_per_test,
         options,
         host_mode,
+        CapabilitySet::all(),
+        None,
     )
 }
 
@@ -306,9 +311,116 @@ pub fn execute_prepared_tests_with_options_native(
         fuel_per_test,
         options,
         host_mode,
+        CapabilitySet::all(),
+        None,
     )
 }
 
+/// Discovers leaf test metadata from a pre-prepared Engine test suite image
+/// under `capabilities` with linked VM `plugins`.
+#[cfg(feature = "vm-plugins")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "plugin test discovery entrypoint"
+)]
+pub fn discover_prepared_tests_with_plugins(
+    heap: &mut Heap,
+    image: &Prepared,
+    fuel_per_test: u64,
+    skip_groups: &[&str],
+    default_timeout_ms: Option<f64>,
+    host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: &LinkedPlugins,
+) -> Result<Vec<DiscoveredTest>, Error> {
+    with_prepared_suite(
+        heap,
+        image,
+        None,
+        fuel_per_test,
+        host_mode,
+        capabilities,
+        Some(plugins),
+        |machine, suite_module, tests_val| {
+            discover_on_cold(
+                machine.heap,
+                suite_module,
+                tests_val,
+                skip_groups,
+                default_timeout_ms,
+            )
+        },
+    )
+}
+
+/// Executes a pre-prepared Engine test suite image under `capabilities` with
+/// linked VM `plugins`.
+#[cfg(feature = "vm-plugins")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "plugin test execution entrypoint"
+)]
+pub fn execute_prepared_tests_with_plugins(
+    heap: &mut Heap,
+    image: &Prepared,
+    seed: i32,
+    fuel_per_test: u64,
+    options: TestRunOptions<'_>,
+    host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: &LinkedPlugins,
+) -> Result<TestRunOutcome, Error> {
+    execute_prepared_tests_with_options_inner(
+        heap,
+        image,
+        None,
+        seed,
+        fuel_per_test,
+        options,
+        host_mode,
+        capabilities,
+        Some(plugins),
+    )
+}
+
+/// Executes a pre-prepared Engine+native test suite image under `capabilities`
+/// with linked VM `plugins`.
+#[cfg(feature = "vm-plugins")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "native plugin test execution entrypoint"
+)]
+pub fn execute_prepared_tests_with_plugins_native(
+    heap: &mut Heap,
+    image: &Prepared,
+    loops: &CompiledLoopTable,
+    regions: &CompiledRegionModule,
+    seed: i32,
+    fuel_per_test: u64,
+    options: TestRunOptions<'_>,
+    host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: &LinkedPlugins,
+) -> Result<TestRunOutcome, Error> {
+    execute_prepared_tests_with_options_inner(
+        heap,
+        image,
+        Some(NativeRuntime::new(
+            loops,
+            regions,
+            BailoutHook::None,
+            RegionBailoutHook::None,
+        )),
+        seed,
+        fuel_per_test,
+        options,
+        host_mode,
+        capabilities,
+        Some(plugins),
+    )
+}
+
+#[expect(clippy::too_many_arguments, reason = "shared engine test executor")]
 fn execute_prepared_tests_with_options_inner<'p>(
     heap: &mut Heap,
     image: &'p Prepared,
@@ -317,6 +429,8 @@ fn execute_prepared_tests_with_options_inner<'p>(
     fuel_per_test: u64,
     options: TestRunOptions<'_>,
     host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: Option<&LinkedPlugins>,
 ) -> Result<TestRunOutcome, Error> {
     with_prepared_suite(
         heap,
@@ -324,6 +438,8 @@ fn execute_prepared_tests_with_options_inner<'p>(
         native,
         fuel_per_test,
         host_mode,
+        capabilities,
+        plugins,
         |machine, suite_module, tests_val| match plan_and_import_tests(
             machine.heap,
             suite_module,
@@ -354,12 +470,15 @@ fn execute_prepared_tests_with_options_inner<'p>(
     )
 }
 
+#[expect(clippy::too_many_arguments, reason = "shared engine suite init")]
 fn with_prepared_suite<'p, T>(
     heap: &mut Heap,
     image: &'p Prepared,
     native: Option<NativeRuntime<'p>>,
     fuel_per_test: u64,
     host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: Option<&LinkedPlugins>,
     run: impl FnOnce(&mut Machine<'p, '_>, &str, FlatVal) -> Result<T, Error>,
 ) -> Result<T, Error> {
     if let Err(err) = verify_bytecode(image) {
@@ -378,6 +497,13 @@ fn with_prepared_suite<'p, T>(
             false,
         );
         machine.native = native;
+        machine.sandbox.capabilities = capabilities;
+        #[cfg(feature = "vm-plugins")]
+        {
+            machine.plugins = plugins.cloned();
+        }
+        #[cfg(not(feature = "vm-plugins"))]
+        let _ = plugins;
         if image.root.is_some() {
             machine.main_stage = MainStage::RootValue { main: image.entry };
         }

@@ -1,8 +1,21 @@
 //! Native Cranelift loop & pure region execution facade over `flick_vm_engine::native`.
 
+#[cfg(all(
+    feature = "vm-plugins",
+    feature = "native-regions",
+    not(target_arch = "wasm32")
+))]
+use std::sync::Arc;
+
 use flick_core::ir::memory::{Name, Program};
 
 use flick_vm_engine::native as engine_native;
+#[cfg(all(
+    feature = "vm-plugins",
+    feature = "native-regions",
+    not(target_arch = "wasm32")
+))]
+use flick_vm_engine::native::region::hot::HotFunction;
 
 #[cfg(feature = "wasm-region-emit")]
 pub use engine_native::backend;
@@ -39,6 +52,19 @@ pub fn prepare_rooted(
 pub fn compile_prepared(bytecode: EnginePrepared) -> Result<Prepared, PrepareError> {
     crate::ensure_host_installed();
     engine_native::compile_prepared(bytecode)
+}
+
+#[cfg(all(
+    feature = "vm-plugins",
+    feature = "native-regions",
+    not(target_arch = "wasm32")
+))]
+pub(crate) fn compile_prepared_with_hot(
+    bytecode: EnginePrepared,
+    hot: &[(String, String, Arc<HotFunction>)],
+) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    engine_native::compile_prepared_with_hot(bytecode, hot)
 }
 
 pub fn execute_program_outcome_with_counters(
@@ -361,6 +387,8 @@ pub fn execute_tests_program_with_host(
 
 #[cfg(feature = "vm-plugins")]
 use crate::plugins::Linked;
+#[cfg(feature = "vm-plugins")]
+use crate::sandbox::CapabilitySet;
 
 #[cfg(feature = "vm-plugins")]
 pub fn prepare_with_plugins(
@@ -409,6 +437,58 @@ pub fn execute_main_with_plugins(
         program_args,
         console_sink,
     ))
+}
+
+#[cfg(feature = "vm-plugins")]
+#[expect(clippy::too_many_arguments, reason = "native plugin test discovery")]
+pub fn discover_prepared_tests_with_plugins(
+    heap: &mut Heap,
+    image: &Prepared,
+    fuel_per_test: u64,
+    skip_groups: &[&str],
+    default_timeout_ms: Option<f64>,
+    host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: &Linked,
+) -> Result<Vec<DiscoveredTest>, Error> {
+    crate::ensure_host_installed();
+    let invoker = plugins.as_invoker();
+    engine_native::discover_prepared_tests_with_plugins(
+        heap,
+        image,
+        fuel_per_test,
+        skip_groups,
+        default_timeout_ms,
+        host_mode,
+        capabilities,
+        &invoker,
+    )
+}
+
+#[cfg(feature = "vm-plugins")]
+#[expect(clippy::too_many_arguments, reason = "native plugin test execution")]
+pub fn execute_prepared_tests_with_plugins(
+    heap: &mut Heap,
+    image: &Prepared,
+    seed: i32,
+    fuel_per_test: u64,
+    options: TestRunOptions<'_>,
+    host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: &Linked,
+) -> Result<TestRunOutcome, Error> {
+    crate::ensure_host_installed();
+    let invoker = plugins.as_invoker();
+    engine_native::execute_prepared_tests_with_plugins(
+        heap,
+        image,
+        seed,
+        fuel_per_test,
+        options,
+        host_mode,
+        capabilities,
+        &invoker,
+    )
 }
 
 #[expect(

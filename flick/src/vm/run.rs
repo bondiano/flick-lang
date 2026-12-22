@@ -21,7 +21,7 @@ use flick_vm::reference::{
 use flick_vm::runtime::Service;
 use flick_vm::stdlib::HostBridge;
 
-use super::run_attach::{execute_with_attach, needs_bridge, render_ffi_link_error};
+use super::run_attach::{dispatch_attached_source, needs_bridge, render_ffi_link_error};
 use super::run_image::{StdioConsoleSink, finish_report, run_image};
 use super::signals::{finish_signalled, interruptible};
 use super::{VmTier, extensions, lower, resolve_execution, target_override};
@@ -197,11 +197,14 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
         eprintln!("VM runtime: {}", execution.runtime.distribution);
     }
     if let RunSource::Image(path, _) = &run_source {
-        if let Err(diagnostics) = extensions::image_capabilities(options, project_ref) {
-            report::render(global, &sources, &diagnostics);
-            return report::exit_code(&diagnostics);
-        }
-        return run_image(path, execution, options, &sources, global);
+        let capabilities = match extensions::capabilities(options, project_ref) {
+            Ok(capabilities) => capabilities,
+            Err(diagnostics) => {
+                report::render(global, &sources, &diagnostics);
+                return report::exit_code(&diagnostics);
+            }
+        };
+        return run_image(path, execution, capabilities, options, &sources, global);
     }
     run_source_program(
         &host,
@@ -350,6 +353,22 @@ fn dispatch_lowered_run(
         return render_ffi_link_error(&err, sources, global);
     }
     let plugin_project = project_ref.filter(|_| runtime.has(Service::VmPlugins));
+    let needs_bridge = needs_bridge(&lowered.program, entry, lowered.root.as_ref());
+    if let Some(attach_raw) = options.attach.as_deref() {
+        return dispatch_attached_source(
+            attach_raw,
+            options,
+            execution,
+            capabilities,
+            plugin_project,
+            needs_bridge,
+            compiled_modules,
+            lowered,
+            entry,
+            sources,
+            global,
+        );
+    }
     let linked = match extensions::link(plugin_project, compiled_modules, lowered, capabilities) {
         Ok(linked) => linked,
         Err(diagnostic) => {
@@ -357,16 +376,14 @@ fn dispatch_lowered_run(
             return ExitCode::from(1);
         }
     };
-    let needs_bridge = needs_bridge(&lowered.program, entry, lowered.root.as_ref());
     if let Some(plugins) = linked {
-        // shortcut: attach and the JS host bridge run outside the sandbox and
-        // link no VM plugin; refused until they take a sandbox
-        if options.attach.is_some() || needs_bridge {
+        // shortcut: the JS host bridge runs outside the sandbox and links no VM plugin
+        if needs_bridge {
             let diagnostic = Diagnostic::new(
                 codes::P012,
                 Severity::Error,
-                "a run with VM plugins or capability options supports neither `--attach` \
-                 nor `foreign` calls through the JS host bridge",
+                "a run with VM plugins or capability options does not support `foreign` calls \
+                 through the JS host bridge",
             );
             report::render(global, sources, &[diagnostic]);
             return ExitCode::from(1);
@@ -379,19 +396,6 @@ fn dispatch_lowered_run(
             &plugins,
             capabilities,
             args,
-            sources,
-            global,
-        );
-    }
-    if let Some(attach_raw) = options.attach.as_deref() {
-        return execute_with_attach(
-            attach_raw,
-            options.attach_token_file.clone(),
-            execution,
-            compiled_modules,
-            lowered,
-            entry,
-            options.args.clone(),
             sources,
             global,
         );
