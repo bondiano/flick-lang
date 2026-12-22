@@ -1,6 +1,8 @@
 // `Ref.modify` is one step (R7): fibers that take a ticket each, stepping aside
 // between takes, hold each ticket once, in the order each took them; a reader
-// never sees the middle of a transfer; a modify that dies changes nothing.
+// never sees the middle of a transfer; a modify that dies changes nothing. A
+// `Ref` a fiber makes for itself keeps its contents while the fiber steps aside,
+// and its cleanup sees the last write.
 module App.Main exposing (main)
 
 import Host
@@ -75,8 +77,40 @@ let dying () =
   say ("the modify died: " ++ show (Exit.has_dies ex))
   say ("the cell is unchanged: " ++ show (Ref.get cell))
 
+/// Counts to `count` in a cell of its own, stepping aside before each write.
+count_own : Int ->{State, Async} Int
+let count_own count =
+  let cell = Ref.make 0
+  for _ <- List.range 0 count do
+    Effect.yield_now ()
+    Ref.update cell (+ 1)
+  Ref.get cell
+
+own_cells : Unit ->{State, Host.Console, Async} Unit
+let own_cells () =
+  let counts = parallel_all 4 (List.map (fun n -> task { count_own n }) [1, 10, 100, 1000])
+  say ("each fiber's own count: " ++ show counts)
+
+cleaned_up : Unit ->{State, Host.Console, Async} Unit
+let cleaned_up () =
+  let log = Ref.make []
+  let ex : Exit none Unit =
+    Effect.exit
+      (task {
+        Effect.ensuring
+          (task { Ref.update log (++ ["cleanup"]) })
+          (task {
+            Ref.update log (++ ["body"])
+            Effect.yield_now ()
+            todo
+          })
+      })
+  say ("body died: " ++ show (Exit.has_dies ex) ++ ", log: " ++ show (Ref.get log))
+
 main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   tickets ()
   transfers ()
   dying ()
+  own_cells ()
+  cleaned_up ()

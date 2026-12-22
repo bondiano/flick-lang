@@ -1119,6 +1119,85 @@ type must declare explicit ownership and retention behavior:
   opaque foreign handles never receive inferred `DeepImmutable`, `Share`, or
   `Send` capabilities (`FLICK-T122`, `FLICK-T121`, `FLICK-T120`).
 
+## Migrating from `Ref` step by step
+
+`Ref` stays supported, and nothing has to move. Its operations keep these
+meanings: `Ref.same` compares cells, not contents; `Ref.compare_and_set`
+compares contents with their `Eq` instance; `Ref.modify` calls its callback
+once. Move one cell at a time, when another storage says more about how the
+cell is used:
+
+| Use of `Ref` | Move to | Condition | What changes |
+| - | - | - | - |
+| A cell that never leaves one function: an accumulator, a loop counter | A `Local` record in a `mut s { … }` block | No closure, task or result keeps the cell after the block | `State` leaves the function's type |
+| A cell with one user at a time, passed from stage to stage | An `Owned` record that each stage takes and returns | No second handle is read after the transfer; the fields reach no `Ref`, mutable record or `Local` (`FLICK-T117`) | A use of the old handle is `FLICK-T106`; the owner may cross fibers when its contents are `Send` |
+| A value replaced as a whole, while readers keep the version they read | `AtomicRef` | The contents are `DeepImmutable` | `AtomicRef.load` gives a `Snapshot`; an exchange compares publications, not values |
+| A cell whose aliases are all meant to see each write in one fiber | Keep `Ref` | | |
+
+```flick
+import AtomicRef
+import Ref
+
+type alias Counter = { mut count : Int }
+
+// before: a shared cell
+sum_ref : List Int ->{State} Int
+let sum_ref xs =
+  let total = Ref.make 0
+  for x <- xs do Ref.update total (+ x)
+  Ref.get total
+
+// confined: the cell never leaves the block, so the function is pure
+sum_confined : List Int -> Int
+let sum_confined xs = mut s {
+  let total : Local s Counter = { count = 0 }
+  for x <- xs do total.count = total.count + x
+  total.count
+}
+
+// owner transfer: each stage takes the counter and gives it back
+bump_owned : Owned Counter ->{State} Owned Counter
+let bump_owned counter =
+  counter.count = counter.count + 1
+  counter
+
+// snapshot: a reader keeps the pair it loaded while a writer replaces it
+kept_snapshot : Unit ->{State} ((Int, Int), (Int, Int))
+let kept_snapshot () =
+  let cell = AtomicRef.make (1, 1)
+  let kept = AtomicRef.load cell
+  AtomicRef.store (2, 2) cell
+  (AtomicRef.value kept, AtomicRef.get cell)
+```
+
+A second handle rules the owner transfer out:
+
+```flick fail T106
+# type alias Counter = { mut count : Int }
+# bump_owned : Owned Counter ->{State} Owned Counter
+# let bump_owned counter =
+#   counter.count = counter.count + 1
+#   counter
+two_handles : Owned Counter ->{State} Int
+let two_handles counter =
+  let bumped = bump_owned counter
+  bumped.count + counter.count
+```
+
+Some meanings of `Ref` have no mechanical replacement. Rewrite these uses by
+hand, or keep `Ref`:
+
+| `Ref` | Why a rewrite is not mechanical |
+| - | - |
+| `Ref.compare_and_set cell expected next` | It succeeds when the contents equal `expected` by `Eq`, even if `expected` was built separately or the cell was written in between. `AtomicRef.compare_and_set` takes a `Snapshot` and fails after any publication, also of an equal value. A caller that has only a value has no token to pass. |
+| `Ref.modify cell f` | `f` runs once and may capture a `Ref`. `AtomicRef.modify_retry` runs `f` again after each conflict and takes only a callback without captures of mutable or one-shot values. `AtomicRef.try_modify` runs it at most once, but its caller must handle `Conflict`. |
+| `Ref.same a b` | `Local` and `Owned` records have no such test. `AtomicRef.same_publication` compares snapshots, so it is false for two publications of one cell. |
+| Contents that hold a function, a `Ref` or a mutable record | They are not `DeepImmutable`, so `AtomicRef` rejects them (`FLICK-T122`). |
+
+`tests/run/runtime/ref_legacy.fl` and `ref_migration.fl` run these comparisons
+on JS, Go, the VM and the reference model. `ref_callback_calls.fl` counts the
+callback's calls on JS and Go, as the counter is a host function.
+
 ## Migration guide for generic code
 
 Unrestricted code requires no changes because unannotated type variables
