@@ -13,8 +13,8 @@ import { currentCtx } from "../src/rt/kernel.ts";
 import { schemaNumber, schemaString } from "../src/rt/schema.ts";
 import { tag } from "../src/tags.ts";
 
-const LOADED = tag("Atom.Async.Loaded");
-const FAILED = tag("Atom.Async.Failed");
+const LOADED = tag("ui/Atom.Async.Loaded");
+const FAILED = tag("ui/Atom.Async.Failed");
 
 const failing = (): never => raise(fail("missing"));
 

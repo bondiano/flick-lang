@@ -1,12 +1,13 @@
 //! Public API Markdown and package-context documentation examples.
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::doc::{self, DocComment};
 use flick_core::iface::Interface;
+use flick_core::implicit_packages::{OFFICIAL_SOURCE_PACKAGES, moved_to};
 use flick_core::plugin::expansion::Expansion;
 use flick_core::project::{self, Compilation, Project};
 use flick_core::source::{FileId, SourceMap, Span};
@@ -19,7 +20,8 @@ use crate::builtins as builtin_cache;
 use crate::command::Outcome;
 use crate::commands::check::select;
 use crate::commands::run_flick::{self, PreparedTarget};
-use crate::sources::FsHost;
+use crate::sources::{self, FsHost};
+use crate::stdlib;
 
 pub fn doc(options: &DocArguments, explicit: Option<&str>) -> Outcome {
     if options.std {
@@ -163,7 +165,9 @@ fn builtin_source_file(
     let rel = project::module_path(module_name)
         .to_string_lossy()
         .replace('\\', "/");
-    let package = implicit_package_of(module_name).unwrap_or("core");
+    let package = implicit_package_of(module_name)
+        .or_else(|| moved_to(module_name))
+        .unwrap_or("core");
     let display = format!("packages/{package}/src/{rel}");
     let id = sources.add(display, text);
     cache.insert(module_name.to_owned(), id);
@@ -297,15 +301,85 @@ fn doc_std(options: &DocArguments, explicit: Option<&str>) -> Outcome {
         None
     };
 
-    let sources = builtin_sources();
-    let interfaces = builtins();
+    let mut sources: Vec<(String, String)> = builtin_sources()
+        .iter()
+        .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
+        .collect();
+    let mut interfaces: Vec<Interface> = builtins().to_vec();
+    let mut extra_libraries: Vec<(String, PathBuf)> = Vec::new();
+    if let Some(outcome) = load_official_source_docs(
+        &host,
+        explicit,
+        &mut interfaces,
+        &mut sources,
+        &mut extra_libraries,
+    ) {
+        return outcome;
+    }
     if let Some(prepared) = prepared.as_ref()
-        && let Some(outcome) = check_std_examples(host, project, prepared, interfaces, sources)
+        && let Some(outcome) = check_std_examples(
+            host,
+            project,
+            prepared,
+            &interfaces,
+            &sources,
+            extra_libraries,
+        )
     {
         return outcome;
     }
 
-    write_std_docs(options, interfaces, sources)
+    write_std_docs(options, &interfaces, &sources)
+}
+
+fn load_official_source_docs(
+    host: &FsHost,
+    explicit: Option<&str>,
+    interfaces: &mut Vec<Interface>,
+    sources: &mut Vec<(String, String)>,
+    libraries: &mut Vec<(String, PathBuf)>,
+) -> Option<Outcome> {
+    for &pkg in OFFICIAL_SOURCE_PACKAGES {
+        let Ok(pkg_dir) = stdlib::package_dir(pkg, explicit) else {
+            continue;
+        };
+        let mut pkg_sources = SourceMap::default();
+        let pkg_project = match project::discover(host, &mut pkg_sources, &pkg_dir, Some(&pkg_dir))
+        {
+            Ok(Some(project)) => project,
+            Ok(None) => continue,
+            Err(diag) => {
+                return Some(Outcome {
+                    sources: pkg_sources,
+                    diagnostics: vec![diag],
+                });
+            }
+        };
+        let src_root = pkg_project.source_root();
+        libraries.push((pkg.to_owned(), src_root.clone()));
+        let mut files = Vec::new();
+        sources::source_files(&src_root.to_string_lossy(), &mut files);
+        let roots: Vec<PathBuf> = files
+            .iter()
+            .map(|f| project::normalize(Path::new(f)))
+            .collect();
+        let (diagnostics, compilation) =
+            project::compile(host, &mut pkg_sources, Some(&pkg_project), &roots);
+        if diagnostics.iter().any(|d| d.severity == Severity::Error) {
+            return Some(Outcome {
+                sources: pkg_sources,
+                diagnostics,
+            });
+        }
+        for compiled in compilation.modules {
+            if compiled.package.is_none() && !interfaces.iter().any(|i| i.module == compiled.name) {
+                let text = pkg_sources.get(compiled.file).text.clone();
+                sources.push((compiled.name.clone(), text));
+                interfaces.push(compiled.interface);
+            }
+        }
+    }
+    None
 }
 
 fn check_std_examples(
@@ -313,20 +387,24 @@ fn check_std_examples(
     project: Option<Project>,
     prepared: &PreparedTarget,
     interfaces: &[Interface],
-    sources: &[(&str, &str)],
+    sources: &[(String, String)],
+    libraries: Vec<(String, PathBuf)>,
 ) -> Option<Outcome> {
     let mut example_context = Checked {
         host,
         sources: SourceMap::default(),
         project,
-        compilation: Compilation::default(),
+        compilation: Compilation {
+            libraries,
+            ..Compilation::default()
+        },
     };
     let mut builtin_files: BTreeMap<String, FileId> = BTreeMap::new();
     for interface in interfaces.iter().filter(|i| !i.private) {
         let text = sources
             .iter()
-            .find(|(name, _)| *name == interface.module)
-            .map_or("", |(_, text)| *text);
+            .find(|(name, _)| name == &interface.module)
+            .map_or("", |(_, text)| text.as_str());
         if let Some(comment) = doc::located_module_comment(text) {
             let file = builtin_source_file(
                 &mut example_context.sources,
@@ -351,7 +429,7 @@ fn check_std_examples(
         for export in interface.exports.iter().filter(|e| e.parent.is_none()) {
             if let Some((_, source)) = sources
                 .iter()
-                .find(|(name, _)| *name == export.entity.module)
+                .find(|(name, _)| name == &export.entity.module)
                 && let Some(comment) = doc::located_comments(source).remove(&export.entity.name)
             {
                 let file = builtin_source_file(
@@ -382,19 +460,19 @@ fn check_std_examples(
 fn write_std_docs(
     options: &DocArguments,
     interfaces: &[Interface],
-    sources: &[(&str, &str)],
+    sources: &[(String, String)],
 ) -> Outcome {
     let out = Path::new(&options.output.out_dir);
     let mut index = String::from("# API\n\n");
     for interface in interfaces.iter().filter(|i| !i.private) {
         let text = sources
             .iter()
-            .find(|(name, _)| *name == interface.module)
-            .map_or("", |(_, text)| *text);
+            .find(|(name, _)| name == &interface.module)
+            .map_or("", |(_, text)| text.as_str());
         let page = doc::page_with_metadata(interface, text, &|export| {
             let Some((_, source)) = sources
                 .iter()
-                .find(|(name, _)| *name == export.entity.module)
+                .find(|(name, _)| name == &export.entity.module)
             else {
                 return (None, None);
             };
@@ -416,7 +494,9 @@ fn write_std_docs(
                 let path = project::module_path(&export.entity.module)
                     .to_string_lossy()
                     .replace('\\', "/");
-                let package = implicit_package_of(&export.entity.module).unwrap_or("core");
+                let package = implicit_package_of(&export.entity.module)
+                    .or_else(|| moved_to(&export.entity.module))
+                    .unwrap_or("core");
                 Some(format!(
                     "{}/packages/{package}/src/{path}#L{line}",
                     base.trim_end_matches('/')

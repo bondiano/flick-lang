@@ -64,7 +64,7 @@ export const uiRouteLink = (props: RouteLinkProps, children: ReadonlyArray<Ui>):
   return routeLink(routePrint(props.url, props.to), handler, children);
 };
 
-const DETACHED = /*#__PURE__*/ tag("Ui.Detached.Detached");
+const DETACHED = /*#__PURE__*/ tag("ui/Ui.Detached.Detached");
 
 interface Node {
   readonly isConnected: boolean;
