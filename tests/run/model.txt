@@ -27,7 +27,6 @@ codegen/bounded_buffer
 codegen/implicit_regions
 codegen/local_array
 stdlib/mutable_array
-stdlib/storage_choice
 codegen/local_helper_region
 codegen/local_helpers
 codegen/local_row_spread
