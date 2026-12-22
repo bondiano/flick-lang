@@ -3,7 +3,7 @@
 
 use super::storage::{alloc, mutable_record};
 use super::*;
-use crate::syntax::StorageOwner;
+use crate::syntax::{Storage, StorageOwner};
 use crate::types::Caps;
 
 fn thunk() -> Type {
@@ -52,4 +52,13 @@ fn a_written_owner_needs_the_empty_qualifier_on_code() {
 
     let closed = Type::Captured(Rc::new(thunk()), Caps::default());
     check(&ignore, &takes_owner_of(closed)).expect("closed code is moved in");
+}
+
+#[test]
+fn code_read_from_an_owner_is_called() {
+    let owner = alloc(StorageOwner::Exclusive, "f", Term::lam("_", int(0)));
+    let load = Const::Storage(Storage::Load(StorageOwner::Exclusive, "f".into()));
+    let read = Term::app(konst(load, vec![]), var("owner"));
+    let e = let_("owner", owner, Term::app(read, int(1)));
+    assert_eq!(infer(&e).expect("the code is called").0, ty("Int"));
 }
