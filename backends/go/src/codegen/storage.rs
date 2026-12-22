@@ -1,5 +1,6 @@
 use flick_ir::{
-    AtomicAccess, Expr, ExprKind, IrType, Span, Stage, StorageExpr, StorageOp, StorageOwner,
+    AtomicAccess, Expr, ExprKind, IrType, Span, Stage, StorageExpr, StorageFieldMode,
+    StorageLayout, StorageOp, StorageOwner,
 };
 use flick_pretty::docvec;
 
@@ -65,7 +66,15 @@ impl<'a> Gen<'a> {
 
     /// The map is a private mutable handle rather than an immutable Flick record.
     /// No lock is required for operations confined to one execution owner.
-    pub(super) fn storage(&mut self, storage: &StorageExpr, span: Span) -> Code<'a> {
+    /// Fields declared `atomic` are stored as `*flickrt.AtomicSlot` once at
+    /// allocation so concurrent goroutines execute lock-free hardware atomics
+    /// without mutating the map itself.
+    pub(super) fn storage(
+        &mut self,
+        storage: &StorageExpr,
+        ty: Option<&IrType>,
+        span: Span,
+    ) -> Code<'a> {
         let a = self.a;
         let args = &storage.operands;
         match &storage.op {
@@ -97,42 +106,13 @@ impl<'a> Gen<'a> {
             StorageOp::Region { .. } | StorageOp::RegionParam { .. } | StorageOp::AtOnce => {
                 self.expr(&args[0])
             }
-            StorageOp::Alloc { labels, .. } => {
-                let values = self.ordered(&args.iter().collect::<Vec<_>>());
-                let fields = labels
-                    .iter()
-                    .zip(values)
-                    .map(|(label, value)| docvec![a, names::string(label), ": ", value]);
-                // Interface conversion gives immediate projection the same representation as a local.
-                docvec![
-                    a,
-                    "flickrt.Value(map[string]flickrt.Value",
-                    list(a, "{", fields, "}"),
-                    ")"
-                ]
-                .into()
-            }
-            StorageOp::Load { field, .. }
-            | StorageOp::Atomic {
+            StorageOp::Alloc { labels, .. } => self.storage_alloc(labels, args, ty),
+            StorageOp::Load { field, .. } => self.storage_field_load(&args[0], field, false),
+            StorageOp::Atomic {
                 owner: StorageOwner::Local(_) | StorageOwner::Confined | StorageOwner::Exclusive,
                 field,
                 access: AtomicAccess::Load(_),
-            } => {
-                let receiver = self.expr(&args[0]);
-                let name = self.temp();
-                self.emit(docvec![
-                    a,
-                    "var ",
-                    name,
-                    " flickrt.Value = (",
-                    receiver,
-                    ").(map[string]flickrt.Value)[",
-                    names::string(field),
-                    "]"
-                ]);
-                self.emit_guard(name);
-                self.code(name)
-            }
+            } => self.storage_field_load(&args[0], field, true),
             StorageOp::Store { field, .. } => {
                 let values = self.ordered(&[&args[0], &args[1]]);
                 self.emit(docvec![
@@ -165,5 +145,64 @@ impl<'a> Gen<'a> {
                 self.unsupported(span, storage.op.capability())
             }
         }
+    }
+
+    fn storage_alloc(&mut self, labels: &[String], args: &[Expr], ty: Option<&IrType>) -> Code<'a> {
+        let a = self.a;
+        let layout = ty.and_then(StorageLayout::from_type);
+        let values = self.ordered(&args.iter().collect::<Vec<_>>());
+        let fields = labels.iter().zip(values).map(|(label, value)| {
+            let is_atomic = layout
+                .as_ref()
+                .and_then(|l| l.slot(label))
+                .is_some_and(|(mode, _)| mode == StorageFieldMode::Atomic);
+            if is_atomic {
+                docvec![
+                    a,
+                    names::string(label),
+                    ": flickrt.NewAtomicSlot(",
+                    value,
+                    ")"
+                ]
+            } else {
+                docvec![a, names::string(label), ": ", value]
+            }
+        });
+        // Interface conversion gives immediate projection the same representation as a local.
+        docvec![
+            a,
+            "flickrt.Value(map[string]flickrt.Value",
+            list(a, "{", fields, "}"),
+            ")"
+        ]
+        .into()
+    }
+
+    fn storage_field_load(&mut self, receiver: &Expr, field: &str, atomic: bool) -> Code<'a> {
+        let a = self.a;
+        let receiver = self.expr(receiver);
+        let name = self.temp();
+        let entry = docvec![
+            a,
+            "(",
+            receiver,
+            ").(map[string]flickrt.Value)[",
+            names::string(field),
+            "]"
+        ];
+        if atomic {
+            self.emit(docvec![
+                a,
+                "var ",
+                name,
+                " flickrt.Value = flickrt.AtomicSlotLoad(",
+                entry,
+                ")"
+            ]);
+        } else {
+            self.emit(docvec![a, "var ", name, " flickrt.Value = ", entry]);
+        }
+        self.emit_guard(name);
+        self.code(name)
     }
 }

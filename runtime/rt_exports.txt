@@ -271,6 +271,12 @@
 @flick-lang/runtime/core/String trimEnd
 @flick-lang/runtime/core/String trimStart
 @flick-lang/runtime/core/String uncapitalize
+@flick-lang/runtime/core/atomic atomicFieldCompareExchange
+@flick-lang/runtime/core/atomic atomicFieldFetchAdd
+@flick-lang/runtime/core/atomic atomicFieldFetchSub
+@flick-lang/runtime/core/atomic atomicFieldLoad
+@flick-lang/runtime/core/atomic atomicFieldStore
+@flick-lang/runtime/core/atomic atomicFieldSwap
 @flick-lang/runtime/core/bytes bytesDecodeBase64Url
 @flick-lang/runtime/core/bytes bytesDecodeUtf8
 @flick-lang/runtime/core/bytes bytesEmpty
@@ -943,6 +949,12 @@
 @flick-lang/runtime/rt atomState
 @flick-lang/runtime/rt atomStored
 @flick-lang/runtime/rt atomTask
+@flick-lang/runtime/rt atomicFieldCompareExchange
+@flick-lang/runtime/rt atomicFieldFetchAdd
+@flick-lang/runtime/rt atomicFieldFetchSub
+@flick-lang/runtime/rt atomicFieldLoad
+@flick-lang/runtime/rt atomicFieldStore
+@flick-lang/runtime/rt atomicFieldSwap
 @flick-lang/runtime/rt awaitEff
 @flick-lang/runtime/rt bigintAbs
 @flick-lang/runtime/rt bigintDivide

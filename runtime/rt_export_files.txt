@@ -42,6 +42,12 @@ atomServing @flick-lang/runtime/rt/atoms/atom
 atomState @flick-lang/runtime/rt/atoms/atom
 atomStored @flick-lang/runtime/rt/atoms/atom
 atomTask @flick-lang/runtime/rt/atoms/atom
+atomicFieldCompareExchange @flick-lang/runtime/core/atomic
+atomicFieldFetchAdd @flick-lang/runtime/core/atomic
+atomicFieldFetchSub @flick-lang/runtime/core/atomic
+atomicFieldLoad @flick-lang/runtime/core/atomic
+atomicFieldStore @flick-lang/runtime/core/atomic
+atomicFieldSwap @flick-lang/runtime/core/atomic
 awaitEff @flick-lang/runtime/rt/effects
 bigintAbs @flick-lang/runtime/core/text
 bigintDivide @flick-lang/runtime/core/text

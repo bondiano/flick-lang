@@ -210,4 +210,12 @@ export {
 } from "./testing.ts";
 export { RuntimeFailure, promiseFacade, runPromise } from "./facade.ts";
 
+export {
+  atomicFieldCompareExchange,
+  atomicFieldFetchAdd,
+  atomicFieldFetchSub,
+  atomicFieldLoad,
+  atomicFieldStore,
+  atomicFieldSwap,
+} from "../core/atomic.ts";
 export { readOwnerEvidence, withOwnerEvidence } from "./fiber.ts";

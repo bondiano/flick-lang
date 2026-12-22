@@ -134,6 +134,9 @@ impl Lower<'_> {
         if let Some(result) = self.std_async_foreign(value, span, block) {
             return Some(result);
         }
+        if let Some(result) = self.std_atomic_foreign(value, span, block) {
+            return Some(result);
+        }
         if let Some(result) = self.std_effect_ops_foreign(value, span, block) {
             return Some(result);
         }

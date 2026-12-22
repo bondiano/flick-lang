@@ -10,7 +10,9 @@
     reason = "every native has the signature of `Native::run`, which may fail"
 )]
 
+mod atomic;
 mod binary;
+mod effects;
 mod exit;
 pub mod host;
 mod lazy;
@@ -169,13 +171,19 @@ natives! {
     RT, "seqFoldEffect", 3 => seq::fold_effect;
     RT, "optionMap2", 3 => option_map2;
     RT, "resultMap2", 3 => result_map2;
-    RT, "succeed", 1 => succeed;
-    RT, "awaitEff", 1 => |args, _| Ok(await_(&args[0]));
-    RT, "mapEff", 2 => map_eff;
-    RT, "flatMapEff", 2 => flat_map_eff;
-    RT, "map2Eff", 3 => map2_eff;
-    RT, "fromResult", 1 => from_result;
-    RT, "refModify", 2 => ref_modify;
+    RT, "succeed", 1 => effects::succeed;
+    RT, "awaitEff", 1 => |args, _| Ok(effects::await_(&args[0]));
+    RT, "mapEff", 2 => effects::map_eff;
+    RT, "flatMapEff", 2 => effects::flat_map_eff;
+    RT, "map2Eff", 3 => effects::map2_eff;
+    RT, "fromResult", 1 => effects::from_result;
+    RT, "refModify", 2 => effects::ref_modify;
+    RT, "atomicFieldLoad", 3 => atomic::field_load;
+    RT, "atomicFieldStore", 4 => atomic::field_store;
+    RT, "atomicFieldSwap", 4 => atomic::field_swap;
+    RT, "atomicFieldFetchAdd", 5 => atomic::field_fetch_binop;
+    RT, "atomicFieldFetchSub", 5 => atomic::field_fetch_binop;
+    RT, "atomicFieldCompareExchange", 6 => atomic::field_compare_exchange;
     RT, "refSame", 2 => |args, _| match args {
         [Term::Loc(a), Term::Loc(b)] => Ok(Term::bool(a == b)),
         _ => Err(format!("{args:?}")),
@@ -184,14 +192,14 @@ natives! {
     RT, "lazyMakeLocal", 1 => lazy::lazy_make_local;
     RT, "lazyForce", 1 => lazy::lazy_force;
     RT, "lazyDone", 1 => lazy::lazy_done;
-    RT, "layerSucceed", 2 => layer_succeed;
-    RT, "layerMerge", 2 => layer_merge;
-    RT, "layerOverride", 2 => layer_merge;
-    "flick:Layer", "effect", 2 => layer_effect;
+    RT, "layerSucceed", 2 => effects::layer_succeed;
+    RT, "layerMerge", 2 => effects::layer_merge;
+    RT, "layerOverride", 2 => effects::layer_merge;
+    "flick:Layer", "effect", 2 => effects::layer_effect;
     "flick:Exit", "flickIsFailure", 1 => exit::is_failure;
     "flick:Exit", "flickIsSuccess", 1 => exit::is_success;
-    RT, "flickTodo", 1 => todo;
-    RT, "defect", 1 => todo;
+    RT, "flickTodo", 1 => effects::todo;
+    RT, "defect", 1 => effects::todo;
     STRING, "length", 1 => string::length;
     STRING, "flickCharCodeAt", 2 => string::char_code_at;
     STRING, "includes", 2 => string::includes;
@@ -449,116 +457,6 @@ fn result_map2(args: &[Term], _: &mut String) -> Result<Term, String> {
         (None, _) => args[1].clone(),
         _ => args[2].clone(),
     })
-}
-
-fn succeed(args: &[Term], _: &mut String) -> Result<Term, String> {
-    Ok(Term::Task(Rc::new(args[0].clone())))
-}
-
-fn await_(t: &Term) -> Term {
-    Term::Await(Rc::new(t.clone()))
-}
-
-fn map_eff(args: &[Term], _: &mut String) -> Result<Term, String> {
-    Ok(Term::Task(Rc::new(Term::app(
-        args[0].clone(),
-        await_(&args[1]),
-    ))))
-}
-
-fn flat_map_eff(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let next = Term::app(args[0].clone(), await_(&args[1]));
-    Ok(Term::Task(Rc::new(Term::Await(Rc::new(next)))))
-}
-
-/// The first, then the second: `map2` runs its arguments in order.
-fn map2_eff(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let both = Term::Let(
-        "$a".into(),
-        None,
-        Rc::new(await_(&args[1])),
-        Rc::new(Term::Let(
-            "$b".into(),
-            None,
-            Rc::new(await_(&args[2])),
-            Rc::new(Term::apps(
-                args[0].clone(),
-                [Term::Var("$a".into()), Term::Var("$b".into())],
-            )),
-        )),
-    );
-    Ok(Term::Task(Rc::new(both)))
-}
-
-/// `from_result r` of §1.4: `raise v` for `Err v`, `v` for `Ok v`.
-fn from_result(args: &[Term], _: &mut String) -> Result<Term, String> {
-    match (of(&args[0], "Ok"), of(&args[0], "Err")) {
-        (Some([v]), _) => Ok(v.clone()),
-        (_, Some([e])) => Ok(Term::Raise(Rc::new(e.clone()))),
-        _ => Err(format!("{args:?}")),
-    }
-}
-
-/// `match f (Ref.get c) with (b, a) → let _ = Ref.set c a in b`.
-fn ref_modify(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let cell = args[0].clone();
-    let get = Term::app(Term::konst(Const::RefGet), cell.clone());
-    let set = Term::apps(
-        Term::konst(Const::RefSet),
-        [cell, Term::Var("$next".into())],
-    );
-    let arm = Arm {
-        pat: Pat::Tuple(Rc::from([
-            Pat::Var("$out".into()),
-            Pat::Var("$next".into()),
-        ])),
-        guard: None,
-        body: Term::Let(
-            "_".into(),
-            None,
-            Rc::new(set),
-            Rc::new(Term::Var("$out".into())),
-        ),
-    };
-    Ok(Term::Match(
-        Rc::new(Term::app(args[1].clone(), get)),
-        Rc::from([arm]),
-    ))
-}
-
-fn tag(t: &Term) -> Result<Path, String> {
-    match t {
-        Term::Tag(s) => Ok(s.clone()),
-        other => Err(format!("not a service: {other:?}")),
-    }
-}
-
-/// `Layer.succeed S impl` is `Layer.succeed_S impl` (§1.4).
-fn layer_succeed(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let s = tag(&args[0])?;
-    Ok(Term::Apply(
-        Head::Const(Const::LayerSucceed(s)),
-        Rc::from([args[1].clone()]),
-    ))
-}
-
-fn layer_effect(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let s = tag(&args[0])?;
-    Ok(Term::Apply(
-        Head::Const(Const::LayerEffect(s)),
-        Rc::from([args[1].clone()]),
-    ))
-}
-
-fn layer_merge(args: &[Term], _: &mut String) -> Result<Term, String> {
-    Ok(Term::Apply(Head::Const(Const::LayerMerge), args.into()))
-}
-
-fn todo(args: &[Term], _: &mut String) -> Result<Term, String> {
-    match args {
-        [Term::Lit(Lit::String(s))] => Ok(Term::Die(s.clone())),
-        _ => Err(format!("{args:?}")),
-    }
 }
 
 impl Term {

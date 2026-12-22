@@ -707,6 +707,45 @@ and `FieldCodec` are `Share` when their parameters are, but only under
 `Sql.Sqlite`, `Buffer.Managed`, and the `Memory.Placement` location and
 direction tags have no values and claim `DeepImmutable`.
 
+## Atomic record fields
+
+Fields declared `atomic` inside a record type (for example `{ atomic hits : Int; label : String }`)
+cannot be read or written with ordinary `.field`, `.field =`, or compound
+assignment (`FLICK-T003`, `FLICK-T069`). Every access goes through the `Atomic`
+module using a statically checked record label (`Record.HasAtomicField l r a`).
+
+Supported scalar representations:
+
+- **`AtomicScalar` (`load_field`, `store_field`, `swap_field`, `compare_and_set_field`, `compare_exchange_field`):**
+  `Bool`, `Int` (32-bit signed), `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`,
+  `UInt32`, `UInt64`.
+- **`AtomicInt` (`fetch_add_field`, `fetch_sub_field`):** `Int`, `Int8`,
+  `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64` with two's-complement
+  wrapping arithmetic at the field's bit width.
+- Records whose mutable fields are all `atomic` with `Share` field types derive
+  `Share` and `Send`, so they can be shared directly across `Fiber.spawn`.
+- On native/Go targets, each `atomic` slot is naturally aligned for its machine
+  width and backed by hardware `sync/atomic` primitives; on cooperative
+  single-threaded runtimes (JS and VM), each operation executes as one
+  indivisible step.
+
+Default operations use sequentially consistent (`SeqCst`) ordering:
+
+| Operation | Constraints | Effect | Result |
+| - | - | - | - |
+| `Atomic.load_field label r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | Current value `a` |
+| `Atomic.store_field label value r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | `Unit` |
+| `Atomic.swap_field label value r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | Previous value `a` |
+| `Atomic.fetch_add_field label delta r` | `HasAtomicField l r a`, `AtomicInt a` | `State` | Previous value `a` (wrapping add) |
+| `Atomic.fetch_sub_field label delta r` | `HasAtomicField l r a`, `AtomicInt a` | `State` | Previous value `a` (wrapping sub) |
+| `Atomic.compare_and_set_field label expected desired r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | `Bool` (`true` if exchanged) |
+| `Atomic.compare_exchange_field label expected desired r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | `Ok previous` on match, `Err observed` on conflict |
+
+A `load_field` followed by `store_field` is always two separate atomic events
+and can lose an update when interleaved with another fiber or thread. The
+compiler never lowers a load-plus-store pair into an implicit `fetch_add`; use
+an explicit RMW operation whenever read and update must be indivisible.
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped

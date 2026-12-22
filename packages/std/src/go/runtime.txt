@@ -2,6 +2,12 @@
 # `[module]`, an export and the function of package `flickrt`.
 
 [flick:rt]
+atomicFieldLoad AtomicFieldLoad
+atomicFieldStore AtomicFieldStore
+atomicFieldSwap AtomicFieldSwap
+atomicFieldFetchAdd AtomicFieldFetchAdd
+atomicFieldFetchSub AtomicFieldFetchSub
+atomicFieldCompareExchange AtomicFieldCompareExchange
 checkEmail CheckEmail
 checkNonEmpty CheckNonEmpty
 checkPositive CheckPositive

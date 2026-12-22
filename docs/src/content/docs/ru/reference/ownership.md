@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "961e495c10ce83e1"
+source_hash: "f238914e87015b41"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -731,6 +731,49 @@ type Table k v
 данные `@stores`. Теги `EqHash.Canonical`, `Sql.Pg`, `Sql.Sqlite`,
 `Buffer.Managed`, а также теги расположения и направления `Memory.Placement` не
 имеют значений и заявляют `DeepImmutable`.
+
+## Атомарные поля записей
+
+Поля, объявленные с модификатором `atomic` в типе записи (например,
+`{ atomic hits : Int; label : String }`), нельзя читать или записывать через
+обычное обращение `.field`, присваивание `.field =` или составное присваивание
+(`FLICK-T003`, `FLICK-T069`). Каждый доступ выполняется через модуль `Atomic` с
+типизированной меткой поля, проверяемой ограничением
+`Record.HasAtomicField l r a`.
+
+Поддерживаемые скалярные представления:
+
+- **`AtomicScalar` (`load_field`, `store_field`, `swap_field`, `compare_and_set_field`, `compare_exchange_field`):**
+  `Bool`, `Int` (32-битное знаковое), `Int8`, `Int16`, `Int64`, `UInt8`,
+  `UInt16`, `UInt32`, `UInt64`.
+- **`AtomicInt` (`fetch_add_field`, `fetch_sub_field`):** `Int`, `Int8`,
+  `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64` с арифметикой
+  переполнения в дополнительном коде по ширине типа.
+- Записи, у которых все изменяемые поля объявлены как `atomic` и имеют типы с
+  `Share`, автоматически выводят `Share` и `Send`, поэтому их можно напрямую
+  разделять между `Fiber.spawn`.
+- На целевой платформе Go каждый `atomic`-слот выровнен по своей разрядности и
+  опирается на аппаратные примитивы `sync/atomic`; в кооперативных однопоточных
+  средах (JS и VM) каждая операция выполняется как один неделимый шаг.
+
+Все операции по умолчанию используют последовательно согласованное
+упорядочение (`SeqCst`):
+
+| Операция | Ограничения | Эффект | Результат |
+| - | - | - | - |
+| `Atomic.load_field label r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | Текущее значение `a` |
+| `Atomic.store_field label value r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | `Unit` |
+| `Atomic.swap_field label value r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | Предыдущее значение `a` |
+| `Atomic.fetch_add_field label delta r` | `HasAtomicField l r a`, `AtomicInt a` | `State` | Предыдущее значение `a` (сложение с переполнением) |
+| `Atomic.fetch_sub_field label delta r` | `HasAtomicField l r a`, `AtomicInt a` | `State` | Предыдущее значение `a` (вычитание с переполнением) |
+| `Atomic.compare_and_set_field label expected desired r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | `Bool` (`true`, если обмен выполнен) |
+| `Atomic.compare_exchange_field label expected desired r` | `HasAtomicField l r a`, `AtomicScalar a` | `State` | `Ok previous` при совпадении, `Err observed` при конфликте |
+
+Последовательность `load_field` и последующего `store_field` всегда остаётся
+двумя раздельными атомарными событиями и может потерять обновление при
+чередовании с другим файбером или потоком. Компилятор никогда не сворачивает
+пару чтение+запись в неявный `fetch_add`; используйте явную RMW-операцию, когда
+чтение и обновление должны быть неделимы.
 
 ## Контракты владения для FFI
 

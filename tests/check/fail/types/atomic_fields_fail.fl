@@ -1,0 +1,103 @@
+// Negative coverage for typed scalar atomic fields (#1285):
+// ordinary mutable field, immutable field, missing field, wrong operand type,
+// integer RMW on Bool, unsupported representation (String, Float, record), and
+// direct field read/write/compound assignment on an atomic slot.
+module App.AtomicFieldsFail exposing (..)
+
+import Atomic
+import Record
+
+type alias Mixed = {
+  plain : Int
+  mut count : Int
+  atomic hits : Int
+  atomic flag : Bool
+  atomic text : String
+  atomic ratio : Float
+  atomic nested : { x : Int }
+}
+
+make_mixed : Unit ->{Alloc} Mixed
+let make_mixed () = {
+  plain = 0
+  count = 0
+  hits = 0
+  flag = false
+  text = "a"
+  ratio = 1.0
+  nested = { x = 1 }
+}
+
+// 1. Typed label for an ordinary mutable field fails.
+bad_mutable_field : Unit ->{State} Int
+let bad_mutable_field () =
+  let m = make_mixed ()
+  Atomic.load_field (Record.label : Record.Label "count") m
+
+// 2. Typed label for an immutable field fails.
+bad_plain_field : Unit ->{State} Int
+let bad_plain_field () =
+  let m = make_mixed ()
+  Atomic.load_field (Record.label : Record.Label "plain") m
+
+// 3. Missing field label fails.
+bad_missing_field : Unit ->{State} Int
+let bad_missing_field () =
+  let m = make_mixed ()
+  Atomic.load_field (Record.label : Record.Label "ghost") m
+
+// 4. Incompatible operand type fails.
+bad_operand_type : Unit ->{State} Unit
+let bad_operand_type () =
+  let m = make_mixed ()
+  Atomic.store_field (Record.label : Record.Label "hits") "nope" m
+
+// 5. Integer RMW (`fetch_add_field`) on `Bool` fails.
+bad_bool_fetch_add : Unit ->{State} Bool
+let bad_bool_fetch_add () =
+  let m = make_mixed ()
+  Atomic.fetch_add_field (Record.label : Record.Label "flag") true m
+
+// 6. Unsupported scalar representation (`String`, `Float`, record) fails.
+bad_string_atomic : Unit ->{State} String
+let bad_string_atomic () =
+  let m = make_mixed ()
+  Atomic.load_field (Record.label : Record.Label "text") m
+
+bad_float_atomic : Unit ->{State} Float
+let bad_float_atomic () =
+  let m = make_mixed ()
+  Atomic.load_field (Record.label : Record.Label "ratio") m
+
+bad_record_atomic : Unit ->{State} { x : Int }
+let bad_record_atomic () =
+  let m = make_mixed ()
+  Atomic.load_field (Record.label : Record.Label "nested") m
+
+// 7. Direct read, write, and compound assignment on an atomic field fail.
+bad_direct_read : Unit ->{State} Int
+let bad_direct_read () =
+  let m = make_mixed ()
+  m.hits
+
+bad_direct_write : Unit ->{State} Unit
+let bad_direct_write () =
+  let m = make_mixed ()
+  m.hits = 1
+
+bad_direct_compound : Unit ->{State} Unit
+let bad_direct_compound () =
+  let m = make_mixed ()
+  m.hits += 1
+
+//~ FLICK-C001 @35:3-35:20 field `count` requires atomic access, but it is mutable
+//~ FLICK-C001 @41:3-41:20 field `plain` requires atomic access, but it is immutable
+//~ FLICK-C001 @47:3-47:20 the record has no field `ghost`
+//~ FLICK-C001 @53:3-53:21 field `hits` has type `Int`
+//~ FLICK-C001 @59:3-59:25 no instance for `AtomicInt Bool`
+//~ FLICK-C001 @65:3-65:20 no instance for `AtomicScalar String`
+//~ FLICK-C001 @70:3-70:20 no instance for `AtomicScalar Float`
+//~ FLICK-C001 @75:3-75:20 no instance for `AtomicScalar { x : Int }`
+//~ FLICK-T003 @81:5-81:9 field `hits` is atomic
+//~ FLICK-T069 @86:5-86:9 field `hits` is atomic
+//~ FLICK-T069 @91:5-91:9 compound assignment is not atomic
