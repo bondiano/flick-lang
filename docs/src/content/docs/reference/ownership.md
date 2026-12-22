@@ -962,6 +962,24 @@ disjoint `OwnedArray` partitions using `Parallel.sequential chunk_size`,
   matches the sequential oracles (`Parallel.tabulate_reference`,
   `Parallel.map_reference`, `Parallel.filter_reference`) regardless of worker
   count or worker completion order.
+- **`Parallel.reduce`, `Parallel.scan_inclusive`, `Parallel.scan_exclusive`:**
+  use a fixed logical grouping tree determined solely by `config.chunk_size`,
+  independent of worker count (`Sequential`, `Workers 1/2/3/4/8`):
+  - `Parallel.reduce` returns `zero` on `[]`; on non-empty inputs it reduces
+    each logical leaf of `chunk_size` elements left-to-right and combines leaf
+    summaries in a fixed level-by-level pairwise binary tree
+    (`(L_0 ⊕ L_1), (L_2 ⊕ L_3), ...`), matching `Parallel.reduce_reference`
+    bit-for-bit even on non-associative IEEE-754 floating-point sums (e.g.,
+    `[1e16, -1e16, 1.0]` with `chunk_size = 2` yields `1.0`, while
+    `[0.0, 1e16, -1e16, 1.0]` yields `0.0` at `chunk_size = 2` and `1.0` at
+    `chunk_size = 4`).
+  - `Parallel.scan_inclusive` computes parallel local inclusive prefixes per
+    logical block, scans block totals left-to-right into fixed carries, and
+    shifts blocks `k >= 1` in parallel (`[]` -> `[]`), matching
+    `Parallel.scan_inclusive_reference`.
+  - `Parallel.scan_exclusive` returns `([], zero)` on `[]` and
+    `(prefixes_len_n_starting_with_zero, total)` on non-empty inputs, matching
+    `Parallel.scan_exclusive_reference`.
 
 ## Foreign ownership contracts (FFI)
 
