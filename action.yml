@@ -39,6 +39,10 @@ inputs:
     description: A GitHub token for the release lookup, which avoids its rate limits
     required: false
     default: ${{ github.token }}
+  vm-runtimes:
+    description: Optional comma-separated VM runtimes (`server`, `client`, `dev`) installed under `<path>/runtimes/<name>/`
+    required: false
+    default: ""
 
 outputs:
   version:

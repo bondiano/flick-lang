@@ -28,10 +28,17 @@ impl Checker<'_> {
                 continue;
             }
             seen.push(n);
-            held.push(if s.vars.is_empty() {
-                s.body.clone()
-            } else {
+            held.push(if !s.vars.is_empty() {
                 Type::Forall(Rc::new(s.clone()))
+            } else if let Type::Captured(inner, row) = self.follow(&s.body)
+                && matches!(*inner, Type::Fun(..))
+            {
+                // A captured callback stores its environment. Its parameter
+                // and result variables still matter for Live, but they are
+                // not values in that environment (reach_code).
+                Type::Caps(row)
+            } else {
+                s.body.clone()
             });
         }
         if !held.is_empty() {

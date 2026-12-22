@@ -99,6 +99,14 @@ pub(super) fn collect_tokens(text: &str, raw: &[RawToken]) -> Vec<Tok> {
 }
 
 impl<'t> Parser<'t> {
+    /// A following field on the same line must not be eaten as the
+    /// previous field's last expression or type argument.
+    pub(super) fn missing_record_separator(&self) -> bool {
+        self.flags
+            .record_field
+            .is_some_and(|starts| !self.raw().line_start && starts(self))
+    }
+
     /// Statements separated by line breaks at the block column, or by `;` in
     /// braces. `glue` lets an item start without a separator (e.g. SQL clauses).
     pub(super) fn items(&mut self, item: fn(&mut Self), braces: bool, glue: fn(&Self) -> bool) {
@@ -146,6 +154,9 @@ impl<'t> Parser<'t> {
                 Some(Sep::End) => break,
                 Some(Sep::Next) => self.sep_taken = Some(self.pos),
                 None if may_start || glue(self) => {}
+                None if braces && !item_failed && self.missing_record_separator() => {
+                    self.report_record_separator();
+                }
                 // the closer belongs to an enclosing bracket
                 None if self.raw().kind.is_closer() && self.in_brackets() => break,
                 // a `;` after a block on its own lines ends that block and

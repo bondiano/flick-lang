@@ -1,17 +1,18 @@
 //! Exhaustiveness and redundancy of patterns, by the usefulness algorithm of
 //! Maranget ("Warnings for pattern matching", 2007): a pattern is useful after
 //! some rows when a value matches it but none of the rows. A `match` must
-//! leave no value unmatched (the diagnostic shows one); an arm that is not
+//! leave no value unmatched; an arm that is not
 //! useful can never run. Guarded arms cover nothing, since the guard may fail.
 //! Each column has the type of its values, when known: a constructor of a
 //! GADT that builds no value of that type is not among its constructors.
 
 mod fixes;
 mod matrix;
+mod report;
 #[cfg(test)]
 mod tests;
 
-use std::{iter, slice};
+use std::iter;
 
 pub(super) use matrix::arity;
 use matrix::{
@@ -24,91 +25,19 @@ use super::env::Form;
 use super::gadt::columns::{Columns, Coverage};
 use super::patterns::{Ctor, Pat};
 use super::ty::Type;
-use crate::diagnostics;
-use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
-use crate::source::Span;
-use crate::syntax::cst::Node;
-use crate::syntax::kind::SyntaxKind as K;
-use crate::syntax::patterns::clause_arity;
 
-/// How many missing patterns the fix of a non-exhaustive `match` adds.
+/// Limit the search for nested and open-ended witnesses independently of
+/// the number of missing top-level variants.
 const MISSING_SHOWN: usize = 8;
 
 impl Checker<'_> {
-    pub fn exhaustive(&mut self, node: &Node, arms: &[(Pat, bool, Span)], ty: &Type) {
-        let rows: Vec<Vec<Pat>> = arms
-            .iter()
-            .filter(|(_, guarded, _)| !guarded)
-            .map(|(pat, _, _)| vec![pat.clone()])
-            .collect();
-        let variants = VariantRows::new(&rows);
-        let mut count = 0;
-        let tys = slice::from_ref(ty);
-        for (pat, guarded, span) in arms {
-            let prior = &rows[..count];
-            let matching: Option<Vec<Vec<Pat>>> = match (variants.as_ref(), pat) {
-                (Some(index), Pat::Ctor(ctor @ Ctor::Variant { .. }, _)) => {
-                    Some(index.matching(prior, ctor).cloned().collect())
-                }
-                _ => None,
-            };
-            let prior = matching.as_deref().unwrap_or(prior);
-            if self
-                .useful_at(prior, slice::from_ref(pat), tys, &Coverage::new(self))
-                .is_none()
-            {
-                let message = if self
-                    .useful_at(&[], slice::from_ref(pat), tys, &Coverage::new(self))
-                    .is_none()
-                {
-                    "this arm is never reached: no value of the matched type is built so"
-                } else {
-                    "this arm is never reached: the arms above match every value it matches"
-                };
-                self.warning(codes::T010, *span, message);
-            }
-            if !guarded {
-                count += 1;
-            }
+    fn show_arm(&self, pattern: &Pat, arity: usize) -> String {
+        match pattern {
+            Pat::Ctor(Ctor::Tuple(_), args) if arity > 1 => self.show_pats(args),
+            Pat::Wild if arity > 1 => vec!["_"; arity].join(", "),
+            p => self.show_pat(p, false),
         }
-        let clause = node.kind == K::ClauseFunExpr;
-        let arity = if clause { clause_arity(node) } else { 1 };
-        let (missing, _) = self.missing_at(rows, tys, arity);
-        let Some(first) = missing.first() else {
-            return;
-        };
-        let start = node.range().0;
-        let (span, subject) = if clause {
-            let keyword = node
-                .child_tokens()
-                .next()
-                .map_or_else(|| self.span(node), |t| self.token_span(t));
-            (keyword, "function clauses do not cover every input")
-        } else {
-            // A missing subject is an empty recovery node with range 0..0.
-            let end = node
-                .nodes()
-                .next()
-                .map_or(start, |s| s.range().1.max(start));
-            (
-                Span::new(self.file, start, end),
-                "`match` does not cover every value",
-            )
-        };
-        let message = format!("{subject}: `{first}` is not matched");
-        self.diagnostics.push(
-            diagnostics::Diagnostic::error(codes::T009, message, span).with_fix(|| {
-                let title = match &missing[..] {
-                    [one] => format!("add an arm `| {one} -> todo`"),
-                    _ => "add the missing arms".to_owned(),
-                };
-                (
-                    title,
-                    self.missing_arms(node, &missing).into_iter().collect(),
-                )
-            }),
-        );
     }
 
     /// A handful of patterns `rows` miss, each the first one the rows before
@@ -124,16 +53,22 @@ impl Checker<'_> {
         arity: usize,
     ) -> (Vec<String>, bool) {
         let mut missing = Vec::new();
-        while let Some(witness) = self.useful_at(&rows, &[Pat::Wild], tys, &Coverage::new(self)) {
+        while let Some(mut witness) = self.useful_at(&rows, &[Pat::Wild], tys, &Coverage::new(self))
+        {
             if missing.len() == MISSING_SHOWN {
                 return (missing, false);
             }
-            let pattern = match &witness[0] {
-                Pat::Ctor(Ctor::Tuple(_), args) if arity > 1 => self.show_pats(args),
-                Pat::Wild if arity > 1 => vec!["_"; arity].join(", "),
-                p => self.show_pat(p, false),
-            };
-            missing.push(pattern);
+            // Beyond the longest exact list, one rest pattern covers all
+            // remaining lengths. Keep the concrete example in the diagnostic.
+            if !tys.is_empty()
+                && let Pat::Ctor(ctor @ Ctor::List(_), args) = &mut witness[0]
+                && rows
+                    .iter()
+                    .all(|row| matches!(row[0], Pat::Ctor(Ctor::List(n), _) if n < args.len()))
+            {
+                *ctor = Ctor::ListRest(args.len());
+            }
+            missing.push(self.show_arm(&witness[0], arity));
             rows.push(witness);
         }
         (missing, true)

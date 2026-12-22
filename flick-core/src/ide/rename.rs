@@ -12,6 +12,8 @@ use crate::syntax::kind::{SyntaxKind as K, keyword};
 
 mod contracts;
 mod fields;
+#[cfg(feature = "native-project")]
+mod files;
 mod methods;
 mod scopes;
 

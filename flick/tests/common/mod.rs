@@ -3,6 +3,7 @@
 #[allow(dead_code, reason = "not every test file uses it")]
 pub mod postgres;
 
+use std::env::consts::EXE_SUFFIX;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 use std::{fs, path};
@@ -60,6 +61,37 @@ pub fn write_script(path: &path::Path, contents: &str) {
     assert!(copied.expect("cp runs").success());
     fs::remove_file(&draft).expect("remove the draft");
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("executable");
+}
+
+/// Run the complete emitted Go package with the race detector. Give the
+/// binary a regular executable name: on macOS, `go run .` may launch a
+/// cached executable called `flick.app` and get killed before main runs.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn assert_go_race_stdout(root: &path::Path, expected: &str) {
+    let build = flick_in(root, &["build", "--target", "go", "--offline"]);
+    assert!(build.status.success(), "Go emission failed: {build:?}");
+    let dir = root.join("dist/go/main");
+    let exe = root.join(format!("race-test{EXE_SUFFIX}"));
+    let compile = Command::new("go")
+        .args(["build", "-race", "-o"])
+        .arg(&exe)
+        .arg(".")
+        .current_dir(&dir)
+        .output()
+        .expect("go build -race executes");
+    assert!(
+        compile.status.success(),
+        "go build -race failed: {compile:?}"
+    );
+    let run = Command::new(exe)
+        .current_dir(&dir)
+        .output()
+        .expect("the race-instrumented program runs");
+    assert!(
+        run.status.success(),
+        "race-instrumented run failed: {run:?}"
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
 }
 
 /// A fresh directory `name` of the target's temporary directory with `files`.

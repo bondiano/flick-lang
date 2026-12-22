@@ -1,6 +1,7 @@
 {
   lib,
   go,
+  nodejs_24,
   rustPlatform,
 }:
 
@@ -46,14 +47,14 @@ rustPlatform.buildRustPackage {
   buildFeatures = [ "flick/wasm-plugins" ];
   checkFeatures = [ ];
 
-  # The full suite needs node, pnpm, Docker and network access (CI runs it).
-  # These targets are self-contained: the checker fixtures (including their
-  # checked-in node_modules), the syntax corpus, stdlib signatures, builds and
-  # fuzzing. consteval_node is left out: it shells out to node, and so do the
-  # library tests skipped below. scaling is left out: its wall-clock ratios
-  # are not stable inside the build sandbox.
+  # The full suite needs pnpm, Docker and network access. The library's
+  # codegen tests run self-contained JS and Go programs in the sandbox.
+  # Wall-clock scaling ratios are unstable inside the build sandbox.
   doCheck = true;
-  nativeCheckInputs = [ go ];
+  nativeCheckInputs = [
+    go
+    nodejs_24
+  ];
   # Go codegen fixtures compile and run emitted modules without a writable HOME.
   preCheck = ''
     export GOCACHE="$TMPDIR/go-build" GOPATH="$TMPDIR/go" GOPROXY=off
@@ -76,15 +77,6 @@ rustPlatform.buildRustPackage {
     "stdlib_signatures"
     "--test"
     "transformer_captures"
-  ];
-
-  checkFlags = [
-    "--skip"
-    "codegen::tests::statements::explicit_unit_stages_have_zero_javascript_parameters"
-    "--skip"
-    "opt::devirt_tests::quantified_transformer_stack_specializes_in_js_while_dynamic_gadt_stays_distinct"
-    "--skip"
-    "opt::tests::eval_order::piped_and_reordered_builtin_calls_run_their_operands_in_the_order_written"
   ];
 
   postCheck = ''

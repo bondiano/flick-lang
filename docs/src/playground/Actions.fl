@@ -81,6 +81,10 @@ foreign from "./highlight.ts"
     arity 2
 }
 
+// compiler.ts passes the emitted files, generation and test options by value.
+// The worker and its cancellation signal belong to run_prepared.
+@reviewed "@flick-lang/docs@0.1.0 sha256:c0eddb14c0693da84794c4b925a83345e23efa9d0400c61ae43ed720d0061777"
+@capability Send
 type PreparedRun
 
 foreign from "./compiler.ts"

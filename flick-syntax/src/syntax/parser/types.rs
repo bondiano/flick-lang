@@ -396,7 +396,9 @@ pub(super) fn starts_atom(kind: K) -> bool {
 /// A hole can be an argument (`List _`), but `and type` starts the next
 /// equality in a module signature.
 fn at_type_arg(p: &Parser, offset: usize) -> bool {
-    if super::foreign_group::at_foreign_entry_type_stop(p, offset) {
+    if super::foreign_group::at_foreign_entry_type_stop(p, offset)
+        || (offset == 0 && p.missing_record_separator())
+    {
         return false;
     }
     let kind = p.nth(offset);
@@ -516,6 +518,7 @@ fn brace_type(p: &mut Parser) -> K {
     let record = is_record_start(p, 0);
     if record {
         p.push(Ctx::Aligned { col: p.col() });
+        p.flags.record_field = Some(|p| is_record_start(p, 0));
         p.items(record_type_field, true, |p| {
             p.at(K::Pipe) || p.at_aligned_catch()
         });

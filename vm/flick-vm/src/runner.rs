@@ -15,6 +15,7 @@ use crate::image::{
     execute_sandboxed_image_main_engine_with_sink_measured,
     execute_sandboxed_image_main_native_with_sink,
     execute_sandboxed_image_main_native_with_sink_measured, execute_sandboxed_image_main_with_sink,
+    execute_sandboxed_image_main_with_sink_measured,
 };
 use crate::quickbin::VmExecTier;
 use crate::reference::{ExecutionReport, Heap, HostMode, ProgramOutcome};
@@ -85,94 +86,144 @@ pub fn run_standalone_image_with_stats(
 
     let mut heap = Heap::new();
     let mut console_sink = StdioConsoleSink;
+    let run = StandaloneRun {
+        image,
+        entry: &entry,
+        sandbox,
+        program_args,
+        stats_target,
+    };
     match tier {
-        VmExecTier::Reference => {
-            match execute_sandboxed_image_main_with_sink(
-                &mut heap,
-                image,
-                &entry,
-                HostMode::LiveOs,
-                program_args,
-                &mut console_sink,
-                sandbox,
-            ) {
-                Ok(report) => {
-                    let exit = finish_execution_report(&mut heap, report);
-                    if let Some(target) = stats_target {
-                        let stats = RunStats::from_heap_only("reference", false, heap.stats());
-                        return emit_stats(target, &stats, exit);
-                    }
-                    exit
-                }
-                Err(err) => {
-                    eprintln!("error: {err}");
-                    ExitCode::from(1)
-                }
+        VmExecTier::Reference => run_reference_image(&mut heap, &mut console_sink, run),
+        VmExecTier::Engine | VmExecTier::EngineNative => run_engine_image(
+            &mut heap,
+            &mut console_sink,
+            tier == VmExecTier::EngineNative,
+            run,
+        ),
+    }
+}
+
+struct StandaloneRun<'a> {
+    image: &'a VmImage,
+    entry: &'a Name,
+    sandbox: &'a SandboxConfig,
+    program_args: Vec<String>,
+    stats_target: Option<StatsTarget<'a>>,
+}
+
+fn run_reference_image(
+    heap: &mut Heap,
+    console_sink: &mut StdioConsoleSink,
+    run: StandaloneRun<'_>,
+) -> ExitCode {
+    if let Some(target) = run.stats_target {
+        return match execute_sandboxed_image_main_with_sink_measured(
+            heap,
+            run.image,
+            run.entry,
+            HostMode::LiveOs,
+            run.program_args,
+            console_sink,
+            run.sandbox,
+        ) {
+            Ok((report, gpu)) => {
+                let exit = finish_execution_report(heap, report);
+                let mut stats = RunStats::from_heap_only("reference", false, heap.stats());
+                stats.refresh_peak_bytes(heap.peak_live_bytes());
+                stats.set_gpu(gpu);
+                emit_stats(target, &stats, exit)
             }
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    match execute_sandboxed_image_main_with_sink(
+        heap,
+        run.image,
+        run.entry,
+        HostMode::LiveOs,
+        run.program_args,
+        console_sink,
+        run.sandbox,
+    ) {
+        Ok(report) => finish_execution_report(heap, report),
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::from(1)
         }
-        VmExecTier::Engine | VmExecTier::EngineNative => {
-            if let Some(target) = stats_target {
-                let result = if tier == VmExecTier::EngineNative {
-                    execute_sandboxed_image_main_native_with_sink_measured(
-                        &mut heap,
-                        image,
-                        &entry,
-                        HostMode::LiveOs,
-                        program_args,
-                        &mut console_sink,
-                        sandbox,
-                    )
-                } else {
-                    execute_sandboxed_image_main_engine_with_sink_measured(
-                        &mut heap,
-                        image,
-                        &entry,
-                        HostMode::LiveOs,
-                        program_args,
-                        &mut console_sink,
-                        sandbox,
-                    )
-                };
-                return match result {
-                    Ok((report, mut stats)) => {
-                        let exit = finish_execution_report(&mut heap, report);
-                        stats.refresh_heap(heap.stats());
-                        emit_stats(target, &stats, exit)
-                    }
-                    Err(err) => {
-                        eprintln!("error: {err}");
-                        ExitCode::from(1)
-                    }
-                };
+    }
+}
+
+fn run_engine_image(
+    heap: &mut Heap,
+    console_sink: &mut StdioConsoleSink,
+    native: bool,
+    run: StandaloneRun<'_>,
+) -> ExitCode {
+    if let Some(target) = run.stats_target {
+        let result = if native {
+            execute_sandboxed_image_main_native_with_sink_measured(
+                heap,
+                run.image,
+                run.entry,
+                HostMode::LiveOs,
+                run.program_args,
+                console_sink,
+                run.sandbox,
+            )
+        } else {
+            execute_sandboxed_image_main_engine_with_sink_measured(
+                heap,
+                run.image,
+                run.entry,
+                HostMode::LiveOs,
+                run.program_args,
+                console_sink,
+                run.sandbox,
+            )
+        };
+        return match result {
+            Ok((report, mut stats)) => {
+                let exit = finish_execution_report(heap, report);
+                stats.refresh_heap(heap.stats());
+                stats.refresh_peak_bytes(heap.peak_live_bytes());
+                emit_stats(target, &stats, exit)
             }
-            let result = if tier == VmExecTier::EngineNative {
-                execute_sandboxed_image_main_native_with_sink(
-                    &mut heap,
-                    image,
-                    &entry,
-                    HostMode::LiveOs,
-                    program_args,
-                    &mut console_sink,
-                    sandbox,
-                )
-            } else {
-                execute_sandboxed_image_main_engine_with_sink(
-                    &mut heap,
-                    image,
-                    &entry,
-                    HostMode::LiveOs,
-                    program_args,
-                    &mut console_sink,
-                    sandbox,
-                )
-            };
-            match result {
-                Ok(report) => finish_execution_report(&mut heap, report),
-                Err(err) => {
-                    eprintln!("error: {err}");
-                    ExitCode::from(1)
-                }
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::from(1)
             }
+        };
+    }
+    let result = if native {
+        execute_sandboxed_image_main_native_with_sink(
+            heap,
+            run.image,
+            run.entry,
+            HostMode::LiveOs,
+            run.program_args,
+            console_sink,
+            run.sandbox,
+        )
+    } else {
+        execute_sandboxed_image_main_engine_with_sink(
+            heap,
+            run.image,
+            run.entry,
+            HostMode::LiveOs,
+            run.program_args,
+            console_sink,
+            run.sandbox,
+        )
+    };
+    match result {
+        Ok(report) => finish_execution_report(heap, report),
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::from(1)
         }
     }
 }

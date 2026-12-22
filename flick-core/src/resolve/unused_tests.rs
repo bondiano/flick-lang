@@ -1,3 +1,4 @@
+use crate::diagnostics::codes;
 use crate::source::SourceMap;
 
 /// `text` after the first fix of the first diagnostic with `code`.
@@ -115,7 +116,7 @@ fn an_unused_variable_is_renamed_with_an_underscore() {
 
 #[test]
 fn unused_warnings_keep_their_primary_diagnostics() {
-    use crate::diagnostics::{Severity, codes};
+    use crate::diagnostics::Severity;
     let text = format!(
         "{HEAD}import String\nf : Int -> Int\nlet f unused = 1\nprivate : Int\nlet private = 2\n"
     );
@@ -232,4 +233,42 @@ fn unused_grouped_import_removes_item_or_whole_decl() {
         let text = format!("{HEAD}{import}{body}");
         assert_eq!(fixed(&text, "FLICK-R012"), format!("{HEAD}{want}{body}"));
     }
+}
+
+#[test]
+fn unused_or_pattern_fixes_edit_all_and_only_the_same_binding() {
+    let source = format!(
+        "{HEAD}type Side = A {{ x : Int }} | B Int | C Int\n\nf : (Side, Int) -> Int\nlet f pair =\n  match pair with\n  | (A {{ x }} | B x, n) -> n // _x\n  | (C x, _) -> x\n"
+    );
+    let expected = source.replace("A { x } | B x", "A { x = _x } | B _x");
+    let mut sources = SourceMap::default();
+    let file = sources.add("Probe.fl", source.clone());
+    let diagnostics = crate::check(&sources, file);
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    for d in diagnostics {
+        assert_eq!(d.code, codes::R013, "{d:?}");
+        let mut edited = source.clone();
+        let fix = &d.fixes[0];
+        assert!(!fix.safe);
+        for edit in fix.edits.iter().rev() {
+            edited.replace_range(edit.span.range(), &edit.replacement);
+        }
+        assert_eq!(edited, expected);
+    }
+    let file = sources.add("Fixed.fl", expected);
+    let diagnostics = crate::check(&sources, file);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn unused_or_pattern_fix_does_not_capture_an_outer_name() {
+    let source = format!(
+        "{HEAD}type Side = A Int | B Int\n\nf : Int -> Side -> Int\nlet f _x side =\n  match side with\n  | A x | B x -> _x\n"
+    );
+    let edited = fixed(&source, "FLICK-R013");
+    assert_eq!(edited, source.replace("A x | B x", "A _x2 | B _x2"));
+    let mut sources = SourceMap::default();
+    let file = sources.add("Probe.fl", edited);
+    let diagnostics = crate::check(&sources, file);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }

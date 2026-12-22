@@ -194,6 +194,44 @@ fn fitting(ide: &Ide, file: FileId, at: u32) -> Vec<String> {
 }
 
 #[test]
+fn auto_import_distinguishes_types_and_modules() {
+    let source = "module App.Main exposing (..)\n\nkeep : NonE Int -> Int\nlet keep xs = NonE\n";
+    let f = fixture_of(&[("src/App/Main.fl", source)]);
+    let file = f.file("App.Main");
+    for (nth, kind, import) in [
+        (
+            0,
+            CompletionKind::Type,
+            "import NonEmpty exposing (NonEmpty)",
+        ),
+        (1, CompletionKind::Module, "import NonEmpty"),
+    ] {
+        let at = f.at("App.Main", "NonE", nth);
+        let items = f.ide().complete(file, at + 4, false);
+        let offered: Vec<_> = items.iter().filter(|c| c.label == "NonEmpty").collect();
+        assert_eq!(offered.len(), 1, "{offered:?}");
+        let item = offered[0];
+        assert_eq!(item.kind, kind);
+        assert_eq!(item.snippet.as_deref().unwrap_or(&item.label), "NonEmpty");
+        assert_eq!(item.edits.len(), 1);
+        assert_eq!(item.edits[0].replacement, format!("\n\n{import}"));
+    }
+}
+
+#[test]
+fn a_short_type_prefix_keeps_an_imported_module_available() {
+    let source = "module App.Main exposing (..)\n\nimport NonEmpty\n\nkeep : N\nlet keep = 0\n";
+    let f = fixture_of(&[("src/App/Main.fl", source)]);
+    let at = f.at("App.Main", "N\n", 0) + 1;
+    let items = f.ide().complete(f.file("App.Main"), at, false);
+    assert!(
+        items.iter().any(|c| c.label == "NonEmpty"
+            && c.kind == CompletionKind::Module
+            && c.edits.is_empty())
+    );
+}
+
+#[test]
 fn completion_ranks_candidates_that_fit_the_place_first() {
     let (f, _) = program(|p| p.1);
     let ide = f.ide();

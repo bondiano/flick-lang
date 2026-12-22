@@ -65,17 +65,21 @@ let main () =
   | Some root -> provide Atom.layer {
     let last = chain 5000 (Atom.readonly count)
     scope s {
-      let _ui = Fiber.spawn s report (task {
-        let end_view = Ui.view (fun () -> ui { text ("end " ++ show (Atom.get last)) })
-        let cell = Ui.view (fun () -> ui { text (shown (Atom.value count)) })
-        let cells = List.map (fun _ -> Ui.render cell ()) (List.range 0 2000)
-        let app = ui {
-          button { disabled = false; on_click = increment } (text "+1")
-          Ui.render end_view ()
-          fragment cells
-        }
-        Ui.Dom.mount root report app
-      })
+      let _ui =
+        Fiber.spawn
+          s
+          report
+          (task {
+            let end_view = Ui.view (fun () -> ui { text ("end " ++ show (Atom.get last)) })
+            let cell = Ui.view (fun () -> ui { text (shown (Atom.value count)) })
+            let cells = List.map (fun _ -> Ui.render cell ()) (List.range 0 2000)
+            let app = ui {
+              button { disabled = false; on_click = increment } (text "+1")
+              Ui.render end_view ()
+              fragment cells
+            }
+            Ui.Dom.mount root report app
+          })
       settle ()
       expect "before: all shown" ("+1end 5000" ++ String.repeat 2000 "o")
       click "+1"

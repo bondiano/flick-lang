@@ -44,6 +44,40 @@ module fields or static module contracts/arguments without an exact mapping
 refuse the rename, including
 in dependent workspace members.
 
+### Editing patterns and calls
+
+Place the cursor on the result of a call to start a `match` with a `todo`
+for each constructor. If a match ends in `_ -> fallback`, **expand wildcard
+pattern** can replace just the `_` with the remaining constructors.
+For example, after a branch for `A`, a type with variants `A`, `B` and `C`
+gets `B | C -> fallback`. Choose **Split match arm** to edit the two results
+separately. **Merge match arms** joins adjacent unguarded branches that
+have the same body and compatible bindings.
+
+The quick fix for an unused `x` in `A x | B x` changes both bindings in
+one edit. A missing-arm fix can add more than eight absent constructors.
+When the search for nested cases stops early, the action title says how
+many arms it will add in this step. On an unreachable pattern (`FLICK-T010`),
+**remove unreachable arm** is available when the remaining code checks.
+
+**Convert call to pipeline** turns `f a x` into `x |> f a` when moving
+the input preserves evaluation order. **Convert pipeline to call** reverses
+one stage. On the final callback in a block, **Convert callback to use**
+moves its body into the rest of the block. **Expand use to callback**
+writes the function explicitly again.
+
+Select a single-line expression such as `x + y` to **extract function**.
+The editor creates a local helper, passes the free scalar variables as
+arguments and leaves the call in the same branch.
+
+### Finding unfinished code
+
+Run **Find References** on a `todo` or `echo` expression to find uses of
+the same keyword in the analyzed package. Highlights stay in the current
+file. The search skips comments, strings and type annotations. To remove
+a trace from `value |> echo |> show`, choose the quick fix on `echo`.
+It leaves `value |> show`.
+
 ### Convert a match to function clauses
 
 When a function’s entire body matches its arguments, place the cursor on

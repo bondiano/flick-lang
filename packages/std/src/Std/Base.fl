@@ -112,15 +112,13 @@ let _into_identity = Into.dictionary { into = identity }
 /// awaited. The results keep the order of the arguments.
 parallel :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
-  (Detached r, Send c, Send a, Send b, Send e) =>
-  (Eff r e a)^c -> (Eff r e b)^c ->{r; e} (a, b)
+  (Detached r, Send c, Send a, Send b, Send e) => (Eff r e a)^c -> (Eff r e b)^c ->{r; e} (a, b)
 foreign effect parallel from "flick:rt" "parallel"
   retention call
 
 /// Runs every task, at most `limit` at a time; `limit` must be a positive
 /// finite integer. The results keep the order of the input.
-parallel_all :
-  (Detached r, Send c, Send a, Send e) => Int -> List ((Eff r e a)^c) ->{r; e} List a
+parallel_all : (Detached r, Send c, Send a, Send e) => Int -> List ((Eff r e a)^c) ->{r; e} List a
 foreign effect parallel_all from "flick:rt" "parallelAll"
   retention call
 
