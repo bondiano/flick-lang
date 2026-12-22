@@ -188,6 +188,7 @@ codes! {
     T135 = Types 135, "a conflicting use of a lease during its loan";
     T138 = Types 138, "a static reservation that is not a top-level constant";
     T141 = Types 141, "a `provide` block that holds only another `provide` block";
+    T142 = Types 142, "a read at an index not proven to be within the collection";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

@@ -1,0 +1,7 @@
+/// What the operations that need a proof share.
+private module Proven exposing (..)
+
+/// The result where a proof excludes every run. A run that comes here never
+/// returns, so a broken proof gives no wrong value.
+out_of_reach : Unit -> a
+let rec out_of_reach () = out_of_reach ()

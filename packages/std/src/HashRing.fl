@@ -91,9 +91,8 @@ let around points counts low =
   available : Int -> Bool
   let available at =
     if at >= 0 && at < length then
-      match List.get at points with
-      | Some (_, name, _, _) -> not (is_full_node name counts)
-      | None -> false
+      let (_, name, _, _) = List.get_proven at points
+      not (is_full_node name counts)
     else
       false
   search : Int -> Int

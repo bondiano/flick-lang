@@ -9,6 +9,7 @@ module Chunk exposing (
   concat,
   size,
   get,
+  get_proven,
   map,
   to_chunk,
   non_empty,

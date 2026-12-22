@@ -163,6 +163,21 @@ impl Interval {
         }
     }
 
+    /// What `x < y` gives for every integer `x` of this range and `y` of
+    /// `other`.
+    pub fn before(&self, other: &Interval) -> Option<bool> {
+        if !(self.int && other.int) || self.empty() || other.empty() {
+            return None;
+        }
+        if self.hi.at < other.lo.at {
+            Some(true)
+        } else if self.lo.at >= other.hi.at {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
     fn empty(&self) -> bool {
         let (lo, hi) = (self.lo, self.hi);
         lo.at > hi.at || (lo.at == hi.at && (lo.open || hi.open))

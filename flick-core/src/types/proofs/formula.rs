@@ -12,6 +12,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
 use crate::types::children::arguments;
+use crate::types::lang::Lang;
 use crate::types::mutation::Binding;
 use crate::types::sugar_lints::unparen;
 use crate::types::typing::{Range, Ref};
@@ -24,6 +25,9 @@ pub enum Value {
     Local(u32),
     /// `T.value v`: the invariant at this index of the checker's, and `v`.
     Projection(usize, Rc<Value>),
+    /// How many elements the collection has: the lang item that counts them,
+    /// and the collection.
+    Length(Lang, Rc<Value>),
     /// The one evaluation of the expression at this range: nothing else
     /// names it, so only its type tells of it.
     Once(Range),
@@ -65,6 +69,7 @@ impl Value {
         match self {
             Value::Param => argument.clone(),
             Value::Projection(at, inner) => Value::Projection(*at, Rc::new(inner.given(argument))),
+            Value::Length(of, inner) => Value::Length(*of, Rc::new(inner.given(argument))),
             other => other.clone(),
         }
     }
@@ -88,6 +93,9 @@ pub enum Atom {
     Compare { value: Value, op: Op, bound: Bound },
     /// `value == literal`: an exact atom, never a substitution.
     Equals { value: Value, literal: Literal },
+    /// `left op right` of two values of `Int`. A settled atom is of `<`
+    /// alone: the others are it, turned round or negated.
+    Order { left: Value, op: Op, right: Value },
 }
 
 impl Atomic for Atom {
@@ -98,6 +106,17 @@ impl Atomic for Atom {
             Atom::Compare { value, op, bound } if !matches!(value, Value::Lit(_)) => {
                 Some((value, *op, *bound))
             }
+            _ => None,
+        }
+    }
+
+    fn order(&self) -> Option<(&Value, &Value)> {
+        match self {
+            Atom::Order {
+                left,
+                op: Op::Lt,
+                right,
+            } => Some((left, right)),
             _ => None,
         }
     }
@@ -141,6 +160,11 @@ impl Atom {
             Atom::Equals { value, literal } => Atom::Equals {
                 value: value.given(argument),
                 literal: literal.clone(),
+            },
+            Atom::Order { left, op, right } => Atom::Order {
+                left: left.given(argument),
+                op: *op,
+                right: right.given(argument),
             },
         }
     }
@@ -249,7 +273,8 @@ impl Checker<'_> {
     }
 
     /// `a op b` of a value and a literal: an ordered comparison, which the
-    /// solved module says is of `Int` or `Float`, or `==`, `!=`.
+    /// solved module says is of `Int` or `Float`, or `==`, `!=`; or an
+    /// ordered comparison of two values.
     fn proof_comparison(
         &self,
         node: &Node,
@@ -270,25 +295,28 @@ impl Checker<'_> {
         let (value, literal, flipped) = match (left, right) {
             (value, Value::Lit(literal)) => (value, literal, false),
             (Value::Lit(literal), value) => (value, literal, true),
-            _ => return Formula::Opaque,
-        };
-        let ordered = match op.kind {
-            K::Lt => Op::Lt,
-            K::Le => Op::Le,
-            K::Gt => Op::Gt,
-            K::Ge => Op::Ge,
-            K::EqEq | K::NotEq => {
-                let equals = Formula::Atom(Raw {
-                    atom: Atom::Equals { value, literal },
-                    at: node.range(),
+            (left, right) => {
+                return ordered(op.kind).map_or(Formula::Opaque, |op| {
+                    Formula::Atom(Raw {
+                        atom: Atom::Order { left, op, right },
+                        at: node.range(),
+                    })
                 });
-                return if op.kind == K::EqEq {
-                    equals
-                } else {
-                    Formula::Not(Box::new(equals))
-                };
             }
-            _ => return Formula::Opaque,
+        };
+        if matches!(op.kind, K::EqEq | K::NotEq) {
+            let equals = Formula::Atom(Raw {
+                atom: Atom::Equals { value, literal },
+                at: node.range(),
+            });
+            return if op.kind == K::EqEq {
+                equals
+            } else {
+                Formula::Not(Box::new(equals))
+            };
+        }
+        let Some(ordered) = ordered(op.kind) else {
+            return Formula::Opaque;
         };
         let Literal::Number(bits) = literal else {
             return Formula::Opaque;
@@ -349,7 +377,8 @@ impl Checker<'_> {
                 let at = local.at.filter(|_| local.binding != Binding::Mut)?;
                 Some(self.proofs.aliased(at))
             }
-            K::AppExpr => self.proof_projection(node, &|n| self.proof_value(n)),
+            K::AppExpr => (self.proof_projection(node, &|n| self.proof_value(n)))
+                .or_else(|| self.proof_length(node)),
             _ => None,
         }
     }
@@ -372,6 +401,17 @@ impl Checker<'_> {
         let index = self.proofs.projected_by(module, name)?;
         let inner = value(argument).unwrap_or_else(|| Value::Once(unparen(argument).range()));
         Some(Value::Projection(index, Rc::new(inner)))
+    }
+}
+
+/// The ordered comparison an operator is.
+fn ordered(op: K) -> Option<Op> {
+    match op {
+        K::Lt => Some(Op::Lt),
+        K::Le => Some(Op::Le),
+        K::Gt => Some(Op::Gt),
+        K::Ge => Some(Op::Ge),
+        _ => None,
     }
 }
 

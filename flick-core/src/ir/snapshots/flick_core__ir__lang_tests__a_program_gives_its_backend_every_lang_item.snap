@@ -136,6 +136,13 @@ list_all Value List.Core.all in std
 list_any Value List.Core.any in std
 list_count_by Value List.Search.count_by in std
 list_get Value List.Core.get in std
+list_get_proven Value List.Core.get_proven in std
+bytes_get_proven Value Bytes.get_proven in std
+bytes_length Value Bytes.length in std
+chunk_get_proven Value Chunk.Core.get_proven in std
+chunk_size Value Chunk.Core.size in std
+buffer_get_proven Value Buffer.get_proven in std
+buffer_length Value Buffer.length in std
 list_zip Value List.Core.zip in std
 list_zip_with Value List.Transform.zip_with in std
 record_label Value Record.label

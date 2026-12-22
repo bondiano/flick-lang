@@ -1,6 +1,6 @@
 # Invariants: proof-required construction and facts of paths
 
-Status: **contract** (RFC #595, #594), implemented: §1–§6 hold in the checker, and the logic of §4–§5 is proved in Lean (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`). This page fixes what the checker accepts for `T.prove`, what a plugin's invariant must be, and what the guarantee does not cover. Each rule lists where it is checked.
+Status: **contract** (RFC #595, #594), implemented: §1–§6 hold in the checker, and the logic of §4–§5 and §8 is proved in Lean (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`, `Formal/Refine/Bounds.lean`). This page fixes what the checker accepts for `T.prove`, what a plugin's invariant must be, and what the guarantee does not cover. Each rule lists where it is checked.
 
 References as in [`core.md`](core.md). Checker paths are relative to `flick-core/src/types/`.
 
@@ -12,6 +12,7 @@ References as in [`core.md`](core.md). Checker paths are relative to `flick-core
 | `T.prove e` | `e` as a `T`, where the facts of its path prove `T.check e` | §2 |
 | a fact | a Boolean expression the path ran, with the result it gave | §3 |
 | the logic | what facts establish of the check | §4, §5 |
+| `get_proven i xs` | the element at `i`, where the facts of its path prove `i` is within `xs` | §8 |
 
 Out of scope for v1:
 - facts across a join;
@@ -73,6 +74,7 @@ Checked by: `tests/check/pass/schema/prove.fl`, `tests/check/fail/schema/prove.f
 - an immutable local, by the place its binder is written. A shadowing binder is another value; a `let mut` variable is no value.
 - `S.value e` of a type `S` with an active contract. `e` is a value, or the one evaluation of `e` where it is no value.
 - `let y = x` binds `y` to the value of `x`.
+- `length xs` of a collection of §8, where `xs` is a value. `let n = length xs` binds `n` to it.
 
 **Facts.** A fact `(φ, b)` says the Boolean expression `φ` ran to `b`. Facts come from:
 
@@ -96,6 +98,7 @@ Checked by: `tests/check/pass/schema/prove.fl`, `tests/check/fail/schema/prove.f
 - `f v`, where `f` is a pure top-level function (`a -> b`, not `a ->{…} b`), keyed by its module and name, and the call takes no dictionary.
 - `v`, a `Bool` value.
 - `v op c` with `op` one of `<`, `<=`, `>`, `>=` and `c` a finite literal, where the comparison settled to the primitive one of `Int` or `Float` (§5). A literal on the left is flipped: `0 < n` is `n > 0`.
+- `v < v'` of two values, where the comparison settled to the primitive one of `Int`. The other three comparisons are this atom, turned round or negated.
 - `v == c` with a literal `c`, an exact atom (`!=` is its negation).
 - An atom of constants alone, `8080 > 0`, gives its result by itself, as the program compares.
 
@@ -174,3 +177,35 @@ The invariant of §1 holds for values made by `C`'s applications, which are `T.p
 - Wire codecs and `deriving Schema` go through `T.parse` (`Schema.unsafe_refined`).
 - A pure atom is assumed deterministic. A `foreign pure` function that is not deterministic breaks the assumption, as it breaks purity.
 - Lean proves the logic of §4–§5; it does not prove the Rust checker or the runtimes' IEEE arithmetic, and the model sees `T.prove e` as `C e`.
+
+## 8. Reads at a proven index
+
+```text
+(Read)  Γ; Φ ⊢ i : Int    Γ; Φ ⊢ xs : C a    Φ ⊩ ⟦i⟧ >= 0 = true    Φ ⊩ ⟦i⟧ < length ⟦xs⟧ = true
+        ──────────────────────────────────────────────────────────────────────────────────────
+        Γ; Φ ⊢ get_proven i xs : a
+```
+
+| Operation | Length |
+| - | - |
+| `List.get_proven` | `List.length` |
+| `Bytes.get_proven` | `Bytes.length` |
+| `Chunk.get_proven` | `Chunk.size` |
+| `Buffer.get_proven` | `Buffer.length`, the visible part; a capacity is no length |
+
+- The operations and the lengths are lang items (`proofs/bounds.rs`, `OPERATIONS`). A module that names no `get_proven` and has no active contract gathers no facts.
+- Every use is the head of an application to both arguments, or `FLICK-T142`. Naming the operation, passing it, piping into it, a hole and an application to the index alone are not.
+- An obligation that is not proved is `FLICK-T142`. It names each inequality that is missing. There is no separate outcome for one that is refuted.
+- `length xs >= 0` holds of every collection a fact or an obligation names. `is_empty xs` of the module that counts unfolds to `length xs < 1`.
+- `a < b` is decided by the result it gave, or by the intervals of `a` and `b` where they are apart. It is not transitive: `i < j` and `j < n` do not prove `i < n`.
+- No arithmetic is read (§5). `i + 1` is no value, so it is `FLICK-T142` however `i` is bounded. `let j = i + 1` makes the wrapped sum a value, and a comparison of `j` is about what is read.
+- The facts end where §3 says they do. The length bound to a name outside a closure stays the length of that collection inside it; a guard outside the closure tells nothing there.
+- A budget that ran out proves nothing: a condition of more than 64 parts is opaque past them, and learning stops at its number of steps.
+
+**When the program runs.** `get_proven i xs` is `get i xs` with its `None` branch never reached. The check of the bounds stays; a run that a broken proof let through does not return, so it gives no wrong element.
+
+Checked by: `tests/check/{pass,fail}/types/index_proven*.fl`, `proofs/props.rs` (random `x < y` of two integers beside the other atoms), `tests/run/stdlib/index_proven.fl` on the model, JS, Go, the VM and Flick's runtime, and `HashRing`, whose lookup reads through it.
+
+Lean (`Formal/Refine/Bounds.lean`): `Num.before_sound` is the law of two intervals, `ordered_sound` makes atoms, intervals and orders a sound `Theory`, and `proven_read` concludes that a list has an element at an index both atoms hold of.
+
+The model types and runs `get_proven` as the function it is; it does not decide the obligation.
