@@ -84,7 +84,18 @@ impl Checker<'_> {
     /// interface says hides them (an opaque ADT, a foreign `@stores` type).
     /// Another type without constructors gets no row: what a foreign
     /// binding can hide is G4's business, not elision's.
-    pub(in crate::check) fn bare_hidden(&self, t: &Type) -> bool {
+    pub(in crate::check) fn elides_row(&self, t: &Type) -> bool {
+        self.data_hides(t, Storage::Elision)
+    }
+
+    /// (Pat-Adt) must preserve an existing row even when a
+    /// bare signature introduces none. In particular, a lease on an ADT
+    /// also covers its cells and unmarked foreign handles.
+    pub(in crate::check) fn has_hidden_fields(&self, t: &Type) -> bool {
+        self.data_hides(t, Storage::Value)
+    }
+
+    fn data_hides(&self, t: &Type, mode: Storage) -> bool {
         let mut head = t;
         while let Type::App(h, _) = head {
             head = h;
@@ -93,7 +104,7 @@ impl Checker<'_> {
         self.decls.hidden.contains(p)
             || (self.decls.variants.contains_key(p)
                 && !self.decls.errors.contains(p)
-                && self.can_hide(t, &mut Vec::new(), Storage::Elision))
+                && self.can_hide(t, &mut Vec::new(), mode))
     }
 
     /// The fields of every constructor of the declared type `p` at `args`;
