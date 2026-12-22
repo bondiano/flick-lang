@@ -58,7 +58,8 @@ use flick_vm_stdlib::session_types::{
 use flick_vm_stdlib::test_helpers::{self, DiscoveredTest, TestRunOptions, TestRunOutcome};
 use flick_vm_stdlib::{
     self as stdlib, ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostCallbacks, HostContext,
-    HostMode, HostServices, ListCbState, ListCbStep, ListSortState, ListSortStep, primitives,
+    HostMode, HostServices, HostWaitAction, HostWakeHub, ListCbState, ListCbStep, ListSortState,
+    ListSortStep, primitives,
 };
 
 use crate::standalone::{Locals, peek, take};
@@ -95,8 +96,8 @@ use flick_vm_kernel::{
     Finalizer as KFinalizer, GeneratorRun as KGeneratorRun, GeneratorSlot as KGeneratorSlot,
     LayerBuildTarget as KLayerBuildTarget, MemoMapState as KMemoMapState, MemoRestore,
     OwnerEvidence, OwnerState as KOwnerState, ParkReason as KParkReason,
-    PendingProvide as KPendingProvide, PendingProvideResult, Provider,
-    RecoveryState as KRecoveryState, ScopeOutcome as KScopeOutcome,
+    PendingHostTask as KPendingHostTask, PendingProvide as KPendingProvide, PendingProvideResult,
+    Provider, RecoveryState as KRecoveryState, ScopeOutcome as KScopeOutcome,
     SupervisorHook as KSupervisorHook, TestClockAdvance as KTestClockAdvance,
     TimerAction as KTimerAction, TimerEntry as KTimerEntry,
 };
@@ -299,8 +300,7 @@ struct Machine<'p, 'h> {
     native_ffi: LinkedFfi,
     #[cfg(not(target_arch = "wasm32"))]
     embed_host: Option<&'h mut dyn EmbedHostBridge>,
-    #[cfg(not(target_arch = "wasm32"))]
-    embed_pending_tasks: BTreeMap<u64, PendingEmbedHostTask>,
+    pending_host_tasks: BTreeMap<u64, KPendingHostTask<Local, Value>>,
 }
 
 #[cfg(feature = "vm-plugins")]

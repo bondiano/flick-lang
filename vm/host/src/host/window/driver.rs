@@ -36,7 +36,7 @@ impl Drop for Opening {
     fn drop(&mut self) {
         let mut state = self.state.lock();
         if !state.ready && !state.closed && state.failure.is_none() {
-            state.failure = Some(Failure::new("Unavailable", "window event loop stopped"));
+            state.set_failure(Failure::new("Unavailable", "window event loop stopped"));
         }
     }
 }
@@ -138,8 +138,11 @@ fn drive(first: Request, receive: Receiver<Request>, wake: Arc<Wake>) {
     let events = match builder.build() {
         Ok(events) => events,
         Err(error) => {
-            first.opening.state.lock().failure =
-                Some(Failure::new("Unavailable", error.to_string()));
+            first
+                .opening
+                .state
+                .lock()
+                .set_failure(Failure::new("Unavailable", error.to_string()));
             return;
         }
     };
@@ -167,9 +170,9 @@ struct Driver {
 impl Driver {
     fn fail(&self, error: Failure) {
         if let Some(view) = &self.view {
-            view.state.lock().failure = Some(error);
+            view.state.lock().set_failure(error);
         } else if let Some(first) = &self.first {
-            first.opening.state.lock().failure = Some(error);
+            first.opening.state.lock().set_failure(error);
         }
     }
 
@@ -185,15 +188,17 @@ impl Driver {
             return;
         }
         if self.view.is_some() {
-            state.lock().failure = Some(Failure::new("Invalid", "another window is still active"));
+            state
+                .lock()
+                .set_failure(Failure::new("Invalid", "another window is still active"));
             return;
         }
         match Viewport::create(events, request.config, request.gpu, state.clone()) {
             Ok(view) => {
                 self.view = Some(view);
-                state.lock().ready = true;
+                state.lock().mark_ready();
             }
-            Err(error) => state.lock().failure = Some(error),
+            Err(error) => state.lock().set_failure(error),
         }
     }
 
@@ -243,10 +248,10 @@ impl ApplicationHandler for Driver {
         let Some(view) = self.view.as_mut().filter(|v| v.window.id() == id) else {
             return;
         };
-        let input = |event| view.state.lock().input.push(event);
+        let input = |event| view.state.lock().push_input(event);
         match event {
             WindowEvent::CloseRequested | WindowEvent::Destroyed => self.remove(),
-            WindowEvent::Focused(false) => view.state.lock().input.focus_lost(),
+            WindowEvent::Focused(false) => view.state.lock().focus_lost(),
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,

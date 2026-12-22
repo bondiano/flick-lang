@@ -163,8 +163,7 @@ pub struct SuspendedSessionEval {
     sandbox: SandboxRuntime,
     pub debug: Option<Box<DebugRun>>,
     native_ffi: LinkedFfi,
-    #[cfg(not(target_arch = "wasm32"))]
-    embed_pending_tasks: BTreeMap<u64, PendingEmbedHostTask>,
+    pending_host_tasks: BTreeMap<u64, KPendingHostTask<Local, Value>>,
     phase: EvalCompletionPhase,
     pub rollback_module: Option<String>,
     prev_alloc_module: Option<u32>,
@@ -283,8 +282,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             sandbox: self.sandbox,
             debug: self.debug,
             native_ffi: self.native_ffi,
-            #[cfg(not(target_arch = "wasm32"))]
-            embed_pending_tasks: self.embed_pending_tasks,
+            pending_host_tasks: self.pending_host_tasks,
             phase,
             rollback_module,
             prev_alloc_module,
@@ -389,8 +387,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             native_ffi: s.native_ffi,
             #[cfg(not(target_arch = "wasm32"))]
             embed_host: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            embed_pending_tasks: s.embed_pending_tasks,
+            pending_host_tasks: s.pending_host_tasks,
         };
         (machine, s.phase, s.rollback_module, s.prev_alloc_module)
     }

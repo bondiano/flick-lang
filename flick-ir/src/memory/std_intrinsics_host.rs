@@ -141,6 +141,11 @@ pub enum HostServiceIntrinsic {
     WindowFinish,
     WindowAbandon,
     InputPoll,
+    /// Cooperatively parks the active fiber until the host wake handle
+    /// signals readiness (GPU device/readback/submission or window input).
+    HostWait,
+    /// Cooperatively parks the active fiber until a window finishes opening.
+    HostWaitReady,
 }
 
 impl HostServiceIntrinsic {
@@ -169,7 +174,9 @@ impl HostServiceIntrinsic {
             | Self::WindowSurfaceFormat
             | Self::WindowAcquire
             | Self::WindowAbandon
-            | Self::InputPoll => 1,
+            | Self::InputPoll
+            | Self::HostWait
+            | Self::HostWaitReady => 1,
             Self::GraphicsClear
             | Self::GraphicsBufferCreate
             | Self::GraphicsTextureCreate

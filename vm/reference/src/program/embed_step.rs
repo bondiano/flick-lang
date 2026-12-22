@@ -19,13 +19,6 @@ pub trait EmbedHostBridge {
     ) -> Result<EmbedHostResult, Error>;
 }
 
-/// Parked fiber state waiting on an embedder-owned async host task.
-pub struct PendingEmbedHostTask {
-    fiber: usize,
-    binding: Local,
-    catch_fn: Option<Value>,
-}
-
 /// Result of advancing an active embedded call by one bounded fuel slice.
 pub enum EmbedCallStep {
     Yielded {
@@ -259,11 +252,16 @@ pub fn step_embed_call<'h>(
 }
 
 pub fn has_pending_embed_host_task(suspended: &SuspendedSessionEval, task_id: u64) -> bool {
-    suspended.embed_pending_tasks.contains_key(&task_id)
+    !HostWakeHub::is_native_id(task_id) && suspended.pending_host_tasks.contains_key(&task_id)
 }
 
 pub fn list_pending_embed_host_tasks(suspended: &SuspendedSessionEval) -> Vec<u64> {
-    suspended.embed_pending_tasks.keys().copied().collect()
+    suspended
+        .pending_host_tasks
+        .keys()
+        .copied()
+        .filter(|&id| !HostWakeHub::is_native_id(id))
+        .collect()
 }
 
 pub fn wake_embed_host_task(
@@ -322,7 +320,8 @@ pub fn abandon_embed_call(
     machine.idle_yield = None;
     machine.yield_on_idle = false;
     let mut catch_roots = Vec::new();
-    for task in mem::take(&mut machine.embed_pending_tasks).into_values() {
+    for (id, task) in mem::take(&mut machine.pending_host_tasks) {
+        machine.host_services.wake_hub().cancel(id);
         if let Some(rec) = machine.fiber_table.get_mut(&task.fiber)
             && matches!(rec.parked, Some(ParkReason::HostTask { .. }))
         {
@@ -345,27 +344,18 @@ pub fn abandon_embed_call(
 }
 
 impl Machine<'_, '_> {
-    fn has_pending_host_tasks(&self) -> bool {
-        !self.embed_pending_tasks.is_empty()
-    }
-
     fn pending_host_task_ids(&self) -> Vec<u64> {
-        self.embed_pending_tasks.keys().copied().collect()
+        self.pending_host_tasks
+            .keys()
+            .copied()
+            .filter(|&id| !HostWakeHub::is_native_id(id))
+            .collect()
     }
 
     fn next_timer_delay_ns(&self) -> Option<u64> {
         self.timers
             .first_key_value()
             .map(|(&(deadline_ns, _), _)| deadline_ns.saturating_sub(self.virtual_now_ns))
-    }
-
-    fn cancel_pending_host_task(&mut self, task_id: u64) -> Result<(), Error> {
-        if let Some(pending) = self.embed_pending_tasks.remove(&task_id)
-            && let Some(cf) = pending.catch_fn
-        {
-            self.heap.drop_value(cf)?;
-        }
-        Ok(())
     }
 
     fn embed_host_call(
@@ -438,7 +428,7 @@ impl Machine<'_, '_> {
                 }
             }
             EmbedHostResult::Suspend(task_id) => {
-                if self.embed_pending_tasks.contains_key(&task_id) {
+                if self.pending_host_tasks.contains_key(&task_id) {
                     if let Some(cf) = catch_fn {
                         let _ = self.heap.drop_value(cf);
                     }
@@ -446,9 +436,9 @@ impl Machine<'_, '_> {
                         "duplicate pending host task id {task_id}"
                     )));
                 }
-                self.embed_pending_tasks.insert(
+                self.pending_host_tasks.insert(
                     task_id,
-                    PendingEmbedHostTask {
+                    KPendingHostTask {
                         fiber: self.active_fiber,
                         binding,
                         catch_fn,
@@ -466,7 +456,7 @@ impl Machine<'_, '_> {
     }
 
     fn wake_embed_host_task_inner(&mut self, task_id: u64, value: Value) -> Result<bool, Error> {
-        let Some(pending) = self.embed_pending_tasks.remove(&task_id) else {
+        let Some(pending) = self.pending_host_tasks.remove(&task_id) else {
             self.heap.drop_value(value)?;
             return Ok(false);
         };
@@ -488,7 +478,7 @@ impl Machine<'_, '_> {
     }
 
     fn fail_embed_host_task_inner(&mut self, task_id: u64, error: Value) -> Result<bool, Error> {
-        let Some(pending) = self.embed_pending_tasks.remove(&task_id) else {
+        let Some(pending) = self.pending_host_tasks.remove(&task_id) else {
             self.heap.drop_value(error)?;
             return Ok(false);
         };

@@ -184,7 +184,15 @@ impl SchedulerHost for Machine<'_, '_> {
     }
 
     fn s_has_pending_host_tasks(&self) -> bool {
-        false
+        !self.pending_host_tasks.is_empty()
+    }
+
+    fn s_try_poll_host_tasks_nonblocking(&mut self) -> Result<bool, Error> {
+        self.poll_host_tasks_nonblocking()
+    }
+
+    fn s_wait_host_tasks_or_timer(&mut self) -> Result<bool, Error> {
+        self.wait_host_tasks_or_timer()
     }
 
     fn s_try_poll_bridge_nonblocking(&mut self) -> Result<bool, Error> {
@@ -271,11 +279,11 @@ impl SchedulerHost for Machine<'_, '_> {
 
 impl Machine<'_, '_> {
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-    fn uses_live_clock(&self) -> bool {
+    pub(super) fn uses_live_clock(&self) -> bool {
         self.host_mode == HostMode::LiveOs && !self.test_clock_mode
     }
 
-    fn sync_live_clock(&mut self) -> u64 {
+    pub(super) fn sync_live_clock(&mut self) -> u64 {
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         if self.uses_live_clock() {
             let elapsed_ns = u64::try_from(self.host_services.monotonic_start.elapsed().as_nanos())
@@ -322,7 +330,7 @@ impl Machine<'_, '_> {
     }
 
     /// Interrupts the main fiber when the embedder raised the host interruption flag.
-    fn deliver_host_interrupt(&mut self) -> Result<bool, Error> {
+    pub(super) fn deliver_host_interrupt(&mut self) -> Result<bool, Error> {
         if !self
             .host_interrupt
             .as_ref()

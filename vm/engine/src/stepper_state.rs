@@ -1,6 +1,6 @@
 //! Owned `'static` state container for [`super::stepper::SuspendedEngine`].
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -9,6 +9,7 @@ use flick_core::ir::memory::MemorySpan;
 
 use flick_vm_core::flat::{FlatCause, FlatId, FlatVal};
 use flick_vm_core::{Heap, ObjectId, Value};
+use flick_vm_kernel::PendingHostTask;
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::ffi_abi::LinkedFfi;
 use flick_vm_stdlib::primitives::IsaacRng;
@@ -78,6 +79,7 @@ pub(super) struct EngineState {
     pub(super) test_clock_waiter: Option<TestClockAdvance>,
     pub(super) timers: flick_vm_core::KeyedSlab<(u64, usize), TimerEntry>,
     pub(super) next_timer: usize,
+    pub(super) pending_host_tasks: BTreeMap<u64, PendingHostTask<usize, FlatVal>>,
     pub(super) deferreds: flick_vm_core::IdMap<DeferredState>,
     pub(super) next_deferred: usize,
     pub(super) coords: flick_vm_core::IdMap<CoordState>,
@@ -169,6 +171,7 @@ impl EngineState {
             test_clock_waiter: None,
             timers: flick_vm_core::KeyedSlab::new(),
             next_timer: 1,
+            pending_host_tasks: BTreeMap::new(),
             deferreds: flick_vm_core::IdMap::new(),
             next_deferred: 1,
             coords: flick_vm_core::IdMap::new(),
@@ -261,6 +264,7 @@ impl EngineState {
         m.test_clock_waiter = self.test_clock_waiter.take();
         m.timers = mem::take(&mut self.timers);
         m.next_timer = self.next_timer;
+        m.pending_host_tasks = mem::take(&mut self.pending_host_tasks);
         m.deferreds = mem::take(&mut self.deferreds);
         m.next_deferred = self.next_deferred;
         m.coords = mem::take(&mut self.coords);
@@ -354,6 +358,7 @@ impl EngineState {
         self.test_clock_waiter = m.test_clock_waiter.take();
         self.timers = mem::take(&mut m.timers);
         self.next_timer = m.next_timer;
+        self.pending_host_tasks = mem::take(&mut m.pending_host_tasks);
         self.deferreds = mem::take(&mut m.deferreds);
         self.next_deferred = m.next_deferred;
         self.coords = mem::take(&mut m.coords);
