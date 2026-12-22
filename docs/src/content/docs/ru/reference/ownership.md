@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "938645ae82c8844a"
+source_hash: "99f37d3a2d0c67bd"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -982,6 +982,23 @@ type Table k v
     `try_parallel_chunks` возвращает восстановленный `OwnedArray` в
     `Err (ChunkFailed/Interrupted { partial_writes = true; live_writers_after_drain = 0 }, arr)`
     только после окончания всех заимствований.
+
+## Детерминированные параллельные коллекции (`Parallel`)
+
+Модуль `Parallel` реализует детерминированные параллельные операции над
+коллекциями поверх непересекающихся разделов `OwnedArray` с конфигурациями
+`Parallel.sequential chunk_size`, `Parallel.workers n chunk_size` и
+`Parallel.default_config`:
+
+- **`Parallel.tabulate`, `Parallel.map`, `Parallel.filter`:** требуют элементы
+  с `DeepImmutable` и чистые колбэки `^{}`. Колбэки могут захватывать
+  неизменяемые таблицы поиска (`List`, `HashMap`), тогда как эффекты времени
+  выполнения (`IO`, `State`, `Async`) и изменяемые или недублируемые захваты
+  (`Ref`, `Local`, изменяемые записи, `Owned`) отклоняются статически
+  (`FLICK-E001`, `FLICK-G001`, `FLICK-T108`, `FLICK-T122`). Порядок результата
+  всегда совпадает с последовательными оракулами (`Parallel.tabulate_reference`,
+  `Parallel.map_reference`, `Parallel.filter_reference`) независимо от числа
+  воркеров и порядка их завершения.
 
 ## Контракты владения для FFI
 

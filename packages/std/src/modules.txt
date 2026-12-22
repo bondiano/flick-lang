@@ -204,6 +204,8 @@ Effect
 OwnedArray.Ranges
 OwnedArray.Core
 OwnedArray
+Parallel.Core
+Parallel
 FiberHandle
 FiberMap
 FiberSet

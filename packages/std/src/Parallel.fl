@@ -1,0 +1,18 @@
+/// Deterministic parallel collection operations built over disjoint
+/// `OwnedArray` partitions (`#1307`).
+module Parallel exposing (
+  Schedule(..),
+  ChunkConfig,
+  sequential,
+  workers,
+  default_config,
+  tabulate,
+  map,
+  filter,
+  tabulate_reference,
+  map_reference,
+  filter_reference,
+)
+
+import OwnedArray exposing (ChunkConfig, Schedule(..))
+import Parallel.Core exposing (..)
