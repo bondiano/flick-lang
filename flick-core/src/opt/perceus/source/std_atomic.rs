@@ -286,14 +286,6 @@ impl Lower<'_> {
         )
     }
 
-    fn atomic_tuple_rep(&self) -> ValueRep {
-        if self.aggregates.is_aggregate_tag("$tuple") {
-            ValueRep::Aggregate
-        } else {
-            ValueRep::Cell
-        }
-    }
-
     // Project the operand tuple before capturing its fields in the modify closure.
     fn atomic_operands(
         &self,
@@ -308,7 +300,7 @@ impl Lower<'_> {
             .collect()
     }
 
-    fn emit_atomic_tuple(
+    pub(super) fn emit_atomic_tuple(
         &self,
         fields: Vec<Local>,
         block: &mut Code,

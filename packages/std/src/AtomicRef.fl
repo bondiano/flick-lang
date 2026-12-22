@@ -1,0 +1,131 @@
+/// Versioned atomic reference publishing coherent `DeepImmutable` snapshots.
+///
+/// Each publication mints a distinct `Snapshot a` carrying an immutable value
+/// and a publication identity (owning reference + monotonic version). Readers
+/// may hold an older `Snapshot a` indefinitely after newer publications.
+/// Compare-and-swap compares publication identity rather than payload equality,
+/// so `A -> B -> A` updates remain distinguishable and payloads require no `Eq`
+/// instance. Legacy value-based `Ref.compare_and_set` stays separate in `Ref`.
+module AtomicRef exposing (
+  AtomicRef,
+  Snapshot,
+  make,
+  load,
+  get,
+  value,
+  version,
+  same_publication,
+  store,
+  publish,
+  swap,
+  compare_and_set,
+  compare_exchange,
+)
+
+/// Shared atomic cell publishing whole `DeepImmutable` snapshots.
+@capability Send when DeepImmutable a
+@capability Share when DeepImmutable a
+type AtomicRef a
+
+/// Coherent immutable snapshot observed from an `AtomicRef`.
+/// Carries the published payload together with its opaque publication identity.
+@capability Send when DeepImmutable a
+@capability Share when DeepImmutable a
+@capability DeepImmutable when DeepImmutable a
+type Snapshot a
+
+raw_make : a ->{Alloc} AtomicRef a
+foreign raw_make from "flick:rt" "atomicRefMake"
+  arity 1
+  retention call
+
+raw_load : AtomicRef a ->{State} Snapshot a
+foreign raw_load from "flick:rt" "atomicRefLoad"
+  arity 1
+  retention call
+
+raw_value : Snapshot a -> a
+foreign pure raw_value from "flick:rt" "atomicRefValue"
+  arity 1
+
+raw_version : Snapshot a -> Int64
+foreign pure raw_version from "flick:rt" "atomicRefVersion"
+  arity 1
+
+raw_same_publication : Snapshot a -> Snapshot a -> Bool
+foreign pure raw_same_publication from "flick:rt" "atomicRefSamePublication"
+  arity 2
+
+raw_store : a -> AtomicRef a ->{State} Snapshot a
+foreign raw_store from "flick:rt" "atomicRefStore"
+  arity 2
+  retention call
+
+raw_swap : a -> AtomicRef a ->{State} Snapshot a
+foreign raw_swap from "flick:rt" "atomicRefSwap"
+  arity 2
+  retention call
+
+raw_compare_exchange : Snapshot a -> a -> AtomicRef a ->{State} (Bool, Snapshot a)
+foreign raw_compare_exchange from "flick:rt" "atomicRefCompareExchange"
+  arity 3
+  retention call
+
+/// Allocates a fresh `AtomicRef` initialized with the `DeepImmutable` snapshot `initial`
+/// at version `0i64`.
+make : DeepImmutable a => a ->{Alloc} AtomicRef a
+let make initial = raw_make initial
+
+/// Atomically loads the current published `Snapshot a` (`SeqCst`).
+/// The returned snapshot remains valid and readable after later publications.
+load : DeepImmutable a => AtomicRef a ->{State} Snapshot a
+let load ref = raw_load ref
+
+/// Atomically loads the current published value (`SeqCst`).
+get : DeepImmutable a => AtomicRef a ->{State} a
+let get ref = raw_value (raw_load ref)
+
+/// Extracts the immutable payload from a previously loaded `Snapshot a`.
+value : Snapshot a -> a
+let value snap = raw_value snap
+
+/// Returns the monotonic publication version of `snap` (`0i64` for initial).
+version : Snapshot a -> Int64
+let version snap = raw_version snap
+
+/// Returns `true` iff `a` and `b` denote the exact same publication of the same
+/// `AtomicRef` (independent of payload equality).
+same_publication : Snapshot a -> Snapshot a -> Bool
+let same_publication a b = raw_same_publication a b
+
+/// Atomically publishes a fresh snapshot holding `next` (`SeqCst`).
+store : DeepImmutable a => a -> AtomicRef a ->{State} Unit
+let store next ref =
+  let _ = raw_store next ref
+  ()
+
+/// Atomically publishes a fresh snapshot holding `next` (`SeqCst`), returning
+/// the committed `Snapshot a`.
+publish : DeepImmutable a => a -> AtomicRef a ->{State} Snapshot a
+let publish next ref = raw_store next ref
+
+/// Atomically replaces the current snapshot with a fresh publication of `next`
+/// (`SeqCst`), returning the previous `Snapshot a`.
+swap : DeepImmutable a => a -> AtomicRef a ->{State} Snapshot a
+let swap next ref = raw_swap next ref
+
+/// Atomically publishes `desired` iff `expected` is still the current
+/// publication of `ref` (`SeqCst`), returning `true` on commit.
+compare_and_set : DeepImmutable a => Snapshot a -> a -> AtomicRef a ->{State} Bool
+let compare_and_set expected desired ref =
+  let (committed, _) = raw_compare_exchange expected desired ref
+  committed
+
+/// Atomically publishes `desired` iff `expected` is still the current
+/// publication of `ref` (`SeqCst`), returning `Ok committed` with the new
+/// snapshot on success or `Err observed` with the current snapshot on conflict.
+compare_exchange :
+  DeepImmutable a => Snapshot a -> a -> AtomicRef a ->{State} Result (Snapshot a) (Snapshot a)
+let compare_exchange expected desired ref =
+  let (committed, snap) = raw_compare_exchange expected desired ref
+  if committed then Ok snap else Err snap

@@ -48,6 +48,14 @@ atomicFieldFetchSub @flick-lang/runtime/core/atomic
 atomicFieldLoad @flick-lang/runtime/core/atomic
 atomicFieldStore @flick-lang/runtime/core/atomic
 atomicFieldSwap @flick-lang/runtime/core/atomic
+atomicRefCompareExchange @flick-lang/runtime/core/atomic_ref
+atomicRefLoad @flick-lang/runtime/core/atomic_ref
+atomicRefMake @flick-lang/runtime/core/atomic_ref
+atomicRefSamePublication @flick-lang/runtime/core/atomic_ref
+atomicRefStore @flick-lang/runtime/core/atomic_ref
+atomicRefSwap @flick-lang/runtime/core/atomic_ref
+atomicRefValue @flick-lang/runtime/core/atomic_ref
+atomicRefVersion @flick-lang/runtime/core/atomic_ref
 awaitEff @flick-lang/runtime/rt/effects
 bigintAbs @flick-lang/runtime/core/text
 bigintDivide @flick-lang/runtime/core/text
