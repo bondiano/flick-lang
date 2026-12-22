@@ -1,0 +1,112 @@
+/// Deterministic stable parallel sorting (`#1309`).
+///
+/// Tie contract: `sort_by` and `sort` are strictly **stable** — whenever
+/// `cmp left right != GT` (`LT` or `EQ`), `left` precedes `right`, preserving
+/// original input index order identically across `Sequential`, `Workers n`,
+/// `List.sort_by`, and `sort_by_reference`.
+///
+/// Temporary `OwnedArray` scratch storage stays private to each call and is
+/// never exposed to callers.
+private module Parallel.Sort exposing (
+  sort_by,
+  sort,
+  sort_by_reference,
+  sort_reference,
+)
+
+import List
+import OwnedArray
+
+merge_stable : (a -> a -> Ordering)^c -> List a -> List a -> List a -> List a
+let rec merge_stable cmp left right acc =
+  match (left, right) with
+  | ([], []) -> List.reverse acc
+  | ([], [r, ...rs]) -> merge_stable cmp [] rs ([r] ++ acc)
+  | ([l, ...ls], []) -> merge_stable cmp ls [] ([l] ++ acc)
+  | ([l, ...ls], [r, ...rs]) ->
+    match cmp l r with
+    | GT -> merge_stable cmp ([l] ++ ls) rs ([r] ++ acc)
+    | _ -> merge_stable cmp ls ([r] ++ rs) ([l] ++ acc)
+
+merge_run_pairs_seq : (a -> a -> Ordering)^c -> List (List a) -> List (List a) -> List (List a)
+let rec merge_run_pairs_seq cmp runs acc =
+  match runs with
+  | [] -> List.reverse acc
+  | [only] -> List.reverse ([only] ++ acc)
+  | [a, b, ...rest] -> merge_run_pairs_seq cmp rest ([merge_stable cmp a b []] ++ acc)
+
+merge_all_runs_seq : (a -> a -> Ordering)^c -> List (List a) -> List a
+let rec merge_all_runs_seq cmp runs =
+  match runs with
+  | [] -> []
+  | [single] -> single
+  | _ -> merge_all_runs_seq cmp (merge_run_pairs_seq cmp runs [])
+
+/// Bottom-up stable merge sort preserving exact original order on ties.
+sort_by_reference : (a -> a -> Ordering)^c -> List a -> List a
+let sort_by_reference cmp xs =
+  match xs with
+  | [] -> []
+  | [_] -> xs
+  | _ -> merge_all_runs_seq cmp (List.map List.singleton xs)
+
+/// Sequential stable reference sort using `Ord`.
+sort_reference : Ord a => List a -> List a
+let sort_reference xs = sort_by_reference compare xs
+
+merge_pair_slice :
+  DeepImmutable a => (a -> a -> Ordering)^{} -> OwnedArray.Slice s (List a) ->{State} List a
+let merge_pair_slice cmp s =
+  let len = OwnedArray.slice_length s
+  if len <= 0 then
+    []
+  else if len == 1 then
+    match OwnedArray.slice_get s 0 with
+    | Ok only -> only
+    | Err _ -> []
+  else
+    match (OwnedArray.slice_get s 0, OwnedArray.slice_get s 1) with
+    | (Ok left, Ok right) -> merge_stable cmp left right []
+    | (Ok left, Err _) -> left
+    | _ -> []
+
+merge_runs_par :
+  DeepImmutable a =>
+  OwnedArray.Schedule -> (a -> a -> Ordering)^{} -> List (List a) ->{State, Async} List a
+let rec merge_runs_par sched cmp runs =
+  match runs with
+  | [] -> []
+  | [single] -> single
+  | _ ->
+    let run_arr = OwnedArray.from_list runs
+    let pair_cfg = { schedule = sched; chunk_size = 2 }
+    let (merged, back) =
+      OwnedArray.parallel_chunks pair_cfg run_arr (fun (_, s) -> merge_pair_slice cmp s)
+    ignore back
+    merge_runs_par sched cmp merged
+
+/// Sorts `xs` stably using pure comparator `cmp` across disjoint private
+/// `OwnedArray` partitions followed by parallel balanced stable merge rounds.
+///
+/// Produces identical output (including equal-key tie ordering) across
+/// `Sequential`, `Workers n`, `List.sort_by`, and `sort_by_reference`.
+sort_by :
+  DeepImmutable a =>
+  OwnedArray.ChunkConfig -> (a -> a -> Ordering)^{} -> List a ->{State, Async} List a
+let sort_by config cmp xs =
+  match xs with
+  | [] -> []
+  | [_] -> xs
+  | _ ->
+    let arr = OwnedArray.from_list xs
+    let (runs, back) =
+      OwnedArray.parallel_chunks config arr (fun (_, s) ->
+        sort_by_reference cmp (OwnedArray.slice_to_list s)
+      )
+    ignore back
+    merge_runs_par config.schedule cmp runs
+
+/// Sorts `xs` stably in ascending `Ord` order across disjoint private
+/// `OwnedArray` partitions, matching `List.sort` and `sort_reference`.
+sort : (DeepImmutable a, Ord a) => OwnedArray.ChunkConfig -> List a ->{State, Async} List a
+let sort config xs = sort_by config compare xs

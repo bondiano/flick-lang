@@ -1,0 +1,67 @@
+// Negative coverage for `Parallel.sort` and `Parallel.sort_by` (#1309):
+// 1. Comparator capturing outside `Ref Int` fails `FLICK-G001` and `FLICK-E001`.
+// 2. Comparator capturing outside mutable record fails `FLICK-G001` and `FLICK-E001`.
+// 3. Comparator capturing `Owned` fails `FLICK-T108`.
+// 4. Comparator performing `Host.Console` (`IO`) fails `FLICK-E001`.
+// 5. Non-`DeepImmutable` elements (`Ref Int`) fail `FLICK-T122`.
+module App.ParallelSortFail exposing (..)
+
+import Host
+import Parallel
+import Platform
+import Ref
+
+type alias Box = { mut n : Int }
+
+make_box : Unit ->{Alloc} Owned Box
+let make_box () = { n = 0 }
+
+bad_sort_ref_comparator : Unit ->{State, Async} List Int
+let bad_sort_ref_comparator () =
+  let flips = Ref.make 0
+  Parallel.sort_by
+    (Parallel.workers 2 2)
+    (fun a b ->
+      Ref.set flips (Ref.get flips + 1)
+      compare a b
+    )
+    [3, 1, 2]
+
+bad_sort_mut_comparator : Unit ->{State, Async} List Int
+let bad_sort_mut_comparator () =
+  let b : Box = { n = 0 }
+  Parallel.sort_by (Parallel.workers 2 2) (fun x y -> compare (x + b.n) y) [2, 1]
+
+bad_sort_owned_comparator : Unit ->{State, Async} List Int
+let bad_sort_owned_comparator () =
+  let own = make_box ()
+  Parallel.sort_by
+    (Parallel.workers 2 2)
+    (fun a b ->
+      ignore own
+      compare a b
+    )
+    [2, 1]
+
+bad_sort_console_comparator : Unit ->{State, Async, Host.Console} List Int
+let bad_sort_console_comparator () =
+  Parallel.sort_by
+    (Parallel.workers 2 2)
+    (fun a b ->
+      Platform.stdout_line (show a)
+      compare a b
+    )
+    [2, 1]
+
+bad_sort_non_deep_immutable : Unit ->{State, Async} List (Ref Int)
+let bad_sort_non_deep_immutable () =
+  let c = Ref.make 1
+  Parallel.sort_by (Parallel.workers 2 2) (fun _ _ -> EQ) [c]
+
+//~ FLICK-G001 @24:6-26:18
+//~ FLICK-E001 @25:22-25:35
+//~ FLICK-G001 @33:44-33:74
+//~ FLICK-E001 @33:68-33:71
+//~ FLICK-T108 @40:6-42:18
+//~ FLICK-E001 @51:7-51:36
+//~ FLICK-T122 @59:3-59:19

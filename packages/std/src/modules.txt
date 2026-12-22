@@ -206,6 +206,7 @@ OwnedArray.Core
 OwnedArray
 Parallel.Core
 Parallel.Reduce
+Parallel.Sort
 Parallel
 FiberHandle
 FiberMap
