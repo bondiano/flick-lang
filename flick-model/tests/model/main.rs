@@ -10,6 +10,7 @@ mod fixture;
 mod live_support;
 #[path = "../support/recovery.rs"]
 mod recovery;
+mod unconstrained_rows;
 
 // `pub`, as each was a crate root: what a file exports still counts as used
 pub mod accepted;

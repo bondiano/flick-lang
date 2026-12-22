@@ -1052,8 +1052,8 @@ state and promises less about it.
 
 | The state | Use | Rejected use |
 | - | - | - |
-| Lives in one call: a counter, an accumulator | A record or `let mut` in `mut { … }` ([private storage](regions.md#private-mutable-storage)) | A closure or result that keeps it: `FLICK-G002` |
-| Is a buffer filled in one call | `Local.Array` ([local arrays](regions.md#local-arrays)) | The same |
+| Lives in one call: a counter, an accumulator | A record or `let mut` in `mut { … }` ([private storage](../regions/#private-mutable-storage)) | A closure or result that keeps it: `FLICK-G002` |
+| Is a buffer filled in one call | `Local.Array` ([local arrays](../regions/#local-arrays)) | The same |
 | Is shared by the code of one fiber | A record with `mut` fields, or `MutableArray` | Capturing it in another fiber: `FLICK-T120` |
 | Has one user at a time and moves between stages or fibers | [`Owned r`](#handing-off-exclusive-storage-owned) or `OwnedArray` | Use after the move: `FLICK-T106` |
 | Is a number or flag that fibers update together | An [`atomic` field](#atomic-record-fields) | `field = field + 1`: `FLICK-T069` |
@@ -1063,7 +1063,7 @@ state and promises less about it.
 
 `tests/run/stdlib/storage_choice.fl` uses these places in one program and
 prints the same lines on JS, Go and the VM. The tour runs
-[the same program](../tour/storage.mdx).
+[the same program](../../tour/storage/).
 
 ### What each target runs
 
