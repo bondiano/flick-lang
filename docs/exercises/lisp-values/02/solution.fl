@@ -3,14 +3,9 @@ module Main exposing (main, eval_sample)
 import Host
 import Platform
 
-type SExp =
-  | Lit Int
-  | Sym String
-  | Call SExp SExp
+type SExp = Lit Int | Sym String | Call SExp SExp
 
-type Value =
-  | Num Int
-  | Fun (Value -> Value)
+type Value = Num Int | Fun (Value -> Value)
 
 type alias SymbolTable = List (String, Value)
 

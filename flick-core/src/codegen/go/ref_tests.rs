@@ -109,26 +109,29 @@ const MULTI_FIBER_REF_SRC: &str = r"module App.Main exposing (main)
 import Host
 import Platform
 import Ref
+import SynchronizedRef
 
 main : Unit ->{State, Host.Console, Async} Unit
 let main () =
-  let cell : Ref Int = Ref.make 0
+  let shared = SynchronizedRef.make 0
   scope s {
     let f1 = Fiber.spawn s (fun _ -> ()) (task {
       let mut i = 0
       while i < 200 do
-        ignore (Ref.modify cell ((), _ + 1))
+        SynchronizedRef.modify ((), _ + 1) shared
         i = i + 1
     })
     let f2 = Fiber.spawn s (fun _ -> ()) (task {
       let mut i = 0
       while i < 200 do
-        ignore (Ref.modify cell ((), _ + 1))
+        SynchronizedRef.modify ((), _ + 1) shared
         i = i + 1
     })
     Fiber.join f1
     Fiber.join f2
-    Ref.set cell (Ref.get cell + 1)
+    let cell : Ref Int = Ref.make 0
+    Ref.set cell (SynchronizedRef.get shared)
+    Ref.modify cell ((), _ + 1)
     Platform.stdout_line (show (Ref.get cell))
   }
 ";
@@ -212,10 +215,12 @@ let main () =
   Ref.set cf (Ref.get cf + 2.5)
   let cb : Ref Bool = Ref.make false
   Ref.set cb (not (Ref.get cb))
-  let shared : Ref Int = Ref.make 1
-  scope s {
+  let result = scope s {
     let f = Fiber.spawn s (fun _ -> ()) (task {
-      Ref.set shared (Ref.get shared + 2)
+      let cell : Ref Int = Ref.make 0
+      Ref.set cell 1
+      Ref.modify cell ((), _ + 2)
+      Ref.get cell
     })
     Fiber.join f
   }
@@ -228,7 +233,7 @@ let main () =
       ++ " "
       ++ show (Ref.get cb)
       ++ " "
-      ++ show (Ref.get shared)
+      ++ show result
   )
 "#;
 
@@ -257,7 +262,7 @@ fn non_escaping_local_scalar_refs_unbox_even_in_multi_fiber_program() {
         main_go.contains("flickrt.RefMakeInt(")
             && main_go.contains("flickrt.RefGetInt(")
             && main_go.contains("flickrt.RefSetInt("),
-        "fiber-captured Ref Int must remain an atomic runtime cell:\n{main_go}"
+        "Ref Int passed to modify inside a fiber must remain an atomic runtime cell:\n{main_go}"
     );
 
     let want = "45 15 4 true 3\n";

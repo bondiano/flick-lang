@@ -202,41 +202,6 @@ impl Lower<'_> {
         Expr::with_ty(ExprKind::Block(statements, Box::new(result)), span, ty)
     }
 
-    fn binary(&mut self, node: &Node, children: &[&Node]) -> Expr {
-        let span = self.span(node);
-        let key = node.range();
-        let op = node
-            .child_tokens()
-            .find(|t| t.kind.is_binary_op())
-            .map(|t| t.kind);
-        match op {
-            Some(K::LtPipe) => {
-                return self.app_expr(node, &right_application(children[0], children[1]), span);
-            }
-            Some(K::OrElse) => return self.orelse(node, children[0], children[1], span),
-            Some(K::GtGt | K::LtLt) => return self.composition(node),
-            Some(K::PipeGt) if self.typing.erased.calls.contains(&key) => {
-                let rhs = self.expr(children[1]);
-                let mut rhs = self.callable_through(rhs, key);
-                if let Some(ty) = self.ir_type(key) {
-                    rhs.ty = Some(ty);
-                }
-                let dicts = self.dictionaries(key);
-                return with_dicts(self.within(key, rhs), dicts);
-            }
-            _ => {}
-        }
-        let lhs = self.boxed(children[0]);
-        let rhs = self.expr(children[1]);
-        let rhs = Box::new(if op == Some(K::PipeGt) {
-            self.callable_through(rhs, key)
-        } else {
-            rhs
-        });
-        let result = self.ir_type(key);
-        self.binary_of(key, op, lhs, rhs, result, span)
-    }
-
     /// The operator `op` the checker typed at `key` on lowered operands,
     /// giving a value of type `result`.
     pub(super) fn binary_of(

@@ -2,6 +2,9 @@
 //! numeric types, `++` on `String` or `List`, comparisons on the numeric
 //! types and `String`; operands never mix types or coerce.
 
+#[cfg(test)]
+mod suggestions;
+
 use std::mem;
 
 use super::call_args::applied_where_written;
@@ -9,9 +12,10 @@ use super::ownership::ActiveBorrow;
 use super::ty::{Effects, Type};
 use super::typing::{Ref, range};
 use super::{Checker, Domain, Local, Operator};
-use crate::diagnostics::suggest::closest;
+use crate::diagnostics::suggest::{MAX_SUGGESTIONS, closest_all};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::Namespace;
+use crate::sort::sort_strings;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -126,7 +130,11 @@ impl Checker<'_> {
                         codes::T001,
                         span,
                         format!("cannot find constructor `{name}`"),
-                        |this| closest(name, this.env.names(namespace)).map(str::to_owned),
+                        |this| {
+                            closest_all(name, this.env.names(namespace))
+                                .map(str::to_owned)
+                                .collect()
+                        },
                     );
                     Type::Error
                 })
@@ -157,8 +165,28 @@ impl Checker<'_> {
             span,
             format!("cannot find {what} `{name}`"),
             |this| {
-                let locals = this.cx.locals.iter().map(|l| l.name.as_str());
-                closest(name, this.env.names(namespace).chain(locals)).map(str::to_owned)
+                // An exact exported name beats a typo. Names can be used
+                // as values or partially applied, so do not require full arity.
+                let mut imported: Vec<_> = this
+                    .env
+                    .imported_values(name)
+                    .filter(|&q| !this.opened_modules.iter().any(|o| o.alias == q))
+                    .map(|q| format!("{q}.{name}"))
+                    .collect();
+                if !imported.is_empty() {
+                    sort_strings(&mut imported);
+                    imported.truncate(MAX_SUGGESTIONS);
+                    return imported;
+                }
+                let locals = this
+                    .cx
+                    .locals
+                    .iter()
+                    .filter(|l| l.generated == (span.start >= this.generated))
+                    .map(|l| l.name.as_str());
+                closest_all(name, this.env.names(namespace).chain(locals))
+                    .map(str::to_owned)
+                    .collect()
             },
         );
         Type::Error

@@ -12,6 +12,7 @@ test("binding routes are unique and name the native module of a key", () => {
   assert.equal(routes.size, policy.routes.length);
   assert.equal(routes.get("flick:Option"), "@flick-lang/runtime/rt/effect/Option");
   assert.equal(routes.get("flick:Stream"), "@flick-lang/runtime/rt/effect/Stream");
+  assert.equal(routes.get("flick:SynchronizedRef"), "@flick-lang/runtime/rt/effect/SynchronizedRef");
   assert.equal(routes.has("flick:PubSub"), false);
   assert.equal(routes.get("flick:ui/react"), "@flick-lang/runtime/rt/ui/react");
   assert.ok(familyPolicy.families.includes("@flick-lang/runtime/rt/ui uiView"));

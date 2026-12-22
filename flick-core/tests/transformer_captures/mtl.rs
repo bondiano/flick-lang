@@ -433,7 +433,7 @@ let narrow cell = cell
 }
 
 #[test]
-fn pure_transformed_actions_need_nothing_of_a_child_owner() {
+fn pure_transformed_actions_require_send_but_no_child_lifetime() {
     for owner in ["outer", "inner"] {
         let source = format!(
             r"report : Failure none ->{{}} Unit
@@ -453,8 +453,10 @@ let children () =
   }}
 "
         );
-        // the child's pure log uses nothing of either owner's region
-        accepts(&source);
+        // HeldLog's open qualifier admits owner-local storage. An explicitly
+        // closed callback is sendable even when the child belongs to outer.
+        rejects(&source, &[codes::T120]);
+        accepts(&source.replace("HeldLog {inner}", "List ((Unit -> Float)^{})"));
     }
 }
 
