@@ -1,0 +1,66 @@
+/// Partitioning schedules, chunk boundaries, and structured failure outcomes
+/// for `OwnedArray.parallel_chunks` (`#1306`).
+private module OwnedArray.Ranges exposing (
+  Schedule(..),
+  ChunkConfig,
+  ChunkFailure(..),
+  normalize_chunk_size,
+  worker_count,
+  sequential_config,
+  workers_config,
+  chunk_ranges,
+)
+
+import List
+
+/// Execution schedule for `OwnedArray.parallel_chunks`:
+/// - `Sequential`: runs partitions one by one on the calling fiber in index order.
+/// - `Workers n`: runs partitions with at most `n` concurrent workers (`n <= 1`
+///   falls back to sequential execution with identical chunk boundaries).
+type Schedule = Sequential | Workers Int
+  deriving Eq, Show
+
+/// Partitioning and worker configuration for `parallel_chunks`.
+type alias ChunkConfig = { schedule : Schedule; chunk_size : Int }
+
+/// Explicit outcome when `try_parallel_chunks` terminates abnormally.
+/// The recovered `OwnedArray` is exposed only after all child workers have
+/// drained and joined (`live_writers_after_drain == 0`).
+type ChunkFailure =
+  | ChunkFailed { failed_chunk : Int; partial_writes : Bool; live_writers_after_drain : Int }
+  | Interrupted { partial_writes : Bool; live_writers_after_drain : Int }
+  deriving Eq, Show
+
+/// Clamps `chunk_size` to at least `1`.
+normalize_chunk_size : Int -> Int
+let normalize_chunk_size size = if size < 1 then 1 else size
+
+/// Number of concurrent workers requested (`1` for `Sequential` or `n <= 1`).
+worker_count : Schedule -> Int
+let worker_count schedule =
+  match schedule with
+  | Sequential -> 1
+  | Workers n -> if n < 1 then 1 else n
+
+/// Deterministic sequential schedule with fixed logical `chunk_size`.
+sequential_config : Int -> ChunkConfig
+let sequential_config chunk_size = { schedule = Sequential; chunk_size }
+
+/// Multi-worker schedule with at most `workers` concurrent workers and fixed
+/// logical `chunk_size`.
+workers_config : Int -> Int -> ChunkConfig
+let workers_config workers chunk_size = { schedule = Workers workers; chunk_size }
+
+collect_ranges : Int -> Int -> Int -> List (Int, Int) -> List (Int, Int)
+let rec collect_ranges start len size acc =
+  if start >= len then
+    List.reverse acc
+  else
+    let next_end = if start + size < len then start + size else len
+    collect_ranges next_end len size ([(start, next_end)] ++ acc)
+
+/// Deterministic half-open `[start, end)` chunk boundaries for length `len`
+/// and logical `chunk_size`, independent of worker count.
+chunk_ranges : Int -> Int -> List (Int, Int)
+let chunk_ranges len chunk_size =
+  if len <= 0 then [] else collect_ranges 0 len (normalize_chunk_size chunk_size) []

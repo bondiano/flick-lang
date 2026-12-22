@@ -1,25 +1,15 @@
-/// Exclusive owned contiguous array ranges with consuming split and checked
-/// provenance rejoin (`#1305`).
-///
-/// An `OwnedArray a` owns a half-open range `[start, end)` of a mutable
-/// backing allocation. Because `OwnedArray a` is `affine`, splitting consumes
-/// the parent and yields two nonoverlapping exclusive ranges over the exact
-/// same backing (zero-copy). Rejoining verifies backing identity and exact
-/// adjacency before reconstructing one owner, and preserves ownership of the
-/// original handles on any rejected split or join.
-///
-/// Deep disjointness boundary: index disjointness alone does not prevent two
-/// array slots from aliasing the same writable child. Construction therefore
-/// admits either `DeepImmutable a` elements (no reachable mutable state) or
-/// exclusive `Owned r` elements (`!Dup`, checked by `FLICK-T117` to hold no
-/// shared mutable state), refusing `Ref`, `Local`, mutable records outside
-/// `Owned`, `SynchronizedRef`, and `AtomicRef`.
+/// Exclusive owned contiguous array ranges with consuming split, checked
+/// provenance rejoin (`#1305`), and structured parallel chunk execution
+/// (`#1306`).
 module OwnedArray exposing (
   OwnedArray,
   Slice,
   BackingId,
   BoundsError(..),
   JoinError(..),
+  Schedule(..),
+  ChunkConfig,
+  ChunkFailure(..),
   make,
   initialize,
   from_list,
@@ -44,336 +34,246 @@ module OwnedArray exposing (
   slice_swap,
   slice_update,
   slice_to_list,
+  sequential_config,
+  workers_config,
+  chunk_ranges,
+  parallel_chunks,
+  try_parallel_chunks,
 )
 
+import Atomic
+import Effect
+import Exit
+import Fail
 import List
+import OwnedArray.Core exposing (..)
+import OwnedArray.Ranges exposing (..)
+import Record
+import Std.Base exposing (parallel_all)
 
-/// Exclusive owned half-open range `[start, end)` of a mutable backing array.
+// Internal Send-capable partition handle used only inside `try_parallel_chunks`
+// to pass disjoint slices to `parallel_all` while `OwnedArray` retains the
+// parent owner until every worker drains. Never exported.
 @capability Send when Send a
-affine type OwnedArray a
+type WorkerSlice a
 
-/// Region-scoped writable view of an `OwnedArray` range lent for the duration
-/// of a synchronous `borrow` or structured parallel chunk.
-type Slice (s : Region) a
+type error ChunkAbort = ChunkAbort Int
 
-/// Opaque identity of an `OwnedArray` backing allocation.
-@capability DeepImmutable
-type BackingId
+type alias WriterCounters = { atomic live : Int; atomic entered : Int; atomic exited : Int }
 
-/// Out-of-bounds index failure on `OwnedArray` or `Slice`.
-type BoundsError =
-  | SplitOutOfBounds { index : Int; length : Int }
-  | IndexOutOfBounds { index : Int; length : Int }
-  deriving Eq, Show
-
-/// Why `OwnedArray.join` refused to reconstruct a single owner.
-type JoinError = UnrelatedBacking | Overlapping | Reordered | NonAdjacent
-  deriving Eq, Show
-
-raw_make : Int -> a ->{Alloc} OwnedArray a
-foreign raw_make from "flick:rt" "ownedArrayMake"
-  arity 2
+raw_worker_from_owned : OwnedArray a ->{State} (WorkerSlice a, OwnedArray a)
+foreign raw_worker_from_owned from "flick:rt" "ownedArrayAsSlice"
+  arity 1
   retention call
-
-raw_from_list : forall (affine a). List a ->{Alloc} OwnedArray a
-foreign raw_from_list from "flick:rt" "ownedArrayFromList"
-  arity 1
   owned 0
 
-raw_length : forall (affine a). OwnedArray a -> (Int, OwnedArray a)
-foreign pure raw_length from "flick:rt" "ownedArrayLength"
-  arity 1
-  owned 0
-
-raw_range : forall (affine a). OwnedArray a -> ((Int, Int), OwnedArray a)
-foreign pure raw_range from "flick:rt" "ownedArrayRange"
-  arity 1
-  owned 0
-
-raw_backing_id : forall (affine a). OwnedArray a -> (BackingId, OwnedArray a)
-foreign pure raw_backing_id from "flick:rt" "ownedArrayBackingId"
-  arity 1
-  owned 0
-
-raw_same_backing : BackingId -> BackingId -> Bool
-foreign pure raw_same_backing from "flick:rt" "ownedArraySameBacking"
+raw_worker_split : WorkerSlice a -> Int -> (WorkerSlice a, WorkerSlice a)
+foreign pure raw_worker_split from "flick:rt" "ownedArraySplitAt"
   arity 2
 
-raw_get : OwnedArray a -> Int ->{State} (a, OwnedArray a)
-foreign raw_get from "flick:rt" "ownedArrayGet"
-  arity 2
-  owned 0
-
-raw_set : OwnedArray a -> Int -> a ->{State} OwnedArray a
-foreign raw_set from "flick:rt" "ownedArraySet"
-  arity 3
-  owned 0
-
-raw_swap : forall (affine a). OwnedArray a -> Int -> a ->{State} (a, OwnedArray a)
-foreign raw_swap from "flick:rt" "ownedArraySwap"
-  arity 3
-  owned 0
-  owned 2
-
-raw_split_at : forall (affine a). OwnedArray a -> Int -> (OwnedArray a, OwnedArray a)
-foreign pure raw_split_at from "flick:rt" "ownedArraySplitAt"
-  arity 2
-  owned 0
-
-raw_join : forall (affine a). OwnedArray a -> OwnedArray a -> (Int, OwnedArray a, OwnedArray a)
-foreign pure raw_join from "flick:rt" "ownedArrayJoin"
-  arity 2
-  owned 0
-  owned 1
-
-raw_into_list : forall (affine a). OwnedArray a ->{State} List a
-foreign raw_into_list from "flick:rt" "ownedArrayIntoList"
-  arity 1
-  owned 0
-
-raw_as_slice : forall (s : Region) (affine a). OwnedArray a ->{State} (Slice s a, OwnedArray a)
-foreign raw_as_slice from "flick:rt" "ownedArrayAsSlice"
-  arity 1
-  retention call
-  owned 0
-
-raw_slice_length : Slice s a ->{State} Int
-foreign raw_slice_length from "flick:rt" "ownedArraySliceLength"
+raw_worker_len : WorkerSlice a ->{State} Int
+foreign raw_worker_len from "flick:rt" "ownedArraySliceLength"
   arity 1
   retention call
 
-raw_slice_offset : Slice s a ->{State} Int
-foreign raw_slice_offset from "flick:rt" "ownedArraySliceOffset"
+raw_worker_to_slice : forall (s : Region) a. WorkerSlice a ->{State} (Slice s a, WorkerSlice a)
+foreign raw_worker_to_slice from "flick:rt" "ownedArrayAsSlice"
   arity 1
   retention call
 
-raw_slice_backing_id : Slice s a ->{State} BackingId
-foreign raw_slice_backing_id from "flick:rt" "ownedArraySliceBackingId"
-  arity 1
-  retention call
+quiet_supervisor : (Failure e -> Unit)^{}
+let quiet_supervisor _ = ()
 
-raw_slice_len_owned : forall (s : Region) (affine a). Slice s a ->{State} (Int, Slice s a)
-foreign raw_slice_len_owned from "flick:rt" "ownedArrayLength"
-  arity 1
-  retention call
-  owned 0
-
-raw_slice_get : Slice s a -> Int ->{State} a
-foreign raw_slice_get from "flick:rt" "ownedArraySliceGet"
-  arity 2
-  retention call
-
-raw_slice_set : Slice s a -> Int -> a ->{State} Unit
-foreign raw_slice_set from "flick:rt" "ownedArraySliceSet"
-  arity 3
-  retention call
-
-raw_slice_swap_owned :
-  forall (s : Region) (affine a). Slice s a -> Int -> a ->{State} (a, Slice s a)
-foreign raw_slice_swap_owned from "flick:rt" "ownedArraySwap"
-  arity 3
-  retention call
-  owned 0
-  owned 2
-
-raw_slice_to_list : Slice s a ->{State} List a
-foreign raw_slice_to_list from "flick:rt" "ownedArraySliceToList"
-  arity 1
-  retention call
-
-/// Allocates `n` slots initialized to the `DeepImmutable` value `x` (`0` slots
-/// for negative `n`).
-make : DeepImmutable a => Int -> a ->{Alloc} OwnedArray a
-let make n x = raw_make (if n < 0 then 0 else n) x
-
-/// Allocates `n` slots initialized to `f 0, ..., f (n - 1)` for `DeepImmutable`
-/// elements (`0` slots for negative `n`).
-initialize : DeepImmutable a => Int -> (Int -> a)^c ->{Alloc} OwnedArray a
-let initialize n f = raw_from_list (List.initialize n f)
-
-/// Allocates an `OwnedArray` copying the `DeepImmutable` elements of `xs`.
-from_list : DeepImmutable a => List a ->{Alloc} OwnedArray a
-let from_list xs = raw_from_list xs
-
-/// Allocates an `OwnedArray` taking ownership of exclusive `Owned r` elements.
-/// Each slot owns a distinct `Owned r` instance, so disjoint index ranges
-/// cannot alias the same writable child.
-from_owned_list : Send (Owned r) => List (Owned r) ->{Alloc} OwnedArray (Owned r)
-let from_owned_list xs = raw_from_list xs
-
-reverse_affine : forall (affine a). List a -> List a -> List a
-let rec reverse_affine xs acc =
-  match xs with
-  | [] -> acc
-  | [x, ...rest] -> reverse_affine rest ([x] ++ acc)
-
-build_owned : Int -> Int -> (Int ->{Alloc} Owned r)^c -> List (Owned r) ->{Alloc} List (Owned r)
-let rec build_owned i n f acc =
-  if i >= n then
-    reverse_affine acc []
-  else
-    let item = f i
-    build_owned (i + 1) n f ([item] ++ acc)
-
-/// Allocates `n` slots each initialized with a fresh exclusive `Owned r`.
-initialize_owned : Send (Owned r) => Int -> (Int ->{Alloc} Owned r)^c ->{Alloc} OwnedArray (Owned r)
-let initialize_owned n f = raw_from_list (build_owned 0 (if n < 0 then 0 else n) f [])
-
-/// Returns the number of elements in this owned range and returns the handle.
-length : forall (affine a). OwnedArray a -> (Int, OwnedArray a)
-let length arr = raw_length arr
-
-/// Returns the half-open `[start, end)` extent within the underlying backing
-/// and returns the handle.
-range : forall (affine a). OwnedArray a -> ((Int, Int), OwnedArray a)
-let range arr = raw_range arr
-
-/// Returns the opaque backing allocation identity and returns the handle.
-backing_id : forall (affine a). OwnedArray a -> (BackingId, OwnedArray a)
-let backing_id arr = raw_backing_id arr
-
-/// Returns `true` iff both tokens refer to the same backing allocation.
-same_backing : BackingId -> BackingId -> Bool
-let same_backing a b = raw_same_backing a b
-
-/// Reads the element at relative `index` (`0 <= index < len`), preserving the
-/// owner on both success and bounds failure.
-get : DeepImmutable a => Int -> OwnedArray a ->{State} (Result BoundsError a, OwnedArray a)
-let get index arr =
+split_owned_chunks :
+  forall (affine a). Int -> OwnedArray a -> List (OwnedArray a) -> List (OwnedArray a)
+let rec split_owned_chunks size arr acc =
   let (len, arr) = raw_length arr
-  if index >= 0 && index < len then
-    let (v, arr) = raw_get arr index
-    (Ok v, arr)
+  if len <= size then
+    reverse_linear ([arr] ++ acc) []
   else
-    (Err (IndexOutOfBounds { index; length = len }), arr)
+    let (head_chunk, rest) = raw_split_at arr size
+    split_owned_chunks size rest ([head_chunk] ++ acc)
 
-/// Writes `value` at relative `index`, returning the original owner in `Err`
-/// on bounds failure without modifying any element.
-set :
-  DeepImmutable a =>
-  Int -> a -> OwnedArray a ->{State} Result (BoundsError, OwnedArray a) (OwnedArray a)
-let set index value arr =
-  let (len, arr) = raw_length arr
-  if index >= 0 && index < len then
-    Ok (raw_set arr index value)
-  else
-    Err (IndexOutOfBounds { index; length = len }, arr)
-
-/// Exchanges `value` into slot `index` and returns the previous element,
-/// preserving ownership of both `value` and `arr` on bounds failure.
-swap :
+split_batch :
   forall (affine a).
-  Int -> a -> OwnedArray a ->{State} Result (BoundsError, a, OwnedArray a) (a, OwnedArray a)
-let swap index value arr =
+  Int -> List (OwnedArray a) -> List (OwnedArray a) -> (List (OwnedArray a), List (OwnedArray a))
+let rec split_batch n remaining acc =
+  if n <= 0 then
+    (reverse_linear acc [], remaining)
+  else
+    match remaining with
+    | [] -> (reverse_linear acc [], [])
+    | [chunk, ...rest] -> split_batch (n - 1) rest ([chunk] ++ acc)
+
+join_chunk_fibers : List (Fiber.Fiber none b) -> List b ->{Async} List b
+let rec join_chunk_fibers fibers acc =
+  match fibers with
+  | [] -> List.reverse acc
+  | [fiber, ...rest] ->
+    let res = Fiber.join fiber
+    join_chunk_fibers rest ([res] ++ acc)
+
+/// Splits `arr` into deterministic disjoint half-open partitions of size
+/// `config.chunk_size`, lends each partition to `f (chunk_index, slice)`, joins
+/// all workers before returning the reassembled `OwnedArray` (reusing the same
+/// backing), and returns chunk results in chunk-index order.
+///
+/// Capturing outside mutable state is rejected statically by `^{}` (`FLICK-G001` /
+/// `FLICK-T108`); retaining or returning a borrowed `Slice s a` is rejected by
+/// rank-2 region quantification; runtime effects (`IO`, `Async`, `Console`) are
+/// rejected by `->{State}`.
+parallel_chunks :
+  forall (affine a) b.
+  (Send a, Send b) =>
+  ChunkConfig ->
+  OwnedArray a ->
+  (forall (s : Region). ((Int, Slice s a) ->{State} b)^{}) ->{State, Async}
+  (List b, OwnedArray a)
+let parallel_chunks config arr f =
   let (len, arr) = raw_length arr
-  if index >= 0 && index < len then
-    Ok (raw_swap arr index value)
+  if len == 0 then
+    ([], arr)
   else
-    Err (IndexOutOfBounds { index; length = len }, value, arr)
+    let size = normalize_chunk_size config.chunk_size
+    let workers = worker_count config.schedule
+    let (work_handle, owner_arr) = raw_lend_owner arr
+    let chunks = split_owned_chunks size work_handle []
+    let rec run_seq idx remaining acc =
+      match remaining with
+      | [] -> List.reverse acc
+      | [chunk, ...rest] ->
+        let (slice, back) = raw_as_slice chunk
+        let out = f (idx, slice)
+        ignore back
+        run_seq (idx + 1) rest ([out] ++ acc)
+    let results =
+      if workers <= 1 || len <= size then
+        run_seq 0 chunks []
+      else
+        scope sc {
+          let rec run_batches base_idx remaining acc =
+            match remaining with
+            | [] -> acc
+            | [first, ...tail] ->
+              let (more, rest_batches) = split_batch (workers - 1) tail []
+              let batch = [first] ++ more
+              let rec spawn_batch idx items fibers =
+                match items with
+                | [] -> (idx, reverse_linear fibers [])
+                | [chunk, ...rest] ->
+                  let child =
+                    Fiber.spawn_once
+                      sc
+                      quiet_supervisor
+                      (task {
+                        let (slice, back) = raw_as_slice chunk
+                        let out = f (idx, slice)
+                        ignore back
+                        out
+                      })
+                  spawn_batch (idx + 1) rest ([child] ++ fibers)
+              let (next_idx, fibers) = spawn_batch base_idx batch []
+              let batch_out = join_chunk_fibers fibers []
+              run_batches next_idx rest_batches (acc ++ batch_out)
+          run_batches 0 chunks []
+        }
+    (results, owner_arr)
 
-/// Consumes `arr` and splits its half-open range `[start, end)` at relative
-/// offset `mid` (`0 <= mid <= len`) into disjoint `[start, start + mid)` and
-/// `[start + mid, end)` sharing the same backing without copying elements.
-/// On an out-of-bounds `mid`, returns the original owner in `Err`.
-split_at :
-  forall (affine a).
-  Int -> OwnedArray a -> Result (BoundsError, OwnedArray a) (OwnedArray a, OwnedArray a)
-let split_at mid arr =
+split_worker_slices : Int -> WorkerSlice a -> List (WorkerSlice a) ->{State} List (WorkerSlice a)
+let rec split_worker_slices size ws acc =
+  let len = raw_worker_len ws
+  if len <= size then
+    List.reverse ([ws] ++ acc)
+  else
+    let (head_ws, rest_ws) = raw_worker_split ws size
+    split_worker_slices size rest_ws ([head_ws] ++ acc)
+
+run_tasks_seq :
+  List ((Eff {State, Async} {ChunkAbort} b)^{}) -> List b ->{State, Async; ChunkAbort} List b
+let rec run_tasks_seq tasks acc =
+  match tasks with
+  | [] -> List.reverse acc
+  | [t, ...rest] ->
+    let v = await t
+    run_tasks_seq rest ([v] ++ acc)
+
+classify_try_exit :
+  Exit {ChunkAbort} (List b) ->
+  Int ->
+  OwnedArray a ->
+  Result (ChunkFailure, OwnedArray a) (List b, OwnedArray a)
+let classify_try_exit ex live owner_arr =
+  match Exit.value ex with
+  | Some results -> Ok (results, owner_arr)
+  | None ->
+    if Exit.has_interrupts ex then
+      Err (Interrupted { partial_writes = true; live_writers_after_drain = live }, owner_arr)
+    else
+      match Exit.find_error_option ex with
+      | Some (ChunkAbort idx) ->
+        Err (
+          ChunkFailed {
+            failed_chunk = idx
+            partial_writes = true
+            live_writers_after_drain = live
+          },
+          owner_arr,
+        )
+      | None ->
+        Err (
+          ChunkFailed { failed_chunk = -1; partial_writes = true; live_writers_after_drain = live },
+          owner_arr,
+        )
+
+/// Structured parallel chunk runner with explicit cancellation, draining, and
+/// post-drain owner recovery. When any worker returns `Err _`, defects, or is
+/// interrupted while siblings are running or paused, all siblings are
+/// interrupted and drained (`live_writers_after_drain == 0`) before `owner_arr`
+/// is returned in `Err (failure, owner_arr)`.
+try_parallel_chunks :
+  (DeepImmutable a, Send b) =>
+  ChunkConfig ->
+  OwnedArray a ->
+  (forall (s : Region). ((Int, Slice s a) ->{State, Async} Result String b)^{}) ->{State, Async}
+  Result (ChunkFailure, OwnedArray a) (List b, OwnedArray a)
+let try_parallel_chunks config arr f =
   let (len, arr) = raw_length arr
-  if mid >= 0 && mid <= len then
-    Ok (raw_split_at arr mid)
+  if len == 0 then
+    Ok ([], arr)
   else
-    Err (SplitOutOfBounds { index = mid; length = len }, arr)
-
-/// Consumes `left` and `right` and reconstructs `[left.start, right.end)`
-/// when both belong to the same backing and `left.end == right.start`.
-/// Rejects unrelated, overlapping, reordered, or non-adjacent ranges while
-/// returning both original handles in `Err`.
-join :
-  forall (affine a).
-  OwnedArray a -> OwnedArray a -> Result (JoinError, OwnedArray a, OwnedArray a) (OwnedArray a)
-let join left right =
-  let (code, a, b) = raw_join left right
-  if code == 0 then
-    Ok a
-  else if code == 1 then
-    Err (UnrelatedBacking, a, b)
-  else if code == 2 then
-    Err (Reordered, a, b)
-  else if code == 3 then
-    Err (Overlapping, a, b)
-  else
-    Err (NonAdjacent, a, b)
-
-/// Consumes `arr` and returns its elements in `[start, end)` order.
-into_list : forall (affine a). OwnedArray a ->{State} List a
-let into_list arr = raw_into_list arr
-
-/// Lends `arr` mutably as a region-scoped `Slice s a` for the duration of a
-/// synchronous callback, returning `(result, arr)` once the loan ends.
-/// Rank-2 region quantification on `s` rejects retaining or returning the
-/// borrowed slice after the callback completes.
-borrow :
-  forall (affine a) (linear b) (c : CaptureRow).
-  OwnedArray a -> (forall (s : Region). Slice s a ->{State} b)^c ->{State} (b, OwnedArray a)
-let borrow arr f =
-  let (slice, back) = raw_as_slice arr
-  let res = f slice
-  (res, back)
-
-/// Number of elements in the borrowed slice.
-slice_length : Slice s a ->{State} Int
-let slice_length s = raw_slice_length s
-
-/// Starting offset of the borrowed slice inside its backing allocation.
-slice_offset : Slice s a ->{State} Int
-let slice_offset s = raw_slice_offset s
-
-/// Backing allocation identity of the borrowed slice.
-slice_backing_id : Slice s a ->{State} BackingId
-let slice_backing_id s = raw_slice_backing_id s
-
-/// Reads slot `index` relative to `s`, returning `IndexOutOfBounds` outside
-/// `0 .. slice_length s - 1`.
-slice_get : DeepImmutable a => Slice s a -> Int ->{State} Result BoundsError a
-let slice_get s index =
-  let len = raw_slice_length s
-  if index >= 0 && index < len then
-    Ok (raw_slice_get s index)
-  else
-    Err (IndexOutOfBounds { index; length = len })
-
-/// Writes slot `index` relative to `s`, returning `IndexOutOfBounds` outside
-/// `0 .. slice_length s - 1` without mutating any other slot.
-slice_set : DeepImmutable a => Slice s a -> Int -> a ->{State} Result BoundsError Unit
-let slice_set s index value =
-  let len = raw_slice_length s
-  if index >= 0 && index < len then
-    raw_slice_set s index value
-    Ok ()
-  else
-    Err (IndexOutOfBounds { index; length = len })
-
-/// Exchanges `value` into slot `index` of `s` (supporting `Owned` elements),
-/// preserving ownership of both `value` and `s` on bounds failure.
-slice_swap :
-  forall (s : Region) (affine a).
-  Slice s a -> Int -> a ->{State} (Result (BoundsError, a) a, Slice s a)
-let slice_swap s index value =
-  let (len, s) = raw_slice_len_owned s
-  if index >= 0 && index < len then
-    let (old, s) = raw_slice_swap_owned s index value
-    (Ok old, s)
-  else
-    (Err (IndexOutOfBounds { index; length = len }, value), s)
-
-/// Applies `f` in place to slot `index` of `s`.
-slice_update : DeepImmutable a => Slice s a -> Int -> (a -> a)^c ->{State} Result BoundsError Unit
-let slice_update s index f =
-  match slice_get s index with
-  | Ok v -> slice_set s index (f v)
-  | Err err -> Err err
-
-/// Returns an independent snapshot list of the slice's elements.
-slice_to_list : DeepImmutable a => Slice s a ->{State} List a
-let slice_to_list s = raw_slice_to_list s
+    let size = normalize_chunk_size config.chunk_size
+    let workers = worker_count config.schedule
+    let writers : WriterCounters = { live = 0; entered = 0; exited = 0 }
+    let (ws, owner_arr) = raw_worker_from_owned arr
+    let slices = split_worker_slices size ws []
+    build_tasks :
+      Int ->
+      List (WorkerSlice a) ->
+      List ((Eff {State, Async} {ChunkAbort} b)^{}) ->
+      List ((Eff {State, Async} {ChunkAbort} b)^{})
+    let rec build_tasks idx remaining acc =
+      match remaining with
+      | [] -> List.reverse acc
+      | [w, ...rest] ->
+        let t : (Eff {State, Async} {ChunkAbort} b)^{} = task {
+          scope child_sc {
+            let _ = Atomic.fetch_add_field (Record.label : Record.Label "live") 1 writers
+            let _ = Atomic.fetch_add_field (Record.label : Record.Label "entered") 1 writers
+            defer {
+              let _ = Atomic.fetch_sub_field (Record.label : Record.Label "live") 1 writers
+              let _ = Atomic.fetch_add_field (Record.label : Record.Label "exited") 1 writers
+              ()
+            }
+            let (slice, _) = raw_worker_to_slice w
+            match f (idx, slice) with
+            | Ok out -> out
+            | Err _ -> Fail.fail (ChunkAbort idx)
+          }
+        }
+        build_tasks (idx + 1) rest ([t] ++ acc)
+    let tasks = build_tasks 0 slices []
+    let ex =
+      Effect.exit
+        (task { if workers <= 1 then run_tasks_seq tasks [] else parallel_all workers tasks })
+    let live = Atomic.load_field (Record.label : Record.Label "live") writers
+    classify_try_exit ex live owner_arr
