@@ -235,6 +235,9 @@ lang_items! {
     ListGet = "list_get" in "std",
     // reads the checker proves are within the collection, and their lengths
     ListGetProven = "list_get_proven" in "std",
+    HashMapGetProven = "hash_map_get_proven" in "std",
+    HashMapHas = "hash_map_has" in "std",
+    EqHashCanonical = "eq_hash_canonical" in "std",
     BytesGetProven = "bytes_get_proven" in "std",
     BytesLength = "bytes_length" in "std",
     ChunkGetProven = "chunk_get_proven" in "std",

@@ -137,6 +137,9 @@ list_any Value List.Core.any in std
 list_count_by Value List.Search.count_by in std
 list_get Value List.Core.get in std
 list_get_proven Value List.Core.get_proven in std
+hash_map_get_proven Value HashMap.get_proven in std
+hash_map_has Value HashMap.has in std
+eq_hash_canonical Type EqHash.Canonical in std
 bytes_get_proven Value Bytes.get_proven in std
 bytes_length Value Bytes.length in std
 chunk_get_proven Value Chunk.Core.get_proven in std

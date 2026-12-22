@@ -1,0 +1,82 @@
+// A read of a key nothing proves the map has.
+module App.MapUnproven exposing (..)
+
+import EqHash
+import HashMap exposing (HashMap)
+
+type alias Entries = HashMap EqHash.Canonical String Int
+
+unchecked : String -> Entries -> Int
+let unchecked key entries = HashMap.get_proven key entries
+
+absent : String -> Entries -> Int
+let absent key entries = if HashMap.has key entries then 0 else HashMap.get_proven key entries
+
+another_key : String -> String -> Entries -> Int
+let another_key key other entries =
+  if HashMap.has key entries then HashMap.get_proven other entries else 0
+
+another_map : String -> Entries -> Entries -> Int
+let another_map key entries other =
+  if HashMap.has key entries then HashMap.get_proven key other else 0
+
+removed : String -> Entries -> Int
+let removed key entries =
+  if HashMap.has key entries then
+    let rest = HashMap.remove key entries
+    HashMap.get_proven key rest
+  else
+    0
+
+shadowed : String -> Entries -> Int
+let shadowed key entries =
+  if HashMap.has key entries then
+    let key = key ++ "!"
+    HashMap.get_proven key entries
+  else
+    0
+
+either : String -> Bool -> Entries -> Int
+let either key b entries =
+  if b || HashMap.has key entries then HashMap.get_proven key entries else 0
+
+// the function runs when the condition is long gone
+deferred : String -> Entries -> Unit -> Int
+let deferred key entries =
+  if HashMap.has key entries then fun () -> HashMap.get_proven key entries else fun () -> 0
+
+computed : String -> Entries -> Int
+let computed key entries =
+  if HashMap.has (key ++ "!") entries then HashMap.get_proven (key ++ "!") entries else 0
+
+// a witness made by hand
+custom : Int -> Int
+let custom key =
+  EqHash.with (fun a b -> a % 10 == b % 10) (% 10) (fun witness ->
+    let entries = HashMap.insert 1 7 (HashMap.with witness)
+    if HashMap.has key entries then HashMap.get_proven key entries else 0
+  )
+
+// any witness, so perhaps one made by hand
+any_witness : k -> HashMap w k Int -> Int
+let any_witness key entries = if HashMap.has key entries then HashMap.get_proven key entries else 0
+
+escaped : String -> Entries -> Int
+let escaped = HashMap.get_proven
+
+piped : String -> Entries -> Int
+let piped key entries = if HashMap.has key entries then entries |> HashMap.get_proven key else 0
+
+//~ FLICK-T142 @10:29-10:59 nothing here establishes `HashMap.has key entries`
+//~ FLICK-T142 @13:65-13:95 nothing here establishes `HashMap.has key entries`
+//~ FLICK-T142 @17:35-17:67 nothing here establishes `HashMap.has other entries`
+//~ FLICK-T142 @21:35-21:63 nothing here establishes `HashMap.has key other`
+//~ FLICK-T142 @27:5-27:32 nothing here establishes `HashMap.has key rest`
+//~ FLICK-T142 @35:5-35:35 nothing here establishes `HashMap.has key entries`
+//~ FLICK-T142 @41:40-41:70 nothing here establishes `HashMap.has key entries`
+//~ FLICK-T142 @46:45-46:75 nothing here establishes `HashMap.has key entries`
+//~ FLICK-T142 @50:44-50:83 nothing here establishes `HashMap.has (key ++ "!") entries`; bind the key with `let` and compare that name
+//~ FLICK-T142 @57:37-57:67 cannot prove this key is in the map: only a map of `EqHash.Canonical` keys is read by proof, and this one has another witness
+//~ FLICK-T142 @62:63-62:93 cannot prove this key is in the map: only a map of `EqHash.Canonical` keys is read by proof, and this one has another witness
+//~ FLICK-T142 @65:15-65:33 `HashMap.get_proven` reads only where it is applied to both arguments: it is no function to name alone, pass, pipe into or apply in part
+//~ FLICK-T142 @68:68-68:86 `HashMap.get_proven` reads only where it is applied to both arguments: it is no function to name alone, pass, pipe into or apply in part

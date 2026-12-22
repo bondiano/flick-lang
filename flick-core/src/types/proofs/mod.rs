@@ -249,8 +249,8 @@ impl Checker<'_> {
 
     /// `head args` where `head` is a constructor with an invariant: the
     /// check must hold for the first argument.
-    pub(super) fn note_construction(&mut self, head: &Node, args: &[&Node]) {
-        self.note_read(head, args);
+    pub(super) fn note_construction(&mut self, head: &Node, args: &[&Node], params: &[Type]) {
+        self.note_read(head, args, params);
         let at = head.range();
         let Some(Ref::Constructor(c)) = self.typing.names.get(&at) else {
             return;

@@ -6,7 +6,7 @@ import Formal.Refine.Numbers
 `get_proven i xs` is accepted where the facts of its path prove `i >= 0` and `i < length xs`.
 This file adds the one atom that needs, `a < b` of two subjects, to the knowledge of atoms and
 numbers, proves the result sound, and concludes that a read whose two bounds are proved finds
-an element.
+an element. A key of a map needs no more than an atom (`proven_member`).
 -/
 
 namespace Flick.Refine
@@ -132,6 +132,15 @@ theorem ordered_sound [DecidableEq α] [DecidableEq σ] (P : Orders α σ V) {va
         congr 1
         exact P.N.before_sound (P.interval_sound hfull hk.2 l) (P.interval_sound hfull hk.2 r) h
   add := (numbers_sound (w := w) P.toNumbers hfull hcmp).add
+
+/-- **A proven key is found.** A lookup is a function of the key and the map, so where the atom
+`has k m` gives `true`, the lookup of that key in that map gives a value. Nothing is said of
+another map, such as one with the key removed. -/
+theorem proven_member {κ μ β : Type} (find : κ → μ → Option β) (k : κ) (m : μ) {has : α}
+    (h : w.atom has = some (find k m).isSome) (p : w.atom has = some true) :
+    ∃ x, find k m = some x := by
+  rw [h] at p
+  exact Option.isSome_iff_exists.mp (by simpa using p)
 
 /-- **A proven read finds an element.** Where the atoms `i >= 0` and `i < length xs` both give
 `true`, `xs` has an element at `i`: the branch of `get_proven` without one never runs. -/

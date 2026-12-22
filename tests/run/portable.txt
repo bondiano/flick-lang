@@ -258,6 +258,7 @@ stdlib/http/inject
 stdlib/markdown
 stdlib/mutable_array
 stdlib/index_proven
+stdlib/map_proven
 stdlib/storage_choice
 stdlib/http/spa
 stdlib/http/error_cases
