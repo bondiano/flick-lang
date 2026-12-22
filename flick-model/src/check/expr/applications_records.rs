@@ -129,10 +129,17 @@ impl Checker<'_> {
             head = g;
         }
         args.reverse();
-        if let Term::Apply(Head::Const(Const::Storage(op)), given) = head
+        if let Term::Apply(Head::Const(c @ Const::Storage(op)), given) = head
             && given.is_empty()
         {
-            return self.storage_application(op, &args);
+            // code read from a field is applied to the arguments after its cell
+            return match args.split_at_checked(c.arity()) {
+                Some((operands, rest)) if !rest.is_empty() => self.call(|c| {
+                    let t = c.storage_application(op, operands)?;
+                    rest.iter().try_fold(t, |t, a| c.apply(&t, a))
+                }),
+                _ => self.storage_application(op, &args),
+            };
         }
         if let Term::Apply(Head::Con(c), given) = head
             && given.len() + args.len() == c.arity

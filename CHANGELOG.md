@@ -16,6 +16,10 @@ break programs.
   fits `(Unit -> Int)^{}` (`FLICK-G001`), code under `^{}` is `Send` and
   `Share` when what it captures is, and code typed `^{s}` or `^c` is never
   `Send`. No function is `DeepImmutable`. Interfaces move to version 57.
+- **`Owned` fields are `Send`.** An `Owned` record refuses a function or
+  `task` field without `^{}` and an opaque handle whose module publishes no
+  `Send`, such as `ScopedRef` (`FLICK-T117`). Write `(A -> B)^{}` for code
+  an owner keeps.
 - **Standard library.** `EqHash.with`, the `Schema` builders `unsafe_case`,
   `suspend`, `recursive`, `unsafe_literals` and `unsafe_refined`, and the
   `Route` builders `path`, `words` and `nested` take their functions under
