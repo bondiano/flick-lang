@@ -1,18 +1,25 @@
 //! What plugins gave in earlier runs, in the user's cache directory: a file
 //! per call, named by this binary and the hash of the call's key. A file of
-//! another binary is stale once this one saves. Any failure only means the
-//! plugin is called again.
+//! another binary is stale once this one saves. Any failure, or a file whose
+//! checksum does not match, only means the plugin is called again.
 
-use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Once, OnceLock};
 
 use flick_core::project::store;
 use sha2::{Digest, Sha256};
 
+use crate::cache::verified;
 use crate::{fetch, saved, toolchain};
 
 const PREFIX: &str = "plugin-";
+
+/// The kind of a saved result, which a checksum binds to its file name.
+const RECORD: &str = "plugin-result-v1";
+
+/// The size past which a file is no result of a plugin.
+const LIMIT: usize = 256 << 20;
 
 /// The directory and the start of this binary's file names.
 fn location() -> Option<&'static (PathBuf, String)> {
@@ -38,30 +45,36 @@ pub fn save(key: &[u8], value: &[u8]) {
         return;
     };
     EVICTED.call_once(|| saved::evict_others(dir, PREFIX, binary));
-    let _ = saved::write(&file(dir, binary, key), value);
+    let _ = write(dir, binary, key, value);
 }
 
-fn file(dir: &Path, binary: &str, key: &[u8]) -> PathBuf {
-    dir.join(format!("{binary}{}.bin", fetch::hex(&Sha256::digest(key))))
+fn name(binary: &str, key: &[u8]) -> String {
+    format!("{binary}{}.bin", fetch::hex(&Sha256::digest(key)))
+}
+
+fn write(dir: &Path, binary: &str, key: &[u8], value: &[u8]) -> io::Result<()> {
+    let name = name(binary, key);
+    verified::write(&dir.join(&name), RECORD, &name, value.to_vec())
 }
 
 fn read(dir: &Path, binary: &str, key: &[u8]) -> Option<Vec<u8>> {
-    fs::read(file(dir, binary, key)).ok()
+    let name = name(binary, key);
+    verified::read(&dir.join(&name), RECORD, &name, LIMIT)
 }
 
 #[cfg(test)]
 mod tests {
     use std::{env, fs, process};
 
-    use super::{PREFIX, file, read};
+    use super::{PREFIX, read, write};
     use crate::saved;
 
     #[test]
     fn a_saved_result_reads_back_until_another_binary_saves() {
         let dir = env::temp_dir().join(format!("flick-plugin-cache-{}", process::id()));
         let _ = fs::remove_dir_all(&dir);
-        saved::write(&file(&dir, "plugin-old-", b"key"), b"old").expect("written");
-        saved::write(&file(&dir, "plugin-new-", b"key"), b"value").expect("written");
+        write(&dir, "plugin-old-", b"key", b"old").expect("written");
+        write(&dir, "plugin-new-", b"key", b"value").expect("written");
         assert_eq!(
             read(&dir, "plugin-new-", b"key").as_deref(),
             Some(b"value".as_slice())
