@@ -377,6 +377,7 @@ stdlib/http/websocket_errors
 stdlib/lists
 stdlib/markdown
 stdlib/mutable_array
+stdlib/storage_choice
 stdlib/maps_validation
 stdlib/observability/config
 stdlib/observability/otlp
