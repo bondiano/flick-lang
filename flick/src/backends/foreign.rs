@@ -96,14 +96,16 @@ pub(crate) fn stages_by_class_cached(project: &Project) -> bool {
     options::project_stages_by_class_cached(project)
 }
 
-/// Whether `project`'s selected target backend declares a root handler for `service`
-/// in `environment`; `None` when no backend descriptor is available offline.
+/// Whether the target backend selected by `environment` (or `project`)
+/// declares a root handler for `service` in `environment`; `None` when no
+/// backend descriptor is available offline.
 pub(crate) fn handles_service(
     project: &Project,
     environment: &BackendEnvironment,
     service: &str,
 ) -> Option<bool> {
-    let descriptor = options::descriptor_for_project(project)?;
+    let descriptor = options::descriptor_for_target(project, Some(&environment.backend))
+        .or_else(|| options::descriptor_for_project(project))?;
     Some(descriptor.handled_services.iter().any(|entry| {
         entry.environment.backend == environment.backend
             && entry.environment.platform == environment.platform

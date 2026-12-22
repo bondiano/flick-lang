@@ -9,63 +9,111 @@ use crate::diagnostics::{Diagnostic, codes};
 use crate::effects::{self, bindings};
 use crate::ir::{Expr, ExprKind, Foreign, ForeignMode, Handler, Item, Stmt};
 use crate::project::config::BackendEnvironment;
-use crate::project::environment::ResolvedEnvironment;
+use crate::project::environment::{BackendTags, ResolvedEnvironment};
 use crate::source::Span;
 
-/// Services that need an explicit environment root handler.
-const GATED: &[&str] = &["Database", "Db", "Server"];
+/// Built-in services that need an explicit environment root handler.
+const DEFAULT_GATED: &[&str] = &["Database", "Db", "Server"];
 
-/// Bit flag for a gated service (`Database`, `Db`, `Server`), or `0`.
-pub(super) fn gated_bit(effect: &str) -> u8 {
-    match gated_service(effect) {
-        Some("Database") => 1 << 0,
-        Some("Db") => 1 << 1,
-        Some("Server") => 1 << 2,
-        _ => 0,
+/// Dynamic table of gated services (up to 64 distinct short service names)
+/// combining [`DEFAULT_GATED`] with every service declared across known
+/// backend descriptors (`BackendTags.handled_services`).
+#[derive(Debug, Clone)]
+pub(super) struct GatedTable {
+    services: Vec<String>,
+    backend_handled: Vec<(String, String, Vec<String>)>,
+}
+
+impl GatedTable {
+    pub(super) fn from_backends(backends: &[BackendTags]) -> Self {
+        let mut services: Vec<String> = DEFAULT_GATED.iter().map(|&s| s.to_owned()).collect();
+        let mut backend_handled = Vec::new();
+        for backend in backends {
+            for (b, p, handled) in &backend.handled_services {
+                backend_handled.push((b.clone(), p.clone(), handled.clone()));
+                for name in handled {
+                    if services.len() < 64 && !services.iter().any(|existing| existing == name) {
+                        services.push(name.clone());
+                    }
+                }
+            }
+        }
+        Self {
+            services,
+            backend_handled,
+        }
+    }
+
+    pub(super) fn service_name<'a>(&self, effect: &'a str) -> Option<&'a str> {
+        let name = effect.rsplit('.').next()?;
+        self.services
+            .iter()
+            .any(|gated| gated == name)
+            .then_some(name)
+    }
+
+    pub(super) fn bit(&self, effect: &str) -> u64 {
+        let Some(name) = effect.rsplit('.').next() else {
+            return 0;
+        };
+        self.services
+            .iter()
+            .position(|gated| gated == name)
+            .map_or(0, |idx| 1_u64 << idx)
+    }
+
+    pub(super) fn handler_mask(&self, handler: &Handler) -> u64 {
+        handler
+            .effects
+            .iter()
+            .fold(0, |mask, handled| mask | self.bit(&handled.effect))
+    }
+
+    fn backend_declares_handled(&self, env: &ResolvedEnvironment, name: &str) -> Option<bool> {
+        let mut saw_env = false;
+        for (b, p, services) in &self.backend_handled {
+            if b == &env.backend && p == &env.platform {
+                saw_env = true;
+                if services.iter().any(|s| s == name) {
+                    return Some(true);
+                }
+            }
+        }
+        saw_env.then_some(false)
+    }
+
+    pub(super) fn env_handled_mask(
+        &self,
+        env: &ResolvedEnvironment,
+        handles_service: Option<HandlesService<'_>>,
+    ) -> u64 {
+        self.services.iter().fold(0, |mask, name| {
+            let host_handled = env.host_package.is_some()
+                && (env.tags.contains("node") || env.tags.contains("native"));
+            let handled = match handles_service
+                .and_then(|f| f(name))
+                .or_else(|| self.backend_declares_handled(env, name))
+            {
+                Some(true) => true,
+                Some(false) => host_handled,
+                None => handles(&env.pair(), name) || host_handled,
+            };
+            if handled { mask | self.bit(name) } else { mask }
+        })
     }
 }
 
-/// Bitmask of gated services handled by `handler`.
-pub(super) fn handler_mask(handler: &Handler) -> u8 {
-    handler
-        .effects
-        .iter()
-        .fold(0, |mask, handled| mask | gated_bit(&handled.effect))
-}
-
-/// Bitmask of gated services natively handled by `env` (or declared by the
-/// selected backend's descriptor via `handles_service`).
-pub(super) fn env_handled_mask(
-    env: &ResolvedEnvironment,
-    handles_service: Option<HandlesService<'_>>,
-) -> u8 {
-    GATED.iter().fold(0, |mask, name| {
-        let handled = match handles_service.and_then(|f| f(name)) {
-            Some(true) => true,
-            Some(false) => {
-                env.host_package.is_some()
-                    && (env.tags.contains("node") || env.tags.contains("native"))
-            }
-            None => handles_resolved(env, name),
-        };
-        if handled {
-            mask | gated_bit(name)
-        } else {
-            mask
-        }
-    })
-}
-
-/// Whether `effect` (`Module.Service`) is gated and, if so, its short name.
+/// Whether `effect` (`Module.Service`) is one of the default gated services
+/// and, if so, its short name.
 pub fn gated_service(effect: &str) -> Option<&str> {
     let name = effect.rsplit('.').next()?;
-    GATED.iter().copied().find(|&gated| gated == name)
+    DEFAULT_GATED.iter().copied().find(|&gated| gated == name)
 }
 
 /// Short names of gated services that have a root handler on `environment`.
 pub fn handled_services(environment: &BackendEnvironment) -> &'static [&'static str] {
     match (environment.backend.as_str(), environment.platform.as_str()) {
-        ("js", "node") | ("go", "native") => GATED,
+        ("js", "node") | ("go", "native") => DEFAULT_GATED,
         _ => &[],
     }
 }
@@ -73,10 +121,6 @@ pub fn handled_services(environment: &BackendEnvironment) -> &'static [&'static 
 /// Whether `environment` has a root handler for the gated service `name`.
 pub fn handles(environment: &BackendEnvironment, name: &str) -> bool {
     handled_services(environment).contains(&name)
-}
-
-fn handles_resolved(env: &ResolvedEnvironment, name: &str) -> bool {
-    handles(&env.pair(), name) || env.tags.contains("node") || env.tags.contains("native")
 }
 
 /// Std root-handler symbols corresponding to the handled service names.
@@ -127,29 +171,31 @@ pub(super) fn scan_item_gated_services(
     item: &Item,
     env: &ResolvedEnvironment,
     handles_service: Option<HandlesService<'_>>,
-    covered: u8,
+    gated: &GatedTable,
+    covered: u64,
     reported: &mut HashSet<(String, Span)>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let initial = covered | env_handled_mask(env, handles_service);
+    let initial = covered | gated.env_handled_mask(env, handles_service);
     item.each_body(&mut |expr| {
-        scan_expr_gated_services(expr, env, initial, reported, diagnostics);
+        scan_expr_gated_services(expr, env, gated, initial, reported, diagnostics);
     });
 }
 
 fn scan_expr_gated_services(
     expr: &Expr,
     env: &ResolvedEnvironment,
-    covered: u8,
+    gated: &GatedTable,
+    covered: u64,
     reported: &mut HashSet<(String, Span)>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     match &expr.kind {
         ExprKind::Perform { effect, .. } => {
-            let bit = gated_bit(effect);
+            let bit = gated.bit(effect);
             if bit != 0
                 && (covered & bit) == 0
-                && let Some(name) = gated_service(effect)
+                && let Some(name) = gated.service_name(effect)
             {
                 let key = (name.to_owned(), expr.span);
                 if reported.insert(key) {
@@ -164,25 +210,32 @@ fn scan_expr_gated_services(
                 }
             }
             expr.each_child(&mut |child| {
-                scan_expr_gated_services(child, env, covered, reported, diagnostics);
+                scan_expr_gated_services(child, env, gated, covered, reported, diagnostics);
             });
         }
         ExprKind::Handle(handler) => {
-            let nested = covered | handler_mask(handler);
+            let nested = covered | gated.handler_mask(handler);
             for handled in &handler.effects {
                 for arm in &handled.operations {
-                    scan_expr_gated_services(&arm.function, env, covered, reported, diagnostics);
+                    scan_expr_gated_services(
+                        &arm.function,
+                        env,
+                        gated,
+                        covered,
+                        reported,
+                        diagnostics,
+                    );
                 }
             }
-            scan_expr_gated_services(&handler.body, env, nested, reported, diagnostics);
+            scan_expr_gated_services(&handler.body, env, gated, nested, reported, diagnostics);
             if let Some(ret) = &handler.ret {
-                scan_expr_gated_services(ret, env, covered, reported, diagnostics);
+                scan_expr_gated_services(ret, env, gated, covered, reported, diagnostics);
             }
             for arm in &handler.errors {
                 if let Some(guard) = &arm.guard {
-                    scan_expr_gated_services(guard, env, covered, reported, diagnostics);
+                    scan_expr_gated_services(guard, env, gated, covered, reported, diagnostics);
                 }
-                scan_expr_gated_services(&arm.body, env, covered, reported, diagnostics);
+                scan_expr_gated_services(&arm.body, env, gated, covered, reported, diagnostics);
             }
         }
         ExprKind::Block(stmts, result) => {
@@ -198,13 +251,13 @@ fn scan_expr_gated_services(
                     | Stmt::Expr(v)
                     | Stmt::Fun { value: v, .. } => v,
                 };
-                scan_expr_gated_services(child, env, covered, reported, diagnostics);
+                scan_expr_gated_services(child, env, gated, covered, reported, diagnostics);
             }
-            scan_expr_gated_services(result, env, covered, reported, diagnostics);
+            scan_expr_gated_services(result, env, gated, covered, reported, diagnostics);
         }
         _ => {
             expr.each_child(&mut |child| {
-                scan_expr_gated_services(child, env, covered, reported, diagnostics);
+                scan_expr_gated_services(child, env, gated, covered, reported, diagnostics);
             });
         }
     }

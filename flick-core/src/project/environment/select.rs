@@ -49,19 +49,24 @@ pub(super) fn resolve_selected(
     }
 
     let target_overridden = target_override.is_some_and(|o| o.target_overridden);
-    let explicit_env = project
-        .and_then(|p| {
-            let env = p.config.build.environment.as_ref()?;
-            Some((env, p.config.build.environment_span))
-        })
-        .filter(|(env, _)| {
-            !target_overridden
-                || selected_backend.matches_name(&env.backend)
-                || selected_backend
-                    .environments
-                    .iter()
-                    .any(|(b, _)| b == &env.backend)
-        });
+    let override_env = target_override.and_then(|o| o.environment.as_ref());
+    let explicit_env = if let Some(env) = override_env {
+        Some((env, None))
+    } else {
+        project
+            .and_then(|p| {
+                let env = p.config.build.environment.as_ref()?;
+                Some((env, p.config.build.environment_span))
+            })
+            .filter(|(env, _)| {
+                !target_overridden
+                    || selected_backend.matches_name(&env.backend)
+                    || selected_backend
+                        .environments
+                        .iter()
+                        .any(|(b, _)| b == &env.backend)
+            })
+    };
 
     if let Some((env, env_span)) = explicit_env {
         return resolve_explicit_environment(
@@ -92,7 +97,7 @@ pub(super) fn resolve_selected(
         platform,
         host_package: None,
         tags,
-        explicit_environment: false,
+        explicit_environment: target_overridden,
         ui,
     })
 }
@@ -276,6 +281,17 @@ fn select_backend(
         emit_unknown_backend(name, None, backends, diagnostics);
         return None;
     }
+    if let Some(env) = target_override.and_then(|o| o.environment.as_ref()) {
+        if let Some(found) = backends
+            .iter()
+            .find(|b| b.short == env.backend || b.id == env.backend)
+            .cloned()
+        {
+            return Some(found);
+        }
+        emit_unknown_backend(&env.backend, None, backends, diagnostics);
+        return None;
+    }
     #[cfg(feature = "native-project")]
     if let Some(pkg) = project.and_then(|p| p.config.build.backend.as_ref()) {
         let short = pkg.id.rsplit('/').next().unwrap_or(&pkg.id);
@@ -293,6 +309,7 @@ fn select_backend(
             tags: vec![short.to_owned()],
             axes: Vec::new(),
             environments: Vec::new(),
+            handled_services: Vec::new(),
             foreign_adapters: Vec::new(),
             type_form_attributes: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]

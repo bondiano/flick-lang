@@ -167,7 +167,7 @@ fn compute_tainted(
         (items.iter())
             .map(|item| {
                 let mut refs = Vec::new();
-                collect_item_references(item, is_user_module, None, 0, &mut refs);
+                collect_item_references(item, is_user_module, None, 0, None, &mut refs);
                 (refs, false)
             })
             .collect::<Vec<_>>()
@@ -256,7 +256,7 @@ fn strip_tainted_dead_locals(
             for (stmt, is_active) in stmts.iter().zip(active) {
                 if !is_active && let Some((_, _, value)) = deferred_local(stmt) {
                     let mut refs = Vec::new();
-                    collect_expr_references(value, &|s| Some(s), 0, &mut refs);
+                    collect_expr_references(value, &|s| Some(s), 0, None, &mut refs);
                     let tainted = refs.into_iter().any(|r| match r {
                         Reference::Value { key, .. } => {
                             unavailable.contains(&key.0) || tainted_keys.contains(&key)

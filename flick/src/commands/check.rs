@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 
 use flick_core::diagnostics::{Diagnostic, Edit, Severity, apply_fixes, codes};
 use flick_core::implicit_packages::STD;
-use flick_core::project::{self, ModuleCache, Project};
+use flick_core::project::config::BackendEnvironment;
+use flick_core::project::{self, ModuleCache, Project, TargetOverride};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
 
 use crate::args::CheckArguments;
+use crate::backends::options as backend_options;
 use crate::command::{Command, Outcome};
 use crate::fln_files;
 use crate::sources::{self, FsHost};
@@ -148,9 +150,23 @@ impl CheckCommand {
                 );
             }
         };
-        // Projects select class-derived stages on RT. Persist that set of
-        // builtin interfaces, rather than checking std anew in every process.
-        let rt = project::stages_by_class(host, project.as_ref(), None);
+        let (target_override, rt) = match resolve_check_target(
+            host,
+            project.as_ref(),
+            self.options.target.as_deref(),
+            self.options.environment.as_deref(),
+        ) {
+            Ok(resolved) => resolved,
+            Err(diagnostic) => {
+                return (
+                    Outcome {
+                        sources,
+                        diagnostics: vec![diagnostic],
+                    },
+                    roots,
+                );
+            }
+        };
         timings::stage("Preparing compiler");
         if let Err(diagnostic) = builtins::prepare_in(rt) {
             return (
@@ -170,9 +186,25 @@ impl CheckCommand {
         let diagnostics = package_cache::with_modules(kept, |kept| {
             package_cache::with_saved(|saved| {
                 if self.prove {
-                    project::prove_with(host, &mut sources, project.as_ref(), &roots, saved, kept)
+                    project::prove_for(
+                        host,
+                        &mut sources,
+                        project.as_ref(),
+                        &roots,
+                        saved,
+                        target_override.as_ref(),
+                        kept,
+                    )
                 } else {
-                    project::check_with(host, &mut sources, project.as_ref(), &roots, saved, kept)
+                    project::check_for(
+                        host,
+                        &mut sources,
+                        project.as_ref(),
+                        &roots,
+                        saved,
+                        target_override.as_ref(),
+                        kept,
+                    )
                 }
             })
         });
@@ -184,6 +216,67 @@ impl CheckCommand {
             roots,
         )
     }
+}
+
+/// Parses `<backend>/<platform>` from `--environment`.
+fn parse_environment_flag(raw: &str) -> Result<BackendEnvironment, Diagnostic> {
+    let trimmed = raw.trim();
+    let Some((backend, platform)) = trimmed.split_once('/') else {
+        return Err(Diagnostic::new(
+            codes::P065,
+            Severity::Error,
+            format!(
+                "invalid `--environment` value `{raw}`: expected `<backend>/<platform>` (for example `js/browser`, `js/node`, `go/native`, or `vm/native`)"
+            ),
+        ));
+    };
+    if backend.is_empty() || platform.is_empty() || platform.contains('/') {
+        return Err(Diagnostic::new(
+            codes::P065,
+            Severity::Error,
+            format!(
+                "invalid `--environment` value `{raw}`: expected `<backend>/<platform>` (for example `js/browser`, `js/node`, `go/native`, or `vm/native`)"
+            ),
+        ));
+    }
+    Ok(BackendEnvironment {
+        backend: backend.to_owned(),
+        platform: platform.to_owned(),
+    })
+}
+
+/// Resolves `--target` / `--environment` overrides and whether the selected
+/// target uses class-derived built-in stages.
+fn resolve_check_target(
+    host: &FsHost,
+    project: Option<&Project>,
+    target_flag: Option<&str>,
+    environment_flag: Option<&str>,
+) -> Result<(Option<TargetOverride>, bool), Diagnostic> {
+    let parsed_env = environment_flag.map(parse_environment_flag).transpose()?;
+    if target_flag.is_none() && parsed_env.is_none() {
+        let rt = project::stages_by_class(host, project, None);
+        return Ok((None, rt));
+    }
+    let effective_target = target_flag.or_else(|| parsed_env.as_ref().map(|e| e.backend.as_str()));
+    let descriptor =
+        project.and_then(|p| backend_options::descriptor_for_target(p, effective_target));
+    let rt = match (&descriptor, project) {
+        (Some(desc), Some(proj)) => backend_options::project_stages_by_class(desc, proj),
+        (Some(desc), None) => desc.stages_by_class_option.is_some(),
+        (None, _) => match effective_target {
+            Some("js" | "flick/js") | None => project::stages_by_class(host, project, None),
+            Some(_) => false,
+        },
+    };
+    let override_val = TargetOverride {
+        target: target_flag.map(str::to_owned),
+        environment: parsed_env,
+        target_overridden: target_flag.is_some(),
+        backend: descriptor.as_ref().map(backend_options::descriptor_tags),
+        ..TargetOverride::default()
+    };
+    Ok((Some(override_val), rt))
 }
 
 /// Writes the safe fixes of `outcome` into those of its files that are

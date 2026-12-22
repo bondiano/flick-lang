@@ -119,6 +119,7 @@ pub(crate) fn target_override(
     TargetOverride {
         target: Some(choice.short().to_owned()),
         target_overridden,
+        environment: None,
         backend: if matches!(backend, Selected::Vm) {
             None
         } else {

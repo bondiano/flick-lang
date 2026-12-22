@@ -52,13 +52,13 @@ pub use load::{
 };
 pub use load::{
     CachedModule, Compilation, Compiled, FormatPlugins, Fresh, MainKind, ModuleCache, PackageCache,
-    check, check_with, compile, compile_for, compile_with, host_services, main_kind,
+    check, check_for, check_with, compile, compile_for, compile_with, host_services, main_kind,
     stages_by_class,
 };
 #[cfg(feature = "native-project")]
 pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
 #[cfg(feature = "contracts")]
-pub use load::{prove, prove_with};
+pub use load::{prove, prove_for, prove_with};
 #[cfg(feature = "native-project")]
 pub use package_manifests::package_manifests;
 #[cfg(feature = "native-project")]

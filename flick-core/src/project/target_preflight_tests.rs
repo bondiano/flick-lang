@@ -97,6 +97,7 @@ fn diagnostics(text: &str, pair: &str, app: bool) -> Vec<Diagnostic> {
             for_tests: false,
             test_paths: &[],
             handles: None,
+            backends: &[],
         },
         &sources,
         &env,

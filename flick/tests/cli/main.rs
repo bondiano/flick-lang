@@ -90,6 +90,7 @@ pub mod std_bindings;
 pub mod std_providers;
 pub mod std_resolver;
 pub mod std_trust;
+pub mod target_profiles;
 pub mod test_blocks;
 pub mod test_command;
 pub mod test_companions;

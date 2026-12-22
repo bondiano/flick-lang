@@ -300,6 +300,7 @@ pub(super) fn target_override(
     TargetOverride {
         target: Some("vm".to_owned()),
         target_overridden,
+        environment: None,
         backend: None,
         options: BTreeMap::new(),
         rt: Some(false),
