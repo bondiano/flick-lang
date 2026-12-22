@@ -103,16 +103,19 @@ impl Checker<'_> {
     /// Each hold as solving reads it, until a qualifier is bound.
     fn summaries(&mut self) -> Vec<Summary> {
         (0..self.cx.regions.holds.len())
-            .map(|i| {
-                let hold = &self.cx.regions.holds[i];
-                if hold.givens.is_empty() {
-                    self.summary(hold)
-                } else {
-                    let hold = hold.clone();
-                    self.under(&hold.givens, |this| this.summary(&hold))
-                }
-            })
+            .map(|i| self.summary_at(i))
             .collect()
+    }
+
+    /// The summary of the hold at `i`, under what its place assumes.
+    fn summary_at(&mut self, i: usize) -> Summary {
+        let hold = &self.cx.regions.holds[i];
+        if hold.givens.is_empty() {
+            self.summary(hold)
+        } else {
+            let hold = hold.clone();
+            self.under(&hold.givens, |this| this.summary(&hold))
+        }
     }
 
     pub(super) fn summary(&self, hold: &DeferredHold) -> Summary {
@@ -161,7 +164,16 @@ impl Checker<'_> {
             bound.tails.iter().any(|t| matches!(t, Type::Meta(_)))
                 || self.lone_open_region(&bound).is_some()
         };
-        if !self.cx.regions.holds.iter().any(open_bound) {
+        let open: Vec<usize> = (self.cx.regions.holds.iter().enumerate())
+            .filter_map(|(i, hold)| open_bound(hold).then_some(i))
+            .collect();
+        // the other holds only choose which qualifier grows, once one does:
+        // most calls find none that has to
+        let grows = open.into_iter().any(|i| {
+            let Summary { bound, hidden, .. } = self.summary_at(i);
+            (hidden.entries.iter()).any(|(label, _)| bound.get(label).is_none())
+        });
+        if !grows {
             return false;
         }
         let mut changed = false;
