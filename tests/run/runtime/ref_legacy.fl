@@ -1,0 +1,63 @@
+// What a program may observe of `Ref`: a cell is its own identity,
+// `compare_and_set` asks the `Eq` instance of the contents, and `modify`
+// gives the callback's result while the next read sees what it stored.
+module App.Main exposing (main)
+
+import Host
+import Platform
+import Ref
+
+/// Equal by `key` alone, so `note` tells which of two equal labels a cell holds.
+type Label = Label { key : Int; note : String }
+
+instance Eq Label =
+  let eq (Label a) (Label b) = a.key == b.key
+
+note_of : Label -> String
+let note_of (Label label) = label.note
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+identity_of_cells : Unit ->{State, Host.Console} Unit
+let identity_of_cells () =
+  let a = Ref.make 1
+  let b = Ref.make 1
+  let alias = a
+  say ("equal contents: " ++ show (Ref.get a == Ref.get b))
+  say ("separate cells are the same: " ++ show (Ref.same a b))
+  Ref.set alias 2
+  say ("an alias is the same: " ++ show (Ref.same a alias, Ref.get a, Ref.get b))
+
+/// The instance arrives as an argument here, not at a known type.
+replace : Eq a => Ref a -> a -> a ->{State} Bool
+let replace cell expected next = Ref.compare_and_set cell expected next
+
+equality_of_contents : Unit ->{State, Host.Console} Unit
+let equality_of_contents () =
+  let cell = Ref.make (Label { key = 1; note = "stored" })
+  let probe = Label { key = 1; note = "probe" }
+  let missed = Ref.compare_and_set cell (Label { key = 2; note = "stored" }) probe
+  say ("another key: " ++ show (missed, note_of (Ref.get cell)))
+  let swapped = Ref.compare_and_set cell probe (Label { key = 1; note = "next" })
+  say ("an equal, distinct value: " ++ show (swapped, note_of (Ref.get cell)))
+  let generic = replace cell probe (Label { key = 3; note = "last" })
+  say ("through a generic caller: " ++ show (generic, note_of (Ref.get cell)))
+  // the comparison has no memory of writes in between
+  let count = Ref.make 1
+  let seen = Ref.get count
+  Ref.set count 2
+  Ref.set count 1
+  say ("after 1, 2, 1: " ++ show (Ref.compare_and_set count seen 3, Ref.get count))
+
+result_and_contents : Unit ->{State, Host.Console} Unit
+let result_and_contents () =
+  let cell = Ref.make "old"
+  let result = Ref.modify cell (_, "next")
+  say ("modify: " ++ show (result, Ref.get cell))
+
+main : Unit ->{State, Host.Console} Unit
+let main () =
+  identity_of_cells ()
+  equality_of_contents ()
+  result_and_contents ()
