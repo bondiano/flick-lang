@@ -34,6 +34,8 @@ use flick_vm_core::{
 };
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use flick_vm_core::{LayerData, ObjectToken};
+#[cfg(not(target_arch = "wasm32"))]
+use flick_vm_stdlib::HostWakeHub;
 use flick_vm_stdlib::cli::{self as std_cli, CliRunState, CliStep};
 use flick_vm_stdlib::ffi_abi::LinkedFfi;
 #[cfg(not(target_arch = "wasm32"))]
@@ -56,8 +58,6 @@ use flick_vm_stdlib::session_types::{
     SessionSyntheticCodes,
 };
 use flick_vm_stdlib::test_helpers::{self, DiscoveredTest, TestRunOptions, TestRunOutcome};
-#[cfg(not(target_arch = "wasm32"))]
-use flick_vm_stdlib::HostWakeHub;
 use flick_vm_stdlib::{
     self as stdlib, ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostCallbacks, HostContext,
     HostMode, HostServices, HostWaitAction, ListCbState, ListCbStep, ListSortState, ListSortStep,
