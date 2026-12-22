@@ -33,6 +33,8 @@ mod foreign;
 mod formatting;
 #[path = "proofs.rs"]
 mod proofs;
+#[path = "quick_fixes.rs"]
+mod quick_fixes;
 
 pub(super) type Reply = Result<Value, (i64, String)>;
 
@@ -199,25 +201,7 @@ impl Server {
         let Some(file) = snapshot.file(&path) else {
             return Ok(json!([]));
         };
-        let mut actions = Vec::new();
-        for d in &snapshot.analysis.diagnostics {
-            let Some(span) = d.span.filter(|s| s.file == file) else {
-                continue;
-            };
-            if span.end < start || end < span.start {
-                continue;
-            }
-            for fix in d.fixes.iter().filter(|f| !f.edits.is_empty()) {
-                actions.push(json!({
-                    "title": fix.message,
-                    "kind": "quickfix",
-                    "diagnostics": [lsp_diagnostic(&snapshot.sources, d)],
-                    // only a fix that keeps the program's meaning is applied unasked
-                    "isPreferred": fix.safe,
-                    "edit": { "changes": changes(&snapshot.sources, &fix.edits) },
-                }));
-            }
-        }
+        let mut actions = quick_fixes::in_range(snapshot, file, start, end);
         let mut overlays = None;
         let mut check = |candidate: &str| {
             let docs = overlays.get_or_insert_with(|| self.docs.clone());
