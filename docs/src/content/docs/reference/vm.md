@@ -160,7 +160,7 @@ main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line "ready"
 ```
 
-### Native windows and graphics
+### Native windows
 
 The native VM supports GPU buffers, textures, WGSL shaders, bind groups, render pipelines, pure Flick render-pass command recording, and native windows via [`Vm.Graphics`](../../api/vm.graphics/), [`Vm.Window`](../../api/vm.window/), and [`Vm.Input`](../../api/vm.input/) (`wgpu` 27 and `winit` 0.30). See [VM graphics and windows](../vm-graphics/) for the full guide, runtime/capability matrix, resource lifetime rules, and offscreen/Quickbin workflows.
 
