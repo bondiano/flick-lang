@@ -187,7 +187,9 @@ impl Checker<'_> {
                 if let Type::Erased(inner) = self.whnf(&param) {
                     self.check_erased_pipe(&arg, lhs, &inner, call);
                 } else if !early {
+                    let since = self.diagnostics.len();
                     self.meeting_parameter(rhs, 0, &param, |c| c.expect(&arg, &param, c.span(lhs)));
+                    self.explain_pipe(since, lhs, rhs, &param);
                 }
                 if let Some(e) = effects {
                     let (start, _) = lhs.range();

@@ -108,3 +108,18 @@ let view state =
     }
     assert_eq!(fixed, expected);
 }
+
+#[test]
+fn inserting_a_record_separator_clears_the_parse_error_without_cascades() {
+    for decl in [
+        "type alias User = { name : String email : String }",
+        "user : { name : String; email : String }\nlet user = { name = \"𝄞\" email = \"a@b\" }",
+    ] {
+        let text = format!("module App.Main exposing (..)\n\n{decl}\n");
+        let (fixed, after) = recheck_fix("lsp_record_separator", &text, "FLICK-S007", 0..1, 1);
+        assert!(after.is_empty(), "{fixed}\n{after:?}");
+        let mut expected = text.clone();
+        expected.insert(text.rfind(" email").expect("second field"), ';');
+        assert_eq!(fixed, expected);
+    }
+}
