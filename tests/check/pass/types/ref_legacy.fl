@@ -1,0 +1,37 @@
+// What `Ref` accepts: contents of any type for the operations that do not
+// compare, an `Eq` instance for `compare_and_set` alone, `same` in pure code,
+// and a `modify` callback that captures a cell or a value of its caller.
+module App.RefLegacy exposing (..)
+
+import Ref
+
+/// No `Eq` instance.
+type Opaque = Opaque (Int -> Int)
+
+/// Allocating asks for `Alloc` only.
+fresh : a ->{Alloc} Ref a
+let fresh value = Ref.make value
+
+/// Comparing identity runs nothing.
+is_same : Ref a -> Ref a -> Bool
+let is_same a b = Ref.same a b
+
+without_eq : Unit ->{State} Int
+let without_eq () =
+  let cell = Ref.make (Opaque (+ 1))
+  Ref.set cell (Opaque (+ 2))
+  Ref.modify cell (fun (Opaque f) -> (f 1, Opaque f))
+
+generic_exchange : Eq a => Ref a -> a -> a ->{State} Bool
+let generic_exchange cell expected next = Ref.compare_and_set cell expected next
+
+/// `AtomicRef.modify_retry` rejects this capture, since it may run the callback again.
+captures_a_cell : Ref Int -> Ref Int ->{State} Bool
+let captures_a_cell cell other = Ref.modify cell (Ref.same cell other, _ + 1)
+
+/// Each call makes a cell of its own, at a type of its own.
+at_two_types : Unit ->{State} (Bool, Bool)
+let at_two_types () =
+  let count = fresh 1
+  let name = fresh "a"
+  (generic_exchange count 1 2, generic_exchange name "b" "c")

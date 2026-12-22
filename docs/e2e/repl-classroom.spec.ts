@@ -51,7 +51,8 @@ function cell(page: Page, source: string) {
 }
 
 async function typePhrase(page: Page, source: string) {
-  await expect(page.locator("#fr-run-btn")).toBeEnabled();
+  // the button waits for the compiler and the VM, slow to load on a busy runner
+  await expect(page.locator("#fr-run-btn")).toBeEnabled({ timeout: 30_000 });
   await page.locator("#fr-cm .cm-content").click();
   await page.keyboard.insertText(source);
 }
