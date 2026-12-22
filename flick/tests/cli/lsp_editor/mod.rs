@@ -13,6 +13,7 @@ mod manifests;
 mod mutable;
 mod operators;
 mod optional_fields;
+mod pattern_edits;
 mod privacy;
 mod proof_completion;
 mod proof_hover;

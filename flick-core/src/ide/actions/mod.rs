@@ -4,6 +4,7 @@
 
 mod accessor;
 mod alternatives;
+mod branches;
 mod catch_try;
 mod checked;
 mod defer;
@@ -20,6 +21,7 @@ mod result_block;
 mod section;
 mod signature;
 mod to_ref;
+mod unreachable;
 
 use super::Ide;
 use crate::diagnostics::{Diagnostic, Edit};
@@ -71,6 +73,10 @@ impl Ide<'_> {
         out.extend(self.import_class(file, start));
         out.extend(self.let_else_actions(file, start));
         out.extend(self.match_on(file, start));
+        out.extend(self.expand_wildcard(file, start));
+        out.extend(self.merge_arms(file, start));
+        out.extend(self.split_arm(file, start));
+        out.extend(self.remove_unreachable_arm(file, start));
         out.extend(self.function_clauses(file, start, end, check));
         out.extend(self.expand_orelse(file, start));
         out.extend(self.fold_match_to_orelse(file, start));

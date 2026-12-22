@@ -258,7 +258,7 @@ fn peel(ty: &Type, n: usize) -> Option<(Option<&Effects>, &Type)> {
 }
 
 /// The type of an expression whose type the checker keeps at a name.
-fn type_of<'m>(m: &'m Analyzed, node: &Node) -> Option<&'m Type> {
+pub(super) fn type_of<'m>(m: &'m Analyzed, node: &Node) -> Option<&'m Type> {
     match node.kind {
         K::ParenExpr => type_of(m, node.nodes().next()?),
         K::AppExpr if !has_hole(node) => {
