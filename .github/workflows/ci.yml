@@ -126,8 +126,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .tool-versions
-      - run: node --test .github/actions/setup-flick/install.test.mjs
-      - run: node --test .github/scripts/*.test.mjs tools/release/seed.test.mjs
+      - run: node --test .github/actions/setup-flick/install.test.mjs .github/actions/setup-flick/vm-runtimes.test.mjs
+      - run: node --test .github/scripts/*.test.mjs tools/release/seed.test.mjs tools/release/vm-archives.test.mjs
 
   # Fast PR budget ratchet: verifies no perf/bundle/WASM budget loosened without a reason.
   ratchet:
