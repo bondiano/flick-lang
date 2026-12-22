@@ -27,6 +27,22 @@ test("nextest spreads small test binaries across the entire matrix", () => {
   }
 });
 
+test("the VM tests consume one archive built with the local recipe's features", () => {
+  const ci = readFileSync(new URL("../workflows/ci.yml", import.meta.url), "utf8");
+  const build = ci.split("\n  unit-vm-build:\n")[1]?.split("\n  unit-vm:")[0];
+  const run = ci.split("\n  unit-vm:\n")[1]?.split("\n  features-core:")[0];
+  assert.ok(build && run);
+  assert.match(build, /if: needs\.changes\.outputs\.run_unit_vm == 'true'/);
+  assert.match(build, /just unit-vm-archive "\$RUNNER_TEMP\/vm-tests\.tar\.zst"/);
+  assert.match(build, /upload-artifact@v\d+\n +with:\n +name: vm-tests\n/);
+  assert.match(run, /needs: unit-vm-build\n/);
+  assert.match(run, /download-artifact@v\d+\n +with:\n +name: vm-tests\n/);
+  assert.match(run, /just unit-vm-fast .* "\$RUNNER_TEMP\/vm-tests\.tar\.zst"/);
+  assert.match(justfile, /cargo nextest archive \{\{vm_test_build\}\}/);
+  assert.match(justfile, /source=\(\{\{vm_test_build\}\}\)/);
+  assert.match(justfile, /--archive-file "\{\{archive\}\}" --extract-to "\$PWD"/);
+});
+
 test("compiler E2E shards reuse the VM and guests and run all recipe prerequisites", () => {
   const fixtures = workflow.split("  e2e-fixtures:\n")[1]?.split("\n  e2e-tests:")[0];
   const shards = workflow.split("  e2e-tests:\n")[1]?.split("\n  e2e-cases:")[0];

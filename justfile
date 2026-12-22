@@ -128,21 +128,28 @@ unit-core-fast part="":
         cargo test -p flick-core --features "$features" --no-fail-fast "${tests[@]}"
     fi
 
+vm_test_build := "--cargo-profile e2e -p flick-vm --features flick-core/default"
+
+# Compile the same targets as the local run once for all CI partitions.
+unit-vm-archive archive:
+    cargo nextest archive {{vm_test_build}} --archive-file "{{archive}}" --zstd-level 1
+
 # Fast PR/main `flick-vm` tests in the `e2e` profile under nextest: excludes
 # `fuzz_vm` (nightly fuzz), `queue_perf` and `engine_opt_benches` (cron perf).
 # Use slice across binaries. Counting from one in each small binary put
 # 152 tests on the first of three runners and only 103 on the last.
-unit-vm-fast part="":
+unit-vm-fast part="" archive="":
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ -z "{{part}}" ]; then
-        cargo nextest run --cargo-profile e2e --profile ci -p flick-vm --features flick-core/default \
-            -E 'not (binary_id(flick-vm::fuzz_vm) | binary_id(flick-vm::queue_perf) | binary_id(flick-vm::engine_opt_benches))'
+    if [ -n "{{archive}}" ]; then
+        # Restore the original target path for tests using env!("CARGO_BIN_EXE_flick-vm").
+        source=(--archive-file "{{archive}}" --extract-to "$PWD")
     else
-        cargo nextest run --cargo-profile e2e --profile ci -p flick-vm --features flick-core/default \
-            -E 'not (binary_id(flick-vm::fuzz_vm) | binary_id(flick-vm::queue_perf) | binary_id(flick-vm::engine_opt_benches))' \
-            --partition "slice:{{part}}"
+        source=({{vm_test_build}})
     fi
+    cargo nextest run --profile ci "${source[@]}" \
+        {{ if part != "" { "--partition slice:" + part } else { "" } }} \
+        -E 'not (binary_id(flick-vm::fuzz_vm) | binary_id(flick-vm::queue_perf) | binary_id(flick-vm::engine_opt_benches))'
 
 # `flick`'s tests in the `e2e` profile (optimized, with debug assertions and
 # overflow checks): all, or the part `k/n` under nextest (`--bin flick` runs
