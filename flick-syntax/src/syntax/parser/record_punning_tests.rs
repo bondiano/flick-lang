@@ -110,8 +110,8 @@ fn missing_record_separator_preserves_both_fields_and_offers_one_edit() {
             panic!("{src}: {:?}", parsed.diagnostics);
         };
         assert_eq!(diagnostic.code, codes::S007);
-        assert_eq!(&src[diagnostic.span.unwrap().range()], "email");
-        let at = src.find(end).unwrap() + end.len();
+        assert_eq!(&src[diagnostic.span.expect("next field").range()], "email");
+        let at = src.find(end).expect("previous field") + end.len();
         assert_eq!(diagnostic.related.len(), 1);
         assert_eq!(diagnostic.related[0].span.range(), at..at);
         let [fix] = diagnostic.fixes.as_slice() else {
