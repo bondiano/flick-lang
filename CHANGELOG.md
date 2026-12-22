@@ -101,13 +101,14 @@ break programs.
   `Ty::Row` tails, `Ty::Captured`, `Expr::{Provide, RecordSpread}`, and
   `project-facts` → `BuildRequest.projections` (`InputKind::TargetFacts`).
   Rebuild external WASM plugins against `0.7.0` (`FLICK-P035` rejects older).
-- **Damaged caches.** Saved modules, their input records and the files of
-  the built-in modules now carry a checksum over their kind, key and bytes,
-  as build cache entries do. An entry with a changed byte, one cut short or
-  one saved under another key is checked or lowered again instead of used;
-  before, such an entry could change what a build emitted. `--timings` lists
-  each rejected entry under `Rejected as damaged:`. Existing cache files are
-  made again once.
+- **Damaged caches.** Saved modules, their input records, the files of the
+  built-in modules, plugin results, backend descriptors, answers about
+  packages and digests of tools now carry a checksum over their kind, key
+  and bytes, as build cache entries do. An entry with a changed byte, one cut
+  short or one saved under another key is made again instead of used; before,
+  such an entry could change what a build emitted. `--timings` lists each
+  rejected entry under `Rejected as damaged:`. Existing cache files are made
+  again once.
 - **Quarantined store objects.** A `run --target vm --store … --program`
   that finds an object damaged moves it to `cas/v1/quarantine`, where it is
   kept for a week, and fails with `FLICK-P012`, which now says to build again
