@@ -4,8 +4,46 @@
 use flick_vm_core::{Error, Heap, Value};
 
 use super::super::error_map::{expect_int, list_slice, option_some, record_field};
-use super::Failure;
 use super::validate::{validate_buffer_spec, validate_texture_spec, validate_texture_view_spec};
+use super::{Failure, MAX_DEVICE_BYTES};
+
+pub(super) fn limits(dimension: i32, bytes: i32) -> Result<wgpu::Limits, Failure> {
+    if dimension < 0 || bytes < 0 {
+        return Err(Failure::new(
+            "Invalid",
+            "graphics limits cannot be negative",
+        ));
+    }
+    let mut limits = wgpu::Limits {
+        max_texture_dimension_2d: wgpu::Limits::default().max_texture_dimension_2d,
+        ..wgpu::Limits::downlevel_defaults()
+    };
+    if dimension != 0 {
+        limits.max_texture_dimension_2d = dimension.unsigned_abs();
+    }
+    if bytes != 0 {
+        limits.max_buffer_size = u64::from(bytes.unsigned_abs());
+    }
+    if limits.max_buffer_size > MAX_DEVICE_BYTES {
+        return Err(Failure::new(
+            "OutOfMemory",
+            "graphics buffer limit exceeds 1 GiB",
+        ));
+    }
+    Ok(limits)
+}
+
+pub(super) fn descriptor(heap: &Heap, config: &Value) -> Result<wgpu::Limits, Failure> {
+    let field = |name| {
+        record_field(heap, config, name)
+            .and_then(expect_int)
+            .map_err(|_| Failure::new("Invalid", format!("invalid graphics limit {name}")))
+    };
+    limits(
+        field("max_texture_dimension_2d")?,
+        field("max_buffer_size")?,
+    )
+}
 
 pub(super) const BUFFER: &str = "$vm_gpu_buffer";
 pub(super) const TEXTURE: &str = "$vm_gpu_texture";
@@ -244,6 +282,31 @@ pub(super) fn parse_texture_format(tag: &str) -> Result<FormatSpec, Failure> {
             return Err(Failure::new(
                 "Unsupported",
                 format!("unsupported texture format {tag}"),
+            ));
+        }
+    })
+}
+
+#[cfg(feature = "window")]
+pub(super) fn format_spec_from_wgpu(format: wgpu::TextureFormat) -> Result<FormatSpec, Failure> {
+    Ok(match format {
+        wgpu::TextureFormat::Rgba8Unorm
+        | wgpu::TextureFormat::Rgba8UnormSrgb
+        | wgpu::TextureFormat::Bgra8Unorm
+        | wgpu::TextureFormat::Bgra8UnormSrgb => FormatSpec {
+            format,
+            bpp: 4,
+            copyable: true,
+        },
+        wgpu::TextureFormat::R8Unorm => FormatSpec {
+            format,
+            bpp: 1,
+            copyable: true,
+        },
+        other => {
+            return Err(Failure::new(
+                "Unsupported",
+                format!("unsupported window surface format {other:?}"),
             ));
         }
     })

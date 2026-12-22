@@ -68,6 +68,7 @@ pub(super) trait ResourceCatalog {
     fn sampler_exists(&self, id: i64) -> bool;
     fn bind_group(&self, id: i64) -> Option<BindGroupMeta<'_>>;
     fn render_pipeline(&self, id: i64) -> Option<PipelineMeta>;
+    fn frame(&self, id: i64) -> Result<ViewMeta, Failure>;
 }
 
 impl ResourceCatalog for DeviceResources {
@@ -105,11 +106,21 @@ impl ResourceCatalog for DeviceResources {
             topology: p.topology,
         })
     }
+
+    fn frame(&self, _id: i64) -> Result<ViewMeta, Failure> {
+        Err(Failure::new("Closed", "closed or foreign window or frame"))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ValidatedColorTarget {
+    TextureView(i64),
+    Frame(i64),
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ValidatedColorAttachment {
-    pub(super) view_id: i64,
+    pub(super) target: ValidatedColorTarget,
     pub(super) load: wgpu::LoadOp<wgpu::Color>,
     pub(super) store: wgpu::StoreOp,
 }
@@ -352,11 +363,12 @@ fn validate_pass(
     }
     let mut dims = None;
     let mut seen_views = BTreeSet::new();
+    let mut seen_frame = false;
     let mut color_attachments = Vec::with_capacity(desc.color_attachments.len());
     let mut color_formats = Vec::with_capacity(desc.color_attachments.len());
     for &ca in &desc.color_attachments {
         let (validated_ca, fmt) =
-            validate_color_attachment(ca, catalog, &mut dims, &mut seen_views)?;
+            validate_color_attachment(ca, catalog, &mut dims, &mut seen_views, &mut seen_frame)?;
         color_attachments.push(validated_ca);
         color_formats.push(fmt);
     }
