@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "9e0486f57cfb1fc8"
+source_hash: "e5eea0b71a787200"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -904,6 +904,23 @@ type Table k v
 | `flick/js` | `atomic.progress.cooperative` | **Кооперативная атомарность** (`SeqCst`, однопоточный цикл событий — не вытесняющий lock-free) | **Кооперативная атомарность** | **Кооперативная атомарность** | **Кооперативная атомарность** | `runtime/src/core/atomic.ts`, `atomic_ref.ts`, `flick/tests/atomic_progress.rs` |
 | `flick/vm` | `atomic.progress.cooperative` | **Кооперативная атомарность** (`SeqCst`, неделимый шаг `RefGet`/`RefSet`/`RefModify`) | **Кооперативная атомарность** | **Кооперативная атомарность** | **Кооперативная атомарность** | `flick-core/src/opt/perceus/source/std_atomic.rs`, `vm/kernel/src/reclaim.rs` |
 | `flick/wasm` | *(нет)* | **Не поддерживается** | **Не поддерживается** | **Не поддерживается** | **Не поддерживается** | `backends/wasm/src/component.rs`, `flick/tests/atomic_progress.rs` |
+
+### Последовательный эталонный оракул и воспроизведение трасс (`flick-model::atomic_oracle`)
+
+Реальные истории атомарных операций проверяются версионированным
+последовательным эталонным оракулом (`ORACLE_VERSION = "0.1.0"` в
+`flick-model/src/atomic_oracle.rs`) с учётом предшествования в реальном
+времени, версионированных токенов снимков, корректности освобождения памяти и
+литмус-правил порядков памяти. Категории свидетельств (`model_checking`,
+`controlled_schedule`, `litmus`, `stress`) атрибутируются раздельно.
+
+- **Версионированные эталонные и контрольные фикстуры (`tests/atomic_oracle/`):**
+  - `golden_valid_concurrent.json` — корректный конкурентный `fetch_add`, принудительный `A -> B -> A` CAS и чтение удержанного снимка.
+  - `control_lost_rmw.json`, `control_torn_snapshot.json`, `control_stale_token.json`, `control_premature_reclaim.json` — намеренно сломанные контрольные истории, которые оракул обязан отклонять и минимизировать.
+- **Детерминированные сценарии и воспроизведение по seed/трассе:** `ForcedAba`, `PausedReaderChurn`, `CallbackRetryConflict` и `TwoWriterFetchAdd` записывают решения планировщика и побитово воспроизводят историю.
+- **Команды воспроизведения:**
+  - Оракул, контрольные отказы, воспроизведение по seed и литмус-матрица: `cargo test -p flick-model --test atomic_oracle`
+  - Сбор и проверка живых трасс `flick/js`, `flick/go` и `flick/vm`: `cargo test -p flick --profile e2e --test atomic_oracle_replay -- --include-ignored`
 
 ## Контракты владения для FFI
 

@@ -1391,6 +1391,7 @@ dependencies = [
  "flick-vm",
  "num-bigint",
  "proptest",
+ "serde",
  "serde_json",
 ]
 

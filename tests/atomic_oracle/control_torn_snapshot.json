@@ -1,0 +1,25 @@
+{
+  "oracle_version": "0.1.0",
+  "seed": 2,
+  "profile": "failing-control-torn-snapshot",
+  "category": "controlled_schedule",
+  "require_coherent_pairs": true,
+  "initial_scalars": {},
+  "initial_snapshots": { "pair": [0, 0] },
+  "events": [
+    {
+      "id": 0,
+      "actor": "writer",
+      "invoke_seq": 0,
+      "return_seq": 2,
+      "op": { "kind": "snapshot_store", "cell": "pair", "value": [10, 10], "published_version": 1 }
+    },
+    {
+      "id": 1,
+      "actor": "reader",
+      "invoke_seq": 1,
+      "return_seq": 3,
+      "op": { "kind": "snapshot_load", "cell": "pair", "observed_version": 1, "observed_pair": [10, 20] }
+    }
+  ]
+}

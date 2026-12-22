@@ -873,6 +873,23 @@ inherit an unconditional lock-free claim.
 | `flick/vm` | `atomic.progress.cooperative` | **Cooperative atomic** (`SeqCst`, indivisible `RefGet`/`RefSet`/`RefModify` step) | **Cooperative atomic** | **Cooperative atomic** | **Cooperative atomic** | `flick-core/src/opt/perceus/source/std_atomic.rs`, `vm/kernel/src/reclaim.rs` |
 | `flick/wasm` | *(none)* | **Unsupported** | **Unsupported** | **Unsupported** | **Unsupported** | `backends/wasm/src/component.rs`, `flick/tests/atomic_progress.rs` |
 
+### Sequential reference oracle and trace replay (`flick-model::atomic_oracle`)
+
+Actual atomic execution histories are checked against the versioned sequential
+reference oracle (`ORACLE_VERSION = "0.1.0"` in `flick-model/src/atomic_oracle.rs`)
+honoring real-time precedence, versioned snapshot tokens, reclamation
+liveness, and ordering litmus specifications. Evidence categories
+(`model_checking`, `controlled_schedule`, `litmus`, `stress`) are attributed
+separately.
+
+- **Versioned golden & failing-control fixtures (`tests/atomic_oracle/`):**
+  - `golden_valid_concurrent.json` — valid concurrent scalar `fetch_add`, forced `A -> B -> A` snapshot CAS, and retained reader snapshot.
+  - `control_lost_rmw.json`, `control_torn_snapshot.json`, `control_stale_token.json`, `control_premature_reclaim.json` — failing controls that the oracle must reject and minimize cleanly.
+- **Seeded deterministic scenarios & replay:** `ForcedAba`, `PausedReaderChurn`, `CallbackRetryConflict`, and `TwoWriterFetchAdd` record scheduling decisions and replay bit-for-bit from a seed/trace.
+- **Replay commands:**
+  - Oracle, failing controls, seeded replay, and litmus matrix: `cargo test -p flick-model --test atomic_oracle`
+  - Live trace capture & oracle replay across `flick/js`, `flick/go`, and `flick/vm`: `cargo test -p flick --profile e2e --test atomic_oracle_replay -- --include-ignored`
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped
