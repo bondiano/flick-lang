@@ -5,17 +5,23 @@
 //! differs. A file modified in the last seconds is not remembered, since a
 //! later change in the same clock tick would keep its stamp.
 
-use std::fs::{self, Metadata};
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use flick_core::project::store;
 use sha2::{Digest, Sha256};
 
-use crate::saved;
+use crate::cache::verified;
 
 /// How recently a file may have changed and still be remembered.
 const SETTLED: Duration = Duration::from_secs(2);
+
+/// The kind of a remembered value, which a checksum binds to its key.
+const RECORD: &str = "stamp-v1";
+
+/// The size past which a file is no remembered value.
+const LIMIT: usize = 1 << 20;
 
 /// What `stat` says of a file: its size, modification time and inode, or
 /// `None` while the file may still change within its clock tick.
@@ -42,6 +48,11 @@ fn path(store: &Path, kind: &str, key: &str) -> PathBuf {
     store.join("stamps").join(kind).join(name)
 }
 
+/// What the checksum of the value for `key` of `kind` binds it to.
+fn action(kind: &str, key: &str) -> String {
+    format!("{kind}/{key}")
+}
+
 /// The value remembered for `key` of `kind` when its files had `stamp`.
 pub(crate) fn recall(kind: &str, key: &str, stamp: &str) -> Option<String> {
     recall_in(&store::store_dir()?, kind, key, stamp)
@@ -55,16 +66,20 @@ pub(crate) fn remember(kind: &str, key: &str, stamp: &str, value: &str) {
 }
 
 fn recall_in(store: &Path, kind: &str, key: &str, stamp: &str) -> Option<String> {
-    let text = fs::read_to_string(path(store, kind, key)).ok()?;
+    let path = path(store, kind, key);
+    let bytes = verified::read(&path, RECORD, &action(kind, key), LIMIT)?;
+    let text = String::from_utf8(bytes).ok()?;
     let (kept, value) = text.split_once('\n')?;
     (kept == stamp).then(|| value.to_owned())
 }
 
 fn remember_in(store: &Path, kind: &str, key: &str, stamp: &str, value: &str) {
     // a store that cannot be written only costs the next build a hash
-    let _ = saved::write(
+    let _ = verified::write(
         &path(store, kind, key),
-        format!("{stamp}\n{value}").as_bytes(),
+        RECORD,
+        &action(kind, key),
+        format!("{stamp}\n{value}").into_bytes(),
     );
 }
 

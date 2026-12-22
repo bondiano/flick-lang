@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use flick_backend::host::{Budget, WasmBackend};
@@ -15,9 +15,16 @@ use semver::Version;
 
 use super::{OFFICIAL_GO, OFFICIAL_JS, OFFICIAL_WASM, TargetChoice, descriptor_tags, short_name};
 use crate::backends::official;
+use crate::cache::verified;
 use crate::component;
-use crate::saved;
 use crate::vm;
+
+/// The kind of a cached descriptor, which a checksum binds to the digest of
+/// its component.
+const RECORD: &str = "backend-descriptor-cbor-v1";
+
+/// The size past which a file is no descriptor.
+const LIMIT: usize = 16 << 20;
 
 fn descriptor_cache_path(sha256: &str) -> Option<PathBuf> {
     Some(
@@ -32,6 +39,14 @@ fn descriptor_mem_cache() -> &'static Mutex<HashMap<String, Descriptor>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The descriptor cached at `path`, whose name says which component it is of.
+fn read_descriptor_file(path: &Path) -> Option<Descriptor> {
+    // a scan of the directory also meets files another process is writing
+    let sha256 = path.file_name()?.to_str()?.strip_suffix(".cbor")?;
+    let bytes = verified::read(path, RECORD, sha256, LIMIT)?;
+    ciborium::from_reader(bytes.as_slice()).ok()
+}
+
 pub(crate) fn read_descriptor(sha256: &str) -> Option<Descriptor> {
     if let Some(cached) = descriptor_mem_cache()
         .lock()
@@ -41,8 +56,7 @@ pub(crate) fn read_descriptor(sha256: &str) -> Option<Descriptor> {
     {
         return Some(cached);
     }
-    let bytes = fs::read(descriptor_cache_path(sha256)?).ok()?;
-    let desc: Descriptor = ciborium::from_reader(bytes.as_slice()).ok()?;
+    let desc = read_descriptor_file(&descriptor_cache_path(sha256)?)?;
     descriptor_mem_cache()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -60,7 +74,7 @@ pub(crate) fn save_descriptor(sha256: &str, descriptor: &Descriptor) {
     };
     let mut bytes = Vec::new();
     if ciborium::into_writer(descriptor, &mut bytes).is_ok() {
-        let _ = saved::write(&path, &bytes);
+        let _ = verified::write(&path, RECORD, sha256, bytes);
     }
 }
 
@@ -80,10 +94,7 @@ fn read_cached_descriptor_by_id(id: &str) -> Option<Descriptor> {
     let mut best: Option<(Version, String, Descriptor)> = None;
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
-        let Ok(bytes) = fs::read(&path) else {
-            continue;
-        };
-        let Ok(desc) = ciborium::from_reader::<Descriptor, _>(bytes.as_slice()) else {
+        let Some(desc) = read_descriptor_file(&path) else {
             continue;
         };
         if desc.identity.id != id {
@@ -188,9 +199,7 @@ pub(super) fn all_known_descriptors(project: Option<&Project>) -> Vec<Descriptor
     }
     if let Some(dir) = store::store_dir().map(|d| d.join("descriptors")) {
         for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-            if let Ok(bytes) = fs::read(entry.path())
-                && let Ok(desc) = ciborium::from_reader::<Descriptor, _>(bytes.as_slice())
-            {
+            if let Some(desc) = read_descriptor_file(&entry.path()) {
                 by_id.entry(desc.identity.id.clone()).or_insert(desc);
             }
         }
