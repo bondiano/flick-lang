@@ -1,6 +1,6 @@
 //! End-to-end tests for `OwnedArray.parallel_chunks` and `try_parallel_chunks`
 //! (`#1306`) across `flick/js`, `flick/go` (real multi-goroutine parallel
-//! workers, also verified under `go run -race`), and `flick/vm`:
+//! workers, also verified with the Go race detector), and `flick/vm`:
 //! - Differential equivalence across `Sequential`, `Workers 1`, `Workers 2`,
 //!   `Workers 4`, and `Workers 8` on empty, singleton, odd, and uneven lengths
 //!   with zero-copy backing reuse (`same_backing == true`) and deterministic
@@ -290,26 +290,7 @@ fn owned_array_parallel_runs_on_go_with_race_1306() {
         "owned_array_parallel_1306_go",
         &[("flick.toml", APP), ("src/App/Main.fl", MAIN_FL)],
     );
-    let build = flick_in(&root, &["build", "--target", "go", "--offline"]);
-    assert!(
-        build.status.success(),
-        "Go build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let go_dir = root.join("dist/go/main");
-    let run = Command::new("go")
-        .args(["run", "-race", "."])
-        .current_dir(&go_dir)
-        .output()
-        .expect("go run -race executes");
-    assert!(
-        run.status.success(),
-        "go run -race failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&run.stdout), EXPECTED_STDOUT);
+    common::assert_go_race_stdout(&root, EXPECTED_STDOUT);
 }
 
 #[test]

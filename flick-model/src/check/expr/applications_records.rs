@@ -31,10 +31,34 @@ impl Checker<'_> {
         let s = self.decls.value(p).or_else(|| self.decls.instances.get(p));
         match s {
             Some(s) => {
-                let s = self.live_scheme(s);
+                let mut s = self.live_scheme(s);
+                Self::lazy_captures(p, &mut s);
                 Ok(self.instance_of(s))
             }
             None => error("Var", format!("no type for `{p}`")),
+        }
+    }
+
+    /// (T-Lazy), docs/formal/lazy.md §2. Lowering turns a lazy expression
+    /// into a call to a primitive. Its written `^c` admits owner-local
+    /// storage, but the cell only stores what the actual task captures.
+    /// Keep a single row variable on both sides so a captured cell still
+    /// forces the owner atom into the result.
+    fn lazy_captures(p: &Path, scheme: &mut Scheme) {
+        use flick_core::types::lang::{self, Lang};
+
+        if let Type::Fun(param, _, result) = &mut scheme.body
+            && [Lang::LazyMake, Lang::LazyMakeLocal]
+                .iter()
+                .any(|&item| lang::is(item, &p.module, &p.name))
+            && let Type::Captured(_, input) = Rc::make_mut(param)
+            && let Type::Captured(_, output) = Rc::make_mut(result)
+            && !input.vars.is_empty()
+        {
+            input.owner = false;
+            // The declaration's elided result can name this row as an
+            // atom. T-Lazy carries the task's row through unchanged.
+            *output = input.clone();
         }
     }
 

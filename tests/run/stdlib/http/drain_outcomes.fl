@@ -107,7 +107,9 @@ let interrupted () =
               }
               let started : Deferred.Deferred {} Unit = Deferred.make ()
               let srv = HttpApi.listen options api { work = { slow = handle started } }
-              ignore (Deferred.succeed ("http://127.0.0.1:" ++ show (HttpApi.port srv) ++ "/slow") url)
+              ignore (Deferred.succeed
+                ("http://127.0.0.1:" ++ show (HttpApi.port srv) ++ "/slow")
+                url)
               Deferred.await_ started
               say "closing the server"
               ignore (Deferred.succeed () closing)

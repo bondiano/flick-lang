@@ -258,7 +258,7 @@ impl Checker<'_> {
                 return Some(());
             }
             if head.is_lang(Lang::OwnedStorage) {
-                if self.reaches_owner(t, bounded) {
+                if !has_owner(out) && self.reaches_owner(t, bounded) {
                     push_owner(out);
                 }
                 match self.whnf(arg) {
@@ -268,7 +268,7 @@ impl Checker<'_> {
                 return Some(());
             }
         }
-        if self.reaches_owner(t, bounded) {
+        if !has_owner(out) && self.reaches_owner(t, bounded) {
             push_owner(out);
         }
         None
@@ -284,9 +284,9 @@ impl Checker<'_> {
         bounded: bool,
         path: &mut Vec<AliasKey>,
     ) {
-        let owned = out.entries.iter().any(|(label, _)| *label == Elem::Owner);
+        let owned = has_owner(out);
         self.capture_row_filtered(captures, out, bounded, path);
-        if !owned && self.reach_holds(ty, false) {
+        if !owned && has_owner(out) && self.reach_holds(ty, false) {
             out.entries.retain(|(label, _)| *label != Elem::Owner);
         }
     }
@@ -333,6 +333,12 @@ pub fn admit_owner(captures: Type) -> Type {
             ..Row::default()
         }),
     }
+}
+
+/// Whether the owner element is in `out` already: what else reaches such
+/// storage adds nothing, and finding out takes a walk over the type.
+pub(super) fn has_owner(out: &Norm) -> bool {
+    out.entries.iter().any(|(label, _)| *label == Elem::Owner)
 }
 
 pub(super) fn push_owner(out: &mut Norm) {

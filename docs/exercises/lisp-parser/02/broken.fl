@@ -5,10 +5,7 @@ import Platform
 
 type ParseError = Incomplete | Invalid String
 
-type Value =
-  | VNil
-  | VSymbol String
-  | VList (List Value)
+type Value = VNil | VSymbol String | VList (List Value)
 
 list_value : List Value -> Value
 let list_value = fun

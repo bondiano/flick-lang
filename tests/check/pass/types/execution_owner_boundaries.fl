@@ -122,7 +122,7 @@ let scoped_send_handle () = scope outer {
 }
 
 // Qualified wrappers (`^{}` and `Send c => ...^c`) pass the execution-owner boundary.
-spawn_closed_wrapper : Fiber.Owner s -> (Unit ->{Scope s} Int)^{} ->{} Fiber.Fiber none Int
+spawn_closed_wrapper : Fiber.Owner s -> (Unit ->{Scope s} Int)^{} -> Fiber.Fiber none Int
 let spawn_closed_wrapper owner work = Fiber.spawn owner quiet (task { work () })
 
 spawn_send_wrapper :

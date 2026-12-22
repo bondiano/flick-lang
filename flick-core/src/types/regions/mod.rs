@@ -37,7 +37,7 @@ pub(in crate::types) use live::{add_live, merge as merge_live};
 pub use live::{has_live, strip_live};
 pub use outlives::Outlives;
 pub use owner::{admit_owner, owner_entry};
-use owner::{is_owner_atom, push_owner};
+use owner::{has_owner, is_owner_atom, push_owner};
 pub use provided::Provide;
 pub use reader::Reader;
 pub(in crate::types) use unfold::{AliasKey, Unfold, leave_alias};

@@ -1,6 +1,7 @@
 //! Completion queries over a pending REPL phrase against the live [`Session`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 use super::command_catalog::complete_commands;
 use super::{CommandSlice, clamp_char_boundary, split_command_at};
@@ -13,6 +14,7 @@ use crate::source::FileId;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::lex;
 use crate::types::{builtin_sources, builtins, sees_module};
+use crate::world::PerWorld;
 
 /// Sort group for `auto_imports` in `crate::ide::enrich` (`ELSEWHERE = 4`,
 /// `MISFIT = 5`), excluded from unqualified REPL completions so unimported
@@ -78,7 +80,7 @@ impl Session {
         };
         let has_prev_it = self.value("it").is_some();
         let mut ranked: Vec<(u8, ReplCompletion)> = ide
-            .complete(pending.file, mod_at, dotted)
+            .complete_in_scope(pending.file, mod_at, dotted)
             .into_iter()
             .filter(|c| !is_internal_binding(&c.label))
             .filter(|c| {
@@ -182,14 +184,32 @@ impl Session {
         {
             return Some(first.to_owned());
         }
-        if let Some((_, text)) = builtin_sources().iter().find(|(m, _)| *m == module)
-            && let Some(comment) = doc::comments(text).remove(name)
-            && let Some(first) = doc_first_line(&comment)
-        {
-            return Some(first.to_owned());
-        }
-        None
+        let comment = builtin_comments(module)?.get(name)?;
+        doc_first_line(comment).map(str::to_owned)
     }
+}
+
+// A missing doc on each prelude name used to parse the whole source again.
+// Only built-in sources are immutable within a world. Session docs above
+// must still follow shadowing and reloads.
+fn builtin_comments(module: &str) -> Option<&'static HashMap<String, String>> {
+    struct Source {
+        text: &'static str,
+        comments: OnceLock<HashMap<String, String>>,
+    }
+    static SOURCES: PerWorld<HashMap<&'static str, Source>> = PerWorld::new();
+    let sources = SOURCES.get_or_init(|| {
+        let mut sources = HashMap::new();
+        for &(name, text) in builtin_sources() {
+            sources.entry(name).or_insert_with(|| Source {
+                text,
+                comments: OnceLock::new(),
+            });
+        }
+        sources
+    });
+    let source = sources.get(module)?;
+    Some(source.comments.get_or_init(|| doc::comments(source.text)))
 }
 
 /// Extracts the first non-empty summary line from a Markdown doc comment.
