@@ -815,6 +815,32 @@ Legacy value-based `Ref.compare_and_set` remains separate in `Ref` (requiring
   coherence and `A -> B -> A`), `runtime-go/flickrt/atomic_ref_test.go`
   (`go test -race`), and `flick-model/tests/atomic_ref.rs` (model + counted VM).
 
+#### One-shot (`try_modify`) vs retrying (`modify_retry`) updates
+
+`AtomicRef` separates single-attempt and retrying updates so callers never
+accidentally rerun side effects or reuse moved captures under contention:
+
+- **`AtomicRef.try_modify` / `try_update` (one-shot):** accepts a pure
+  `Once (a -> (b, a))^c` callback, evaluates it at most once against the current
+  snapshot, and performs a single versioned CAS. On success it returns
+  `Committed result snapshot`; on conflict it discards the unpublished
+  candidate and returns `Conflict observed` without retrying. Callers may move
+  `affine` or `Owned` captures into the single attempt, while runtime effects
+  inside the pure arrow are rejected (`FLICK-E001` / `FLICK-E002`).
+- **`AtomicRef.modify_retry` / `update_retry` (retrying):** requires a pure,
+  reusable `(a -> (b, a))^{}` callback. On CAS conflict it reloads the newer
+  snapshot and recomputes; only the committing attempt's result escapes.
+  Runtime effects (`State`, `IO`, `Async`, `mut s`), mutable external captures
+  (`Ref`, `Local`), and one-shot `Once` captures (`affine`, `linear`, `Owned`)
+  are rejected statically (`FLICK-E001`, `FLICK-E002`, `FLICK-G001`,
+  `FLICK-T108`).
+- **Defects before CAS:** if the callback raises a defect before CAS executes,
+  the current publication and version of the `AtomicRef` stay unchanged.
+- **Deterministic conflict hooks:** `try_modify_before_cas` and
+  `modify_retry_before_cas` let tests and schedules inject contention or count
+  attempts right before CAS while keeping the candidate callback pure
+  (`flick/tests/atomic_ref_modify.rs`, `flick-model/tests/atomic_ref_modify.rs`).
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped

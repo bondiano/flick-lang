@@ -9,6 +9,7 @@
 module AtomicRef exposing (
   AtomicRef,
   Snapshot,
+  ModifyOutcome(..),
   make,
   load,
   get,
@@ -20,6 +21,12 @@ module AtomicRef exposing (
   swap,
   compare_and_set,
   compare_exchange,
+  try_modify,
+  try_update,
+  try_modify_before_cas,
+  modify_retry,
+  update_retry,
+  modify_retry_before_cas,
 )
 
 /// Shared atomic cell publishing whole `DeepImmutable` snapshots.
@@ -33,6 +40,13 @@ type AtomicRef a
 @capability Share when DeepImmutable a
 @capability DeepImmutable when DeepImmutable a
 type Snapshot a
+
+/// Result of a single-attempt `try_modify` or `try_update`:
+/// - `Committed result snapshot`: the candidate committed as `snapshot`,
+///   returning `result`.
+/// - `Conflict observed`: another writer published first; the unpublished
+///   candidate was discarded and `observed` is the newer snapshot.
+type ModifyOutcome b a = Committed b (Snapshot a) | Conflict (Snapshot a)
 
 raw_make : a ->{Alloc} AtomicRef a
 foreign raw_make from "flick:rt" "atomicRefMake"
@@ -129,3 +143,73 @@ compare_exchange :
 let compare_exchange expected desired ref =
   let (committed, snap) = raw_compare_exchange expected desired ref
   if committed then Ok snap else Err snap
+
+/// Single-attempt candidate update with a deterministic hook invoked between
+/// candidate evaluation and CAS (so schedulers or tests can inject contention
+/// or count attempts while keeping `f` pure).
+/// Evaluates `f` at most once (accepting a `Once` closure) and leaves the
+/// current publication intact if `f` defects before CAS.
+try_modify_before_cas :
+  forall (affine b) a c r e.
+  DeepImmutable a =>
+  (Snapshot a ->{r; e} Unit) ->
+  Once (a -> (b, a))^c ->
+  AtomicRef a ->{State | r; e}
+  ModifyOutcome b a
+let try_modify_before_cas before_cas f ref =
+  let snap = load ref
+  let (out, next) = f (value snap)
+  before_cas snap
+  match compare_exchange snap next ref with
+  | Ok committed -> Committed out committed
+  | Err observed -> Conflict observed
+
+/// Evaluates `f` at most once against the current snapshot and performs a
+/// single versioned CAS. On conflict, discards the unpublished candidate and
+/// returns `Conflict observed` without retrying.
+try_modify :
+  forall (affine b) a c.
+  DeepImmutable a => Once (a -> (b, a))^c -> AtomicRef a ->{State} ModifyOutcome b a
+let try_modify f ref = try_modify_before_cas (fun _ -> ()) f ref
+
+/// Single-attempt state-only update without retrying on conflict.
+try_update : DeepImmutable a => Once (a -> a)^c -> AtomicRef a ->{State} ModifyOutcome Unit a
+let try_update f ref = try_modify (fun current -> ((), f current)) ref
+
+modify_retry_loop :
+  DeepImmutable a =>
+  Int -> (Int -> Snapshot a ->{r; e} Unit) -> (a -> (b, a))^{} -> AtomicRef a ->{State | r; e} b
+let rec modify_retry_loop attempt before_cas f ref =
+  let snap = load ref
+  let (out, next) = f (value snap)
+  before_cas attempt snap
+  match compare_exchange snap next ref with
+  | Ok _ -> out
+  | Err _ -> modify_retry_loop (attempt + 1) before_cas f ref
+
+/// Retrying pure update with a deterministic hook invoked before each CAS
+/// attempt (`1`-indexed attempt number and observed snapshot).
+/// Requires a reusable pure `^{}` callback so retries cannot duplicate runtime
+/// effects, mutate external state, or reuse a one-shot capture. Only the result
+/// of the committing attempt escapes.
+modify_retry_before_cas :
+  DeepImmutable a =>
+  (Int -> Snapshot a ->{r; e} Unit) -> (a -> (b, a))^{} -> AtomicRef a ->{State | r; e} b
+let modify_retry_before_cas before_cas f ref = modify_retry_loop 1 before_cas f ref
+
+/// Repeatedly evaluates pure reusable `f` against the latest snapshot until
+/// versioned CAS commits, returning only the committing attempt's result.
+modify_retry : DeepImmutable a => (a -> (b, a))^{} -> AtomicRef a ->{State} b
+let modify_retry f ref = modify_retry_before_cas (fun _ _ -> ()) f ref
+
+/// Repeatedly updates the snapshot using pure reusable `f` until versioned CAS
+/// commits, returning the committed snapshot.
+update_retry : DeepImmutable a => (a -> a)^{} -> AtomicRef a ->{State} Snapshot a
+let update_retry f ref =
+  let rec loop () =
+    let snap = load ref
+    let next = f (value snap)
+    match compare_exchange snap next ref with
+    | Ok committed -> committed
+    | Err _ -> loop ()
+  loop ()
