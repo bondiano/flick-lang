@@ -38,6 +38,7 @@ export const ALL_FLAGS = [
   "run_go_cross_platform",
   "run_vm_fast",
   "run_vm_graphics_linux",
+  "run_vm_release_archives",
   "run_vm_wasm",
   "run_vm_cross_platform",
   "run_vm_heavy",
@@ -215,7 +216,11 @@ function classifyCrateFile(file, crate, state) {
       flags.run_vm_graphics_linux = true;
     }
     if (file === "vm/flick-vm/tests/wasm_deps.rs") flags.run_vm_wasm = true;
+    if (file === "vm/flick-vm/Cargo.toml" || file === "vm/flick-vm/release.toml") {
+      flags.run_vm_release_archives = true;
+    }
   }
+  if (file === "flick/src/vm/binary.rs") flags.run_vm_release_archives = true;
   if (crate === "flick-plugin-sql" || file === "flick/tests/sql_postgres.rs") flags.run_postgres = true;
   if (BACKEND_CRATES.has(crate)) flags.run_backends = true;
   if (file.startsWith("backends/js/package/") || file === "flick/tests/default_backend.rs" || file.startsWith("flick/src/backends/")) {
@@ -406,7 +411,9 @@ function classifyNonCrateFile(file, state) {
     else if (file.startsWith("tools/semantic-identity/")) flags.run_semantic_linux = true;
     else if (file.startsWith("tools/language-rt/")) flags.run_go_linux = true;
     else if (file.startsWith("tools/plugin-bench/")) flags.run_plugins = true;
-    else if (!STANDALONE_TOOL_PREFIXES.some((p) => file.startsWith(p))) state.unknownPathHit = true;
+    else if (file.startsWith("tools/release/vm-archives")) {
+      flags.run_vm_release_archives = true;
+    } else if (!STANDALONE_TOOL_PREFIXES.some((p) => file.startsWith(p))) state.unknownPathHit = true;
     reasons.add(`tools (${file})`);
     return;
   }
@@ -449,8 +456,12 @@ export function classifyChangedPaths(files, { isPr = false, graph }) {
         state.flags.run_vm_fast = true;
         state.flags.run_semantic_linux = true;
       } else if (file === ".github/workflows/ci-docs.yml" || file === ".github/workflows/docs.yml") state.flags.run_docs = true;
-      else if (file === ".github/workflows/vm.yml") state.flags.run_vm_fast = true;
-      else if (file === ".github/workflows/semantic-identity.yml") state.flags.run_semantic_linux = true;
+      else if (file === ".github/workflows/vm.yml") {
+        state.flags.run_vm_fast = true;
+        state.flags.run_vm_release_archives = true;
+      } else if (file === ".github/workflows/release.yml") {
+        state.flags.run_vm_release_archives = true;
+      } else if (file === ".github/workflows/semantic-identity.yml") state.flags.run_semantic_linux = true;
       else if (file === ".github/workflows/conduit-compat.yml") state.flags.run_conduit = true;
       state.reasons.add(`github (${file})`);
       continue;

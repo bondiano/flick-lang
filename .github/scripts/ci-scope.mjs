@@ -156,6 +156,7 @@ function areaOverrideScope(area, graph, { isPr = false } = {}) {
         run_features_vm: true,
         run_vm_fast: true,
         run_vm_graphics_linux: true,
+        run_vm_release_archives: true,
         run_vm_wasm: true,
         run_vm_heavy: true,
         run_memory_contract: true,

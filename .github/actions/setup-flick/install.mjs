@@ -39,6 +39,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  extractArchiveTree,
+  installVmRuntimes,
+  parseVmRuntimes,
+} from "./vm-runtimes.mjs";
+
 /** How many redirects a download may follow, and the hosts they may lead to. */
 const REDIRECTS = 5;
 const RELEASE_HOSTS = ["github.com", "githubusercontent.com"];
@@ -246,33 +252,6 @@ const download = async ({ fetch, base, repo, tagName, file, log }) => {
   return bytes;
 };
 
-/** Verifies that `root` and every descendant is a regular file or directory (never a symlink). */
-const verifyRegularTree = (root, label) => {
-  const info = lstatSync(root, { throwIfNoEntry: false });
-  if (info === undefined || info.isSymbolicLink() || !info.isDirectory()) {
-    throw new Error(`the archive's \`${label}\` is not a regular directory: nothing was installed`);
-  }
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir)) {
-      const full = path.join(dir, entry);
-      const stat = lstatSync(full);
-      if (stat.isSymbolicLink()) {
-        throw new Error(
-          `the archive's \`${label}\` contains a symlink (\`${entry}\`): nothing was installed`,
-        );
-      }
-      if (stat.isDirectory()) {
-        walk(full);
-      } else if (!stat.isFile()) {
-        throw new Error(
-          `the archive's \`${label}\` contains a non-regular entry (\`${entry}\`): nothing was installed`,
-        );
-      }
-    }
-  };
-  walk(root);
-};
-
 /**
  * Unpacks `bytes` into a directory of its own and returns the file `binary`,
  * leaving the caller to remove the directory. Only validated members are
@@ -319,7 +298,6 @@ const unpack = (bytes, file, binary, vmBinary) => {
       }
     }
 
-    let unpackedSeed;
     const listed = execFileSync("tar", [...listFlags, archive], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -327,28 +305,16 @@ const unpack = (bytes, file, binary, vmBinary) => {
       .split(/\r?\n/)
       .map((line) => line.replace(/\\/g, "/").replace(/\/+$/, ""))
       .filter((line) => line !== "");
-    const seedMembers = listed.filter((m) => m === "seed" || m.startsWith("seed/"));
-    if (seedMembers.includes("seed/seed.json")) {
-      for (const member of seedMembers) {
-        const segments = member.split("/");
-        if (
-          member.startsWith("/") ||
-          segments.some((segment) => segment === "" || segment === "." || segment === "..")
-        ) {
-          throw new Error(
-            `the archive's \`seed\` contains an unsafe path (\`${member}\`): nothing was installed`,
-          );
-        }
-      }
-      execFileSync("tar", [...flags, archive, "-C", dir, "seed"], {
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      const seedRoot = path.join(dir, "seed");
-      verifyRegularTree(seedRoot, "seed");
-      unpackedSeed = seedRoot;
+    const unpackedSeed = extractArchiveTree(archive, flags, dir, listed, "seed", "seed/seed.json");
+    const unpackedRuntimes =
+      vmBinary === undefined
+        ? undefined
+        : extractArchiveTree(archive, flags, dir, listed, "runtimes", `runtimes/dev/${vmBinary}`);
+    if (unpackedRuntimes !== undefined) {
+      chmodSync(path.join(unpackedRuntimes, "dev", vmBinary), 0o755);
     }
 
-    return { unpacked, unpackedVm, unpackedSeed, dir };
+    return { unpacked, unpackedVm, unpackedSeed, unpackedRuntimes, dir };
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
@@ -389,6 +355,7 @@ const append = (file, line) => {
 export const install = async ({ env = process.env, fetch = globalThis.fetch, log = console.log } = {}) => {
   const wanted = tag(env.INPUT_VERSION ?? "latest");
   const repo = repository(env.INPUT_REPOSITORY ?? DEFAULT_REPOSITORY);
+  const wantedRuntimes = parseVmRuntimes(env.INPUT_VM_RUNTIMES ?? "");
   const platform = env.FLICK_ACTION_PLATFORM ?? process.platform;
   const arch = env.FLICK_ACTION_ARCH ?? process.arch;
   const found = asset(platform, arch);
@@ -412,7 +379,7 @@ export const install = async ({ env = process.env, fetch = globalThis.fetch, log
     printed = confirms(binary, tagName);
   } else {
     const bytes = await download({ fetch, base, repo, tagName, file: found.file, log });
-    const { unpacked, unpackedVm, unpackedSeed, dir } = unpack(
+    const { unpacked, unpackedVm, unpackedSeed, unpackedRuntimes, dir } = unpack(
       bytes,
       found.file,
       found.binary,
@@ -425,12 +392,17 @@ export const install = async ({ env = process.env, fetch = globalThis.fetch, log
       if (unpackedVm !== undefined) {
         confirms(unpackedVm, tagName, "flick-vm");
       }
+      if (unpackedRuntimes !== undefined) {
+        confirms(path.join(unpackedRuntimes, "dev", found.vmBinary), tagName, "flick-vm");
+      }
       mkdirSync(directory, { recursive: true });
       const staged = `${binary}.${process.pid}.part`;
       const vmTarget = path.join(directory, found.vmBinary);
       const stagedVm = `${vmTarget}.${process.pid}.part`;
       const seedTarget = path.join(directory, "seed");
       const stagedSeed = `${seedTarget}.${process.pid}.part`;
+      const runtimesTarget = path.join(directory, "runtimes");
+      const stagedRuntimes = `${runtimesTarget}.${process.pid}.part`;
       try {
         copyFileSync(unpacked, staged);
         chmodSync(staged, 0o755);
@@ -445,17 +417,38 @@ export const install = async ({ env = process.env, fetch = globalThis.fetch, log
           rmSync(seedTarget, { recursive: true, force: true });
           renameSync(stagedSeed, seedTarget);
         }
+        if (unpackedRuntimes !== undefined) {
+          rmSync(stagedRuntimes, { recursive: true, force: true });
+          cpSync(unpackedRuntimes, stagedRuntimes, { recursive: true });
+          rmSync(runtimesTarget, { recursive: true, force: true });
+          renameSync(stagedRuntimes, runtimesTarget);
+        }
         // `flick` appears whole, or not at all
         renameSync(staged, binary);
       } catch (error) {
         rmSync(staged, { force: true });
         rmSync(stagedVm, { force: true });
         rmSync(stagedSeed, { recursive: true, force: true });
+        rmSync(stagedRuntimes, { recursive: true, force: true });
         throw error;
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+  if (wantedRuntimes.length > 0) {
+    await installVmRuntimes({
+      runtimes: wantedRuntimes,
+      directory,
+      found,
+      tagName,
+      fetch,
+      base,
+      repo,
+      download,
+      confirms,
+      log,
+    });
   }
   log(printed);
 

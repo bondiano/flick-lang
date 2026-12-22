@@ -430,6 +430,12 @@ vm-runtime-matrix:
     cargo test --locked -p flick-vm --test wasm_deps
     node vm/tools/runtime-matrix.mjs
 
+# Build, stage, and verify separate server/client/dev VM release archives locally (no publishing)
+vm-release-verify profile="dev" extra="":
+    cargo build --locked -p flick {{ if profile == "release" { "--release --features wasm-plugins" } else { "" } }}
+    node tools/release/vm-archives.mjs stage --profile {{profile}} --host-target-dir --with-cli --out target/vm-release-archives
+    node tools/release/vm-archives-verify.mjs --archives target/vm-release-archives --report target/vm-release-archives/verify-report.json {{extra}}
+
 # The tests/run/model.txt corpus executed in process via `flick run --target vm`
 # in debug and release profiles with empty PATH (no node or go spawned)
 vm-cases: e2e-cli

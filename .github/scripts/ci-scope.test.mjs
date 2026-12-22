@@ -255,6 +255,23 @@ test("area overrides select focused suites and summary renders cleanly", () => {
   assert.match(summary, /vm_fast/);
 });
 
+test("VM release archive tooling and release workflow enable vm-release-archives", () => {
+  const toolScope = computeScope({
+    changedFiles: ["tools/release/vm-archives.mjs"],
+    isPr: true,
+    graph,
+  });
+  assert.equal(toolScope.flags.run_vm_release_archives, true);
+  assert.equal(toolScope.flags.run_docs, false);
+
+  const releaseScope = computeScope({
+    changedFiles: [".github/workflows/release.yml"],
+    isPr: true,
+    graph,
+  });
+  assert.equal(releaseScope.flags.run_vm_release_archives, true);
+});
+
 test("every workflow reference to needs.changes.outputs.* matches changes.outputs and ci-scope.mjs", async () => {
   const { readFileSync } = await import("node:fs");
   const full = computeScope({ mode: "full", graph });
