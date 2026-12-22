@@ -118,6 +118,43 @@ pub fn execute_image_main_with_bridge_measured(
     )
 }
 
+/// [`execute_image_main_with_bridge_measured`] without a bridge, for a caller
+/// built without `ffi` whatever another crate asks of this one.
+#[cfg(not(target_arch = "wasm32"))]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "restored image and host execution inputs"
+)]
+pub fn execute_image_main_measured(
+    heap: &mut Heap,
+    program: &Program,
+    execution: usize,
+    entry: &Name,
+    root: Option<&Name>,
+    persistent: SessionPersistentState,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: Option<&SandboxConfig>,
+) -> (ExecutionReport, GpuStatsSlot) {
+    execute_image_main_with_bridge_measured(
+        heap,
+        program,
+        execution,
+        entry,
+        root,
+        persistent,
+        fuel,
+        host_mode,
+        program_args,
+        console_sink,
+        sandbox,
+        #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+        None,
+    )
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 type GpuStatsSlot = Option<flick_vm_core::GpuRunStats>;
 #[cfg(target_arch = "wasm32")]

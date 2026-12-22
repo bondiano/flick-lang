@@ -9,7 +9,7 @@ use super::contract::arity;
 use super::nominal::{PLAIN, kinded};
 use super::{Verdict, Walk};
 use crate::types::Checker;
-use crate::types::classes::Dict;
+use crate::types::classes::{Dict, has_metas};
 use crate::types::env::Form;
 use crate::types::lang::{self, Lang};
 use crate::types::ty::Type;
@@ -35,21 +35,7 @@ impl Checker<'_> {
             if args.len() < arity(&def.kind) {
                 return false;
             }
-            // the module's own types are read while its declarations are
-            // still being entered: only an imported type's answer is final
-            let own = *module == self.env.module;
-            let key = (module.clone(), name.clone(), bounded);
-            let cached = (!own)
-                .then(|| self.classes.owner_heads.borrow().get(&key).copied())
-                .flatten();
-            let need = cached.unwrap_or_else(|| {
-                let need = self.owner_need((module, name), bounded);
-                if !own {
-                    self.classes.owner_heads.borrow_mut().insert(key, need);
-                }
-                need
-            });
-            return match need {
+            return match self.owner_need_cached((module, name), bounded) {
                 None => true,
                 // the arguments reach what they reach where they occur
                 Some(Lang::Send) => false,
@@ -59,26 +45,74 @@ impl Checker<'_> {
         !self.reach_holds(ty, bounded)
     }
 
+    /// [`Self::owner_need`], read once. The module's own types are read while
+    /// its declarations are still being entered: an answer about one holds
+    /// until the next declaration, an imported type's is final.
+    fn owner_need_cached(&self, (module, name): (&str, &str), bounded: bool) -> Option<Lang> {
+        let own = *module == self.env.module;
+        let now = self.env.generation;
+        let key = (module.to_owned(), name.to_owned(), bounded);
+        let cached = self.classes.owner_heads.borrow().get(&key).copied();
+        match cached {
+            Some((read_at, need)) if !own || read_at == now => need,
+            _ => {
+                let need = self.owner_need((module, name), bounded);
+                let mut heads = self.classes.owner_heads.borrow_mut();
+                heads.insert(key, (now, need));
+                need
+            }
+        }
+    }
+
+    /// Whether the declaration of the type `ty` applies already settles that
+    /// no arguments make its fields `Send`. A type whose argument grows on
+    /// each level fails only at the depth limit, too slow to ask each time.
+    /// Only a walk can tell of a type not inferred yet, or with an error in it.
+    fn head_reaches_owner(&self, ty: &Type, bounded: bool) -> bool {
+        let (Type::Con { module, name }, args) = ty.spine() else {
+            return false;
+        };
+        self.env.type_def(module, name).is_some_and(|def| {
+            !matches!(def.form, Form::TypeLet { .. })
+                && args.len() >= arity(&def.kind)
+                && !has_metas(ty)
+                && !ty.contains(&mut |t| matches!(t, Type::Error))
+                && self.owner_need_cached((module, name), bounded).is_none()
+        })
+    }
+
     /// Whether a value of `ty` reaches no storage that only its owner may
     /// use through its own parts, its arguments included.
     pub(in crate::types) fn reach_holds(&self, ty: &Type, bounded: bool) -> bool {
         // the variables counted are those of the type as inference solved it;
         // a type still waiting on a computation is read again once it reduces
         let ty = self.zonk(ty);
-        !matches!(
-            self.capability(&ty, &[], &mut Walk::reach(&ty, bounded), 0),
-            Verdict::Fails(_)
-        )
+        !self.head_reaches_owner(&ty, bounded)
+            && !matches!(
+                self.capability(&ty, &[], &mut Walk::reach(&ty, bounded), 0),
+                Verdict::Fails(_)
+            )
+    }
+
+    /// Why a value of `ty` reaches storage that only its owner may use, apart
+    /// from what the variables of `ty` stand for; `None` when it does not.
+    pub(in crate::types) fn owner_reach(&self, ty: &Type) -> Option<String> {
+        let ty = self.zonk(ty);
+        match self.capability(&ty, &[], &mut Walk::reach(&ty, false), 0) {
+            Verdict::Fails(why) => Some(why),
+            _ => None,
+        }
     }
 
     /// Whether a value of `ty` is already known to reach no storage that only
     /// its owner may use (`Verdict::Holds`, not waiting on an unsolved meta).
     pub(in crate::types) fn reach_definitely_holds(&self, ty: &Type, bounded: bool) -> bool {
         let ty = self.zonk(ty);
-        matches!(
-            self.capability(&ty, &[], &mut Walk::reach_known(&ty, bounded), 0),
-            Verdict::Holds
-        )
+        !self.head_reaches_owner(&ty, bounded)
+            && matches!(
+                self.capability(&ty, &[], &mut Walk::reach_known(&ty, bounded), 0),
+                Verdict::Holds
+            )
     }
 
     /// Whether `ty` is `Send` under `givens` when only the variables in
@@ -89,6 +123,10 @@ impl Checker<'_> {
         counted: Vec<Type>,
         givens: &[Type],
     ) -> bool {
+        // a given may name the whole type, so only without one is its head enough
+        if givens.is_empty() && self.head_reaches_owner(ty, false) {
+            return false;
+        }
         let mut walk = Walk::reach(ty, false);
         walk.reach = Some(counted);
         let closed = (!givens.is_empty()).then(|| self.closure_cached(givens));

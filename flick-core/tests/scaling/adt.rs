@@ -69,6 +69,35 @@ fn match_of_2048_constructors_checks_in_linear_time() {
     assert_linear("ADT match", |size| adt_module(size, AdtUse::Match), 2048);
 }
 
+/// Functions over an indexed type; with `grows`, a field of it has a larger
+/// index on each level.
+fn indexed_module(functions: usize, grows: bool) -> String {
+    let argument = if grows { "b -> a" } else { "a" };
+    let mut out = format!(
+        "module App.Indexed exposing (Expr(..))\n\ntype Expr a =\n  | Number Int : Expr Int\n  | Flag Bool : Expr Bool\n  | If (Expr Bool) (Expr a) (Expr a) : Expr a\n  | Apply (Expr ({argument})) (Expr b) : Expr a\n"
+    );
+    for i in 0..functions {
+        let _ = write!(
+            out,
+            "\nturn{i} : Expr Bool -> Expr Bool\nlet rec turn{i} e =\n  match e with\n  | Flag b -> Flag (not b)\n  | If c t f -> If c (turn{i} t) (turn{i} f)\n  | Apply _ _ -> If e (Flag false) (Flag true)\n"
+        );
+    }
+    out
+}
+
+#[test]
+fn a_type_that_grows_on_each_level_checks_near_the_time_of_one_that_does_not() {
+    let _alone = alone();
+    let [plain, growing] = [false, true].map(|grows| indexed_module(40, grows));
+    let [plain, growing] = fastest([&mut || time(&plain), &mut || time(&growing)]);
+    let ratio = growing.as_secs_f64() / plain.as_secs_f64();
+    println!("indexed type: plain {plain:?}, growing {growing:?}, ratio {ratio:.1}");
+    assert!(
+        ratio < 4.0,
+        "the growing type takes {ratio:.1} times as long"
+    );
+}
+
 #[cfg(feature = "native-project")]
 #[test]
 fn derived_show_of_4096_constructors_emits_go_in_linear_time() {
