@@ -104,13 +104,19 @@ pub(crate) fn handles_service(
     environment: &BackendEnvironment,
     service: &str,
 ) -> Option<bool> {
-    let descriptor = options::descriptor_for_target(project, Some(&environment.backend))
-        .or_else(|| options::descriptor_for_project(project))?;
-    Some(descriptor.handled_services.iter().any(|entry| {
-        entry.environment.backend == environment.backend
+    let descriptor = options::descriptor_for_target(project, Some(&environment.backend))?;
+    let mut saw_env = false;
+    for entry in &descriptor.handled_services {
+        if entry.environment.backend == environment.backend
             && entry.environment.platform == environment.platform
-            && entry.services.iter().any(|s| s == service)
-    }))
+        {
+            saw_env = true;
+            if entry.services.iter().any(|s| s == service) {
+                return Some(true);
+            }
+        }
+    }
+    saw_env.then_some(false)
 }
 
 /// Alternate file extension the project's selected target backend uses for local

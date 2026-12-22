@@ -68,14 +68,12 @@ let query sql = Database.run_sql sql
     assert_eq!(browser.status.code(), Some(1), "{browser:?}");
     assert_eq!(diagnostic_codes(&browser.stderr), ["FLICK-E020"]);
 
-    // `--target vm` (resolving `vm/native`) rejects BOTH `@when "js"` (FLICK-P064) and `Database` (FLICK-E020).
+    // `--target vm` (resolving `vm/native`) rejects `@when "js"` (FLICK-P064) early.
     let vm = flick_in(&dir, &["check", "--diagnostics", "json", "--target", "vm"]);
     assert_eq!(vm.status.code(), Some(1), "{vm:?}");
-    let mut vm_codes = diagnostic_codes(&vm.stderr);
-    vm_codes.sort();
-    assert_eq!(vm_codes, ["FLICK-E020", "FLICK-P064"]);
+    assert_eq!(diagnostic_codes(&vm.stderr), ["FLICK-P064"]);
 
-    // `--environment vm/native` produces the same early diagnostics without editing `flick.toml`.
+    // `--environment vm/native` produces the same early diagnostic without editing `flick.toml`.
     let vm_env = flick_in(
         &dir,
         &[
@@ -87,9 +85,7 @@ let query sql = Database.run_sql sql
         ],
     );
     assert_eq!(vm_env.status.code(), Some(1), "{vm_env:?}");
-    let mut vm_env_codes = diagnostic_codes(&vm_env.stderr);
-    vm_env_codes.sort();
-    assert_eq!(vm_env_codes, ["FLICK-E020", "FLICK-P064"]);
+    assert_eq!(diagnostic_codes(&vm_env.stderr), ["FLICK-P064"]);
 }
 
 #[test]

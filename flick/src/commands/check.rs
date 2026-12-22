@@ -259,21 +259,34 @@ fn resolve_check_target(
         return Ok((None, rt));
     }
     let effective_target = target_flag.or_else(|| parsed_env.as_ref().map(|e| e.backend.as_str()));
-    let descriptor =
-        project.and_then(|p| backend_options::descriptor_for_target(p, effective_target));
-    let rt = match (&descriptor, project) {
-        (Some(desc), Some(proj)) => backend_options::project_stages_by_class(desc, proj),
-        (Some(desc), None) => desc.stages_by_class_option.is_some(),
-        (None, _) => match effective_target {
+    #[cfg(feature = "wasm-backends")]
+    let (rt, backend) = {
+        let descriptor =
+            project.and_then(|p| backend_options::descriptor_for_target(p, effective_target));
+        let rt = match (&descriptor, project) {
+            (Some(desc), Some(proj)) => backend_options::project_stages_by_class(desc, proj),
+            (Some(desc), None) => desc.stages_by_class_option.is_some(),
+            (None, _) => match effective_target {
+                Some("js" | "flick/js") | None => project::stages_by_class(host, project, None),
+                Some(_) => false,
+            },
+        };
+        let backend = descriptor.as_ref().map(backend_options::descriptor_tags);
+        (rt, backend)
+    };
+    #[cfg(not(feature = "wasm-backends"))]
+    let (rt, backend) = {
+        let rt = match effective_target {
             Some("js" | "flick/js") | None => project::stages_by_class(host, project, None),
             Some(_) => false,
-        },
+        };
+        (rt, None)
     };
     let override_val = TargetOverride {
         target: target_flag.map(str::to_owned),
         environment: parsed_env,
         target_overridden: target_flag.is_some(),
-        backend: descriptor.as_ref().map(backend_options::descriptor_tags),
+        backend,
         ..TargetOverride::default()
     };
     Ok((Some(override_val), rt))

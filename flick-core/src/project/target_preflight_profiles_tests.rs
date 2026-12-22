@@ -64,7 +64,18 @@ fn check_project(
 }
 
 #[test]
-fn vm_native_rejects_unhandled_database_at_use_site() {
+fn vm_native_rejects_non_native_backend_services_at_use_site() {
+    let custom_backend = BackendTags {
+        id: "acme/cloud".into(),
+        short: "cloud".into(),
+        tags: vec!["cloud".into()],
+        axes: vec![],
+        environments: vec![("cloud".into(), "server".into())],
+        handled_services: vec![("cloud".into(), "server".into(), vec!["Queue".into()])],
+        foreign_adapters: Vec::new(),
+        type_form_attributes: Vec::new(),
+        value_abi: None,
+    };
     let manifest = r#"schema-version = 1
 [project]
 kind = "lib"
@@ -72,16 +83,16 @@ kind = "lib"
 environment = "vm/native"
 "#;
     let lib = r#"module App.Lib exposing (run)
-service Database =
-  query : String ->{} String
+service Queue =
+  send : String ->{} Unit
 
-run : Unit ->{Database} String
-let run () = Database.query "select 1"
+run : Unit ->{Queue} Unit
+let run () = Queue.send "ping"
 "#;
     let (diagnostics, sources) = check_project(
         &[("/app/flick.toml", manifest), ("/app/src/App/Lib.fl", lib)],
         &["/app/src/App/Lib.fl"],
-        vec![],
+        vec![custom_backend],
     );
     let e020: Vec<_> = diagnostics
         .iter()
@@ -89,7 +100,7 @@ let run () = Database.query "select 1"
         .collect();
     assert_eq!(e020.len(), 1, "{diagnostics:?}");
     let span = e020[0].span.expect("use-site span");
-    assert_eq!(&sources.get(span.file).text[span.range()], "Database.query");
+    assert_eq!(&sources.get(span.file).text[span.range()], "Queue.send");
 }
 
 #[test]

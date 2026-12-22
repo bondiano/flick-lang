@@ -88,6 +88,10 @@ impl GatedTable {
         handles_service: Option<HandlesService<'_>>,
     ) -> u64 {
         self.services.iter().fold(0, |mask, name| {
+            let default_host_handled = DEFAULT_GATED.contains(&name.as_str())
+                && (handles(&env.pair(), name)
+                    || env.tags.contains("node")
+                    || env.tags.contains("native"));
             let host_handled = env.host_package.is_some()
                 && (env.tags.contains("node") || env.tags.contains("native"));
             let handled = match handles_service
@@ -96,7 +100,7 @@ impl GatedTable {
             {
                 Some(true) => true,
                 Some(false) => host_handled,
-                None => handles(&env.pair(), name) || host_handled,
+                None => default_host_handled || host_handled,
             };
             if handled { mask | self.bit(name) } else { mask }
         })
