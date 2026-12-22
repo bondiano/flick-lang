@@ -5,15 +5,26 @@ import { test } from "node:test";
 const workflow = readFileSync(new URL("../workflows/ci-e2e.yml", import.meta.url), "utf8");
 const justfile = readFileSync(new URL("../../justfile", import.meta.url), "utf8");
 
-test("the VM matrix covers every nextest partition and keeps the 30-minute limit", () => {
-  const ci = readFileSync(new URL("../workflows/ci.yml", import.meta.url), "utf8");
-  const vm = ci.split("  unit-vm:\n")[1]?.split("\n  features-core:")[0];
-  assert.ok(vm);
-  assert.match(vm, /timeout-minutes: 30\n/);
-  const count = Number(vm.match(/run: just unit-vm-fast \$\{\{ matrix.shard \}\}\/(\d+)/)?.[1]);
-  assert.ok(count >= 3, "the two-way VM split timed out during nextest");
-  const matrix = JSON.parse(vm.match(/shard: (\[.*\])/)[1]);
-  assert.deepEqual(matrix, Array.from({ length: count }, (_, i) => i + 1));
+for (const [job, recipe, timeout] of [["unit-vm", "unit-vm-fast", 30], ["unit-flick", "unit-flick", 35]]) {
+  test(`the ${job} matrix covers every partition within the ${timeout}-minute limit`, () => {
+    const ci = readFileSync(new URL("../workflows/ci.yml", import.meta.url), "utf8");
+    const steps = ci.split(`\n  ${job}:\n`)[1]?.split(/\n  [\w-]+:\n/)[0];
+    assert.ok(steps);
+    assert.ok(steps.includes(`timeout-minutes: ${timeout}\n`));
+    const run = steps.split(`run: just ${recipe} `)[1];
+    const count = Number(run?.match(/^\$\{\{ matrix\.shard \}\}\/(\d+)/)?.[1]);
+    assert.ok(count >= 4, "keep headroom on a cold runner");
+    const matrix = JSON.parse(steps.match(/shard: (\[.*\])/)[1]);
+    assert.deepEqual(matrix, Array.from({ length: count }, (_, i) => i + 1));
+    assert.equal(Number(steps.match(/name: unit-[\w-]+ .+\/(\d+)\)/)?.[1]), count);
+  });
+}
+
+test("nextest spreads small test binaries across the entire matrix", () => {
+  for (const recipe of ["unit-vm-fast", "unit-flick", "e2e-tests"]) {
+    const body = justfile.split(`\n${recipe} part=""`)[1]?.split("\n\n")[0];
+    assert.ok(body && /--partition "?slice:/.test(body), recipe);
+  }
 });
 
 test("compiler E2E shards reuse the VM and guests and run all recipe prerequisites", () => {
