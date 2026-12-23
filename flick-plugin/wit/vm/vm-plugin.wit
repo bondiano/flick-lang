@@ -1,4 +1,4 @@
-package flick:vm-plugin@0.1.0;
+package flick:vm-plugin@0.2.0;
 
 /// What a plugin adds to the Flick VM and the values it exchanges with it.
 interface types {
@@ -33,6 +33,43 @@ interface types {
     owned-bytes(buffer),
   }
 
+  /// Outcome of a host function call: either an immediate value or a
+  /// cooperative suspension on a wakeable host task (`task-id`) until the
+  /// VM scheduler wakes it without polling or spending fuel.
+  variant call-outcome {
+    ready(value),
+    suspend(u64),
+  }
+
+  /// Outcome of polling a suspended host task after its wake fired.
+  /// `pending(new-task-id)` keeps the calling fiber parked on a fresh wake
+  /// registration (for example when a wake was filtered out by the plugin).
+  variant poll-outcome {
+    pending(u64),
+    ready(value),
+  }
+
+  /// Physical dimensions of a native host window in pixels.
+  record window-size {
+    width: u32,
+    height: u32,
+  }
+
+  /// One keyboard, pointer, or window lifecycle event delivered from the
+  /// host window's bounded input queue.
+  variant input-event {
+    key-down(tuple<string, bool>),
+    key-up(string),
+    pointer-move(tuple<f64, f64>),
+    pointer-down(string),
+    pointer-up(string),
+    resized(tuple<u32, u32>),
+    scale-changed(f64),
+    close-requested,
+    redraw,
+    overflow(tuple<list<string>, list<string>>),
+  }
+
   /// A function of the plugin. A program binds an intrinsic with
   /// `foreign pure f from "plugin:<id>" "<name>"` and a host function
   /// with a `foreign` of no mode; `signature` is the Flick type the
@@ -53,12 +90,98 @@ interface types {
   }
 }
 
+/// Host clocks; importing this interface requires `Capability::Clock`.
+interface host-clock {
+  /// Monotonic clock in nanoseconds (host clock or deterministic VM clock).
+  monotonic-nanos: func() -> u64;
+  /// Wall clock in milliseconds since the Unix epoch.
+  wall-millis: func() -> s64;
+}
+
+/// Cooperative wake tasks backed by the VM's `HostWakeHub`; importing this
+/// interface requires only `Capability::Plugins`.
+interface host-tasks {
+  /// Allocates a new opaque wake key for plugin-driven async notifications.
+  alloc-key: func() -> u64;
+  /// Advances `key`'s monotonic version and wakes every fiber parked on it.
+  wake-key: func(key: u64);
+  /// Snapshots `key`'s current monotonic version (call before checking state
+  /// to eliminate lost wakeups).
+  key-version: func(key: u64) -> u64;
+  /// Registers a wakeable task for `key` if unchanged since `seen-version`,
+  /// with an optional monotonic deadline in nanoseconds. Returns `none` if
+  /// `key` already advanced since `seen-version`.
+  park-on-key: func(key: u64, seen-version: u64, deadline-ns: option<u64>) -> option<u64>;
+  /// Registers a timer-only wakeable task expiring at `deadline-ns`
+  /// (monotonic nanoseconds).
+  park-until: func(deadline-ns: u64) -> u64;
+  /// Cancels a previously registered wakeable task.
+  cancel-key-task: func(task-id: u64);
+}
+
+/// Native host window inspection and readiness waits; importing this
+/// interface requires `Capability::Window`.
+interface host-window {
+  use types.{window-size};
+
+  /// Handle ID of the currently open VM window, if any.
+  active-window: func() -> option<s64>;
+  /// Whether `window-id` has completed surface and OS initialization.
+  is-ready: func(window-id: s64) -> result<bool, string>;
+  /// Physical pixel dimensions of `window-id`.
+  size: func(window-id: s64) -> result<window-size, string>;
+  /// Surface pixel format name (for example `"Bgra8UnormSrgb"`), if ready.
+  surface-format: func(window-id: s64) -> result<option<string>, string>;
+  /// Requests a redraw on `window-id`.
+  request-redraw: func(window-id: s64) -> result<_, string>;
+  /// Snapshots the monotonic wake version for `window-id`'s readiness.
+  ready-version: func(window-id: s64) -> u64;
+  /// Registers a cooperative wake task on `window-id`'s readiness if unchanged
+  /// since `seen-version`. Returns `none` if readiness already changed.
+  park-until-ready: func(window-id: s64, seen-version: u64, deadline-ns: option<u64>) -> option<u64>;
+}
+
+/// Native host window input queue and zero-poll input waits; importing this
+/// interface requires `Capability::Input`.
+interface host-input {
+  use types.{input-event};
+
+  /// Pops the next queued input event for `window-id`, or `none` immediately.
+  poll-event: func(window-id: s64) -> result<option<input-event>, string>;
+  /// Snapshots the monotonic wake version for `window-id`'s input queue
+  /// (call before `poll-event` to eliminate lost wakeups).
+  input-version: func(window-id: s64) -> u64;
+  /// Registers a cooperative wake task on `window-id`'s input queue if
+  /// unchanged since `seen-version`. Returns `none` if input already arrived.
+  park-until-input: func(window-id: s64, seen-version: u64, deadline-ns: option<u64>) -> option<u64>;
+}
+
+/// Native host GPU inspection and submission waits; importing this interface
+/// requires `Capability::Graphics`.
+interface host-graphics {
+  /// Handle IDs of currently open GPU devices in this VM session.
+  active-devices: func() -> list<s64>;
+  /// Snapshots the monotonic wake version for GPU submission `seq` on `device-id`.
+  submission-version: func(device-id: s64, seq: u64) -> u64;
+  /// Registers a cooperative wake task for GPU submission `seq` on `device-id`.
+  park-until-submission: func(
+    device-id: s64,
+    seq: u64,
+    seen-version: u64,
+    deadline-ns: option<u64>,
+  ) -> option<u64>;
+}
+
 interface runtime {
-  use types.{buffer, descriptor, value};
+  use types.{buffer, call-outcome, descriptor, poll-outcome, value};
 
   describe: func() -> descriptor;
   invoke-intrinsic: func(name: string, args: list<value>) -> result<value, string>;
-  invoke-host-function: func(name: string, args: list<value>) -> result<value, string>;
+  invoke-host-function: func(name: string, args: list<value>) -> result<call-outcome, string>;
+  /// Polls a previously suspended host task once its wake notification fired.
+  poll-task: func(task-id: u64) -> result<poll-outcome, string>;
+  /// Cancels a previously suspended host task when its Flick fiber is aborted.
+  cancel-task: func(task-id: u64);
   /// Rewrites prepared bytecode: the VM's CBOR encoding of it in, the same
   /// encoding out. The VM runs a pass twice and verifies what it returns.
   run-pass: func(name: string, bytecode: list<u8>) -> result<list<u8>, string>;
@@ -76,6 +199,38 @@ interface runtime {
   release: func(handles: list<u32>);
 }
 
+/// Pure VM plugin world: imports no host interfaces.
 world vm-plugin {
+  export runtime;
+}
+
+/// Import-only world for async host interfaces (`vm-guest-async`).
+world vm-async-imports {
+  import host-clock;
+  import host-tasks;
+}
+
+/// Import-only world for desktop host interfaces (`vm-guest-desktop`).
+world vm-desktop-imports {
+  import host-window;
+  import host-input;
+  import host-graphics;
+}
+
+/// Async VM plugin world: imports host clocks and cooperative wake tasks.
+world vm-async-plugin {
+  import host-clock;
+  import host-tasks;
+  export runtime;
+}
+
+/// Desktop VM plugin world: imports capability-gated clock, tasks, window,
+/// input and graphics host interfaces.
+world vm-desktop-plugin {
+  import host-clock;
+  import host-tasks;
+  import host-window;
+  import host-input;
+  import host-graphics;
   export runtime;
 }

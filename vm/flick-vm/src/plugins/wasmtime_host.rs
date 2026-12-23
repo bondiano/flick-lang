@@ -1,27 +1,32 @@
 //! Plugins as WebAssembly components in wasmtime. A component is pinned as
 //! a backend component is: the sha256 of its bytes, its id and version,
 //! and the range of `flick:vm-plugin` it speaks, checked before it runs.
-//! It must export the world's interface with its types and import nothing,
-//! both checked before it runs; each call gets a budget of fuel, and the
-//! instance a bounded memory, which keeps its state from call to call.
+//! It must export `flick:vm-plugin/runtime@0.2.0` and import only permitted
+//! `flick:vm-plugin@0.2.0` host interfaces granted by the active sandbox's
+//! [`CapabilitySet`]; each call gets a budget of fuel, and the instance a
+//! bounded memory, which keeps its state from call to call.
 
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use flick_vm_core::plugins_abi::{PluginCallOutcome, PluginPollOutcome};
+use flick_vm_core::plugins_host::PluginHostBridge;
+use flick_vm_core::sandbox::{Capability, CapabilitySet};
 use flick_wasmtime_host::{
-    EngineSpec, MemoryLimits, build_engine, describe_trap, memory_limits, prepare_fuel,
-    verify_sha256_pin, version_in_range,
+    EngineSpec, build_engine, describe_trap, memory_limits, prepare_fuel, verify_sha256_pin,
+    version_in_range,
 };
 use serde::Deserialize;
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Engine, Store};
 
+use super::wasmtime_imports::{PluginStoreState, check_and_link_imports};
 use super::{
     Buffer, Copies, CopyCounter, Descriptor, Function, PluginError, PluginHost, PluginValue,
 };
 
-mod wit {
+pub(super) mod wit {
     wasmtime::component::bindgen!({
-        world: "vm-plugin",
+        world: "vm-desktop-plugin",
         path: "../../flick-plugin/wit/vm",
     });
 }
@@ -30,7 +35,7 @@ use wit::exports::flick::vm_plugin::runtime;
 use wit::flick::vm_plugin::types;
 
 /// The version of `flick:vm-plugin` this VM speaks.
-pub const INTERFACE_VERSION: &str = "0.1.0";
+pub const INTERFACE_VERSION: &str = "0.2.0";
 
 /// What one call may compute and the memory an instance may take.
 const FUEL: u64 = 1_000_000_000;
@@ -68,7 +73,8 @@ impl ComponentPin {
 
 /// An instance of a pinned component.
 pub struct WasmtimePlugin {
-    instance: Mutex<(Store<MemoryLimits>, wit::VmPlugin)>,
+    instance: Mutex<(Store<PluginStoreState>, wit::VmDesktopPlugin)>,
+    required_capabilities: CapabilitySet,
     copies: CopyCounter,
 }
 
@@ -87,12 +93,33 @@ fn engine() -> Result<&'static Engine, String> {
 }
 
 impl WasmtimePlugin {
-    /// Checks `bytes` against `pin`, then compiles and instantiates them.
+    /// Checks `bytes` against `pin`, then compiles and instantiates them with
+    /// only [`Capability::Plugins`] granted (allowing pure components and
+    /// `host-tasks`, while refusing `host-clock`, `host-window`, `host-input`,
+    /// and `host-graphics`).
     ///
     /// # Errors
-    /// When the digest, the interface range or the descriptor differ from
+    /// When the digest, interface range, imports, or descriptor differ from
     /// the pin, or the component does not instantiate.
     pub fn load(pin: &ComponentPin, bytes: &[u8]) -> Result<Self, PluginError> {
+        Self::load_with_capabilities(
+            pin,
+            bytes,
+            CapabilitySet::default_untrusted().allow(Capability::Plugins),
+        )
+    }
+
+    /// Checks `bytes` against `pin`, validates every host import against
+    /// `capabilities`, and compiles and instantiates the component.
+    ///
+    /// # Errors
+    /// When the digest, interface range, imports, required capabilities, or
+    /// descriptor fail validation, or the component does not instantiate.
+    pub fn load_with_capabilities(
+        pin: &ComponentPin,
+        bytes: &[u8],
+        capabilities: CapabilitySet,
+    ) -> Result<Self, PluginError> {
         let refuse = |reason: String| PluginError::Pin {
             plugin: pin.identity.id.clone(),
             reason,
@@ -107,15 +134,17 @@ impl WasmtimePlugin {
         }
         let engine = engine().map_err(&refuse)?;
         let component = Component::new(engine, bytes).map_err(|e| refuse(e.to_string()))?;
-        let pre = check_world(&pin.identity.id, engine, &component)?;
-        let mut store = Store::new(engine, memory_limits(MEMORY));
-        store.limiter(|limits| limits);
+        let (pre, required_capabilities) =
+            check_world(&pin.identity.id, engine, &component, capabilities)?;
+        let mut store = Store::new(engine, PluginStoreState::new(memory_limits(MEMORY)));
+        store.limiter(|state| &mut state.limits);
         prepare_fuel(&mut store, FUEL).map_err(|e| refuse(e.to_string()))?;
         let bindings = pre
             .instantiate(&mut store)
             .map_err(|e| refuse(describe_trap(&e)))?;
         let plugin = Self {
             instance: Mutex::new((store, bindings)),
+            required_capabilities,
             copies: CopyCounter::default(),
         };
         let descriptor = plugin.describe().map_err(&refuse)?;
@@ -130,7 +159,7 @@ impl WasmtimePlugin {
 
     fn call<R>(
         &self,
-        f: impl FnOnce(&runtime::Guest, &mut Store<MemoryLimits>) -> wasmtime::Result<R>,
+        f: impl FnOnce(&runtime::Guest, &mut Store<PluginStoreState>) -> wasmtime::Result<R>,
     ) -> Result<R, String> {
         let mut instance = self.instance.lock().unwrap_or_else(PoisonError::into_inner);
         let (store, bindings) = &mut *instance;
@@ -139,14 +168,15 @@ impl WasmtimePlugin {
     }
 }
 
-/// Checks, before any of its code runs, that `component` exports the
-/// interface of the world this VM speaks with its types and imports
-/// nothing but that world's types: a VM plugin gets no host authority.
+/// Checks, before any of its code runs, that `component` exports
+/// `flick:vm-plugin/runtime@0.2.0` and imports only permitted host interfaces
+/// granted by `capabilities`.
 fn check_world(
     plugin: &str,
     engine: &Engine,
     component: &Component,
-) -> Result<wit::VmPluginPre<MemoryLimits>, PluginError> {
+    capabilities: CapabilitySet,
+) -> Result<(wit::VmDesktopPluginPre<PluginStoreState>, CapabilitySet), PluginError> {
     let world = |reason: String| PluginError::World {
         plugin: plugin.to_owned(),
         reason,
@@ -163,22 +193,13 @@ fn check_world(
             exports.join(", ")
         )));
     }
-    // the world's own types, an interface of no functions, grant nothing
-    let types = format!("flick:vm-plugin/types@{INTERFACE_VERSION}");
-    if let Some((import, _)) = ty.imports(engine).find(|(name, _)| *name != types) {
-        return Err(PluginError::Import {
-            plugin: plugin.to_owned(),
-            import: import.to_owned(),
-        });
-    }
     let mut linker = Linker::new(engine);
-    linker
-        .instance(&types)
-        .map_err(|e| world(format!("{e:#}")))?;
-    linker
+    let required = check_and_link_imports(plugin, engine, component, capabilities, &mut linker)?;
+    let pre = linker
         .instantiate_pre(component)
-        .and_then(wit::VmPluginPre::new)
-        .map_err(|e| world(format!("{e:#}")))
+        .and_then(wit::VmDesktopPluginPre::new)
+        .map_err(|e| world(format!("{e:#}")))?;
+    Ok((pre, required))
 }
 
 fn function(f: types::Function) -> Function {
@@ -265,9 +286,49 @@ impl PluginHost for WasmtimePlugin {
         name: &str,
         args: &[PluginValue],
     ) -> Result<PluginValue, String> {
+        match self.invoke_host_function_async(name, args)? {
+            PluginCallOutcome::Ready(val) => Ok(val),
+            PluginCallOutcome::Suspend(task_id) => {
+                self.cancel_task(task_id);
+                Err(format!(
+                    "`{name}` suspended asynchronously on task `{task_id}` in a synchronous call"
+                ))
+            }
+        }
+    }
+
+    fn invoke_host_function_async(
+        &self,
+        name: &str,
+        args: &[PluginValue],
+    ) -> Result<PluginCallOutcome<PluginValue>, String> {
         let wit_args = self.lower(args);
-        let result = self.call(|r, s| r.call_invoke_host_function(s, name, &wit_args))?;
-        Ok(self.lift(result?))
+        let outcome = self.call(|r, s| r.call_invoke_host_function(s, name, &wit_args))??;
+        Ok(match outcome {
+            types::CallOutcome::Ready(val) => PluginCallOutcome::Ready(self.lift(val)),
+            types::CallOutcome::Suspend(task_id) => PluginCallOutcome::Suspend(task_id),
+        })
+    }
+
+    fn poll_task(&self, task_id: u64) -> Result<PluginPollOutcome<PluginValue>, String> {
+        let outcome = self.call(|r, s| r.call_poll_task(s, task_id))??;
+        Ok(match outcome {
+            types::PollOutcome::Pending(next_id) => PluginPollOutcome::Pending(next_id),
+            types::PollOutcome::Ready(val) => PluginPollOutcome::Ready(self.lift(val)),
+        })
+    }
+
+    fn cancel_task(&self, task_id: u64) {
+        let _ = self.call(|r, s| r.call_cancel_task(s, task_id));
+    }
+
+    fn required_capabilities(&self) -> CapabilitySet {
+        self.required_capabilities
+    }
+
+    fn bind_host_bridge(&self, bridge: Option<Arc<dyn PluginHostBridge>>) {
+        let mut instance = self.instance.lock().unwrap_or_else(PoisonError::into_inner);
+        instance.0.data_mut().bridge = bridge;
     }
 
     fn run_pass(&self, name: &str, bytecode: &[u8]) -> Result<Vec<u8>, String> {

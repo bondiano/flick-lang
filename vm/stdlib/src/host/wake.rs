@@ -46,6 +46,7 @@ struct Waiter {
 #[derive(Debug)]
 struct WakeInner {
     next_id: u64,
+    next_external_key: u64,
     versions: BTreeMap<HostWakeKey, u64>,
     waiters: BTreeMap<u64, Waiter>,
     ready: VecDeque<u64>,
@@ -55,6 +56,7 @@ impl Default for WakeInner {
     fn default() -> Self {
         Self {
             next_id: NATIVE_TASK_ID_BASE,
+            next_external_key: 1,
             versions: BTreeMap::new(),
             waiters: BTreeMap::new(),
             ready: VecDeque::new(),
@@ -205,6 +207,31 @@ impl HostWakeHub {
             self.has_deadlines.store(true, Ordering::Release);
         }
         HostWaitAction::Park(id)
+    }
+
+    /// Allocates a fresh opaque key ID for [`HostWakeKey::External`].
+    #[must_use]
+    pub fn alloc_external_key(&self) -> u64 {
+        let mut inner = self.lock();
+        let key = inner.next_external_key;
+        inner.next_external_key = key.wrapping_add(1).max(1);
+        key
+    }
+
+    /// Registers a timer-only waiter that becomes ready once `now_ns >= deadline_ns`.
+    #[must_use]
+    pub fn register_deadline(&self, deadline_ns: u64) -> u64 {
+        let mut inner = self.lock();
+        let id = Self::alloc_id(&mut inner);
+        inner.waiters.insert(
+            id,
+            Waiter {
+                key: None,
+                deadline_ns: Some(deadline_ns),
+            },
+        );
+        self.has_deadlines.store(true, Ordering::Release);
+        id
     }
 
     /// Registers an indefinite waiter (used by mock/recording hosts where only

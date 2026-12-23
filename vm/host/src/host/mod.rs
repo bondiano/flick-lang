@@ -74,7 +74,7 @@ use flick_vm_stdlib::HostServices;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_stdlib::host::{NativeHostOps, NativeHostState, validate_service};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use flick_vm_stdlib::{HostMode, HostWaitAction, HostWakeHub, VmHooks};
+use flick_vm_stdlib::{HostMode, HostWaitAction, HostWakeHub, SessionPluginBridge, VmHooks};
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use fs_handle::FsFileEntry;
@@ -110,6 +110,7 @@ pub use flick_vm_stdlib::host::{DRAW, MILLIS, MONOTONIC_NANOS, NANOS};
 #[derive(Debug)]
 pub(crate) struct NativeHostTable {
     wake_hub: Option<Arc<HostWakeHub>>,
+    plugin_bridge: Option<Arc<SessionPluginBridge>>,
     #[cfg(feature = "window")]
     window: Option<window::SessionWindow>,
     #[cfg(feature = "graphics")]
@@ -135,6 +136,7 @@ impl NativeHostTable {
     pub(crate) fn new() -> Self {
         Self {
             wake_hub: None,
+            plugin_bridge: None,
             #[cfg(feature = "window")]
             window: None,
             #[cfg(feature = "graphics")]
@@ -303,6 +305,10 @@ impl NativeHostState for NativeHostTable {
 
     fn set_wake_hub(&mut self, hub: Arc<HostWakeHub>) {
         wait::set_table_wake_hub(self, hub);
+    }
+
+    fn set_plugin_bridge(&mut self, bridge: Arc<SessionPluginBridge>) {
+        wait::set_table_plugin_bridge(self, bridge);
     }
 
     fn prepare_host_wait(

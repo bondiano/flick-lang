@@ -66,6 +66,8 @@ impl Machine<'_, '_> {
         self.cleanup_memo_maps(roots);
         for (id, task) in mem::take(&mut self.pending_host_tasks) {
             self.host_services.wake_hub().cancel(id);
+            #[cfg(feature = "vm-plugins")]
+            self.cancel_plugin_wait(id, task.plugin_wait.as_ref());
             roots.extend(task.catch_fn);
         }
         self.run_queue.clear();
