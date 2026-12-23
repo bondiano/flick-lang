@@ -15,7 +15,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::fields;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::lang::{self, Lang};
-use crate::types::{Form, Type};
+use crate::types::{Form, Type, stored_record};
 
 /// A record type alias, by its module and name.
 pub(super) type Owner = (String, String);
@@ -79,7 +79,7 @@ impl Ide<'_> {
     /// `record`, when the checker typed it as that alias: through aliases of
     /// it in the alias's own module.
     pub(super) fn owner_of(&self, record: &Type, label: &str) -> Result<Owner, Unproven> {
-        let (module, mut name) = match strip(record).spine().0 {
+        let (module, mut name) = match read_record(record).spine().0 {
             Type::Con { module, name } => (module, name),
             Type::Record(row) if row.tail.is_some() => return Err(Unproven::Open),
             Type::Record(_) => return Err(Unproven::Structural),
@@ -248,6 +248,13 @@ impl Ide<'_> {
             .map(|(r, t)| (*r, t))
             .collect()
     }
+}
+
+/// The record a field of a value of type `ty` is read of: `ty`, or the
+/// record in the storage it owns.
+fn read_record(ty: &Type) -> &Type {
+    let ty = strip(ty);
+    stored_record(ty).map_or(ty, strip)
 }
 
 /// The record an alias declaration is: its body when that is a record type.

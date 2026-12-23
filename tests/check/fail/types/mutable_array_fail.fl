@@ -1,0 +1,29 @@
+// An ordinary mutable array stays with the code that made it: neither the
+// array nor a closure over it may cross to another execution owner, and no
+// exclusive record may take one in.
+module App.MutableArrayFail exposing (..)
+
+import Fiber
+import MutableArray exposing (MutableArray)
+
+need_send : Send a => a -> Unit
+let need_send _ = ()
+
+send_array : MutableArray Int -> Unit
+let send_array a = need_send a
+
+spawn_over_array : Unit ->{Async, State} Unit
+let spawn_over_array () = scope s {
+  let a = MutableArray.make 2 0
+  let fiber = Fiber.spawn s (fun _ -> ()) (task { MutableArray.length a })
+  let _ = Fiber.join fiber
+  ()
+}
+
+own_array : MutableArray Int ->{Alloc} Owned { mut items : MutableArray Int }
+let own_array items = { items }
+
+//~ FLICK-T120 @13:20-13:29 `MutableArray Int` is not `Send`: it publishes no `Send` contract
+//~ FLICK-T120 @18:15-18:26 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T117 @23:13-23:78 it publishes no `Send` contract
+//~ FLICK-T117 @24:25-24:30 it publishes no `Send` contract

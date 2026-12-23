@@ -29,8 +29,13 @@ test("a Pages invitation shares one browser VM with twelve guests over encrypted
   async function prepare(context: BrowserContext, guest = false) {
     await context.addInitScript(() => Object.defineProperty(window, "RTCPeerConnection", { value: undefined }));
     await context.route(site + "/**", async route => {
-      const url = new URL(route.request().url());
-      const response = await route.fetch({ url: new URL(url.pathname + url.search, baseURL).href });
+      const request = route.request();
+      const url = new URL(request.url());
+      const response = await route.fetch({
+        url: new URL(url.pathname + url.search, baseURL).href,
+        // The local preview can reset an idle connection between guest loads.
+        maxRetries: request.method() === "GET" ? 1 : 0,
+      });
       await route.fulfill({ response });
     });
     await context.route(relay + "/**", async route => {

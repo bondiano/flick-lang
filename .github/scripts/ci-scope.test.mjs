@@ -18,6 +18,12 @@ import {
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const graph = loadWorkspaceGraph(repoRoot);
 
+test("editing the unit workflow exercises both the CLI and VM matrices", () => {
+  const { flags } = computeScope({ changedFiles: [".github/workflows/ci-unit.yml"], isPr: true, graph });
+  assert.equal(flags.run_unit_flick, true);
+  assert.equal(flags.run_unit_vm, true);
+});
+
 test("workspace graph loads every member and prefers nested crates by longest prefix", () => {
   assert.ok(graph.crateToDir.has("flick"));
   assert.ok(graph.crateToDir.has("flick-core"));

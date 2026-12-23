@@ -347,3 +347,66 @@ fn does_not_specialize_callee_with_perform() {
         "callee with Perform must not specialize"
     );
 }
+
+fn run_at_once(expr: Expr) -> Expr {
+    ex(ExprKind::Lift(
+        Box::new(expr),
+        Lift::Stage {
+            param: None,
+            from: Stage::Runtime,
+            to: Stage::Pure,
+            result: None,
+        },
+    ))
+}
+
+fn runtime_lambda(body: Expr) -> Expr {
+    ex(ExprKind::Lambda {
+        params: vec![param("x", Stage::Runtime)],
+        body: Box::new(body),
+    })
+}
+
+/// The body of `main` after the pass.
+fn settled(body: Expr) -> Expr {
+    let mut module = make_module(vec![Item {
+        kind: ItemKind::Value {
+            name: "main".into(),
+            type_params: Vec::new(),
+            dicts: Vec::new(),
+            dict_constraints: Vec::new(),
+            ty: None,
+            inline: None,
+            body,
+        },
+        span: sp(),
+    }]);
+    specialize_pure_effects(&mut module, &|_, _| None, false);
+    let ItemKind::Value { body, .. } = module.items.remove(0).kind else {
+        panic!("a value");
+    };
+    body
+}
+
+#[test]
+fn a_callback_that_performs_nothing_is_pure_where_a_pure_one_is_expected() {
+    let field = |f: Expr| ex(ExprKind::Record(vec![("on".into(), f)]));
+    let mut pure = runtime_lambda(local("x"));
+    if let ExprKind::Lambda { params, .. } = &mut pure.kind {
+        params[0].stage = Stage::Pure;
+    }
+    // a lambda in a record, and a function lifted there and back
+    let settled_lambda = settled(field(run_at_once(runtime_lambda(local("x")))));
+    assert_eq!(settled_lambda, field(pure));
+    let named = settled(field(run_at_once(lift_pure_to_rt(global("App", "inc")))));
+    assert_eq!(named, field(global("App", "inc")));
+}
+
+#[test]
+fn a_callback_that_runs_at_the_runtime_stage_keeps_its_lift() {
+    let called = app(global("App", "logged"), local("x"), Stage::Runtime);
+    let effectful = run_at_once(runtime_lambda(called));
+    assert_eq!(settled(effectful.clone()), effectful);
+    let unknown = run_at_once(local("f"));
+    assert_eq!(settled(unknown.clone()), unknown);
+}

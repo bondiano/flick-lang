@@ -10,8 +10,9 @@ use crate::iface::Namespace;
 use crate::sort::sort_strs;
 use crate::source::FileId;
 use crate::syntax::cst::{Node, foreign_words};
+use crate::syntax::fields;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::{Form, Ref, Type, show_type};
+use crate::types::{Form, Ref, Type, field_payload, show_type, stored_record};
 
 /// Where a field is written: its declaration, label, type and comment.
 struct Declared {
@@ -20,6 +21,8 @@ struct Declared {
     owner: Option<String>,
     written: String,
     optional: bool,
+    /// `mut ` or `atomic `, as the declaration writes it.
+    mode: String,
     doc: Option<String>,
 }
 
@@ -179,13 +182,15 @@ impl Ide<'_> {
         match ty {
             Type::Record(row) => {
                 out.extend(
-                    row.entries
-                        .iter()
-                        .map(|(l, t)| (l.to_string(), t.clone(), row.is_optional(l))),
+                    row.entries.iter().map(|(l, t)| {
+                        (l.to_string(), field_payload(t).clone(), row.is_optional(l))
+                    }),
                 );
             }
             Type::App { .. } | Type::Con { .. } if depth < 8 => {
-                if let Some(body) = self.expand_alias(file, ty) {
+                if let Some(record) = stored_record(ty) {
+                    self.record_fields_info(file, record, out, depth + 1);
+                } else if let Some(body) = self.expand_alias(file, ty) {
                     self.record_fields_info(file, &body, out, depth + 1);
                 }
             }
@@ -378,6 +383,7 @@ fn written(module: &str, path: &[&Node], field: &Node, text: &str) -> Declared {
         owner: owner.map(str::to_owned),
         written,
         optional: field.has_token(K::Question),
+        mode: fields::mode_token(field).map_or_else(String::new, |t| format!("{} ", t.text(text))),
         doc,
     }
 }
@@ -389,10 +395,11 @@ fn describe(
     optional: bool,
     as_declaration: bool,
 ) -> String {
+    let mode = declared.map_or("", |d| d.mode.as_str());
     let mut out = if optional && as_declaration {
-        format!("```flick\n{label}? : {ty}\n```")
+        format!("```flick\n{mode}{label}? : {ty}\n```")
     } else {
-        format!("```flick\n{label} : {ty}\n```")
+        format!("```flick\n{mode}{label} : {ty}\n```")
     };
     if let Some(d) = declared {
         if let Some(doc) = &d.doc {

@@ -218,6 +218,31 @@ Shipped instances:
 `List` and `Local.Array` lower through direct fast paths without dynamic
 dictionary dispatch on concrete types.
 
+### Reads without an `Option`
+
+`get_proven` returns the element itself where the conditions around the call
+prove that the index is within the collection:
+
+```flick
+module App.Example exposing (..)
+
+import List
+
+pick : Int -> List Int -> Int -> Int
+let pick i xs fallback =
+  let n = List.length xs
+  if i >= 0 && i < n then List.get_proven i xs else fallback
+```
+
+`List`, `Bytes`, `Chunk` and `Buffer` have it, each with its own length:
+`List.length`, `Bytes.length`, `Chunk.size` and the visible
+`Buffer.length`. Both `i >= 0` and `i < n` must hold on the path of the call,
+of that index and that collection; otherwise the call is `FLICK-T142`, which
+names the missing inequality. It must be applied to both arguments where it
+is written. The bounds are still checked when the program runs, so this is
+about the type of the result, not the speed. Use `get` for an index the code
+does not check.
+
 ## Class-to-instance matrix
 
 Shipped collections are implemented in `core` and `std`.

@@ -1,0 +1,75 @@
+/// Fixed-length arrays that outlive a `mut` block. Every binding of an array
+/// sees each write to it, so an array stays with the code that made it: it
+/// is not `Send`, and no fiber may capture one. Use `Local.Array` for state
+/// of one pure function, and `OwnedArray` for storage that moves to another
+/// owner. Elements are unrestricted values, and `make` shares one value, a
+/// mutable handle included, across every slot.
+module MutableArray exposing (MutableArray, make, from_list, length, get, set, to_list)
+
+import List
+import Local.Array exposing (IndexError(..))
+
+type Slots a
+
+/// A fixed-length array of `a` that its bindings share.
+opaque type MutableArray a = MutableArray Int (Slots a)
+
+raw_make : Int -> a ->{Alloc} Slots a
+foreign raw_make from "flick:rt" "ownedArrayMake"
+  arity 2
+  retention call
+
+raw_from_list : List a ->{Alloc} Slots a
+foreign raw_from_list from "flick:rt" "ownedArrayFromList"
+  arity 1
+  retention call
+
+raw_get : Slots a -> Int ->{State} a
+foreign raw_get from "flick:rt" "ownedArraySliceGet"
+  arity 2
+  retention call
+
+raw_set : Slots a -> Int -> a ->{State} Unit
+foreign raw_set from "flick:rt" "ownedArraySliceSet"
+  arity 3
+  retention call
+
+raw_to_list : Slots a ->{State} List a
+foreign raw_to_list from "flick:rt" "ownedArraySliceToList"
+  arity 1
+  retention call
+
+/// `n` elements, each `x`, evaluated once; none for `n` below 1.
+make : Int -> a ->{Alloc} MutableArray a
+let make n x =
+  let size = if n < 0 then 0 else n
+  MutableArray size (raw_make size x)
+
+/// An array of the elements of `xs`, independent of it.
+from_list : List a ->{Alloc} MutableArray a
+let from_list xs = MutableArray (List.length xs) (raw_from_list xs)
+
+/// How many elements the array has, fixed when it is made.
+length : MutableArray a -> Int
+let length (MutableArray size _) = size
+
+/// The element at `index`, or `IndexError` outside the array.
+get : MutableArray a -> Int ->{State; IndexError} a
+let get (MutableArray size slots) index =
+  if index >= 0 && index < size then
+    raw_get slots index
+  else
+    Fail.fail (IndexError { index; length = size })
+
+/// Replaces the element at `index`, or fails with `IndexError` outside the
+/// array and leaves every element as it was.
+set : MutableArray a -> Int -> a ->{State; IndexError} Unit
+let set (MutableArray size slots) index x =
+  if index >= 0 && index < size then
+    raw_set slots index x
+  else
+    Fail.fail (IndexError { index; length = size })
+
+/// A list of the current elements, independent of later writes.
+to_list : MutableArray a ->{State} List a
+let to_list (MutableArray _ slots) = raw_to_list slots
