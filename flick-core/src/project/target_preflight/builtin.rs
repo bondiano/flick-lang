@@ -5,7 +5,7 @@
 //! service of one, so these are all it needs. An editor keeps this summary
 //! instead of the whole lowered standard library.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -46,7 +46,7 @@ enum BuiltinUse {
     Module { module: ConName, symbol: ConName },
 }
 
-fn shared(key: &reach::Key) -> (ConName, ConName) {
+pub(super) fn shared(key: &reach::Key) -> (ConName, ConName) {
     (key.0.as_str().into(), key.1.as_str().into())
 }
 
@@ -117,6 +117,31 @@ impl BuiltinPreflight {
         let foreign = self.items[at].foreign.as_ref();
         (foreign.and_then(|f| Some((f.export.as_ref()?, f.effect))))
             .is_some_and(|((from, export), effect)| needs_adapter_of(from, export, effect, ui))
+    }
+
+    /// The items of the modules that are not `unavailable`.
+    pub(super) fn available(&self, unavailable: &HashSet<String>) -> Vec<usize> {
+        let available = |at: &usize| !unavailable.contains(self.items[*at].module.as_str());
+        (0..self.items.len()).filter(available).collect()
+    }
+
+    /// The names item `at` defines.
+    pub(super) fn defined(&self, at: usize) -> impl Iterator<Item = reach::Key> {
+        let item = &self.items[at];
+        (item.names.iter()).map(|name| (item.module.into(), (*name).into()))
+    }
+
+    /// Whether item `at` uses an `unavailable` module or a `tainted` name.
+    pub(super) fn is_tainted(
+        &self,
+        at: usize,
+        unavailable: &HashSet<String>,
+        tainted: &HashSet<(ConName, ConName)>,
+    ) -> bool {
+        self.items[at].uses.iter().any(|used| match used {
+            BuiltinUse::Value(key) => unavailable.contains(key.0.as_str()) || tainted.contains(key),
+            BuiltinUse::Module { module, .. } => unavailable.contains(module.as_str()),
+        })
     }
 
     /// The uses of item `at`, each at `origin`, the span that reached it. The

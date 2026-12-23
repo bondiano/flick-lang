@@ -11,13 +11,14 @@ use std::sync::Arc;
 use flick_backend_support::ownership::reconcile_module_ownership;
 use flick_ir::Namespace as IrNamespace;
 
+use super::builtin::shared;
 use super::facades::{FacadeUse, build_iface_map, item_facade_uses, module_facade_uses};
 use super::gated::needs_adapter;
 use super::locals::{deferred_local, reachable_block_stmts};
 use super::refs::{Reference, collect_expr_references, collect_item_references};
 use crate::iface::Namespace;
 use crate::ir::{Expr, ExprKind, Item, ItemKind, reach};
-use crate::project::builtins::builtin_modules_of;
+use crate::project::builtins::builtin_preflight_of;
 use crate::project::environment::ResolvedEnvironment;
 use crate::project::{Compilation, Compiled};
 use crate::source::SourceMap;
@@ -126,35 +127,28 @@ fn compute_tainted(
 ) -> (HashSet<reach::Key>, HashSet<(String, usize)>) {
     let mut tainted_keys: HashSet<reach::Key> = HashSet::new();
     let mut tainted_items: HashSet<(String, usize)> = HashSet::new();
-    let builtins = builtin_modules_of(by_class);
+    let builtins = builtin_preflight_of(by_class);
 
     // Seed adapter-only foreign items when running on JS `rt` without the adapter.
     if check_adapter {
-        let seed_module = |module: &flick_ir::Module,
-                           record_index: bool,
-                           tainted_keys: &mut HashSet<reach::Key>,
-                           tainted_items: &mut HashSet<(String, usize)>| {
-            for (idx, item) in module.items.iter().enumerate() {
+        for compiled in &compilation.modules {
+            if unavailable.contains(&compiled.name) {
+                continue;
+            }
+            for (idx, item) in compiled.ir.items.iter().enumerate() {
                 if let ItemKind::Foreign(foreign) = &item.kind
                     && needs_adapter(foreign, env.ui.as_deref())
                 {
-                    if record_index {
-                        tainted_items.insert((module.name.clone(), idx));
-                    }
+                    tainted_items.insert((compiled.name.clone(), idx));
                     for name in reach::defined(item) {
-                        tainted_keys.insert((module.name.clone(), name));
+                        tainted_keys.insert((compiled.name.clone(), name));
                     }
                 }
             }
-        };
-        for compiled in &compilation.modules {
-            if !unavailable.contains(&compiled.name) {
-                seed_module(&compiled.ir, true, &mut tainted_keys, &mut tainted_items);
-            }
         }
-        for builtin in builtins {
-            if !unavailable.contains(&builtin.name) {
-                seed_module(builtin, false, &mut tainted_keys, &mut tainted_items);
+        for at in builtins.available(unavailable) {
+            if builtins.needs_adapter(at, env.ui.as_deref()) {
+                tainted_keys.extend(builtins.defined(at));
             }
         }
     }
@@ -162,22 +156,20 @@ fn compute_tainted(
     // Fixed-point backward taint propagation: any item referencing an unavailable
     // module/facade or a tainted item becomes tainted itself. Each item's
     // references are collected once, and a tainted item is not looked at again.
-    let scanned = |items: &[Item], available: bool, is_user_module: bool| {
-        let items = if available { items } else { &[] };
-        (items.iter())
-            .map(|item| {
-                let mut refs = Vec::new();
-                collect_item_references(item, is_user_module, None, 0, None, &mut refs);
-                (refs, false)
-            })
-            .collect::<Vec<_>>()
-    };
     let mut user: Vec<_> = (compilation.modules.iter())
-        .map(|c| scanned(&c.ir.items, !unavailable.contains(&c.name), true))
+        .map(|c| {
+            let available = !unavailable.contains(&c.name);
+            let items = if available { &c.ir.items[..] } else { &[] };
+            (items.iter())
+                .map(|item| {
+                    let mut refs = Vec::new();
+                    collect_item_references(item, true, None, 0, None, &mut refs);
+                    (refs, false)
+                })
+                .collect::<Vec<_>>()
+        })
         .collect();
-    let mut builtin_items: Vec<_> = (builtins.iter())
-        .map(|b| scanned(&b.items, !unavailable.contains(&b.name), false))
-        .collect();
+    let mut untainted = builtins.available(unavailable);
     for (compiled, items) in compilation.modules.iter().zip(&mut user) {
         for (idx, (_, tainted)) in items.iter_mut().enumerate() {
             *tainted = tainted_items.contains(&(compiled.name.clone(), idx));
@@ -192,8 +184,7 @@ fn compute_tainted(
                 .map_or(&[][..], Vec::as_slice);
             for (idx, (refs, tainted)) in items.iter_mut().enumerate() {
                 let item = &compiled.ir.items[idx];
-                if !*tainted
-                    && item_is_tainted(item, refs, true, mod_facades, unavailable, &tainted_keys)
+                if !*tainted && item_is_tainted(item, refs, mod_facades, unavailable, &tainted_keys)
                 {
                     *tainted = true;
                     tainted_items.insert((compiled.name.clone(), idx));
@@ -204,20 +195,17 @@ fn compute_tainted(
                 }
             }
         }
-        for (builtin, items) in builtins.iter().zip(&mut builtin_items) {
-            for (idx, (refs, tainted)) in items.iter_mut().enumerate() {
-                let item = &builtin.items[idx];
-                if !*tainted && item_is_tainted(item, refs, false, &[], unavailable, &tainted_keys)
-                {
-                    *tainted = true;
-                    for name in reach::defined(item) {
-                        if tainted_keys.insert((builtin.name.clone(), name)) {
-                            changed = true;
-                        }
-                    }
+        let mut known: HashSet<_> = tainted_keys.iter().map(shared).collect();
+        untainted.retain(|&at| {
+            let tainted = builtins.is_tainted(at, unavailable, &known);
+            if tainted {
+                for key in builtins.defined(at) {
+                    known.insert(shared(&key));
+                    changed |= tainted_keys.insert(key);
                 }
             }
-        }
+            !tainted
+        });
     }
 
     (tainted_keys, tainted_items)
@@ -226,15 +214,13 @@ fn compute_tainted(
 fn item_is_tainted(
     item: &flick_ir::Item,
     refs: &[Reference],
-    is_user_module: bool,
     mod_facades: &[FacadeUse],
     unavailable: &HashSet<String>,
     tainted_keys: &HashSet<reach::Key>,
 ) -> bool {
-    if is_user_module
-        && item_facade_uses(mod_facades, item)
-            .into_iter()
-            .any(|u| u.facades.iter().any(|f| unavailable.contains(f)))
+    if item_facade_uses(mod_facades, item)
+        .into_iter()
+        .any(|u| u.facades.iter().any(|f| unavailable.contains(f)))
     {
         return true;
     }
