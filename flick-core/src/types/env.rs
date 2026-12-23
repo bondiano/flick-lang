@@ -3,6 +3,7 @@
 //! entity a plain or qualified name refers to in the current module.
 
 pub use flick_ir::{EnumLit, JsClass, Rep};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 
@@ -358,11 +359,11 @@ pub enum Found {
 /// The definitions of types by module, then by name: a lookup borrows both,
 /// and the checker asks for one at every head of a type it reduces.
 #[derive(Debug, Default)]
-pub(super) struct TypeDefs(HashMap<String, HashMap<String, TypeDef>>);
+pub(super) struct TypeDefs(HashMap<String, HashMap<String, Cow<'static, TypeDef>>>);
 
 impl TypeDefs {
     fn get(&self, module: &str, name: &str) -> Option<&TypeDef> {
-        self.0.get(module)?.get(name)
+        self.0.get(module)?.get(name).map(AsRef::as_ref)
     }
 
     fn remove(&mut self, module: &str, name: &str) {
@@ -371,7 +372,7 @@ impl TypeDefs {
         }
     }
 
-    fn define(&mut self, module: &str, name: String, def: TypeDef) {
+    fn define(&mut self, module: &str, name: String, def: Cow<'static, TypeDef>) {
         match self.0.get_mut(module) {
             Some(types) => types.insert(name, def),
             None => self
@@ -384,7 +385,8 @@ impl TypeDefs {
 
     /// The types `module` defines, in no order.
     fn of(&self, module: &str) -> impl Iterator<Item = (&String, &TypeDef)> {
-        self.0.get(module).into_iter().flatten()
+        let types = self.0.get(module).into_iter().flatten();
+        types.map(|(name, def)| (name, def.as_ref()))
     }
 }
 

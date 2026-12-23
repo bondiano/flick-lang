@@ -7,6 +7,8 @@ use std::num::NonZeroU64;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::builtins::PREPARE_COMMAND;
+
 mod tools;
 
 pub use tools::*;
@@ -82,6 +84,10 @@ pub enum Commands {
     /// Emit backend output for a batch of standalone modules read from stdin.
     #[command(name = "inspect-batch", hide = true)]
     InspectBatch(InspectBatchArguments),
+    /// Check the built-in modules and save their interfaces, for a language
+    /// server that starts without them.
+    #[command(name = PREPARE_COMMAND, hide = true)]
+    PrepareBuiltins,
     /// Run the language server.
     Lsp(LspArguments),
     /// Start an interactive Flick REPL session.

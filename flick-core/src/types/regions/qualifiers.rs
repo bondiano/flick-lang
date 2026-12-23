@@ -10,8 +10,8 @@ impl Checker<'_> {
     /// Whether `t` is a function, polymorphic callable, task or lazy whose
     /// qualifier tracks what using it needs live.
     pub(in crate::types) fn is_callable(&self, t: &Type) -> bool {
-        let t = self.whnf(t);
-        matches!(t, Type::Fun { .. } | Type::Forall { .. })
+        let t = self.borrowed_whnf(t);
+        matches!(*t, Type::Fun { .. } | Type::Forall { .. })
             || self.eff_parts(&t).is_some()
             || self.lazy_parts(&t).is_some()
     }

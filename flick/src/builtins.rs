@@ -3,8 +3,10 @@
 //! checks them once for each `std` it is given, and later runs read what it
 //! saved.
 
+use std::env;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Instant;
 
@@ -67,15 +69,36 @@ pub fn prepare() -> Result<(), Diagnostic> {
 /// cache record belongs to this binary and these exact package sources.
 /// Wait for a document to select this world before keeping its interfaces
 /// for the lifetime of the server. A cold or damaged cache still needs a
-/// full check here so an incompatible std fails before initialization.
+/// full check here so an incompatible std fails before initialization: in
+/// another process, since the memory it takes would stay with the server.
+/// When that saves nothing, this one checks and says why.
 pub fn validate_fallback() -> Result<(), Diagnostic> {
     roles_fit()?;
-    if let Some((dir, _, name)) = location(false)
-        && read_saved(&dir.join(name), INTERFACES_RECORD).is_some()
-    {
-        return Ok(());
+    if let Some((dir, _, name)) = location(false) {
+        let path = dir.join(name);
+        let saved = || read_saved(&path, INTERFACES_RECORD).is_some();
+        if saved() || (prepare_apart() && saved()) {
+            return Ok(());
+        }
     }
     prepare()
+}
+
+/// The hidden command that only prepares the built-in modules.
+pub const PREPARE_COMMAND: &str = "prepare-builtins";
+
+/// Checks and saves the interfaces in a process of its own, which talks to
+/// nobody; false when it failed.
+fn prepare_apart() -> bool {
+    env::current_exe().is_ok_and(|flick| {
+        Command::new(flick)
+            .arg(PREPARE_COMMAND)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    })
 }
 
 /// [`prepare`], for checks with `stages_by_class` or without, each with a file

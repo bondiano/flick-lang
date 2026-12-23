@@ -255,6 +255,35 @@ fn lsp_in_source_checkout_uses_local_std_without_cargo_env() {
     }
 }
 
+/// The memory a full check of the built-in modules takes would stay with the
+/// server, so one that starts without them has another process check them.
+#[test]
+fn a_cold_language_server_checks_the_built_in_modules_in_another_process() {
+    let app = project("builtins_cache_cold_lsp", &[("flick.toml", common::APP)]);
+    let cache = app.join("cache");
+    let server = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["lsp", "--stdio"])
+        .current_dir(&app)
+        .env("XDG_CACHE_HOME", &cache)
+        .env("RUST_LOG", "debug")
+        .output()
+        .expect("flick lsp runs");
+    let log = String::from_utf8_lossy(&server.stderr);
+    assert!(log.contains("language server started"), "{log}");
+    assert!(!log.contains("built-in modules checked"), "{log}");
+    let saved = fs::read_dir(cache.join("flick"))
+        .expect("cache")
+        .filter(|entry| {
+            let name = entry.as_ref().expect("entry").file_name();
+            name.to_string_lossy().ends_with(".jsonl")
+        })
+        .count();
+    assert_eq!(
+        saved, 1,
+        "their interfaces are saved for the first document"
+    );
+}
+
 #[test]
 fn a_std_that_does_not_check_is_a_diagnostic() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("builtins_cache_unfit");

@@ -628,7 +628,7 @@ impl<'c> Checker<'c> {
     /// `(r, e, a)` of `Eff r e a`.
     /// What a `Layer` needs, how it fails and what it makes.
     pub fn layer_parts(&self, t: &Type) -> Option<(Type, Type, Type)> {
-        let t = self.whnf(t);
+        let t = self.borrowed_whnf(t);
         let (head, args) = t.spine();
         match args[..] {
             [n, e, o] if head.is_lang(Lang::Layer) => Some((n.clone(), e.clone(), o.clone())),
@@ -672,7 +672,7 @@ impl<'c> Checker<'c> {
     }
 
     pub fn eff_parts(&self, t: &Type) -> Option<(Type, Type, Type)> {
-        let t = self.whnf(t);
+        let t = self.borrowed_whnf(t);
         let (head, args) = t.spine();
         match args[..] {
             [r, e, a] if head.is_lang(Lang::Eff) => Some((r.clone(), e.clone(), a.clone())),

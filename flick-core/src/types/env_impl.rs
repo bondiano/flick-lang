@@ -190,13 +190,15 @@ impl<'b> Env<'b> {
             &mut self.parents,
             interface,
             Type::clone,
+            |def| Cow::Owned(def.clone()),
         );
     }
 
     /// Every instance this module sees: the built-in ones, then those of the
     /// modules it depends on, however they are imported, and its own.
     pub fn instances(&self) -> impl Iterator<Item = &Instance> {
-        self.builtins.instances.iter().chain(&self.instances)
+        let builtin = self.builtins.instances.iter().map(AsRef::as_ref);
+        builtin.chain(&self.instances)
     }
 
     /// The values and constructors the module declares, with their types.
@@ -237,7 +239,8 @@ impl<'b> Env<'b> {
 
     pub fn define_type(&mut self, name: &str, def: TypeDef) {
         self.generation = self.generation.wrapping_add(1);
-        self.types.define(&self.module, name.to_owned(), def);
+        self.types
+            .define(&self.module, name.to_owned(), Cow::Owned(def));
     }
 
     #[cfg(feature = "ide")]
@@ -257,7 +260,8 @@ impl<'b> Env<'b> {
 
     pub fn type_def_mut(&mut self, name: &str) -> Option<&mut TypeDef> {
         self.generation = self.generation.wrapping_add(1);
-        self.types.0.get_mut(&self.module)?.get_mut(name)
+        let def = self.types.0.get_mut(&self.module)?.get_mut(name)?;
+        Some(def.to_mut())
     }
 
     /// Makes a local definition visible by its plain name.

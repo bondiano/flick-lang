@@ -49,8 +49,8 @@ pub use entry::{MainKind, host_services, main_kind};
 pub use format_plugins::FormatPlugins;
 #[cfg(feature = "ide")]
 pub use ide::{
-    Analysis, Analyzed, analysis_fingerprint, analyze, analyze_rt, analyze_rt_editor_with,
-    analyze_rt_with, analyze_with,
+    Analysis, Analyzed, SourceTree, analysis_fingerprint, analyze, analyze_rt,
+    analyze_rt_editor_with, analyze_rt_with, analyze_with,
 };
 pub use output::{Compilation, Compiled};
 pub use precompiled::{CachedModule, Fresh, PackageCache};

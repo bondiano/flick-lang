@@ -67,7 +67,7 @@ impl Checker<'_> {
 
     /// The rows and result of a `Lazy` type.
     pub fn lazy_parts(&self, t: &Type) -> Option<(Type, Type, Type)> {
-        let t = self.whnf(t);
+        let t = self.borrowed_whnf(t);
         let (head, args) = t.spine();
         match args[..] {
             [r, e, a] if head.is_lang(Lang::Lazy) => Some((r.clone(), e.clone(), a.clone())),

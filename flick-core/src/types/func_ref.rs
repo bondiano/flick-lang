@@ -41,7 +41,7 @@ const CLOSED: &str =
 impl Checker<'_> {
     /// The function type of a `FuncRef`.
     pub fn func_ref_parts(&self, t: &Type) -> Option<Type> {
-        let t = self.whnf_captured(t).0;
+        let t = self.borrowed_whnf(t);
         let (head, args) = t.spine();
         match args[..] {
             [f] if head.is_lang(Lang::FuncRef) => Some(f.clone()),

@@ -27,6 +27,7 @@ impl Env<'_> {
             &mut self.parents,
             interface,
             Type::clone,
+            |def| Cow::Owned(def.clone()),
         );
         for instance in &interface.instances {
             if !self

@@ -47,6 +47,11 @@ impl Store {
         }
     }
 
+    /// Whether a trial is running, which may take back what it solved.
+    pub fn in_trial(&self) -> bool {
+        !self.transactions.is_empty()
+    }
+
     pub fn commit(&mut self, checkpoint: StoreCheckpoint) {
         assert_eq!(
             self.transactions.last(),

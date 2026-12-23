@@ -46,7 +46,7 @@ impl Checker<'_> {
     /// Enters the alias at the head of `t` on `path`, the aliases a walk is
     /// unfolding (it may hold other keys too).
     pub(in crate::types) fn enter_alias(&self, t: &Type, path: &mut Vec<AliasKey>) -> Unfold {
-        let Some(key) = self.alias_key(t).or_else(|| self.projected_alias_key(t)) else {
+        let Some(key) = self.projected_alias_key(t) else {
             return Unfold::Plain;
         };
         if path.contains(&key) {

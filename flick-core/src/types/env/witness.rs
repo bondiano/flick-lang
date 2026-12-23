@@ -1,5 +1,6 @@
 //! Private witness footprints. No source names, values or instances are learned.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
 use super::{Env, Form, Interface, Namespace, TypeDef};
@@ -208,7 +209,8 @@ impl Env<'_> {
             self.types.remove(&entity.module, &entity.name);
         }
         for (entity, definition) in after.definitions {
-            self.types.define(&entity.module, entity.name, definition);
+            self.types
+                .define(&entity.module, entity.name, Cow::Owned(definition));
         }
         self.witness_manifest_aliases
             .retain(|entity| !before.aliases.contains(entity));

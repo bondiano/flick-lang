@@ -196,7 +196,7 @@ fn data_variance_hover_updates_on_edit_and_falls_back_without_source() {
         .iter_mut()
         .find(|m| m.name == "App.Lib")
         .expect("App.Lib")
-        .tree = parse("", FileId::default()).tree;
+        .tree = parse("", FileId::default()).tree.into();
     let ide_no_src = Ide {
         analysis: &first,
         sources: &sources,
