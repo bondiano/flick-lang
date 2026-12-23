@@ -310,6 +310,10 @@ fn library_files(
         // a plugin's component expands blocks, so a new build of it is an input
         let component = library.package.as_ref().and_then(|p| p.plugin.as_ref());
         out.extend(component.map(|c| at.join(c)));
+        // an image carries the plugin of the VM
+        if let Some(dir) = (library.package.as_ref()).and_then(|p| p.vm_plugin.as_ref()) {
+            out.extend(["component.wasm", "vm-plugin.json"].map(|file| at.join(dir).join(file)));
+        }
         loaded.extend(library.package.iter().flat_map(|p| p.load.iter().cloned()));
         // the foreign files a build ships or compiles are inputs as its modules are
         let mut modules = Vec::new();
