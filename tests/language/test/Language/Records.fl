@@ -46,6 +46,12 @@ type PairBox a = PairBox a String
 opaque type alias Port = Int
   deriving Eq, Show, Default
 
+taller : BoxedRec -> BoxedRec
+let taller box =
+  match box with
+  | EmptyBox -> EmptyBox
+  | Boxed r -> Boxed { ...r; h = r.h + 2 }
+
 move : Int -> Point -> Point
 let move = ({ ..._2; x = _2.x + _1 })
 
@@ -234,15 +240,13 @@ let tests = [
   ),
   Test.test "constructors over closed records, destructuring, and tail loops" (fun () ->
     let b = Boxed { name = "box"; h = 3; w = 4 }
-    let b2 =
-      match b with
-      | EmptyBox -> EmptyBox
-      | Boxed r -> Boxed { ...r; h = r.h + 2 }
+    let b2 = taller b
     let b_rt = decode_json_val BoxedRec.schema (encode_json_text BoxedRec.schema b)
     let walked = step_vec_loop 4 { x = 1.0; y = 2.0 }
     Test.all [
       Test.equal "Boxed { h = 3, name = \"box\", w = 4 }" (show b),
       Test.equal "Boxed { h = 5, name = \"box\", w = 4 }" (show b2),
+      Test.equal EmptyBox (taller EmptyBox),
       Test.equal (Ok b) b_rt,
       Test.equal 13 (sum_point { y = 9; x = 4 }),
       Test.equal { x = 3.0; y = 6.0 } walked,
