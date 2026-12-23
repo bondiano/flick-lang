@@ -16,6 +16,7 @@ use flick_core::codegen::ts::{HostExportSpec, Typing, library_declaration_file};
 use flick_core::codegen::{EffectBridge, Resolved};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::Interface;
+use flick_core::implicit_packages::is_official_package;
 use flick_core::ir;
 use flick_core::source::Span;
 use flick_core::{build, codegen, types};
@@ -231,7 +232,7 @@ impl Prepared {
         let own_roots: BTreeSet<&str> = compilation
             .modules
             .iter()
-            .filter(|m| m.package.is_none())
+            .filter(|m| !m.package.as_deref().is_some_and(is_official_package))
             .map(|m| m.name.as_str())
             .collect();
         let own = compilation.modules.iter().map(|m| &*m.ir);
