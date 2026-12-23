@@ -84,15 +84,18 @@ pub(super) fn compiled_module(
         rt: ctx.settings.backend == Backend::Rt,
         natives: ctx.natives,
     };
+    let own = module.package.is_none();
     let (shared, issues) = shared_files(
         &module.name,
         built,
         &typing,
         ctx.settings.extras.dts,
-        ctx.settings.extras.promise_facade,
+        own && ctx.settings.extras.promise_facade,
     );
     out.extend(shared);
-    diagnostics.extend(issues);
+    if own {
+        diagnostics.extend(issues);
+    }
     #[cfg(feature = "native-project")]
     out.push(Artifact {
         path: format!("{}.iface", module.name.replace('.', "/")),

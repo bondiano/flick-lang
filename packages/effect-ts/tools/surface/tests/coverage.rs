@@ -11,14 +11,16 @@ use std::io;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "ide")]
+use std::sync::OnceLock;
+#[cfg(feature = "ide")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(feature = "ide")]
 use std::thread;
 
 #[cfg(feature = "ide")]
-use flick_core::iface::Decl;
+use flick_core::iface::{Decl, Interface};
 #[cfg(feature = "ide")]
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
+use flick_core::implicit_packages::{IMPLICIT_PACKAGES, OFFICIAL_SOURCE_PACKAGES};
 #[cfg(feature = "ide")]
 use flick_core::ir::{Expr, ExprKind, ItemKind};
 #[cfg(feature = "ide")]
@@ -85,10 +87,66 @@ fn fl_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[cfg(feature = "ide")]
+fn official_source_modules() -> &'static [(String, PathBuf)] {
+    static MODULES: OnceLock<Vec<(String, PathBuf)>> = OnceLock::new();
+    MODULES.get_or_init(|| {
+        let mut out = Vec::new();
+        for &pkg in OFFICIAL_SOURCE_PACKAGES {
+            let src = repo().join("packages").join(pkg).join("src");
+            let list = fs::read_to_string(src.join("modules.txt")).expect("official modules.txt");
+            for line in list.lines() {
+                let name = line.trim();
+                if name.is_empty() || name.starts_with('#') {
+                    continue;
+                }
+                let path = src.join(format!("{}.fl", name.replace('.', "/")));
+                out.push((name.to_owned(), path));
+            }
+        }
+        out
+    })
+}
+
+#[cfg(feature = "ide")]
+fn official_interfaces() -> &'static [Interface] {
+    static INTERFACES: OnceLock<Vec<Interface>> = OnceLock::new();
+    INTERFACES.get_or_init(|| {
+        let mut all = types::builtins().to_vec();
+        let roots: Vec<PathBuf> = official_source_modules()
+            .iter()
+            .map(|(_, path)| path.clone())
+            .collect();
+        if !roots.is_empty() {
+            let mut sources = SourceMap::default();
+            let (_, compilation) = project::compile(&Fs, &mut sources, None, &roots);
+            for compiled in compilation.modules {
+                if !all.iter().any(|i| i.module == compiled.name) {
+                    all.push(compiled.interface);
+                }
+            }
+        }
+        all
+    })
+}
+
+#[cfg(feature = "ide")]
 fn used_names_in(path: &Path, used: &mut BTreeSet<String>) {
     let mut sources = SourceMap::default();
-    let analysis = project::analyze(&Fs, &mut sources, None, &[path.to_path_buf()]);
+    let extra = official_source_modules();
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let needs_official = extra
+        .iter()
+        .any(|(name, _)| text.contains(&format!("import {name}")));
+    let mut roots = vec![path.to_path_buf()];
+    if needs_official {
+        roots.extend(extra.iter().map(|(_, p)| p.clone()));
+    }
+    let analysis = project::analyze(&Fs, &mut sources, None, &roots);
+    let is_extra = |name: &str| needs_official && extra.iter().any(|(m, _)| m == name);
     for module in &analysis.modules {
+        if is_extra(&module.name) {
+            continue;
+        }
         for r in module.typing.names.values() {
             match r {
                 Ref::Value { module, name } | Ref::Method { module, name } => {
@@ -120,6 +178,9 @@ fn used_names_in(path: &Path, used: &mut BTreeSet<String>) {
     }
     // and by the code plugins gave, which only the IR holds
     for module in &analysis.compilation.modules {
+        if is_extra(&module.name) {
+            continue;
+        }
         for item in &module.ir.items {
             if let ItemKind::Value { body, .. } = &item.kind {
                 globals(body, used);
@@ -134,7 +195,7 @@ fn used_names_in(path: &Path, used: &mut BTreeSet<String>) {
 fn used_names() -> BTreeSet<String> {
     let mut paths = Vec::new();
     fl_files(&repo().join("tests/run/stdlib"), &mut paths);
-    let _ = types::builtins();
+    let _ = official_interfaces();
     let workers = thread::available_parallelism()
         .map_or(1, NonZero::get)
         .min(paths.len());
@@ -181,11 +242,11 @@ fn globals(e: &Expr, used: &mut BTreeSet<String>) {
 }
 
 #[cfg(feature = "ide")]
-/// The export `Module.name` of a built-in module: the module that defines
-/// it (a facade re-exports the names of its parts) and its declaration.
+/// The export `Module.name` of an official library module: the module that
+/// defines it (a facade re-exports the names of its parts) and its declaration.
 fn export(target: &str) -> Option<(String, Decl)> {
     let (module, name) = target.rsplit_once('.')?;
-    let interface = types::builtins().iter().find(|i| i.module == module)?;
+    let interface = official_interfaces().iter().find(|i| i.module == module)?;
     let e = interface.exports.iter().find(|e| e.entity.name == name)?;
     Some((format!("{}.{name}", e.entity.module), e.decl))
 }

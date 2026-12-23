@@ -1,7 +1,8 @@
 //! Capture reachability and stages of checked types.
 
 use super::{
-    AliasKey, HOLD_NOTHING, Unfold, leave_alias, push_atom, push_owner, qualify, without_rows,
+    AliasKey, HOLD_NOTHING, Unfold, has_owner, leave_alias, push_atom, push_owner, qualify,
+    without_rows,
 };
 use crate::types::lang::Lang;
 use crate::types::{
@@ -71,7 +72,7 @@ impl Checker<'_> {
                 if self.holds_nothing(ty) {
                     self.lease_atoms(captures, out);
                     self.collect_hidden_storage(ty, captures, out);
-                    if self.reaches_owner(ty, true) {
+                    if !has_owner(out) && self.reaches_owner(ty, true) {
                         push_owner(out);
                     }
                     return;
@@ -82,7 +83,7 @@ impl Checker<'_> {
             Type::Captured { ty, captures, .. } => {
                 if self.holds_nothing(ty) {
                     self.collect_hidden_storage(ty, captures, out);
-                    if self.reaches_owner(ty, true) {
+                    if !has_owner(out) && self.reaches_owner(ty, true) {
                         push_owner(out);
                     }
                     return;
@@ -119,7 +120,11 @@ impl Checker<'_> {
                 .iter()
                 .for_each(|i| self.collect_bounded_captures(i, out, bounded, path)),
             Type::Record(row) => self.record_captures(row, out, bounded, path, false),
-            Type::Con { .. } if self.reaches_owner(&t, bounded) => push_owner(out),
+            Type::Con { .. } => {
+                if !has_owner(out) && self.reaches_owner(&t, bounded) {
+                    push_owner(out);
+                }
+            }
             Type::Fun { param, result, .. } => {
                 if bounded {
                     without_rows(&self.zonk(&t)).visit(&mut |t| {

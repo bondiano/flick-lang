@@ -711,7 +711,7 @@ wasm-plugin-host-tests: backend-fixtures backend-test-runtimes
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings
     # Build the CLI with the same dev-dependency features as the tests.
     cargo build -p flick --profile e2e --features wasm-plugins --test plugins
-    FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins -- --include-ignored
+    FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins -- --include-ignored --skip plugins::wasm::benchmark::measure_typed_dsl_plugins
     cargo test -p flick --profile e2e --features wasm-plugins --test cli fetched_source_plugin_rebuilds
     {{flick}} --offline --project tests/plugins/pairs/flick build
     FLICK_PAIRS_COMPONENT="$PWD/tests/plugins/pairs/flick/dist/component.wasm" cargo test -p flick --profile e2e --features wasm-plugins --test plugins -- --include-ignored
