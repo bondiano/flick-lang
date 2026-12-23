@@ -36,8 +36,8 @@ pub use foreign_bridge::HostRuntime;
 pub use hooks::{HostContext, HostEnv, VmHooks};
 pub use host::{
     DRAW, HostMode, HostServices, HostWaitAction, HostWakeHub, HostWakeKey, MILLIS,
-    MONOTONIC_NANOS, NANOS, NativeHostOps, NativeHostState, format_uncaught_cause,
-    format_uncaught_raised,
+    MONOTONIC_NANOS, NANOS, NativeHostOps, NativeHostState, SessionPluginBridge,
+    format_uncaught_cause, format_uncaught_raised,
 };
 pub use host_callbacks::{ConsoleSink, HostCallbacks, HostFetchRequest, HostFetchResponse};
 pub use primitives::{

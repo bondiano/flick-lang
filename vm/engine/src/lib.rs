@@ -29,6 +29,8 @@ mod disasm;
 mod disasm_instr;
 mod disasm_instr_opt;
 mod disasm_view;
+#[cfg(feature = "vm-plugins")]
+mod entry_plugins;
 mod entry_sandbox;
 mod flat_cold_boundary;
 mod flat_hamt;
@@ -165,7 +167,10 @@ pub use disasm_view::{
     inspect_disassembly,
 };
 #[cfg(feature = "vm-plugins")]
-pub use entry_sandbox::{denied, execute_prepared_main_with_plugins, prepare_for_plugins};
+pub use entry_plugins::{
+    denied, execute_prepared_main_with_plugins, execute_prepared_main_with_plugins_and_services,
+    prepare_for_plugins,
+};
 pub use entry_sandbox::{
     execute_prepared_main_with_persistent_measured, execute_sandboxed_main_program_outcome,
     execute_sandboxed_main_program_outcome_with_sink,

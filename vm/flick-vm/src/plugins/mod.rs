@@ -1,6 +1,7 @@
-//! VM plugins: components of the world `flick:vm-plugin/vm-plugin@0.1.0`
-//! (`flick-plugin/wit/vm/vm-plugin.wit`) that add intrinsics, host
-//! functions and bytecode preparation passes to the VM.
+//! VM plugins: components of the world `flick:vm-plugin/vm-plugin@0.2.0`
+//! (`flick-plugin/wit/vm/vm-plugin.wit`) that add intrinsics, sync/async host
+//! functions, capability-gated host imports, and bytecode preparation passes
+//! to the VM.
 //!
 //! A program binds a plugin function with `foreign … from "plugin:<id>"
 //! "<name>"`: `foreign pure` binds an intrinsic, a `foreign` of no mode a
@@ -18,6 +19,8 @@ mod passes;
 mod value_abi;
 #[cfg(not(target_arch = "wasm32"))]
 mod wasmtime_host;
+#[cfg(not(target_arch = "wasm32"))]
+mod wasmtime_imports;
 
 use std::fmt;
 use std::sync::Arc;
@@ -32,9 +35,13 @@ use crate::engine::native::region::hot::{HotFunction, HotParam};
 use crate::sandbox::{Capability, CapabilitySet};
 
 pub use flick_vm_core::plugins_abi::{
-    Copies, CopyCounter, HostBound, PluginError, PluginValue, plugin_of,
+    Copies, CopyCounter, HostBound, PluginCallOutcome, PluginError, PluginPollOutcome, PluginValue,
+    plugin_of,
 };
 pub use flick_vm_core::plugins_buffers::Buffer;
+pub use flick_vm_core::plugins_host::{
+    PluginHostBridge, PluginInputEvent, PluginWindowBridge, PluginWindowSize,
+};
 pub use link::Linked;
 pub(crate) use passes::apply_passes;
 pub use passes::{decode_bytecode, encode_bytecode};
@@ -69,6 +76,34 @@ pub trait PluginHost: HostBound {
     fn invoke_intrinsic(&self, name: &str, args: &[PluginValue]) -> Result<PluginValue, String>;
     fn invoke_host_function(&self, name: &str, args: &[PluginValue])
     -> Result<PluginValue, String>;
+
+    /// Invokes a host function that may either complete immediately or suspend
+    /// the calling Flick fiber on a wakeable host task.
+    fn invoke_host_function_async(
+        &self,
+        name: &str,
+        args: &[PluginValue],
+    ) -> Result<PluginCallOutcome<PluginValue>, String> {
+        self.invoke_host_function(name, args)
+            .map(PluginCallOutcome::Ready)
+    }
+
+    /// Polls a previously suspended host task after its wake notification fired.
+    fn poll_task(&self, task_id: u64) -> Result<PluginPollOutcome<PluginValue>, String> {
+        Err(format!("plugin does not support async task `{task_id}`"))
+    }
+
+    /// Cancels a previously suspended host task when its Flick fiber is aborted.
+    fn cancel_task(&self, _task_id: u64) {}
+
+    /// Capabilities required by host interfaces imported by this plugin.
+    fn required_capabilities(&self) -> CapabilitySet {
+        CapabilitySet::pure().allow(Capability::Plugins)
+    }
+
+    /// Binds (or clears) the active VM session's [`PluginHostBridge`].
+    fn bind_host_bridge(&self, _bridge: Option<Arc<dyn PluginHostBridge>>) {}
+
     fn run_pass(&self, name: &str, bytecode: &[u8]) -> Result<Vec<u8>, String>;
     fn hot_intrinsic_wasm(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
     /// A new buffer of the plugin holding a copy of `bytes`, which the VM
@@ -146,12 +181,20 @@ impl Plugins {
             reason,
         })?;
         let plugin = descriptor.id.clone();
-        for function in descriptor
-            .intrinsics
-            .iter()
-            .chain(&descriptor.host_functions)
-        {
-            value_abi::check_signature(&plugin, &function.name, &function.signature)?;
+        for cap in Capability::ALL {
+            if host.required_capabilities().contains(cap) && !capabilities.contains(cap) {
+                return Err(PluginError::ImportDenied {
+                    plugin,
+                    import: format!("capability:{cap}"),
+                    capability: cap,
+                });
+            }
+        }
+        for function in &descriptor.intrinsics {
+            value_abi::check_signature(&plugin, &function.name, &function.signature, false)?;
+        }
+        for function in &descriptor.host_functions {
+            value_abi::check_signature(&plugin, &function.name, &function.signature, true)?;
         }
         if self.loaded.iter().any(|p| p.descriptor.id == plugin) {
             return Err(PluginError::Duplicate { plugin });

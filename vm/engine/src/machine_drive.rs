@@ -482,6 +482,10 @@ impl Machine<'_, '_> {
         self.cleanup_memo_maps(roots);
         for (id, task) in mem::take(&mut self.pending_host_tasks) {
             self.host_services.wake_hub().cancel(id);
+            #[cfg(feature = "vm-plugins")]
+            if let (Some(pw), Some(plugins)) = (task.plugin_wait.as_ref(), self.plugins.as_ref()) {
+                plugins.cancel_task(&pw.plugin, id);
+            }
             if let Some(cf) = task.catch_fn {
                 KernelValue::push_roots(cf, roots);
             }

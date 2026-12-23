@@ -584,6 +584,40 @@ pub fn execute_prepared_tests_with_plugins(
     )
 }
 
+#[cfg(feature = "vm-plugins")]
+#[expect(clippy::too_many_arguments, reason = "plugin execution entrypoint")]
+pub fn execute_main_with_plugins_and_services(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    host_mode: HostMode,
+    host_services: flick_vm_stdlib::HostServices,
+    sandbox: &SandboxConfig,
+    plugins: &Linked,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+) -> Result<ExecutionReport, PrepareError> {
+    crate::ensure_host_installed();
+    if let Some(report) = flick_vm_engine::denied(program, entry, sandbox) {
+        return Ok(report);
+    }
+    let image = prepare_with_plugins(program, entry, root, plugins)?;
+    let invoker = plugins.as_invoker();
+    Ok(
+        flick_vm_engine::execute_prepared_main_with_plugins_and_services(
+            heap,
+            &image,
+            host_mode,
+            host_services,
+            sandbox,
+            &invoker,
+            program_args,
+            console_sink,
+        ),
+    )
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "crate-internal standalone measured image execution facade"

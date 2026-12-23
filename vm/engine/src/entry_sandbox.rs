@@ -11,16 +11,16 @@ use flick_core::ir::memory::{Name, Program};
 use flick_vm_core::GpuRunStats;
 use flick_vm_core::flat::{FlatCause, FlatHeap, FlatVal};
 #[cfg(feature = "vm-plugins")]
-use flick_vm_core::plugins_abi::PluginInvoker;
+use flick_vm_core::plugins_host::PluginHostBridge;
 use flick_vm_core::sandbox::{SandboxConfig, check_program_capabilities};
 use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value};
 #[cfg(feature = "vm-plugins")]
-use flick_vm_kernel::plugins::denied_report;
+use flick_vm_kernel::plugins::PluginBridgeGuard;
 use flick_vm_kernel::sandbox_error_to_vm_error;
 use flick_vm_kernel::value::KernelOutcome;
 use flick_vm_stdlib::ConsoleSink;
-use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::SessionPersistentState;
+use flick_vm_stdlib::{HostMode, HostServices};
 
 use crate::native::compiled::CompiledLoopTable;
 use crate::native::region::CompiledRegionModule;
@@ -33,58 +33,10 @@ use super::flat_cold_boundary::{
 };
 use super::machine::{GlobalOrigin, LinkedPlugins, Machine};
 use super::machine_native::NativeRuntime;
-#[cfg(feature = "vm-plugins")]
-use super::opcode::PrepareOpts;
 use super::opcode::{PrepareError, Prepared};
-#[cfg(feature = "vm-plugins")]
-use super::prepare::prepare_inner;
 use super::prepare::{prepare, prepare_rooted};
 use super::profile::Instrumentation;
 use super::run_stats::RunStats;
-
-/// Prepares `entry` (under the root layer `root`, if any) with plugin calls
-/// permitted, before the facade runs plugin preparation passes.
-#[cfg(feature = "vm-plugins")]
-pub fn prepare_for_plugins(
-    program: &Program,
-    entry: &Name,
-    root: Option<&Name>,
-) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, root, PrepareOpts::all(), true, true)
-}
-
-/// Checks the program's capabilities before preparation and returns a fault
-/// report if denied.
-#[cfg(feature = "vm-plugins")]
-pub fn denied(program: &Program, entry: &Name, sandbox: &SandboxConfig) -> Option<ExecutionReport> {
-    denied_report(program, entry, sandbox)
-}
-
-/// Runs an already-prepared `image` (after plugin preparation passes) on the
-/// Engine under `sandbox` with `plugins`.
-#[cfg(feature = "vm-plugins")]
-pub fn execute_prepared_main_with_plugins(
-    heap: &mut Heap,
-    image: &Prepared,
-    host_mode: HostMode,
-    sandbox: &SandboxConfig,
-    plugins: &Arc<dyn PluginInvoker>,
-    program_args: Vec<String>,
-    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
-) -> ExecutionReport {
-    execute_prepared_sandboxed(
-        heap,
-        image,
-        None,
-        Vec::new(),
-        host_mode,
-        program_args,
-        true,
-        console_sink,
-        sandbox,
-        Some(plugins),
-    )
-}
 
 /// Prepares and executes `entry` with `arguments` on the Engine under `sandbox`.
 pub fn execute_sandboxed_program_outcome(
@@ -292,6 +244,38 @@ pub(super) fn execute_prepared_sandboxed<'p>(
     sandbox: &SandboxConfig,
     plugins: Option<&LinkedPlugins>,
 ) -> ExecutionReport {
+    execute_prepared_sandboxed_with_services(
+        heap,
+        image,
+        native,
+        arguments,
+        host_mode,
+        None,
+        program_args,
+        main_protocol,
+        console_sink,
+        sandbox,
+        plugins,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal sandboxed execution entrypoint"
+)]
+pub(super) fn execute_prepared_sandboxed_with_services<'p>(
+    heap: &mut Heap,
+    image: &'p Prepared,
+    native: Option<NativeRuntime<'p>>,
+    arguments: Vec<Value>,
+    host_mode: HostMode,
+    host_services: Option<HostServices>,
+    program_args: Vec<String>,
+    main_protocol: bool,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: &SandboxConfig,
+    plugins: Option<&LinkedPlugins>,
+) -> ExecutionReport {
     if let Err(report) = validate_sandbox_inputs(heap, image, &arguments) {
         let _ = heap.drop_values(arguments);
         return *report;
@@ -319,12 +303,21 @@ pub(super) fn execute_prepared_sandboxed<'p>(
             program_args,
             main_protocol,
         );
+        if let Some(services) = host_services {
+            machine.host_services = services;
+        }
+        machine
+            .host_services
+            .sync_plugin_clock(host_mode, machine.virtual_now_ns);
         machine.console_sink = console_sink;
         machine.native = native;
         #[cfg(feature = "vm-plugins")]
-        {
-            machine.plugins = plugins.cloned();
-        }
+        let _bridge_guard = plugins.map(|invoker| {
+            machine.plugins = Some(Arc::clone(invoker));
+            let session_bridge = Arc::clone(machine.host_services.plugin_bridge());
+            let bridge: Arc<dyn PluginHostBridge> = session_bridge;
+            PluginBridgeGuard::bind(invoker, bridge)
+        });
         #[cfg(not(feature = "vm-plugins"))]
         let _ = plugins;
         machine.configure_sandbox(sandbox);

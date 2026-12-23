@@ -110,10 +110,15 @@ impl FiberWakeHost for Machine<'_, '_> {
 
     fn w_cancel_host_task(&mut self, id: u64) -> Result<(), Error> {
         self.host_services.wake_hub().cancel(id);
-        if let Some(pending) = self.pending_host_tasks.remove(&id)
-            && let Some(cf) = pending.catch_fn
-        {
-            self.heap.drop_val(cf)?;
+        if let Some(pending) = self.pending_host_tasks.remove(&id) {
+            #[cfg(feature = "vm-plugins")]
+            if let (Some(pw), Some(plugins)) = (pending.plugin_wait.as_ref(), self.plugins.as_ref())
+            {
+                plugins.cancel_task(&pw.plugin, id);
+            }
+            if let Some(cf) = pending.catch_fn {
+                self.heap.drop_val(cf)?;
+            }
         }
         Ok(())
     }

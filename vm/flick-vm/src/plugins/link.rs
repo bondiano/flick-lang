@@ -11,8 +11,9 @@ use flick_core::ir::ForeignMode;
 use flick_core::ir::memory::{Block, Exit, ForeignCallSpec, Instruction, Operation, Program};
 use flick_core::types::show_type;
 
-use flick_vm_core::plugins_abi::PluginInvoker;
+use flick_vm_core::plugins_abi::{PluginCallOutcome, PluginInvoker, PluginPollOutcome};
 use flick_vm_core::plugins_buffers::BufferHost;
+use flick_vm_core::plugins_host::PluginHostBridge;
 
 use super::value_abi::{from_plugin, to_plugin};
 use super::{Loaded, PluginError, PluginValue, Plugins, plugin_of};
@@ -70,6 +71,53 @@ impl Linked {
         from_plugin(heap, result, &*loaded.buffers)
     }
 
+    pub(crate) fn call_async(
+        &self,
+        heap: &mut Heap,
+        plugin: &str,
+        name: &str,
+        intrinsic: bool,
+        args: &[Value],
+    ) -> Result<PluginCallOutcome<Value>, Error> {
+        let loaded = self.loaded(plugin, name, intrinsic)?;
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            if let Err(err) = to_plugin(heap, arg, &*loaded.buffers, &mut values) {
+                for value in values {
+                    if let PluginValue::OwnedBytes(buffer) = value {
+                        loaded.buffers.discard(buffer.handle);
+                    }
+                }
+                return Err(err);
+            }
+        }
+        for len in values.iter().filter_map(PluginValue::payload_len) {
+            self.0.copies.add(1, len);
+        }
+        match self.invoke_loaded_async(loaded, plugin, name, intrinsic, &values)? {
+            PluginCallOutcome::Ready(result) => {
+                from_plugin(heap, result, &*loaded.buffers).map(PluginCallOutcome::Ready)
+            }
+            PluginCallOutcome::Suspend(task_id) => Ok(PluginCallOutcome::Suspend(task_id)),
+        }
+    }
+
+    pub(crate) fn poll_task_value(
+        &self,
+        heap: &mut Heap,
+        plugin: &str,
+        name: &str,
+        task_id: u64,
+    ) -> Result<PluginPollOutcome<Value>, Error> {
+        let loaded = self.loaded(plugin, name, false)?;
+        match self.poll_loaded_task(loaded, plugin, name, task_id)? {
+            PluginPollOutcome::Pending(next_id) => Ok(PluginPollOutcome::Pending(next_id)),
+            PluginPollOutcome::Ready(result) => {
+                from_plugin(heap, result, &*loaded.buffers).map(PluginPollOutcome::Ready)
+            }
+        }
+    }
+
     /// The loaded `plugin`, which must declare `name`: a pass may write
     /// calls the link never saw, and only declared ones cross.
     fn loaded(&self, plugin: &str, name: &str, intrinsic: bool) -> Result<&Loaded, Error> {
@@ -106,6 +154,42 @@ impl Linked {
         };
         result.map_err(|reason| Error::Plugin(format!("`{plugin}`: `{name}` failed: {reason}")))
     }
+
+    fn invoke_loaded_async(
+        &self,
+        loaded: &Loaded,
+        plugin: &str,
+        name: &str,
+        intrinsic: bool,
+        args: &[PluginValue],
+    ) -> Result<PluginCallOutcome<PluginValue>, Error> {
+        loaded.buffers.release_discarded()?;
+        self.0.boundary_calls.fetch_add(1, Ordering::Relaxed);
+        let result = if intrinsic {
+            loaded
+                .host
+                .invoke_intrinsic(name, args)
+                .map(PluginCallOutcome::Ready)
+        } else {
+            loaded.host.invoke_host_function_async(name, args)
+        };
+        result.map_err(|reason| Error::Plugin(format!("`{plugin}`: `{name}` failed: {reason}")))
+    }
+
+    fn poll_loaded_task(
+        &self,
+        loaded: &Loaded,
+        plugin: &str,
+        name: &str,
+        task_id: u64,
+    ) -> Result<PluginPollOutcome<PluginValue>, Error> {
+        loaded.buffers.release_discarded()?;
+        self.0.boundary_calls.fetch_add(1, Ordering::Relaxed);
+        loaded
+            .host
+            .poll_task(task_id)
+            .map_err(|reason| Error::Plugin(format!("`{plugin}`: `{name}` failed: {reason}")))
+    }
 }
 
 impl PluginInvoker for Linked {
@@ -118,6 +202,27 @@ impl PluginInvoker for Linked {
         args: &[Value],
     ) -> Result<Value, Error> {
         Self::call(self, heap, plugin, name, intrinsic, args)
+    }
+
+    fn call_async(
+        &self,
+        heap: &mut Heap,
+        plugin: &str,
+        name: &str,
+        intrinsic: bool,
+        args: &[Value],
+    ) -> Result<PluginCallOutcome<Value>, Error> {
+        Self::call_async(self, heap, plugin, name, intrinsic, args)
+    }
+
+    fn poll_task_value(
+        &self,
+        heap: &mut Heap,
+        plugin: &str,
+        name: &str,
+        task_id: u64,
+    ) -> Result<PluginPollOutcome<Value>, Error> {
+        Self::poll_task_value(self, heap, plugin, name, task_id)
     }
 
     fn buffers(
@@ -139,6 +244,39 @@ impl PluginInvoker for Linked {
     ) -> Result<PluginValue, Error> {
         let loaded = self.loaded(plugin, name, intrinsic)?;
         self.invoke_loaded(loaded, plugin, name, intrinsic, args)
+    }
+
+    fn invoke_async(
+        &self,
+        plugin: &str,
+        name: &str,
+        intrinsic: bool,
+        args: &[PluginValue],
+    ) -> Result<PluginCallOutcome<PluginValue>, Error> {
+        let loaded = self.loaded(plugin, name, intrinsic)?;
+        self.invoke_loaded_async(loaded, plugin, name, intrinsic, args)
+    }
+
+    fn poll_task(
+        &self,
+        plugin: &str,
+        name: &str,
+        task_id: u64,
+    ) -> Result<PluginPollOutcome<PluginValue>, Error> {
+        let loaded = self.loaded(plugin, name, false)?;
+        self.poll_loaded_task(loaded, plugin, name, task_id)
+    }
+
+    fn cancel_task(&self, plugin: &str, task_id: u64) {
+        if let Some(loaded) = self.0.find(plugin) {
+            loaded.host.cancel_task(task_id);
+        }
+    }
+
+    fn bind_host_bridge(&self, bridge: Option<Arc<dyn PluginHostBridge>>) {
+        for loaded in &self.0.loaded {
+            loaded.host.bind_host_bridge(bridge.clone());
+        }
     }
 
     fn copied(&self, len: usize) {
@@ -225,7 +363,8 @@ impl Plugins {
                 ))
             })?;
         let program = show_type(scheme);
-        if same_signature(&program, &declared.signature) {
+        let allow_async = spec.mode != ForeignMode::Pure;
+        if same_signature(&program, &declared.signature, allow_async) {
             Ok(())
         } else {
             Err(PluginError::Signature {
@@ -239,26 +378,35 @@ impl Plugins {
 }
 
 /// Types as the compiler shows them, ignoring spacing; empty and sealed
-/// impurity rows (`->{}`, `->{Alloc}`, `->{State}`, `->{IO}`) normalize to
-/// plain arrows, as a host function's runtime impurity is not part of a
-/// plugin's ABI signature.
-fn same_signature(program: &str, declared: &str) -> bool {
-    let normal = |s: &str| {
-        let mut compact: String = s.split_whitespace().collect();
-        for row in [
-            "->{Prelude.Alloc}",
-            "->{Prelude.State}",
-            "->{Prelude.IO}",
-            "->{Alloc}",
-            "->{State}",
-            "->{IO}",
-            "->{}",
-        ] {
-            compact = compact.replace(row, "->");
+/// impurity rows (`->{}`, `->{Alloc}`, `->{State}`, `->{IO}`, and for host
+/// functions `->{Async}` or comma-separated combinations) normalize to plain
+/// arrows, as a host function's runtime impurity is not part of a plugin's
+/// value ABI signature.
+fn same_signature(program: &str, declared: &str, allow_async: bool) -> bool {
+    normalize_signature(program, allow_async) == normalize_signature(declared, allow_async)
+}
+
+fn normalize_signature(sig: &str, allow_async: bool) -> String {
+    let compact: String = sig.split_whitespace().collect();
+    let bytes = compact.as_bytes();
+    let mut out = String::with_capacity(compact.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"->{")
+            && let Some(rel_end) = bytes[i + 3..].iter().position(|&b| b == b'}')
+        {
+            let row = &compact[i + 3..i + 3 + rel_end];
+            if super::value_abi::is_allowed_effect_row(row, allow_async) {
+                out.push_str("->");
+                i += 4 + rel_end;
+                continue;
+            }
         }
-        compact
-    };
-    normal(program) == normal(declared)
+        let ch = compact[i..].chars().next().expect("valid utf-8");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn foreign_calls<'a>(block: &'a Block, out: &mut Vec<&'a ForeignCallSpec>) {
@@ -283,22 +431,57 @@ mod tests {
 
     #[test]
     fn signatures_compare_without_spacing_or_an_empty_row() {
-        assert!(same_signature("String ->{} String", "String -> String"));
-        assert!(same_signature("String ->{IO} String", "String -> String"));
+        assert!(same_signature(
+            "String ->{} String",
+            "String -> String",
+            false
+        ));
+        assert!(same_signature(
+            "String ->{IO} String",
+            "String -> String",
+            true
+        ));
         assert!(same_signature(
             "String ->{State} String",
-            "String -> String"
+            "String -> String",
+            true
         ));
         assert!(same_signature(
             "String ->{Alloc} String",
-            "String -> String"
+            "String -> String",
+            true
         ));
-        assert!(same_signature("Unit ->{Prelude.IO} Int", "Unit -> Int"));
-        assert!(same_signature("Int -> Int -> Int", "Int->Int ->  Int"));
-        assert!(!same_signature("Int -> Int", "Int -> String"));
+        assert!(same_signature(
+            "Unit ->{Prelude.IO} Int",
+            "Unit -> Int",
+            true
+        ));
+        assert!(same_signature(
+            "Int -> Int -> Int",
+            "Int->Int ->  Int",
+            false
+        ));
+        assert!(!same_signature("Int -> Int", "Int -> String", true));
+        // Host functions permit Async and combined IO/Async rows; pure intrinsics refuse Async.
+        assert!(same_signature(
+            "String ->{Async} String",
+            "String -> String",
+            true
+        ));
+        assert!(same_signature(
+            "Int64 ->{IO, Async} String",
+            "Int64 ->{Async} String",
+            true
+        ));
         assert!(!same_signature(
             "String ->{Async} String",
-            "String -> String"
+            "String -> String",
+            false
+        ));
+        assert!(!same_signature(
+            "String ->{CustomEffect} String",
+            "String -> String",
+            true
         ));
     }
 }

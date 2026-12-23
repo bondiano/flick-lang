@@ -473,6 +473,36 @@ pub fn execute_tests_with_plugins(
     )
 }
 
+#[cfg(feature = "vm-plugins")]
+#[expect(clippy::too_many_arguments, reason = "plugin execution entrypoint")]
+pub fn execute_main_with_plugins_and_services(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    host_mode: HostMode,
+    host_services: HostServices,
+    sandbox: &SandboxConfig,
+    plugins: &Linked,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+) -> ExecutionReport {
+    crate::ensure_host_installed();
+    let invoker: Arc<dyn PluginInvoker> = plugins.as_invoker();
+    flick_vm_reference::execute_main_with_plugins_and_services(
+        heap,
+        program,
+        entry,
+        root,
+        host_mode,
+        host_services,
+        sandbox,
+        &invoker,
+        program_args,
+        console_sink,
+    )
+}
+
 // Crate-internal session, image, attach, and embed hooks.
 #[cfg(all(not(feature = "ffi"), not(target_arch = "wasm32")))]
 pub(crate) use flick_vm_reference::execute_image_main_measured;

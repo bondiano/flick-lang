@@ -68,7 +68,8 @@ pub use program::{
 };
 #[cfg(feature = "vm-plugins")]
 pub use program::{
-    discover_tests_with_plugins, execute_main_with_plugins, execute_tests_with_plugins,
+    discover_tests_with_plugins, execute_main_with_plugins, execute_main_with_plugins_and_services,
+    execute_tests_with_plugins,
 };
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub use program::{

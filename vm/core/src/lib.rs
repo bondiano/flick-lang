@@ -28,6 +28,7 @@ pub mod native_handle;
 pub mod outcome;
 pub mod plugins_abi;
 pub mod plugins_buffers;
+pub mod plugins_host;
 pub mod record_shapes;
 pub mod region_invalidator;
 pub mod sandbox;
@@ -58,7 +59,11 @@ pub use keyed_slab::{IdMap, KeyedSlab, StringMap};
 pub use native_handle::NativeFinalizer;
 pub use native_handle::NativeHandle;
 pub use outcome::{Executed, ExecutionReport, ProgramOutcome, TestCaseResult, next_execution_id};
-pub use plugins_abi::{HostBound, PluginError, PluginInvoker, PluginValue, plugin_of};
+pub use plugins_abi::{
+    HostBound, PluginCallOutcome, PluginError, PluginInvoker, PluginPollOutcome, PluginValue,
+    plugin_of,
+};
 pub use plugins_buffers::{Buffer, BufferHost, BufferView, ByteBuf};
+pub use plugins_host::{PluginHostBridge, PluginInputEvent, PluginWindowBridge, PluginWindowSize};
 pub use region_invalidator::RegionInvalidator;
 pub use sandbox::{Capability, LimitKind};

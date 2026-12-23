@@ -9,7 +9,7 @@ use flick_vm_core::{Error, Heap, Value};
 use flick_vm_stdlib::host::run_service_pure;
 #[cfg(not(feature = "sqlite"))]
 use flick_vm_stdlib::host::sqlite_error;
-use flick_vm_stdlib::{HostWaitAction, HostWakeHub, VmHooks};
+use flick_vm_stdlib::{HostWaitAction, HostWakeHub, SessionPluginBridge, VmHooks};
 
 use super::NativeHostTable;
 
@@ -17,6 +17,15 @@ pub(super) fn set_table_wake_hub(table: &mut NativeHostTable, hub: Arc<HostWakeH
     #[cfg(feature = "graphics")]
     table.gpu.set_wake_hub(Arc::clone(&hub));
     table.wake_hub = Some(hub);
+}
+
+pub(super) fn set_table_plugin_bridge(
+    table: &mut NativeHostTable,
+    bridge: Arc<SessionPluginBridge>,
+) {
+    #[cfg(feature = "graphics")]
+    table.gpu.set_plugin_bridge(Arc::clone(&bridge));
+    table.plugin_bridge = Some(bridge);
 }
 
 pub(super) fn prepare_native_wait(

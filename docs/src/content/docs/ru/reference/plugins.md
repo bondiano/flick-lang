@@ -1,6 +1,6 @@
 ---
 title: "Плагины"
-source_hash: "0de8f7f6b7c89c8a"
+source_hash: "3407722103d1a323"
 ---
 
 Плагин обрабатывает блоки в модулях, которые его импортируют: выражения, например
@@ -735,16 +735,26 @@ span'ы блока, а безопасные применяет `flick check --fi
 ## Плагины VM
 
 Плагин VM расширяет не компилятор, а [`--target vm`](../vm/#плагины-вм): он добавляет
-интринсики, хост-функции и проходы подготовки. Это компонент мира
-`flick:vm-plugin/vm-plugin@0.1.0`
-([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)),
-который не импортирует ничего, кроме своих типов, и экспортирует `describe`, `invoke-intrinsic`,
-`invoke-host-function`, `run-pass`, `hot-intrinsic-wasm`, а для своих буферов —
-`adopt`, `take` и `release`. Крейт на Rust собирает такой компонент с фичей
-`vm-guest` крейта `flick-plugin`: он реализует `flick_plugin::vm_guest::Plugin`
-и экспортирует его макросом `flick_plugin::export_vm_plugin!`, обвязка которого
-хранит буферы плагина, как это делает фикстура
-[`vm/tests/plugin-fixture`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-fixture).
+интринсики, хост-функции и проходы подготовки. Это компонент одного из миров
+`flick:vm-plugin@0.2.0`
+([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)):
+
+- `vm-plugin`: не импортирует ничего, кроме своих типов (чистые / изолированные плагины);
+- `vm-async-plugin`: импортирует `host-clock` (`Capability::Clock`) и `host-tasks` (`Capability::Plugins`);
+- `vm-desktop-plugin`: дополнительно импортирует `host-window` (`Capability::Window`), `host-input` (`Capability::Input`) и `host-graphics` (`Capability::Graphics`).
+
+Каждый мир экспортирует `describe`, `invoke-intrinsic`, `invoke-host-function`
+(возвращающий `call-outcome::{ready, suspend}`), `poll-task`, `cancel-task`,
+`run-pass`, `hot-intrinsic-wasm`, а для своих буферов — `adopt`, `take` и
+`release`. Хост-функции, возвращающие `suspend(task-id)`, паркуют вызывающий
+файбер Flick на `HostWakeHub` виртуальной машины без поллинга и расхода
+топлива до прихода пробуждения (либо вызова `cancel-task` при прерывании
+файбера). Крейт на Rust собирает такой компонент с крейтом `flick-plugin`
+(фича `vm-guest`, а для миров с хост-импортами — `vm-guest-async` или
+`vm-guest-desktop`): он реализует `flick_plugin::vm_guest::Plugin` и
+экспортирует его макросом `flick_plugin::export_vm_plugin!`,
+`export_vm_async_plugin!` или `export_vm_desktop_plugin!`, как это делает
+фикстура [`vm/tests/plugin-fixture`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-fixture).
 
 Программа связывает его функции через `foreign` с `from "plugin:<id>"` и
 именем функции: `foreign pure` связывает интринсик, `foreign` без режима —
@@ -871,8 +881,9 @@ source-dir = "flick"
 поставляет, в порядке зависимостей (если выбранный рантайм VM включает
 `vm-plugins`, например `dev`). До запуска кода каждый плагин сверяется с
 закреплением (sha256, идентичность и диапазон `flick:vm-plugin`), проверяется,
-что компонент экспортирует `flick:vm-plugin/runtime@0.1.0` с его типами и не
-импортирует ничего, кроме типов мира, и его функции связываются с привязками
+что компонент экспортирует `flick:vm-plugin/runtime@0.2.0` с его типами и
+импортирует только разрешённые хост-интерфейсы, допущенные возможностями
+песочницы, и его функции связываются с привязками
 программы. Проваленная проверка — это `FLICK-P035` с названием пакета и
 проверки, и из программы не исполняется ничего. Зависимость из git или по
 url закрепляется вместе с остальными её файлами контрольной суммой
