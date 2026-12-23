@@ -10,6 +10,7 @@ use std::fs;
 use super::{Ide, Location, Symbol, Target, tree};
 use crate::doc;
 use crate::iface::Entity;
+use crate::project::SourceTree;
 use crate::resolve::declarations;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
@@ -21,7 +22,7 @@ use crate::types::{builtin_sources, is_type};
 pub struct Source {
     pub target: Target,
     pub text: String,
-    pub tree: Node,
+    pub tree: SourceTree,
     /// The code its plugin blocks stand for, after `text`.
     pub generated: String,
 }
@@ -52,7 +53,7 @@ impl Ide<'_> {
             return Some(Source {
                 target: Target::Builtin(module.to_owned()),
                 text: (*text).to_owned(),
-                tree: parse(text, FileId::default()).tree,
+                tree: parse(text, FileId::default()).tree.into(),
                 generated: String::new(),
             });
         }
@@ -63,7 +64,7 @@ impl Ide<'_> {
         {
             return Some(Source {
                 target: Target::Path(path.clone()),
-                tree: parse(&text, FileId::default()).tree,
+                tree: parse(&text, FileId::default()).tree.into(),
                 text,
                 generated: String::new(),
             });
