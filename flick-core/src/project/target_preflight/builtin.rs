@@ -14,35 +14,40 @@ use super::gated::needs_adapter_of;
 use super::refs::{Reference, collect_item_references};
 use crate::ir::{ForeignMode, ItemKind, Module, reach};
 use crate::source::Span;
+use crate::types::ConName;
 
 /// The built-in modules as preflight reads them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BuiltinPreflight {
     items: Vec<BuiltinItem>,
     #[serde(skip)]
-    index: OnceLock<HashMap<reach::Key, usize>>,
+    index: OnceLock<HashMap<(ConName, ConName), usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct BuiltinItem {
-    module: String,
-    names: Vec<String>,
+    module: ConName,
+    names: Box<[ConName]>,
     foreign: Option<BuiltinForeign>,
-    uses: Vec<BuiltinUse>,
+    uses: Box<[BuiltinUse]>,
 }
 
 /// A foreign binding: the name it shows, and the export it binds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct BuiltinForeign {
-    shown: String,
-    export: Option<(String, String)>,
+    shown: ConName,
+    export: Option<(ConName, ConName)>,
     effect: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum BuiltinUse {
-    Value(reach::Key),
-    Module { module: String, symbol: String },
+    Value((ConName, ConName)),
+    Module { module: ConName, symbol: ConName },
+}
+
+fn shared(key: &reach::Key) -> (ConName, ConName) {
+    (key.0.as_str().into(), key.1.as_str().into())
 }
 
 impl BuiltinPreflight {
@@ -55,24 +60,27 @@ impl BuiltinPreflight {
                 collect_item_references(item, false, None, 0, None, &mut refs);
                 let foreign = match &item.kind {
                     ItemKind::Foreign(f) => Some(BuiltinForeign {
-                        shown: f.source_name.clone().unwrap_or_else(|| f.name.clone()),
+                        shown: f.source_name.as_ref().unwrap_or(&f.name).as_str().into(),
                         export: (f.binding.module_export())
-                            .map(|(from, export)| (from.to_owned(), export.to_owned())),
+                            .map(|(from, export)| (from.into(), export.into())),
                         effect: f.mode == ForeignMode::Effect,
                     }),
                     _ => None,
                 };
                 let uses = (refs.into_iter())
                     .map(|r| match r {
-                        Reference::Value { key, .. } => BuiltinUse::Value(key),
-                        Reference::ModuleOnly { module, symbol, .. } => {
-                            BuiltinUse::Module { module, symbol }
-                        }
+                        Reference::Value { key, .. } => BuiltinUse::Value(shared(&key)),
+                        Reference::ModuleOnly { module, symbol, .. } => BuiltinUse::Module {
+                            module: module.as_str().into(),
+                            symbol: symbol.as_str().into(),
+                        },
                     })
                     .collect();
                 items.push(BuiltinItem {
-                    module: module.name.clone(),
-                    names: reach::defined(item),
+                    module: module.name.as_str().into(),
+                    names: (reach::defined(item).iter())
+                        .map(|name| name.as_str().into())
+                        .collect(),
                     foreign,
                     uses,
                 });
@@ -90,12 +98,12 @@ impl BuiltinPreflight {
             let mut out = HashMap::new();
             for (at, item) in self.items.iter().enumerate() {
                 for name in &item.names {
-                    out.insert((item.module.clone(), name.clone()), at);
+                    out.insert((item.module, *name), at);
                 }
             }
             out
         });
-        index.get(key).copied()
+        index.get(&shared(key)).copied()
     }
 
     /// The name the foreign binding of item `at` shows, if it is one.
@@ -118,13 +126,13 @@ impl BuiltinPreflight {
         (self.items[at].uses.iter())
             .map(|u| match u {
                 BuiltinUse::Value(key) => Reference::Value {
-                    key: key.clone(),
+                    key: (key.0.as_str().to_owned(), key.1.as_str().to_owned()),
                     span: origin,
                     covered,
                 },
                 BuiltinUse::Module { module, symbol } => Reference::ModuleOnly {
-                    module: module.clone(),
-                    symbol: symbol.clone(),
+                    module: module.as_str().to_owned(),
+                    symbol: symbol.as_str().to_owned(),
                     span: origin,
                 },
             })
