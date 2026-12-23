@@ -3,8 +3,8 @@ import test from "node:test";
 import { combineReports, validateReport } from "./report.mjs";
 
 const complete = () => ({
-  seed: 42, passed: 862, failed: 0,
-  tests: Array.from({ length: 862 }, (_, i) => ({ name: `assertion-${i}`, status: "passed" })),
+  seed: 42, passed: 863, failed: 0,
+  tests: Array.from({ length: 863 }, (_, i) => ({ name: `assertion-${i}`, status: "passed" })),
 });
 
 test("the complete independent corpus is accepted", () => {
