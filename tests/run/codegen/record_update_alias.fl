@@ -1,0 +1,267 @@
+// A record update never changes a record that something else still refers to,
+// whatever place, call or order it got its second reference from.
+module App.Main exposing (main)
+
+import Host
+import Platform
+import Ref
+
+type alias Point = { x : Int; y : Int }
+
+type alias Holder = { p : Point; k : Int }
+
+type alias Cell = { mut value : Point }
+
+show_two : (Point, Point) -> String
+let show_two (a, b) = "\{show a.x},\{show a.y} \{show b.x},\{show b.y}"
+
+// Places that keep the record.
+
+stored : Int ->{State} (Point, Point)
+let stored n =
+  let cell : Cell = { value = { x = 0; y = 0 } }
+  let b = { x = n; y = 0 }
+  cell.value = b
+  let c = { ...b; x = 9 }
+  (cell.value, c)
+
+allocated : Int ->{State} (Point, Point)
+let allocated n =
+  let b = { x = n; y = 0 }
+  let cell : Cell = { value = b }
+  let c = { ...b; x = 9 }
+  (cell.value, c)
+
+nested : Int -> (Point, Point)
+let nested n =
+  let b = { x = n; y = 0 }
+  let base = { p = { x = 0; y = 0 }; k = n }
+  let holder = { ...base; p = b }
+  let c = { ...b; x = 9 }
+  (holder.p, c)
+
+assigned : Int -> (Point, Point)
+let assigned n =
+  let b = { x = n; y = 0 }
+  let mut m = { x = 0; y = 0 }
+  m = b
+  let c = { ...b; x = 9 }
+  (m, c)
+
+branched : Int -> (Point, Point)
+let branched n =
+  let b = { x = n; y = 0 }
+  let a = if n > 1 then b else { x = 0; y = n }
+  let c = { ...a; x = 9 }
+  (b, c)
+
+looped : Int -> (Point, Point)
+let looped n =
+  let mut first = { x = 0; y = 0 }
+  let mut last = { x = 0; y = 0 }
+  let mut i = 0
+  while i < 3 do
+    let t = { x = i + n; y = 0 }
+    if i == 0 then first = t
+    last = { ...t; x = 9 }
+    i = i + 1
+  (first, last)
+
+// Calls that keep it or give it back. Recursion keeps them from being inlined.
+
+itself : Int -> Point -> Point
+let rec itself n p = if n > 0 then itself (n - 1) p else p
+
+pick : Int -> Point -> Point -> Point
+let rec pick n h other =
+  if n > 0 then pick (n - 1) h other
+  else if h.x > 1 then itself 0 h
+  else other
+
+both : Int -> Point -> Point -> (Point, Point)
+let rec both n a b = if n > 0 then both (n - 1) a b else (a, b)
+
+weigh : Int -> Int -> Point -> Int
+let rec weigh n k p = if n > 0 then weigh (n - 1) k p else k * 100 + p.x
+
+keep : Ref Point -> Point ->{State} Point
+let keep r h =
+  Ref.set r h
+  h
+
+keep_alias : Ref Point -> Point ->{State} Point
+let keep_alias r h =
+  let a = if h.y > 100 then { x = 0; y = 0 } else h
+  Ref.set r a
+  h
+
+keep_part : Ref Point -> Holder ->{State} Holder
+let keep_part r h =
+  Ref.set r h.p
+  h
+
+picked : Int -> (Point, Point)
+let picked n =
+  let b = { x = n; y = 0 }
+  let a = pick n b { x = 5; y = 5 }
+  let c = { ...b; x = 9 }
+  (a, c)
+
+paired : Int -> (Point, Point)
+let paired n =
+  let b = { x = n; y = 0 }
+  both n b { ...b; x = 9 }
+
+kept : Int ->{State} (Point, Point)
+let kept n =
+  let r = Ref.make { x = 0; y = 0 }
+  let a = keep r { x = n; y = 0 }
+  let c = { ...a; x = 9 }
+  (Ref.get r, c)
+
+kept_alias : Int ->{State} (Point, Point)
+let kept_alias n =
+  let r = Ref.make { x = 0; y = 0 }
+  let b = { x = n; y = 0 }
+  let a = keep_alias r b
+  let c = { ...a; x = 9 }
+  (Ref.get r, c)
+
+kept_part : Int ->{State} (Point, Point)
+let kept_part n =
+  let r = Ref.make { x = 0; y = 0 }
+  let h = keep_part r { p = { x = n; y = 0 }; k = n }
+  let q = h.p
+  let c = { ...q; x = 9 }
+  (Ref.get r, c)
+
+// Reads of the record around the update.
+
+read_after : Int -> Int
+let read_after n =
+  let b = { x = n; y = 0 }
+  { ...b; x = 9 }.x * 100 + b.x
+
+read_before : Int -> Int
+let read_before n =
+  let b = { x = n; y = 0 }
+  b.x * 100 + { ...b; x = 9 }.x
+
+read_first : Int -> (Point, Point)
+let read_first n =
+  let b = { x = n; y = 0 }
+  (b.x, { ...b; x = 9 }) |> spread
+
+spread : (Int, Point) -> (Point, Point)
+let spread (x, p) = ({ x; y = 0 }, p)
+
+read_alias : Int -> Int
+let read_alias n =
+  let b = { x = n; y = 0 }
+  weigh n b.x (
+    match n with
+    | 2 ->
+      let a = b
+      { ...a; x = 9 }
+    | _ -> { x = 0; y = 0 }
+  )
+
+unpacked : Int -> Int
+let unpacked n =
+  let b = { x = n; y = 0 }
+  let { x; y = _ } = b
+  let c = { ...b; x = 9 }
+  x * 100 + c.x
+
+matched : Int -> Int
+let matched n =
+  match { x = n; y = 0 } with
+  | { x; y } as b ->
+    let c = { ...b; x = 9 }
+    x * 100 + c.x + y
+
+guarded : Int -> Int
+let guarded n =
+  let b = { x = n; y = 0 }
+  match b.x with
+  | 2 when { ...b; x = 9 }.x > 9 -> 0
+  | 9 -> 9
+  | x -> x
+
+piped : Int -> Int
+let piped n =
+  let b = { x = n; y = 0 }
+  { ...b; x = 9 } |> weigh n b.x
+
+within : Int -> Int
+let within n =
+  let b = { p = { x = n; y = 0 }; k = n }
+  { ...b; k = { ...b; k = 9 }.k + b.k }.k
+
+compared : Int -> Bool
+let compared n =
+  let b = { x = n; y = 0 }
+  b == { ...b; x = 9 }
+
+changed : Holder -> Point
+let changed r =
+  let q = r.p
+  { ...q; x = 9 }
+
+part_compared : Int -> Bool
+let part_compared n =
+  let r = { p = { x = n; y = 0 }; k = n }
+  r.p == changed r
+
+// Nothing refers to these any more, so an update may reuse the record.
+
+alone : Int -> Point
+let alone n =
+  let b = { x = n; y = 0 }
+  let c = { ...b; x = 9 }
+  { ...c; y = 7 }
+
+swapped : Int -> Point
+let swapped n =
+  let b = { x = n; y = 7 }
+  { ...b; x = b.y; y = b.x }
+
+raised : Point -> Point
+let raised p = { ...p; y = p.y + 1 }
+
+returned : Int -> Point
+let returned n =
+  let b = raised { x = n; y = 0 }
+  { ...b; x = b.x + 7 }
+
+main : Unit ->{IO} Unit
+let main () = provide Host.console {
+  // a cell the optimizer does not see through
+  let r = Ref.make 2
+  let n = Ref.get r
+  Platform.stdout_line "stored        \{show_two (stored n)}"
+  Platform.stdout_line "allocated     \{show_two (allocated n)}"
+  Platform.stdout_line "nested        \{show_two (nested n)}"
+  Platform.stdout_line "assigned      \{show_two (assigned n)}"
+  Platform.stdout_line "branched      \{show_two (branched n)}"
+  Platform.stdout_line "looped        \{show_two (looped n)}"
+  Platform.stdout_line "picked        \{show_two (picked n)}"
+  Platform.stdout_line "paired        \{show_two (paired n)}"
+  Platform.stdout_line "kept          \{show_two (kept n)}"
+  Platform.stdout_line "kept_alias    \{show_two (kept_alias n)}"
+  Platform.stdout_line "kept_part     \{show_two (kept_part n)}"
+  Platform.stdout_line "read_after    \{show (read_after n)}"
+  Platform.stdout_line "read_before   \{show (read_before n)}"
+  Platform.stdout_line "read_first    \{show_two (read_first n)}"
+  Platform.stdout_line "read_alias    \{show (read_alias n)}"
+  Platform.stdout_line "unpacked      \{show (unpacked n)}"
+  Platform.stdout_line "matched       \{show (matched n)}"
+  Platform.stdout_line "guarded       \{show (guarded n)}"
+  Platform.stdout_line "piped         \{show (piped n)}"
+  Platform.stdout_line "within        \{show (within n)}"
+  Platform.stdout_line "compared      \{show (compared n)}"
+  Platform.stdout_line "part_compared \{show (part_compared n)}"
+  Platform.stdout_line "alone         \{show (alone n)}"
+  Platform.stdout_line "swapped       \{show (swapped n)}"
+  Platform.stdout_line "returned      \{show (returned n)}"
+}

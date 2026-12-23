@@ -260,3 +260,33 @@ fn private_scratch_slot_scalarizes_and_closure_capture_declines() {
     let scalarized = scalarize_private_scratch_slots(&mut module);
     assert_eq!(scalarized, 1);
 }
+
+/// Each round learns one call more, so in a chain longer than the rounds the
+/// first functions would still look as if nothing kept their argument.
+#[test]
+fn a_chain_longer_than_the_rounds_counts_as_kept() {
+    let mut items: Vec<Item> = (0..12)
+        .map(|i| {
+            let next = at(ExprKind::Global {
+                module: "App.Chain".into(),
+                name: format!("f{}", i + 1),
+                type_args: Vec::new(),
+            });
+            let call = at(ExprKind::App {
+                func: Box::new(next),
+                arg: Box::new(at(ExprKind::Local("x".into()))),
+                stage: Stage::Pure,
+                arg_first: false,
+            });
+            val(&format!("f{i}"), &["x"], call)
+        })
+        .collect();
+    let kept = at(ExprKind::Tuple(vec![at(ExprKind::Local("x".into()))]));
+    items.push(val("f12", &["x"], kept));
+    let plan = ModuleOwnershipPlan::for_module(&empty_module("App.Chain", items), &|_, _| None);
+    let first = plan.summaries.get("f0").map(|s| s.params[0].retention);
+    assert!(
+        matches!(first, None | Some(ParamRetention::RetainedOrShared)),
+        "{first:?}"
+    );
+}
