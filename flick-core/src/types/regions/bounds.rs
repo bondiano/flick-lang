@@ -8,7 +8,7 @@ use crate::types::elem::Elem;
 use crate::types::gadt::row_facts::RowKind;
 use crate::types::kinds::Kind;
 use crate::types::ty::{Norm, Type};
-use crate::types::unify::Unified;
+use crate::types::unify::{Mismatch, Unified};
 
 impl Checker<'_> {
     /// A bound refines a complete generic type; unlike a nominal qualifier,
@@ -292,6 +292,22 @@ impl Checker<'_> {
             self.mismatch(&mismatch, &closure, stage, span);
         }
         closure
+    }
+
+    /// The unknown type `meta` takes `actual` under subsumption. Where a value
+    /// bound of `actual` names a variable `meta` cannot take, it takes the type
+    /// without the bound, as `take_unknown_stage` does.
+    pub(in crate::types) fn take_unknown(&mut self, actual: &Type, meta: &Type) -> Unified {
+        let fits = (self.bind_subsumed_meta(actual, meta, false))
+            .unwrap_or_else(|| self.unify(actual, meta));
+        if (fits.as_ref()).is_err_and(|m| matches!(m.reason(), Mismatch::Escape(_))) {
+            let zonked = self.store.zonk(actual);
+            let bare = self.without_value_bounds(&zonked);
+            if bare != zonked && self.unifies(meta, &bare) {
+                return Ok(());
+            }
+        }
+        fits
     }
 
     fn without_value_bounds(&self, ty: &Type) -> Type {

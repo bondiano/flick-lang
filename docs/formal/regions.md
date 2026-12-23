@@ -320,7 +320,7 @@ for each occurrence αᵢ^D in τ:   ⌈τᵢ⌉ ⊆ D[c̄ := C̄]
 Γ ⊢ x : τ[ᾱ := τ̄, c̄ := C̄] ! P
 ```
 
-A value bound bounds the whole substituted value. `a^{}` with `a := File s` is rejected at the call site: `FLICK-G001` "the expected type `File s` holds no captures".
+A value bound bounds the whole substituted value. `a^{}` with `a := File s` is rejected at the call site: `FLICK-G001` "the expected type `File s` holds no captures". The bound is on the regions and variables of `⌈τᵢ⌉`, not on the owner atom `o`, which the type of the value shows ([a bound on a value says nothing of owner storage](#a-bound-on-a-value-says-nothing-of-owner-storage)).
 
 Checker: `unify.rs` `Checker::instantiate`; the bound condition is a `Hold` from `regions/data.rs` `subsume_bound`, which holds every region of the value for a bound on a variable (`Visible::Regions`, [a bound on a variable bounds the whole value](#a-bound-on-a-variable-bounds-the-whole-value)); `Outlives` constraints are `classes/mod.rs` `want`.
 
@@ -1293,6 +1293,41 @@ let shown path = scope {
 - Symptom: accepted, as was `free (Holder conn)` for data `Holder` over a value `conn` its `scope` owns. `Resource.own`, which takes `a^{}` so that a scope owns only a value that holds no region, accepted such a `Holder` in an inner `scope`, whose end closed the outer one's value while the outer one still used it.
 - Cause: `regions/data.rs` `subsume_bound_at` read every value bound with `Visible::Late` of the bounded type, which for a variable is what the variable comes to stand for.
 - Resolution, checker: a bound on a variable holds every region of the value, while a type variable in it stays no use (`Visible::Regions`); a bound on a type that is not a variable, `(List a)^c`, keeps what its type shows visible, as a type argument carries its own qualifier. Lean and the model ask `⌈τᵢ⌉ ⊆ D` (`Scheme.holds_bnd`) as before. Fixtures: `tests/check/fail/regions/value_bound.fl`, `tests/check/pass/regions/value_bound.fl`, `tests/check/fail/regions/close_token.fl`.
+
+### A bound on a value says nothing of owner storage
+
+Divergence: generic code took the bound of a value for a bound on the owner atom `o`, and a caller could give it a cell.
+
+```flick
+start : Fiber.Owner s -> a^{} ->{Async, Scope s} Unit
+let start s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+
+shared : Unit ->{Async, Alloc} Unit
+let shared () =
+  let cell = Ref.make 0
+  scope s { start s cell }
+```
+
+- Symptom: accepted, so a cell crossed to a child fiber without `Send`; also with `a^{s}`, `(List a)^{}`, `(f a)^{}` and a part matched out of one. `Send (a^{})` itself was never derived without `Send a`. The model refused `start s cell` at the call, by (Inst) with `o` in `⌈Ref Int⌉`, and accepted the generic code for `a^{s}`, `(List a)^{}` and `(f a)^{}`.
+- Cause: `regions/owner.rs` `holds_owner_through` left out every qualified part of a captured value's type, as if a qualifier around data or a variable said what a function's does.
+- Resolution, document, checker and model: the qualifier of a function or a task says what its code captures, `o` included. A qualifier around data or a variable is on regions: the type shows `o`, so (Inst) does not ask it, and a value of a type variable may be such storage whatever qualifier is around it. Code that captures one holds `o` unless `Send` of the variable is given. Refusing the cell at (Inst) instead would refuse `Resource.own` of a raw handle, which is what it is for. Checker: `holds_owner_through` leaves out qualified code only. Model: `capabilities.rs` `without_bounded_code`, and `solve.rs` `excess_under` drops `o` for (Inst).
+- Lean keeps `o` in the premise of (Inst), which is stricter: it proves nothing of a call that gives a cell to a bounded variable. The premise on `lam`, `fix` and `task` that `formal/README.md` leaves to a follow-up must count such a variable.
+- Fixtures: `tests/check/fail/types/generic_owner_fail.fl`, `tests/check/pass/types/generic_owner.fl`, `tests/check/pass/regions/value_bound.fl` (`cell`), the model's `tests/model/owner_storage.rs`.
+
+### A written `^{}` bounds what a type variable stands for
+
+Divergence: (Inst) refuses a value of `α` for `β^{}`, as `α ∉ ∅`, but the checker let a type variable through as no use of a region.
+
+```flick
+owned_again : Close a => a ->{Async, IO, Scope s} a^{s}
+let owned_again value = Resource.own value
+```
+
+- Symptom: accepted. A caller gave `owned_again` in an inner `scope` a value an outer one owned: it was closed at the end of the inner scope, used after that, and closed again. `Resource.own` of the same value was `FLICK-G001`.
+- Resolution, checker: a `^{}` a signature wrote on a variable holds the type variables of the value too (`regions/solve.rs` `closes_variable`). The bound of a pure application's result whose type is not known yet names no variable and is no such `^{}` (`unnamed_bounds`). Lean and the model ask `⌈τᵢ⌉ ⊆ D` as before.
+- Fixtures: `tests/check/fail/regions/value_bound.fl`, `tests/check/pass/regions/value_bound.fl`.
 
 ### An outer qualifier on a syntactic curried or rank-2 runtime callable is placed on its inner stage
 

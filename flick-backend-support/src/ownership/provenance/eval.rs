@@ -3,12 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::{
-    Expr, ExprKind, OWNERSHIP_EVIDENCE_VERSION, OwnershipEvidence, OwnershipFact, OwnershipSite,
-    Pat, Stmt, StorageOp, StorageOwner,
+    Expr, OWNERSHIP_EVIDENCE_VERSION, OwnershipEvidence, OwnershipFact, OwnershipSite, Pat, Stmt,
+    StorageOp, StorageOwner,
 };
 
 use super::calls::{bind_pattern, collect_free_vars};
-use super::{Analyzer, Env, ExclusiveUpdatePlan, Provenance};
+use super::{Analyzer, Env, ExclusiveUpdatePlan, Provenance, local_name};
 use crate::ownership::{expr_key, pat_binders, root_path};
 
 impl Analyzer<'_> {
@@ -19,23 +19,12 @@ impl Analyzer<'_> {
         live_after: &BTreeSet<String>,
         in_sync_borrow: bool,
     ) -> Provenance {
-        let mut sub = BTreeMap::new();
-        for (i, (label, val)) in fields.iter().enumerate() {
-            let mut rest_live = live_after.clone();
-            for (_, later) in &fields[i + 1..] {
-                collect_free_vars(later, &mut rest_live);
-            }
-            let prov = self.eval_expr(val, env, &rest_live, in_sync_borrow);
-            if let ExprKind::Local(n) | ExprKind::Var(n) = &val.kind
-                && rest_live.contains(n)
-            {
-                env.mark_shared(n);
-            }
-            sub.insert(label.clone(), prov);
-        }
+        let parts: Vec<_> = fields.iter().map(|(_, value)| (value, true)).collect();
+        let parts = self.eval_operands(&parts, env, live_after, in_sync_borrow);
+        let labels = fields.iter().map(|(label, _)| label.clone());
         Provenance::FreshExclusive {
             alloc_id: self.fresh_alloc(),
-            fields: sub,
+            fields: labels.zip(parts).collect(),
         }
     }
 
@@ -46,18 +35,8 @@ impl Analyzer<'_> {
         live_after: &BTreeSet<String>,
         in_sync_borrow: bool,
     ) -> Provenance {
-        for (i, item) in items.iter().enumerate() {
-            let mut rest_live = live_after.clone();
-            for later in &items[i + 1..] {
-                collect_free_vars(later, &mut rest_live);
-            }
-            self.eval_expr(item, env, &rest_live, in_sync_borrow);
-            if let ExprKind::Local(n) | ExprKind::Var(n) = &item.kind
-                && rest_live.contains(n)
-            {
-                env.mark_shared(n);
-            }
-        }
+        let items: Vec<_> = items.iter().map(|item| (item, true)).collect();
+        self.eval_operands(&items, env, live_after, in_sync_borrow);
         Provenance::FreshExclusive {
             alloc_id: self.fresh_alloc(),
             fields: BTreeMap::new(),
@@ -73,36 +52,31 @@ impl Analyzer<'_> {
         live_after: &BTreeSet<String>,
         in_sync_borrow: bool,
     ) -> Provenance {
-        let base_name = match &base.kind {
-            ExprKind::Local(n) | ExprKind::Var(n) => Some(n.as_str()),
-            _ => None,
-        };
-        let mut self_captured = false;
-        let mut updated_sub = BTreeMap::new();
-        for (i, (label, val)) in updates.iter().enumerate() {
-            let mut next_live = live_after.clone();
-            for (_, later) in &updates[i + 1..] {
-                collect_free_vars(later, &mut next_live);
-            }
-            if let Some(bn) = base_name
-                && matches!(&val.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == bn)
-            {
-                self_captured = true;
-            }
-            let p = self.eval_expr(val, env, &next_live, in_sync_borrow);
-            updated_sub.insert(label.clone(), p);
+        let base_name = local_name(base);
+        let was_exclusive = base_name.is_some_and(|name| env.is_exclusive(name));
+        let mut values: Vec<_> = updates.iter().map(|(_, value)| (value, true)).collect();
+        // the base is read for the other fields once the new values are there
+        let mut values_live = live_after.clone();
+        if let Some(name) = base_name {
+            values_live.insert(name.to_owned());
+        } else {
+            values.insert(0, (base, true));
         }
+        let mut values = self.eval_operands(&values, env, &values_live, in_sync_borrow);
+        if base_name.is_none() {
+            values.remove(0);
+        }
+        let labels = updates.iter().map(|(label, _)| label.clone());
+        let updated_sub: BTreeMap<_, _> = labels.zip(values).collect();
 
         if let Some(name) = base_name {
             let alias_live = live_after.contains(name)
                 || env.alias_of.iter().any(|(a, r)| {
                     (r == name && live_after.contains(a)) || (a == name && live_after.contains(r))
                 });
-            if self_captured || alias_live {
-                if env.is_exclusive(name) {
-                    self.plan.stats.declined_live_after_update =
-                        self.plan.stats.declined_live_after_update.saturating_add(1);
-                }
+            if was_exclusive && (alias_live || !env.is_exclusive(name)) {
+                self.plan.stats.declined_live_after_update =
+                    self.plan.stats.declined_live_after_update.saturating_add(1);
                 env.mark_shared(name);
             } else if env.is_exclusive(name) {
                 let fields: Vec<String> = updates.iter().map(|(f, _)| f.clone()).collect();
@@ -177,20 +151,17 @@ impl Analyzer<'_> {
             let after = &live_at[i + 1];
             match stmt {
                 Stmt::Let { pat, value, .. } => {
-                    let prov = self.eval_expr(value, env, after, in_sync_borrow);
+                    let prov = self.eval_matched(value, env, after, in_sync_borrow);
                     bind_pattern(pat, value, prov, env, after);
                 }
                 Stmt::Var { name, value, .. } => {
                     let prov = self.eval_expr(value, env, after, in_sync_borrow);
                     env.invalidated.remove(name);
                     env.bindings.insert(name.clone(), prov);
-                    if let ExprKind::Local(src) | ExprKind::Var(src) = &value.kind {
-                        if after.contains(src) {
-                            env.mark_shared(src);
-                            env.mark_shared(name);
-                        } else {
-                            env.alias_of.insert(name.clone(), src.clone());
-                        }
+                    if let Some(src) = local_name(value)
+                        && !after.contains(src)
+                    {
+                        env.alias_of.insert(name.clone(), src.to_owned());
                     }
                 }
                 Stmt::Assign(name, value) => {
@@ -224,6 +195,22 @@ impl Analyzer<'_> {
         self.eval_expr(tail, env, live_after, in_sync_borrow)
     }
 
+    /// Evaluates what a pattern takes apart: [`bind_pattern`] shares a bare
+    /// local if a name now stands for all of it.
+    fn eval_matched(
+        &mut self,
+        value: &Expr,
+        env: &mut Env,
+        live_after: &BTreeSet<String>,
+        in_sync_borrow: bool,
+    ) -> Provenance {
+        if local_name(value).is_some() {
+            self.eval_read(value, env, live_after, in_sync_borrow)
+        } else {
+            self.eval_expr(value, env, live_after, in_sync_borrow)
+        }
+    }
+
     pub(super) fn eval_match(
         &mut self,
         scrut: &Expr,
@@ -239,11 +226,8 @@ impl Analyzer<'_> {
             }
             collect_free_vars(&arm.body, &mut arm_live);
         }
-        let scrut_prov = self.eval_expr(scrut, env, &arm_live, in_sync_borrow);
-        let scrut_name = match &scrut.kind {
-            ExprKind::Local(n) | ExprKind::Var(n) => Some(n.as_str()),
-            _ => None,
-        };
+        let scrut_prov = self.eval_matched(scrut, env, &arm_live, in_sync_borrow);
+        let scrut_name = local_name(scrut);
         let mut joined_env: Option<Env> = None;
         let mut joined_prov: Option<Provenance> = None;
         for arm in arms {
@@ -262,7 +246,10 @@ impl Analyzer<'_> {
             collect_free_vars(&arm.body, &mut body_live);
             bind_pattern(&arm.pat, scrut, scrut_prov.clone(), &mut aenv, &body_live);
             if let Some(g) = &arm.guard {
-                self.eval_expr(g, &mut aenv, &body_live, in_sync_borrow);
+                // one that fails leaves the subject and its locals to the arms after it
+                let mut guard_live = arm_live.clone();
+                collect_free_vars(scrut, &mut guard_live);
+                self.eval_read(g, &mut aenv, &guard_live, in_sync_borrow);
             }
             let p = self.eval_expr(&arm.body, &mut aenv, live_after, in_sync_borrow);
             joined_env = Some(match joined_env {
@@ -289,9 +276,8 @@ impl Analyzer<'_> {
     ) -> Provenance {
         match &storage.op {
             StorageOp::Alloc { owner, .. } => {
-                for op in &storage.operands {
-                    self.eval_expr(op, env, live_after, in_sync_borrow);
-                }
+                let parts: Vec<_> = storage.operands.iter().map(|op| (op, true)).collect();
+                self.eval_operands(&parts, env, live_after, in_sync_borrow);
                 if *owner == StorageOwner::Shared {
                     Provenance::Shared
                 } else {
@@ -302,16 +288,27 @@ impl Analyzer<'_> {
                 }
             }
             StorageOp::Borrow { .. } if storage.operands.len() == 2 => {
-                self.eval_expr(&storage.operands[0], env, live_after, in_sync_borrow);
-                self.eval_expr(&storage.operands[1], env, live_after, true)
+                let (lent, body) = (&storage.operands[0], &storage.operands[1]);
+                self.eval_read(lent, env, live_after, in_sync_borrow);
+                // the loan reads it for as long as the callback runs
+                let mut lent_live = live_after.clone();
+                collect_free_vars(lent, &mut lent_live);
+                self.eval_expr(body, env, &lent_live, true)
             }
-            StorageOp::Transfer if storage.operands.len() == 1 => {
-                self.eval_expr(&storage.operands[0], env, live_after, in_sync_borrow)
+            StorageOp::Region { .. }
+            | StorageOp::RegionParam { .. }
+            | StorageOp::AtOnce
+            | StorageOp::Transfer => {
+                let parts: Vec<_> = storage.operands.iter().map(|op| (op, true)).collect();
+                let mut values = self.eval_operands(&parts, env, live_after, in_sync_borrow);
+                values.pop().unwrap_or(Provenance::Unknown)
             }
             _ => {
-                for op in &storage.operands {
-                    self.eval_expr(op, env, live_after, in_sync_borrow);
-                }
+                // the first operand is the storage, which may keep the others
+                let parts: Vec<_> = (storage.operands.iter().enumerate())
+                    .map(|(i, op)| (op, i > 0))
+                    .collect();
+                self.eval_operands(&parts, env, live_after, in_sync_borrow);
                 Provenance::Unknown
             }
         }

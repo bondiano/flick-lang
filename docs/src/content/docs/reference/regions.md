@@ -750,8 +750,9 @@ A type variable is no use of what it stands for: generic code cannot take a
 value of `a` apart, and a type argument carries its own qualifier, so
 `List a` holds an `a` without saying so. A qualifier written on a type
 variable bounds the whole value it stands for: `a^{}` takes no value that
-holds a region, as [`Resource.own`](../resources/) relies on, while it
-still takes a value of another type variable bounded the same way. `Ref.make : forall c a. a^c ->{}
+holds a region, as [`Resource.own`](../resources/) relies on. So it takes a
+value of another type variable only when that one is bounded the same way: a
+wrapper of `Resource.own` takes `a^{}` too, not `a` (`FLICK-G001`). `Ref.make : forall c a. a^c ->{}
 Ref (a^c)` keeps the capacity of a cell in its invariant payload type:
 widening an alias of the cell cannot let a shorter-lived replacement in.
 The distinction survives in the [interface](../iface/#types-and-kinds) of a module.
@@ -927,7 +928,19 @@ FLICK-G001: this function uses `cell`, which holds storage that only its owner m
 
 Data whose own type is not `Send` shows that storage itself, so a qualifier
 around it bounds only what its code captures: `(Ref Int)^{}` is still a
-cell, and still not `Send`.
+cell, and still not `Send`. Generic code cannot see that, so a value of
+`a^{}`, `a^{s}` or `(List a)^{}` counts as one that may be a cell: code that
+captures it does not fit `^{}` and is not `Send`, unless the signature asks
+for `Send a`:
+
+```flick
+import Fiber
+
+in_child : Send a => Fiber.Owner s -> a^{} ->{Async, Scope s} Unit
+let in_child s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+```
 
 ## Data variance
 

@@ -70,6 +70,7 @@ impl Checker<'_> {
             |(_, atom)| !matches!(atom, Type::Skolem(s) if self.cx.regions.lent.contains(s)),
         );
         // a type variable is no use of what it stands for
+        let held = captures.entries.len();
         captures.entries.retain(|(_, atom)| {
             matches!(self.store.resolve(atom), Type::Meta(_))
                 || matches!(
@@ -78,12 +79,13 @@ impl Checker<'_> {
                 )
         });
         // a bound cannot take a type variable's own captures away, so an
-        // empty one over it says nothing and would only differ from it
-        if captures.entries.is_empty()
-            && captures.tails.is_empty()
-            && matches!(self.whnf(&result), Type::Var(_) | Type::Skolem(_))
-        {
-            return result;
+        // empty one over it says nothing where a variable was left out
+        if captures.entries.is_empty() && captures.tails.is_empty() && held > 0 {
+            match self.whnf(&result) {
+                Type::Var(_) | Type::Skolem(_) => return result,
+                unknown @ Type::Meta(_) => self.cx.regions.unnamed_bounds.push(unknown),
+                _ => {}
+            }
         }
         Type::Bounded {
             ty: Box::new(result),

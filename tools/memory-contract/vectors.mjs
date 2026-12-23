@@ -28,3 +28,19 @@ export const wire = [
   [3, 0, 18], [5, 0, 0], [6, 0, 0], [7, 0, 255], [8, 0, 0], [9, 0, 0],
   [10, 0, 255], [11, 0, 255], [12, 0, 120], [13, 0, 86], [14, 0, 52], [16, 0, -3],
 ];
+
+// The lines Owners.fl prints. A buffer of 2 bytes costs 2 + 16 for its slot, so
+// a budget of 20 leaves 2 after the first. A refused request takes nothing, a
+// refused index writes nothing, and every slot comes back.
+export const owners = [
+  "arena: exhausted, requested 18 of 2, taken 0",
+  "arena: [7, 9], index 2 fits false",
+  "pool: third request exhausted, free 0",
+  "pool: [5, 9] [5, 9] [5, 5]",
+  "pool: released, free 1",
+  "pool: reacquired [1, 9]",
+  "pool: free 2 of 2",
+  "cancel: child holds both, free 0",
+  "cancel: after the child, free 2",
+  "cancel: reacquired [0, 4]",
+];
