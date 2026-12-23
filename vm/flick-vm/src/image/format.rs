@@ -25,8 +25,8 @@ use sha2::{Digest as _, Sha256};
 
 use super::heap_types::HeapSnapshot;
 use super::{
-    GlobalEntry, ImageError, ImageHash, ImageManifest, ModuleRecord, PreparedMetadata, VmImage,
-    compiler_hash, memory_ir_hash,
+    BundledVmPlugin, GlobalEntry, ImageError, ImageHash, ImageManifest, ModuleRecord,
+    PreparedMetadata, VmImage, compiler_hash, memory_ir_hash,
 };
 use crate::sandbox::{MAX_IMAGE_BYTES, verify_cbor_budget, verify_image};
 
@@ -48,10 +48,11 @@ const TAG_GLOBALS: u32 = 5;
 const TAG_HEAP: u32 = 6;
 const TAG_REPL_META: u32 = 7;
 const TAG_REQUIREMENTS: u32 = 8;
+const TAG_VM_PLUGINS: u32 = 9;
 
 // Tags in v2 are dense and start at one. Validate the tag before indexing,
 // so an untrusted directory cannot size the table or address outside it.
-type Sections<'a> = [Option<&'a [u8]>; TAG_REQUIREMENTS as usize + 1];
+type Sections<'a> = [Option<&'a [u8]>; TAG_VM_PLUGINS as usize + 1];
 
 pub(crate) fn sha256_bytes(bytes: &[u8]) -> ImageHash {
     Sha256::digest(bytes).into()
@@ -108,6 +109,12 @@ pub(crate) fn encode(image: &VmImage) -> Result<Vec<u8>, ImageError> {
         TAG_REQUIREMENTS,
         cbor_encode(&image.requirements(), "service requirements")?,
     ));
+    if !image.vm_plugins.is_empty() {
+        sections.push((
+            TAG_VM_PLUGINS,
+            cbor_encode(&image.vm_plugins, "vm-plugins")?,
+        ));
+    }
 
     let section_count = u32::try_from(sections.len())
         .map_err(|_| ImageError::Corrupt("section count overflow".into()))?;
@@ -177,6 +184,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
         }
         None => None,
     };
+    let vm_plugins: Vec<BundledVmPlugin> = match slices[TAG_VM_PLUGINS as usize] {
+        Some(slice) => cbor_decode(slice, "vm-plugins")?,
+        None => Vec::new(),
+    };
 
     validate_decoded_image(
         &manifest,
@@ -198,6 +209,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
         globals,
         heap,
         repl_meta,
+        vm_plugins,
     };
     verify_image(&image)?;
     // A producer cannot suppress an unavailable service by omitting it.
@@ -282,13 +294,13 @@ fn parse_section_directory(bytes: &[u8], section_count: u32) -> Result<Sections<
     }
 
     let mut ranges: Vec<(usize, usize, u32)> = Vec::with_capacity(section_count as usize);
-    let mut slices: Sections<'_> = [None; TAG_REQUIREMENTS as usize + 1];
+    let mut slices: Sections<'_> = [None; TAG_VM_PLUGINS as usize + 1];
     for i in 0..(section_count as usize) {
         let base = HEADER_BYTES + i * DIR_ENTRY_BYTES;
         let tag = read_u32(bytes, base)?;
         let offset = read_u64(bytes, base + 4)?;
         let length = read_u64(bytes, base + 12)?;
-        if !(TAG_MANIFEST..=TAG_REQUIREMENTS).contains(&tag) {
+        if !(TAG_MANIFEST..=TAG_VM_PLUGINS).contains(&tag) {
             return Err(ImageError::Corrupt(format!("unknown section tag {tag}")));
         }
         if slices[tag as usize].is_some() {

@@ -158,6 +158,20 @@ impl Plugins {
         expect(clippy::arc_with_non_send_sync, reason = "wasm32 runs one thread")
     )]
     pub fn link(self, program: &Program, interfaces: &[Interface]) -> Result<Linked, PluginError> {
+        Arc::new(self).link_shared(program, interfaces)
+    }
+
+    /// Links this shared plugin registry to `program`, keeping the same live
+    /// component instances across repeated reloads in a persistent session.
+    ///
+    /// # Errors
+    /// The first binding that names an unknown plugin or function, or whose
+    /// type differs from the plugin's signature, named.
+    pub fn link_shared(
+        self: &Arc<Self>,
+        program: &Program,
+        interfaces: &[Interface],
+    ) -> Result<Linked, PluginError> {
         let mut specs = Vec::new();
         for function in program.functions.values() {
             foreign_calls(&function.body, &mut specs);
@@ -167,7 +181,7 @@ impl Plugins {
                 self.check(plugin, spec, interfaces)?;
             }
         }
-        Ok(Linked(Arc::new(self)))
+        Ok(Linked(Arc::clone(self)))
     }
 
     fn check(

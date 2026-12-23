@@ -109,6 +109,7 @@ pub(super) struct EngineState {
     pub(super) idle_yield: Option<bool>,
     pub(super) global_origin: GlobalOrigin,
     pub(super) native_ffi: LinkedFfi,
+    pub(super) plugins: Option<super::machine::LinkedPlugins>,
 }
 
 impl EngineState {
@@ -200,6 +201,7 @@ impl EngineState {
             idle_yield: None,
             global_origin: m.global_origin,
             native_ffi: LinkedFfi::empty(),
+            plugins: None,
         };
         state.capture(m);
         state
@@ -295,6 +297,7 @@ impl EngineState {
         m.attn.set_idle_yield(self.idle_yield);
         m.global_origin = self.global_origin;
         m.native_ffi = self.native_ffi.clone();
+        m.plugins.clone_from(&self.plugins);
         m.refresh_attention();
     }
 
@@ -385,5 +388,6 @@ impl EngineState {
         self.idle_yield = m.attn.idle_yield();
         self.global_origin = m.global_origin;
         self.native_ffi = m.native_ffi.clone();
+        self.plugins.clone_from(&m.plugins);
     }
 }

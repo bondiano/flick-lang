@@ -11,15 +11,21 @@ use flick_core::ir::memory::Name as MemoryName;
 use flick_core::source::SourceMap;
 use flick_vm::ffi::link_program;
 use flick_vm::image::{
-    VmImage, execute_image_main_engine_with_sink, execute_image_main_native_with_sink,
-    execute_image_main_with_sink,
+    ImageError, VmImage, execute_image_main_engine_with_sink, execute_image_main_native_with_sink,
+    execute_image_main_with_sink, execute_sandboxed_image_main_engine_with_plugins,
+    execute_sandboxed_image_main_engine_with_sink,
+    execute_sandboxed_image_main_native_with_plugins,
+    execute_sandboxed_image_main_native_with_sink, execute_sandboxed_image_main_with_plugins,
+    execute_sandboxed_image_main_with_sink,
 };
+use flick_vm::plugins::Linked;
 use flick_vm::reference::{ExecutionReport, Heap, HostMode, ProgramOutcome};
-use flick_vm::sandbox::CapabilitySet;
+use flick_vm::runtime::Service;
+use flick_vm::sandbox::{CapabilitySet, SandboxConfig};
 use flick_vm::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
 
-use super::VmTier;
 use super::signals::{finish_signalled, interruptible};
+use super::{VmTier, extensions};
 use crate::args::{GlobalArguments, ProfileArgument, RunArguments};
 use crate::report;
 
@@ -62,6 +68,7 @@ fn read_image(path: &Path) -> Result<VmImage, Diagnostic> {
 pub(super) fn run_image(
     path: &Path,
     execution: super::Execution,
+    capabilities: CapabilitySet,
     options: &RunArguments,
     sources: &SourceMap,
     global: &GlobalArguments,
@@ -71,6 +78,7 @@ pub(super) fn run_image(
             &image,
             &path.display().to_string(),
             execution,
+            capabilities,
             options,
             sources,
             global,
@@ -106,14 +114,21 @@ pub(super) fn run_pinned(options: &RunArguments, global: &GlobalArguments) -> Ex
         None,
     );
     let diagnostics = match (restored, execution) {
-        (Ok((image, root)), Ok(execution)) => {
-            if let Err(diagnostics) = super::extensions::image_capabilities(options, None) {
-                diagnostics
-            } else {
+        (Ok((image, root)), Ok(execution)) => match extensions::capabilities(options, None) {
+            Ok(capabilities) => {
                 let label = format!("program {root}");
-                return run_loaded(&image, &label, execution, options, &sources, global);
+                return run_loaded(
+                    &image,
+                    &label,
+                    execution,
+                    capabilities,
+                    options,
+                    &sources,
+                    global,
+                );
             }
-        }
+            Err(diagnostics) => diagnostics,
+        },
         (Err(diagnostic), _) => vec![diagnostic],
         (_, Err(diagnostics)) => diagnostics,
     };
@@ -125,6 +140,7 @@ fn run_loaded(
     image: &VmImage,
     label: &str,
     execution: super::Execution,
+    capabilities: CapabilitySet,
     options: &RunArguments,
     sources: &SourceMap,
     global: &GlobalArguments,
@@ -149,7 +165,7 @@ fn run_loaded(
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(1);
     }
-    if let Err(err) = link_program(image.program(), CapabilitySet::all()) {
+    if let Err(err) = link_program(image.program(), capabilities) {
         return super::run_attach::render_ffi_link_error(&err, sources, global);
     }
     if let Some(attach_raw) = options.attach.as_deref() {
@@ -157,6 +173,7 @@ fn run_loaded(
             attach_raw,
             options.attach_token_file.clone(),
             execution,
+            capabilities,
             image,
             &entry,
             options.args.clone(),
@@ -164,84 +181,64 @@ fn run_loaded(
             global,
         );
     }
-    let mut heap = Heap::new();
-    let mut console_sink = StdioConsoleSink;
-    match tier {
-        VmTier::Reference => {
-            let (result, signal) = interruptible(|| {
-                execute_image_main_with_sink(
-                    &mut heap,
-                    image,
-                    &entry,
-                    u64::MAX,
-                    HostMode::LiveOs,
-                    options.args.clone(),
-                    &mut console_sink,
-                )
-            });
-            let report = match result {
-                Ok(report) => report,
-                Err(err) => {
-                    let diagnostic = Diagnostic::new(codes::P012, Severity::Error, err.to_string());
-                    report::render(global, sources, &[diagnostic]);
-                    return ExitCode::from(1);
-                }
-            };
-            finish_signalled(&mut heap, report, signal)
+    let linked = if execution.runtime.has(Service::VmPlugins) {
+        match extensions::link_image(image, capabilities) {
+            Ok(linked) => linked,
+            Err(diagnostic) => {
+                report::render(global, sources, &[diagnostic]);
+                return ExitCode::from(1);
+            }
         }
-        VmTier::Engine => execute_image_bytecode_tier(
-            &mut heap,
-            image,
-            &entry,
-            false,
-            options.args.clone(),
-            sources,
-            global,
-        ),
-        VmTier::EngineNative => execute_image_bytecode_tier(
-            &mut heap,
-            image,
-            &entry,
-            true,
-            options.args.clone(),
-            sources,
-            global,
-        ),
-    }
+    } else {
+        None
+    };
+    let sandbox = (linked.is_some() || capabilities != CapabilitySet::all())
+        .then(|| SandboxConfig::unrestricted().with_capabilities(capabilities));
+    execute_image_tier(
+        tier,
+        image,
+        &entry,
+        sandbox.as_ref(),
+        linked.as_ref(),
+        options.args.clone(),
+        sources,
+        global,
+    )
 }
 
-fn execute_image_bytecode_tier(
-    heap: &mut Heap,
+#[expect(clippy::too_many_arguments, reason = "standalone VM image execution")]
+fn execute_image_tier(
+    tier: VmTier,
     image: &VmImage,
     entry: &MemoryName,
-    use_native: bool,
+    sandbox: Option<&SandboxConfig>,
+    plugins: Option<&Linked>,
     program_args: Vec<String>,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
+    let mut heap = Heap::new();
     let mut console_sink = StdioConsoleSink;
-    let (result, signal) = interruptible(|| {
-        if use_native {
-            execute_image_main_native_with_sink(
-                heap,
-                image,
-                entry,
-                u64::MAX,
-                HostMode::LiveOs,
-                program_args,
-                &mut console_sink,
-            )
-        } else {
-            execute_image_main_engine_with_sink(
-                heap,
-                image,
-                entry,
-                u64::MAX,
-                HostMode::LiveOs,
-                program_args,
-                &mut console_sink,
-            )
-        }
+    let (result, signal) = interruptible(|| match (sandbox, plugins) {
+        (Some(sandbox), Some(plugins)) => execute_image_with_plugins(
+            tier,
+            &mut heap,
+            image,
+            entry,
+            program_args,
+            &mut console_sink,
+            sandbox,
+            plugins,
+        ),
+        _ => execute_image_without_plugins(
+            tier,
+            &mut heap,
+            image,
+            entry,
+            program_args,
+            &mut console_sink,
+            sandbox,
+        ),
     });
     let report = match result {
         Ok(report) => report,
@@ -251,7 +248,119 @@ fn execute_image_bytecode_tier(
             return ExitCode::from(1);
         }
     };
-    finish_signalled(heap, report, signal)
+    finish_signalled(&mut heap, report, signal)
+}
+
+#[expect(clippy::too_many_arguments, reason = "plugin VM image runner")]
+fn execute_image_with_plugins(
+    tier: VmTier,
+    heap: &mut Heap,
+    image: &VmImage,
+    entry: &MemoryName,
+    program_args: Vec<String>,
+    console_sink: &mut StdioConsoleSink,
+    sandbox: &SandboxConfig,
+    plugins: &Linked,
+) -> Result<ExecutionReport, ImageError> {
+    match tier {
+        VmTier::Reference => execute_sandboxed_image_main_with_plugins(
+            heap,
+            image,
+            entry,
+            HostMode::LiveOs,
+            program_args,
+            console_sink,
+            sandbox,
+            plugins,
+        ),
+        VmTier::Engine => execute_sandboxed_image_main_engine_with_plugins(
+            heap,
+            image,
+            entry,
+            HostMode::LiveOs,
+            program_args,
+            console_sink,
+            sandbox,
+            plugins,
+        ),
+        VmTier::EngineNative => execute_sandboxed_image_main_native_with_plugins(
+            heap,
+            image,
+            entry,
+            HostMode::LiveOs,
+            program_args,
+            console_sink,
+            sandbox,
+            plugins,
+        ),
+    }
+}
+
+fn execute_image_without_plugins(
+    tier: VmTier,
+    heap: &mut Heap,
+    image: &VmImage,
+    entry: &MemoryName,
+    program_args: Vec<String>,
+    console_sink: &mut StdioConsoleSink,
+    sandbox: Option<&SandboxConfig>,
+) -> Result<ExecutionReport, ImageError> {
+    match (tier, sandbox) {
+        (VmTier::Reference, Some(sandbox)) => execute_sandboxed_image_main_with_sink(
+            heap,
+            image,
+            entry,
+            HostMode::LiveOs,
+            program_args,
+            console_sink,
+            sandbox,
+        ),
+        (VmTier::Engine, Some(sandbox)) => execute_sandboxed_image_main_engine_with_sink(
+            heap,
+            image,
+            entry,
+            HostMode::LiveOs,
+            program_args,
+            console_sink,
+            sandbox,
+        ),
+        (VmTier::EngineNative, Some(sandbox)) => execute_sandboxed_image_main_native_with_sink(
+            heap,
+            image,
+            entry,
+            HostMode::LiveOs,
+            program_args,
+            console_sink,
+            sandbox,
+        ),
+        (VmTier::Reference, None) => execute_image_main_with_sink(
+            heap,
+            image,
+            entry,
+            u64::MAX,
+            HostMode::LiveOs,
+            program_args,
+            console_sink,
+        ),
+        (VmTier::Engine, None) => execute_image_main_engine_with_sink(
+            heap,
+            image,
+            entry,
+            u64::MAX,
+            HostMode::LiveOs,
+            program_args,
+            console_sink,
+        ),
+        (VmTier::EngineNative, None) => execute_image_main_native_with_sink(
+            heap,
+            image,
+            entry,
+            u64::MAX,
+            HostMode::LiveOs,
+            program_args,
+            console_sink,
+        ),
+    }
 }
 
 pub(super) fn finish_report(heap: &mut Heap, report: ExecutionReport) -> ExitCode {

@@ -23,6 +23,8 @@ mod let_bang;
 mod measure;
 mod migrate;
 mod migrate_purity;
+#[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+mod plugins;
 pub(crate) mod program;
 pub(crate) mod program_swap;
 mod repl_step;
@@ -192,6 +194,8 @@ pub struct VmSession {
     pub(crate) fuel: u64,
     runtime: Runtime,
     pub(crate) sandbox: SandboxConfig,
+    #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+    pub(crate) vm_plugins: Option<plugins::SessionVmPlugins>,
     shutdown_done: bool,
 }
 
@@ -259,6 +263,8 @@ impl VmSession {
             fuel,
             sandbox,
             runtime: Runtime::compiled(),
+            #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+            vm_plugins: None,
             shutdown_done: false,
         }
     }

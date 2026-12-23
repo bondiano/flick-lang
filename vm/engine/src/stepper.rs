@@ -130,6 +130,8 @@ impl SuspendedEngine {
                 super::machine::GlobalOrigin::Warm
             };
             machine.native_ffi = persistent.native_ffi.clone();
+            #[cfg(feature = "vm-plugins")]
+            machine.plugins.clone_from(&persistent.plugins);
             let res = persist_sync
                 .sync_in_machine(heap, &mut machine, persistent)
                 .and_then(|()| machine.start_global_top(entry_id));
@@ -203,6 +205,8 @@ impl SuspendedEngine {
                 super::machine::GlobalOrigin::Warm
             };
             machine.native_ffi = persistent.native_ffi.clone();
+            #[cfg(feature = "vm-plugins")]
+            machine.plugins.clone_from(&persistent.plugins);
             let res = persist_sync
                 .sync_in_machine(heap, &mut machine, persistent)
                 .and_then(|()| machine.start_entry());

@@ -15,7 +15,7 @@ workspace = true
 native-host = ["flick-vm-stdlib/native-host", "flick-vm-kernel/native-host"]
 record-shapes = ["flick-vm-core/record-shapes", "flick-vm-stdlib/record-shapes", "flick-vm-kernel/record-shapes"]
 ffi = ["native-host", "flick-vm-stdlib/ffi", "flick-vm-kernel/ffi", "dep:base64", "dep:regex-automata", "dep:serde_json"]
-vm-plugins = ["flick-vm-core/vm-plugins", "flick-vm-kernel/vm-plugins"]
+vm-plugins = ["flick-vm-core/vm-plugins", "flick-vm-kernel/vm-plugins", "flick-vm-stdlib/vm-plugins"]
 
 [dependencies]
 flick-core = { path = "../../flick-core", default-features = false }

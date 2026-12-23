@@ -58,6 +58,8 @@ pub use region::{NativeRegionCache, RegionId};
 pub use tests_runner::{
     discover_prepared_tests, execute_prepared_tests_with_options, execute_tests_program_with_host,
 };
+#[cfg(feature = "vm-plugins")]
+pub use tests_runner::{discover_prepared_tests_with_plugins, execute_prepared_tests_with_plugins};
 
 /// Maximum loop parameter count supported by compiled native integer loops.
 pub const MAX_INPUTS: usize = 8;

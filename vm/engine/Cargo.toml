@@ -22,7 +22,7 @@ native-regions = [
     "dep:wasmtime",
     "dep:flick-wasmtime-host",
 ]
-vm-plugins = ["flick-vm-core/vm-plugins", "flick-vm-kernel/vm-plugins"]
+vm-plugins = ["flick-vm-core/vm-plugins", "flick-vm-kernel/vm-plugins", "flick-vm-stdlib/vm-plugins"]
 
 [dependencies]
 flick-core = { path = "../../flick-core", default-features = false }

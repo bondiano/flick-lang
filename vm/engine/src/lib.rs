@@ -185,6 +185,8 @@ pub use test_runner::{
     execute_prepared_tests_with_options, execute_tests_program, execute_tests_program_with_host,
     execute_tests_program_with_options,
 };
+#[cfg(feature = "vm-plugins")]
+pub use test_runner::{discover_prepared_tests_with_plugins, execute_prepared_tests_with_plugins};
 pub use verify_bytecode::{BytecodeVerifyError, verify_bytecode};
 pub use worker_support::{
     HttpWorkerHook, WorkerSession, default_http_worker_hook, register_http_worker_hook,

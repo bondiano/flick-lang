@@ -162,6 +162,10 @@ pub struct SuspendedSessionEval {
     idle_yield: Option<bool>,
     sandbox: SandboxRuntime,
     pub debug: Option<Box<DebugRun>>,
+    #[cfg(feature = "vm-plugins")]
+    plugins: Option<Arc<dyn PluginInvoker>>,
+    #[cfg(not(feature = "vm-plugins"))]
+    plugins: Option<()>,
     native_ffi: LinkedFfi,
     #[cfg(not(target_arch = "wasm32"))]
     embed_pending_tasks: BTreeMap<u64, PendingEmbedHostTask>,
@@ -282,6 +286,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             idle_yield: self.idle_yield,
             sandbox: self.sandbox,
             debug: self.debug,
+            plugins: self.plugins,
             native_ffi: self.native_ffi,
             #[cfg(not(target_arch = "wasm32"))]
             embed_pending_tasks: self.embed_pending_tasks,
@@ -385,7 +390,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             sandbox: s.sandbox,
             debug: s.debug,
             trace: None,
-            plugins: None,
+            plugins: s.plugins,
             native_ffi: s.native_ffi,
             #[cfg(not(target_arch = "wasm32"))]
             embed_host: None,

@@ -10,11 +10,11 @@ use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compilation, Project};
 use flick_vm::image::build_static_image;
 use flick_vm::quickbin::{VmExecTier, pack_quickbin};
-use flick_vm::runtime::Runtime;
+use flick_vm::runtime::{Runtime, Service};
 use flick_vm::sandbox::SandboxConfig;
 
 use super::descriptor::{parse_exec_tier, parse_sandbox_config};
-use super::{RuntimeBinary, lower};
+use super::{RuntimeBinary, extensions, lower};
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::sources::FsHost;
@@ -55,7 +55,15 @@ pub(crate) fn artifacts(
         .collect();
 
     if let Some(binary) = &output.options.vm_binary {
-        return emit_executables(compilation, &interfaces, output, tier, &sandbox, binary);
+        return emit_executables(
+            project,
+            compilation,
+            &interfaces,
+            output,
+            tier,
+            &sandbox,
+            binary,
+        );
     }
 
     let runtime = match super::selected_runtime(&output.options) {
@@ -78,6 +86,7 @@ pub(crate) fn artifacts(
                 roots.extend(exported_values(compilation, Some(entry_module)));
             }
             match emit_one(
+                project,
                 compilation,
                 &interfaces,
                 &roots,
@@ -106,6 +115,7 @@ pub(crate) fn artifacts(
     let roots = library_roots(compilation);
     let file_stem = library_image_stem(project, compilation);
     match emit_one(
+        project,
         compilation,
         &interfaces,
         &roots,
@@ -126,6 +136,7 @@ pub(crate) fn artifacts(
 }
 
 fn emit_executables(
+    project: Option<&Project>,
     compilation: &Compilation,
     interfaces: &[Interface],
     output: &BuildPlan,
@@ -148,6 +159,7 @@ fn emit_executables(
     for (entry_name, entry_module) in &output.entries {
         let entry = MemoryName::new(entry_module, "main");
         let image_bytes = match encode_image(
+            project,
             compilation,
             interfaces,
             slice::from_ref(&entry),
@@ -192,6 +204,7 @@ fn emit_executables(
 }
 
 fn encode_image(
+    project: Option<&Project>,
     compilation: &Compilation,
     interfaces: &[Interface],
     roots: &[MemoryName],
@@ -210,6 +223,11 @@ fn encode_image(
         )
     })?;
     super::check::check_lowered(runtime, &lowered, roots, &compilation.modules)?;
+    let bundled_plugins = if runtime.has(Service::VmPlugins) {
+        extensions::bundle(project)?
+    } else {
+        Vec::new()
+    };
     let declarations: Vec<&Interface> = compilation
         .modules
         .iter()
@@ -218,6 +236,7 @@ fn encode_image(
     timings::timed("vm image encode", || {
         let image = build_static_image(lowered.program, interfaces.to_vec(), entry, lowered.root)
             .and_then(|img| img.with_declaration_foreign_schemes(&declarations))
+            .map(|img| img.with_vm_plugins(bundled_plugins))
             .map_err(|err| {
                 Diagnostic::new(
                     codes::P012,
@@ -235,7 +254,9 @@ fn encode_image(
     })
 }
 
+#[expect(clippy::too_many_arguments, reason = "single VM image emit inputs")]
 fn emit_one(
+    project: Option<&Project>,
     compilation: &Compilation,
     interfaces: &[Interface],
     roots: &[MemoryName],
@@ -244,7 +265,15 @@ fn emit_one(
     path: &str,
     runtime: Runtime,
 ) -> Result<Artifact, Diagnostic> {
-    let bytes = encode_image(compilation, interfaces, roots, entry, release, runtime)?;
+    let bytes = encode_image(
+        project,
+        compilation,
+        interfaces,
+        roots,
+        entry,
+        release,
+        runtime,
+    )?;
     Ok(Artifact {
         path: path.to_owned(),
         contents: bytes,

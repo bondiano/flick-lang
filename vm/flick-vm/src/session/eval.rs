@@ -84,6 +84,14 @@ impl VmSession {
             return denied;
         }
         self.program.load(incoming);
+        #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+        if let Err(message) = self.relink_vm_plugins() {
+            self.rollback_module(&entry.module);
+            return EvalOutcome::Fault {
+                message,
+                stdout: String::new(),
+            };
+        }
         if let Some(err_outcome) = self.ensure_root_layer(root, interrupt.clone()) {
             self.rollback_module(&entry.module);
             return err_outcome;
@@ -129,6 +137,14 @@ impl VmSession {
             return PrintableEvalOutcome::Other(denied);
         }
         self.program.load(incoming);
+        #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+        if let Err(message) = self.relink_vm_plugins() {
+            self.rollback_module(&entry.module);
+            return PrintableEvalOutcome::Other(EvalOutcome::Fault {
+                message,
+                stdout: String::new(),
+            });
+        }
         if let Some(err_outcome) = self.ensure_root_layer(root, interrupt.clone()) {
             self.rollback_module(&entry.module);
             return PrintableEvalOutcome::Other(err_outcome);
@@ -218,6 +234,14 @@ impl VmSession {
             return denied;
         }
         self.program.load(incoming);
+        #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+        if let Err(message) = self.relink_vm_plugins() {
+            self.rollback_module(module);
+            return EvalOutcome::Fault {
+                message,
+                stdout: String::new(),
+            };
+        }
         if let Some(err_outcome) = self.ensure_root_layer(root, interrupt.cloned()) {
             self.rollback_module(module);
             return err_outcome;

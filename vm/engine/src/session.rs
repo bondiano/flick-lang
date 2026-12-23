@@ -88,6 +88,41 @@ pub fn prepare_session_with_opts(
     extra_codes: &BTreeSet<CodeId>,
     opts: PrepareOpts,
 ) -> Result<Prepared, PrepareError> {
+    prepare_session_inner(program, entry, root, extra_codes, opts, false)
+}
+
+/// Prepares a session entry with `plugin:<id>` foreign calls enabled so
+/// `VmSession` can run plugin preparation passes before bytecode verification.
+#[cfg(feature = "vm-plugins")]
+pub fn prepare_session_for_plugins(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    extra_codes: &BTreeSet<CodeId>,
+) -> Result<Prepared, PrepareError> {
+    prepare_session_inner(program, entry, root, extra_codes, PrepareOpts::all(), true)
+}
+
+/// Like [`prepare_session_for_plugins`] with explicit preparation options.
+#[cfg(feature = "vm-plugins")]
+pub fn prepare_session_for_plugins_with_opts(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    extra_codes: &BTreeSet<CodeId>,
+    opts: PrepareOpts,
+) -> Result<Prepared, PrepareError> {
+    prepare_session_inner(program, entry, root, extra_codes, opts, true)
+}
+
+fn prepare_session_inner(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    extra_codes: &BTreeSet<CodeId>,
+    opts: PrepareOpts,
+    plugins: bool,
+) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
     let initializers: BTreeMap<_, _> = program
         .globals
@@ -115,7 +150,7 @@ pub fn prepare_session_with_opts(
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
         fuse: opts.fuse,
-        plugins: false,
+        plugins,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi: true,
     };
@@ -462,6 +497,10 @@ fn execute_session_prepared_inner<'p, 'h>(
         machine.cells = flat_cells;
         machine.lazies = flat_lazies;
         machine.native_ffi = persistent.native_ffi.clone();
+        #[cfg(feature = "vm-plugins")]
+        {
+            machine.plugins = persistent.plugins.clone();
+        }
         let result = machine
             .start_global_top(entry_id)
             .and_then(|()| machine.run());

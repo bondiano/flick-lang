@@ -863,20 +863,27 @@ kind = "lib"
 source-dir = "flick"
 ```
 
-`flick run --target vm` takes the plugin of each dependency that ships one,
-in the order of the dependencies. Before `main` starts it checks each against
+`flick run --target vm`, `flick test --target vm`, `flick build --target vm`,
+`flick repl`, and `--attach` take the plugin of each dependency that ships one,
+in the order of the dependencies (when the selected VM runtime includes
+`vm-plugins`, such as `dev`). Before anything runs it checks each against
 its pin (sha256, identity and range of `flick:vm-plugin`), checks that the
 component exports `flick:vm-plugin/runtime@0.1.0` with its types and imports
 nothing but the world's types, and links its functions to the program's
 bindings. A failed check is `FLICK-P035`, naming the package and the check,
 and nothing of the program runs. A git or url dependency is pinned with the
 rest of its files by its `[[package]]` checksum in `flick.lock`; a path
-dependency by its own `vm-plugin.json`, so a rebuilt component with its new
-pin changes the next run. A run links one instance of each plugin, which
-every call of the run reaches; the next run starts with a fresh one. The run
-grants every capability unless `--capabilities`, `--allow-capability` or
-`--deny-capability` narrow it (see [the VM target](../vm/#manifest-options-targetvm));
-without `plugins` it loads no plugin.
+dependency is intentionally not recorded in `flick.lock` and is guarded by its
+own `vm-plugin.json` SHA-256 pin at build, run, test, and REPL load time, so
+a rebuilt component with its new pin changes the next launch (and an unpinned
+rebuild fails until `vm-plugin.json` is updated). `flick run` and `flick test`
+each link one instance of each plugin for the whole run; `flick repl` and
+`--attach` keep one live instance per session across hot-swap `:reload`s; and
+`flick build --target vm` embeds verified plugins and their pins into the
+`.fvm` image (and `--exe` Quickbin), where `flick run app.fvm` re-verifies the
+pin and applies `--capabilities`, `--allow-capability`, and
+`--deny-capability` (see [the VM target](../vm/#manifest-options-targetvm)).
+Without the `plugins` capability, no VM plugin loads.
 
 The fixture is such a project, ready to run:
 [`vm/tests/plugin-fixture`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-fixture)
@@ -890,11 +897,15 @@ flick run --target vm --deny-capability ffi
 # prepared: hello, vm, 159, calls 1 2
 flick run --target vm --tier reference
 # unprepared: hello, vm, 159, calls 1 2
+flick build --target vm --out-dir dist
+flick run --target vm dist/main.fvm --deny-capability ffi
+# prepared: hello, vm, 159, calls 1 2
 ```
 
-`flick test`, `.fvm` images, `--attach` and the REPL load no plugin of the
-VM yet; an embedder loads and links them with `flick_vm::plugins`, and the
-Engine without them refuses a plugin's call with `FLICK-P012`.
+An embedder loads and links plugins with `flick_vm::plugins` (or
+`flick_vm::image::link_image_plugins` for `.fvm` images carrying bundled
+plugins); a runtime without `vm-plugins` refuses a plugin's call with
+`FLICK-P012`.
 
 ## Commands
 
