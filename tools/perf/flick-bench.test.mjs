@@ -46,8 +46,8 @@ test("the pinned corpus migrates both levels without changing its source checkou
       const cwd = path.join(source, project);
       mkdirSync(cwd, { recursive: true });
       writeFileSync(path.join(cwd, "flick.toml"), "[project]\n");
-      // Use Node as the compiler and record the migration command in each project.
-      writeFileSync(path.join(cwd, "migrate"), 'require("node:fs").writeFileSync("args", process.argv.slice(2).join(" "))');
+      // Use Node as the compiler and record the migration commands in each project.
+      writeFileSync(path.join(cwd, "migrate"), 'require("node:fs").appendFileSync("args", `${process.argv.slice(2).join(" ")}\\n`)');
     }
   }
 
@@ -55,7 +55,7 @@ test("the pinned corpus migrates both levels without changing its source checkou
   assert.equal(existsSync(path.join(dir, "go.mod")), false);
   for (const project of projects) {
     const cwd = path.join(dir, project);
-    assert.equal(readFileSync(path.join(cwd, "args"), "utf8"), "explicit-std --write");
+    assert.equal(readFileSync(path.join(cwd, "args"), "utf8"), "explicit-std --write\nunified-effects --write\n");
     assert.equal(readFileSync(path.join(source, project, "flick.toml"), "utf8"), "[project]\n");
     const manifest = readFileSync(path.join(cwd, "flick.toml"), "utf8");
     if (project.includes("aoc2024-d06")) assert.equal(manifest, "[project]\n");
