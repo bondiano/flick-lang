@@ -49,7 +49,8 @@ export const prepareFlickBench = (source, dir, env) => {
     });
   }
   // The runner builds both levels before filtering the measured rows.
-  // Pin 1327182 predates explicit std and uses let assert to unpack inputs.
+  // Pin 1327182 predates explicit std and the `Alloc` and `State` services of
+  // `Ref`, and uses let assert to unpack inputs.
   for (const task of GATED_TASKS) {
     for (const level of ["fast", "idiomatic"]) {
       const cwd = path.join(dir, "tasks", task, "flick", level);
@@ -58,7 +59,9 @@ export const prepareFlickBench = (source, dir, env) => {
       if (assertsInput && !/^\[lint\]/m.test(readFileSync(manifest, "utf8"))) {
         appendFileSync(manifest, "\n[lint]\nno-let-assert = false\n");
       }
-      execFileSync(env.FLICK, ["migrate", "explicit-std", "--write"], { cwd, env, stdio: "inherit" });
+      for (const migration of ["explicit-std", "unified-effects"]) {
+        execFileSync(env.FLICK, ["migrate", migration, "--write"], { cwd, env, stdio: "inherit" });
+      }
     }
   }
 };
