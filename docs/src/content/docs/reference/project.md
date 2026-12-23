@@ -532,7 +532,8 @@ under `[[template]]` in `flick.lock`. `flick install` preserves `[[template]]`
 entries without coupling `[dependencies]` to the template package.
 
 A path library's plugin is built in place, so `flick.lock` also records the
-hash of its component under `[[plugin]]`. A build is not held to it;
+hash of its component under `[[plugin]]`, and that of a VM plugin under
+`[[vm-plugin]]`. A build is not held to it;
 `flick install --locked` fails when the component is another build, and
 `flick plugins` shows it.
 

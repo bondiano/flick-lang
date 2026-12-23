@@ -93,22 +93,12 @@ pub fn install(
     }
     let empty = lock.packages.is_empty()
         && lock.plugins.is_empty()
+        && lock.vm_plugins.is_empty()
         && lock.backends.is_empty()
         && lock.templates.is_empty();
     let changed = lock.render() != old.render() || !lock_path.exists() && !empty;
     if changed && options.locked {
-        let rebuilt = (lock.plugins.iter())
-            .find(|p| !old.plugins.contains(p) && old.plugins.iter().any(|o| o.name == p.name));
-        return Err(match rebuilt {
-            Some(p) if lock.packages == old.packages => format!(
-                "the component of the plugin of `{}` is not the one `{LOCK_FILE}` was written with: \
-                 run `flick install` without `--locked`",
-                p.name
-            ),
-            _ => format!(
-                "`{LOCK_FILE}` does not pin what the manifests name: run `flick install` without `--locked`"
-            ),
-        });
+        return Err(plugin::stale(&lock, &old));
     }
     if changed {
         progress.stage("Writing the lockfile");
@@ -390,6 +380,11 @@ impl Install<'_> {
             // a path library that is not there is the loader's to report
             if let Some(config) = manifest(&library) {
                 self.add(&library, &config.dependencies)?;
+                // a fetched library's is of the files its checksum pins
+                if dependency.path().is_some() {
+                    let pin = plugin::vm_component(self.root, &library, &config, &dependency.name)?;
+                    self.lock.vm_plugins.extend(pin);
+                }
                 if let Some(package) = config.package
                     && let Some(component) = &package.plugin
                 {

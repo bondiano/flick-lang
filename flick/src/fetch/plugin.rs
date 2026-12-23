@@ -7,13 +7,13 @@ use std::{env, fs, io};
 
 use flick_core::project::{
     CONFIG_FILE,
-    config::Package,
+    config::{Config, Package},
     lock::{LOCK_FILE, Lock, LockedPlugin},
     store,
 };
 use sha2::{Digest, Sha256};
 
-use super::{Options, PLUGIN_BUILD_STATE, hex, manifest};
+use super::{Options, PLUGIN_BUILD_STATE, hex, manifest, relative};
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
 use crate::{plugins, saved};
@@ -59,6 +59,47 @@ fn check_digest(name: &str, bytes: &[u8], expected: Option<&str>) -> Result<Stri
         ));
     }
     Ok(observed)
+}
+
+/// The component of the VM plugin the library `name` in `library` ships,
+/// for the lock of the project at `root`; a missing one is the run's to
+/// report.
+pub(super) fn vm_component(
+    root: &Path,
+    library: &Path,
+    config: &Config,
+    name: &str,
+) -> Result<Option<LockedPlugin>, String> {
+    let Some(dir) = config.package.as_ref().and_then(|p| p.vm_plugin.as_ref()) else {
+        return Ok(None);
+    };
+    let path = library.join(dir).join("component.wasm");
+    Ok(read_if_present(&path)?.map(|bytes| LockedPlugin {
+        name: name.to_owned(),
+        component: relative(root, &path),
+        checksum: format!("sha256:{}", digest(&bytes)),
+    }))
+}
+
+/// Why `--locked` refuses to write `lock` over `old`.
+pub(super) fn stale(lock: &Lock, old: &Lock) -> String {
+    let rebuilt = |new: &[LockedPlugin], old: &[LockedPlugin]| {
+        (new.iter())
+            .find(|p| !old.contains(p) && old.iter().any(|o| o.name == p.name))
+            .map(|p| p.name.clone())
+    };
+    let plugin = rebuilt(&lock.plugins, &old.plugins).map(|name| ("plugin", name));
+    let found = plugin
+        .or_else(|| rebuilt(&lock.vm_plugins, &old.vm_plugins).map(|name| ("VM plugin", name)));
+    match found {
+        Some((kind, name)) if lock.packages == old.packages => format!(
+            "the component of the {kind} of `{name}` is not the one `{LOCK_FILE}` was written with: \
+             run `flick install` without `--locked`"
+        ),
+        _ => format!(
+            "`{LOCK_FILE}` does not pin what the manifests name: run `flick install` without `--locked`"
+        ),
+    }
 }
 
 pub(super) struct Context<'a> {
