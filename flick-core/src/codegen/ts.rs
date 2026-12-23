@@ -488,7 +488,7 @@ impl Projection<'_> {
             (self.lookup)(module).ok_or_else(|| format!("module `{module}` is not known"))?;
         interface
             .find(Namespace::Type, name)
-            .and_then(|e| e.definition.clone())
+            .and_then(|e| e.definition.as_deref().cloned())
             .ok_or_else(|| format!("type `{name}` of `{module}` is not exported"))
     }
 }

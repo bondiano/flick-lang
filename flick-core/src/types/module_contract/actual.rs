@@ -268,7 +268,7 @@ impl<K: Kinding, I: Identities> Actual<'_, K, I> {
         let mut mapped = actual.clone();
         for export in &mut mapped.exports {
             if let Some(definition) = &mut export.definition {
-                *definition = self.definition(definition)?;
+                **definition = self.definition(definition)?;
             }
             if let Some(scheme) = &mut export.scheme {
                 *scheme = self.ty(scheme, &Kind::Type)?;

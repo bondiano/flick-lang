@@ -38,7 +38,7 @@ fn footprint(view: &Interface) -> Result<Footprint, String> {
             if export.entity.namespace != Namespace::Type || export.entity.module != path {
                 continue;
             }
-            let Some(definition) = &export.definition else {
+            let Some(definition) = export.definition.as_deref() else {
                 continue;
             };
             insert_definition(

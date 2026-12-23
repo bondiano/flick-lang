@@ -292,7 +292,7 @@ impl Session {
                     if let Some(TypeDef {
                         form: Form::Service { operations, .. },
                         ..
-                    }) = &entry.export.definition
+                    }) = entry.export.definition.as_deref()
                     {
                         for op in operations {
                             if op.name.starts_with(member_prefix) && seen.insert(op.name.clone()) {

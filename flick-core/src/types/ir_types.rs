@@ -445,7 +445,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                     && e.entity.module == module
                     && e.entity.name == name
             })
-            .and_then(|e| e.definition.as_ref())
+            .and_then(|e| e.definition.as_deref())
             .or_else(|| {
                 iface
                     .support_types

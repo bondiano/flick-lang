@@ -375,7 +375,7 @@ impl ModuleSignature {
                                     },
                                     identity: (export.entity.module != interface.module)
                                         .then(|| export.entity.clone()),
-                                    definition: Some(Box::new(definition.clone())),
+                                    definition: Some(definition.clone()),
                                     methods: exported_methods(interface, &export.entity),
                                 });
                             }
@@ -384,7 +384,7 @@ impl ModuleSignature {
                                 name: export.entity.name.clone(),
                                 identity: (export.entity.module != interface.module)
                                     .then(|| export.entity.clone()),
-                                definition: Box::new(definition.clone()),
+                                definition: definition.clone(),
                             }),
                             form => {
                                 let params = inferred_type_parameters(definition);

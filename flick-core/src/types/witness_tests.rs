@@ -208,7 +208,7 @@ fn inferred_witness_kind_is_closed_before_json_and_reopens_in_a_fresh_consumer()
             decl: Decl::ModuleType,
             parent: None,
             scheme: None,
-            definition: Some(TypeDef {
+            definition: Some(Box::new(TypeDef {
                 kind: Kind::Module,
                 form: Form::ModuleContract { requirements },
                 variance: Vec::new(),
@@ -217,7 +217,7 @@ fn inferred_witness_kind_is_closed_before_json_and_reopens_in_a_fresh_consumer()
                 waits: Vec::new(),
                 ownership: Ownership::Unrestricted,
                 capabilities: Vec::new(),
-            }),
+            })),
             blocked: None,
             at: None,
             via: Vec::new(),

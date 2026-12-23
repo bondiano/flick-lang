@@ -105,7 +105,11 @@ impl Checker<'_> {
                 }
                 Namespace::Type => {
                     export.definition = self.env.type_def(&entity.module, &entity.name).map(|d| {
-                        self.exported_def((&entity.module, &entity.name), d, Some(export.decl))
+                        Box::new(self.exported_def(
+                            (&entity.module, &entity.name),
+                            d,
+                            Some(export.decl),
+                        ))
                     });
                 }
             }
@@ -370,7 +374,11 @@ impl Checker<'_> {
             },
             parent: None,
             scheme: None,
-            definition: Some(self.exported_def((&self.env.module, name), d, None)),
+            definition: Some(Box::new(self.exported_def(
+                (&self.env.module, name),
+                d,
+                None,
+            ))),
             blocked: None,
             at: None,
             #[cfg(not(target_arch = "wasm32"))]

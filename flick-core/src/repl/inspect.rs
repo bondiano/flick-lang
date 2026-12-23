@@ -464,7 +464,7 @@ impl Session {
                         entries: vec![export_match(export)],
                     });
                 }
-                let matched_op = match &service.export.definition {
+                let matched_op = match service.export.definition.as_deref() {
                     Some(TypeDef {
                         form:
                             Form::Service {

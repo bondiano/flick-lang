@@ -60,7 +60,7 @@ fn class_support_interface(class_support: bool, dictionary_support: bool) -> Int
                 decl: Decl::Alias,
                 parent: None,
                 scheme: None,
-                definition: Some(definition),
+                definition: Some(Box::new(definition)),
                 blocked: None,
                 at: None,
                 via: Vec::new(),
@@ -145,7 +145,7 @@ fn identified_nested_real_class_retains_nominal_dictionary_authority() {
     let class = &mut interface.exports[0];
     let identity = class.entity.clone();
     class.entity.name = "Contract".into();
-    class.definition = Some(TypeDef {
+    class.definition = Some(Box::new(TypeDef {
         kind: Kind::Module,
         form: Form::ModuleContract {
             requirements: vec![ModuleRequirement::Nominal {
@@ -160,7 +160,7 @@ fn identified_nested_real_class_retains_nominal_dictionary_authority() {
         native: None,
         stores: false,
         waits: Vec::new(),
-     ownership: Ownership::Unrestricted, capabilities: Vec::new()  });
+     ownership: Ownership::Unrestricted, capabilities: Vec::new()  }));
     assert!(read(write(&interface).expect("publishable interface").as_bytes(), "Provider").is_err());
     let mut abstract_view = interface.clone();
     let Form::ModuleContract { requirements } = &mut abstract_view.exports[0]
@@ -216,7 +216,7 @@ fn public_service_projections_do_not_acquire_support_authority() {
             decl: Decl::Service,
             parent: None,
             scheme: None,
-            definition: Some(TypeDef {
+            definition: Some(Box::new(TypeDef {
                 kind: Kind::Service,
                 form: Form::Service {
                     params: vec![],
@@ -227,7 +227,7 @@ fn public_service_projections_do_not_acquire_support_authority() {
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, capabilities: Vec::new()  }),
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  })),
             blocked: None,
             at: None,
             via: Vec::new(),
@@ -270,7 +270,7 @@ fn nested_nominal_views_establish_companions_not_global_definition_equality() {
             decl: Decl::Class,
             parent: None,
             scheme: None,
-            definition: Some(public),
+            definition: Some(Box::new(public)),
             blocked: None,
             at: None,
             via: Vec::new(),

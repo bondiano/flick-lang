@@ -116,7 +116,7 @@ fn malformed_explicit_support_order_is_not_repaired_by_builtin_composition() {
         let export = declarations.exports.remove(index);
         declarations.support_types.push(SupportType {
             entity: export.entity,
-            definition: export.definition.expect("checked alias representation"),
+            definition: *export.definition.expect("checked alias representation"),
             owner_path: vec![],
         });
     }
