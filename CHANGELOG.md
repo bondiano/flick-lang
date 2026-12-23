@@ -113,6 +113,13 @@ break programs.
   `Ty::Row` tails, `Ty::Captured`, `Expr::{Provide, RecordSpread}`, and
   `project-facts` → `BuildRequest.projections` (`InputKind::TargetFacts`).
   Rebuild external WASM plugins against `0.7.0` (`FLICK-P035` rejects older).
+- **VM plugins of packages.** `flick test --target vm`, `flick build --target
+  vm`, `flick repl` and `--attach` link the VM plugin of each dependency that
+  ships one, as `flick run` does, and take the capability options. A `.fvm`
+  image carries each plugin with its pin and runs without the project.
+  `flick.lock` records the component of a path dependency under
+  `[[vm-plugin]]`, so `flick install --locked` fails until `flick install`
+  writes it, and reports a rebuilt one.
 - **Damaged caches.** Saved modules, their input records, the files of the
   built-in modules, plugin results, backend descriptors, answers about
   packages and digests of tools now carry a checksum over their kind, key
