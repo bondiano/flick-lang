@@ -6,11 +6,14 @@ const fullToTagHash = new Map();
 export const tupleArrays = new WeakSet();
 export const opaqueObjects = new WeakSet();
 
+// The runtime hashes the constructors of the `ui` package with its name.
+const UI_MODULE = /^(?:Ui|Atom|Action|Form|Reactivity)\./;
+
 export function registerTag(fullTag, tagFn) {
   if (fullTag.includes("#")) return fullTag;
   let hashed = fullToTagHash.get(fullTag);
   if (hashed === undefined) {
-    hashed = tagFn(fullTag);
+    hashed = tagFn(UI_MODULE.test(fullTag) ? `ui/${fullTag}` : fullTag);
     fullToTagHash.set(fullTag, hashed);
     tagHashToFull.set(hashed, fullTag);
   }

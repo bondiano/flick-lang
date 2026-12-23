@@ -6,38 +6,20 @@
 //! - Generated `flick_model::generate` programs executed on the counted heap
 //!   with zero leaked heap slots.
 
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
 
 use flick_core::diagnostics::Severity;
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::project::{self, Compiled};
 use flick_core::source::SourceMap;
 use flick_model::generate;
-use flick_model::run;
+use flick_model::run::{self, Files};
 use flick_model::syntax::Path as ModelPath;
 use flick_model::types::Type;
 use flick_test_support::files as fixture_files;
 use flick_vm::reference::{Heap, HostMode, ProgramOutcome, Value, execute_tests_program};
 
 const FUEL: u64 = 10_000_000;
-
-struct FsHost;
-
-impl project::Host for FsHost {
-    fn read(&self, p: &Path) -> io::Result<Vec<u8>> {
-        fs::read(p)
-    }
-
-    fn display(&self, p: &Path) -> String {
-        p.display().to_string()
-    }
-
-    // the examples' configurations here are made up, without their packages
-    fn packages(&self) -> Option<&'static [&'static str]> {
-        Some(IMPLICIT_PACKAGES)
-    }
-}
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -153,7 +135,7 @@ fn compile_example_project(name: &str) -> Vec<Compiled> {
         workspace: None,
     };
     let (diagnostics, compilation) =
-        project::compile(&FsHost, &mut sources, Some(&proj), &canonical);
+        project::compile(&Files, &mut sources, Some(&proj), &canonical);
     let errors: Vec<String> = diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error)

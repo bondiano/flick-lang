@@ -148,7 +148,7 @@ stdlib/observability/tracer # no native for `received` (./receiver.mjs received)
 stdlib/option_ap_strictness # no native for `unsafe_div` (flick:rt intUnsafeDiv)
 stdlib/process/child_process # no native for `node_of` (flick:FileSystem flickNode)
 stdlib/process/wait_large_output # no native for `make` (flick:ChildProcess flickMake)
-stdlib/reactivity/atom # no native for `layer_of` (flick:reactivity/Atom flickLayer)
+stdlib/reactivity/atom # no native for `fold` (flick:reactivity/AsyncResult flickFold)
 stdlib/rpc/auth # the model's (⊆) rejects `App.Main.me`
 stdlib/rpc/local # the model's (⊆) rejects `App.Main.double`
 stdlib/rpc/middleware # the model's (⊆) rejects `App.Main.me`

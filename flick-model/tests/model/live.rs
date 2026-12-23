@@ -9,8 +9,10 @@ use crate::live_support;
 
 use std::collections::{BTreeSet, HashSet};
 use std::env;
+use std::path::Path;
 use std::rc::Rc;
 
+use flick_core::project::Compiled;
 use flick_model::check::check_program;
 use flick_model::decls::Decls;
 use flick_model::eval::Outcome;
@@ -18,6 +20,7 @@ use flick_model::generate;
 use flick_model::run;
 use flick_model::syntax::Name;
 use flick_model::types::{Caps, Fields, Kind, Scheme, Type, Var};
+use flick_test_support::files as fixture_files;
 
 use live_support::{run, verdict};
 
@@ -205,14 +208,24 @@ fn strip_scheme(s: &Scheme, outer: &BTreeSet<Name>) -> Scheme {
     }
 }
 
-/// The values of the built-in modules (std and core) the model rejects:
+/// The modules of the `ui` package.
+fn ui_modules() -> Vec<Compiled> {
+    let files = fixture_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src"),
+        "fl",
+    );
+    run::compile_files(&files).expect("the ui package compiles")
+}
+
+/// The values of the built-in modules (std and core) and `ui` the model rejects:
 /// natives it has no translation or type for, and the values below, which
 /// it cannot type yet. Taking out every qualifier that names no region
 /// rejects nothing more: elision makes no use of them.
 #[test]
 fn live_on_std() {
-    let program = run::program(&[]);
-    let decls = run::decls(&[]);
+    let ui = ui_modules();
+    let program = run::program(&ui);
+    let decls = run::decls(&ui);
     let modules: HashSet<Name> = program.globals.keys().map(|p| p.module.clone()).collect();
     let errs = |d: &Decls| -> BTreeSet<String> {
         check_program(&program, d, &modules)
@@ -221,7 +234,7 @@ fn live_on_std() {
             .collect()
     };
     let rejected = errs(&decls);
-    let mut stripped = run::decls(&[]);
+    let mut stripped = run::decls(&ui);
     let none = BTreeSet::new();
     for s in stripped
         .values
@@ -262,5 +275,5 @@ fn live_on_std() {
     );
 }
 
-/// The values of std and core the model cannot type (`live_on_std`).
+/// The values of std, core and `ui` the model cannot type (`live_on_std`).
 const UNTYPED: &[&str] = &["Atom.local", "HttpApi.http_error", "Ui.element"];

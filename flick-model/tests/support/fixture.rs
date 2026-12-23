@@ -1,31 +1,13 @@
 //! Run and language corpora in tests that do not load TOML, including the reference model.
 use std::path::{Path, PathBuf};
-use std::{fs, io};
 
 use flick_core::diagnostics::Severity;
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
-use flick_core::project::{self, Compiled, Host};
+use flick_core::project::{self, Compiled};
 use flick_core::source::SourceMap;
-use flick_model::run;
+use flick_model::run::{self, Files};
 
 #[path = "../../../tests/fixture.rs"]
 mod corpus;
-
-struct Files;
-
-impl Host for Files {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        fs::read(path)
-    }
-
-    fn display(&self, path: &Path) -> String {
-        path.display().to_string()
-    }
-
-    fn packages(&self) -> Option<&'static [&'static str]> {
-        Some(IMPLICIT_PACKAGES)
-    }
-}
 
 pub fn compile(path: &Path) -> Result<Vec<Compiled>, String> {
     compile_files(&[path.to_path_buf()], Some(false))

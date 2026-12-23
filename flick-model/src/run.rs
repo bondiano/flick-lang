@@ -4,12 +4,14 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::{fs, io, path, slice};
 
 use flick_core::diagnostics::Severity;
 use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::opt::perceus;
+use flick_core::plugin::Expander;
 use flick_core::project::{self, Compiled, Host};
 use flick_core::source::SourceMap;
 use flick_core::types::lang::{self, Lang};
@@ -27,22 +29,9 @@ use flick_vm::reference::{
 };
 
 mod counted_inputs;
+mod files;
 
-struct Files;
-
-impl Host for Files {
-    fn read(&self, p: &path::Path) -> io::Result<Vec<u8>> {
-        fs::read(p)
-    }
-
-    fn display(&self, p: &path::Path) -> String {
-        p.display().to_string()
-    }
-
-    fn packages(&self) -> Option<&'static [&'static str]> {
-        Some(IMPLICIT_PACKAGES)
-    }
-}
+pub use files::Files;
 
 /// One module in memory, at [`SOURCE`].
 struct Source<'a>(&'a str);
@@ -55,16 +44,36 @@ impl Host for Source<'_> {
         if p == path::Path::new(SOURCE) {
             Ok(self.0.as_bytes().to_vec())
         } else {
-            Err(io::ErrorKind::NotFound.into())
+            Files.read(p)
         }
     }
 
     fn display(&self, p: &path::Path) -> String {
-        p.display().to_string()
+        Files.display(p)
     }
 
-    fn packages(&self) -> Option<&'static [&'static str]> {
+    fn packages(&self) -> Option<&[&'static str]> {
         Some(IMPLICIT_PACKAGES)
+    }
+
+    fn plugin(
+        &self,
+        package: &str,
+        component: Option<&path::Path>,
+    ) -> Result<Arc<dyn Expander>, String> {
+        Files.plugin(package, component)
+    }
+
+    fn plugin_candidates(&self) -> Vec<(String, Option<path::PathBuf>)> {
+        Files.plugin_candidates()
+    }
+
+    fn virtual_package_sources(&self) -> Vec<(String, path::PathBuf)> {
+        Files.virtual_package_sources()
+    }
+
+    fn virtual_package_trusted(&self, package: &str) -> bool {
+        Files.virtual_package_trusted(package)
     }
 }
 
