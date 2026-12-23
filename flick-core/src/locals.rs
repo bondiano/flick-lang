@@ -1,10 +1,23 @@
 //! Where a local name is bound: the nearest parameter, pattern or `let`
 //! before its use in the scopes around it.
 
-use super::tree::path_to;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns::{self, is_pattern};
+
+/// The nodes from `root` down to the innermost one containing `offset`.
+pub fn path_to(root: &Node, offset: u32) -> Vec<&Node> {
+    let mut out = vec![root];
+    let mut node = root;
+    while let Some(child) = node
+        .nodes()
+        .find(|n| n.range().0 <= offset && offset <= n.range().1)
+    {
+        out.push(child);
+        node = child;
+    }
+    out
+}
 
 /// The variable patterns of `pattern`.
 pub fn binders(pattern: &Node, out: &mut Vec<(String, (u32, u32))>, text: &str) {
@@ -178,6 +191,7 @@ pub fn binder(root: &Node, offset: u32, name: &str, text: &str) -> Option<(u32, 
 }
 
 /// The `unpack ... as K` module binder of `name` in scope at `offset`, if any.
+#[cfg(feature = "ide")]
 pub fn module_binder(root: &Node, offset: u32, name: &str, text: &str) -> Option<(u32, u32)> {
     let path = path_to(root, offset);
     let mut found = None;

@@ -2,22 +2,9 @@
 
 use std::collections::HashMap;
 
+pub use crate::locals::path_to;
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
-
-/// The nodes from `root` down to the innermost one containing `offset`.
-pub fn path_to(root: &Node, offset: u32) -> Vec<&Node> {
-    let mut out = vec![root];
-    let mut node = root;
-    while let Some(child) = node
-        .nodes()
-        .find(|n| n.range().0 <= offset && offset <= n.range().1)
-    {
-        out.push(child);
-        node = child;
-    }
-    out
-}
 
 /// The node of exactly `range`.
 pub fn find(root: &Node, range: (u32, u32)) -> Option<&Node> {

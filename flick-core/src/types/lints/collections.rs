@@ -207,21 +207,8 @@ impl Checker<'_> {
     /// The `List` function `node` applies and its arguments, written
     /// `List.f a b`, `b |> List.f a` or `List.f a <| b`.
     fn list_applied<'n>(&self, node: &'n Node) -> Option<(String, Vec<&'n Node>)> {
-        let parts: Vec<&Node> = node.nodes().collect();
-        match (node.kind, &parts[..]) {
-            (K::AppExpr, [head, args @ ..]) if !args.iter().any(|a| a.kind == K::HoleExpr) => {
-                Some((self.list_function(head)?, args.to_vec()))
-            }
-            (K::BinExpr, _) if let Some((function, argument)) = piped(node) => {
-                let (name, mut args) = match unparen(function).kind {
-                    K::AppExpr => self.list_applied(unparen(function))?,
-                    _ => (self.list_function(function)?, Vec::new()),
-                };
-                args.push(argument);
-                Some((name, args))
-            }
-            _ => None,
-        }
+        let (head, args) = applied(node)?;
+        Some((self.list_function(head)?, args))
     }
 
     /// The name of the `List` function `head` refers to.
@@ -230,6 +217,25 @@ impl Checker<'_> {
             Ref::Value { module, name } if is_list_module(module) => Some(name.clone()),
             _ => None,
         }
+    }
+}
+
+/// The function that `node` calls and its arguments, also through a pipe.
+pub(super) fn applied(node: &Node) -> Option<(&Node, Vec<&Node>)> {
+    let parts: Vec<&Node> = node.nodes().collect();
+    match (node.kind, &parts[..]) {
+        (K::AppExpr, [head, args @ ..]) if !args.iter().any(|a| a.kind == K::HoleExpr) => {
+            Some((head, args.to_vec()))
+        }
+        (K::BinExpr, _) if let Some((function, argument)) = piped(node) => {
+            let (head, mut args) = match unparen(function).kind {
+                K::AppExpr => applied(unparen(function))?,
+                _ => (function, Vec::new()),
+            };
+            args.push(argument);
+            Some((head, args))
+        }
+        _ => None,
     }
 }
 

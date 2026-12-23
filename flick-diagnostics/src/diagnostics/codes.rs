@@ -189,6 +189,7 @@ codes! {
     T138 = Types 138, "a static reservation that is not a top-level constant";
     T141 = Types 141, "a `provide` block that holds only another `provide` block";
     T142 = Types 142, "a read of an element not proven to be in the collection";
+    T143 = Types 143, "a revealed secret in a log message";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";
