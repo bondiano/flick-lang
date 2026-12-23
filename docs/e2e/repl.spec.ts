@@ -537,6 +537,30 @@ test("Stop interrupts an endless phrase and preserves earlier session bindings",
   await expect(page.locator(".fr-cell").nth(2)).toContainText("42 : Int", { timeout: 20_000 });
 });
 
+test("a phrase past a sandbox limit stops by itself and leaves the session as it was", async ({ page }) => {
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+  const cell = page.locator(".fr-cell");
+
+  await submitRepl(page, "let survivor = 41");
+  await expect(cell.nth(0)).toContainText("Added to the session", { timeout: 20_000 });
+  await submitRepl(page, "let rec grow xs = if List.is_empty xs then 0 else grow (xs ++ xs)");
+  await expect(cell.nth(1)).toContainText("Added to the session", { timeout: 20_000 });
+
+  // Endless, and one that doubles a list until the heap is full: nobody presses Stop.
+  for (const [index, phrase, limit] of [
+    [2, "while true do ()", /sandbox limit: .*(fuel|wall|time)/i],
+    [3, "grow [1, 2, 3, 4]", /sandbox limit: .*heap/i],
+  ] as const) {
+    await submitRepl(page, phrase);
+    await expect(cell.nth(index)).toContainText(limit, { timeout: 30_000 });
+    await expect(page.locator("#fr-stop-btn")).toBeDisabled();
+  }
+
+  await submitRepl(page, "survivor + 1");
+  await expect(cell.nth(4)).toContainText("42 : Int", { timeout: 20_000 });
+});
+
 test(":backend js and :backend vm transfer declarations and plain-data let! bindings seamlessly", async ({
   page,
 }) => {
