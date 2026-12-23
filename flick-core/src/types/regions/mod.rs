@@ -143,6 +143,9 @@ pub struct State {
     /// took: the capture rows they hold count as storage only its owner may
     /// use, which such a type admits.
     pub bare_closures: Vec<Type>,
+    /// Results of pure applications whose type was not known yet, under a
+    /// bound that names no region: over a type variable it says nothing.
+    pub unnamed_bounds: Vec<Type>,
 }
 
 #[derive(Debug, Clone)]

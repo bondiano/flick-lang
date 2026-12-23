@@ -180,8 +180,7 @@ impl Checker<'_> {
     /// is not `Send` while its type variables stand for any type. A capture
     /// row or a region counts where it occurs, as the bound names it.
     pub(super) fn holds_owner_through(&self, ty: &Type, givens: &[Type]) -> bool {
-        // a qualifier bounds the whole value it wraps, and the hold reads it
-        let ty = unqualified(&self.zonk(ty));
+        let ty = self.without_bounded_code(&self.zonk(ty));
         let mut counted = Vec::new();
         ty.visit(&mut |t| {
             if matches!(t, Type::Var(_) | Type::Skolem(_))
@@ -195,6 +194,19 @@ impl Checker<'_> {
             }
         });
         !self.sends_counting(&ty, counted, givens)
+    }
+    /// `ty` without the code whose qualifier says what it captures, which the
+    /// hold reads. A qualifier around data or a variable says nothing of the
+    /// storage its own type shows, as no `Send` follows from one.
+    fn without_bounded_code(&self, ty: &Type) -> Type {
+        match ty {
+            Type::Captured { ty: inner, .. } | Type::Bounded { ty: inner, .. }
+                if self.is_callable(inner) =>
+            {
+                Type::Tuple(Vec::new())
+            }
+            _ => ty.map_children(&mut |t| self.without_bounded_code(t)),
+        }
     }
     /// Whether `atom` is the hidden row of a parameter's data.
     pub(crate) fn is_hidden_row(&self, atom: &Type) -> bool {
@@ -355,13 +367,5 @@ pub(super) fn unqualified_head(ty: &Type) -> &Type {
     match ty {
         Type::Captured { ty, .. } | Type::Bounded { ty, .. } => unqualified_head(ty),
         _ => ty,
-    }
-}
-
-/// `ty` with each qualified part left out.
-pub(super) fn unqualified(ty: &Type) -> Type {
-    match ty {
-        Type::Captured { .. } | Type::Bounded { .. } => Type::Tuple(Vec::new()),
-        _ => ty.map_children(&mut unqualified),
     }
 }
