@@ -1,7 +1,7 @@
 //! Validate source edits in the current module's interface environment.
 use super::super::Ide;
-use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::source::FileId;
+use crate::diagnostics::{Diagnostic, Edit, Severity, apply_fixes, codes};
+use crate::source::{FileId, Span};
 use crate::types::{self, Watched};
 use crate::{resolve, syntax};
 
@@ -22,6 +22,25 @@ impl Ide<'_> {
                         d.span
                             .is_some_and(|s| s.file == file && from <= s.start && s.end <= to)
                     }))
+        })
+    }
+
+    /// Recheck a quick fix in an unfinished document. The target must be
+    /// resolved and no new errors or unreachable arms may appear. Edits are
+    /// disjoint and in source order, so we can map unchanged spans back.
+    pub(super) fn checked_fix(&self, file: FileId, edits: &[Edit], target: Span) -> bool {
+        let candidate = apply_fixes(self.text(file), vec![edits]);
+        self.check_edit(file, &candidate, &mut |d| {
+            if d.severity != Severity::Error && d.code != codes::T010 {
+                return true;
+            }
+            let Some(site) = d.span.and_then(|span| original_site(span, edits)) else {
+                return false;
+            };
+            site != target
+                && self.analysis.diagnostics.iter().any(|old| {
+                    old.code == d.code && old.span == Some(site) && old.message == d.message
+                })
         })
     }
 
@@ -91,4 +110,27 @@ impl Ide<'_> {
         );
         diagnostics.iter().all(accepts)
     }
+}
+
+/// Translate a diagnostic on unchanged text back to its original location.
+pub(super) fn original_site(span: Span, edits: &[Edit]) -> Option<Span> {
+    let (mut original, mut rewritten) = (0, 0);
+    for edit in edits {
+        let unchanged = edit.span.start - original;
+        if span.end <= rewritten + unchanged {
+            break;
+        }
+        rewritten += unchanged;
+        let next = rewritten + super::to_u32(edit.replacement.len());
+        if span.start < next {
+            return None;
+        }
+        original = edit.span.end;
+        rewritten = next;
+    }
+    Some(Span::new(
+        span.file,
+        original + (span.start - rewritten),
+        original + (span.end - rewritten),
+    ))
 }

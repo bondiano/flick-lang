@@ -4,13 +4,15 @@ mod rows;
 mod section;
 
 use rows::argument_rows;
+pub(super) use rows::pattern_rows;
 use std::collections::HashSet;
 
 use super::super::{Ide, locals, tree};
+use super::checked::original_site;
 use super::{Action, AnalyzeEdit, edit, indent_at};
 use crate::diagnostics::{Diagnostic, Edit, Severity, codes};
 use crate::project::Analyzed;
-use crate::source::{FileId, SourceMap, Span};
+use crate::source::{FileId, SourceMap};
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns;
@@ -184,29 +186,6 @@ impl Ide<'_> {
     }
 }
 
-/// Translate a diagnostic on unchanged text back to its original location.
-fn original_site(span: Span, edits: &[Edit]) -> Option<Span> {
-    let (mut original, mut rewritten) = (0, 0);
-    for edit in edits {
-        let unchanged = edit.span.start - original;
-        if span.end <= rewritten + unchanged {
-            break;
-        }
-        rewritten += unchanged;
-        let next = rewritten + super::to_u32(edit.replacement.len());
-        if span.start < next {
-            return None;
-        }
-        original = edit.span.end;
-        rewritten = next;
-    }
-    Some(Span::new(
-        span.file,
-        original + (span.start - rewritten),
-        original + (span.end - rewritten),
-    ))
-}
-
 /// A declaration keeps its name, modifiers and separately written signature.
 struct Function<'a> {
     node: &'a Node,
@@ -359,13 +338,13 @@ fn has_syntax_error(node: &Node) -> bool {
     node.kind == K::Error || node.nodes().any(has_syntax_error)
 }
 
-fn only_child(node: &Node) -> Option<&Node> {
+pub(super) fn only_child(node: &Node) -> Option<&Node> {
     let mut children = node.nodes();
     let child = children.next()?;
     children.next().is_none().then_some(child)
 }
 
-fn unparen(mut node: &Node, parens: K) -> Option<&Node> {
+pub(super) fn unparen(mut node: &Node, parens: K) -> Option<&Node> {
     while node.kind == parens {
         node = only_child(node)?;
     }
@@ -382,7 +361,7 @@ fn read_binding(root: &Node, token: Token, text: &str) -> Option<Range> {
 }
 
 /// Each subject must be a distinct, already evaluated argument binding.
-fn subject_binders(module: &Analyzed, subject: &Node, text: &str) -> Option<Vec<Range>> {
+pub(super) fn subject_binders(module: &Analyzed, subject: &Node, text: &str) -> Option<Vec<Range>> {
     let bind = |subject| {
         let name = unparen(subject, K::ParenExpr)?;
         (name.kind == K::NameExpr).then_some(())?;

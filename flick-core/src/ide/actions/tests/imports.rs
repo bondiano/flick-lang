@@ -1,4 +1,5 @@
 use super::{action, applied, fixture_of, main};
+use crate::diagnostics::codes;
 use crate::ide::CompletionKind;
 
 #[test]
@@ -223,5 +224,77 @@ fn define_missing_type_prefers_an_unimported_project_module() {
         checked.analysis.diagnostics.is_empty(),
         "{:?}",
         checked.analysis.diagnostics
+    );
+}
+
+#[test]
+fn add_missing_type_parameters_in_first_use_order_on_each_occurrence() {
+    for (before, after) in [
+        ("type Box = Box a", "type Box a = Box a"),
+        (
+            "type Pick (t : Type) /* keep */ = First z t | Second b z",
+            "type Pick (t : Type) z b /* keep */ = First z t | Second b z",
+        ),
+        (
+            "type alias Row = { id : forall x. x -> x; value : z; more : (a, z) }",
+            "type alias Row z a = { id : forall x. x -> x; value : z; more : (a, z) }",
+        ),
+        ("type alias Wrap = f a", "type alias Wrap f a = f a"),
+    ] {
+        let header = "module App.Main exposing (..)\n\n";
+        let src = format!("{header}{before}\n");
+        let (f, _) = main(&src);
+        let mut count = 0;
+        for d in &f.analysis.diagnostics {
+            if d.code != codes::T001 {
+                continue;
+            }
+            count += 1;
+            let at = d.span.expect("unknown variable").start;
+            let fix = action(&f, at, at, "add missing type parameter")
+                .unwrap_or_else(|| panic!("{before}: {d:?}"));
+            assert_eq!(fix.kind, "quickfix");
+            let fixed = applied(&src, &fix);
+            assert_eq!(fixed, format!("{header}{after}\n"));
+            let (checked, _) = main(&fixed);
+            assert!(
+                checked.analysis.diagnostics.is_empty(),
+                "{:?}",
+                checked.analysis.diagnostics
+            );
+        }
+        assert!(count > 0, "{before}: {:?}", f.analysis.diagnostics);
+    }
+}
+
+#[test]
+fn missing_parameter_action_leaves_scoped_variables_and_existing_uses_alone() {
+    for (declaration, needle) in [
+        ("type Box a = Box a", "a\n"),
+        ("type Box = Box a : Box", "a : Box"),
+        ("type alias Box = forall a. a -> a", "a\n"),
+        ("id : a -> a\nlet id x = x", "a ->"),
+        ("type Box = Box a\n\nid : Box -> Box\nlet id x = x", "a\n"),
+        ("type Mixed t = Keep a | Only Int : Mixed Int", "a |"),
+    ] {
+        let src = format!("module App.Main exposing (..)\n\n{declaration}\n");
+        let (f, _) = main(&src);
+        let at = f.at("App.Main", needle, 0);
+        assert!(
+            action(&f, at, at, "add missing type parameter").is_none(),
+            "{declaration}"
+        );
+    }
+}
+
+#[test]
+fn adding_a_parameter_never_edits_another_unfinished_declaration() {
+    let source = "module App.Main exposing (..)\n\ntype Box = Box a\n\ntype Other = Other b\n";
+    let (f, _) = main(source);
+    let at = f.at("App.Main", "a\n", 0);
+    let fix = action(&f, at, at, "add missing type parameter").expect("fix first declaration");
+    assert_eq!(
+        applied(source, &fix),
+        source.replace("type Box", "type Box a")
     );
 }
