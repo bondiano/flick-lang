@@ -148,7 +148,7 @@ let route_cells_in_region c1 c2 c3 steps =
     boxed = match boxed with | CellBox cell -> if Ref.same cell c2 then CellBox c2 else CellBox c3
     i = i + 1
   let out = match boxed with | CellBox cell -> cell
-  (Ref.same out c1, Ref.same out c3, out)
+  (out == c1 && Ref.same out c1, (out, 1) == (c3, 1) || Ref.same out c3, out)
 
 seq_take_from : Int -> Int -> List Int
 let seq_take_from k n =

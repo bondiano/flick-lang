@@ -564,8 +564,8 @@ Audit result for data identity and record field order (issue #740):
 
 - **Value equality vs. object identity**: `vm/flick-vm/src/stdlib/primitives/operators.rs`
   (`equal`) compares `Data::Record` order-independently, skips GADT held
-  dictionary suffixes, rejects `Value::Cell` (explicit `Ref.same` observes cell
-  identity), and uses `seen.insert((a.id, b.id))` solely as an internal memo/cycle
+  dictionary suffixes, compares `Value::Cell` and mutable arrays by identity (a
+  cell is equal only to itself, as `Ref.same` observes), and uses `seen.insert((a.id, b.id))` solely as an internal memo/cycle
   guard that cannot alter results on finite Flick data. No counted primitive
   exposes the heap `ObjectId` of a data value, record, or tuple.
 - **Canonical structural record order**: `flick-core/src/opt/perceus/source/expression_lowering.rs`

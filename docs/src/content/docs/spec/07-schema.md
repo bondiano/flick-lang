@@ -1,6 +1,6 @@
 ---
 title: "Schema and standard data types"
-source_hash: "cacec3f0f05ebbf3"
+source_hash: "c50b4aaaf75adfeb"
 ---
 
 ## The boundary between the language core and the library
@@ -250,7 +250,7 @@ let increment counter =
 
 `modify` performs one state-changing operation; separate `get` and `set` do not form one atomic operation. The callback of an ordinary `Ref.modify` is pure. A modification with a runtime callback requires a different synchronization contract. [Effect Ref](https://effect.website/docs/v4/state-management/ref).
 
-There is no `Eq` or `Hash` over the contents of a Ref: a mutation could change the hash of a key. `Ref.same` tells whether two cells are the same cell; it does not compare the stored value. Deriving `Eq` or `Hash` for a type with a `Ref` field is `FLICK-C013`.
+There is no `Eq` or `Hash` over the contents of a Ref: a mutation could change the hash of a key. `Ref.same` tells whether two cells are the same cell; it does not compare the stored value. `==` needs no `Eq` instance and gives the same answer on cells, alone or inside data: a cell is equal only to itself. Deriving `Eq` or `Hash` for a type with a `Ref` field is `FLICK-C013`.
 
 ## Eq and Hash as language classes
 
