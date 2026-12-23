@@ -265,6 +265,8 @@ mod portable {
 #[cfg(not(target_arch = "wasm32"))]
 pub use portable::*;
 
+#[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
+mod bounds_tests;
 #[cfg(all(test, feature = "native-project", not(target_arch = "wasm32")))]
 mod callsite_cost_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]

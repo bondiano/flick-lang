@@ -24,9 +24,10 @@ use crate::Known;
 use crate::ir::{Dict, Expr, ExprKind, Lang, Span, TypeRef};
 
 use lets::fuse_block_lets;
+pub(super) use recognize::some_ctor;
 use recognize::{
     can_lower_sum, generated_total_ok, is_fusable_gen, is_fusable_take_gen, lambda1_total,
-    lambda2_total_with, list_elem_ty, match_range, match_step, some_ctor,
+    lambda2_total_with, list_elem_ty, match_range, match_step,
 };
 use rewrite::{emit_fused_segment, wrap_step_expr, wrap_unfused_step};
 use zip::{ZipMatch, ZipWithMatch, match_zip, match_zip_with};

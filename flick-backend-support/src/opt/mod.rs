@@ -15,6 +15,8 @@
 //!   spares an object, and a `match` goes to where its data is known, so a
 //!   value built only to be taken apart is not built;
 //! - [`fold`]: literal expressions with exact JS semantics, constant branches;
+//! - [`bounds`]: a guard that is the bounds check of a proven read is one
+//!   checked read;
 //! - [`shape`]: `List.length`, `List.get` and field reads of literals;
 //! - alias and constant propagation, and moving a pure value that cannot
 //!   throw to its one use;
@@ -34,6 +36,7 @@
 //! each a contextual equivalence of the core.
 
 mod beta;
+mod bounds;
 mod constants;
 pub mod cost;
 mod dead;
@@ -60,6 +63,7 @@ mod types;
 #[cfg(feature = "typed-ir")]
 mod variant_sroa;
 mod walk;
+pub use bounds::BoundsRewrite;
 pub use cost::{
     CostScope, InlineBudget, InlineCost, InlineWorkBudget, LocalBinding, ModuleInlineStats,
     NoInlineCost, OptimizeContext, OptimizeReport, ResultContext, module_ir_nodes,
@@ -237,7 +241,7 @@ fn optimize_inner(
     module: &mut Module,
     ctx: &OptimizeContext<'_>,
     preserve_types: bool,
-    telemetry: Option<(&mut OptimizeTelemetry, &mut u64)>,
+    mut telemetry: Option<(&mut OptimizeTelemetry, &mut u64)>,
 ) -> OptimizeReport {
     let ir_nodes_before = module_ir_nodes(module);
     tuple_match::fold_tuple_matches(module);
@@ -261,9 +265,12 @@ fn optimize_inner(
         &devirt::Lookup::with_instances(module, ctx.generics, ctx.lang, &instances),
         &mut fresh,
     );
+    let name = module.name.clone();
     for item in &mut module.items {
         for body in bodies(item) {
             resort::drop_repeated(body, ctx.lang);
+            let rewrites = telemetry.as_mut().map(|(t, _)| (&*name, &mut t.bounds));
+            bounds::fuse_guards(body, &mut fresh, ctx.lang, rewrites);
             fuse_list::fuse_with(
                 body,
                 &mut fresh,

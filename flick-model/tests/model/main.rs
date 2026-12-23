@@ -118,6 +118,7 @@ pub mod memory_tasks_refs;
 pub mod memory_tier1_diff;
 pub mod memory_tier1_diff_gen;
 pub mod opaque;
+pub mod opt_evidence;
 pub mod ordering;
 pub mod overlay_prop;
 pub mod owner_evidence;

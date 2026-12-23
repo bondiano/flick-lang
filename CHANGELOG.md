@@ -29,7 +29,8 @@ break programs.
   `HashMap.get_proven key m` needs `HashMap.has key m`, for a map with the
   canonical witness. A read that is not proven is `FLICK-T142`, which names
   what is missing. `List.map`, `List.reverse` and `List.sort` keep a proven
-  length.
+  length. A release build checks the bounds once where the guard of a `List`
+  read is those two conditions alone.
 - **One sort.** A release build drops `List.sort` of `Int`s that an earlier
   `List.sort` left in order, through `List.filter` and `List.take`.
 - **Standard library.** `EqHash.with`, the `Schema` builders `unsafe_case`,
@@ -88,6 +89,8 @@ break programs.
   `provide a, b { body }`, which runs the same; `flick fmt` and
   `flick check --fix` make it. Set the key to `"warn"` or `"off"` to keep
   nested blocks.
+- **Unread lengths in Go.** `let _n = List.length xs` no longer breaks the Go
+  build.
 - **Evaluation order in JS and Go.** Operands run in the order they are
   written, as the language specifies, also where a build reads them in
   another order: in release JS, the `String` functions that act on their

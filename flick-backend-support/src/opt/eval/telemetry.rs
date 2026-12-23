@@ -12,7 +12,7 @@ use flick_ir::{Expr, ExprKind, ItemKind, Module, Span, Stage};
 use serde_json::{Map, Value as JsonValue, json};
 
 use super::StopReason;
-use crate::opt::{ModuleInlineStats, OptimizeReport};
+use crate::opt::{BoundsRewrite, ModuleInlineStats, OptimizeReport};
 
 /// Semantic identity of an evaluated IR body (never a raw memory address).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -472,17 +472,18 @@ fn walk_shape(e: &Expr, inside_pure_spine: bool, out: &mut IrShapeCounts) {
 }
 
 /// Deterministic combined telemetry for evaluator + inliner decisions.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct OptimizeTelemetry {
     pub eval: EvalTelemetry,
     pub inline: InlineTelemetry,
     pub shape_before: IrShapeCounts,
     pub shape_after: IrShapeCounts,
+    pub bounds: Vec<BoundsRewrite>,
 }
 
 /// Full report returned by [`crate::opt::optimize_with_telemetry`], separating
 /// deterministic counts/decisions from wall-clock timing.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct OptimizeTelemetryReport {
     pub report: OptimizeReport,
     pub telemetry: OptimizeTelemetry,
@@ -497,6 +498,9 @@ impl OptimizeTelemetryReport {
     #[must_use]
     pub fn to_json(&self) -> JsonValue {
         let inline_stats = inline_stats_json(&self.report.inline);
+        let bounds: Vec<_> = (self.telemetry.bounds.iter())
+            .map(|r| json!({"module": r.module, "before": r.before, "after": r.after}))
+            .collect();
         json!({
             "eval_wall_nanos": self.eval_wall_nanos,
             "total_wall_nanos": self.total_wall_nanos,
@@ -505,6 +509,7 @@ impl OptimizeTelemetryReport {
             "inline_stats": inline_stats,
             "eval": self.telemetry.eval.to_json(),
             "inline": self.telemetry.inline.to_json(),
+            "bounds": bounds,
         })
     }
 }

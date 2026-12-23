@@ -25,6 +25,7 @@ pub mod hotswap;
 #[cfg(test)]
 mod modules;
 pub mod native;
+pub mod opt_evidence;
 pub mod ownership;
 pub mod rt;
 pub mod run;

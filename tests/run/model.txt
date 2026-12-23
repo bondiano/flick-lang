@@ -176,6 +176,7 @@ codegen/multi_error_or
 codegen/nested_record_update
 codegen/record_update_alias
 codegen/storage_order
+codegen/guarded_read
 codegen/optional_fields_default
 codegen/record_punning
 codegen/record_spread

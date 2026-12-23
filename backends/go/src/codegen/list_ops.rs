@@ -356,7 +356,7 @@ impl<'a> Gen<'a> {
                 if let Some(GoType::List(elem)) = self.actual_arg_or_piped_ty(0, args, piped) {
                     let v = self.eval_list_args(args, piped, &[Some(GoType::List(elem))]);
                     return Some(Typed {
-                        code: Code::call(call(a, "int32", [call(a, "len", [v[0].doc])])),
+                        code: call(a, "int32", [call(a, "len", [v[0].doc])]).into(),
                         ty: Some(GoType::Scalar(Native::Int)),
                     });
                 }
