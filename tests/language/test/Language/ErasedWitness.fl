@@ -80,6 +80,48 @@ let minimum_with_order descending prices =
   let chosen = if descending then packed_desc else packed_asc
   unpack chosen as P in minimum_checked prices
 
+// Equality witnesses: each says that types are one, on top of what the
+// witnesses before it said, in whatever order the body matches them.
+
+type Eq a b =
+  | Refl : Eq a a
+
+type Chain a b c d =
+  | Linked : Chain a a b b
+
+through : erased (Eq a b) -> erased (Eq b c) -> a -> c
+let through first second value =
+  match second with
+  | Refl ->
+    match first with
+    | Refl -> value
+
+back : erased (Eq a b) -> erased (Eq c b) -> a -> c
+let back first second value =
+  match first with
+  | Refl ->
+    match second with
+    | Refl -> value
+
+around : erased (Eq a b) -> erased (Eq a c) -> erased (Eq d c) -> b -> d
+let around first second third value =
+  match first with
+  | Refl ->
+    match second with
+    | Refl ->
+      match third with
+      | Refl -> value
+
+parts : erased (Eq (List a, b) (List b, c)) -> List a -> List c
+let parts proof values =
+  match proof with
+  | Refl -> values
+
+linked : erased (Chain a b b c) -> a -> c
+let linked proof value =
+  match proof with
+  | Linked -> value
+
 tests : List Test.Test
 let tests = [
   Test.test "minimum_checked returns Some 800 on non-empty prices" (fun () ->
@@ -94,6 +136,15 @@ let tests = [
       minimum_with_order false [1200, 800, 950],
       minimum_with_order true [1200, 800, 950],
       minimum_with_order true [],
+    )
+  ),
+  Test.test "equality witnesses compose" (fun () ->
+    Test.equal (1, 2, 3, [4], 5) (
+      through Refl Refl 1,
+      back Refl Refl 2,
+      around Refl Refl Refl 3,
+      parts Refl [4],
+      linked Linked 5,
     )
   ),
 ]
