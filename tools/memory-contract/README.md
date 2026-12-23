@@ -34,12 +34,29 @@ A separate JavaScript `DataView` checks each byte, including both byte orders
 and zero padding. Nonzero alignment padding returns −2. Reading at offset
 16 returns −3.
 
+[Owners.fl](Owners.fl) is a second program for storage that has an owner. It
+prints ten lines, and each host's output is compared with `owners` in
+[the tables](vectors.mjs):
+
+- **Arena.** A budget of 20 bytes holds one buffer of two bytes with its
+  16-byte slot. The second request is refused, takes nothing from the budget
+  and leaves the first buffer readable. An index outside the buffer has no `Fin`.
+- **Buffer pool.** The third request for one of two slots is `Exhausted`. A
+  refused index changes neither slot. A released slot can be acquired again
+  and keeps what its previous holder wrote.
+- **Cancellation.** A fiber is cancelled while it holds both slots and has
+  released neither. Both are free after its scope closes, and one is acquired
+  and filled again.
+
 | Host | `just memory-contract smoke` in CI | Full run |
 | --- | --- | --- |
 | Direct Wasm core on Node and WIT component on Wasmtime | debug | debug, release |
 | Compiled Go, JS RT, JS Effect | debug | debug, release |
 | VM Reference and Engine with native disabled | debug | debug, release |
 | VM Engine with native enabled | — | debug, release |
+
+Direct Wasm has no arena allocator, so `Owners.fl` runs on every host but
+those two. There the suite checks that the build is refused.
 
 The smoke run takes the first six queries from each table (24 total).
 Each command prints the path to
@@ -55,12 +72,23 @@ Process time includes host startup. Core call time covers the calls and their
 live-heap assertions after instantiation. Neither time is a CI limit.
 This suite uses desktop hosts. Board measurements require their own run.
 
-The [negative fixture](RequiresExternal.fl) passes a managed buffer to a driver
-that requires external RAM. JS, Go, VM and Wasm builds must diagnose the
-argument with `FLICK-T003` and leave a pre-existing output directory untouched.
-The report stores the four source spans for each profile in `rejections`.
-This checks the static location boundary. Actual device permissions are
+Some programs must not build. Each is diagnosed with one error at the exact
+expression, and a file that was in the output directory stays as it was:
+
+| Program | Targets | Error |
+| --- | --- | --- |
+| [RequiresExternal.fl](RequiresExternal.fl) passes a managed buffer to a driver that requires external RAM | JS, Go, VM, Wasm | `FLICK-T003` at the argument |
+| [OverlappingLoan.fl](OverlappingLoan.fl) borrows a lease that is already lent | JS, Go, VM, Wasm | `FLICK-T135` at the second loan |
+| [Owners.fl](Owners.fl) lends a pool's slot | Wasm | `FLICK-P013`, no `storage.borrow` |
+
+The report stores the source span of each in `rejections`. The first row
+checks the static location boundary. Actual device permissions are
 tested with the host mapping API in `cargo test -p flick-vm --lib embed::memory`.
+
+Two parts of the contract wait for their features: `@no_alloc` examples for
+[#2014](https://github.com/bondiano/flick-lang/issues/2014), since no target
+claims the check yet, and the compiler's memory report for
+[#2042](https://github.com/bondiano/flick-lang/issues/2042).
 
 ### Full run with bounded buffers
 
@@ -81,6 +109,19 @@ component were `98c4b4e2c6ee` and `3e366e1fe7d8`.
 | VM Engine native region calls | 9,667 | 9,678 |
 
 These counters describe one run and set no limits.
+
+### Full run with owned storage
+
+All eight host configurations passed the 47 queries, and the six that have
+arenas passed the ten lines of `Owners.fl`, in debug and release on Linux
+x86-64 with Flick and flick-vm 0.4.0, IR 0.34.0, Node 24.22.3, Go 1.27.4 and
+Wasmtime 48.0.8. All 18 builds that must be refused were.
+
+| Allocations and frees in `Owners.fl` | Debug | Release |
+| --- | ---: | ---: |
+| VM Reference | 622 | 613 |
+| VM Engine, native off | 341 | 336 |
+| VM Engine, native on | 309 | 305 |
 
 ## Проверка на русском
 
@@ -122,6 +163,23 @@ These counters describe one run and set no limits.
 оба порядка байтов и нулевое заполнение. Ненулевой байт выравнивания даёт
 −2, чтение со смещением 16 даёт −3.
 
+[Owners.fl](Owners.fl) — вторая программа, про память с владельцем. Она
+печатает десять строк, вывод каждого хоста сверяется с `owners` в
+[таблицах](vectors.mjs):
+
+- **Арена.** В бюджет 20 байтов помещается один буфер из двух байтов с
+  ячейкой в 16 байтов. Второй запрос получает отказ, ничего не берёт из
+  бюджета и не портит первый буфер. Для индекса за границей нет `Fin`.
+- **Пул буферов.** Третий запрос при двух ячейках возвращает `Exhausted`.
+  Недопустимый индекс не меняет ни одну ячейку. Освобождённую ячейку можно
+  получить снова, в ней остаются данные прежнего владельца.
+- **Отмена.** Файбер отменяется, пока держит обе ячейки и не освободил ни
+  одной. Когда его область закрывается, свободны обе, и одну из них
+  программа получает и заполняет заново.
+
+В прямом Wasm нет аллокатора арен, поэтому там проверяется отказ сборки, а
+на остальных хостах программа выполняется.
+
 Путь к `report.json` в `target/memory-contract/` печатается в конце.
 В отчёте указаны версии, хеши и профиль каждого запуска. Для Wasm Core
 проверяется возврат числа живых объектов и байтов к исходным значениям
@@ -132,12 +190,24 @@ VM считает выделения и освобождения в управл
 а время вызовов Wasm Core отсчитывается после создания экземпляра.
 Результаты настольной машины не описывают расход памяти платы.
 
-[Негативный пример](RequiresExternal.fl) передаёт обычный буфер драйверу,
-которому нужна внешняя RAM. Сборки для JS, Go, VM и Wasm должны указать
-на аргумент с кодом `FLICK-T003` и сохранить исходное содержимое каталога
-сборки. В поле `rejections` отчёта записаны четыре позиции для каждого
-профиля. Права на реальный диапазон отдельно проверяет хост в тестах
+Некоторые программы собираться не должны. Для каждой ожидается одна ошибка
+точно на нужном выражении, а файл, лежавший в каталоге сборки, остаётся
+прежним:
+
+| Программа | Цели | Ошибка |
+| --- | --- | --- |
+| [RequiresExternal.fl](RequiresExternal.fl) передаёт обычный буфер драйверу, которому нужна внешняя RAM | JS, Go, VM, Wasm | `FLICK-T003` на аргументе |
+| [OverlappingLoan.fl](OverlappingLoan.fl) занимает ячейку, которая уже отдана | JS, Go, VM, Wasm | `FLICK-T135` на втором займе |
+| [Owners.fl](Owners.fl) отдаёт ячейку пула | Wasm | `FLICK-P013`, нет `storage.borrow` |
+
+Позиции ошибок записаны в поле `rejections` отчёта. Права на реальный
+диапазон отдельно проверяет хост в тестах
 `cargo test -p flick-vm --lib embed::memory`.
+
+Две части контракта ждут своих возможностей: примеры с `@no_alloc` —
+[#2014](https://github.com/bondiano/flick-lang/issues/2014), пока такую
+проверку не заявляет ни одна цель, и отчёт компилятора о памяти —
+[#2042](https://github.com/bondiano/flick-lang/issues/2042).
 
 ### Полный прогон с буферами
 
@@ -158,3 +228,16 @@ Wasm — `98c4b4e2c6ee` и `3e366e1fe7d8`.
 | Вызовы нативных регионов VM Engine | 9 667 | 9 678 |
 
 Эти числа описывают один прогон и не задают лимиты.
+
+### Полный прогон с памятью, у которой есть владелец
+
+Все 47 запросов прошли во всех восьми конфигурациях, десять строк
+`Owners.fl` — в шести, где есть арены, в debug и release на Linux x86-64.
+Использованы Flick и flick-vm 0.4.0, IR 0.34.0, Node 24.22.3, Go 1.27.4 и
+Wasmtime 48.0.8. Все 18 сборок, которые должны быть отклонены, отклонены.
+
+| Выделения и освобождения в `Owners.fl` | Debug | Release |
+| --- | ---: | ---: |
+| VM Reference | 622 | 613 |
+| VM Engine без нативного исполнения | 341 | 336 |
+| VM Engine с нативным исполнением | 309 | 305 |

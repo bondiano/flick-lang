@@ -281,6 +281,18 @@ pub(crate) fn is_cleanup_or_async_global(module: &str, name: &str) -> bool {
     )
 }
 
+pub(crate) fn is_primitive_scalar(ty: Option<&flick_ir::IrType>) -> bool {
+    let Some(flick_ir::IrType::Named { module, name, args }) = ty else {
+        return false;
+    };
+    args.is_empty()
+        && module == "Prelude"
+        && matches!(
+            name.as_str(),
+            "Int" | "Float" | "Bool" | "Unit" | "Char" | "Ordering"
+        )
+}
+
 pub(crate) fn root_path() -> SubobjectPath {
     SubobjectPath::root()
 }
