@@ -1,13 +1,37 @@
 //! Shared VM plugin capability checks and invocation helpers.
 
 use std::slice;
+use std::sync::Arc;
 
 use flick_core::ir::memory::{Name, Program};
-use flick_vm_core::plugins_abi::PluginInvoker;
+use flick_vm_core::plugins_abi::{PluginCallOutcome, PluginInvoker};
+use flick_vm_core::plugins_host::PluginHostBridge;
 use flick_vm_core::sandbox::{
     Capability, CapabilitySet, SandboxConfig, check_program_capabilities,
 };
 use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value};
+
+/// RAII guard binding an active VM session's [`PluginHostBridge`] to a linked
+/// [`PluginInvoker`] for the duration of a run, clearing it on drop.
+pub struct PluginBridgeGuard {
+    plugins: Arc<dyn PluginInvoker>,
+}
+
+impl PluginBridgeGuard {
+    #[must_use]
+    pub fn bind(plugins: &Arc<dyn PluginInvoker>, bridge: Arc<dyn PluginHostBridge>) -> Self {
+        plugins.bind_host_bridge(Some(bridge));
+        Self {
+            plugins: Arc::clone(plugins),
+        }
+    }
+}
+
+impl Drop for PluginBridgeGuard {
+    fn drop(&mut self) {
+        self.plugins.bind_host_bridge(None);
+    }
+}
 
 /// Checks the program's capabilities before preparation and returns a fault
 /// report if denied.
@@ -29,8 +53,9 @@ pub fn denied_report(
     })
 }
 
-/// Invokes a linked plugin call under `Capability::Plugins`.
-pub fn invoke_plugin_call(
+/// Invokes a linked plugin call under `Capability::Plugins`, allowing host
+/// functions to suspend cooperatively on a wakeable task.
+pub fn invoke_plugin_call_async(
     capabilities: CapabilitySet,
     plugins: Option<&dyn PluginInvoker>,
     heap: &mut Heap,
@@ -38,8 +63,9 @@ pub fn invoke_plugin_call(
     name: &str,
     intrinsic: bool,
     args: &[Value],
-) -> Result<Value, Error> {
-    plugin_invoker(capabilities, plugins, plugin, name)?.call(heap, plugin, name, intrinsic, args)
+) -> Result<PluginCallOutcome<Value>, Error> {
+    plugin_invoker(capabilities, plugins, plugin, name)?
+        .call_async(heap, plugin, name, intrinsic, args)
 }
 
 /// The invoker of a call of `name` of `plugin`, under `Capability::Plugins`.

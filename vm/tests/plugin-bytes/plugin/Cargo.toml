@@ -16,7 +16,7 @@ crate-type = ["cdylib", "rlib"]
 
 # The range of `flick:vm-plugin` the pinned component speaks.
 [package.metadata.flick]
-vm-plugin-api = { minimum = "0.1.0", maximum-exclusive = "0.2.0" }
+vm-plugin-api = { minimum = "0.2.0", maximum-exclusive = "0.3.0" }
 
 [features]
 # the plugin as a WebAssembly component

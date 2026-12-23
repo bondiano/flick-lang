@@ -735,15 +735,25 @@ would edit it are dropped.
 ## Plugins of the VM
 
 A plugin of the VM extends [`--target vm`](../vm/#vm-plugins) rather than the compiler: it adds
-intrinsics, host functions and preparation passes. It is a component of the
-world `flick:vm-plugin/vm-plugin@0.1.0`
-([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)),
-which imports nothing but its own types and exports `describe`, `invoke-intrinsic`,
-`invoke-host-function`, `run-pass`, `hot-intrinsic-wasm`, and `adopt`, `take`
-and `release` for its buffers. A Rust crate builds one with the feature
-`vm-guest` of `flick-plugin`: it implements `flick_plugin::vm_guest::Plugin`
-and exports it with `flick_plugin::export_vm_plugin!`, whose glue keeps the
-plugin's buffers, as the fixture
+intrinsics, host functions and preparation passes. It is a component of one of
+the `flick:vm-plugin@0.2.0` worlds
+([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)):
+
+- `vm-plugin`: imports nothing but its own types (pure / sandboxed plugins);
+- `vm-async-plugin`: imports `host-clock` (`Capability::Clock`) and `host-tasks` (`Capability::Plugins`);
+- `vm-desktop-plugin`: additionally imports `host-window` (`Capability::Window`), `host-input` (`Capability::Input`), and `host-graphics` (`Capability::Graphics`).
+
+Every world exports `describe`, `invoke-intrinsic`, `invoke-host-function`
+(returning `call-outcome::{ready, suspend}`), `poll-task`, `cancel-task`,
+`run-pass`, `hot-intrinsic-wasm`, and `adopt`, `take` and `release` for its
+buffers. Host functions that return `suspend(task-id)` park the calling Flick
+fiber on the VM's `HostWakeHub` without polling or spending fuel until the
+registered wake fires (or `cancel-task` runs on fiber interruption). A Rust
+crate builds one with `flick-plugin` (`vm-guest`, plus `vm-guest-async` or
+`vm-guest-desktop` for host-importing worlds): it implements
+`flick_plugin::vm_guest::Plugin` and exports it with
+`flick_plugin::export_vm_plugin!`, `export_vm_async_plugin!`, or
+`export_vm_desktop_plugin!`, as the fixture
 [`vm/tests/plugin-fixture`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-fixture)
 does.
 
@@ -868,8 +878,8 @@ source-dir = "flick"
 in the order of the dependencies (when the selected VM runtime includes
 `vm-plugins`, such as `dev`). Before anything runs it checks each against
 its pin (sha256, identity and range of `flick:vm-plugin`), checks that the
-component exports `flick:vm-plugin/runtime@0.1.0` with its types and imports
-nothing but the world's types, and links its functions to the program's
+component exports `flick:vm-plugin/runtime@0.2.0` with its types and imports
+only permitted host interfaces granted by the sandbox's capabilities, and links its functions to the program's
 bindings. A failed check is `FLICK-P035`, naming the package and the check,
 and nothing of the program runs. A git or url dependency is pinned with the
 rest of its files by its `[[package]]` checksum in `flick.lock`; a path

@@ -2,6 +2,7 @@
 //! event loop. They share only a short-lived lock on bounded event/frame data.
 mod driver;
 mod input;
+mod plugin_bridge;
 mod state;
 mod surface;
 mod values;
@@ -12,7 +13,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use flick_core::ir::memory::HostServiceIntrinsic;
 use flick_vm_core::{Error, Heap, Value};
 use flick_vm_stdlib::host::run_service_pure;
-use flick_vm_stdlib::{HostMode, HostWaitAction, HostWakeHub, HostWakeKey, VmHooks};
+use flick_vm_stdlib::{
+    HostMode, HostWaitAction, HostWakeHub, HostWakeKey, SessionPluginBridge, VmHooks,
+};
 
 use super::error_map::{handle_id, ok};
 use super::gpu::{self, Failure, frame_pass::DeferredSeq, render_failure};
@@ -50,6 +53,7 @@ pub(super) struct SessionWindow {
     device: i64,
     state: Shared,
     driver: driver::Connection,
+    plugin_bridge: Option<Arc<SessionPluginBridge>>,
 }
 
 impl SessionWindow {
@@ -84,11 +88,20 @@ impl SessionWindow {
             table.wake_hub.clone(),
         ))));
         let driver = driver::open(config, gpu, state.clone())?;
+        let plugin_bridge = table.plugin_bridge.clone();
+        if let Some(bridge) = &plugin_bridge {
+            bridge.set_window(Some(Arc::new(plugin_bridge::WindowPluginHandle {
+                id,
+                state: state.clone(),
+                driver: driver.clone(),
+            })));
+        }
         Ok(Self {
             id,
             device,
             state,
             driver,
+            plugin_bridge,
         })
     }
 
@@ -115,6 +128,9 @@ impl SessionWindow {
 
 impl Drop for SessionWindow {
     fn drop(&mut self) {
+        if let Some(bridge) = &self.plugin_bridge {
+            bridge.clear_window_if(self.id);
+        }
         self.state.lock().close();
         let _ = self.driver.notify();
     }
@@ -318,6 +334,7 @@ mod tests {
             device: -1,
             state: Shared(Arc::new(Mutex::new(State::new(1)))),
             driver: driver::Connection::default(),
+            plugin_bridge: None,
         };
         let request = ticket(1);
         let old = request.state.clone();

@@ -25,6 +25,8 @@ mod reach;
 mod splice;
 #[cfg(feature = "vm-guest")]
 pub mod vm_guest;
+#[cfg(any(feature = "vm-guest-async", feature = "vm-guest-desktop"))]
+pub mod vm_guest_host;
 mod wit;
 mod wit_arena;
 mod wit_arena_decl;

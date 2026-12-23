@@ -8,9 +8,13 @@ use flick_core::ir::memory::HostServiceIntrinsic;
 use flick_vm_core::Error;
 use flick_vm_core::Value;
 use flick_vm_core::flat::FlatVal;
+#[cfg(feature = "vm-plugins")]
+use flick_vm_core::plugins_abi::PluginPollOutcome;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_core::sandbox::{LimitKind, WallDeadline};
 use flick_vm_kernel::PendingHostTask;
+#[cfg(feature = "vm-plugins")]
+use flick_vm_kernel::PendingPluginWait;
 use flick_vm_kernel::scheduler as kernel_scheduler;
 use flick_vm_stdlib::HostWaitAction;
 
@@ -53,6 +57,7 @@ impl Machine<'_, '_> {
                         fiber: self.active_fiber,
                         binding: dst,
                         catch_fn: None,
+                        plugin_wait: None,
                     },
                 );
                 self.park_current(ParkReason::HostTask { id: task_id })?;
@@ -69,21 +74,81 @@ impl Machine<'_, '_> {
         let ready = self.host_services.wake_hub().drain_ready(now_ns);
         let mut woke = false;
         for task_id in ready {
-            let Some(pending) = self.pending_host_tasks.remove(&task_id) else {
+            #[cfg_attr(not(feature = "vm-plugins"), allow(unused_mut))]
+            let Some(mut pending) = self.pending_host_tasks.remove(&task_id) else {
                 continue;
             };
-            if let Some(cf) = pending.catch_fn {
-                self.heap.drop_val(cf)?;
-            }
             let still_parked = self.fiber_table.get(&pending.fiber).is_some_and(
                 |rec| matches!(rec.parked, Some(ParkReason::HostTask { id }) if id == task_id),
             );
+            #[cfg(feature = "vm-plugins")]
+            if let Some(pw) = pending.plugin_wait.take() {
+                if let Some(cf) = pending.catch_fn.take() {
+                    self.heap.drop_val(cf)?;
+                }
+                if self.poll_pending_plugin_task(
+                    task_id,
+                    pending.fiber,
+                    pending.binding,
+                    pw,
+                    still_parked,
+                )? {
+                    woke = true;
+                }
+                continue;
+            }
+            if let Some(cf) = pending.catch_fn {
+                self.heap.drop_val(cf)?;
+            }
             if still_parked {
                 self.wake_fiber_with_value(pending.fiber, pending.binding, FlatVal::UNIT)?;
                 woke = true;
             }
         }
         Ok(woke)
+    }
+
+    #[cfg(feature = "vm-plugins")]
+    fn poll_pending_plugin_task(
+        &mut self,
+        task_id: u64,
+        fiber: usize,
+        binding: usize,
+        pw: PendingPluginWait,
+        still_parked: bool,
+    ) -> Result<bool, Error> {
+        let Some(plugins) = self.plugins.clone() else {
+            return Err(Error::Plugin(format!("`{}` is not linked", pw.plugin)));
+        };
+        if !still_parked {
+            plugins.cancel_task(&pw.plugin, task_id);
+            return Ok(false);
+        }
+        let now_ns = self.sync_live_clock();
+        self.host_services.sync_plugin_clock(self.host_mode, now_ns);
+        match plugins.poll_task(&pw.plugin, &pw.name, task_id)? {
+            PluginPollOutcome::Ready(result) => {
+                let host = plugins.buffers(&pw.plugin, &pw.name, false)?;
+                let val = self.heap.from_plugin_value(result, &host)?;
+                self.wake_fiber_with_value(fiber, binding, val)?;
+                Ok(true)
+            }
+            PluginPollOutcome::Pending(new_task_id) => {
+                if let Some(rec) = self.fiber_table.get_mut(&fiber) {
+                    rec.parked = Some(ParkReason::HostTask { id: new_task_id });
+                }
+                self.pending_host_tasks.insert(
+                    new_task_id,
+                    PendingHostTask {
+                        fiber,
+                        binding,
+                        catch_fn: None,
+                        plugin_wait: Some(pw),
+                    },
+                );
+                Ok(false)
+            }
+        }
     }
 
     pub(super) fn wait_host_tasks_or_timer(&mut self) -> Result<bool, Error> {
@@ -132,6 +197,18 @@ impl Machine<'_, '_> {
                     .wake_hub()
                     .wait_timeout(Duration::from_nanos(wait_ns.max(100_000)));
             }
+        }
+        let next_timer_dl = self.timers.first_key_value().map(|(&(dl, _), _)| dl);
+        let next_hub_dl = self.host_services.wake_hub().earliest_deadline_ns();
+        if let Some(hub_dl) = next_hub_dl
+            && next_timer_dl.is_none_or(|timer_dl| hub_dl <= timer_dl)
+        {
+            if hub_dl > self.virtual_now_ns {
+                self.virtual_now_ns = hub_dl;
+            }
+            let woke_host = self.poll_host_tasks_nonblocking()?;
+            let woke_timers = kernel_scheduler::fire_due_timers(self)?;
+            return Ok(woke_host || woke_timers);
         }
         if let Some((_, entry)) = self.timers.pop_first() {
             if entry.deadline_ns > self.virtual_now_ns {

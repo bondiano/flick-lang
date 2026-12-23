@@ -1,10 +1,13 @@
 //! Engine `Machine` adapters for `flick-vm-kernel` sandbox, debug, and plugin hooks.
 
+#[cfg(feature = "vm-plugins")]
+use std::sync::Arc;
+
 use flick_vm_core::Error;
 use flick_vm_core::debug::{DebugRun, Site};
 use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 #[cfg(feature = "vm-plugins")]
-use flick_vm_core::plugins_abi::PluginValue;
+use flick_vm_core::plugins_abi::{PluginCallOutcome, PluginValue};
 use flick_vm_core::sandbox::SandboxConfig;
 #[cfg(feature = "wasm-region-emit")]
 use flick_vm_kernel::debug::debug_blocks_native;
@@ -18,8 +21,12 @@ use flick_vm_kernel::sandbox::{
     configure_sandbox, handle_sandbox_step_result, restore_heap_limit, take_sandbox_abort,
 };
 use flick_vm_kernel::{NoopObserver, SandboxAbort, SandboxRuntime};
+#[cfg(feature = "vm-plugins")]
+use flick_vm_kernel::{PendingHostTask, PendingPluginWait};
 
 use super::machine::Machine;
+#[cfg(feature = "vm-plugins")]
+use super::machine::ParkReason;
 use super::opcode::Instr;
 use super::stepper_debug::value_preview;
 
@@ -166,12 +173,8 @@ impl Machine<'_, '_> {
         args: &[usize],
     ) -> Result<(), Error> {
         self.stage_slots(args)?;
-        let invoker = plugin_invoker(
-            self.sandbox.capabilities,
-            self.plugins.as_deref(),
-            plugin,
-            name,
-        )?;
+        let plugins = self.plugins.as_ref().map(Arc::clone);
+        let invoker = plugin_invoker(self.sandbox.capabilities, plugins.as_deref(), plugin, name)?;
         // the arguments cross as they are in the flat heap: a record as its
         // fields, `Bytes` as buffers of the plugin, lent or moved, and the
         // result's stay there
@@ -192,9 +195,31 @@ impl Machine<'_, '_> {
         for len in values.iter().filter_map(PluginValue::payload_len) {
             invoker.copied(len);
         }
-        let result = invoker.invoke(plugin, name, intrinsic, &values)?;
-        let value = self.heap.from_plugin_value(result, &host)?;
-        self.finish_primitive(dst, value)
+        let now_ns = self.sync_live_clock();
+        self.host_services.sync_plugin_clock(self.host_mode, now_ns);
+        let outcome = invoker.invoke_async(plugin, name, intrinsic, &values)?;
+        match outcome {
+            PluginCallOutcome::Ready(result) => {
+                let value = self.heap.from_plugin_value(result, &host)?;
+                self.finish_primitive(dst, value)
+            }
+            PluginCallOutcome::Suspend(task_id) => {
+                self.release_operands()?;
+                self.pending_host_tasks.insert(
+                    task_id,
+                    PendingHostTask {
+                        fiber: self.active_fiber,
+                        binding: dst,
+                        catch_fn: None,
+                        plugin_wait: Some(PendingPluginWait {
+                            plugin: plugin.to_owned(),
+                            name: name.to_owned(),
+                        }),
+                    },
+                );
+                self.park_current(ParkReason::HostTask { id: task_id })
+            }
+        }
     }
 
     /// Whether the attached debugger stops before the top frame's next

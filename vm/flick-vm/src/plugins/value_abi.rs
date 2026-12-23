@@ -110,6 +110,22 @@ const SCALARS: [&str; 12] = [
     "Float", "Float32",
 ];
 
+/// Whether `row` (the contents inside `->{...}`) names only effects permitted
+/// on plugin boundary arrows (`Alloc`, `State`, `IO`, and when `allow_async`
+/// is true, `Async`).
+pub(super) fn is_allowed_effect_row(row: &str, allow_async: bool) -> bool {
+    for part in row.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let ok = matches!(
+            part,
+            "Alloc" | "Prelude.Alloc" | "State" | "Prelude.State" | "IO" | "Prelude.IO"
+        ) || (allow_async && matches!(part, "Async" | "Prelude.Async"));
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
 /// Whether a signature names only the table's types, and records of
 /// scalars as parameters, a check made when a plugin loads, before a
 /// program links to it.
@@ -117,13 +133,14 @@ pub(super) fn check_signature(
     plugin: &str,
     name: &str,
     signature: &str,
+    allow_async: bool,
 ) -> Result<(), PluginError> {
     let refuse = |reason: String| PluginError::Unbound {
         plugin: plugin.to_owned(),
         binding: name.to_owned(),
         reason: format!("declares `{signature}`, and {reason}"),
     };
-    let types = arrow_parts(signature);
+    let types = arrow_parts_checked(signature, allow_async).map_err(refuse)?;
     let result = types.len() - 1;
     for (at, ty) in types.into_iter().enumerate() {
         let ty = ty
@@ -156,9 +173,14 @@ pub(super) fn check_signature(
     Ok(())
 }
 
-/// The types of a signature between its arrows; an empty effect row,
-/// `->{}`, belongs to its arrow, and a record's braces to the record.
+/// The types of a signature between its arrows; an effect row `->{...}`
+/// belongs to its arrow, and a record's braces to the record.
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 pub(super) fn arrow_parts(signature: &str) -> Vec<&str> {
+    arrow_parts_checked(signature, true).unwrap_or_else(|_| vec![signature])
+}
+
+fn arrow_parts_checked(signature: &str, allow_async: bool) -> Result<Vec<&str>, String> {
     // bytes, not chars: the ASCII separators keep every slice on a char boundary
     let bytes = signature.as_bytes();
     let mut parts = Vec::new();
@@ -167,7 +189,16 @@ pub(super) fn arrow_parts(signature: &str) -> Vec<&str> {
         let rest = &bytes[at..];
         if depth == 0 && rest.starts_with(b"->") {
             parts.push(&signature[start..at]);
-            at += if rest.starts_with(b"->{}") { 4 } else { 2 };
+            at += 2;
+            if bytes.get(at) == Some(&b'{')
+                && let Some(rel_end) = bytes[at + 1..].iter().position(|&b| b == b'}')
+            {
+                let row = &signature[at + 1..at + 1 + rel_end];
+                if !is_allowed_effect_row(row, allow_async) {
+                    return Err(format!("effect row `{{{row}}}` is not permitted here"));
+                }
+                at += 2 + rel_end;
+            }
             start = at;
             continue;
         }
@@ -179,7 +210,7 @@ pub(super) fn arrow_parts(signature: &str) -> Vec<&str> {
         at += 1;
     }
     parts.push(&signature[start..]);
-    parts
+    Ok(parts)
 }
 
 /// Copies an argument out of the heap into `out`, its bytes into a buffer
@@ -271,16 +302,20 @@ mod tests {
 
     #[test]
     fn signatures_name_only_the_table_types() {
-        assert!(check_signature("p", "f", "Int -> Int -> Int").is_ok());
-        assert!(check_signature("p", "f", "String ->{} String").is_ok());
-        assert!(check_signature("p", "f", "(Bytes) -> UInt8").is_ok());
-        let refused = check_signature("p", "f", "List Int -> Int").expect_err("a list");
+        assert!(check_signature("p", "f", "Int -> Int -> Int", false).is_ok());
+        assert!(check_signature("p", "f", "String ->{} String", false).is_ok());
+        assert!(check_signature("p", "f", "(Bytes) -> UInt8", false).is_ok());
+        assert!(check_signature("p", "f", "Int64 ->{Async} String", true).is_ok());
+        assert!(check_signature("p", "f", "Int64 ->{IO, Async} String", true).is_ok());
+        assert!(check_signature("p", "f", "Int64 ->{Async} String", false).is_err());
+        let refused = check_signature("p", "f", "List Int -> Int", false).expect_err("a list");
         assert!(refused.to_string().contains("`List`"), "{refused}");
         let record = "{ offset : Int; scale : Int64 } -> Bytes ->{} Bytes";
-        assert!(check_signature("p", "f", record).is_ok());
-        let nested = check_signature("p", "f", "{ name : String } -> Int").expect_err("text");
+        assert!(check_signature("p", "f", record, false).is_ok());
+        let nested =
+            check_signature("p", "f", "{ name : String } -> Int", false).expect_err("text");
         assert!(nested.to_string().contains("`name : String`"), "{nested}");
-        let result = check_signature("p", "f", "Int -> { a : Int }").expect_err("a result");
+        let result = check_signature("p", "f", "Int -> { a : Int }", false).expect_err("a result");
         assert!(result.to_string().contains("record result"), "{result}");
     }
 
@@ -290,7 +325,7 @@ mod tests {
             arrow_parts("{ größe : Int } -> Int"),
             ["{ größe : Int } ", " Int"]
         );
-        assert!(check_signature("p", "f", "{ größe : Int } ->{} Int").is_ok());
-        assert!(check_signature("p", "f", "Größe -> Int").is_err());
+        assert!(check_signature("p", "f", "{ größe : Int } ->{} Int", false).is_ok());
+        assert!(check_signature("p", "f", "Größe -> Int", false).is_err());
     }
 }

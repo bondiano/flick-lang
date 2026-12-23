@@ -71,7 +71,8 @@ pub(super) fn bundle(project: Option<&Project>) -> Result<Vec<BundledVmPlugin>, 
     let shipped = project::vm_plugins(&FsHost::new(), &mut SourceMap::default(), project);
     let mut bundled = Vec::with_capacity(shipped.len());
     for (package, dir) in shipped {
-        let (pin_json, component_wasm, _) = read_verified_plugin(&package, &dir)?;
+        let (pin_json, component_wasm, _) =
+            read_verified_plugin(&package, &dir, CapabilitySet::all())?;
         bundled.push(BundledVmPlugin {
             package,
             pin_json,
@@ -95,7 +96,8 @@ pub(crate) fn load_for_project(
     let mut packages = Vec::with_capacity(shipped.len());
     let mut bundled = Vec::with_capacity(shipped.len());
     for (package, dir) in shipped {
-        let (pin_json, component_wasm, host) = read_verified_plugin(&package, &dir)?;
+        let (pin_json, component_wasm, host) =
+            read_verified_plugin(&package, &dir, capabilities)?;
         let descriptor = plugins
             .load(Arc::new(host), capabilities)
             .map_err(|e| failed(Some(&package), e.to_string()))?;
@@ -116,6 +118,7 @@ pub(crate) fn load_for_project(
 fn read_verified_plugin(
     package: &str,
     dir: &Path,
+    capabilities: CapabilitySet,
 ) -> Result<(String, Vec<u8>, WasmtimePlugin), Diagnostic> {
     let refuse = |reason: String| failed(Some(package), reason);
     let read = |file: &str| {
@@ -127,7 +130,8 @@ fn read_verified_plugin(
     let pin = ComponentPin::from_json(&pin_json)
         .map_err(|e| refuse(format!("`{PIN}` is no VM plugin pin: {e}")))?;
     let component_wasm = read(COMPONENT)?;
-    let host = WasmtimePlugin::load(&pin, &component_wasm).map_err(|e| refuse(e.to_string()))?;
+    let host = WasmtimePlugin::load_with_capabilities(&pin, &component_wasm, capabilities)
+        .map_err(|e| refuse(e.to_string()))?;
     Ok((pin_json, component_wasm, host))
 }
 

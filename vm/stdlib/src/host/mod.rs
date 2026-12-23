@@ -3,6 +3,7 @@
 //! by `flick-vm-host`.
 
 pub mod error_format;
+pub mod plugin_bridge;
 mod pure_service;
 pub mod sqlite_error;
 pub mod wake;
@@ -25,6 +26,7 @@ use crate::foreign_bridge::default_host_runtime;
 use crate::hooks::VmHooks;
 use crate::primitives::IsaacRng;
 pub use error_format::{format_uncaught_cause, format_uncaught_raised};
+pub use plugin_bridge::SessionPluginBridge;
 pub use pure_service::{graphics_error, run_service_pure};
 pub use wake::{HostWaitAction, HostWakeHub, HostWakeKey};
 
@@ -71,6 +73,7 @@ pub trait NativeHostState: fmt::Debug + Send {
         None
     }
     fn set_wake_hub(&mut self, _hub: Arc<HostWakeHub>) {}
+    fn set_plugin_bridge(&mut self, _bridge: Arc<SessionPluginBridge>) {}
     fn prepare_host_wait(
         &mut self,
         _op: HostServiceIntrinsic,
@@ -110,6 +113,7 @@ pub struct HostServices {
     ops: Option<&'static dyn NativeHostOps>,
     state: Option<Box<dyn NativeHostState>>,
     wake_hub: Arc<HostWakeHub>,
+    plugin_bridge: Arc<SessionPluginBridge>,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub monotonic_start: Instant,
     pub os_rng: Option<IsaacRng>,
@@ -130,12 +134,21 @@ impl HostServices {
     /// Creates a pure [`HostServices`] table with no native OS backend.
     #[must_use]
     pub fn pure() -> Self {
+        let wake_hub = Arc::new(HostWakeHub::new());
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        let monotonic_start = Instant::now();
+        let plugin_bridge = Arc::new(SessionPluginBridge::new(
+            Arc::clone(&wake_hub),
+            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+            monotonic_start,
+        ));
         Self {
             ops: None,
             state: None,
-            wake_hub: Arc::new(HostWakeHub::new()),
+            wake_hub,
+            plugin_bridge,
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-            monotonic_start: Instant::now(),
+            monotonic_start,
             os_rng: None,
         }
     }
@@ -144,14 +157,23 @@ impl HostServices {
     #[must_use]
     pub fn with_ops(ops: &'static dyn NativeHostOps) -> Self {
         let wake_hub = Arc::new(HostWakeHub::new());
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        let monotonic_start = Instant::now();
+        let plugin_bridge = Arc::new(SessionPluginBridge::new(
+            Arc::clone(&wake_hub),
+            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+            monotonic_start,
+        ));
         let mut state = ops.new_state();
         state.set_wake_hub(Arc::clone(&wake_hub));
+        state.set_plugin_bridge(Arc::clone(&plugin_bridge));
         Self {
             ops: Some(ops),
             state: Some(state),
             wake_hub,
+            plugin_bridge,
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-            monotonic_start: Instant::now(),
+            monotonic_start,
             os_rng: None,
         }
     }
@@ -164,6 +186,17 @@ impl HostServices {
     #[must_use]
     pub const fn wake_hub(&self) -> &Arc<HostWakeHub> {
         &self.wake_hub
+    }
+
+    #[must_use]
+    pub const fn plugin_bridge(&self) -> &Arc<SessionPluginBridge> {
+        &self.plugin_bridge
+    }
+
+    /// Updates the plugin bridge's clock mode and current virtual monotonic
+    /// timestamp before invoking plugin host functions.
+    pub fn sync_plugin_clock(&self, mode: HostMode, virtual_now_ns: u64) {
+        self.plugin_bridge.sync_clock(mode, virtual_now_ns);
     }
 
     /// Prepares a cooperative fiber park for `HostWait` / `HostWaitReady`.
@@ -193,10 +226,12 @@ impl HostServices {
     ) -> &mut T {
         self.ops.get_or_insert(ops);
         let hub = Arc::clone(&self.wake_hub);
+        let bridge = Arc::clone(&self.plugin_bridge);
         self.state
             .get_or_insert_with(|| {
                 let mut state = ops.new_state();
                 state.set_wake_hub(hub);
+                state.set_plugin_bridge(bridge);
                 state
             })
             .as_any_mut()
@@ -214,6 +249,7 @@ impl HostServices {
             self.ops = Some(ops);
             let mut state = ops.new_state();
             state.set_wake_hub(Arc::clone(&self.wake_hub));
+            state.set_plugin_bridge(Arc::clone(&self.plugin_bridge));
             self.state = Some(state);
         }
         self.state.as_mut()?.as_any_mut().downcast_mut::<T>()

@@ -5,7 +5,9 @@
 use std::sync::Arc;
 
 use flick_vm::engine;
-use flick_vm::plugins::{Buffer, Descriptor, PluginHost, PluginValue, Plugins};
+use flick_vm::plugins::{
+    Buffer, Descriptor, PluginCallOutcome, PluginHost, PluginPollOutcome, PluginValue, Plugins,
+};
 use flick_vm::reference::{self, Heap, ProgramOutcome};
 use flick_vm::sandbox::verify_image_bytes;
 use serde_json::json;
@@ -32,6 +34,12 @@ extern "C" {
         name: &str,
         args: &str,
     ) -> Result<String, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = pollTask)]
+    fn poll_task(this: &JsVmPlugin, task_id: u64) -> Result<String, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = cancelTask)]
+    fn cancel_task(this: &JsVmPlugin, task_id: u64) -> Result<(), JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = runPass)]
     fn run_pass(this: &JsVmPlugin, name: &str, bytecode: &[u8]) -> Result<Vec<u8>, JsValue>;
@@ -83,7 +91,34 @@ impl PluginHost for JsPlugin {
         name: &str,
         args: &[PluginValue],
     ) -> Result<PluginValue, String> {
-        self.invoke(false, name, args)
+        match self.invoke_host_function_async(name, args)? {
+            PluginCallOutcome::Ready(val) => Ok(val),
+            PluginCallOutcome::Suspend(task_id) => {
+                self.cancel_task(task_id);
+                Err(format!(
+                    "`{name}` suspended asynchronously on task `{task_id}` in a synchronous call"
+                ))
+            }
+        }
+    }
+
+    fn invoke_host_function_async(
+        &self,
+        name: &str,
+        args: &[PluginValue],
+    ) -> Result<PluginCallOutcome<PluginValue>, String> {
+        let args = serde_json::to_string(args).map_err(|e| e.to_string())?;
+        let result = self.0.invoke(false, name, &args).map_err(|e| message(&e))?;
+        serde_json::from_str(&result).map_err(|e| e.to_string())
+    }
+
+    fn poll_task(&self, task_id: u64) -> Result<PluginPollOutcome<PluginValue>, String> {
+        let result = self.0.poll_task(task_id).map_err(|e| message(&e))?;
+        serde_json::from_str(&result).map_err(|e| e.to_string())
+    }
+
+    fn cancel_task(&self, task_id: u64) {
+        let _ = self.0.cancel_task(task_id);
     }
 
     fn run_pass(&self, name: &str, bytecode: &[u8]) -> Result<Vec<u8>, String> {

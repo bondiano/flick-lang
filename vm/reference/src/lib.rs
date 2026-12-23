@@ -76,4 +76,6 @@ pub use program::{
     execute_main_with_bridge_and_inits, execute_rooted_main_program_outcome_with_bridge,
     execute_tests_program_with_bridge,
 };
+#[cfg(feature = "vm-plugins")]
+pub use program::{execute_main_with_plugins, execute_main_with_plugins_and_services};
 pub use standalone::execute;
