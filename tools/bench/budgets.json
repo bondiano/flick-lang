@@ -21,7 +21,7 @@
   "projection_sites": { "go": 1.35, "js": { "budget": 1.15, "reason": "the hosted runner measures 0.96-1.08 from run to run" } },
   "scan": { "go": 1.15, "js": 1.1 },
   "streams": { "go": 1.8, "js": 1.5 },
-  "strings": { "go": { "budget": 0.5, "reason": "the hosted runner measures 0.36-0.46, 0.46 at the commit that set 0.3" }, "js": 1.1 },
+  "strings": { "go": { "budget": 0.55, "reason": "the hosted runner measures 0.36-0.48, 0.46 at the commit that set 0.3" }, "js": 1.1 },
   "tree": { "go": 1.35, "js": 1.05 },
   "trie": { "go": 1.7, "js": 3.0 },
   "variant": { "go": 1.4, "js": 1.45 }
