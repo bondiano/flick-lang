@@ -4,6 +4,8 @@
 
 mod vm_plugins_support;
 
+use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 
 use flick_backend::{
@@ -13,8 +15,10 @@ use flick_backend::{
 use flick_core::ir::memory::{CField, CStructField, CStructForm, CStructLayout};
 use flick_vm::engine::DisasmScope;
 use flick_vm::engine::{self, native};
+use flick_vm::image::{BundledVmPlugin, build_static_image, load_image_plugins};
 use flick_vm::plugins::{ComponentPin, PluginError, Plugins, WasmtimePlugin, value_abi};
 use flick_vm::sandbox::{Capability, CapabilitySet, SandboxConfig};
+use flick_vm::session::VmSession;
 use vm_plugins_support::{
     EXPECTED_PREPARED, EXPECTED_REFERENCE, Native, Tier, component, fixture_pass, link,
     lower_fixture, run, run_in, wasmtime_fixture,
@@ -382,4 +386,48 @@ fn the_value_abi_is_a_valid_table() {
         value_abi: Some(value_abi()),
     };
     validate_value_abi(&descriptor).expect("the plugin value ABI validates");
+}
+
+#[test]
+fn a_session_keeps_the_plugins_it_runs() {
+    let lowered = lower_fixture();
+    let (_, component_wasm) = component();
+    let pin_json = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/plugin-fixture/plugin/package/vm-plugin.json"),
+    )
+    .expect("pin");
+    let bundled = |package: &str| {
+        vec![BundledVmPlugin {
+            package: package.into(),
+            pin_json: pin_json.clone(),
+            component_wasm: component_wasm.clone(),
+        }]
+    };
+    let image = |package| {
+        build_static_image(
+            lowered.program.clone(),
+            lowered.interfaces.clone(),
+            Some(lowered.entry.clone()),
+            lowered.root.clone(),
+        )
+        .expect("an image")
+        .with_vm_plugins(bundled(package))
+    };
+    let mut session = VmSession::new();
+    let (plugins, packages) =
+        load_image_plugins(&bundled("vm-fixture"), CapabilitySet::all()).expect("plugins");
+    session.install_vm_plugins(plugins, packages, bundled("vm-fixture"));
+
+    let refused = session
+        .load_image_for_entry(&image("another"), &lowered.entry)
+        .expect_err("another set of plugins");
+    assert!(
+        refused.to_string().contains("other VM plugins"),
+        "{refused}"
+    );
+    assert!(session.loaded_modules().is_empty(), "nothing is loaded");
+    session
+        .load_image_for_entry(&image("vm-fixture"), &lowered.entry)
+        .expect("the session runs the same plugins");
 }

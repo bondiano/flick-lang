@@ -18,6 +18,9 @@ use sha2::{Digest, Sha256};
 use crate::common::flick_in;
 use crate::vm::{VM_TIERS, stderr, stdout};
 
+#[path = "vm_extensions/routes.rs"]
+mod routes;
+
 const REFERENCE: &str = "unprepared: hello, vm, 159, calls 1 2\n";
 const PREPARED: &str = "prepared: hello, vm, 159, calls 1 2\n";
 
@@ -479,7 +482,7 @@ let main () =
   let first = host_count ()
   let mixed = mix_twice 4 5
   Platform.stdout_line "READY \{show first} \{show mixed}"
-  Effect.sleep (Result.with_default Duration.zero (Duration.millis 30000))
+  Effect.sleep (Result.with_default Duration.zero (Duration.millis 600000))
 "#;
     fs::write(app.join("src/App/Main.fl"), main_src).expect("write attach Main.fl");
     let xdg = env::temp_dir().join(format!("flk-vmp-{}", process::id()));

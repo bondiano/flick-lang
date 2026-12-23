@@ -16,14 +16,27 @@ use crate::stdlib::ConsoleSink;
 
 pub(super) type PreparedSessionPlugins = (Plugins, Vec<(String, String)>);
 
+/// Loads the plugins `image` brings to `session`: none when the session runs
+/// the same ones, whose live instances it keeps.
+///
+/// # Errors
+/// A plugin that fails its checks, or a session that runs other plugins: one
+/// set would replace the other under code that is already loaded.
 pub(super) fn prepare_session_plugins(
+    session: &VmSession,
     image: &VmImage,
-    capabilities: CapabilitySet,
 ) -> Result<Option<PreparedSessionPlugins>, ImageError> {
-    if image.vm_plugins().is_empty() {
+    let running = session.bundled_vm_plugins();
+    if image.vm_plugins().is_empty() || image.vm_plugins() == running {
         return Ok(None);
     }
-    load_image_plugins(image.vm_plugins(), capabilities).map(Some)
+    if !running.is_empty() {
+        return Err(ImageError::Vm(
+            "the image brings other VM plugins than the session runs: load it in a session of its own"
+                .into(),
+        ));
+    }
+    load_image_plugins(image.vm_plugins(), session.capabilities()).map(Some)
 }
 
 pub(super) fn install_session_plugins(

@@ -883,10 +883,13 @@ only permitted host interfaces granted by the sandbox's capabilities, and links 
 bindings. A failed check is `FLICK-P035`, naming the package and the check,
 and nothing of the program runs. A git or url dependency is pinned with the
 rest of its files by its `[[package]]` checksum in `flick.lock`; a path
-dependency is intentionally not recorded in `flick.lock` and is guarded by its
-own `vm-plugin.json` SHA-256 pin at build, run, test, and REPL load time, so
-a rebuilt component with its new pin changes the next launch (and an unpinned
-rebuild fails until `vm-plugin.json` is updated). `flick run` and `flick test`
+dependency is guarded by its own `vm-plugin.json` SHA-256 pin at build, run,
+test, and REPL load time, so a rebuilt component with its new pin changes the
+next launch (and an unpinned rebuild fails until `vm-plugin.json` is updated).
+`flick install` also records the hash of a path dependency's component under
+`[[vm-plugin]]` in `flick.lock`, apart from the `[[plugin]]` of a compiler
+plugin of the same package, and `flick install --locked` fails when the
+component is another build. `flick run` and `flick test`
 each link one instance of each plugin for the whole run; `flick repl` and
 `--attach` keep one live instance per session across hot-swap `:reload`s; and
 `flick build --target vm` embeds verified plugins and their pins into the
