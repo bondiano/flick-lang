@@ -1,0 +1,134 @@
+// A release build keeps what a program can tell about mutable storage: a read
+// saved before a write keeps the old value through any alias, each allocation
+// is a cell of its own, and a move or an atomic step happens once, in order.
+module App.Main exposing (main)
+
+import Atomic
+import Host
+import Platform
+import Record
+import Ref
+
+type alias Cell = { mut value : Int }
+
+type alias Outer = { mut inner : Cell; name : String }
+
+type alias Hits = { atomic total : Int }
+
+read : Cell ->{State} Int
+let read cell = cell.value
+
+write : Cell -> Int ->{State} Unit
+let write cell value = cell.value = value
+
+// recursion hides the alias from the optimizer
+hidden : Int -> Cell -> Cell
+let rec hidden n cell = if n > 0 then hidden (n - 1) cell else cell
+
+direct : Int ->{State} (Int, Int)
+let direct n =
+  let cell : Cell = { value = n }
+  let alias = cell
+  let saved = cell.value
+  alias.value = 9
+  (saved, cell.value)
+
+through : Int ->{State} (Int, Int)
+let through n =
+  let cell : Cell = { value = n }
+  let alias = hidden n cell
+  let saved = cell.value
+  write alias 9
+  (saved, cell.value)
+
+nested : Int ->{State} (Int, Int)
+let nested n =
+  let inner : Cell = { value = n }
+  let outer : Outer = { inner; name = "outer" }
+  let saved = outer.inner.value
+  inner.value = 9
+  (saved, outer.inner.value)
+
+replaced : Int ->{State} (Int, Int)
+let replaced n =
+  let outer : Outer = { inner = { value = n }; name = "outer" }
+  let old = outer.inner
+  let saved = outer.inner.value
+  outer.inner = { value = 9 }
+  old.value = old.value + 1
+  (saved + old.value, outer.inner.value)
+
+helper : Int ->{State} (Int, Int)
+let helper n =
+  let cell : Cell = { value = n }
+  let look = fun () -> read cell
+  let saved = look ()
+  write cell 9
+  (saved, look ())
+
+operands : Int ->{State} (Int, Int)
+let operands n =
+  let cell : Cell = { value = n }
+  let next = fun () ->
+    cell.value = cell.value * 2
+    cell.value
+  (cell.value * 100 + next (), next () * 100 + cell.value)
+
+fresh : Int ->{State} (Int, Int)
+let fresh n =
+  let make = fun () -> ({ value = n } : Cell)
+  let first = make ()
+  let second = make ()
+  first.value = 9
+  (first.value, second.value)
+
+fresh_refs : Int ->{Alloc, State} (Int, Int)
+let fresh_refs n =
+  let first = Ref.make n
+  let second = Ref.make n
+  Ref.set first 9
+  (Ref.get first, Ref.get second)
+
+stamp : Owned Cell ->{State} Owned Cell
+let stamp cell =
+  cell.value = cell.value + 1
+  cell
+
+moved : Int ->{State} (Int, Int)
+let moved n =
+  let made : Owned Cell = { value = n }
+  let last = stamp (stamp made)
+  let seen = last.value
+  (seen, n)
+
+atomic_step : Int ->{State} (Int, Int)
+let atomic_step n =
+  let hits : Hits = { total = n }
+  let label : Record.Label "total" = Record.label
+  let before = Atomic.fetch_add_field label 5 hits
+  let _ = Atomic.fetch_add_field label 5 hits
+  (before, Atomic.load_field label hits)
+
+// Nothing here can change, so repeated projections may become one.
+pure_control : Int -> (Int, Int)
+let pure_control n =
+  let point = { x = n; y = n + 1 }
+  (point.x + point.x, point.y + point.x + point.y)
+
+main : Unit ->{IO} Unit
+let main () = provide Host.console {
+  // a cell the optimizer does not see through
+  let r = Ref.make 2
+  let n = Ref.get r
+  Platform.stdout_line "direct     \{show (direct n)}"
+  Platform.stdout_line "through    \{show (through n)}"
+  Platform.stdout_line "nested     \{show (nested n)}"
+  Platform.stdout_line "replaced   \{show (replaced n)}"
+  Platform.stdout_line "helper     \{show (helper n)}"
+  Platform.stdout_line "operands   \{show (operands n)}"
+  Platform.stdout_line "fresh      \{show (fresh n)}"
+  Platform.stdout_line "fresh_refs \{show (fresh_refs n)}"
+  Platform.stdout_line "moved      \{show (moved n)}"
+  Platform.stdout_line "atomic     \{show (atomic_step n)}"
+  Platform.stdout_line "pure       \{show (pure_control n)}"
+}

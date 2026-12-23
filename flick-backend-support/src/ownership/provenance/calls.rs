@@ -4,9 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::{Expr, ExprKind, ParamRetention, Pat, ResultOwnership, Retention, Stmt};
 
-use super::{Analyzer, Env, Provenance};
+use super::{Analyzer, Env, Provenance, local_name};
 use crate::ownership::{
-    app_spine, is_cleanup_or_async_global, is_slice_global, pat_binders, peel_dicts,
+    app_spine, is_cleanup_or_async_global, is_primitive_scalar, is_slice_global, pat_binders,
+    peel_dicts,
 };
 
 impl Analyzer<'_> {
@@ -19,25 +20,33 @@ impl Analyzer<'_> {
     ) -> Provenance {
         let (head, args) = app_spine(expr);
         let head = peel_dicts(head);
-        let mut arg_provs = Vec::with_capacity(args.len());
-        for (i, &(arg, _)) in args.iter().enumerate() {
-            let mut next_live = live_after.clone();
-            for &(later, _) in &args[i + 1..] {
-                collect_free_vars(later, &mut next_live);
+        // a constructor keeps its fields; what a function keeps of a bare local
+        // follows from its summary, below
+        let keeps = matches!(head.kind, ExprKind::Con(_));
+        let mut operands: Vec<_> = (args.iter())
+            .map(|&(arg, _)| (arg, keeps || local_name(arg).is_none()))
+            .collect();
+        operands.push((head, false));
+        let arg_provs: Vec<_> = self
+            .eval_operands(&operands, env, live_after, in_sync_borrow)
+            .into_iter()
+            .map(Provenance::without_parts)
+            .collect();
+        for &(arg, _) in &args {
+            if let Some(name) = local_name(arg) {
+                env.forget_parts(name, None);
             }
-            let p = self.eval_expr(arg, env, &next_live, in_sync_borrow);
-            // A fresh constructor retains its payload. A later argument of
-            // this same application can already update the retained record.
-            if matches!(head.kind, ExprKind::Con(_))
-                && let ExprKind::Local(n) | ExprKind::Var(n) = &arg.kind
-                && next_live.contains(n)
-            {
-                env.mark_shared(n);
-            }
-            arg_provs.push(p);
         }
         match &head.kind {
-            ExprKind::Local(_) | ExprKind::Var(_) | ExprKind::Method { .. } => {
+            ExprKind::Global { module, name, .. } => {
+                let scalar = is_primitive_scalar(expr.ty.as_deref());
+                self.eval_global_app((module, name), &args, &arg_provs, scalar, env, live_after)
+            }
+            ExprKind::Con(_) => Provenance::FreshExclusive {
+                alloc_id: self.fresh_alloc(),
+                fields: BTreeMap::new(),
+            },
+            _ => {
                 for &(arg, _) in &args {
                     if let ExprKind::Local(n) | ExprKind::Var(n) = &arg.kind {
                         if env.is_exclusive(n) {
@@ -49,26 +58,15 @@ impl Analyzer<'_> {
                 }
                 Provenance::Unknown
             }
-            ExprKind::Global { module, name, .. } => {
-                self.eval_global_app(module, name, &args, &arg_provs, env, live_after)
-            }
-            ExprKind::Con(_) => Provenance::FreshExclusive {
-                alloc_id: self.fresh_alloc(),
-                fields: BTreeMap::new(),
-            },
-            _ => {
-                self.eval_expr(head, env, live_after, in_sync_borrow);
-                Provenance::Unknown
-            }
         }
     }
 
     fn eval_global_app(
         &mut self,
-        module: &str,
-        name: &str,
+        (module, name): (&str, &str),
         args: &[(&Expr, flick_ir::Stage)],
         arg_provs: &[Provenance],
+        scalar_result: bool,
         env: &mut Env,
         live_after: &BTreeSet<String>,
     ) -> Provenance {
@@ -101,20 +99,25 @@ impl Analyzer<'_> {
             return Provenance::Unknown;
         }
         if let Some(retention) = self.foreigns.get(&(module, name)) {
-            if *retention != Some(Retention::Call) {
-                for &(arg, _) in args {
-                    if let ExprKind::Local(n) | ExprKind::Var(n) = &arg.kind {
-                        if env.is_exclusive(n) {
-                            self.plan.stats.declined_foreign_retain =
-                                self.plan.stats.declined_foreign_retain.saturating_add(1);
-                        }
-                        env.mark_shared(n);
+            // one kept for the call may still be a part of what the call gives
+            let kept = *retention != Some(Retention::Call);
+            for &(arg, _) in args {
+                if let ExprKind::Local(n) | ExprKind::Var(n) = &arg.kind
+                    && (kept || (!scalar_result && live_after.contains(n)))
+                {
+                    if env.is_exclusive(n) {
+                        self.plan.stats.declined_foreign_retain =
+                            self.plan.stats.declined_foreign_retain.saturating_add(1);
                     }
+                    env.mark_shared(n);
                 }
             }
             return Provenance::Unknown;
         }
-        if let Some(summary) = self.summary_for(module, name) {
+        // a partial application holds its arguments until the last one comes
+        if let Some(summary) = self.summary_for(module, name)
+            && args.len() >= summary.params.len()
+        {
             for (idx, &(arg, _)) in args.iter().enumerate() {
                 let retention = summary
                     .params
@@ -138,14 +141,20 @@ impl Analyzer<'_> {
                     }
                 }
             }
+            if args.len() > summary.params.len() {
+                return Provenance::Unknown;
+            }
             return match summary.result {
                 ResultOwnership::FreshExclusive => Provenance::FreshExclusive {
                     alloc_id: self.fresh_alloc(),
                     fields: BTreeMap::new(),
                 },
-                ResultOwnership::PassthroughParam(i) => {
-                    arg_provs.get(i).cloned().unwrap_or(Provenance::Unknown)
-                }
+                ResultOwnership::PassthroughParam(i) => match args.get(i) {
+                    Some((arg, _)) if local_name(arg).is_some_and(|n| !env.is_exclusive(n)) => {
+                        Provenance::Shared
+                    }
+                    _ => arg_provs.get(i).cloned().unwrap_or(Provenance::Unknown),
+                },
                 ResultOwnership::SharedOrUnknown => Provenance::Unknown,
             };
         }
@@ -191,6 +200,9 @@ pub(super) fn bind_pattern(
                     bind_pattern(p, value, sub_prov, env, live_after);
                 }
             } else {
+                if let Some(src) = local_name(value) {
+                    env.forget_parts(src, None);
+                }
                 for (_, p) in fields {
                     for b in pat_binders(p) {
                         env.bindings.insert(b.to_owned(), Provenance::Shared);
@@ -199,6 +211,12 @@ pub(super) fn bind_pattern(
             }
         }
         _ => {
+            if let Pat::As(..) | Pat::Or(_) = pat
+                && let Some(src) = local_name(value)
+                && live_after.contains(src)
+            {
+                env.mark_shared(src);
+            }
             for b in pat_binders(pat) {
                 env.bindings.insert(b.to_owned(), Provenance::Shared);
             }
