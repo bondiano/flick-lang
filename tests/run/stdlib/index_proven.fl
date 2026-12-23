@@ -1,0 +1,27 @@
+// Reads at proven indices give the elements `get` gives, at both ends and
+// one past them, of lists and bytes.
+module App.Main exposing (main)
+
+import Bytes
+import Host
+import List
+import Platform
+import Result
+
+read_or : Int -> List Int -> Int -> Int
+let read_or i xs fallback =
+  let n = List.length xs
+  if i >= 0 && i < n then List.get_proven i xs else fallback
+
+byte_or : Int -> Bytes.Bytes -> Int
+let byte_or i b = if i >= 0 && i < Bytes.length b then Bytes.get_proven i b else -1
+
+around_ends : (Int -> Int) -> List Int
+let around_ends = List.map _ [-1, 0, 1, 2]
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line ("list: " ++ show (around_ends (read_or _ [4, 9] 7)))
+  Platform.stdout_line ("empty: " ++ show (around_ends (read_or _ [] 7)))
+  let bytes = Result.to_option (Bytes.from_list [65, 66]) orelse Bytes.empty
+  Platform.stdout_line ("bytes: " ++ show (around_ends (byte_or _ bytes)))

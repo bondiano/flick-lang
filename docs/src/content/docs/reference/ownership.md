@@ -191,10 +191,14 @@ where the record is built, where a signature or annotation names an `Owned`
 type, and where using a generic function fixes a type variable so that its
 `Owned` type would hold such a field. Nested `Owned` fields, linear values
 and immutable data are allowed, so two aliases of one mutable record cannot
-be repackaged as one exclusive value. Opaque standard library handles over
-mutable state, such as `SynchronizedRef` or `ScopedRef`, do not show that
-state in their types and are not covered yet: capability contracts for
-opaque types will close that gap.
+be repackaged as one exclusive value.
+
+Every field must also be [`Send`](#storage-capabilities-send-share-deepimmutable),
+because a type can reach shared state without showing it. A function or
+`task` field needs the qualifier `^{}`: under any other type, its code may
+capture a cell that its maker still writes. An opaque type needs a `Send`
+contract from its module. `SynchronizedRef` has one, since it orders the
+writes of every binding that shares it; `ScopedRef` has none and is rejected.
 
 A transfer consumes the previous binding implicitly. Binding the owner to a
 new name, passing it as an argument, destructuring a result that holds it,
@@ -890,6 +894,51 @@ separately.
   - Oracle, failing controls, seeded replay, and litmus matrix: `cargo test -p flick-model --test atomic_oracle`
   - Live trace capture & oracle replay across `flick/js`, `flick/go`, and `flick/vm`: `cargo test -p flick --profile e2e --test atomic_oracle_replay -- --include-ignored`
 
+## Arrays shared on one owner (`MutableArray`)
+
+`MutableArray a` is a fixed-length array that outlives a `mut` block. Every
+binding of one array sees each write to it; two `make` or `from_list` calls
+give independent arrays, and `from_list` and `to_list` copy, so a list never
+changes. `get` and `set` have the bounds of `Local.Array`: an index outside
+`0 .. length - 1` fails with `Local.Array.IndexError` and changes nothing, and
+a negative size makes an empty array.
+
+```flick
+module App.Visits exposing (..)
+
+import Local.Array exposing (IndexError)
+import MutableArray exposing (MutableArray)
+
+/// One counter for each page, which every holder of the array sees.
+visit : MutableArray Int -> Int ->{State; IndexError} Int
+let visit pages page =
+  let count = MutableArray.get pages page + 1
+  MutableArray.set pages page count
+  count
+
+twice : Unit ->{State; IndexError} List Int
+let twice () =
+  let pages = MutableArray.make 3 0
+  let alias = pages
+  let _ = visit pages 1
+  let _ = visit alias 1
+  MutableArray.to_list pages
+```
+
+The array stays with the code that made it. It is not `Send`, so a fiber
+cannot capture one (`FLICK-T120`), and an `Owned` record cannot hold one
+(`FLICK-T117`). To move storage to another owner, fill an `OwnedArray` instead
+and hand it off; `OwnedArray.from_list (MutableArray.to_list a)` copies the
+elements of an existing array. Choose by where the state lives:
+
+| Array | Lives in | Aliases | Crosses to another owner |
+| - | - | - | - |
+| `Local.Array` | one `mut` block | yes, in the block | no |
+| `MutableArray` | the owner that made it | yes | no |
+| `OwnedArray` | the binding that holds it | no | yes, by a move |
+
+The VM, JavaScript and Go run it. Direct Wasm refuses it with `FLICK-P012`.
+
 ## Disjoint owned arrays (`OwnedArray`)
 
 `OwnedArray a` (`affine type OwnedArray a`, `@capability Send when Send a`)
@@ -996,6 +1045,50 @@ disjoint `OwnedArray` partitions using `Parallel.sequential chunk_size`,
     `flick/go` execution is verified race-free with `go run -race` across
     `Workers 1/2/4/8` in `flick/tests/parallel_sort.rs`.
 
+## Choosing where state lives
+
+Start from the first row that fits. Each later row lets more code reach the
+state and promises less about it.
+
+| The state | Use | Rejected use |
+| - | - | - |
+| Lives in one call: a counter, an accumulator | A record or `let mut` in `mut { … }` ([private storage](../regions/#private-mutable-storage)) | A closure or result that keeps it: `FLICK-G002` |
+| Is a buffer filled in one call | `Local.Array` ([local arrays](../regions/#local-arrays)) | The same |
+| Is shared by the code of one fiber | A record with `mut` fields, or `MutableArray` | Capturing it in another fiber: `FLICK-T120` |
+| Has one user at a time and moves between stages or fibers | [`Owned r`](#handing-off-exclusive-storage-owned) or `OwnedArray` | Use after the move: `FLICK-T106` |
+| Is a number or flag that fibers update together | An [`atomic` field](#atomic-record-fields) | `field = field + 1`: `FLICK-T069` |
+| Is an immutable value that fibers replace as a whole | [`AtomicRef`](#versioned-snapshot-publication-atomicref) | A mutable payload: `FLICK-T122` |
+| Is the input of independent work | [`Parallel`](#deterministic-parallel-collections-parallel) or `OwnedArray.parallel_chunks` | A callback that captures mutable state: `FLICK-G001` |
+| Is a cell with the existing `Ref` contract | `Ref` | Capturing it in another fiber: `FLICK-T120` |
+
+`tests/run/stdlib/storage_choice.fl` uses these places in one program and
+prints the same lines on JS, Go and the VM. The tour runs
+[the same program](../../tour/storage/).
+
+### What each target runs
+
+| | JS | Go | VM | Direct Wasm |
+| - | - | - | - | - |
+| `mut { … }`, `Local.Array` | yes | yes | yes | yes |
+| Mutable records, `MutableArray` | yes | yes | yes | no: `FLICK-P012` or `FLICK-P013` |
+| `Owned`, `OwnedArray` | yes | yes | yes | no: `FLICK-P012` or `FLICK-P013` |
+| `atomic` fields, `AtomicRef` | yes | yes | yes | no: `FLICK-P012` or `FLICK-P013` |
+| Work of `Workers n` runs at the same time | no: fibers take turns | yes: goroutines | no: fibers take turns | |
+| `OwnedArray.split_at` and `join` copy no elements | yes | yes | yes | |
+| Lock-free progress | no: cooperative | scalars; `AtomicRef.load` | no: cooperative | |
+
+The first four rows say that a program gives the same result, not that it runs
+in parallel, shares memory or makes lock-free progress. The other rows say
+that. The [progress table](#progress-guarantees-per-operation-and-profile-atomicprogress)
+has each operation. The table describes the compiler of this version of the
+documentation; `Atomic.Progress` answers for the program that is running.
+
+Not available yet: hash maps, queues and builders on local storage, freezing a
+mutable buffer without a copy, and exporting a graph from an arena. A `mut`
+block is always written: the compiler offers it as a fix (`FLICK-E001`) and
+never adds one by itself. A spread `{ ...r; field = value }` of a mutable
+record makes a new record; nested mutable values stay shared.
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped
@@ -1025,6 +1118,85 @@ type must declare explicit ownership and retention behavior:
   storage require `reviewed "<fingerprint>"` (`FLICK-F002`). Unannotated
   opaque foreign handles never receive inferred `DeepImmutable`, `Share`, or
   `Send` capabilities (`FLICK-T122`, `FLICK-T121`, `FLICK-T120`).
+
+## Migrating from `Ref` step by step
+
+`Ref` stays supported, and nothing has to move. Its operations keep these
+meanings: `Ref.same` compares cells, not contents; `Ref.compare_and_set`
+compares contents with their `Eq` instance; `Ref.modify` calls its callback
+once. Move one cell at a time, when another storage says more about how the
+cell is used:
+
+| Use of `Ref` | Move to | Condition | What changes |
+| - | - | - | - |
+| A cell that never leaves one function: an accumulator, a loop counter | A `Local` record in a `mut s { … }` block | No closure, task or result keeps the cell after the block | `State` leaves the function's type |
+| A cell with one user at a time, passed from stage to stage | An `Owned` record that each stage takes and returns | No second handle is read after the transfer; the fields reach no `Ref`, mutable record or `Local` (`FLICK-T117`) | A use of the old handle is `FLICK-T106`; the owner may cross fibers when its contents are `Send` |
+| A value replaced as a whole, while readers keep the version they read | `AtomicRef` | The contents are `DeepImmutable` | `AtomicRef.load` gives a `Snapshot`; an exchange compares publications, not values |
+| A cell whose aliases are all meant to see each write in one fiber | Keep `Ref` | | |
+
+```flick
+import AtomicRef
+import Ref
+
+type alias Counter = { mut count : Int }
+
+// before: a shared cell
+sum_ref : List Int ->{State} Int
+let sum_ref xs =
+  let total = Ref.make 0
+  for x <- xs do Ref.update total (+ x)
+  Ref.get total
+
+// confined: the cell never leaves the block, so the function is pure
+sum_confined : List Int -> Int
+let sum_confined xs = mut s {
+  let total : Local s Counter = { count = 0 }
+  for x <- xs do total.count = total.count + x
+  total.count
+}
+
+// owner transfer: each stage takes the counter and gives it back
+bump_owned : Owned Counter ->{State} Owned Counter
+let bump_owned counter =
+  counter.count = counter.count + 1
+  counter
+
+// snapshot: a reader keeps the pair it loaded while a writer replaces it
+kept_snapshot : Unit ->{State} ((Int, Int), (Int, Int))
+let kept_snapshot () =
+  let cell = AtomicRef.make (1, 1)
+  let kept = AtomicRef.load cell
+  AtomicRef.store (2, 2) cell
+  (AtomicRef.value kept, AtomicRef.get cell)
+```
+
+A second handle rules the owner transfer out:
+
+```flick fail T106
+# type alias Counter = { mut count : Int }
+# bump_owned : Owned Counter ->{State} Owned Counter
+# let bump_owned counter =
+#   counter.count = counter.count + 1
+#   counter
+two_handles : Owned Counter ->{State} Int
+let two_handles counter =
+  let bumped = bump_owned counter
+  bumped.count + counter.count
+```
+
+Some meanings of `Ref` have no mechanical replacement. Rewrite these uses by
+hand, or keep `Ref`:
+
+| `Ref` | Why a rewrite is not mechanical |
+| - | - |
+| `Ref.compare_and_set cell expected next` | It succeeds when the contents equal `expected` by `Eq`, even if `expected` was built separately or the cell was written in between. `AtomicRef.compare_and_set` takes a `Snapshot` and fails after any publication, also of an equal value. A caller that has only a value has no token to pass. |
+| `Ref.modify cell f` | `f` runs once and may capture a `Ref`. `AtomicRef.modify_retry` runs `f` again after each conflict and takes only a callback without captures of mutable or one-shot values. `AtomicRef.try_modify` runs it at most once, but its caller must handle `Conflict`. |
+| `Ref.same a b` | `Local` and `Owned` records have no such test. `AtomicRef.same_publication` compares snapshots, so it is false for two publications of one cell. |
+| Contents that hold a function, a `Ref` or a mutable record | They are not `DeepImmutable`, so `AtomicRef` rejects them (`FLICK-T122`). |
+
+`tests/run/runtime/ref_legacy.fl` and `ref_migration.fl` run these comparisons
+on JS, Go, the VM and the reference model. `ref_callback_calls.fl` counts the
+callback's calls on JS and Go, as the counter is a host function.
 
 ## Migration guide for generic code
 

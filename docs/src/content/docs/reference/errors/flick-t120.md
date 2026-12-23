@@ -8,8 +8,9 @@ value of `a` can move: immutable data, `atomic` fields whose payload is
 `Share`, and exclusive owners (`Owned`) whose fields are `Send`. An
 ordinary mutable record, a `Ref` cell and a `Local` handle stay with their
 owner, so a value that reaches one is not `Send`. A function or a
-computation is not `Send` either, because its type does not show what it
-captures. A type without a body has the capabilities its module publishes.
+computation is `Send` only under the qualifier `^{}`, which rules out such
+captures. When a closure written in a call such as `Fiber.spawn` captures
+one, the error points at the captured name. A type without a body has the capabilities its module publishes.
 The compiler derives `Send`; a program cannot declare an instance of it
 (`FLICK-C012`). The error names the path from the value to the part that
 cannot move.

@@ -1,0 +1,90 @@
+// One use of `Ref` moved to each of the storages that may replace it, beside
+// the original, and the two answers of `compare_and_set` that no rewrite keeps.
+module App.Main exposing (main)
+
+import AtomicRef
+import Host
+import Platform
+import Ref
+
+type alias Counter = { mut count : Int }
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+sum_ref : List Int ->{State} Int
+let sum_ref xs =
+  let total = Ref.make 0
+  for x <- xs do Ref.update total (+ x)
+  Ref.get total
+
+/// The cell never leaves the call, so the call is pure.
+sum_confined : List Int -> Int
+let sum_confined xs = mut s {
+  let total : Local s Counter = { count = 0 }
+  for x <- xs do total.count = total.count + x
+  total.count
+}
+
+bump_ref : Ref Int ->{State} Unit
+let bump_ref = Ref.update _ (+ 1)
+
+handed_ref : Unit ->{State} Int
+let handed_ref () =
+  let cell = Ref.make 1
+  bump_ref cell
+  bump_ref cell
+  Ref.get cell
+
+new_counter : Int ->{Alloc} Owned Counter
+let new_counter count = { count }
+
+/// Each stage takes the counter and gives it back; no other handle exists.
+bump_owned : Owned Counter ->{State} Owned Counter
+let bump_owned counter =
+  counter.count = counter.count + 1
+  counter
+
+handed_owned : Unit ->{State} Int
+let handed_owned () =
+  let last = bump_owned (bump_owned (new_counter 1))
+  last.count
+
+/// A reader's pair, kept while the pair is replaced.
+kept_ref : Unit ->{State} ((Int, Int), (Int, Int))
+let kept_ref () =
+  let cell = Ref.make (1, 1)
+  let kept = Ref.get cell
+  Ref.set cell (2, 2)
+  (kept, Ref.get cell)
+
+kept_snapshot : Unit ->{State} ((Int, Int), (Int, Int))
+let kept_snapshot () =
+  let cell = AtomicRef.make (1, 1)
+  let kept = AtomicRef.load cell
+  AtomicRef.store (2, 2) cell
+  (AtomicRef.value kept, AtomicRef.get cell)
+
+/// Writes back an equal value between the read and the exchange.
+stale_ref : Unit ->{State} (Bool, Int)
+let stale_ref () =
+  let cell = Ref.make 1
+  let seen = Ref.get cell
+  Ref.set cell 2
+  Ref.set cell 1
+  (Ref.compare_and_set cell seen 3, Ref.get cell)
+
+stale_snapshot : Unit ->{State} (Bool, Int)
+let stale_snapshot () =
+  let cell = AtomicRef.make 1
+  let seen = AtomicRef.load cell
+  AtomicRef.store 2 cell
+  AtomicRef.store 1 cell
+  (AtomicRef.compare_and_set seen 3 cell, AtomicRef.get cell)
+
+main : Unit ->{State, Host.Console} Unit
+let main () =
+  say ("confined: " ++ show (sum_ref [1, 2, 3], sum_confined [1, 2, 3]))
+  say ("handed over: " ++ show (handed_ref (), handed_owned ()))
+  say ("kept while replaced: " ++ show (kept_ref (), kept_snapshot ()))
+  say ("exchange after 1, 2, 1: " ++ show (stale_ref (), stale_snapshot ()))

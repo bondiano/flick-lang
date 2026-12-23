@@ -18,8 +18,6 @@ import Formal.IndexedRows
 import Formal.InstanceHandlers
 import Formal.TypeEquivShape
 import Formal.Lazy
-import Formal.Refine
-import Formal.Refine.Numbers
 import Formal.FixedWidth
 import Formal.RT.LazyCell
 import Formal.Equiv.Context
@@ -37,6 +35,7 @@ import Formal.TypeLiterals
 import Formal.Axioms.MemoryModel
 import Formal.Axioms.Memory
 import Formal.Axioms.Bytecode
+import Formal.Axioms.Refine
 import Formal.Axioms.TypeIndex
 import Formal.Axioms.Proofs
 import Formal.Axioms.QuantSuper
@@ -229,14 +228,6 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.RT.R9_owner' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Flick.RT.R9_owner
-
-/-- info: 'Flick.Refine.sound' depends on axioms: [propext] -/
-#guard_msgs in
-#print axioms Flick.Refine.sound
-
-/-- info: 'Flick.Refine.numbers_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms Flick.Refine.numbers_sound
 
 /-- info: 'Flick.Equiv.o1a' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

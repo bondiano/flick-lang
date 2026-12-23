@@ -1,0 +1,68 @@
+// One program for each place state can live: a private counter and buffer, an
+// owner handed on, an atomic field two fibers share, and parallel workers.
+module App.Main exposing (main)
+
+import Atomic
+import Effect
+import Host
+import Local.Array exposing (IndexError)
+import Parallel
+import Platform
+import Record
+
+type alias Counter = { mut count : Int }
+
+type alias Hits = { atomic total : Int }
+
+// a private counter: the block keeps it, so the function is pure
+count_even : List Int -> Int
+let count_even xs = mut s {
+  let even : Local s Counter = { count = 0 }
+  for x <- xs do if x % 2 == 0 then even.count = even.count + 1
+  even.count
+}
+
+// a private buffer, copied into a list at the end
+squares : Int ->{; IndexError} List Int
+let squares n = mut {
+  let out = Local.Array.make n 0
+  for i <- 0..<n do Local.Array.set out i (i * i)
+  Local.Array.to_list out
+}
+
+// an owned record: each stage takes it and gives it back
+stamp : Owned Counter ->{State} Owned Counter
+let stamp counter =
+  counter.count = counter.count + 1
+  counter
+
+hand_off : Unit ->{State} Int
+let hand_off () =
+  let made : Owned Counter = { count = 0 }
+  (stamp (stamp made)).count
+
+// an atomic field: two fibers add to one record, and no addition is lost
+hit_twice : Unit ->{Async, State} Int
+let hit_twice () =
+  let hits : Hits = { total = 0 }
+  let hit = task { ignore (Atomic.fetch_add_field (Record.label : Record.Label "total") 1 hits) }
+  ignore (Effect.all Effect.Unbounded [hit, hit])
+  Atomic.load_field (Record.label : Record.Label "total") hits
+
+// workers fill separate parts; the order never depends on them
+doubled : List Int ->{Async, State} List Int
+let doubled = Parallel.map (Parallel.workers 2 2) (* 2) _
+
+main : Unit ->{Async, Host.Console, State; AppError} Unit
+let main () =
+  Platform.stdout_line ("local counter: " ++ show (count_even [1, 2, 3, 4]))
+  Platform.stdout_line
+    ("local buffer: "
+      ++ show
+        (
+          try squares 4 with
+          | IndexError _ -> []
+        ))
+  Platform.stdout_line ("handed off: " ++ show (hand_off ()))
+  Platform.stdout_line ("atomic: " ++ show (hit_twice ()))
+  Platform.stdout_line ("workers: " ++ show (doubled [1, 2, 3, 4, 5]))
