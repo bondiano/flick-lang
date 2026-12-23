@@ -16,7 +16,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
-use std::slice;
 
 use super::super::Checker;
 use super::super::generalize::{rigid_inst, substitute, substitute_caps};
@@ -26,6 +25,11 @@ use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
 /// The prefix of a capture row the reading of a parameter's bare data
 /// quantifies: no source writes it.
 const FRESH: &str = "captures$";
+
+/// Whether `v` is the hidden row of a parameter's data.
+pub(in crate::check) fn is_hidden_row(v: &Var) -> bool {
+    matches!(v, Var::Named(n) if n.starts_with(FRESH))
+}
 
 /// The variables of kind `Region` of `vars`, with `outer`.
 pub(in crate::check) fn regions_of(
@@ -171,7 +175,10 @@ fn push_past_pure_arrows(t: &Type, c: &Caps) -> Type {
             let r = if starts_with_pure_to_runtime(r) {
                 push_past_pure_arrows(r, c)
             } else {
-                Checker::qualify_hidden((**r).clone(), slice::from_ref(c))
+                // a bare stage admits what only its owner may use, still
+                let mut c = c.clone();
+                c.owner |= !c.is_empty() && !matches!(**r, Type::Captured(..));
+                Checker::qualify_hidden((**r).clone(), &[c])
             };
             Type::Fun(p.clone(), Stage::Pure, Rc::new(r))
         }
@@ -218,7 +225,7 @@ fn push_past_pure_arrows(t: &Type, c: &Caps) -> Type {
                     .collect()
             };
             Type::Forall(Rc::new(Scheme {
-                overlays: s.map_overlays(|t| substitute(t, &renamed)),
+                premises: s.map_premises(|t| substitute(t, &renamed)),
                 body: push_past_pure_arrows(&body, c),
                 vars,
                 outlives,
@@ -250,7 +257,7 @@ impl Checker<'_> {
         let mut vars = s.vars.clone();
         let body = place_qualifiers(&self.fresh_rows(&s.body, &mut vars));
         Scheme {
-            overlays: s.overlays.clone(),
+            premises: s.premises.clone(),
             body: self.elide(
                 &body,
                 &Caps::default(),
@@ -385,7 +392,7 @@ impl Checker<'_> {
                 inner.extend(vars.iter().map(|(n, _)| n.clone()));
                 let body = substitute(&s.body, &renamed);
                 Type::Forall(Rc::new(Scheme {
-                    overlays: s.map_overlays(|t| substitute(t, &renamed)),
+                    premises: s.map_premises(|t| substitute(t, &renamed)),
                     body: self.elide_under(&body, held, regions, &inner),
                     vars,
                     outlives: (s.outlives.iter())

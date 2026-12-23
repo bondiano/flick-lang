@@ -130,6 +130,27 @@ the implications from givens, the forged contract, and two
 `proptest` properties over generated types and their values: each derived
 class holds of every value, and the implications between capabilities hold.
 
+The model's type checker asks the same derivation of its own types
+(`flick-model/src/check/capabilities.rs` and `capabilities/named.rs`), read
+from the declarations flick-core exports:
+
+- A `Send`, `Share` or `DeepImmutable` constraint is a logical premise of a
+  scheme (`Premise::Holds`, `Premise::ErrorsHold` for an error row). Each use
+  of the scheme owes it, and it is decided when the declaration ends, under
+  the givens of the place that owes it.
+- Code that captures a value which is not `Send` under those givens holds the
+  owner element, so `^{}` and a `Send c` row refuse it. This covers
+  `Fiber.spawn` and the parallel functions of std, whose signatures ask it.
+- A field of an `Owned` record must be `Send` but for what its type variables
+  stand for.
+- A type whose representation its module hides has the weakest contract the
+  module derives; a type without a body has what it claims.
+
+`flick-model/src/check/tests/capabilities.rs` compares the answers with
+flick-core's on a matrix of types and givens: the three classes, a capture
+under `^{}`, a capture that must be `Send`, and a field of an `Owned` record.
+The property `checkers_agree` compares them on generated programs.
+
 ## 5. Assumptions and proof gaps
 
 A model proof is not a proof of the Rust compiler. The following remain
@@ -150,9 +171,11 @@ outside the Lean files and are covered by checker tests
 - **Claimed contracts:** a claim's `when` may leave a parameter out, which
   says the type holds none of its values; a model contract names a class for
   every parameter. Over a covering body the checker gives such a parameter
-  no class, so a body that stores it fails. Native representations and types
-  without a body are outside the model, and their claims are trusted.
+  no class, so a body that stores it fails. The claims of native
+  representations and types without a body are trusted: the model's checker
+  reads them, and nothing derives them.
 - **`Owned` fields:** the checker requires `Send` of every field of an
-  `Owned` record (`FLICK-T117`). The Lean files do not state that premise.
+  `Owned` record (`FLICK-T117`), as the model's checker does. The Lean files
+  do not state that premise.
 - **Runtime behavior:** the predicates describe what a value reaches, not
   how a backend shares or moves it.

@@ -7,8 +7,39 @@ use std::rc::Rc;
 use flick_core::types::lang::{self, Lang};
 
 use super::super::Checker;
+use super::super::exclusive::{owned, slot};
 use super::{SCALARS, arg_caps, live_service};
 use crate::types::{Caps, Kind, Row, Scheme, Stage, Type, Var};
+
+/// What of a type's reach is asked for.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Ask {
+    /// What a value of it holds.
+    #[default]
+    Held,
+    /// The same against a value bound (Inst): a named type and a slot show by
+    /// themselves the storage only their owner may use, which the bound does
+    /// not limit.
+    Shown,
+    /// What a position of the type admits.
+    Position,
+    /// The same without what using its value needs live.
+    Stored,
+}
+
+/// How a type is read.
+#[derive(Clone, Copy, Default)]
+struct How {
+    ask: Ask,
+    /// Inside a qualifier, which says what the code there captures.
+    closed: bool,
+}
+
+impl How {
+    fn position(self) -> bool {
+        matches!(self.ask, Ask::Position | Ask::Stored)
+    }
+}
 
 impl Checker<'_> {
     /// `⌈τ⌉` (§2.1): the atoms a value of `t` may reach, an atom `α^{≤C}`
@@ -26,7 +57,19 @@ impl Checker<'_> {
     pub(in crate::check) fn reach_bounded(&self, t: &Type) -> (Caps, Vec<(Var, Caps)>) {
         let mut out = Caps::default();
         let mut bounded = Vec::new();
-        self.reach_into(&self.zonk(t), &mut out, &mut bounded, false);
+        self.reach_into(&self.zonk(t), &mut out, &mut bounded, How::default());
+        (out, bounded)
+    }
+
+    /// [`Self::reach_bounded`] of an instance of a bounded variable.
+    pub(in crate::check) fn reach_instance(&self, t: &Type) -> (Caps, Vec<(Var, Caps)>) {
+        let mut out = Caps::default();
+        let mut bounded = Vec::new();
+        let how = How {
+            ask: Ask::Shown,
+            ..How::default()
+        };
+        self.reach_into(&self.zonk(t), &mut out, &mut bounded, how);
         (out, bounded)
     }
 
@@ -35,48 +78,84 @@ impl Checker<'_> {
     pub(in crate::check) fn reach_position(&self, t: &Type) -> (Caps, Vec<(Var, Caps)>) {
         let mut out = Caps::default();
         let mut bounded = Vec::new();
-        self.reach_into(&self.zonk(t), &mut out, &mut bounded, true);
+        self.reach_into(
+            &self.zonk(t),
+            &mut out,
+            &mut bounded,
+            How {
+                ask: Ask::Position,
+                ..How::default()
+            },
+        );
         (out, bounded)
     }
 
-    fn reach_into(&self, t: &Type, out: &mut Caps, bounded: &mut Vec<(Var, Caps)>, position: bool) {
-        let mut go = |t: &Type, out: &mut Caps| self.reach_into(t, out, bounded, position);
+    /// The capture rows of what a value of `t` stores: those that can grow to
+    /// the owner element, which is no lifetime a use needs live.
+    pub(in crate::check) fn stored_rows(&self, t: &Type) -> Caps {
+        let mut out = Caps::default();
+        let how = How {
+            ask: Ask::Stored,
+            ..How::default()
+        };
+        self.reach_into(&self.zonk(t), &mut out, &mut Vec::new(), how);
+        Caps {
+            vars: out.vars,
+            ..Caps::default()
+        }
+    }
+
+    /// [`Self::reach_into`] of `t`, an application.
+    fn reach_applied(&self, t: &Type, out: &mut Caps, bounded: &mut Vec<(Var, Caps)>, how: How) {
+        let mut go = |t: &Type, out: &mut Caps| self.reach_into(t, out, bounded, how);
+        let mut args = Vec::new();
+        let mut head = t;
+        while let Type::App(h, a) = head {
+            args.push(&**a);
+            head = h;
+        }
+        if let Type::Con(p) = head
+            && [Lang::Schema, Lang::Url, Lang::Form]
+                .into_iter()
+                .any(|l| lang::is(l, &p.module, &p.name))
+        {
+            return;
+        }
+        let params = match head {
+            Type::Con(p) => self.decls.params.get(p),
+            _ => None,
+        };
+        go(head, out);
+        out.owner |= how.ask != Ask::Shown && self.reaches_owner(t, how.closed);
+        // the slots of an exclusive owner move with it
+        if let (Type::Con(p), [payload]) = (head, &args[..])
+            && *p == owned()
+            && let Type::Record(f) = self.resolve(payload)
+        {
+            f.fields.values().for_each(|t| go(slot(t).1, out));
+            return;
+        }
+        // an argument of kind SRow reaches nothing (§2.1)
+        for (i, a) in args.iter().rev().enumerate() {
+            if params.and_then(|k| k.get(i)) != Some(&Kind::Services) {
+                go(a, out);
+            }
+        }
+    }
+
+    fn reach_into(&self, t: &Type, out: &mut Caps, bounded: &mut Vec<(Var, Caps)>, how: How) {
+        let mut go = |t: &Type, out: &mut Caps| self.reach_into(t, out, bounded, how);
         match t {
             Type::Var(v) => {
                 out.atoms.insert(v.clone());
             }
-            Type::App(..) => {
-                let mut args = Vec::new();
-                let mut head = t;
-                while let Type::App(h, a) = head {
-                    args.push(&**a);
-                    head = h;
-                }
-                if let Type::Con(p) = head
-                    && [Lang::Schema, Lang::Url, Lang::Form]
-                        .into_iter()
-                        .any(|l| lang::is(l, &p.module, &p.name))
-                {
-                    return;
-                }
-                let params = match head {
-                    Type::Con(p) => self.decls.params.get(p),
-                    _ => None,
-                };
-                go(head, out);
-                // an argument of kind SRow reaches nothing (§2.1)
-                for (i, a) in args.iter().rev().enumerate() {
-                    if params.and_then(|k| k.get(i)) != Some(&Kind::Services) {
-                        go(a, out);
-                    }
-                }
-            }
+            Type::App(..) => self.reach_applied(t, out, bounded, how),
             // a function or task type with no qualifier says nothing of
             // what its code captures, which may be storage only its owner
             // may use (E1)
             Type::Fun(..) | Type::Eff(..) => {
-                self.reach_code(t, out, bounded, position, false);
-                out.owner = true;
+                self.reach_code(t, out, bounded, how, how.closed);
+                out.owner |= !how.closed;
             }
             // a cell other bindings can alias stays with its owner
             Type::Ref(a) => {
@@ -84,7 +163,13 @@ impl Checker<'_> {
                 go(a, out);
             }
             Type::Record(f) => {
-                f.fields.values().for_each(|t| go(t, out));
+                for value in f.fields.values() {
+                    // a slot other bindings write stays with its owner
+                    let (mode, field) = slot(value);
+                    out.owner |= how.ask != Ask::Shown
+                        && mode.is_some_and(|m| m != "Atomic" || !self.shares_slot(field));
+                    go(field, out);
+                }
                 // The unknown fields may retain storage; a whole-record bound
                 // constrains this atom just as it constrains an abstract field.
                 out.atoms.extend(f.tail.iter().cloned());
@@ -92,14 +177,14 @@ impl Checker<'_> {
             // a call reaches what its captured environment and arguments do
             Type::Tuple(ts) => ts.iter().for_each(|t| go(t, out)),
             Type::Stuck(f, ts) => f.env().iter().chain(ts.iter()).for_each(|t| go(t, out)),
-            Type::Forall(s) => self.reach_forall(s, out, bounded, position),
+            Type::Forall(s) => self.reach_forall(s, out, bounded, how),
             Type::Captured(t, c) => {
                 if self.hidden(t, &mut Vec::new()) {
                     // the qualifier says what code holds, not its bare type
-                    self.reach_qualified(&self.follow(t), out, bounded, position);
-                    *out = out.union(c);
+                    self.reach_qualified(&self.follow(t), out, bounded, how);
+                    *out = out.union(&self.qualifier_of(t, c));
                 } else {
-                    self.reach_into(&Type::Bounded(t.clone(), c.clone()), out, bounded, position);
+                    self.reach_into(&Type::Bounded(t.clone(), c.clone()), out, bounded, how);
                 }
             }
             Type::Bounded(t, c) => {
@@ -110,23 +195,25 @@ impl Checker<'_> {
                 // callback's own region is a lease, held whatever the type
                 // unless it holds nothing, as no release changes such a copy
                 let direct = matches!(self.follow(t), Type::Var(_));
-                let lease = !position && self.names_lease(c) && !self.holds_nothing(t);
+                let lease = !how.position() && self.names_lease(c) && !self.holds_nothing(t);
                 if self.names_region(c) && (direct || lease) {
-                    *out = out.union(&self.zonk_caps(c));
+                    *out = out.union(&self.zonk_caps(&self.qualifier_of(t, c)));
                 }
                 match self.resolve(t) {
                     Type::Var(v @ Var::Named(_)) if !self.is_region(&v) => {
                         bounded.push((v, c.clone()));
                     }
-                    _ if self.holds_nothing(t) => {}
+                    _ if self.holds_nothing(t) => {
+                        out.owner |= how.ask != Ask::Shown && !self.reach_holds(t, true);
+                    }
                     _ => {
                         let mut inner = Caps::default();
                         // the qualifier says what code holds, not its bare type
-                        self.reach_qualified(t, &mut inner, bounded, position);
-                        if position {
+                        self.reach_qualified(t, &mut inner, bounded, how);
+                        if how.position() {
                             // The position admits what its complete type shows
                             // (a of List a), as well as its written bound.
-                            *out = out.union(&inner).union(c);
+                            *out = out.union(&inner).union(&self.qualifier_of(t, c));
                             return;
                         }
                         // Refining a complete field type never creates hidden
@@ -138,6 +225,7 @@ impl Checker<'_> {
                             }
                         }
                         inner.atoms.retain(|v| self.is_region(v));
+                        inner.owner |= self.qualifier_of(t, c).owner;
                         *out = out.union(&inner);
                     }
                 }
@@ -155,8 +243,8 @@ impl Checker<'_> {
             Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => go(b, out),
             // a row is no capture; `Layer`, implementations, tags, modules and
             // dictionaries hold nothing (§2.1)
-            Type::Con(_)
-            | Type::EffOf(..)
+            Type::Con(_) => out.owner |= how.ask != Ask::Shown && self.reaches_owner(t, how.closed),
+            Type::EffOf(..)
             | Type::Layer(..)
             | Type::Impl(..)
             | Type::Tag(_)
@@ -167,15 +255,22 @@ impl Checker<'_> {
         }
     }
 
+    /// What the qualifier `c` of a value of `t` holds: storage only its owner
+    /// may use only where `t` can hold such storage.
+    fn qualifier_of(&self, t: &Type, c: &Caps) -> Caps {
+        Caps {
+            owner: c.owner && !self.reach_holds(t, false),
+            ..c.clone()
+        }
+    }
+
     /// What `t` under a qualifier reaches beside it: a function or a task
     /// its parts, the qualifier standing for what its code holds.
-    fn reach_qualified(
-        &self,
-        t: &Type,
-        out: &mut Caps,
-        bounded: &mut Vec<(Var, Caps)>,
-        position: bool,
-    ) {
+    fn reach_qualified(&self, t: &Type, out: &mut Caps, bounded: &mut Vec<(Var, Caps)>, how: How) {
+        let how = How {
+            closed: true,
+            ..how
+        };
         match self.follow(t) {
             Type::Forall(s) => {
                 let body = Type::Bounded(Rc::new(s.body.clone()), Caps::default());
@@ -183,40 +278,49 @@ impl Checker<'_> {
                     body,
                     ..(*s).clone()
                 };
-                self.reach_forall(&s, out, bounded, position);
+                self.reach_forall(&s, out, bounded, how);
             }
-            t => self.reach_code(&t, out, bounded, position, true),
+            t => self.reach_code(&t, out, bounded, how, true),
         }
     }
 
     /// What a function or a task reaches by its parameter, result and
     /// stage, its qualifier aside. Under a qualifier (`qualified`), a
     /// function's parameter and result types are not held in its closure
-    /// environment, so they do not contribute the owner element.
+    /// environment, nor is what a later stage needs live: neither contributes
+    /// the owner element.
     fn reach_code(
         &self,
         t: &Type,
         out: &mut Caps,
         bounded: &mut Vec<(Var, Caps)>,
-        position: bool,
+        how: How,
         qualified: bool,
     ) {
-        let mut go = |t: &Type, out: &mut Caps| self.reach_into(t, out, bounded, position);
+        let mut go = |t: &Type, out: &mut Caps| self.reach_into(t, out, bounded, how);
         match t {
             Type::Fun(a, s, b) => {
                 let saved_owner = out.owner;
                 go(a, out);
                 go(b, out);
+                if let Stage::Runtime(r, _) = s
+                    && how.ask != Ask::Stored
+                {
+                    *out = out.union(&row_live(r));
+                }
                 if qualified {
                     out.owner = saved_owner;
                 }
-                if let Stage::Runtime(r, _) = s {
-                    *out = out.union(&row_live(r));
-                }
             }
             Type::Eff(r, _, a) => {
+                let saved_owner = out.owner;
                 go(a, out);
-                *out = out.union(&row_live(r));
+                if how.ask != Ask::Stored {
+                    *out = out.union(&row_live(r));
+                }
+                if qualified {
+                    out.owner = saved_owner;
+                }
             }
             t => go(t, out),
         }
@@ -228,11 +332,11 @@ impl Checker<'_> {
         scheme: &Scheme,
         out: &mut Caps,
         bounded: &mut Vec<(Var, Caps)>,
-        position: bool,
+        how: How,
     ) {
         let mut inner = Caps::default();
         let mut under = Vec::new();
-        self.reach_into(&scheme.body, &mut inner, &mut under, position);
+        self.reach_into(&scheme.body, &mut inner, &mut under, how);
         let bound = |v: &Var| matches!(v, Var::Named(n) if scheme.vars.iter().any(|(b, _)| b == n));
         for (a, c) in under {
             if bound(&a) {

@@ -116,10 +116,8 @@ pub(in crate::elab) fn collect_free_vars(t: &Type, bound: &HashSet<Name>, out: &
                 collect_caps_vars(c, &inner, out);
                 collect_free_vars(ty, &inner, out);
             }
-            for ov in &s.overlays {
-                for ty in ov {
-                    collect_free_vars(ty, &inner, out);
-                }
+            for ty in s.premise_types() {
+                collect_free_vars(ty, &inner, out);
             }
         }
         Type::Var(Var::Meta(_)) | Type::Con(_) | Type::Module(_) | Type::OpenedModule(..) => {}
@@ -282,19 +280,15 @@ fn normalize_forall_scheme(
             (next_c, next_ty)
         })
         .collect();
-    let mut overlays = Vec::with_capacity(s.overlays.len());
-    for [a, b, out] in &s.overlays {
-        overlays.push([
-            normalize_type_foralls(decls, &subst_type(decls, a, &sigma), free, prefix, next_q),
-            normalize_type_foralls(decls, &subst_type(decls, b, &sigma), free, prefix, next_q),
-            normalize_type_foralls(decls, &subst_type(decls, out, &sigma), free, prefix, next_q),
-        ]);
-    }
+    let mut normal = |ty: &Type| {
+        normalize_type_foralls(decls, &subst_type(decls, ty, &sigma), free, prefix, next_q)
+    };
+    let premises = s.premises.iter().map(|p| p.map(&mut normal)).collect();
     Type::Forall(Rc::new(Scheme {
         vars: next_vars,
         body: norm_body,
         outlives,
-        overlays,
+        premises,
     }))
 }
 

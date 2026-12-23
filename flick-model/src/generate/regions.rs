@@ -15,9 +15,10 @@ use super::sealed::is_sealed;
 use super::term::{Cx, extend};
 use super::{Gen, MODULE, mono, nothing, some, unit};
 use crate::check::scope_service;
+use crate::ownership::capabilities::{Class, Given};
 use crate::syntax::{Arm, Con, Const, Name, Pat, Path, Term};
 use crate::types::unified::SealedEffect;
-use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
+use crate::types::{Caps, Fields, Kind, Premise, Row, Scheme, Stage, Type, Var};
 
 pub(super) fn con(name: &str, arity: usize) -> Rc<Con> {
     Rc::new(Con {
@@ -460,7 +461,10 @@ pub(super) fn spawn_in(services: &Row) -> Scheme {
         body = body.with_provided(&user_services, &region(&t));
     }
     Scheme {
-        overlays: Vec::new(),
+        premises: vec![Premise::Holds(
+            Given::Class(Class::Send),
+            Type::Caps(Caps::var(Var::Named(c.clone()))),
+        )],
         vars: vec![(t.clone(), Kind::Region), (c.clone(), Kind::Captures)],
         body,
         outlives: vec![(Caps::var(Var::Named(c)), region(&t))],

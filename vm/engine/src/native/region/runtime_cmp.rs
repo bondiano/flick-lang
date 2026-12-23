@@ -54,7 +54,11 @@ pub(crate) fn values_equal(ctx: &ArenaCtx<'_>, left: u64, right: u64) -> Option<
             continue;
         }
         if ta == TAG_EXTERNAL_CELL || tb == TAG_EXTERNAL_CELL {
-            return None; // Ref equality requires Ref.same
+            // a cell is equal only to itself: one cell has one handle in a region
+            if a != b {
+                return Some(false);
+            }
+            continue;
         }
         if (ta == TAG_NOMINAL || ta == TAG_PTR) && (tb == TAG_NOMINAL || tb == TAG_PTR) {
             if let (Some((t1, o1, f1)), Some((t2, o2, f2))) =

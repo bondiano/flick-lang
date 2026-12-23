@@ -84,7 +84,11 @@ impl Checker<'_> {
                     row(self.qualifiers(&a), false),
                     row(self.qualifiers(&b), true),
                 );
-                let mut shown = self.reach(&b);
+                // the storage `b` holds by itself is the hidden row's to name
+                let (mut shown, bounds) = self.reach_instance(&b);
+                for (_, c) in bounds {
+                    shown = shown.union(&c);
+                }
                 shown.atoms.retain(|v| !self.is_region(v));
                 shown.vars.clear();
                 self.hold(&[held], &[within], &shown, "≤-Cap");
@@ -259,24 +263,22 @@ impl Checker<'_> {
                 .facts
                 .push((substitute_caps(c, &map_t), super::substitute(r, &map_t)));
         }
-        let overlay_mark = self.overlay_givens.len();
-        self.overlay_givens
-            .extend(t.map_overlays(|x| super::substitute(x, &map_t)));
+        let givens = self.givens();
+        self.premise_givens
+            .extend(t.map_premises(|x| super::substitute(x, &map_t)));
         let map_s = inst_names(&s.vars, &names);
-        for relation in s.map_overlays(|x| super::substitute(x, &map_s)) {
-            self.need_overlay(relation);
+        for relation in s.map_premises(|x| super::substitute(x, &map_s)) {
+            self.need_premise(relation);
         }
         for (c, r) in &s.outlives {
             self.need_outlives(substitute_caps(c, &map_s), super::substitute(r, &map_s));
         }
         let x = self.rewrap_qualifiers(actual, substitute_all(&s.body, &s.vars, &names));
         let y = self.rewrap_qualifiers(expected, substitute_all(&t.body, &t.vars, &names));
-        let givens = self.givens();
         self.give_provided(&y);
         let result = self.subsume(&x, &y);
         self.forget_givens(givens);
         self.regions.facts.truncate(facts);
-        self.overlay_givens.truncate(overlay_mark);
         result
     }
 

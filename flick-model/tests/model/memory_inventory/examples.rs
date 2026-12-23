@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use flick_core::diagnostics::Severity;
 use flick_core::project::{self, Compiled};
 use flick_core::source::SourceMap;
-use flick_model::run;
+use flick_model::run::{self, Files};
 use flick_model::syntax::Path as ModelPath;
 use flick_test_support::files as fixture_files;
 use flick_vm::engine;
@@ -20,7 +20,6 @@ use flick_vm::reference::{
     execute_tests_program_with_bridge,
 };
 
-use super::helpers::FsHost;
 use super::{CorpusSummary, verify_tier1_main_diff};
 use crate::memory_tier1_diff::is_tier1_subset;
 
@@ -46,7 +45,7 @@ fn compile_example_roots(project_dir: &Path, roots: Vec<PathBuf>) -> Result<Vec<
         workspace: None,
     };
     let (diagnostics, compilation) =
-        project::compile(&FsHost, &mut sources, Some(&proj), &canonical);
+        project::compile(&Files, &mut sources, Some(&proj), &canonical);
     let errors: Vec<String> = diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error)

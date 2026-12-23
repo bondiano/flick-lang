@@ -274,7 +274,7 @@ impl Checker<'_> {
             Type::Forall(s) => {
                 let mut inner = BTreeSet::new();
                 self.free_regions_into(&s.body, &mut inner);
-                for t in s.overlays.iter().flatten() {
+                for t in s.premise_types() {
                     self.free_regions_into(t, &mut inner);
                 }
                 for (c, r) in &s.outlives {
@@ -464,7 +464,7 @@ pub(in crate::check) fn names_into(t: &Type, out: &mut BTreeSet<Name>) {
         }
         Type::Forall(s) => {
             names_into(&s.body, out);
-            for t in s.overlays.iter().flatten() {
+            for t in s.premise_types() {
                 names_into(t, out);
             }
         }

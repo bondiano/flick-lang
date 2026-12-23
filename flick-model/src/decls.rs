@@ -5,6 +5,8 @@
 
 #[path = "decls/kinds.rs"]
 mod kinds;
+#[path = "decls/storage.rs"]
+pub mod storage;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -133,6 +135,8 @@ pub struct Decls {
     /// an opaque ADT whose fields hide captures, a foreign type marked `@stores`,
     /// or a native type marked `@stores`.
     pub hidden: HashSet<Path>,
+    /// What the declaration of a type says of its values' storage.
+    pub storage: HashMap<Path, storage::Storage>,
     /// The sign of each parameter of a declared type, once every module
     /// is added; a type without one is invariant in each.
     pub signs: HashMap<Path, Vec<Sign>>,
@@ -206,6 +210,7 @@ impl Decls {
                         if def.stores {
                             self.hidden.insert(path.clone());
                         }
+                        self.add_storage(&path, def);
                         self.add_type_export(path, &def.form);
                     }
                 }
@@ -326,7 +331,7 @@ impl Decls {
                 body = Type::fun(tr.constraint(c), Stage::Pure, body);
             }
             let s = Scheme {
-                overlays: Vec::new(),
+                premises: Vec::new(),
                 vars: binders(&i.vars),
                 body,
                 outlives: Vec::new(),
@@ -467,7 +472,7 @@ impl Decls {
         Some((
             params,
             Scheme {
-                overlays: Vec::new(),
+                premises: Vec::new(),
                 vars: own,
                 body: (**rest).clone(),
                 outlives: Vec::new(),

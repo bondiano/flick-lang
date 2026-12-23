@@ -131,7 +131,7 @@ fn local_fix_scheme() -> Scheme {
     );
     let f = Type::Captured(Rc::new(Type::fun(step.clone(), Stage::Pure, step)), c);
     Scheme {
-        overlays: Vec::new(),
+        premises: Vec::new(),
         vars: vec![
             ("s".into(), Kind::Region),
             ("c".into(), Kind::Captures),

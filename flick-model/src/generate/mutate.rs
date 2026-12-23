@@ -159,7 +159,7 @@ fn narrow(s: &Scheme, k: usize) -> Scheme {
     }
     let mut k = k % total;
     Scheme {
-        overlays: s.overlays.clone(),
+        premises: s.premises.clone(),
         vars: s.vars.clone(),
         body: narrow_type(&s.body, &mut k),
         outlives: s.outlives.clone(),

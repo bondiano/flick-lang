@@ -19,6 +19,7 @@ pub mod erased;
 pub(crate) mod index;
 use erased::ErasedWitnesses;
 use index::GAP;
+mod premises;
 mod record_queries;
 #[cfg(test)]
 mod tests;
@@ -97,6 +98,8 @@ pub(crate) struct Types<'a> {
     lets: Option<&'a HashMap<Path, usize>>,
     erased: Option<&'a ErasedWitnesses>,
     lacks: Vec<record_queries::Absence>,
+    /// The variables declared `affine` or `linear`.
+    restricted: BTreeSet<String>,
 }
 
 impl<'a> Types<'a> {
@@ -107,6 +110,7 @@ impl<'a> Types<'a> {
             lets: None,
             erased: None,
             lacks: Vec::new(),
+            restricted: BTreeSet::new(),
         }
     }
 
@@ -128,6 +132,7 @@ impl<'a> Types<'a> {
             vars: self.vars.clone(),
             lets: self.lets,
             erased: self.erased,
+            restricted: premises::restricted(&self.restricted, vars),
             lacks: self
                 .lacks
                 .iter()
@@ -172,37 +177,15 @@ impl<'a> Types<'a> {
                         out = out.with_provided(&inner.row(r), &inner.ty(s));
                     }
                 }
-                let outlives = constraints
-                    .iter()
-                    .filter(|c| !passes(c))
-                    .filter_map(|c| match c.spine() {
-                        (head, args) if head.is_lang(Lang::Outlives) => match &args[..] {
-                            [c, s] => Some((caps(c), inner.ty(s))),
-                            _ => None,
-                        },
-                        _ => None,
-                    })
-                    .collect();
                 Scheme {
-                    overlays: constraints
-                        .iter()
-                        .filter_map(|c| {
-                            let (head, args) = c.spine();
-                            match args.as_slice() {
-                                [a, b, out] if head.is_lang(Lang::Overlay) => {
-                                    Some([inner.ty(a), inner.ty(b), inner.ty(out)])
-                                }
-                                _ => None,
-                            }
-                        })
-                        .collect(),
+                    premises: inner.premises(constraints),
                     vars: binders(vars),
                     body: out,
-                    outlives,
+                    outlives: inner.outlives(constraints),
                 }
             }
             other => Scheme {
-                overlays: Vec::new(),
+                premises: Vec::new(),
                 vars: Vec::new(),
                 body: self.ty(other),
                 outlives: Vec::new(),
@@ -232,34 +215,11 @@ impl<'a> Types<'a> {
                     out = out.with_provided(&inner.row(r), &inner.ty(s));
                 }
             }
-            let outlives = constraints
-                .iter()
-                .filter(|p| !passes(p))
-                .filter_map(|p| match p.spine() {
-                    (head, args) if head.is_lang(Lang::Outlives) => match &args[..] {
-                        [cap, s] => Some((caps(cap), inner.ty(s))),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .collect();
-            let overlays = constraints
-                .iter()
-                .filter_map(|p| {
-                    let (head, args) = p.spine();
-                    match args.as_slice() {
-                        [a, b, res] if head.is_lang(Lang::Overlay) => {
-                            Some([inner.ty(a), inner.ty(b), inner.ty(res)])
-                        }
-                        _ => None,
-                    }
-                })
-                .collect();
             return Type::Forall(Rc::new(Scheme {
-                overlays,
+                premises: inner.premises(constraints),
                 vars: binders(vars),
                 body: out,
-                outlives,
+                outlives: inner.outlives(constraints),
             }));
         }
         let (head, args) = c.spine();

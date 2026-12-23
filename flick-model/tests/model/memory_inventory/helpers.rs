@@ -3,32 +3,15 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::{fs, io, slice};
+use std::{fs, slice};
 
 use flick_core::build::{self, Backend, Extras, Settings};
 use flick_core::codegen::EffectBridge;
 use flick_core::diagnostics::Severity;
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::project;
 use flick_core::source::{FileId, SourceMap};
+use flick_model::run::Files;
 use flick_vm::reference::{Heap, ProgramOutcome, Reason};
-
-pub(super) struct FsHost;
-
-impl project::Host for FsHost {
-    fn read(&self, p: &Path) -> io::Result<Vec<u8>> {
-        fs::read(p)
-    }
-
-    fn display(&self, p: &Path) -> String {
-        p.display().to_string()
-    }
-
-    // the projects' configurations here are made up, without their packages
-    fn packages(&self) -> Option<&'static [&'static str]> {
-        Some(IMPLICIT_PACKAGES)
-    }
-}
 
 pub(super) fn load_doc_expectations(root: &Path) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
@@ -92,7 +75,7 @@ pub(super) fn compile_self_spawn_entry(
     let canonical = project::normalize(&fs::canonicalize(path).ok()?);
     let mut sources = SourceMap::default();
     let (diags, compilation) =
-        project::compile(&FsHost, &mut sources, None, slice::from_ref(&canonical));
+        project::compile(&Files, &mut sources, None, slice::from_ref(&canonical));
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return None;
     }
