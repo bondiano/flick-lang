@@ -8,6 +8,7 @@
 use std::mem;
 
 use super::Checker;
+use super::stub::StubHint;
 use super::sugar_lints::unparen;
 use super::ty::{Effects, Type};
 use super::typing::Range;
@@ -155,7 +156,13 @@ struct Chain<'a, 'n> {
 
 impl Checker<'_> {
     /// `x |> f` applies `f` to `x`, of type `arg`: `x` is evaluated first.
-    pub(super) fn pipe_from(&mut self, arg: Type, lhs: &Node, rhs: &Node) -> Type {
+    pub(super) fn pipe_from(
+        &mut self,
+        arg: Type,
+        lhs: &Node,
+        rhs: &Node,
+        expected: Option<&Type>,
+    ) -> Type {
         let provided = self.cx.regions.provided.len();
         let provided_late = self.cx.regions.provided_late.len();
         // `user |> .email`: the function takes the type of its parameter from `x`
@@ -166,10 +173,14 @@ impl Checker<'_> {
         // `users |> List.map .town`: the accessors the application leaves
         // wait until it is applied to `x`
         let application = unparen(rhs);
-        if application.kind == K::AppExpr {
+        let since = self.diagnostics.len();
+        let hint = StubHint::piped(lhs, &arg, expected);
+        let function = if application.kind == K::AppExpr {
             self.piped_late = Some(Vec::new());
-        }
-        let function = self.infer(rhs);
+            self.infer_with_hint(rhs, &hint)
+        } else {
+            self.infer(rhs)
+        };
         self.remove_pipe_echo(lhs, rhs);
         let layer_run_ro = self.layer_run_outputs(rhs, &function);
         let late = self.piped_late.take().unwrap_or_default();
@@ -193,9 +204,7 @@ impl Checker<'_> {
                     self.explain_pipe(since, lhs, rhs, &param);
                 }
                 if let Some(e) = effects {
-                    let (start, _) = lhs.range();
-                    let (_, end) = rhs.range();
-                    let call_span = Span::new(self.file, start, end);
+                    let call_span = Span::new(self.file, call.0, call.1);
                     let e = self.live_call(&function, &e);
                     if let Some(ro) = e.provides.clone() {
                         self.settle_provided_since(provided, provided_late);
@@ -223,7 +232,12 @@ impl Checker<'_> {
                 }
                 result
             }
-            Type::Error => Type::Error,
+            Type::Error => {
+                if application.kind == K::NameExpr {
+                    self.stub_fix(since, application, &[], &[], &hint);
+                }
+                Type::Error
+            }
             meta @ Type::Meta(_) => {
                 let result = self.fresh();
                 let arrow = Type::pure_fun(arg, result.clone());
@@ -253,13 +267,13 @@ impl Checker<'_> {
 
     /// `f a <| x` is the application `f a x`. Without its `x`, which the
     /// parser reported, it is its function alone.
-    pub(super) fn right_apply(&mut self, lhs: &Node, rhs: &Node) -> Type {
+    pub(super) fn right_apply(&mut self, lhs: &Node, rhs: &Node, expected: Option<&Type>) -> Type {
         if rhs.kind == K::Error {
             self.infer(lhs);
             return Type::Error;
         }
         let parts = right_application(lhs, rhs);
-        self.apply(parts[0], &parts[1..])
+        self.apply(parts[0], &parts[1..], &StubHint::direct(expected))
     }
 
     /// `f >> g` or `f << g`, checked against `expected` when it is known.

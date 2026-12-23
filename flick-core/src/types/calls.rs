@@ -9,6 +9,7 @@ use std::mem;
 
 use super::call_args::applied_where_written;
 use super::ownership::ActiveBorrow;
+use super::stub::StubHint;
 use super::ty::{Effects, Type};
 use super::typing::{Ref, range};
 use super::{Checker, Domain, Local, Operator};
@@ -249,10 +250,10 @@ impl Checker<'_> {
 
     /// `f a b` is `(f a) b`: each argument is one stage, and a runtime arrow
     /// at a stage makes the application a runtime call.
-    pub fn apply(&mut self, head: &Node, args: &[&Node]) -> Type {
+    pub(super) fn apply(&mut self, head: &Node, args: &[&Node], hint: &StubHint<'_>) -> Type {
         let mut defaults = Vec::new();
         let provided = self.cx.regions.provided.len();
-        let ty = self.apply_args(head, args, &mut defaults);
+        let ty = self.apply_args(head, args, hint, &mut defaults);
         if !defaults.is_empty() {
             self.grow();
         }
@@ -265,13 +266,14 @@ impl Checker<'_> {
         &mut self,
         head: &Node,
         args: &[&Node],
+        hint: &StubHint<'_>,
         defaults: &mut Vec<(Type, usize)>,
     ) -> Type {
         // a pipeline around this application checks the accessors it leaves
         // once it has applied it: `users |> List.map .address.town`
         let piped = self.piped_late.take();
         let mut late = Vec::new();
-        let ty = self.apply_each(head, args, defaults, &mut late);
+        let ty = self.apply_each(head, args, hint, defaults, &mut late);
         match piped {
             Some(_) => self.piped_late = Some(late),
             None => self.check_late(head, args, late),
@@ -283,6 +285,7 @@ impl Checker<'_> {
         &mut self,
         head: &Node,
         args: &[&Node],
+        hint: &StubHint<'_>,
         defaults: &mut Vec<(Type, usize)>,
         late: &mut Vec<(usize, Type)>,
     ) -> Type {
@@ -343,7 +346,7 @@ impl Checker<'_> {
                 },
             }
         }
-        self.close_apply(head, args, &mut ty, &mut state);
+        self.close_apply(head, args, hint, &mut ty, &mut state);
         ty
     }
 
@@ -386,20 +389,14 @@ impl Checker<'_> {
 
     #[cfg_attr(target_arch = "wasm32", inline)]
     #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
-    #[allow(clippy::too_many_arguments)]
     fn finish_apply(
         &mut self,
-        since: usize,
         head: &Node,
         args: &[&Node],
-        unknown: &[Type],
         params: &[Type],
         watched: Option<(String, String)>,
         given: Vec<super::facts::Given>,
     ) {
-        if unknown.len() == args.len() && head.kind == K::NameExpr {
-            self.stub_fix(since, head, args, unknown);
-        }
         if let Some((module, name)) = watched {
             let span = Span::new(self.file, head.range().0, head.range().1);
             self.watched_call(&module, &name, span, given);

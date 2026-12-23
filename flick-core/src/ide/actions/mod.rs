@@ -8,6 +8,7 @@ mod branches;
 mod callback;
 mod catch_try;
 mod checked;
+mod collapse_match;
 mod defer;
 mod define_type;
 mod extract;
@@ -25,6 +26,7 @@ mod section;
 mod signature;
 mod to_ref;
 mod unreachable;
+mod unwrap;
 
 use super::Ide;
 use crate::diagnostics::{Diagnostic, Edit};
@@ -78,6 +80,7 @@ impl Ide<'_> {
         out.extend(self.match_on(file, start));
         out.extend(self.expand_wildcard(file, start));
         out.extend(self.merge_arms(file, start));
+        out.extend(self.collapse_match(file, start));
         out.extend(self.split_arm(file, start));
         out.extend(self.remove_unreachable_arm(file, start));
         out.extend(self.function_clauses(file, start, end, check));
@@ -94,6 +97,7 @@ impl Ide<'_> {
         out.extend(self.to_ref(file, start));
         out.extend(self.defer_actions(file, start));
         out.extend(self.result_block(file, start));
+        out.extend(self.unwrap_actions(file, start));
         out.extend(self.catch_to_try(file, start));
         out.extend(self.try_to_catch(file, start));
         out.extend(self.to_accessor(file, start));

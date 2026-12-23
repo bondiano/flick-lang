@@ -9,6 +9,7 @@ use super::Checker;
 use super::convert::is_type;
 use super::local_storage::RegionName;
 use super::regions::Held;
+use super::stub::StubHint;
 use super::ty::Type;
 use super::typing::Ref;
 use crate::diagnostics::codes;
@@ -247,7 +248,7 @@ impl<'c> Checker<'c> {
     fn check_inferred(&mut self, node: &Node, expected: &Type) -> Type {
         let fresh = self.store.next_meta_id();
         let since = self.diagnostics.len();
-        let actual = self.infer(node);
+        let actual = self.infer_with_hint(node, &StubHint::direct(Some(expected)));
         if !self.expect_storage_value(&actual, expected, self.span(node))
             && matches!(node.kind, K::AppExpr | K::BinExpr)
         {
@@ -491,13 +492,19 @@ impl<'c> Checker<'c> {
     }
 
     pub fn infer(&mut self, node: &Node) -> Type {
+        self.infer_with_hint(node, &StubHint::direct(None))
+    }
+
+    /// The expected result is for a missing function's definition only. The
+    /// application still synthesizes its own type before the comparison.
+    pub(super) fn infer_with_hint(&mut self, node: &Node, hint: &StubHint<'_>) -> Type {
         let outer = self.cx.index.at.replace(self.span(node));
-        let ty = self.infer_here(node);
+        let ty = self.infer_here(node, hint);
         self.cx.index.at = outer;
         ty
     }
 
-    fn infer_here(&mut self, node: &Node) -> Type {
+    fn infer_here(&mut self, node: &Node, hint: &StubHint<'_>) -> Type {
         // `use p <- e` and the rest of its block are `e (fun p -> rest)`
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.infer(app));
@@ -505,15 +512,15 @@ impl<'c> Checker<'c> {
         // Each right-nested application checks its argument before returning.
         // Keep the other expression kinds' temporaries off that stack.
         let ty = if node.kind == K::BinExpr {
-            self.binary(node)
+            self.binary(node, hint.result)
         } else {
-            self.synthesize(node)
+            self.synthesize(node, hint)
         };
         self.note_head(node, &ty);
         self.storage_value(node, ty)
     }
 
-    fn synthesize(&mut self, node: &Node) -> Type {
+    fn synthesize(&mut self, node: &Node, hint: &StubHint<'_>) -> Type {
         let children: Vec<&Node> = node.nodes().collect();
         match node.kind {
             K::Literal => match node.child_tokens().next() {
@@ -529,7 +536,7 @@ impl<'c> Checker<'c> {
             K::PackExpr => self.pack_module(node),
             K::UnpackExpr => self.unpack_module(node),
             K::ParenExpr => {
-                let ty = self.infer(children[0]);
+                let ty = self.infer_with_hint(children[0], hint);
                 self.propagate_pure_impl_paren(children[0].range(), node.range());
                 ty
             }
@@ -575,7 +582,7 @@ impl<'c> Checker<'c> {
             K::AppExpr if super::holes::has_hole(node) => self.apply_hole(node, None),
             K::AppExpr => {
                 let arguments = super::children::arguments(&children[1..]);
-                self.apply(children[0], &arguments)
+                self.apply(children[0], &arguments, hint)
             }
             K::HoleExpr | K::PlaceholderExpr => self.hole_expr(node),
             K::PrefixExpr => self.prefix(node, &children),
