@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
 import { createRoomServer } from "../../tools/repl-rooms/server.mjs";
+import { countWatchRuns, saveSource, watchRuns } from "./helpers.ts";
 
 const test = base.extend<{ classroomURL: string }>({
   classroomURL: async ({}, use) => {
@@ -22,28 +23,6 @@ const test = base.extend<{ classroomURL: string }>({
 
 function withoutWebRTC(context: BrowserContext) {
   return context.addInitScript(() => Object.defineProperty(window, "RTCPeerConnection", { value: undefined }));
-}
-
-// Counts the watch calculations a tab asks its VM worker for.
-function countWatchRuns(context: BrowserContext) {
-  return context.addInitScript(() => {
-    const scope = window as unknown as { watchRuns: number };
-    scope.watchRuns = 0;
-    const post = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: unknown[]) {
-      if ((message as { action?: unknown } | null)?.action === "run_watches") scope.watchRuns++;
-      return Reflect.apply(post, this, [message, ...rest]);
-    } as typeof post;
-  });
-}
-
-const watchRuns = (page: Page) => page.evaluate(() => (window as unknown as { watchRuns: number }).watchRuns);
-
-async function saveSource(page: Page, body: string) {
-  await page.locator("#fr-source-cm .cm-content").click();
-  await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.insertText(`module Scratch exposing (..)\n\n${body}\n`);
-  await page.locator("#fr-source-save-btn").click();
 }
 
 function cell(page: Page, source: string) {
