@@ -1,0 +1,39 @@
+// A read of a key the path proves the map has: by the very names, by their
+// aliases, by a literal key, and of the map before an update.
+module App.MapProven exposing (..)
+
+import EqHash
+import HashMap exposing (HashMap)
+
+value_or : Hash k => k -> HashMap EqHash.Canonical k v -> v -> v
+let value_or key entries fallback =
+  if HashMap.has key entries then HashMap.get_proven key entries else fallback
+
+zero_or_absent : String -> HashMap EqHash.Canonical String Int -> Bool
+let zero_or_absent key entries =
+  not (HashMap.has key entries) || HashMap.get_proven key entries == 0
+
+aliased : String -> HashMap EqHash.Canonical String Int -> Int
+let aliased key entries =
+  let same = entries
+  let k = key
+  if HashMap.has k same then HashMap.get_proven key entries else 0
+
+literal : HashMap EqHash.Canonical String Int -> Int
+let literal entries = if HashMap.has "a" entries then HashMap.get_proven "a" entries else 0
+
+// the update makes another map; this one is as it was
+before_removal : String -> HashMap EqHash.Canonical String Int -> (Int, Int)
+let before_removal key entries =
+  if HashMap.has key entries then
+    let rest = HashMap.remove key entries
+    (HashMap.get_proven key entries, HashMap.size rest)
+  else
+    (0, 0)
+
+both : String -> String -> HashMap EqHash.Canonical String Int -> Int
+let both a b entries =
+  if HashMap.has a entries && HashMap.has b entries then
+    HashMap.get_proven a entries + HashMap.get_proven b entries
+  else
+    0

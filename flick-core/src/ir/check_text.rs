@@ -1,5 +1,8 @@
 //! Single-module typecheck and lowering harness for compiler unit tests.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::ptr;
+
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::Interface;
 use crate::ir;
@@ -65,7 +68,11 @@ pub(crate) fn check_text_at(
         generated: expansion.as_ref().map_or(resolve::NO_GENERATED, |e| e.len),
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let ui_ifaces = test_ui::interfaces();
+    let ui_ifaces: &[Interface] = if ptr::eq(builtins, types::builtins()) {
+        test_ui::interfaces()
+    } else {
+        &[]
+    };
     #[cfg(target_arch = "wasm32")]
     let ui_ifaces: &[Interface] = &[];
     let builtin = |name: &str| {
