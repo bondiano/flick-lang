@@ -70,9 +70,23 @@
         system:
         let
           pkgs = pkgsFor system;
-          flick = pkgs.callPackage ./nix/package.nix {
+          package = pkgs.callPackage ./nix/package.nix {
             rustPlatform = rustPlatformFor pkgs;
           };
+          # A normal build still runs the entire package check. CI can
+          # schedule the same release build and sandbox tests independently.
+          flick = package.overrideAttrs (previous: {
+            passthru = (previous.passthru or { }) // {
+              ci = {
+                binaries = package.overrideAttrs { doCheck = false; };
+                tests = package.overrideAttrs {
+                  dontBuild = true;
+                  doCheck = true;
+                  installPhase = ''mkdir -p "$out"'';
+                };
+              };
+            };
+          });
         in
         {
           inherit flick;
