@@ -128,29 +128,37 @@ unit-core-fast part="":
         cargo test -p flick-core --features "$features" --no-fail-fast "${tests[@]}"
     fi
 
+vm_test_build := "--cargo-profile e2e -p flick-vm --features flick-core/default"
+
+# Compile the same targets as the local run once for all CI partitions.
+unit-vm-archive archive:
+    cargo nextest archive {{vm_test_build}} --archive-file "{{archive}}" --zstd-level 1
+
 # Fast PR/main `flick-vm` tests in the `e2e` profile under nextest: excludes
 # `fuzz_vm` (nightly fuzz), `queue_perf` and `engine_opt_benches` (cron perf).
 # Use slice across binaries. Counting from one in each small binary put
 # 152 tests on the first of three runners and only 103 on the last.
-unit-vm-fast part="":
+unit-vm-fast part="" archive="":
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ -z "{{part}}" ]; then
-        cargo nextest run --cargo-profile e2e --profile ci -p flick-vm --features flick-core/default \
-            -E 'not (binary_id(flick-vm::fuzz_vm) | binary_id(flick-vm::queue_perf) | binary_id(flick-vm::engine_opt_benches))'
+    if [ -n "{{archive}}" ]; then
+        # Restore the original target path for tests using env!("CARGO_BIN_EXE_flick-vm").
+        source=(--archive-file "{{archive}}" --extract-to "$PWD")
     else
-        cargo nextest run --cargo-profile e2e --profile ci -p flick-vm --features flick-core/default \
-            -E 'not (binary_id(flick-vm::fuzz_vm) | binary_id(flick-vm::queue_perf) | binary_id(flick-vm::engine_opt_benches))' \
-            --partition "slice:{{part}}"
+        source=({{vm_test_build}})
     fi
+    cargo nextest run --profile ci "${source[@]}" \
+        {{ if part != "" { "--partition slice:" + part } else { "" } }} \
+        -E 'not (binary_id(flick-vm::fuzz_vm) | binary_id(flick-vm::queue_perf) | binary_id(flick-vm::engine_opt_benches))'
 
 # `flick`'s tests in the `e2e` profile (optimized, with debug assertions and
 # overflow checks): all, or the part `k/n` under nextest (`--bin flick` runs
 # once in part 1 so its unit tests share the built-ins `OnceLock`)
-unit-flick part="":
+unit-flick part="": e2e-vm
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo build --profile e2e -p flick-vm --bin flick-vm
+    # e2e-vm (locally) or the downloaded artifact (CI) prepared the sibling binary.
+    export FLICK_TEST_PREBUILT_VM=1
     if [ -z "{{part}}" ]; then
         cargo test --profile e2e -p flick
     else
@@ -241,9 +249,13 @@ feature-check-vm:
 # Exercise minimal and independently enabled compiler capabilities
 feature-test: feature-test-core feature-test-vm
 
-feature-test-core:
+feature-test-core: feature-test-core-compiler feature-test-core-hosts
+
+feature-test-core-compiler:
     cargo test -p flick-core --no-default-features --features embedded-std --lib --test features
     for feature in native-js native-project ide contracts; do cargo test -p flick-core --no-default-features --test features --features "embedded-std,$feature" || exit $?; done
+
+feature-test-core-hosts:
     cargo test -p flick-backend --no-default-features --lib --tests
     cargo test -p flick-wasmtime-host --no-default-features
     cargo test -p flick-wasmtime-host --all-features

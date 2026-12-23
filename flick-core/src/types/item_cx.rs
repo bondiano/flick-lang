@@ -36,6 +36,9 @@ struct ItemCx {
     widened_links: Vec<(u32, u32)>,
     operators: Vec<Operator>,
     regions: regions::State,
+    /// The closures whose holds were reported last, with what each captures:
+    /// a missing capability of a captured environment names it.
+    closures: Vec<(Span, regions::Held)>,
     /// A name was taken on trust: a class constraint left open has no type
     /// to choose an instance by, and no error of its own.
     trusted: bool,

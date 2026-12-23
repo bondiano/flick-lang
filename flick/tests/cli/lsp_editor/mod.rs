@@ -22,12 +22,14 @@ mod proof_hover;
 mod proof_lints;
 mod proof_search;
 mod proofs;
+mod proven_index;
 mod provider_lists;
 mod quick_fix;
 mod recheck_fixes;
 mod rename_files;
 mod sections;
 mod sql_table;
+mod storage;
 mod workspace;
 
 use super::*;

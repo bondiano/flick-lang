@@ -1,0 +1,88 @@
+// A `MutableArray` and a `Local.Array` agree on the same inputs: lengths,
+// bounds, errors and the order of evaluation. Every binding of a runtime
+// array sees its writes; another array and the list it came from do not.
+module App.Main exposing (main)
+
+import Host
+import List
+import Local.Array exposing (IndexError(..))
+import MutableArray exposing (MutableArray)
+import Platform
+import Ref
+
+local_steps : Int -> Int -> String
+let local_steps size index = mut {
+  let a = Local.Array.make size 7
+  let before =
+    try show (Local.Array.get a index) with
+    | IndexError e -> "outside " ++ show e.index ++ "/" ++ show e.length
+  let wrote =
+    try
+      Local.Array.set a index 9
+      "set"
+    with
+    | IndexError e -> "outside " ++ show e.index ++ "/" ++ show e.length
+  before ++ ", " ++ wrote ++ ", " ++ show (Local.Array.length a) ++ show (Local.Array.to_list a)
+}
+
+runtime_steps : Int -> Int ->{State} String
+let runtime_steps size index =
+  let a = MutableArray.make size 7
+  let before =
+    try show (MutableArray.get a index) with
+    | IndexError e -> "outside " ++ show e.index ++ "/" ++ show e.length
+  let wrote =
+    try
+      MutableArray.set a index 9
+      "set"
+    with
+    | IndexError e -> "outside " ++ show e.index ++ "/" ++ show e.length
+  before ++ ", " ++ wrote ++ ", " ++ show (MutableArray.length a) ++ show (MutableArray.to_list a)
+
+compare : Int -> Int ->{Host.Console, State} Unit
+let compare size index =
+  let runtime = runtime_steps size index
+  let same = if runtime == local_steps size index then "same" else "DIFFERENT"
+  Platform.stdout_line (same ++ ": " ++ runtime)
+
+aliases : Unit ->{Host.Console, State; IndexError} Unit
+let aliases () =
+  let source = [1, 2, 3]
+  let a = MutableArray.from_list source
+  let alias = a
+  let other = MutableArray.from_list source
+  let before = MutableArray.to_list a
+  MutableArray.set alias 1 20
+  Platform.stdout_line (show (MutableArray.get a 1))
+  Platform.stdout_line (show (MutableArray.to_list other) ++ show source ++ show before)
+
+/// The array, the index and the value are evaluated once, in that order,
+/// also when the index is outside the array.
+order : Int ->{Host.Console, State} Unit
+let order index =
+  let log = Ref.make []
+  let a = MutableArray.make 2 0
+  step : String -> a ->{State} a
+  let step name x =
+    Ref.modify log ((), [name] ++ _)
+    x
+  let outcome =
+    try
+      MutableArray.set (step "array" a) (step "index" index) (step "value" 5)
+      "set"
+    with
+    | IndexError _ -> "outside"
+  Platform.stdout_line (outcome ++ " after " ++ show (List.reverse (Ref.get log)))
+
+main : Unit ->{Host.Console, State} Unit
+let main () =
+  compare 3 0
+  compare 3 2
+  compare 3 3
+  compare 3 (-1)
+  compare 0 0
+  compare (-4) 0
+  try aliases () with
+  | IndexError _ -> Platform.stdout_line "unexpected"
+  order 1
+  order 2

@@ -8,6 +8,7 @@
 //! use other than applied to one argument is an error. The contract is
 //! `docs/formal/refinements.md`.
 
+mod bounds;
 mod contract;
 mod discharge;
 mod exported;
@@ -88,12 +89,25 @@ pub(super) struct Proofs<'a> {
     compared: HashMap<Range, Num>,
     /// Where a dictionary is passed, read when the module is solved.
     given: HashSet<Range>,
+    /// Whether the module names an operation that reads at a proven index.
+    indexes: bool,
+    /// The applications of those operations, each to be proved.
+    reads: Vec<bounds::Read>,
 }
 
 impl Proofs<'_> {
-    /// Whether facts are gathered: the module has an invariant to prove.
+    /// The proofs of a module with this text.
+    pub(super) fn of(text: &str) -> Self {
+        Proofs {
+            indexes: text.contains(bounds::PROVEN),
+            ..Proofs::default()
+        }
+    }
+
+    /// Whether facts are gathered: the module has an invariant to prove, or
+    /// reads at a proven index.
     pub(super) fn enabled(&self) -> bool {
-        self.contracts.iter().any(|c| c.active)
+        self.indexes || self.contracts.iter().any(|c| c.active)
     }
 
     fn aliased(&self, at: u32) -> Value {
@@ -236,6 +250,7 @@ impl Checker<'_> {
     /// `head args` where `head` is a constructor with an invariant: the
     /// check must hold for the first argument.
     pub(super) fn note_construction(&mut self, head: &Node, args: &[&Node]) {
+        self.note_read(head, args);
         let at = head.range();
         let Some(Ref::Constructor(c)) = self.typing.names.get(&at) else {
             return;

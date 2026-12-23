@@ -1,0 +1,59 @@
+// A read at an index the path proves is within the collection: the guard may
+// be written either way round, through an alias, in an outer branch or as an
+// early negative one, and the length may be compared with constants.
+module App.IndexProven exposing (..)
+
+import Buffer
+import Bytes
+import Chunk
+import List
+
+read_or : Int -> List Int -> Int -> Int
+let read_or i xs fallback =
+  let n = List.length xs
+  if i >= 0 && i < n then List.get_proven i xs else fallback
+
+turned_round : Int -> List a -> Option a
+let turned_round i xs = if i >= 0 && List.length xs > i then Some (List.get_proven i xs) else None
+
+negative : Int -> List a -> Option a
+let negative i xs = if i < 0 || i >= List.length xs then None else Some (List.get_proven i xs)
+
+aliased : Int -> List a -> Option a
+let aliased i xs =
+  let ys = xs
+  let j = i
+  if j >= 0 then
+    if i < List.length ys then Some (List.get_proven j xs) else None
+  else
+    None
+
+constant : List a -> Option a
+let constant xs = if List.length xs > 2 then Some (List.get_proven 2 xs) else None
+
+first : List a -> Option a
+let first xs = if List.is_empty xs then None else Some (List.get_proven 0 xs)
+
+// `j` is the wrapped sum itself, so the comparison is of the value read
+offset : Int -> List a -> Option a
+let offset i xs =
+  let j = i + 1
+  if j >= 0 && j < List.length xs then Some (List.get_proven j xs) else None
+
+// the length is known outside the closure, the index inside it
+inside : List Int -> Int -> Int
+let inside xs =
+  let n = List.length xs
+  fun i -> if i >= 0 && i < n then List.get_proven i xs else 0
+
+right_operand : Int -> List Int -> Bool
+let right_operand i xs = i >= 0 && i < List.length xs && List.get_proven i xs == 7
+
+bytes_at : Int -> Bytes.Bytes -> Int
+let bytes_at i b = if i >= 0 && i < Bytes.length b then Bytes.get_proven i b else -1
+
+chunk_at : Int -> Chunk.Chunk a -> Option a
+let chunk_at i c = if i >= 0 && i < Chunk.size c then Some (Chunk.get_proven i c) else None
+
+buffer_at : Int -> Buffer.Buffer m n a -> Option a
+let buffer_at i b = if i >= 0 && i < Buffer.length b then Some (Buffer.get_proven i b) else None

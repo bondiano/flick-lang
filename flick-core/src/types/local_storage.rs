@@ -107,6 +107,22 @@ pub(super) fn slot_type(mode: FieldMode, field: Type) -> Type {
     Type::app(Type::con(STORAGE_MODULE, name), field)
 }
 
+/// The type of a field without its mode, for the editor.
+#[cfg(feature = "ide")]
+pub(crate) fn field_payload(ty: &Type) -> &Type {
+    slot_parts(ty).1
+}
+
+/// The record whose storage `ty` owns: `r` of `Local s r` and `Owned r`.
+#[cfg(feature = "ide")]
+pub(crate) fn stored_record(ty: &Type) -> Option<&Type> {
+    let Type::App { head, arg } = ty else {
+        return None;
+    };
+    let local = matches!(head.as_ref(), Type::App { head, .. } if head.is_lang(Lang::LocalStorage));
+    (local || head.is_lang(Lang::OwnedStorage)).then_some(arg)
+}
+
 pub(super) fn slot_parts(ty: &Type) -> (FieldMode, &Type) {
     if let Type::App { head, arg } = ty
         && let Type::Con { module, name } = head.as_ref()

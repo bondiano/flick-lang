@@ -1,0 +1,36 @@
+// Reads at proven indices give the elements `get` gives, at both ends and
+// one past them, of chunks and the visible part of a buffer.
+module App.Main exposing (main)
+
+import Buffer
+import Chunk
+import Host
+import List
+import Platform
+
+chunk_or : Int -> Chunk.Chunk Int -> Int
+let chunk_or i c = if i >= 0 && i < Chunk.size c then Chunk.get_proven i c else -1
+
+buffer_or : Int -> Buffer.Buffer m n Int -> Int
+let buffer_or i b = if i >= 0 && i < Buffer.length b then Buffer.get_proven i b else -1
+
+around_ends : (Int -> Int) -> List Int
+let around_ends = List.map _ [-1, 0, 1, 2]
+
+// a view of 5 and 6 of four elements: its own length bounds the read
+sliced : Unit -> List Int
+let sliced () =
+  Buffer.with_size 4 (fun bound ->
+    match Buffer.from_list bound [4, 5, 6, 7] with
+    | Some whole ->
+      match Buffer.slice 1 2 whole with
+      | Some view -> around_ends (buffer_or _ view)
+      | None -> []
+    | None -> []
+  )
+    orelse []
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line ("chunk: " ++ show (around_ends (chunk_or _ (Chunk.from_list [4, 9]))))
+  Platform.stdout_line ("view: " ++ show (sliced ()))

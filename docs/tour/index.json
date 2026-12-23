@@ -111,6 +111,7 @@
         { "id": "leaks", "example": "escaping-resource", "compiler": "main" },
         { "id": "fibers", "expect": "run", "compiler": "main" },
         { "id": "pool", "expect": "run", "compiler": "main" },
+        { "id": "storage", "expect": "run", "compiler": "main" },
         { "id": "layer-finalizers", "expect": "run", "compiler": "main" },
         { "id": "owner", "exercise": "resources/01" }
       ]

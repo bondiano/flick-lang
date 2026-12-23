@@ -207,6 +207,8 @@ pub(crate) use lints::canonical::{
     has_excluded_construct, is_compound_expr, placeable as section_placeable,
     section_text as format_section_text,
 };
+#[cfg(feature = "ide")]
+pub(crate) use local_storage::{field_payload, stored_record};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use options::ModuleFileLookup;
 pub use options::{Limits, Options, PluginAttribute};

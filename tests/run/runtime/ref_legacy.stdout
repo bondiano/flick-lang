@@ -1,0 +1,8 @@
+equal contents: true
+separate cells are the same: false
+an alias is the same: (true, 2, 1)
+another key: (false, "stored")
+an equal, distinct value: (true, "next")
+through a generic caller: (true, "last")
+after 1, 2, 1: (true, 3)
+modify: ("old", "next")

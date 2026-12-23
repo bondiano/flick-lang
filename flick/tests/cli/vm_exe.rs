@@ -35,23 +35,11 @@ pub(super) fn ensure_flick_vm_bin() -> &'static Path {
         let flick = Path::new(env!("CARGO_BIN_EXE_flick"));
         let bin_dir = flick.parent().expect("flick binary directory");
         let candidate = bin_dir.join(format!("flick-vm{}", env::consts::EXE_SUFFIX));
-        let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
-        let mut cmd = Command::new(cargo);
-        cmd.args(["build", "--manifest-path"])
-            .arg(&manifest)
-            .args(["-p", "flick-vm", "--bin", "flick-vm"]);
-        match bin_dir.file_name().and_then(|n| n.to_str()) {
-            Some("release") => {
-                cmd.arg("--release");
-            }
-            Some("e2e") => {
-                cmd.args(["--profile", "e2e"]);
-            }
-            _ => {}
+        // nextest runs each test in a separate process. A Cargo invocation
+        // here would recompile the downloaded VM on every CI runner.
+        if env::var("FLICK_TEST_PREBUILT_VM").as_deref() != Ok("1") {
+            build_flick_vm(bin_dir);
         }
-        let status = cmd.status().expect("build flick-vm binary");
-        assert!(status.success(), "cargo build -p flick-vm failed");
         assert!(
             candidate.is_file(),
             "expected flick-vm binary at {}",
@@ -59,6 +47,26 @@ pub(super) fn ensure_flick_vm_bin() -> &'static Path {
         );
         candidate
     })
+}
+
+fn build_flick_vm(bin_dir: &Path) {
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
+    let mut cmd = Command::new(cargo);
+    cmd.args(["build", "--manifest-path"])
+        .arg(&manifest)
+        .args(["-p", "flick-vm", "--bin", "flick-vm"]);
+    match bin_dir.file_name().and_then(|n| n.to_str()) {
+        Some("release") => {
+            cmd.arg("--release");
+        }
+        Some("e2e") => {
+            cmd.args(["--profile", "e2e"]);
+        }
+        _ => {}
+    }
+    let status = cmd.status().expect("build flick-vm binary");
+    assert!(status.success(), "cargo build -p flick-vm failed");
 }
 
 pub(super) fn flick_no_path(dir: &Path, args: &[&str]) -> Output {

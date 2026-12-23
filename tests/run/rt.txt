@@ -201,6 +201,9 @@ runtime/owned_close
 runtime/parallel
 runtime/paths
 runtime/ref_linearizable
+runtime/ref_legacy
+runtime/ref_callback_calls
+runtime/ref_migration
 runtime/releases
 runtime/scope_close
 runtime/arena_scope
@@ -376,6 +379,10 @@ stdlib/http/websocket
 stdlib/http/websocket_errors
 stdlib/lists
 stdlib/markdown
+stdlib/mutable_array
+stdlib/index_proven
+stdlib/index_proven_chunks
+stdlib/storage_choice
 stdlib/maps_validation
 stdlib/observability/config
 stdlib/observability/otlp

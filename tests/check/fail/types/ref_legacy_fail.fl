@@ -1,0 +1,42 @@
+// What `Ref` refuses: an exchange without `Eq`, a `modify` callback
+// with effects, and an operation in a pure function.
+module App.RefLegacyFail exposing (..)
+
+import Host
+import Platform
+import Ref
+
+type Plain = Plain Int
+
+exchange_without_eq : Ref Plain ->{State} Bool
+let exchange_without_eq cell = Ref.compare_and_set cell (Plain 1) (Plain 2)
+
+generic_without_eq : Ref a -> a -> a ->{State} Bool
+let generic_without_eq cell expected next = Ref.compare_and_set cell expected next
+
+writes_in_modify : Ref Int -> Ref Int ->{State} Int
+let writes_in_modify cell other =
+  Ref.modify cell (fun current ->
+    Ref.set other current
+    (current, current + 1)
+  )
+
+prints_in_modify : Ref Int ->{State, Host.Console} Int
+let prints_in_modify cell =
+  Ref.modify cell (fun current ->
+    Platform.stdout_line "called"
+    (current, current + 1)
+  )
+
+pure_read : Ref Int -> Int
+let pure_read cell = Ref.get cell
+
+pure_make : Int -> Ref Int
+let pure_make n = Ref.make n
+
+//~ FLICK-C001 @12:32-12:51 no instance for `Eq Plain`
+//~ FLICK-C001 @15:45-15:64 cannot deduce `Eq a` from the constraints in scope
+//~ FLICK-E001 @20:5-20:26 requires service `State`, but this function must be pure
+//~ FLICK-E001 @27:5-27:34 requires service `Console`, but this function must be pure
+//~ FLICK-E001 @32:22-32:34 requires service `State`, but `pure_read` is pure
+//~ FLICK-E001 @35:19-35:29 requires service `Alloc`, but `pure_make` is pure
