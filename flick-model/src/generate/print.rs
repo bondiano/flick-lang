@@ -10,8 +10,9 @@ use std::fmt::Write as _;
 
 use super::classes::is_dict;
 use super::{MODULE, PRELUDE, Program};
+use crate::ownership::capabilities::{Class, Given};
 use crate::syntax::{Arm, Const, Head, Lit, Pat, Prim, Term};
-use crate::types::{Caps, Kind, Row, Scheme, Stage, Type, Var, provided};
+use crate::types::{Caps, Premise, Row, Scheme, Stage, Type, Var, provided};
 
 use flick_core::numeric::Arith;
 
@@ -329,24 +330,30 @@ fn scheme(s: &Scheme) -> String {
     }
     let vars = list(s.vars.iter().map(|(v, _)| v.to_string()), " ");
     let mut facts: Vec<String> = s
-        .vars
+        .premises
         .iter()
-        .filter(|(v, k)| *k == Kind::Captures && forbids_owner(&s.body, v))
-        .map(|(v, _)| format!("Send {v}"))
+        .filter_map(|p| match p {
+            Premise::Holds(Given::Class(class), t)
+            | Premise::ErrorsHold(Given::Class(class), t) => {
+                let class = match class {
+                    Class::Send => "Send",
+                    Class::Share => "Share",
+                    Class::Frozen => "DeepImmutable",
+                };
+                Some(format!("{class} {}", held(t)))
+            }
+            Premise::Holds(Given::Dup, _) | Premise::ErrorsHold(Given::Dup, _) => None,
+            Premise::Overlay(parts) => {
+                let [a, b, out] = parts.each_ref().map(ty_atom);
+                Some(format!("Record.Overlay {a} {b} {out}"))
+            }
+        })
         .collect();
     facts.extend(
         s.outlives
             .iter()
             .map(|(c, r)| format!("Fiber.Outlives {} {}", caps(c), ty_atom(r))),
     );
-    facts.extend(s.overlays.iter().map(|[a, b, out]| {
-        format!(
-            "Record.Overlay {} {} {}",
-            ty_atom(a),
-            ty_atom(b),
-            ty_atom(out)
-        )
-    }));
     given(&s.body, &mut facts);
     let mut body = &s.body;
     while let Type::Fun(p, Stage::Pure, r) = body
@@ -444,23 +451,11 @@ fn row_arg(r: &Row) -> String {
     }
 }
 
-/// Whether any captured qualifier in `t` names `v` without admitting owner-local storage.
-fn forbids_owner(t: &Type, v: &str) -> bool {
+/// The argument of a capability: the name of a row's variable, or a type.
+fn held(t: &Type) -> String {
     match t {
-        Type::Captured(inner, caps) => {
-            (!caps.owner
-                && caps
-                    .vars
-                    .iter()
-                    .any(|var| matches!(var, Var::Named(n) if &**n == v)))
-                || forbids_owner(inner, v)
-        }
-        Type::Fun(a, _, b) | Type::App(a, b) => forbids_owner(a, v) || forbids_owner(b, v),
-        Type::Eff(_, _, r) => forbids_owner(r, v),
-        Type::Tuple(items) => items.iter().any(|t| forbids_owner(t, v)),
-        Type::Record(f) => f.fields.values().any(|t| forbids_owner(t, v)),
-        Type::Forall(inner) => forbids_owner(&inner.body, v),
-        _ => false,
+        Type::Caps(c) => list(c.vars.iter().map(Var::to_string), " "),
+        t => ty_atom(t),
     }
 }
 

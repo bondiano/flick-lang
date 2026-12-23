@@ -1,5 +1,6 @@
 //! The model properties on the programs of `flick_model::generate`: the
-//! model accepts what the generator builds; Progress and Preservation
+//! model accepts what the generator builds, unless a child of a `scope`
+//! captures storage only its owner may use; Progress and Preservation
 //! (`docs/formal/core.md` §4) hold on every state the machine passes
 //! through; flick-core accepts a program, changed or not, exactly when the
 //! model does, but for the local function without a signature flick-core
@@ -52,6 +53,7 @@ fn choices() -> impl Strategy<Value = Vec<u32>> {
 pub(crate) fn model(p: &Program) -> Result<(), String> {
     GEN.with(|(d, _)| {
         Checker::new(d)
+            .of_module(generate::fixture_module())
             .check_top(&p.term, &p.scheme)
             .map_err(|e| e.to_string())
     })
@@ -404,6 +406,14 @@ fn a_scope_in_a_child_is_inside_the_region_of_its_owner() {
     assert!(checked.is_ok(), "{checked:?}\n{source}");
 }
 
+/// Whether both checkers refuse `source` for a child that captures storage
+/// only its owner may use, and for nothing else; `e` is the model's error.
+pub(crate) fn captures_unsent(e: &str, source: &str) -> bool {
+    let core = core(source);
+    let send = |e: &String| e.starts_with("FLICK-T120");
+    e.starts_with("(Capability)") && !core.is_empty() && core.iter().all(send)
+}
+
 proptest! {
     // a failure becomes a case of `tests/check`, not a file of seeds
     // (the programs with a hole of TypeScript are not run, below)
@@ -414,7 +424,9 @@ proptest! {
     fn generated_programs_are_well_typed(c in choices()) {
         let p = generate::program(&c);
         if let Err(e) = model(&p) {
-            return Err(TestCaseError::fail(format!("{e}\n{}", generate::source(&p))));
+            let source = generate::source(&p);
+            // the one form it builds that the rules refuse
+            prop_assert!(captures_unsent(&e, &source), "{e}\n{source}");
         }
     }
 

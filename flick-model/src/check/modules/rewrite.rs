@@ -74,7 +74,7 @@ pub(crate) fn map_type_children(
         Type::Tag(r) => Type::Tag(row(r)),
         Type::Env(r) => Type::Env(row(r)),
         Type::Forall(s) => Type::Forall(Rc::new(Scheme {
-            overlays: s.map_overlays(on_ty),
+            premises: s.map_premises(on_ty),
             vars: s.vars.clone(),
             body: on_ty(&s.body),
             outlives: s
@@ -101,7 +101,7 @@ pub(super) fn substitute_contract_scheme(
         return scheme.clone();
     }
     Scheme {
-        overlays: scheme.map_overlays(|t| substitute_contract_type(t, abstract_map)),
+        premises: scheme.map_premises(|t| substitute_contract_type(t, abstract_map)),
         vars: scheme.vars.clone(),
         body: substitute_contract_type(&scheme.body, abstract_map),
         outlives: scheme
@@ -243,8 +243,7 @@ pub(super) fn has_naked_witness(t: &Type, w: u32) -> bool {
         Type::Errors(r) | Type::Tag(r) | Type::Env(r) => row(r),
         Type::Impl(ri, r) => row(ri) || row(r),
         Type::Forall(s) => {
-            has_naked_witness(&s.body, w)
-                || s.overlays.iter().flatten().any(|t| has_naked_witness(t, w))
+            has_naked_witness(&s.body, w) || s.premise_types().any(|t| has_naked_witness(t, w))
         }
         Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => has_naked_witness(b, w),
     }
@@ -361,7 +360,7 @@ pub(super) fn find_witness(t: &Type, pred: &dyn Fn(u32) -> bool, out: &mut Optio
         }
         Type::Forall(s) => {
             find_witness(&s.body, pred, out);
-            for t in s.overlays.iter().flatten() {
+            for t in s.premise_types() {
                 find_witness(t, pred, out);
             }
         }

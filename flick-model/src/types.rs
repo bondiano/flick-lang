@@ -205,22 +205,15 @@ pub struct Scheme {
     pub vars: Vec<(Name, Kind)>,
     pub body: Type,
     pub outlives: Vec<(Caps, Type)>,
-    /// Logical, erased right-biased record union premises.
-    pub overlays: Vec<[Type; 3]>,
+    /// Logical premises, erased at run time.
+    pub premises: Vec<Premise>,
 }
 
 impl Scheme {
-    pub(crate) fn map_overlays(&self, f: impl Fn(&Type) -> Type) -> Vec<[Type; 3]> {
-        self.overlays
-            .iter()
-            .map(|[a, b, out]| [f(a), f(b), f(out)])
-            .collect()
-    }
-
     /// `∀ᾱ. τ` without facts.
     pub fn new(vars: Vec<(Name, Kind)>, body: Type) -> Scheme {
         Scheme {
-            overlays: Vec::new(),
+            premises: Vec::new(),
             vars,
             body,
             outlives: Vec::new(),
@@ -539,7 +532,10 @@ impl fmt::Display for Type {
     }
 }
 
+mod premise;
 pub mod unified;
+
+pub use premise::Premise;
 
 #[cfg(test)]
 mod tests;

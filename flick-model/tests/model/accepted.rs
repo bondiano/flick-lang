@@ -58,8 +58,10 @@ fn foreign(error: &TypeError) -> bool {
 fn verdict(modules: &[Compiled]) -> Verdict {
     let program = run::program(modules);
     let decls = run::decls(modules);
+    // `live_on_std` checks the modules of `ui`
     let checked: HashSet<Name> = modules
         .iter()
+        .filter(|m| m.package.is_none())
         .map(|m| Name::from(m.name.as_str()))
         .collect();
     let errors: Vec<_> = check_program(&program, &decls, &checked)

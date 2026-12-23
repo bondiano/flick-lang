@@ -1386,6 +1386,7 @@ dependencies = [
  "flick-backend-support",
  "flick-core",
  "flick-ir",
+ "flick-plugin-ui",
  "flick-test-support",
  "flick-trace",
  "flick-vm",

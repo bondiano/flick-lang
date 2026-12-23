@@ -214,7 +214,9 @@ impl Checker<'_> {
         };
         let ty = self.instantiate(&ty, span);
         if let Some(rec) = rec {
-            self.recs[rec].uses.push((ty.clone(), span, true));
+            // compared with the signature, which has no inferred qualifier
+            let used = self.whnf_captured(&ty).0;
+            self.recs[rec].uses.push((used, span, true));
         }
         ty
     }

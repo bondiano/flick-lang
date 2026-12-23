@@ -240,13 +240,13 @@ impl Checker<'_> {
         (
             self.regions.givens.len(),
             self.regions.bounds.len(),
-            self.overlay_givens.len(),
+            self.premise_givens.len(),
         )
     }
 
     pub(in crate::check) fn forget_givens(&mut self, from: (usize, usize, usize)) {
         self.regions.givens.truncate(from.0);
         self.regions.bounds.truncate(from.1);
-        self.overlay_givens.truncate(from.2);
+        self.premise_givens.truncate(from.2);
     }
 }

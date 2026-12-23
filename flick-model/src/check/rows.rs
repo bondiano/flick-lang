@@ -298,6 +298,7 @@ impl Checker<'_> {
             (Stage::Runtime(r, e), Stage::Runtime(r2, e2)) => {
                 let mut r = self.split_provided(r)?;
                 self.settle_given(&mut r);
+                self.call_rows.extend([r2.clone(), e2.clone()]);
                 self.within(&r, r2)?;
                 self.within(e, e2)
             }

@@ -1,0 +1,61 @@
+// `==` on cells is identity, as `Ref.same` is: a cell equals itself through
+// any alias and no other cell, whatever the two store, alone and inside data.
+module App.Main exposing (main)
+
+import Host
+import Platform
+import Ref
+
+type Slot = Slot (Ref Int) Int
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+/// The type of the operands is not known here.
+equal : a -> a -> (Bool, Bool)
+let equal x y = (x == y, x != y)
+
+alone : Ref Int -> Ref Int ->{State, Host.Console} Unit
+let alone a b =
+  let alias = a
+  say ("an alias: " ++ show (a == alias, a != alias))
+  say ("another cell: " ++ show (a == b, a != b))
+  say ("through a type variable: " ++ show (equal a alias, equal a b))
+  Ref.set alias 2
+  say ("after a write: " ++ show (a == alias, a == b))
+  Ref.set alias 1
+
+in_data : Ref Int -> Ref Int ->{Host.Console} Unit
+let in_data a b =
+  say ("tuples: " ++ show ((a, 1) == (a, 1), (a, 1) == (b, 1), (a, 1) != (b, 1)))
+  say ("records: " ++ show ({ cell = a } == { cell = a }, { cell = a } == { cell = b }))
+  say ("lists: " ++ show ([a, b] == [a, b], [a, b] == [b, a]))
+  say ("variants: " ++ show (Slot a 1 == Slot a 1, Slot a 1 == Slot b 1, Slot a 1 == Slot a 2))
+  say ("options: " ++ show (Some a == Some a, Some a == Some b, None == Some a))
+
+/// A cell in a cell is compared as the outer cell is.
+nested : Ref Int ->{Alloc, State, Host.Console} Unit
+let nested a =
+  let first = Ref.make a
+  let second = Ref.make a
+  say ("nested: " ++ show (first == second, Ref.get first == Ref.get second))
+
+/// A loop over pure code, which a target may compile apart.
+count_equal : Ref Int -> Ref Int -> Int -> Int
+let count_equal a b steps =
+  let mut i = 0
+  let mut found = 0
+  while i < steps do
+    let other = if i % 2 == 0 then a else b
+    if (a, i) == (other, i) then found = found + 1
+    i = i + 1
+  found
+
+main : Unit ->{State, Host.Console} Unit
+let main () =
+  let a = Ref.make 1
+  let b = Ref.make 1
+  alone a b
+  in_data a b
+  nested a
+  say ("in a loop: " ++ show (count_equal a b 9))

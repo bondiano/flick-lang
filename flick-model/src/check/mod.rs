@@ -16,6 +16,7 @@
 
 mod bindings;
 mod callback_bounds;
+mod capabilities;
 mod coercions;
 pub mod compat;
 mod constants;
@@ -71,7 +72,7 @@ use flick_ir::StorageFieldMode;
 use crate::decls::Decls;
 use crate::eval::Program;
 use crate::syntax::{Con, Name, Path, RowPrimitive, Term};
-use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
+use crate::types::{Caps, Fields, Kind, Premise, Row, Scheme, Stage, Type, Var};
 
 pub use compat::{
     CompatibilityError, check_migration_fn, check_scheme_compatibility, check_swap_value,
@@ -122,6 +123,15 @@ struct Slot {
     solved: Option<Solved>,
 }
 
+/// A premise an instance needs, with what its place assumes.
+#[derive(Clone)]
+struct PremiseNeed {
+    premise: Premise,
+    givens: Vec<Premise>,
+    /// What the match arms around teach of the rigid variables.
+    learned: row_facts::Givens,
+}
+
 /// A deferred compiler-owned structural dictionary check with its lexical scope.
 type StructuralPending = (Name, Rc<[Term]>, Type, Vec<(Name, Scheme)>);
 
@@ -150,6 +160,9 @@ pub struct Checker<'d> {
     /// Fresh open tails added when widening a closed row that fixed a type
     /// variable under subsumption; closed to `none` when settled.
     widened_rows: Vec<Row>,
+    /// The rows that took what a runtime stage uses: `let` quantifies no
+    /// unknown call row (`core.md` §2.5, item 5).
+    call_rows: Vec<Row>,
     /// Open capture-row metas created for inferred lambdas/tasks; any left
     /// unsolved after holds settle close to `∅`.
     inferred_caps: Vec<u32>,
@@ -166,9 +179,11 @@ pub struct Checker<'d> {
     /// Compiler-solved row-field witnesses (`HasField` / `HasMutableField` / `HasAtomicField`).
     row_fields: Vec<(StorageFieldMode, Type)>,
     row_primitives: Vec<PendingRowPrimitive>,
-    /// Erased record-union premises with their lexical assumptions.
-    overlays: Vec<([Type; 3], Vec<[Type; 3]>)>,
-    overlay_givens: Vec<[Type; 3]>,
+    /// Erased premises that wait to be shown.
+    premises: Vec<PremiseNeed>,
+    /// The premises of the signatures and constructors around.
+    premise_givens: Vec<Premise>,
+    capability_facts: capabilities::Facts,
     /// Operands of `<`, `<=`, `>`, `>=`, checked once their type is known.
     ordered: Vec<Type>,
     /// `Owned` payloads checked at the end: those that instantiating a scheme
@@ -247,6 +262,7 @@ impl<'d> Checker<'d> {
             pending: Vec::new(),
             calls: Vec::new(),
             widened_rows: Vec::new(),
+            call_rows: Vec::new(),
             inferred_caps: Vec::new(),
             widened_pure_stages: BTreeSet::new(),
             deferred_live: Vec::new(),
@@ -255,8 +271,9 @@ impl<'d> Checker<'d> {
             structural: Vec::new(),
             row_fields: Vec::new(),
             row_primitives: Vec::new(),
-            overlays: Vec::new(),
-            overlay_givens: Vec::new(),
+            premises: Vec::new(),
+            premise_givens: Vec::new(),
+            capability_facts: capabilities::Facts::default(),
             ordered: Vec::new(),
             owned_forms: Vec::new(),
             iterables: Vec::new(),
@@ -280,6 +297,14 @@ impl<'d> Checker<'d> {
             shared_loans: Vec::new(),
             frozen_blocks: Vec::new(),
         }
+    }
+
+    /// The checker of a definition of `module`, which sees what its opaque
+    /// types are made of.
+    #[must_use]
+    pub fn of_module(mut self, module: &str) -> Self {
+        self.module = Name::from(module);
+        self
     }
 
     /// `· ⊢ e : σ ! P` (§2.6): a top-level definition against its scheme,
@@ -365,6 +390,7 @@ impl<'d> Checker<'d> {
         self.solve_row_primitives(true)?;
         self.solve_regions()?;
         // after the holds: what captured code holds is known only now
+        self.settle_capabilities()?;
         self.settle_owned_forms()
     }
 }

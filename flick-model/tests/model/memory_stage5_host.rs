@@ -7,13 +7,12 @@
 //! - Fuel-prefix zero-leak sweeps on bridged HTTP and UI fixtures (zero Rust & zero host leaks).
 
 use std::path::{Path, PathBuf};
-use std::{fs, io, process};
+use std::{fs, process};
 
 use flick_core::diagnostics::Severity;
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::project::{self, Compiled};
 use flick_core::source::SourceMap;
-use flick_model::run::{compile, counted_main, counted_main_with_bridge, main_of};
+use flick_model::run::{Files, compile, counted_main, counted_main_with_bridge, main_of};
 use flick_model::syntax::Path as ModelPath;
 use flick_test_support::files as fixture_files;
 use flick_vm::reference::{
@@ -22,23 +21,6 @@ use flick_vm::reference::{
 };
 
 const FUEL: u64 = 20_000_000;
-
-struct FsHost;
-
-impl project::Host for FsHost {
-    fn read(&self, p: &Path) -> io::Result<Vec<u8>> {
-        fs::read(p)
-    }
-
-    fn display(&self, p: &Path) -> String {
-        p.display().to_string()
-    }
-
-    // the examples' configurations here are made up, without their packages
-    fn packages(&self) -> Option<&'static [&'static str]> {
-        Some(IMPLICIT_PACKAGES)
-    }
-}
 
 fn repo_path(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -139,7 +121,7 @@ fn compile_project_roots(project_dir: &Path, roots: Vec<PathBuf>) -> Vec<Compile
         workspace: None,
     };
     let (diagnostics, compilation) =
-        project::compile(&FsHost, &mut sources, Some(&proj), &canonical);
+        project::compile(&Files, &mut sources, Some(&proj), &canonical);
     let errors: Vec<String> = diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error)

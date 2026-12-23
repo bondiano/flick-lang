@@ -1,0 +1,11 @@
+an alias: (true, false)
+another cell: (false, true)
+through a type variable: ((true, false), (false, true))
+after a write: (true, false)
+tuples: (true, false, true)
+records: (true, false)
+lists: (true, false)
+variants: (true, false, false)
+options: (true, false, false)
+nested: (false, true)
+in a loop: 5

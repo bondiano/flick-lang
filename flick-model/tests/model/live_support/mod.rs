@@ -28,7 +28,7 @@ const FUEL: u64 = 20_000;
 
 pub fn verdict(p: &Program) -> Result<(), String> {
     GEN.with(|(d, _)| {
-        let mut c = Checker::new(d);
+        let mut c = Checker::new(d).of_module(generate::fixture_module());
         c.check_top(&p.term, &p.scheme).map_err(|e| e.to_string())
     })
 }

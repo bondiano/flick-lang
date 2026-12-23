@@ -201,7 +201,7 @@ impl Checker<'_> {
     fn bound_service(&mut self, s: &Path, value: &Term) -> Check<Row> {
         let (vars, row) = self.service_row(s);
         let scheme = Scheme {
-            overlays: Vec::new(),
+            premises: Vec::new(),
             vars,
             body: Type::Impl(Row::io(), row),
             outlives: Vec::new(),

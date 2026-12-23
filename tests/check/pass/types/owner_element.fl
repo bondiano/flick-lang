@@ -90,3 +90,24 @@ let within f = f
 
 kept : (Unit ->{State} Int) -> (Unit ->{State} Int)
 let kept f = within f
+
+// a local recursive function holds what its body captures, not itself
+sent_loop : Int -> Unit
+let sent_loop n =
+  count : Int -> Unit
+  let rec count k = if k < 1 then () else count (k - 1)
+  need_send (fun () -> count n)
+
+// a type nothing infers has no values to keep with an owner
+sent_nothing : Unit -> Unit
+let sent_nothing () =
+  let (_, nothing) = (0, None)
+  need_send (fun () -> Option.is_none nothing)
+
+class Sends a =
+  sends : a -> Unit
+
+instance Sends Int =
+  let sends _ =
+    let (_, nothing) = (0, None)
+    need_send (fun () -> Option.is_none nothing)

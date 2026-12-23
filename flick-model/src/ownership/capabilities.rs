@@ -18,7 +18,7 @@ pub enum Slot {
 }
 
 /// The three sealed capabilities.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Class {
     Send,
     Share,

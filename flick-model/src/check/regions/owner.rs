@@ -56,7 +56,11 @@ impl Checker<'_> {
             return self.open_empty_qualifier();
         }
         let c = self.fresh_caps();
+        let first = self.regions.holds.len();
         self.capture_owner(body, bound, &c);
+        for hold in &mut self.regions.holds[first..] {
+            hold.bare = true;
+        }
         c
     }
 
@@ -100,19 +104,6 @@ impl Checker<'_> {
                 // a row still open takes the element: it cannot fail
                 let _ = self.bind_caps(m, grow);
             }
-        }
-    }
-
-    /// What a capture hold holds of `held` and the bounded variables it
-    /// reaches: the owner element, which a value of a type variable may
-    /// stand for too, whatever its class constraints say (D1).
-    pub(super) fn owner_held(&self, held: &Caps, bounded: &[(Var, Caps)]) -> Caps {
-        let rigid = |v: &Var| matches!(v, Var::Named(_)) && !self.is_region(v);
-        Caps {
-            owner: held.owner
-                || held.atoms.iter().any(rigid)
-                || bounded.iter().any(|(v, _)| rigid(v)),
-            ..Caps::default()
         }
     }
 }

@@ -202,6 +202,7 @@ runtime/owned_close
 runtime/parallel
 runtime/paths
 runtime/ref_linearizable
+runtime/ref_equality
 runtime/ref_legacy
 runtime/ref_callback_calls
 runtime/ref_migration

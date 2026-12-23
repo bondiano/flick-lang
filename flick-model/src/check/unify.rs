@@ -15,7 +15,7 @@ use super::generalize::{
 };
 use super::{Check, Checker, Slot, Solved, error};
 use crate::syntax::Path;
-use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
+use crate::types::{Caps, Fields, Kind, Premise, Row, Scheme, Stage, Type, Var};
 
 impl Checker<'_> {
     pub(super) fn meta(&mut self) -> u32 {
@@ -117,7 +117,7 @@ impl Checker<'_> {
             }
             Type::Forall(s) => {
                 self.metas_zonked(&s.body, skip_vacuous_bounds, out);
-                for part in s.overlays.iter().flatten() {
+                for part in s.premise_types() {
                     self.metas_zonked(part, skip_vacuous_bounds, out);
                 }
             }
@@ -292,7 +292,12 @@ impl Checker<'_> {
                 .zip(&t.vars)
                 .all(|((_, k1), (_, k2))| k1 == k2)
             && s.outlives.len() == t.outlives.len()
-            && s.overlays.len() == t.overlays.len()
+            && s.premises.len() == t.premises.len()
+            && s.premises.iter().zip(&t.premises).all(|p| match p {
+                (Premise::Holds(a, _), Premise::Holds(b, _))
+                | (Premise::ErrorsHold(a, _), Premise::ErrorsHold(b, _)) => a == b,
+                (a, b) => matches!((a, b), (Premise::Overlay(_), Premise::Overlay(_))),
+            })
         {
             self.unify_forall(s, t)
         } else {
@@ -324,11 +329,11 @@ impl Checker<'_> {
             self.unify(&rs, &rt)?;
         }
         for (a, b) in s
-            .map_overlays(|x| substitute(x, &map_s))
+            .map_premises(|x| substitute(x, &map_s))
             .iter()
-            .zip(t.map_overlays(|x| substitute(x, &map_t)))
+            .zip(t.map_premises(|x| substitute(x, &map_t)))
         {
-            for (a, b) in a.iter().zip(&b) {
+            for (a, b) in a.types().iter().zip(b.types()) {
                 self.unify(a, b)?;
             }
         }

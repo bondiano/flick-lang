@@ -96,7 +96,7 @@ pub(crate) fn in_regions(s: &Scheme, renamed: &[(Name, Name)]) -> Scheme {
         return s.clone();
     }
     Scheme {
-        overlays: s.map_overlays(|t| substitute(t, &map)),
+        premises: s.map_premises(|t| substitute(t, &map)),
         vars: s.vars.clone(),
         body: substitute(&s.body, &map),
         outlives: (s.outlives.iter())
@@ -165,7 +165,7 @@ pub(crate) fn substitute(t: &Type, map: &HashMap<Name, Inst>) -> Type {
                 .map(|(n, i)| (n.clone(), i.clone()))
                 .collect();
             Type::Forall(Rc::new(Scheme {
-                overlays: sc.map_overlays(|t| substitute(t, &inner)),
+                premises: sc.map_premises(|t| substitute(t, &inner)),
                 vars: sc.vars.clone(),
                 body: substitute(&sc.body, &inner),
                 outlives: sc

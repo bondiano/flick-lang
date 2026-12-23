@@ -256,6 +256,14 @@ fn is_opaque_data(data: &Data) -> bool {
     )
 }
 
+/// Storage a program writes in place: equal only to itself, like a cell.
+fn is_mutable_storage(data: &Data) -> bool {
+    matches!(
+        data,
+        Data::LocalArray { .. } | Data::Cell { .. } | Data::Var { .. }
+    )
+}
+
 pub fn values_equal(
     heap: &Heap,
     left: &Value,
@@ -432,7 +440,7 @@ fn equal_with(heap: &Heap, left: &Value, right: &Value, strict_zero: bool) -> Re
             (Value::Object(a), Value::Object(b)) => {
                 let (a_data, b_data) = (&heap.object(a.id())?.data, &heap.object(b.id())?.data);
                 if is_opaque_data(a_data) || is_opaque_data(b_data) {
-                    if strict_zero {
+                    if strict_zero || is_mutable_storage(a_data) || is_mutable_storage(b_data) {
                         a.id() == b.id()
                     } else {
                         return Err(unsupported("closure equality"));
@@ -451,14 +459,8 @@ fn equal_with(heap: &Heap, left: &Value, right: &Value, strict_zero: bool) -> Re
                     return Err(unsupported("opaque arena capability equality"));
                 }
             }
-            (Value::Cell(a), Value::Cell(b)) if strict_zero => a == b,
-            (Value::Cell(_), _) | (_, Value::Cell(_)) => {
-                if strict_zero {
-                    false
-                } else {
-                    return Err(unsupported("cell equality requires Ref.same"));
-                }
-            }
+            // a cell is equal only to itself, whatever it stores
+            (Value::Cell(a), Value::Cell(b)) => a == b,
             _ => false,
         };
         if !same {
