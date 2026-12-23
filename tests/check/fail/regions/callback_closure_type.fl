@@ -14,6 +14,10 @@ nested : Option (Unit -> Unit -> Int)
 let nested = Option.map (fun x -> fun () -> fun () -> x) (Some "text")
 //           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Option (Unit -> Unit -> Int)`, found `Option (Unit -> Unit -> String)`
 
+in_data : Option (List (Unit -> Int))
+let in_data = Option.map (fun x -> [fun () -> x]) (Some "text")
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Option (List (Unit -> Int))`, found `Option (List (Unit -> String))`
+
 escaped : Unit ->{Alloc} Unit
 let escaped () =
   let _ = scope s {
@@ -21,4 +25,4 @@ let escaped () =
     Option.map (fun x -> fun () -> x) (Some v)
   }
   ()
-//~ FLICK-G002 @20:5-21:47 the value of this `scope` has type `Option (Unit -> Value s String)`: region `s` ends with its `scope`, so the value cannot leave it
+//~ FLICK-G002 @24:5-25:47 the value of this `scope` has type `Option (Unit -> Value s String)`: region `s` ends with its `scope`, so the value cannot leave it

@@ -200,7 +200,11 @@ let leak () =
 
 #[test]
 fn a_zero_bound_cannot_narrow_generic_or_concrete_capture_data() {
-    accepts("narrow : forall a. a -> a^{}\nlet narrow value = value\n");
+    // `a` may stand for a `Handle s`, which the next program cannot narrow
+    rejects(
+        "narrow : forall a. a -> a^{}\nlet narrow value = value\n",
+        &[codes::G001],
+    );
     rejects(
         "narrow : forall s. Handle s -> (Handle s)^{}\nlet narrow value = value\n",
         &[codes::G001],
@@ -222,14 +226,19 @@ let inside () =
 
 #[test]
 fn unqualified_data_patterns_do_not_claim_generic_payloads_are_capture_free() {
-    accepts(
-        r"report : Failure none ->{} Unit
+    let spawn_hidden = |context: &str| {
+        format!(
+            r"report : Failure none ->{{}} Unit
 let report _ = ()
-spawn_hidden : forall s a. Fiber.Owner s -> Identity a ->{} Unit
+spawn_hidden : forall s a. {context}Fiber.Owner s -> Identity a ->{{}} Unit
 let spawn_hidden owner (Identity value) =
-  ignore (Fiber.spawn owner report (task { ignore value }))
-",
-    );
+  ignore (Fiber.spawn owner report (task {{ ignore value }}))
+"
+        )
+    };
+    // the payload may be a cell, which only its owner may use
+    rejects(&spawn_hidden(""), &[codes::T120]);
+    accepts(&spawn_hidden("Send a => "));
 }
 
 #[test]

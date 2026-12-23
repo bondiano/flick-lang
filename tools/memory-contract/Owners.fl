@@ -1,0 +1,160 @@
+/// Bounded storage with an owner: a budgeted arena, a pool of two slots carved
+/// from it, and a lease that comes back when its fiber is cancelled.
+/// `vectors.mjs` has the expected lines.
+module Owners exposing (main)
+
+import Arena
+import Buffer
+import BufferPool exposing (Lease)
+import Deferred
+import Effect
+import Host
+import Platform
+
+type alias Bytes t = Lease t Buffer.Managed 2 UInt8
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+describe : Arena.Failure -> String
+let describe failure =
+  match failure with
+  | Arena.Unsupported _ -> "unsupported"
+  | Arena.InvalidLayout -> "invalid layout"
+  | Arena.Overflow -> "overflow"
+  | Arena.Exhausted { requested; remaining } ->
+    "exhausted, requested " ++ show requested ++ " of " ++ show remaining
+
+placed : Int ->{Scope s} Result Arena.Failure (Arena.Placed s Buffer.Managed)
+let placed bytes =
+  match (Arena.allocator Arena.managed_memory, Arena.budget bytes) with
+  | (Ok source, Some limit) -> Arena.make_in source limit
+  | (Err failure, _) -> Err failure
+  | (_, None) -> Err Arena.InvalidLayout
+
+two : Buffer.Size 2
+let two = Buffer.next Buffer.one
+
+layout : Arena.Layout UInt8 2
+let layout = { element = Arena.u8; align = 1; capacity = two }
+
+// The second buffer does not fit: it takes nothing, and the first keeps its bytes.
+arena : Unit ->{State, Host.Console} Unit
+let arena () = scope {
+  match placed 20 with
+  | Err failure -> say (describe failure)
+  | Ok place ->
+    match Arena.buffer_in place layout 7 with
+    | Err failure -> say (describe failure)
+    | Ok first ->
+      let before = Arena.remaining place
+      match Arena.buffer_in place layout 1 with
+      | Ok _ -> say "arena: a second buffer"
+      | Err failure ->
+        say ("arena: " ++ describe failure ++ ", taken " ++ show (before - Arena.remaining place))
+      match Buffer.fin two 1 with
+      | Some last -> Arena.write last 9 first
+      | None -> say "arena: no last element"
+      say
+        ("arena: "
+          ++ show (Arena.copy_out first)
+          ++ ", index 2 fits "
+          ++ show (Option.is_some (Buffer.fin two 2)))
+}
+
+put : Int -> UInt8 -> Bytes t ->{State} (List UInt8, Bytes t)
+let put i x lease =
+  let seen =
+    BufferPool.borrow lease (fun slot ->
+      match Buffer.fin two i with
+      | Some at -> BufferPool.write at x slot
+      | None -> ()
+      BufferPool.copy_out slot
+    )
+  (seen, lease)
+
+pool : Unit ->{State, Host.Console} Unit
+let pool () = scope {
+  match placed 64 with
+  | Err failure -> say (describe failure)
+  | Ok place ->
+    match BufferPool.make_in place layout 2 5 with
+    | Err failure -> say (describe failure)
+    | Ok slots ->
+      match (BufferPool.acquire slots, BufferPool.acquire slots) with
+      | (Ok a, Ok b) ->
+        match BufferPool.acquire slots with
+        | Ok c ->
+          say "pool: a third lease"
+          BufferPool.release c
+        | Err BufferPool.Exhausted ->
+          say ("pool: third request exhausted, free " ++ show (BufferPool.free slots))
+        let (written, a) = put 1 9 a
+        let (refused, a) = put 2 8 a
+        let (other, b) = put 2 8 b
+        say ("pool: " ++ show written ++ " " ++ show refused ++ " " ++ show other)
+        BufferPool.release a
+        say ("pool: released, free " ++ show (BufferPool.free slots))
+        match BufferPool.acquire slots with
+        | Ok c ->
+          let (again, c) = put 0 1 c
+          say ("pool: reacquired " ++ show again)
+          BufferPool.release c
+        | Err BufferPool.Exhausted -> say "pool: still exhausted"
+        BufferPool.release b
+      | (Ok a, Err _) -> BufferPool.release a
+      | (Err _, Ok b) -> BufferPool.release b
+      | (Err _, Err _) -> say "pool: no leases"
+      say ("pool: free " ++ show (BufferPool.free slots) ++ " of " ++ show (BufferPool.slots slots))
+}
+
+quiet : Failure e -> Unit
+let quiet _ = ()
+
+// The child holds both slots when it is cancelled and releases neither itself.
+cancelled : Unit ->{State, Host.Console, Async} Unit
+let cancelled () = scope {
+  match placed 64 with
+  | Err failure -> say (describe failure)
+  | Ok place ->
+    match BufferPool.make_in place layout 2 0 with
+    | Err failure -> say (describe failure)
+    | Ok slots ->
+      scope owner {
+        let started : Deferred.Deferred none Unit = Deferred.make ()
+        let _child =
+          Fiber.spawn
+            owner
+            quiet
+            (task {
+              scope {
+                match (BufferPool.acquire slots, BufferPool.acquire slots) with
+                | (Ok a, Ok b) ->
+                  let (_, a) = put 0 3 a
+                  say ("cancel: child holds both, free " ++ show (BufferPool.free slots))
+                  ignore (Deferred.succeed () started)
+                  Effect.never ()
+                  BufferPool.release a
+                  BufferPool.release b
+                | (Ok a, Err _) -> BufferPool.release a
+                | (Err _, Ok b) -> BufferPool.release b
+                | (Err _, Err _) -> say "cancel: no leases"
+              }
+            })
+        Deferred.await_ started
+      }
+      say ("cancel: after the child, free " ++ show (BufferPool.free slots))
+      match BufferPool.acquire slots with
+      | Ok lease ->
+        BufferPool.borrow lease (BufferPool.fill 0 _)
+        let (clean, lease) = put 1 4 lease
+        say ("cancel: reacquired " ++ show clean)
+        BufferPool.release lease
+      | Err BufferPool.Exhausted -> say "cancel: exhausted"
+}
+
+main : Unit ->{State, Host.Console, Async; AppError} Unit
+let main () =
+  arena ()
+  pool ()
+  cancelled ()

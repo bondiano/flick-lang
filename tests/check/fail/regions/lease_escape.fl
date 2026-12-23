@@ -80,3 +80,24 @@ let buffered r = ScopedRef.use r (fun b -> match b with | Buf h -> h)
 resource : Resource q e (Ref Int, Int) ->{IO, State; e} Ref Int
 let resource r = Resource.use r (fun p -> match p with | (c, _) -> c)
 //                                                                 ^ FLICK-T007 found `Ref Int`: the type variable `t` would escape the scope of its `forall`
+
+// Data around the closure does not hide the lease, nor does a bound that is
+// still being inferred when the closure's type is taken.
+in_some : ScopedRef s (Ref Int) ->{IO} Option (Unit -> Ref Int)
+let in_some r = ScopedRef.use r (fun x -> Some (fun () -> x))
+//                                        ^^^^^^^^^^^^^^^^^^ FLICK-T007 found `Option (Unit -> Ref Int)`: the type variable `t` would escape the scope of its `forall`
+
+in_record : ScopedRef s (Ref Int) ->{IO} { get : Unit -> Ref Int }
+let in_record r = ScopedRef.use r (fun x -> { get = fun () -> x })
+//                                          ^^^^^^^^^^^^^^^^^^^^^ FLICK-T007 found `{ get : Unit -> Ref Int }`: the type variable `t` would escape the scope of its `forall`
+
+in_tuple : ScopedRef s a ->{IO} (Unit, Unit -> a)
+let in_tuple r = ScopedRef.use r (fun x -> ((), fun () -> x))
+//                                         ^^^^^^^^^^^^^^^^^ FLICK-T007 found `(Unit, Unit -> a)`: the type variable `t` would escape the scope of its `forall`
+
+second : a^c -> a^c -> a^c
+let second _ y = y
+
+beside : ScopedRef s a -> List a ->{IO} List (List (Unit -> a))
+let beside r xs = ScopedRef.use r (fun y -> List.map (fun x -> [fun () -> x, fun () -> second x y]) xs)
+//                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T007 found `List (List (Unit -> a))`: the type variable `t` would escape the scope of its `forall`

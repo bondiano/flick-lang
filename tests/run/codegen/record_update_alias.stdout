@@ -1,0 +1,25 @@
+stored        2,0 9,0
+allocated     2,0 9,0
+nested        2,0 9,0
+assigned      2,0 9,0
+branched      2,0 9,0
+looped        2,0 9,0
+picked        2,0 9,0
+paired        2,0 9,0
+kept          2,0 9,0
+kept_alias    2,0 9,0
+kept_part     2,0 9,0
+read_after    902
+read_before   209
+read_first    2,0 9,0
+read_alias    209
+unpacked      209
+matched       209
+guarded       2
+piped         209
+within        11
+compared      false
+part_compared false
+alone         { x = 9, y = 7 }
+swapped       { x = 7, y = 2 }
+returned      { x = 9, y = 1 }

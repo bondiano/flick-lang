@@ -77,13 +77,9 @@ impl ErasedWitnesses {
                 let fc::Type::Erased(inner) = param.as_ref() else {
                     unreachable!();
                 };
-                let subst = self.var_subst(inner);
-                let next = if subst.is_empty() {
-                    (**result).clone()
-                } else {
-                    result.substitute(&subst)
-                };
-                self.erase_ty(&next)
+                let mut subst = Vec::new();
+                self.refine(inner, &mut subst);
+                self.erase_ty(&result.substitute(&subst))
             }
             fc::Type::Captured {
                 ty: inner,
@@ -123,11 +119,7 @@ impl ErasedWitnesses {
                 let fc::Type::Erased(inner) = param.as_ref() else {
                     unreachable!();
                 };
-                for (name, target) in self.var_subst(inner) {
-                    if !subst.iter().any(|(n, _)| n == &name) {
-                        subst.push((name, target));
-                    }
-                }
+                self.refine(&inner.substitute(subst), subst);
                 self.strip_erased_spine(result, subst)
             }
             fc::Type::Fun {
@@ -165,14 +157,18 @@ impl ErasedWitnesses {
         }
     }
 
-    fn var_subst(&self, inner: &fc::Type) -> Vec<(String, fc::Type)> {
+    /// Adds what a witness of the type `inner` says to `subst`.
+    fn refine(&self, inner: &fc::Type, subst: &mut Vec<(String, fc::Type)>) {
         let bare_inner = bare(inner);
         let Some((ctor_vars, built_ty)) = self.unique_ctor_built(bare_inner) else {
-            return Vec::new();
+            return;
         };
-        let mut out = Vec::new();
-        collect_var_equalities(&ctor_vars, &built_ty, bare_inner, &mut out);
-        out
+        let mut equal = Vec::new();
+        let mut seen = HashMap::new();
+        collect_equalities(&ctor_vars, &built_ty, bare_inner, &mut seen, &mut equal);
+        for (left, right) in equal {
+            equate(&left, &right, subst);
+        }
     }
 
     fn unique_ctor_built(&self, inner: &fc::Type) -> Option<(HashSet<String>, fc::Type)> {
@@ -258,27 +254,77 @@ fn structurally_compatible(
     }
 }
 
-fn collect_var_equalities(
+/// The pairs of types that a witness built as `ctor_ty` makes equal. `seen` has
+/// what stood at the first place of each constructor variable: what stands at
+/// a later place of it (`Refl : Eq a a`) is the same type.
+fn collect_equalities(
     ctor_vars: &HashSet<String>,
     ctor_ty: &fc::Type,
     query: &fc::Type,
-    out: &mut Vec<(String, fc::Type)>,
+    seen: &mut HashMap<String, fc::Type>,
+    out: &mut Vec<(fc::Type, fc::Type)>,
 ) {
     match (ctor_ty, query) {
-        (fc::Type::Var(v), _) if ctor_vars.contains(v) => {}
-        (_, fc::Type::Var(name)) if !mentions_any_var(ctor_ty, ctor_vars) => {
-            if !out.iter().any(|(n, _)| n == name) {
-                out.push((name.clone(), ctor_ty.clone()));
-            }
+        (fc::Type::Var(v), _) if ctor_vars.contains(v) => match seen.get(v) {
+            Some(first) => out.push((first.clone(), query.clone())),
+            None => drop(seen.insert(v.clone(), query.clone())),
+        },
+        (_, fc::Type::Var(_)) if !mentions_any_var(ctor_ty, ctor_vars) => {
+            out.push((ctor_ty.clone(), query.clone()));
         }
         (fc::Type::App { head: h1, arg: a1 }, fc::Type::App { head: h2, arg: a2 }) => {
-            collect_var_equalities(ctor_vars, h1, h2, out);
-            collect_var_equalities(ctor_vars, a1, a2, out);
+            collect_equalities(ctor_vars, h1, h2, seen, out);
+            collect_equalities(ctor_vars, a1, a2, seen, out);
         }
         (fc::Type::Tuple(xs), fc::Type::Tuple(ys)) if xs.len() == ys.len() => {
             for (x, y) in xs.iter().zip(ys) {
-                collect_var_equalities(ctor_vars, x, y, out);
+                collect_equalities(ctor_vars, x, y, seen, out);
             }
+        }
+        _ => {}
+    }
+}
+
+/// Unifies two types under `subst`, whose targets name no variable it replaces.
+fn equate(left: &fc::Type, right: &fc::Type, subst: &mut Vec<(String, fc::Type)>) {
+    let (left, right) = (left.substitute(subst), right.substitute(subst));
+    if left == right {
+        return;
+    }
+    match (&left, &right) {
+        (ty, fc::Type::Var(name)) | (fc::Type::Var(name), ty) => {
+            if ty.contains(&mut |t| matches!(t, fc::Type::Var(n) if n == name)) {
+                return;
+            }
+            let found = [(name.clone(), ty.clone())];
+            for (_, earlier) in subst.iter_mut() {
+                *earlier = earlier.substitute(&found);
+            }
+            subst.extend(found);
+        }
+        (fc::Type::App { head: h1, arg: a1 }, fc::Type::App { head: h2, arg: a2 }) => {
+            equate(h1, h2, subst);
+            equate(a1, a2, subst);
+        }
+        (fc::Type::Tuple(xs), fc::Type::Tuple(ys)) if xs.len() == ys.len() => {
+            for (x, y) in xs.iter().zip(ys) {
+                equate(x, y, subst);
+            }
+        }
+        (
+            fc::Type::Fun {
+                param: p1,
+                result: r1,
+                ..
+            },
+            fc::Type::Fun {
+                param: p2,
+                result: r2,
+                ..
+            },
+        ) => {
+            equate(p1, p2, subst);
+            equate(r1, r2, subst);
         }
         _ => {}
     }
@@ -288,9 +334,85 @@ fn collect_var_equalities(
 mod tests {
     use std::collections::HashSet;
 
-    use crate::check::check_program;
+    use crate::check::{TypeError, check_program};
     use crate::run;
     use crate::syntax::{Name, Path};
+
+    fn errors(src: &str) -> Vec<(Path, TypeError)> {
+        let modules = run::compile_source(src).expect("compile");
+        let checked: HashSet<Name> = (modules.iter())
+            .map(|m| Name::from(m.name.as_str()))
+            .collect();
+        check_program(&run::program(&modules), &run::decls(&modules), &checked)
+    }
+
+    /// `Refl : Eq a a` says its two arguments are one type, directly, inside
+    /// a type, part by part and together with other witnesses.
+    #[test]
+    fn a_repeated_constructor_variable_equates_its_places() {
+        let found = errors(
+            r"module App.Cast exposing (..)
+
+type Eq a b =
+  | Refl : Eq a a
+
+cast : erased (Eq a b) -> a -> b
+let cast proof value =
+  match proof with
+  | Refl -> value
+
+nested : erased (Eq (List a) b) -> List a -> b
+let nested proof value =
+  match proof with
+  | Refl -> value
+
+through : erased (Eq a b) -> erased (Eq b c) -> a -> c
+let through first second value =
+  match first with
+  | Refl ->
+    match second with
+    | Refl -> value
+
+back : erased (Eq a b) -> erased (Eq c b) -> a -> c
+let back first second value =
+  match first with
+  | Refl ->
+    match second with
+    | Refl -> value
+
+around : erased (Eq a b) -> erased (Eq a c) -> erased (Eq d c) -> b -> d
+let around first second third value =
+  match first with
+  | Refl ->
+    match second with
+    | Refl ->
+      match third with
+      | Refl -> value
+
+parts : erased (Eq (List a, b) (List b, c)) -> List a -> List c
+let parts proof values =
+  match proof with
+  | Refl -> values
+
+type Chain a b c d =
+  | Linked : Chain a a b b
+
+linked : erased (Chain a b b c) -> a -> c
+let linked proof value =
+  match proof with
+  | Linked -> value
+
+used : Unit -> Int
+let used () =
+  cast Refl 1
+    + through Refl Refl 2
+    + back Refl Refl 3
+    + around Refl Refl Refl 4
+    + linked Linked (List.length (parts Refl [5]))
+",
+        );
+        assert!(found.is_empty(), "{found:#?}");
+    }
 
     #[test]
     fn model_accepts_erased_witness_program() {

@@ -188,7 +188,12 @@ impl<'a> Gen<'a> {
                 {
                     if !matches!(&rhs_expr.kind, ExprKind::Lit(_)) {
                         let ty = shape.field_go_type(place);
-                        *val = self.spill_typed(Typed { code: *val, ty }).code;
+                        // a field read is atomic text, but this update changes the field
+                        let code = Code {
+                            atomic: false,
+                            ..*val
+                        };
+                        *val = self.spill_typed(Typed { code, ty }).code;
                     }
                 }
             }

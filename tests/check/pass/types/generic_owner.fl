@@ -1,0 +1,28 @@
+// Generic code sends what it takes when the signature asks for `Send`, and
+// code that captures data under `^{}` whose functions capture nothing.
+module App.GenericOwner exposing (..)
+
+import Fiber
+
+variable : Send a => Fiber.Owner s -> a^{} ->{Async, Scope s} Unit
+let variable s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+
+data : Send a => Fiber.Owner s -> (Option a)^{} ->{Async, Scope s} Unit
+let data s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+
+code : Fiber.Owner s -> (Option (Unit -> Int))^{} ->{Async, Scope s} Unit
+let code s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+
+result : Fiber.Owner s -> (Unit -> a)^{} ->{Async, Scope s} Unit
+let result s make =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore (make ()) })
+  ()
+
+closure : a -> (Unit -> a)
+let closure x = fun () -> x

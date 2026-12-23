@@ -62,7 +62,16 @@ impl<'d> Gen<'_, 'd> {
         // first write so `{ r | a = r.b; b = r.a }` reads old fields before mutating.
         if fields.len() > 1 {
             for ((_, rhs_expr), val) in fields.iter().zip(&mut js[1..]) {
-                if !matches!(&rhs_expr.kind, ExprKind::Lit(_)) {
+                if matches!(&rhs_expr.kind, ExprKind::Lit(_)) {
+                    continue;
+                }
+                // `spill` takes a property for a name that never changes
+                if val.atom().is_some_and(|text| text.contains('.')) {
+                    let t = self.temp();
+                    let old = self.constant(&t, *val);
+                    self.buf.push(old);
+                    *val = self.leaf(&t);
+                } else {
                     *val = self.spill(*val);
                 }
             }
