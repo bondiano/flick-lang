@@ -47,6 +47,7 @@ fn variant_inference_does_not_forget_payloads_guards_or_lexical_scope() {
         "let t = Done true\n  let t = s\n  match t with | Done b -> b",
         "let mut t = Done true\n  t = s\n  match t with | Done b -> b",
         "let Done _ = s else (match s with | Done x -> x)\n  true",
+        "let Done _ = (identity s) else false\n  match s with | Done x -> x",
         "match s with\n  | Done _ when false -> true\n  | _ -> match s with | Done b -> b",
         "match s with\n  | Done _ | Waiting -> match s with | Done b -> b",
         "match s with\n  | Done _ as x | Waiting as x -> match x with | Done b -> b",

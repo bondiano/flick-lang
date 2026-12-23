@@ -85,7 +85,26 @@ impl Checker<'_> {
         }
     }
 
+    /// A let initializer is always a block, even for a single name. Only
+    /// transparent wrappers preserve the identity of the subject.
+    fn variant_source<'n>(&self, mut node: &'n Node) -> Option<&'n Node> {
+        loop {
+            if self.typing.coercions.contains_key(&node.range()) {
+                return None;
+            }
+            if !matches!(node.kind, K::Block | K::ParenExpr) {
+                return Some(node);
+            }
+            let mut children = node.nodes();
+            node = children.next()?;
+            if children.next().is_some() {
+                return None;
+            }
+        }
+    }
+
     pub(in crate::types) fn variant_local(&self, node: &Node) -> Option<u32> {
+        let node = self.variant_source(node)?;
         let local = &self.cx.locals[self.direct_local_target(node)?];
         match local.binding {
             Binding::Mut | Binding::Lazy | Binding::LazyMut | Binding::Erased => None,
@@ -96,15 +115,9 @@ impl Checker<'_> {
     /// Use the resolved binder, even if a later `let` shadows it. Calls
     /// through a function value and partial constructors give no evidence.
     fn variant_of(&self, node: &Node) -> Option<Pat> {
-        if self.typing.coercions.contains_key(&node.range()) {
-            return None;
-        }
+        let node = self.variant_source(node)?;
         let mut children = node.nodes();
         let (head, arity) = match node.kind {
-            K::Block | K::ParenExpr => {
-                let only = children.next()?;
-                return children.next().is_none().then(|| self.variant_of(only))?;
-            }
             K::IfExpr => {
                 let yes = self.variant_of(children.nth(1)?)?;
                 return (self.variant_of(children.next()?)? == yes).then_some(yes);
