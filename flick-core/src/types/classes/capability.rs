@@ -23,6 +23,8 @@ mod rows;
 
 pub(in crate::types) use declared::unreviewed_claims;
 
+use std::borrow::Cow;
+
 use super::ownership::kind_supports_ownership;
 use super::solve::{Givens, Outcome};
 use super::{Dict, args_of};
@@ -164,6 +166,9 @@ struct Walk {
     count_metas: bool,
 }
 
+/// The type a reason names, written only once a part fails: most walks hold.
+type Shown<'a> = &'a dyn Fn() -> String;
+
 impl Walk {
     const fn new(class: Lang) -> Self {
         Self {
@@ -215,11 +220,11 @@ impl Walk {
 
     /// A part that fails as a whole, `shown`: `what` says why, after its
     /// subject.
-    fn part(&self, shown: &str, what: &str) -> Verdict {
+    fn part(&self, shown: Shown<'_>, what: &str) -> Verdict {
         if self.path.is_empty() {
             Verdict::Fails(format!("it {what}"))
         } else {
-            self.fails(format!("`{shown}` {what}"))
+            self.fails(format!("`{}` {what}", shown()))
         }
     }
 
@@ -279,27 +284,29 @@ impl Checker<'_> {
             return Verdict::Holds;
         }
         // every numeric type (`Num::ALL`) is plain immutable data (`DeepImmutable`, `Share`, `Send`)
-        if let Type::Meta(meta) = &resolved
+        if let Type::Meta(meta) = &*resolved
             && meta
                 .inference_type_root()
                 .is_some_and(|m| self.store.is_numeric(m))
         {
             return Verdict::Holds;
         }
-        if matches!(resolved, Type::Meta(_)) || waits(&resolved) {
+        if matches!(*resolved, Type::Meta(_)) || waits(&resolved) {
             if walk.counted(&resolved) {
                 return Verdict::Holds;
             }
             return Verdict::Stuck;
         }
-        match &resolved {
+        match &*resolved {
             // compile-time only: there is no value to hold
             Type::Symbol(_) | Type::Index(_) | Type::Erased(_) => Verdict::Holds,
             Type::Union(..) | Type::Without { .. } => {
                 self.norm_capability(&resolved, givens, walk, depth)
             }
-            Type::Fun { .. } => Self::captured_code(&self.show(&resolved), Runs::Function, walk),
-            Type::Exists { .. } => Self::captured_code(&self.show(&resolved), Runs::Module, walk),
+            Type::Fun { .. } => Self::captured_code(&|| self.show(&resolved), Runs::Function, walk),
+            Type::Exists { .. } => {
+                Self::captured_code(&|| self.show(&resolved), Runs::Module, walk)
+            }
             Type::Forall {
                 vars,
                 constraints,
@@ -402,21 +409,22 @@ impl Checker<'_> {
 
     /// `ty` with its metas and equal skolems resolved, keeping the qualifiers
     /// that say what its functions capture.
-    fn resolve_qualified(&self, ty: &Type, depth: usize) -> Type {
-        match self.store.resolve(ty) {
-            Type::Skolem(s) if depth <= MAX_DEPTH => match self.store.equal(s) {
-                Some(eq) => self.resolve_qualified(eq, depth + 1),
-                None => Type::Skolem(s),
-            },
-            other => other,
+    fn resolve_qualified<'a>(&'a self, ty: &'a Type, depth: usize) -> Cow<'a, Type> {
+        let resolved = self.store.head(ty);
+        if let Type::Skolem(s) = *resolved
+            && depth <= MAX_DEPTH
+            && let Some(equal) = self.store.equal(s)
+        {
+            return self.resolve_qualified(equal, depth + 1);
         }
+        resolved
     }
 
     /// Code a value runs, a function, the values of a packed module or a
     /// value that keeps functions: a qualifier around it says what it
     /// captures, and without one it may capture anything. It is never
     /// `DeepImmutable`.
-    fn captured_code(shown: &str, code: Runs, walk: &Walk) -> Verdict {
+    fn captured_code(shown: Shown<'_>, code: Runs, walk: &Walk) -> Verdict {
         let (what, none) = match code {
             Runs::Function => ("is a function", "no function"),
             Runs::Computation => ("is a computation", "no computation"),
