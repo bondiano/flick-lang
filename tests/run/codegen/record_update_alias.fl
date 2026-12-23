@@ -51,7 +51,13 @@ let assigned n =
 branched : Int -> (Point, Point)
 let branched n =
   let b = { x = n; y = 0 }
-  let a = if n > 1 then b else { x = 0; y = n }
+  let a =
+    if n > 1 then
+      b
+    else {
+      x = 0
+      y = n
+    }
   let c = { ...a; x = 9 }
   (b, c)
 
@@ -74,9 +80,7 @@ let rec itself n p = if n > 0 then itself (n - 1) p else p
 
 pick : Int -> Point -> Point -> Point
 let rec pick n h other =
-  if n > 0 then pick (n - 1) h other
-  else if h.x > 1 then itself 0 h
-  else other
+  if n > 0 then pick (n - 1) h other else if h.x > 1 then itself 0 h else other
 
 both : Int -> Point -> Point -> (Point, Point)
 let rec both n a b = if n > 0 then both (n - 1) a b else (a, b)
@@ -91,7 +95,12 @@ let keep r h =
 
 keep_alias : Ref Point -> Point ->{State} Point
 let keep_alias r h =
-  let a = if h.y > 100 then { x = 0; y = 0 } else h
+  let a =
+    if h.y > 100 then {
+      x = 0
+      y = 0
+    } else
+      h
   Ref.set r a
   h
 
@@ -158,13 +167,16 @@ let spread (x, p) = ({ x; y = 0 }, p)
 read_alias : Int -> Int
 let read_alias n =
   let b = { x = n; y = 0 }
-  weigh n b.x (
-    match n with
-    | 2 ->
-      let a = b
-      { ...a; x = 9 }
-    | _ -> { x = 0; y = 0 }
-  )
+  weigh
+    n
+    b.x
+    (
+      match n with
+      | 2 ->
+        let a = b
+        { ...a; x = 9 }
+      | _ -> { x = 0; y = 0 }
+    )
 
 unpacked : Int -> Int
 let unpacked n =
