@@ -327,6 +327,18 @@ impl Heap {
     }
 
     pub fn drop_values_in_place(&mut self, pending: &mut Vec<Value>) -> Result<(), Error> {
+        if self.should_defer_drops() {
+            let batch = mem::take(pending);
+            self.push_pending_batch(batch);
+            let budget = self.drop_budget.unwrap_or(0);
+            if budget > 0 {
+                self.drain_drops(budget)?;
+            }
+            return Ok(());
+        }
+        if self.pending_drop_items > 0 {
+            self.drain_all_drops()?;
+        }
         let mut failure = None;
         while let Some(value) = pending.pop() {
             match value {
@@ -365,10 +377,12 @@ impl Heap {
     fn release_data(&mut self, id: ObjectId, data: Data, pending: &mut Vec<Value>) {
         match data {
             Data::Continuation { execution, id } => {
+                self.live_eager_finalizers = self.live_eager_finalizers.saturating_sub(1);
                 self.dropped_continuations.push((execution, id));
             }
             Data::ForeignHandle { execution, host_id }
             | Data::ForeignCycle { execution, host_id } => {
+                self.live_eager_finalizers = self.live_eager_finalizers.saturating_sub(1);
                 self.released_foreign_handles.push((execution, host_id));
             }
             Data::NativeHandle(handle) => handle.finalize_on_drop(),

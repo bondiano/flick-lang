@@ -277,6 +277,13 @@ impl Machine<'_, '_> {
     }
 
     fn maybe_quantum_preempt(&mut self) -> Result<(), Error> {
+        if self.quantum <= 1
+            && self.heap.pending_drop_count() > 0
+            && let Some(budget) = self.heap.drop_budget()
+            && budget > 0
+        {
+            self.heap.drain_drops(budget)?;
+        }
         kernel_scheduler::maybe_quantum_preempt(self)
     }
 
