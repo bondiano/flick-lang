@@ -96,8 +96,7 @@ pub(crate) fn load_for_project(
     let mut packages = Vec::with_capacity(shipped.len());
     let mut bundled = Vec::with_capacity(shipped.len());
     for (package, dir) in shipped {
-        let (pin_json, component_wasm, host) =
-            read_verified_plugin(&package, &dir, capabilities)?;
+        let (pin_json, component_wasm, host) = read_verified_plugin(&package, &dir, capabilities)?;
         let descriptor = plugins
             .load(Arc::new(host), capabilities)
             .map_err(|e| failed(Some(&package), e.to_string()))?;
