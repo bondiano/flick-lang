@@ -130,6 +130,15 @@ impl CompiledRegionModule {
         Ok(Self)
     }
 
+    pub fn compile_in_background(_bytecode: &Arc<EnginePrepared>) -> Result<Self, String> {
+        Ok(Self)
+    }
+
+    #[must_use]
+    pub const fn is_compiling(&self) -> bool {
+        false
+    }
+
     #[must_use]
     pub const fn compiled_count(&self) -> usize {
         0
@@ -152,6 +161,7 @@ mod enabled {
     use std::fmt;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
+    use std::thread;
 
     use flick_core::ir::memory::Name;
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -160,7 +170,7 @@ mod enabled {
     use super::RegionEntryMeta;
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     use super::hot::HotSet;
-    use super::runtime::encode_and_instantiate_plan;
+    use super::runtime::encode_plan;
     use super::select::RegionPlan;
     use crate::native::backend::{RegionBackend, RegionModuleHandle, active_region_backend};
     use crate::opcode::Prepared as EnginePrepared;
@@ -175,14 +185,19 @@ mod enabled {
         backend: Arc<dyn RegionBackend>,
     }
 
+    /// The compiled module, once there is one; `None` if compiling it failed.
+    type HandleSlot = OnceLock<Option<Box<dyn RegionModuleHandle>>>;
+
     #[derive(Default)]
     pub struct CompiledRegionModule {
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-        wasm_bytes: Vec<u8>,
+        wasm_bytes: Arc<Vec<u8>>,
         entries: Vec<RegionEntryMeta>,
         entry_by_code: BTreeMap<usize, usize>,
         all_deps: BTreeSet<Name>,
-        handle: OnceLock<Option<Box<dyn RegionModuleHandle>>>,
+        /// Shared with the thread that compiles the module in the background.
+        handle: Arc<HandleSlot>,
+        background: bool,
         lazy_source: Mutex<Option<LazySource>>,
         call_hits: AtomicU32,
     }
@@ -197,6 +212,20 @@ mod enabled {
     }
 
     impl CompiledRegionModule {
+        /// Encodes and validates the pure regions now and compiles them on
+        /// another thread; the Engine interprets them until they are ready.
+        /// A backend that compiles lazily does so as in [`Self::compile_all`].
+        pub fn compile_in_background(bytecode: &Arc<EnginePrepared>) -> Result<Self, String> {
+            let Some(backend) = active_region_backend() else {
+                return Ok(Self::default());
+            };
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+            let plan = RegionPlan::analyze(bytecode, &[]);
+            #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+            let plan = RegionPlan::analyze_plain(bytecode);
+            Self::from_plan(bytecode, plan, backend, true)
+        }
+
         pub fn compile_all(bytecode: &Arc<EnginePrepared>) -> Result<Self, String> {
             #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
             {
@@ -208,7 +237,7 @@ mod enabled {
                     return Ok(Self::default());
                 };
                 let plan = RegionPlan::analyze_plain(bytecode);
-                Self::from_plan(bytecode, plan, backend)
+                Self::from_plan(bytecode, plan, backend, false)
             }
         }
 
@@ -222,13 +251,14 @@ mod enabled {
                 return Ok(Self::default());
             };
             let plan = RegionPlan::analyze(bytecode, hot);
-            Self::from_plan(bytecode, plan, backend)
+            Self::from_plan(bytecode, plan, backend, false)
         }
 
         fn from_plan(
             bytecode: &Arc<EnginePrepared>,
             plan: RegionPlan,
             backend: Arc<dyn RegionBackend>,
+            background: bool,
         ) -> Result<Self, String> {
             if plan.entries.is_empty() {
                 return Ok(Self::default());
@@ -236,11 +266,12 @@ mod enabled {
             if backend.prefers_lazy_instantiation() {
                 return Ok(Self {
                     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-                    wasm_bytes: Vec::new(),
+                    wasm_bytes: Arc::default(),
                     entries: plan.entries.clone(),
                     entry_by_code: plan.entry_by_code.clone(),
                     all_deps: plan.all_deps.clone(),
-                    handle: OnceLock::new(),
+                    handle: Arc::default(),
+                    background: false,
                     lazy_source: Mutex::new(Some(LazySource {
                         bytecode: Arc::clone(bytecode),
                         plan,
@@ -249,12 +280,24 @@ mod enabled {
                     call_hits: AtomicU32::new(0),
                 });
             }
-            let (wasm_bytes, built) =
-                encode_and_instantiate_plan(bytecode, &plan, backend.as_ref())?;
-            #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
-            let _ = wasm_bytes;
-            let handle = OnceLock::new();
-            let _ = handle.set(Some(built));
+            let encoded = encode_plan(bytecode, &plan)?;
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+            let wasm_bytes = Arc::clone(&encoded.wasm_bytes);
+            let handle = Arc::<HandleSlot>::default();
+            if background {
+                let slot = Arc::clone(&handle);
+                // The module is valid already, so only the backend can fail
+                // here; the program then stays interpreted, as it does if the
+                // thread does not start.
+                let compile = move || {
+                    let _ = slot.set(encoded.instantiate(backend.as_ref()).ok());
+                };
+                let _ = thread::Builder::new()
+                    .name("flick-region-compile".to_owned())
+                    .spawn(compile);
+            } else {
+                let _ = handle.set(Some(encoded.instantiate(backend.as_ref())?));
+            }
             Ok(Self {
                 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
                 wasm_bytes,
@@ -262,6 +305,7 @@ mod enabled {
                 entry_by_code: plan.entry_by_code,
                 all_deps: plan.all_deps,
                 handle,
+                background,
                 lazy_source: Mutex::new(None),
                 call_hits: AtomicU32::new(0),
             })
@@ -275,6 +319,12 @@ mod enabled {
         #[must_use]
         pub fn has_entry(&self, code: usize) -> bool {
             self.entry_by_code.contains_key(&code)
+        }
+
+        /// Whether the module still compiles in the background.
+        #[must_use]
+        pub fn is_compiling(&self) -> bool {
+            self.background && self.handle.get().is_none()
         }
 
         #[must_use]
@@ -298,6 +348,9 @@ mod enabled {
             if let Some(opt) = self.handle.get() {
                 return opt.as_deref();
             }
+            if self.background {
+                return None;
+            }
             if !force_instantiate && !entry_has_loop {
                 let hits = self
                     .call_hits
@@ -310,9 +363,9 @@ mod enabled {
             self.handle
                 .get_or_init(|| {
                     let src = self.lazy_source.lock().ok()?.take()?;
-                    encode_and_instantiate_plan(&src.bytecode, &src.plan, src.backend.as_ref())
+                    encode_plan(&src.bytecode, &src.plan)
+                        .and_then(|encoded| encoded.instantiate(src.backend.as_ref()))
                         .ok()
-                        .map(|(_, built)| built)
                 })
                 .as_deref()
         }
@@ -339,4 +392,7 @@ mod enabled {
                 .map_err(|err| err.to_string())
         }
     }
+
+    #[cfg(all(test, feature = "native-regions", not(target_arch = "wasm32")))]
+    mod background_tests;
 }
