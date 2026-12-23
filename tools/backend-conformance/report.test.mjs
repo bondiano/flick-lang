@@ -14,7 +14,7 @@ test("the complete independent corpus is accepted", () => {
 test("release batches reproduce the single debug report in module order", () => {
   const report = complete();
   const first = { ...report, passed: 400, tests: report.tests.slice(0, 400) };
-  const second = { ...report, passed: 462, tests: report.tests.slice(400) };
+  const second = { ...report, passed: 463, tests: report.tests.slice(400) };
   assert.deepEqual(combineReports([first, second]), report);
   assert.throws(() => combineReports([first, { ...second, seed: 1 }]));
   assert.throws(() => combineReports([{ ...first, passed: 431 }, { ...second, passed: 431 }]));
