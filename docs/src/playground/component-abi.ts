@@ -99,6 +99,17 @@ export const boolCodec: Codec<boolean> = {
   },
 };
 
+export const u16Codec: Codec<number> = {
+  size: 2,
+  align: 2,
+  lower(mem, ptr, value) {
+    mem.view().setUint16(ptr, value & 0xffff, true);
+  },
+  lift(mem, ptr) {
+    return mem.view().getUint16(ptr, true);
+  },
+};
+
 export const u32Codec: Codec<number> = {
   size: 4,
   align: 4,
@@ -118,6 +129,26 @@ export const u64Codec: Codec<number> = {
   },
   lift(mem, ptr) {
     return Number(mem.view().getBigUint64(ptr, true));
+  },
+};
+
+export const f64Codec: Codec<number> = {
+  size: 8,
+  align: 8,
+  lower(mem, ptr, value) {
+    mem.view().setFloat64(ptr, value, true);
+  },
+  lift(mem, ptr) {
+    return mem.view().getFloat64(ptr, true);
+  },
+};
+
+export const unitCodec: Codec<null> = {
+  size: 0,
+  align: 1,
+  lower() {},
+  lift() {
+    return null;
   },
 };
 
@@ -278,6 +309,106 @@ export const recordCodec = <T>(fields: ReadonlyArray<FieldTuple>): Codec<T> => {
         out[field.key] = field.codec.lift(mem, ptr + field.offset);
       }
       return out as T;
+    },
+  };
+};
+
+export const tupleCodec = <T extends ReadonlyArray<unknown>>(
+  elems: ReadonlyArray<Codec<unknown>>,
+): Codec<T> => {
+  let align = 1;
+  let offset = 0;
+  const layout: Array<{ readonly offset: number; readonly codec: Codec<unknown> }> = [];
+  for (const codec of elems) {
+    align = Math.max(align, codec.align);
+    offset = alignTo(offset, codec.align);
+    layout.push({ offset, codec });
+    offset += codec.size;
+  }
+  const size = alignTo(offset, align);
+  return {
+    size,
+    align,
+    lower(mem, ptr, value) {
+      for (let i = 0; i < layout.length; i++) {
+        const slot = layout[i]!;
+        slot.codec.lower(mem, ptr + slot.offset, value[i]);
+      }
+    },
+    lift(mem, ptr) {
+      const out: Array<unknown> = [];
+      for (const slot of layout) {
+        out.push(slot.codec.lift(mem, ptr + slot.offset));
+      }
+      return out as unknown as T;
+    },
+  };
+};
+
+export type VariantCase = readonly [tag: string, codec?: Codec<unknown>];
+
+/**
+ * Canonical ABI variant codec using Rust `serde_json` externally-tagged
+ * representation: unit cases encode as `"Tag"`, payload cases as `{ Tag: value }`.
+ */
+export const variantCodec = <T>(cases: ReadonlyArray<VariantCase>): Codec<T> => {
+  const discSize = cases.length <= 256 ? 1 : 2;
+  let payloadAlign = 1;
+  let maxPayload = 0;
+  for (const [, codec] of cases) {
+    if (codec !== undefined) {
+      payloadAlign = Math.max(payloadAlign, codec.align);
+      maxPayload = Math.max(maxPayload, codec.size);
+    }
+  }
+  const align = Math.max(discSize, payloadAlign);
+  const payloadOffset = alignTo(discSize, payloadAlign);
+  const size = alignTo(payloadOffset + maxPayload, align);
+  const indexByTag = new Map<string, number>();
+  for (let i = 0; i < cases.length; i++) {
+    indexByTag.set(cases[i]![0], i);
+  }
+  const writeDisc = (mem: CabiMemory, ptr: number, idx: number): void => {
+    if (discSize === 1) mem.view().setUint8(ptr, idx);
+    else mem.view().setUint16(ptr, idx, true);
+  };
+  const readDisc = (mem: CabiMemory, ptr: number): number =>
+    discSize === 1 ? mem.view().getUint8(ptr) : mem.view().getUint16(ptr, true);
+  return {
+    size,
+    align,
+    lower(mem, ptr, value) {
+      if (typeof value === "string") {
+        const idx = indexByTag.get(value);
+        if (idx === undefined || cases[idx]![1] !== undefined) {
+          throw new Error(`Invalid unit variant: ${value}`);
+        }
+        writeDisc(mem, ptr, idx);
+        return;
+      }
+      if (value !== null && typeof value === "object") {
+        const obj = value as Record<string, unknown>;
+        for (const tag of Object.keys(obj)) {
+          const idx = indexByTag.get(tag);
+          if (idx === undefined) continue;
+          const codec = cases[idx]![1];
+          if (codec === undefined) {
+            throw new Error(`Unexpected payload for unit variant: ${tag}`);
+          }
+          writeDisc(mem, ptr, idx);
+          codec.lower(mem, ptr + payloadOffset, obj[tag]);
+          return;
+        }
+      }
+      throw new Error(`Invalid variant value: ${String(value)}`);
+    },
+    lift(mem, ptr) {
+      const idx = readDisc(mem, ptr);
+      const entry = cases[idx];
+      if (entry === undefined) throw new Error(`Invalid variant discriminant: ${idx}`);
+      const [tag, codec] = entry;
+      if (codec === undefined) return tag as unknown as T;
+      return { [tag]: codec.lift(mem, ptr + payloadOffset) } as unknown as T;
     },
   };
 };

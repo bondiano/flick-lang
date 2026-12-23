@@ -20,6 +20,7 @@ action as data with `Action.with`.
 
 ```flick
 import Atom
+import Ui exposing (plugin ui)
 
 drafts : Atom.Family Float (Atom.Writable String)
 let drafts = Atom.family (fun _ -> Atom.make "")

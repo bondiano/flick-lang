@@ -3,10 +3,13 @@
 //! by `flick-vm-host`.
 
 pub mod error_format;
+mod pure_service;
 pub mod sqlite_error;
+pub mod wake;
 
 use std::any::Any;
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::time::Instant;
@@ -22,6 +25,8 @@ use crate::foreign_bridge::default_host_runtime;
 use crate::hooks::VmHooks;
 use crate::primitives::IsaacRng;
 pub use error_format::{format_uncaught_cause, format_uncaught_raised};
+pub use pure_service::{graphics_error, run_service_pure};
+pub use wake::{HostWaitAction, HostWakeHub, HostWakeKey};
 
 /// The deterministic wall clock, in milliseconds since the epoch: 2025-06-15T17:46:40Z.
 pub const MILLIS: f64 = 1_750_000_000_000.0;
@@ -65,6 +70,17 @@ pub trait NativeHostState: fmt::Debug + Send {
     fn gpu_stats(&self) -> Option<flick_vm_core::GpuRunStats> {
         None
     }
+    fn set_wake_hub(&mut self, _hub: Arc<HostWakeHub>) {}
+    fn prepare_host_wait(
+        &mut self,
+        _op: HostServiceIntrinsic,
+        _heap: &Heap,
+        _handle: &Value,
+        _hub: &Arc<HostWakeHub>,
+        _now_ns: u64,
+    ) -> Option<HostWaitAction> {
+        None
+    }
 }
 
 /// Stateless native OS host operations dispatcher implemented by `flick-vm-host`.
@@ -93,6 +109,7 @@ pub trait NativeHostOps: fmt::Debug + Send + Sync {
 pub struct HostServices {
     ops: Option<&'static dyn NativeHostOps>,
     state: Option<Box<dyn NativeHostState>>,
+    wake_hub: Arc<HostWakeHub>,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub monotonic_start: Instant,
     pub os_rng: Option<IsaacRng>,
@@ -116,6 +133,7 @@ impl HostServices {
         Self {
             ops: None,
             state: None,
+            wake_hub: Arc::new(HostWakeHub::new()),
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             monotonic_start: Instant::now(),
             os_rng: None,
@@ -125,9 +143,13 @@ impl HostServices {
     /// Creates a [`HostServices`] backed by a native OS host implementation.
     #[must_use]
     pub fn with_ops(ops: &'static dyn NativeHostOps) -> Self {
+        let wake_hub = Arc::new(HostWakeHub::new());
+        let mut state = ops.new_state();
+        state.set_wake_hub(Arc::clone(&wake_hub));
         Self {
             ops: Some(ops),
-            state: Some(ops.new_state()),
+            state: Some(state),
+            wake_hub,
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             monotonic_start: Instant::now(),
             os_rng: None,
@@ -139,14 +161,44 @@ impl HostServices {
         self.ops
     }
 
+    #[must_use]
+    pub const fn wake_hub(&self) -> &Arc<HostWakeHub> {
+        &self.wake_hub
+    }
+
+    /// Prepares a cooperative fiber park for `HostWait` / `HostWaitReady`.
+    /// Native hosts check resource readiness atomically against `wake_hub`;
+    /// recording or deterministic hosts park indefinitely until interrupted.
+    pub fn prepare_host_wait(
+        &mut self,
+        op: HostServiceIntrinsic,
+        heap: &Heap,
+        handle: &Value,
+        now_ns: u64,
+    ) -> HostWaitAction {
+        if let Some(action) = self
+            .state
+            .as_mut()
+            .and_then(|s| s.prepare_host_wait(op, heap, handle, &self.wake_hub, now_ns))
+        {
+            return action;
+        }
+        HostWaitAction::Park(self.wake_hub.register_indefinite())
+    }
+
     /// Downcasts the active native state, lazily initializing it with `ops` if absent.
     pub fn state_mut_or_init<T: NativeHostState + 'static>(
         &mut self,
         ops: &'static dyn NativeHostOps,
     ) -> &mut T {
         self.ops.get_or_insert(ops);
+        let hub = Arc::clone(&self.wake_hub);
         self.state
-            .get_or_insert_with(|| ops.new_state())
+            .get_or_insert_with(|| {
+                let mut state = ops.new_state();
+                state.set_wake_hub(hub);
+                state
+            })
             .as_any_mut()
             .downcast_mut::<T>()
             .expect("native host state matches NativeHostOps")
@@ -160,7 +212,9 @@ impl HostServices {
             && let Some(ops) = self.ops.or_else(|| default_host_runtime().host_ops)
         {
             self.ops = Some(ops);
-            self.state = Some(ops.new_state());
+            let mut state = ops.new_state();
+            state.set_wake_hub(Arc::clone(&self.wake_hub));
+            self.state = Some(state);
         }
         self.state.as_mut()?.as_any_mut().downcast_mut::<T>()
     }
@@ -310,99 +364,6 @@ pub fn run_service_with_hooks(
         return ops.run_host_service(heap, op, args, hooks);
     }
     run_service_pure(heap, op)
-}
-
-/// Shared wire representation of a typed GPU, window or input failure.
-pub fn graphics_error(heap: &mut Heap, reason: &str, message: &str) -> Result<Value, Error> {
-    let reason = heap.construct(&format!("Vm.Graphics.Core.Reason.{reason}"), vec![])?;
-    let message = match heap.literal(&Lit::String(message.to_owned())) {
-        Ok(value) => value,
-        Err(error) => {
-            heap.drop_value(reason)?;
-            return Err(error);
-        }
-    };
-    let failure =
-        heap.allocate_record(vec![("message".into(), message), ("reason".into(), reason)]);
-    let error = heap.construct(
-        "Vm.Graphics.Core.GraphicsError.GraphicsError",
-        vec![failure],
-    )?;
-    heap.construct("Prelude.Result.Err", vec![error])
-}
-
-/// Pure fallback for [`HostServiceIntrinsic`] when native host services are absent.
-pub fn run_service_pure(heap: &mut Heap, op: HostServiceIntrinsic) -> Result<Value, Error> {
-    use HostServiceIntrinsic as H;
-    match op {
-        H::GraphicsClose
-        | H::GraphicsBufferDestroy
-        | H::GraphicsTextureDestroy
-        | H::GraphicsTextureViewDestroy
-        | H::GraphicsSamplerDestroy
-        | H::GraphicsReadbackCancel
-        | H::GraphicsShaderModuleDestroy
-        | H::GraphicsBindGroupLayoutDestroy
-        | H::GraphicsPipelineLayoutDestroy
-        | H::GraphicsBindGroupDestroy
-        | H::GraphicsRenderPipelineDestroy
-        | H::WindowClose
-        | H::WindowAbandon => return Ok(Value::Unit),
-        H::GraphicsOpen
-        | H::GraphicsReady
-        | H::GraphicsInfo
-        | H::GraphicsQueue
-        | H::GraphicsBufferCreate
-        | H::GraphicsBufferWrite
-        | H::GraphicsBufferCopy
-        | H::GraphicsBufferRead
-        | H::GraphicsTextureCreate
-        | H::GraphicsTextureWrite
-        | H::GraphicsTextureRead
-        | H::GraphicsBufferToTexture
-        | H::GraphicsTextureToBuffer
-        | H::GraphicsTextureViewCreate
-        | H::GraphicsSamplerCreate
-        | H::GraphicsReadbackPoll
-        | H::GraphicsShaderModuleCreate
-        | H::GraphicsBindGroupLayoutCreate
-        | H::GraphicsPipelineLayoutCreate
-        | H::GraphicsBindGroupCreate
-        | H::GraphicsRenderPipelineCreate
-        | H::GraphicsQueueSubmit
-        | H::GraphicsSubmissionPoll
-        | H::GraphicsQueueLastSubmission => {
-            return graphics_error(heap, "Unavailable", "this host has no graphics service");
-        }
-        H::GraphicsClear
-        | H::WindowOpen
-        | H::WindowReady
-        | H::WindowSurfaceFormat
-        | H::WindowAcquire
-        | H::WindowFinish
-        | H::InputPoll => {
-            return graphics_error(heap, "Unavailable", "this host has no window service");
-        }
-        _ => {}
-    }
-    if matches!(
-        op,
-        HostServiceIntrinsic::SqliteOpen
-            | HostServiceIntrinsic::SqliteClose
-            | HostServiceIntrinsic::SqliteQuery
-            | HostServiceIntrinsic::SqliteExecute
-    ) {
-        return if op == HostServiceIntrinsic::SqliteOpen {
-            sqlite_error::unavailable(heap, sqlite_error::NOT_BUILT)
-        } else {
-            Err(Error::UnsupportedOperation(
-                "SQLite requires building flick-vm with the `sqlite` feature",
-            ))
-        };
-    }
-    Err(Error::UnsupportedOperation(
-        "host filesystem and process services require native-host",
-    ))
 }
 
 fn pure_get_env(heap: &mut Heap, key_val: &Value, hooks: &mut dyn VmHooks) -> Result<Value, Error> {

@@ -13,10 +13,13 @@ use super::lower_text;
 use crate::diagnostics::codes;
 use crate::ir::lang_items;
 use crate::opt::optimize;
-use crate::types;
+use crate::{test_ui, types};
 
 pub(super) fn validate_module(module: &flick_ir::Module) -> Vec<String> {
-    let builtin = |m: &str| types::builtins().iter().any(|b| b.module == m);
+    let builtin = |m: &str| {
+        types::builtins().iter().any(|b| b.module == m)
+            || test_ui::interfaces().iter().any(|i| i.module == m)
+    };
     let mut files = BTreeSet::new();
     module.clone().each_span_mut(&mut |s| {
         files.insert(s.file);

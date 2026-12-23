@@ -37,6 +37,7 @@ fln-literals = { workspace = true }
 serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]
+flick-plugin-ui = { path = "../plugins/ui" }
 flick-test-support = { path = "../flick-test-support" }
 flick-ir = { path = "../flick-ir", features = ["json", "cbor"] }
 flick-test-meta = { path = "../tests/plugins/meta" }
@@ -62,7 +63,6 @@ flick-plugin-derive = { path = "../plugins/derive" }
 flick-plugin-refined = { path = "../plugins/refined" }
 flick-plugin-sql = { path = "../plugins/sql" }
 flick-plugin-test = { path = "../plugins/test" }
-flick-plugin-ui = { path = "../plugins/ui" }
 flick-pretty = { path = "../flick-pretty" }
 flick-syntax = { path = "../flick-syntax" }
 fln-literals = { workspace = true }

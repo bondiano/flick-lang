@@ -8,6 +8,9 @@
 #[cfg(feature = "native-project")]
 #[path = "check/projects.rs"]
 mod projects;
+#[cfg(feature = "native-project")]
+#[path = "check/ui_host.rs"]
+mod ui_host;
 
 #[cfg(feature = "native-project")]
 use std::io;
@@ -25,13 +28,13 @@ use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 #[cfg(feature = "native-project")]
 use flick_core::project::{self, Host};
 use flick_core::source;
-use flick_core::source::{FileId, SourceFile, SourceMap};
-#[cfg(feature = "native-project")]
-use flick_core::syntax::{self, cst::Node, kind::SyntaxKind};
+#[cfg(not(feature = "native-project"))]
+use flick_core::source::FileId;
+use flick_core::source::{SourceFile, SourceMap};
 use flick_core::types;
 use flick_test_support::{files as fixture_files, par_map};
 #[cfg(feature = "native-project")]
-use projects::FixtureHost;
+use ui_host::lone;
 
 /// 1-based `line:col-line:col`, columns in characters, end exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,39 +220,6 @@ fn check_fixture(path: &Path, should_fail: bool) -> Vec<String> {
         (false, false) => vec!["  pass fixture must not contain annotations".into()],
         _ => diff(&sources, &actual.iter().collect::<Vec<_>>(), expected),
     }
-}
-
-/// The diagnostics of checking the file at `path` on its own. Checkout
-/// fixtures under `tests/check/{pass,fail}/` explicitly select all official
-/// packages; genuine manifest-less runs see only Prelude + `std`.
-#[cfg(feature = "native-project")]
-fn lone(sources: &mut SourceMap, path: &Path, file: FileId) -> Vec<Diagnostic> {
-    struct LoneHost(FixtureHost);
-    impl Host for LoneHost {
-        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-            self.0.read(path)
-        }
-        fn display(&self, path: &Path) -> String {
-            self.0.display(path)
-        }
-        fn packages(&self) -> Option<&'static [&'static str]> {
-            Some(IMPLICIT_PACKAGES)
-        }
-    }
-    let tree = syntax::parse(&sources.get(file).text, file).tree;
-    if !has_blocks(&tree) {
-        return flick_core::check_with_packages(sources, file, IMPLICIT_PACKAGES);
-    }
-    let host = LoneHost(FixtureHost {
-        root: path.parent().unwrap_or(path).to_path_buf(),
-    });
-    project::check(&host, sources, None, &[path.to_path_buf()])
-}
-
-#[cfg(feature = "native-project")]
-fn has_blocks(node: &Node) -> bool {
-    matches!(node.kind, SyntaxKind::PluginExpr | SyntaxKind::PluginDecl)
-        || node.nodes().any(has_blocks)
 }
 
 #[cfg(not(feature = "native-project"))]
@@ -528,7 +498,7 @@ fn standalone_check_sees_prelude_and_std_only() {
 
     let bad_block = sources.add(
         "bad_block.fl",
-        "module Main exposing (page)\n\npage : Ui\nlet page = ui {\n  heading (text \"hi\")\n}\n",
+        "module Main exposing (page)\n\nimport Ui exposing (Ui, plugin ui)\n\npage : Ui\nlet page = ui {\n  heading (text \"hi\")\n}\n",
     );
     let diags = flick_core::check(&sources, bad_block);
     assert!(

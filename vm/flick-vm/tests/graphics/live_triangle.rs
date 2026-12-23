@@ -9,10 +9,11 @@
 
 use std::any::Any;
 use std::cell::Cell;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
+use flick_core::ir::memory::HostServiceIntrinsic;
 use flick_vm::embed::{CallOutcome, EmbedStepOutcome, EmbedValue, EmbeddedVm};
 use flick_vm::image::{
     VmImage, build_static_image, execute_sandboxed_image_main_engine_with_sink,
@@ -21,7 +22,7 @@ use flick_vm::image::{
 use flick_vm_core::sandbox::{Capability, CapabilitySet, SandboxConfig};
 use flick_vm_core::{ClosureParts, Error, Heap, ProgramOutcome, Value};
 use flick_vm_stdlib::host::error_format::app_error_message;
-use flick_vm_stdlib::{ConsoleSink, HostMode, NativeHostState};
+use flick_vm_stdlib::{ConsoleSink, HostMode, HostWaitAction, HostWakeHub, NativeHostState};
 
 use super::frame_target::{TRIANGLE_SCENE, lower_triangle_full};
 use super::{USE_NATIVE, install, main_name};
@@ -81,6 +82,21 @@ impl NativeHostState for CountedNativeState {
 
     fn gpu_stats(&self) -> Option<flick_vm_core::GpuRunStats> {
         self.0.gpu_stats()
+    }
+
+    fn set_wake_hub(&mut self, hub: Arc<HostWakeHub>) {
+        self.0.set_wake_hub(hub);
+    }
+
+    fn prepare_host_wait(
+        &mut self,
+        op: HostServiceIntrinsic,
+        heap: &Heap,
+        handle: &Value,
+        hub: &Arc<HostWakeHub>,
+        now_ns: u64,
+    ) -> Option<HostWaitAction> {
+        self.0.prepare_host_wait(op, heap, handle, hub, now_ns)
     }
 }
 

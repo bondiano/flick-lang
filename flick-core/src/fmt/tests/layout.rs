@@ -253,23 +253,6 @@ fn breaks_records_by_lines() {
     "#);
 }
 
-/// A record in the code of a plugin block drops its `;` as any other: the
-/// block's tokens mean the same with a line break there.
-#[test]
-fn breaks_a_record_in_a_plugin_block_by_lines() {
-    let src = "component counter () = ui {\n  button\n    {\n      disabled = false;\n      on_click = Ui.Event.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) });\n    }\n    (text \"+1\")\n}\n";
-    insta::assert_snapshot!(fmt(src), @r#"
-    component counter () = ui {
-      button
-        {
-          disabled = false
-          on_click = Ui.Event.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) })
-        }
-        text "+1"
-    }
-    "#);
-}
-
 /// `lazy { … }` lays out as `task { … }`, and `lazy e` as `await e`.
 #[test]
 fn lays_out_lazy_like_task_and_await() {

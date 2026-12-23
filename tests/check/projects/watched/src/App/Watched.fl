@@ -21,4 +21,4 @@ let saved = Atom.make ""
 
 overflow : Ui.Handler Ui.ClickSnapshot
 let overflow = Ui.Event.queue 0 (fun _ -> task { Atom.set saved "x" })
-//                            ^ FLICK-U001 the capacity of `Ui.Event.queue` must be a positive integer
+//                            ^ ui/U001 the capacity of `Ui.Event.queue` must be a positive integer

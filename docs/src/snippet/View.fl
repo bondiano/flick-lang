@@ -41,7 +41,7 @@ import State exposing (
   tr,
 )
 import Atom
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 check_svg : Ui

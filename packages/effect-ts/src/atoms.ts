@@ -75,9 +75,9 @@ export const atomPendingPure = (): never => {
   throw PENDING;
 };
 
-const LOADING = /*#__PURE__*/ Object.freeze({ _tag: tag("Atom.Async.Loading") });
-const LOADED = /*#__PURE__*/ tag("Atom.Async.Loaded");
-const FAILED = /*#__PURE__*/ tag("Atom.Async.Failed");
+const LOADING = /*#__PURE__*/ Object.freeze({ _tag: tag("ui/Atom.Async.Loading") });
+const LOADED = /*#__PURE__*/ tag("ui/Atom.Async.Loaded");
+const FAILED = /*#__PURE__*/ tag("ui/Atom.Async.Failed");
 
 /** Effect's `AsyncResult` as the Flick value `Atom.Async a e`. */
 const toAsync = <A, E>(result: AsyncResult.AsyncResult<A, E>): object =>

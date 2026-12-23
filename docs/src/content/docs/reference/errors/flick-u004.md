@@ -15,6 +15,7 @@ view.
 ```flick
 import Atom
 import Action
+import Ui exposing (plugin ui)
 
 count : Atom.Writable Float
 let count = Atom.make 0

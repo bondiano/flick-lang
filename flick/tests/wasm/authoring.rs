@@ -123,6 +123,7 @@ fn cached(root: &Path) -> PathBuf {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn source_and_prebuilt_plugins_work_locked_offline_and_validate_the_bytes_used() {
     let root = source_project("authored-install", &["metadata", "expand"], SOURCE);
     let lib = root.join("library");
@@ -202,6 +203,7 @@ fn source_and_prebuilt_plugins_work_locked_offline_and_validate_the_bytes_used()
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn both_check_and_build_require_the_authors_net_grant() {
     let source = r#"module Hello.Guest exposing (expand)
 

@@ -7,7 +7,7 @@ import Host
 import Platform
 import RawCause
 import Failure
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Dom
 import App
 import Atom

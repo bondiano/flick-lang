@@ -85,6 +85,7 @@ fn match_to_function_clauses_checks_effects_inside_a_plugin_guard() {
 
 import Host
 import Platform
+import Ui exposing (plugin ui)
 
 log : Int ->{Host.Console} String
 let log n =
@@ -131,6 +132,7 @@ fn match_to_function_clauses_preserves_polymorphism_in_the_expanded_project() {
 
 import Host
 import Platform
+import Ui exposing (plugin ui)
 
 type alias Data = { label : String }
   deriving Schema

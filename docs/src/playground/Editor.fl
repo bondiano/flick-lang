@@ -4,7 +4,7 @@ import Actions exposing (edit, focus_editor)
 import Dom exposing (attributes)
 import Icons
 import State exposing (Model, SyntaxToken, errors, generated, status, tr)
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui, plugin component)
 import Ui.Event
 import Atom
 import Action

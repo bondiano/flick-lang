@@ -62,6 +62,12 @@ pub trait SchedulerHost {
     fn s_test_clock_mode(&self) -> bool;
     fn s_has_pending_foreign_work(&self) -> bool;
     fn s_has_pending_host_tasks(&self) -> bool;
+    fn s_try_poll_host_tasks_nonblocking(&mut self) -> Result<bool, Error> {
+        Ok(false)
+    }
+    fn s_wait_host_tasks_or_timer(&mut self) -> Result<bool, Error> {
+        Ok(false)
+    }
     fn s_try_poll_bridge_nonblocking(&mut self) -> Result<bool, Error>;
     fn s_poll_bridge_with_timer_budget(&mut self) -> Result<bool, Error>;
     fn s_poll_bridge_once(&mut self) -> Result<(), Error>;
@@ -129,6 +135,9 @@ pub fn schedule_next<H: SchedulerHost>(host: &mut H, active_finished: bool) -> R
             }
             return Ok(());
         }
+        if host.s_try_poll_host_tasks_nonblocking()? {
+            continue;
+        }
         if host.s_try_poll_bridge_nonblocking()? {
             continue;
         }
@@ -161,7 +170,7 @@ fn step_idle_scheduler<H: SchedulerHost>(
 ) -> Result<IdleStep, Error> {
     if host.s_yield_on_idle_active() && !host.s_test_clock_mode() {
         host.s_sync_live_clock();
-        if fire_due_timers(host)? {
+        if fire_due_timers(host)? || host.s_try_poll_host_tasks_nonblocking()? {
             return Ok(IdleStep::Continue);
         }
         if host.s_has_pending_foreign_work()
@@ -174,6 +183,10 @@ fn step_idle_scheduler<H: SchedulerHost>(
     }
     if host.s_test_clock_mode() {
         if advance_test_clock_step(host)? {
+            return Ok(IdleStep::Continue);
+        }
+    } else if host.s_has_pending_host_tasks() {
+        if host.s_wait_host_tasks_or_timer()? {
             return Ok(IdleStep::Continue);
         }
     } else if host.s_has_pending_foreign_work() && !host.s_timers_mut().is_empty() {
@@ -242,6 +255,9 @@ pub fn maybe_quantum_preempt<H: SchedulerHost>(host: &mut H) -> Result<(), Error
     }
     if prevent_scheduler_yield_active(host) {
         return Ok(());
+    }
+    if host.s_has_pending_host_tasks() {
+        let _ = host.s_try_poll_host_tasks_nonblocking()?;
     }
     if !host.s_test_clock_mode() && !host.s_timers_mut().is_empty() {
         if host.s_uses_live_clock() {

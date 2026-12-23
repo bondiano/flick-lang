@@ -108,6 +108,16 @@ impl FiberWakeHost for Machine<'_, '_> {
         self.cancel_timer(timer_id);
     }
 
+    fn w_cancel_host_task(&mut self, id: u64) -> Result<(), Error> {
+        self.host_services.wake_hub().cancel(id);
+        if let Some(pending) = self.pending_host_tasks.remove(&id)
+            && let Some(cf) = pending.catch_fn
+        {
+            self.heap.drop_val(cf)?;
+        }
+        Ok(())
+    }
+
     fn w_store_active_value(&mut self, binding: usize, val: FlatVal) -> Result<(), Error> {
         self.store_value(binding, val)
     }

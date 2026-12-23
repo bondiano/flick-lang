@@ -365,7 +365,7 @@ e2e-docs-site: e2e-js-prepare
 e2e-tests part="": e2e-prepare backend-fixtures
     cargo nextest run --cargo-profile e2e --profile ci --run-ignored only -p flick -p flick-core \
       {{ if part != "" { "--partition slice:" + part } else { "" } }} \
-      -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts) | test(~measure_typed_dsl_plugins))'
+      -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | binary_id(flick::plugins) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts) | test(~measure_typed_dsl_plugins))'
 
 # The documented commands of the type-level examples, run in the checkout
 # as the index page (docs handbook/type-level-examples) gives them: `check`,
@@ -723,10 +723,10 @@ wasm-plugin-host-tests: backend-fixtures backend-test-runtimes
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings
     # Build the CLI with the same dev-dependency features as the tests.
     cargo build -p flick --profile e2e --features wasm-plugins --test plugins
-    FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins
+    FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins -- --include-ignored --skip plugins::wasm::benchmark::measure_typed_dsl_plugins
     cargo test -p flick --profile e2e --features wasm-plugins --test cli fetched_source_plugin_rebuilds
     {{flick}} --offline --project tests/plugins/pairs/flick build
-    FLICK_PAIRS_COMPONENT="$PWD/tests/plugins/pairs/flick/dist/component.wasm" cargo test -p flick --profile e2e --features wasm-plugins --test plugins
+    FLICK_PAIRS_COMPONENT="$PWD/tests/plugins/pairs/flick/dist/component.wasm" cargo test -p flick --profile e2e --features wasm-plugins --test plugins -- --include-ignored
 
 # The VM fixture components, plugin SDK and typed-dsl examples half of wasm-plugin-tests
 wasm-plugin-sdk-examples: backend-fixtures backend-test-runtimes
@@ -775,10 +775,19 @@ wasm:
 docs-wasm-release:
     node docs/scripts/build-release-wasm.mjs
 
+# Build the standalone `packages/ui/plugin/component.wasm` zero-WASI plugin
+# component from `plugins/ui` (`flick:plugin@0.7.0`) and print its SHA-256.
+ui-plugin:
+    cargo build -p flick-plugin-ui --features guest --target wasm32-unknown-unknown --release
+    cargo run -p flick-component-build -- "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/flick_plugin_ui.wasm" packages/ui/plugin/component.wasm
+    @sha256sum packages/ui/plugin/component.wasm
+
 # Build the playground's compiler and web REPL VM: wasm modules, JS bindings,
-# and the pinned official JS backend component assets loaded by backend.worker.ts
+# the pinned official JS backend component assets loaded by backend.worker.ts,
+# and the standalone `ui` package sources + Wasm plugin loaded by compiler.worker.ts
 docs-wasm: wasm
     cp backends/js/package/component.wasm backends/js/package/backend.json docs/src/playground/wasm/
+    node docs/scripts/bundle-ui-package.mjs
     just docs-wasm-release
 
 # Serve the documentation site; its playground is a Flick program

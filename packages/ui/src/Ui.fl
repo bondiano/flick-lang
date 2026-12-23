@@ -20,7 +20,8 @@ module Ui exposing (
 import Atom
 import Fiber
 import Host
-import Ui.Core exposing (Component, Lifecycle, Renderer, Setup, Ui)
+import Ui.Core exposing (Component, Lifecycle, Renderer, Setup)
+import Ui.Node exposing (Ui)
 import Ui.Safe exposing (SafeUrl, SanitizedHtml, safe_url, trusted_html)
 import List
 import NonEmpty

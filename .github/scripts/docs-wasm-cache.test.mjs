@@ -270,6 +270,8 @@ test("playground WASM hashFiles key covers every crate, build script, package, a
     "tools/wasm-dedup/index.test.mjs",
     "backends/js/package/component.wasm",
     "backends/js/package/backend.json",
+    "docs/scripts/bundle-ui-package.mjs",
+    "packages/ui/plugin/component.wasm",
   ]) {
     assert.ok(existsSync(path.join(repoRoot, required)), `expected input file to exist: ${required}`);
     assert.ok(matches(required), `missing required docs-wasm input from cache key: ${required}`);

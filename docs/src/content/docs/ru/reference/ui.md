@@ -1,6 +1,6 @@
 ---
 title: "Пользовательские интерфейсы"
-source_hash: "19fa50e04424914c"
+source_hash: "4c9b215e891014b2"
 ---
 
 `Ui` описывает пользовательский интерфейс и обработчики его событий
@@ -19,7 +19,7 @@ source_hash: "19fa50e04424914c"
 
 ```flick
 import Atom
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 type alias SaveButtonProps c = {
@@ -109,7 +109,7 @@ let save_button props = ui {
 `before ++ [last]` — и есть список детей:
 
 ```flick
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 row : String -> Ui
 let row label = ui { item (text "row \{label}") }
 
@@ -140,7 +140,7 @@ let view n labels = ui {
 дети одного `fragment`, а одна строка — сам узел. На строке `ui {` их
 разделяет `;`, как в фигурных скобках: `ui { text "a"; text "b" }`, а
 `flick fmt` ставит каждую на свою строку; другой код после тела —
-`std/U010`. `let` после первого
+`ui/U010`. `let` после первого
 ребёнка — `FLICK-T085`; `flick check --fix --only T085` переносит его выше,
 если это ничего не меняет. Ветка `if` или `match` — одно
 выражение, поэтому несколько узлов в ней — свой `ui { … }` или
@@ -150,7 +150,7 @@ let view n labels = ui {
 строками.
 
 ```flick
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 summary : Float -> Ui
 let summary n = ui {
   let shown = show n
@@ -179,7 +179,7 @@ let summary n = ui {
 Внутри `ui` вместо `Ui.component badge props` достаточно `badge props`:
 
 ```flick
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 badge : Ui.Component { label : String }
 foreign pure badge from "./badge.mjs" "Badge"
 
@@ -231,6 +231,7 @@ let example = ui { div { class_name = "badges" } (badge { label = "new" }) }
 
 ```flick
 import Atom
+import Ui exposing (plugin component, plugin ui)
 import Ui.Event
 
 count : Atom.Writable Float
@@ -313,13 +314,14 @@ React и состояние политики событий этого ключ�
 
 `component name (props : P) = body` объявляет представление своих props с
 типом `Ui.View P`, которое вставляет `Ui.render name props`. Это блок
-плагина пакета `std`, который есть в каждом модуле без импорта. Props — один
+плагина пакета `ui`, подключаемый через `import Ui exposing (plugin component, plugin ui)`. Props — один
 образец, обычно запись со своим типом. Тело — блок: его последнее
 выражение рендерит компонент, снова при каждом изменении прочитанного
 атома или props. Тело из одного этого выражения — это
 `let name = Ui.view (fun (props : P) -> e)`:
 
 ```flick
+# import Ui exposing (plugin component, plugin ui)
 component badge (props : { label : String; tone? : String }) =
   ui {
     span { class_name = Option.with_default "neutral" props.tone }
@@ -349,6 +351,7 @@ props, рендер — текущие. Наведение на `component` по
 ```flick
 import Atom
 import Action
+import Ui exposing (plugin component, plugin ui)
 
 component counter (start : Float) =
   let count = Atom.local start
@@ -381,6 +384,7 @@ StrictMode в React. Когда экземпляр размонтируется,
 import Atom
 import Duration
 import Effect
+import Ui exposing (plugin component, plugin ui)
 
 component clock () =
   let seconds = Atom.local 0
@@ -413,6 +417,7 @@ component clock () =
 
 ```flick
 import Action
+import Ui exposing (plugin component, plugin ui)
 import Ui.Event
 
 component search () =
@@ -466,6 +471,7 @@ component search () =
 
 ```flick
 # import Atom
+# import Ui exposing (plugin component, plugin ui)
 #
 # type error Offline = Offline
 # fetch_name : Unit ->{; Offline} String
@@ -616,6 +622,7 @@ mount :
 ```flick
 # import Atom
 # import Host
+# import Ui exposing (plugin component, plugin ui)
 # import Ui.Dom
 # import App
 #
@@ -670,6 +677,7 @@ let main () =
 
 ```flick
 # import Atom
+# import Ui exposing (plugin component, plugin ui)
 # import Ui.Server
 #
 # count : Atom.Writable Float
@@ -746,6 +754,7 @@ let draft = Atom.serializable_family (Codec.json Schema.string) (fun _ -> Atom.m
 # import Atom
 # import Codec
 # import Schema
+# import Ui exposing (plugin component, plugin ui)
 # import Ui.Server
 #
 # count : Atom.Writable Float
@@ -810,6 +819,7 @@ JSON-скриптами: атомы оболочки — перед ней, зн
 # import Codec
 # import Schema
 # import Stream
+# import Ui exposing (plugin ui)
 # import Ui.Server
 #
 # fetch_name : Unit ->{} String
@@ -835,6 +845,7 @@ HTML. Внешний компонент, который умеет отобра�
 ни React, ни `react-dom/server`.
 
 ```flick
+# import Ui exposing (plugin ui)
 # import Ui.Server
 #
 # type alias Order = { customer : String }

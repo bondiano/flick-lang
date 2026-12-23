@@ -15,7 +15,7 @@ For the proposed renderer interfaces and their migration rules, see the
 
 ```flick
 import Atom
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 type alias SaveButtonProps c = {
@@ -98,7 +98,7 @@ them, and one argument that is a list — a value, `List.map row items`,
 `before ++ [last]` — is the list of the children:
 
 ```flick
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 row : String -> Ui
 let row label = ui { item (text "row \{label}") }
 
@@ -129,7 +129,7 @@ The lines of `ui { … }` itself are children the same way: after its `let`s,
 two or more lines are the children of one `fragment`, and one line is the
 node itself. On the line of `ui {`, `;` separates them, as in braces:
 `ui { text "a"; text "b" }`, which `flick fmt` writes a line each; any
-other code after the body is `std/U010`. A `let` after the first child is
+other code after the body is `ui/U010`. A `let` after the first child is
 `FLICK-T085`, which
 `flick check --fix --only T085` moves above it when that changes nothing. A
 branch of `if` or `match` is one expression, so several nodes there are a
@@ -139,7 +139,7 @@ children written one by one as the one line of the block is
 `FLICK-T086`, a warning whose fix writes them as its lines.
 
 ```flick
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 summary : Float -> Ui
 let summary n = ui {
   let shown = show n
@@ -164,7 +164,7 @@ with `foreign pure`; React renders it, Flick never calls it.
 Inside `ui`, write `badge props` instead of `Ui.component badge props`:
 
 ```flick
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 badge : Ui.Component { label : String }
 foreign pure badge from "./badge.mjs" "Badge"
 
@@ -214,6 +214,7 @@ sibling's does:
 
 ```flick
 import Atom
+import Ui exposing (plugin component, plugin ui)
 import Ui.Event
 
 count : Atom.Writable Float
@@ -290,13 +291,14 @@ another task for a busy `exhaust` handler.
 
 `component name (props : P) = body` declares a view of its props, of the
 type `Ui.View P`, which `Ui.render name props` places. It is a block of the
-plugin of `std`, which every module has without an import. The props are one
+plugin of `ui`, imported with `import Ui exposing (plugin component, plugin ui)`. The props are one
 pattern, usually a record with its type. The body is a block: its last
 expression renders the component, again whenever an atom it read changes or
 its props do. A body that is that expression alone is
 `let name = Ui.view (fun (props : P) -> e)`:
 
 ```flick
+# import Ui exposing (plugin component, plugin ui)
 component badge (props : { label : String; tone? : String }) =
   ui {
     span { class_name = Option.with_default "neutral" props.tone }
@@ -327,6 +329,7 @@ type.
 ```flick
 import Atom
 import Action
+import Ui exposing (plugin component, plugin ui)
 
 component counter (start : Float) =
   let count = Atom.local start
@@ -359,6 +362,7 @@ action's do.
 import Atom
 import Duration
 import Effect
+import Ui exposing (plugin component, plugin ui)
 
 component clock () =
   let seconds = Atom.local 0
@@ -392,6 +396,7 @@ the server rendered.
 
 ```flick
 import Action
+import Ui exposing (plugin component, plugin ui)
 import Ui.Event
 
 component search () =
@@ -442,6 +447,7 @@ Its failure view is still required; a task of `Async a none` never calls it.
 
 ```flick
 # import Atom
+# import Ui exposing (plugin component, plugin ui)
 #
 # type error Offline = Offline
 # fetch_name : Unit ->{; Offline} String
@@ -587,6 +593,7 @@ runner, or the launcher of a `main` without one, provides them:
 ```flick
 # import Atom
 # import Host
+# import Ui exposing (plugin component, plugin ui)
 # import Ui.Dom
 # import App
 #
@@ -635,6 +642,7 @@ is a service of the `provide`, nothing can render with it after the
 
 ```flick
 # import Atom
+# import Ui exposing (plugin component, plugin ui)
 # import Ui.Server
 #
 # count : Atom.Writable Float
@@ -709,6 +717,7 @@ encode is a defect naming its key, not a value silently left out.
 # import Atom
 # import Codec
 # import Schema
+# import Ui exposing (plugin component, plugin ui)
 # import Ui.Server
 #
 # count : Atom.Writable Float
@@ -773,6 +782,7 @@ arrive.
 # import Codec
 # import Schema
 # import Stream
+# import Ui exposing (plugin ui)
 # import Ui.Server
 #
 # fetch_name : Unit ->{} String
@@ -798,6 +808,7 @@ only React renders, is a defect. It comes from
 `react-dom/server`.
 
 ```flick
+# import Ui exposing (plugin ui)
 # import Ui.Server
 #
 # type alias Order = { customer : String }

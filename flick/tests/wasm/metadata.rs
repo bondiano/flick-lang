@@ -261,6 +261,7 @@ pub(super) fn run_flick(root: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn external_codec_derive_executes_on_js_and_go_with_rename_skip_and_default() {
     let main = r#"module App.Main exposing (main, User(..))
 
@@ -323,6 +324,7 @@ let main () =
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn external_codec_rejects_unsupported_field_at_exact_span_and_refuses_opaque_or_private_leak() {
     // 1. Unsupported field type points at the exact field type span (`Int -> Int`).
     let unsupported = r"module App.Main exposing (main, Bad(..))
@@ -415,6 +417,7 @@ let main () = ()
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn external_cli_form_derive_uses_docs_attributes_and_source_index_order() {
     let main = r#"module App.Main exposing (main, Form(..), Command(..))
 
@@ -493,6 +496,7 @@ serve:127.0.0.1:8080
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn external_wasm_declared_heads_watch_and_derive_cache_invalidation() {
     let main = r#"module App.Main exposing (main, Item(..))
 

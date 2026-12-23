@@ -45,7 +45,7 @@ wasm-backend-tests: backend-fixtures backend-test-runtimes
     cargo clippy -p flick-backend --features host --all-targets -- -D warnings
     cargo test -p flick-backend --profile e2e --features host --test component_host -- --include-ignored
     cargo clippy -p flick --features wasm-backends --all-targets -- -D warnings
-    cargo test -p flick --profile e2e --features wasm-backends --bin flick --test backends -- --include-ignored
+    cargo test -p flick --profile e2e --features wasm-backends --bin flick --test backends -- --include-ignored --skip plugins::wasm::benchmark::measure_typed_dsl_plugins
     node --test tools/backend-conformance/report.test.mjs
     node tools/backend-conformance/index.mjs {{flick}} target/backends/js.wasm
 

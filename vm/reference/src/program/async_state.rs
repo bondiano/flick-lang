@@ -464,8 +464,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             native_ffi: LinkedFfi::empty(),
             #[cfg(not(target_arch = "wasm32"))]
             embed_host: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            embed_pending_tasks: BTreeMap::new(),
+            pending_host_tasks: BTreeMap::new(),
         }
     }
 }

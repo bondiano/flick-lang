@@ -1,7 +1,7 @@
 // What the lines of a `ui { … }` with several children are not.
 module App.SiblingsFail exposing (..)
 
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 
 // a `let` after a child
 late : Float -> Ui

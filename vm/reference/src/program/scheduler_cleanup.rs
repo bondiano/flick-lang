@@ -64,8 +64,8 @@ impl Machine<'_, '_> {
         kernel_cleanup::drain_fiber_outcomes_and_supervisors(self.heap, &mut self.fiber_table, roots);
         self.cleanup_coords_and_groups(roots);
         self.cleanup_memo_maps(roots);
-        #[cfg(not(target_arch = "wasm32"))]
-        for task in mem::take(&mut self.embed_pending_tasks).into_values() {
+        for (id, task) in mem::take(&mut self.pending_host_tasks) {
+            self.host_services.wake_hub().cancel(id);
             roots.extend(task.catch_fn);
         }
         self.run_queue.clear();

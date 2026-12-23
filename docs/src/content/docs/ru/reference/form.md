@@ -1,6 +1,6 @@
 ---
 title: "Формы"
-source_hash: "c058b33755fc6bda"
+source_hash: "adb41c4218d16ac7"
 ---
 
 Форма — тип-запись, которую пользователь заполняет текстом. `deriving Form`
@@ -14,7 +14,8 @@ module App.Signup exposing (..)
 # import App.Api
 # import Checks
 # import Action
-# import Ui exposing (Ui)
+# import Form
+# import Ui exposing (Ui, plugin ui)
 # import Ui.Event
 
 refined type Name = String where Checks.non_empty

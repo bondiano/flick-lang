@@ -1,6 +1,6 @@
 //! Engine register bytecode virtual machine core state and constructor.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -36,7 +36,7 @@ pub(super) use super::machine_state::{
 use super::native::ExecutionCounters;
 use super::opcode::Prepared;
 use super::profile::Instrumentation;
-use flick_vm_kernel::SandboxRuntime;
+use flick_vm_kernel::{PendingHostTask, SandboxRuntime};
 
 #[cfg(feature = "vm-plugins")]
 pub type LinkedPlugins = Arc<dyn PluginInvoker>;
@@ -135,6 +135,7 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) test_clock_waiter: Option<TestClockAdvance>,
     pub(super) timers: flick_vm_core::KeyedSlab<(u64, usize), TimerEntry>,
     pub(super) next_timer: usize,
+    pub(super) pending_host_tasks: BTreeMap<u64, PendingHostTask<usize, FlatVal>>,
     pub(super) deferreds: flick_vm_core::IdMap<DeferredState>,
     pub(super) next_deferred: usize,
     pub(super) coords: flick_vm_core::IdMap<CoordState>,
@@ -278,6 +279,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             test_clock_waiter: None,
             timers: flick_vm_core::KeyedSlab::new(),
             next_timer: 1,
+            pending_host_tasks: BTreeMap::new(),
             deferreds: flick_vm_core::IdMap::new(),
             next_deferred: 1,
             coords: flick_vm_core::IdMap::new(),

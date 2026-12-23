@@ -24,7 +24,7 @@ import { uiRender, uiSuspended } from "../src/rt/ui/views.ts";
 import { uiServerStream } from "../src/rt/ui/server.ts";
 import { root } from "./rt-support.ts";
 
-const LOADED = tag("Atom.Async.Loaded");
+const LOADED = tag("ui/Atom.Async.Loaded");
 
 /** `Atom.ready` in a view: the loaded value, or the pending read a suspended view shows its fallback for. */
 const ready = (atom: Atom): unknown => {

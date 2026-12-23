@@ -13,13 +13,12 @@ use crate::source::FileId;
 /// apply follows the packages a module sees.
 #[must_use]
 pub fn std_parts() -> &'static [PluginMetadata] {
-    static PARTS: OnceLock<[PluginMetadata; 6]> = OnceLock::new();
+    static PARTS: OnceLock<[PluginMetadata; 5]> = OnceLock::new();
     PARTS.get_or_init(|| {
         [
             flick_plugin_cli::metadata(),
             flick_plugin_derive::metadata(),
             flick_plugin_sql::metadata(),
-            flick_plugin_ui::metadata(),
             flick_plugin_refined::metadata(),
             flick_plugin_test::metadata(),
         ]

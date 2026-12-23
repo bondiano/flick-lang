@@ -18,7 +18,7 @@ import State exposing (
   tr,
 )
 import Atom
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 syntax_nodes : List SyntaxToken -> List Ui

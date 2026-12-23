@@ -3,7 +3,7 @@
 module App.Aliases exposing (..)
 
 import Reactivity.Atom
-import Ui.Core exposing (Ui)
+import Ui exposing (Ui)
 import Ui.Server
 
 type error Oops = Oops

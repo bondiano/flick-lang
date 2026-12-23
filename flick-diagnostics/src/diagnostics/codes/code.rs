@@ -263,6 +263,18 @@ impl str::FromStr for Code {
     type Err = ();
 
     fn from_str(s: &str) -> Result<Self, ()> {
-        lookup(s).map(|info| info.code).ok_or(())
+        if let Some(info) = lookup(s) {
+            return Ok(info.code);
+        }
+        let (pkg, code) = s.split_once('/').ok_or(())?;
+        let valid_pkg = !pkg.is_empty()
+            && pkg.as_bytes()[0].is_ascii_lowercase()
+            && pkg
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'));
+        if !valid_pkg {
+            return Err(());
+        }
+        plugin(pkg, code).ok_or(())
     }
 }

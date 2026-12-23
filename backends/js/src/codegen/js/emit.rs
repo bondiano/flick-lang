@@ -150,10 +150,38 @@ fn module_reexports(
     }
     let path = |m: &str| relative(here, &options.path(m));
     let entities: Vec<(&str, Namespace, &str)> = (module.exports.reexports.iter())
-        .filter(|r| r.namespace != Namespace::Type || options.typescript())
+        .filter(|r| {
+            r.namespace != Namespace::Type || reexported_type_declared(options, &r.module, &r.name)
+        })
         .map(|r| (r.module.as_str(), r.namespace, r.name.as_str()))
         .collect();
     reexports(&entities, &path)
+}
+
+fn reexported_type_declared(options: &Options, module: &str, name: &str) -> bool {
+    #[cfg(any(feature = "component", not(target_arch = "wasm32")))]
+    {
+        let Some(modules) = options.typescript else {
+            return false;
+        };
+        let Some(typed) = modules.get(module) else {
+            return true;
+        };
+        typed.declarations.iter().any(|decl| {
+            decl.lines().any(|line| {
+                let rest = line
+                    .strip_prefix("export type ")
+                    .or_else(|| line.strip_prefix("export interface "));
+                rest.and_then(|s| s.strip_prefix(name))
+                    .is_some_and(|after| after.starts_with([' ', '<', '=', '{']))
+            })
+        })
+    }
+    #[cfg(not(any(feature = "component", not(target_arch = "wasm32"))))]
+    {
+        let _ = (options, module, name);
+        false
+    }
 }
 
 #[cfg(feature = "component")]

@@ -10,7 +10,6 @@ pub const IMPLICIT_PACKAGES: &[&str] = &[
     "std",
     "stream",
     "process",
-    "ui",
     "http",
     "rpc",
     "observability",
@@ -19,6 +18,11 @@ pub const IMPLICIT_PACKAGES: &[&str] = &[
     "vm-host",
 ];
 
+/// Official first-party packages that ship as ordinary source packages (with
+/// their own `flick.toml` and optional Wasm plugin component) rather than
+/// being built into the compiler as implicit packages.
+pub const OFFICIAL_SOURCE_PACKAGES: &[&str] = &["ui"];
+
 /// The standard library: the first implicit package, and the one whose
 /// prelude its dependents import.
 pub const STD: &str = "std";
@@ -26,7 +30,22 @@ pub const STD: &str = "std";
 /// The modules that left the compiler for an official package, with that
 /// package: a program that names one without declaring the package is told
 /// to declare it.
-pub const MOVED: &[(&str, &str)] = &[("Monoids", STD)];
+pub const MOVED: &[(&str, &str)] = &[
+    ("Monoids", STD),
+    ("Ui.Core", "ui"),
+    ("Ui.Node", "ui"),
+    ("Reactivity.AsyncResult", "ui"),
+    ("Reactivity.Atom", "ui"),
+    ("Atom", "ui"),
+    ("Ui.Safe", "ui"),
+    ("Ui", "ui"),
+    ("Ui.Tracing", "ui"),
+    ("Ui.Event", "ui"),
+    ("Ui.Dom", "ui"),
+    ("Ui.Server", "ui"),
+    ("Form", "ui"),
+    ("Action", "ui"),
+];
 
 /// The official package a moved module now belongs to.
 pub fn moved_to(module: &str) -> Option<&'static str> {
@@ -80,6 +99,21 @@ pub fn name_moved_to(name: &str) -> Option<&'static str> {
 /// Whether the package `name` is implicit.
 pub fn is_implicit_package(name: &str) -> bool {
     IMPLICIT_PACKAGES.contains(&name)
+}
+
+/// Whether `name` is an official first-party package (either built-in implicit
+/// or a standalone official source package such as `ui`).
+pub fn is_official_package(name: &str) -> bool {
+    is_implicit_package(name) || OFFICIAL_SOURCE_PACKAGES.contains(&name)
+}
+
+/// Every official first-party package name (implicit packages first, then
+/// standalone official source packages).
+pub fn official_packages() -> impl Iterator<Item = &'static str> {
+    IMPLICIT_PACKAGES
+        .iter()
+        .chain(OFFICIAL_SOURCE_PACKAGES.iter())
+        .copied()
 }
 
 /// The official packages among `declared`, with those they use, in the

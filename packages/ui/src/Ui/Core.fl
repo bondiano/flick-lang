@@ -1,10 +1,5 @@
-/// Core UI types and the component setup service.
+/// Portable core UI lifecycle and component setup types.
 module Ui.Core exposing (..)
-
-@ts "$Ui"
-@ts import "@flick-lang/runtime/ui/react/nodes" "Ui"
-/// A user interface: see the module `Ui`.
-type Ui
 
 /// A `foreign pure` React renderer factory. `mount_with` calls it for
 /// `render(node)` and `unmount()`. Importing it mounts nothing.

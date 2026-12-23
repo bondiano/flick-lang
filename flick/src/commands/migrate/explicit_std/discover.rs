@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::implicit_packages::{IMPLICIT_PACKAGES, STD};
+use flick_core::implicit_packages::{STD, official_packages};
 use flick_core::plugin::{blocks_under, derive, first_party, head_token};
 use flick_core::project::{self, Host, Project};
 use flick_core::resolve::{self, Decl, ModuleSyntax, Namespace};
@@ -368,11 +368,9 @@ pub(super) fn shadowed_qualifiers(text: &str) -> BTreeMap<String, ShadowInfo> {
     shadows
 }
 
-/// Orders official package names in canonical [`IMPLICIT_PACKAGES`] order.
+/// Orders official package names in canonical official-package order.
 pub(super) fn ordered_official(packages: &BTreeSet<&'static str>) -> Vec<&'static str> {
-    IMPLICIT_PACKAGES
-        .iter()
-        .copied()
+    official_packages()
         .filter(|pkg| packages.contains(pkg))
         .collect()
 }

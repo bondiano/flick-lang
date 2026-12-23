@@ -3,14 +3,37 @@ use std::sync::Arc;
 use flick_plugin::{Arena, Block, Piece};
 
 use crate::diagnostics::codes;
-use crate::fmt::format_with;
 use crate::fmt::plugins::heads;
 use crate::fmt::program::{Lines, program};
+use crate::fmt::{format_reporting, format_with};
 use crate::plugin::source::BlockSource;
-use crate::plugin::{Expander, Failure};
+use crate::plugin::{Expander, Failure, Native, first_party};
 use crate::source::SourceMap;
 use crate::syntax::ast::Ast;
-use crate::syntax::parse;
+use crate::syntax::{HeadCatalog, HeadRule, parse_with_catalog};
+use crate::test_ui;
+
+fn ui_plugin() -> Arc<dyn Expander> {
+    Arc::new(Native::new("ui".to_owned(), flick_plugin_ui::UiPlugin))
+}
+
+fn fmt_ui(source: &str) -> String {
+    let mut sources = SourceMap::default();
+    let file = sources.add("App/V.fl", source);
+    let plugin = ui_plugin();
+    format_with(source, file, &|head| {
+        matches!(head, "ui" | "component").then(|| Arc::clone(&plugin))
+    })
+    .expect("valid ui module formats")
+}
+
+fn ui_catalog() -> HeadCatalog {
+    let mut catalog = first_party::head_catalog().clone();
+    for spec in &flick_plugin_ui::metadata().heads {
+        catalog.push(HeadRule::from_spec(spec, false));
+    }
+    catalog
+}
 
 /// A plugin that fails to lay out any block.
 struct Broken;
@@ -67,15 +90,17 @@ fn a_plugin_that_fails_to_lay_out_a_block_leaves_the_file_and_says_so() {
 
 #[test]
 fn the_children_of_a_ui_element_keep_their_lines_and_their_comments() {
-    let messy = "module App.V exposing (view)\n\nview : Float -> Ui\nlet view n = ui {\n      let shown = show n\n      div   { class_name = \"counter\" }\n          // the title\n          heading   (text \"count \\{shown}\")   // once\n          paragraph\n                text   \"it is \\{shown}\"\n\n                text \"today\"\n          div { class_name = \"spacer\" }\n}\n";
-    let tidy = "module App.V exposing (view)\n\nview : Float -> Ui\nlet view n = ui {\n  let shown = show n\n  div { class_name = \"counter\" }\n    // the title\n    heading (text \"count \\{shown}\") // once\n    paragraph\n      text \"it is \\{shown}\"\n\n      text \"today\"\n    div { class_name = \"spacer\" }\n}\n";
-    assert_eq!(super::fmt(messy), tidy);
-    assert_eq!(super::fmt(tidy), tidy);
+    let messy = "module App.V exposing (view)\n\nimport Ui exposing (plugin ui)\n\nview : Float -> Ui\nlet view n = ui {\n      let shown = show n\n      div   { class_name = \"counter\" }\n          // the title\n          heading   (text \"count \\{shown}\")   // once\n          paragraph\n                text   \"it is \\{shown}\"\n\n                text \"today\"\n          div { class_name = \"spacer\" }\n}\n";
+    let tidy = "module App.V exposing (view)\n\nimport Ui exposing (plugin ui)\n\nview : Float -> Ui\nlet view n = ui {\n  let shown = show n\n  div { class_name = \"counter\" }\n    // the title\n    heading (text \"count \\{shown}\") // once\n    paragraph\n      text \"it is \\{shown}\"\n\n      text \"today\"\n    div { class_name = \"spacer\" }\n}\n";
+    assert_eq!(fmt_ui(messy), tidy);
+    assert_eq!(fmt_ui(tidy), tidy);
 }
 
 /// A module whose `view` is a `ui` block of these lines.
 fn ui(lines: &str) -> String {
-    format!("module App.V exposing (view)\n\nview : Page -> Ui\nlet view page = ui {{\n{lines}}}\n")
+    format!(
+        "module App.V exposing (view)\n\nimport Ui exposing (plugin ui)\n\nview : Page -> Ui\nlet view page = ui {{\n{lines}}}\n"
+    )
 }
 
 #[test]
@@ -90,7 +115,7 @@ fn a_call_in_a_ui_body_that_does_not_fit_puts_its_calls_on_lines_under_it() {
         "    text page.first\n",
         "    text page.second\n",
     ));
-    assert_eq!(super::fmt(&long), tidy);
+    assert_eq!(fmt_ui(&long), tidy);
 }
 
 #[test]
@@ -117,14 +142,15 @@ fn a_tree_in_parentheses_becomes_lines() {
         "          render View.errors ()\n",
         "          form { on_submit = page.submit } (props.fields ++ [send])\n",
     ));
-    assert_eq!(super::fmt(&nested), flat);
+    assert_eq!(fmt_ui(&nested), flat);
 }
 
 /// The program `text` means, as the formatter compares it.
 fn meaning(text: &str) -> Ast {
     let mut sources = SourceMap::default();
     let file = sources.add("App/V.fl", text);
-    let tree = parse(text, file).tree;
+    let catalog = ui_catalog();
+    let tree = parse_with_catalog(text, file, &catalog).tree;
     let heads = heads(&tree, text, file);
     let heads: Vec<&str> = heads.iter().map(String::as_str).collect();
     let bodies = ["ui"];
@@ -132,6 +158,7 @@ fn meaning(text: &str) -> Ast {
         file,
         heads: &heads,
         bodies: &bodies,
+        catalog: Some(&catalog),
     };
     program(&tree, text, &lines)
 }
@@ -146,7 +173,11 @@ fn a_line_under_a_call_means_its_argument_in_parentheses() {
     ));
     assert_eq!(nested, lines);
     // in a component's body too, which is the tokens of its block
-    let component = |body: &str| meaning(&format!("component counter () = ui {{\n{body}}}\n"));
+    let component = |body: &str| {
+        meaning(&format!(
+            "import Ui exposing (plugin component, plugin ui)\n\ncomponent counter () = ui {{\n{body}}}\n"
+        ))
+    };
     assert_eq!(
         component("  div {} (text \"a\")\n"),
         component("  div {}\n    text \"a\"\n")
@@ -168,7 +199,7 @@ fn a_call_with_lines_under_it_puts_its_calls_before_them() {
     let tidy = ui(&format!(
         "  div {{ class_name = \"{pad}\" }}\n    text page.first\n    text page.second\n"
     ));
-    assert_eq!(super::fmt(&text), tidy);
+    assert_eq!(fmt_ui(&text), tidy);
 }
 
 #[test]
@@ -182,7 +213,7 @@ fn a_call_in_parentheses_on_its_line_keeps_them_where_it_must_break() {
     ];
     for text in kept {
         let text = ui(&text);
-        let once = super::fmt(&text);
+        let once = fmt_ui(&text);
         assert_eq!(
             once.matches('(').count(),
             text.matches('(').count(),
@@ -191,7 +222,7 @@ fn a_call_in_parentheses_on_its_line_keeps_them_where_it_must_break() {
     }
     let bare = ui("  div {}\n    (text page.first) // the first\n");
     assert_eq!(
-        super::fmt(&bare),
+        fmt_ui(&bare),
         ui("  div {}\n    text page.first // the first\n")
     );
 }
@@ -213,7 +244,7 @@ fn what_fits_or_cannot_be_a_line_keeps_its_parentheses() {
     ];
     for text in kept {
         let text = ui(&text);
-        let once = super::fmt(&text);
+        let once = fmt_ui(&text);
         assert_eq!(
             once.matches('(').count(),
             text.matches('(').count(),
@@ -260,4 +291,43 @@ fn a_suite_lays_out_a_case_a_line_and_a_modifier_after_its_head() {
     let tidy = "module App.UsersTest\n\nsuite.skip \"Users\" {\n  /// the common case\n  test \"trims\" { Test.check (Test.equal 1 1) }\n\n  test.only \"keeps\" {\n    let a = 1\n    Test.check (Test.equal a 1)\n  }\n  suite \"empty\" {\n    test \"todo\" {}\n  }\n}\n\ntest \"alone\" { Test.check (Test.equal 2 2) }\n\ntest \"lines\" {\n  Test.check (Test.equal 3 3)\n}\n";
     assert_eq!(super::fmt(messy), tidy);
     assert_eq!(super::fmt(tidy), tidy);
+}
+
+#[test]
+fn an_unloaded_external_plugin_block_inside_nested_calls_formats_idempotently() {
+    let source = "module App.Main exposing (piped, wrapped)\n\nimport External exposing (plugin view)\n\npiped : Int -> Int\nlet piped = wrap <| fun n -> view {\n  body n\n}\n\nwrapped : Int -> Int\nlet wrapped = wrap (fun n -> view {\n  body n\n})\n";
+    let once = super::fmt(source);
+    assert_eq!(super::fmt(&once), once);
+}
+
+#[test]
+fn a_commented_component_with_nested_ui_block_keeps_its_body_indent() {
+    let source = "module App.Main exposing (shell)\n\nimport Ui exposing (plugin component, plugin ui)\n\ncomponent shell () =\n  // comment before body\n  let x = 1\n  ui {\n    text (show x)\n  }\n";
+    let mut map = SourceMap::default();
+    let file = map.add("App/Main.fl", source);
+    let (out, kept) = format_reporting(source, file, &test_ui::plugin_of).expect("formats");
+    assert!(kept.is_empty(), "left as written: {kept:?}");
+    assert_eq!(out, source);
+}
+
+/// A record in the code of a plugin block drops its `;` as any other: the
+/// block's tokens mean the same with a line break there.
+#[test]
+fn breaks_a_record_in_a_plugin_block_by_lines() {
+    let src = "import Ui exposing (plugin component, plugin ui)\n\ncomponent counter () = ui {\n  button\n    {\n      disabled = false;\n      on_click = Ui.Event.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) });\n    }\n    (text \"+1\")\n}\n";
+    let mut map = SourceMap::default();
+    let file = map.add("t.fl", src);
+    let formatted = format_with(src, file, &test_ui::plugin_of).expect("formatted");
+    insta::assert_snapshot!(formatted, @r#"
+    import Ui exposing (plugin component, plugin ui)
+
+    component counter () = ui {
+      button
+        {
+          disabled = false
+          on_click = Ui.Event.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) })
+        }
+        text "+1"
+    }
+    "#);
 }

@@ -15,7 +15,7 @@ use flick_core::project::{self, Analysis};
 use flick_core::source::SourceMap;
 use flick_core::types;
 
-use crate::{Demo, Session, packages, path, positions};
+use crate::{Demo, Session, VirtualPackages, packages, path, positions};
 
 fn json(text: &str) -> Value {
     serde_json::from_str(text).expect("JSON")
@@ -26,7 +26,11 @@ fn json(text: &str) -> Value {
 fn cold(text: &str, names: &[String]) -> Value {
     let mut sources = SourceMap::default();
     let selected = packages::selection(packages::PLAYGROUND, names);
-    let host = Demo(text, &selected);
+    let mut virtual_pkgs = VirtualPackages::default();
+    if selected.contains(&"ui") {
+        crate::populate_test_ui(&mut virtual_pkgs);
+    }
+    let host = Demo::new(text, &selected, &virtual_pkgs);
     let analysis: Analysis = project::analyze_rt(&host, &mut sources, None, &[path()]);
     let mut events =
         serde_json::to_value(json_events(&sources, &analysis.diagnostics).collect::<Vec<_>>())
@@ -172,6 +176,9 @@ fn a_reused_cache_reports_what_a_cold_run_reports() {
     let _ = types::builtins_of(true);
     for_each_example(&examples, |name, source, names| {
         let mut session = Session::new();
+        if names.iter().any(|n| n == "ui") {
+            session.register_test_ui();
+        }
         session.select_packages(names.to_vec());
         let first = json(&session.update(source));
         assert_eq!(first, cold(source, names), "{name}: first analysis");
@@ -200,6 +207,9 @@ fn emission_is_the_same_after_the_cache_was_reused() {
     let _ = build::builtin_modules_of(true);
     for_each_example(&examples, |name, source, names| {
         let mut session = Session::new();
+        if names.iter().any(|n| n == "ui") {
+            session.register_test_ui();
+        }
         session.select_packages(names.to_vec());
         session.update(source);
         session.update(&source.replace(
@@ -208,6 +218,9 @@ fn emission_is_the_same_after_the_cache_was_reused() {
         ));
         session.update(source);
         let mut fresh = Session::new();
+        if names.iter().any(|n| n == "ui") {
+            fresh.register_test_ui();
+        }
         fresh.select_packages(names.to_vec());
         fresh.update(source);
         for profile in ["debug", "release"] {
@@ -234,47 +247,6 @@ fn signature_help_reaches_the_call_under_the_parenthesis() {
             .is_some_and(|label| label.contains("Int")),
         "{help}"
     );
-}
-
-#[test]
-fn clause_action_uses_the_effects_of_the_expanded_playground_guard() {
-    let source = r#"module Main exposing (main, log)
-
-import Host
-import Platform
-
-log : Int ->{Host.Console} String
-let log n =
-  Platform.stdout_line (show n)
-  "seen"
-
-accept : a -> Bool
-let accept _ = true
-
-pick : Option Int ->{Host.Console} Int
-let pick opt =
-  match opt with
-  | Some n when accept (ui { text (log n) }) -> n
-  | _ -> 0
-
-main : Unit ->{Host.Console} Unit
-let main () = Platform.stdout_line (show (pick (Some 8)))
-"#;
-    let pure = source.replace("text (log n)", "text (show n)");
-    let mut session = Session::new();
-    // `ui { }` is a head of the `ui` package's plugin
-    session.select_packages(vec!["std".to_owned(), "ui".to_owned()]);
-    for (text, expected) in [(source, false), (pure.as_str(), true), (source, false)] {
-        assert_eq!(json(&session.update(text)), Value::Array(Vec::new()));
-        let at = u32::try_from(text.find("match opt").expect("match")).expect("ASCII offset");
-        let actions = json(&session.code_actions(at, at));
-        let offered = actions
-            .as_array()
-            .expect("actions")
-            .iter()
-            .any(|a| a["title"] == "Convert match to function clauses");
-        assert_eq!(offered, expected, "{actions}");
-    }
 }
 
 #[test]
@@ -536,3 +508,5 @@ let builtin_parsed = Int.parse \"36\"
 
 #[path = "ide_type_let_tests.rs"]
 mod type_let;
+#[path = "ide_ui_tests.rs"]
+mod ui_tests;

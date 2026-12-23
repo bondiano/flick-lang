@@ -168,10 +168,12 @@ fn a_package_of_another_roles_version_is_rejected_before_checking() {
 /// derive `Cli.Value`: each needs its package declared.
 const HEADS: &str = "module App.Main exposing (..)
 
+import Ui exposing (Ui, plugin ui)
+
 type Mode = Fast | Slow
   deriving Cli.Value
 
-page : Ui.Ui
+page : Ui
 let page = ui {
   heading (text \"count\")
 }
@@ -196,7 +198,7 @@ fn package_blocks_derives_and_runners_need_their_package() {
     let version = flick_core::DEFAULT_STD_VERSION;
     for (what, package) in [
         ("the derive `Cli.Value`", "cli"),
-        ("the block `ui`", "ui"),
+        ("module `Ui`", "ui"),
         ("the block `cli`", "cli"),
         ("the block `server`", "rpc"),
     ] {
@@ -269,12 +271,11 @@ fn a_runner_of_an_undeclared_package_is_r021_and_a_declared_one_needs_no_import(
 /// so rather than leaving the block unchecked.
 #[test]
 fn a_block_of_a_package_built_in_nowhere_has_no_code() {
-    let std = packages_with("providers_no_ui", "ui", "src/modules.txt", |_| {
+    let std = packages_with("providers_no_cli", "cli", "src/modules.txt", |_| {
         String::new()
     });
-    let page =
-        "module App.Main exposing (page)\n\nlet page = ui {\n  heading (text \"count\")\n}\n";
-    let dir = app("providers_no_ui/app", LIB, &["std", "stream", "ui"], page);
+    let cmd = "module App.Main exposing (command)\n\nlet command = cli \"plan\" { handle fun {} -> () }\n";
+    let dir = app("providers_no_cli/app", LIB, &["std", "cli"], cmd);
     let (out, found) = diagnostics(&dir, Some(&std));
     assert!(codes(&found).contains(&"FLICK-P036"), "{out:?}");
 }

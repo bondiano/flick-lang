@@ -28,7 +28,11 @@ pub(super) fn build_program(
         .iter()
         .map(|m| {
             collect_module_refs(&m.ir, &mut pending);
-            (*m.ir).clone()
+            let mut module = (*m.ir).clone();
+            if module.package.is_none() {
+                module.package.clone_from(&m.package);
+            }
+            module
         })
         .collect();
     let mut needed = vec![false; builtin_names.len()];

@@ -1,10 +1,13 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
+use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+use crate::test_ui;
 
 use flick_plugin::{
     Arena, Block, CallSite, DeriveTarget, Diagnostic as PluginDiagnostic, Fact, Published,
@@ -154,11 +157,13 @@ impl Host for Memory {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        self.files
-            .borrow()
-            .get(path)
-            .map(|text| text.clone().into_bytes())
-            .ok_or_else(|| ErrorKind::NotFound.into())
+        if let Some(text) = self.files.borrow().get(path) {
+            return Ok(text.clone().into_bytes());
+        }
+        if path.starts_with(test_ui::src_dir()) {
+            return fs::read(path);
+        }
+        Err(ErrorKind::NotFound.into())
     }
 
     fn display(&self, path: &Path) -> String {
@@ -170,8 +175,21 @@ impl Host for Memory {
             "pairs" => Ok(self.plugin.clone()),
             // another package's plugin, with the heads of `pairs`
             "twin" => Ok(Arc::new(Native::new("twin", Pairs))),
+            "ui" => Ok(test_ui::plugin()),
             _ => Err("no such plugin".into()),
         }
+    }
+
+    fn plugin_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
+        vec![("ui".to_owned(), None)]
+    }
+
+    fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
+        vec![("ui".to_owned(), test_ui::src_dir())]
+    }
+
+    fn virtual_package_trusted(&self, package: &str) -> bool {
+        package == "ui"
     }
 
     fn cached(&self, key: &[u8]) -> Option<Vec<u8>> {

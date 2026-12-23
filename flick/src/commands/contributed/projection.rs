@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use flick_backend::command::{Answer, Need, Source, TsSpan, TypescriptModule};
+use flick_core::iface::Interface;
 use flick_core::project::{self, Analyzed};
 use flick_core::projection::{self, Projected};
 use flick_core::source::SourceMap;
@@ -92,13 +93,12 @@ fn project_module(
     let text = &snapshot.sources.get(module.file).text;
     let dir = path.parent().unwrap_or(Path::new("/"));
     let elsewhere = snapshot.root.join(".flick/projections");
-    // the built-in modules project the same in every request: once a session
-    if written.insert(elsewhere.clone()) {
-        write_elsewhere(snapshot, &elsewhere);
-    }
+    // the built-in modules project the same in every request: once a session;
+    // external package modules may grow across requests and skip unchanged files.
+    write_elsewhere(snapshot, &elsewhere, written.insert(elsewhere.clone()));
     let specifier = |m: &str| match snapshot.analysis.module(m) {
-        Some(other) => relative(dir, &other.path),
-        None => relative(dir, &elsewhere.join(projection::file_of(m))),
+        Some(other) if other.package.is_none() => relative(dir, &other.path),
+        _ => relative(dir, &elsewhere.join(projection::file_of(m))),
     };
     let host = FsHost::new();
     let project = project::discover(
@@ -119,19 +119,25 @@ fn project_module(
     )
 }
 
-/// Writes the projection of every module the analysis knows only by its
-/// interface, built-ins and packages, under `dir`, but those it holds.
-fn write_elsewhere(snapshot: &Snapshot, dir: &Path) {
+/// Writes the projection of every external module — built-ins and source
+/// packages — under `dir`, leaving unchanged files untouched.
+fn write_elsewhere(snapshot: &Snapshot, dir: &Path, write_builtins: bool) {
     let analysis = &snapshot.analysis;
     let fingerprint = "external";
     let lookup = |m: &str| interface_of(analysis, m);
-    for interface in builtins() {
+    let write_one = |interface: &Interface, pkg: Option<&str>| {
         let specifier = |m: &str| projection::relative(&interface.module, m);
+        let package = |m: &str| {
+            if m == interface.module {
+                return pkg.map(str::to_owned);
+            }
+            analysis.module(m).and_then(|found| found.package.clone())
+        };
         let Projected { file, text, .. } =
-            projection::project_interface(interface, fingerprint, &lookup, &|_| None, &specifier);
+            projection::project_interface(interface, fingerprint, &lookup, &package, &specifier);
         let path = dir.join(file);
         if fs::read_to_string(&path).is_ok_and(|held| held == text) {
-            continue;
+            return;
         }
         let saved = path
             .parent()
@@ -139,6 +145,21 @@ fn write_elsewhere(snapshot: &Snapshot, dir: &Path) {
             .and_then(|()| fs::write(&path, &text));
         if let Err(err) = saved {
             eprintln!("flick: cannot write {}: {err}", path.display());
+        }
+    };
+    if write_builtins {
+        for interface in builtins() {
+            write_one(interface, None);
+        }
+    }
+    for module in &analysis.modules {
+        if let Some(pkg) = module.package.as_deref() {
+            write_one(&module.interface, Some(pkg));
+        }
+    }
+    for (interface, _) in analysis.packages.values() {
+        if analysis.module(&interface.module).is_none() {
+            write_one(interface, None);
         }
     }
 }

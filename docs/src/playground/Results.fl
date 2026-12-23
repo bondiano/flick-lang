@@ -14,7 +14,7 @@ import State exposing (
   tr,
 )
 import Atom
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui, plugin component)
 import Ui.Event
 import Action
 

@@ -16,7 +16,7 @@ import Conduit.Client.Settings as Settings
 import Conduit.Client.View as View
 import Atom
 import Host
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui, plugin component)
 import Ui.Dom
 import App
 

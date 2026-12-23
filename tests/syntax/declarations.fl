@@ -4,6 +4,7 @@ module App.Shapes exposing (Shape(..), area, Nullability, .., module Effect.Plat
 import App.Domain exposing (User, Role(..))
 import Effect.Log as Log
 import Effect.Platform
+import Ui exposing (plugin component, plugin ui)
 
 /* block comments /* nest */ too */
 type alias Point = { x : Float; y : Float }

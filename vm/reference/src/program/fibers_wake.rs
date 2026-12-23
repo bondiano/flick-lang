@@ -88,7 +88,6 @@ impl FiberWakeHost for Machine<'_, '_> {
         self.cancel_foreign_call(call_id)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn w_cancel_host_task(&mut self, id: u64) -> Result<(), Error> {
         self.cancel_pending_host_task(id)
     }

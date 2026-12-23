@@ -10,7 +10,7 @@ import Schema
 import Duration
 import Effect
 import Action
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 
 /// Counts on the client how often the item's task ran: a hydrated page runs it 0 times.
 mark : Unit ->{IO} Unit

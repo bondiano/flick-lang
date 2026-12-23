@@ -474,7 +474,7 @@ fn serializable_key_diagnostics_follow_edits() {
     lsp.notify("textDocument/didChange", &json!({ "textDocument": { "uri": document, "version": 2 }, "contentChanges": [{ "text": invalid }] }));
     let found = lsp.diagnostics(&document);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0]["code"], "FLICK-U003");
+    assert_eq!(found[0]["code"], "ui/U003");
     let start = invalid.find("Atom.serializable").expect("reference");
     assert_eq!(found[0]["range"]["start"], position(&invalid, start));
     assert_eq!(

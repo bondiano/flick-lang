@@ -15,10 +15,13 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use flick_core::diagnostics::render::json_events;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ide::Ide;
+#[cfg(not(target_arch = "wasm32"))]
+use flick_core::plugin::Expander;
 use flick_core::project::{self, Analysis, ModuleCache};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types::EvalBudget;
@@ -29,6 +32,7 @@ mod component;
 mod format;
 mod ide;
 mod packages;
+mod plugins;
 mod repl;
 mod session_support;
 mod utf16;
@@ -36,11 +40,13 @@ mod utf16;
 pub use format::format;
 
 pub use packages::offered_packages;
+pub use plugins::{JsCompilerPlugin, PluginHostBridge};
 pub use repl::ReplSession;
 pub use utf16::{byte_offset, positions, utf16_offset};
 
 use component::{ComponentReply, PrepareReply, PreparedEmit};
-use session_support::{DISPLAYED, Demo, Emitted, has_errors, kind, path};
+use plugins::JsPlugin;
+use session_support::{DISPLAYED, Demo, Emitted, VirtualPackages, has_errors, kind, path};
 
 /// Version of the compiler in this build, e.g. `"0.1.0"`.
 #[wasm_bindgen]
@@ -59,6 +65,8 @@ pub struct Session {
     /// The official packages the module sees: one selection for its check,
     /// the editor's queries and its emit.
     packages: Vec<&'static str>,
+    /// Virtual source packages and Wasm compiler plugins registered in this session.
+    virtual_pkgs: VirtualPackages,
     /// The analysis `emit` builds from: `Session::new`/`Session::analyse`
     /// keeps IR in `cache` so `emitted_mut` reuses it without re-checking.
     emitted: RefCell<Option<Box<Emitted>>>,
@@ -83,8 +91,9 @@ impl Session {
         let mut cache = ModuleCache::default();
         cache.keep_ir(true);
         let packages = packages::initial();
+        let virtual_pkgs = VirtualPackages::default();
         let analysis = project::analyze_rt_editor_with(
-            &Demo("", &packages),
+            &Demo::new("", &packages, &virtual_pkgs),
             &mut sources,
             None,
             &[path()],
@@ -96,10 +105,30 @@ impl Session {
             analysis,
             cache: RefCell::new(cache),
             packages,
+            virtual_pkgs,
             emitted: RefCell::new(None),
             prepared: RefCell::new(None),
             prepared_blob: RefCell::new(None),
         }
+    }
+
+    /// Registers a virtual source package (`files_json` maps paths relative to
+    /// `src/`, e.g. `"Ui.fl"`, to Flick source text) for this session.
+    pub fn register_package(&mut self, package: &str, files_json: &str) -> Result<(), JsValue> {
+        let files: BTreeMap<String, String> = serde_json::from_str(files_json).map_err(|e| {
+            JsValue::from_str(&format!("invalid package bundle for `{package}`: {e}"))
+        })?;
+        self.virtual_pkgs.register_package(package, files);
+        self.reanalyse();
+        Ok(())
+    }
+
+    /// Registers a browser-hosted `flick:plugin@0.7.0` WebAssembly compiler
+    /// plugin for `package` in this session.
+    pub fn register_plugin(&mut self, package: &str, plugin: JsCompilerPlugin) {
+        self.virtual_pkgs
+            .register_plugin(package, Arc::new(JsPlugin::register(plugin)));
+        self.reanalyse();
     }
 
     /// Selects the official packages the module sees, of those the
@@ -327,10 +356,22 @@ impl Session {
         self.emitted = RefCell::new(None);
         self.prepared = RefCell::new(None);
         self.prepared_blob = RefCell::new(None);
-        let host = Demo(&self.text, &self.packages);
+        let host = Demo::new(&self.text, &self.packages, &self.virtual_pkgs);
         let mut cache = self.cache.borrow_mut();
         self.analysis =
             project::analyze_rt_editor_with(&host, &mut self.sources, None, &[path()], &mut cache);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn register_native_plugin(&mut self, package: &str, plugin: Arc<dyn Expander>) {
+        self.virtual_pkgs.register_plugin(package, plugin);
+        self.reanalyse();
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn register_test_ui(&mut self) {
+        populate_test_ui(&mut self.virtual_pkgs);
+        self.reanalyse();
     }
 
     fn file(&self) -> Option<FileId> {
@@ -357,6 +398,48 @@ impl Session {
 pub fn explain(code: &str) -> String {
     codes::lookup(code).map_or_else(String::new, |info| info.explain.to_owned())
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_ui_support {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use flick_core::plugin::Native;
+
+    use crate::VirtualPackages;
+
+    pub(crate) fn populate_test_ui(virtual_pkgs: &mut VirtualPackages) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src");
+        let files = collect_test_fl_files(&root, &root);
+        virtual_pkgs.register_package("ui", files);
+        virtual_pkgs.register_plugin("ui", Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin)));
+    }
+
+    fn collect_test_fl_files(root: &Path, dir: &Path) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for entry in fs::read_dir(dir).expect("read packages/ui/src") {
+            let entry = entry.expect("dir entry");
+            let path = entry.path();
+            if path.is_dir() {
+                out.extend(collect_test_fl_files(root, &path));
+            } else if path.extension().and_then(|e| e.to_str()) == Some("fl") {
+                let rel = path
+                    .strip_prefix(root)
+                    .expect("relative")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let text = fs::read_to_string(&path).expect("read .fl");
+                out.insert(rel, text);
+            }
+        }
+        out
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use test_ui_support::populate_test_ui;
 
 #[cfg(test)]
 mod tests;

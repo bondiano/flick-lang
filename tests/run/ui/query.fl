@@ -8,6 +8,7 @@ import Stream
 import Host
 import Ui.Dom
 import Platform
+import Ui exposing (plugin ui)
 
 type error Refused = Refused
   deriving Show

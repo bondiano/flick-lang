@@ -3,7 +3,7 @@ module Copy exposing (mount)
 import Elements exposing (attributes)
 import JsError exposing (JsError(..))
 import Atom
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 import Host
 import Platform

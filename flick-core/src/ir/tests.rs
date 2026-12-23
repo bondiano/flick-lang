@@ -3,7 +3,7 @@ use std::path::Path;
 use std::{env, fs};
 
 use crate::diagnostics::codes;
-use crate::types;
+use crate::{test_ui, types};
 use flick_test_support::files as fixture_files;
 
 #[path = "check_text.rs"]
@@ -17,7 +17,10 @@ fn every_passing_fixture_lowers() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/check/pass");
     let mut paths = Vec::new();
     paths.extend(fixture_files(&root, "fl"));
-    let builtin = |m: &str| types::builtins().iter().any(|b| b.module == m);
+    let builtin = |m: &str| {
+        types::builtins().iter().any(|b| b.module == m)
+            || test_ui::interfaces().iter().any(|i| i.module == m)
+    };
     let mut all_failures = Vec::new();
     for path in paths {
         let text = fs::read_to_string(&path).expect("utf-8");

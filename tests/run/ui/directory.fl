@@ -9,7 +9,7 @@ module App.Main exposing (main)
 import Atom
 import Host
 import Platform
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 import RawCause
 import Failure
