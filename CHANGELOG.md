@@ -153,6 +153,9 @@ break programs.
   late or reconnects gets it on joining. A guest's **Source** shows the
   host's watches read-only, its `:watch` and `:unwatch` run on the host, and
   leaving restores the guest's own pane and watches.
+- **Faster start of VM images.** `flick-vm run` starts a program on the
+  interpreter while its native code compiles on another thread. Runs with
+  resource limits or `--stats-json` still compile first.
 
 ### Breaking
 

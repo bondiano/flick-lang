@@ -14,6 +14,7 @@
 
 #[cfg(feature = "wasm-region-emit")]
 pub mod backend;
+mod compile;
 pub mod compiled;
 mod hooks;
 mod measured;
@@ -44,10 +45,9 @@ use flick_vm_core::{Error, Executed, ExecutionReport, Heap, ProgramOutcome, Valu
 use flick_vm_stdlib::session_types::SessionPersistentState;
 use flick_vm_stdlib::{ConsoleSink, HostCallbacks, HostMode};
 
-use crate::{
-    self as engine, PrepareError, Prepared as EnginePrepared, PreparedStats, verify_bytecode,
-};
+use crate::{self as engine, PrepareError, Prepared as EnginePrepared, PreparedStats};
 
+pub use compile::{compile_prepared, compile_prepared_in_background};
 pub use hooks::{
     BailoutHook, BailoutKind, ExecutionCounters, RegionBailoutHook, RegionBailoutKind,
 };
@@ -187,40 +187,6 @@ pub fn prepare_rooted(
 ) -> Result<Prepared, PrepareError> {
     let bytecode = engine::prepare_rooted(program, entry, root)?;
     compile_prepared(bytecode)
-}
-
-/// Verifies an existing Engine [`EnginePrepared`] image and compiles eligible integer loops once.
-///
-/// # Errors
-/// Returns [`PrepareError`] if bytecode verification or Cranelift loop compilation fails.
-pub fn compile_prepared(bytecode: EnginePrepared) -> Result<Prepared, PrepareError> {
-    if let Err(err) = verify_bytecode(&bytecode) {
-        return Err(PrepareError::Unsupported {
-            code: 0,
-            operation: format!("bytecode verification failed: {err}"),
-            span: None,
-        });
-    }
-    let bytecode = Arc::new(bytecode);
-    let loops = compiled::CompiledLoopTable::compile_all(&bytecode).map_err(|err| {
-        PrepareError::Unsupported {
-            code: 0,
-            operation: format!("native loop compilation failed: {err}"),
-            span: None,
-        }
-    })?;
-    let regions = region::CompiledRegionModule::compile_all(&bytecode).map_err(|err| {
-        PrepareError::Unsupported {
-            code: 0,
-            operation: format!("native pure region compilation failed: {err}"),
-            span: None,
-        }
-    })?;
-    Ok(Prepared {
-        bytecode,
-        loops: Arc::new(loops),
-        regions: Arc::new(regions),
-    })
 }
 
 /// Prepares `program` for `entry` and executes it with native code, returning both the

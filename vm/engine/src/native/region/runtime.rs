@@ -41,11 +41,26 @@ pub(crate) enum RegionRunOutcome {
     },
 }
 
-pub(crate) fn encode_and_instantiate_plan(
+/// A validated region module with what a [`RegionBackend`] needs to compile it.
+pub(crate) struct EncodedRegion {
+    pub(crate) wasm_bytes: Arc<Vec<u8>>,
+    spec: RegionInstantiateSpec,
+    tables: Arc<RegionTables>,
+}
+
+impl EncodedRegion {
+    pub(crate) fn instantiate(
+        self,
+        backend: &dyn RegionBackend,
+    ) -> Result<Box<dyn RegionModuleHandle>, String> {
+        backend.instantiate_region(&self.wasm_bytes, &self.spec, self.tables)
+    }
+}
+
+pub(crate) fn encode_plan(
     bytecode: &EnginePrepared,
     plan: &RegionPlan,
-    backend: &dyn RegionBackend,
-) -> Result<(Vec<u8>, Box<dyn RegionModuleHandle>), String> {
+) -> Result<EncodedRegion, String> {
     let facts = RegionFacts::analyze(bytecode, plan);
     let mut tables = RegionTables::build(bytecode, plan);
     let wasm_bytes = encode_and_validate_region_module(bytecode, plan, &facts, &mut tables)?;
@@ -57,8 +72,11 @@ pub(crate) fn encode_and_instantiate_plan(
             .map(|entry| (entry.code, entry.param_count))
             .collect(),
     };
-    let handle = backend.instantiate_region(&wasm_bytes, &spec, Arc::new(tables))?;
-    Ok((wasm_bytes, handle))
+    Ok(EncodedRegion {
+        wasm_bytes: Arc::new(wasm_bytes),
+        spec,
+        tables: Arc::new(tables),
+    })
 }
 
 #[expect(

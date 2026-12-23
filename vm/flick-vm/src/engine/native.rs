@@ -41,6 +41,13 @@ pub fn compile_prepared(bytecode: EnginePrepared) -> Result<Prepared, PrepareErr
     engine_native::compile_prepared(bytecode)
 }
 
+/// Like [`compile_prepared`], but the program may start while its pure regions
+/// still compile; see [`engine_native::compile_prepared_in_background`].
+pub fn compile_prepared_in_background(bytecode: EnginePrepared) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    engine_native::compile_prepared_in_background(bytecode)
+}
+
 pub fn execute_program_outcome_with_counters(
     heap: &mut Heap,
     program: &Program,
