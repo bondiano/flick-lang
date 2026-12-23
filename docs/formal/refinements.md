@@ -1,6 +1,6 @@
 # Invariants: proof-required construction and facts of paths
 
-Status: **contract** (RFC #595, #594), implemented: §1–§6 hold in the checker, and the logic of §4–§5 and §8 is proved in Lean (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`, `Formal/Refine/Bounds.lean`). This page fixes what the checker accepts for `T.prove`, what a plugin's invariant must be, and what the guarantee does not cover. Each rule lists where it is checked.
+Status: **contract** (RFC #595, #594), implemented: §1–§6 hold in the checker, and the logic of §4–§5, §8 and §9 is proved in Lean (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`, `Formal/Refine/Bounds.lean`, `Formal/Refine/Order.lean`). This page fixes what the checker accepts for `T.prove`, what a plugin's invariant must be, and what the guarantee does not cover. Each rule lists where it is checked.
 
 References as in [`core.md`](core.md). Checker paths are relative to `flick-core/src/types/`.
 
@@ -178,12 +178,18 @@ The invariant of §1 holds for values made by `C`'s applications, which are `T.p
 - A pure atom is assumed deterministic. A `foreign pure` function that is not deterministic breaks the assumption, as it breaks purity.
 - Lean proves the logic of §4–§5; it does not prove the Rust checker or the runtimes' IEEE arithmetic, and the model sees `T.prove e` as `C e`.
 
-## 8. Reads at a proven index
+## 8. Reads that are proven
 
 ```text
 (Read)  Γ; Φ ⊢ i : Int    Γ; Φ ⊢ xs : C a    Φ ⊩ ⟦i⟧ >= 0 = true    Φ ⊩ ⟦i⟧ < length ⟦xs⟧ = true
         ──────────────────────────────────────────────────────────────────────────────────────
         Γ; Φ ⊢ get_proven i xs : a
+```
+
+```text
+(Key)   Γ; Φ ⊢ k : κ    Γ; Φ ⊢ m : HashMap Canonical κ a    Φ ⊩ has ⟦k⟧ ⟦m⟧ = true
+        ──────────────────────────────────────────────────────────────────────────
+        Γ; Φ ⊢ HashMap.get_proven k m : a
 ```
 
 | Operation | Length |
@@ -194,18 +200,50 @@ The invariant of §1 holds for values made by `C`'s applications, which are `T.p
 | `Buffer.get_proven` | `Buffer.length`, the visible part; a capacity is no length |
 
 - The operations and the lengths are lang items (`proofs/bounds.rs`, `OPERATIONS`). A module that names no `get_proven` and has no active contract gathers no facts.
+- `HashMap.has k m` is an atom of a key and a map, each a value or, for the key, a literal. It is about that map: an update makes another value, and the facts of the first stay with it.
+- The witness of the map must be `EqHash.Canonical` once the module is solved. `has` and `get` ask the same pure functions about the same key and map, so any witness that returns would do; the rule is narrower because `EqHash.with` takes functions nothing checks to agree or to return. Admitting one needs evidence that its two functions are total. An instance of `Hash` whose values collide is no problem: `Eq` tells the keys apart in both operations.
 - Every use is the head of an application to both arguments, or `FLICK-T142`. Naming the operation, passing it, piping into it, a hole and an application to the index alone are not.
 - An obligation that is not proved is `FLICK-T142`. It names each inequality that is missing. There is no separate outcome for one that is refuted.
+- The length of a list is that of the list it was made from by the operations of §9.
 - `length xs >= 0` holds of every collection a fact or an obligation names. `is_empty xs` of the module that counts unfolds to `length xs < 1`.
 - `a < b` is decided by the result it gave, or by the intervals of `a` and `b` where they are apart. It is not transitive: `i < j` and `j < n` do not prove `i < n`.
 - No arithmetic is read (§5). `i + 1` is no value, so it is `FLICK-T142` however `i` is bounded. `let j = i + 1` makes the wrapped sum a value, and a comparison of `j` is about what is read.
 - The facts end where §3 says they do. The length bound to a name outside a closure stays the length of that collection inside it; a guard outside the closure tells nothing there.
 - A budget that ran out proves nothing: a condition of more than 64 parts is opaque past them, and learning stops at its number of steps.
 
-**When the program runs.** `get_proven i xs` is `get i xs` with its `None` branch never reached. The check of the bounds stays; a run that a broken proof let through does not return, so it gives no wrong element.
+**When the program runs.** The key is looked up twice, by `has` and by `get_proven`; the keys are evaluated as written. `get_proven i xs` is `get i xs` with its `None` branch never reached. The check of the bounds stays; a run that a broken proof let through does not return, so it gives no wrong element.
 
-Checked by: `tests/check/{pass,fail}/types/index_proven*.fl`, `proofs/props.rs` (random `x < y` of two integers beside the other atoms), `tests/run/stdlib/index_proven.fl` on the model, JS, Go, the VM and Flick's runtime, and `HashRing`, whose lookup reads through it.
+Checked by: `tests/check/{pass,fail}/types/{index,map}_proven*.fl`, `proofs/props.rs` (random `x < y` of two integers beside the other atoms), `tests/run/stdlib/{index,map}_proven.fl` on the model, JS, Go, the VM and Flick's runtime, and `HashRing`, whose lookup reads through it.
 
-Lean (`Formal/Refine/Bounds.lean`): `Num.before_sound` is the law of two intervals, `ordered_sound` makes atoms, intervals and orders a sound `Theory`, and `proven_read` concludes that a list has an element at an index both atoms hold of.
+Lean (`Formal/Refine/Bounds.lean`): `Num.before_sound` is the law of two intervals, `ordered_sound` makes atoms, intervals and orders a sound `Theory`, and `proven_read` concludes that a list has an element at an index both atoms hold of. `proven_member` is the same of a key.
 
 The model types and runs `get_proven` as the function it is; it does not decide the obligation.
+
+## 9. Facts of lists that operations keep
+
+What each operation of `List` keeps of the list it is given. A dash is a fact the operation ends; "≤" is a bound that holds and that nothing reads.
+
+| Operation | Length | Non-empty | Order | Distinct elements |
+| - | - | - | - | - |
+| `map f` | kept | kept | — | — |
+| `filter p` | ≤ | — | kept | kept |
+| `take n` | ≤ | — | kept | kept |
+| `reverse` | kept | kept | the other direction | kept |
+| `sort`, by a dictionary `d` | kept | kept | in the order of `d` | kept |
+| `dedupe`, by a dictionary `d` | ≤ | kept | kept | made, under the equality of `d` |
+| any other function | — | — | — | — |
+
+Two consumers read the table. Each reads less than it says, and none reads the last column.
+
+**Length, in the checker** (`proofs/lengths.rs`). `let ys = e`, `length e` and `get_proven i e` take the length of `e` for that of `xs` where `e` is `map`, `reverse` and `sort` of the built-in `List` applied to `xs`, in any number, by application or by `|>`. The operations are resolved bindings: a function of the program ends the relation whatever its body is, so an edit of the body never makes a checked read unproven, and never proves one.
+
+**Order, in the optimizer** (`flick-backend-support/src/opt/resort.rs`). `sort e` is `e` where both that sort and the one `e` ends in are of the built-in `Ord Int`, and only `filter` and `take` are between them. Of an `if` or a `match`, every branch must be in order. The rule runs once, before fusion, on the expression as written:
+
+- It keeps the inner sort, the calls of `p`, their order, and their divergence: `e` is evaluated exactly as before. The dropped sort compares integers, which cannot fail or diverge.
+- Equal elements are the same value, so no order of ties is lost. A sort by a key, by `sort_by`, by another dictionary or by a dictionary the caller gives stays: two rows may tie and differ, and a comparator of the program may be no order.
+- `Ord Float` is left alone: its order is total too, with NaN last, but `0.0` and `-0.0` tie and differ.
+- A `map` ends the order, also a growing one: `x + 1` wraps (`wrapping_reorders`).
+
+Checked by: `tests/check/{pass,fail}/types/length_{kept,lost_fail}.fl`, `flick-core/src/opt/resort_tests.rs` (how many sorts a release build keeps), `tests/run/stdlib/sort_once.fl` on every target, with rows of one key against their order written by hand.
+
+Lean (`Formal/Refine/Order.lean`): `repeated_sort` is the rule of the optimizer, for `Int` as unbounded integers in one order; `kept_length` and `Sorts.length` are the column the checker reads; `filter_shortens`, `wrapping_reorders` and `map_repeats` are examples of what is not kept. That `List.sort` sorts, and that the emitted code is what the rule says, are not proved.

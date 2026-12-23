@@ -96,6 +96,8 @@ pub enum Atom {
     /// `left op right` of two values of `Int`. A settled atom is of `<`
     /// alone: the others are it, turned round or negated.
     Order { left: Value, op: Op, right: Value },
+    /// `HashMap.has key map`.
+    Member { key: Value, map: Value },
 }
 
 impl Atomic for Atom {
@@ -166,6 +168,10 @@ impl Atom {
                 op: *op,
                 right: right.given(argument),
             },
+            Atom::Member { key, map } => Atom::Member {
+                key: key.given(argument),
+                map: map.given(argument),
+            },
         }
     }
 }
@@ -231,6 +237,7 @@ impl Checker<'_> {
             (K::BinExpr, [left, right]) => self.proof_comparison(node, left, right, value),
             (K::AppExpr, [head, rest @ ..]) => match arguments(rest)[..] {
                 [argument] => self.proof_call(head, argument, value),
+                [key, map] => self.proof_member(head, key, map, value),
                 _ => Formula::Opaque,
             },
             (K::NameExpr, _) => match value(node) {
@@ -333,7 +340,11 @@ impl Checker<'_> {
     }
 
     /// A value `value` reads, or a literal.
-    fn proof_operand(&self, node: &Node, value: &dyn Fn(&Node) -> Option<Value>) -> Option<Value> {
+    pub(super) fn proof_operand(
+        &self,
+        node: &Node,
+        value: &dyn Fn(&Node) -> Option<Value>,
+    ) -> Option<Value> {
         value(node).or_else(|| self.proof_literal(node).map(Value::Lit))
     }
 

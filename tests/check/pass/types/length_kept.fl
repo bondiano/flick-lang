@@ -1,0 +1,26 @@
+// `List.map`, `List.reverse` and `List.sort` keep the length, so a bound of
+// the list they were given is a bound of the one they give.
+module App.LengthKept exposing (..)
+
+import List
+
+mapped : Int -> List Int -> Int
+let mapped i xs =
+  let ys = List.map (* 2) xs
+  if i >= 0 && i < List.length xs then List.get_proven i ys else 0
+
+// and the other way: a bound of the result is one of the source
+source : Int -> List Int -> Int
+let source i xs =
+  let ys = xs |> List.map (* 2) |> List.reverse |> List.sort
+  let n = List.length ys
+  if i >= 0 && i < n then List.get_proven i xs else 0
+
+direct : Int -> List Int -> Int
+let direct i xs =
+  if i >= 0 && i < List.length (List.sort xs) then List.get_proven i (List.map (+ 1) xs) else 0
+
+first : List Int -> Int
+let first xs =
+  let ys = List.reverse xs
+  if List.is_empty ys then 0 else List.get_proven 0 xs

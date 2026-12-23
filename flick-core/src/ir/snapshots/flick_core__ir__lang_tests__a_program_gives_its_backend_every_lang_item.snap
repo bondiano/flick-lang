@@ -129,6 +129,8 @@ list_filter Value List.Core.filter_pure in std
 list_range Value List.Core.range in std
 list_filter_map Value List.Core.filter_map_pure in std
 list_take Value List.Core.take in std
+list_reverse Value List.Core.reverse in std
+list_sort Value List.Core.sort in std
 list_fold_left Value List.Core.fold_left_pure in std
 list_length Value List.Core.length in std
 list_sum Value List.Core.sum in std
@@ -137,6 +139,9 @@ list_any Value List.Core.any in std
 list_count_by Value List.Search.count_by in std
 list_get Value List.Core.get in std
 list_get_proven Value List.Core.get_proven in std
+hash_map_get_proven Value HashMap.get_proven in std
+hash_map_has Value HashMap.has in std
+eq_hash_canonical Type EqHash.Canonical in std
 bytes_get_proven Value Bytes.get_proven in std
 bytes_length Value Bytes.length in std
 chunk_get_proven Value Chunk.Core.get_proven in std

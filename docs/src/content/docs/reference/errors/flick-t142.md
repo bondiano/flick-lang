@@ -33,6 +33,11 @@ let pick i xs =
   if i >= 0 && i < n then List.get_proven i xs else 0
 ```
 
+`HashMap.get_proven key m` needs `HashMap.has key m` for the same key and the
+same map. `HashMap.remove key m` is another map, so it needs its own test. The
+map must have the witness `EqHash.Canonical`, which `HashMap.empty` gives; for
+a map made with `EqHash.with`, use `HashMap.get`.
+
 A fact is about one value. The length of another list, an index bound again
 to another value, a `let mut` variable and the capacity of a buffer prove
 nothing here. Arithmetic is not read, because `Int` wraps: bind the result
@@ -40,5 +45,5 @@ with `let j = i + 1` and compare `j`. The body of a function or a task starts
 without the facts around it, since it runs later.
 
 The operation is not a function value: it cannot be passed, piped into or
-applied to the index alone. The check of the bounds when the program runs is
+applied to the first argument alone. The check when the program runs is
 still there; a proof changes the type of the result, not the speed.
