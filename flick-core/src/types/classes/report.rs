@@ -7,6 +7,8 @@ use super::solve::Outcome;
 use super::{Wanted, WantedSite, args_of, split};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::source::Span;
+use crate::syntax::cst::Node;
+use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
 use crate::types::Elem;
 use crate::types::lang::Lang;
@@ -124,6 +126,38 @@ impl Checker<'_> {
         })
     }
 
+    /// Where a closure written in the call at `call` captures storage that
+    /// only its owner may use, and what it captures.
+    fn capture_in_call(&self, call: Span) -> Option<(Span, String)> {
+        let within = |node: &Node, at: Span| {
+            let (start, end) = node.range();
+            start <= at.start && at.end <= end
+        };
+        // the outermost application whose head is the called function
+        let mut node = self.root?;
+        while !(node.kind == K::AppExpr && self.span(node).start == call.start) {
+            node = node.nodes().find(|child| within(child, call))?;
+        }
+        self.cx
+            .closures
+            .iter()
+            .filter(|(span, _)| span.file == call.file && within(node, *span))
+            .find_map(|(span, held)| {
+                let (name, ty) = held.iter().find_map(|(name, ty)| {
+                    let name = name.as_ref()?;
+                    (!self.reach_holds(ty, false)).then_some((name, ty))
+                })?;
+                let used = (node.tokens().into_iter()).find(|t| {
+                    t.kind == K::Ident && t.start >= span.start && t.text(self.text) == name
+                })?;
+                let shown = self.show(ty);
+                Some((
+                    self.token_span(used),
+                    format!("captures `{name}` of type `{shown}`"),
+                ))
+            })
+    }
+
     fn missing(&mut self, constraint: &Type, part: &Type, reason: Option<&str>, span: Span) {
         let whole = if matches!(constraint, Type::Forall { .. }) {
             self.show_exact(constraint)
@@ -163,7 +197,11 @@ impl Checker<'_> {
                 ),
                 None => message,
             };
-            Diagnostic::error(capability_code(class), message, span)
+            let diagnostic = Diagnostic::error(capability_code(class), message, span);
+            match is_capture_row.then(|| self.capture_in_call(span)).flatten() {
+                Some((at, captured)) => diagnostic.with_related(at, captured),
+                None => diagnostic,
+            }
         } else if reason.is_none() && !rigid {
             let candidates = self.candidates(part);
             Diagnostic::error(codes::C001, format!("{message}; {candidates}"), span)

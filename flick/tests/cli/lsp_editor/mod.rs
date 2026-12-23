@@ -28,6 +28,7 @@ mod recheck_fixes;
 mod rename_files;
 mod sections;
 mod sql_table;
+mod storage;
 mod workspace;
 
 use super::*;

@@ -104,11 +104,11 @@ impl Checker<'_> {
     ) -> Type {
         let label_span = self.token_span(label);
         let label = label.text(self.text).to_owned();
+        #[cfg(feature = "ide")]
+        self.note_field(label_span, record);
         if let Some(storage) = self.storage_shape(record) {
             return self.read_storage_field(&storage, &label, at, label_span, pure_accessor);
         }
-        #[cfg(feature = "ide")]
-        self.note_field(label_span, record);
         // a polymorphic field (`S.Impl`, a dictionary) is used at an instance,
         // with the dictionaries of its constraints, like a name
         if let Some(field) = self.known_field(record, &label) {
