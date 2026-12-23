@@ -256,7 +256,9 @@ fn run_in(
     let libraries = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
     let environment_preflight = project.is_some_and(|p| p.config.has_selected_target())
-        || target_override.is_some_and(|o| o.target.is_some() || !o.options.is_empty());
+        || target_override.is_some_and(|o| {
+            o.target.is_some() || o.environment.is_some() || !o.options.is_empty()
+        });
     #[cfg(target_arch = "wasm32")]
     let environment_preflight = false;
     let env_ctx = environment::resolve(
@@ -443,6 +445,10 @@ fn run_in(
     let provenance_records = provenance::collect_records(&loader, &compiled);
     drop(loader);
     #[cfg(not(target_arch = "wasm32"))]
+    let native_overrides = env_ctx.native_overrides().clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    let known_backends = env_ctx.backends;
+    #[cfg(not(target_arch = "wasm32"))]
     let fallback_backend_id = env_ctx.foreign_backend.backend_id.clone();
     let compilation = Compilation {
         modules: compiled,
@@ -456,7 +462,7 @@ fn run_in(
         #[cfg(not(target_arch = "wasm32"))]
         own_package_when,
         #[cfg(not(target_arch = "wasm32"))]
-        native_overrides: Some(env_ctx.native_overrides().clone()),
+        native_overrides: Some(native_overrides),
         #[cfg(not(target_arch = "wasm32"))]
         environment: env_ctx.resolved,
     };
@@ -470,6 +476,7 @@ fn run_in(
             stages_by_class,
             library_target,
             resolved,
+            &known_backends,
             sources,
             &mut diagnostics,
         );

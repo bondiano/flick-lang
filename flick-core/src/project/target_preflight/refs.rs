@@ -1,7 +1,7 @@
 //! IR reference, eager-initializer, and module re-export collectors for
 //! environment preflight reachability.
 
-use super::gated::handler_mask;
+use super::gated::GatedTable;
 use super::locals::{reachable_block_stmts, stmt_expr};
 use crate::iface::Namespace;
 use crate::ir::{Expr, ExprKind, Handler, Item, ItemKind, Pat, Stmt, reach};
@@ -14,7 +14,7 @@ pub(super) enum Reference {
     Value {
         key: reach::Key,
         span: Option<Span>,
-        covered: u8,
+        covered: u64,
     },
     ModuleOnly {
         module: String,
@@ -27,11 +27,12 @@ pub(super) fn collect_item_references(
     item: &Item,
     is_user_module: bool,
     fallback: Option<Span>,
-    covered: u8,
+    covered: u64,
+    gated: Option<&GatedTable>,
     out: &mut Vec<Reference>,
 ) {
     let span_for = |span: Span| if is_user_module { Some(span) } else { fallback };
-    item.each_body(&mut |expr| collect_expr_references(expr, &span_for, covered, out));
+    item.each_body(&mut |expr| collect_expr_references(expr, &span_for, covered, gated, out));
     if let ItemKind::Destructure { pattern, .. } = &item.kind {
         collect_pat_references(pattern, span_for(item.span), out);
     }
@@ -70,7 +71,8 @@ pub(super) fn collect_item_references(
 pub(super) fn collect_expr_references(
     expr: &Expr,
     span_for: &impl Fn(Span) -> Option<Span>,
-    covered: u8,
+    covered: u64,
+    gated: Option<&GatedTable>,
     out: &mut Vec<Reference>,
 ) {
     let at = span_for(expr.span);
@@ -132,7 +134,7 @@ pub(super) fn collect_expr_references(
             }
         }
         ExprKind::Handle(handler) => {
-            collect_handle_references(handler, at, span_for, covered, out);
+            collect_handle_references(handler, at, span_for, covered, gated, out);
             return;
         }
         ExprKind::Match(_, arms) => {
@@ -154,9 +156,9 @@ pub(super) fn collect_expr_references(
                 if let Stmt::Let { pat, .. } = stmt {
                     collect_pat_references(pat, at, out);
                 }
-                collect_expr_references(stmt_expr(stmt), span_for, covered, out);
+                collect_expr_references(stmt_expr(stmt), span_for, covered, gated, out);
             }
-            collect_expr_references(result, span_for, covered, out);
+            collect_expr_references(result, span_for, covered, gated, out);
             return;
         }
         ExprKind::Each { pat, .. } => {
@@ -164,14 +166,15 @@ pub(super) fn collect_expr_references(
         }
         _ => {}
     }
-    expr.each_child(&mut |child| collect_expr_references(child, span_for, covered, out));
+    expr.each_child(&mut |child| collect_expr_references(child, span_for, covered, gated, out));
 }
 
 fn collect_handle_references(
     handler: &Handler,
     at: Option<Span>,
     span_for: &impl Fn(Span) -> Option<Span>,
-    covered: u8,
+    covered: u64,
+    gated: Option<&GatedTable>,
     out: &mut Vec<Reference>,
 ) {
     for handled in &handler.effects {
@@ -183,20 +186,20 @@ fn collect_handle_references(
             });
         }
         for arm in &handled.operations {
-            collect_expr_references(&arm.function, span_for, covered, out);
+            collect_expr_references(&arm.function, span_for, covered, gated, out);
         }
     }
-    let nested = covered | handler_mask(handler);
-    collect_expr_references(&handler.body, span_for, nested, out);
+    let nested = covered | gated.map_or(0, |table| table.handler_mask(handler));
+    collect_expr_references(&handler.body, span_for, nested, gated, out);
     if let Some(ret) = &handler.ret {
-        collect_expr_references(ret, span_for, covered, out);
+        collect_expr_references(ret, span_for, covered, gated, out);
     }
     for arm in &handler.errors {
         collect_pat_references(&arm.pat, at, out);
         if let Some(guard) = &arm.guard {
-            collect_expr_references(guard, span_for, covered, out);
+            collect_expr_references(guard, span_for, covered, gated, out);
         }
-        collect_expr_references(&arm.body, span_for, covered, out);
+        collect_expr_references(&arm.body, span_for, covered, gated, out);
     }
 }
 

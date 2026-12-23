@@ -27,7 +27,7 @@ and [Contributed commands](../commands/)).
 | - | - |
 | `new <dir> [--target <name>] [--template <name>] [--from <source> [--tag <tag> [--subdir <dir>] \| --sha256 <hex>]]` | creates a project from a template contributed by the selected target backend (see [Project templates](#project-templates-new-and-init)) or a third-party `--from` package (local path, tarball URL with `--sha256`, or git repository with `--tag` and optional `--subdir`); every template file, including `flick.toml`, comes from the contributor, `--from` pins the template under `[[template]]` in `flick.lock`, an unsupported template is `FLICK-P060` listing the available ones, and an unknown `--target` is `FLICK-P059` |
 | `init [--target <name>] [--template <name>] [--from <source> [--tag <tag> [--subdir <dir>] \| --sha256 <hex>]]` | adds the template files to the working directory while keeping existing unrelated files; every colliding template file is reported before anything is written (`FLICK-P019`), except an existing `AGENTS.md`, which is kept, and `flick.lock`, into which new pins are merged |
-| `check [paths] [--watch] [--fix [--only codes]]` | checks Flick sources and standalone `.fln` files; without paths the source and test roots; `--fix` applies the fixes that keep the program's meaning (such as removing a type annotation the value already has, `FLICK-T021`) to those files and reports what is left; `--only E002,F001` applies only the fixes of those codes, for a migration that changes nothing else |
+| `check [paths] [--target <name>] [--environment <backend/platform>] [--watch] [--fix [--only codes]]` | checks Flick sources and standalone `.fln` files; without paths the source and test roots; `--target <name>` and `--environment <backend/platform>` override the target profile for environment preflight (`FLICK-P064` / `FLICK-E020`) and backend `check-target` validation (`FLICK-P059` on unknown target, `FLICK-P065` on malformed or mismatched environment); `--fix` applies the fixes that keep the program's meaning (such as removing a type annotation the value already has, `FLICK-T021`) to those files and reports what is left; `--only E002,F001` applies only the fixes of those codes, for a migration that changes nothing else |
 | `prove [paths] [--watch]` | verifies the proof modules of the proof root (`project.proof-dir`) and the function contracts (`where require ... ensure ...`) of the project's source and test modules, or of the files given, with the code they name; `check`, `build` and `test` type-check contracts without proving or lowering them and never read the proof root (see [the proof contract](https://github.com/bondiano/flick-lang/blob/main/docs/formal/proofs.md)) |
 | `build [paths] [--target <name>] [--runtime <name>] [--profile] [--labels all\|components\|none] [--emit-ir[=json\|cbor]] [--out-dir] [--watch] [--backend-fuel <n>] [--no-native-overrides] [<backend options>]` | compiles the project with the selected target backend; target-specific flags are declared by the selected backend (see [Target and backend options](#target-and-backend-options)); `--emit-ir` adds `program.ir.json` (or `program.ir.cbor`): the IR the backend gets, optimized in a release build, with the version of the IR it is written in; `--no-native-overrides` lowers Flick fallback bodies instead of `@native` overrides for conformance testing; shows build phases on stderr, then the module count and entry runners, or error counts and locations; `--silent`/`--quiet` and `--diagnostics json` suppress progress and the summary |
 | `build [paths] --inputs` | prints a conservative JSON input inventory (`key`, `files`, `roots`, `modules`) without writing build artifacts or cache entries |
@@ -88,10 +88,12 @@ the function's error row unchanged.
 
 ## Target and backend options
 
-`build`, `run`, `dev`, `test`, `pack`, `doctor`, `inspect` and `doc` (when
+`check`, `build`, `run`, `dev`, `test`, `pack`, `doctor`, `inspect` and `doc` (when
 checking examples) take `--target <name>` to select which backend component
 runs (an official backend short name, the short name of a pinned
-`[build.backend]`, or a short name discovered on `FLICK_BACKENDS_PATH`).
+`[build.backend]`, or a short name discovered on `FLICK_BACKENDS_PATH`);
+`check` also takes `--environment <backend/platform>` to check against a
+specific target-support profile without editing `flick.toml`.
 Without `--target`, the target comes from
 `[build.backend]`, then `[build] target`, then the backend prefix of
 `[build] environment`, and otherwise the default target backend (see
