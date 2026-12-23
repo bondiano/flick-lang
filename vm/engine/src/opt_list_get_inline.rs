@@ -13,7 +13,7 @@ use super::opt_join_calls::{
     can_bind_params_directly, compute_callee_offsets, has_distinct_elements, is_frame_scoped_instr,
 };
 use super::opt_list_get::{is_none_pat, is_some_bind, is_some_wild};
-use super::opt_pc::{collect_jump_targets, compute_fallback_pcs, compute_reachability};
+use super::opt_pc::{Reachability, collect_jump_targets, compute_fallback_pcs};
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
 use super::verify_bytecode_opt::function_return_arity;
 
@@ -202,7 +202,7 @@ fn find_direct_ret_slot(callee: &CompiledFunction, dst: usize, args: &[usize]) -
 }
 
 pub(super) fn splice_direct_list_get_calls(prepared: &mut Prepared) -> bool {
-    let reachable = compute_reachability(prepared);
+    let reachable = Reachability::new(prepared);
     let global_inits: BTreeSet<usize> = prepared.globals.iter().copied().collect();
     let updates: Vec<(usize, CompiledFunction)> = (0..prepared.functions.len())
         .filter_map(|code| {
@@ -237,7 +237,7 @@ fn plan_direct_splices(
     prepared: &Prepared,
     caller_code: usize,
     global_inits: &BTreeSet<usize>,
-    reachable: &[Vec<bool>],
+    reachable: &Reachability,
 ) -> Option<CompiledFunction> {
     let caller = &prepared.functions[caller_code];
     let old_len = caller.instructions.len();
@@ -271,8 +271,7 @@ fn plan_direct_splices(
             && op.code != caller_code
             && op.code < prepared.functions.len()
             && !global_inits.contains(&op.code)
-            && !reachable[op.code][op.code]
-            && !reachable[op.code][caller_code]
+            && !reachable.is_recursive(op.code, caller_code)
             && guard_globals_static_ok(prepared, &op.guard_globals)
         {
             let target_fn = &prepared.functions[op.code];

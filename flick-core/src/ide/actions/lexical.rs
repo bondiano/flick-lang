@@ -260,7 +260,7 @@ pub(super) fn open_shadows(
     let (root, text) = m
         .expansion
         .as_ref()
-        .map_or((&m.tree, ide.text(m.file)), |e| (&e.tree, e.text.as_str()));
+        .map_or((&*m.tree, ide.text(m.file)), |e| (&e.tree, e.text.as_str()));
     let query = OpenQuery {
         ide,
         m,

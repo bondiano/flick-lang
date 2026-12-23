@@ -23,6 +23,7 @@ pub fn members(args: &CommandArguments) -> Result<Option<Vec<String>>, Outcome> 
         Commands::Lsp(_)
             | Commands::Repl(_)
             | Commands::InspectBatch(_)
+            | Commands::PrepareBuiltins
             | Commands::New(_)
             | Commands::Init(_)
             | Commands::Explain(_)

@@ -28,7 +28,7 @@ impl Checker<'_> {
     /// `t` with bound variables followed and aliases at its head expanded,
     /// without its capture qualifier.
     pub fn whnf(&self, t: &Type) -> Type {
-        self.whnf_captured(t).0
+        self.borrowed_whnf(t).into_owned()
     }
 
     /// [`Self::whnf`] without the copy of a type that does not reduce.

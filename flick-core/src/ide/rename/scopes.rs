@@ -195,7 +195,9 @@ impl Ide<'_> {
         let (root, text) = m
             .expansion
             .as_ref()
-            .map_or((&m.tree, self.text(m.file)), |e| (&e.tree, e.text.as_str()));
+            .map_or((&*m.tree, self.text(m.file)), |e| {
+                (&e.tree, e.text.as_str())
+            });
         walk(root, text, calls, &existing, (false, false), &|module| {
             self.opening_interface(m, module).map_or((true, true), |i| {
                 (

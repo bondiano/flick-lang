@@ -561,7 +561,7 @@ pub(super) fn analyze_builtin(path: &Path, index: usize) -> Snapshot {
                 file,
                 test: false,
                 package: None,
-                tree: parsed.tree,
+                tree: parsed.tree.into(),
                 typing: typing.into(),
                 interface,
                 editing: Vec::new(),

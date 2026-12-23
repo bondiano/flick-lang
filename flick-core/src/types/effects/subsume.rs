@@ -10,7 +10,7 @@ use crate::types::unify::{Mismatch, Unified};
 impl Checker<'_> {
     /// The callable type wrapped inside `Once f`, if `t` is a `Once` type.
     pub fn once_parts(&self, t: &Type) -> Option<Type> {
-        let t = self.whnf_captured(t).0;
+        let t = self.borrowed_whnf(t);
         let (head, args) = t.spine();
         match args[..] {
             [f] if head.is_lang(Lang::Once) => Some(f.clone()),
@@ -186,7 +186,7 @@ impl Checker<'_> {
     }
 
     fn service_impl_in_parts(&self, t: &Type) -> Option<(Type, Type)> {
-        let t = self.whnf(t);
+        let t = self.borrowed_whnf(t);
         let (head, args) = t.spine();
         match args[..] {
             [ri, r] if head.is_lang(Lang::ServiceImplIn) => Some((ri.clone(), r.clone())),

@@ -28,10 +28,27 @@ impl Checker<'_> {
     /// unfolds it. Transparent aliases are acyclic; an opaque alias ends this
     /// observation, so no depth budget or growing instantiated-type key is used.
     pub(in crate::types) fn projected_alias_key(&self, ty: &Type) -> Option<(String, String)> {
-        self.alias_key(&self.projected_alias_type(ty)?)
+        self.projected_alias(ty, |head, _| match head.as_ref() {
+            Type::Con { module, name } => Some((module.clone(), name.clone())),
+            _ => None,
+        })?
     }
 
     pub(in crate::types) fn projected_alias_type(&self, ty: &Type) -> Option<Type> {
+        // Canonicalize the head, not merely the outermost meta:
+        // callers must observe args hidden in a bound HK head too.
+        self.projected_alias(ty, |head, args| {
+            Type::apps(head.into_owned(), args.into_iter().map(Cow::into_owned))
+        })
+    }
+
+    /// What `found` makes of the head and the arguments of the opaque alias
+    /// that `ty` is, once transparent aliases and projections are unfolded.
+    fn projected_alias<R>(
+        &self,
+        ty: &Type,
+        found: impl FnOnce(Cow<'_, Type>, Vec<Cow<'_, Type>>) -> R,
+    ) -> Option<R> {
         let mut ty = self.store.head(ty);
         loop {
             let (head, args) = self.store.spine(&ty);
@@ -58,12 +75,7 @@ impl Checker<'_> {
                 return None;
             }
             if *opaque {
-                // Canonicalize the head, not merely the outermost meta:
-                // callers must observe args hidden in a bound HK head too.
-                return Some(Type::apps(
-                    head.into_owned(),
-                    args.into_iter().map(Cow::into_owned),
-                ));
+                return Some(found(head, args));
             }
             let substitutions: Vec<_> = params
                 .iter()

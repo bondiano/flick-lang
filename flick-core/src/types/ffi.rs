@@ -41,6 +41,7 @@ mod pending;
 mod suspends;
 pub(super) use pending::PendingForeign;
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::slice;
 
@@ -304,12 +305,20 @@ impl Checker<'_> {
     /// The parameters of a curried function type, one per arrow.
     pub(super) fn params_of(&self, ty: &Type) -> Vec<Type> {
         let mut out = Vec::new();
-        let mut ty = ty.clone();
-        while let Type::Fun { param, result, .. } = self.whnf_captured(&ty).0 {
-            out.push(*param);
-            ty = *result;
+        let mut ty = self.borrowed_whnf(ty);
+        loop {
+            ty = match ty {
+                Cow::Borrowed(Type::Fun { param, result, .. }) => {
+                    out.push((**param).clone());
+                    self.borrowed_whnf(result)
+                }
+                Cow::Owned(Type::Fun { param, result, .. }) => {
+                    out.push(*param);
+                    Cow::Owned(self.whnf(&result))
+                }
+                _ => return out,
+            };
         }
-        out
     }
 
     /// Where the call passes Flick data: its first `arity` parameters, the

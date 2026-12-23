@@ -5,8 +5,9 @@
 //! lacks.
 
 use crate::types::{Elem, MetaOccurrence};
-use std::{collections::HashSet, mem};
+use std::{collections::HashSet, mem, rc::Rc};
 
+use super::readings::Read;
 use super::{DeferredHold, Hold, Visible, has_owner, is_owner_atom, owner_entry};
 use crate::diagnostics::codes;
 use crate::source::Span;
@@ -85,7 +86,7 @@ impl Checker<'_> {
         out
     }
 
-    fn bound_of(&self, hold: &Hold) -> Norm {
+    pub(super) fn bound_of(&self, hold: &Hold) -> Norm {
         let mut out = Norm::default();
         self.capture_row(&hold.bound, &mut out);
         // the hidden row of a parameter's data stands for what its argument
@@ -97,24 +98,6 @@ impl Checker<'_> {
         Row::sort_entries(&mut out.entries);
         out.entries.dedup_by(|a, b| a.0 == b.0);
         out
-    }
-
-    /// Each hold as solving reads it, until a qualifier is bound.
-    fn summaries(&mut self) -> Vec<Summary> {
-        (0..self.cx.regions.holds.len())
-            .map(|i| self.summary_at(i))
-            .collect()
-    }
-
-    /// The summary of the hold at `i`, under what its place assumes.
-    fn summary_at(&mut self, i: usize) -> Summary {
-        let hold = &self.cx.regions.holds[i];
-        if hold.givens.is_empty() {
-            self.summary(hold)
-        } else {
-            let hold = hold.clone();
-            self.under(&hold.givens, |this| this.summary(&hold))
-        }
     }
 
     pub(super) fn summary(&self, hold: &DeferredHold) -> Summary {
@@ -137,76 +120,52 @@ impl Checker<'_> {
         }
     }
 
-    /// The variables open in what the summary of `hold` reads: binding
-    /// another one leaves it as it is.
-    fn open_in(&self, hold: &Hold) -> HashSet<u32> {
-        let mut open = HashSet::new();
-        let mut read = |t: &Type| {
-            self.store.zonk(t).visit(&mut |x| {
-                if let Some(m) = x.inference_meta_root() {
-                    open.insert(m);
-                }
-            });
-        };
-        hold.held.iter().for_each(|(_, ty)| read(ty));
-        read(&hold.bound);
-        if let Visible::Late(ty) | Visible::Refined(ty) = &hold.visible {
-            read(ty);
-        }
-        open
-    }
-
     /// Adds to qualifiers not inferred yet what their values hold; `true`
     /// when one grew.
     pub fn grow_holds(&mut self) -> bool {
-        let open_bound = |hold: &DeferredHold| {
-            let bound = self.bound_of(hold);
-            bound.tails.iter().any(|t| matches!(t, Type::Meta(_)))
-                || self.lone_open_region(&bound).is_some()
-        };
-        let open: Vec<usize> = (self.cx.regions.holds.iter().enumerate())
-            .filter_map(|(i, hold)| open_bound(hold).then_some(i))
-            .collect();
+        let facts = self.facts().map(Rc::new);
+        let facts = facts.as_ref();
         // the other holds only choose which qualifier grows, once one does:
         // most calls find none that has to
-        let grows = open.into_iter().any(|i| {
-            let Summary { bound, hidden, .. } = self.summary_at(i);
-            (hidden.entries.iter()).any(|(label, _)| bound.get(label).is_none())
+        let grows = (0..self.cx.regions.holds.len()).any(|i| {
+            let read = match self.kept_read(i, facts) {
+                Some(read) => read,
+                None if !self.is_open(&self.bound_of(&self.cx.regions.holds[i])) => return false,
+                None => self.read_at(i, facts),
+            };
+            let Summary { bound, hidden, .. } = &read.summary;
+            self.is_open(bound)
+                && (hidden.entries.iter()).any(|(label, _)| bound.get(label).is_none())
         });
         if !grows {
             return false;
         }
         let mut changed = false;
-        let mut summaries = self.summaries();
-        let mut open: Vec<_> = self
-            .cx
-            .regions
-            .holds
-            .iter()
-            .map(|h| self.open_in(h))
-            .collect();
-        for i in 0..summaries.len() {
-            let Summary { bound, hidden, .. } = &summaries[i];
+        let mut reads = self.readings(facts);
+        for i in 0..reads.len() {
+            let Some(read) = reads[i].clone() else {
+                continue;
+            };
+            let Summary { bound, hidden, .. } = &read.summary;
             let region = self.lone_open_region(bound);
             if region.is_none() && !bound.tails.iter().any(|t| matches!(t, Type::Meta(_))) {
                 continue;
             }
-            let (bound, actual) = (bound.clone(), hidden.entries.clone());
-            for (label, atom) in actual {
-                if bound.get(&label).is_some() {
+            for (label, atom) in &hidden.entries {
+                if bound.get(label).is_some() {
                     continue;
                 }
                 let mut grew = None;
                 // the region a written row leaves open, `{?r}`, is the one its
                 // value holds, as instantiating the signature there would give
                 if let Some(r) = region.as_ref()
-                    && self.atom_kind(&atom, &[]) == Some(Kind::Region)
-                    && self.bind_occurrence(r, &atom).is_ok()
+                    && self.atom_kind(atom, &[]) == Some(Kind::Region)
+                    && self.bind_occurrence(r, atom).is_ok()
                 {
                     changed = true;
                     grew = Some(r.root());
                 }
-                let blocked = blocked_capture_rows(&summaries, &label);
+                let blocked = blocked_capture_rows(&reads, label);
                 let metas = bound.tails.iter().filter_map(|t| match t {
                     Type::Meta(meta) if meta.inference_type_root().is_some() => Some(meta.clone()),
                     _ => None,
@@ -238,18 +197,27 @@ impl Checker<'_> {
                 if let Some(m) = grew {
                     // only the holds that read it change: all of them at each
                     // growth would take time quadratic in the holds of a module
-                    for (j, hold) in self.cx.regions.holds.iter().enumerate() {
-                        if open[j].contains(&m) {
-                            summaries[j] = self.summary(hold);
-                            open[j] = self.open_in(hold);
+                    for (j, read) in reads.iter_mut().enumerate() {
+                        if let Some(read) = read
+                            && read.open.iter().any(|(open, _)| *open == m)
+                        {
+                            *read = self.read_at(j, facts);
                         }
                     }
-                    debug_assert_eq!(summaries, self.summaries());
+                    debug_assert!((reads.iter().enumerate()).all(|(j, read)| {
+                        (read.iter()).all(|read| read.summary == self.summary_at(j))
+                    }));
                     break;
                 }
             }
         }
         changed
+    }
+
+    /// Whether solving may still add to the qualifier `bound`.
+    pub(super) fn is_open(&self, bound: &Norm) -> bool {
+        bound.tails.iter().any(|t| matches!(t, Type::Meta(_)))
+            || self.lone_open_region(bound).is_some()
     }
 
     /// The one region of a written capture row not known yet, `{?r}`.
@@ -388,11 +356,11 @@ pub(super) struct Summary {
 }
 
 /// Upper bounds decide which side of an inferred union may retain an atom.
-fn blocked_capture_rows(summaries: &[Summary], label: &Elem) -> HashSet<u32> {
+fn blocked_capture_rows(reads: &[Option<Rc<Read>>], label: &Elem) -> HashSet<u32> {
     let mut blocked = HashSet::new();
     loop {
         let mut changed = false;
-        for summary in summaries {
+        for summary in reads.iter().flatten().map(|read| &read.summary) {
             if summary.visible.iter().any(|l| l == label)
                 || summary.bound.get(label).is_some()
                 || summary.bound.tails.iter().any(|t| {

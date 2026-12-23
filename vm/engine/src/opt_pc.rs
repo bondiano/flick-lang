@@ -2,6 +2,7 @@
 //! `#981` bytecode preparation optimization passes, derived from the opcode
 //! metadata table and PC-target visitors.
 
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 use flick_core::ir::memory::MemorySpan;
@@ -232,43 +233,69 @@ pub(super) fn slot_dead_from_pcs(
     true
 }
 
-/// Computes transitive call/code reachability across `prepared.functions`.
-#[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn compute_reachability(prepared: &Prepared) -> Vec<Vec<bool>> {
-    let n = prepared.functions.len();
-    let mut adj = vec![vec![false; n]; n];
-    for (src, func) in prepared.functions.iter().enumerate() {
-        for instr in &func.instructions {
-            match instr {
-                Instr::Call { code, .. }
-                | Instr::TailCall { code, .. }
-                | Instr::Loop { code, .. }
-                | Instr::Closure { code, .. }
-                | Instr::FunctionBoundary { code, .. } => {
-                    if *code < n {
-                        adj[src][*code] = true;
-                    }
+/// Which functions a function may reach through calls and closures. Each
+/// function is searched when a pass first asks about it: a pass asks about few,
+/// while the whole relation is quadratic in the program.
+pub(super) struct Reachability {
+    callees: Vec<Vec<usize>>,
+    reached: Vec<OnceCell<Vec<bool>>>,
+}
+
+impl Reachability {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn new(prepared: &Prepared) -> Self {
+        let n = prepared.functions.len();
+        let callees = prepared
+            .functions
+            .iter()
+            .map(|func| {
+                func.instructions
+                    .iter()
+                    .filter_map(referenced_code)
+                    .filter(|&code| code < n)
+                    .collect()
+            })
+            .collect();
+        Self::of_callees(callees)
+    }
+
+    fn of_callees(callees: Vec<Vec<usize>>) -> Self {
+        let reached = vec![OnceCell::new(); callees.len()];
+        Self { callees, reached }
+    }
+
+    /// Whether `target` reaches itself or `caller`, so that splicing it into
+    /// `caller` could repeat forever.
+    pub(super) fn is_recursive(&self, target: usize, caller: usize) -> bool {
+        let reached = self.reached[target].get_or_init(|| self.search(target));
+        reached[target] || reached[caller]
+    }
+
+    fn search(&self, from: usize) -> Vec<bool> {
+        let mut reached = vec![false; self.callees.len()];
+        let mut pending = vec![from];
+        while let Some(code) = pending.pop() {
+            for &callee in &self.callees[code] {
+                if !reached[callee] {
+                    reached[callee] = true;
+                    pending.push(callee);
                 }
-                Instr::CallDirect(op) | Instr::TailCallDirect(op) if op.code < n => {
-                    adj[src][op.code] = true;
-                }
-                _ => {}
             }
         }
+        reached
     }
-    for k in 0..n {
-        for i in 0..n {
-            if !adj[i][k] {
-                continue;
-            }
-            for j in 0..n {
-                if adj[k][j] {
-                    adj[i][j] = true;
-                }
-            }
-        }
+}
+
+fn referenced_code(instr: &Instr) -> Option<usize> {
+    match instr {
+        Instr::Call { code, .. }
+        | Instr::TailCall { code, .. }
+        | Instr::Loop { code, .. }
+        | Instr::Closure { code, .. }
+        | Instr::FunctionBoundary { code, .. } => Some(*code),
+        Instr::CallDirect(op) | Instr::TailCallDirect(op) => Some(op.code),
+        _ => None,
     }
-    adj
 }
 
 fn collect_pool_entry_codes(prepared: &Prepared, root_id: usize, out: &mut Vec<usize>) {
@@ -409,4 +436,31 @@ pub(super) fn collect_span_slots(instrs: &[Instr], start: usize, end: usize) -> 
         });
     }
     slots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Reachability;
+
+    #[test]
+    fn only_a_target_on_a_cycle_or_above_its_caller_is_recursive() {
+        // 0 -> 1 -> 2, 3 -> 3, 4 -> 5 -> 4, 6 -> 5.
+        let graph = Reachability::of_callees(vec![
+            vec![1],
+            vec![2],
+            vec![],
+            vec![3],
+            vec![5],
+            vec![4],
+            vec![5],
+        ]);
+        let recursive = |target, caller| graph.is_recursive(target, caller);
+        assert!(!recursive(1, 0));
+        assert!(!recursive(2, 0));
+        assert!(recursive(0, 2));
+        assert!(recursive(3, 0));
+        assert!(recursive(4, 0));
+        assert!(!recursive(6, 0));
+        assert!(recursive(6, 4));
+    }
 }

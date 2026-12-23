@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -15,10 +16,39 @@ use crate::plugin::EditorBlock;
 use crate::plugin::expansion::Expansion;
 use crate::project::{Host, Project};
 use crate::source::{FileId, SourceMap};
+use crate::syntax::Parse;
 use crate::syntax::cst::Node;
 #[cfg(feature = "native-project")]
 use crate::types::builtins;
 use crate::types::{ForeignBackendSpec, PluginAttribute, Typing};
+
+/// The syntax tree of a module, shared with what the checker keeps of it.
+#[derive(Clone)]
+pub enum SourceTree {
+    Parsed(Arc<Parse>),
+    /// The user's code inside plugin blocks parsed in place.
+    Expanded(Arc<Expansion>),
+}
+
+impl Deref for SourceTree {
+    type Target = Node;
+
+    fn deref(&self) -> &Node {
+        match self {
+            SourceTree::Parsed(parse) => &parse.tree,
+            SourceTree::Expanded(expansion) => &expansion.source_tree,
+        }
+    }
+}
+
+impl From<Node> for SourceTree {
+    fn from(tree: Node) -> Self {
+        SourceTree::Parsed(Arc::new(Parse {
+            tree,
+            diagnostics: Vec::new(),
+        }))
+    }
+}
 
 /// A module as editors see it.
 #[derive(Clone)]
@@ -31,7 +61,7 @@ pub struct Analyzed {
     pub test: bool,
     /// None for the project's source and test modules; otherwise the source package.
     pub package: Option<String>,
-    pub tree: Node,
+    pub tree: SourceTree,
     pub typing: Arc<Typing>,
     pub interface: Interface,
     /// Its plugin blocks, whose plugins editors ask.
@@ -57,11 +87,10 @@ impl Analyzed {
                 Root::Package(name) => Some(name.clone()),
                 _ => None,
             },
-            // the user's code inside plugin blocks parsed in place
-            tree: loaded
-                .expansion
-                .as_ref()
-                .map_or_else(|| loaded.parse.tree.clone(), |e| e.source_tree.clone()),
+            tree: loaded.expansion.as_ref().map_or_else(
+                || SourceTree::Parsed(Arc::clone(&loaded.parse)),
+                |e| SourceTree::Expanded(Arc::clone(e)),
+            ),
             typing,
             interface,
             editing: loaded.editing.clone(),

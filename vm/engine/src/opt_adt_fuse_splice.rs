@@ -12,7 +12,7 @@ use super::opt_join_calls::{
     can_bind_params_directly, compute_callee_offsets, has_distinct_elements, is_frame_scoped_instr,
 };
 use super::opt_pc::{
-    collect_jump_targets, collect_target_counts, compute_fallback_pcs, compute_reachability,
+    Reachability, collect_jump_targets, collect_target_counts, compute_fallback_pcs,
     is_self_contained_span,
 };
 use super::opt_scalar_pass::match_static_global_closure;
@@ -196,7 +196,7 @@ pub(super) fn splice_std_option_calls(
     prepared: &mut Prepared,
     touched: &mut BTreeSet<usize>,
 ) -> bool {
-    let reachable = compute_reachability(prepared);
+    let reachable = Reachability::new(prepared);
     let global_inits: BTreeSet<usize> = prepared.globals.iter().copied().collect();
     let updates: Vec<(usize, CompiledFunction)> = (0..prepared.functions.len())
         .filter_map(|code| {
@@ -221,7 +221,7 @@ fn plan_combinator_splices(
     prepared: &Prepared,
     caller_code: usize,
     global_inits: &BTreeSet<usize>,
-    reachable: &[Vec<bool>],
+    reachable: &Reachability,
 ) -> Option<CompiledFunction> {
     let caller = &prepared.functions[caller_code];
     let old_len = caller.instructions.len();
@@ -256,8 +256,7 @@ fn plan_combinator_splices(
             && op.code != caller_code
             && op.code < prepared.functions.len()
             && !global_inits.contains(&op.code)
-            && !reachable[op.code][op.code]
-            && !reachable[op.code][caller_code]
+            && !reachable.is_recursive(op.code, caller_code)
             && let Some(kind) = std_adt_combinator(prepared, op)
         {
             let target_fn = &prepared.functions[op.code];
@@ -389,7 +388,7 @@ pub(super) fn inline_known_callbacks(
     if touched.is_empty() {
         return false;
     }
-    let reachable = compute_reachability(prepared);
+    let reachable = Reachability::new(prepared);
     let global_inits: BTreeSet<usize> = prepared.globals.iter().copied().collect();
     let updates: Vec<(usize, CompiledFunction)> = touched
         .iter()
@@ -413,7 +412,7 @@ fn plan_callback_inlines(
     prepared: &Prepared,
     caller_code: usize,
     global_inits: &BTreeSet<usize>,
-    reachable: &[Vec<bool>],
+    reachable: &Reachability,
     session_mode: bool,
 ) -> Option<CompiledFunction> {
     let caller = &prepared.functions[caller_code];
@@ -465,8 +464,7 @@ fn plan_callback_inlines(
             && target_code != caller_code
             && target_code < prepared.functions.len()
             && !global_inits.contains(&target_code)
-            && !reachable[target_code][target_code]
-            && !reachable[target_code][caller_code]
+            && !reachable.is_recursive(target_code, caller_code)
         {
             let target_fn = &prepared.functions[target_code];
             let args = vec![function, argument];

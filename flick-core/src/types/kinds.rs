@@ -174,6 +174,9 @@ pub struct KindStore {
     undo: Vec<KindUndo>,
     transactions: Vec<u64>,
     next_transaction: u64,
+    /// How many unknowns were solved so far: what resolving a kind gives
+    /// changes only with it.
+    solved: u64,
 }
 
 /// LIFO inference checkpoint. Allocations are append-only even after rollback.
@@ -237,7 +240,12 @@ impl KindStore {
         self.transactions.pop();
     }
 
+    pub fn solved(&self) -> u64 {
+        self.solved
+    }
+
     fn assign(&mut self, m: u32, kind: Kind) {
+        self.solved += 1;
         let slot = &mut self.metas[m as usize];
         if !self.transactions.is_empty() {
             self.undo.push(KindUndo::Binding(m, slot.clone()));

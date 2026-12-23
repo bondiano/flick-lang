@@ -21,6 +21,7 @@ pub use flick_vm_core::sandbox::{
 };
 pub use flick_vm_engine::bytecode_fuzz;
 pub use flick_vm_engine::verify_bytecode::{self, BytecodeVerifyError, verify_bytecode};
+pub(crate) use verify_image::verify_image_contents;
 pub use verify_image::{
     ImageVerifyError, MAX_CBOR_DEPTH, MAX_IMAGE_BYTES, verify_cbor_budget, verify_image,
     verify_image_bytes,
