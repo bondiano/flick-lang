@@ -30,7 +30,7 @@ fn left_first(node: &Node) -> Option<(Token, &Node, &Node)> {
 }
 
 impl Checker<'_> {
-    pub fn binary(&mut self, node: &Node) -> Type {
+    pub fn binary(&mut self, node: &Node, expected: Option<&Type>) -> Type {
         let Some(op) = node.child_tokens().find(|t| t.kind.is_binary_op()) else {
             return Type::Error;
         };
@@ -40,7 +40,7 @@ impl Checker<'_> {
         };
         match op.kind {
             K::LtPipe => {
-                let ty = self.right_apply(lhs, rhs);
+                let ty = self.right_apply(lhs, rhs, expected);
                 self.note_type(self.token_span(op), &ty);
                 ty
             }
@@ -52,7 +52,7 @@ impl Checker<'_> {
                 let ty = self.infer(lhs);
                 self.cx.erased.use_ok = prev;
                 let call = (lhs.range().0, rhs.range().1);
-                let out = self.pipe_from(ty, lhs, rhs);
+                let out = self.pipe_from(ty, lhs, rhs, expected);
                 if !self.typing.erased.calls.contains(&call)
                     && let Some(idx) = self.erased_local(lhs)
                 {
@@ -63,7 +63,7 @@ impl Checker<'_> {
             }
             _ => {
                 let ty = self.infer_left(lhs);
-                self.binary_after_left(node, op, lhs, rhs, ty)
+                self.binary_after_left(node, op, lhs, rhs, ty, expected)
             }
         }
     }
@@ -173,7 +173,7 @@ impl Checker<'_> {
         }
         let mut ty = self.infer(node);
         for (node, op, left, right) in spine.into_iter().rev() {
-            ty = self.binary_after_left(node, op, left, right, ty);
+            ty = self.binary_after_left(node, op, left, right, ty, None);
             self.note_head(node, &ty);
         }
         ty
@@ -188,10 +188,11 @@ impl Checker<'_> {
         lhs: &Node,
         rhs: &Node,
         ty: Type,
+        expected: Option<&Type>,
     ) -> Type {
         if op.kind == K::PipeGt {
             // at the `|>`, the type after the stage: hover and inlay hints show it
-            let ty = self.pipe_from(ty, lhs, rhs);
+            let ty = self.pipe_from(ty, lhs, rhs, expected);
             self.note_type(self.token_span(op), &ty);
             return ty;
         }
