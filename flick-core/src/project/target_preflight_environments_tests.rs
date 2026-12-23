@@ -69,6 +69,7 @@ fn lua_backend() -> BackendTags {
             },
         ],
         environments: vec![("lua".into(), "standalone".into())],
+        handled_services: Vec::new(),
         foreign_adapters: Vec::new(),
         type_form_attributes: Vec::new(),
         value_abi: None,
@@ -469,3 +470,6 @@ let main () =
         "{diagnostics:?}"
     );
 }
+
+#[path = "target_preflight_profiles_tests.rs"]
+mod profiles;

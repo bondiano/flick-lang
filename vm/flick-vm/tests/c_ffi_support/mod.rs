@@ -153,6 +153,7 @@ fn compile_vm_source_in(dir: &Path, source: &str) -> Result<LoweredVm, Vec<Diagn
     let mut sources = SourceMap::default();
     let target_override = TargetOverride {
         target: Some("vm".to_owned()),
+        environment: None,
         target_overridden: true,
         backend: None,
         options: BTreeMap::new(),

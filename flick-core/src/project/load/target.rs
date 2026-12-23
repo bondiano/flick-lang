@@ -14,7 +14,7 @@ use crate::diagnostics::{Diagnostic, Severity};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ir::Module as IrModule;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::project::environment::{ResolvedEnvironment, TargetOverride};
+use crate::project::environment::{BackendTags, ResolvedEnvironment, TargetOverride};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project::target_preflight::{self, CheckOptions, RunnerRef};
 #[cfg(not(target_arch = "wasm32"))]
@@ -35,6 +35,7 @@ pub(super) fn check_environment(
     by_class: bool,
     library_target: bool,
     environment: &ResolvedEnvironment,
+    backends: &[BackendTags],
     sources: &mut SourceMap,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -79,15 +80,8 @@ pub(super) fn check_environment(
     };
     let for_tests = target_override.is_some_and(|o| o.for_tests);
     let test_paths = target_override.map_or(&[][..], |o| o.test_paths.as_slice());
-    let overridden = target_override.is_some_and(|o| o.target_overridden);
     let pair = environment.pair();
-    let handles = |service: &str| {
-        if overridden {
-            None
-        } else {
-            project.and_then(|p| host.handles_service(p, &pair, service))
-        }
-    };
+    let handles = |service: &str| project.and_then(|p| host.handles_service(p, &pair, service));
     target_preflight::check(
         compilation,
         &CheckOptions {
@@ -97,6 +91,7 @@ pub(super) fn check_environment(
             for_tests,
             test_paths,
             handles: Some(&handles),
+            backends,
         },
         sources,
         environment,

@@ -52,7 +52,7 @@ impl BuiltinPreflight {
         for module in modules {
             for item in &module.items {
                 let mut refs = Vec::new();
-                collect_item_references(item, false, None, 0, &mut refs);
+                collect_item_references(item, false, None, 0, None, &mut refs);
                 let foreign = match &item.kind {
                     ItemKind::Foreign(f) => Some(BuiltinForeign {
                         shown: f.source_name.clone().unwrap_or_else(|| f.name.clone()),
@@ -114,7 +114,7 @@ impl BuiltinPreflight {
     /// The uses of item `at`, each at `origin`, the span that reached it. The
     /// services its handlers cover do not matter: no built-in item reaches a
     /// user item, the only kind whose gated services preflight checks.
-    pub(super) fn uses(&self, at: usize, origin: Option<Span>, covered: u8) -> Vec<Reference> {
+    pub(super) fn uses(&self, at: usize, origin: Option<Span>, covered: u64) -> Vec<Reference> {
         (self.items[at].uses.iter())
             .map(|u| match u {
                 BuiltinUse::Value(key) => Reference::Value {

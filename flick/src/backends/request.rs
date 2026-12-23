@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use flick_backend::{
     Abi, BackendPin, BuildRequest, Descriptor, Entry, ForeignBinding, Input, InputKind,
-    ModuleInput, ModuleRole, PackageTarget, Projection, RootHandler, Source, Symbol,
+    ModuleInput, ModuleRole, PackageTarget, RootHandler, Source, Symbol,
 };
 #[cfg(test)]
 use flick_backend::{Mode, Profile};
@@ -51,6 +51,7 @@ mod plugin_projection_tests;
 mod program;
 #[cfg(test)]
 mod projection_tests;
+mod projections;
 mod resources;
 mod storage;
 mod target;
@@ -62,6 +63,7 @@ pub(super) use inline::collect_inline_foreign;
 pub(super) use plugin_effects::plugin_effects;
 pub(super) use program::{PreparedProgram, check_program, reference_program};
 use program::{Reachability, build_program};
+pub(super) use projections::attach_plugin_projections_into;
 pub(crate) use resources::path_option_files;
 pub(super) use resources::resource_inputs;
 pub(super) use target::runtime_abis;
@@ -314,49 +316,15 @@ impl Prepared {
     /// the request whenever `descriptor.projections` requests an exact
     /// `(schema, version)` match, deduplicating identical payloads by SHA-256.
     fn attach_plugin_projections(&mut self, compilation: &Compilation, descriptor: &Descriptor) {
-        if descriptor.projections.is_empty() {
-            return;
-        }
-        for module in &compilation.modules {
-            if module.projections.is_empty() || !self.program.contains(&module.name) {
-                continue;
-            }
-            for fact in &module.projections {
-                if !descriptor
-                    .projections
-                    .iter()
-                    .any(|p| p.name == fact.schema && p.version == fact.version)
-                {
-                    continue;
-                }
-                if self
-                    .request
-                    .projections
-                    .iter()
-                    .any(|p| p.module == module.name && p.schema.name == fact.schema)
-                {
-                    continue;
-                }
-                let sha256 = flick_backend::sha256(&fact.payload);
-                let id = format!("projection/{}/{}/{sha256}", fact.schema, fact.version);
-                if !self.bytes.contains_key(&id) {
-                    self.input_hashed(
-                        id.clone(),
-                        InputKind::TargetFacts,
-                        sha256,
-                        fact.payload.clone(),
-                    );
-                }
-                self.request.projections.push(Projection {
-                    module: module.name.clone(),
-                    schema: Abi {
-                        name: fact.schema.clone(),
-                        version: fact.version.clone(),
-                    },
-                    input: id,
-                });
-            }
-        }
+        let program = &self.program;
+        attach_plugin_projections_into(
+            compilation,
+            |name| program.contains(name),
+            descriptor,
+            &mut self.request.projections,
+            &mut self.request.inputs,
+            &mut self.bytes,
+        );
     }
 
     fn generic_foreign_bindings(&mut self, compilation: &Compilation, abi: &Abi) {

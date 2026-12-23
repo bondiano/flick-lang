@@ -167,6 +167,15 @@ pub struct CheckArguments {
     #[arg(long)]
     pub watch: bool,
 
+    /// Target backend profile to check against (overrides `[build] target`).
+    #[arg(long, value_name = "NAME")]
+    pub target: Option<String>,
+
+    /// Explicit `<backend>/<platform>` environment profile to check against
+    /// (overrides `[build] environment`, e.g. `js/browser`, `vm/native`).
+    #[arg(long, value_name = "ENV")]
+    pub environment: Option<String>,
+
     /// Apply the fixes that keep the program's meaning, such as removing a
     /// type annotation the value already has, then report what is left.
     #[arg(long, conflicts_with = "watch")]
