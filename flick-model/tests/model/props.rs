@@ -414,6 +414,14 @@ pub(crate) fn captures_unsent(e: &str, source: &str) -> bool {
     e.starts_with("(Capability)") && !core.is_empty() && core.iter().all(send)
 }
 
+/// The argument of a call at module initialization makes no cell.
+#[test]
+fn a_pure_call_takes_an_argument_without_cells() {
+    let c = [3, 0, 0, 0, 0, 0, 0, 0, 0, 4, 2, 4, 5, 3, 0, 0, 0, 1, 8];
+    let p = generate::program(&c);
+    assert!(model(&p).is_ok(), "{}", generate::source(&p));
+}
+
 proptest! {
     // a failure becomes a case of `tests/check`, not a file of seeds
     // (the programs with a hole of TypeScript are not run, below)
