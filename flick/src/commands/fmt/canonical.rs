@@ -26,6 +26,8 @@ pub(super) fn canonical(
     let arguments = CheckArguments {
         paths: Vec::new(),
         watch: false,
+        target: None,
+        environment: None,
         // what one pass checked, the next one reads again: only a changed
         // module and what depends on it is checked anew
         fix: true,

@@ -43,6 +43,11 @@ pub fn official_backends() -> Vec<BackendTags> {
                 ("js".into(), "bun".into()),
                 ("js".into(), "cloudflare".into()),
             ],
+            handled_services: vec![(
+                "js".into(),
+                "node".into(),
+                vec!["Database".into(), "Db".into(), "Server".into()],
+            )],
             foreign_adapters: js.adapters,
             type_form_attributes: js.type_form_attributes,
             #[cfg(not(target_arch = "wasm32"))]
@@ -59,6 +64,11 @@ pub fn official_backends() -> Vec<BackendTags> {
                 exclusive: false,
             }],
             environments: vec![("go".into(), "native".into())],
+            handled_services: vec![(
+                "go".into(),
+                "native".into(),
+                vec!["Database".into(), "Db".into(), "Server".into()],
+            )],
             foreign_adapters: go.adapters,
             type_form_attributes: go.type_form_attributes,
             #[cfg(not(target_arch = "wasm32"))]
@@ -72,6 +82,7 @@ pub fn official_backends() -> Vec<BackendTags> {
             environments: ["wasi", "component", "node", "browser"]
                 .map(|platform| ("wasm".into(), platform.into()))
                 .into(),
+            handled_services: Vec::new(),
             foreign_adapters: Vec::new(),
             type_form_attributes: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -83,6 +94,7 @@ pub fn official_backends() -> Vec<BackendTags> {
             tags: vec!["vm".into()],
             axes: Vec::new(),
             environments: vec![("vm".into(), "native".into())],
+            handled_services: Vec::new(),
             foreign_adapters: vm.adapters,
             type_form_attributes: vm.type_form_attributes,
             #[cfg(not(target_arch = "wasm32"))]
@@ -98,6 +110,14 @@ pub(super) fn select_foreign_backend(
 ) -> (ForeignBackendSpec, bool) {
     if let Some(name) = target_override.and_then(|o| o.target.as_deref())
         && let Some(found) = backends.iter().find(|b| b.short == name || b.id == name)
+    {
+        return (found.foreign_spec(), true);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(env) = target_override.and_then(|o| o.environment.as_ref())
+        && let Some(found) = backends
+            .iter()
+            .find(|b| b.short == env.backend || b.id == env.backend)
     {
         return (found.foreign_spec(), true);
     }

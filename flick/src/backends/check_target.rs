@@ -4,12 +4,12 @@
 //! declares `CHECK_TARGET_CAPABILITY` checks every project this way.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use flick_backend::{
-    Backend, BackendPin, BuildRequest, CHECK_TARGET_CAPABILITY, DeclaredInputs, Entry, Environment,
-    Input, InputKind, Mode, ModuleInput, ModuleRole, OptionValue, Profile, Source, Symbol,
-    TargetRequest, sha256,
+    Backend, BackendPin, BuildRequest, CHECK_TARGET_CAPABILITY, DeclaredInputs, Descriptor, Entry,
+    Environment, Input, InputKind, Mode, ModuleInput, ModuleRole, OptionValue, Profile, Source,
+    Symbol, TargetRequest, TargetSupport, sha256,
 };
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir;
@@ -42,6 +42,7 @@ pub(crate) fn check_target_for_project(
     ) {
         return Vec::new();
     }
+    let descriptor = options::descriptor_for_target(project, Some(&environment.backend_id));
     let has_foreign_or_exports = compilation.modules.iter().any(|m| {
         m.package.is_none()
             && compilation.module_available(&m.name)
@@ -52,7 +53,21 @@ pub(crate) fn check_target_for_project(
                     .iter()
                     .any(|item| matches!(item.kind, ItemKind::Foreign(_))))
     });
-    if !has_foreign_or_exports && !checks_every_program(project, environment) {
+    let has_matching_projections = descriptor.as_ref().is_some_and(|desc| {
+        !desc.projections.is_empty()
+            && compilation.modules.iter().any(|m| {
+                compilation.module_available(&m.name)
+                    && m.projections.iter().any(|fact| {
+                        desc.projections
+                            .iter()
+                            .any(|p| p.name == fact.schema && p.version == fact.version)
+                    })
+            })
+    });
+    if !has_foreign_or_exports
+        && !has_matching_projections
+        && !checks_every_program(descriptor.as_ref())
+    {
         return Vec::new();
     }
     let Some((pin, bytes)) = selected_bytes(project, Some(&environment.backend_id)) else {
@@ -68,16 +83,16 @@ pub(crate) fn check_target_for_project(
         environment,
         stages_by_class,
         &pin,
+        descriptor.as_ref(),
     );
     if request
         .target
         .options
         .iter()
         .any(|o| o.key.starts_with("option."))
-        && let Some(descriptor) =
-            options::descriptor_for_target(project, Some(&environment.backend_id))
+        && let Some(desc) = descriptor.as_ref()
     {
-        match request::resource_inputs(project, &descriptor, &request.target.options) {
+        match request::resource_inputs(project, desc, &request.target.options) {
             Ok(resources) => {
                 for (id, bytes) in resources {
                     request.inputs.push(Input {
@@ -97,7 +112,9 @@ pub(crate) fn check_target_for_project(
         return Vec::new();
     };
     match backend.check_target(&request, &mut declared) {
-        Ok(_) => Vec::new(),
+        Ok(support) => {
+            validate_target_support(&pin.identity.id, &request, descriptor.as_ref(), &support)
+        }
         Err(diagnostics) => diagnostics
             .into_iter()
             .map(|d| map_check_diagnostic(d, &pin.identity.id, &files, sources))
@@ -105,10 +122,57 @@ pub(crate) fn check_target_for_project(
     }
 }
 
+/// Validates that the capabilities returned by `check-target` cover every
+/// capability requested in `request.target.required_capabilities`.
+fn validate_target_support(
+    backend_id: &str,
+    request: &BuildRequest,
+    descriptor: Option<&Descriptor>,
+    support: &TargetSupport,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    for required in &request.target.required_capabilities {
+        let supported = support
+            .capabilities
+            .iter()
+            .any(|c| c.name == required.name && c.version == required.version);
+        if !supported {
+            diagnostics.push(Diagnostic::new(
+                codes::P012,
+                Severity::Error,
+                format!(
+                    "target `{backend_id}` does not support required capability `{}@{}` in environment `{}/{}`",
+                    required.name,
+                    required.version,
+                    request.target.environment.backend,
+                    request.target.environment.platform
+                ),
+            ));
+            continue;
+        }
+        if let Some(desc) = descriptor
+            && !desc
+                .capabilities
+                .iter()
+                .any(|c| c.name == required.name && c.version == required.version)
+        {
+            diagnostics.push(Diagnostic::new(
+                codes::P012,
+                Severity::Error,
+                format!(
+                    "target `{backend_id}` descriptor does not declare capability `{}@{}`",
+                    required.name, required.version
+                ),
+            ));
+        }
+    }
+    diagnostics
+}
+
 /// Whether the selected backend's descriptor asks for `check-target` on
 /// every program; the descriptor comes from the store's cache by digest.
-fn checks_every_program(project: &Project, environment: &ResolvedEnvironment) -> bool {
-    options::descriptor_for_target(project, Some(&environment.backend_id)).is_some_and(|d| {
+fn checks_every_program(descriptor: Option<&Descriptor>) -> bool {
+    descriptor.is_some_and(|d| {
         d.capabilities
             .iter()
             .any(|c| c.name == CHECK_TARGET_CAPABILITY && c.version == "0.1.0")
@@ -138,6 +202,7 @@ fn build_check_request(
     environment: &ResolvedEnvironment,
     stages_by_class: bool,
     pin: &BackendPin,
+    descriptor: Option<&Descriptor>,
 ) -> (BuildRequest, Vec<FileId>, BTreeMap<String, Vec<u8>>) {
     let pruned = compilation.prune_for_environment(sources, stages_by_class);
     let req_entries = entries(project, &pruned);
@@ -145,16 +210,15 @@ fn build_check_request(
         backend: environment.backend.clone(),
         platform: environment.platform.clone(),
     };
-    let (program_cbor, inline_foreign, exports, inputs, req_sources, input_bytes, files) =
+    let (program_cbor, inline_foreign, exports, mut inputs, req_sources, mut input_bytes, files) =
         if environment.backend_id == options::OFFICIAL_WASM {
-            let descriptor = options::descriptor_for_target(project, Some(&environment.backend_id));
             let (program, files) = request::check_program(
                 sources,
                 &pruned,
                 stages_by_class,
                 &req_entries,
                 &env_wire,
-                descriptor.as_ref(),
+                descriptor,
             );
             let view = program.as_view();
             let inline_foreign = super::request::collect_inline_foreign(&view);
@@ -226,6 +290,19 @@ fn build_check_request(
         req_options.extend(request::plugin_effects(Some(project), compilation));
     }
     let headers = super::request::check_header_request(&req_options, &environment.backend_id);
+    let mut projections = Vec::new();
+    if let Some(desc) = descriptor {
+        let program_modules: HashSet<&str> =
+            pruned.modules.iter().map(|m| m.name.as_str()).collect();
+        request::attach_plugin_projections_into(
+            compilation,
+            |name| program_modules.contains(name),
+            desc,
+            &mut projections,
+            &mut inputs,
+            &mut input_bytes,
+        );
+    }
     let request = BuildRequest {
         target: TargetRequest {
             backend_api: flick_backend::VERSION.into(),
@@ -249,7 +326,7 @@ fn build_check_request(
         test_roots: Vec::new(),
         foreign: Vec::new(),
         inline_foreign,
-        projections: Vec::new(),
+        projections,
         package_targets: Vec::new(),
         root_handlers: Vec::new(),
         inputs,
@@ -327,3 +404,7 @@ fn map_check_diagnostic(
     }
     mapped
 }
+
+#[cfg(test)]
+#[path = "check_target_tests.rs"]
+mod tests;

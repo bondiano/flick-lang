@@ -23,6 +23,21 @@ pub fn check_with(
     (output.diagnostics, output.fresh)
 }
 
+/// [`check_with`], parameterized by a target/environment override (e.g. CLI
+/// `--target` or `--environment`).
+pub fn check_for(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+    packages: Option<&PackageCache>,
+    target: Option<&TargetOverride>,
+    cache: Option<&mut ModuleCache>,
+) -> (Vec<Diagnostic>, Vec<Fresh>) {
+    let output = run_in(host, sources, project, roots, Mode::Check, cache, packages, target);
+    (output.diagnostics, output.fresh)
+}
+
 /// Checks `roots` (absolute `.fl` paths) and their transitive imports, also
 /// verifying proofs and every contract declared in `roots`.
 #[cfg(feature = "contracts")]
@@ -47,6 +62,21 @@ pub fn prove_with(
     cache: Option<&mut ModuleCache>,
 ) -> (Vec<Diagnostic>, Vec<Fresh>) {
     let output = run(host, sources, project, roots, Mode::Prove, cache, packages);
+    (output.diagnostics, output.fresh)
+}
+
+/// [`prove_with`], parameterized by a target/environment override.
+#[cfg(feature = "contracts")]
+pub fn prove_for(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+    packages: Option<&PackageCache>,
+    target: Option<&TargetOverride>,
+    cache: Option<&mut ModuleCache>,
+) -> (Vec<Diagnostic>, Vec<Fresh>) {
+    let output = run_in(host, sources, project, roots, Mode::Prove, cache, packages, target);
     (output.diagnostics, output.fresh)
 }
 

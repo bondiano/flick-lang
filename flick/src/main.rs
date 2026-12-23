@@ -235,6 +235,8 @@ fn prove(options: &ProveArguments, global: &GlobalArguments) -> ExitCode {
     let options = CheckArguments {
         paths,
         watch: options.watch,
+        target: None,
+        environment: None,
         fix: false,
         only: Vec::new(),
     };

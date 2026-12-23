@@ -39,7 +39,7 @@ fn the_summary_reads_each_built_in_item_as_its_ir() {
                     .find(&(module.name.clone(), name.clone()))
                     .unwrap_or_else(|| panic!("{}.{name} is summarized", module.name));
                 let mut refs = Vec::new();
-                collect_item_references(item, false, origin, 0, &mut refs);
+                collect_item_references(item, false, origin, 0, None, &mut refs);
                 assert_eq!(
                     shown(&summary.uses(at, origin, 0)),
                     shown(&refs),
