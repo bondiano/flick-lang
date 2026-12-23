@@ -247,6 +247,9 @@ impl Package {
             attributed = attributed.saturating_add(d);
             timings::phase("backend runtime dependencies", d);
         }
+        timings::timed("backend prepare: reached items", || {
+            prepared.keep_reached_items(output);
+        });
         prepared.request.toolchains = self.tools.iter().map(|t| t.pin.clone()).collect();
         let reserved = if output.purpose == Purpose::Inspect {
             Vec::new()
