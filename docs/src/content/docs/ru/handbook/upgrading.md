@@ -1,7 +1,7 @@
 ---
 title: Переход на версию 0.4
 description: Изменения после Flick 0.1.0 и инструкции по обновлению проекта до версии 0.4.
-source_hash: "20bb7e82f86e8770"
+source_hash: "dfde4404704bc034"
 ---
 
 В проекте на Flick 0.3 сначала обновите до `0.4.0` версии официальных пакетов
@@ -110,6 +110,18 @@ service Store =
 | - | - |
 | `import Ui` или без импорта | `import Ui exposing (Ui, plugin ui, plugin component)` |
 
+```flick fail S007 T001
+greeting : String -> Ui
+let greeting name = ui { text name }
+```
+
+```flick
+import Ui exposing (Ui, plugin ui)
+
+greeting : String -> Ui
+let greeting name = ui { text name }
+```
+
 Без `plugin component` парсер не знает этого блока, поэтому первой часто
 появляется ошибка `FLICK-S007: expected a declaration, found component`.
 Диагностики блоков `ui` называются `ui/U0…`, а не `std/U0…`.
@@ -147,6 +159,27 @@ let run () =
   }
 ```
 
+Обобщённый код не знает, не ячейка ли его аргумент. Если он передаёт аргумент
+файберу, требуйте `Send`; одного `a^{}` в сигнатуре недостаточно:
+
+```flick fail T120
+import Fiber
+
+later : Fiber.Owner s -> a ->{Async, Scope s} Unit
+let later s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+```
+
+```flick
+import Fiber
+
+later : Send a => Fiber.Owner s -> a ->{Async, Scope s} Unit
+let later s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+```
+
 Поле-функция записи `Owned` записывается как `(A -> B)^{}`
 ([`FLICK-T117`](../../reference/errors/flick-t117/)). Что может переходить
 между файберами, описано в разделе о
@@ -168,8 +201,20 @@ let run log clock =
   }
 ```
 
-`flick check --fix` запишет `provide Log log, Clock clock { Clock.now () }`;
-работает это так же. Чтобы оставить вложенные блоки, задайте
+`flick check --fix` запишет один список, который работает так же:
+
+```flick
+service Log =
+  write : String -> Unit
+
+service Clock =
+  now : Unit -> Int
+
+run : Log.Impl -> Clock.Impl -> Int
+let run log clock = provide Log log, Clock clock { Clock.now () }
+```
+
+Чтобы оставить вложенные блоки, задайте
 `provider-lists = "off"` в разделе `[lint]`.
 
 ### Поля записей сокращаются
@@ -184,7 +229,7 @@ let run log clock =
 | Переносимый IR | `0.28.0` | `0.34.0` | `FLICK-P013` |
 | Схема `.iface` | 53 | 58 | `FLICK-P010` |
 | `flick:plugin` | `0.6.0` | `0.7.0` | `FLICK-P035` |
-| `flick:vm-plugin` | `0.1.0` | `0.2.0` | `FLICK-P012` |
+| `flick:vm-plugin` | `0.1.0` | `0.2.0` | `FLICK-P035` |
 
 Пересоберите свои компоненты и опубликованные библиотеки новым компилятором и
 обновите закреплённые версии. `flick.lock` теперь хранит и плагин VM из

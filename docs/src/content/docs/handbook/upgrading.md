@@ -105,6 +105,18 @@ module uses:
 | - | - |
 | `import Ui`, or no import | `import Ui exposing (Ui, plugin ui, plugin component)` |
 
+```flick fail S007 T001
+greeting : String -> Ui
+let greeting name = ui { text name }
+```
+
+```flick
+import Ui exposing (Ui, plugin ui)
+
+greeting : String -> Ui
+let greeting name = ui { text name }
+```
+
 Without `plugin component` the parser does not know the block, so the first
 error is often `FLICK-S007: expected a declaration, found component`. The
 diagnostics of `ui` blocks are named `ui/U0…` instead of `std/U0…`.
@@ -142,6 +154,27 @@ let run () =
   }
 ```
 
+Generic code does not know whether its argument is a cell. If it hands the
+argument to a fiber, ask for `Send`; `a^{}` in the signature is not enough:
+
+```flick fail T120
+import Fiber
+
+later : Fiber.Owner s -> a ->{Async, Scope s} Unit
+let later s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+```
+
+```flick
+import Fiber
+
+later : Send a => Fiber.Owner s -> a ->{Async, Scope s} Unit
+let later s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+```
+
 A function field of an `Owned` record is written `(A -> B)^{}`
 ([`FLICK-T117`](../../reference/errors/flick-t117/)). See
 [ownership](../../reference/ownership/) for what each type may cross.
@@ -162,8 +195,20 @@ let run log clock =
   }
 ```
 
-`flick check --fix` writes `provide Log log, Clock clock { Clock.now () }`,
-which runs the same. To keep nested blocks, set `provider-lists = "off"` under
+`flick check --fix` writes one list, which runs the same:
+
+```flick
+service Log =
+  write : String -> Unit
+
+service Clock =
+  now : Unit -> Int
+
+run : Log.Impl -> Clock.Impl -> Int
+let run log clock = provide Log log, Clock clock { Clock.now () }
+```
+
+To keep nested blocks, set `provider-lists = "off"` under
 `[lint]`.
 
 ### Record fields are punned
@@ -178,7 +223,7 @@ which runs the same. To keep nested blocks, set `provider-lists = "off"` under
 | Portable IR | `0.28.0` | `0.34.0` | `FLICK-P013` |
 | `.iface` schema | 53 | 58 | `FLICK-P010` |
 | `flick:plugin` | `0.6.0` | `0.7.0` | `FLICK-P035` |
-| `flick:vm-plugin` | `0.1.0` | `0.2.0` | `FLICK-P012` |
+| `flick:vm-plugin` | `0.1.0` | `0.2.0` | `FLICK-P035` |
 
 Rebuild your own components and published libraries with the new compiler and
 update their pins. `flick.lock` also records the VM plugin of a path
