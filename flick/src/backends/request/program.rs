@@ -17,6 +17,8 @@ use flick_core::source::{FileId, SourceMap};
 use flick_core::{ir, types};
 use flick_ir::{FileMap, LangItem, ModuleView, ProgramView, VERSION};
 
+use super::edges::builtin_edges_of;
+use super::reached::with_items;
 use crate::commands::build::BuildPlan;
 use crate::toolchain;
 
@@ -82,6 +84,23 @@ impl PreparedProgram {
 
     pub(in crate::backends) fn contains(&self, name: &str) -> bool {
         self.names.contains(name)
+    }
+
+    /// Each module, with whether it is a built-in one.
+    pub(super) fn modules(&self) -> impl Iterator<Item = (&ir::Module, bool)> {
+        (self.modules.iter()).map(|m| (m.storage.as_module(), m.builtin))
+    }
+
+    /// Keeps of each built-in module only the items `kept` has by module and
+    /// item index, and of the claims on its exports only those about them.
+    pub(super) fn keep_builtin_items(&mut self, kept: &HashSet<(usize, usize)>) {
+        for (m, prepared) in self.modules.iter_mut().enumerate() {
+            let module = prepared.storage.as_module();
+            if prepared.builtin && !(0..module.items.len()).all(|i| kept.contains(&(m, i))) {
+                let pruned = with_items(module, |i| kept.contains(&(m, i)));
+                prepared.storage = ModuleStorage::BuiltinOwned(Box::new(pruned));
+            }
+        }
     }
 
     #[cfg(test)]
@@ -164,19 +183,11 @@ impl<'a> Reachability<'a> {
 }
 
 fn collect_builtin_edges(
-    module: Option<&ir::Module>,
     iface: Option<&Interface>,
     include_type_deps: bool,
     builtin_index: &HashMap<&str, usize>,
     out: &mut Vec<usize>,
 ) {
-    if let Some(module) = module {
-        module.each_referenced_module(&mut |dep| {
-            if let Some(&target) = builtin_index.get(dep) {
-                out.push(target);
-            }
-        });
-    }
     if let Some(iface) = iface {
         for q in &iface.qualifiers {
             if let Some(&target) = builtin_index.get(q.as_str()) {
@@ -203,11 +214,28 @@ fn collect_builtin_edges(
     }
 }
 
+/// Adds the built-in modules a selected one names: `edges` has them unless
+/// its `@native` selection changed it.
+fn referenced_builtins(
+    selected: Option<&Cow<'static, ir::Module>>,
+    builtins: &BuiltinModules,
+    edges: &[usize],
+    builtin_index: &HashMap<&str, usize>,
+    out: &mut Vec<usize>,
+) {
+    if let Some(Cow::Owned(module)) = selected {
+        module.each_referenced_module(&mut |name| out.extend(builtin_index.get(name)));
+    } else {
+        let named = (edges.iter()).map(|&i| builtins.modules[i].name.as_str());
+        out.extend(named.filter_map(|name| builtin_index.get(name)));
+    }
+}
+
 /// Computes which built-in modules are included in the request program, returning
 /// each selected built-in's environment-resolved IR (borrowed when `@native`
 /// selection is unchanged, cloned only when an alternative clause differs).
 pub(super) fn select_builtins(
-    builtins: &'static BuiltinModules,
+    (builtins, edges): (&'static BuiltinModules, &[Vec<usize>]),
     interfaces: &[Interface],
     compilation: &Compilation,
     reachability: &Reachability<'_>,
@@ -287,8 +315,9 @@ pub(super) fn select_builtins(
     loop {
         while let Some(idx) = pending.pop() {
             scratch.clear();
+            let module = selected[idx].as_ref();
+            referenced_builtins(module, builtins, &edges[idx], &builtin_index, &mut scratch);
             collect_builtin_edges(
-                selected[idx].as_deref(),
                 interfaces.get(idx),
                 reachability.include_type_deps,
                 &builtin_index,
@@ -333,7 +362,8 @@ pub(super) fn build_program(
 ) -> (PreparedProgram, Vec<FileId>) {
     let builtins = build::builtin_bundle_of(stages_by_class);
     let interfaces = types::builtins_of(stages_by_class);
-    let selected = select_builtins(builtins, interfaces, compilation, reachability);
+    let edges = builtin_edges_of(stages_by_class);
+    let selected = select_builtins((builtins, edges), interfaces, compilation, reachability);
 
     let mut seen_files: BTreeMap<FileId, FileId> = BTreeMap::new();
     let mut file_names: Vec<String> = Vec::new();

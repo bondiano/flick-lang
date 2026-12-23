@@ -126,12 +126,13 @@ impl Checker<'_> {
             }
             Form::Error => {
                 let ctor = Entity {
-                    module: module.clone(),
+                    module: module.to_string(),
                     namespace: Namespace::Constructor,
-                    name: name.clone(),
+                    name: name.to_string(),
                 };
                 if self.env.value(&ctor).is_some() {
-                    self.constructors_capability((module, from_ref(name)), ty, givens, walk, depth)
+                    let own = [name.to_string()];
+                    self.constructors_capability((module, &own), ty, givens, walk, depth)
                 } else {
                     self.contract_capability(def, (name, &shown), &args, givens, walk, depth)
                 }

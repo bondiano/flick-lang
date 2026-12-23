@@ -18,7 +18,7 @@ fn the_builtin_ir_cache_keeps_source_text_and_identities() {
     let restored = decode_modules(&bytes).expect("cache reads via cbor4ii slice decoder");
     assert_eq!(restored.modules, bundle.modules);
     assert_eq!(restored.alternatives, bundle.alternatives);
-    assert_eq!(restored.declarations, bundle.declarations);
+    assert_eq!(*restored.declarations, *bundle.declarations);
     assert_eq!(restored.sources.len(), bundle.sources.len());
     for (a, b) in restored.sources.iter().zip(&bundle.sources) {
         assert_eq!(a.name, b.name);
@@ -58,9 +58,19 @@ fn a_builtin_cache_cannot_drop_its_lowering_source() {
     );
 
     let (mut chunk, stride) = first_chunk(bundle);
-    chunk.declarations.pop();
-    assert!(
-        chunk.checked(stride, 0).is_none(),
-        "every module keeps its declarations"
-    );
+    chunk.alternatives.pop();
+    assert!(chunk.checked(stride, 0).is_none());
+}
+
+#[test]
+fn every_module_keeps_its_declarations() {
+    let bundle = build::builtin_bundle_of(false);
+    let bytes = encode_modules(bundle).expect("cache encodes");
+    let archive: CachedArchiveIn<'_> = flick_ir::from_cbor_slice(&bytes).expect("archive decodes");
+    let parts: Vec<ByteBuf> = (archive.declarations.iter())
+        .map(|part| ByteBuf::from(part.to_vec()))
+        .collect();
+    assert!(decode_declarations(&parts, archive.count).is_some());
+    assert!(decode_declarations(&parts, archive.count - 1).is_none());
+    assert!(decode_declarations(&parts, archive.count + 1).is_none());
 }

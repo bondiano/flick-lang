@@ -393,14 +393,14 @@ impl Ide<'_> {
                             file,
                             e,
                             source.as_ref(),
-                            export.and_then(|e| e.definition.as_ref()),
+                            export.and_then(|e| e.definition.as_deref()),
                             &mut range,
                         )?;
                         self.with_type_application_hover(
                             file,
                             offset,
                             e,
-                            export.and_then(|e| e.definition.as_ref()),
+                            export.and_then(|e| e.definition.as_deref()),
                             range,
                             base,
                             budget,
@@ -433,14 +433,14 @@ impl Ide<'_> {
                     .then(|| {
                         entity_variance(
                             &e.name,
-                            export.and_then(|item| item.definition.as_ref()),
+                            export.and_then(|item| item.definition.as_deref()),
                             source.as_ref(),
                         )
                     })
                     .flatten();
                 let doc = source
                     .and_then(|source| documentation(&source, &e.name))
-                    .or_else(|| kind_note(export.and_then(|item| item.definition.as_ref())));
+                    .or_else(|| kind_note(export.and_then(|item| item.definition.as_deref())));
                 let mut note = join_notes(doc, variance, &e.module);
                 if e.namespace == Namespace::Value {
                     note.push_str(if interface.exports_value(&e.name) {

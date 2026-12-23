@@ -68,7 +68,7 @@ fn alias_only_discovery_learns_external_types_and_real_service_companions_only()
         },
         parent: None,
         scheme: definition.is_none().then(|| Type::con("Prelude", "Int")),
-        definition,
+        definition: definition.map(Box::new),
         blocked: None,
         at: None,
         via: Vec::new(),
@@ -181,7 +181,7 @@ fn same_tree_support_cannot_override_a_child_public_definition() {
                 decl: Decl::Alias,
                 parent: None,
                 scheme: None,
-                definition: Some(alias("Int")),
+                definition: Some(Box::new(alias("Int"))),
                 blocked: None,
                 at: None,
                 via: Vec::new(),
@@ -254,7 +254,7 @@ fn support_cannot_override_a_child_services_generated_implementation() {
                 decl: Decl::Service,
                 parent: None,
                 scheme: None,
-                definition: Some(TypeDef {
+                definition: Some(Box::new(TypeDef {
                     kind: Kind::Service,
                     form: Form::Service {
                         params: vec![],
@@ -265,7 +265,7 @@ fn support_cannot_override_a_child_services_generated_implementation() {
                     native: None,
                     stores: false,
                     waits: Vec::new(),
-                 ownership: Ownership::Unrestricted, capabilities: Vec::new()  }),
+                 ownership: Ownership::Unrestricted, capabilities: Vec::new()  })),
                 blocked: None,
                 at: None,
                 via: Vec::new(),
@@ -343,7 +343,7 @@ fn support_service_cannot_override_a_child_public_implementation() {
                 decl: Decl::Alias,
                 parent: None,
                 scheme: None,
-                definition: Some(TypeDef {
+                definition: Some(Box::new(TypeDef {
                     kind: Kind::Type,
                     form: Form::Alias {
                         params: vec![],
@@ -354,7 +354,7 @@ fn support_service_cannot_override_a_child_public_implementation() {
                     native: None,
                     stores: false,
                     waits: Vec::new(),
-                 ownership: Ownership::Unrestricted, capabilities: Vec::new()  }),
+                 ownership: Ownership::Unrestricted, capabilities: Vec::new()  })),
                 blocked: None,
                 at: None,
                 via: Vec::new(),

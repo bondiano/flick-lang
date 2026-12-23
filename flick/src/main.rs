@@ -18,6 +18,7 @@ use crate::commands::{
     Verb,
 };
 
+mod apart;
 mod args;
 mod artifact;
 mod backends;

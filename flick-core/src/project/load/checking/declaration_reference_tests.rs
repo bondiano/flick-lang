@@ -43,7 +43,7 @@ fn parent_reference_relocation_keeps_owned_names_and_is_idempotent() {
     constructor.parent = Some("Own".into());
     constructor.scheme = Some(Type::con("Parent.Child", "Box"));
     let mut own = export("Own", Namespace::Type, Decl::Adt);
-    own.definition = Some(TypeDef {
+    own.definition = Some(Box::new(TypeDef {
         kind: Kind::Type,
         form: Form::Adt {
             constructors: vec!["Own".into()],
@@ -55,9 +55,9 @@ fn parent_reference_relocation_keeps_owned_names_and_is_idempotent() {
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
         capabilities: Vec::new(),
-    });
+    }));
     let mut alias = export("Alias", Namespace::Type, Decl::Alias);
-    alias.definition = Some(TypeDef {
+    alias.definition = Some(Box::new(TypeDef {
         kind: Kind::Type,
         form: Form::Alias {
             params: vec![],
@@ -70,16 +70,16 @@ fn parent_reference_relocation_keeps_owned_names_and_is_idempotent() {
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
         capabilities: Vec::new(),
-    });
+    }));
     let mut type_function = export("ToBox", Namespace::Type, Decl::TypeLet);
-    type_function.definition = Some(TypeDef::of(
+    type_function.definition = Some(Box::new(TypeDef::of(
         Kind::Type,
         Form::TypeLet {
             params: vec![],
             body: Some(to_box("Parent.Child", "Box", "Helper")),
             recursive: false,
         },
-    ));
+    )));
     let published = Interface {
         exports: vec![constructor, own, alias, type_function],
         ..Interface::default()
@@ -106,7 +106,7 @@ fn parent_reference_relocation_keeps_owned_names_and_is_idempotent() {
     let Some(TypeDef {
         form: Form::Alias { body, .. },
         ..
-    }) = &runtime.exports[2].definition
+    }) = runtime.exports[2].definition.as_deref()
     else {
         panic!("alias")
     };
@@ -116,7 +116,7 @@ fn parent_reference_relocation_keeps_owned_names_and_is_idempotent() {
             body: Some(body), ..
         },
         ..
-    }) = &runtime.exports[3].definition
+    }) = runtime.exports[3].definition.as_deref()
     else {
         panic!("type-level function")
     };

@@ -171,7 +171,7 @@ impl Checker<'_> {
                     return None;
                 };
                 let fun = Fun::Let {
-                    module,
+                    module: module.to_string(),
                     name: name.to_owned(),
                 };
                 return Some((function(fun), self.kinds.instantiate(&def.kind)));

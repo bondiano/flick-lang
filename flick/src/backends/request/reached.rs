@@ -1,0 +1,112 @@
+//! The items of built-in modules a build can use. A program reaches most
+//! built-in modules through a few names each, while the component decodes
+//! the whole program at every call; an application emits no other item, so
+//! its request leaves them out.
+
+use std::collections::HashSet;
+
+use flick_backend::BuildRequest;
+use flick_backend_support::reach::{self, Key};
+use flick_ir::{Item, ItemKind, Module};
+
+use super::Prepared;
+use super::program::PreparedProgram;
+use crate::backends::options::OFFICIAL_JS;
+use crate::commands::build::BuildPlan;
+
+impl Prepared {
+    /// Leaves the items of built-in modules no root reaches out of the
+    /// program. The storage the program demands is settled before, on whole
+    /// modules. `--emit-ir` shows what the backend gets, and its build is
+    /// never `cacheable`, so it keeps whole modules.
+    pub(in crate::backends) fn keep_reached_items(&mut self, output: &BuildPlan) {
+        if output.cacheable && emits_only_reached(&self.request, output) {
+            self.drop_unreached_items();
+        }
+    }
+
+    pub(super) fn drop_unreached_items(&mut self) {
+        let kept = reached_items(&self.program, &self.request);
+        self.program.keep_builtin_items(&kept);
+    }
+}
+
+/// Whether the backend emits only the items a program reaches, and the same
+/// without the others: the Go backend numbers some names by the place of
+/// their item, and a library and `--declarations` hold whole built-in modules.
+fn emits_only_reached(request: &BuildRequest, output: &BuildPlan) -> bool {
+    request.backend.identity.id == OFFICIAL_JS
+        && output.options.get("kind") != Some("library")
+        && !output.extras.dts
+        && !output.options.flag("declarations")
+}
+
+/// The items to keep, by module and item index: those of the project's
+/// modules, of entry runners and of modules with an initialization order,
+/// every constructor and service, the lang items, exports and root handlers,
+/// and what any of them names.
+fn reached_items(program: &PreparedProgram, request: &BuildRequest) -> HashSet<(usize, usize)> {
+    let modules: Vec<&Module> = program.modules().map(|(module, _)| module).collect();
+    let index = reach::index(&modules);
+    let runners: HashSet<&str> = (request.entries.iter())
+        .filter_map(|entry| entry.runner.as_deref())
+        .collect();
+    let mut roots: Vec<Key> = (program.lang.iter())
+        .map(|item| (item.module.clone(), item.name.clone()))
+        .collect();
+    let exports = request.exports.iter().map(|export| &export.symbol);
+    let handlers = request.root_handlers.iter().map(|root| &root.handler);
+    roots.extend(
+        (exports.chain(handlers)).map(|symbol| (symbol.module.clone(), symbol.name.clone())),
+    );
+    let mut kept = HashSet::new();
+    for (m, (module, builtin)) in program.modules().enumerate() {
+        let whole =
+            !builtin || !module.initialization.is_empty() || runners.contains(module.name.as_str());
+        if whole {
+            let reexports = module.exports.reexports.iter();
+            roots.extend(reexports.map(|r| (r.module.clone(), r.name.clone())));
+        }
+        for (i, item) in module.items.iter().enumerate() {
+            let named_apart = matches!(
+                item.kind,
+                ItemKind::Constructor(_) | ItemKind::Service { .. }
+            );
+            if whole || named_apart {
+                kept.insert((m, i));
+                reach::uses(item, &mut roots);
+            }
+        }
+    }
+    kept.extend(reach::reachable(&modules, &index, &roots).0);
+    kept
+}
+
+/// `module` with the items `keep` has by index. An export stays by name,
+/// without its ownership when its value goes: a claim needs a body.
+pub(super) fn with_items(module: &Module, keep: impl Fn(usize) -> bool) -> Module {
+    let items: Vec<Item> = (module.items.iter().enumerate())
+        .filter(|(i, _)| keep(*i))
+        .map(|(_, item)| item.clone())
+        .collect();
+    let defined: HashSet<String> = items.iter().flat_map(reach::defined).collect();
+    let mut exports = module.exports.clone();
+    for value in &mut exports.values {
+        if !defined.contains(&value.name) {
+            value.ownership = None;
+        }
+    }
+    (exports.ownership_evidence).retain(|claim| defined.contains(&claim.item));
+    Module {
+        name: module.name.clone(),
+        items,
+        types: module.types.clone(),
+        preambles: module.preambles.clone(),
+        labels: module.labels.clone(),
+        initialization: module.initialization.clone(),
+        records: module.records.clone(),
+        package: module.package.clone(),
+        exports,
+        builtin: module.builtin,
+    }
+}

@@ -62,10 +62,14 @@ impl Checker<'_> {
                 let Type::Con { module, name } = head else {
                     return Ty::Refused("an applied type variable is outside the domain".into());
                 };
-                let (module, name) = (module.clone(), name.clone());
+                let (module, name) = (*module, *name);
                 let args = args.iter().map(|a| self.logic_of(a, data)).collect();
                 self.declare_data_with(&module, &name, data, false);
-                Ty::Data { module, name, args }
+                Ty::Data {
+                    module: module.to_string(),
+                    name: name.to_string(),
+                    args,
+                }
             }
             Type::Meta(_) => Ty::Refused("its type is not fully known".into()),
             Type::Error => Ty::Refused("its type has errors".into()),
@@ -111,12 +115,12 @@ impl Checker<'_> {
                 let Type::Con { module, name } = head else {
                     return Ty::Refused("an applied type variable is outside the domain".into());
                 };
-                let (module, name) = (module.clone(), name.clone());
+                let (module, name) = (*module, *name);
                 if t.is_lang(Lang::Unit) {
                     self.declare_data_with(&module, &name, data, true);
                     return Ty::Data {
-                        module,
-                        name,
+                        module: module.to_string(),
+                        name: name.to_string(),
                         args: Vec::new(),
                     };
                 }
@@ -132,7 +136,11 @@ impl Checker<'_> {
                     .map(|a| self.contract_logic_of(a, data))
                     .collect();
                 self.declare_data_with(&module, &name, data, true);
-                Ty::Data { module, name, args }
+                Ty::Data {
+                    module: module.to_string(),
+                    name: name.to_string(),
+                    args,
+                }
             }
             Type::Meta(_) => Ty::Refused("its type is not fully known".into()),
             Type::Error => Ty::Refused("its type has errors".into()),
@@ -257,13 +265,13 @@ impl Checker<'_> {
                 let Type::Con { module, name } = head else {
                     return Ty::Refused("an applied type variable is outside the domain".into());
                 };
-                let (module, name) = (module.clone(), name.clone());
+                let (module, name) = (*module, *name);
                 if contracts {
                     if t.is_lang(Lang::Unit) {
                         self.declare_data_with(&module, &name, data, true);
                         return Ty::Data {
-                            module,
-                            name,
+                            module: module.to_string(),
+                            name: name.to_string(),
                             args: Vec::new(),
                         };
                     }
@@ -280,7 +288,11 @@ impl Checker<'_> {
                     .map(|a| self.logic_field_with(a, data, contracts))
                     .collect();
                 self.declare_data_with(&module, &name, data, contracts);
-                Ty::Data { module, name, args }
+                Ty::Data {
+                    module: module.to_string(),
+                    name: name.to_string(),
+                    args,
+                }
             }
             #[cfg(feature = "contracts")]
             other if contracts => self.contract_logic_of(other, data),

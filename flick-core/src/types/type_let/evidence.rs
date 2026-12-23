@@ -77,12 +77,12 @@ impl Checker<'_> {
             let mut named = Vec::new();
             ty.contains(&mut |t| {
                 if let Type::Con { module, name } = t {
-                    named.push((module.clone(), name.clone()));
+                    named.push((*module, *name));
                 }
                 false
             });
             for (module, name) in named {
-                if !seen.insert((module.clone(), name.clone())) {
+                if !seen.insert((module, name)) {
                     continue;
                 }
                 if let Some(Form::Alias { params, body, .. }) =
@@ -90,8 +90,8 @@ impl Checker<'_> {
                 {
                     pending.push(body.clone());
                     aliases.push(Alias {
-                        module,
-                        name,
+                        module: module.to_string(),
+                        name: name.to_string(),
                         params: params.clone(),
                         body: body.clone(),
                     });

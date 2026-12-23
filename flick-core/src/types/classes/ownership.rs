@@ -17,6 +17,7 @@ use super::{Dict, args_of, has_metas};
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
 use crate::types::Checker;
+use crate::types::ConName;
 use crate::types::elem::Elem;
 use crate::types::env::Form;
 use crate::types::gadt::scheme::built;
@@ -145,7 +146,7 @@ impl Checker<'_> {
         ty: &Type,
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
         depth: usize,
     ) -> Outcome {
         let resolved = self.resolve_no_alias(ty, 0);
@@ -224,7 +225,7 @@ impl Checker<'_> {
         row: &Row,
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
         depth: usize,
         owner: &Type,
     ) -> Outcome {
@@ -259,7 +260,7 @@ impl Checker<'_> {
         items: &[Type],
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
         depth: usize,
         owner: &Type,
     ) -> Outcome {
@@ -284,7 +285,7 @@ impl Checker<'_> {
         ty: &Type,
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
         depth: usize,
     ) -> Outcome {
         let needed = Type::app(Type::lang(class), ty.clone());
@@ -357,7 +358,7 @@ impl Checker<'_> {
                 )),
             );
         }
-        let head_key = (module.clone(), name.clone());
+        let head_key = (*module, *name);
         if seen.contains(&head_key) {
             let type_args = Self::ownership_kinded_args(&def.kind, &args);
             return self.check_ownership_all(&type_args, givens, class, seen, depth + 1, ty);
@@ -442,7 +443,7 @@ impl Checker<'_> {
         ty: &Type,
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
         depth: usize,
     ) -> Outcome {
         let mut stuck = false;

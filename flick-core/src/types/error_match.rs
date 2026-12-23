@@ -155,15 +155,15 @@ impl Checker<'_> {
                 return None;
             };
             let entity = Entity {
-                module: module.clone(),
+                module: module.to_string(),
                 namespace: Namespace::Constructor,
-                name: name.clone(),
+                name: name.to_string(),
             };
             let arity = self.env.value(&entity).map_or(0, arity);
             let ctor = Ctor::Variant {
-                module: module.clone(),
-                ty: name.clone(),
-                name: name.clone(),
+                module: module.to_string(),
+                ty: name.to_string(),
+                name: name.to_string(),
             };
             ctors.push((ctor, arity));
         }

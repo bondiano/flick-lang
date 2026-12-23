@@ -247,8 +247,8 @@ impl Extract<'_, '_> {
 fn kind(ty: &Type) -> OwnerTypeKind {
     match ty {
         Type::Con { module, name } => OwnerTypeKind::Con {
-            module: module.clone(),
-            name: name.clone(),
+            module: module.to_string(),
+            name: name.to_string(),
         },
         Type::Var(name) => OwnerTypeKind::Var(name.clone()),
         Type::Symbol(name) => OwnerTypeKind::Symbol(name.clone()),

@@ -230,7 +230,7 @@ fn symbol(t: &Type) -> Option<&str> {
 
 fn named(t: &Type) -> Option<(String, String)> {
     match t {
-        Type::Con { module, name } => Some((module.clone(), name.clone())),
+        Type::Con { module, name } => Some((module.to_string(), name.to_string())),
         _ => None,
     }
 }

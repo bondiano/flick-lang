@@ -17,8 +17,8 @@ use crate::source::Span;
 pub enum Type {
     /// A named type constructor: `Float`, `Option`, a service or an error.
     Con {
-        module: String,
-        name: String,
+        module: ConName,
+        name: ConName,
     },
     /// A variable bound by an enclosing `forall`.
     Var(String),
@@ -502,8 +502,8 @@ pub fn service_label(t: &Type) -> Option<Elem> {
 impl Type {
     pub fn con(module: &str, name: &str) -> Type {
         Type::Con {
-            module: module.to_owned(),
-            name: name.to_owned(),
+            module: module.into(),
+            name: name.into(),
         }
     }
 
@@ -553,6 +553,9 @@ pub use arrow_stage::{ArrowStage, fun_stage};
 pub(in crate::types) use arrow_stage::{
     canonicalize_fun_effects, canonicalize_fun_effects_strict, is_empty_closed_row,
 };
+
+mod con_name;
+pub use con_name::ConName;
 
 mod elided;
 pub use elided::Elided;

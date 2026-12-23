@@ -27,9 +27,9 @@ impl Checker<'_> {
     /// transparent head or a fixed projection before ordinary head reduction
     /// unfolds it. Transparent aliases are acyclic; an opaque alias ends this
     /// observation, so no depth budget or growing instantiated-type key is used.
-    pub(in crate::types) fn projected_alias_key(&self, ty: &Type) -> Option<(String, String)> {
+    pub(in crate::types) fn projected_alias_key(&self, ty: &Type) -> Option<AliasKey> {
         self.projected_alias(ty, |head, _| match head.as_ref() {
-            Type::Con { module, name } => Some((module.clone(), name.clone())),
+            Type::Con { module, name } => Some((*module, *name)),
             _ => None,
         })?
     }

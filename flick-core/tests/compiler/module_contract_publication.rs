@@ -40,7 +40,7 @@ impl Host for Source<'_> {
 fn definition<'a>(interface: &'a Interface, name: &str) -> &'a TypeDef {
     interface
         .find(Namespace::Type, name)
-        .and_then(|export| export.definition.as_ref())
+        .and_then(|export| export.definition.as_deref())
         .or_else(|| {
             interface
                 .support_types

@@ -32,6 +32,7 @@ mod assets;
 mod assets_tests;
 #[cfg(test)]
 mod component_tests;
+mod edges;
 mod exports;
 mod go;
 mod go_templates;
@@ -52,12 +53,14 @@ mod program;
 #[cfg(test)]
 mod projection_tests;
 mod projections;
+mod reached;
 mod resources;
 mod storage;
 mod target;
 #[cfg(test)]
 mod tests;
 
+pub(super) use edges::builtin_edges_of;
 pub(super) use exports::{check_header_request, collect_own_host_exports};
 pub(super) use inline::collect_inline_foreign;
 pub(super) use plugin_effects::plugin_effects;

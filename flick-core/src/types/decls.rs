@@ -81,7 +81,7 @@ impl Checker<'_> {
                     && let [Type::Con { module, name }] = &args[..]
                     && module == &self.env.module
                 {
-                    contracts.push(name.clone());
+                    contracts.push(*name);
                 }
             });
             for contract in contracts {

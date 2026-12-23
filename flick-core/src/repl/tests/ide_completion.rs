@@ -228,8 +228,8 @@ fn completes_repl_commands_and_typed_arguments() {
         },
         decl: Decl::Let,
         scheme: Some(Type::Con {
-            module: "Prelude".to_owned(),
-            name: "Int".to_owned(),
+            module: "Prelude".into(),
+            name: "Int".into(),
         }),
         definition: None,
         parent: None,

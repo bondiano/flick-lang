@@ -160,13 +160,13 @@ impl Checker<'_> {
         }
         // a constructor of the field's type: a word, or a nested route
         if let Some(c) = constructor
-            && self.env.parent(&c) == Some((field_module.clone(), field_ty.clone()))
+            && self.env.parent(&c) == Some((field_module.to_string(), field_ty.to_string()))
         {
             let words = matches!(
                 self.env.type_def(field_module, field_ty).map(TypeDef::typing),
                 Some(Form::Adt { constructors, .. })
                     if constructors.iter().all(|k| self.entity_fields(&Entity {
-                        module: field_module.clone(),
+                        module: field_module.to_string(),
                         namespace: Namespace::Constructor,
                         name: k.clone(),
                     }).is_empty())

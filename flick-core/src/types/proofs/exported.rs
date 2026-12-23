@@ -11,6 +11,7 @@ use super::{Checker, Contract};
 use crate::diagnostics::Severity;
 use crate::iface::{CheckOf, Entity, Interface, Invariant, Namespace};
 use crate::source::Span;
+use crate::types::ConName;
 use crate::types::env::Form;
 use crate::types::lang::Lang;
 use crate::types::ty::Type;
@@ -88,8 +89,8 @@ impl Checker<'_> {
             };
             let base = Type::lang(*base);
             let ty = Type::Con {
-                module: invariant.module.clone(),
-                name: invariant.ty.clone(),
+                module: ConName::new(&invariant.module),
+                name: ConName::new(&invariant.ty),
             };
             let value_of = |name: &str| {
                 let entity = Entity {

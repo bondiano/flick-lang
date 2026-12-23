@@ -46,7 +46,10 @@ fn display_type(ty: &Type) -> String {
 fn map_kind_types(kind: &Kind, f: &mut dyn FnMut(&Type) -> Type) -> Kind {
     match kind {
         Kind::Named { module, name } => match f(&Type::con(module, name)) {
-            Type::Con { module, name } => Kind::Named { module, name },
+            Type::Con { module, name } => Kind::Named {
+                module: module.to_string(),
+                name: name.to_string(),
+            },
             _ => kind.clone(),
         },
         Kind::Row(inner) => Kind::Row(Box::new(map_kind_types(inner, f))),
@@ -178,8 +181,8 @@ fn map_requirement_types(requirement: &mut R, f: &mut dyn FnMut(&Type) -> Type) 
             if let Some(entity) = identity
                 && let Type::Con { module, name } = f(&Type::con(&entity.module, &entity.name))
             {
-                entity.module = module;
-                entity.name = name;
+                entity.module = module.to_string();
+                entity.name = name.to_string();
             }
             map_definition_types(definition, f);
         }
@@ -194,8 +197,8 @@ fn map_requirement_types(requirement: &mut R, f: &mut dyn FnMut(&Type) -> Type) 
             if let Some(entity) = identity
                 && let Type::Con { module, name } = f(&Type::con(&entity.module, &entity.name))
             {
-                entity.module = module;
-                entity.name = name;
+                entity.module = module.to_string();
+                entity.name = name.to_string();
             }
             for (_, ty) in methods {
                 *ty = f(ty);
@@ -251,7 +254,7 @@ fn generalize_local_type(ty: &Type, module: &str, names: &[(String, bool)]) -> T
         && owner == module
         && binding(name).is_some()
     {
-        return Type::Var(name.clone());
+        return Type::Var(name.to_string());
     }
     let mut mapped = map_module_children(ty, &mut |ty| generalize_local_type(ty, module, names));
     if let (Type::Row(before), Type::Row(after)) = (ty, &mut mapped) {
@@ -372,7 +375,7 @@ impl ModuleSignature {
                                     },
                                     identity: (export.entity.module != interface.module)
                                         .then(|| export.entity.clone()),
-                                    definition: Some(Box::new(definition.clone())),
+                                    definition: Some(definition.clone()),
                                     methods: exported_methods(interface, &export.entity),
                                 });
                             }
@@ -381,7 +384,7 @@ impl ModuleSignature {
                                 name: export.entity.name.clone(),
                                 identity: (export.entity.module != interface.module)
                                     .then(|| export.entity.clone()),
-                                definition: Box::new(definition.clone()),
+                                definition: definition.clone(),
                             }),
                             form => {
                                 let params = inferred_type_parameters(definition);

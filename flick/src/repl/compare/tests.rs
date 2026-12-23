@@ -25,8 +25,8 @@ use crate::repl::{LoopOptions, run_eval_phrases};
 
 fn con(name: &str) -> Type {
     Type::Con {
-        module: String::new(),
-        name: name.to_owned(),
+        module: "".into(),
+        name: name.into(),
     }
 }
 

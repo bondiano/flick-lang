@@ -7,12 +7,12 @@ fn merge_inline_ide(output: &mut Output, child_output: &Output, child: &Loaded) 
         typing.names.extend(child_typing.names.clone());
         typing.method_dispatch.extend(child_typing.method_dispatch.clone());
         typing.binders.extend(child_typing.binders.clone());
-        typing.types.extend(child_typing.types.clone());
+        typing.types.extend(&child_typing.types);
         typing
             .signature_types
             .extend(child_typing.signature_types.clone());
         typing.type_names.extend(child_typing.type_names.clone());
-        typing.fields.extend(child_typing.fields.clone());
+        typing.fields.extend(&child_typing.fields);
         typing.refined.extend(child_typing.refined.clone());
         typing.values.extend(child_typing.values.clone());
     }

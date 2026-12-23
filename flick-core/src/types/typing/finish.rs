@@ -3,6 +3,8 @@
 use std::mem;
 
 use super::Typing;
+#[cfg(feature = "ide")]
+use super::shared::Shared;
 use crate::types::{Checker, StaticContext, Type};
 #[cfg(feature = "ide")]
 use crate::types::{Elem, regions, ty::Norm};
@@ -55,13 +57,14 @@ impl Checker<'_> {
                 .local_aliases()
                 .map(|(name, params, body)| (name.to_owned(), (params.to_vec(), body.clone())))
                 .collect();
+            let mut shared = Shared::default();
             for (at, ty) in mem::take(&mut typing.pending_types) {
                 let ty = self.named_skolems(&self.settle_arrow_stages(&self.zonk(&ty)));
-                typing.types.insert(at, ty);
+                typing.types.insert(at, shared.share(ty));
             }
             for (at, ty) in mem::take(&mut typing.pending_fields) {
                 let ty = self.named_skolems(&self.settle_arrow_stages(&self.zonk(&ty)));
-                typing.fields.insert(at, ty);
+                typing.fields.insert(at, shared.share(ty));
             }
             for (at, ty) in mem::take(&mut typing.pending_refined) {
                 let ty = self.named_skolems(&self.settle_arrow_stages(&self.zonk(&ty)));

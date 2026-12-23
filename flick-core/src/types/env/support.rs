@@ -27,7 +27,7 @@ impl Env<'_> {
             pending.extend(current.modules.values());
             let public = current.exports.iter().filter_map(|e| {
                 e.definition
-                    .as_ref()
+                    .as_deref()
                     .map(|definition| (&e.entity, definition))
             });
             let private = current
@@ -126,7 +126,7 @@ impl Env<'_> {
         while let Some(current) = pending.pop() {
             pending.extend(current.modules.values());
             for export in &current.exports {
-                let Some(definition) = &export.definition else {
+                let Some(definition) = export.definition.as_deref() else {
                     continue;
                 };
                 if self
@@ -242,7 +242,7 @@ impl Env<'_> {
             let public = current.exports.iter().filter_map(|export| {
                 export
                     .definition
-                    .as_ref()
+                    .as_deref()
                     .map(|definition| (&export.entity, definition, false))
             });
             let private = current

@@ -14,6 +14,7 @@ use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::fields;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::types::ConName;
 use crate::types::lang::{self, Lang};
 use crate::types::{Form, Type, stored_record};
 
@@ -90,7 +91,7 @@ impl Ide<'_> {
             match body.spine().0 {
                 Type::Record(row) if row.tail.is_some() => return Err(Unproven::Open),
                 Type::Record(row) if row.get(label).is_some() => {
-                    return Ok((module.clone(), name.clone()));
+                    return Ok((module.to_string(), name.to_string()));
                 }
                 Type::Con {
                     module: other,
@@ -157,8 +158,8 @@ impl Ide<'_> {
         };
         let (module, name) = declaring.typing.type_names.get(&written.range())?;
         let declared = Type::Con {
-            module: module.clone(),
-            name: name.clone(),
+            module: ConName::new(module),
+            name: ConName::new(name),
         };
         self.owner_of(&declared, label).ok()
     }

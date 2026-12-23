@@ -378,7 +378,7 @@ fn forged_contract(req: types::ModuleRequirement) -> Interface {
             decl: Decl::ModuleType,
             parent: None,
             scheme: None,
-            definition: Some(TypeDef {
+            definition: Some(Box::new(TypeDef {
                 kind: types::Kind::Module,
                 form: types::Form::ModuleContract {
                     requirements: vec![req],
@@ -389,7 +389,7 @@ fn forged_contract(req: types::ModuleRequirement) -> Interface {
                 waits: Vec::new(),
                 ownership: Ownership::Unrestricted,
                 capabilities: Vec::new(),
-            }),
+            })),
             blocked: None,
             at: None,
             via: Vec::new(),

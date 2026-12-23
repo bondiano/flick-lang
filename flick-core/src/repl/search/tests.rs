@@ -51,7 +51,7 @@ pub(super) fn export_class(
         decl: Decl::Class,
         parent: None,
         scheme: None,
-        definition: Some(TypeDef::of(
+        definition: Some(Box::new(TypeDef::of(
             Kind::Arrow(Box::new(Kind::Type), Box::new(Kind::Constraint)),
             Form::Class {
                 params: params.into_iter().map(str::to_owned).collect(),
@@ -63,7 +63,7 @@ pub(super) fn export_class(
                 derive: false,
                 param_ownership: Vec::new(),
             },
-        )),
+        ))),
         blocked: None,
         at: None,
         #[cfg(not(target_arch = "wasm32"))]

@@ -209,7 +209,12 @@ fn saved(bytes: &[u8]) -> Option<Vec<Interface>> {
     // every `readers`-th line each: the big modules stand together
     let read = move |first: usize| {
         (lines.iter().skip(first).step_by(readers))
-            .map(|line| serde_json::from_slice::<Interface>(line).ok())
+            .map(|line| {
+                let mut interface = serde_json::from_slice::<Interface>(line).ok()?;
+                // a process keeps them for good, and reading grows by doubling
+                interface.exports.shrink_to_fit();
+                Some(interface)
+            })
             .collect::<Option<Vec<_>>>()
     };
     thread::scope(|scope| {

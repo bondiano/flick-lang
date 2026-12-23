@@ -165,7 +165,7 @@ impl WitnessScope<'_> {
     }
     fn local(&mut self, mapped: &mut Type) {
         match mapped {
-            Type::Con { module, .. } => *module = self.module(module),
+            Type::Con { module, .. } => *module = self.module(module).into(),
             Type::Forall { vars, .. } => {
                 for binder in vars {
                     binder.kind = self.kind(&binder.kind);

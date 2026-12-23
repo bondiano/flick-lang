@@ -104,7 +104,7 @@ fn a_native_type_with_stores_reads_its_hidden_rows_from_interface_decls() {
             decl: Decl::Adt,
             parent: None,
             scheme: None,
-            definition: Some(def),
+            definition: Some(Box::new(def)),
             blocked: None,
             at: None,
             via: Vec::new(),

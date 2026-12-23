@@ -204,7 +204,7 @@ impl Checker<'_> {
                                     .find(|t| t.kind == K::Ident && t.text(self.text) == name)
                             })
                     })
-                    .map(|label| (alias.clone(), self.token_span(label)));
+                    .map(|label| (alias.to_string(), self.token_span(label)));
             }
         });
         found

@@ -199,7 +199,7 @@ fn normalize_type_depth(ty: &Type, interfaces: &BTreeMap<String, Interface>, dep
     }
     let (con_head, args) = stripped.spine();
     if let Type::Con { module, name } = con_head
-        && let Some(iface) = interfaces.get(module)
+        && let Some(iface) = interfaces.get(module.as_str())
         && let Some(export) = iface.find(Namespace::Type, name)
         && let Some(def) = &export.definition
         && let Form::Alias {

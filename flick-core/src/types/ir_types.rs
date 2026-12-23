@@ -188,8 +188,8 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         };
         let ir_args = self.filter_con_args(module, name, &args, 0)?;
         Some(Constraint {
-            module: module.clone(),
-            class: name.clone(),
+            module: module.to_string(),
+            class: name.to_string(),
             args: ir_args,
             quantified: None,
         })
@@ -445,7 +445,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                     && e.entity.module == module
                     && e.entity.name == name
             })
-            .and_then(|e| e.definition.as_ref())
+            .and_then(|e| e.definition.as_deref())
             .or_else(|| {
                 iface
                     .support_types

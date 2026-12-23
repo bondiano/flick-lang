@@ -380,15 +380,15 @@ impl Checker<'_> {
         };
         let names = match self.env.type_def(module, name)?.typing() {
             Form::Adt { constructors, .. } => constructors.clone(),
-            Form::Error => vec![name.clone()],
+            Form::Error => vec![name.to_string()],
             _ => return None,
         };
         Some(
             names
                 .into_iter()
                 .map(|c| Constructor {
-                    module: module.clone(),
-                    ty: name.clone(),
+                    module: module.to_string(),
+                    ty: name.to_string(),
                     arity: self.constructor_fields(&c).len(),
                     rep: self.env.constructor_rep(module, name, &c),
                     name: c,

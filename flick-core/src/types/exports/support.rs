@@ -152,7 +152,7 @@ impl Checker<'_> {
                 return Some(record);
             }
             if let Some(export) = known.exports.iter().find(|e| e.entity == *entity)
-                && let Some(definition) = &export.definition
+                && let Some(definition) = export.definition.as_deref()
                 && entity.module == known.module
             {
                 return Some(SupportType {
