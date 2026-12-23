@@ -4,6 +4,8 @@
 
 mod abi;
 mod bridge_select;
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::project::builtins::builtin_preflight_of;
 pub use crate::project::builtins::{
     BuiltinModules, BuiltinSource, BuiltinStore, LoweredBuiltin, builtin_bundle_of,
     builtin_declarations, builtin_module_at, builtin_module_of, builtin_modules,

@@ -25,9 +25,10 @@ use flick_core::project::{Compilation, Project};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::world::{current_world, enter_world};
 
-use super::request::{Prepared, record_sizes};
+use super::request::{self, Prepared, record_sizes};
 use super::tools::{self, Tool};
 use super::{failure, launch, runtimes};
+use crate::apart::drop_apart;
 use crate::artifact::Artifact;
 use crate::commands::build::Purpose;
 use crate::commands::build::{BuildPlan, Emission};
@@ -116,10 +117,10 @@ impl Package {
         self.backend.wasm().cloned()
     }
 
-    /// Starts loading the component and reading the lowered built-in modules
-    /// on other threads, for a build that compiles once the built-in modules
-    /// fit. Their first user waits for each and sees a failed load as if it
-    /// had loaded it itself.
+    /// Starts loading the component and reading the lowered built-in modules,
+    /// with what a build asks of them all, on other threads, for a build that
+    /// compiles once the built-in modules fit. Their first user waits for each
+    /// and sees a failed load as if it had loaded it itself.
     pub(crate) fn prefetch(&self, stages_by_class: bool) {
         let backend = Arc::clone(&self.backend);
         let world = current_world();
@@ -131,7 +132,9 @@ impl Package {
             .name("built-in modules".into())
             .spawn(move || {
                 enter_world(world);
-                build::builtin_bundle_of(stages_by_class).modules.len()
+                build::builtin_bundle_of(stages_by_class);
+                build::builtin_preflight_of(stages_by_class);
+                request::builtin_edges_of(stages_by_class);
             });
     }
 
@@ -315,6 +318,7 @@ impl Package {
             standalone_files(&mut emission);
         }
         emission.diagnostics.splice(0..0, prepared.diagnostics);
+        drop_apart((prepared.program, prepared.request, prepared.bytes));
         if let Some(start) = emission_start {
             let total = start.elapsed();
             timings::phase(
