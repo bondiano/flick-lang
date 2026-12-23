@@ -175,7 +175,7 @@ pub(super) fn check_signature(
 
 /// The types of a signature between its arrows; an effect row `->{...}`
 /// belongs to its arrow, and a record's braces to the record.
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+#[cfg(any(test, all(feature = "native-regions", not(target_arch = "wasm32"))))]
 pub(super) fn arrow_parts(signature: &str) -> Vec<&str> {
     arrow_parts_checked(signature, true).unwrap_or_else(|_| vec![signature])
 }
