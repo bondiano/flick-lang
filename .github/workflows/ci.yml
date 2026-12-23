@@ -201,34 +201,13 @@ jobs:
           shared-key: e2e
       - run: cargo test --profile e2e -p flick-core --test corpus
 
-  unit-flick:
-    name: unit-flick (${{ matrix.shard }}/4)
+  unit:
     needs: changes
-    if: needs.changes.outputs.run_unit_flick == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: e2e
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: runtime-go/go.mod
-          cache-dependency-path: runtime-go/go.sum
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.59.0,cargo-nextest@0.9.148
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .tool-versions
-      - run: just unit-flick ${{ matrix.shard }}/4
+    if: needs.changes.outputs.run_unit_flick == 'true' || needs.changes.outputs.run_unit_vm == 'true'
+    uses: ./.github/workflows/ci-unit.yml
+    with:
+      run_unit_flick: ${{ needs.changes.outputs.run_unit_flick }}
+      run_unit_vm: ${{ needs.changes.outputs.run_unit_vm }}
 
   unit-crates:
     needs: changes
@@ -255,42 +234,25 @@ jobs:
       - if: needs.changes.outputs.run_unit_crates_effect_coverage == 'true'
         run: just effect-coverage from-run >> "$GITHUB_STEP_SUMMARY"
 
-  unit-vm:
-    name: unit-vm (${{ matrix.shard }}/4)
-    needs: changes
-    if: needs.changes.outputs.run_unit_vm == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: flick-vm-e2e
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.59.0,cargo-nextest@0.9.148
-      - run: just unit-vm-fast ${{ matrix.shard }}/4
-
   features-core:
     needs: changes
     if: needs.changes.outputs.run_features_core == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [compiler, hosts]
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: features-core
+          shared-key: features-core-${{ matrix.part }}
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0
-      - run: just feature-test-core
+      - run: just feature-test-core-${{ matrix.part }}
 
   features-vm:
     needs: changes
@@ -343,6 +305,10 @@ jobs:
     if: needs.changes.outputs.run_nix == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [binaries, tests]
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v31
@@ -350,15 +316,18 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
       - name: Evaluate every supported platform
+        if: matrix.part == 'binaries'
         run: nix flake check --all-systems --no-build
-      - name: Build the package and its tests
-        run: nix build .#flick --no-link
+      - name: Build the package or run its sandbox tests
+        run: nix build -L --no-link .#flick.ci.${{ matrix.part }}
       - name: Smoke-test the binary
+        if: matrix.part == 'binaries'
         run: |
-          out=$(nix build .#flick --no-link --print-out-paths)
+          out=$(nix build .#flick.ci.binaries --no-link --print-out-paths)
           "$out/bin/flick" --version
           FLICK_STD_PATH="$PWD/packages/std" "$out/bin/flick" --project examples/first-slice check
       - name: Dev shell versions
+        if: matrix.part == 'binaries'
         run: |
           nix develop --command bash -euo pipefail -c '
             want_rust=$(sed -n "s/^channel = \"\(.*\)\"/\1/p" rust-toolchain.toml)

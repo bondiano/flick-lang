@@ -1,0 +1,116 @@
+name: CLI and VM unit tests
+
+on:
+  workflow_call:
+    inputs:
+      run_unit_flick:
+        type: string
+        required: true
+      run_unit_vm:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The standalone VM uses different features from the CLI. Building both
+  # in every partition left less than a minute of the 35-minute budget.
+  unit-flick-build:
+    if: inputs.run_unit_flick == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - run: just e2e-vm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unit-flick-vm
+          path: target/e2e/flick-vm
+          if-no-files-found: error
+          retention-days: 1
+
+  unit-flick:
+    name: unit-flick (${{ matrix.shard }}/4)
+    needs: unit-flick-build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: runtime-go/go.mod
+          cache-dependency-path: runtime-go/go.sum
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.148
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      - uses: actions/download-artifact@v8
+        with:
+          name: unit-flick-vm
+          path: target/e2e
+      - run: chmod +x target/e2e/flick-vm
+      - run: just --no-deps unit-flick ${{ matrix.shard }}/4
+
+  # Building the same VM test binaries in every partition consumed up to
+  # 16 minutes of the 30-minute test budget on a cold runner.
+  unit-vm-build:
+    if: inputs.run_unit_vm == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: flick-vm-e2e
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.148
+      - run: just unit-vm-archive "$RUNNER_TEMP/vm-tests.tar.zst"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vm-tests
+          path: ${{ runner.temp }}/vm-tests.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  unit-vm:
+    name: unit-vm (${{ matrix.shard }}/4)
+    needs: unit-vm-build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.148
+      - uses: actions/download-artifact@v8
+        with:
+          name: vm-tests
+          path: ${{ runner.temp }}
+      - run: just unit-vm-fast ${{ matrix.shard }}/4 "$RUNNER_TEMP/vm-tests.tar.zst"
