@@ -47,6 +47,7 @@ impl Checker<'_> {
         what: &'static str,
         span: Span,
     ) -> Type {
+        let expected = expected.filter(|e| held.is_empty() || !self.is_open_field(e));
         let (bound, elided) = match expected.as_ref().map(|e| self.whnf_captured(e)) {
             Some((_, Some(captures))) => (captures, Elided::default()),
             Some((bare, None)) if !matches!(bare, Type::Meta(_)) => return ty,
@@ -77,6 +78,12 @@ impl Checker<'_> {
             value: false,
             elided,
         }
+    }
+    /// Whether `expected` is that of a constructor's field with nothing known:
+    /// its bound to infer says as little as the type to infer under it.
+    fn is_open_field(&self, expected: &Type) -> bool {
+        let unknown = |ty: &Type| matches!(self.store.resolve(ty), Type::Meta(_));
+        matches!(expected, Type::Bounded { ty, captures } if unknown(ty) && unknown(captures))
     }
     /// Whether the qualifier tail `tail` is still that of a closure whose
     /// capture rows count as storage only its owner may use.

@@ -1,0 +1,36 @@
+// A callback may return a closure over its parameter inside data. The
+// parameter's bound names no region, so the closure's type is `Unit -> a`,
+// as it is when the callback returns the closure alone.
+module App.ClosureInData exposing (..)
+
+in_list : Functor f => f a -> f (List (Unit -> a))
+let in_list fa = map (fun x -> [fun () -> x]) fa
+
+in_tuple : Functor f => f a -> f (Unit, Unit -> a)
+let in_tuple fa = map (fun x -> ((), fun () -> x)) fa
+
+in_option : Functor f => f a -> f (Option (Unit -> a))
+let in_option fa = map (fun x -> Some (fun () -> x)) fa
+
+in_record : Functor f => f a -> f { get : Unit -> a }
+let in_record fa = map (fun x -> { get = fun () -> x }) fa
+
+through_local : Functor f => f a -> f (List (Unit -> a))
+let through_local fa =
+  map
+    (fun x ->
+      let k = fun () -> x
+      [k]
+    )
+    fa
+
+deeper : Functor f => f a -> f (Option (List (Unit -> Unit -> a)))
+let deeper fa = map (fun x -> Some [fun () -> fun () -> x]) fa
+
+alone : Functor f => f a -> f (Unit -> a)
+let alone fa = map (fun x -> fun () -> x) fa
+
+type Box a = Box a
+
+in_box : Functor f => f a -> f (Box (Unit -> a))
+let in_box fa = map (fun x -> Box (fun () -> x)) fa

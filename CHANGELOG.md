@@ -112,6 +112,10 @@ break programs.
   captures no storage of its owner may be captured by a child fiber. Before,
   calling itself was enough for `FLICK-T120`. So may a value whose type
   nothing infers, such as the `None` of `let (n, x) = (0, None)`.
+- **Closures inside data in callbacks.** A callback may return a closure over
+  its parameter inside a list, a tuple, a record or a constructor, as in
+  `map (fun x -> [fun () -> x]) fa`. Before, only the closure alone was
+  accepted, and the others were `FLICK-T007`.
 - **Erased equality witnesses compose.** Several `erased (Eq a b)` parameters
   of one function hold together, and `Eq (List a) (List b)` also equates `a`
   and `b`. The type checker accepted such functions, but the JS and Go

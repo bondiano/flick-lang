@@ -459,8 +459,7 @@ impl Checker<'_> {
                     let open = |t: &Type| self.whnf(t).inference_meta_root().is_some();
                     match s {
                         Variance::Covariant if !open(x) && open(y) => {
-                            self.bind_subsumed_meta(x, y, false)
-                                .unwrap_or_else(|| self.unify(x, y))?;
+                            self.take_unknown(x, y)?;
                         }
                         _ if open(x) || open(y) => self.unify(x, y)?,
                         Variance::Covariant => self.subsume(x, y, span)?,
