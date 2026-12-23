@@ -19,3 +19,7 @@ import Formal.Refine.Numbers
 /-- info: 'Flick.Refine.proven_read' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Refine.proven_read
+
+/-- info: 'Flick.Refine.proven_member' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.proven_member

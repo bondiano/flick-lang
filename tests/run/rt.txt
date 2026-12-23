@@ -381,6 +381,7 @@ stdlib/lists
 stdlib/markdown
 stdlib/mutable_array
 stdlib/index_proven
+stdlib/map_proven
 stdlib/index_proven_chunks
 stdlib/storage_choice
 stdlib/maps_validation

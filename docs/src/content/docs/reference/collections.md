@@ -239,7 +239,9 @@ let pick i xs fallback =
 `Buffer.length`. Both `i >= 0` and `i < n` must hold on the path of the call,
 of that index and that collection; otherwise the call is `FLICK-T142`, which
 names the missing inequality. It must be applied to both arguments where it
-is written. The bounds are still checked when the program runs, so this is
+is written. `HashMap.get_proven key m` works the same way under
+`HashMap.has key m`, for a map with the canonical witness; a map after
+`insert` or `remove` needs its own test. The bounds are still checked when the program runs, so this is
 about the type of the result, not the speed. Use `get` for an index the code
 does not check.
 
