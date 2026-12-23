@@ -129,6 +129,8 @@ list_filter Value List.Core.filter_pure in std
 list_range Value List.Core.range in std
 list_filter_map Value List.Core.filter_map_pure in std
 list_take Value List.Core.take in std
+list_reverse Value List.Core.reverse in std
+list_sort Value List.Core.sort in std
 list_fold_left Value List.Core.fold_left_pure in std
 list_length Value List.Core.length in std
 list_sum Value List.Core.sum in std

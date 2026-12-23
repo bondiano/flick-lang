@@ -165,4 +165,5 @@ stdlib/server/origin # no native for `layer_of` (flick:http/FetchHttpClient flic
 stdlib/server/server_fn # the model's (⊆) rejects `App.Main.place$procedure`
 stdlib/server/streamed # no native for `later` (./streamed.mjs later)
 stdlib/server/trace # no native for `names` (./traces.mjs names)
+stdlib/sort_once # no native for `dedupe_with` (flick:Array flickDedupeWith)
 stdlib/storage_choice # no native for `all` (flick:Effect flickAll)
