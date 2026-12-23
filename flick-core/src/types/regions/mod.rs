@@ -29,6 +29,7 @@ mod provided;
 mod provided_diag;
 mod qualifiers;
 mod reader;
+mod readings;
 mod scopes;
 mod solve;
 mod unfold;
@@ -40,6 +41,7 @@ pub use owner::{admit_owner, owner_entry};
 use owner::{has_owner, is_owner_atom, push_owner};
 pub use provided::Provide;
 pub use reader::Reader;
+pub use readings::DeferredHold;
 pub(in crate::types) use unfold::{AliasKey, Unfold, leave_alias};
 
 use super::Checker;
@@ -54,7 +56,6 @@ use crate::types::Elem;
 use crate::types::Elided;
 use crate::types::lang::{self, Lang};
 use std::collections::HashMap;
-use std::ops::{Deref, DerefMut};
 
 /// The service a `scope` provides to the operations that acquire resources.
 pub fn scope() -> &'static str {
@@ -211,26 +212,6 @@ pub struct Hold {
     pub span: Span,
 }
 
-/// A constraint together with the GADT assumptions at its creation point.
-#[derive(Debug, Clone)]
-pub struct DeferredHold {
-    hold: Hold,
-    givens: Vec<Type>,
-}
-
-impl Deref for DeferredHold {
-    type Target = Hold;
-    fn deref(&self) -> &Hold {
-        &self.hold
-    }
-}
-
-impl DerefMut for DeferredHold {
-    fn deref_mut(&mut self) -> &mut Hold {
-        &mut self.hold
-    }
-}
-
 /// The types whose values hold nothing of their arguments: a witness
 /// describes values of its type, holding none of them.
 pub(super) const HOLD_NOTHING: [Lang; 7] = [
@@ -261,7 +242,7 @@ impl Checker<'_> {
         } else {
             self.equalities_in_scope()
         };
-        self.cx.regions.holds.push(DeferredHold { hold, givens });
+        self.cx.regions.holds.push(DeferredHold::new(hold, givens));
     }
 
     /// Marks where a closure starts: the uses after it are its body's.

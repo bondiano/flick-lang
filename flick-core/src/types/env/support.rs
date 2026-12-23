@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
 
@@ -88,7 +89,8 @@ impl Env<'_> {
             }
         }
         for (entity, definition) in definitions {
-            self.types.define(&entity.module, entity.name, definition);
+            self.types
+                .define(&entity.module, entity.name, Cow::Owned(definition));
         }
         self.record_support_authorities(interface);
         Ok(())
@@ -202,6 +204,7 @@ impl Env<'_> {
         let mut roles = Vec::new();
         for (module, definitions) in self.types.0.iter().chain(&self.builtins.types.0) {
             for (name, definition) in definitions {
+                let definition = definition.as_ref();
                 let entity = Entity {
                     module: module.clone(),
                     namespace: Namespace::Type,

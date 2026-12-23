@@ -318,7 +318,7 @@ fn witness_registration_is_owned_types_only_and_tracks_distinct_manifest_provena
     let mut env = Env::new("Consumer", &syntax, &|_| None, &builtins);
     let canonical_class = class_definition();
     env.types
-        .define("Global", "C".into(), canonical_class.clone());
+        .define("Global", "C".into(), Cow::Owned(canonical_class.clone()));
     let mut projected_class = canonical_class.clone();
     let Form::Class { methods, .. } = &mut projected_class.form else {
         panic!("class");

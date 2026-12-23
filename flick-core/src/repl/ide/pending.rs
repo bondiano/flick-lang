@@ -161,7 +161,7 @@ impl Session {
             file: pending_file,
             test: false,
             package: None,
-            tree: parse.tree,
+            tree: parse.tree.into(),
             typing: Arc::new(typing),
             interface,
             editing: Vec::new(),
@@ -311,7 +311,8 @@ fn stub_analyzed(
         tree: Node {
             kind: K::Error,
             children: Vec::new(),
-        },
+        }
+        .into(),
         typing,
         interface,
         editing: Vec::new(),

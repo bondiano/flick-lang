@@ -3,7 +3,7 @@
 
 use std::slice::from_ref;
 
-use super::{CLASSES, Runs, Verdict, Walk, class_name, kind_supports_capability};
+use super::{CLASSES, Runs, Shown, Verdict, Walk, class_name, kind_supports_capability};
 
 /// How many named types one derivation may unfold. An argument that grows
 /// on every level, as in `Nest (List a)`, makes a new type to unfold each
@@ -74,7 +74,7 @@ impl Checker<'_> {
             let all: Vec<usize> = (0..args.len()).collect();
             return self.arguments(name, &args, &all, givens, walk, depth);
         }
-        let shown = self.show(ty);
+        let shown = || self.show(ty);
         if lang::is(Lang::Ref, module, name) {
             return walk.part(&shown, "is a cell that other bindings can alias");
         }
@@ -190,7 +190,7 @@ impl Checker<'_> {
     /// outcome for everyone who awaits it, so that outcome must be `Share`.
     fn computation_capability(
         &self,
-        (name, shown, lazy): (&str, &str, bool),
+        (name, shown, lazy): (&str, Shown<'_>, bool),
         args: &[&Type],
         givens: &Givens,
         walk: &mut Walk,
@@ -245,7 +245,7 @@ impl Checker<'_> {
     /// An exclusive owner moves with its contents and is never shared.
     fn owned_capability(
         &self,
-        shown: &str,
+        shown: Shown<'_>,
         args: &[&Type],
         givens: &Givens,
         walk: &mut Walk,
@@ -429,7 +429,7 @@ impl Checker<'_> {
     fn contract_capability(
         &self,
         def: &TypeDef,
-        (name, shown): (&str, &str),
+        (name, shown): (&str, Shown<'_>),
         args: &[&Type],
         givens: &Givens,
         walk: &mut Walk,
@@ -493,7 +493,7 @@ fn stronger_contract(def: &TypeDef, class: Lang) -> Option<&CapabilityContract> 
 }
 
 /// A type whose module published no contract for the class of the walk.
-fn no_contract(shown: &str, walk: &Walk) -> Verdict {
+fn no_contract(shown: Shown<'_>, walk: &Walk) -> Verdict {
     let class = class_name(walk.class);
     walk.part(shown, &format!("publishes no `{class}` contract"))
 }
