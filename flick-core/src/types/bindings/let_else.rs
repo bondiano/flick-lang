@@ -52,6 +52,7 @@ impl Checker<'_> {
         let errors = self.diagnostics.len();
         let outer_rows = self.error_rows.replace(Vec::new());
 
+        let subject = parts.body.and_then(|b| self.variant_local(b));
         let arm_mark = self.cx.locals.len();
         let frame = self.enter_arm();
         let mut rows = self.error_rows.take();
@@ -65,6 +66,9 @@ impl Checker<'_> {
             None => (Pat::Wild, self.span(decl)),
         };
 
+        let saved = parts
+            .pattern
+            .and_then(|p| self.enter_variant(p, &pat, subject));
         let empty_remainder = rest.is_empty() && tail.is_none();
         if empty_remainder {
             self.error(
@@ -82,6 +86,7 @@ impl Checker<'_> {
                 self.check_statements(rest, block_end, Some(&result), tail);
             }
         }
+        self.leave_variant(saved);
         self.error_rows = rows;
         let dead = self.leave_arm(frame);
         if dead {

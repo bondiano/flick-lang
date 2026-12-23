@@ -22,11 +22,11 @@ impl Checker<'_> {
     /// A value of `ty` that `pat` misses, as an arm of a `match` on `ty`
     /// would: a pattern of an error at `Errors ε` misses the other errors
     /// of `ε`, which the error's own type does not show.
-    fn missed(&self, pat: &Pat, ty: &Type) -> Option<Vec<Pat>> {
+    fn missed(&self, pat: &Pat, ty: &Type, domain: &Pat) -> Option<Vec<Pat>> {
         let rows = [vec![pat.clone()]];
         self.useful_at(
             &rows,
-            &[Pat::Wild],
+            slice::from_ref(domain),
             slice::from_ref(ty),
             &Coverage::new(self),
         )
@@ -45,7 +45,11 @@ impl Checker<'_> {
         if *pat == Pat::Wild {
             return;
         }
-        let Some(witness) = self.missed(pat, ty) else {
+        let known = binding
+            .and_then(|(decl, _)| let_parts(decl, self.text).body)
+            .and_then(|value| self.variant_domain(value, ty));
+        let domain = known.as_ref().unwrap_or(&Pat::Wild);
+        let Some(witness) = self.missed(pat, ty, domain) else {
             return;
         };
         let shown = self.show_pat(&witness[0], false);
@@ -79,7 +83,7 @@ impl Checker<'_> {
             if let Some(edits) = self.tuple_fix(node, value) {
                 diagnostic = diagnostic.with_fix(|| ("use a tuple", edits));
             }
-            if let Some(edit) = self.match_fix(pat, node, decl, value, rest) {
+            if let Some(edit) = self.match_fix((pat, ty, domain), node, decl, value, rest) {
                 diagnostic = diagnostic.with_fix(|| ("use `match`", vec![edit]));
             }
         }
@@ -110,7 +114,10 @@ impl Checker<'_> {
         };
         // its failure names the place of the `assert`
         self.want(Type::lang(Lang::CallSite), span);
-        let irrefutable = self.missed(pat, ty).is_none();
+        let value = let_parts(decl, self.text).body;
+        let known = value.and_then(|v| self.variant_domain(v, ty));
+        let domain = known.as_ref().unwrap_or(&Pat::Wild);
+        let irrefutable = self.missed(pat, ty, domain).is_none();
         let mut diagnostic = if self.options.no_let_assert {
             let help = if irrefutable {
                 "this pattern matches every value, use `let`"
@@ -155,11 +162,8 @@ impl Checker<'_> {
                 }
                 ("use `let`", edits)
             });
-        } else {
-            let value = let_parts(decl, self.text).body;
-            if let Some(edit) = self.match_fix(pat, pattern, decl, value, rest) {
-                diagnostic = diagnostic.with_fix(|| ("use `match`", vec![edit]));
-            }
+        } else if let Some(edit) = self.match_fix((pat, ty, domain), pattern, decl, value, rest) {
+            diagnostic = diagnostic.with_fix(|| ("use `match`", vec![edit]));
         }
         self.diagnostics.push(diagnostic);
     }
@@ -168,7 +172,7 @@ impl Checker<'_> {
     /// the rest one level deeper, then an arm `-> todo` for each value `p` misses.
     fn match_fix(
         &self,
-        pat: &Pat,
+        (pat, ty, domain): (&Pat, &Type, &Pat),
         pattern: &Node,
         decl: &Node,
         value: Option<&Node>,
@@ -202,7 +206,12 @@ impl Checker<'_> {
             text.push_str(l);
         }
         // lists of every other length are not worth an arm each
-        let missing = match self.missing_patterns(vec![vec![pat.clone()]]) {
+        let tys = if *domain == Pat::Wild {
+            &[][..]
+        } else {
+            slice::from_ref(ty)
+        };
+        let missing = match self.missing_at(vec![vec![pat.clone()]], tys, 1, domain) {
             (missing, true) => missing,
             (_, false) => vec!["_".to_owned()],
         };

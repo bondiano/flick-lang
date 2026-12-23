@@ -380,7 +380,9 @@ Exh(τ, {pᵢ | branch i has no when})
 
 For a branch without `when`, `ψᵢ = P`.
 
-Checker: `infer.rs` `match_expr`, `arm`; patterns and `Exh` are in §2.4.
+For a source subject with a known constructor `K`, §2.4 restricts the coverage
+premise to `ExhVariant(τ, K, Π)`. The types and effects of the arms are
+checked as above. See `types/infer/matching.rs` and `types/exhaust/variant.rs`.
 
 ```text
 Γ ⊢ e : τ ! φ    φ ⊑ R⟨r; ε⟩               Γ ⊢ e : Eff r ε τ ! φ
@@ -471,7 +473,29 @@ Rules:
 - The alternatives of an or-pattern bind the same names at equal types (`or_pattern` compares them with `unify`; see [or-pattern alternatives](#or-pattern-alternatives-are-compared-by-subtyping)).
 - `Exh(τ, Π)`: every closed value of type `τ` matches some `p ∈ Π`.
 - In `match`, `Π` is the set of branch patterns without `when`; if they do not cover, `FLICK-T009`. An unreachable branch is the warning `FLICK-T010`, which does not affect typing.
-- Patterns of `let` and of λ parameters must be irrefutable: `Exh(τ, {p})`.
+- Patterns of `let` and of λ parameters must be irrefutable. This requires `Exh(τ, {p})` unless the initializer of a local binding has a known constructor.
+
+**Known constructors.** Write `ExhVariant(τ, K, Π)` when every closed value
+of type `τ` with head `K` matches some pattern in `Π`. This refines the
+first column only. It leaves the fields unconstrained and counts only
+unguarded arms. For example, `Done true` alone misses `Done false` even
+if the actual argument was the literal `true`.
+
+A saturated ordinary data constructor establishes its head. An immutable
+local can carry that head through another binding, and a conditional or
+match can retain a head common to all its results. A constructor pattern
+refines the matched immutable local and its whole-pattern aliases in the
+guard and body of that arm. Each alternative must establish the same head.
+A successful local `let … else` gives the same information to the remainder
+of the block. The fallback and sibling arms retain the previous facts.
+Facts follow binder identity. They do not narrow mutable cells, error rows
+or indexed constructors.
+
+At a typed value with that head, `ExhVariant.covers` in
+`formal/Formal/KnownVariant.lean` derives the existing `Covers` premise.
+`ExhVariant.inArm` obtains the head from a successful constructor pattern.
+These lemmas assume the coverage of the payloads. The algorithm that
+infers source facts and verifies that coverage remains outside the proof.
 
 A constructor of a GADT builds `T ρ̄`, with result arguments `ρ̄` over its own variables, instead of `T ᾱ`. A branch on it is typed under every instance `θ` of the constructor's variables and of the type variables around it that makes `T ρ̄` the matched type and keeps the regions the branch writes:
 

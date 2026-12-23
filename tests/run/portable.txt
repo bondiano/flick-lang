@@ -113,6 +113,7 @@ codegen/storage_modes_and_writes
 codegen/owned_loans
 codegen/owned_field_loans
 codegen/owned_nested_loans
+codegen/known_variant
 codegen/match_graph
 codegen/numbers
 codegen/numeric_classes
