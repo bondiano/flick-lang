@@ -79,11 +79,26 @@ impl Checker<'_> {
             out.tails.clear();
         }
         if matches!(hold.visible, Visible::Refined(_) | Visible::Regions) {
+            let closed = matches!(hold.visible, Visible::Regions) && self.closes_variable(hold);
             out.entries
-                .retain(|(_, atom)| self.atom_kind(atom, &[]) == Some(Kind::Region));
+                .retain(|(_, atom)| match self.atom_kind(atom, &[]) {
+                    Some(Kind::Region) => true,
+                    Some(Kind::Type) => closed,
+                    _ => false,
+                });
             out.tails.clear();
         }
         out
+    }
+
+    /// Whether `hold` is under a `^{}` that a signature wrote on a variable:
+    /// it bounds all that a variable of the value stands for, which may be a
+    /// region.
+    fn closes_variable(&self, hold: &Hold) -> bool {
+        let unnamed = |e: &Type| matches!(e, Type::Bounded { ty, .. } if self.cx.regions.unnamed_bounds.contains(ty));
+        hold.written
+            && self.bound_of(hold) == Norm::default()
+            && !hold.expected.as_ref().is_some_and(unnamed)
     }
 
     pub(super) fn bound_of(&self, hold: &Hold) -> Norm {

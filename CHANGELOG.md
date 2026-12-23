@@ -16,6 +16,13 @@ break programs.
   fits `(Unit -> Int)^{}` (`FLICK-G001`), code under `^{}` is `Send` and
   `Share` when what it captures is, and code typed `^{s}` or `^c` is never
   `Send`. No function is `DeepImmutable`. Interfaces move to version 57.
+- **Generic values that may be cells.** Code that captures a value of
+  `a^{}`, `a^{s}` or `(List a)^{}` holds storage that only its owner may use
+  unless the signature asks for `Send a`: such a qualifier is on regions, and
+  a `Ref` passed as `a` could reach another fiber (`FLICK-T120`,
+  `FLICK-G001`). A value of a bare `a` no longer fits `b^{}`: a wrapper of
+  `Resource.own` could close a value another scope still owned. Write `a^{}`
+  in its signature.
 - **`Owned` fields are `Send`.** An `Owned` record refuses a function or
   `task` field without `^{}` and an opaque handle whose module publishes no
   `Send`, such as `ScopedRef` (`FLICK-T117`). Write `(A -> B)^{}` for code

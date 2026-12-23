@@ -11,7 +11,7 @@ type Raw
 make_raw : String ->{IO} Raw
 foreign effect make_raw from "./conn.js" "make"
 
-close_raw : forall c. Raw^c ->{IO} Unit
+close_raw : Raw^c ->{IO} Unit
 foreign effect close_raw from "./conn.js" "close"
   retention call
 
@@ -37,6 +37,38 @@ let listed path = scope {
   let file = File.open_scoped path
   free [file]
 }
-//~ FLICK-G001 @24:8-24:12 the expected type `File s` holds no captures
-//~ FLICK-G001 @32:9-32:20 the expected type `Holder` holds no captures
-//~ FLICK-G001 @38:8-38:14 the expected type `List (File s)` holds no captures
+
+type Conn = Conn (Ref Int)
+
+instance Resource.Close Conn =
+  let close _ _ = ()
+
+// a type variable may stand for a value that a scope owns already, which a
+// second owner would close under the first one
+owned_again : Resource.Close a => a ->{Async, IO, Scope s} a^{s}
+let owned_again value = Resource.own value
+
+within : a -> Unit
+let within x = free (x, 1)
+
+piped : a -> Unit
+let piped x = x |> free
+
+mapped : List a -> List Unit
+let mapped = List.map free
+
+eta : a -> Unit
+let eta = free
+
+given : a -> (a^{} -> Int) -> Int
+let given x use = use x
+
+//~ FLICK-G001 @24:8-24:12 this value holds region `s`, but the expected type `File s` holds no captures
+//~ FLICK-G001 @32:9-32:20 this value holds region `s`, but the expected type `Holder` holds no captures
+//~ FLICK-G001 @38:8-38:14 this value holds region `s`, but the expected type `List (File s)` holds no captures
+//~ FLICK-G001 @49:38-49:43 this value holds `a`, but the expected type `a` holds no captures
+//~ FLICK-G001 @52:21-52:27 this value holds `a`, but the expected type `(a, Int)` holds no captures
+//~ FLICK-G001 @55:15-55:16 this value holds `a`, but the expected type `a` holds no captures
+//~ FLICK-G001 @58:23-58:27 this value holds `a`, but the expected type `a` holds no captures
+//~ FLICK-G001 @61:11-61:15 this value holds `a`, but the expected type `a` holds no captures
+//~ FLICK-G001 @64:23-64:24 this value holds `a`, but the expected type `a` holds no captures
