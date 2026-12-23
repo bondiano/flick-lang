@@ -3,6 +3,7 @@
 
 pub mod c_struct;
 pub mod cold;
+mod deferred_drop;
 pub mod heap;
 pub mod interners;
 pub mod layout;

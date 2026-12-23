@@ -12,7 +12,7 @@ use crate::engine::profile::{
     DEFAULT_SAMPLE_INTERVAL, EngineMetrics, ProfileData, execute_session_prepared_measured,
 };
 use crate::reference::{
-    ExecutionReport, ProgramOutcome, SessionHandlerKind, SessionRunSpec, Value,
+    Error, ExecutionReport, ProgramOutcome, SessionHandlerKind, SessionRunSpec, Value,
     execute_session_step_ephemeral,
 };
 
@@ -360,5 +360,30 @@ impl VmSession {
                 stdout,
             }),
         }
+    }
+
+    /// Returns the per-drop work budget configured on the session heap (`None` = eager).
+    #[must_use]
+    pub const fn drop_budget(&self) -> Option<usize> {
+        self.heap.drop_budget()
+    }
+
+    /// Configures a bounded per-drop work budget on the session heap.
+    pub const fn set_drop_budget(&mut self, budget: Option<usize>) {
+        self.heap.set_drop_budget(budget);
+    }
+
+    /// Returns the number of queued deferred drop items waiting to be drained.
+    #[must_use]
+    pub const fn pending_drop_count(&self) -> usize {
+        self.heap.pending_drop_count()
+    }
+
+    /// Drains up to `budget` queued deferred drop items on the session heap.
+    ///
+    /// # Errors
+    /// Returns [`Error`] if a deferred heap release encounters an invalid token.
+    pub fn drain_drops(&mut self, budget: usize) -> Result<usize, Error> {
+        self.heap.drain_drops(budget)
     }
 }
