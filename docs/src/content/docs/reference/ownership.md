@@ -223,7 +223,7 @@ Control flow is tracked per path:
 On a recoverable failure the owner travels with the failure value, never
 through an effect error row. An operation that may refuse a transfer returns
 the owner in its result: `Queue.offer_owned : forall (e : ErrorRow) (linear a).
-a -> Queue e a ->{Async} Result a Unit` gives `Ok ()` when the queue took the
+Send a => a -> Queue e a ->{Async} Result a Unit` gives `Ok ()` when the queue took the
 owner and `Err returned` with the same owner when it did not. The caller's
 original binding stays moved on both paths; the owner continues only through
 `returned`. A raised error or an `abort` carries no owner back: it drops an
@@ -530,6 +530,11 @@ let peek h =
   - **Post-acceptance cancellation:** interrupting a running child triggers its
     `defer`/`errdefer` cleanup once; the parent's old binding moved into
     `spawn_once` remains unavailable.
+  - **Cancellation before the first run:** a child interrupted before it ran at
+    all runs nothing of its task, `defer` and `errdefer` included, so an owner
+    it captured is dropped without that cleanup. Let the child complete a
+    `Deferred` once its cleanup is registered, and wait for it before code that
+    may interrupt the child.
 - **`Option`, `Result`, and `List`:** Ownership-preserving combinators such
   as `Option.map`, `Option.bind`, `Option.to_result`, `Option.to_list`,
   `Option.flatten`, `Option.match_`, `Result.map`, `Result.map_err`,

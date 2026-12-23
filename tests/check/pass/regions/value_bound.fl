@@ -2,6 +2,8 @@
 // a raw value no scope owns, and a value of generic code bounded the same.
 module App.ValueBound exposing (..)
 
+import Ref
+
 type Raw
 
 make_raw : String ->{IO} Raw
@@ -23,3 +25,16 @@ let values () =
   free raw
   free (Holder raw)
   forward [1, 2]
+
+// a bound is on regions: a cell shows by its type that it stays here
+cell : Unit ->{Alloc} Unit
+let cell () = free (Some (Ref.make 1))
+
+mapped : List (a^{}) -> List Unit
+let mapped = List.map free
+
+// the bound of `first xs`, a value of a type not known yet, is no `^{}`
+class Eq a => Sample c a | c -> a =
+  first : c -> a
+  begins : c -> a -> Bool
+  let begins xs x = first xs == x
