@@ -1,0 +1,48 @@
+// A second sort of what a filter and a prefix left of a sorted list changes
+// nothing; one after another order, a map or a wrapped sum does.
+module App.Main exposing (main)
+
+import Host
+import List
+import Platform
+
+first_positive : List Int -> List Int
+let first_positive xs = xs |> List.sort |> List.filter (> 0) |> List.take 10 |> List.sort
+
+// the branches are both in order
+either : Bool -> List Int -> List Int
+let either all xs = List.sort (if all then List.sort xs else List.filter (> 0) (List.sort xs))
+
+descending : List Int -> List Int
+let descending xs = xs |> List.sort_by (fun a b -> compare b a) |> List.take 10 |> List.sort
+
+reversed : List Int -> List Int
+let reversed xs = xs |> List.sort |> List.reverse |> List.sort
+
+negated : List Int -> List Int
+let negated xs = xs |> List.sort |> List.map (0 -) |> List.sort
+
+// the greatest `Int` wraps to the least one
+wrapped : List Int -> List Int
+let wrapped xs = xs |> List.sort |> List.map (+ 1) |> List.sort
+
+// a map makes equal elements of distinct ones
+unique : List Int -> List Int
+let unique xs = xs |> List.dedupe |> List.map (% 2) |> List.dedupe
+
+// rows with one key stay in the order they came, whatever their tags
+by_key : List (Int, String) -> List (Int, String)
+let by_key rows = rows |> List.sort_with (fun (k, _) -> k) |> List.sort_with (fun (k, _) -> k)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let xs = [3, -1, 2, 2]
+  Platform.stdout_line (show (first_positive xs))
+  Platform.stdout_line (show (first_positive []))
+  Platform.stdout_line (show (either true xs, either false xs))
+  Platform.stdout_line (show (descending xs))
+  Platform.stdout_line (show (reversed xs))
+  Platform.stdout_line (show (negated xs))
+  Platform.stdout_line (show (wrapped [2147483647, 5]))
+  Platform.stdout_line (show (unique [1, 2, 3, 4]))
+  Platform.stdout_line (show (by_key [(2, "a"), (1, "z"), (2, "b"), (1, "y")]))

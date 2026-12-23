@@ -535,6 +535,9 @@ impl VmSession {
         if let Err(err) = shutdown_persistent_state(&mut self.heap, &mut self.persistent) {
             heap_err.get_or_insert(err);
         }
+        if let Err(err) = self.heap.drain_all_drops() {
+            heap_err.get_or_insert(err);
+        }
         let finish_res = self.heap.finish().map(|_| ());
         bg_res?;
         if let Some(err) = heap_err {

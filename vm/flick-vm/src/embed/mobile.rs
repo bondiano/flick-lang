@@ -240,6 +240,22 @@ impl MobileApp {
     pub fn frame(&self) -> &[u8] {
         &self.frame
     }
+
+    /// Configures a bounded per-drop work budget on the underlying VM heap.
+    pub const fn set_drop_budget(&mut self, budget: Option<usize>) {
+        self.vm.set_drop_budget(budget);
+    }
+
+    /// Returns the number of queued deferred drop items waiting to be drained.
+    #[must_use]
+    pub const fn pending_drop_count(&self) -> usize {
+        self.vm.pending_drop_count()
+    }
+
+    /// Drains up to `budget` queued deferred drop items between frames.
+    pub fn drain_drops(&mut self, budget: usize) -> Result<usize, EmbedError> {
+        self.vm.drain_drops(budget)
+    }
 }
 
 fn touch(tag: &str, x: i32, y: i32) -> Value {

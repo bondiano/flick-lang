@@ -34,6 +34,7 @@
 //! each a contextual equivalence of the core.
 
 mod beta;
+mod constants;
 pub mod cost;
 mod dead;
 pub mod devirt;
@@ -48,6 +49,7 @@ mod lazy;
 #[cfg(feature = "native-project")]
 mod legacy_bare;
 mod project;
+mod resort;
 mod shape;
 mod simplify;
 mod specialize;
@@ -79,7 +81,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
-use crate::ir::{Expr, ExprKind, Item, ItemKind, Module};
+use crate::ir::{Expr, Item, ItemKind, Module};
 pub use crate::js_fmt::{js_log, js_number, json_string};
 use crate::ownership::{reconcile_module_ownership, scalarize_private_scratch_slots};
 pub use simplify::simplify;
@@ -261,6 +263,7 @@ fn optimize_inner(
     );
     for item in &mut module.items {
         for body in bodies(item) {
+            resort::drop_repeated(body, ctx.lang);
             fuse_list::fuse_with(
                 body,
                 &mut fresh,
@@ -375,7 +378,7 @@ fn run_round(
     st: &mut RoundState<'_>,
 ) {
     eta::module(module, elsewhere);
-    constants(module, ctx.lang, st.preserve_types);
+    constants::constants(module, ctx.lang, st.preserve_types);
     let lookup = devirt::Lookup::with_instances(module, ctx.generics, ctx.lang, instances);
     let own: HashMap<String, usize> = module
         .items
@@ -505,52 +508,6 @@ fn bodies(item: &mut Item) -> Vec<&mut Expr> {
         ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => vec![body],
         ItemKind::Instance { methods, .. } => methods.iter_mut().map(|(_, m)| m).collect(),
         ItemKind::Foreign(_) | ItemKind::Constructor(_) | ItemKind::Service { .. } => Vec::new(),
-    }
-}
-
-/// Replaces the uses of a top-level value of the module bound to a literal
-/// with the literal, as `ReScript` does; `unused_items` drops it if private.
-fn constants(module: &mut Module, lang: &crate::Known<'_>, preserve_types: bool) {
-    let literals: Vec<(String, Expr)> = module
-        .items
-        .iter()
-        .filter_map(|item| match &item.kind {
-            ItemKind::Value {
-                name, dicts, body, ..
-            } if dicts.is_empty() && atom(body) && fold::constant(body, lang).is_some() => {
-                Some((name.clone(), body.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    if literals.is_empty() {
-        return;
-    }
-    for item in &mut module.items {
-        for body in bodies(item) {
-            replace_globals(body, &module.name, &literals, preserve_types);
-        }
-    }
-}
-
-fn replace_globals(e: &mut Expr, module: &str, literals: &[(String, Expr)], preserve_types: bool) {
-    let mut stack = vec![e];
-    let mut children = Vec::new();
-    while let Some(cur) = stack.pop() {
-        if let ExprKind::Global {
-            module: m, name, ..
-        } = &cur.kind
-            && m == module
-            && let Some((_, value)) = literals.iter().find(|(n, _)| n == name)
-        {
-            let ty = preserve_types
-                .then(|| cur.ty.clone().or_else(|| value.ty.clone()))
-                .flatten();
-            *cur = Expr::with_ty(value.kind.clone(), cur.span, ty);
-            continue;
-        }
-        cur.each_child_mut(&mut |c| children.push(c));
-        stack.extend(children.drain(..).rev());
     }
 }
 

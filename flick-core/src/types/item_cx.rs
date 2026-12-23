@@ -8,6 +8,8 @@
 struct ItemCx {
     mutation: mutation::Frames,
     locals: Vec<Local>,
+    /// Outer constructor of an immutable local, keyed by its binding site.
+    variants: HashMap<u32, patterns::Pat>,
     /// Active expression-hole parameters: `(hole_range, index_in_locals)`.
     hole_locals: Vec<(Range, usize)>,
     /// Enclosing `AppExpr` ranges of active expression-hole lambdas.

@@ -13,6 +13,7 @@ type EqHash w a = Witness (a -> a -> Bool)^{} (a -> Int)^{}
 // A tag that only types name: it has no values, so nothing can reach storage
 // through it.
 @capability DeepImmutable
+@lang eq_hash_canonical
 /// The witness of the canonical `Eq` and `Hash` instances.
 type Canonical
 

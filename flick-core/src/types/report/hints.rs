@@ -1,11 +1,56 @@
 //! Advice for a failed type comparison. None of these suggestions applies an edit.
 
+use std::fmt::Write;
+
 use super::{Checker, Elem, Lang, Type, uncaptured};
 
 impl Checker<'_> {
+    /// Prefer suggestions that address the whole expression before explaining
+    /// the pair of subtypes that failed to unify.
+    pub(super) fn expression_hint(&self, actual: &Type, expected: &Type) -> Option<String> {
+        self.missing_arguments(actual, expected)
+            .or_else(|| self.wrapped_value_hint(actual, expected))
+    }
+
+    /// Compare the whole expression, not a pair of components found by
+    /// unification: matching a list cannot unwrap an option in its elements.
+    fn wrapped_value_hint(&self, actual: &Type, expected: &Type) -> Option<String> {
+        let actual = self.whnf(actual);
+        let (head, args) = actual.spine();
+        let (payload, success, failure) = match args[..] {
+            [item] if head.is_lang(Lang::Option) => (item, "Some", "None"),
+            [_, item] if head.is_lang(Lang::Result) => (item, "Ok", "Err"),
+            _ => return None,
+        };
+        let payload = self.zonk(&self.whnf(payload));
+        if payload.contains(&mut |t| matches!(t, Type::Error | Type::Meta(_)))
+            || payload != self.zonk(&self.whnf(expected))
+        {
+            return None;
+        }
+        let mut hint = format!(
+            "match on `{success} value` to get `{}` and handle `{failure}` separately",
+            self.show(&payload)
+        );
+        if let Some(returns) = &self.cx.stage.returns {
+            let returns = self.whnf(returns);
+            let (result, params) = returns.spine();
+            if result == head
+                && match (args.as_slice(), params.as_slice()) {
+                    ([_], [_]) => true,
+                    ([err, _], [target, _]) => self.zonk(err) == self.zonk(target),
+                    _ => false,
+                }
+            {
+                let _ = write!(hint, ", or use `?` to return `{failure}` early");
+            }
+        }
+        Some(hint)
+    }
+
     /// Only suggest additional arguments when the whole expression is a
     /// function and its result is known to match the required value.
-    pub(super) fn missing_arguments(&self, actual: &Type, expected: &Type) -> Option<String> {
+    fn missing_arguments(&self, actual: &Type, expected: &Type) -> Option<String> {
         // A returned closure can carry a capture qualifier between arrows.
         // Match the source types printed by mismatch_types.
         let actual = uncaptured(&self.zonk(actual));
@@ -95,6 +140,41 @@ impl Checker<'_> {
 mod tests {
     use crate::diagnostics::codes;
     use crate::types::lint_tests::{HEAD, check};
+
+    #[test]
+    fn wrapped_value_hints_require_the_success_type_at_the_mismatch_site() {
+        for (input, output, expr, hint) in [
+            ("Option Int", "Int", "twice n", Some("Some")),
+            ("Result String Int", "Int", "twice n", Some("Ok")),
+            ("Option Int", "Option Int", "Some (twice n)", Some("`?`")),
+            (
+                "Result String Int",
+                "Result String Int",
+                "Ok (twice n)",
+                Some("`?`"),
+            ),
+            ("Result Int String", "Int", "twice n", None),
+            ("List (Option Int)", "List Int", "n", None),
+        ] {
+            let diagnostics = check(&format!(
+                "{HEAD}twice : Int -> Int\nlet twice x = x + x\n\nf : {input} -> {output}\nlet f n = {expr}\n"
+            ));
+            let error = diagnostics
+                .iter()
+                .find(|d| d.code == codes::T003)
+                .expect("mismatch");
+            let advice = error.fixes.iter().find(|f| f.message.contains("match on"));
+            match hint {
+                Some(needle) => {
+                    let fix = advice.unwrap_or_else(|| panic!("{error:?}"));
+                    assert!(fix.message.contains(needle), "{fix:?}");
+                    assert!(fix.edits.is_empty());
+                    assert_eq!(fix.message.contains("`?`"), needle == "`?`");
+                }
+                None => assert!(advice.is_none(), "{error:?}"),
+            }
+        }
+    }
 
     #[test]
     fn a_missing_argument_hint_requires_a_matching_result() {

@@ -4,6 +4,7 @@ use super::Checker;
 use super::bounds::lang_shown;
 use super::formula::{Atom, Literal, Value};
 use super::logic::Formula;
+use crate::types::lang::Lang;
 
 impl Checker<'_> {
     pub(super) fn proof_shown(&self, formula: &Formula<Atom>) -> String {
@@ -41,6 +42,12 @@ impl Checker<'_> {
                 self.proof_value_shown(left),
                 op.text(),
                 self.proof_value_shown(right)
+            ),
+            Formula::Atom(Atom::Member { key, map }) => format!(
+                "{} {} {}",
+                lang_shown(Lang::HashMapHas),
+                self.proof_argument_shown(key),
+                self.proof_argument_shown(map)
             ),
             Formula::Not(x) => format!("not ({})", self.proof_shown(x)),
             Formula::And(x, y) => format!("{} && {}", self.proof_shown(x), self.proof_shown(y)),

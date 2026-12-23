@@ -1,0 +1,30 @@
+// Coverage follows the constructor, while its fields remain unknown.
+module App.Main exposing (main)
+
+import Console
+import Host
+
+type State = Done Bool | Waiting
+
+report : State -> String
+let report state =
+  match state with
+  | Done _ as alias ->
+    let Done value = alias
+    match state with
+    | Done true when value -> "yes"
+    | Done _ -> "no"
+  | Waiting -> "waiting"
+
+choose : Bool -> String
+let choose flag =
+  let state = if flag then Done true else Done false
+  let copy = state
+  let Done value = copy
+  report (Done value)
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Console.log (choose true)
+  Console.log (choose false)
+  Console.log (report Waiting)

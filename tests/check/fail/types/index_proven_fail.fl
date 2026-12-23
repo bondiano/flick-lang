@@ -140,9 +140,9 @@ let too_long b i xs =
 //~ FLICK-T142 @59:54-59:77 nothing here establishes `-1 >= 0`
 //~ FLICK-T142 @62:47-62:67 nothing here establishes `List.length xs > 2`
 //~ FLICK-T142 @66:47-66:74 nothing here establishes `i < List.length (make ())`; bind the collection with `let` and compare that name
-//~ FLICK-T142 @69:37-69:52 `List.get_proven` reads only where it is applied to an index and a collection
-//~ FLICK-T142 @72:13-72:28 `List.get_proven` reads only where it is applied to an index and a collection
-//~ FLICK-T142 @75:61-75:76 `List.get_proven` reads only where it is applied to an index and a collection
+//~ FLICK-T142 @69:37-69:52 `List.get_proven` reads only where it is applied to both arguments: it is no function to name alone, pass, pipe into or apply in part
+//~ FLICK-T142 @72:13-72:28 `List.get_proven` reads only where it is applied to both arguments: it is no function to name alone, pass, pipe into or apply in part
+//~ FLICK-T142 @75:61-75:76 `List.get_proven` reads only where it is applied to both arguments: it is no function to name alone, pass, pipe into or apply in part
 //~ FLICK-T142 @78:47-78:67 nothing here establishes `List.length xs > 0`
 //~ FLICK-T038 @82:5-82:13 `too_long` has a complexity of 43, more than 10
 //~ FLICK-T142 @125:5-125:25 nothing here establishes `i >= 0` and `i < List.length xs`

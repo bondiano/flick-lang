@@ -11,36 +11,52 @@ pub(super) fn argument_rows(
     arms: &[&Node],
     header: Edit,
 ) -> Option<Vec<Edit>> {
-    let file = module.file;
+    let rows = pattern_rows(fun.node, module, text, &fun.params, binders, arms)?;
+    let mut changes = vec![header];
+    for (arm, columns) in arms.iter().zip(rows) {
+        let (start, end) = arm.nodes().next()?.range();
+        if text[start as usize..end as usize] != columns {
+            changes.push(edit(module.file, start, end, columns));
+        }
+    }
+    Some(changes)
+}
+
+/// Substitute the inner patterns into either function parameters or an outer arm.
+pub(in super::super) fn pattern_rows(
+    owner: &Node,
+    module: &Analyzed,
+    text: &str,
+    params: &[&Node],
+    binders: &[Range],
+    arms: &[&Node],
+) -> Option<Vec<String>> {
     // Look up uses by binder, so shadowed names, interpolation and nested closures
     // all follow the same resolution as the original program.
     let mut parameter_names = Vec::new();
-    for param in &fun.params {
+    for param in params {
         patterns::binders(param, &mut parameter_names);
     }
     let parameters: HashSet<_> = parameter_names.iter().map(|t| (t.start, t.end)).collect();
     if !binders.iter().all(|b| parameters.contains(b)) {
         return None;
     }
+    let (from, to) = (arms.first()?.range().0, arms.last()?.range().1);
     let references: Vec<_> = module
         .typing
         .binders
         .iter()
-        .filter(|(site, binder)| {
-            site.0 >= fun.body.range().0
-                && site.1 <= fun.body.range().1
-                && parameters.contains(binder)
-        })
+        .filter(|(site, binder)| site.0 >= from && site.1 <= to && parameters.contains(binder))
         .collect();
 
-    let mut changes = vec![header];
+    let mut rows = Vec::with_capacity(arms.len());
     for arm in arms {
         let pattern = arm
             .nodes()
             .next()
             .filter(|n| patterns::is_pattern(n.kind))?;
         let pieces = row_pieces(pattern, binders.len())?;
-        let (start, end) = pattern.range();
+        let end = pattern.range().1;
         let mut used: HashSet<_> = references
             .iter()
             .filter(|(site, _)| site.0 >= end && site.1 <= arm.range().1)
@@ -56,7 +72,7 @@ pub(super) fn argument_rows(
             if parameter_names
                 .iter()
                 .any(|p| p.text(text) == token.text(text))
-                && let Some(binding) = read_binding(fun.node, token, text)
+                && let Some(binding) = read_binding(owner, token, text)
             {
                 used.insert(binding);
             }
@@ -69,14 +85,12 @@ pub(super) fn argument_rows(
             pieces: &pieces,
             used: &used,
             arm_names: &arm_names,
+            keep_alias: owner.kind == K::MatchArm,
         };
-        let columns: Option<Vec<_>> = fun.params.iter().map(|param| row.column(param)).collect();
-        let columns = columns?.join(", ");
-        if text[start as usize..end as usize] != columns {
-            changes.push(edit(file, start, end, columns));
-        }
+        let columns: Option<Vec<_>> = params.iter().map(|param| row.column(param)).collect();
+        rows.push(columns?.join(", "));
     }
-    Some(changes)
+    Some(rows)
 }
 
 /// A tuple of arguments is flattened only when the arm can be separated into
@@ -111,6 +125,7 @@ struct Row<'a> {
     pieces: &'a [Option<&'a Node>],
     used: &'a HashSet<Range>,
     arm_names: &'a [Token],
+    keep_alias: bool,
 }
 
 impl Row<'_> {
@@ -134,18 +149,19 @@ impl Row<'_> {
             let original = name.text(self.text);
             let matched = self.binders.iter().position(|b| *b == range);
             let pattern = matched.and_then(|index| self.pieces[index]);
+            let alias = matched.is_some() && self.used.contains(&range);
             let piece = if matched.is_some() {
-                let pat = pattern;
-                let wild = pat.is_none_or(|p| p.kind == K::WildcardPat);
-                // Flick has no as-pattern: a constructor match cannot also retain the
-                // entire argument for a guard or a body that still references it.
-                if self.used.contains(&range) {
-                    if !wild {
+                if alias {
+                    if pattern.is_none_or(|p| p.kind == K::WildcardPat) {
+                        return Some(());
+                    }
+                    // Converting an argument to clauses still requires its
+                    // original name to be unused in a non-wildcard branch.
+                    if !self.keep_alias {
                         return None;
                     }
-                    return Some(());
                 }
-                pat.map_or("_", |p| {
+                pattern.map_or("_", |p| {
                     &self.text[p.range().0 as usize..p.range().1 as usize]
                 })
             } else if self.arm_names.iter().any(|t| t.text(self.text) == original)
@@ -163,13 +179,24 @@ impl Row<'_> {
             let group = parent == Some(K::ConPat)
                 && piece != "_"
                 && pattern.is_some_and(|p| {
-                    matches!(p.kind, K::OrPat | K::AsPat)
+                    alias
+                        || matches!(p.kind, K::OrPat | K::AsPat)
                         || (p.kind == K::ConPat && p.nodes().next().is_some())
                 });
             if group {
                 out.push('(');
             }
-            out.push_str(piece);
+            if alias && pattern.is_some_and(|p| p.kind == K::OrPat) {
+                out.push('(');
+                out.push_str(piece);
+                out.push(')');
+            } else {
+                out.push_str(piece);
+            }
+            if alias {
+                out.push_str(" as ");
+                out.push_str(original);
+            }
             if group {
                 out.push(')');
             }

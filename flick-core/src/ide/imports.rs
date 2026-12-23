@@ -63,13 +63,23 @@ impl Ide<'_> {
         else {
             return Vec::new();
         };
-        let Some(token) = tree::name_token_at(node, offset).filter(|t| t.kind == K::Con) else {
+        let Some(token) = tree::name_token_at(node, offset) else {
             return Vec::new();
         };
-        if !self.analysis.diagnostics.iter().any(|d| {
-            d.code == codes::T001 && d.span == Some(Span::new(file, token.start, token.end))
-        }) {
+        let target = Span::new(file, token.start, token.end);
+        if !self
+            .analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.code == codes::T001 && d.span == Some(target))
+        {
             return Vec::new();
+        }
+        if token.kind == K::Ident {
+            return self
+                .add_type_parameters(&path, target)
+                .into_iter()
+                .collect();
         }
         let name = token.text(self.text(file));
         // Even when a qualifier collision prevents a safe import edit,

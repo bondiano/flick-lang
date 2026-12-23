@@ -24,6 +24,10 @@ impl Heap {
             active_module: None,
             module_names: Vec::new(),
             module_indices: BTreeMap::new(),
+            pending_drops: Vec::new(),
+            pending_drop_items: 0,
+            drop_budget: None,
+            live_eager_finalizers: 0,
         }
     }
 

@@ -44,9 +44,13 @@ impl Checker<'_> {
         for first in 0..firsts {
             let saved = (first + 1 < firsts).then(|| self.clone());
             let order = iter::once(first).chain((0..arms.len()).filter(|&i| i != first));
-            checked = order
-                .filter_map(|i| arms.get(i))
-                .try_for_each(|arm| self.arm(arm, &t, &result));
+            checked = order.filter_map(|i| arms.get(i)).try_for_each(|arm| {
+                self.arm_in_scope(arm, &result, |this| {
+                    let bound = this.pattern(&arm.pat, &t)?;
+                    this.refine_arm(e, &t, &arm.pat, &bound);
+                    Ok(bound)
+                })
+            });
             match saved {
                 Some(saved) if checked.is_err() => *self = saved,
                 _ => break,
@@ -64,7 +68,8 @@ impl Checker<'_> {
         // guard that failed covers the value it holds, not its type
         let covers_value =
             self.config && e.is_value() && unguarded.iter().any(|p| matches(p, e, &mut Vec::new()));
-        if !covers_value && !self.exhaustive(&t, &unguarded)? {
+        let known = self.known_variant(e, &t);
+        if !covers_value && !self.exhaustive_in(&t, &unguarded, known)? {
             return error(
                 "Match",
                 format!(
@@ -97,6 +102,7 @@ impl Checker<'_> {
         bind: impl FnOnce(&mut Self) -> Check<Vec<(Name, Type)>>,
     ) -> Check<()> {
         // what the arm learns of the rigid variables holds in it only
+        let variants = self.variants.len();
         let learned = self.equalities.len();
         let rows = self.row_equalities.len();
         let caps = self.cap_equalities.len();
@@ -121,6 +127,7 @@ impl Checker<'_> {
             checked = self.stage_within(&inner, &bound);
             inner = bound;
         }
+        self.variants.truncate(variants);
         self.equalities.truncate(learned);
         self.row_equalities.truncate(rows);
         self.cap_equalities.truncate(caps);

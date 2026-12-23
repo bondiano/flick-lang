@@ -96,3 +96,42 @@ fn ambiguous_spelling_fixes_are_separate_and_neither_is_preferred() {
     );
     lsp.close();
 }
+
+#[test]
+fn add_missing_type_parameters_to_the_open_declaration() {
+    let source = "module App.Main exposing (..)\r\n\r\ntype Box /* 🦀 */ = Box a b a\r\n";
+    let dir = project(
+        "lsp_type_parameters",
+        &[("flick.toml", LIB), ("src/App/Main.fl", source)],
+    );
+    let file = uri(&dir.join("src/App/Main.fl"));
+    let mut lsp = Lsp::start(&dir);
+    open_source(&mut lsp, &file, source);
+    let actions = unknown_actions(&mut lsp, &file);
+    let fix = actions
+        .iter()
+        .find(|action| {
+            action["title"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("add missing type parameters"))
+        })
+        .unwrap_or_else(|| panic!("{actions:?}"));
+    assert_eq!(fix["kind"], "quickfix");
+    assert_ne!(fix["isPreferred"], true);
+    let fixed = apply_action(source, &file, fix);
+    assert_eq!(fixed, source.replace("type Box", "type Box a b"));
+    lsp.notify(
+        "textDocument/didChange",
+        &json!({
+            "textDocument": { "uri": file, "version": 2 },
+            "contentChanges": [{ "text": fixed }]
+        }),
+    );
+    let after = lsp.diagnostics(&file);
+    assert!(after.is_empty(), "{after:?}");
+    lsp.notify(
+        "textDocument/didClose",
+        &json!({ "textDocument": { "uri": file } }),
+    );
+    lsp.close();
+}

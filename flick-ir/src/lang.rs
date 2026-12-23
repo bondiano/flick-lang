@@ -226,6 +226,8 @@ lang_items! {
     ListRange = "list_range" in "std",
     ListFilterMap = "list_filter_map" in "std",
     ListTake = "list_take" in "std",
+    ListReverse = "list_reverse" in "std",
+    ListSort = "list_sort" in "std",
     ListFoldLeft = "list_fold_left" in "std",
     ListLength = "list_length" in "std",
     ListSum = "list_sum" in "std",
@@ -235,6 +237,9 @@ lang_items! {
     ListGet = "list_get" in "std",
     // reads the checker proves are within the collection, and their lengths
     ListGetProven = "list_get_proven" in "std",
+    HashMapGetProven = "hash_map_get_proven" in "std",
+    HashMapHas = "hash_map_has" in "std",
+    EqHashCanonical = "eq_hash_canonical" in "std",
     BytesGetProven = "bytes_get_proven" in "std",
     BytesLength = "bytes_length" in "std",
     ChunkGetProven = "chunk_get_proven" in "std",

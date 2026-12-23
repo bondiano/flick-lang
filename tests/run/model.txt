@@ -124,6 +124,7 @@ codegen/loops_for_source
 codegen/loops_guards
 codegen/for_comprehension
 codegen/ranges
+codegen/known_variant
 codegen/match_graph
 codegen/labeled_loops_finalizers
 codegen/category_classes

@@ -113,6 +113,7 @@ codegen/storage_modes_and_writes
 codegen/owned_loans
 codegen/owned_field_loans
 codegen/owned_nested_loans
+codegen/known_variant
 codegen/match_graph
 codegen/numbers
 codegen/numeric_classes
@@ -258,6 +259,8 @@ stdlib/http/inject
 stdlib/markdown
 stdlib/mutable_array
 stdlib/index_proven
+stdlib/map_proven
+stdlib/sort_once
 stdlib/index_proven_chunks
 stdlib/storage_choice
 stdlib/http/spa
