@@ -63,6 +63,10 @@ pub trait Atomic: Clone + PartialEq {
     fn comparison(&self) -> Option<(&Self::Subject, Op, Bound)>;
     /// The result the atom gives by itself: one of constants alone.
     fn constant(&self) -> Option<bool>;
+    /// `left < right` of two integers, when the atom is that.
+    fn order(&self) -> Option<(&Self::Subject, &Self::Subject)> {
+        None
+    }
 }
 
 /// What facts establish: the result each atom gave when it ran, and the
@@ -182,11 +186,16 @@ impl<A: Atomic> Knowledge<A> {
         if let Some(known) = known.or_else(|| atom.constant()) {
             return Some(known);
         }
+        let interval = |subject: &A::Subject| {
+            (self.intervals.iter())
+                .find(|(s, _)| s == subject)
+                .map(|(_, i)| *i)
+        };
+        if let Some((left, right)) = atom.order() {
+            return interval(left)?.before(&interval(right)?);
+        }
         let (subject, op, bound) = atom.comparison()?;
-        let interval = (self.intervals.iter())
-            .find(|(s, _)| s == subject)
-            .map(|(_, i)| *i);
-        interval
+        interval(subject)
             .unwrap_or_else(|| Interval::of(bound))
             .decide(op, bound)
     }

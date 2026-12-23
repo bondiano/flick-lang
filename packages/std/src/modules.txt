@@ -13,6 +13,7 @@ Int
 NonEmpty.Support
 NonEmpty
 Result
+Proven
 List.Core
 Option
 List.Slice

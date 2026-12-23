@@ -22,6 +22,7 @@ mod proof_hover;
 mod proof_lints;
 mod proof_search;
 mod proofs;
+mod proven_index;
 mod provider_lists;
 mod quick_fix;
 mod recheck_fixes;
