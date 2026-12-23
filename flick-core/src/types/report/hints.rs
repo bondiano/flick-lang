@@ -5,9 +5,16 @@ use std::fmt::Write;
 use super::{Checker, Elem, Lang, Type, uncaptured};
 
 impl Checker<'_> {
+    /// Prefer suggestions that address the whole expression before explaining
+    /// the pair of subtypes that failed to unify.
+    pub(super) fn expression_hint(&self, actual: &Type, expected: &Type) -> Option<String> {
+        self.missing_arguments(actual, expected)
+            .or_else(|| self.wrapped_value_hint(actual, expected))
+    }
+
     /// Compare the whole expression, not a pair of components found by
     /// unification: matching a list cannot unwrap an option in its elements.
-    pub(super) fn wrapped_value_hint(&self, actual: &Type, expected: &Type) -> Option<String> {
+    fn wrapped_value_hint(&self, actual: &Type, expected: &Type) -> Option<String> {
         let actual = self.whnf(actual);
         let (head, args) = actual.spine();
         let (payload, success, failure) = match args[..] {
@@ -43,7 +50,7 @@ impl Checker<'_> {
 
     /// Only suggest additional arguments when the whole expression is a
     /// function and its result is known to match the required value.
-    pub(super) fn missing_arguments(&self, actual: &Type, expected: &Type) -> Option<String> {
+    fn missing_arguments(&self, actual: &Type, expected: &Type) -> Option<String> {
         // A returned closure can carry a capture qualifier between arrows.
         // Match the source types printed by mismatch_types.
         let actual = uncaptured(&self.zonk(actual));
