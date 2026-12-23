@@ -133,3 +133,60 @@ fn match_on_nonempty_from_list_evaluates_the_call_once() {
     );
     lsp.close();
 }
+
+#[test]
+fn collapse_nested_match_in_an_unsaved_buffer() {
+    let source = "module App.Main exposing (..)\n\nview : Option (Option Int) -> String\nlet view state =\n  match state with\n  | None -> \"𝄞\"\n  | Some item -> \"present\"\n";
+    let dir = project(
+        "lsp_collapse_match",
+        &[("flick.toml", LIB), ("src/App/Main.fl", source)],
+    );
+    let file = uri(&dir.join("src/App/Main.fl"));
+    let mut lsp = Lsp::start(&dir);
+    open_source(&mut lsp, &file, source);
+    let _ = lsp.diagnostics(&file);
+    let nested = source.replace(
+        " \"present\"",
+        "\n    match item with\n    | None -> \"empty\"\n    | Some _ -> \"present\"",
+    );
+    lsp.notify(
+        "textDocument/didChange",
+        &json!({
+            "textDocument": { "uri": file, "version": 2 },
+            "contentChanges": [{ "text": nested }]
+        }),
+    );
+    assert!(lsp.diagnostics(&file).is_empty());
+    let cursor = position(&nested, nested.find("match item").expect("inner match"));
+    let reply = lsp.request(
+        "textDocument/codeAction",
+        &json!({
+            "textDocument": { "uri": file }, "range": { "start": cursor, "end": cursor },
+            "context": { "diagnostics": [] }
+        }),
+    );
+    let action = reply["result"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .find(|a| a["title"] == "Collapse nested match")
+        .unwrap_or_else(|| panic!("{reply}"));
+    assert_eq!(action["kind"], "refactor.rewrite");
+    let fixed = apply_action(&nested, &file, action);
+    assert_eq!(
+        fixed,
+        source.replace(
+            "Some item ->",
+            "Some None -> \"empty\"\n  | Some (Some _) ->"
+        )
+    );
+    lsp.notify(
+        "textDocument/didChange",
+        &json!({
+            "textDocument": { "uri": file, "version": 3 },
+            "contentChanges": [{ "text": fixed }]
+        }),
+    );
+    assert!(lsp.diagnostics(&file).is_empty());
+    lsp.close();
+}

@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: "d4fab5089ac18067"
+source_hash: "3e0358ff616e0638"
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -495,6 +495,7 @@ let apply_turn turn = turn.score + turn.points + turn_bonus ()
 
 - **Основные типы:** `EmbeddedVm`, `ExportedFunction`, `EmbedValue`, `HostCallContext`, `HostTaskId`, `HostCallOutcome` (`Ready`, `TypedError`, `Suspend`, `Fault`), `CallHandle`, `CallOutcome` (`Returned`, `TypedError`, `LimitExceeded`, `CapabilityDenied`, `Fault`), `EmbedStepOutcome` (`Yielded`, `Idle`, `Completed`) и `EmbedError`.
 - **Синхронное и неблокирующее исполнение:** создание через `EmbeddedVm::new(SandboxConfig)` или `with_host_mode`, регистрация колбэков через `register_host_fn(from, name, signature, callback)`, загрузка образов через `load_image` / `load_image_bytes` / `load_image_file`, поиск экспортов через `lookup_export(module, name)`, синхронный вызов через `call` либо кооперативное исполнение без блокировки потоков хоста через `start_call`, `step(fuel)`, `run_until_idle`, `pending_host_tasks`, `wake_host_task`, `fail_host_task`, `abandon_call` и `shutdown`.
+- **Ограниченная работа освобождения на кадр:** `set_drop_budget(Some(n))` (`None` сохраняет немедленное освобождение) ограничивает число узлов, освобождаемых за один `drop`, складывая оставшееся освобождение простой памяти в LIFO-очередь без пауз кадра. Между кадрами хост разбирает очередь через `drain_drops(budget)` и проверяет остаток через `pending_drop_count()`. Живые продолжения и внешние дескрипторы всегда освобождаются немедленно, сохраняя порядок финализаторов LIFO (C0–C6); перед срабатыванием лимита памяти кучи очередь разбирается по требованию, а `shutdown()` полностью очищает её перед проверкой на отсутствие утечек.
 
 ```rust
 use flick_vm::embed::{CallOutcome, EmbedStepOutcome, EmbedValue, EmbeddedVm, HostCallOutcome};
@@ -536,6 +537,7 @@ vm.shutdown()?;
 - **Коды состояния (`flick_status_t`, 14 кодов):** `FLICK_OK` (`0`), `FLICK_ERR_INVALID_ARG` (`1`), `FLICK_ERR_IMAGE` (`2`), `FLICK_ERR_MISSING_EXPORT` (`3`), `FLICK_ERR_SIGNATURE_MISMATCH` (`4`), `FLICK_ERR_TYPE_MISMATCH` (`5`), `FLICK_ERR_CAPABILITY_DENIED` (`6`), `FLICK_ERR_LIMIT_FUEL` (`7`), `FLICK_ERR_LIMIT_HEAP` (`8`), `FLICK_ERR_LIMIT_WALL_TIME` (`9`), `FLICK_ERR_LIMIT_STACK` (`10`), `FLICK_ERR_TYPED_ERROR` (`11`), `FLICK_ERR_IDLE` (`12`) и `FLICK_ERR_INTERNAL` (`13`).
 - **Битовые маски возможностей:** `FLICK_CAP_PURE` (`0`), `FLICK_CAP_FS`, `FLICK_CAP_NET`, `FLICK_CAP_PROCESS`, `FLICK_CAP_ENV`, `FLICK_CAP_CLOCK`, `FLICK_CAP_RANDOM`, `FLICK_CAP_FFI`, `FLICK_CAP_PLUGINS` и `FLICK_CAP_ALL` (`0xFF`).
 - **Неблокирующее пошаговое исполнение и колбэки:** `flick_vm_start_call`, `flick_vm_step`, `flick_vm_run_until_idle`, `flick_vm_wake_task`, `flick_vm_fail_task` и `flick_vm_abandon_call` заполняют `flick_step_result_t` (`FLICK_STEP_YIELDED`, `FLICK_STEP_IDLE`, `FLICK_STEP_COMPLETED`). Колбэк `flick_host_fn_t` возвращает `FLICK_HOST_READY`, `FLICK_HOST_SUSPEND`, `FLICK_HOST_TYPED_ERROR` или `FLICK_HOST_FAULT`.
+- **Ограниченное освобождение памяти:** `flick_vm_set_drop_budget(vm, budget)` (`0` возвращает немедленное освобождение), `flick_vm_pending_drops(vm)` и `flick_vm_drain_drops(vm, budget, &out_drained)` позволяют C-хостам распределять крупные каскады освобождения между кадрами.
 - **Безопасность FFI и контроль утечек:** каждая точка входа `extern "C"` оборачивает выполнение в `catch_unwind`, чтобы раскрутка Rust никогда не пересекала границу C ABI (`FLICK_ERR_INTERNAL` или `NULL`). Функции `flick_vm_global_live_handles()` и `flick_vm_live_handles(vm)` отслеживают каждый живой дескриптор для проверки отсутствия утечек.
 
 ```c

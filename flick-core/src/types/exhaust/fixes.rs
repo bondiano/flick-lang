@@ -32,12 +32,14 @@ impl Checker<'_> {
         arms: &[(Pat, bool, Span)],
         ty: &Type,
         arity: usize,
+        domain: &Pat,
     ) -> (Vec<String>, bool) {
         if rows.iter().any(|r| matches!(r[0], Pat::Or(_))) {
             rows = rows.iter().flat_map(|r| expand(r)).collect();
         }
         let mut missing = Vec::new();
-        if let Some(index) = VariantRows::new(&rows)
+        if *domain == Pat::Wild
+            && let Some(index) = VariantRows::new(&rows)
             && let Some(head) = arms.iter().find_map(|(pat, ..)| variant_head(pat))
             && let Some(variants) = self.constructors(head, ty)
         {
@@ -54,7 +56,7 @@ impl Checker<'_> {
                 rows.push(vec![pattern]);
             }
         }
-        let (more, complete) = self.missing_at(rows, slice::from_ref(ty), arity);
+        let (more, complete) = self.missing_at(rows, slice::from_ref(ty), arity, domain);
         missing.extend(more);
         (missing, complete)
     }

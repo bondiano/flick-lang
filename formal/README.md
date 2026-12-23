@@ -1141,7 +1141,11 @@ Each item narrows `core.md` or `regions.md` unless it says otherwise.
    values: the typed version would put `Typ` in a negative position of its own
    definition. The fields of a constructor have the types of its declaration, so a field
    of a parameter type is opaque: exhaustiveness through type arguments is not modeled.
-   The exhaustiveness algorithm (`exhaust.rs`) is not modeled.
+   When a typed value has a known outer constructor, `ExhVariant.covers`
+   derives `Covers` from coverage of every shape with that head.
+   `ExhVariant.inArm` derives the head from a successful match on a
+   constructor spine (`KnownVariant.lean`). The source analysis that tracks
+   heads and the exhaustiveness algorithm (`exhaust.rs`) are not modeled.
 6. **`raise` is `Fail.fail`, and `try_` the handler of the row of errors.** `Fail e` has a
    parameter, and effects here have none, so it is not an element of a row: the second row of
    an arrow stands for it, as in the checker, whose `Fail e` in a row is that row by another

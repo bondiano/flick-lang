@@ -1,15 +1,60 @@
-//! Declare an unknown type in the current module when it cannot be imported.
+//! Declare a missing type or add missing parameters to a type declaration.
 
 use std::fmt::Write;
 
-use super::super::Ide;
+use super::super::{Ide, tree};
 use super::{Action, edit, to_u32};
 use crate::diagnostics::{Severity, codes};
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::types::is_type;
 
 impl Ide<'_> {
+    pub(in crate::ide) fn add_type_parameters(
+        &self,
+        path: &[&Node],
+        target: Span,
+    ) -> Option<Action> {
+        let decl = path.iter().find(|n| n.kind == K::TypeDecl)?;
+        // A constructor with an explicit result binds its own variables.
+        // Adding a parameter would also change each such result's arity.
+        if path.iter().any(|n| n.kind == K::InlineModuleDecl)
+            || decl
+                .nodes()
+                .any(|n| n.kind == K::Variant && n.nodes().any(|c| c.kind == K::VariantResult))
+        {
+            return None;
+        }
+        let text = self.text(target.file);
+        let mut at = decl.child_tokens().find(|t| t.kind == K::Con)?.end;
+        let mut bound = Vec::new();
+        let mut missing = Vec::new();
+        for child in decl.nodes() {
+            if child.kind == K::TypeParam {
+                bound.push(tree::name_of(child, K::Ident, text)?);
+                at = child.range().1;
+            } else if child.kind == K::Variant || is_type(child.kind) {
+                free_parameters(child, text, &mut bound, &mut missing);
+            }
+        }
+        let selected = &text[target.range()];
+        if !missing.contains(&selected) {
+            return None;
+        }
+        let params = missing.join(" ");
+        let edits = vec![edit(target.file, at, at, format!(" {params}"))];
+        if !self.checked_fix(target.file, &edits, target) {
+            return None;
+        }
+        let suffix = if missing.len() == 1 { "" } else { "s" };
+        Some(Action {
+            title: format!("add missing type parameter{suffix} `{params}`"),
+            kind: "quickfix",
+            edits,
+        })
+    }
+
     pub(in crate::ide) fn define_type(
         &self,
         file: FileId,
@@ -84,4 +129,39 @@ fn arity(path: &[&Node]) -> usize {
         count += nodes.count();
     }
     count
+}
+
+/// Collect in source order. The checker can stop at an unknown head `f` in
+/// `f a`, so its diagnostics alone need not include the argument `a`.
+fn free_parameters<'a>(
+    node: &Node,
+    text: &'a str,
+    bound: &mut Vec<&'a str>,
+    missing: &mut Vec<&'a str>,
+) {
+    if node.kind == K::NameType
+        && !node.has_token(K::Dot)
+        && let Some(name) = tree::name_of(node, K::Ident, text)
+        && !bound.contains(&name)
+        && !missing.contains(&name)
+    {
+        missing.push(name);
+    }
+    let mark = bound.len();
+    if node.kind == K::ForallType {
+        bound.extend(
+            node.child_tokens()
+                .filter(|t| t.kind == K::Ident)
+                .map(|t| t.text(text)),
+        );
+        bound.extend(
+            node.nodes()
+                .filter(|n| n.kind == K::TypeParam)
+                .filter_map(|n| tree::name_of(n, K::Ident, text)),
+        );
+    }
+    for child in node.nodes().filter(|n| n.kind != K::TypeParam) {
+        free_parameters(child, text, bound, missing);
+    }
+    bound.truncate(mark);
 }

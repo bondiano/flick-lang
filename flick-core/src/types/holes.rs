@@ -2,6 +2,7 @@
 //! parameter keyed at the hole's span.
 
 use super::Checker;
+use super::stub::StubHint;
 use super::ty::Type;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -28,7 +29,7 @@ impl Checker<'_> {
         };
         let arguments = super::children::arguments(written);
         let Some(hole) = app_hole(node) else {
-            return self.apply(head, &arguments);
+            return self.apply(head, &arguments, &StubHint::direct(expected));
         };
         let hole_span = self.span(hole);
         let hole_range = hole.range();
@@ -42,7 +43,7 @@ impl Checker<'_> {
             c.push_local("$hole", hole_range.0, param);
             c.cx.hole_locals.push((hole_range, index));
             c.cx.hole_apps.push(node_range);
-            let value = c.apply(head, &arguments);
+            let value = c.apply(head, &arguments, &StubHint::direct(rest.as_ref()));
             c.cx.hole_apps.pop();
             c.cx.hole_locals.pop();
             match rest {

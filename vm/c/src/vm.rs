@@ -115,6 +115,68 @@ pub unsafe extern "C" fn flick_vm_heap_live_bytes(vm: *const FlickVm) -> usize {
     })
 }
 
+/// Configures the per-drop work budget for `vm` (`0` restores unbounded eager drops).
+///
+/// # Safety
+/// If non-null, `vm` must point to a live [`FlickVm`] with exclusive access.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn flick_vm_set_drop_budget(vm: *mut FlickVm, budget: usize) -> FlickStatus {
+    ffi_status(|| {
+        // SAFETY: Null-checked; caller grants exclusive mutable access to `vm`.
+        let Some(vm) = (unsafe { vm.as_mut() }) else {
+            return FlickStatus::ErrInvalidArg;
+        };
+        vm.clear_error();
+        vm.inner.set_drop_budget((budget > 0).then_some(budget));
+        FlickStatus::Ok
+    })
+}
+
+/// Returns the number of queued deferred drop items waiting to be drained on `vm`.
+///
+/// # Safety
+/// If non-null, `vm` must point to a live [`FlickVm`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn flick_vm_pending_drops(vm: *const FlickVm) -> usize {
+    ffi_or(0, || {
+        // SAFETY: Null-checked; caller provides a valid readable `FlickVm` pointer.
+        let Some(vm) = (unsafe { vm.as_ref() }) else {
+            return 0;
+        };
+        vm.inner.pending_drop_count()
+    })
+}
+
+/// Drains up to `budget` queued deferred drop items on `vm` (frame-boundary hook).
+/// Writes the number of items drained to `*out_drained` when non-null.
+///
+/// # Safety
+/// Non-null `vm` must have exclusive access; if non-null, `out_drained` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn flick_vm_drain_drops(
+    vm: *mut FlickVm,
+    budget: usize,
+    out_drained: *mut usize,
+) -> FlickStatus {
+    ffi_status(|| {
+        // SAFETY: Null-checked; caller grants exclusive mutable access to `vm`.
+        let Some(vm) = (unsafe { vm.as_mut() }) else {
+            return FlickStatus::ErrInvalidArg;
+        };
+        vm.clear_error();
+        match vm.inner.drain_drops(budget) {
+            Ok(drained) => {
+                if !out_drained.is_null() {
+                    // SAFETY: Null-checked; caller provides a valid writable pointer.
+                    unsafe { *out_drained = drained };
+                }
+                FlickStatus::Ok
+            }
+            Err(err) => vm.record_embed_error(&err),
+        }
+    })
+}
+
 /// Verifies and loads a `.fvm` binary image from memory into `vm`.
 ///
 /// # Safety

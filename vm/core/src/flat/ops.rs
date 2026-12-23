@@ -101,6 +101,17 @@ impl FlatHeap {
     }
 
     pub fn drop_values(&mut self, values: Vec<FlatVal>) -> Result<(), Error> {
+        if self.should_defer_drops() {
+            self.push_pending_batch(values);
+            let budget = self.drop_budget.unwrap_or(0);
+            if budget > 0 {
+                self.drain_drops(budget)?;
+            }
+            return Ok(());
+        }
+        if self.pending_drop_items > 0 {
+            self.drain_all_drops()?;
+        }
         let mut stack = values;
         while let Some(v) = stack.pop() {
             if !v.is_ptr() {
@@ -118,6 +129,17 @@ impl FlatHeap {
     }
 
     fn free_object_tree(&mut self, root_ptr: u32) -> Result<(), Error> {
+        if self.should_defer_drops() {
+            self.release_single_ptr_deferred(root_ptr);
+            let remaining = self.drop_budget.unwrap_or(0).saturating_sub(1);
+            if remaining > 0 {
+                self.drain_drops(remaining)?;
+            }
+            return Ok(());
+        }
+        if self.pending_drop_items > 0 {
+            self.drain_all_drops()?;
+        }
         let mut stack = Vec::new();
         self.release_single_ptr(root_ptr, &mut stack);
         while let Some(v) = stack.pop() {

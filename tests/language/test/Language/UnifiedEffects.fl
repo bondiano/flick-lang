@@ -99,10 +99,8 @@ let tests = [
           let list_out = List.map (fun (f : Int ->{Emit} Int) -> f 2) fns
           let opt_pure : Option (Int -> Int) = Some quiet
           let opt_lifted : Option (Int ->{Emit} Int) = opt_pure
-          let opt_out =
-            match opt_lifted with
-            | Some f -> f 5
-            | None -> 0
+          let Some opt_fn = opt_lifted
+          let opt_out = opt_fn 5
           let box_pure : LiftBox (Int -> Int) = LiftBox quiet
           let LiftBox box_fn : LiftBox (Int ->{Emit} Int) = box_pure
           let sink_eff : LiftSink (Int ->{Emit} Int) =

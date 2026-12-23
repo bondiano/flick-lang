@@ -186,9 +186,8 @@ let curried_first b =
 wrapped_option : Bool ->{Log} Unit
 let wrapped_option b =
   let opt = if b then Some quiet else Some (fun () -> Log.line "x")
-  match opt with
-  | Some k -> k ()
-  | None -> ()
+  let Some k = opt
+  k ()
 
 wrapped_list : Unit ->{Log} Unit
 let wrapped_list () =

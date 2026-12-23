@@ -12,10 +12,11 @@ use flick_vm_heap::HeapWords;
 
 #[cfg(debug_assertions)]
 use crate::heap::ObjectId;
-use crate::heap::{ArenaView, Data, Error, Stats};
+use crate::heap::{ArenaView, Error, Stats};
 use crate::record_shapes::RecordShapeConfig;
 
 use super::cold::ColdObject;
+use super::deferred_drop::PendingFlatDrop;
 #[cfg(debug_assertions)]
 use super::layout::{GEN14_MASK, OBJ_FREE, word0_refcount};
 use super::layout::{
@@ -142,6 +143,10 @@ pub struct FlatHeap {
     pub(crate) record_shape_config: RecordShapeConfig,
     pub(crate) ir_codes: Arc<[CodeId]>,
     pub(crate) execution: usize,
+    pub(crate) pending_drops: Vec<PendingFlatDrop>,
+    pub(crate) pending_drop_items: usize,
+    pub(crate) drop_budget: Option<usize>,
+    pub(crate) live_eager_finalizers: usize,
 }
 
 impl Default for FlatHeap {
@@ -186,6 +191,10 @@ impl FlatHeap {
             record_shape_config: RecordShapeConfig::Named,
             ir_codes: Arc::from([]),
             execution: 0,
+            pending_drops: Vec::new(),
+            pending_drop_items: 0,
+            drop_budget: None,
+            live_eager_finalizers: 0,
         }
     }
 
@@ -210,15 +219,6 @@ impl FlatHeap {
         self.byte_limit
     }
 
-    pub fn set_byte_limit(&mut self, limit: Option<usize>) {
-        self.byte_limit = limit;
-        if let Some(cap) = limit
-            && self.live_bytes > cap
-        {
-            self.byte_limit_exceeded = true;
-        }
-    }
-
     pub const fn clear_byte_limit_exceeded(&mut self) {
         self.byte_limit_exceeded = false;
     }
@@ -236,17 +236,6 @@ impl FlatHeap {
         self.dropped_continuations
             .remove(&execution)
             .unwrap_or_default()
-    }
-
-    pub(crate) fn note_cold_drop(&mut self, obj: &ColdObject) {
-        if let ColdObject::Leaf(leaf) = obj
-            && let Data::Continuation { execution, id } = &**leaf
-        {
-            self.dropped_continuations
-                .entry(*execution)
-                .or_default()
-                .push(*id);
-        }
     }
 
     #[must_use]
@@ -276,20 +265,6 @@ impl FlatHeap {
             return Err(Error::LiveObjects(self.stats.live_objects));
         }
         Ok(self.stats)
-    }
-
-    pub fn add_live_bytes(&mut self, bytes: usize) {
-        self.live_bytes = self.live_bytes.saturating_add(bytes);
-        self.peak_live_bytes = self.peak_live_bytes.max(self.live_bytes);
-        if let Some(cap) = self.byte_limit
-            && self.live_bytes > cap
-        {
-            self.byte_limit_exceeded = true;
-        }
-    }
-
-    pub fn sub_live_bytes(&mut self, bytes: usize) {
-        self.live_bytes = self.live_bytes.saturating_sub(bytes);
     }
 
     #[expect(
@@ -476,6 +451,12 @@ impl FlatHeap {
     }
 
     pub(crate) fn push_cold(&mut self, obj: ColdObject) -> u32 {
+        if Self::is_eager_finalizer_cold(&obj) {
+            self.live_eager_finalizers += 1;
+            if self.pending_drop_items > 0 {
+                let _ = self.drain_all_drops();
+            }
+        }
         self.flat_stats.cold_objects_allocated += 1;
         if let Some(idx) = self.cold_free.pop() {
             self.cold[idx as usize] = Some(obj);

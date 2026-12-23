@@ -7,11 +7,41 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 
+/// Only for the definition fix. A pipe supplies its left operand as the
+/// last argument of its right-hand call, even when that call is a bare name.
+pub(super) struct StubHint<'a> {
+    pub result: Option<&'a Type>,
+    piped: Option<(&'a Node, &'a Type)>,
+}
+
+impl<'a> StubHint<'a> {
+    pub fn direct(result: Option<&'a Type>) -> Self {
+        Self {
+            result,
+            piped: None,
+        }
+    }
+
+    pub fn piped(lhs: &'a Node, arg: &'a Type, result: Option<&'a Type>) -> Self {
+        Self {
+            result,
+            piped: Some((lhs, arg)),
+        }
+    }
+}
+
 impl Checker<'_> {
     /// Gives the "cannot find value" reported for `head` since diagnostic
     /// `since` a fix defining it after the current declaration, with
-    /// parameters of the types of `args` and a `todo` body.
-    pub(super) fn stub_fix(&mut self, since: usize, head: &Node, args: &[&Node], types: &[Type]) {
+    /// the types of `args`, the result its caller expects and a `todo` body.
+    pub(super) fn stub_fix(
+        &mut self,
+        since: usize,
+        head: &Node,
+        args: &[&Node],
+        types: &[Type],
+        hint: &StubHint<'_>,
+    ) {
         let span = self.span(head);
         let name = self.text_of(head);
         let Some(end) = self.current_end() else {
@@ -42,7 +72,8 @@ impl Checker<'_> {
             return;
         }
         let mut params: Vec<String> = Vec::new();
-        for (n, arg) in args.iter().enumerate() {
+        let arguments = args.iter().copied().chain(hint.piped.map(|(node, _)| node));
+        for (n, arg) in arguments.enumerate() {
             let named = (arg.kind == K::NameExpr)
                 .then(|| self.text_of(arg))
                 .filter(|a| !a.contains('.') && a.starts_with(|c: char| c.is_ascii_lowercase()));
@@ -53,10 +84,20 @@ impl Checker<'_> {
                 param
             });
         }
-        let mut signature: Vec<String> = types
+        // A flat call can have many arguments. Print the slots separately
+        // rather than constructing a deeply nested arrow for the printer.
+        let slot = |ty: &Type| {
+            if self.zonk(ty).contains(&mut |t| matches!(t, Type::Error)) {
+                "_".to_owned()
+            } else {
+                self.show_written(ty)
+            }
+        };
+        let mut signature: Vec<_> = types
             .iter()
-            .map(|t| {
-                let shown = self.show(t);
+            .chain(hint.piped.map(|(_, ty)| ty))
+            .map(|arg| {
+                let shown = slot(arg);
                 if shown.contains("->") {
                     format!("({shown})")
                 } else {
@@ -64,7 +105,7 @@ impl Checker<'_> {
                 }
             })
             .collect();
-        signature.push("_".to_owned());
+        signature.push(hint.result.map_or_else(|| "_".to_owned(), slot));
         let stub = format!(
             "\n\n{name} : {}\nlet {name} {} = todo",
             signature.join(" -> "),
@@ -126,9 +167,71 @@ mod tests {
             "FLICK-T001",
         );
         assert!(
-            out.ends_with("let f n = describe n \"x\"\n\ndescribe : Float -> String -> _\nlet describe n arg2 = todo\n"),
+            out.ends_with("let f n = describe n \"x\"\n\ndescribe : Float -> String -> String\nlet describe n arg2 = todo\n"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn a_stub_uses_the_return_type_expected_at_that_call_only() {
+        for (body, signature, params) in [
+            (
+                "take_int : Int -> Bool\nlet take_int n = n == 0\n\nf : Float -> Bool\nlet f x = take_int (describe x)",
+                "Float -> Int",
+                "x",
+            ),
+            (
+                "import NonEmpty as NE\n\nf : Int -> NE.NonEmpty Int\nlet f x = describe x",
+                "Int -> NE.NonEmpty Int",
+                "x",
+            ),
+            (
+                "f : a -> Option a\nlet f x = describe x",
+                "a -> Option a",
+                "x",
+            ),
+            (
+                "f : (Int -> Bool) -> String -> Bool\nlet f x = describe x",
+                "(Int -> Bool) -> String -> Bool",
+                "x",
+            ),
+            (
+                "f : Int -> String\nlet f = describe _ true",
+                "Int -> Bool -> String",
+                "arg1 arg2",
+            ),
+        ] {
+            assert_fix(
+                body,
+                "FLICK-T001",
+                &format!("{body}\n\ndescribe : {signature}\nlet describe {params} = todo"),
+            );
+        }
+    }
+
+    #[test]
+    fn a_stub_keeps_a_hole_when_there_is_no_expected_result() {
+        let out = fixed("let f = describe \"x\"", "FLICK-T001");
+        assert!(
+            out.ends_with("describe : String -> _\nlet describe arg1 = todo\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_stub_includes_the_piped_argument_and_result() {
+        for (call, signature, params) in [
+            ("describe <| x", "Int -> String", "x"),
+            ("x |> describe", "Int -> String", "x"),
+            ("x |> describe true", "Bool -> Int -> String", "arg1 x"),
+        ] {
+            let body = format!("f : Int -> String\nlet f x = {call}");
+            assert_fix(
+                &body,
+                "FLICK-T001",
+                &format!("{body}\n\ndescribe : {signature}\nlet describe {params} = todo"),
+            );
+        }
     }
 
     #[test]
