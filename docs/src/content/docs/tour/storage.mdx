@@ -1,0 +1,28 @@
+---
+title: Choose where state lives
+description: A private block, an owner to hand on, an atomic field, parallel workers
+tableOfContents: false
+---
+
+import TourLesson from "../../../components/TourLesson.astro";
+
+<TourLesson locale="en" id="storage">
+
+**Where it runs:** browser and locally.
+
+State has five homes in this program, and each type says who may reach it.
+
+- `count_even` and `squares` keep a counter and a buffer inside `mut { … }`.
+  Nothing leaves the block, so `count_even` is a pure function.
+- `stamp` takes an `Owned Counter` and returns it. After the call the old name
+  is gone: reading `made` again is `FLICK-T106`.
+- `hit_twice` lets two fibers add to one `atomic` field. Each addition is one
+  operation, so none is lost.
+- `doubled` splits a list between two workers. The result keeps the order of
+  the input whichever worker ends first.
+
+Try `made.count` after `hand_off` passes `made` to `stamp`.
+
+[Reference](../../reference/ownership/#choosing-where-state-lives).
+
+</TourLesson>

@@ -1045,6 +1045,50 @@ disjoint `OwnedArray` partitions using `Parallel.sequential chunk_size`,
     `flick/go` execution is verified race-free with `go run -race` across
     `Workers 1/2/4/8` in `flick/tests/parallel_sort.rs`.
 
+## Choosing where state lives
+
+Start from the first row that fits. Each later row lets more code reach the
+state and promises less about it.
+
+| The state | Use | Rejected use |
+| - | - | - |
+| Lives in one call: a counter, an accumulator | A record or `let mut` in `mut { … }` ([private storage](../regions/#private-mutable-storage)) | A closure or result that keeps it: `FLICK-G002` |
+| Is a buffer filled in one call | `Local.Array` ([local arrays](../regions/#local-arrays)) | The same |
+| Is shared by the code of one fiber | A record with `mut` fields, or `MutableArray` | Capturing it in another fiber: `FLICK-T120` |
+| Has one user at a time and moves between stages or fibers | [`Owned r`](#handing-off-exclusive-storage-owned) or `OwnedArray` | Use after the move: `FLICK-T106` |
+| Is a number or flag that fibers update together | An [`atomic` field](#atomic-record-fields) | `field = field + 1`: `FLICK-T069` |
+| Is an immutable value that fibers replace as a whole | [`AtomicRef`](#versioned-snapshot-publication-atomicref) | A mutable payload: `FLICK-T122` |
+| Is the input of independent work | [`Parallel`](#deterministic-parallel-collections-parallel) or `OwnedArray.parallel_chunks` | A callback that captures mutable state: `FLICK-G001` |
+| Is a cell with the existing `Ref` contract | `Ref` | Capturing it in another fiber: `FLICK-T120` |
+
+`tests/run/stdlib/storage_choice.fl` uses these places in one program and
+prints the same lines on JS, Go and the VM. The tour runs
+[the same program](../../tour/storage/).
+
+### What each target runs
+
+| | JS | Go | VM | Direct Wasm |
+| - | - | - | - | - |
+| `mut { … }`, `Local.Array` | yes | yes | yes | yes |
+| Mutable records, `MutableArray` | yes | yes | yes | no: `FLICK-P012` or `FLICK-P013` |
+| `Owned`, `OwnedArray` | yes | yes | yes | no: `FLICK-P012` or `FLICK-P013` |
+| `atomic` fields, `AtomicRef` | yes | yes | yes | no: `FLICK-P012` or `FLICK-P013` |
+| Work of `Workers n` runs at the same time | no: fibers take turns | yes: goroutines | no: fibers take turns | |
+| `OwnedArray.split_at` and `join` copy no elements | yes | yes | yes | |
+| Lock-free progress | no: cooperative | scalars; `AtomicRef.load` | no: cooperative | |
+
+The first four rows say that a program gives the same result, not that it runs
+in parallel, shares memory or makes lock-free progress. The other rows say
+that. The [progress table](#progress-guarantees-per-operation-and-profile-atomicprogress)
+has each operation. The table describes the compiler of this version of the
+documentation; `Atomic.Progress` answers for the program that is running.
+
+Not available yet: hash maps, queues and builders on local storage, freezing a
+mutable buffer without a copy, and exporting a graph from an arena. A `mut`
+block is always written: the compiler offers it as a fix (`FLICK-E001`) and
+never adds one by itself. A spread `{ ...r; field = value }` of a mutable
+record makes a new record; nested mutable values stay shared.
+
 ## Foreign ownership contracts (FFI)
 
 Every `foreign` declaration involving borrowed storage (`Local`), unwrapped
