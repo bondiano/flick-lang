@@ -174,6 +174,16 @@ break programs.
 
 ### Breaking
 
+- **Effects of cells and the host.** `->{}` means the same as `->`. Making a
+  `Ref` needs `Alloc`, using one needs `State` and a `foreign` without
+  `pure` needs a named effect, such as `IO` (`FLICK-E002`, `FLICK-F001`).
+  `flick migrate unified-effects --write` edits signatures. One function
+  takes pure and effectful callbacks; the `*_effect` names are aliases.
+- **`ui` syntax comes from its package.** Write
+  `import Ui exposing (Ui, plugin ui, plugin component)`. Its diagnostics
+  are named `ui/U0…`. The
+  [upgrade guide](docs/src/content/docs/handbook/upgrading.md#changes-in-05)
+  covers these and the format versions: IR 0.34.0 and `.iface` 58.
 - **Browser share links and autosave.** A share link and the autosaved
   session now carry the source pane's text and watches; neither has a
   version. Links made before this change no longer open, and a session

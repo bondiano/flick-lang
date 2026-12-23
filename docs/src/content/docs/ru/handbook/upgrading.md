@@ -1,7 +1,7 @@
 ---
 title: Переход на версию 0.4
 description: Изменения после Flick 0.1.0 и инструкции по обновлению проекта до версии 0.4.
-source_hash: "9e7536f3f48cce87"
+source_hash: "20bb7e82f86e8770"
 ---
 
 В проекте на Flick 0.3 сначала обновите до `0.4.0` версии официальных пакетов
@@ -13,6 +13,183 @@ source_hash: "9e7536f3f48cce87"
 уже указанные версии пакетов.
 
 В этом руководстве также разобраны изменения с версии 0.1.0.
+Проект на Flick 0.4 обновляйте по разделу
+[Изменения в 0.5](#изменения-в-05).
+
+## Изменения в 0.5
+
+Flick 0.5 ещё не выпущен. Этот раздел описывает `main`; указанные ниже версии
+пакетов и бэкендов появятся вместе с релизом.
+
+### Как обновить проект с 0.4
+
+1. Укажите `0.5.0` для официальных пакетов в `flick.toml` и для библиотек
+   среды выполнения Flick в `package.json`. Если ваш собственный пакет
+   объявляет `flick = ">=0.4, <0.5"`, расширьте и этот диапазон, иначе
+   компилятор откажет с
+   [`FLICK-P033`](../../reference/errors/flick-p033/).
+2. Выполните в проекте команды ниже. Без `--write` команда `migrate` только
+   покажет план.
+
+```sh
+flick update
+flick migrate unified-effects --write
+flick check --fix
+flick fmt
+```
+
+`flick install` оставляет бэкенд, закреплённый в `flick.lock`, а бэкенд от 0.4
+не читает новый IR: сборка остановится с
+[`FLICK-P013`](../../reference/errors/flick-p013/)
+`incompatible IR version`. Закреплённую версию обновляет `flick update`.
+
+| Изменение | Автоматически | Что вы увидите |
+| - | - | - |
+| [Эффекты называют выделение памяти, состояние и ввод-вывод](#эффекты-называют-выделение-памяти-состояние-и-ввод-вывод) | в основном: `flick migrate unified-effects --write` | `FLICK-E001`, `FLICK-E002`, `FLICK-F001` |
+| [`ui` и `component` нужно импортировать](#ui-и-component-нужно-импортировать) | нет | `FLICK-T001`, `FLICK-S007`, `FLICK-R011`, `FLICK-R022` |
+| [Ячейки остаются в своём файбере](#ячейки-остаются-в-своём-файбере) | нет | `FLICK-T120`, `FLICK-T121`, `FLICK-T117`, `FLICK-G001` |
+| [Вложенные `provide` записываются списком](#вложенные-provide-записываются-списком) | да: `flick check --fix` | `FLICK-T141` |
+| [Поля записей сокращаются](#поля-записей-сокращаются) | да: `flick fmt` | `flick fmt --check` завершается ошибкой |
+| [Плагины, бэкенды и библиотеки нужно пересобрать](#плагины-бэкенды-и-библиотеки-нужно-пересобрать) | нет | `FLICK-P010`, `FLICK-P013`, `FLICK-P035` |
+
+### Эффекты называют выделение памяти, состояние и ввод-вывод
+
+Теперь `->{}` означает то же, что и `->`: функция только возвращает результат.
+Чтобы создать `Ref`, нужен эффект `Alloc`, чтобы читать или менять его —
+`State`, а для вызова хоста — `IO` или отдельный сервис.
+
+```flick fail E002
+import Ref
+
+counter : Unit ->{} Ref Int
+let counter () = Ref.make 0
+```
+
+```flick
+import Ref
+
+counter : Unit ->{Alloc} Ref Int
+let counter () = Ref.make 0
+
+next : Ref Int ->{State} Int
+let next = Ref.modify _ (_1, _1 + 1)
+```
+
+`foreign` без `pure` вызывает хост, поэтому его ряд эффектов не может быть
+пустым:
+
+```flick fail F001
+now_ms : Unit ->{} Float
+foreign now_ms from "./clock.mjs" "nowMs"
+```
+
+Напишите `->{IO}`, как это делает миграция, или `foreign pure`, если функция
+только вычисляет результат.
+
+Миграция правит сигнатуры функций. Остальное она перечисляет под заголовком
+`remaining manual items`: функция в записи или сервисе получает эффекты из
+объявленного поля, поэтому измените само поле. В шаблоне `fullstack` это
+сервис `Store`:
+
+```flick
+service Store =
+  all : Unit ->{State} List String
+  add : String ->{State} Unit
+```
+
+Одна функция теперь принимает и чистые колбэки, и колбэки с эффектами, поэтому
+вместо `List.map_effect` пишите `List.map`; так же и с другими именами на
+`*_effect`. Старые имена пока работают.
+
+### `ui` и `component` нужно импортировать
+
+Пакет `ui` теперь сам приносит свой синтаксис. Назовите тип и блоки, которые
+использует модуль:
+
+| 0.4 | 0.5 |
+| - | - |
+| `import Ui` или без импорта | `import Ui exposing (Ui, plugin ui, plugin component)` |
+
+Без `plugin component` парсер не знает этого блока, поэтому первой часто
+появляется ошибка `FLICK-S007: expected a declaration, found component`.
+Диагностики блоков `ui` называются `ui/U0…`, а не `std/U0…`.
+
+### Ячейки остаются в своём файбере
+
+`Ref`, `Local` и изменяемая запись принадлежат файберу, который их создал.
+Дочерний файбер не может их захватить, как и код с типом `(A -> B)^{}`:
+
+```flick fail T120
+import Fiber
+import Ref
+
+run : Unit ->{Async, State, Alloc} Unit
+let run () =
+  let cell = Ref.make 0
+  scope s {
+    let child = Fiber.spawn s (fun _ -> ()) (task { Ref.set cell 1 })
+    Fiber.join child
+  }
+```
+
+Возьмите ячейку, которая рассчитана на совместное использование:
+
+```flick
+import Fiber
+import SynchronizedRef
+
+run : Unit ->{Async, State, Alloc} Unit
+let run () =
+  let cell = SynchronizedRef.make 0
+  scope s {
+    let child = Fiber.spawn s (fun _ -> ()) (task { SynchronizedRef.set 1 cell })
+    Fiber.join child
+  }
+```
+
+Поле-функция записи `Owned` записывается как `(A -> B)^{}`
+([`FLICK-T117`](../../reference/errors/flick-t117/)). Что может переходить
+между файберами, описано в разделе о
+[владении](../../reference/ownership/).
+
+### Вложенные `provide` записываются списком
+
+```flick fail T141
+service Log =
+  write : String -> Unit
+
+service Clock =
+  now : Unit -> Int
+
+run : Log.Impl -> Clock.Impl -> Int
+let run log clock =
+  provide Log log {
+    provide Clock clock { Clock.now () }
+  }
+```
+
+`flick check --fix` запишет `provide Log log, Clock clock { Clock.now () }`;
+работает это так же. Чтобы оставить вложенные блоки, задайте
+`provider-lists = "off"` в разделе `[lint]`.
+
+### Поля записей сокращаются
+
+`flick fmt` пишет `{ title }` вместо `{ title = title }`. Запустите его один
+раз, иначе `flick fmt --check` в CI завершится ошибкой.
+
+### Плагины, бэкенды и библиотеки нужно пересобрать
+
+| Формат | 0.4 | 0.5 | Чем отклоняется старый |
+| - | - | - | - |
+| Переносимый IR | `0.28.0` | `0.34.0` | `FLICK-P013` |
+| Схема `.iface` | 53 | 58 | `FLICK-P010` |
+| `flick:plugin` | `0.6.0` | `0.7.0` | `FLICK-P035` |
+| `flick:vm-plugin` | `0.1.0` | `0.2.0` | `FLICK-P012` |
+
+Пересоберите свои компоненты и опубликованные библиотеки новым компилятором и
+обновите закреплённые версии. `flick.lock` теперь хранит и плагин VM из
+зависимости по пути, поэтому `flick install --locked` завершается ошибкой, пока
+вы один раз не выполните `flick install`.
 
 ## Изменения в 0.4
 
