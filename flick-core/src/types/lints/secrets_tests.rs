@@ -1,4 +1,5 @@
 use crate::diagnostics::Severity;
+use crate::source::Span;
 use crate::types::lint_tests::check;
 
 /// Each `FLICK-T143` of `body` in a module that imports both modules: the
@@ -7,7 +8,7 @@ fn flows(body: &str) -> Vec<Vec<String>> {
     let src = format!(
         "module App.A exposing (..)\n\nimport Log exposing (Log)\nimport Redacted\n\n{body}"
     );
-    let at = |span: crate::source::Span| src[span.start as usize..span.end as usize].to_owned();
+    let at = |span: Span| src[span.start as usize..span.end as usize].to_owned();
     let found = check(&src);
     assert!(
         found.iter().all(|d| d.severity != Severity::Error),
@@ -118,10 +119,12 @@ fn the_report_does_not_hold_the_secret() {
 
 #[test]
 fn a_long_chain_of_names_is_looked_at_once() {
-    let mut body = String::from("f : String ->{Log} Unit\nlet f a0 =\n");
-    for i in 1..40 {
-        body.push_str(&format!("  let a{i} = a{p} ++ a{p}\n", p = i - 1));
-    }
-    body.push_str("  Log.info a39\n");
+    let names: Vec<String> = (1..40)
+        .map(|i| format!("  let a{i} = a{p} ++ a{p}", p = i - 1))
+        .collect();
+    let body = format!(
+        "f : String ->{{Log}} Unit\nlet f a0 =\n{}\n  Log.info a39\n",
+        names.join("\n")
+    );
     assert_eq!(flows(&body), Vec::<Vec<String>>::new());
 }
