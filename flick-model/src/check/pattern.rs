@@ -8,9 +8,10 @@ use std::rc::Rc;
 use std::slice;
 
 use super::generalize::{Inst, substitute_all};
+use super::variant::indexed;
 use super::{Check, Checker, Solved, error};
 use crate::syntax::{Con, Lit, Name, Pat, Path};
-use crate::types::{Caps, Fields, Kind, Row, Scheme, Type, Var};
+use crate::types::{Caps, Fields, Kind, Row, Type, Var};
 
 /// A constructor of the values of a type, as `Exh` splits them.
 #[derive(Clone, Debug, PartialEq)]
@@ -295,12 +296,22 @@ impl Checker<'_> {
 
     /// `Exh(τ, Π)`.
     pub(super) fn exhaustive(&mut self, t: &Type, pats: &[&Pat]) -> Check<bool> {
+        self.exhaustive_in(t, pats, None)
+    }
+
+    /// A known constructor restricts the first column only.
+    pub(super) fn exhaustive_in(
+        &mut self,
+        t: &Type,
+        pats: &[&Pat],
+        known: Option<Rc<Con>>,
+    ) -> Check<bool> {
         let rows = pats.iter().map(|p| vec![normal(p)]).collect();
-        Ok(!self.missing(rows, slice::from_ref(t))?)
+        Ok(!self.missing(rows, slice::from_ref(t), known.map(Ctor::Con))?)
     }
 
     /// Whether a value of `tys` matches no row.
-    fn missing(&mut self, rows: Vec<Vec<P>>, tys: &[Type]) -> Check<bool> {
+    fn missing(&mut self, rows: Vec<Vec<P>>, tys: &[Type], known: Option<Ctor>) -> Check<bool> {
         let Some((first, rest)) = tys.split_first() else {
             return Ok(rows.is_empty());
         };
@@ -308,7 +319,11 @@ impl Checker<'_> {
         let used = |c: &Ctor| rows.iter().any(|r| head_is(&r[0], c));
         // a constructor no value of `first` is built by needs no row
         let signature = self.signature(first)?.map(|ctors| {
-            ctors
+            let domain = match known {
+                Some(c) if ctors.contains(&c) => vec![c],
+                _ => ctors,
+            };
+            domain
                 .into_iter()
                 .filter(|c| {
                     let saved = self.clone();
@@ -330,7 +345,7 @@ impl Checker<'_> {
                         .collect();
                     let mut tys = fields;
                     tys.extend(rest.iter().cloned());
-                    let missing = self.missing(specialized, &tys);
+                    let missing = self.missing(specialized, &tys, None);
                     *self = saved;
                     if missing? {
                         return Ok(true);
@@ -349,7 +364,7 @@ impl Checker<'_> {
                 for ctor in ctors.iter().filter(|c| !used(c)) {
                     let saved = self.clone();
                     self.ctor_fields(ctor, first)?;
-                    let missing = self.missing(default.clone(), rest);
+                    let missing = self.missing(default.clone(), rest, None);
                     *self = saved;
                     if missing? {
                         return Ok(true);
@@ -363,7 +378,7 @@ impl Checker<'_> {
                     .filter(|r| matches!(r[0], P::Wild))
                     .map(|r| r[1..].to_vec())
                     .collect();
-                self.missing(default, rest)
+                self.missing(default, rest, None)
             }
         }
     }
@@ -478,35 +493,4 @@ fn specialize(row: &[P], ctor: &Ctor, n: usize) -> Option<Vec<P>> {
     let mut out = head;
     out.extend(row[1..].iter().cloned());
     Some(out)
-}
-
-/// Whether a constructor of this scheme is one of a GADT: it builds other
-/// than `T ᾱ` over its first variables, or holds a dictionary.
-fn indexed(s: &Scheme) -> bool {
-    let mut t = &s.body;
-    while let Type::Fun(p, _, r) = t {
-        if matches!(**p, Type::Dict(..)) {
-            return true;
-        }
-        t = r;
-    }
-    if let Type::Captured(inner, _) | Type::Bounded(inner, _) = t {
-        t = inner;
-    }
-    let mut args = Vec::new();
-    while let Type::App(h, a) = t {
-        args.push(a);
-        t = h;
-    }
-    args.reverse();
-    let plain = args.len() <= s.vars.len()
-        && args.iter().zip(&s.vars).all(|(a, (n, _))| match &***a {
-            Type::Var(Var::Named(x)) => x == n,
-            Type::Caps(c) => *c == Caps::var(Var::Named(n.clone())),
-            _ => false,
-        });
-    !plain
-        || s.vars[args.len().min(s.vars.len())..]
-            .iter()
-            .any(|(_, k)| *k != Kind::Captures)
 }

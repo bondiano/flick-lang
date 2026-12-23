@@ -322,6 +322,18 @@ warning `FLICK-T010`. A constructor pattern takes exactly the constructor's
 arguments (`FLICK-T018`). Patterns in plain `let` and in parameters must match every
 value. A record pattern lists some of the fields.
 
+For an ordinary variant type such as `type State = Done Bool | Waiting`,
+Flick tracks the constructor of an immutable local. After `let s = Done flag`,
+you can write `let Done b = s` or match just `Done b`. The same applies
+inside a `Done _` arm of `match s`, including an alias bound with `as`,
+and after a successful `let Done _ = s else …`. A branch result keeps its
+constructor when all branches agree. A mutable binding can change, so it
+still needs both cases.
+
+Only the outer constructor is known. Even after `let s = Done true`, an
+arm for `Done true` alone misses `Done false`. A `Waiting` arm here
+triggers `FLICK-T010`.
+
 A list pattern `[a, b]` matches only lists of that length, and `[a, b, ...rest]`
 only lists of at least that length, so `[] | [x, ...rest]` covers every list.
 The pattern `[...all]` works in a plain `let` because it accepts any length.

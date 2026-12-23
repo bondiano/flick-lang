@@ -11,8 +11,9 @@ mod matrix;
 mod report;
 #[cfg(test)]
 mod tests;
+mod variant;
 
-use std::iter;
+use std::{iter, slice};
 
 pub(super) use matrix::arity;
 use matrix::{
@@ -42,18 +43,16 @@ impl Checker<'_> {
 
     /// A handful of patterns `rows` miss, each the first one the rows before
     /// miss, and whether they are all of them.
-    pub(super) fn missing_patterns(&self, rows: Vec<Vec<Pat>>) -> (Vec<String>, bool) {
-        self.missing_at(rows, &[], 1)
-    }
-
-    fn missing_at(
+    pub(super) fn missing_at(
         &self,
         mut rows: Vec<Vec<Pat>>,
         tys: &[Type],
         arity: usize,
+        domain: &Pat,
     ) -> (Vec<String>, bool) {
         let mut missing = Vec::new();
-        while let Some(mut witness) = self.useful_at(&rows, &[Pat::Wild], tys, &Coverage::new(self))
+        while let Some(mut witness) =
+            self.useful_at(&rows, slice::from_ref(domain), tys, &Coverage::new(self))
         {
             if missing.len() == MISSING_SHOWN {
                 return (missing, false);
