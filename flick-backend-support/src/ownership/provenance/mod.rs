@@ -1,6 +1,7 @@
 //! Path-sensitive allocation and subobject provenance tracking across matches,
 //! destructuring, loops, and control-flow joins (`#1678`).
 
+mod bodies;
 mod calls;
 mod eval;
 
@@ -12,7 +13,7 @@ use flick_ir::{
 };
 
 use super::{
-    ModuleOwnershipPlan, expr_key, foreign_retentions, pat_binders, record_update_parts,
+    ModuleOwnershipPlan, expr_key, foreign_retentions, is_primitive_scalar, record_update_parts,
     type_is_non_duplicable,
 };
 use calls::collect_free_vars;
@@ -62,6 +63,17 @@ impl Provenance {
             self,
             Self::FreshExclusive { .. } | Self::ExclusiveParam { .. }
         )
+    }
+
+    /// The same value once something else may refer to its parts.
+    pub(super) fn without_parts(self) -> Self {
+        match self {
+            Self::FreshExclusive { alloc_id, .. } => Self::FreshExclusive {
+                alloc_id,
+                fields: BTreeMap::new(),
+            },
+            other => other,
+        }
     }
 
     pub(super) fn join(a: &Self, b: &Self) -> Self {
@@ -139,6 +151,17 @@ impl Env {
         }
     }
 
+    /// Forgets what the parts of the record `name` hold, or only its part
+    /// `label`: something else may refer to them now.
+    pub(super) fn forget_parts(&mut self, name: &str, label: Option<&str>) {
+        if let Some(Provenance::FreshExclusive { fields, .. }) = self.bindings.get_mut(name) {
+            match label {
+                Some(label) => drop(fields.remove(label)),
+                None => fields.clear(),
+            }
+        }
+    }
+
     pub(super) fn is_exclusive(&self, name: &str) -> bool {
         !self.invalidated.contains(name)
             && self
@@ -177,6 +200,22 @@ pub(super) struct Analyzer<'a> {
     pub(super) foreigns: BTreeMap<(&'a str, &'a str), Option<Retention>>,
     pub(super) next_alloc: u32,
     pub(super) plan: &'a mut ModuleOwnershipPlan,
+}
+
+/// The local record a chain of projections starts from, and its part there.
+fn part_of(expr: &Expr) -> Option<(&str, &str)> {
+    let ExprKind::Field(base, field) = &expr.kind else {
+        return None;
+    };
+    part_of(base).or_else(|| Some((local_name(base)?, &field.label)))
+}
+
+/// The name of a bare local.
+pub(super) fn local_name(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::Local(name) | ExprKind::Var(name) => Some(name),
+        _ => None,
+    }
 }
 
 pub(crate) fn analyze_module_bodies(
@@ -256,9 +295,11 @@ impl Analyzer<'_> {
         self.eval_expr(expr, env, &BTreeSet::new(), false);
     }
 
-    /// Evaluates `expr`, returning its provenance while recording validated
-    /// moves, exclusive updates, and read-only loans into `self.plan`.
-    /// `live_after` names bindings that are definitely read AFTER `expr`.
+    /// Evaluates `expr` for its value, which its place keeps, returning its
+    /// provenance while recording validated moves, exclusive updates, and
+    /// read-only loans into `self.plan`. `live_after` names bindings that are
+    /// definitely read AFTER `expr`: a local among them has a second reference
+    /// from here on, so no later update may write into it.
     pub(super) fn eval_expr(
         &mut self,
         expr: &Expr,
@@ -271,33 +312,21 @@ impl Analyzer<'_> {
             ExprKind::Tuple(items) | ExprKind::List(items) => {
                 self.eval_seq(items, env, live_after, in_sync_borrow)
             }
-            ExprKind::Local(name) => {
-                if env.non_duplicable.contains(name) && !live_after.contains(name) {
-                    self.plan.move_sites.insert(expr_key(expr), name.clone());
-                    self.plan.stats.non_duplicable_moves =
-                        self.plan.stats.non_duplicable_moves.saturating_add(1);
-                    self.plan.push_evidence(OwnershipEvidence {
-                        version: OWNERSHIP_EVIDENCE_VERSION,
-                        item: self.item_name.to_owned(),
-                        fact: OwnershipFact::NonDuplicableMove,
-                        site: OwnershipSite::MoveLocal {
-                            binding: name.clone(),
-                        },
-                        required_capability: None,
-                    });
+            ExprKind::Local(name) | ExprKind::Var(name) => {
+                if live_after.contains(name) {
+                    env.mark_shared(name);
                 }
-                env.bindings
-                    .get(name)
-                    .cloned()
-                    .unwrap_or(Provenance::Unknown)
+                self.eval_read(expr, env, live_after, in_sync_borrow)
             }
-            ExprKind::Var(name) => env
-                .bindings
-                .get(name)
-                .cloned()
-                .unwrap_or(Provenance::Unknown),
             ExprKind::Field(base, field) => {
-                self.eval_field(expr, base, &field.label, env, live_after, in_sync_borrow)
+                let part =
+                    self.eval_field(expr, base, &field.label, env, live_after, in_sync_borrow);
+                if !is_primitive_scalar(expr.ty.as_deref())
+                    && let Some((name, label)) = part_of(expr)
+                {
+                    env.forget_parts(name, Some(label));
+                }
+                part
             }
             ExprKind::Update(..) | ExprKind::RecordOverlay(..)
                 if record_update_parts(expr).is_some() =>
@@ -312,7 +341,7 @@ impl Analyzer<'_> {
                 let mut cond_live = live_after.clone();
                 collect_free_vars(then_e, &mut cond_live);
                 collect_free_vars(else_e, &mut cond_live);
-                self.eval_expr(cond, env, &cond_live, in_sync_borrow);
+                self.eval_read(cond, env, &cond_live, in_sync_borrow);
                 let mut then_env = env.clone();
                 let mut else_env = env.clone();
                 let pt = self.eval_expr(then_e, &mut then_env, live_after, in_sync_borrow);
@@ -323,14 +352,12 @@ impl Analyzer<'_> {
             ExprKind::Match(scrut, arms) => {
                 self.eval_match(scrut, arms, env, live_after, in_sync_borrow)
             }
-            ExprKind::Loop { condition, body } => {
-                self.eval_loop(Some(condition), body, env, live_after, in_sync_borrow)
-            }
-            ExprKind::ControlLoop {
-                condition, body, ..
-            } => self.eval_loop(condition.as_deref(), body, env, live_after, in_sync_borrow),
+            ExprKind::Loop { .. }
+            | ExprKind::ControlLoop { .. }
+            | ExprKind::Each { .. }
+            | ExprKind::Handle(_) => self.eval_repeated(expr, env, live_after, in_sync_borrow),
             ExprKind::Lambda { params, body } => {
-                self.eval_lambda(params, body, env, in_sync_borrow)
+                self.eval_lambda(params, body, env, live_after, in_sync_borrow)
             }
             ExprKind::Task(inner) | ExprKind::Generate { body: inner, .. } => {
                 self.eval_capture_body(inner, env)
@@ -346,45 +373,76 @@ impl Analyzer<'_> {
         }
     }
 
-    fn eval_plain_children(
+    /// Evaluates `expr` for a look at it that keeps no reference: a bare
+    /// local stays as exclusive as it was.
+    pub(super) fn eval_read(
         &mut self,
         expr: &Expr,
         env: &mut Env,
         live_after: &BTreeSet<String>,
         in_sync_borrow: bool,
-    ) {
-        let mut stack = Vec::new();
-        let mut children = Vec::new();
-        expr.each_child(&mut |c| children.push(c));
-        stack.extend(children.drain(..).rev());
-        while let Some(cur) = stack.pop() {
-            if matches!(
-                cur.kind,
-                ExprKind::Record(_)
-                    | ExprKind::Tuple(_)
-                    | ExprKind::List(_)
-                    | ExprKind::Local(_)
-                    | ExprKind::Var(_)
-                    | ExprKind::Field(..)
-                    | ExprKind::Block(..)
-                    | ExprKind::If(..)
-                    | ExprKind::Match(..)
-                    | ExprKind::Loop { .. }
-                    | ExprKind::ControlLoop { .. }
-                    | ExprKind::Lambda { .. }
-                    | ExprKind::Task(_)
-                    | ExprKind::Generate { .. }
-                    | ExprKind::Storage(_)
-                    | ExprKind::App { .. }
-            ) || (matches!(cur.kind, ExprKind::Update(..) | ExprKind::RecordOverlay(..))
-                && record_update_parts(cur).is_some())
-            {
-                self.eval_expr(cur, env, live_after, in_sync_borrow);
-            } else {
-                cur.each_child(&mut |c| children.push(c));
-                stack.extend(children.drain(..).rev());
-            }
+    ) -> Provenance {
+        if let ExprKind::Field(base, field) = &expr.kind {
+            return self.eval_field(expr, base, &field.label, env, live_after, in_sync_borrow);
         }
+        let Some(name) = local_name(expr) else {
+            return self.eval_expr(expr, env, live_after, in_sync_borrow);
+        };
+        if matches!(expr.kind, ExprKind::Local(_))
+            && env.non_duplicable.contains(name)
+            && !live_after.contains(name)
+        {
+            self.plan.move_sites.insert(expr_key(expr), name.to_owned());
+            self.plan.stats.non_duplicable_moves =
+                self.plan.stats.non_duplicable_moves.saturating_add(1);
+            self.plan.push_evidence(OwnershipEvidence {
+                version: OWNERSHIP_EVIDENCE_VERSION,
+                item: self.item_name.to_owned(),
+                fact: OwnershipFact::NonDuplicableMove,
+                site: OwnershipSite::MoveLocal {
+                    binding: name.to_owned(),
+                },
+                required_capability: None,
+            });
+        }
+        env.bindings
+            .get(name)
+            .cloned()
+            .unwrap_or(Provenance::Unknown)
+    }
+
+    /// Evaluates the operands of one expression, each with whether its place
+    /// keeps the value. A backend may read a pure operand after a later one
+    /// ran, so each sees what any other names as read after it.
+    pub(super) fn eval_operands(
+        &mut self,
+        operands: &[(&Expr, bool)],
+        env: &mut Env,
+        live_after: &BTreeSet<String>,
+        in_sync_borrow: bool,
+    ) -> Vec<Provenance> {
+        let mut later = vec![live_after.clone()];
+        for (operand, _) in operands.iter().skip(1).rev() {
+            let mut names = later[later.len() - 1].clone();
+            collect_free_vars(operand, &mut names);
+            later.push(names);
+        }
+        let mut earlier = BTreeSet::new();
+        let mut out = Vec::with_capacity(operands.len());
+        for (i, (&(operand, keeps), mut live)) in
+            operands.iter().zip(later.into_iter().rev()).enumerate()
+        {
+            live.extend(earlier.iter().cloned());
+            if i + 1 < operands.len() {
+                collect_free_vars(operand, &mut earlier);
+            }
+            out.push(if keeps {
+                self.eval_expr(operand, env, &live, in_sync_borrow)
+            } else {
+                self.eval_read(operand, env, &live, in_sync_borrow)
+            });
+        }
+        out
     }
 
     fn eval_field(
@@ -396,7 +454,7 @@ impl Analyzer<'_> {
         live_after: &BTreeSet<String>,
         in_sync_borrow: bool,
     ) -> Provenance {
-        let base_prov = self.eval_expr(base, env, live_after, in_sync_borrow);
+        let base_prov = self.eval_read(base, env, live_after, in_sync_borrow);
         let (ExprKind::Local(name) | ExprKind::Var(name)) = &base.kind else {
             return Provenance::Unknown;
         };
@@ -435,79 +493,5 @@ impl Analyzer<'_> {
             path,
             parent_may_be_shared: parent_shared,
         }
-    }
-
-    fn eval_loop(
-        &mut self,
-        condition: Option<&Expr>,
-        body: &Expr,
-        env: &mut Env,
-        live_after: &BTreeSet<String>,
-        in_sync_borrow: bool,
-    ) -> Provenance {
-        let mut loop_live = live_after.clone();
-        if let Some(c) = condition {
-            collect_free_vars(c, &mut loop_live);
-        }
-        collect_free_vars(body, &mut loop_live);
-        if let Some(c) = condition {
-            self.eval_expr(c, env, &loop_live, in_sync_borrow);
-        }
-        let mut body_env = env.clone();
-        self.eval_expr(body, &mut body_env, &loop_live, in_sync_borrow);
-        *env = env.join(&body_env);
-        Provenance::Unknown
-    }
-
-    fn eval_lambda(
-        &mut self,
-        params: &[flick_ir::Param],
-        body: &Expr,
-        env: &mut Env,
-        in_sync_borrow: bool,
-    ) -> Provenance {
-        if !in_sync_borrow {
-            let mut captured = BTreeSet::new();
-            collect_free_vars(body, &mut captured);
-            for p in params {
-                for b in pat_binders(&p.pat) {
-                    captured.remove(b);
-                }
-            }
-            for cap in captured {
-                if env.bindings.contains_key(&cap) {
-                    if env.is_exclusive(&cap) {
-                        self.plan.stats.declined_captured =
-                            self.plan.stats.declined_captured.saturating_add(1);
-                    }
-                    env.mark_shared(&cap);
-                }
-            }
-        }
-        let mut inner_env = env.clone();
-        for p in params {
-            for b in pat_binders(&p.pat) {
-                inner_env.bindings.insert(b.to_owned(), Provenance::Shared);
-            }
-        }
-        self.eval_expr(body, &mut inner_env, &BTreeSet::new(), false);
-        Provenance::Unknown
-    }
-
-    fn eval_capture_body(&mut self, inner: &Expr, env: &mut Env) -> Provenance {
-        let mut captured = BTreeSet::new();
-        collect_free_vars(inner, &mut captured);
-        for cap in captured {
-            if env.bindings.contains_key(&cap) {
-                if env.is_exclusive(&cap) {
-                    self.plan.stats.declined_captured =
-                        self.plan.stats.declined_captured.saturating_add(1);
-                }
-                env.mark_shared(&cap);
-            }
-        }
-        let mut inner_env = env.clone();
-        self.eval_expr(inner, &mut inner_env, &BTreeSet::new(), false);
-        Provenance::Unknown
     }
 }

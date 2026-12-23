@@ -1,5 +1,7 @@
 //! Cross-module [`flick_ir::OwnershipSummary`] computation via bounded fixpoint.
 
+mod usage;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::{
@@ -8,9 +10,10 @@ use flick_ir::{
 };
 
 use super::{
-    app_spine, foreign_retentions, is_cleanup_or_async_global, is_slice_global, pat_binders,
-    peel_dicts, record_update_parts, type_is_non_duplicable,
+    app_spine, foreign_retentions, is_primitive_scalar, peel_dicts, record_update_parts,
+    type_is_non_duplicable,
 };
+use usage::{AccessKind, ParamUsage, UsageCtx, scan_param_usage};
 
 const MAX_FIXPOINT_ROUNDS: usize = 8;
 
@@ -58,6 +61,7 @@ pub(crate) fn compute_module_summaries(
         );
     }
 
+    let mut settled = false;
     for _ in 0..MAX_FIXPOINT_ROUNDS {
         let mut changed = false;
         for &(name, body) in &values {
@@ -74,8 +78,20 @@ pub(crate) fn compute_module_summaries(
                 changed = true;
             }
         }
-        if !changed {
+        settled = !changed;
+        if settled {
             break;
+        }
+    }
+    if !settled {
+        // each round only learns what one more call away keeps
+        for summary in summaries.values_mut() {
+            summary.result = ResultOwnership::SharedOrUnknown;
+            for param in &mut summary.params {
+                param.retention = ParamRetention::RetainedOrShared;
+                param.exclusive_subobjects.clear();
+                param.read_loan_fields.clear();
+            }
         }
     }
 
@@ -175,7 +191,14 @@ fn summarize_item(
         });
     }
 
-    let result = classify_result(module_name, body, &params, local_summaries, imported);
+    let result = match classify_result(module_name, body, &params, local_summaries, imported) {
+        ResultOwnership::PassthroughParam(idx)
+            if (params[idx].0.as_deref()).is_none_or(|name| whole_uses(body, name) > 1) =>
+        {
+            ResultOwnership::SharedOrUnknown
+        }
+        result => result,
+    };
     OwnershipSummary {
         version: OWNERSHIP_EVIDENCE_VERSION,
         params: param_out,
@@ -184,290 +207,26 @@ fn summarize_item(
     }
 }
 
-#[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum AccessKind {
-    #[default]
-    Unused,
-    FieldReadOnly,
-    Direct,
-    Mutated,
-    Escaped,
-}
-
-#[derive(Default)]
-struct ParamUsage {
-    access: AccessKind,
-    read_fields: BTreeSet<String>,
-    propagated_caps: BTreeSet<flick_ir::OwnershipCapability>,
-}
-
-impl ParamUsage {
-    fn raise(&mut self, next: AccessKind) {
-        if next > self.access {
-            self.access = next;
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct UsageCtx<'a> {
-    module_name: &'a str,
-    param: &'a str,
-    closure_depth: usize,
-    in_sync_borrow: bool,
-    local_summaries: &'a BTreeMap<String, OwnershipSummary>,
-    imported: &'a dyn Fn(&str, &str) -> Option<OwnershipSummary>,
-    foreigns: &'a BTreeMap<(&'a str, &'a str), Option<Retention>>,
-}
-
-impl UsageCtx<'_> {
-    fn deeper(self) -> Self {
-        Self {
-            closure_depth: self.closure_depth + 1,
-            in_sync_borrow: false,
-            ..self
-        }
-    }
-}
-
-fn scan_param_usage(expr: &Expr, ctx: UsageCtx<'_>, usage: &mut ParamUsage) {
-    let mut stack = vec![(expr, ctx)];
-    while let Some((cur, ctx)) = stack.pop() {
+/// How often one run of `expr` names all of `param`, at most: more than the
+/// one that gives it back, and something else may refer to it. A read of a
+/// part does not count.
+fn whole_uses(expr: &Expr, param: &str) -> usize {
+    let is_param =
+        |e: &Expr| matches!(&e.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == param);
+    let mut uses = 0;
+    let mut stack = vec![expr];
+    while let Some(cur) = stack.pop() {
         match &cur.kind {
-            ExprKind::Local(n) | ExprKind::Var(n) if n == ctx.param => {
-                if ctx.closure_depth > 0 && !ctx.in_sync_borrow {
-                    usage.raise(AccessKind::Escaped);
-                } else {
-                    usage.raise(AccessKind::Direct);
-                }
+            _ if is_param(cur) => uses += 1,
+            ExprKind::Field(base, _) if is_param(base) => {}
+            ExprKind::If(cond, then, other) => {
+                stack.push(cond);
+                uses += whole_uses(then, param).max(whole_uses(other, param));
             }
-            ExprKind::Field(base, field)
-                if matches!(&base.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == ctx.param) =>
-            {
-                if ctx.closure_depth > 0 && !ctx.in_sync_borrow {
-                    usage.raise(AccessKind::Escaped);
-                }
-                usage.read_fields.insert(field.label.clone());
-                usage.raise(AccessKind::FieldReadOnly);
-            }
-            ExprKind::Update(..) | ExprKind::RecordOverlay(..)
-                if record_update_parts(cur).is_some_and(|(base, _)| {
-                    matches!(&base.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == ctx.param)
-                }) =>
-            {
-                let (_, fields) = record_update_parts(cur).expect("matched update");
-                if ctx.closure_depth > 0 && !ctx.in_sync_borrow {
-                    usage.raise(AccessKind::Escaped);
-                }
-                usage.raise(AccessKind::Mutated);
-                for (_, v) in fields {
-                    stack.push((v, ctx));
-                }
-            }
-            ExprKind::Lambda { params, body } => {
-                if params.iter().any(|p| pat_binders(&p.pat).contains(&ctx.param)) {
-                    continue;
-                }
-                let next = if ctx.in_sync_borrow {
-                    UsageCtx {
-                        in_sync_borrow: false,
-                        ..ctx
-                    }
-                } else {
-                    ctx.deeper()
-                };
-                stack.push((body, next));
-            }
-            ExprKind::Task(inner) | ExprKind::Generate { body: inner, .. } => {
-                stack.push((inner, ctx.deeper()));
-            }
-            ExprKind::Storage(storage) => scan_storage_usage(storage, ctx, usage, &mut stack),
-            ExprKind::Record(fields) => {
-                for (_, v) in fields {
-                    if matches!(&v.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == ctx.param) {
-                        usage.raise(AccessKind::Escaped);
-                    }
-                    stack.push((v, ctx));
-                }
-            }
-            ExprKind::Tuple(items) | ExprKind::List(items) => {
-                for item in items {
-                    if matches!(&item.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == ctx.param)
-                    {
-                        usage.raise(AccessKind::Escaped);
-                    }
-                    stack.push((item, ctx));
-                }
-            }
-            ExprKind::App { .. } => scan_app_usage(cur, ctx, usage, &mut stack),
-            ExprKind::Block(stmts, tail) => scan_block_usage(stmts, tail, ctx, &mut stack),
-            ExprKind::Match(scrut, arms) => scan_match_usage(scrut, arms, ctx, usage, &mut stack),
-            _ => cur.each_child(&mut |c| stack.push((c, ctx))),
+            _ => cur.each_child(&mut |child| stack.push(child)),
         }
     }
-}
-
-fn scan_block_usage<'a>(
-    stmts: &'a [flick_ir::Stmt],
-    tail: &'a Expr,
-    ctx: UsageCtx<'a>,
-    stack: &mut Vec<(&'a Expr, UsageCtx<'a>)>,
-) {
-    for stmt in stmts {
-        match stmt {
-            flick_ir::Stmt::Let { pat, value, .. } => {
-                stack.push((value, ctx));
-                if pat_binders(pat).contains(&ctx.param) {
-                    return;
-                }
-            }
-            flick_ir::Stmt::Var { name, value, .. } => {
-                stack.push((value, ctx));
-                if name == ctx.param {
-                    return;
-                }
-            }
-            flick_ir::Stmt::Assign(_, value) | flick_ir::Stmt::Expr(value) => {
-                stack.push((value, ctx));
-            }
-            flick_ir::Stmt::Fun { name, value, .. } => {
-                stack.push((value, ctx.deeper()));
-                if name == ctx.param {
-                    return;
-                }
-            }
-        }
-    }
-    stack.push((tail, ctx));
-}
-
-fn scan_match_usage<'a>(
-    scrut: &'a Expr,
-    arms: &'a [flick_ir::Arm],
-    ctx: UsageCtx<'a>,
-    usage: &mut ParamUsage,
-    stack: &mut Vec<(&'a Expr, UsageCtx<'a>)>,
-) {
-    stack.push((scrut, ctx));
-    let is_scrut = matches!(&scrut.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == ctx.param);
-    for arm in arms {
-        if is_scrut
-            && let Pat::List(_, Some(rest)) = &arm.pat
-            && !matches!(rest.as_ref(), Pat::Wild)
-        {
-            usage.raise(AccessKind::Escaped);
-        }
-        if pat_binders(&arm.pat).contains(&ctx.param) {
-            continue;
-        }
-        if let Some(g) = &arm.guard {
-            stack.push((g, ctx));
-        }
-        stack.push((&arm.body, ctx));
-    }
-}
-
-fn scan_storage_usage<'a>(
-    storage: &'a flick_ir::StorageExpr,
-    ctx: UsageCtx<'a>,
-    usage: &mut ParamUsage,
-    stack: &mut Vec<(&'a Expr, UsageCtx<'a>)>,
-) {
-    match &storage.op {
-        StorageOp::Borrow { .. } if storage.operands.len() == 2 => {
-            stack.push((&storage.operands[0], ctx));
-            stack.push((
-                &storage.operands[1],
-                UsageCtx {
-                    in_sync_borrow: true,
-                    ..ctx
-                },
-            ));
-        }
-        StorageOp::Store { owner, .. } if *owner != StorageOwner::Shared => {
-            if let Some(recv) = storage.operands.first()
-                && matches!(&recv.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == ctx.param)
-            {
-                usage.raise(AccessKind::Mutated);
-            }
-            for op in &storage.operands {
-                stack.push((op, ctx));
-            }
-        }
-        StorageOp::Load { field, .. } => {
-            if let Some(recv) = storage.operands.first()
-                && matches!(&recv.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == ctx.param)
-            {
-                usage.read_fields.insert(field.clone());
-                usage.raise(AccessKind::FieldReadOnly);
-            }
-        }
-        _ => {
-            for op in &storage.operands {
-                stack.push((op, ctx));
-            }
-        }
-    }
-}
-
-fn scan_app_usage<'a>(
-    expr: &'a Expr,
-    ctx: UsageCtx<'a>,
-    usage: &mut ParamUsage,
-    stack: &mut Vec<(&'a Expr, UsageCtx<'a>)>,
-) {
-    let (head, args) = app_spine(expr);
-    let head = peel_dicts(head);
-    for (idx, &(arg, _)) in args.iter().enumerate() {
-        let passes_param =
-            matches!(&arg.kind, ExprKind::Local(n) | ExprKind::Var(n) if n == ctx.param);
-        if passes_param {
-            match &head.kind {
-                ExprKind::Local(_)
-                | ExprKind::Var(_)
-                | ExprKind::Method { .. }
-                | ExprKind::Con(_) => {
-                    usage.raise(AccessKind::Escaped);
-                }
-                ExprKind::Global { module, name, .. } => {
-                    if is_slice_global(module, name) || is_cleanup_or_async_global(module, name) {
-                        usage.raise(AccessKind::Escaped);
-                    } else if let Some(ret) = ctx.foreigns.get(&(module.as_str(), name.as_str())) {
-                        if *ret != Some(Retention::Call) {
-                            usage.raise(AccessKind::Escaped);
-                        }
-                    } else {
-                        let callee = if module == ctx.module_name {
-                            ctx.local_summaries.get(name).cloned()
-                        } else {
-                            (ctx.imported)(module, name)
-                        };
-                        match callee.and_then(|s| {
-                            usage
-                                .propagated_caps
-                                .extend(s.required_capabilities.iter().copied());
-                            s.params.get(idx).map(|p| p.retention)
-                        }) {
-                            Some(ParamRetention::ReadLoanOnly) => {
-                                usage.raise(AccessKind::FieldReadOnly);
-                            }
-                            Some(ParamRetention::ExclusiveWrite) => {
-                                usage.raise(AccessKind::Mutated);
-                            }
-                            Some(ParamRetention::ConsumedNoRetain) => {}
-                            Some(ParamRetention::RetainedOrShared) | None => {
-                                usage.raise(AccessKind::Escaped);
-                            }
-                        }
-                    }
-                }
-                _ => usage.raise(AccessKind::Escaped),
-            }
-        } else {
-            stack.push((arg, ctx));
-        }
-    }
-    stack.push((head, ctx));
+    uses
 }
 
 fn classify_result(
@@ -526,7 +285,9 @@ fn classify_result(
                 } else {
                     imported(module, name)
                 };
-                if let Some(summary) = summary {
+                if let Some(summary) = summary
+                    && args.len() == summary.params.len()
+                {
                     return match summary.result {
                         ResultOwnership::FreshExclusive => ResultOwnership::FreshExclusive,
                         ResultOwnership::PassthroughParam(arg_idx) => args.get(arg_idx).map_or(
@@ -543,16 +304,4 @@ fn classify_result(
         }
         _ => ResultOwnership::SharedOrUnknown,
     }
-}
-
-fn is_primitive_scalar(ty: Option<&flick_ir::IrType>) -> bool {
-    let Some(flick_ir::IrType::Named { module, name, args }) = ty else {
-        return false;
-    };
-    args.is_empty()
-        && module == "Prelude"
-        && matches!(
-            name.as_str(),
-            "Int" | "Float" | "Bool" | "Unit" | "Char" | "Ordering"
-        )
 }

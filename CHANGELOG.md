@@ -96,6 +96,14 @@ break programs.
   `List.get`, piped `Int.max` and `Int.min`, and unpiped `List.contains`;
   in Go, `xs ++ [x]` and, in release builds, `List.fold_left f init xs`.
   Before, an effect or defect written first could happen second.
+- **Record updates in release JS and Go.** `{ ...r; x = v }` no longer
+  changes `r` where something still refers to it or reads it. A release build
+  writes into a record nothing else refers to instead of copying it, and it
+  missed a reference stored in a mutable field, assigned to a `let mut`,
+  taken from a branch, kept or given back by a function, or named by another
+  operand of the same expression, as in `f r { ...r; x = v }`. Swapping
+  fields, `{ ...r; x = r.y; y = r.x }`, also gave both the same value. The VM
+  and debug builds were right.
 - **`==` on cells in the VM.** `==` and `!=` on a `Ref`, alone or inside
   data, compare the cell itself, as `Ref.same`, JavaScript and Go do. The VM
   compares other mutable cells and arrays the same way. Before, it stopped
@@ -104,6 +112,10 @@ break programs.
   captures no storage of its owner may be captured by a child fiber. Before,
   calling itself was enough for `FLICK-T120`. So may a value whose type
   nothing infers, such as the `None` of `let (n, x) = (0, None)`.
+- **Erased equality witnesses compose.** Several `erased (Eq a b)` parameters
+  of one function hold together, and `Eq (List a) (List b)` also equates `a`
+  and `b`. The type checker accepted such functions, but the JS and Go
+  backends failed to build them with `FLICK-P013`.
 
 ### Tooling
 

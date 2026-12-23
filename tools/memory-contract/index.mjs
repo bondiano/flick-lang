@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseVmStats } from "../../vm/bench/perf/vm-benches.mjs";
-import { reads, vectors, wire, writes } from "./vectors.mjs";
+import { owners, reads, vectors, wire, writes } from "./vectors.mjs";
 
 const mode = process.argv[2] ?? "full";
 assert(["smoke", "full"].includes(mode), "usage: just memory-contract [smoke|full]");
@@ -41,7 +41,8 @@ const report = {
   vm: run(join(bin, "flick-vm"), ["--version"]),
   runtime: JSON.parse(readFileSync(join(root, "runtime/package.json"))).version,
   effect: JSON.parse(readFileSync(join(root, "packages/effect-ts/package.json"))).version,
-  fixture: digest(join(import.meta.dirname, "Memory.fl")), components: {}, results: [],
+  fixture: digest(join(import.meta.dirname, "Memory.fl")), owners: digest(join(import.meta.dirname, "Owners.fl")),
+  components: {}, results: [],
 };
 for (const name of ["js", "go", "wasm"]) {
   const pkg = join(root, "backends", name, "package");
@@ -96,20 +97,38 @@ ${functions.join("\n")}
 }
 `);
 
+// A checked-in module that is the whole program.
+function standalone(name) {
+  const cwd = join(dir, name);
+  mkdirSync(join(cwd, "src"), { recursive: true });
+  copyFileSync(join(import.meta.dirname, `${name}.fl`), join(cwd, `src/${name}.fl`));
+  writeFileSync(join(cwd, "flick.toml"), `schema-version = 1
+[project]
+kind = "app"
+entry = "${name}"
+[tools]
+"flick/go" = ["go"]
+[dependencies]
+std = "0.4.0"
+`);
+  return cwd;
+}
+const ownersApp = standalone("Owners");
+
 function build(cwd, profile, name, args, file) {
   const dest = join(cwd, `${name}-${profile}`);
   run(compiler, ["build", "--offline", "--quiet", "--profile", profile, "--out-dir", dest, ...args], { cwd });
   return join(dest, file);
 }
 
-function record(profile, target, artifact, actual, counters = {}) {
-  assert.equal(actual, output, `${target} ${profile}: memory results`);
+function record(profile, target, artifact, actual, counters = {}, suite = "memory", expected = output) {
+  assert.equal(actual, expected, `${target} ${profile}: ${suite} results`);
   const metrics = {
     allocationRequests: null, backingGrowthBytes: null, copiedBytes: null,
     retainedBytes: null, peakLiveBytes: null, ...counters,
   };
-  report.results.push({ profile, target, artifact: artifactHash(artifact), metrics });
-  console.log(`${target} ${profile}: ${cases.length} queries passed`);
+  report.results.push({ suite, profile, target, artifact: artifactHash(artifact), metrics });
+  console.log(`${target} ${profile}: ${expected.split("\n").length} ${suite} results passed`);
 }
 
 // Include process launch and host startup. These are observations, never a CI threshold.
@@ -145,8 +164,8 @@ async function wasm(profile) {
   record(profile, "wasm-wit", component, ...hostRun(join(bin, "examples/memory_contract"), [component], { input }));
 }
 
-function vm(profile) {
-  const image = build(consoleApp, profile, "vm", ["--target", "vm"], "main.fvm");
+function vm(profile, app, ...expected) {
+  const image = build(app, profile, "vm", ["--target", "vm"], "main.fvm");
   const modes = [["reference"], ["engine", "off"]];
   if (!smoke) modes.push(["engine", "on"]);
   for (const [tier, native] of modes) {
@@ -161,55 +180,69 @@ function vm(profile) {
     record(profile, name, image, actual, {
       ...timing, allocationRequests: stats.allocations, frees: stats.frees,
       nativeCalls: stats.native_calls, regionCalls: stats.region_calls,
-    });
+    }, ...expected);
   }
 }
 
-// A managed buffer must never silently satisfy a mandatory location.
-// Keep a caller-owned file in the output directory to detect partial publication.
-const invalid = join(dir, "requires-external");
-mkdirSync(join(invalid, "src"), { recursive: true });
-copyFileSync(join(import.meta.dirname, "RequiresExternal.fl"), join(invalid, "src/RequiresExternal.fl"));
-writeFileSync(join(invalid, "flick.toml"), `schema-version = 1
-[project]
-kind = "app"
-entry = "RequiresExternal"
-[tools]
-"flick/go" = ["go"]
-[dependencies]
-std = "0.4.0"
-`);
+// The rest of the console hosts: both JS runtimes and Go.
+function hosts(profile, app, ...expected) {
+  for (const runtime of ["rt", "effect"]) {
+    const name = `js-${runtime}`;
+    const file = build(app, profile, name, ["--target", "js", "--runtime", runtime], "flick-main.js");
+    record(profile, name, file, ...hostRun(process.execPath, [file]), ...expected);
+  }
+  const go = build(app, profile, "go", ["--target", "go"], process.platform === "win32" ? "flick-main.exe" : "flick-main");
+  record(profile, "go", go, ...hostRun(go, []), ...expected);
+}
 
-function rejectManaged(profile, target) {
-  const dest = join(invalid, `${target}-${profile}`);
+// Each program must be refused with one error, at `at`, before anything is
+// written: a caller-owned file in the output directory shows partial output.
+const refusals = [
+  // A managed buffer must never silently satisfy a mandatory location.
+  {
+    name: "RequiresExternal", targets: ["js", "go", "vm", "wasm"], code: "FLICK-T003",
+    message: /Buffer ExternalRam 1 Int.*Buffer Managed 1 Int/, at: /^frame$/,
+  },
+  // A slot that is lent cannot be lent again.
+  {
+    name: "OverlappingLoan", targets: ["js", "go", "vm", "wasm"], code: "FLICK-T135",
+    message: /`lease` is lent to a callback/, at: /^lease$/,
+  },
+  // Direct Wasm has no arena allocator, so it cannot lend a pool's slot.
+  {
+    name: "Owners", targets: ["wasm"], code: "FLICK-P013",
+    message: /lacks required capability `storage\.borrow`/, at: /^BufferPool\.borrow lease/,
+  },
+].map(refusal => ({ ...refusal, cwd: refusal.name === "Owners" ? ownersApp : standalone(refusal.name) }));
+
+function refuse(profile, target, { name, cwd, code, message, at }) {
+  const dest = join(cwd, `refused-${target}-${profile}`);
   mkdirSync(dest);
   writeFileSync(join(dest, "keep"), "original");
   const result = spawnSync(compiler, ["build", "--offline", "--quiet", "--diagnostics", "json",
-    "--profile", profile, "--target", target, "--out-dir", dest], { cwd: invalid, env, encoding: "utf8" });
+    "--profile", profile, "--target", target, "--out-dir", dest], { cwd, env, encoding: "utf8" });
   if (result.error) throw result.error;
-  assert.ok(result.status > 0, `${target} accepted unverified external RAM`);
+  assert.ok(result.status > 0, `${target} accepted ${name}`);
   const errors = result.stderr.trim().split("\n").map(line => JSON.parse(line)).filter(d => d.severity === "error");
-  assert.deepEqual(errors.map(d => d.code), ["FLICK-T003"]);
+  assert.deepEqual(errors.map(d => d.code), [code], `${name} on ${target}`);
   const [diagnostic] = errors;
-  assert.match(diagnostic.message, /Buffer ExternalRam 1 Int.*Buffer Managed 1 Int/);
-  const source = readFileSync(join(invalid, "src/RequiresExternal.fl"), "utf8");
-  assert.equal(source.slice(diagnostic.range.start, diagnostic.range.end), "frame");
+  assert.match(diagnostic.message, message);
+  const source = readFileSync(join(cwd, `src/${name}.fl`), "utf8");
+  assert.match(source.slice(diagnostic.range.start, diagnostic.range.end), at);
   assert.deepEqual(readdirSync(dest), ["keep"]);
   assert.equal(readFileSync(join(dest, "keep"), "utf8"), "original");
-  report.rejections.push({ profile, target, code: diagnostic.code, range: diagnostic.range });
+  report.rejections.push({ fixture: name, profile, target, code, range: diagnostic.range });
 }
 
 for (const profile of smoke ? ["debug"] : ["debug", "release"]) {
-  for (const target of ["js", "go", "vm", "wasm"]) rejectManaged(profile, target);
-  await wasm(profile);
-  vm(profile);
-  for (const runtime of ["rt", "effect"]) {
-    const name = `js-${runtime}`;
-    const file = build(consoleApp, profile, name, ["--target", "js", "--runtime", runtime], "flick-main.js");
-    record(profile, name, file, ...hostRun(process.execPath, [file]));
+  for (const refusal of refusals) {
+    for (const target of refusal.targets) refuse(profile, target, refusal);
   }
-  const go = build(consoleApp, profile, "go", ["--target", "go"], process.platform === "win32" ? "flick-main.exe" : "flick-main");
-  record(profile, "go", go, ...hostRun(go, []));
+  await wasm(profile);
+  for (const [app, ...expected] of [[consoleApp], [ownersApp, "ownership", owners.join("\n")]]) {
+    vm(profile, app, ...expected);
+    hosts(profile, app, ...expected);
+  }
 }
 const path = join(dir, "report.json");
 writeFileSync(path, JSON.stringify(report, null, 2) + "\n");

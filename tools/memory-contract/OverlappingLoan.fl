@@ -1,0 +1,16 @@
+module OverlappingLoan exposing (main, twice)
+
+import Buffer
+import BufferPool exposing (Lease)
+
+// `lease` is lent to the callback, so nothing else may borrow it there
+twice : Lease t Buffer.Managed 1 UInt8 ->{State} Unit
+let twice lease =
+  BufferPool.borrow lease (fun first ->
+    BufferPool.fill 1 first
+    BufferPool.borrow lease (BufferPool.fill 2 _)
+  )
+  BufferPool.release lease
+
+main : Unit -> Unit
+let main () = ()
