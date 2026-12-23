@@ -34,9 +34,9 @@ fn contextual_fixes_follow_unsaved_return_types() {
         .find(|a| a["title"] == "propagate with `?`")
         .expect("propagation");
     assert_ne!(q["isPreferred"], true);
-    let fixed = apply_action(source, &file, q);
-    assert_eq!(fixed, source.replace("*/ n)", "*/ n?)"));
-    lsp.notify("textDocument/didChange", &change(2, &fixed));
+    let propagated = apply_action(source, &file, q);
+    assert_eq!(propagated, source.replace("*/ n)", "*/ n?)"));
+    lsp.notify("textDocument/didChange", &change(2, &propagated));
     assert!(lsp.diagnostics(&file).is_empty());
 
     let plain = source
