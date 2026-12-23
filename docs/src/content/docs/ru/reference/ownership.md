@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "80310e261659fc71"
+source_hash: "211c4f1678bf933f"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -927,6 +927,53 @@ type Table k v
 - **Команды воспроизведения:**
   - Оракул, контрольные отказы, воспроизведение по seed и литмус-матрица: `cargo test -p flick-model --test atomic_oracle`
   - Сбор и проверка живых трасс `flick/js`, `flick/go` и `flick/vm`: `cargo test -p flick --profile e2e --test atomic_oracle_replay -- --include-ignored`
+
+## Массивы, общие для одного владельца (`MutableArray`)
+
+`MutableArray a` — массив фиксированной длины, который живёт дольше блока
+`mut`. Каждая переменная одного массива видит все записи в него; два вызова
+`make` или `from_list` дают независимые массивы, а `from_list` и `to_list`
+копируют элементы, поэтому список никогда не меняется. Границы у `get` и `set`
+те же, что у `Local.Array`: индекс вне `0 .. length - 1` завершается ошибкой
+`Local.Array.IndexError` и ничего не меняет, а отрицательный размер даёт пустой
+массив.
+
+```flick
+module App.Visits exposing (..)
+
+import Local.Array exposing (IndexError)
+import MutableArray exposing (MutableArray)
+
+/// One counter for each page, which every holder of the array sees.
+visit : MutableArray Int -> Int ->{State; IndexError} Int
+let visit pages page =
+  let count = MutableArray.get pages page + 1
+  MutableArray.set pages page count
+  count
+
+twice : Unit ->{State; IndexError} List Int
+let twice () =
+  let pages = MutableArray.make 3 0
+  let alias = pages
+  let _ = visit pages 1
+  let _ = visit alias 1
+  MutableArray.to_list pages
+```
+
+Массив остаётся у кода, который его создал. Он не обладает `Send`, поэтому
+файбер не может его захватить (`FLICK-T120`), а запись `Owned` не может его
+держать (`FLICK-T117`). Чтобы передать хранилище другому владельцу, заполните
+`OwnedArray` и переместите его; `OwnedArray.from_list (MutableArray.to_list a)`
+копирует элементы существующего массива. Выбирайте по тому, где живёт
+состояние:
+
+| Массив | Живёт в | Псевдонимы | Переходит к другому владельцу |
+| - | - | - | - |
+| `Local.Array` | одном блоке `mut` | да, внутри блока | нет |
+| `MutableArray` | владельце, который его создал | да | нет |
+| `OwnedArray` | переменной, которая его держит | нет | да, перемещением |
+
+VM, JavaScript и Go его поддерживают. Прямой Wasm отклоняет его с `FLICK-P012`.
 
 ## Непересекающиеся владеемые массивы (`OwnedArray`)
 

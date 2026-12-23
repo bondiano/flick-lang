@@ -1,0 +1,10 @@
+same: 7, set, 3[9, 7, 7]
+same: 7, set, 3[7, 7, 9]
+same: outside 3/3, outside 3/3, 3[7, 7, 7]
+same: outside -1/3, outside -1/3, 3[7, 7, 7]
+same: outside 0/0, outside 0/0, 0[]
+same: outside 0/0, outside 0/0, 0[]
+20
+[1, 2, 3][1, 2, 3][1, 2, 3]
+set after ["array", "index", "value"]
+outside after ["array", "index", "value"]
