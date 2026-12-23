@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use flick_vm_core::{Data, Error, Heap, Value};
+use flick_vm_stdlib::HostWakeKey;
 
 use super::super::error_map::{ok, opt_none, opt_some};
 use super::native::Gpu;
@@ -31,6 +32,7 @@ enum PollState {
 fn prepare_staging_buffer_readback(
     devices: &mut Devices,
     device_id: i64,
+    rb_id: i64,
     buf_id: i64,
     range: BufferRangeSpec,
     gpu: &Gpu,
@@ -66,9 +68,13 @@ fn prepare_staging_buffer_readback(
     gpu.submit(command)?;
     let signal = Arc::new(OnceLock::new());
     let notify = signal.clone();
+    let hub = gpu.wake_hub().cloned();
     if let Err(error) = gpu.checked(|| {
         staging.map_async(wgpu::MapMode::Read, .., move |res| {
             let _ = notify.set(res);
+            if let Some(hub) = &hub {
+                hub.notify(HostWakeKey::GpuReadback(device_id, rb_id));
+            }
         });
     }) {
         devices.retire_staging(range.size, gpu);
@@ -84,9 +90,14 @@ fn prepare_staging_buffer_readback(
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "direct-map readback setup carries device/readback/buffer ids and alignment offsets"
+)]
 fn prepare_direct_map_readback(
     devices: &mut Devices,
     device_id: i64,
+    rb_id: i64,
     buf_id: i64,
     range: BufferRangeSpec,
     map_start: u64,
@@ -97,6 +108,7 @@ fn prepare_direct_map_readback(
     let map_end = range.offset + range.size;
     let signal = Arc::new(OnceLock::new());
     let notify = signal.clone();
+    let hub = gpu.wake_hub().cloned();
     let res = devices
         .resources_mut(device_id)
         .ok_or_else(Failure::closed)?;
@@ -108,6 +120,9 @@ fn prepare_direct_map_readback(
         buf.buffer
             .map_async(wgpu::MapMode::Read, map_start..map_end, move |res| {
                 let _ = notify.set(res);
+                if let Some(hub) = &hub {
+                    hub.notify(HostWakeKey::GpuReadback(device_id, rb_id));
+                }
             });
     })?;
     buf.mapped = true;
@@ -201,7 +216,7 @@ pub(super) fn start_read_buffer(
     let entry = match mode {
         BufferReadMode::Empty => Ok(empty_readback()),
         BufferReadMode::Staging => {
-            prepare_staging_buffer_readback(devices, device_id, buf_id, range, &gpu)
+            prepare_staging_buffer_readback(devices, device_id, rb_id, buf_id, range, &gpu)
         }
         BufferReadMode::DirectMap {
             map_start,
@@ -209,6 +224,7 @@ pub(super) fn start_read_buffer(
         } => prepare_direct_map_readback(
             devices,
             device_id,
+            rb_id,
             buf_id,
             range,
             map_start,
@@ -225,6 +241,7 @@ pub(super) fn start_read_buffer(
 fn prepare_staging_texture_readback(
     devices: &mut Devices,
     device_id: i64,
+    rb_id: i64,
     tex_id: i64,
     region: TextureRegionSpec,
     layout: TextureReadbackLayout,
@@ -279,9 +296,13 @@ fn prepare_staging_texture_readback(
     gpu.submit(command)?;
     let signal = Arc::new(OnceLock::new());
     let notify = signal.clone();
+    let hub = gpu.wake_hub().cloned();
     if let Err(error) = gpu.checked(|| {
         staging.map_async(wgpu::MapMode::Read, .., move |res| {
             let _ = notify.set(res);
+            if let Some(hub) = &hub {
+                hub.notify(HostWakeKey::GpuReadback(device_id, rb_id));
+            }
         });
     }) {
         devices.retire_staging(layout.staging_size, gpu);
@@ -344,9 +365,9 @@ pub(super) fn start_read_texture(
     };
     let entry = match layout {
         None => Ok(empty_readback()),
-        Some(layout) => {
-            prepare_staging_texture_readback(devices, device_id, tex_id, region, layout, &gpu)
-        }
+        Some(layout) => prepare_staging_texture_readback(
+            devices, device_id, rb_id, tex_id, region, layout, &gpu,
+        ),
     };
     match entry {
         Ok(entry) => install_readback(heap, devices, device_id, rb_id, entry),

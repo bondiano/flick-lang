@@ -12,8 +12,7 @@ use flick_vm_core::flat::{
 };
 use flick_vm_core::{Data, Error, Heap, Value};
 use flick_vm_kernel::value::KernelValue;
-use flick_vm_stdlib::HostMode;
-use flick_vm_stdlib::{self as stdlib, HostContext, VmHooks};
+use flick_vm_stdlib::{self as stdlib, HostContext, HostMode, VmHooks};
 
 use super::machine::{CachedEntry, ColdEnd, End, GlobalOrigin, Machine};
 
@@ -34,7 +33,7 @@ impl Machine<'_, '_> {
         clippy::fn_params_excessive_bools,
         reason = "cold boundary flags mirror host-service options"
     )]
-    fn eval_cold_args_to_val(
+    pub(super) fn eval_cold_args_to_val(
         &mut self,
         f: impl FnOnce(&mut Heap, &[Value], &mut dyn VmHooks) -> Result<Value, Error>,
         offer_http: bool,
@@ -177,6 +176,12 @@ impl Machine<'_, '_> {
         op: HostServiceIntrinsic,
         args: &[usize],
     ) -> Result<(), Error> {
+        if matches!(
+            op,
+            HostServiceIntrinsic::HostWait | HostServiceIntrinsic::HostWaitReady
+        ) {
+            return self.exec_host_wait(dst, op, args);
+        }
         self.stage_slots(args)?;
         let res = self.eval_cold_args_to_val(
             |cold, cold_args, hooks| stdlib::eval_host_service(cold, op, cold_args, hooks),

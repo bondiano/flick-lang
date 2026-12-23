@@ -44,6 +44,10 @@ impl Input {
         }
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
     pub(super) fn push(&mut self, event: Event) {
         if self.closed {
             return;

@@ -480,6 +480,12 @@ impl Machine<'_, '_> {
         }
         self.cleanup_coords_and_groups(roots);
         self.cleanup_memo_maps(roots);
+        for (id, task) in mem::take(&mut self.pending_host_tasks) {
+            self.host_services.wake_hub().cancel(id);
+            if let Some(cf) = task.catch_fn {
+                KernelValue::push_roots(cf, roots);
+            }
+        }
         self.run_queue.clear();
         self.timers.clear();
         self.test_clock_waiter = None;

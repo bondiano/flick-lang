@@ -121,6 +121,11 @@ impl Machine<'_, '_> {
                 let value = self.host_primitive(primitive)?;
                 self.primitive_result(binding, value)?;
             }
+            Intrinsic::HostService(
+                op @ (HostServiceIntrinsic::HostWait | HostServiceIntrinsic::HostWaitReady),
+            ) => {
+                self.host_wait_service(op, binding)?;
+            }
             Intrinsic::HostService(op) => {
                 let value = self.host_service(op)?;
                 self.primitive_result(binding, value)?;

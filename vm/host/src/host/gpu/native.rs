@@ -9,10 +9,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::{Context, Poll, Waker};
 
+use flick_vm_stdlib::{HostWakeHub, HostWakeKey};
+
 use super::Failure;
 #[cfg(feature = "window")]
 use super::frame_pass::DeferredSeq;
 use super::stats::TimestampMode;
+use super::wait::GpuWaitDriver;
 
 static INSTANCE: OnceLock<wgpu::Instance> = OnceLock::new();
 
@@ -63,6 +66,9 @@ pub(crate) enum RetainedGpuHandle {
 
 #[derive(Debug)]
 pub(super) struct Status {
+    device_id: i64,
+    wake_hub: Option<Arc<HostWakeHub>>,
+    wait_driver: Mutex<Option<GpuWaitDriver>>,
     fault: Mutex<Option<Failure>>,
     closed: AtomicBool,
     pub(super) pending: AtomicUsize,
@@ -74,7 +80,16 @@ pub(super) struct Status {
 
 impl Default for Status {
     fn default() -> Self {
+        Self::with_wake(0, None)
+    }
+}
+
+impl Status {
+    pub(super) fn with_wake(device_id: i64, wake_hub: Option<Arc<HostWakeHub>>) -> Self {
         Self {
+            device_id,
+            wake_hub,
+            wait_driver: Mutex::new(None),
             fault: Mutex::new(None),
             closed: AtomicBool::new(false),
             pending: AtomicUsize::new(0),
@@ -84,9 +99,7 @@ impl Default for Status {
             last_ok_seq: AtomicU64::new(0),
         }
     }
-}
 
-impl Status {
     pub(super) fn reserve_seq(&self) -> Result<u64, Failure> {
         self.next_seq
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
@@ -101,6 +114,9 @@ impl Status {
 
     pub(super) fn mark_completed(&self, seq: u64) {
         let _ = self.completed_seq.fetch_max(seq, Ordering::AcqRel);
+        if let Some(hub) = &self.wake_hub {
+            hub.notify(HostWakeKey::GpuSubmission(self.device_id, seq));
+        }
     }
 
     pub(super) fn is_seq_complete(&self, seq: u64) -> Result<bool, Failure> {
@@ -119,6 +135,10 @@ impl Status {
         let mut current = self.fault.lock().unwrap_or_else(PoisonError::into_inner);
         if current.is_none() || fault.reason == "Lost" {
             *current = Some(fault);
+        }
+        drop(current);
+        if let Some(hub) = &self.wake_hub {
+            hub.notify_device(self.device_id);
         }
     }
 
@@ -196,7 +216,12 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    pub(super) fn open(limits: wgpu::Limits, timestamps: TimestampMode) -> Result<Self, Failure> {
+    pub(super) fn open(
+        device_id: i64,
+        wake_hub: Option<Arc<HostWakeHub>>,
+        limits: wgpu::Limits,
+        timestamps: TimestampMode,
+    ) -> Result<Self, Failure> {
         let instance = INSTANCE
             .get_or_init(|| wgpu::Instance::new(&wgpu::InstanceDescriptor::default()))
             .clone();
@@ -222,7 +247,7 @@ impl Gpu {
             ..Default::default()
         }))?
         .map_err(|why| Failure::new("Unavailable", why.to_string()))?;
-        let status = Arc::new(Status::default());
+        let status = Arc::new(Status::with_wake(device_id, wake_hub));
         let errors = status.clone();
         device.on_uncaptured_error(Arc::new(move |error| errors.record(driver_error(&error))));
         let loss = status.clone();
@@ -237,6 +262,29 @@ impl Gpu {
         })
     }
 
+    pub(crate) fn wake_hub(&self) -> Option<&Arc<HostWakeHub>> {
+        self.status.wake_hub.as_ref()
+    }
+
+    pub(super) fn arm_wait(&self) {
+        if self.status.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let mut slot = self
+            .status
+            .wait_driver
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(driver) = slot.as_ref() {
+            driver.arm();
+        } else {
+            *slot = Some(GpuWaitDriver::spawn(
+                self.device.clone(),
+                Arc::clone(&self.status),
+            ));
+        }
+    }
+
     pub(crate) fn poll(&self) -> Result<(), Failure> {
         self.status.check()?;
         self.device
@@ -247,6 +295,18 @@ impl Gpu {
 
     pub(super) fn retire(&self) {
         self.status.closed.store(true, Ordering::Release);
+        if let Some(driver) = self
+            .status
+            .wait_driver
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            driver.shutdown();
+        }
+        if let Some(hub) = &self.status.wake_hub {
+            hub.notify_device(self.status.device_id);
+        }
     }
 
     pub(crate) fn outstanding(&self) -> bool {

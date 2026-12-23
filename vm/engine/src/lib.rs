@@ -15,6 +15,7 @@ mod bridge_fibers;
 mod bridge_generators;
 mod bridge_groups;
 mod bridge_handlers;
+mod bridge_host_wait;
 mod bridge_layers;
 mod bridge_lazy;
 mod bridge_recovery;

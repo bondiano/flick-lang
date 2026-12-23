@@ -33,16 +33,18 @@ mod validate;
 #[cfg(test)]
 mod validate_tests;
 mod values;
+mod wait;
 
 use std::collections::BTreeMap;
 use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::thread;
+use std::time::Instant;
 
 use flick_core::ir::memory::HostServiceIntrinsic;
 use flick_vm_core::{Error, Heap, Value};
-use flick_vm_stdlib::{HostMode, VmHooks};
+use flick_vm_stdlib::{HostMode, HostWakeHub, HostWakeKey, VmHooks};
 
 use super::error_map::{handle_id, ok};
 use super::graphics_error;
@@ -55,6 +57,7 @@ use table::DeviceResources;
 #[cfg(test)]
 use values::limits;
 use values::{CopyDirection, descriptor};
+pub(super) use wait::prepare_wait;
 
 const DEVICE: &str = "$vm_gpu_device";
 const QUEUE: &str = "$vm_gpu_queue";
@@ -138,6 +141,7 @@ pub(super) struct Devices {
     max_device_bytes: u64,
     max_session_bytes: u64,
     stats: stats::GpuCounters,
+    wake_hub: Option<Arc<HostWakeHub>>,
 }
 
 impl Default for Devices {
@@ -155,7 +159,21 @@ impl Devices {
             max_device_bytes,
             max_session_bytes,
             stats: stats::GpuCounters::default(),
+            wake_hub: None,
         }
+    }
+
+    pub(super) fn set_wake_hub(&mut self, hub: Arc<HostWakeHub>) {
+        self.wake_hub = Some(hub);
+    }
+
+    pub(super) fn is_device_settled(&self, id: i64) -> bool {
+        self.live.get(&id).is_none_or(|t| t.result.get().is_some())
+    }
+
+    pub(super) fn pending_readback_deadline(&self, dev: i64, rb: i64) -> Option<Instant> {
+        let entry = self.resources(dev)?.readbacks.get(&rb)?;
+        entry.signal.get().is_none().then_some(entry.deadline)
     }
 }
 
@@ -312,6 +330,9 @@ impl Devices {
         if let Some((bytes, gpu)) = retired {
             self.retired_staging.push((bytes, gpu));
         }
+        if let Some(hub) = &self.wake_hub {
+            hub.notify(HostWakeKey::GpuReadback(device_id, rb_id));
+        }
         self.reap();
     }
 
@@ -341,13 +362,17 @@ impl Devices {
             }
         };
         let timestamps = self.stats.timestamp_mode();
+        let hub = self.wake_hub.clone();
         let spawned = thread::Builder::new()
             .name("flick-gpu-open".into())
             .spawn(move || {
                 let _guard = worker;
-                let result = catch_unwind(|| Gpu::open(limits, timestamps))
+                let result = catch_unwind(|| Gpu::open(id, hub.clone(), limits, timestamps))
                     .unwrap_or_else(|_| Err(Failure::new("Lost", "graphics driver stopped")));
                 let _ = request.set(result);
+                if let Some(hub) = hub {
+                    hub.notify(HostWakeKey::GpuDevice(id));
+                }
             });
         if let Err(why) = spawned {
             self.live.remove(&id);
@@ -415,6 +440,9 @@ impl Devices {
                 )),
             }
         }
+        if let Some(hub) = &self.wake_hub {
+            hub.notify_device(id);
+        }
         self.reap();
     }
 
@@ -446,19 +474,6 @@ impl Drop for Worker {
     }
 }
 
-const fn is_destroy_op(op: HostServiceIntrinsic) -> bool {
-    use HostServiceIntrinsic as H;
-    matches!(
-        op,
-        H::GraphicsClose
-            | H::GraphicsBufferDestroy
-            | H::GraphicsTextureDestroy
-            | H::GraphicsTextureViewDestroy
-            | H::GraphicsSamplerDestroy
-            | H::GraphicsReadbackCancel
-    ) || pipelines::is_destroy_op(op)
-}
-
 pub(super) fn run(
     heap: &mut Heap,
     op: HostServiceIntrinsic,
@@ -466,7 +481,7 @@ pub(super) fn run(
     hooks: &mut dyn VmHooks,
 ) -> Result<Value, Error> {
     if hooks.host_mode() == HostMode::Deterministic {
-        if is_destroy_op(op) {
+        if wait::is_destroy_op(op) {
             return Ok(Value::Unit);
         }
         return graphics_error(heap, "Unavailable", "deterministic host has no GPU");
