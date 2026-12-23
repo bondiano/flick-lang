@@ -441,7 +441,9 @@ fn forms(cx: &Cx, t: &Type, budget: &Stage, block: bool) -> Vec<Form> {
         Stage::Runtime(r, e) => (r.clone(), e.clone()),
     };
     let has = |s: &str| services.elems.contains_key(&service(s));
-    let runtime = matches!(budget, Stage::Runtime(..));
+    // a callee at a pure position takes its row variable at `none`: that stage
+    // has no `Alloc`, so it allows no runtime form
+    let runtime = services.elems.contains_key(&SealedEffect::Io.path());
     let mut forms = vec![Form::Leaf, Form::Intro, Form::Match, Form::Call];
     // data only where the type is inferred, not checked: under a
     // projection, and of the task `await` runs; a λ there takes its least
