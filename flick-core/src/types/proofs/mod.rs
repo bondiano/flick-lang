@@ -8,11 +8,13 @@
 //! use other than applied to one argument is an error. The contract is
 //! `docs/formal/refinements.md`.
 
+mod bounds;
 mod contract;
 mod discharge;
 mod exported;
 mod formula;
 mod interval;
+mod lengths;
 mod logic;
 #[cfg(test)]
 mod props;
@@ -24,6 +26,7 @@ use std::rc::Rc;
 
 pub(super) use formula::Fact;
 use formula::{Raw, Value};
+use lengths::Bound;
 use logic::Formula;
 
 use super::Checker;
@@ -84,21 +87,45 @@ pub(super) struct Proofs<'a> {
     spelled: HashSet<Range>,
     /// The value an immutable `let y = x` binds `y` to, by `y`'s binder.
     aliases: Vec<(u32, Value)>,
+    /// The lists whose length is another collection's, by their binder.
+    counted: Vec<(u32, Value)>,
     /// The primitive comparisons, by their range, and the type they compare.
     compared: HashMap<Range, Num>,
     /// Where a dictionary is passed, read when the module is solved.
     given: HashSet<Range>,
+    /// Whether the module names an operation that reads at a proven index.
+    indexes: bool,
+    /// The applications of those operations, each to be proved.
+    reads: Vec<bounds::Read>,
 }
 
 impl Proofs<'_> {
-    /// Whether facts are gathered: the module has an invariant to prove.
+    /// The proofs of a module with this text.
+    pub(super) fn of(text: &str) -> Self {
+        Proofs {
+            indexes: text.contains(bounds::PROVEN),
+            ..Proofs::default()
+        }
+    }
+
+    /// Whether facts are gathered: the module has an invariant to prove, or
+    /// reads at a proven index.
     pub(super) fn enabled(&self) -> bool {
-        self.contracts.iter().any(|c| c.active)
+        self.indexes || self.contracts.iter().any(|c| c.active)
     }
 
     fn aliased(&self, at: u32) -> Value {
         let alias = self.aliases.iter().rev().find(|(of, _)| *of == at);
         alias.map_or(Value::Local(at), |(_, v)| v.clone())
+    }
+
+    /// The collection whose length `value` has: itself, or another.
+    fn counted(&self, value: Value) -> Value {
+        let Value::Local(at) = value else {
+            return value;
+        };
+        let other = self.counted.iter().rev().find(|(of, _)| *of == at);
+        other.map_or(value, |(_, v)| v.clone())
     }
 
     /// The invariant whose `value` companion is `module.name`.
@@ -155,9 +182,9 @@ impl Checker<'_> {
     }
 
     /// The value `let` binds to the binder at `at` when it names another:
-    /// facts of either are facts of both. Read before the binder is in
-    /// scope.
-    pub(super) fn let_alias(&self, parts: &super::bindings::LetParts) -> Option<Value> {
+    /// facts of either are facts of both. Or the collection it has the
+    /// length of. Read before the binder is in scope.
+    pub(super) fn let_alias(&self, parts: &super::bindings::LetParts) -> Option<Bound> {
         if !self.proofs.enabled() || parts.is_function() || parts.rec {
             return None;
         }
@@ -167,12 +194,18 @@ impl Checker<'_> {
             (Some(only), None) => only,
             _ => body,
         };
-        self.proof_value(only)
+        let value = self.proof_value(only);
+        let counted = match value {
+            Some(_) => None,
+            None => self.proof_counted(only),
+        };
+        Some(Bound { value, counted })
     }
 
-    pub(super) fn proof_alias(&mut self, at: u32, value: Option<Value>) {
-        if let Some(value) = value {
-            self.proofs.aliases.push((at, value));
+    pub(super) fn proof_alias(&mut self, at: u32, bound: Option<Bound>) {
+        if let Some(Bound { value, counted }) = bound {
+            self.proofs.aliases.extend(value.map(|v| (at, v)));
+            self.proofs.counted.extend(counted.map(|v| (at, v)));
         }
     }
 
@@ -235,7 +268,8 @@ impl Checker<'_> {
 
     /// `head args` where `head` is a constructor with an invariant: the
     /// check must hold for the first argument.
-    pub(super) fn note_construction(&mut self, head: &Node, args: &[&Node]) {
+    pub(super) fn note_construction(&mut self, head: &Node, args: &[&Node], params: &[Type]) {
+        self.note_read(head, args, params);
         let at = head.range();
         let Some(Ref::Constructor(c)) = self.typing.names.get(&at) else {
             return;

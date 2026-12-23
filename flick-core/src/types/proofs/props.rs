@@ -9,11 +9,12 @@ use std::rc::Rc;
 use super::interval::{Bound, Op};
 use super::logic::{Atomic, Formula, Knowledge};
 
-/// An atom of the test: `x_i op c`, or the call `f_i` of `x_0`, which the
+/// An atom of the test: `x_i op c`, `x_i < x_j` of two ints, or the call `f_i` of `x_0`, which the
 /// world gives a result or none.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum T {
     Compare(usize, Op, Bound),
+    Order(usize, usize),
     Call(usize),
 }
 
@@ -23,7 +24,14 @@ impl Atomic for T {
     fn comparison(&self) -> Option<(&usize, Op, Bound)> {
         match self {
             T::Compare(i, op, bound) => Some((i, *op, *bound)),
-            T::Call(_) => None,
+            T::Order(..) | T::Call(_) => None,
+        }
+    }
+
+    fn order(&self) -> Option<(&usize, &usize)> {
+        match self {
+            T::Order(i, j) => Some((i, j)),
+            _ => None,
         }
     }
 
@@ -52,9 +60,9 @@ const FLOATS: [f64; 9] = [-1.0, -0.0, 0.0, 0.5, 1.0, 65535.5, 65536.0, 1e308, -1
 const INTS: [i32; 6] = [i32::MIN, -1, 0, 1, 65536, i32::MAX];
 const OPS: [Op; 4] = [Op::Lt, Op::Le, Op::Gt, Op::Ge];
 
-/// The world: `x_0`, `x_1` floats, `x_2` an int; each call's result.
+/// The world: `x_0`, `x_1` floats, `x_2`, `x_3` ints; each call's result.
 struct World {
-    xs: [f64; 3],
+    xs: [f64; 4],
     calls: [Option<bool>; 2],
 }
 
@@ -72,7 +80,7 @@ impl World {
         };
         let call = |rng: &mut Rng| [Some(true), Some(false), None][rng.below(3)];
         World {
-            xs: [float(rng), float(rng), int(rng)],
+            xs: [float(rng), float(rng), int(rng), int(rng)],
             calls: [call(rng), call(rng)],
         }
     }
@@ -83,6 +91,7 @@ impl World {
         match formula {
             Formula::Const(b) => Some(*b),
             Formula::Atom(T::Compare(i, op, bound)) => Some(op.of(self.xs[*i], bound.value())),
+            Formula::Atom(T::Order(i, j)) => Some(self.xs[*i] < self.xs[*j]),
             Formula::Atom(T::Call(i)) => self.calls[*i],
             Formula::Not(x) => self.eval(x).map(|b| !b),
             Formula::And(x, y) => {
@@ -108,9 +117,13 @@ fn atom(rng: &mut Rng) -> T {
     if rng.below(5) == 0 {
         return T::Call(rng.below(2));
     }
-    let i = rng.below(3);
+    if rng.below(4) == 0 {
+        let i = 2 + rng.below(2);
+        return T::Order(i, 5 - i);
+    }
+    let i = rng.below(4);
     let op = OPS[rng.below(4)];
-    let bound = if i == 2 {
+    let bound = if i >= 2 {
         Bound::Int(INTS[rng.below(INTS.len())])
     } else {
         Bound::Float(FLOATS[rng.below(FLOATS.len())].to_bits())
@@ -162,4 +175,32 @@ fn what_the_logic_proves_holds_in_every_world_its_facts_allow() {
         proved > 300 && checked > 3000,
         "{proved} proofs, {checked} worlds"
     );
+}
+
+#[test]
+fn an_order_the_bounds_of_two_ints_decide_holds_in_every_world_of_the_bounds() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let mut decided = [0, 0];
+    for _ in 0..4000 {
+        // up to two bounds of each int, and the order of the two
+        let facts: Vec<_> = (0..4)
+            .map(|k| {
+                let bound = Bound::Int(INTS[rng.below(INTS.len())]);
+                let fact = T::Compare(2 + k % 2, OPS[rng.below(4)], bound);
+                (Rc::new(Formula::Atom(fact)), rng.below(2) == 0)
+            })
+            .collect();
+        let goal = Formula::Atom(T::Order(2, 3));
+        let Some(result) = Knowledge::of(&facts, &|_| None).holds(&goal) else {
+            continue;
+        };
+        for _ in 0..100 {
+            let world = World::random(&mut rng);
+            if facts.iter().all(|(f, b)| world.eval(f) == Some(*b)) {
+                decided[usize::from(result)] += 1;
+                assert_eq!(world.eval(&goal), Some(result), "{facts:?}");
+            }
+        }
+    }
+    assert!(decided.iter().all(|n| *n > 300), "{decided:?}");
 }

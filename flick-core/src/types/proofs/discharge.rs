@@ -5,8 +5,9 @@
 use std::mem;
 use std::rc::Rc;
 
-use super::formula::{Atom, Raw, Value, word};
-use super::interval::Bound;
+use super::bounds::emptiness;
+use super::formula::{Atom, Fact, Raw, Value, word};
+use super::interval::{Bound, Op};
 use super::logic::{Formula, Knowledge};
 use super::{Checker, Pending};
 use crate::diagnostics::codes;
@@ -23,7 +24,7 @@ impl Checker<'_> {
     /// Decides each obligation once the module is solved: its operators and
     /// its dictionaries are known.
     pub(in crate::types) fn discharge_proofs(&mut self) {
-        if self.proofs.contracts.is_empty() {
+        if self.proofs.contracts.is_empty() && !self.proofs.indexes {
             return;
         }
         self.proofs.given = self.typing.dictionary_sites();
@@ -47,6 +48,7 @@ impl Checker<'_> {
                 self.decide_proof(&pending, &summaries);
             }
         }
+        self.discharge_reads(&summaries);
     }
 
     fn operation_name(&self, index: usize, at: Range) -> String {
@@ -65,43 +67,7 @@ impl Checker<'_> {
             name: contract.check.clone(),
             argument: pending.subject.clone(),
         });
-        let mut facts: Vec<(Rc<Formula<Atom>>, bool)> = (pending.facts.iter())
-            .map(|(f, b)| (Rc::new(self.settle_fact(f)), *b))
-            .collect();
-        // each `T.value v` the facts name holds the invariant of `T`
-        let mut projections = Vec::new();
-        projections_in(&pending.subject, &mut projections);
-        for (fact, _) in &facts {
-            fact.each_atom(&mut |a| match a {
-                Atom::Call { argument: v, .. }
-                | Atom::Truth(v)
-                | Atom::Compare { value: v, .. }
-                | Atom::Equals { value: v, .. } => projections_in(v, &mut projections),
-            });
-        }
-        for (index, of) in projections {
-            let held = &self.proofs.contracts[index];
-            let atom = Atom::Call {
-                module: held.module.clone(),
-                name: held.check.clone(),
-                argument: Value::Projection(index, of),
-            };
-            facts.push((Rc::new(Formula::Atom(atom)), true));
-        }
-        let unfold = |atom: &Atom| {
-            let Atom::Call {
-                module,
-                name,
-                argument,
-            } = atom
-            else {
-                return None;
-            };
-            let index = self.proofs.checked_by(module, name)?;
-            let summary = summaries[index].as_ref()?;
-            Some(summary.map(&mut |a| Formula::Atom(a.given(argument))))
-        };
-        let knowledge = Knowledge::of(&facts, &unfold);
+        let knowledge = self.established(&pending.facts, &[&pending.subject], summaries);
         let summary = (summaries[pending.contract].as_ref())
             .map(|s| s.map(&mut |a: &Atom| Formula::Atom(a.given(&pending.subject))));
         let results = [Some(&check), summary.as_ref()].map(|f| f.and_then(|f| knowledge.holds(f)));
@@ -127,6 +93,77 @@ impl Checker<'_> {
         let message =
             format!("cannot prove the check of `{ty}` holds for this value: {part}; {runtime}");
         self.error(codes::T077, pending.span, message);
+    }
+
+    /// What the facts of a path establish, with what holds of any value
+    /// they or `subjects` name.
+    pub(super) fn established(
+        &self,
+        facts: &[Fact],
+        subjects: &[&Value],
+        summaries: &[Option<Formula<Atom>>],
+    ) -> Knowledge<Atom> {
+        let mut facts: Vec<(Rc<Formula<Atom>>, bool)> = (facts.iter())
+            .map(|(f, b)| (Rc::new(self.settle_fact(f)), *b))
+            .collect();
+        // each `T.value v` the facts name holds the invariant of `T`
+        let (mut projections, mut lengths) = (Vec::new(), Vec::new());
+        for subject in subjects {
+            known_in(subject, &mut projections, &mut lengths);
+        }
+        for (fact, _) in &facts {
+            fact.each_atom(&mut |a| match a {
+                Atom::Call { argument: v, .. }
+                | Atom::Truth(v)
+                | Atom::Compare { value: v, .. }
+                | Atom::Equals { value: v, .. } => known_in(v, &mut projections, &mut lengths),
+                Atom::Member {
+                    key: left,
+                    map: right,
+                }
+                | Atom::Order { left, right, .. } => {
+                    known_in(left, &mut projections, &mut lengths);
+                    known_in(right, &mut projections, &mut lengths);
+                }
+            });
+        }
+        for (index, of) in projections {
+            let held = &self.proofs.contracts[index];
+            let atom = Atom::Call {
+                module: held.module.clone(),
+                name: held.check.clone(),
+                argument: Value::Projection(index, of),
+            };
+            facts.push((Rc::new(Formula::Atom(atom)), true));
+        }
+        let unfold = |atom: &Atom| {
+            let Atom::Call {
+                module,
+                name,
+                argument,
+            } = atom
+            else {
+                return None;
+            };
+            if let Some(definition) =
+                emptiness(module, name, &self.proofs.counted(argument.clone()))
+            {
+                return Some(definition);
+            }
+            let index = self.proofs.checked_by(module, name)?;
+            let summary = summaries[index].as_ref()?;
+            Some(summary.map(&mut |a| Formula::Atom(a.given(argument))))
+        };
+        // no collection has fewer than no elements
+        for value in lengths {
+            let atom = Atom::Compare {
+                value,
+                op: Op::Ge,
+                bound: Bound::Int(0),
+            };
+            facts.push((Rc::new(Formula::Atom(atom)), true));
+        }
+        Knowledge::of(&facts, &unfold)
     }
 
     /// The atoms of `fact` that stay atoms once the module is solved: a call
@@ -160,6 +197,25 @@ impl Checker<'_> {
                         bound,
                     })
                 })
+            }
+            // one atom for the four comparisons: `a >= b` is `not (a < b)`
+            Atom::Order { left, op, right } => {
+                if self.proofs.compared.get(&raw.at) != Some(&Num::Int) {
+                    return Formula::Opaque;
+                }
+                let less = |left: &Value, right: &Value| {
+                    Formula::Atom(Atom::Order {
+                        left: left.clone(),
+                        op: Op::Lt,
+                        right: right.clone(),
+                    })
+                };
+                match op {
+                    Op::Lt => less(left, right),
+                    Op::Gt => less(right, left),
+                    Op::Ge => Formula::Not(Box::new(less(left, right))),
+                    Op::Le => Formula::Not(Box::new(less(right, left))),
+                }
             }
             atom => Formula::Atom(atom.clone()),
         })
@@ -230,12 +286,21 @@ impl Checker<'_> {
     }
 }
 
-/// The projections `value` is or holds, innermost first.
-fn projections_in(value: &Value, out: &mut Vec<(usize, Rc<Value>)>) {
-    if let Value::Projection(index, of) = value {
-        projections_in(of, out);
-        if !out.iter().any(|(i, v)| i == index && v == of) {
-            out.push((*index, Rc::clone(of)));
+/// The projections `value` is or holds, innermost first, and the lengths.
+fn known_in(value: &Value, out: &mut Vec<(usize, Rc<Value>)>, lengths: &mut Vec<Value>) {
+    match value {
+        Value::Projection(index, of) => {
+            known_in(of, out, lengths);
+            if !out.iter().any(|(i, v)| i == index && v == of) {
+                out.push((*index, Rc::clone(of)));
+            }
         }
+        Value::Length(_, of) => {
+            known_in(of, out, lengths);
+            if !lengths.contains(value) {
+                lengths.push(value.clone());
+            }
+        }
+        _ => {}
     }
 }

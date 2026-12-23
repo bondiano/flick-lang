@@ -1,6 +1,8 @@
 /// The core of `List`: folds, searches and access by index.
 private module List.Core exposing (..)
 
+import Proven
+
 /// `map` with each element's index.
 map_indexed : (Int -> a -> b)^c -> List a -> List b
 let map_indexed f xs =
@@ -268,6 +270,7 @@ let sort_by order xs =
     arity 2
     retention call
 
+@lang list_sort
 /// Sorts by the total order of `Ord`, keeping equal elements in their order:
 /// numbers ascend with NaN last.
 sort : Ord a => List a -> List a
@@ -317,6 +320,16 @@ let is_empty xs = length xs == 0
 get : Int -> List a -> Option a
 foreign pure get from "flick:rt" "listGet"
 
+@lang list_get_proven
+/// The element at `index`, where the code around the call proves that `index`
+/// is within the list: `if i >= 0 && i < List.length xs then …`. Any other
+/// call is `FLICK-T142`; `get` answers for an index that is not proven.
+get_proven : Int -> List a -> a
+let get_proven index xs =
+  match get index xs with
+  | Some x -> x
+  | None -> Proven.out_of_reach ()
+
 /// The list with the element at `index` replaced; out of range, unchanged.
 set : Int -> a -> List a -> List a
 let set i x xs =
@@ -359,6 +372,7 @@ initialize : forall (c : CaptureRow) (linear a). Int -> (Int -> a)^c -> List a
 foreign pure initialize from "flick:rt" "listInitialize"
   retention call
 
+@lang list_reverse
 /// The elements in reverse order.
 reverse : List a -> List a
 let reverse xs =

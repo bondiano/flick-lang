@@ -1,0 +1,52 @@
+// How often a callback runs: `Ref.modify` calls it once, while a conflict
+// makes `AtomicRef.modify_retry` call it again and `try_modify` give up after
+// one call. The host counts the calls, as the callback itself must stay pure.
+module App.Main exposing (main)
+
+import AtomicRef
+import Host
+import Platform
+import Ref
+
+/// `n`, counting the call.
+counted : Int -> Int
+foreign pure counted from "./ref_callback_calls.mjs" "counted"
+
+/// The calls of `counted` since the last `calls`.
+calls : Unit ->{State} Int
+foreign calls from "./ref_callback_calls.mjs" "calls"
+
+/// The one candidate all three operations run.
+step : Int -> (Int, Int)
+let step current =
+  let seen = counted current
+  (seen, seen + 1)
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+main : Unit ->{State, Host.Console} Unit
+let main () =
+  let cell = Ref.make 0
+  let old = Ref.modify cell step
+  say ("Ref.modify: " ++ show (old, Ref.get cell) ++ ", calls: " ++ show (calls ()))
+  let retried = AtomicRef.make 0
+  let interfere = fun attempt _ -> if attempt == 1 then AtomicRef.store 10 retried
+  let result = AtomicRef.modify_retry_before_cas interfere step retried
+  say
+    ("modify_retry, one conflict: "
+      ++ show (result, AtomicRef.get retried)
+      ++ ", calls: "
+      ++ show (calls ()))
+  let tried = AtomicRef.make 0
+  let outcome =
+    match AtomicRef.try_modify_before_cas (fun _ -> AtomicRef.store 10 tried) step tried with
+    | AtomicRef.Committed _ _ -> "committed"
+    | AtomicRef.Conflict observed -> "conflict with " ++ show (AtomicRef.value observed)
+  say
+    ("try_modify, one conflict: "
+      ++ outcome
+      ++ ", now "
+      ++ show (AtomicRef.get tried)
+      ++ ", calls: "
+      ++ show (calls ()))

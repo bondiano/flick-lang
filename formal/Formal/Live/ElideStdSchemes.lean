@@ -694,6 +694,12 @@ theorem List.get :
       (.arrow (.base .int) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none) Caps.none) := by
   elide_eq
 
+/-- `List.get_proven : forall a. Int -> List a -> a` -/
+theorem List.get_proven :
+    Ty.Reads (Ty.elide Caps.none (.arrow (.base .int) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tvar 0) Caps.none) Caps.none) Caps.none)
+      (.arrow (.base .int) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tvar 0) Caps.none) Caps.none) := by
+  elide_eq
+
 /-- `List.set : forall a. Int -> a -> List a -> List a` -/
 theorem List.set :
     Ty.Reads (Ty.elide Caps.none (.arrow (.base .int) .pure (.arrow (.tvar 0) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tvar 0)) Caps.none) Caps.none) Caps.none) Caps.none)

@@ -107,7 +107,9 @@ import Formal.SettlePHead
 import Formal.SettleRHead
 import Formal.SettleStep
 import Formal.Refine
+import Formal.Refine.Bounds
 import Formal.Refine.Numbers
+import Formal.Refine.Order
 import Formal.FixedWidth
 import Formal.Proofs.CheckSound
 import Formal.Proofs.Examples

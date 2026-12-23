@@ -1,0 +1,3 @@
+Ref.modify: (0, 1), calls: 1
+modify_retry, one conflict: (10, 11), calls: 2
+try_modify, one conflict: conflict with 10, now 10, calls: 1

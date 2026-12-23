@@ -1,0 +1,47 @@
+// Reads of keys the map is proved to have: a hit, a miss, keys whose hashes
+// collide, a payload that is itself `None`, and a map before its update.
+module App.Main exposing (main)
+
+import EqHash
+import HashMap exposing (HashMap)
+import Host
+import List
+import Platform
+
+/// Every key has one hash, so the map tells keys apart by `eq` alone.
+type Name = Name String
+
+instance Eq Name =
+  let eq (Name a) (Name b) = a == b
+
+instance Hash Name =
+  let hash _ = 1
+
+value_or : Hash k => k -> HashMap EqHash.Canonical k v -> v -> v
+let value_or key entries fallback =
+  if HashMap.has key entries then HashMap.get_proven key entries else fallback
+
+before_removal : String -> HashMap EqHash.Canonical String Int -> (Int, Int)
+let before_removal key entries =
+  if HashMap.has key entries then
+    let rest = HashMap.remove key entries
+    (HashMap.get_proven key entries, value_or key rest (-1))
+  else
+    (0, 0)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let entries = HashMap.insert "a" 7 HashMap.empty
+  let same = entries
+  Platform.stdout_line (show (value_or "a" same 0, value_or "b" entries 0))
+  let colliding =
+    HashMap.empty
+    |> HashMap.insert (Name "x") 1
+    |> HashMap.insert (Name "y") 2
+    |> HashMap.insert (Name "z") 3
+  let names = [Name "x", Name "y", Name "z", Name "w"]
+  Platform.stdout_line (show (List.map (value_or _ colliding 0) names))
+  let optional = HashMap.insert "none" None (HashMap.insert "some" (Some 1) HashMap.empty)
+  let read = value_or _ optional (Some 9)
+  Platform.stdout_line (show (List.map read ["none", "some", "other"]))
+  Platform.stdout_line (show (before_removal "a" entries))

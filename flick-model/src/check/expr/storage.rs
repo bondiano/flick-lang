@@ -396,6 +396,8 @@ impl Checker<'_> {
                 let record = Type::Record(record);
                 if matches!(owner, CheckedOwner::Exclusive) {
                     self.exclusive_payload(&record)?;
+                    // what its code captures is known once the holds settle
+                    self.owned_forms.push(record.clone());
                 }
                 Ok(match owner {
                     CheckedOwner::Local(s) => Type::app(Type::app(prelude("Local"), *s), record),

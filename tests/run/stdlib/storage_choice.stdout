@@ -1,0 +1,5 @@
+local counter: 2
+local buffer: [0, 1, 4, 9]
+handed off: 2
+atomic: 2
+workers: [2, 4, 6, 8, 10]

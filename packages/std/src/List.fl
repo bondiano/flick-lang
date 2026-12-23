@@ -26,6 +26,7 @@ module List exposing (
   length,
   is_empty,
   get,
+  get_proven,
   set,
   head,
   last,

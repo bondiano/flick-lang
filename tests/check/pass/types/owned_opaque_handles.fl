@@ -1,0 +1,22 @@
+// An `Owned` record may hold an opaque handle whose module promises `Send`:
+// `SynchronizedRef` orders the writes of every binding that shares it.
+module App.OwnedOpaqueHandles exposing (..)
+
+import SynchronizedRef
+
+pack_synchronized_ref : Unit ->{State, Async} Int
+let pack_synchronized_ref () =
+  let r = SynchronizedRef.make 1
+  let alias = r
+  let owner : Owned { mut cell : SynchronizedRef.SynchronizedRef Int } = { cell = r }
+  let _ = SynchronizedRef.get_and_set 5 alias
+  SynchronizedRef.get owner.cell
+
+wrap : a ->{Alloc} Owned { mut v : a }
+let wrap x = { v = x }
+
+/// A closure over plain data has the qualifier `^{}`.
+wrap_closure : Int ->{State} Int
+let wrap_closure n =
+  let owner = wrap (fun () -> n + 1)
+  owner.v ()

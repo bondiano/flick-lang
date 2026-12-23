@@ -5,6 +5,7 @@ module Bytes exposing (
   empty,
   length,
   get,
+  get_proven,
   slice,
   from_list,
   to_list,
@@ -25,6 +26,7 @@ import Collections
 import Int
 import List
 import Option
+import Proven
 import Result
 import Seq
 
@@ -45,6 +47,7 @@ empty : Bytes
 let empty = encode_utf8 ""
   @native "flick:rt" "bytesEmpty" when js || go || vm
 
+@lang bytes_length
 /// The number of bytes.
 length : Bytes -> Int
 foreign pure length from "flick:rt" "bytesLength"
@@ -52,6 +55,16 @@ foreign pure length from "flick:rt" "bytesLength"
 /// The byte at the zero-based index, or `None` outside the sequence.
 get : Int -> Bytes -> Option Int
 foreign pure get from "flick:rt" "bytesGet"
+
+@lang bytes_get_proven
+/// The byte at `index`, where the code around the call proves that `index`
+/// is within the sequence: `if i >= 0 && i < Bytes.length bytes then …`. Any other
+/// call is `FLICK-T142`; `get` answers for an index that is not proven.
+get_proven : Int -> Bytes -> Int
+let get_proven index bytes =
+  match get index bytes with
+  | Some x -> x
+  | None -> Proven.out_of_reach ()
 
 /// The bytes in `[start, end)` when `0 <= start <= end <= length bytes`.
 /// A valid empty range yields `Some empty`.

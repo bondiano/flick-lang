@@ -1,0 +1,74 @@
+// An `Owned` record holds only `Send` fields: code that may capture storage
+// of its maker, or an opaque handle whose module does not promise `Send`,
+// would leave that storage reachable beside the owner. The rule holds for a
+// literal, a spread, an alias, a constructor and a generic instance.
+module App.OwnedCapturesFail exposing (..)
+
+import ScopedRef
+
+type alias Cell = { mut x : Int }
+
+type alias Reader = { read : Unit ->{State} Int }
+
+type Boxed = Boxed (Unit ->{State} Int)
+
+leak : Unit ->{State} Int
+let leak () =
+  let cell : Cell = { x = 1 }
+  let owner : Owned { read : Unit ->{State} Int } = { read = fun () -> cell.x }
+  cell.x = 5
+  owner.read ()
+
+through_alias : Reader ->{Alloc} Owned { mut reader : Reader }
+let through_alias reader = { reader }
+
+through_constructor : Boxed ->{Alloc} Owned { mut boxed : Boxed }
+let through_constructor boxed = { boxed }
+
+through_spread :
+  Owned { mut run : (Unit -> Int)^{}; mut n : Int } ->
+  (Unit -> Int) ->{State}
+  Owned { mut run : Unit -> Int; mut n : Int }
+let through_spread src run = { ...src; run }
+
+wrap : a ->{Alloc} Owned { mut v : a }
+let wrap x = { v = x }
+
+through_generic : Unit ->{State} Int
+let through_generic () =
+  let cell : Cell = { x = 1 }
+  let owner = wrap (fun () -> cell.x)
+  cell.x = 5
+  owner.v ()
+
+pack_scoped_ref : Unit ->{Alloc} Int
+let pack_scoped_ref () = scope s {
+  let r = ScopedRef.make (fun () -> 1)
+  let owner : Owned { mut cell : ScopedRef.ScopedRef s Int } = { cell = r }
+  ignore owner
+  1
+}
+
+through_capture_row :
+  forall (c : CaptureRow). (Unit -> Int)^c ->{Alloc} Owned { mut f : (Unit -> Int)^c }
+let through_capture_row f = { f }
+
+through_polymorphic : (forall a. a -> a) ->{Alloc} Owned { mut f : forall a. a -> a }
+let through_polymorphic f = { f }
+
+//~ FLICK-T117 @18:15-18:50 an `Owned` record cannot hold field `read` of type `Unit ->{State} Int`: it is a function that may capture storage only its owner may use
+//~ FLICK-T117 @18:55-18:78 an `Owned` record cannot hold field `read` of type `Unit ->{State} Int`: it is a function that may capture storage only its owner may use
+//~ FLICK-T117 @22:17-22:63 an `Owned` record cannot hold field `reader` of type `Reader`: `Unit ->{State} Int` is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out, reached through field `read`
+//~ FLICK-T117 @23:30-23:36 an `Owned` record cannot hold field `reader` of type `Reader`: `Unit ->{State} Int` is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out, reached through field `read`
+//~ FLICK-T117 @25:23-25:66 an `Owned` record cannot hold field `boxed` of type `Boxed`: `Unit ->{State} Int` is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out, reached through constructor `Boxed` field 1
+//~ FLICK-T117 @26:35-26:40 an `Owned` record cannot hold field `boxed` of type `Boxed`: `Unit ->{State} Int` is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out, reached through constructor `Boxed` field 1
+//~ FLICK-G001 @26:35-26:40 but the expected type `Boxed` holds no captures
+//~ FLICK-T117 @29:3-31:47 an `Owned` record cannot hold field `run` of type `Unit -> Int`: it is a function that may capture storage only its owner may use
+//~ FLICK-T117 @32:40-32:43 an `Owned` record cannot hold field `run` of type `Unit -> Int`: it is a function that may capture storage only its owner may use
+//~ FLICK-T117 @40:15-40:19 an `Owned` record cannot hold field `v` of type `Unit ->{State} Int`: it is a function that may capture storage only its owner may use
+//~ FLICK-T117 @47:15-47:61 an `Owned` record cannot hold field `cell` of type `ScopedRef s Int`: it publishes no `Send` contract
+//~ FLICK-T117 @47:66-47:74 an `Owned` record cannot hold field `cell` of type `ScopedRef s Int`: it publishes no `Send` contract
+//~ FLICK-T117 @53:3-53:87 an `Owned` record cannot hold field `f` of type `(Unit -> Int)^c`: it is a function that may capture storage only its owner may use
+//~ FLICK-T117 @54:31-54:32 an `Owned` record cannot hold field `f` of type `(Unit -> Int)^c`: it is a function that may capture storage only its owner may use
+//~ FLICK-T117 @56:23-56:86 an `Owned` record cannot hold field `f` of type `a -> a`: it is a function that may capture storage only its owner may use
+//~ FLICK-T117 @57:31-57:32 an `Owned` record cannot hold field `f` of type `a -> a`: it is a function that may capture storage only its owner may use

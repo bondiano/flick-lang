@@ -24,12 +24,14 @@ module Buffer exposing (
   length,
   slice,
   get,
+  get_proven,
   read,
   to_list,
 )
 
 import Int
 import List
+import Proven
 
 // Phantom placement tag with no runtime values.
 @capability DeepImmutable
@@ -140,6 +142,7 @@ let offset b =
   match b with
   | Buffer view -> view.offset
 
+@lang buffer_length
 /// The number of elements accessible through this view.
 length : Buffer m n a -> Int
 let length b =
@@ -167,6 +170,16 @@ let at i b =
 /// Read by a run-time index relative to the beginning of the view.
 get : Int -> Buffer m n a -> Option a
 let get i b = if i < 0 then None else at i b
+
+@lang buffer_get_proven
+/// The element at `index`, where the code around the call proves that `index`
+/// is within the visible part of the view: `if i >= 0 && i < Buffer.length b then …`. Any other
+/// call is `FLICK-T142`; `get` answers for an index that is not proven.
+get_proven : Int -> Buffer m n a -> a
+let get_proven index b =
+  match get index b with
+  | Some x -> x
+  | None -> Proven.out_of_reach ()
 
 /// Read by a bounded index. A capacity proof does not authorize reading
 /// outside the visible initialized range.

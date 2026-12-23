@@ -50,7 +50,7 @@ fn checker_in<'a>(
         classes: classes::State::for_tracing(),
         typing: Typing::default(),
         predicates: HashMap::new(),
-        proofs: proofs::Proofs::default(),
+        proofs: proofs::Proofs::of(module.text),
         cells: HashMap::new(),
         labels: Vec::new(),
         owners: Vec::new(),

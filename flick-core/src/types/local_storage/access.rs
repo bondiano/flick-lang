@@ -1,6 +1,7 @@
 //! Field read and write checking for storage records (`Local`, `Owned`, and
 //! confined mutable records).
 
+use crate::diagnostics::Diagnostic;
 use crate::types::effects::sealed::SealedEffect;
 use crate::types::ownership::DiscardReason;
 
@@ -75,14 +76,14 @@ impl Checker<'_> {
         if matches!(self.store.resolve(&ty), Type::Error) {
             return;
         }
+        #[cfg(feature = "ide")]
+        self.note_field(at, &ty);
         let Some(shape) = self.storage_shape(&ty) else {
             if let Type::Record(row) = self.whnf(&ty) {
                 if row.get(name).is_some() {
-                    self.error(
-                        codes::T069,
-                        at,
-                        format!("field `{name}` is immutable; assignment requires mutable access"),
-                    );
+                    let message =
+                        format!("field `{name}` is immutable; assignment requires mutable access");
+                    self.refused_write(&ty, name, message, at, None);
                 } else {
                     self.error(codes::T003, at, format!("record has no field `{name}`"));
                 }
@@ -114,7 +115,14 @@ impl Checker<'_> {
             } else {
                 "is immutable; assignment requires mutable access"
             };
-            self.error(codes::T069, at, format!("field `{name}` {message}"));
+            let reads = compound.is_some()
+                || value.is_some_and(|value| self.reads_field(value, &target.text(self.text)));
+            let split = (mode == FieldMode::Atomic && reads).then(|| {
+                format!(
+                    "reading `{name}` and writing it back are two accesses, and another write can come between them: `Atomic.fetch_add_field` and `Atomic.compare_exchange_field` make one"
+                )
+            });
+            self.refused_write(&ty, name, format!("field `{name}` {message}"), at, split);
             return;
         }
         self.storage_operation(&shape, self.span(assignment), Some(SealedEffect::State));
@@ -134,5 +142,71 @@ impl Checker<'_> {
                 self.check_storage_store(&actual, shape.region(), self.span(value));
             }
         }
+    }
+
+    /// Whether `value` reads the field `path`, written as the assignment
+    /// writes it.
+    fn reads_field(&self, value: &Node, path: &str) -> bool {
+        (value.kind == K::FieldExpr && value.text(self.text).trim() == path.trim())
+            || value.nodes().any(|child| self.reads_field(child, path))
+    }
+
+    /// Refuses a write of the field `name` of a value of `ty`, and leads to
+    /// the declaration that gives the field its mode. A fix that merges a
+    /// read and a write changes what the program does, so `help` only says it.
+    fn refused_write(
+        &mut self,
+        ty: &Type,
+        name: &str,
+        message: String,
+        at: Span,
+        help: Option<String>,
+    ) {
+        let mut diagnostic = Diagnostic::error(codes::T069, message, at);
+        if let Some((owner, declared)) = self.declared_field(ty, name) {
+            diagnostic =
+                diagnostic.with_related(declared, format!("`{owner}` declares `{name}` here"));
+        }
+        if let Some(help) = help {
+            diagnostic = diagnostic.with_fix(|| (help, Vec::new()));
+        }
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// The record alias of this module that `ty` is, or is an owner of, and
+    /// where it declares the field `name`.
+    fn declared_field(&self, ty: &Type, name: &str) -> Option<(String, Span)> {
+        let mut found = None;
+        self.zonk(ty).visit(&mut |t| {
+            if let Type::Con {
+                module,
+                name: alias,
+            } = t
+                && *module == self.env.module
+                && found.is_none()
+            {
+                found = self
+                    .root
+                    .into_iter()
+                    .flat_map(Node::nodes)
+                    .filter(|d| d.kind == K::TypeDecl)
+                    .find(|d| {
+                        d.child_tokens()
+                            .any(|t| t.kind == K::Con && t.text(self.text) == *alias)
+                    })
+                    .and_then(|d| d.nodes().find(|n| n.kind == K::RecordType))
+                    .and_then(|record| {
+                        record
+                            .nodes()
+                            .filter(|f| f.kind == K::RecordTypeField)
+                            .find_map(|f| {
+                                f.child_tokens()
+                                    .find(|t| t.kind == K::Ident && t.text(self.text) == name)
+                            })
+                    })
+                    .map(|label| (alias.clone(), self.token_span(label)));
+            }
+        });
+        found
     }
 }

@@ -1,8 +1,10 @@
 //! Formulas as the program would write them, for diagnostics.
 
 use super::Checker;
+use super::bounds::lang_shown;
 use super::formula::{Atom, Literal, Value};
 use super::logic::Formula;
+use crate::types::lang::Lang;
 
 impl Checker<'_> {
     pub(super) fn proof_shown(&self, formula: &Formula<Atom>) -> String {
@@ -35,6 +37,18 @@ impl Checker<'_> {
                 let literal = self.proof_value_shown(&Value::Lit(literal.clone()));
                 format!("{} == {literal}", self.proof_value_shown(value))
             }
+            Formula::Atom(Atom::Order { left, op, right }) => format!(
+                "{} {} {}",
+                self.proof_value_shown(left),
+                op.text(),
+                self.proof_value_shown(right)
+            ),
+            Formula::Atom(Atom::Member { key, map }) => format!(
+                "{} {} {}",
+                lang_shown(Lang::HashMapHas),
+                self.proof_argument_shown(key),
+                self.proof_argument_shown(map)
+            ),
             Formula::Not(x) => format!("not ({})", self.proof_shown(x)),
             Formula::And(x, y) => format!("{} && {}", self.proof_shown(x), self.proof_shown(y)),
             Formula::Or(x, y) => format!("{} || {}", self.proof_shown(x), self.proof_shown(y)),
@@ -42,14 +56,24 @@ impl Checker<'_> {
         }
     }
 
-    fn proof_argument_shown(&self, value: &Value) -> String {
+    pub(super) fn proof_argument_shown(&self, value: &Value) -> String {
         match value {
-            Value::Projection(..) => format!("({})", self.proof_value_shown(value)),
+            Value::Projection(..) | Value::Length(..) => {
+                format!("({})", self.proof_value_shown(value))
+            }
+            Value::Once(_) => {
+                let shown = self.proof_value_shown(value);
+                if shown.contains(' ') {
+                    format!("({shown})")
+                } else {
+                    shown
+                }
+            }
             _ => self.proof_value_shown(value),
         }
     }
 
-    fn proof_value_shown(&self, value: &Value) -> String {
+    pub(super) fn proof_value_shown(&self, value: &Value) -> String {
         match value {
             Value::Local(at) => {
                 let rest = &self.text[*at as usize..];
@@ -61,6 +85,10 @@ impl Checker<'_> {
             Value::Projection(index, of) => {
                 let ty = &self.proofs.contracts[*index].ty;
                 format!("{ty}.value {}", self.proof_argument_shown(of))
+            }
+            Value::Length(item, of) => {
+                let length = lang_shown(*item);
+                format!("{length} {}", self.proof_argument_shown(of))
             }
             Value::Once((start, end)) => self.text[*start as usize..*end as usize].to_owned(),
             Value::Param => "_".to_owned(),

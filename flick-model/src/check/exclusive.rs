@@ -1,6 +1,9 @@
 //! An `Owned` record holds no state another binding can alias: no field of
 //! its payload reaches a slot of an ordinary record, a `Local` handle or a
-//! `Ref`. A nested `Owned` is moved in, never shared. The rule holds where
+//! `Ref`, and none holds code that may capture such state, as code does
+//! under any qualifier but `^{}`. A nested `Owned` is moved in, never shared.
+//! An opaque type shows its arguments only: flick-core reads the contract its
+//! module publishes, which this model does not have. The rule holds where
 //! a record is allocated as `Owned`, where a written type names one, and
 //! where instantiating a scheme fixes the payload of one.
 
@@ -9,7 +12,7 @@ use std::mem;
 
 use super::{Check, Checker, Inst, error, substitute};
 use crate::syntax::{Name, Path};
-use crate::types::{Fields, Scheme, Type};
+use crate::types::{Fields, Scheme, Type, Var};
 use crate::variance::occurs;
 
 fn owned() -> Path {
@@ -64,7 +67,7 @@ impl Checker<'_> {
             return Ok(());
         };
         for (name, slot) in &self.zonk_fields(&fields).fields {
-            if self.reaches_shared(slot_value(slot).unwrap_or(slot), &mut Vec::new()) {
+            if self.reaches_shared(slot_value(slot).unwrap_or(slot), false, &mut Vec::new()) {
                 return error(
                     "Owned",
                     format!("field `{name}` reaches mutable storage other bindings can alias"),
@@ -102,13 +105,26 @@ impl Checker<'_> {
         Ok(())
     }
 
-    fn reaches_shared(&self, t: &Type, seen: &mut Vec<Path>) -> bool {
-        match self.resolve(t) {
+    /// Whether a value of `t` reaches state other bindings can alias. `closed`
+    /// when a qualifier around it rules that state out of what its code holds.
+    fn reaches_shared(&self, t: &Type, closed: bool, seen: &mut Vec<Path>) -> bool {
+        match self.follow(t) {
             Type::Ref(_) => true,
-            Type::Bounded(t, _) | Type::Captured(t, _) => self.reaches_shared(&t, seen),
-            Type::Tuple(ts) => ts.iter().any(|t| self.reaches_shared(t, seen)),
+            Type::Fun(..) => !closed,
+            Type::Eff(_, _, result) => !closed || self.reaches_shared(&result, closed, seen),
+            Type::Bounded(t, c) | Type::Captured(t, c) => {
+                let c = self.zonk_caps(&c);
+                let open = |v: &Var| matches!(v, Var::Meta(_));
+                let closed = !c.owner && c.atoms.is_empty() && c.vars.iter().all(open);
+                self.reaches_shared(&t, closed, seen)
+            }
+            Type::Forall(s) => self.reaches_shared(&s.body, closed, seen),
+            Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => {
+                self.reaches_shared(&b, closed, seen)
+            }
+            Type::Tuple(ts) => ts.iter().any(|t| self.reaches_shared(t, closed, seen)),
             Type::Record(f) => (self.zonk_fields(&f).fields.values())
-                .any(|t| slot_value(t).is_some() || self.reaches_shared(t, seen)),
+                .any(|t| slot_value(t).is_some() || self.reaches_shared(t, closed, seen)),
             t @ (Type::Con(_) | Type::App(..)) => {
                 let mut args = Vec::new();
                 let mut head = t;
@@ -124,15 +140,16 @@ impl Checker<'_> {
                 if p == Path::new("Prelude", "Local") || p.module.as_ref() == "$storage" {
                     return true;
                 }
-                if args.iter().any(|t| self.reaches_shared(t, seen)) {
+                if args.iter().any(|t| self.reaches_shared(t, closed, seen)) {
                     return true;
                 }
                 if seen.contains(&p) {
                     return false;
                 }
                 seen.push(p.clone());
-                self.fields_of(&p, &args)
-                    .is_some_and(|fields| fields.iter().any(|t| self.reaches_shared(t, seen)))
+                self.fields_of(&p, &args).is_some_and(|fields| {
+                    fields.iter().any(|t| self.reaches_shared(t, closed, seen))
+                })
             }
             _ => false,
         }
