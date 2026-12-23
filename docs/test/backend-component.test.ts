@@ -248,6 +248,28 @@ test("playground prepare_emit -> component.wasm -> finish_emit_with_bytes round-
     }
   }
 
+  // The browser compiler lowers without types, and a storage primitive must keep its operands.
+  const storage = [
+    "module Main exposing (main)",
+    "import Host",
+    "import Local.Array exposing (IndexError)",
+    "import MutableArray",
+    "import Platform",
+    "squares : Int ->{; IndexError} List Int",
+    "let squares n = mut {",
+    "  let out = Local.Array.make n 0",
+    "  for i <- 0..<n do Local.Array.set out i (i * i)",
+    "  Local.Array.to_list out",
+    "}",
+    "main : Unit ->{Host.Console, State} Unit",
+    "let main () = Platform.stdout_line (show (MutableArray.to_list (MutableArray.from_list (try squares 3 with | IndexError _ -> []))))",
+  ].join("\n") + "\n";
+  for (const profile of ["debug", "release"] as const) {
+    const emitted = await runRoundTrip(storage, profile);
+    assert.deepEqual(emitted.diagnostics, [], profile);
+    assert.equal(typeof emitted.js, "string");
+  }
+
   // Guest diagnostic mapping: invalid inline JS syntax is rejected by `component.wasm`
   // with `FLICK-F011` and mapped back to UTF-16 offsets after a surrogate-pair emoji.
   const badInline = [

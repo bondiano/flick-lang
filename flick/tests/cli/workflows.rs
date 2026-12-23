@@ -21,6 +21,7 @@ const OWNED: &[&str] = &[
     "ci-full.yml",
     "ci-go-macos.yml",
     "ci-lint.yml",
+    "ci-unit.yml",
     "docs.yml",
     "nightly.yml",
     "packages.yml",
@@ -349,6 +350,7 @@ fn pr_ci_uses_changed_scope_and_gates_heavy_cross_platform_suites() {
         "conduit-compat",
         "e2e",
         "lint",
+        "unit",
     ] {
         let body = ci[job].join("\n");
         assert!(
@@ -358,7 +360,18 @@ fn pr_ci_uses_changed_scope_and_gates_heavy_cross_platform_suites() {
     }
     // Performance/scaling/fuzz suites stay off PR unit/e2e jobs.
     assert!(ci["unit-core"].join("\n").contains("just unit-core-fast"));
-    assert!(ci["unit-vm"].join("\n").contains("just unit-vm-fast"));
+    assert!(
+        ci["unit"]
+            .join("\n")
+            .contains("uses: ./.github/workflows/ci-unit.yml")
+    );
+    let ci_unit = jobs(&workflow("ci-unit.yml"));
+    assert!(ci_unit["unit-vm"].join("\n").contains("just unit-vm-fast"));
+    assert!(
+        ci_unit["unit-flick"]
+            .join("\n")
+            .contains("just --no-deps unit-flick")
+    );
     let ci_e2e = jobs(&workflow("ci-e2e.yml"));
     assert!(
         !ci_e2e["e2e-cases"].join("\n").contains("just bundle-size"),
