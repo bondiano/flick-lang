@@ -17,7 +17,7 @@ const LAYERS: &[&[&str]] = &[
         "manifest",
         "markdown",
     ],
-    &["syntax", "consteval", "ffi", "builtin_source"],
+    &["syntax", "locals", "consteval", "ffi", "builtin_source"],
     &[
         "fmt", "types", "resolve", "iface", "plugin", "doc", "numeric", "api_diff", "logic",
     ],
