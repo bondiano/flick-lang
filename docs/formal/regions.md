@@ -1128,7 +1128,7 @@ let started n =
 
 - Symptom: `FLICK-T120` "the captured environment is not `Send`: it captures storage that only its owner may use" at `Fiber.spawn`, although `count` captures nothing. The property `checkers_agree` found it once the model asked for `Send`.
 - Incompleteness of the checker: the body of a signed local `let rec` saw its own name at the bare signature, which admits the owner element, so the function held that element by calling itself. §2.6 infers the outer qualifier as the least solution, and `C ⊆ C` adds nothing to it.
-- Resolution, checker (`types/bindings.rs` `local_signed_let`): the name has the inferred qualifier inside the body too, as (Fix) of the model gives it. A function whose body captures a cell still holds the element, and so does a closure in that body that captures the function. A local `let rec` without a signature is still read as before and refused. Tests: `tests/check/pass/types/owner_element.fl` and `tests/check/fail/types/owner_element_fail.fl` `sent_loop`, `sent_inner_loop`; `flick-model/tests/model/props_capabilities.rs` `a_child_captures_what_holds_no_storage`.
+- Resolution, checker (`types/bindings/signed.rs` `local_signed_let`): the name has the inferred qualifier inside the body too, as (Fix) of the model gives it. A function whose body captures a cell still holds the element, and so does a closure in that body that captures the function. A local `let rec` without a signature is still read as before and refused. Tests: `tests/check/pass/types/owner_element.fl` and `tests/check/fail/types/owner_element_fail.fl` `sent_loop`, `sent_inner_loop`; `flick-model/tests/model/props_capabilities.rs` `a_child_captures_what_holds_no_storage`.
 
 ### A type nothing infers is no storage of the owner
 
