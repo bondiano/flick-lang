@@ -57,15 +57,23 @@ pub(super) struct Read {
 /// Whether a variable stands for a row of captures and of errors.
 pub(super) type RowMarks = (bool, bool);
 
+/// The length of a list of rigid variables and its last one: they are numbered
+/// in order, so a list cut and filled again to the same length ends in another.
+type Mark = (usize, Option<u32>);
+
+fn mark<T>(list: &[T], id: impl Fn(&T) -> u32) -> Mark {
+    (list.len(), list.last().map(id))
+}
+
 /// How much is known beside a hold that reading it depends on.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Facts {
     environment: u64,
     bare_closures: usize,
-    storage_blocks: usize,
-    scopes: usize,
-    lent: usize,
-    rigid_kinds: usize,
+    storage_blocks: Mark,
+    scopes: Mark,
+    lent: Mark,
+    rigid_kinds: Mark,
     kinds_solved: u64,
     type_variables: Vec<String>,
 }
@@ -133,10 +141,10 @@ impl Checker<'_> {
         lasting.then(|| Facts {
             environment: self.env.generation,
             bare_closures: regions.bare_closures.len(),
-            storage_blocks: regions.storage_blocks.len(),
-            scopes: regions.scopes.len(),
-            lent: regions.lent.len(),
-            rigid_kinds: regions.rigid_kinds.len(),
+            storage_blocks: mark(&regions.storage_blocks, |(id, _)| *id),
+            scopes: mark(&regions.scopes, |scope| scope.region),
+            lent: mark(&regions.lent, |id| *id),
+            rigid_kinds: mark(&regions.rigid_kinds, |(id, _)| *id),
             kinds_solved: self.kinds.solved(),
             type_variables: self.cx.tyvars.iter().map(|v| v.name.clone()).collect(),
         })
@@ -171,5 +179,17 @@ impl Checker<'_> {
             read(ty);
         }
         open
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mark;
+
+    #[test]
+    fn a_list_cut_and_filled_again_has_another_mark() {
+        let id = |id: &u32| *id;
+        assert_eq!(mark(&[1, 2], id), mark(&[1, 2], id));
+        assert_ne!(mark(&[1, 2], id), mark(&[1, 3], id));
     }
 }
