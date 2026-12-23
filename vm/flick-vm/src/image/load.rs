@@ -119,7 +119,7 @@ fn load_selected(
     image.heap.validate_structure(&image.program.functions)?;
 
     #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
-    let loaded_plugins = super::plugins::prepare_session_plugins(image, session.capabilities())?;
+    let loaded_plugins = super::plugins::prepare_session_plugins(session, image)?;
 
     // Merge program with monotonic CodeId remapping.
     let code_map = session
