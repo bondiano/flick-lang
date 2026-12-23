@@ -97,6 +97,14 @@ test("the VM tests consume one archive built with the local recipe's features", 
   assert.match(justfile, /--archive-file "\{\{archive\}\}" --extract-to "\$PWD"/);
 });
 
+test("JS package tests use the CLI without building the standalone VM", () => {
+  const packages = justfile.split("\ne2e-js-packages: ")[1]?.split("\n\n")[0];
+  assert.ok(packages);
+  assert.match(packages, /^e2e-js-prepare\n/);
+  assert.match(packages, /pnpm -C runtime test --test-concurrency=1\n/);
+  assert.ok(packages.includes("pnpm -r --filter '!./docs' --filter '!./runtime' --workspace-concurrency=1 test"));
+});
+
 test("compiler E2E shards reuse the VM and guests and run all recipe prerequisites", () => {
   const fixtures = workflow.split("  e2e-fixtures:\n")[1]?.split("\n  e2e-tests:")[0];
   const shards = workflow.split("  e2e-tests:\n")[1]?.split("\n  e2e-cases:")[0];

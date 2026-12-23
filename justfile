@@ -321,7 +321,7 @@ e2e-vm:
 # packages, the runtime and the `.d.ts` importer
 e2e-prepare: e2e-compiler e2e-js-prepare
 
-# The docs exercise the browser VM and only need the native CLI.
+# The JS packages and docs need the CLI but do not package a standalone VM.
 e2e-js-prepare: e2e-cli
     pnpm install --frozen-lockfile
     pnpm -C runtime build
@@ -334,7 +334,7 @@ e2e-js-prepare: e2e-cli
 e2e-js: e2e-js-packages e2e-docs
 
 # Test every workspace package outside docs, whose tests need the browser WASM builds.
-e2e-js-packages: e2e-prepare
+e2e-js-packages: e2e-js-prepare
     # Avoid competing test files during the runtime's wall-clock scheduler checks.
     FLICK_BIN={{flick}} pnpm -C runtime test --test-concurrency=1
     FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --filter '!./runtime' --workspace-concurrency=1 test
