@@ -6,6 +6,7 @@ use std::mem;
 
 use super::{Checker, Lang, Node, Row, Span, Type, codes, is_storage_slot, slot_parts};
 use crate::iface::{Entity, Namespace};
+use crate::types::ConName;
 use crate::types::env::Form;
 use crate::types::records::braced_record_entry;
 use crate::types::ty::Binder;
@@ -154,7 +155,7 @@ impl Checker<'_> {
         &self,
         ty: &Type,
         reach: Reach,
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
         depth: u8,
     ) -> bool {
         if depth > 24 {
@@ -190,7 +191,7 @@ impl Checker<'_> {
             return true;
         }
         if let Type::Con { module, name } = head {
-            let key = (module.clone(), name.clone());
+            let key = (*module, *name);
             if seen.contains(&key) {
                 return false;
             }
@@ -200,7 +201,7 @@ impl Checker<'_> {
                 seen.push(key);
                 for con in constructors {
                     let entity = Entity {
-                        module: module.clone(),
+                        module: module.to_string(),
                         namespace: Namespace::Constructor,
                         name: con.clone(),
                     };

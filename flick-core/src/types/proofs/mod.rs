@@ -39,6 +39,7 @@ use crate::iface::{Entity, Namespace};
 use crate::numeric::Num;
 use crate::source::Span;
 use crate::syntax::cst::Node;
+use crate::types::ConName;
 
 /// The invariant of a type, as its block declares it.
 pub(super) struct Contract<'a> {
@@ -241,8 +242,8 @@ impl Checker<'_> {
             let made = Type::pure_fun(
                 base,
                 Type::Con {
-                    module: module.clone(),
-                    name: ty.clone(),
+                    module: ConName::new(&module),
+                    name: ConName::new(&ty),
                 },
             );
             self.note_constructor(&module, &entity.name, span);

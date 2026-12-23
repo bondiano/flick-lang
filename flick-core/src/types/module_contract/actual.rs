@@ -197,8 +197,8 @@ impl<K: Kinding, I: Identities> Actual<'_, K, I> {
                     super::context::Invalid::Contract,
                 ));
             };
-            entity.module = module;
-            entity.name = name;
+            entity.module = module.to_string();
+            entity.name = name.to_string();
         }
         Ok(())
     }
@@ -268,7 +268,7 @@ impl<K: Kinding, I: Identities> Actual<'_, K, I> {
         let mut mapped = actual.clone();
         for export in &mut mapped.exports {
             if let Some(definition) = &mut export.definition {
-                *definition = self.definition(definition)?;
+                **definition = self.definition(definition)?;
             }
             if let Some(scheme) = &mut export.scheme {
                 *scheme = self.ty(scheme, &Kind::Type)?;

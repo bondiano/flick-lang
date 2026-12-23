@@ -205,7 +205,7 @@ impl Ide<'_> {
             return None;
         };
         let m = self.module(file)?;
-        let local = (m.name == *module).then(|| m.typing.aliases.get(name));
+        let local = (m.name == *module).then(|| m.typing.aliases.get(name.as_str()));
         let (params, body) = match local.flatten() {
             Some((params, body)) => (params, body),
             None => match &self

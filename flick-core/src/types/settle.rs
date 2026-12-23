@@ -513,7 +513,7 @@ impl Checker<'_> {
         }
         let nullary = |c: &String| {
             let entity = Entity {
-                module: module.clone(),
+                module: module.to_string(),
                 namespace: Namespace::Constructor,
                 name: c.clone(),
             };

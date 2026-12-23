@@ -152,7 +152,9 @@ impl Relocation<'_> {
         use types::Type as T;
         match ty {
             T::Con { module, name } => {
-                self.name(module, name);
+                let (mut to_module, mut to_name) = (module.to_string(), name.to_string());
+                self.name(&mut to_module, &mut to_name);
+                (*module, *name) = (to_module.into(), to_name.into());
             }
             T::App { head, arg } => {
                 self.ty(head);

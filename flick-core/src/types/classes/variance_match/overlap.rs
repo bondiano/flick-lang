@@ -455,7 +455,7 @@ impl<'c, 'a> OverlapSolver<'c, 'a> {
         if m1 != m2 || n1 != n2 {
             return false;
         }
-        let (m1, n1) = (m1.clone(), n1.clone());
+        let (m1, n1) = (*m1, *n1);
         let args1: Vec<Type> = args1.into_iter().cloned().collect();
         let args2: Vec<Type> = args2.into_iter().cloned().collect();
         let signs = self.checker.app_variances(&m1, &n1, args1.len());

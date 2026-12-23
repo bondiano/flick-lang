@@ -105,7 +105,11 @@ impl Checker<'_> {
                 }
                 Namespace::Type => {
                     export.definition = self.env.type_def(&entity.module, &entity.name).map(|d| {
-                        self.exported_def((&entity.module, &entity.name), d, Some(export.decl))
+                        Box::new(self.exported_def(
+                            (&entity.module, &entity.name),
+                            d,
+                            Some(export.decl),
+                        ))
                     });
                 }
             }
@@ -198,7 +202,7 @@ impl Checker<'_> {
                 && !self.env.is_builtin(module)
                 && self.cell(module, name)
             {
-                cells.push((name.clone(), vec![module.clone()]));
+                cells.push((name.to_string(), vec![module.to_string()]));
             }
         };
         for export in interface.exports.iter().filter(|e| e.entity.module == *own) {
@@ -244,8 +248,8 @@ impl Checker<'_> {
         let hidden = nominal
             && matches!(d.form, Form::Adt { .. })
             && self.opaque_stores_hidden(&Type::Con {
-                module: module.to_owned(),
-                name: name.to_owned(),
+                module: module.into(),
+                name: name.into(),
             });
         let variance = if matches!(d.form, Form::Alias { .. }) {
             Vec::new()
@@ -370,7 +374,11 @@ impl Checker<'_> {
             },
             parent: None,
             scheme: None,
-            definition: Some(self.exported_def((&self.env.module, name), d, None)),
+            definition: Some(Box::new(self.exported_def(
+                (&self.env.module, name),
+                d,
+                None,
+            ))),
             blocked: None,
             at: None,
             #[cfg(not(target_arch = "wasm32"))]

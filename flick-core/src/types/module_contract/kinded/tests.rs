@@ -28,7 +28,7 @@ impl Kinding for Kinds {
         match ty {
             Type::Con { module, name } => self
                 .constructors
-                .get(&(module.clone(), name.clone()))
+                .get(&(module.to_string(), name.to_string()))
                 .cloned()
                 .ok_or_else(|| Incomplete::Head(ty.clone())),
             Type::Var(name) => binders

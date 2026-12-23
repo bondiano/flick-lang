@@ -5,6 +5,7 @@
 //! Operations are not class methods: no instance is looked up for them.
 //! Services and errors are identified by module and name.
 
+use crate::types::ConName;
 use crate::types::Elem;
 use serde::{Deserialize, Serialize};
 
@@ -305,7 +306,7 @@ impl Checker<'_> {
     /// `seen` holds the types it has looked into and the aliases it is
     /// unfolding: one met again inside its own unfolding holds what its
     /// arguments hold.
-    fn live_part(&self, ty: &Type, seen: &mut Vec<(String, String)>) -> Option<Type> {
+    fn live_part(&self, ty: &Type, seen: &mut Vec<(ConName, ConName)>) -> Option<Type> {
         let unfold = self.enter_alias(ty, seen);
         if matches!(unfold, Unfold::Again) {
             let observed = self.store.head(ty);
@@ -317,7 +318,7 @@ impl Checker<'_> {
         live
     }
 
-    fn live_unfolded(&self, ty: &Type, seen: &mut Vec<(String, String)>) -> Option<Type> {
+    fn live_unfolded(&self, ty: &Type, seen: &mut Vec<(ConName, ConName)>) -> Option<Type> {
         let normalized = self.bound_head(ty);
         let ty = &normalized;
         match ty {
@@ -358,7 +359,7 @@ impl Checker<'_> {
                 }
                 kind = Some(rest);
             }
-            let key = (module.clone(), name.clone());
+            let key = (*module, *name);
             if !seen.contains(&key) {
                 seen.push(key);
                 let inner = match self.env.type_def(module, name).map(TypeDef::typing) {
@@ -375,7 +376,7 @@ impl Checker<'_> {
                         .iter()
                         .filter_map(|c| {
                             self.env.value(&Entity {
-                                module: module.clone(),
+                                module: module.to_string(),
                                 namespace: Namespace::Constructor,
                                 name: c.clone(),
                             })

@@ -244,7 +244,7 @@ impl TypePrintContext {
         }
         let (head, args) = stripped.spine();
         if let Type::Con { module, name } = head
-            && let Some((params, body)) = self.aliases.get(&(module.clone(), name.clone()))
+            && let Some((params, body)) = self.aliases.get(&(module.to_string(), name.to_string()))
             && params.len() <= args.len()
         {
             let mut subst = BTreeMap::new();
@@ -273,8 +273,11 @@ impl TypePrintContext {
         if module == &self.current_module || is_builtin_structural_type(module, name) {
             return None;
         }
-        if self.opaque_types.contains(&(module.clone(), name.clone())) {
-            Some(name.clone())
+        if self
+            .opaque_types
+            .contains(&(module.to_string(), name.to_string()))
+        {
+            Some(name.to_string())
         } else {
             None
         }

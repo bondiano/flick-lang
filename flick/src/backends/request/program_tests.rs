@@ -43,7 +43,8 @@ fn selected_names(
     compilation: &Compilation,
     reachability: &Reachability<'_>,
 ) -> HashSet<&'static str> {
-    select_builtins(builtins, interfaces, compilation, reachability)
+    let edges = builtin_edges_of(false);
+    select_builtins((builtins, edges), interfaces, compilation, reachability)
         .into_iter()
         .enumerate()
         .filter_map(|(i, chosen)| chosen.map(|_| builtins.modules[i].name.as_str()))

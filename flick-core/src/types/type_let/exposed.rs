@@ -59,7 +59,7 @@ impl Checker<'_> {
                 if let Type::Con { module: m, name } = t
                     && *m == module
                 {
-                    named.push(name.clone());
+                    named.push(name.to_string());
                 }
                 false
             });

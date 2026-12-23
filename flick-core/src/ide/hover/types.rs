@@ -360,7 +360,7 @@ mod tests {
                 module.file,
                 &factory.entity,
                 None,
-                factory.definition.as_ref(),
+                factory.definition.as_deref(),
                 &mut (0, 0),
             )
             .expect("hover");

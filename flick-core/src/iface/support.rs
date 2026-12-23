@@ -447,7 +447,7 @@ pub fn dependencies(interface: &Interface) -> BTreeSet<Entity> {
     let mut parts = Vec::new();
     for export in &interface.exports {
         parts.extend(export.scheme.iter().map(Part::Type));
-        parts.extend(export.definition.iter().map(Part::Definition));
+        parts.extend(export.definition.as_deref().map(Part::Definition));
     }
     parts.extend(
         interface

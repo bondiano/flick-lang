@@ -94,7 +94,7 @@ pub(super) fn expand_actual(ty: &Type, actual: &Interface, fuel: usize) -> Type 
         && let Some(TypeDef {
             form: Form::Alias { params, body, .. },
             ..
-        }) = &export.definition
+        }) = export.definition.as_deref()
         && params.len() == args.len()
     {
         let replacements: Vec<_> = params

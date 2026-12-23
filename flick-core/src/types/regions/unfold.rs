@@ -8,13 +8,14 @@ use std::borrow::Cow;
 
 use crate::types::Checker;
 use crate::types::env::Form;
-use crate::types::ty::Type;
+use crate::types::ty::{ConName, Type};
 use crate::types::unify::{Mismatch, Unified};
 
 /// An alias by its module and name, as a walk keeps it.
-pub(in crate::types) type AliasKey = (String, String);
+pub(in crate::types) type AliasKey = (ConName, ConName);
 
 /// What a walk meets at the head of a type.
+#[derive(Clone, Copy)]
 pub(in crate::types) enum Unfold {
     /// No alias.
     Plain,
@@ -40,7 +41,7 @@ impl Checker<'_> {
             self.env.type_def(module, name).map(|d| &d.form),
             Some(Form::Alias { params, opaque: true, .. }) if args.len() >= params.len()
         )
-        .then(|| (module.clone(), name.clone()))
+        .then(|| (*module, *name))
     }
 
     /// Enters the alias at the head of `t` on `path`, the aliases a walk is
@@ -52,7 +53,7 @@ impl Checker<'_> {
         if path.contains(&key) {
             return Unfold::Again;
         }
-        path.push(key.clone());
+        path.push(key);
         Unfold::Entered(key)
     }
 

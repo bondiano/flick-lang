@@ -247,7 +247,10 @@ impl AbiCheck<'_, '_> {
         {
             return;
         }
-        if self.visited_types.contains(&(module.clone(), name.clone())) {
+        if self
+            .visited_types
+            .contains(&(module.to_string(), name.to_string()))
+        {
             for arg in args {
                 self.check(arg, direction, depth + 1);
             }

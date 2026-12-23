@@ -204,7 +204,7 @@ impl Session {
                 .map_or_else(|| "Type".to_owned(), |d| format_kind_scheme(&d.kind))
         };
         match export.decl {
-            Decl::Class => match &export.definition {
+            Decl::Class => match export.definition.as_deref() {
                 Some(TypeDef {
                     kind,
                     form: Form::Class { params, supers, .. },
@@ -216,7 +216,7 @@ impl Session {
                 ),
                 _ => format!("class {display_name}"),
             },
-            Decl::Service => match &export.definition {
+            Decl::Service => match export.definition.as_deref() {
                 Some(TypeDef {
                     kind,
                     form: Form::Service { params, effect, .. },
@@ -227,7 +227,7 @@ impl Session {
                 }
                 _ => format!("service {display_name}"),
             },
-            Decl::Alias => match &export.definition {
+            Decl::Alias => match export.definition.as_deref() {
                 Some(TypeDef {
                     kind,
                     form: Form::Alias { params, body, .. },
@@ -252,7 +252,7 @@ impl Session {
             Decl::Opaque => format!("type {display_name} : {}  -- opaque", kind_str()),
             Decl::Abstract => format!("type {display_name} : {}  -- abstract", kind_str()),
             Decl::Adt => format!("type {display_name} : {}", kind_str()),
-            Decl::Kind => match &export.definition {
+            Decl::Kind => match export.definition.as_deref() {
                 Some(TypeDef {
                     form: Form::Kind { params, .. },
                     ..

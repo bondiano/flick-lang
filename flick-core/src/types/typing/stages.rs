@@ -9,6 +9,7 @@ use super::super::regions::{AliasKey, Unfold, leave_alias};
 use super::super::ty::{Stage, Type, fun_stage};
 use super::{Constructor, Lift};
 use crate::iface::{Entity, Namespace};
+use crate::types::ConName;
 
 /// Stage lifting inside a data container (record, tuple, list, sequence, or
 /// non-recursive ADT), or a function/`Eff` whose parameter/result contains one.
@@ -93,7 +94,7 @@ impl Checker<'_> {
         actual: &Type,
         expected: &Type,
         path: &mut Vec<AliasKey>,
-        seen_adts: &mut Vec<(String, String)>,
+        seen_adts: &mut Vec<(ConName, ConName)>,
     ) -> Option<DataLift> {
         let unfold = match (
             self.projected_alias_key(actual),
@@ -172,7 +173,7 @@ impl Checker<'_> {
         actual: &Type,
         expected: &Type,
         path: &mut Vec<AliasKey>,
-        seen_adts: &mut Vec<(String, String)>,
+        seen_adts: &mut Vec<(ConName, ConName)>,
     ) -> Option<DataLift> {
         let (a, e) = (self.whnf_captured(actual).0, self.whnf_captured(expected).0);
         if a == e && self.same_resolved_stages(&a, &e) {
@@ -306,7 +307,7 @@ impl Checker<'_> {
         a: &Type,
         e: &Type,
         path: &mut Vec<AliasKey>,
-        seen_adts: &mut Vec<(String, String)>,
+        seen_adts: &mut Vec<(ConName, ConName)>,
     ) -> Option<DataLift> {
         let ((h1, args1), (h2, args2)) = (a.spine(), e.spine());
         let Type::Con { module, name } = h1 else {
@@ -330,7 +331,7 @@ impl Checker<'_> {
                 .map(|inner| DataLift::Seq(Box::new(inner)));
         }
         // Only lift plain non-recursive ADTs whose constructors are visible.
-        let key = (module.clone(), name.clone());
+        let key = (*module, *name);
         if seen_adts.contains(&key) {
             return None;
         }
@@ -356,7 +357,7 @@ impl Checker<'_> {
         args1: &[&Type],
         args2: &[&Type],
         path: &mut Vec<AliasKey>,
-        seen_adts: &mut Vec<(String, String)>,
+        seen_adts: &mut Vec<(ConName, ConName)>,
     ) -> Option<DataLift> {
         let mut any = false;
         let mut ctors = Vec::with_capacity(constructors.len());

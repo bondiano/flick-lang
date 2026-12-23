@@ -16,8 +16,8 @@ fn state_record_ty() -> Type {
 fn ref_of(inner: Type) -> Type {
     Type::App {
         head: Box::new(Type::Con {
-            module: "Prelude".to_owned(),
-            name: "Ref".to_owned(),
+            module: "Prelude".into(),
+            name: "Ref".into(),
         }),
         arg: Box::new(inner),
     }
@@ -70,7 +70,7 @@ fn find_cells_of_type_discovers_project_ref_cells_and_respects_repl_shadowing() 
                 decl: Decl::Alias,
                 parent: None,
                 scheme: None,
-                definition: Some(TypeDef {
+                definition: Some(Box::new(TypeDef {
                     kind: Kind::Type,
                     form: Form::Alias {
                         params: Vec::new(),
@@ -83,7 +83,7 @@ fn find_cells_of_type_discovers_project_ref_cells_and_respects_repl_shadowing() 
                     waits: Vec::new(),
                     ownership: Ownership::default(),
                     capabilities: Vec::new(),
-                }),
+                })),
                 blocked: None,
                 at: None,
                 #[cfg(not(target_arch = "wasm32"))]

@@ -40,10 +40,14 @@ mod owners;
 pub use owner_templates::{OwnerTypeExpr, OwnerTypeKind, OwnerTypeTemplates};
 mod record;
 mod rollback;
+#[cfg(feature = "ide")]
+mod shared;
 mod stages;
 pub use owners::{ForeignOwnerNode, ForeignOwnerPolicy, Owner, StageKey};
 use owners::{OwnerContext, OwnerStage};
 pub(super) use rollback::TypingMark;
+#[cfg(feature = "ide")]
+pub use shared::TypesAt;
 pub use stages::{AdtCtorLift, DataLift};
 
 #[derive(Debug, Default)]
@@ -235,7 +239,7 @@ pub struct Typing {
     /// an expression (`task`, `match`, `fun` …) the type of the whole expression, at
     /// `ignore` and `await` the type of the operand, at `|>` the type after
     /// the stage.
-    pub types: HashMap<Range, Type>,
+    pub types: TypesAt,
     #[cfg(feature = "ide")]
     /// Checked signatures by the range of their type syntax, including
     /// signatures written on instance methods.
@@ -298,7 +302,7 @@ pub struct Typing {
     #[cfg(feature = "ide")]
     /// The record each field label belongs to, at the label: in a field
     /// access, a literal, an update and a record pattern.
-    pub fields: HashMap<Range, Type>,
+    pub fields: TypesAt,
     #[cfg(feature = "ide")]
     pub(crate) pending_fields: Vec<(Range, Type)>,
     #[cfg(feature = "ide")]

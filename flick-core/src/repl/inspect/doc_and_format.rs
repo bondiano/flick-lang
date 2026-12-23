@@ -219,7 +219,7 @@ impl Session {
                     if let Some(TypeDef {
                         form: Form::Service { operations, .. },
                         ..
-                    }) = &entry.export.definition
+                    }) = entry.export.definition.as_deref()
                     {
                         for op in operations {
                             set.insert(format!("{qualifier}.{}", op.name));

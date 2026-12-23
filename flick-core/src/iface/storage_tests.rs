@@ -301,7 +301,7 @@ fn reader_rejects_malformed_capability_contracts_with_actionable_diagnostics() {
                 decl: Decl::Opaque,
                 parent: None,
                 scheme: None,
-                definition: Some(TypeDef {
+                definition: Some(Box::new(TypeDef {
                     kind,
                     form,
                     variance: Vec::new(),
@@ -310,7 +310,7 @@ fn reader_rejects_malformed_capability_contracts_with_actionable_diagnostics() {
                     waits: Vec::new(),
                     ownership: Ownership::Unrestricted,
                     capabilities,
-                }),
+                })),
                 blocked: None,
                 at: None,
                 via: Vec::new(),

@@ -101,7 +101,7 @@ impl ModuleSignature {
                         } else {
                             None
                         },
-                        definition: Some((**definition).clone()),
+                        definition: Some(definition.clone()),
                         scheme: None,
                         blocked: None,
                         at: None,
@@ -178,7 +178,7 @@ impl ModuleSignature {
                         } else {
                             Decl::Service
                         },
-                        definition: definition.as_deref().cloned().map(|mut def| {
+                        definition: definition.clone().map(|mut def| {
                             map_definition_types(&mut def, &mut |ty| {
                                 substitute_contract_type(ty, &subst)
                             });
@@ -223,7 +223,7 @@ impl ModuleSignature {
                     name: name.clone(),
                 },
                 decl,
-                definition,
+                definition: definition.map(Box::new),
                 scheme,
                 parent: None,
                 blocked: None,

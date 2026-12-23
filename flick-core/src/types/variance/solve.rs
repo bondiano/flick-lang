@@ -153,7 +153,7 @@ impl Checker<'_> {
             for scheme in ctors {
                 scheme.visit(&mut |t| {
                     if let Type::Con { module, name } = t {
-                        todo.push((module.clone(), name.clone()));
+                        todo.push((module.to_string(), name.to_string()));
                     }
                 });
             }
@@ -367,7 +367,7 @@ impl Checker<'_> {
                             && self.pol_ok(current, parameter, sign, positive, flipped, item)
                     }
                     (Type::Con { module, name }, _) => {
-                        let key = (module.clone(), name.clone());
+                        let key = (module.to_string(), name.to_string());
                         let theirs = self.cand_of(current, head, &key);
                         args.into_iter().enumerate().all(|(index, item)| {
                             if !occurs(parameter, item) {

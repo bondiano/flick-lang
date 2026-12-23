@@ -68,6 +68,7 @@ use crate::iface::{
     StaticCapture, StaticMember,
 };
 use crate::ir;
+use crate::parallel::parallel;
 use crate::plugin::expansion::Expansion;
 use crate::plugin::{EditorBlock, Expander};
 use crate::resolve::{Interface, ModuleSyntax};
@@ -407,14 +408,19 @@ fn run_in(
     );
     #[cfg(not(target_arch = "wasm32"))]
     checking::relocate_inline_importers(&mut compiled);
-    for c in &mut compiled {
+    let privates = &loader.privates;
+    let places: Vec<usize> = (0..compiled.len()).collect();
+    let exported = parallel(&places, |i| {
+        let c = &compiled[i];
         // the code of a module with a loaded test companion exports to it all
         // it declares; a build never loads a companion, nor makes this code
-        let interface = loader.privates.get(&c.name).unwrap_or(&c.interface);
-        let mut exports = ir::exports(&c.ir, interface);
+        let mut exports = ir::exports(&c.ir, privates.get(&c.name).unwrap_or(&c.interface));
         exports.host.clone_from(&c.ir.exports.host);
         #[cfg(not(target_arch = "wasm32"))]
         ir::keep_lowered_evidence(&mut exports, &c.ir);
+        exports
+    });
+    for (c, exports) in compiled.iter_mut().zip(exported) {
         if exports != c.ir.exports {
             let cache = loader.cache.as_deref_mut();
             ModuleCache::edit_ir(cache, &c.path, &mut c.ir, |ir| ir.exports = exports);

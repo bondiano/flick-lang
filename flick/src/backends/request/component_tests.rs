@@ -19,6 +19,9 @@ use std::str;
 #[path = "storage_tests.rs"]
 mod storage_tests;
 
+#[path = "reached_tests.rs"]
+mod reached_tests;
+
 fn fixture(typescript: bool, release: bool, rt: bool) -> (Prepared, Vec<build::Artifact>) {
     fixture_at(
         "tests/run/bootstrap/inline_nested.fl",

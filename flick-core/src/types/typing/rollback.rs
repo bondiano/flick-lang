@@ -207,9 +207,9 @@ impl Typing {
         self.wire_codecs.retain(|r, _| drop_range(r));
         #[cfg(feature = "ide")]
         {
-            self.types.retain(|r, _| drop_range(r));
+            self.types.retain(drop_range);
             self.signature_types.retain(|r, _| drop_range(r));
-            self.fields.retain(|r, _| drop_range(r));
+            self.fields.retain(drop_range);
             self.refined.retain(|r, _| drop_range(r));
             self.result_services.retain(|r, _| drop_range(r));
             self.defers.retain(|r, _| drop_range(r));

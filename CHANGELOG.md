@@ -108,6 +108,10 @@ break programs.
   its parameter inside a list, a tuple, a record or a constructor, as in
   `map (fun x -> [fun () -> x]) fa`. Before, only the closure alone was
   accepted, and the others were `FLICK-T007`.
+- **Erased equality witnesses compose.** Several `erased (Eq a b)` parameters
+  of one function hold together, and `Eq (List a) (List b)` also equates `a`
+  and `b`. The type checker accepted such functions, but the JS and Go
+  backends failed to build them with `FLICK-P013`.
 
 ### Tooling
 

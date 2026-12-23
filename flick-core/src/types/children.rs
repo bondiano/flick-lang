@@ -272,7 +272,7 @@ impl Checker<'_> {
         };
         let item = self.list_item(&param)?;
         let named = |t: &Type| match t.spine().0 {
-            Type::Con { module, name } => Some((module.clone(), name.clone())),
+            Type::Con { module, name } => Some((*module, *name)),
             _ => None,
         };
         let of_child = named(&self.bare(&item)).is_some_and(|n| Some(n) == named(&child));

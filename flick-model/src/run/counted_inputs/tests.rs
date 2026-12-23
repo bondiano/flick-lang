@@ -23,7 +23,11 @@ fn explicit_fact_origin_precedes_builtin_container_and_namespace_is_part_of_iden
     let (a, b, c) = (fact("A"), fact("B"), fact("C"));
     let support = |export: &Export| SupportType {
         entity: export.entity.clone(),
-        definition: export.definition.clone().expect("alias definition"),
+        definition: export
+            .definition
+            .as_deref()
+            .cloned()
+            .expect("alias definition"),
         owner_path: vec![],
     };
     let child = Interface {

@@ -114,7 +114,7 @@ impl Session {
                     let first = entries.first()?;
                     match first.export.decl {
                         Decl::Class => DocLinkKind::Class,
-                        Decl::Service => match first.export.definition.as_ref() {
+                        Decl::Service => match first.export.definition.as_deref() {
                             Some(TypeDef {
                                 form: Form::Service { effect: true, .. },
                                 ..

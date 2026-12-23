@@ -85,7 +85,7 @@ impl Checker<'_> {
                 && self.cell(module, name)
                 && args.into_iter().any(quantified)
             {
-                cell = Some((module.clone(), name.clone()));
+                cell = Some((*module, *name));
             }
         });
         let Some((module, cell)) = cell else {
@@ -122,8 +122,8 @@ impl Checker<'_> {
                     reaches: format!("{module}.{cell}"),
                     inside: Vec::new(),
                 }),
-                module,
-                name: cell,
+                module: module.to_string(),
+                name: cell.to_string(),
                 span: at,
                 arguments: Vec::new(),
                 refinement: None,

@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use crate::iface::{Entity, Namespace};
 use crate::types::Checker;
 use crate::types::env::Form;
+use crate::types::gadt::columns::replace_skolems;
 use crate::types::gadt::scheme::built;
 use crate::types::ty::Type;
 
@@ -28,7 +29,7 @@ impl Checker<'_> {
         let mut found = None;
         for ctor in constructors {
             let entity = Entity {
-                module: module.clone(),
+                module: module.to_string(),
                 namespace: Namespace::Constructor,
                 name: ctor.clone(),
             };
@@ -54,29 +55,105 @@ impl Checker<'_> {
     /// parameter type (e.g. `NonEmptyEvidence s` forces `s -> Present`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::types) fn erased_var_subst(&self, inner: &Type) -> Vec<(String, Type)> {
+        let mut subst: Vec<(String, Type)> = Vec::new();
+        solve(self.erased_equalities(inner), |left, right| {
+            let (left, right) = (left.substitute(&subst), right.substitute(&subst));
+            let found = match (&left, &right) {
+                (ty, Type::Var(name)) | (Type::Var(name), ty) => (name.clone(), ty.clone()),
+                _ => return Some((left, right)),
+            };
+            if !found
+                .1
+                .contains(&mut |t| matches!(t, Type::Var(n) if *n == found.0))
+            {
+                let found = [found];
+                for (_, earlier) in &mut subst {
+                    *earlier = earlier.substitute(&found);
+                }
+                subst.extend(found);
+            }
+            None
+        });
+        subst
+    }
+
+    /// The same equalities for the body of the function, where its type
+    /// variables are rigid. They hold on top of what the witnesses before this
+    /// one say, as [`erased_var_subst`](Self::erased_var_subst) is applied to
+    /// the witnesses after it.
+    pub(super) fn record_erased_skolem_equalities(&mut self, inner: &Type) {
+        let mut equals: Vec<(u32, Type)> = (self.typing.erased.skolems.iter())
+            .map(|(id, ty)| (*id, ty.clone()))
+            .collect();
+        let known = equals.len();
+        solve(self.erased_equalities(inner), |left, right| {
+            let left = replace_skolems(left, &equals);
+            let right = replace_skolems(right, &equals);
+            let (id, ty) = match (&left, &right) {
+                (ty, Type::Skolem(id)) | (Type::Skolem(id), ty) => (*id, ty.clone()),
+                _ => return Some((left, right)),
+            };
+            if !ty.contains(&mut |t| matches!(t, Type::Skolem(s) if *s == id)) {
+                equals.push((id, ty));
+            }
+            None
+        });
+        self.typing.erased.skolems.extend(equals.drain(known..));
+    }
+
+    /// The pairs of types that a witness of the type `inner` makes equal.
+    fn erased_equalities(&self, inner: &Type) -> Vec<(Type, Type)> {
         let Some((ctor_vars, built_ty)) = self.unique_erased_ctor_built(inner) else {
             return Vec::new();
         };
-        let bare = self.whnf(inner);
         let mut out = Vec::new();
-        let mut seen = HashMap::new();
-        collect_var_equalities(&ctor_vars, &built_ty, &bare, &mut seen, &mut out);
-        out
-    }
-
-    pub(super) fn record_erased_skolem_equalities(&mut self, inner: &Type) {
-        let Some((ctor_vars, built_ty)) = self.unique_erased_ctor_built(inner) else {
-            return;
-        };
-        let bare = self.whnf(inner);
-        let mut seen = HashMap::new();
-        collect_skolem_equalities(
+        collect_equalities(
             &ctor_vars,
             &built_ty,
-            &bare,
-            &mut seen,
-            &mut self.typing.erased.skolems,
+            &self.whnf(inner),
+            &mut HashMap::new(),
+            &mut out,
         );
+        out
+    }
+}
+
+/// Offers each equality to `bind`, which takes one with a variable on a side
+/// and gives any other back resolved; the parts of that one are equal too.
+fn solve(
+    mut equalities: Vec<(Type, Type)>,
+    mut bind: impl FnMut(&Type, &Type) -> Option<(Type, Type)>,
+) {
+    equalities.reverse();
+    while let Some((left, right)) = equalities.pop() {
+        let Some(pair) = (left != right).then(|| bind(&left, &right)).flatten() else {
+            continue;
+        };
+        match pair {
+            (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
+                equalities.push((*a1, *a2));
+                equalities.push((*h1, *h2));
+            }
+            (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => {
+                equalities.extend(xs.into_iter().zip(ys).rev());
+            }
+            (
+                Type::Fun {
+                    param: p1,
+                    result: r1,
+                    ..
+                },
+                Type::Fun {
+                    param: p2,
+                    result: r2,
+                    ..
+                },
+            ) => {
+                equalities.push((*r1, *r2));
+                equalities.push((*p1, *p2));
+            }
+            _ => {}
+        }
     }
 }
 
@@ -114,81 +191,31 @@ fn witness_structurally_compatible(
     }
 }
 
-fn collect_skolem_equalities(
+fn collect_equalities(
     ctor_vars: &HashSet<String>,
     ctor_ty: &Type,
     query: &Type,
     seen: &mut HashMap<String, Type>,
-    out: &mut HashMap<u32, Type>,
+    out: &mut Vec<(Type, Type)>,
 ) {
     match (ctor_ty, query) {
         (Type::Var(v), _) if ctor_vars.contains(v) => {
-            if let Some(prev) = seen.get(v) {
-                if prev != query {
-                    if let Type::Skolem(id) = query {
-                        out.entry(*id).or_insert_with(|| prev.clone());
-                    } else if let Type::Skolem(id) = prev {
-                        out.entry(*id).or_insert_with(|| query.clone());
-                    }
-                }
+            if let Some(first) = seen.get(v) {
+                out.push((first.clone(), query.clone()));
             } else {
                 seen.insert(v.clone(), query.clone());
             }
         }
-        (_, Type::Skolem(id)) if !mentions_any_var(ctor_ty, ctor_vars) => {
-            out.entry(*id).or_insert_with(|| ctor_ty.clone());
+        (_, Type::Var(_) | Type::Skolem(_)) if !mentions_any_var(ctor_ty, ctor_vars) => {
+            out.push((ctor_ty.clone(), query.clone()));
         }
         (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
-            collect_skolem_equalities(ctor_vars, h1, h2, seen, out);
-            collect_skolem_equalities(ctor_vars, a1, a2, seen, out);
+            collect_equalities(ctor_vars, h1, h2, seen, out);
+            collect_equalities(ctor_vars, a1, a2, seen, out);
         }
         (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => {
             for (x, y) in xs.iter().zip(ys) {
-                collect_skolem_equalities(ctor_vars, x, y, seen, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn collect_var_equalities(
-    ctor_vars: &HashSet<String>,
-    ctor_ty: &Type,
-    query: &Type,
-    seen: &mut HashMap<String, Type>,
-    out: &mut Vec<(String, Type)>,
-) {
-    match (ctor_ty, query) {
-        (Type::Var(v), _) if ctor_vars.contains(v) => {
-            if let Some(prev) = seen.get(v) {
-                if prev != query {
-                    if let Type::Var(name) = query {
-                        if !out.iter().any(|(n, _)| n == name) {
-                            out.push((name.clone(), prev.clone()));
-                        }
-                    } else if let Type::Var(name) = prev
-                        && !out.iter().any(|(n, _)| n == name)
-                    {
-                        out.push((name.clone(), query.clone()));
-                    }
-                }
-            } else {
-                seen.insert(v.clone(), query.clone());
-            }
-        }
-        (_, Type::Var(name)) if !mentions_any_var(ctor_ty, ctor_vars) => {
-            if !out.iter().any(|(n, _)| n == name) {
-                out.push((name.clone(), ctor_ty.clone()));
-            }
-        }
-        (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
-            collect_var_equalities(ctor_vars, h1, h2, seen, out);
-            collect_var_equalities(ctor_vars, a1, a2, seen, out);
-        }
-        (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => {
-            for (x, y) in xs.iter().zip(ys) {
-                collect_var_equalities(ctor_vars, x, y, seen, out);
+                collect_equalities(ctor_vars, x, y, seen, out);
             }
         }
         _ => {}

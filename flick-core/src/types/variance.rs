@@ -259,8 +259,8 @@ impl Checker<'_> {
         }
         let found = self.signs.get(&key).cloned().flatten().or_else(|| {
             let list = Type::Con {
-                module: module.to_owned(),
-                name: name.to_owned(),
+                module: module.into(),
+                name: name.into(),
             };
             // the built-in list is immutable and has no declaration
             list.is_lang(Lang::List)
@@ -281,8 +281,8 @@ impl Checker<'_> {
             return Some(Rc::from(s.as_slice()));
         }
         let list = Type::Con {
-            module: module.to_owned(),
-            name: name.to_owned(),
+            module: module.into(),
+            name: name.into(),
         };
         list.is_lang(Lang::List)
             .then(|| Rc::from([Variance::Covariant]))
@@ -358,7 +358,7 @@ impl Checker<'_> {
         if !param_kinds(&def.kind).is_empty() {
             return false;
         }
-        let key = (module.clone(), name.clone());
+        let key = (module.to_string(), name.to_string());
         match def.typing() {
             Form::Nominal { .. } => is_closed_scalar(t),
             Form::Adt { .. } | Form::Error if seen.contains(&key) => true,

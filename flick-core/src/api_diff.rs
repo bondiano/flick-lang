@@ -329,7 +329,7 @@ fn canonical(e: &Export) -> Export {
             }
             _ => {}
         }
-        TypeDef {
+        Box::new(TypeDef {
             kind: d.kind.clone(),
             form,
             variance: d.variance.clone(),
@@ -338,7 +338,7 @@ fn canonical(e: &Export) -> Export {
             waits: Vec::new(),
             ownership: d.ownership,
             capabilities: d.capabilities.clone(),
-        }
+        })
     });
     Export {
         at: None,

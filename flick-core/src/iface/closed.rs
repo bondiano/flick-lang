@@ -52,7 +52,7 @@ use crate::types::{
 
 pub(crate) fn export_is_closed(export: &Export) -> bool {
     let closed = export.scheme.as_ref().is_none_or(type_is_closed)
-        && export.definition.as_ref().is_none_or(def_is_closed);
+        && export.definition.as_deref().is_none_or(def_is_closed);
     #[cfg(test)]
     debug_assert_eq!(
         closed,
@@ -444,7 +444,7 @@ mod tests {
 
         let mut open_service = base_export();
         open_service.decl = Decl::Service;
-        open_service.definition = Some(TypeDef {
+        open_service.definition = Some(Box::new(TypeDef {
             kind: Kind::Service,
             form: Form::Service {
                 params: Vec::new(),
@@ -461,7 +461,7 @@ mod tests {
             waits: Vec::new(),
             ownership: Ownership::Unrestricted,
             capabilities: Vec::new(),
-        });
+        }));
         assert!(!export_is_closed(&open_service));
         assert!(serde_json::to_value(&open_service).is_err());
     }

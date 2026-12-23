@@ -89,7 +89,7 @@ impl Decls {
             .exports
             .iter()
             .filter(|e| e.entity.namespace == Namespace::Type)
-            .filter_map(|e| Some((&e.entity, e.definition.as_ref()?)))
+            .filter_map(|e| Some((&e.entity, e.definition.as_deref()?)))
             .chain(
                 interface
                     .support_types

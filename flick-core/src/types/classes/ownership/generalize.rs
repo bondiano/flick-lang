@@ -10,6 +10,7 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
+use crate::types::ConName;
 use crate::types::elem::Elem;
 use crate::types::env::{Form, ModuleRequirement};
 use crate::types::gadt::scheme::built;
@@ -56,7 +57,7 @@ impl Checker<'_> {
         ty: &Type,
         givens: &Givens,
         class: Lang,
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
         depth: usize,
     ) -> Outcome {
         let Some(Form::ModuleContract { requirements }) =
@@ -139,7 +140,7 @@ impl Checker<'_> {
         &self,
         given: &Type,
         target: &Type,
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
         depth: usize,
     ) -> bool {
         if depth > MAX_DEPTH {
@@ -170,7 +171,7 @@ impl Checker<'_> {
                 let Type::Con { module, name } = head else {
                     return false;
                 };
-                let key = (module.clone(), name.clone());
+                let key = (*module, *name);
                 if seen.contains(&key) {
                     return false;
                 }
@@ -189,7 +190,7 @@ impl Checker<'_> {
                     }
                     Form::Adt { constructors, .. } => constructors.iter().any(|ctor| {
                         let entity = Entity {
-                            module: module.clone(),
+                            module: module.to_string(),
                             namespace: Namespace::Constructor,
                             name: ctor.clone(),
                         };
@@ -290,9 +291,9 @@ impl Checker<'_> {
         }
         let module = self.env.module.clone();
         let self_ty = Type::apps(Type::con(&module, name), param_vars);
-        let self_key = (module.clone(), name.to_owned());
+        let self_key = (ConName::new(&module), ConName::new(name));
         let mut check_class = |class: Lang| {
-            let mut seen = vec![self_key.clone()];
+            let mut seen = vec![self_key];
             if let Some(rep) = rep {
                 self.check_ownership(rep, &givens, class, &mut seen, 0)
             } else {

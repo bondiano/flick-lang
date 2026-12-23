@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 #[cfg(target_arch = "wasm32")]
 use std::cell::RefCell;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 #[cfg(not(target_arch = "wasm32"))]
 use tracing::debug;
@@ -29,6 +29,8 @@ pub struct BuiltinSource {
     pub text: String,
 }
 
+type Declarations = Vec<Arc<Interface>>;
+
 /// One source table for the separately checked built-in modules. Its file
 /// identities are local to this bundle, not to any project source map.
 pub struct BuiltinModules {
@@ -39,8 +41,9 @@ pub struct BuiltinModules {
     /// build selects again ([`BuiltinModules::module_for`]).
     pub alternatives: Vec<Vec<ir::NativeAlternative>>,
     /// What checking each module declared, as many as `modules`: the
-    /// counted lowering of a phrase reads them beside its own.
-    pub declarations: Vec<Arc<Interface>>,
+    /// counted lowering of a phrase reads them beside its own. Nothing else
+    /// does, so a saved bundle decodes them when first asked.
+    pub declarations: LazyLock<Declarations, Box<dyn FnOnce() -> Declarations + Send>>,
 }
 
 impl BuiltinModules {
@@ -330,26 +333,27 @@ pub fn builtin_declarations() -> &'static [Arc<Interface>] {
 
 #[cfg(target_arch = "wasm32")]
 fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
-    let mut bundle = BuiltinModules {
-        modules: vec![],
-        sources: vec![],
-        alternatives: vec![],
-        declarations: vec![],
-    };
+    let (mut modules, mut sources, mut alternatives, mut declarations) =
+        (vec![], vec![], vec![], vec![]);
     for idx in 0..types::builtin_sources().len() {
         let lowered = builtin_module_at(idx, stages_by_class).expect("built-in index checked");
         let file = FileId::new(u32::try_from(idx).expect("built-in source count fits u32"));
         let mut module = lowered.module.clone();
         module.each_span_mut(&mut |span| span.file = file);
-        bundle.modules.push(module);
-        bundle.sources.push(BuiltinSource {
+        modules.push(module);
+        sources.push(BuiltinSource {
             name: lowered.source.name.clone(),
             text: lowered.source.text.clone(),
         });
-        bundle.alternatives.push(Vec::new());
-        bundle.declarations.push(lowered.declarations.clone());
+        alternatives.push(Vec::new());
+        declarations.push(lowered.declarations.clone());
     }
-    bundle
+    BuiltinModules {
+        modules,
+        sources,
+        alternatives,
+        declarations: LazyLock::new(Box::new(move || declarations)),
+    }
 }
 
 /// What lowering one built-in module makes, before its spans name its place
@@ -388,12 +392,10 @@ fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
                 declarations,
             }
         });
-        let mut bundle = BuiltinModules {
-            modules: Vec::with_capacity(checked.len()),
-            sources: Vec::with_capacity(checked.len()),
-            alternatives: Vec::with_capacity(checked.len()),
-            declarations: Vec::with_capacity(checked.len()),
-        };
+        let mut modules = Vec::with_capacity(checked.len());
+        let mut sources = Vec::with_capacity(checked.len());
+        let mut all_alternatives = Vec::with_capacity(checked.len());
+        let mut all_declarations = Vec::with_capacity(checked.len());
         for (i, checked) in checked.into_iter().enumerate() {
             let Lowered {
                 file: checked_in,
@@ -425,12 +427,17 @@ fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
                 "a module and its interface"
             );
             ir::fill_exports(&mut module, &checked.interface);
-            bundle.modules.push(module);
-            bundle.sources.push(source);
-            bundle.alternatives.push(alternatives);
-            bundle.declarations.push(declarations);
+            modules.push(module);
+            sources.push(source);
+            all_alternatives.push(alternatives);
+            all_declarations.push(declarations);
         }
-        bundle
+        BuiltinModules {
+            modules,
+            sources,
+            alternatives: all_alternatives,
+            declarations: LazyLock::new(Box::new(move || all_declarations)),
+        }
     });
     debug!(
         modules = bundle.modules.len(),

@@ -164,6 +164,28 @@ impl Relocation<'_> {
     }
 }
 
+/// The modules that import `parent`, or a module that does: only their code
+/// can name what it declares.
+#[cfg(not(target_arch = "wasm32"))]
+fn importers(compiled: &[super::Compiled], parent: &str) -> HashSet<String> {
+    let mut reaching = HashSet::from([parent.to_owned()]);
+    loop {
+        let before = reaching.len();
+        for module in compiled {
+            let imports = (module.imports.iter())
+                .chain(&module.interface.qualifiers)
+                .chain(module.interface.dependencies.keys());
+            if imports.into_iter().any(|name| reaching.contains(name)) {
+                reaching.insert(module.name.clone());
+            }
+        }
+        if reaching.len() == before {
+            reaching.remove(parent);
+            return reaching;
+        }
+    }
+}
+
 /// Relocates any remaining references to inline child modules in importers' IR
 /// (types, constraints, constructors) so every module in a compilation agrees
 /// with the merged parent module's `Child$Name` IR identities.
@@ -207,13 +229,25 @@ pub(super) fn relocate_inline_importers(compiled: &mut [super::Compiled]) {
         return;
     }
     relocations.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.cmp(b)));
+    let reaching: Vec<HashSet<String>> = (relocations.iter())
+        .map(|(_, parent, _)| importers(compiled, parent))
+        .collect();
     for module in compiled.iter_mut() {
-        if relocations.iter().all(|(_, parent, _)| *parent == module.name) {
+        if !reaching.iter().any(|names| names.contains(&module.name)) {
+            debug_assert!(
+                relocations.iter().all(|(child, parent, local)| {
+                    let mut moved = (*module.ir).clone();
+                    relocate_ir(&mut moved, child, parent, local);
+                    *parent == module.name || moved == *module.ir
+                }),
+                "`{}` names an inline module it does not import",
+                module.name
+            );
             continue;
         }
         let relocate = |ir: &mut ir::Module| {
-            for (child, parent, local) in &relocations {
-                if &module.name != parent {
+            for ((child, parent, local), reaching) in relocations.iter().zip(&reaching) {
+                if reaching.contains(&module.name) {
                     relocate_ir(ir, child, parent, local);
                 }
             }

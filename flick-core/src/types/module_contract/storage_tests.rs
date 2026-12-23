@@ -44,7 +44,7 @@ fn storage_field_modes_must_match_manifest_module_ascription() {
             decl: Decl::Alias,
             parent: None,
             scheme: None,
-            definition: Some(TypeDef {
+            definition: Some(Box::new(TypeDef {
                 kind: Kind::Type,
                 form: Form::Alias {
                     params: Vec::new(),
@@ -57,7 +57,7 @@ fn storage_field_modes_must_match_manifest_module_ascription() {
                 waits: Vec::new(),
                 ownership: Ownership::Unrestricted,
                 capabilities: Vec::new(),
-            }),
+            })),
             blocked: None,
             at: None,
             via: Vec::new(),
@@ -126,7 +126,7 @@ fn abstract_module_ascription_clears_capabilities_and_preserves_service_tags() {
                 decl: Decl::Opaque,
                 parent: None,
                 scheme: None,
-                definition: Some(TypeDef {
+                definition: Some(Box::new(TypeDef {
                     kind: Kind::Type,
                     form: Form::NOMINAL,
                     variance: Vec::new(),
@@ -138,7 +138,7 @@ fn abstract_module_ascription_clears_capabilities_and_preserves_service_tags() {
                         class: "share".into(),
                         when: Vec::new(),
                     }],
-                }),
+                })),
                 blocked: None,
                 at: None,
                 via: Vec::new(),
@@ -152,14 +152,14 @@ fn abstract_module_ascription_clears_capabilities_and_preserves_service_tags() {
                 decl: Decl::Service,
                 parent: None,
                 scheme: None,
-                definition: Some(TypeDef::of(
+                definition: Some(Box::new(TypeDef::of(
                     Kind::Service,
                     Form::Service {
                         params: Vec::new(),
                         operations: Vec::new(),
                         effect: false,
                     },
-                )),
+                ))),
                 blocked: None,
                 at: None,
                 via: Vec::new(),

@@ -15,6 +15,7 @@ use super::check::select;
 use super::emit_ir;
 use super::out_dir::overlap;
 use super::summary::{self, Built};
+use crate::apart::drop_apart;
 use crate::args::{BuildArguments, LabelsArgument};
 use crate::artifact::{Artifact, resolve_root};
 use crate::backends::options::{self, ResolvedOptions, TargetChoice};
@@ -370,7 +371,8 @@ impl BuildCommand {
                 diagnostics,
             };
         }
-        compilation.modules.retain(|c| !c.test);
+        let tested: Vec<_> = compilation.modules.extract_if(.., |c| c.test).collect();
+        drop_apart(tested);
         hooks::ir(project.as_ref(), &mut compilation, &mut diagnostics);
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
             if let Err(error) = current() {
@@ -443,6 +445,7 @@ impl BuildCommand {
             &progress,
             &current,
         );
+        drop_apart(compilation);
         let clean = diagnostics.is_empty() && emitted.diagnostics.is_empty();
         diagnostics.extend(emitted.diagnostics);
         if !clean && let Err(error) = current() {

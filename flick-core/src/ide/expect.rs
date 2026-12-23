@@ -352,7 +352,7 @@ fn pattern(m: &Analyzed, outer: &Node, column: usize) -> (Vec<Type>, bool) {
         return (out, true);
     }
     let (start, end) = subject.range();
-    for ((s, e), ty) in &m.typing.types {
+    for ((s, e), ty) in m.typing.types.iter() {
         let mut ty = strip(ty);
         while let Type::Fun {
             effects, result, ..

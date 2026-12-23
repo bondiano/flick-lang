@@ -46,7 +46,7 @@ impl Session {
                 if let Some(scheme) = &exp.scheme {
                     let _ = scheme.contains(&mut |ty| {
                         if let Type::Con { module, .. } = ty {
-                            referenced_mods.insert(module.clone());
+                            referenced_mods.insert(module.to_string());
                         }
                         false
                     });

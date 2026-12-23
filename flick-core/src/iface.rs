@@ -99,9 +99,9 @@ pub struct Export {
     /// type-checked (e.g. it has syntax errors).
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     pub scheme: Option<Type>,
-    /// Kind and definition of a type, service, class or kind.
+    /// Kind and definition of a type, service, class or kind; few exports are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub definition: Option<TypeDef>,
+    pub definition: Option<Box<TypeDef>>,
     /// Why a `foreign blocked` value cannot be used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
@@ -288,7 +288,7 @@ pub fn fingerprint(interface: &Interface) -> Result<String, String> {
     for def in bare
         .exports
         .iter_mut()
-        .filter_map(|e| e.definition.as_mut())
+        .filter_map(|e| e.definition.as_deref_mut())
         .chain(bare.support_types.iter_mut().map(|s| &mut s.definition))
     {
         if let Form::TypeLet {

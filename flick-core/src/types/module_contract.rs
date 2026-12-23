@@ -2,7 +2,7 @@
 
 use super::env::{Form, ModuleNominalKind, ModuleRequirement, TypeDef};
 use super::ty::{Scope, Type};
-use super::{Elem, Kind};
+use super::{ConName, Elem, Kind};
 use crate::api_diff;
 use crate::diagnostics::codes;
 use crate::iface::{Decl, Export, Interface, Namespace, support};

@@ -64,7 +64,7 @@ impl InScope {
         let (head, args) = ty.spine();
         if depth < 8
             && let Type::Con { module, name } = head
-            && let Some((params, body)) = self.aliases.get(&(module.clone(), name.clone()))
+            && let Some((params, body)) = self.aliases.get(&(module.to_string(), name.to_string()))
             && params.len() == args.len()
         {
             let subst: Vec<(String, Type)> = (params.iter().cloned())
