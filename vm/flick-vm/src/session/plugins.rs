@@ -108,6 +108,7 @@ impl VmSession {
             .map_or(&[], |s| s.bundled.as_slice())
     }
 
+    #[cfg_attr(not(feature = "native-regions"), allow(clippy::unused_self))]
     pub(crate) fn compile_native_prepared(
         &self,
         bytecode: BytecodePrepared,
