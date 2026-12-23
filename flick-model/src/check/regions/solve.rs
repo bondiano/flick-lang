@@ -240,6 +240,11 @@ impl Checker<'_> {
         if h.rule == CAPTURE_OWNER {
             return self.excess_owner(h, held, &allowed);
         }
+        // a bound on a value is on the regions it holds: storage only its
+        // owner may use shows by the type, which what captures it asks
+        if h.rule == "Inst" {
+            held.owner = false;
+        }
         // `α^{≤C}` reaches `α`, and is within what allows `C` (§2.1, `docs/formal/regions.md#a-bounded-variable-reaches-what-the-variable-reaches`)
         for (a, c) in bounded {
             // A generic value is opaque: using it is no inspection of the

@@ -123,6 +123,7 @@ pub mod ordering;
 pub mod overlay_prop;
 pub mod owner_evidence;
 pub mod owner_scheme_preservation;
+pub mod owner_storage;
 pub mod packed_modules;
 pub mod partial_handlers;
 pub mod props;

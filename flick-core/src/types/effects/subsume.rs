@@ -49,10 +49,8 @@ impl Checker<'_> {
         if matches!(a, Type::Fun { .. }) {
             self.attach_discharged_provides(&mut a);
         }
-        if matches!(e, Type::Meta(_))
-            && let Some(result) = self.bind_subsumed_meta(&a, &e, false)
-        {
-            return result;
+        if matches!(e, Type::Meta(_)) {
+            return self.take_unknown(&a, &e);
         }
         // A reusable callable converts to `Once` where expected, never the reverse.
         if let Some(expected_fn) = self.once_parts(&e) {

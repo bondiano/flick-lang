@@ -1,0 +1,53 @@
+// A qualifier around data or a type variable bounds the regions of the
+// value. The value may still be a cell, so code that captures it stays with
+// its owner, as code that captures an unqualified one does.
+module App.GenericOwnerFail exposing (..)
+
+import Fiber
+
+start : Fiber.Owner s -> (Eff {Async, Scope s} none Unit)^{} ->{Async, Scope s} Unit
+let start s work =
+  let _ = Fiber.spawn s (fun _ -> ()) work
+  ()
+
+variable : Fiber.Owner s -> a^{} ->{Async, Scope s} Unit
+let variable s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+
+in_scope : Fiber.Owner s -> a^{s} ->{Async, Scope s} Unit
+let in_scope s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+
+data : Fiber.Owner s -> (Option a)^{} ->{Async, Scope s} Unit
+let data s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+
+applied : Fiber.Owner s -> (f a)^{} ->{Async, Scope s} Unit
+let applied s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+
+part : Fiber.Owner s -> (List a)^{} ->{Async, Scope s} Unit
+let part s xs =
+  match xs with
+  | [x] ->
+    let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+    ()
+  | _ -> ()
+
+closure : a^{} -> (Unit -> a)^{}
+let closure x = fun () -> x
+
+closed_task : Fiber.Owner s -> a^{} ->{Async, Scope s} Unit
+let closed_task s x = start s (task { ignore x })
+
+//~ FLICK-T120 @15:11-15:22 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @20:11-20:22 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @25:11-25:22 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @30:11-30:22 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-T120 @37:13-37:24 the captured environment is not `Send`: it captures storage that only its owner may use
+//~ FLICK-G001 @42:17-42:28 this function holds storage that only its owner may use, but the expected type `Unit -> a` holds no captures
+//~ FLICK-G001 @45:32-45:49 this task holds storage that only its owner may use, but the expected type `Eff {Async, Scope s} none Unit` holds no captures

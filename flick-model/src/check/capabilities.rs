@@ -132,28 +132,6 @@ fn variable(t: &Type) -> Option<&Var> {
     }
 }
 
-/// `t` with each qualified part left out.
-fn unqualified(t: &Type) -> Type {
-    let unit = || Type::con("Prelude", "Unit");
-    match t {
-        Type::Captured(..) | Type::Bounded(..) | Type::Caps(_) => unit(),
-        Type::Forall(s) => Type::Forall(Rc::new(Scheme {
-            body: unqualified(&s.body),
-            ..(**s).clone()
-        })),
-        Type::App(h, a) => Type::app(unqualified(h), unqualified(a)),
-        Type::Ref(x) => Type::Ref(Rc::new(unqualified(x))),
-        Type::Tuple(ts) => Type::Tuple(ts.iter().map(unqualified).collect()),
-        Type::Record(f) => Type::Record(Fields {
-            fields: (f.fields.iter())
-                .map(|(l, t)| (l.clone(), unqualified(t)))
-                .collect(),
-            ..f.clone()
-        }),
-        _ => t.clone(),
-    }
-}
-
 impl Checker<'_> {
     /// The capabilities instances need, once every type and qualifier is
     /// inferred.
@@ -215,7 +193,37 @@ impl Checker<'_> {
     /// occur.
     pub(super) fn sends_captured(&self, t: &Type, givens: &[Premise]) -> bool {
         let mut walk = Walk::new(Class::Send, Reach::Captures, false, givens);
-        self.derive(&unqualified(&self.zonk(t)), &mut walk, 0) != Verdict::Fails
+        self.derive(&self.without_bounded_code(&self.zonk(t)), &mut walk, 0) != Verdict::Fails
+    }
+
+    /// `t` without the code whose qualifier says what it captures. A qualifier
+    /// around data or a variable says nothing of the storage its type shows.
+    fn without_bounded_code(&self, t: &Type) -> Type {
+        let rc = |x: &Rc<Type>| Rc::new(self.without_bounded_code(x));
+        match t {
+            Type::Captured(x, _) | Type::Bounded(x, _) if self.is_callable(x) => {
+                Type::con("Prelude", "Unit")
+            }
+            Type::Captured(x, c) => Type::Captured(rc(x), c.clone()),
+            Type::Bounded(x, c) => Type::Bounded(rc(x), c.clone()),
+            Type::Caps(_) => Type::con("Prelude", "Unit"),
+            Type::Forall(s) => Type::Forall(Rc::new(Scheme {
+                body: self.without_bounded_code(&s.body),
+                ..(**s).clone()
+            })),
+            Type::App(h, a) => Type::App(rc(h), rc(a)),
+            Type::Ref(x) => Type::Ref(rc(x)),
+            Type::Tuple(ts) => {
+                Type::Tuple(ts.iter().map(|t| self.without_bounded_code(t)).collect())
+            }
+            Type::Record(f) => Type::Record(Fields {
+                fields: (f.fields.iter())
+                    .map(|(l, t)| (l.clone(), self.without_bounded_code(t)))
+                    .collect(),
+                ..f.clone()
+            }),
+            _ => t.clone(),
+        }
     }
 
     fn given(&self, t: &Type, walk: &Walk) -> bool {
