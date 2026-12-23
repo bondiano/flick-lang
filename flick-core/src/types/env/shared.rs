@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use super::{Instance, TypeDefs};
+use super::{Instance, TypeDef, TypeDefs};
 use crate::iface::{Entity, Interface, Namespace};
 use crate::types::lang;
 use crate::types::services::impl_def;
@@ -21,7 +21,7 @@ pub struct Builtins {
     /// Each built-in module, by name; its name is also its qualifier. The
     /// shared environment borrows the interfaces that live for the process.
     pub(super) interfaces: HashMap<String, Cow<'static, Interface>>,
-    pub(super) instances: Vec<Instance>,
+    pub(super) instances: Vec<Cow<'static, Instance>>,
     pub(super) seen: HashSet<(String, String)>,
 }
 
@@ -45,13 +45,18 @@ impl Builtins {
 
     /// [`Builtins::add`] of an interface that outlives it, without a copy.
     pub fn add_borrowed(&mut self, interface: &'static Interface) {
-        self.learn(interface, Cow::Borrowed);
+        self.learn(interface, Cow::Borrowed, Cow::Borrowed, Cow::Borrowed);
         (self.interfaces).insert(interface.module.clone(), Cow::Borrowed(interface));
     }
 
     /// Learns one more built-in module, after the ones it depends on.
     pub fn add(&mut self, interface: &Interface) {
-        self.learn(interface, |scheme| Cow::Owned(scheme.clone()));
+        self.learn(
+            interface,
+            |scheme| Cow::Owned(scheme.clone()),
+            |def| Cow::Owned(def.clone()),
+            |instance| Cow::Owned(instance.clone()),
+        );
         (self.interfaces).insert(interface.module.clone(), Cow::Owned(interface.clone()));
     }
 
@@ -60,13 +65,15 @@ impl Builtins {
         &mut self,
         interface: &'a Interface,
         keep: impl Fn(&'a Type) -> Cow<'static, Type>,
+        keep_def: impl Fn(&'a TypeDef) -> Cow<'static, TypeDef>,
+        keep_instance: impl Fn(&'a Instance) -> Cow<'static, Instance>,
     ) {
         for instance in &interface.instances {
             if self
                 .seen
                 .insert((instance.module.clone(), instance.name.clone()))
             {
-                self.instances.push(instance.clone());
+                self.instances.push(keep_instance(instance));
             }
         }
         learn_exports(
@@ -75,6 +82,7 @@ impl Builtins {
             &mut self.parents,
             interface,
             keep,
+            keep_def,
         );
         if interface.module == lang::prelude() {
             for export in &interface.exports {
@@ -94,19 +102,20 @@ pub(super) fn learn_exports<'a, T>(
     parents: &mut HashMap<Entity, String>,
     interface: &'a Interface,
     keep: impl Fn(&'a Type) -> T,
+    keep_def: impl Fn(&'a TypeDef) -> Cow<'static, TypeDef>,
 ) {
     for support in &interface.support_types {
         if let Some(implementation) = impl_def(&support.definition) {
             types.define(
                 &support.entity.module,
                 format!("{}.Impl", support.entity.name),
-                implementation,
+                Cow::Owned(implementation),
             );
         }
         types.define(
             &support.entity.module,
             support.entity.name.clone(),
-            support.definition.clone(),
+            keep_def(&support.definition),
         );
     }
     for export in &interface.exports {
@@ -114,9 +123,9 @@ pub(super) fn learn_exports<'a, T>(
         if let Some(def) = &export.definition {
             if let Some(implementation) = impl_def(def) {
                 let name = format!("{}.Impl", entity.name);
-                types.define(&entity.module, name, implementation);
+                types.define(&entity.module, name, Cow::Owned(implementation));
             }
-            types.define(&entity.module, entity.name.clone(), def.clone());
+            types.define(&entity.module, entity.name.clone(), keep_def(def));
         }
         if let Some(scheme) = &export.scheme {
             values.insert(entity.clone(), keep(scheme));
