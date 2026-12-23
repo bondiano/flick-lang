@@ -48,12 +48,9 @@ module Vm.Graphics.Commands exposing (
   on_submitted_work_done,
 )
 
-import Duration
-import Effect
 import List
 import Local.Array exposing (IndexError(..))
 import Ref
-import Result
 import Vm.Graphics.Core exposing (..)
 
 /// Action performed on an attachment at the start of a render pass.
@@ -458,13 +455,16 @@ let submit queue buffers =
 submission_done : Submission ->{; GraphicsError} Bool
 let submission_done submission = raw_submission_poll submission
 
+raw_wait_submission : Submission ->{Async} Unit
+foreign effect raw_wait_submission from "flick:vm/Host" "wait"
+
 /// Cooperatively waits until `submission` completes on the GPU.
 await_submission : Submission ->{Async; GraphicsError} Unit
 let rec await_submission submission =
   if raw_submission_poll submission then
     ()
   else
-    Effect.sleep (Result.with_default Duration.zero (Duration.millis 1))
+    raw_wait_submission submission
     await_submission submission
 
 /// Returns the most recent accepted submission on `queue`, if any.

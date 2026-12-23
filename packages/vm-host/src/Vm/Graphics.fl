@@ -134,11 +134,8 @@ module Vm.Graphics exposing (
 )
 
 import Bytes exposing (Bytes)
-import Duration
-import Effect
 import Fiber
 import Resource
-import Result
 import Vm.Graphics.Commands exposing (..)
 import Vm.Graphics.Core exposing (..)
 
@@ -152,12 +149,16 @@ foreign effect ready from "flick:vm/Graphics" "ready"
 raw_close : Device ->{IO} Unit
 foreign effect raw_close from "flick:vm/Graphics" "close"
 
+raw_wait_device : Device^c ->{Async} Unit
+foreign effect raw_wait_device from "flick:vm/Host" "wait"
+  retention call
+
 wait_ready : Device^c ->{Async; GraphicsError} Unit
 let rec wait_ready device =
   if ready device then
     ()
   else
-    Effect.sleep (Result.with_default Duration.zero (Duration.millis 4))
+    raw_wait_device device
     wait_ready device
 
 /// Opens a device. The owner registers cleanup before waiting for the
@@ -410,12 +411,16 @@ foreign effect raw_readback_poll from "flick:vm/Graphics" "readback_poll"
 raw_readback_cancel : Readback ->{IO} Unit
 foreign effect raw_readback_cancel from "flick:vm/Graphics" "readback_cancel"
 
+raw_wait_readback : Readback^c ->{Async} Unit
+foreign effect raw_wait_readback from "flick:vm/Host" "wait"
+  retention call
+
 wait_readback : Readback^c ->{Async; GraphicsError} Bytes
 let rec wait_readback req =
   match raw_readback_poll req with
   | Some bytes -> bytes
   | None ->
-    Effect.sleep (Result.with_default Duration.zero (Duration.millis 1))
+    raw_wait_readback req
     wait_readback req
 
 /// Reads `size` bytes starting at `offset` from `buffer` into a new `Bytes`

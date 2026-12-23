@@ -65,8 +65,8 @@ pub use async_types::{
     AllMode, CachedCellState, CachedEntry, CoordKind, CoordState, DeferredOutcome, DeferredState,
     FiberGroupEntry, FiberGroupKind, FiberGroupState, FiberOutcome, FiberRecord, FiberWaitKind,
     FiberWaiter, GeneratorRun, GeneratorSlot, LayerBuildTarget, MemoEntry, MemoEntryState,
-    MemoMapState, MemoRestore, ParkReason, PendingProvide, PendingProvideResult, Provider,
-    SupervisorHook, TestClockAdvance, TimeoutKind, TimerAction, TimerEntry,
+    MemoMapState, MemoRestore, ParkReason, PendingHostTask, PendingProvide, PendingProvideResult,
+    Provider, SupervisorHook, TestClockAdvance, TimeoutKind, TimerAction, TimerEntry,
 };
 pub use evidence::OwnerEvidence;
 pub use flick_vm_core::keyed_slab::{IdMap, KeyedSlab, StringMap};

@@ -10,10 +10,7 @@ module Vm.Window exposing (
   with_frame,
 )
 
-import Duration
-import Effect
 import Resource
-import Result
 import Vm.Graphics exposing (Device, Frame, GraphicsError, TextureFormat)
 
 type Window
@@ -34,12 +31,16 @@ ready : Window^c ->{; GraphicsError} Bool
 foreign effect ready from "flick:vm/Window" "ready"
   retention call
 
+raw_wait_ready : Window^c ->{Async} Unit
+foreign effect raw_wait_ready from "flick:vm/Host" "wait_ready"
+  retention call
+
 wait_ready : Window^c ->{Async; GraphicsError} Unit
 let rec wait_ready window =
   if ready window then
     ()
   else
-    Effect.sleep (Result.with_default Duration.zero (Duration.millis 4))
+    raw_wait_ready window
     wait_ready window
 
 raw_close : Window ->{IO} Unit

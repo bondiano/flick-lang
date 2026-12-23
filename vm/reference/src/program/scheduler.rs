@@ -158,14 +158,15 @@ impl SchedulerHost for Machine<'_, '_> {
     }
 
     fn s_has_pending_host_tasks(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.has_pending_host_tasks()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
-        }
+        self.has_pending_host_tasks()
+    }
+
+    fn s_try_poll_host_tasks_nonblocking(&mut self) -> Result<bool, Error> {
+        self.poll_host_tasks_nonblocking()
+    }
+
+    fn s_wait_host_tasks_or_timer(&mut self) -> Result<bool, Error> {
+        self.wait_host_tasks_or_timer()
     }
 
     fn s_try_poll_bridge_nonblocking(&mut self) -> Result<bool, Error> {
@@ -270,6 +271,144 @@ impl Machine<'_, '_> {
             }
         }
         self.virtual_now_ns
+    }
+
+    fn has_pending_host_tasks(&self) -> bool {
+        !self.pending_host_tasks.is_empty()
+    }
+
+    fn cancel_pending_host_task(&mut self, task_id: u64) -> Result<(), Error> {
+        self.host_services.wake_hub().cancel(task_id);
+        if let Some(pending) = self.pending_host_tasks.remove(&task_id)
+            && let Some(cf) = pending.catch_fn
+        {
+            self.heap.drop_value(cf)?;
+        }
+        Ok(())
+    }
+
+    fn host_wait_service(
+        &mut self,
+        op: HostServiceIntrinsic,
+        binding: Local,
+    ) -> Result<(), Error> {
+        let now_ns = self.sync_live_clock();
+        let action = self
+            .host_services
+            .prepare_host_wait(op, self.heap, &self.scratch[0], now_ns);
+        self.release_operands()?;
+        match action {
+            HostWaitAction::Ready => self.store(binding, Value::Unit),
+            HostWaitAction::Park(task_id) => {
+                self.pending_host_tasks.insert(
+                    task_id,
+                    KPendingHostTask {
+                        fiber: self.active_fiber,
+                        binding,
+                        catch_fn: None,
+                    },
+                );
+                self.park_current(ParkReason::HostTask { id: task_id })
+            }
+        }
+    }
+
+    fn poll_host_tasks_nonblocking(&mut self) -> Result<bool, Error> {
+        if self.pending_host_tasks.is_empty() {
+            return Ok(false);
+        }
+        let now_ns = self.sync_live_clock();
+        let ready = self.host_services.wake_hub().drain_ready(now_ns);
+        let mut woke = false;
+        for task_id in ready {
+            let Some(pending) = self.pending_host_tasks.remove(&task_id) else {
+                continue;
+            };
+            if let Some(cf) = pending.catch_fn {
+                self.heap.drop_value(cf)?;
+            }
+            let still_parked = self.fiber_table.get(&pending.fiber).is_some_and(|rec| {
+                matches!(rec.parked, Some(ParkReason::HostTask { id }) if id == task_id)
+            });
+            if still_parked {
+                self.wake_fiber_with_value(pending.fiber, pending.binding, Value::Unit)?;
+                woke = true;
+            }
+        }
+        Ok(woke)
+    }
+
+    fn wait_host_tasks_or_timer(&mut self) -> Result<bool, Error> {
+        if self.poll_host_tasks_nonblocking()? {
+            return Ok(true);
+        }
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        if self.uses_live_clock() {
+            use flick_vm_core::sandbox::WallDeadline;
+            const HOST_WAIT_POLL_SLICE_NS: u64 = 5_000_000;
+
+            loop {
+                self.poll_external_interrupt()?;
+                if !self.run_queue.is_empty() {
+                    return Ok(true);
+                }
+                if self
+                    .test_wall_deadline
+                    .is_some_and(|deadline| Instant::now() >= deadline)
+                {
+                    self.test_wall_deadline = None;
+                    self.interrupt_active_fiber()?;
+                    return Ok(!self.run_queue.is_empty());
+                }
+                if self.sandbox.abort.is_none()
+                    && self
+                        .sandbox
+                        .wall_deadline
+                        .as_ref()
+                        .is_some_and(WallDeadline::is_expired)
+                {
+                    return Err(Error::LimitExceeded(LimitKind::WallTime));
+                }
+                if self.poll_host_tasks_nonblocking()? || self.try_poll_bridge_nonblocking()? {
+                    return Ok(true);
+                }
+                let now_ns = self.sync_live_clock();
+                if kernel_scheduler::fire_due_timers(self)? {
+                    return Ok(true);
+                }
+                if self.pending_host_tasks.is_empty() {
+                    return Ok(false);
+                }
+                let mut wait_ns = HOST_WAIT_POLL_SLICE_NS;
+                if let Some((&(deadline_ns, _), _)) = self.timers.first_key_value() {
+                    wait_ns = wait_ns.min(deadline_ns.saturating_sub(now_ns));
+                }
+                if let Some(hub_dl) = self.host_services.wake_hub().earliest_deadline_ns() {
+                    wait_ns = wait_ns.min(hub_dl.saturating_sub(now_ns));
+                }
+                self.host_services
+                    .wake_hub()
+                    .wait_timeout(Duration::from_nanos(wait_ns.max(100_000)));
+            }
+        }
+        if let Some((_, entry)) = self.timers.pop_first() {
+            if entry.deadline_ns > self.virtual_now_ns {
+                self.virtual_now_ns = entry.deadline_ns;
+            }
+            if let TimerAction::WakeSleep { fiber, binding } = entry.action {
+                let matches = self.fiber_table.get(&fiber).is_some_and(|r| {
+                    matches!(r.parked, Some(ParkReason::Sleep { timer_id }) if timer_id == entry.id)
+                });
+                if matches {
+                    self.wake_fiber_with_value(fiber, binding, Value::Unit)?;
+                }
+            } else if let TimerAction::FireTimeout { coord_id } = entry.action {
+                self.on_timeout_timer(coord_id)?;
+            }
+            kernel_scheduler::fire_due_timers(self)?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn schedule_next(&mut self, active_finished: bool) -> Result<(), Error> {

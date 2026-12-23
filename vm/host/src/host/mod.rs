@@ -45,6 +45,8 @@ mod random;
 mod sqlite;
 #[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
 mod sqlite_values;
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+mod wait;
 #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
 pub mod window;
 
@@ -56,7 +58,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs as std_fs;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::path::PathBuf;
-#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -69,22 +71,10 @@ use flick_vm_core::sandbox::required_capability_for_host_primitive;
 use flick_vm_core::{Error, Heap, Value};
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 use flick_vm_stdlib::HostServices;
-#[cfg(all(
-    feature = "native-host",
-    not(feature = "window"),
-    not(target_arch = "wasm32")
-))]
-use flick_vm_stdlib::host::run_service_pure;
-#[cfg(all(
-    feature = "native-host",
-    not(feature = "sqlite"),
-    not(target_arch = "wasm32")
-))]
-use flick_vm_stdlib::host::sqlite_error;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_stdlib::host::{NativeHostOps, NativeHostState, validate_service};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use flick_vm_stdlib::{HostMode, VmHooks};
+use flick_vm_stdlib::{HostMode, HostWaitAction, HostWakeHub, VmHooks};
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use fs_handle::FsFileEntry;
@@ -103,13 +93,13 @@ use sqlite::SqliteEntry;
     not(feature = "graphics"),
     not(target_arch = "wasm32")
 ))]
-use unavailable as run_gpu;
+use wait::unavailable as run_gpu;
 #[cfg(all(
     feature = "native-host",
     not(feature = "window"),
     not(target_arch = "wasm32")
 ))]
-use unavailable as run_window;
+use wait::unavailable as run_window;
 #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
 use window::run as run_window;
 
@@ -119,6 +109,7 @@ pub use flick_vm_stdlib::host::{DRAW, MILLIS, MONOTONIC_NANOS, NANOS};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 #[derive(Debug)]
 pub(crate) struct NativeHostTable {
+    wake_hub: Option<Arc<HostWakeHub>>,
     #[cfg(feature = "window")]
     window: Option<window::SessionWindow>,
     #[cfg(feature = "graphics")]
@@ -143,6 +134,7 @@ pub(crate) struct NativeHostTable {
 impl NativeHostTable {
     pub(crate) fn new() -> Self {
         Self {
+            wake_hub: None,
             #[cfg(feature = "window")]
             window: None,
             #[cfg(feature = "graphics")]
@@ -307,6 +299,21 @@ impl NativeHostState for NativeHostTable {
         {
             None
         }
+    }
+
+    fn set_wake_hub(&mut self, hub: Arc<HostWakeHub>) {
+        wait::set_table_wake_hub(self, hub);
+    }
+
+    fn prepare_host_wait(
+        &mut self,
+        op: HostServiceIntrinsic,
+        heap: &Heap,
+        handle: &Value,
+        hub: &Arc<HostWakeHub>,
+        now_ns: u64,
+    ) -> Option<HostWaitAction> {
+        wait::prepare_native_wait(self, op, heap, handle, hub, now_ns)
     }
 }
 
@@ -533,7 +540,7 @@ pub(crate) fn run_service_with_hooks(
         | H::HttpAccept
         | H::HttpRespond
         | H::HttpRouteMatch
-        | H::HttpHandler => run_http(heap, op, args, hooks),
+        | H::HttpHandler => wait::run_http(heap, op, args, hooks),
         H::SqliteOpen | H::SqliteClose | H::SqliteQuery | H::SqliteExecute => {
             #[cfg(feature = "sqlite")]
             {
@@ -541,57 +548,9 @@ pub(crate) fn run_service_with_hooks(
             }
             #[cfg(not(feature = "sqlite"))]
             {
-                sqlite_unavailable(heap, op)
+                wait::sqlite_unavailable(heap, op)
             }
         }
-    }
-}
-
-#[cfg(all(
-    feature = "native-host",
-    not(feature = "window"),
-    not(target_arch = "wasm32")
-))]
-fn unavailable(
-    heap: &mut Heap,
-    op: HostServiceIntrinsic,
-    _: &[Value],
-    _: &mut dyn VmHooks,
-) -> Result<Value, Error> {
-    run_service_pure(heap, op)
-}
-
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-fn run_http(
-    heap: &mut Heap,
-    op: HostServiceIntrinsic,
-    args: &[Value],
-    hooks: &mut dyn VmHooks,
-) -> Result<Value, Error> {
-    #[cfg(feature = "http")]
-    {
-        http::run(heap, op, args, hooks)
-    }
-    #[cfg(not(feature = "http"))]
-    {
-        let _ = (heap, op, args, hooks);
-        Err(Error::UnsupportedOperation(
-            "HTTP server support requires building flick-vm with the `http` feature",
-        ))
-    }
-}
-
-#[cfg(all(
-    feature = "native-host",
-    not(feature = "sqlite"),
-    not(target_arch = "wasm32")
-))]
-fn sqlite_unavailable(heap: &mut Heap, op: HostServiceIntrinsic) -> Result<Value, Error> {
-    if op == HostServiceIntrinsic::SqliteOpen {
-        sqlite_error::unavailable(heap, sqlite_error::NOT_BUILT)
-    } else {
-        Err(Error::UnsupportedOperation(
-            "SQLite requires building flick-vm with the `sqlite` feature",
-        ))
+        H::HostWait | H::HostWaitReady => Ok(Value::Unit),
     }
 }

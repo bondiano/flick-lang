@@ -73,7 +73,7 @@ pub(super) fn graphics_foreign(
         ("flick:vm/Graphics", "readback_cancel", 1) => {
             finalizer_1(b, "HostService.GraphicsReadbackCancel")
         }
-        ("flick:vm/Window" | "flick:vm/Input", _, _) => {
+        ("flick:vm/Window" | "flick:vm/Input" | "flick:vm/Host", _, _) => {
             return window_input_foreign(b, from, bind, stages);
         }
         _ => return graphics_pipeline_foreign(b, from, bind, stages),
@@ -132,6 +132,8 @@ fn window_input_foreign(b: &ExprBuilder, from: &str, bind: &str, stages: usize) 
             b.app(rt(b, "HostService.WindowAbandon"), b.loc("h")),
         ),
         ("flick:vm/Input", "poll", 1) => fallible_1(b, "HostService.InputPoll"),
+        ("flick:vm/Host", "wait", 1) => finalizer_1(b, "HostService.HostWait"),
+        ("flick:vm/Host", "wait_ready", 1) => finalizer_1(b, "HostService.HostWaitReady"),
         _ => return None,
     })
 }
@@ -183,6 +185,8 @@ pub(super) fn graphics_intrinsic_by_name(name: &str) -> Option<HostServiceIntrin
         "WindowFinish" => H::WindowFinish,
         "WindowAbandon" => H::WindowAbandon,
         "InputPoll" => H::InputPoll,
+        "HostWait" => H::HostWait,
+        "HostWaitReady" => H::HostWaitReady,
         _ => return None,
     })
 }

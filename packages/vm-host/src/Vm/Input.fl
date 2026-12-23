@@ -2,9 +2,6 @@
 @when "vm"
 module Vm.Input exposing (Snapshot, Event(..), poll, next)
 
-import Duration
-import Effect
-import Result
 import Vm.Graphics exposing (GraphicsError)
 import Vm.Window exposing (Window)
 
@@ -31,11 +28,15 @@ poll : Window^c ->{; GraphicsError} Option Event
 foreign effect poll from "flick:vm/Input" "poll"
   retention call
 
+raw_wait : Window^c ->{Async} Unit
+foreign effect raw_wait from "flick:vm/Host" "wait"
+  retention call
+
 /// Waits for the next event while other fibers keep running.
 next : Window^c ->{Async; GraphicsError} Event
 let rec next window =
   match poll window with
   | Some event -> event
   | None ->
-    Effect.sleep (Result.with_default Duration.zero (Duration.millis 8))
+    raw_wait window
     next window

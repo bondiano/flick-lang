@@ -1,6 +1,9 @@
 //! A frame is a single-use command recording. Only the event loop acquires a
 //! surface texture, and never keeps it across a callback, even on a VM pause.
 use std::mem;
+use std::sync::Arc;
+
+use flick_vm_stdlib::{HostWakeHub, HostWakeKey};
 
 use super::gpu::RetainedGpuHandle;
 use super::gpu::frame_pass::{DeferredSeq, ResolvedFramePass, clear_pass};
@@ -52,10 +55,16 @@ pub(super) struct State {
     frame: Option<Frame>,
     retry: bool,
     pub pending: Option<PendingFrame>,
+    wake: Option<(i64, Arc<HostWakeHub>)>,
 }
 
 impl State {
+    #[cfg(test)]
     pub fn new(capacity: usize) -> Self {
+        Self::with_wake(capacity, 0, None)
+    }
+
+    pub fn with_wake(capacity: usize, window_id: i64, hub: Option<Arc<HostWakeHub>>) -> Self {
         Self {
             input: Input::new(capacity),
             size: (0, 0),
@@ -67,7 +76,41 @@ impl State {
             frame: None,
             retry: false,
             pending: None,
+            wake: hub.map(|h| (window_id, h)),
         }
+    }
+
+    pub fn notify_ready(&self) {
+        if let Some((id, hub)) = &self.wake {
+            hub.notify(HostWakeKey::WindowReady(*id));
+        }
+    }
+
+    pub fn notify_input(&self) {
+        if let Some((id, hub)) = &self.wake {
+            hub.notify(HostWakeKey::WindowInput(*id));
+        }
+    }
+
+    pub fn push_input(&mut self, event: Event) {
+        self.input.push(event);
+        self.notify_input();
+    }
+
+    pub fn focus_lost(&mut self) {
+        self.input.focus_lost();
+        self.notify_input();
+    }
+
+    pub fn mark_ready(&mut self) {
+        self.ready = true;
+        self.notify_ready();
+    }
+
+    pub fn set_failure(&mut self, error: Failure) {
+        self.failure = Some(error);
+        self.notify_ready();
+        self.notify_input();
     }
 
     pub fn resize(&mut self, size: (u32, u32)) {
@@ -79,6 +122,7 @@ impl State {
         if !self.minimized() {
             self.input.push(Event::Redraw);
         }
+        self.notify_input();
     }
 
     // Covering the window with another app is not a resize. Some desktops
@@ -107,6 +151,8 @@ impl State {
         self.frame = None;
         self.pending = None;
         self.input.close();
+        self.notify_ready();
+        self.notify_input();
     }
 
     pub fn check(&self) -> Result<(), Failure> {
@@ -258,7 +304,7 @@ impl State {
 
     pub fn presented(&mut self) {
         if mem::take(&mut self.retry) {
-            self.input.push(Event::Redraw);
+            self.push_input(Event::Redraw);
         }
     }
 }

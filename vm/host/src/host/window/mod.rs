@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use flick_core::ir::memory::HostServiceIntrinsic;
 use flick_vm_core::{Error, Heap, Value};
 use flick_vm_stdlib::host::run_service_pure;
-use flick_vm_stdlib::{HostMode, VmHooks};
+use flick_vm_stdlib::{HostMode, HostWaitAction, HostWakeHub, HostWakeKey, VmHooks};
 
 use super::error_map::{handle_id, ok};
 use super::gpu::{self, Failure, frame_pass::DeferredSeq, render_failure};
@@ -78,7 +78,11 @@ impl SessionWindow {
         }
         let gpu = table.gpu.get(device)?.clone();
         let id = next_id()?;
-        let state = Shared(Arc::new(Mutex::new(State::new(config.capacity))));
+        let state = Shared(Arc::new(Mutex::new(State::with_wake(
+            config.capacity,
+            id,
+            table.wake_hub.clone(),
+        ))));
         let driver = driver::open(config, gpu, state.clone())?;
         Ok(Self {
             id,
@@ -163,6 +167,43 @@ fn surface_format(heap: &mut Heap, window: &SessionWindow) -> Result<Value, Erro
     };
     let value = heap.construct(tag, vec![])?;
     ok(heap, value)
+}
+
+pub(super) fn prepare_wait(
+    window: Option<&SessionWindow>,
+    op: HostServiceIntrinsic,
+    heap: &Heap,
+    handle: &Value,
+    hub: &Arc<HostWakeHub>,
+) -> Option<HostWaitAction> {
+    if heap.tag(handle).ok()? != WINDOW {
+        return None;
+    }
+    let id = handle_id(heap, handle, WINDOW).ok()?;
+    let Some(win) = window.filter(|w| w.id == id) else {
+        return Some(HostWaitAction::Ready);
+    };
+    let key = match op {
+        HostServiceIntrinsic::HostWaitReady => HostWakeKey::WindowReady(id),
+        HostServiceIntrinsic::HostWait => HostWakeKey::WindowInput(id),
+        _ => return None,
+    };
+    let seen = hub.version(key);
+    let state = win.state.lock();
+    let settled = match op {
+        HostServiceIntrinsic::HostWaitReady => {
+            state.ready || state.closed || state.failure.is_some()
+        }
+        HostServiceIntrinsic::HostWait => {
+            !state.input.is_empty() || state.closed || state.failure.is_some()
+        }
+        _ => true,
+    };
+    drop(state);
+    if settled {
+        return Some(HostWaitAction::Ready);
+    }
+    Some(hub.register_if_unchanged(key, seen, None))
 }
 
 pub(super) fn run(
