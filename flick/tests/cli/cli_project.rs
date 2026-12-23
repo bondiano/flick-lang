@@ -430,7 +430,7 @@ fn doctor_notes_a_missing_git_rather_than_failing_on_it() {
 #[test]
 fn module_store_persists_plugin_blocks_and_derives_across_cli_runs() {
     let schema = "module App.Schema exposing (Users, User, user_json)\n\nimport Codec\nimport Std.Base exposing (field)\nimport String\n\nsql table Users \"users\" {\n  id : bigint primary key as BigInt\n  name : text not null as String\n}\n\ntype alias User = { name : String } deriving Schema\n\nuser_json : PureCodec Json User\nlet user_json = codec User.schema {\n  name = field \"name\" String.json\n}\n";
-    let ui = "module App.View exposing (badge)\n\nimport Ui exposing (Ui)\n\nbadge : String -> Ui\nlet badge label = ui { text label }\n";
+    let ui = "module App.View exposing (badge)\n\nimport Ui exposing (Ui, plugin ui)\n\nbadge : String -> Ui\nlet badge label = ui { text label }\n";
     let api = "module App.Api exposing (Public)\n\nimport HttpApi.Derive exposing (..)\n\ntype alias Public = {\n  ping : Get \"/ping\" {} Unit {};\n} deriving HttpApi\n";
     let module_store_app = format!(
         "{BARE_APP}\n{}ui = \"{v}\"\nhttp = \"{v}\"\ncli = \"{v}\"\n",
@@ -469,9 +469,13 @@ fn module_store_persists_plugin_blocks_and_derives_across_cli_runs() {
         (out.status.code(), stderr_text, checked)
     };
 
-    // Cold run checks all 4 modules and persists them to ModuleStore.
+    // Cold run checks all 4 project modules (plus `ui` source modules) and persists the 4 app modules to ModuleStore.
     let (status, err, checked) = check_timed();
-    assert_eq!((status, checked), (Some(0), 4), "{err}");
+    assert_eq!(status, Some(0), "{err}");
+    assert!(
+        checked >= 4,
+        "expected at least 4 modules checked, got {checked}: {err}"
+    );
     let saved_count = fs::read_dir(cache.join("flick/modules"))
         .expect("modules cache dir")
         .count();
@@ -484,16 +488,16 @@ fn module_store_persists_plugin_blocks_and_derives_across_cli_runs() {
     let (status, err, checked) = check_timed();
     assert_eq!((status, checked), (Some(0), 0), "{err}");
 
-    // Modifying `App.Schema` invalidates `App.Schema`, `App.Main` (SQL query
-    // & interface), and `App.View` (its `ui` block shares `std`'s collected
-    // `EditorBlock::state`), while `App.Api` (`deriving HttpApi`) stays cached.
+    // Modifying `App.Schema` invalidates `App.Schema` and `App.Main` (SQL query
+    // & interface), while `App.View` (external `ui` plugin) and `App.Api`
+    // (`deriving HttpApi`) stay cached.
     let schema_v2 = schema.replace(
         "name : text not null as String\n",
         "name : text not null as String\n  role : text not null as String\n",
     );
     fs::write(dir.join("app/src/App/Schema.fl"), schema_v2).expect("write");
     let (status, err, checked) = check_timed();
-    assert_eq!((status, checked), (Some(0), 3), "{err}");
+    assert_eq!((status, checked), (Some(0), 2), "{err}");
 
     // Subsequent run restores all 4 again.
     let (status, err, checked) = check_timed();

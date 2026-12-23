@@ -63,7 +63,10 @@ fn a_service_marked_sync_runs_at_once_and_a_reader_is_lent() {
     let marked: Vec<(&str, bool)> = (table().sync.iter())
         .map(|s| (s.label.as_str(), s.reader))
         .collect();
-    assert_eq!(marked, [("Ui.Core.Setup", false), ("Atom.Read", true)]);
+    assert!(
+        marked.is_empty(),
+        "no UI @sync services remain in built-in implicit packages: {marked:?}"
+    );
     let text = "module Clock exposing (..)\n\n@sync\nservice Tick =\n  now : Unit ->{} Float\n\n@sync reader\nservice Peek =\n  see : Unit ->{} Float\n\nservice Late =\n  wait : Unit ->{} Float\n";
     let table = Table::of(&[("Clock", text)]);
     let found: Vec<(&str, bool)> = (table.sync.iter())

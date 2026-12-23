@@ -75,7 +75,9 @@ use crate::resolve;
 use crate::source::FileId;
 use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::SyntaxKind as K;
-use crate::syntax::{HeadCatalog, HeadRule, parse, parse_with_catalog, parse_with_heads};
+use crate::syntax::{
+    HeadCatalog, HeadRule, parse, parse_with_catalog, parse_with_heads_and_catalog,
+};
 
 mod binary;
 mod block;
@@ -190,6 +192,7 @@ fn format_reporting(
         file,
         heads: &heads,
         bodies: &bodies,
+        catalog: catalog.as_deref(),
     };
     let expected = program(&parsed.tree, text, &lines);
     drop_empty_rows(&mut parsed.tree);
@@ -265,7 +268,8 @@ fn separate(out: &mut String, blank: bool) {
 /// Whether `laid_out`, parsed alone with the plugin heads of its file, is
 /// the declaration it was made from.
 fn verify(declaration: &Node, text: &str, laid_out: &str, lines: &Lines) -> bool {
-    let again = parse_with_heads(laid_out, lines.file, lines.heads);
+    let catalog = lines.catalog.unwrap_or(first_party::head_catalog());
+    let again = parse_with_heads_and_catalog(laid_out, lines.file, lines.heads, catalog);
     let items = nodes(&again.tree);
     again.diagnostics.is_empty()
         && matches!(items.as_slice(), [one] if program(one, laid_out, lines) == program(declaration, text, lines))

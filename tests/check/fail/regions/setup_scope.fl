@@ -5,6 +5,7 @@
 module App.SetupScope exposing (..)
 
 import PubSub
+import Ui exposing (plugin ui, plugin component)
 
 component feed (hub : PubSub.PubSub Float) =
   let _mounted = scope inner {
@@ -12,4 +13,4 @@ component feed (hub : PubSub.PubSub Float) =
     Ui.on_mount (task { ignore (PubSub.take sub) })
   }
   ui { text "feed" }
-//~ FLICK-G003 @12:5-12:16 the child holds region `inner`
+//~ FLICK-G003 @13:5-13:16 the child holds region `inner`

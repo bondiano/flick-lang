@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::{Loader, Root};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::Interface;
-use crate::implicit_packages::{STD, is_implicit_package};
+use crate::implicit_packages::{STD, is_implicit_package, is_official_package};
 use crate::project::module_name;
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
@@ -94,8 +94,15 @@ impl Loader<'_> {
         let Root::Package(package) = &self.modules[i].root else {
             return;
         };
-        let official = is_implicit_package(package);
-        if official && types::is_built_in_package(package) {
+        let official = is_official_package(package);
+        if is_implicit_package(package) && types::is_built_in_package(package) {
+            return;
+        }
+        #[cfg(feature = "native-project")]
+        if self.packages.is_trusted(package) {
+            return;
+        }
+        if self.host.virtual_package_trusted(package) {
             return;
         }
         let module = &self.modules[i];

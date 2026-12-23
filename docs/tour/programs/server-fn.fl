@@ -1,7 +1,7 @@
 module Main exposing (main, order_button)
 
 import Server
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 import Rpc
 import Platform

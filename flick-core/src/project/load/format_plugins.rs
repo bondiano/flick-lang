@@ -8,7 +8,6 @@ use std::sync::Arc;
 #[cfg(feature = "native-project")]
 use super::super::packages::Packages;
 use super::super::{Host, Project};
-#[cfg(feature = "native-project")]
 use super::module_path;
 use crate::plugin::{Expander, first_party};
 use crate::resolve;
@@ -68,20 +67,20 @@ impl<'h> FormatPlugins<'h> {
 
     /// The package `module` belongs to: an implicit one for its modules, else
     /// the package whose source directory has its file.
-    #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
     fn package_of(&self, module: &str) -> Option<String> {
         if let Some(package) = types::implicit_package_of(module) {
             return Some(package.to_owned());
         }
+        let file = module_path(module);
         #[cfg(feature = "native-project")]
+        if let Some((name, _)) =
+            (self.packages.sources()).find(|(_, dir)| self.host.read(&dir.join(&file)).is_ok())
         {
-            let file = module_path(module);
-            (self.packages.sources())
-                .find(|(_, dir)| self.host.read(&dir.join(&file)).is_ok())
-                .map(|(name, _)| name.to_owned())
+            return Some(name.to_owned());
         }
-        #[cfg(not(feature = "native-project"))]
-        None
+        (self.host.virtual_package_sources().into_iter())
+            .find(|(_, dir)| self.host.read(&dir.join(&file)).is_ok())
+            .map(|(name, _)| name)
     }
 
     fn plugin(&mut self, package: &str) -> Option<Arc<dyn Expander>> {

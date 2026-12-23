@@ -2,10 +2,11 @@ module App.View exposing (view)
 
 import App.State
 import Atom
+import Ui exposing (plugin ui)
 
 view : Ui.View Float
 let view =
   Ui.view (fun n -> ui {
     text (show (Atom.value (App.State.fresh n) + Atom.value (App.State.pick true)))
   })
-//~ FLICK-U006 @9:29-9:44 `App.State.fresh` while rendering
+//~ ui/U006 @10:29-10:44 `App.State.fresh` while rendering

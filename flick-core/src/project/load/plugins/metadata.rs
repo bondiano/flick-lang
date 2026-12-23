@@ -1,99 +1,92 @@
 //! Discovery and validation of external plugin static metadata (`heads`,
 //! `watch`, `derives`, `own_codes`) before parsing project source files.
 
-#[cfg(feature = "native-project")]
 use std::collections::HashMap;
-#[cfg(feature = "native-project")]
 use std::path::{Path, PathBuf};
-#[cfg(feature = "native-project")]
 use std::sync::Arc;
 
-#[cfg(feature = "native-project")]
 use flick_plugin::{AttributeSpec, HeadSpec};
 
 use super::super::Loader;
-#[cfg(feature = "native-project")]
 use super::results;
-#[cfg(feature = "native-project")]
 use crate::diagnostics::{Diagnostic, Severity, codes};
-#[cfg(feature = "native-project")]
 use crate::plugin::{first_party, metadata};
-#[cfg(feature = "native-project")]
 use crate::syntax::{HeadCatalog, HeadRule};
-#[cfg(feature = "native-project")]
 use crate::types::PluginAttribute;
 
 impl Loader<'_> {
     /// Discovers and validates static metadata (`heads`, `watch`, `derives`,
     /// `own_codes`) from external dependency plugins before parsing source
     /// files, extending `self.head_catalog` with valid external `HeadSpec`s.
-    #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
     pub(in crate::project::load) fn init_plugin_metadata(&mut self) {
+        let mut attributes: Vec<PluginAttribute> = first_party::metadata()
+            .attributes
+            .iter()
+            .cloned()
+            .map(|spec| PluginAttribute {
+                package: first_party::PACKAGE.to_owned(),
+                spec,
+            })
+            .collect();
+        let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
         #[cfg(feature = "native-project")]
-        {
-            let mut attributes: Vec<PluginAttribute> = first_party::metadata()
-                .attributes
-                .iter()
-                .cloned()
-                .map(|spec| PluginAttribute {
-                    package: first_party::PACKAGE.to_owned(),
-                    spec,
-                })
-                .collect();
-            let candidates: Vec<(String, Option<PathBuf>)> = self
-                .packages
+        candidates.extend(
+            self.packages
                 .plugin_candidates()
-                .map(|(name, path)| (name.to_owned(), path.map(Path::to_path_buf)))
-                .collect();
-            if candidates.is_empty() {
-                self.finalize_plugin_attributes(attributes);
-                return;
+                .map(|(name, path)| (name.to_owned(), path.map(Path::to_path_buf))),
+        );
+        for (name, path) in self.host.plugin_candidates() {
+            if !candidates.iter().any(|(existing, _)| existing == &name) {
+                candidates.push((name, path));
             }
-            let std_catalog = first_party::head_catalog();
-            let mut catalog = std_catalog.clone();
-            let mut owners: HashMap<String, String> = HashMap::new();
-            let mut attr_owners: HashMap<String, String> = attributes
-                .iter()
-                .map(|a| (a.spec.name.clone(), a.package.clone()))
-                .collect();
-            let mut projection_owners: HashMap<String, String> = first_party::metadata()
-                .projections
-                .iter()
-                .map(|schema| (schema.clone(), first_party::PACKAGE.to_owned()))
-                .collect();
-            let mut added_head = false;
-            for (package, component) in candidates {
-                if first_party::has_plugin(&package) {
-                    continue;
-                }
-                let Some(mut meta) =
-                    self.load_validated_metadata(&package, component.as_deref(), std_catalog)
-                else {
-                    continue;
-                };
-                added_head |=
-                    self.register_plugin_heads(&package, &meta.heads, &mut owners, &mut catalog);
-                self.register_plugin_attributes(
-                    &package,
-                    &meta.attributes,
-                    &mut attr_owners,
-                    &mut attributes,
-                );
-                self.register_plugin_projections(
-                    &package,
-                    &mut meta.projections,
-                    &mut projection_owners,
-                );
-                self.plugin_metadata.insert(package, meta);
-            }
-            if added_head {
-                self.head_catalog = Arc::new(catalog);
-            }
-            self.finalize_plugin_attributes(attributes);
         }
+        if candidates.is_empty() {
+            self.finalize_plugin_attributes(attributes);
+            return;
+        }
+        let std_catalog = first_party::head_catalog();
+        let mut catalog = std_catalog.clone();
+        let mut owners: HashMap<String, String> = HashMap::new();
+        let mut attr_owners: HashMap<String, String> = attributes
+            .iter()
+            .map(|a| (a.spec.name.clone(), a.package.clone()))
+            .collect();
+        let mut projection_owners: HashMap<String, String> = first_party::metadata()
+            .projections
+            .iter()
+            .map(|schema| (schema.clone(), first_party::PACKAGE.to_owned()))
+            .collect();
+        let mut added_head = false;
+        for (package, component) in candidates {
+            if first_party::has_plugin(&package) {
+                continue;
+            }
+            let Some(mut meta) =
+                self.load_validated_metadata(&package, component.as_deref(), std_catalog)
+            else {
+                continue;
+            };
+            added_head |=
+                self.register_plugin_heads(&package, &meta.heads, &mut owners, &mut catalog);
+            self.register_plugin_attributes(
+                &package,
+                &meta.attributes,
+                &mut attr_owners,
+                &mut attributes,
+            );
+            self.register_plugin_projections(
+                &package,
+                &mut meta.projections,
+                &mut projection_owners,
+            );
+            self.plugin_metadata.insert(package, meta);
+        }
+        if added_head {
+            self.head_catalog = Arc::new(catalog);
+        }
+        self.finalize_plugin_attributes(attributes);
     }
 
-    #[cfg(feature = "native-project")]
     fn finalize_plugin_attributes(&mut self, mut attributes: Vec<PluginAttribute>) {
         if !attributes.is_empty() {
             attributes.sort_by(|a, b| {
@@ -106,7 +99,6 @@ impl Loader<'_> {
         }
     }
 
-    #[cfg(feature = "native-project")]
     fn load_validated_metadata(
         &mut self,
         package: &str,
@@ -148,7 +140,6 @@ impl Loader<'_> {
         Some(meta)
     }
 
-    #[cfg(feature = "native-project")]
     fn register_plugin_heads(
         &mut self,
         package: &str,
@@ -197,7 +188,6 @@ impl Loader<'_> {
         added
     }
 
-    #[cfg(feature = "native-project")]
     fn register_plugin_attributes(
         &mut self,
         package: &str,
@@ -261,7 +251,6 @@ impl Loader<'_> {
         }
     }
 
-    #[cfg(feature = "native-project")]
     fn register_plugin_projections(
         &mut self,
         package: &str,

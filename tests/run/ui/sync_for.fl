@@ -6,6 +6,7 @@ import Atom
 import Host
 import Platform
 import Ui.Server
+import Ui exposing (plugin ui)
 
 first : Atom.Writable Float
 let first = Atom.make 1

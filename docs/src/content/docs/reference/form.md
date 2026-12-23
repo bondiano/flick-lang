@@ -12,7 +12,8 @@ module App.Signup exposing (..)
 # import App.Api
 # import Checks
 # import Action
-# import Ui exposing (Ui)
+# import Form
+# import Ui exposing (Ui, plugin ui)
 # import Ui.Event
 
 refined type Name = String where Checks.non_empty

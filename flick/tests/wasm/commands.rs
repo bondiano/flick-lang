@@ -48,6 +48,7 @@ fn text(out: &Output) -> (String, String) {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_backend_and_a_plugin_add_commands_under_flat_and_qualified_names() {
     let root = project("commands_names");
     let app = root.join("app");
@@ -105,6 +106,7 @@ fn a_backend_and_a_plugin_add_commands_under_flat_and_qualified_names() {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_plan_that_escapes_or_runs_an_unpinned_tool_writes_nothing() {
     let root = project("commands_refused");
     let app = root.join("app");
@@ -122,6 +124,7 @@ fn a_plan_that_escapes_or_runs_an_unpinned_tool_writes_nothing() {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn help_lists_contributed_commands_from_the_cache_without_loading_them() {
     let root = project("commands_help");
     // a first command caches what the contributors add
@@ -180,6 +183,7 @@ fn messages(out: &[u8]) -> Vec<Value> {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_session_answers_traps_and_cancellations_and_ends_cleanly() {
     let root = project("commands_session");
     // compiling the component first keeps the session's timing its own
@@ -238,6 +242,7 @@ fn a_session_answers_traps_and_cancellations_and_ends_cleanly() {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_command_gets_its_inputs_and_resumes_after_a_step_that_reads_in_place() {
     let root = project("commands_resume");
     let app = root.join("app");
@@ -308,6 +313,7 @@ fn serve_plugin_tarball(body: Vec<u8>) -> String {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_plugin_package_scaffolds_via_from_path_and_url_and_pins_in_lock() {
     let root = super::project("plugin_templates", &[]);
     let store = root.join("store");
@@ -422,6 +428,7 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_wasm_plugin_runs_in_memory_flick_programs_on_js_backend() {
     let root = app("commands_run_flick_js", MAIN);
     let app_dir = root.join("app");
@@ -479,6 +486,7 @@ fn a_wasm_plugin_runs_in_memory_flick_programs_on_js_backend() {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_wasm_plugin_runs_in_memory_flick_programs_on_go_without_node() {
     let go_root = app("commands_run_flick_go", MAIN);
     let go_app = go_root.join("app");

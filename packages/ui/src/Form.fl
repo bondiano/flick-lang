@@ -2,6 +2,7 @@
 /// per field, checked as the record's type when the form is sent.
 ///
 /// ```flick
+/// import Form
 /// import Ui exposing (Ui)
 ///
 /// type alias Signup = { name : String; age : Option Float }
@@ -21,7 +22,7 @@
 /// such as a taken name, runs on input with `Ui.Event.latest`, which
 /// interrupts it when the user types again, and gives its verdict with
 /// `report`.
-@when "js"
+@when "js && (effect || effect-adapter)"
 module Form exposing (
   Field,
   Draft,

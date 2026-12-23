@@ -1,7 +1,7 @@
 // What the children of an element are not.
 module App.ChildrenLinesFail exposing (..)
 
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 
 row : String -> Ui
 let row label = ui { item (text label) }

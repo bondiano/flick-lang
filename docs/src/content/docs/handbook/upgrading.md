@@ -468,7 +468,7 @@ each is an argument of the call, on its line or on a line of its own under
 it (see [Elements](../../reference/ui/)).
 
 ```flick
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 # view : Float -> Ui
 # let view n = ui {
 #   let shown = show n

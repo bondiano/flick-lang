@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use super::{MAIN, app, flick, trace};
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_damaged_plugin_result_is_made_again() {
     let root = app("plugins-damaged", MAIN);
     let build = || {

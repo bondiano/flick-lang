@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use flick_core::DEFAULT_STD_VERSION;
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
+use flick_core::implicit_packages::official_packages;
 
 use crate::common::{build_seed_dir, project};
 
@@ -115,9 +115,10 @@ fn prelude_only_templates_check_and_build_offline_with_zero_dependencies() {
 
 #[test]
 fn std_templates_pin_default_std_version_and_check_against_seeded_store() {
+    let all_official: Vec<&str> = official_packages().collect();
     let seed = build_seed_dir(
         "tpl-seeded-store",
-        IMPLICIT_PACKAGES,
+        &all_official,
         DEFAULT_STD_VERSION,
         |_, t| t,
     );

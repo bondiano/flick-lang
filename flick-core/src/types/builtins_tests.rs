@@ -134,17 +134,24 @@ fn builtins_check_cleanly() {
 #[test]
 fn live_in_a_row_keeps_a_read_sync() {
     use crate::types::Elem;
+    use crate::types::lang::{Table, with_table};
     use crate::types::ty::{Row, Type, sync_rows};
-    let read = Elem::named("Atom.Read");
+    let table = Table::of(&[(
+        "Clock",
+        "module Clock exposing (..)\n\n@sync reader\nservice Peek =\n  see : Unit ->{} Float\n",
+    )]);
+    let read = Elem::named("Clock.Peek");
     let live = (Elem::Live, Type::Var("d".into()));
     let row = |entries| Type::Row(Row::closed(entries));
     let none = Type::empty_row();
-    assert!(sync_rows(&row(vec![(read.clone(), none.clone())]), &none));
-    assert!(sync_rows(
-        &row(vec![live.clone(), (read, none.clone())]),
-        &none
-    ));
-    assert!(!sync_rows(&row(vec![live]), &none));
+    with_table(table, || {
+        assert!(sync_rows(&row(vec![(read.clone(), none.clone())]), &none));
+        assert!(sync_rows(
+            &row(vec![live.clone(), (read, none.clone())]),
+            &none
+        ));
+        assert!(!sync_rows(&row(vec![live]), &none));
+    });
 }
 
 /// A built-in module sees only the ones before it: an import of a later

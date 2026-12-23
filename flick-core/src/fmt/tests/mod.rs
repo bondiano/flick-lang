@@ -5,6 +5,8 @@ use std::process;
 
 use super::*;
 use crate::source::SourceMap;
+use crate::syntax::{parse, parse_with_catalog};
+use crate::test_ui;
 use flick_test_support::files_excluding;
 
 mod accessors;
@@ -105,19 +107,26 @@ fn the_repository_formats_canonically_and_idempotently() {
         let text = fs::read_to_string(&path).expect("UTF-8 source");
         let mut map = SourceMap::default();
         let file = map.add(path.display().to_string(), text.as_str());
+        let plugin_of: super::PluginOf = &test_ui::plugin_of;
+        let initial = parse(&text, file);
+        let catalog = super::format_catalog(&initial.tree, &text, file, plugin_of);
+        let parsed = match catalog.as_deref() {
+            Some(cat) => parse_with_catalog(&text, file, cat),
+            None => initial,
+        };
         // files with syntax errors are fixtures of those errors
-        if !parse(&text, file).diagnostics.is_empty() {
+        if !parsed.diagnostics.is_empty() {
             continue;
         }
         let name = path.display();
-        match format_reporting(&text, file, &|_| None) {
+        match super::format_reporting(&text, file, plugin_of) {
             Err(e) => problems.push(format!("{name}: {}", e[0].message)),
             Ok((out, kept)) => {
                 for (start, _) in kept {
                     let line = text[..start as usize].matches('\n').count() + 1;
                     problems.push(format!("{name}:{line}: left as written"));
                 }
-                if format(&out, file).as_deref() != Ok(out.as_str()) {
+                if super::format_with(&out, file, plugin_of).as_deref() != Ok(out.as_str()) {
                     problems.push(format!("{name}: not idempotent"));
                 }
             }

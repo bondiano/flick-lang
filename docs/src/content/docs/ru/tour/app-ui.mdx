@@ -2,7 +2,7 @@
 title: Интерфейс
 description: Покажите список чтения в браузере и добавьте кнопку для отметки о прочтении.
 tableOfContents: false
-source_hash: "8f7e7cda066c445a"
+source_hash: "8a0e0b55361a8c2c"
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -22,7 +22,7 @@ import TourLesson from "../../../../components/TourLesson.astro";
 их в отдельные строки. См. [ui](../../reference/ui/).
 
 ```flick fail T085
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 view : Ui
 let view = ui {
   text "a"
@@ -34,7 +34,7 @@ let view = ui {
 Лишняя обёртка компилируется, но выдаёт `FLICK-T086`:
 
 ```flick fail T086
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 view : Ui
 let view = ui {
   fragment

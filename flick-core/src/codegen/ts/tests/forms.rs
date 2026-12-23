@@ -8,12 +8,20 @@ use crate::types::lang::Lang;
 
 #[test]
 fn ui_is_the_runtime_ui_imported_only_where_used() {
-    let lookup = |m: &str| types::builtins().iter().find(|i| i.module == m).cloned();
+    let ui_node_src = include_str!("../../../../../packages/ui/src/Ui/Node.fl");
+    let (ui_node, _) = checked(ui_node_src);
+    let lookup = |m: &str| {
+        if m == "Ui.Node" {
+            Some(ui_node.clone())
+        } else {
+            types::builtins().iter().find(|i| i.module == m).cloned()
+        }
+    };
     let package = |_: &str| None;
     let path = |m: &str| m.to_owned();
     let view = types::Type::pure_fun(
         types::Type::lang(Lang::Bool),
-        types::Type::con("Ui.Core", "Ui"),
+        types::Type::con("Ui.Node", "Ui"),
     );
     for rt in [false, true] {
         let projection = Projection::for_runtime("App.Shapes", &lookup, &package, rt);
@@ -25,13 +33,13 @@ fn ui_is_the_runtime_ui_imported_only_where_used() {
         assert!(!unused.contains("$Ui") && !unused.contains("$Option"));
         assert_eq!(
             projection.value(&view),
-            Ok("(arg: boolean) => $Ui$t_Ui$Core".to_owned()),
+            Ok("(arg: boolean) => $Ui$t_Ui$Node".to_owned()),
             "rt={rt}"
         );
         let imports = projection.imports(&path);
         assert!(
             imports.contains(
-                "import type { Ui as $Ui$t_Ui$Core } from \"@flick-lang/runtime/ui/react/nodes\";"
+                "import type { Ui as $Ui$t_Ui$Node } from \"@flick-lang/runtime/ui/react/nodes\";"
             ),
             "rt={rt}: {imports}"
         );

@@ -6,7 +6,7 @@
 module App.Props exposing (..)
 
 import Atom
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 import File
 import Action
@@ -79,13 +79,13 @@ let link = Ui.link { href = "javascript:alert(1)" } [Ui.text "x"]
 
 overflow : Ui.Handler Ui.ClickSnapshot
 let overflow = Ui.Event.queue 0 (fun _ -> task { Atom.set saved "x" })
-//                            ^ FLICK-U001 the capacity of `Ui.Event.queue` must be a positive integer
+//                            ^ ui/U001 the capacity of `Ui.Event.queue` must be a positive integer
 
 too_many : Ui.Handler Ui.ClickSnapshot
 let too_many = Ui.Event.concurrent 1.5 (fun _ -> task { Atom.set saved "x" })
-//                                 ^^^ FLICK-U001 the limit
+//                                 ^^^ ui/U001 the limit
 //                                 ^^^ FLICK-T003 expected `Int`, found `Float`
 
 action_overflow : Action.Action Ui.ClickSnapshot
 let action_overflow = Action.queue 0 (fun _ -> task { Atom.set saved "x" })
-//                                 ^ FLICK-U001 the capacity of `Action.queue` must be a positive integer
+//                                 ^ ui/U001 the capacity of `Action.queue` must be a positive integer

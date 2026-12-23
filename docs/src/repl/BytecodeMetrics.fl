@@ -2,7 +2,7 @@
 module BytecodeMetrics exposing (render_bc_telemetry)
 
 import State exposing (BcStatsView, Locale, tr)
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 
 fused_chip : String -> Int -> List Ui
 let fused_chip label count =

@@ -2,6 +2,7 @@ module App.RenderHandler exposing (..)
 
 import Atom
 import Action
+import Ui exposing (plugin ui)
 import Ui.Event
 
 count : Atom.Writable Float
@@ -19,4 +20,4 @@ let counter =
     button { disabled = false; on_click = Action.with remove n } (text "remove")
   })
 
-//~ FLICK-U002 @17:38-17:91 `Ui.Event.exhaust` of a `fun` makes a handler on every render: declare an `Action` at the top level, or pass data with `Action.with`
+//~ ui/U002 @18:38-18:91 `Ui.Event.exhaust` of a `fun` makes a handler on every render: declare an `Action` at the top level, or pass data with `Action.with`

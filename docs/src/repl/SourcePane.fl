@@ -7,7 +7,7 @@ import State exposing (Model, SourceDiagnostic, Watch, info_output, tr)
 import Watches exposing (close_source, open_source, reload_pane, save_pane, watch_line)
 import Atom
 import Int
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 /// Saves the pane's module and keeps the session, pane included, for a reload.

@@ -11,9 +11,9 @@ use std::marker::PhantomData;
 use std::mem;
 use std::sync::Arc;
 
-use flick_plugin::{Arena, Block, DeriveTarget, Published};
+use flick_plugin::{Arena, Block, DeriveTarget, PluginMetadata, Published};
 #[cfg(feature = "native-project")]
-use flick_plugin::{Place, PluginMetadata, VERSION};
+use flick_plugin::{Place, VERSION};
 
 #[cfg(feature = "native-project")]
 use serde::de::DeserializeOwned;
@@ -365,23 +365,30 @@ impl Results<'_> {
 
 /// Static metadata of `plugin`, cached by protocol version and plugin id so
 /// repeated builds do not compile a WASM component just to inspect metadata.
-#[cfg(feature = "native-project")]
 pub(super) fn metadata(host: &dyn Host, plugin: &dyn Expander) -> Result<PluginMetadata, String> {
-    let cache_key = key([
-        b"metadata".as_slice(),
-        VERSION.as_bytes(),
-        plugin.id().as_bytes(),
-    ]);
-    if let Some(bytes) = host.cached(&cache_key)
-        && let Ok(meta) = serde_json::from_slice::<PluginMetadata>(&bytes)
+    #[cfg(feature = "native-project")]
     {
-        return Ok(meta);
+        let cache_key = key([
+            b"metadata".as_slice(),
+            VERSION.as_bytes(),
+            plugin.id().as_bytes(),
+        ]);
+        if let Some(bytes) = host.cached(&cache_key)
+            && let Ok(meta) = serde_json::from_slice::<PluginMetadata>(&bytes)
+        {
+            return Ok(meta);
+        }
+        let meta = plugin.metadata()?;
+        if let Ok(bytes) = serde_json::to_vec(&meta) {
+            host.save(&cache_key, &bytes);
+        }
+        Ok(meta)
     }
-    let meta = plugin.metadata()?;
-    if let Ok(bytes) = serde_json::to_vec(&meta) {
-        host.save(&cache_key, &bytes);
+    #[cfg(not(feature = "native-project"))]
+    {
+        let _ = host;
+        plugin.metadata()
     }
-    Ok(meta)
 }
 
 /// The parts, each after its length, as one key.

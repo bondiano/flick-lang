@@ -15,7 +15,7 @@ use std::process::{self, Command, Output};
 use std::{env, fs};
 
 use common::project;
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
+use flick_core::implicit_packages::{IMPLICIT_PACKAGES, official_packages};
 
 fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("dir");
@@ -30,10 +30,10 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// A complete override: the first implicit package and all its siblings.
+/// A complete override: the first implicit package and all its official siblings.
 pub fn copy_packages(root: &Path) -> PathBuf {
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
-    for name in IMPLICIT_PACKAGES {
+    for name in official_packages() {
         copy(&packages.join(name), &root.join(name));
     }
     root.join(IMPLICIT_PACKAGES[0])

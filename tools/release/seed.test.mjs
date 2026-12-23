@@ -35,9 +35,13 @@ test("buildSeed bundles every implicit package with valid sha256 tree hashes", (
     });
     assert.equal(manifest.version, 1);
     const compiler = fs.readFileSync(path.join(repoRoot, "flick-core/src/implicit_packages.rs"), "utf8");
-    const list = compiler.match(/pub const IMPLICIT_PACKAGES: &\[&str\] = &\[([^\]]+)\];/)[1];
-    const expected = [...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-    assert.deepEqual(manifest.packages.map((p) => p.name), expected);
+    const implicitList = compiler.match(/pub const IMPLICIT_PACKAGES: &\[&str\] = &\[([^\]]+)\];/)[1];
+    const sourceList = compiler.match(/pub const OFFICIAL_SOURCE_PACKAGES: &\[&str\] = &\[([^\]]+)\];/)[1];
+    const expected = new Set([
+      ...[...implicitList.matchAll(/"([^"]+)"/g)].map((match) => match[1]),
+      ...[...sourceList.matchAll(/"([^"]+)"/g)].map((match) => match[1]),
+    ]);
+    assert.deepEqual(new Set(manifest.packages.map((p) => p.name)), expected);
     for (const entry of manifest.packages) {
       assert.match(entry.tree_hash, /^[0-9a-f]{64}$/);
       assert.ok(entry.source.endsWith(`&subdir=packages/${entry.name}`), entry.source);

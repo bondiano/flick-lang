@@ -8,6 +8,7 @@ use super::{APP, LIB, MAIN, PAIRS, component as pairs_component, flick, trace};
 use crate::common::project;
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn external_wasm_rejects_unknown_misplaced_and_malformed_custom_attributes_at_exact_spans() {
     // 1. Unknown and misplaced plugin attributes produce FLICK-S014 at exact spans.
     let misplaced = r#"module App.Main exposing (main, Bad(..))
@@ -76,6 +77,7 @@ let main () = ()
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn incompatible_0_5_0_wasm_component_reports_p035_rebuild_diagnostic() {
     let root = project(
         "plugins-incompatible-0-5-0",
@@ -105,6 +107,7 @@ fn incompatible_0_5_0_wasm_component_reports_p035_rebuild_diagnostic() {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn external_wasm_project_facts_runs_once_and_reuses_cache() {
     let main = r#"module App.Main exposing (main)
 

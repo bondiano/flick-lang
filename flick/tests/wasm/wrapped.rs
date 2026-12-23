@@ -4,6 +4,7 @@
 use super::{app, flick};
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_wasm_plugin_declares_an_unboxed_type() {
     let main = "module App.Main exposing (main, metres)\n\nimport Pairs exposing (plugin wrapped)\nimport Host\nimport Platform\n\nwrapped Meters\n\nmetres : Float\nlet metres = Meters.value (Meters.make 3.0)\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line (show metres)\n";
     let root = app("plugins-wrapped", main);

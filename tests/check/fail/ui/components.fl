@@ -1,6 +1,6 @@
 module App.Components exposing (..)
 
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 
 type alias Props = { label : String }
 

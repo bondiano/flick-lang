@@ -288,7 +288,7 @@ fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
         (
             "ui",
             "module Main exposing (greeting)\nimport Ui exposing (Ui)\ngreeting : Ui\nlet greeting = Ui.text \"hello\"\n",
-            "_flick/Ui.js",
+            "Ui.js",
             "_flick/Json.js",
         ),
         (
@@ -299,6 +299,7 @@ fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
         ),
     ];
     let mut session = Session::new();
+    session.register_test_ui();
     session.select_packages(vec!["std".to_owned(), "ui".to_owned()]);
     for (name, source, expected_file, excluded_file) in cases {
         assert_reachable_emit_case(&mut session, name, source, expected_file, excluded_file);

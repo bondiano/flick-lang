@@ -16,6 +16,7 @@ use flick_core::codegen::ts::{HostExportSpec, Typing, library_declaration_file};
 use flick_core::codegen::{EffectBridge, Resolved};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::Interface;
+use flick_core::implicit_packages::is_official_package;
 use flick_core::ir;
 use flick_core::source::Span;
 use flick_core::{build, codegen, types};
@@ -228,6 +229,12 @@ impl Prepared {
             false
         };
         let emit_module_dts = settings.extras.dts || library_needs_module_dts;
+        let own_roots: BTreeSet<&str> = compilation
+            .modules
+            .iter()
+            .filter(|m| !m.package.as_deref().is_some_and(is_official_package))
+            .map(|m| m.name.as_str())
+            .collect();
         let own = compilation.modules.iter().map(|m| &*m.ir);
         for module in own.chain(build::builtin_modules_of(rt)) {
             if !seen.insert(module.name.clone()) {
@@ -238,7 +245,7 @@ impl Prepared {
                     .typescript
                     .push((module.name.clone(), typescript(module, &typing)));
             }
-            let own = interfaces.contains_key(module.name.as_str());
+            let own = own_roots.contains(module.name.as_str());
             if (emit_module_dts || (own && settings.extras.promise_facade))
                 && let Some(interface) = (typing.interface)(&module.name)
             {

@@ -21,6 +21,7 @@ fn flick_with_default_cache(root: &Path, args: &[&str]) -> Output {
 /// What compiling the component gave is kept in the cache directory:
 /// the next process, which the plugin runs in again, reads it.
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_compiled_component_is_kept_for_the_next_process() {
     let root = app("plugins-wasm-compiled", MAIN);
     let checked = flick_with_default_cache(&root, &["check"]);

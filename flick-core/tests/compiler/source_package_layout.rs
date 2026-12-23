@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::{env, fs, process};
 
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
+use flick_core::implicit_packages::{IMPLICIT_PACKAGES, OFFICIAL_SOURCE_PACKAGES};
 use flick_core::types;
 
 #[test]
@@ -17,7 +17,6 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
             "std",
             "stream",
             "process",
-            "ui",
             "http",
             "rpc",
             "observability",
@@ -26,6 +25,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
             "vm-host",
         ]
     );
+    assert_eq!(OFFICIAL_SOURCE_PACKAGES, ["ui"]);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
     let mut owners = BTreeMap::new();
     let mut source_count = 0;
@@ -79,7 +79,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
     let baseline = include_str!("source_package_owners.txt");
     assert_eq!(
         baseline.lines().count(),
-        281,
+        269,
         "incomplete source split baseline"
     );
     for entry in baseline.lines() {
@@ -123,7 +123,6 @@ fn each_official_package_declares_the_packages_its_modules_import() {
             ("std", vec![]),
             ("stream", vec!["std".to_owned()]),
             ("process", vec!["std".to_owned(), "stream".to_owned()]),
-            ("ui", vec!["std".to_owned(), "stream".to_owned()]),
             ("http", vec!["std".to_owned(), "stream".to_owned()]),
             (
                 "rpc",

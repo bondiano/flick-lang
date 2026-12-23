@@ -429,7 +429,7 @@ fn release_style_manifestless_files_see_prelude_and_std_only() {
             ),
             (
                 "uses_ui_block.fl",
-                "module Main exposing (page)\n\nlet page = ui {\n  heading (text \"hi\")\n}\n",
+                "module Main exposing (page)\n\nimport Ui exposing (plugin ui)\n\nlet page = ui {\n  heading (text \"hi\")\n}\n",
             ),
         ],
     );
@@ -474,7 +474,7 @@ fn release_style_manifestless_files_see_prelude_and_std_only() {
     assert_eq!(ui.status.code(), Some(1), "{err}");
     assert!(
         err.contains(
-            "error[FLICK-R021]: the block `ui` belongs to the package `ui`, which is not declared"
+            "error[FLICK-R021]: module `Ui` belongs to the package `ui`, which is not declared"
         ),
         "{err}"
     );

@@ -245,13 +245,13 @@ mod tests {
     fn the_linked_watcher_needs_no_manifest() {
         let mut diagnostics = Vec::new();
         let watcher = linked(&mut Plugins::new(), None, "", &mut diagnostics).expect("linked std");
-        assert!(watcher.watched.holds("Ui.Event", "queue"));
+        assert!(watcher.watched.holds("Email", "parse"));
+        assert!(!watcher.watched.holds("Ui.Event", "queue"));
         assert!(diagnostics.is_empty());
     }
 
-    /// The linked plugin watches the names of a package's part only where a
-    /// module sees the package: without `ui`, a module's own `Ui.view` is
-    /// ordinary code; `*.parse` of `std`'s refined types stays watched.
+    /// The linked plugin watches `std`'s own refined `*.parse` calls; UI
+    /// watches belong to the standalone `ui` package plugin rather than `std`.
     #[test]
     fn the_linked_watcher_watches_the_names_of_the_packages_seen() {
         let mut diagnostics = Vec::new();
@@ -265,13 +265,6 @@ mod tests {
         assert!(!watcher.watched.holds("Ui.Event", "queue"));
         assert!(!watcher.watched.tag("cell"));
         assert!(watcher.watched.holds("Email", "parse"));
-        let all = linked(
-            &mut Plugins::new(),
-            Some(&["std", "ui"][..]),
-            "",
-            &mut diagnostics,
-        );
-        assert!(all.expect("linked std").watched.holds("Ui.Event", "queue"));
         assert!(diagnostics.is_empty());
     }
 }

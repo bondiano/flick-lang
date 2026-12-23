@@ -539,18 +539,15 @@ fn a_built_in_module_expands_a_head_of_std_without_an_import_and_says_what_it_ca
 
 #[test]
 fn standalone_component_checks_report_source_complexity() {
-    use crate::{diagnostics::codes, source::SourceMap};
+    use crate::diagnostics::codes;
+    use crate::test_ui;
     let source = format!(
-        "module App exposing (..)\n\nimport Ui\ncomponent badge (p : Bool) = {}Ui.text \"нет\"\n",
+        "module App exposing (..)\n\nimport Ui exposing (plugin component)\ncomponent badge (p : Bool) = {}Ui.text \"нет\"\n",
         "if p then Ui.text \"да\" else ".repeat(11)
     );
-    let mut sources = SourceMap::default();
-    let file = sources.add("App.fl", source.clone());
-    let diagnostics = crate::check_with_packages(&sources, file, &["std", "ui"]);
-    let warnings: Vec<_> = diagnostics
-        .iter()
-        .filter(|d| d.code == codes::T038)
-        .collect();
+    let diagnostics = test_ui::check_single_module("App", &source);
+    let expected = codes::plugin("ui", "T038").expect("ui/T038 code");
+    let warnings: Vec<_> = diagnostics.iter().filter(|d| d.code == expected).collect();
     assert_eq!(warnings.len(), 1, "{diagnostics:?}");
     assert_eq!(
         &source[warnings[0].span.expect("name span").range()],

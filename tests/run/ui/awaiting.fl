@@ -9,6 +9,7 @@ import Failure
 import Deferred
 import Atom
 import Ui.Dom
+import Ui exposing (plugin ui)
 
 type error Offline = Offline
   deriving Show

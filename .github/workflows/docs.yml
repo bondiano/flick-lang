@@ -52,6 +52,8 @@ jobs:
               'tools/wasm-dedup/**',
               'backends/js/package/component.wasm',
               'backends/js/package/backend.json',
+              'docs/scripts/bundle-ui-package.mjs',
+              'packages/ui/plugin/component.wasm',
               'flick-wasm/Cargo.toml',
               'flick-wasm/src/**',
               'vm/wasm/Cargo.toml',

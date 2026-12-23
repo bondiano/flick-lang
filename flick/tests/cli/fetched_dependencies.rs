@@ -12,7 +12,7 @@ use std::{fs, thread};
 
 use common::project;
 use flick_core::build::go::executable;
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
+use flick_core::implicit_packages::{IMPLICIT_PACKAGES, official_packages};
 
 const APP: &str = "schema-version = 1
 

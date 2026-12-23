@@ -3,13 +3,14 @@
 
 use crate::diagnostics::codes;
 use crate::source::SourceMap;
+use crate::test_ui;
 
 #[test]
 fn plugin_expanded_code_undergoes_ownership_checks() {
     let source = "\
 module App.PluginOwnership exposing (..)
 
-import Ui
+import Ui exposing (plugin component)
 
 linear type Ticket = Ticket Int
 
@@ -23,9 +24,7 @@ component dup_view (t : Ticket) =
 component leak_view (t : Ticket) =
   Ui.text \"ok\"
 ";
-    let mut sources = SourceMap::default();
-    let file = sources.add("App/PluginOwnership.fl", source);
-    let diagnostics = crate::check_with_packages(&sources, file, &["std", "ui"]);
+    let diagnostics = test_ui::check_single_module("App.PluginOwnership", source);
     assert!(
         diagnostics.iter().any(|d| d.code == codes::T106),
         "expected FLICK-T106 from plugin-expanded component body, got: {diagnostics:?}"

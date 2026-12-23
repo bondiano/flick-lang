@@ -7,7 +7,7 @@ import { service } from "../../effects.ts";
 import { tag } from "@flick-lang/runtime/tags";
 import type { ElementHandle } from "@flick-lang/runtime/ui/react/nodes";
 
-const DETACHED = /*#__PURE__*/ tag("Ui.Detached.Detached");
+const DETACHED = /*#__PURE__*/ tag("ui/Ui.Detached.Detached");
 
 interface Node {
   readonly isConnected: boolean;

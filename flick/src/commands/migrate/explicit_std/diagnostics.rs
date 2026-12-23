@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::Namespace;
-use flick_core::implicit_packages::{IMPLICIT_PACKAGES, STD, name_moved_to};
+use flick_core::implicit_packages::{IMPLICIT_PACKAGES, STD, name_moved_to, official_packages};
 use flick_core::project::{self, Project};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::types;
@@ -76,7 +76,7 @@ pub(super) fn extract_needed_package(
         let marker = "belongs to the package `";
         let rest = diag.message.split_once(marker)?.1;
         let pkg = rest.split('`').next()?;
-        return IMPLICIT_PACKAGES.iter().copied().find(|p| *p == pkg);
+        return official_packages().find(|p| *p == pkg);
     }
     if diag.code == codes::T001 {
         let qualifier = diag
@@ -123,7 +123,7 @@ pub(super) fn extract_r022_module(diag: &Diagnostic) -> Option<(String, &'static
     let rest = diag.message.strip_prefix("module `")?;
     let (module, after) = rest.split_once("` of the package `")?;
     let pkg = after.strip_suffix("` is not imported")?;
-    let official = IMPLICIT_PACKAGES.iter().copied().find(|p| *p == pkg)?;
+    let official = official_packages().find(|p| *p == pkg)?;
     Some((module.to_owned(), official))
 }
 

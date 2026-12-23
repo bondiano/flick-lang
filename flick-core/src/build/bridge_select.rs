@@ -43,13 +43,24 @@ mod tests {
     use super::{select_modules, select_modules_with_roots};
     use crate::codegen::EffectBridge;
     use crate::ir::tests::lower_text;
+    use crate::project::TargetOverride;
+    use crate::test_ui;
     use std::iter::once;
 
     #[test]
     fn explicit_action_spans_select_the_adapter_ui_context() {
-        let module = lower_text("App", "module App exposing (run)\n\nimport Ui.Tracing\nrun : Unit ->{} Unit\nlet run () = Ui.Tracing.with_action_spans true (task { () })\n").expect("lowers");
+        let target = TargetOverride {
+            effect_adapter: Some(true),
+            ..Default::default()
+        };
+        let compilation = test_ui::compile_ui_project(
+            "App",
+            "module App exposing (run)\n\nimport Ui.Tracing\nrun : Unit ->{} Unit\nlet run () = Ui.Tracing.with_action_spans true (task { () })\n",
+            &target,
+        )
+        .expect("compiles");
         assert_eq!(
-            select_modules(once(&module), EffectBridge::Available),
+            super::select(&compilation, EffectBridge::Available, &[]),
             EffectBridge::AvailableWithUi
         );
     }
@@ -166,7 +177,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
     fn a_reexported_stream_renderer_keeps_the_ui_free_of_effect() {
         let module = lower_text(
             "App",
-            "module App exposing (stream)\n\nimport Stream.Core\nimport Reactivity.Atom\nimport Ui.Core exposing (Ui)\nimport Ui.Server\nstream : String -> Ui -> Stream.Core.Stream {Async, Reactivity.Atom.Registry} none String\nlet stream = Ui.Server.stream\n",
+            "module App exposing (stream)\n\nimport Stream.Core\nimport Reactivity.Atom\nimport Ui exposing (Ui)\nimport Ui.Server\nstream : String -> Ui -> Stream.Core.Stream {Async, Reactivity.Atom.Registry} none String\nlet stream = Ui.Server.stream\n",
         )
         .expect("lowers");
         assert_eq!(

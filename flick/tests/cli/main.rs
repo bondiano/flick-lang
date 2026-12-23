@@ -101,6 +101,7 @@ pub mod test_fixtures;
 pub mod test_hooks;
 pub mod test_suite;
 pub mod type_let_packages;
+pub mod ui_extraction;
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),
     any(target_arch = "aarch64", target_arch = "x86_64")

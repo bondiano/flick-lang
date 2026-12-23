@@ -12,7 +12,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["wasm-backends", "vm", "http", "window"]
+default = ["wasm-backends", "wasm-plugins", "vm", "http", "window"]
 # Direct Rust emission is an explicit development/parity option.
 native-backends-development = []
 # loads plugins built as WebAssembly components; release builds enable it
