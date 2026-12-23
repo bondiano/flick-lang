@@ -198,7 +198,7 @@ impl Checker<'_> {
                 && !self.env.is_builtin(module)
                 && self.cell(module, name)
             {
-                cells.push((name.clone(), vec![module.clone()]));
+                cells.push((name.to_string(), vec![module.to_string()]));
             }
         };
         for export in interface.exports.iter().filter(|e| e.entity.module == *own) {
@@ -244,8 +244,8 @@ impl Checker<'_> {
         let hidden = nominal
             && matches!(d.form, Form::Adt { .. })
             && self.opaque_stores_hidden(&Type::Con {
-                module: module.to_owned(),
-                name: name.to_owned(),
+                module: module.into(),
+                name: name.into(),
             });
         let variance = if matches!(d.form, Form::Alias { .. }) {
             Vec::new()

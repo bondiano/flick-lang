@@ -1,4 +1,5 @@
 // Production lexical inference is separate from the contextual solver prototype.
+use crate::types::ConName;
 use super::module_contract::{self, lexical};
 use super::ty::{LexicalRoot, LexicalScope};
 use std::mem;
@@ -108,7 +109,7 @@ impl Checker<'_> {
         allowed: &[LexicalScope],
         bound: &[LexicalScope],
         field_row: bool,
-        aliases: &mut Vec<(String, String)>,
+        aliases: &mut Vec<(ConName, ConName)>,
     ) -> Result<Type, ()> {
         if self.store.lexical_scopes.is_empty() {
             let mut view = false;
@@ -131,7 +132,7 @@ impl Checker<'_> {
         if forbidden {
             let (head, _) = ty.spine();
             if let Type::Con { module, name } = head {
-                let key = (module.clone(), name.clone());
+                let key = (*module, *name);
                 if matches!(
                     self.env.type_def(module, name).map(|d| &d.form),
                     Some(Form::Alias { opaque: false, .. })
@@ -141,7 +142,7 @@ impl Checker<'_> {
                     }
                     let reduced = self.witness_head(&ty);
                     if reduced != ty {
-                        aliases.push(key.clone());
+                        aliases.push(key);
                         alias = Some(key);
                         ty = reduced;
                     }
@@ -162,7 +163,7 @@ impl Checker<'_> {
         allowed: &[LexicalScope],
         bound: &[LexicalScope],
         field_row: bool,
-        aliases: &mut Vec<(String, String)>,
+        aliases: &mut Vec<(ConName, ConName)>,
     ) -> Result<Type, ()> {
         Ok(match ty {
             Type::Meta(meta) => {

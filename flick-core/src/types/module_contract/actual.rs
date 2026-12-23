@@ -197,8 +197,8 @@ impl<K: Kinding, I: Identities> Actual<'_, K, I> {
                     super::context::Invalid::Contract,
                 ));
             };
-            entity.module = module;
-            entity.name = name;
+            entity.module = module.to_string();
+            entity.name = name.to_string();
         }
         Ok(())
     }

@@ -130,8 +130,8 @@ impl Matcher {
                 MType::CandVar(v.clone())
             }
             Type::Con { module, name } => MType::Con {
-                module: module.clone(),
-                name: name.clone(),
+                module: module.to_string(),
+                name: name.to_string(),
             },
             Type::Symbol(s) => MType::Symbol(s.clone()),
             Type::App { head, arg } => MType::App(
@@ -198,8 +198,8 @@ impl Matcher {
                 }
             }
             Type::Con { module, name } => MType::Con {
-                module: module.clone(),
-                name: name.clone(),
+                module: module.to_string(),
+                name: name.to_string(),
             },
             Type::Symbol(s) => MType::Symbol(s.clone()),
             Type::App { head, arg } => MType::App(

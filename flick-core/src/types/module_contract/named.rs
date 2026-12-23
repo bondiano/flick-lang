@@ -374,9 +374,9 @@ impl Checker<'_> {
         };
         Ok((
             Entity {
-                module: module.clone(),
+                module: module.to_string(),
                 namespace: Namespace::Type,
-                name: name.clone(),
+                name: name.to_string(),
             },
             definition,
             signature,

@@ -3,7 +3,7 @@
 use super::{Mismatch, Unified};
 use crate::types::effects::sealed;
 use crate::types::lang::{self, Lang};
-use crate::types::regions::strip_live;
+use crate::types::regions::{AliasKey, strip_live};
 use crate::types::services;
 use crate::types::{
     Checker, MetaOccurrence,

@@ -12,6 +12,7 @@ use crate::types::classes::split;
 use crate::types::env::Form;
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
+use crate::types::regions::AliasKey;
 use crate::types::ty::Type;
 
 /// Joined variance uses for one class parameter.
@@ -250,7 +251,7 @@ impl Checker<'_> {
     fn enqueue_local_classes(
         &self,
         ty: &Type,
-        seen_aliases: &mut Vec<Key>,
+        seen_aliases: &mut Vec<AliasKey>,
         todo: &mut Vec<Key>,
         depth: usize,
     ) {
@@ -261,7 +262,7 @@ impl Checker<'_> {
         if let Type::Con { module, name } = &expanded {
             let base = name.strip_suffix("$Dict").unwrap_or(name);
             if module == &self.env.module {
-                todo.push((module.clone(), base.to_owned()));
+                todo.push((module.to_string(), base.to_owned()));
             }
             // Also inspect an unsaturated transparent alias body so local class
             // dependencies hidden behind aliases are always discovered in one
@@ -273,7 +274,7 @@ impl Checker<'_> {
                     ..
                 } = &def.form
             {
-                let alias_key = (module.clone(), name.clone());
+                let alias_key = (*module, *name);
                 if !seen_aliases.contains(&alias_key) {
                     seen_aliases.push(alias_key);
                     self.enqueue_local_classes(body, seen_aliases, todo, depth + 1);
@@ -289,7 +290,7 @@ impl Checker<'_> {
                     Some(Form::Alias { opaque: false, .. })
                 ) =>
             {
-                Some((module.clone(), name.clone()))
+                Some((*module, *name))
             }
             _ => None,
         };

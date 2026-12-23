@@ -11,6 +11,7 @@ use super::owner_entry;
 use super::unfold::{Unfold, leave_alias};
 use crate::iface::{Entity, Namespace};
 use crate::types::Checker;
+use crate::types::ConName;
 use crate::types::env::{Form, TypeDef};
 use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
@@ -33,7 +34,7 @@ impl Checker<'_> {
     }
 
     /// Whether `t`, data, has hidden storage.
-    fn data_hides(&self, t: &Type, seen: &mut Vec<(String, String)>, opaque: bool) -> bool {
+    fn data_hides(&self, t: &Type, seen: &mut Vec<(ConName, ConName)>, opaque: bool) -> bool {
         let t = self.whnf(t);
         let (head, args) = t.spine();
         let Type::Con { module, name } = head else {
@@ -45,7 +46,7 @@ impl Checker<'_> {
         match self.env.type_def(module, name).map(TypeDef::typing) {
             Some(Form::Nominal { hidden, .. }) => *hidden,
             Some(Form::Adt { constructors, .. }) => {
-                seen.push((module.clone(), name.clone()));
+                seen.push((*module, *name));
                 let fields = self.constructor_fields_at(module, constructors, &args);
                 fields.iter().any(|f| self.field_hides(f, seen, opaque))
             }
@@ -55,7 +56,7 @@ impl Checker<'_> {
 
     /// Whether a field of type `t` is a function or a computation, or holds
     /// one in the data it is.
-    fn field_hides(&self, t: &Type, seen: &mut Vec<(String, String)>, opaque: bool) -> bool {
+    fn field_hides(&self, t: &Type, seen: &mut Vec<(ConName, ConName)>, opaque: bool) -> bool {
         let unfold = self.enter_alias(t, seen);
         if matches!(unfold, Unfold::Again) {
             // The recursive field contributes only what its arguments hide.
@@ -70,7 +71,7 @@ impl Checker<'_> {
     fn field_hides_unfolded(
         &self,
         t: &Type,
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
         opaque: bool,
     ) -> bool {
         let t = self.borrowed_head(t);

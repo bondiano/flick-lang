@@ -3,6 +3,7 @@
 use super::{Unfold, leave_alias};
 use crate::iface::{Entity, Namespace};
 use crate::types::Checker;
+use crate::types::ConName;
 use crate::types::Elem;
 use crate::types::Elided;
 use crate::types::env::{Form, TypeDef};
@@ -100,7 +101,7 @@ impl Checker<'_> {
     /// `seen` holds the data types it has looked into and the aliases it is
     /// unfolding: one met again inside its own unfolding hides what its
     /// arguments hide.
-    pub(super) fn hidden_fields(&self, t: &Type, seen: &mut Vec<(String, String)>) -> bool {
+    pub(super) fn hidden_fields(&self, t: &Type, seen: &mut Vec<(ConName, ConName)>) -> bool {
         self.fields_can_hide(t, seen, false)
     }
 
@@ -109,7 +110,7 @@ impl Checker<'_> {
     pub(super) fn fields_can_hide(
         &self,
         t: &Type,
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
         private: bool,
     ) -> bool {
         let unfold = self.enter_alias(t, seen);
@@ -123,7 +124,7 @@ impl Checker<'_> {
         hidden
     }
 
-    fn hidden_unfolded(&self, t: &Type, seen: &mut Vec<(String, String)>, private: bool) -> bool {
+    fn hidden_unfolded(&self, t: &Type, seen: &mut Vec<(ConName, ConName)>, private: bool) -> bool {
         let t = self.borrowed_head(t);
         match &*t {
             Type::Captured { ty, .. } | Type::Bounded { ty, .. } => {
@@ -155,11 +156,11 @@ impl Checker<'_> {
                 if seen.iter().any(|(m, n)| m == module && n == name) {
                     return false;
                 }
-                seen.push((module.clone(), name.clone()));
+                seen.push((*module, *name));
                 let ty_name = name;
                 constructors.iter().any(|name| {
                     let entity = Entity {
-                        module: module.clone(),
+                        module: module.to_string(),
                         namespace: Namespace::Constructor,
                         name: name.clone(),
                     };
@@ -227,7 +228,7 @@ impl Checker<'_> {
     fn index_can_hide(
         &self,
         index: &Index,
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
         private: bool,
     ) -> bool {
         match index {
@@ -448,7 +449,7 @@ impl Checker<'_> {
         &self,
         kind: &Kind,
         env: &[(String, Kind)],
-        seen: &mut Vec<(String, String)>,
+        seen: &mut Vec<(ConName, ConName)>,
     ) -> bool {
         let kind = self.kinds.resolve(kind);
         match &kind {
@@ -497,7 +498,7 @@ impl Checker<'_> {
                 else {
                     return true;
                 };
-                seen.push((module.clone(), name.clone()));
+                seen.push((ConName::new(module), ConName::new(name)));
                 let subst: Vec<(String, Kind)> = params
                     .iter()
                     .zip(args.iter())

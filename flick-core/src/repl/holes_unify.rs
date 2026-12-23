@@ -281,8 +281,8 @@ impl Unifier {
                 UType::Var(id)
             }
             Type::Con { module, name } => UType::Con {
-                module: module.clone(),
-                name: name.clone(),
+                module: module.to_string(),
+                name: name.to_string(),
             },
             Type::Symbol(s) => UType::Symbol(s.clone()),
             Type::App { head, arg } => UType::App(

@@ -12,6 +12,7 @@ use crate::iface::{Interface, Namespace};
 use crate::project::Compilation;
 use crate::source::FileId;
 use crate::syntax::parse_repl_phrase;
+use crate::types::ConName;
 use crate::types::hot_swap::{check_migration_scheme, types_mutually_compatible};
 use crate::types::{Form, Type, builtins_of, show_type};
 
@@ -96,8 +97,8 @@ impl Session {
         let new_full_ty = if is_ref {
             Type::App {
                 head: Box::new(Type::Con {
-                    module: "Prelude".to_owned(),
-                    name: "Ref".to_owned(),
+                    module: "Prelude".into(),
+                    name: "Ref".into(),
                 }),
                 arg: Box::new(new_inner_ty.clone()),
             }
@@ -175,8 +176,8 @@ impl Session {
             .find(|m| m.name == check_module)
             .and_then(|m| extract_defined_type(&m.interface, type_name))
             .unwrap_or_else(|| Type::Con {
-                module: check_module.clone(),
-                name: type_name.to_owned(),
+                module: ConName::new(&check_module),
+                name: type_name.into(),
             });
 
         let stages_by_class = self.target.as_ref().and_then(|t| t.rt).unwrap_or(true);
@@ -421,8 +422,8 @@ fn extract_defined_type(iface: &Interface, type_name: &str) -> Option<Type> {
     match exp.definition.as_ref().map(|d| &d.form) {
         Some(Form::Alias { body, params, .. }) if params.is_empty() => Some(body.clone()),
         _ => Some(Type::Con {
-            module: exp.entity.module.clone(),
-            name: exp.entity.name.clone(),
+            module: ConName::new(&exp.entity.module),
+            name: ConName::new(&exp.entity.name),
         }),
     }
 }

@@ -49,7 +49,7 @@ impl Checker<'_> {
             return self.whnf(&inner);
         }
         let head = |t: &Type| match t.spine().0 {
-            Type::Con { module, name } => Some((module.clone(), name.clone())),
+            Type::Con { module, name } => Some((*module, *name)),
             _ => None,
         };
         let Some(of) = head(&target) else {

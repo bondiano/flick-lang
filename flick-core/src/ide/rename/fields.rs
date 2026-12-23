@@ -15,6 +15,7 @@ use crate::project::Analyzed;
 use crate::source::FileId;
 use crate::syntax::cst::{Node, foreign_words};
 use crate::syntax::kind::SyntaxKind as K;
+use crate::types::ConName;
 use crate::types::{Elem, Ref, Type};
 
 impl Ide<'_> {
@@ -238,8 +239,8 @@ impl Ide<'_> {
                 K::TypeDecl if derives_schema(decl, text) => {
                     let name = tree::name_of(decl, K::Con, text)?;
                     let ty = Type::Con {
-                        module: m.name.clone(),
-                        name: name.to_owned(),
+                        module: ConName::new(&m.name),
+                        name: name.into(),
                     };
                     if self.reaches(&ty, owner, labels, &mut Vec::new()) {
                         return Some(format!(
@@ -285,7 +286,7 @@ impl Ide<'_> {
                 found = true;
                 return;
             }
-            seen.push((module.clone(), name.clone()));
+            seen.push((module.to_string(), name.to_string()));
             if let Some(body) = self.alias_body(module, name) {
                 found = self.reaches(body, owner, labels, seen);
             } else if let Some(m) = self.analysis.module(module) {

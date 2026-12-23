@@ -124,9 +124,9 @@ impl Checker<'_> {
             let Type::Con { module, name } = head else {
                 return (chain, PeelStop::NotNominal);
             };
-            let key = (module.clone(), name.clone());
+            let key = (*module, *name);
             if !seen.insert(key) {
-                return (chain, PeelStop::NotUnboxed(name.clone()));
+                return (chain, PeelStop::NotUnboxed(name.to_string()));
             }
             match self.peel_one(module, name, &args, outer_captures) {
                 Ok((ctor, inner)) => {

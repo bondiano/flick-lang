@@ -107,7 +107,7 @@ impl Checker<'_> {
         let mut compatible: Vec<(String, Type)> = Vec::new();
         for ctor in constructors {
             let entity = Entity {
-                module: module.clone(),
+                module: module.to_string(),
                 namespace: Namespace::Constructor,
                 name: ctor.clone(),
             };

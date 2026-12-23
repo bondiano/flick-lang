@@ -16,8 +16,8 @@ fn state_record_ty() -> Type {
 fn ref_of(inner: Type) -> Type {
     Type::App {
         head: Box::new(Type::Con {
-            module: "Prelude".to_owned(),
-            name: "Ref".to_owned(),
+            module: "Prelude".into(),
+            name: "Ref".into(),
         }),
         arg: Box::new(inner),
     }

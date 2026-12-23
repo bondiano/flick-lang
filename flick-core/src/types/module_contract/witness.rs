@@ -120,14 +120,14 @@ impl super::Checker<'_> {
             checker: &super::Checker<'_>,
             ty: &Type,
             witness: &str,
-            aliases: &mut Vec<(String, String)>,
+            aliases: &mut Vec<(ConName, ConName)>,
         ) -> bool {
             let ty = checker.zonk(ty);
             let (head, args) = ty.spine();
             let alias = if let Type::Con { module, name } = head {
                 checker.env.type_def(module, name).and_then(|definition| {
                     matches!(&definition.form, Form::Alias { params, opaque: false, .. } if args.len() >= params.len())
-                        .then(|| (module.clone(), name.clone()))
+                        .then(|| (*module, *name))
                 })
             } else {
                 None
@@ -136,7 +136,7 @@ impl super::Checker<'_> {
                 if aliases.contains(alias) {
                     return witness_scope_occurs(&ty, witness);
                 }
-                aliases.push(alias.clone());
+                aliases.push(*alias);
             }
             let reduced = checker.witness_head(&ty);
             let mut escapes = witness_local_scope_occurs(&reduced, witness);

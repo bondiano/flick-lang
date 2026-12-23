@@ -188,8 +188,8 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         };
         let ir_args = self.filter_con_args(module, name, &args, 0)?;
         Some(Constraint {
-            module: module.clone(),
-            class: name.clone(),
+            module: module.to_string(),
+            class: name.to_string(),
             args: ir_args,
             quantified: None,
         })

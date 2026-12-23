@@ -207,8 +207,8 @@ mod tests {
 
     fn prelude(name: &str) -> Type {
         Type::Con {
-            module: "Prelude".to_owned(),
-            name: name.to_owned(),
+            module: "Prelude".into(),
+            name: name.into(),
         }
     }
 

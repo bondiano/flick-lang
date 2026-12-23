@@ -13,6 +13,8 @@ use crate::types::{Atom, Elem};
 pub struct TypesAt(HashMap<Range, Arc<Type>>);
 
 impl TypesAt {
+    // asked as the maps beside it are
+    #[allow(clippy::trivially_copy_pass_by_ref)]
     pub fn get(&self, at: &Range) -> Option<&Type> {
         self.0.get(at).map(|ty| &**ty)
     }

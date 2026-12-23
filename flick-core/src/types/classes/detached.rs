@@ -84,7 +84,7 @@ impl Checker<'_> {
             return None;
         };
         let op = operations.iter().find(|o| o.class == OpClass::Control)?;
-        Some((name.clone(), op.name.clone()))
+        Some((name.to_string(), op.name.clone()))
     }
 
     /// The effect of a row entry and one of its non-`tail` (`control` or
@@ -99,6 +99,6 @@ impl Checker<'_> {
         let op = operations
             .iter()
             .find(|o| matches!(o.class, OpClass::Control | OpClass::Abort))?;
-        Some((name.clone(), op.name.clone(), op.class))
+        Some((name.to_string(), op.name.clone(), op.class))
     }
 }

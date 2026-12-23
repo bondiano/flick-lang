@@ -320,8 +320,8 @@ const HELD: &str = "$held";
 /// the pattern of a constructor whose values hold dictionaries.
 pub fn field_given(local: &str, constraint: Type) -> Type {
     let marker = Type::Con {
-        module: HELD.to_owned(),
-        name: "Field".to_owned(),
+        module: HELD.into(),
+        name: "Field".into(),
     };
     Type::apps(marker, [Type::Symbol(local.to_owned()), constraint])
 }
