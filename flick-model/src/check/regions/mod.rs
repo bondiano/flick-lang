@@ -23,10 +23,11 @@ mod reach;
 mod scope;
 mod solve;
 use crate::syntax::{Con, Name, Path, Term};
-use crate::types::{Caps, Fields, Kind, Row, Scheme, Type, Var};
+use crate::types::{Caps, Fields, Kind, Premise, Row, Scheme, Type, Var};
 pub(crate) use live::live_service;
 pub(in crate::check) use live::{
-    add_live, arg_caps, drop_empty_live, live_arg, live_stage, place_qualifiers, regions_of,
+    add_live, arg_caps, drop_empty_live, is_hidden_row, live_arg, live_stage, place_qualifiers,
+    regions_of,
 };
 pub(in crate::check) use scope::names_into;
 
@@ -40,6 +41,11 @@ pub(super) struct Hold {
     givens: super::row_facts::Givens,
     /// Scheme-bound facts in force where the obligation was generated.
     bounds: Vec<(Var, Caps)>,
+    /// The capabilities assumed there, which tell what captured code holds.
+    premises: Vec<Premise>,
+    /// The code has no type around it: a capture row it holds stands for
+    /// storage only its owner may use.
+    bare: bool,
 }
 
 /// `Outlives C ϱ` and the facts in force where it is needed.
@@ -136,6 +142,12 @@ impl Checker<'_> {
             rule,
             givens: self.branch_givens(),
             bounds: self.regions.bounds.clone(),
+            premises: if rule == owner::CAPTURE_OWNER {
+                self.premise_givens.clone()
+            } else {
+                Vec::new()
+            },
+            bare: false,
         });
     }
 
@@ -182,8 +194,8 @@ impl Checker<'_> {
     /// is needed at the instance.
     pub(super) fn instance_premises(&mut self, s: &Scheme, map: &HashMap<Name, super::Inst>) {
         self.note_owned_forms(s, map);
-        for overlay in s.map_overlays(|t| super::substitute(t, map)) {
-            self.need_overlay(overlay);
+        for overlay in s.map_premises(|t| super::substitute(t, map)) {
+            self.need_premise(overlay);
         }
         self.remember_row_instances(&super::substitute(&s.body, map));
         let mut bounds = Vec::new();

@@ -71,6 +71,22 @@ let leaked_let_task () =
   let t = task { Ref.get cell }
   need_closed_task t
 
+// a local recursive function holds the cell its body captures
+sent_loop : Ref Int -> Unit
+let sent_loop cell =
+  count : Int ->{State} Unit
+  let rec count k = if k < Ref.get cell then () else count (k - 1)
+  need_send (fun () -> count 1)
+
+// a closure in its body holds what the rest of the body captures
+sent_inner_loop : Ref Int ->{State} Unit
+let sent_inner_loop cell =
+  count : Int ->{State} Unit
+  let rec count k =
+    need_send (fun () -> count 1)
+    Ref.set cell k
+  count 1
+
 //~ FLICK-T120 @20:23-20:32 `Unit ->{State} Int` is not `Send`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
 //~ FLICK-T121 @23:25-23:35 `Unit ->{State} Int` is not `Share`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
 //~ FLICK-G001 @28:3-28:25 this function uses `cell`, which holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
@@ -83,3 +99,5 @@ let leaked_let_task () =
 //~ FLICK-G001 @57:34-57:35 this value of a function type with no qualifier holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
 //~ FLICK-G001 @66:15-66:16 this value holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
 //~ FLICK-G001 @72:20-72:21 this value holds storage that only its owner may use, but the expected type `Eff {State} none Int` holds no captures
+//~ FLICK-T120 @79:3-79:12 `Unit ->{State; _} Unit` is not `Send`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
+//~ FLICK-T120 @86:5-86:14 `Unit ->{State; _} Unit` is not `Send`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out

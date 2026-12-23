@@ -13,7 +13,7 @@ use flick_core::opt::perceus;
 use flick_core::project::{self, Compiled, Host};
 use flick_core::source::SourceMap;
 use flick_core::types::lang::{self, Lang};
-use flick_core::{build, ir};
+use flick_core::{build, ir, types};
 
 use crate::check::check_program;
 use crate::decls::Decls;
@@ -123,6 +123,13 @@ pub fn decls(modules: &[Compiled]) -> Decls {
     }
     for d in modules.iter().map(|m| &m.declarations).chain(builtins) {
         decls.add(d);
+    }
+    for seen in modules
+        .iter()
+        .map(|m| &m.interface)
+        .chain(types::builtins())
+    {
+        decls.seal(seen);
     }
     // Raw foreign shims keep the source declaration's scheme. Provenance is
     // explicit IR metadata; generated names are never decoded or guessed.

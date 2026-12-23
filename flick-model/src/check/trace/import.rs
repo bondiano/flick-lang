@@ -190,10 +190,10 @@ impl Checker<'_> {
                     )
                 })
                 .collect(),
-            overlays: scheme
-                .overlays
+            premises: scheme
+                .premises
                 .iter()
-                .map(|parts| parts.each_ref().map(|ty| self.import_trace_body(ty, metas)))
+                .map(|p| p.map(|ty| self.import_trace_body(ty, metas)))
                 .collect(),
         }
     }
@@ -206,6 +206,7 @@ mod tests {
     use super::*;
     use crate::decls::Decls;
     use crate::syntax::Path;
+    use crate::types::Premise;
 
     fn id(var: &Var) -> u32 {
         let Var::Meta(id) = var else {
@@ -277,11 +278,11 @@ mod tests {
                 excluded: BTreeSet::from(["removed".into()]),
             }),
             outlives: vec![(Caps::var(Var::Meta(71)), Type::Var(Var::Meta(72)))],
-            overlays: vec![[
+            premises: vec![Premise::Overlay(Box::new([
                 Type::Var(Var::Meta(72)),
                 Type::Var(Var::Meta(72)),
                 Type::Var(Var::Meta(72)),
-            ]],
+            ]))],
         }));
         let mut metas = HashMap::new();
         let Type::Forall(imported) =
@@ -294,12 +295,12 @@ mod tests {
             (Caps::var(metas[&71].clone()), Type::Var(metas[&72].clone()))
         );
         assert_eq!(
-            imported.overlays[0],
-            [
+            imported.premises[0],
+            Premise::Overlay(Box::new([
                 Type::Var(metas[&72].clone()),
                 Type::Var(metas[&72].clone()),
                 Type::Var(metas[&72].clone())
-            ]
+            ]))
         );
         let tail = Type::Record(Fields {
             fields: BTreeMap::new(),
@@ -330,7 +331,8 @@ mod tests {
         use crate::check::trace::{Node, Trace};
         use crate::types::Kind;
 
-        let decls = Decls::default();
+        let mut decls = Decls::default();
+        decls.claim_send(Path::new("Opaque", "Handle"));
         let mut original = Checker::new(&decls);
         let Inst::Type(region) = original.fresh_inst(&Kind::Region) else {
             panic!("region")

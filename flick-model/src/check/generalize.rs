@@ -11,11 +11,12 @@ pub(super) use substitution::{names, params, substitute_all, substitute_caps};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::{iter, mem};
 
+use super::capabilities::all_capabilities;
 use super::expr::state;
 use super::regions::regions_of;
 use super::{Checker, Solved};
 use crate::syntax::Name;
-use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
+use crate::types::{Caps, Fields, Kind, Premise, Row, Scheme, Stage, Type, Var};
 
 /// What a variable of a scheme becomes.
 #[derive(Clone, Debug)]
@@ -36,7 +37,7 @@ pub(super) fn own_regions(s: &Scheme, vars: &[(Name, Kind)], rigid: &[Name]) -> 
         .map(|((n, k), r)| (n.clone(), rigid_inst(r, k)))
         .collect();
     Scheme {
-        overlays: s.map_overlays(|t| substitute(t, &map)),
+        premises: s.map_premises(|t| substitute(t, &map)),
         vars: s
             .vars
             .iter()
@@ -98,8 +99,8 @@ impl Checker<'_> {
     pub(super) fn instantiate_pattern(&mut self, s: &Scheme) -> (Type, Vec<Inst>) {
         let insts: Vec<Inst> = s.vars.iter().map(|(_, k)| self.fresh_inst(k)).collect();
         let map = names(&s.vars, &insts);
-        self.overlay_givens
-            .extend(s.map_overlays(|t| substitute(t, &map)));
+        self.premise_givens
+            .extend(s.map_premises(|t| substitute(t, &map)));
         for (c, r) in &s.outlives {
             self.regions
                 .facts
@@ -139,8 +140,8 @@ impl Checker<'_> {
         }
         let map = names(&s.vars, &insts);
         self.give_bounds(s, &map);
-        self.overlay_givens
-            .extend(s.map_overlays(|t| substitute(t, &map)));
+        self.premise_givens
+            .extend(s.map_premises(|t| substitute(t, &map)));
         for (c, r) in &s.outlives {
             let fact = (substitute_caps(c, &map), substitute(r, &map));
             self.regions.facts.push(fact);
@@ -172,7 +173,7 @@ impl Checker<'_> {
             return s.clone();
         }
         Scheme {
-            overlays: s.map_overlays(|t| substitute(t, &map)),
+            premises: s.map_premises(|t| substitute(t, &map)),
             vars: s.vars.clone(),
             body: substitute(&s.body, &map),
             outlives: s
@@ -191,9 +192,9 @@ impl Checker<'_> {
         let mut carried = BTreeSet::new();
         loop {
             let before = ms.len();
-            for (index, (relation, _)) in self.overlays.iter().enumerate() {
+            for (index, need) in self.premises.iter().enumerate() {
                 let mut own = BTreeSet::new();
-                for part in relation {
+                for part in need.premise.types() {
                     self.metas(part, &mut own);
                 }
                 if own
@@ -201,7 +202,10 @@ impl Checker<'_> {
                     .any(|m| ms.contains(m) && self.slots[*m as usize].level > self.level)
                 {
                     carried.insert(index);
-                    ms.extend(own);
+                    // a variable only a capability names stays to be inferred
+                    if matches!(need.premise, Premise::Overlay(_)) {
+                        ms.extend(own);
+                    }
                 }
             }
             if ms.len() == before {
@@ -213,7 +217,7 @@ impl Checker<'_> {
                 .chain(
                     carried
                         .iter()
-                        .flat_map(|i| self.overlays[*i].0.iter().cloned()),
+                        .flat_map(|i| self.premises[*i].premise.types().iter().cloned()),
                 )
                 .collect(),
         ));
@@ -225,6 +229,9 @@ impl Checker<'_> {
         for (a, b, _) in &self.pending {
             self.metas(&Type::Errors(a.clone()), &mut waiting);
             self.metas(&Type::Errors(b.clone()), &mut waiting);
+        }
+        for row in &self.call_rows {
+            self.metas(&Type::Errors(row.clone()), &mut waiting);
         }
         for (src, elem, _) in &self.iterables {
             self.metas(src, &mut waiting);
@@ -269,24 +276,39 @@ impl Checker<'_> {
             }
             vars.extend(self.quantify(m, &related));
         }
-        let pending = mem::take(&mut self.overlays);
-        let mut overlays = Vec::new();
-        for (index, (relation, givens)) in pending.into_iter().enumerate() {
-            if carried.contains(&index) {
-                let relation = relation.map(|part| self.zonk(&part));
-                if !overlays.contains(&relation) {
-                    overlays.push(relation);
-                }
-            } else {
-                self.overlays.push((relation, givens));
-            }
-        }
+        let premises = self.carry_premises(&carried, &vars);
         Scheme {
-            overlays,
+            premises,
             vars,
             body: self.zonk(t),
             outlives: Vec::new(),
         }
+    }
+
+    /// Takes the needs `carried` into the scheme over `vars`, as its
+    /// premises.
+    fn carry_premises(&mut self, carried: &BTreeSet<usize>, vars: &[(Name, Kind)]) -> Vec<Premise> {
+        let pending = mem::take(&mut self.premises);
+        let mut premises = Vec::new();
+        for (index, need) in pending.into_iter().enumerate() {
+            if carried.contains(&index) {
+                let premise = need.premise.map(|part| self.zonk(part));
+                if !premises.contains(&premise) {
+                    premises.push(premise);
+                }
+                // what fails whatever the variables stand for fails here
+                if !matches!(need.premise, Premise::Overlay(_)) {
+                    let mut need = need;
+                    for (name, _) in vars {
+                        need.givens.extend(all_capabilities(name));
+                    }
+                    self.premises.push(need);
+                }
+            } else {
+                self.premises.push(need);
+            }
+        }
+        premises
     }
 
     /// Quantifies the meta `m` by where it is in `related`, as the variable
@@ -338,8 +360,7 @@ impl Checker<'_> {
             Type::Tuple(ts) | Type::Dict(_, ts) => ts.iter().any(|t| self.mentions(v, t)),
             Type::Stuck(f, ts) => f.env().iter().chain(ts.iter()).any(|t| self.mentions(v, t)),
             Type::Forall(s) => {
-                self.mentions(v, &s.body)
-                    || s.overlays.iter().flatten().any(|t| self.mentions(v, t))
+                self.mentions(v, &s.body) || s.premise_types().any(|t| self.mentions(v, t))
             }
             Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => self.mentions(v, &b),
             _ => false,
@@ -359,9 +380,7 @@ fn in_errors(v: &Var, t: &Type) -> bool {
         Type::Record(f) => f.fields.values().any(|t| in_errors(v, t)),
         Type::Tuple(ts) | Type::Dict(_, ts) => any(ts),
         Type::Stuck(f, ts) => any(f.env()) || any(ts),
-        Type::Forall(s) => {
-            in_errors(v, &s.body) || s.overlays.iter().flatten().any(|t| in_errors(v, t))
-        }
+        Type::Forall(s) => in_errors(v, &s.body) || s.premise_types().any(|t| in_errors(v, t)),
         Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => in_errors(v, b),
         _ => false,
     }
@@ -404,9 +423,7 @@ fn in_tail(v: &Var, t: &Type) -> bool {
         Type::Errors(r) => row(r),
         Type::Tuple(ts) | Type::Dict(_, ts) => any(ts),
         Type::Stuck(f, ts) => any(f.env()) || any(ts),
-        Type::Forall(s) => {
-            in_tail(v, &s.body) || s.overlays.iter().flatten().any(|t| in_tail(v, t))
-        }
+        Type::Forall(s) => in_tail(v, &s.body) || s.premise_types().any(|t| in_tail(v, t)),
         Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => in_tail(v, b),
         _ => false,
     }

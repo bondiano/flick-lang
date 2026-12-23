@@ -281,7 +281,7 @@ fn seq_iter_checks_supported_sources_and_reports_unsupported_as_translation_gap(
     let f = Type::Var(Var::Named("f".into()));
     let iterable_dict = Type::Dict(Path::new("Prelude", "Iterable"), Rc::from([f.clone()]));
     let poly_iter = Scheme {
-        overlays: Vec::new(),
+        premises: Vec::new(),
         vars: vec![("f".into(), Kind::Type), ("a".into(), Kind::Type)],
         body: Type::fun(
             iterable_dict,

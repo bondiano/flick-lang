@@ -3,30 +3,46 @@
 use std::collections::BTreeMap;
 use std::mem;
 
-use super::{Check, Checker, error};
-use crate::types::{Fields, Type};
+use super::{Check, Checker, PremiseNeed, error};
+use crate::types::{Fields, Premise, Type};
 
 impl Checker<'_> {
     pub(super) fn need_overlay(&mut self, relation: [Type; 3]) {
-        self.overlays.push((relation, self.overlay_givens.clone()));
+        self.need_premise(Premise::Overlay(Box::new(relation)));
+    }
+
+    /// Records a premise of an instance, decided once its types are known.
+    pub(super) fn need_premise(&mut self, premise: Premise) {
+        self.premises.push(PremiseNeed {
+            premise,
+            givens: self.premise_givens.clone(),
+            learned: self.branch_givens(),
+        });
     }
 
     pub(super) fn solve_overlays(&mut self, finish: bool) -> Check<()> {
         loop {
-            let pending = mem::take(&mut self.overlays);
+            let pending = mem::take(&mut self.premises);
             let mut changed = false;
-            for (relation, givens) in pending {
-                if self.solve_overlay(&relation, &givens)? {
+            for need in pending {
+                if let Premise::Overlay(relation) = &need.premise
+                    && self.solve_overlay(relation, &need.givens)?
+                {
                     changed = true;
                 } else {
-                    self.overlays.push((relation, givens));
+                    self.premises.push(need);
                 }
             }
             if !changed {
                 break;
             }
         }
-        if finish && let Some(([a, b, out], _)) = self.overlays.first() {
+        if finish
+            && let Some([a, b, out]) = self.premises.iter().find_map(|need| match &need.premise {
+                Premise::Overlay(relation) => Some(&**relation),
+                Premise::Holds(..) | Premise::ErrorsHold(..) => None,
+            })
+        {
             return error(
                 "Overlay",
                 format!(
@@ -40,10 +56,14 @@ impl Checker<'_> {
         Ok(())
     }
 
-    fn solve_overlay(&mut self, [a, b, out]: &[Type; 3], givens: &[[Type; 3]]) -> Check<bool> {
+    fn solve_overlay(&mut self, [a, b, out]: &[Type; 3], givens: &[Premise]) -> Check<bool> {
         let left = self.resolve(a);
         let right = self.resolve(b);
-        for [ga, gb, result] in givens {
+        for given in givens {
+            let Premise::Overlay(relation) = given else {
+                continue;
+            };
+            let [ga, gb, result] = &**relation;
             if self.resolve(ga) == left && self.resolve(gb) == right {
                 self.unify(out, result)?;
                 return Ok(true);

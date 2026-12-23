@@ -98,6 +98,7 @@ fn qualified_rank2_and_curried_keep_their_qualifier() {
         Type::fun(file("s"), runtime(), unit()),
     );
     d.values.insert(Path::new("T", "use_file"), use_sig);
+    d.claim_send(Path::new("File", "File"));
 
     let rank2 = |q: Option<&str>| {
         let f = forall(
@@ -276,7 +277,7 @@ fn forall_subsumption_enforces_kinds_and_outlives() {
 
     // Forall <= Forall must check outlives constraints contravariantly.
     let constrained = Type::Forall(Rc::new(Scheme {
-        overlays: Vec::new(),
+        premises: Vec::new(),
         vars: vec![("t".into(), Kind::Region)],
         outlives: vec![(
             Caps::atom(Var::Named("s".into())),
@@ -315,7 +316,7 @@ fn forall_subsumption_enforces_kinds_and_outlives() {
 
     // Invariant unification under Ref must reject differing Outlives constraints.
     let constrained_s1 = Type::Forall(Rc::new(Scheme {
-        overlays: Vec::new(),
+        premises: Vec::new(),
         vars: vec![("t".into(), Kind::Region)],
         outlives: vec![(
             Caps::atom(Var::Named("s1".into())),
@@ -324,7 +325,7 @@ fn forall_subsumption_enforces_kinds_and_outlives() {
         body: Type::fun(unit(), Stage::Pure, unit()),
     }));
     let constrained_s2 = Type::Forall(Rc::new(Scheme {
-        overlays: Vec::new(),
+        premises: Vec::new(),
         vars: vec![("t".into(), Kind::Region)],
         outlives: vec![(
             Caps::atom(Var::Named("s2".into())),
@@ -461,6 +462,7 @@ fn dual_qualifier_curried_and_rank2_are_reflexive_and_checkable() {
             Type::fun(file("s"), runtime(), unit()),
         ),
     );
+    d.claim_send(Path::new("T", "File"));
 
     let dual_curried = Type::Captured(
         Rc::new(Type::fun(

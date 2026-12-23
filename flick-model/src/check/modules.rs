@@ -64,7 +64,7 @@ impl Checker<'_> {
             .map(|(name, scheme)| {
                 let s = substitute_contract_scheme(scheme, &abstract_map);
                 let s = self.live_scheme(&s);
-                let ty = if s.vars.is_empty() && s.outlives.is_empty() && s.overlays.is_empty() {
+                let ty = if s.vars.is_empty() && s.outlives.is_empty() && s.premises.is_empty() {
                     s.body
                 } else {
                     Type::Forall(Rc::new(s))

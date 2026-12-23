@@ -230,14 +230,15 @@ impl Checker<'_> {
         false
     }
 
-    /// Before a binding is generalized: solves the constraints so far and
+    /// Before a binding is generalized, or with `generalizes` unset at the
+    /// end of a declaration: solves the constraints so far and
     /// settles the unknown rows of its calls and its widened rows, so they
     /// become no row variables of its type. A widened row is closed. The row
     /// of a call is closed at the top level; inside a function its constraint
     /// stays pending and of one type, so the uses of the binding grow it and
     /// the end of the declaration closes it, as for a binding not generalized.
     /// Type arguments of labels whose inclusion already holds can generalize.
-    pub fn settle_rows(&mut self) {
+    pub fn settle_rows(&mut self, generalizes: bool) {
         self.settle_awaitable_constraints();
         self.settle_index_constraints();
         self.grow();
@@ -307,7 +308,7 @@ impl Checker<'_> {
         }
         self.settle_waiting_live();
         self.lower_waiting_live();
-        self.close_holds(Some(level));
+        self.close_holds(Some(level), generalizes);
     }
 
     /// The inclusion can no longer constrain its matched named payloads.
@@ -430,7 +431,7 @@ impl Checker<'_> {
             }
         }
         self.settle_waiting_live();
-        self.close_holds(level);
+        self.close_holds(level, level.is_some());
     }
 
     fn report_rows(&mut self) {

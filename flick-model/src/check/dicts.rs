@@ -46,10 +46,10 @@ fn substitute_scheme(s: &Scheme, map: &HashMap<Name, Inst>, args: &[Type]) -> Sc
     } else {
         substitute(&s.body, &rename)
     };
-    let overlays = if rename.is_empty() {
-        s.overlays.clone()
+    let premises = if rename.is_empty() {
+        s.premises.clone()
     } else {
-        s.map_overlays(|t| substitute(t, &rename))
+        s.map_premises(|t| substitute(t, &rename))
     };
     let outlives: Vec<_> = if rename.is_empty() {
         s.outlives.clone()
@@ -60,15 +60,8 @@ fn substitute_scheme(s: &Scheme, map: &HashMap<Name, Inst>, args: &[Type]) -> Sc
             .collect()
     };
     Scheme {
-        overlays: overlays
-            .into_iter()
-            .map(|[a, b, c]| {
-                [
-                    substitute(&a, &inner),
-                    substitute(&b, &inner),
-                    substitute(&c, &inner),
-                ]
-            })
+        premises: (premises.iter())
+            .map(|p| p.map(|t| substitute(t, &inner)))
             .collect(),
         vars,
         body: substitute(&body, &inner),
@@ -103,7 +96,7 @@ pub(super) fn at_args(op: &Scheme, args: &[Type]) -> Scheme {
         .zip(args.iter().map(arg))
         .collect();
     Scheme {
-        overlays: op.map_overlays(|t| substitute(t, &map)),
+        premises: op.map_premises(|t| substitute(t, &map)),
         vars: op.vars[n..].to_vec(),
         body: substitute(&op.body, &map),
         outlives: op
@@ -175,7 +168,7 @@ impl Checker<'_> {
         }
         match self.decls.method(c, l) {
             Some((_, s)) => Ok(Scheme {
-                overlays: s.map_overlays(|t| substitute(t, &map)),
+                premises: s.map_premises(|t| substitute(t, &map)),
                 vars: s.vars.clone(),
                 body: substitute(&s.body, &map),
                 outlives: Vec::new(),

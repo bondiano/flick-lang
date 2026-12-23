@@ -125,6 +125,7 @@ pub mod owner_scheme_preservation;
 pub mod packed_modules;
 pub mod partial_handlers;
 pub mod props;
+pub mod props_capabilities;
 pub mod props_errors;
 pub mod record_order;
 pub mod section_forms;

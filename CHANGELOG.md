@@ -100,6 +100,10 @@ break programs.
   data, compare the cell itself, as `Ref.same`, JavaScript and Go do. The VM
   compares other mutable cells and arrays the same way. Before, it stopped
   with "cell equality requires Ref.same".
+- **Recursive local functions and `Send`.** A signed local `let rec` that
+  captures no storage of its owner may be captured by a child fiber. Before,
+  calling itself was enough for `FLICK-T120`. So may a value whose type
+  nothing infers, such as the `None` of `let (n, x) = (0, None)`.
 
 ### Tooling
 

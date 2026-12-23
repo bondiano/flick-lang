@@ -1114,6 +1114,37 @@ scope s1 {
 - Incompleteness of the reference checker: the program is accepted with `v3 : (Unit →R Unit)^{s1}`, and the state is typed by the same rule once (Fix) infers the qualifier as (Let-Sig) did.
 - Resolution, model: (Fix) checks the λ against the local signature with its own qualifier inferred, and gives `fix` that type (`flick-model/src/check/bindings.rs` `fix`). Tests: `a_function_keeps_the_qualifier_of_its_local_signature`, `a_stepped_signature_keeps_its_qualifier` (`flick-model/tests/model/props.rs`).
 
+### A recursive function holds what its body captures, not itself
+
+```flick
+started : Int ->{} Unit
+let started n =
+  count : Int -> Unit
+  let rec count k = if k < 1 then () else count (k - 1)
+  scope s {
+    ignore (Fiber.spawn s report (task { count n }))
+  }
+```
+
+- Symptom: `FLICK-T120` "the captured environment is not `Send`: it captures storage that only its owner may use" at `Fiber.spawn`, although `count` captures nothing. The property `checkers_agree` found it once the model asked for `Send`.
+- Incompleteness of the checker: the body of a signed local `let rec` saw its own name at the bare signature, which admits the owner element, so the function held that element by calling itself. §2.6 infers the outer qualifier as the least solution, and `C ⊆ C` adds nothing to it.
+- Resolution, checker (`types/bindings.rs` `local_signed_let`): the name has the inferred qualifier inside the body too, as (Fix) of the model gives it. A function whose body captures a cell still holds the element, and so does a closure in that body that captures the function. A local `let rec` without a signature is still read as before and refused. Tests: `tests/check/pass/types/owner_element.fl` and `tests/check/fail/types/owner_element_fail.fl` `sent_loop`, `sent_inner_loop`; `flick-model/tests/model/props_capabilities.rs` `a_child_captures_what_holds_no_storage`.
+
+### A type nothing infers is no storage of the owner
+
+```flick
+started : Unit ->{} Unit
+let started () =
+  let (_, nothing) = (0, None)
+  scope s {
+    ignore (Fiber.spawn s report (task { ignore (Option.is_none nothing) }))
+  }
+```
+
+- Symptom: `FLICK-T120` at `Fiber.spawn`, although a `None` whose element nothing infers holds no value. The property `checkers_agree` found it.
+- Incompleteness of the checker: a closure that captures a value of a type not inferred yet takes the owner element, because generalization may turn the type into a variable. The checker did so at the end of a declaration too, where nothing is generalized any more. A type never inferred holds nothing, as the model reads it.
+- Resolution, checker: `settle_rows` and `close_holds` are told whether a generalization follows (`types/effects/solve.rs`, `types/regions/solve.rs`). Tests: `tests/check/pass/types/owner_element.fl` `sent_nothing`; `flick-model/tests/model/props_capabilities.rs` `a_child_captures_what_holds_no_storage`.
+
 ### The work of a region is typed inside it
 
 Divergence: `⊢ Λ` of the reference checker typed a child or a finalizer of `π` outside every region, so a `scope` written in it was nested in nothing.

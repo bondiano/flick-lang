@@ -107,6 +107,7 @@ impl Checker<'_> {
         let rows = self.row_equalities.len();
         let caps = self.cap_equalities.len();
         let outlives = self.regions.facts.len();
+        let givens = self.givens();
         let outer = mem::replace(&mut self.stage, Stage::Pure);
         let mut checked = bind(self).and_then(|bound| {
             // only the pattern of a `match` arm tells the rows it meets
@@ -132,6 +133,7 @@ impl Checker<'_> {
         self.row_equalities.truncate(rows);
         self.cap_equalities.truncate(caps);
         self.regions.facts.truncate(outlives);
+        self.forget_givens(givens);
         checked?;
         self.perform(&inner)
     }

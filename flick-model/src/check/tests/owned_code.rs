@@ -42,7 +42,11 @@ fn a_written_owner_needs_the_empty_qualifier_on_code() {
     rejected_by(check(&ignore, &takes_owner_of(thunk())), "Owned");
     let task = Type::Eff(Row::none(), Row::none(), Rc::new(ty("Int")));
     rejected_by(check(&ignore, &takes_owner_of(task)), "Owned");
-    let rigid = Caps::var(Var::Named("c".into()));
+    // `^c` without `Send c` admits the owner element, as any qualifier written
+    let rigid = Caps {
+        owner: true,
+        ..Caps::var(Var::Named("c".into()))
+    };
     for admits in [Caps::owner(), rigid] {
         let code = Type::Captured(Rc::new(thunk()), admits);
         rejected_by(check(&ignore, &takes_owner_of(code)), "Owned");

@@ -412,7 +412,7 @@ impl<'a> Checker<'a> {
                 self.settle_operators();
             }
         }
-        self.settle_rows();
+        self.settle_rows(false);
         self.solve_classes(false);
         self.solve_rows();
         self.settle_row_steps();

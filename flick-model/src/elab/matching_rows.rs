@@ -49,7 +49,7 @@ pub(super) fn has_meta(t: &Type) -> bool {
                 || s.outlives
                     .iter()
                     .any(|(c, ty)| caps_has_meta(c) || has_meta(ty))
-                || s.overlays.iter().flatten().any(has_meta)
+                || s.premise_types().any(has_meta)
         }
         Type::Captured(x, c) | Type::Bounded(x, c) => has_meta(x) || caps_has_meta(c),
     }

@@ -267,14 +267,15 @@ impl Checker<'_> {
     }
 
     /// Makes the qualifiers left unknown hold nothing; with `level`, only
-    /// those deeper than it.
-    pub fn close_holds(&mut self, level: Option<u32>) {
+    /// those deeper than it. `generalizes` when a generalization comes next.
+    pub fn close_holds(&mut self, level: Option<u32>, generalizes: bool) {
         let mut open = Vec::new();
         for hold in &self.cx.regions.holds {
             // a closure that captures a value of a type not inferred yet
             // holds storage only its owner may use once that type is a
-            // variable: generalization, which comes next, makes it one
-            let owner = matches!(hold.visible, Visible::Owner)
+            // variable: generalization, when it comes next, makes it one
+            let owner = generalizes
+                && matches!(hold.visible, Visible::Owner)
                 && (hold.held.iter()).any(|(_, ty)| self.waits_on_type(&self.zonk(ty), level));
             for t in self.store.normalize(&hold.bound).tails {
                 if let Some(m) = t.inference_meta_root() {

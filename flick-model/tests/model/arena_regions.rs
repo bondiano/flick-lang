@@ -274,7 +274,11 @@ fn arena_get_preserves_the_use_qualifier_of_a_captured_callback() {
     );
     let captured = Type::Captured(
         Rc::new(callback.clone()),
-        Caps::atom(Var::Named("s".into())),
+        // as `^{s}` in the source, which admits the owner element
+        Caps {
+            owner: true,
+            ..Caps::atom(Var::Named("s".into()))
+        },
     );
     let view = Type::app(
         Type::app(
@@ -294,10 +298,9 @@ fn arena_get_preserves_the_use_qualifier_of_a_captured_callback() {
         )
     };
     let read = Term::lam("view", get(var("view")));
-    assert!(
-        Checker::new(&declarations)
-            .check_top(&read, &signature(captured))
-            .is_ok()
+    assert_eq!(
+        Checker::new(&declarations).check_top(&read, &signature(captured)),
+        Ok(())
     );
     // A function result inherits earlier parameters' reach by elision.
     // A separate local signature has no such parameter and must not erase

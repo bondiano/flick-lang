@@ -198,7 +198,7 @@ fn strip_scheme(s: &Scheme, outer: &BTreeSet<Name>) -> Scheme {
             .map(|(n, _)| n.clone()),
     );
     Scheme {
-        overlays: s.overlays.clone(),
+        premises: s.premises.clone(),
         vars: s.vars.clone(),
         body: strip(&s.body, &regions),
         outlives: s.outlives.clone(),

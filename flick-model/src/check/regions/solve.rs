@@ -7,6 +7,7 @@ use std::mem;
 
 use super::super::{Check, Checker, Solved, error};
 use super::Hold;
+use super::live::is_hidden_row;
 use super::owner::CAPTURE_OWNER;
 use crate::syntax::Name;
 use crate::types::{Caps, Type, Var};
@@ -188,11 +189,44 @@ impl Checker<'_> {
         under.excess_under(h)
     }
 
+    /// [`Self::excess`] of code that captures `h.held`, which reach `held`:
+    /// storage only its owner may use.
+    fn excess_owner(&self, h: &Hold, held: Caps, allowed: &Caps) -> (Caps, Option<u32>) {
+        // the hidden row of a parameter's data stands for what its
+        // argument holds, which may be such storage
+        if allowed.owner || allowed.vars.iter().any(is_hidden_row) {
+            return (Caps::default(), None);
+        }
+        // a capture row of a signature may stand for it too
+        let mut rows = held.vars;
+        rows.retain(|v| matches!(v, Var::Named(_)) && !allowed.vars.contains(v));
+        let owner = held.owner
+            || (h.bare && !rows.is_empty())
+            || (h.held.iter()).any(|t| !self.sends_captured(t, &h.premises));
+        if h.bare {
+            rows.clear();
+        }
+        let held = Caps {
+            owner,
+            vars: rows,
+            ..Caps::default()
+        };
+        if held.is_empty() {
+            return (held, None);
+        }
+        let room = self.capture_room(allowed, &held, h.rule);
+        (held, room)
+    }
+
     fn excess_under(&self, h: &Hold) -> (Caps, Option<u32>) {
         let mut held = Caps::default();
         let mut bounded = Vec::new();
         for t in &h.held {
-            let (c, b) = self.reach_bounded(t);
+            let (c, b) = if h.rule == "Inst" {
+                self.reach_instance(t)
+            } else {
+                self.reach_bounded(t)
+            };
             held = held.union(&c);
             bounded.extend(b);
         }
@@ -204,12 +238,7 @@ impl Checker<'_> {
         }
         // code that captures storage only its owner may use holds it
         if h.rule == CAPTURE_OWNER {
-            let held = self.owner_held(&held, &bounded);
-            if !held.owner || allowed.owner {
-                return (Caps::default(), None);
-            }
-            let room = self.capture_room(&allowed, &held, h.rule);
-            return (held, room);
+            return self.excess_owner(h, held, &allowed);
         }
         // `α^{≤C}` reaches `α`, and is within what allows `C` (§2.1, `docs/formal/regions.md#a-bounded-variable-reaches-what-the-variable-reaches`)
         for (a, c) in bounded {
@@ -296,6 +325,11 @@ impl Checker<'_> {
             if !allowed.vars.contains(v) && matches!(v, Var::Named(_)) {
                 missing.vars.insert(v.clone());
             }
+        }
+        if missing.owner {
+            allowed = (h.within.iter()).fold(self.zonk_caps(&h.allowed), |all, t| {
+                all.union(&self.stored_rows(t))
+            });
         }
         let room = self.capture_room(&allowed, &missing, h.rule);
         (missing, room)

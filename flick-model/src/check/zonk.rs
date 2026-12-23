@@ -149,7 +149,7 @@ impl Checker<'_> {
             ),
             Type::Env(r) => Type::Env(self.zonk_row(&r)),
             Type::Forall(s) => Type::Forall(Rc::new(Scheme {
-                overlays: s.map_overlays(|t| self.zonk(t)),
+                premises: s.map_premises(|t| self.zonk(t)),
                 vars: s.vars.clone(),
                 body: self.zonk(&s.body),
                 outlives: s.outlives.clone(),

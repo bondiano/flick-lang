@@ -57,7 +57,7 @@ fn certificate_core(
     trace: &Trace,
     sig: &Sig,
 ) -> Result<String, Unsupported> {
-    if !p.scheme.overlays.is_empty() {
+    if p.scheme.has_overlay() {
         return Err("a polymorphic record-overlay premise".into());
     }
     if !p.scheme.vars.is_empty() {

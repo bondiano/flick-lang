@@ -130,7 +130,7 @@ impl Elaborator<'_, '_> {
         }
         let node = self.trace.get(&key(value))?;
         let scheme = node.scheme.as_ref()?;
-        if scheme.vars.is_empty() && scheme.overlays.is_empty() {
+        if scheme.vars.is_empty() && scheme.premises.is_empty() {
             return None;
         }
         // Keep the original generalization boundary around the typed operands.

@@ -1,10 +1,9 @@
 //! An `Owned` record holds no state another binding can alias: no field of
 //! its payload reaches a slot of an ordinary record, a `Local` handle or a
-//! `Ref`, and none holds code that may capture such state, as code does
-//! under any qualifier but `^{}`. A nested `Owned` is moved in, never shared.
-//! An opaque type shows its arguments only: flick-core reads the contract its
-//! module publishes, which this model does not have. The rule holds where
-//! a record is allocated as `Owned`, where a written type names one, and
+//! `Ref`, and each is `Send` but for what its type variables stand for: code
+//! under any qualifier but `^{}` is not, nor is a type whose module publishes
+//! no `Send` (`capabilities.rs`). A nested `Owned` is moved in, never shared.
+//! The rule holds where a record is allocated as `Owned`, where a written type names one, and
 //! where instantiating a scheme fixes the payload of one.
 
 use std::collections::HashMap;
@@ -12,10 +11,10 @@ use std::mem;
 
 use super::{Check, Checker, Inst, error, substitute};
 use crate::syntax::{Name, Path};
-use crate::types::{Fields, Scheme, Type, Var};
+use crate::types::{Fields, Scheme, Type};
 use crate::variance::occurs;
 
-fn owned() -> Path {
+pub(super) fn owned() -> Path {
     Path::new("Prelude", "Owned")
 }
 
@@ -49,13 +48,17 @@ fn owned_payloads(t: &Type, out: &mut Vec<Type>) {
     }
 }
 
-/// The value type of a storage slot, which carries its mode.
-fn slot_value(t: &Type) -> Option<&Type> {
+/// A slot of a record: `Mutable` or `Atomic` when it can be written, and its
+/// field type.
+pub(super) fn slot(t: &Type) -> (Option<&str>, &Type) {
     match t {
-        Type::App(head, value) if matches!(&**head, Type::Con(p) if p.module.as_ref() == "$storage") => {
-            Some(value)
+        Type::App(head, value)
+            if let Type::Con(p) = &**head
+                && &*p.module == "$storage" =>
+        {
+            (Some(&*p.name), value)
         }
-        _ => None,
+        _ => (None, t),
     }
 }
 
@@ -66,8 +69,9 @@ impl Checker<'_> {
         let Type::Record(fields) = self.resolve(record) else {
             return Ok(());
         };
-        for (name, slot) in &self.zonk_fields(&fields).fields {
-            if self.reaches_shared(slot_value(slot).unwrap_or(slot), false, &mut Vec::new()) {
+        for (name, value) in &self.zonk_fields(&fields).fields {
+            let field = slot(value).1;
+            if self.reaches_shared(field, &mut Vec::new()) || !self.reach_holds(field, false) {
                 return error(
                     "Owned",
                     format!("field `{name}` reaches mutable storage other bindings can alias"),
@@ -105,26 +109,18 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// Whether a value of `t` reaches state other bindings can alias. `closed`
-    /// when a qualifier around it rules that state out of what its code holds.
-    fn reaches_shared(&self, t: &Type, closed: bool, seen: &mut Vec<Path>) -> bool {
+    /// Whether a value of `t` reaches state other bindings can alias. A
+    /// callable's or a computation's type shows no state it holds, which
+    /// `Send` asks about.
+    fn reaches_shared(&self, t: &Type, seen: &mut Vec<Path>) -> bool {
         match self.follow(t) {
             Type::Ref(_) => true,
-            Type::Fun(..) => !closed,
-            Type::Eff(_, _, result) => !closed || self.reaches_shared(&result, closed, seen),
-            Type::Bounded(t, c) | Type::Captured(t, c) => {
-                let c = self.zonk_caps(&c);
-                let open = |v: &Var| matches!(v, Var::Meta(_));
-                let closed = !c.owner && c.atoms.is_empty() && c.vars.iter().all(open);
-                self.reaches_shared(&t, closed, seen)
-            }
-            Type::Forall(s) => self.reaches_shared(&s.body, closed, seen),
-            Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => {
-                self.reaches_shared(&b, closed, seen)
-            }
-            Type::Tuple(ts) => ts.iter().any(|t| self.reaches_shared(t, closed, seen)),
+            Type::Bounded(t, _) | Type::Captured(t, _) => self.reaches_shared(&t, seen),
+            Type::Forall(s) => self.reaches_shared(&s.body, seen),
+            Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => self.reaches_shared(&b, seen),
+            Type::Tuple(ts) => ts.iter().any(|t| self.reaches_shared(t, seen)),
             Type::Record(f) => (self.zonk_fields(&f).fields.values())
-                .any(|t| slot_value(t).is_some() || self.reaches_shared(t, closed, seen)),
+                .any(|t| slot(t).0.is_some() || self.reaches_shared(t, seen)),
             t @ (Type::Con(_) | Type::App(..)) => {
                 let mut args = Vec::new();
                 let mut head = t;
@@ -140,16 +136,15 @@ impl Checker<'_> {
                 if p == Path::new("Prelude", "Local") || p.module.as_ref() == "$storage" {
                     return true;
                 }
-                if args.iter().any(|t| self.reaches_shared(t, closed, seen)) {
+                if args.iter().any(|t| self.reaches_shared(t, seen)) {
                     return true;
                 }
                 if seen.contains(&p) {
                     return false;
                 }
                 seen.push(p.clone());
-                self.fields_of(&p, &args).is_some_and(|fields| {
-                    fields.iter().any(|t| self.reaches_shared(t, closed, seen))
-                })
+                self.fields_of(&p, &args)
+                    .is_some_and(|fields| fields.iter().any(|t| self.reaches_shared(t, seen)))
             }
             _ => false,
         }

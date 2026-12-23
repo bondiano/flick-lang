@@ -94,7 +94,7 @@ impl Checker<'_> {
         wanted: u32,
         check_mark: usize,
     ) -> Type {
-        self.settle_rows();
+        self.settle_rows(true);
         self.solve_classes(false);
         let overlays = self.generalizable_overlays(ty, wanted);
         // A pending operator keeps its operand monomorphic while settling
