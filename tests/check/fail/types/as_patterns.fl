@@ -48,7 +48,7 @@ let linear_alias_constructor opt =
     | None -> 0
   | None -> 0
 //~ FLICK-T106 @44:15-44:20 cannot bind `t` of type `Ticket` inside an `as` pattern without `Dup`
-
+//~ FLICK-T010 @48:7-48:11 the matched value is known to be `Some _`
 linear_alias_var : Ticket -> Int
 let linear_alias_var tok =
   let t as whole = tok

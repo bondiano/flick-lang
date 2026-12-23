@@ -1,4 +1,5 @@
 import Formal.LocalState
+import Formal.KnownVariant
 import Formal.Soundness
 import Formal.Elab.T6a
 import Formal.Elab.Coherence
@@ -532,3 +533,7 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.returnResult_err' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Flick.returnResult_err
+
+/-- info: 'Flick.ExhVariant.inArm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.ExhVariant.inArm

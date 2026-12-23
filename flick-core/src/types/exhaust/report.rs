@@ -11,7 +11,7 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns::clause_arity;
 
 impl Checker<'_> {
-    pub fn exhaustive(&mut self, node: &Node, arms: &[(Pat, bool, Span)], ty: &Type) {
+    pub fn exhaustive(&mut self, node: &Node, arms: &[(Pat, bool, Span)], ty: &Type, domain: &Pat) {
         let (rows, spans): (Vec<_>, Vec<_>) = arms
             .iter()
             .filter(|(_, guarded, _)| !guarded)
@@ -29,6 +29,7 @@ impl Checker<'_> {
                 variants: variants.as_ref(),
                 types: tys,
                 facts: &facts,
+                domain,
             };
             if let Some(d) = previous.unreachable(self, pat, *span, "arm") {
                 self.diagnostic(d);
@@ -52,7 +53,7 @@ impl Checker<'_> {
         }
         let clause = node.kind == K::ClauseFunExpr;
         let arity = if clause { clause_arity(node) } else { 1 };
-        let Some(witness) = self.useful_at(&rows, &[Pat::Wild], tys, &facts) else {
+        let Some(witness) = self.useful_at(&rows, slice::from_ref(domain), tys, &facts) else {
             return;
         };
         let first = self.show_arm(&witness[0], arity);
@@ -74,7 +75,7 @@ impl Checker<'_> {
                 "`match` does not cover every value",
             )
         };
-        let (missing, complete) = self.arm_patterns(rows, arms, ty, arity);
+        let (missing, complete) = self.arm_patterns(rows, arms, ty, arity, domain);
         let message = missing_message(subject, &first, &missing, complete);
         self.diagnostics
             .push(Diagnostic::error(codes::T009, message, span).with_fix(|| {
@@ -99,9 +100,26 @@ struct Previous<'a> {
     variants: Option<&'a VariantRows<'a>>,
     types: &'a [Type],
     facts: &'a Coverage,
+    domain: &'a Pat,
 }
 
 impl Previous<'_> {
+    /// Intersect a candidate with the known head, leaving every payload
+    /// position to the same usefulness check as an unrestricted match.
+    fn covered(&self, checker: &Checker<'_>, rows: &[Vec<Pat>], pat: &Pat) -> bool {
+        let query = match (self.domain, pat) {
+            (Pat::Ctor(..), Pat::Wild) => self.domain,
+            (Pat::Ctor(known, _), Pat::Ctor(c, _)) if known != c => return true,
+            (Pat::Ctor(..), Pat::Or(parts)) => {
+                return parts.iter().all(|p| self.covered(checker, rows, p));
+            }
+            _ => pat,
+        };
+        checker
+            .useful_at(rows, slice::from_ref(query), self.types, self.facts)
+            .is_none()
+    }
+
     fn unreachable(
         &self,
         checker: &Checker<'_>,
@@ -116,11 +134,7 @@ impl Previous<'_> {
         let filtered: Option<Vec<_>> =
             matching.map(|(index, ctor)| index.matching(self.rows, ctor).cloned().collect());
         let prior = filtered.as_deref().unwrap_or(self.rows);
-        let covered = |rows| {
-            checker
-                .useful_at(rows, slice::from_ref(pat), self.types, self.facts)
-                .is_none()
-        };
+        let covered = |rows| self.covered(checker, rows, pat);
         if !covered(prior) {
             return None;
         }
@@ -133,6 +147,12 @@ impl Previous<'_> {
             .with_span(span)
         };
         if covered(&[]) {
+            if let Pat::Ctor(..) = self.domain {
+                return Some(warning(&format!(
+                    "the matched value is known to be `{}`",
+                    checker.show_pat(self.domain, false)
+                )));
+            }
             return Some(warning("no value of the matched type is built so"));
         }
         let mut diagnostic = warning("the arms above match every value it matches");

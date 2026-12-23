@@ -302,6 +302,8 @@ mod projection_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod record_shape_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
+mod resort_tests;
+#[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod section_generated_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod section_tests;

@@ -85,10 +85,20 @@ impl Checker<'_> {
         let before_ownership = self.ownership_snapshot();
         let mut arm_snapshots = Vec::new();
         let outer = self.error_rows.replace(Vec::new());
+        let subject = (node.kind == K::MatchExpr)
+            .then(|| node.nodes().next())
+            .flatten();
+        let local = subject.and_then(|s| self.variant_local(s));
         for arm in node.nodes().filter(|n| n.kind == K::MatchArm) {
             self.ownership_restore(&before_ownership);
             let since = self.diagnostics.len();
-            let arm_info = self.check_arm(arm, scrutinee, &result, node.kind == K::ClauseFunExpr);
+            let arm_info = self.check_arm(
+                arm,
+                scrutinee,
+                &result,
+                node.kind == K::ClauseFunExpr,
+                local,
+            );
             if !self.typing.dead_arms.contains(&range(self.span(arm))) {
                 arm_snapshots.push(self.ownership_snapshot());
             }
@@ -116,14 +126,20 @@ impl Checker<'_> {
             .iter()
             .any(|d| d.severity == Severity::Error)
         {
-            self.exhaustive(node, &arms, scrutinee);
+            let domain = subject.and_then(|s| self.variant_domain(s, scrutinee));
+            self.exhaustive(
+                node,
+                &arms,
+                scrutinee,
+                domain.as_ref().unwrap_or(&Pat::Wild),
+            );
         }
         result
     }
 
     /// One `| pattern [when guard] -> body`; its pattern and whether it is guarded.
     pub fn arm(&mut self, arm: &Node, scrutinee: &Type, result: &Type) -> (Pat, bool, Span) {
-        self.check_arm(arm, scrutinee, result, false)
+        self.check_arm(arm, scrutinee, result, false, None)
     }
 
     fn check_arm(
@@ -132,6 +148,7 @@ impl Checker<'_> {
         scrutinee: &Type,
         result: &Type,
         pure_guard: bool,
+        subject: Option<u32>,
     ) -> (Pat, bool, Span) {
         let mark = self.cx.locals.len();
         let mut pat = Pat::Wild;
@@ -141,6 +158,7 @@ impl Checker<'_> {
         let frame = self.enter_arm();
         // only the pattern of a `match` arm tells the rows it meets
         let mut rows = self.error_rows.take();
+        let mut saved_variant = None;
         for child in arm.nodes() {
             // an arm that matches nothing is not checked: its patterns contradict
             if self.gadt.dead {
@@ -176,6 +194,7 @@ impl Checker<'_> {
                     self.error_rows = rows.take();
                     let locals_before = self.cx.locals.len();
                     pat = self.bind_arm_pattern(child, scrutinee);
+                    saved_variant = self.enter_variant(child, &pat, subject);
                     if erased_arm {
                         for local in &mut self.cx.locals[locals_before..] {
                             local.binding = Binding::Erased;
@@ -186,6 +205,7 @@ impl Checker<'_> {
                 _ => {}
             }
         }
+        self.leave_variant(saved_variant);
         self.cx.erased.match_arm = erased_arm;
         self.error_rows = rows;
         if self.leave_arm(frame) {

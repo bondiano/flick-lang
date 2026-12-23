@@ -117,7 +117,11 @@ impl Checker<'_> {
                 | Atom::Truth(v)
                 | Atom::Compare { value: v, .. }
                 | Atom::Equals { value: v, .. } => known_in(v, &mut projections, &mut lengths),
-                Atom::Order { left, right, .. } => {
+                Atom::Member {
+                    key: left,
+                    map: right,
+                }
+                | Atom::Order { left, right, .. } => {
                     known_in(left, &mut projections, &mut lengths);
                     known_in(right, &mut projections, &mut lengths);
                 }
@@ -141,7 +145,9 @@ impl Checker<'_> {
             else {
                 return None;
             };
-            if let Some(definition) = emptiness(module, name, argument) {
+            if let Some(definition) =
+                emptiness(module, name, &self.proofs.counted(argument.clone()))
+            {
                 return Some(definition);
             }
             let index = self.proofs.checked_by(module, name)?;

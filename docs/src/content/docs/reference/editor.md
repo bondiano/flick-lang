@@ -54,6 +54,23 @@ gets `B | C -> fallback`. Choose **Split match arm** to edit the two results
 separately. **Merge match arms** joins adjacent unguarded branches that
 have the same body and compatible bindings.
 
+When a branch consists of a `match` on a name bound by its pattern, place
+the cursor on the inner `match` and choose **Collapse nested match**.
+For example, matching `x` against `true` and `false` inside `Some x` gives
+the arms `Some true` and `Some false`. The action keeps inner guards in
+order. It skips a guarded outer arm so the guard runs only once.
+
+If a call expects `Int` and you pass `Option Int` or `Result e Int`,
+**handle with `match`** inserts both arms and leaves a `todo` for the
+failure case. **propagate with `?`** is available when the edited code
+typechecks in the enclosing function or block.
+
+When you define a missing function from its call, the signature includes
+the expected return type if known. On an unbound type parameter,
+**add missing type parameters** lists each missing name once in order of
+first use. For example, `type Pair = Pair a b` becomes `type Pair a b = Pair a b`.
+Review uses in other modules when changing a public type.
+
 The quick fix for an unused `x` in `A x | B x` changes both bindings in
 one edit. A missing-arm fix can add more than eight absent constructors.
 When the search for nested cases stops early, the action title says how

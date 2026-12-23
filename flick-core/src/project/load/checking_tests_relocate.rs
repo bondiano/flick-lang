@@ -66,7 +66,8 @@ let answer () =
     with
     | Child.Ask.ask () -> 1
     | Child.Missing _ -> 0
-  let known = match shape with | Child.Circle _ -> false | Child.Square _ -> true
+  let is_square item = match item with | Child.Circle _ -> false | Child.Square _ -> true
+  let known = is_square shape
   let pair = Child.Pair shape Child.unit
   let Child.Pair first _ = pair
   let second = (fun (Child.Pair _ other) -> other) pair

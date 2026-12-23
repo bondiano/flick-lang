@@ -419,6 +419,10 @@ pub struct Heap {
     active_module: Option<u32>,
     module_names: Vec<String>,
     module_indices: BTreeMap<String, u32>,
+    pending_drops: Vec<PendingDrop>,
+    pending_drop_items: usize,
+    drop_budget: Option<usize>,
+    live_eager_finalizers: usize,
 }
 
 static NEXT_HEAP: AtomicUsize = AtomicUsize::new(0);

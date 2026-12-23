@@ -176,6 +176,9 @@ impl Heap {
     /// `Error::LimitExceeded(LimitKind::HeapMemory)` if so.
     pub fn reserve_growth_bytes(&mut self, extra_bytes: usize) -> Result<(), Error> {
         if self.would_exceed_byte_limit(extra_bytes) {
+            self.drain_drops_until_under_limit(extra_bytes);
+        }
+        if self.would_exceed_byte_limit(extra_bytes) {
             self.byte_limit_exceeded = true;
             return Err(Error::LimitExceeded(LimitKind::HeapMemory));
         }
@@ -204,6 +207,17 @@ impl Heap {
         bytes: usize,
         ascii_state: AsciiState,
     ) -> Value {
+        if matches!(
+            data,
+            Data::Continuation { .. }
+                | Data::ForeignHandle { .. }
+                | Data::ForeignCycle { .. }
+        ) {
+            self.live_eager_finalizers += 1;
+            if self.pending_drop_items > 0 {
+                let _ = self.drain_all_drops();
+            }
+        }
         self.stats.cells_allocated += usize::from(matches!(data, Data::Cell { .. }));
         self.stats.arenas_allocated += usize::from(matches!(data, Data::Arena { .. }));
         let (index, generation) = if let Some(index) = self.free_list.pop() {
@@ -239,12 +253,15 @@ impl Heap {
         self.stats.live_objects += 1;
         self.stats.peak_live_objects = self.stats.peak_live_objects.max(self.stats.live_objects);
         self.live_bytes = self.live_bytes.saturating_add(bytes);
-        self.peak_live_bytes = self.peak_live_bytes.max(self.live_bytes);
         if let Some(cap) = self.byte_limit
             && self.live_bytes > cap
         {
-            self.byte_limit_exceeded = true;
+            self.drain_drops_until_under_limit(0);
+            if self.live_bytes > cap {
+                self.byte_limit_exceeded = true;
+            }
         }
+        self.peak_live_bytes = self.peak_live_bytes.max(self.live_bytes);
         self.enforce_utf16_cache_limit();
         Value::Object(ObjectToken { id })
     }
@@ -262,6 +279,9 @@ impl Heap {
         ascii_state: AsciiState,
     ) -> Result<Value, Error> {
         let bytes = data_byte_size(&data);
+        if self.would_exceed_byte_limit(bytes) {
+            self.drain_drops_until_under_limit(bytes);
+        }
         if self.would_exceed_byte_limit(bytes) {
             self.byte_limit_exceeded = true;
             self.release_unallocated_data(data)?;
@@ -291,12 +311,32 @@ impl Heap {
         id: ObjectId,
         new_data: Data,
     ) -> Result<Data, Error> {
+        let new_eager = matches!(
+            new_data,
+            Data::Continuation { .. }
+                | Data::ForeignHandle { .. }
+                | Data::ForeignCycle { .. }
+        );
         let new_bytes = data_byte_size(&new_data);
         let object = self.object_mut(id)?;
         let old_bytes = object.bytes;
         let old_ascii = mem::replace(&mut object.ascii_state, AsciiState::Unknown);
         object.bytes = new_bytes;
         let old = mem::replace(&mut object.data, new_data);
+        if matches!(
+            old,
+            Data::Continuation { .. }
+                | Data::ForeignHandle { .. }
+                | Data::ForeignCycle { .. }
+        ) {
+            self.live_eager_finalizers = self.live_eager_finalizers.saturating_sub(1);
+        }
+        if new_eager {
+            self.live_eager_finalizers += 1;
+            if self.pending_drop_items > 0 {
+                let _ = self.drain_all_drops();
+            }
+        }
         if old_ascii == AsciiState::NonAscii {
             self.evict_utf16_cache(id.index);
         }
@@ -304,12 +344,15 @@ impl Heap {
             .live_bytes
             .saturating_sub(old_bytes)
             .saturating_add(new_bytes);
-        self.peak_live_bytes = self.peak_live_bytes.max(self.live_bytes);
         if let Some(cap) = self.byte_limit
             && self.live_bytes > cap
         {
-            self.byte_limit_exceeded = true;
+            self.drain_drops_until_under_limit(0);
+            if self.live_bytes > cap {
+                self.byte_limit_exceeded = true;
+            }
         }
+        self.peak_live_bytes = self.peak_live_bytes.max(self.live_bytes);
         self.enforce_utf16_cache_limit();
         Ok(old)
     }
@@ -409,6 +452,17 @@ impl Heap {
     #[cold]
     #[inline(never)]
     fn free_dead_object(&mut self, id: ObjectId) -> Result<(), Error> {
+        if self.should_defer_drops() {
+            self.free_slot_to_pending(id);
+            let remaining = self.drop_budget.unwrap_or(0).saturating_sub(1);
+            if remaining > 0 {
+                self.drain_drops(remaining)?;
+            }
+            return Ok(());
+        }
+        if self.pending_drop_items > 0 {
+            self.drain_all_drops()?;
+        }
         let slot = &mut self.objects[id.index];
         let object = slot.object.take().expect("the released object exists");
         slot.generation = slot.generation.wrapping_add(1);

@@ -193,6 +193,9 @@ flick_status_t flick_vm_shutdown(flick_vm_t *vm);
 void flick_vm_free(flick_vm_t *vm);
 const char *flick_vm_last_error(const flick_vm_t *vm);
 size_t flick_vm_heap_live_bytes(const flick_vm_t *vm);
+flick_status_t flick_vm_set_drop_budget(flick_vm_t *vm, size_t budget);
+size_t flick_vm_pending_drops(const flick_vm_t *vm);
+flick_status_t flick_vm_drain_drops(flick_vm_t *vm, size_t budget, size_t *out_drained);
 
 /* ---- Image loading and export lookup ---- */
 

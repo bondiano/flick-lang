@@ -489,6 +489,7 @@ include!("heap/allocation.rs");
 include!("heap/strings.rs");
 include!("heap/aggregates.rs");
 include!("heap/ownership.rs");
+include!("heap/deferred_drop.rs");
 include!("heap/arena_blocks.rs");
 include!("heap/reuse.rs");
 include!("heap/list_append.rs");

@@ -4,6 +4,7 @@ mod class_rename;
 mod clauses;
 mod cli;
 mod completion;
+mod contextual_fixes;
 mod debug_sites;
 mod e001_mut_fix;
 mod features;

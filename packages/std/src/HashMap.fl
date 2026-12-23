@@ -6,6 +6,7 @@ import HashMap.Trie as Trie
 import Std.Base exposing (Foldable, Monoid, Semigroup, Traversable)
 import Collections
 import List
+import Proven
 import Seq
 
 // It holds what its keys and values hold: Go keeps a persistent trie whose
@@ -62,6 +63,17 @@ let get key m =
       | Some (_, value) -> Some value
       | None -> None
   @native "flick:rt" "hashMapGet" when js || go || vm
+
+@lang hash_map_get_proven
+/// The value of `key`, where the code around the call proves that this map
+/// has it: `if HashMap.has key m then …`. Any other call is `FLICK-T142`, and
+/// so is one on a map whose witness is not `EqHash.Canonical`; `get` answers
+/// for them.
+get_proven : k -> HashMap w k v -> v
+let get_proven key m =
+  match get key m with
+  | Some value -> value
+  | None -> Proven.out_of_reach ()
 
 /// The number of entries.
 size : HashMap w k v -> Int
@@ -154,6 +166,7 @@ let is_empty m =
   | MapTrie _ _ size -> size == 0
   @native "flick:HashMap" "flickIsEmpty" when js || go || vm
 
+@lang hash_map_has
 /// Whether the map has `key`.
 has : k -> HashMap w k v -> Bool
 let has key m =

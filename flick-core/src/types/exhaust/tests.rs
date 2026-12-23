@@ -1,6 +1,103 @@
 use crate::diagnostics::{Code, Diagnostic, codes};
 use crate::source::SourceMap;
 
+const STATE: &str = "module RecordExhaust exposing (..)\n\ntype State = Done Bool | Waiting\n\n";
+
+#[test]
+fn variant_inference_follows_construction_aliases_and_the_current_arm() {
+    for body in [
+        "let state = Done true\n  let alias = state\n  match alias with | Done b -> b",
+        "let state = Done true\n  let Done b = state\n  b",
+        "let Done b = Done true\n  b",
+        "let Done _ as s = Done true\n  match s with | Done b -> b",
+        "let t = Some true\n  let Some b = t\n  b",
+        "match (Done true) with | Done b -> b",
+        "match Waiting with | Waiting -> true",
+    ] {
+        let out = check(&format!("{STATE}f : Bool\nlet f =\n  {body}\n"));
+        assert!(out.is_empty(), "{body}: {out:?}");
+    }
+    for (input, body) in [
+        ("Bool", "let state = if flag then Done true else Done false"),
+        (
+            "State",
+            "let state = match flag with | Waiting -> Done true | Done b -> Done b",
+        ),
+    ] {
+        let out = check(&format!(
+            "{STATE}f : {input} -> Bool\nlet f flag =\n  {body}\n  match state with | Done b -> b\n"
+        ));
+        assert!(out.is_empty(), "{body}: {out:?}");
+    }
+    let out = check(&format!(
+        "{STATE}f : State -> Bool\nlet f s =\n  let Done _ = s else false\n  match s with | Done x -> x\n"
+    ));
+    assert!(out.is_empty(), "{out:?}");
+    let out = check(&format!(
+        "{STATE}f : State -> Bool\nlet f s =\n  match s with\n  | Done _ as alias ->\n    let Done b = alias\n    match s with | Done x -> b && x\n  | Waiting -> false\n"
+    ));
+    assert!(out.is_empty(), "{out:?}");
+}
+
+#[test]
+fn variant_inference_does_not_forget_payloads_guards_or_lexical_scope() {
+    let head = format!("{STATE}f : State -> Bool\nlet f s =\n  ");
+    for body in [
+        "let t = if true then Done true else s\n  match t with | Done b -> b",
+        "let t = Done true\n  let t = s\n  match t with | Done b -> b",
+        "let mut t = Done true\n  t = s\n  match t with | Done b -> b",
+        "let Done _ = s else (match s with | Done x -> x)\n  true",
+        "let Done _ = (identity s) else false\n  match s with | Done x -> x",
+        "match s with\n  | Done _ when false -> true\n  | _ -> match s with | Done b -> b",
+        "match s with\n  | Done _ | Waiting -> match s with | Done b -> b",
+        "match s with\n  | Done _ as x | Waiting as x -> match x with | Done b -> b",
+        "let t = Done true\n  match t with | Done _ when false -> true",
+        "let t = Done true\n  let Done true = t\n  true",
+    ] {
+        let out = check(&format!("{head}{body}\n"));
+        assert!(
+            out.iter().any(|(c, _)| *c == codes::T009),
+            "{body}: {out:?}"
+        );
+    }
+    let out = check(&format!(
+        "{STATE}f : Bool\nlet f =\n  let t = Done true\n  match t with | Done true -> true\n"
+    ));
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0].1.contains("Done false") && !out[0].1.contains("Waiting"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn variant_inference_fixes_add_only_missing_payloads() {
+    for body in [
+        "let Done true = t\n  true",
+        "match t with | Done true -> true",
+    ] {
+        let source = format!("{STATE}f : Bool\nlet f =\n  let t = Done true\n  {body}\n");
+        let d = missing_diagnostic(&source);
+        let fix = &d.fixes[0].edits[0];
+        assert!(fix.replacement.contains("Done false -> todo"), "{fix:?}");
+        assert!(!fix.replacement.contains("Waiting"), "{fix:?}");
+        let mut fixed = source.clone();
+        fixed.replace_range(fix.span.range(), &fix.replacement);
+        assert!(check(&fixed.replace("todo", "false")).is_empty(), "{fixed}");
+    }
+}
+
+#[test]
+fn variant_inference_reports_impossible_arms_without_skipping_typechecking() {
+    let head =
+        format!("{STATE}f : Bool\nlet f =\n  let t = Done true\n  match t with\n  | Waiting -> ");
+    let out = check(&format!("{head}false\n  | Done b -> b\n"));
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, codes::T010);
+    let out = check(&format!("{head}\"wrong\"\n  | Done b -> b\n"));
+    assert!(out.iter().any(|(c, _)| *c == codes::T003), "{out:?}");
+}
+
 fn check(source: &str) -> Vec<(Code, String)> {
     let mut sources = SourceMap::default();
     let file = sources.add("RecordExhaust.fl", source);

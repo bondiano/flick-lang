@@ -177,6 +177,7 @@ impl Checker<'_> {
         expected: Option<&Type>,
     ) -> Check<Type> {
         let saved_locals = self.locals.len();
+        let saved_variants = self.variants.len();
         let mut traced_infer: Vec<&Term> = Vec::new();
         let mut cur_whole = whole;
         let mut cur_x = x;
@@ -223,6 +224,9 @@ impl Checker<'_> {
                 self.lower(&t, self.level);
                 break Ok(t);
             }
+            if let Some(c) = self.known_variant(cur_e1, &s.body) {
+                self.variants.push((self.locals.len(), c));
+            }
             self.locals.push((cur_x.clone(), s));
             if let Term::Let(next_x, next_sig, next_e1, next_e2) = cur_e2 {
                 let can_continue =
@@ -251,6 +255,7 @@ impl Checker<'_> {
         };
 
         self.locals.truncate(saved_locals);
+        self.variants.truncate(saved_variants);
         if let Ok(ref t) = result
             && self.trace.is_some()
         {

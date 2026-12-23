@@ -22,6 +22,7 @@ pub(crate) fn new_flat_heap_like(cold: &Heap) -> FlatHeap {
     flat.set_byte_limit(cold.byte_limit());
     flat.set_reuse_enabled(cold.is_reuse_enabled());
     flat.set_record_shape_config(cold.record_shape_config());
+    flat.set_drop_budget(cold.drop_budget());
     flat
 }
 
@@ -104,6 +105,7 @@ pub(crate) fn export_outcome_with_seen(
         KernelOutcome::Fault(e) => ProgramOutcome::Fault(e),
     };
     let _ = st.drain_owned(cold);
+    let _ = flat.drain_all_drops();
     res
 }
 

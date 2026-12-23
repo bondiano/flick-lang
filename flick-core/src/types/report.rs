@@ -225,7 +225,7 @@ impl Checker<'_> {
                 let incomplete = a.contains(&mut |t| matches!(t, Type::Error))
                     || b.contains(&mut |t| matches!(t, Type::Error));
                 self.error_help(codes::T003, span, &head, incomplete, |this| {
-                    this.missing_arguments(source_types.0, source_types.1)
+                    this.expression_hint(source_types.0, source_types.1)
                         .unwrap_or_else(|| this.mismatch_hint(&a, &b, &actual, &expected))
                 });
                 self.explain_assumed_pure(&a, &b, source_types, span);
