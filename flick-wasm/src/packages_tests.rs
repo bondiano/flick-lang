@@ -4,9 +4,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use flick_core::implicit_packages::{IMPLICIT_PACKAGES, STD};
+use flick_core::implicit_packages::{STD, official_packages};
 use flick_core::syntax::when;
-use flick_core::types::with_uses;
 
 use super::{PLAYGROUND, REPL, names, selection};
 
@@ -113,28 +112,23 @@ fn on_vm(package: &str) -> bool {
 
 #[test]
 fn the_playground_offers_the_packages_that_hold_in_a_browser() {
-    let derived: Vec<&str> = IMPLICIT_PACKAGES
-        .iter()
-        .copied()
-        .filter(|p| in_browser(p))
-        .collect();
-    assert_eq!(derived, PLAYGROUND);
+    let mut derived: Vec<&str> = official_packages().filter(|p| in_browser(p)).collect();
+    derived.sort_unstable();
+    let mut offered = PLAYGROUND.to_vec();
+    offered.sort_unstable();
+    assert_eq!(derived, offered);
 }
 
 #[test]
 fn the_repl_offers_the_browser_packages_that_hold_on_the_vm() {
-    let derived: Vec<&str> = IMPLICIT_PACKAGES
-        .iter()
-        .copied()
-        .filter(|p| on_vm(p))
-        .collect();
+    let derived: Vec<&str> = official_packages().filter(|p| on_vm(p)).collect();
     assert_eq!(derived, REPL);
 }
 
 #[test]
 fn an_offered_package_uses_only_offered_ones() {
     for offered in [PLAYGROUND, REPL] {
-        assert_eq!(with_uses(offered.iter().copied()), offered);
+        assert_eq!(selection(offered, &names(offered)), offered);
     }
 }
 
@@ -142,5 +136,9 @@ fn an_offered_package_uses_only_offered_ones() {
 fn a_selection_keeps_what_is_offered_with_what_it_uses() {
     let asked = names(&["http", "process", "nope"]);
     assert_eq!(selection(PLAYGROUND, &asked), ["std", "stream", "http"]);
+    assert_eq!(
+        selection(PLAYGROUND, &names(&["ui"])),
+        ["std", "stream", "ui"]
+    );
     assert_eq!(selection(REPL, &names(&["ui", "js"])), Vec::<&str>::new());
 }

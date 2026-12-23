@@ -139,7 +139,7 @@ fn on_flick_runtime_a_jump_of_a_generator_is_a_step_of_the_driver() {
 
 #[test]
 fn top_level_atoms_views_and_actions_are_labelled_by_their_names() {
-    let text = "module App.Counter exposing (..)\n\nimport Atom\nimport Action\nimport Ui\n\
+    let text = "module App.Counter exposing (..)\n\nimport Atom\nimport Action\nimport Ui exposing (plugin ui)\n\
          count : Atom.Writable Float\nlet count = Atom.make 0\n\
          reset : Action.Action Ui.ClickSnapshot\n\
          let reset = Action.exhaust (fun _ -> task { Atom.set count 0 })\n\

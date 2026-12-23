@@ -9,7 +9,7 @@ two or more lines are already the children of one `Ui.fragment`. A
 `fragment` of children written one by one around them says the same.
 
 ```flick keep
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 view : Ui
 let view = ui {
   fragment
@@ -21,7 +21,7 @@ let view = ui {
 is
 
 ```flick
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 view : Ui
 let view = ui {
   heading (text "count")

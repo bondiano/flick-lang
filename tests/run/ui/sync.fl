@@ -7,6 +7,7 @@ import Atom
 import Host
 import Platform
 import Ui.Server
+import Ui exposing (plugin ui)
 
 count : Atom.Writable Float
 let count = Atom.make 3

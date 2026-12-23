@@ -277,6 +277,7 @@ fn an_invalid_lock_is_p034() {
 
 #[cfg(feature = "wasm-plugins")]
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn source_plugin_commands_resolve_and_verify_the_installed_component() {
     let fixture = env::var_os("FLICK_PAIRS_COMPONENT").map_or_else(
         || {
@@ -340,6 +341,7 @@ fn source_plugin_commands_resolve_and_verify_the_installed_component() {
 
 #[cfg(feature = "wasm-plugins")]
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn explicit_template_sources_require_their_prebuilt_component_and_verify_its_digest() {
     let manifest = plugin_manifest("pairs").replace(
         "plugin = \"pairs.wasm\"",

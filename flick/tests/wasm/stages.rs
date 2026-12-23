@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::{LIB, MAIN, app, flick, trace};
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_file_a_wasm_plugin_loads_is_a_module_the_project_checks() {
     let main = "module App.Main exposing (main, greeting)\n\nimport App.Words\n\ngreeting : String\nlet greeting = App.Words.hello\n\nmain : Unit ->{; AppError} Unit\nlet main () = ()\n";
     let root = app("plugins-load", main);
@@ -43,6 +44,7 @@ fn a_file_a_wasm_plugin_loads_is_a_module_the_project_checks() {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_wasm_plugin_rewrites_what_flick_build_writes() {
     let root = app("plugins-emit", MAIN);
     let emitting = LIB.replace(
@@ -68,6 +70,7 @@ fn a_wasm_plugin_rewrites_what_flick_build_writes() {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 fn a_wasm_plugin_rewrites_the_ir_a_build_compiles() {
     let main = |text: &str| {
         format!(
@@ -155,6 +158,7 @@ fn a_wasm_plugin_rewrites_the_ir_a_build_compiles() {
 }
 
 #[test]
+#[ignore = "needs prebuilt guest plugin fixtures: run `just wasm-plugins`"]
 #[allow(clippy::too_many_lines)]
 fn a_wasm_ir_plugin_rewrite_reaches_a_fixture_backend_with_valid_types() {
     let source = |greeting: &str| {

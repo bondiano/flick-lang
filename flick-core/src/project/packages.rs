@@ -9,18 +9,21 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use super::config::{self, Dependency, HostConfig, Kind, Source};
-use super::lock::{LOCK_FILE, Lock};
+use super::lock::Lock;
 use super::store;
 use super::{Host, Project};
 use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::implicit_packages::{STD, is_implicit_package};
+use crate::implicit_packages::{STD, is_implicit_package, is_official_package};
 use crate::manifest::compiles_with;
 use crate::source::{SourceMap, Span};
 use crate::types;
+mod fetched;
 mod host;
 mod library;
 mod plugin;
 
+use fetched::Fetched;
+pub use fetched::library_dir;
 pub(crate) use host::host_std;
 pub use library::Library;
 pub use plugin::library_plugin;
@@ -59,6 +62,10 @@ struct Package {
     host: Option<HostConfig>,
     /// Whether its own modules import `Std.Prelude`, as its manifest says.
     std_prelude: bool,
+    /// Whether this source package comes from a trusted official source
+    /// (release, checkout, or `FLICK_STD_PATH` sibling) and may declare
+    /// `flick:` runtime bindings.
+    trusted: bool,
 }
 
 /// The project's own name in its backend's ecosystem, which owns its modules.
@@ -126,6 +133,7 @@ impl Packages {
                 abi: BTreeMap::new(),
                 host: None,
                 std_prelude: false,
+                trusted: false,
             });
         }
         packages.extend(installed);
@@ -259,98 +267,17 @@ impl Packages {
         self.packages.iter().any(|p| p.name == name)
     }
 
+    /// Whether source package `name` comes from a trusted official source.
+    pub fn is_trusted(&self, name: &str) -> bool {
+        self.packages.iter().any(|p| p.name == name && p.trusted)
+    }
+
     /// Each dependency package that declares `[host]`.
     pub fn hosts(&self) -> impl Iterator<Item = (&str, &HostConfig)> {
         self.packages
             .iter()
             .filter_map(|p| Some((p.name.as_str(), p.host.as_ref()?)))
     }
-}
-
-/// What `flick.lock` pins and where the package store keeps it.
-struct Fetched {
-    lock: Lock,
-    store: Option<PathBuf>,
-    /// The directory that stands for a declared `std`, whatever its source.
-    std: Option<PathBuf>,
-}
-
-impl Fetched {
-    /// The lock of the project at `root`, read when a dependency is fetched.
-    fn load(
-        host: &dyn Host,
-        sources: &mut SourceMap,
-        root: &Path,
-        dependencies: &[Dependency],
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> Fetched {
-        let mut lock = Lock::default();
-        let path = root.join(LOCK_FILE);
-        if !dependencies.is_empty()
-            && let Ok(bytes) = host.read(&path)
-        {
-            let (id, utf8) = sources.add_bytes(host.display(&path), bytes);
-            match utf8.map_or_else(|| Lock::parse(&sources.get(id).text, id), Err) {
-                Ok(read) => lock = read,
-                Err(diagnostic) => diagnostics.push(diagnostic),
-            }
-        }
-        Fetched {
-            lock,
-            store: store::store_dir(),
-            std: host.std_override(),
-        }
-    }
-
-    fn dir(&self, dir: &Path, dependency: &Dependency) -> Result<PathBuf, Diagnostic> {
-        // the built-in modules of `std` come from there too, and both halves
-        // of one package must agree
-        if dependency.name == STD
-            && let Some(std) = &self.std
-        {
-            return Ok(super::normalize(std));
-        }
-        library_dir(dir, dependency, &self.lock, self.store.as_deref())
-            .map_err(|diagnostic| diagnostic.with_span(dependency.span))
-    }
-}
-
-/// The directory of the library `dependency` of the manifest in `dir`: a path
-/// relative to it, or the fetched package `lock` pins in `store`. A fetched
-/// source the lock or the store does not hold is `P034` without a place, for
-/// the caller to put at the dependency.
-pub fn library_dir(
-    dir: &Path,
-    dependency: &Dependency,
-    lock: &Lock,
-    store: Option<&Path>,
-) -> Result<PathBuf, Diagnostic> {
-    if let Source::Path(path) = &dependency.source {
-        return Ok(super::normalize(&dir.join(path)));
-    }
-    let missing = |what: &str| {
-        Diagnostic::new(
-            codes::P034,
-            Severity::Error,
-            format!(
-                "dependency `{}` is not {what}: run `flick install`",
-                dependency.name
-            ),
-        )
-    };
-    let locked = (lock)
-        .find(&dependency.name, &dependency.source)
-        .ok_or_else(|| missing("in `flick.lock`"))?;
-    let store = store.ok_or_else(|| missing("fetched"))?;
-    let fetched = locked.dir(store);
-    let at = match dependency.source.subdir() {
-        Some(subdir) => fetched.join(subdir),
-        None => fetched,
-    };
-    if !at.join(super::CONFIG_FILE).is_file() {
-        return Err(missing("fetched"));
-    }
-    Ok(at)
 }
 
 /// The libraries of a project as its manifests name them.
@@ -388,8 +315,8 @@ impl Libraries<'_> {
     ) -> Option<(PathBuf, Vec<Dependency>)> {
         let (host, sources, out) = (self.host, &mut *self.sources, &mut *self.out);
         let diagnostics = &mut *self.diagnostics;
-        let at = match self.fetched.dir(dir, dependency) {
-            Ok(at) => at,
+        let (at, override_trusted) = match self.fetched.dir(host, dir, dependency) {
+            Ok(found) => found,
             Err(diagnostic) => {
                 diagnostics.push(diagnostic);
                 return None;
@@ -459,6 +386,19 @@ impl Libraries<'_> {
             .map(|d| d.name.clone())
             .collect();
         let std_prelude = library.imports_std_prelude();
+        let trusted = if is_implicit_package(&dependency.name) {
+            types::is_built_in_package(&dependency.name)
+        } else {
+            is_official_package(&dependency.name)
+                && (override_trusted
+                    || super::trust::is_trusted(
+                        &dependency.name,
+                        &dependency.source,
+                        &at,
+                        super::trust::is_checkout_package(&dependency.name, &at)
+                            .then_some(at.as_path()),
+                    ))
+        };
         let plugin = self
             .fetched
             .plugin(host, &at, dependency, library.package.as_ref())
@@ -494,6 +434,7 @@ impl Libraries<'_> {
                 .map_or_else(BTreeMap::new, |p| p.abi.clone()),
             host: library.host,
             std_prelude,
+            trusted,
         });
         Some((at, library.dependencies))
     }

@@ -7,7 +7,7 @@ use flick_core::iface::{self, Interface};
 use flick_core::ir::memory::{CodeId, Name};
 
 use super::save::canonical_closed_interface;
-use super::{ImageError, VmImage, compiler_hash, memory_ir_hash};
+use super::{ImageError, VmImage};
 use crate::ffi::LinkedFfi;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::reference::execute_image_main_measured;
@@ -77,7 +77,7 @@ fn load_selected(
     entries: Option<&[Name]>,
 ) -> Result<LoadReport, ImageError> {
     crate::ensure_host_installed();
-    verify_hashes(image)?;
+    image.verify_hashes()?;
     verify_image(image)?;
     let cap_roots = image_capability_roots(image, entries);
     check_program_capabilities(&image.program, cap_roots.as_deref(), session.capabilities())?;
@@ -117,6 +117,9 @@ fn load_selected(
         }
     }
     image.heap.validate_structure(&image.program.functions)?;
+
+    #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+    let loaded_plugins = super::plugins::prepare_session_plugins(image, session.capabilities())?;
 
     // Merge program with monotonic CodeId remapping.
     let code_map = session
@@ -194,6 +197,8 @@ fn load_selected(
     {
         session.root_layer_name = Some(root.clone());
     }
+    #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+    super::plugins::install_session_plugins(session, image, loaded_plugins)?;
 
     Ok(LoadReport {
         loaded_modules: image.manifest.modules.clone(),
@@ -347,7 +352,7 @@ fn execute_image_main_opt_sink_inner(
     measured: bool,
 ) -> Result<(ExecutionReport, GpuStatsSlot), ImageError> {
     crate::ensure_host_installed();
-    verify_hashes(image)?;
+    image.verify_hashes()?;
     verify_image(image)?;
     image.check_compiled_runtime(entry)?;
     #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
@@ -425,7 +430,7 @@ pub fn execute_image_program(
     host_mode: HostMode,
 ) -> Result<ExecutionReport, ImageError> {
     crate::ensure_host_installed();
-    verify_hashes(image)?;
+    image.verify_hashes()?;
     verify_image(image)?;
     image.check_compiled_runtime(entry)?;
     let execution = allocate_execution_id();
@@ -470,6 +475,8 @@ pub(super) fn restore_standalone_persistent(
         cells: restored.cells,
         lazies: restored.lazies,
         native_ffi: LinkedFfi::empty(),
+        #[cfg(feature = "vm-plugins")]
+        plugins: None,
     })
 }
 
@@ -543,24 +550,6 @@ fn image_capability_roots(image: &VmImage, entries: Option<&[Name]>) -> Option<V
         }
     }
     None
-}
-
-pub(super) fn verify_hashes(image: &VmImage) -> Result<(), ImageError> {
-    let expected_compiler = compiler_hash();
-    if image.compiler_hash != expected_compiler {
-        return Err(ImageError::CompilerHashMismatch {
-            expected: expected_compiler,
-            found: image.compiler_hash,
-        });
-    }
-    let expected_ir = memory_ir_hash();
-    if image.memory_ir_hash != expected_ir {
-        return Err(ImageError::MemoryIrHashMismatch {
-            expected: expected_ir,
-            found: image.memory_ir_hash,
-        });
-    }
-    Ok(())
 }
 
 fn check_interfaces_identical(

@@ -5,6 +5,7 @@
 module App.SetupRegion exposing (..)
 
 import Atom
+import Ui exposing (plugin ui, plugin component)
 
 component search () =
   let found = Atom.local 0

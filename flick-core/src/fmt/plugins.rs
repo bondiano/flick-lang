@@ -264,12 +264,26 @@ impl<'a> Printer<'a> {
         let (start, end) = n.range();
         self.comments.skip(end);
         let line = self.text[..start as usize].rfind('\n').map_or(0, |i| i + 1);
-        let base = self.text[line..start as usize].len()
+        let line_indent = self.text[line..start as usize].len()
             - self.text[line..start as usize].trim_start().len();
         let mut lines = self.text[start as usize..end as usize].lines();
-        let first = self.str(lines.next().unwrap_or_default().trim_end());
+        let first_line = lines.next().unwrap_or_default().trim_end();
+        let first = self.str(first_line);
+        let rest: Vec<&str> = lines.collect();
+        let opens_on_first = first_line.bytes().fold(0i32, |depth, byte| match byte {
+            b'{' => depth + 1,
+            b'}' => depth - 1,
+            _ => depth,
+        }) > 0;
+        let base = if opens_on_first {
+            rest.last()
+                .filter(|last| last.trim_start().starts_with('}'))
+                .map_or(line_indent, |last| last.len() - last.trim_start().len())
+        } else {
+            line_indent
+        };
         let mut docs = vec![first];
-        for l in lines {
+        for l in rest {
             let indent = l.len() - l.trim_start().len();
             let cut = indent.min(base);
             docs.push(a.line());

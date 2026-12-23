@@ -153,6 +153,7 @@ fn compare_derives(native: &dyn Expander, guest: &dyn Expander) {
 }
 
 #[test]
+#[ignore = "needs prebuilt Flick CLI plugin component: run `just wasm-plugins`"]
 fn cli_flick_matches_native() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let guest = build_and_load(&root);

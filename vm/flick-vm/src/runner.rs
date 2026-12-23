@@ -17,6 +17,12 @@ use crate::image::{
     execute_sandboxed_image_main_native_with_sink_measured, execute_sandboxed_image_main_with_sink,
     execute_sandboxed_image_main_with_sink_measured,
 };
+#[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+use crate::image::{
+    execute_sandboxed_image_main_engine_with_plugins,
+    execute_sandboxed_image_main_native_with_plugins, execute_sandboxed_image_main_with_plugins,
+    link_image_plugins,
+};
 use crate::quickbin::VmExecTier;
 use crate::reference::{ExecutionReport, Heap, HostMode, ProgramOutcome};
 use crate::sandbox::SandboxConfig;
@@ -86,6 +92,56 @@ pub fn run_standalone_image_with_stats(
 
     let mut heap = Heap::new();
     let mut console_sink = StdioConsoleSink;
+    #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+    if !image.vm_plugins().is_empty() {
+        let linked = match link_image_plugins(image, sandbox.capabilities) {
+            Ok(Some(linked)) => linked,
+            Ok(None) => unreachable!("non-empty vm_plugins always links"),
+            Err(err) => {
+                eprintln!("error: {err}");
+                return ExitCode::from(1);
+            }
+        };
+        let result = match tier {
+            VmExecTier::Reference => execute_sandboxed_image_main_with_plugins(
+                &mut heap,
+                image,
+                &entry,
+                HostMode::LiveOs,
+                program_args,
+                &mut console_sink,
+                sandbox,
+                &linked,
+            ),
+            VmExecTier::Engine => execute_sandboxed_image_main_engine_with_plugins(
+                &mut heap,
+                image,
+                &entry,
+                HostMode::LiveOs,
+                program_args,
+                &mut console_sink,
+                sandbox,
+                &linked,
+            ),
+            VmExecTier::EngineNative => execute_sandboxed_image_main_native_with_plugins(
+                &mut heap,
+                image,
+                &entry,
+                HostMode::LiveOs,
+                program_args,
+                &mut console_sink,
+                sandbox,
+                &linked,
+            ),
+        };
+        return match result {
+            Ok(report) => finish_execution_report(&mut heap, report),
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let run = StandaloneRun {
         image,
         entry: &entry,

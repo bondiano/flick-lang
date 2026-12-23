@@ -46,6 +46,10 @@ pub(crate) fn project_backend_tags(_project: &Project, _allow_load: bool) -> Vec
 }
 
 /// Converts a backend component descriptor into the core environment metadata.
+#[expect(
+    clippy::too_many_lines,
+    reason = "maps all descriptor axes, environments, handled services, adapters, and ABI tables into BackendTags"
+)]
 pub(crate) fn descriptor_tags(descriptor: &Descriptor) -> BackendTags {
     BackendTags {
         id: descriptor.identity.id.clone(),
@@ -65,6 +69,17 @@ pub(crate) fn descriptor_tags(descriptor: &Descriptor) -> BackendTags {
             .environments
             .iter()
             .map(|e| (e.backend.clone(), e.platform.clone()))
+            .collect(),
+        handled_services: descriptor
+            .handled_services
+            .iter()
+            .map(|h| {
+                (
+                    h.environment.backend.clone(),
+                    h.environment.platform.clone(),
+                    h.services.clone(),
+                )
+            })
             .collect(),
         foreign_adapters: descriptor
             .foreign_adapters

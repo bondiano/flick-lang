@@ -37,8 +37,6 @@ pub use lean_rules::{
     ExecutionTrace, LeanRule, TraceEvent, lean_rule_for_exit, lean_rule_for_instruction,
     lean_rule_for_intrinsic, lean_rule_for_operation,
 };
-#[cfg(feature = "vm-plugins")]
-pub use program::execute_main_with_plugins;
 #[cfg(not(target_arch = "wasm32"))]
 pub use program::{
     EmbedCallStep, EmbedHostBridge, EmbedHostResult, abandon_embed_call,
@@ -67,6 +65,10 @@ pub use program::{
     execute_tests_program_with_host, execute_tests_program_with_options,
     release_staged_cells_and_lazies, shutdown_persistent_state, start_reference_step,
     start_session_eval, step_reference_n, step_session_eval,
+};
+#[cfg(feature = "vm-plugins")]
+pub use program::{
+    discover_tests_with_plugins, execute_main_with_plugins, execute_tests_with_plugins,
 };
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub use program::{

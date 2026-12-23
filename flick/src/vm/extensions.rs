@@ -2,7 +2,9 @@
 //! each is checked against its pin and linked to the program before the
 //! program starts, and the run calls one instance of each.
 
+use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -13,6 +15,7 @@ use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compiled, Project};
 use flick_core::source::SourceMap;
 use flick_vm::engine::{self, native};
+use flick_vm::image::{BundledVmPlugin, VmImage, link_image_plugins};
 use flick_vm::plugins::{ComponentPin, Linked, PluginError, Plugins, WasmtimePlugin};
 use flick_vm::reference::{self, Heap, HostMode};
 use flick_vm::sandbox::{CapabilitySet, SandboxConfig};
@@ -31,27 +34,101 @@ use crate::sources::FsHost;
 const PIN: &str = "vm-plugin.json";
 const COMPONENT: &str = "component.wasm";
 
+/// Loaded project VM plugins ready to link against one program or install into
+/// a persistent REPL / `--attach` session.
+pub(crate) struct LoadedProjectPlugins {
+    pub(crate) plugins: Plugins,
+    pub(crate) packages: Vec<(String, String)>,
+    pub(crate) bundled: Vec<BundledVmPlugin>,
+}
+
+/// The capabilities `capabilities`, `allow-capability` and
+/// `deny-capability` grant for `verb`: every one by default.
+pub(super) fn capabilities_for(
+    verb: Verb,
+    backend_options: &BTreeMap<String, Vec<String>>,
+    project: Option<&Project>,
+) -> Result<CapabilitySet, Vec<Diagnostic>> {
+    let resolved = options::resolve(&descriptor(), verb, project, backend_options)?;
+    parse_sandbox_config(&resolved).map(|sandbox| sandbox.capabilities)
+}
+
 /// The capabilities `capabilities`, `allow-capability` and
 /// `deny-capability` grant the run: every one by default.
 pub(super) fn capabilities(
     options: &RunArguments,
     project: Option<&Project>,
 ) -> Result<CapabilitySet, Vec<Diagnostic>> {
-    let resolved = options::resolve(&descriptor(), Verb::Run, project, &options.backend_options)?;
-    parse_sandbox_config(&resolved).map(|sandbox| sandbox.capabilities)
+    capabilities_for(Verb::Run, &options.backend_options, project)
 }
 
-/// Refuses capability options for a `.fvm` image, which runs outside the
-/// sandbox; shortcut: until an image run takes a sandbox and VM plugins.
-pub(super) fn image_capabilities(
-    options: &RunArguments,
-    project: Option<&Project>,
-) -> Result<(), Vec<Diagnostic>> {
-    if capabilities(options, project)? == CapabilitySet::all() {
-        return Ok(());
+/// Reads and verifies every `[package] vm-plugin` of `project` so it can be
+/// embedded into a standalone `.fvm` image or Quickbin executable.
+pub(super) fn bundle(project: Option<&Project>) -> Result<Vec<BundledVmPlugin>, Diagnostic> {
+    let Some(project) = project else {
+        return Ok(Vec::new());
+    };
+    let shipped = project::vm_plugins(&FsHost::new(), &mut SourceMap::default(), project);
+    let mut bundled = Vec::with_capacity(shipped.len());
+    for (package, dir) in shipped {
+        let (pin_json, component_wasm, _) = read_verified_plugin(&package, &dir)?;
+        bundled.push(BundledVmPlugin {
+            package,
+            pin_json,
+            component_wasm,
+        });
     }
-    let message = "capability options of `flick run` do not apply to a `.fvm` image yet";
-    Err(vec![Diagnostic::new(codes::P012, Severity::Error, message)])
+    Ok(bundled)
+}
+
+/// Loads every `[package] vm-plugin` of `project` under `capabilities`,
+/// returning `None` when no package of `project` ships a VM plugin.
+pub(crate) fn load_for_project(
+    project: &Project,
+    capabilities: CapabilitySet,
+) -> Result<Option<LoadedProjectPlugins>, Diagnostic> {
+    let shipped = project::vm_plugins(&FsHost::new(), &mut SourceMap::default(), project);
+    if shipped.is_empty() {
+        return Ok(None);
+    }
+    let mut plugins = Plugins::new();
+    let mut packages = Vec::with_capacity(shipped.len());
+    let mut bundled = Vec::with_capacity(shipped.len());
+    for (package, dir) in shipped {
+        let (pin_json, component_wasm, host) = read_verified_plugin(&package, &dir)?;
+        let descriptor = plugins
+            .load(Arc::new(host), capabilities)
+            .map_err(|e| failed(Some(&package), e.to_string()))?;
+        packages.push((descriptor.id.clone(), package.clone()));
+        bundled.push(BundledVmPlugin {
+            package,
+            pin_json,
+            component_wasm,
+        });
+    }
+    Ok(Some(LoadedProjectPlugins {
+        plugins,
+        packages,
+        bundled,
+    }))
+}
+
+fn read_verified_plugin(
+    package: &str,
+    dir: &Path,
+) -> Result<(String, Vec<u8>, WasmtimePlugin), Diagnostic> {
+    let refuse = |reason: String| failed(Some(package), reason);
+    let read = |file: &str| {
+        let path = dir.join(file);
+        fs::read(&path).map_err(|e| refuse(format!("cannot read `{}`: {e}", path.display())))
+    };
+    let pin_json = String::from_utf8(read(PIN)?)
+        .map_err(|e| refuse(format!("`{PIN}` is no VM plugin pin: {e}")))?;
+    let pin = ComponentPin::from_json(&pin_json)
+        .map_err(|e| refuse(format!("`{PIN}` is no VM plugin pin: {e}")))?;
+    let component_wasm = read(COMPONENT)?;
+    let host = WasmtimePlugin::load(&pin, &component_wasm).map_err(|e| refuse(e.to_string()))?;
+    Ok((pin_json, component_wasm, host))
 }
 
 /// Loads the VM plugin of each package of `project` that ships one under
@@ -64,28 +141,14 @@ pub(super) fn link(
     lowered: &LoweredProgram,
     capabilities: CapabilitySet,
 ) -> Result<Option<Linked>, Diagnostic> {
-    let shipped = project.map_or_else(Vec::new, |project| {
-        project::vm_plugins(&FsHost::new(), &mut SourceMap::default(), project)
-    });
-    let mut plugins = Plugins::new();
-    // the package that ships each plugin, by the plugin's id
-    let mut packages = Vec::new();
-    for (package, dir) in shipped {
-        let refuse = |reason: String| failed(Some(&package), reason);
-        let read = |file: &str| {
-            let path = dir.join(file);
-            fs::read(&path).map_err(|e| refuse(format!("cannot read `{}`: {e}", path.display())))
-        };
-        let pin = String::from_utf8(read(PIN)?)
-            .map_err(|e| e.to_string())
-            .and_then(|text| ComponentPin::from_json(&text))
-            .map_err(|e| refuse(format!("`{PIN}` is no VM plugin pin: {e}")))?;
-        let host =
-            WasmtimePlugin::load(&pin, &read(COMPONENT)?).map_err(|e| refuse(e.to_string()))?;
-        let descriptor =
-            (plugins.load(Arc::new(host), capabilities)).map_err(|e| refuse(e.to_string()))?;
-        packages.push((descriptor.id.clone(), package));
-    }
+    let loaded = match project {
+        Some(project) => load_for_project(project, capabilities)?,
+        None => None,
+    };
+    let (plugins, packages) = match loaded {
+        Some(loaded) => (loaded.plugins, loaded.packages),
+        None => (Plugins::new(), Vec::new()),
+    };
     // with no plugin loaded, a plugin binding fails before any type is read
     let interfaces: Vec<Interface> = if packages.is_empty() {
         Vec::new()
@@ -100,6 +163,16 @@ pub(super) fn link(
         failed(package, e.to_string())
     })?;
     Ok((!packages.is_empty() || capabilities != CapabilitySet::all()).then_some(linked))
+}
+
+/// Verifies and links any `[package] vm-plugin` components bundled in `image`
+/// under `capabilities`.
+pub(super) fn link_image(
+    image: &VmImage,
+    capabilities: CapabilitySet,
+) -> Result<Option<Linked>, Diagnostic> {
+    link_image_plugins(image, capabilities)
+        .map_err(|err| Diagnostic::new(codes::P035, Severity::Error, err.to_string()))
 }
 
 fn plugin_of(error: &PluginError) -> Option<&str> {

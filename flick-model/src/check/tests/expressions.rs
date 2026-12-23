@@ -150,6 +150,109 @@ fn rec_and_field() {
 }
 
 #[test]
+fn variant_inference_covers_only_the_known_constructor() {
+    let quiet = || {
+        Term::app(
+            Term::konst_con(con("Quiet", "Job", 1)),
+            Term::lam("_", Term::string("ok")),
+        )
+    };
+    let branch = |name| arm(Pat::Con(con(name, "Job", 1), Rc::from([Pat::Wild])), int(1));
+    let one = |e| match_(e, vec![branch("Quiet")]);
+    assert!(infer(&one(quiet())).is_ok());
+    assert!(infer(&let_("q", quiet(), let_("x", var("q"), one(var("x"))))).is_ok());
+    let mut outer = branch("Quiet");
+    outer.body = one(var("q"));
+    let nested = Term::lam("q", match_(var("q"), vec![outer, branch("Loud")]));
+    assert!(infer(&nested).is_ok());
+    rejected_by(
+        infer(&let_("q", quiet(), Term::lam("q", one(var("q"))))),
+        "Match",
+    );
+    let mut guarded = branch("Quiet");
+    guarded.guard = Some(Term::bool(false));
+    rejected_by(infer(&match_(quiet(), vec![guarded])), "Match");
+}
+
+#[test]
+fn variant_inference_preserves_payload_and_requires_agreeing_branches() {
+    use crate::syntax::Head;
+
+    let mut d = decls();
+    let state = Type::con(T, "State");
+    d.constructors.insert(
+        Path::new(T, "Done"),
+        mono(Type::fun(ty("Bool"), Stage::Pure, state.clone())),
+    );
+    d.constructors.insert(Path::new(T, "Waiting"), mono(state));
+    d.variants.insert(
+        Path::new(T, "State"),
+        vec![("Done".into(), 1), ("Waiting".into(), 0)],
+    );
+    let infer = |e| Checker::new(&d).infer_top(&e);
+    let done = |b| Term::app(Term::konst_con(con("Done", "State", 1)), Term::bool(b));
+    let waiting = || Term::konst_con(con("Waiting", "State", 0));
+    let pat = |p| Pat::Con(con("Done", "State", 1), Rc::from([p]));
+    let one = |e| match_(e, vec![arm(pat(Pat::Wild), int(1))]);
+    let choose = |other| {
+        match_(
+            Term::bool(true),
+            vec![
+                arm(Pat::Lit(Lit::Bool(true)), done(true)),
+                arm(Pat::Wild, other),
+            ],
+        )
+    };
+    let built = Term::Apply(
+        Head::Con(con("Done", "State", 1)),
+        Rc::from([Term::bool(false)]),
+    );
+    assert!(infer(one(built)).is_ok());
+    let idle = Pat::Con(con("Waiting", "State", 0), Rc::from([]));
+    assert!(infer(match_(waiting(), vec![arm(idle, int(0))])).is_ok());
+    assert!(infer(one(choose(done(false)))).is_ok());
+    let ctor = Term::konst_con(con("Done", "State", 1));
+    let indirect = Term::app(var("f"), Term::bool(true));
+    rejected_by(infer(let_("f", ctor, one(indirect))), "Match");
+    rejected_by(infer(one(choose(waiting()))), "Match");
+    rejected_by(infer(one(waiting())), "Match");
+    rejected_by(
+        infer(match_(
+            done(true),
+            vec![arm(pat(Pat::Lit(Lit::Bool(true))), int(1))],
+        )),
+        "Match",
+    );
+    let shadow = match_(waiting(), vec![arm(Pat::Var("x".into()), var("x"))]);
+    rejected_by(infer(let_("x", done(true), one(shadow))), "Match");
+}
+
+#[test]
+fn variant_inference_scopes_arm_aliases_guards_and_alternatives() {
+    let pat = |name| Pat::Con(con(name, "Job", 1), Rc::from([Pat::Wild]));
+    let one = |x| match_(var(x), vec![arm(pat("Quiet"), Term::bool(true))]);
+    let outer = |arms| Term::lam("q", match_(var("q"), arms));
+    let guarded = Arm {
+        pat: Pat::As(Rc::new(pat("Quiet")), "alias".into()),
+        guard: Some(one("q")),
+        body: one("alias"),
+    };
+    assert!(
+        infer(&outer(vec![
+            guarded.clone(),
+            arm(Pat::Wild, Term::bool(false))
+        ]))
+        .is_ok()
+    );
+    rejected_by(
+        infer(&outer(vec![guarded, arm(Pat::Wild, one("q"))])),
+        "Match",
+    );
+    let either = Pat::Or(Rc::from([pat("Quiet"), pat("Loud")]));
+    rejected_by(infer(&outer(vec![arm(either, one("q"))])), "Match");
+}
+
+#[test]
 fn match_needs_exhaustive_arms() {
     let yes = arm(Pat::Lit(Lit::Bool(true)), int(1));
     let no = arm(Pat::Lit(Lit::Bool(false)), int(0));

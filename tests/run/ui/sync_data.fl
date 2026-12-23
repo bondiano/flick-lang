@@ -6,6 +6,7 @@ import Atom
 import Host
 import Platform
 import Ui.Server
+import Ui exposing (plugin ui)
 
 job : Atom.Writable (Eff {Host.Console} none Float)
 let job =

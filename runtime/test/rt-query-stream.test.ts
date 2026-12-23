@@ -17,9 +17,9 @@ import type { Failure } from "../src/rt/outcome.ts";
 import { tag } from "../src/tags.ts";
 import { streamHooks } from "../src/rt/ui/stream_hook.ts";
 
-const LOADING = tag("Atom.Async.Loading");
-const LOADED = tag("Atom.Async.Loaded");
-const FAILED = tag("Atom.Async.Failed");
+const LOADING = tag("ui/Atom.Async.Loading");
+const LOADED = tag("ui/Atom.Async.Loaded");
+const FAILED = tag("ui/Atom.Async.Failed");
 
 /** A stream here: the task that hands each element to `element`, as the adapter's bridge runs a `Stream`. */
 type Fake = (element: (value: unknown) => void) => unknown;

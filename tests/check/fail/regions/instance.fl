@@ -4,6 +4,7 @@
 module App.Instance exposing (..)
 
 import Atom
+import Ui exposing (plugin ui, plugin component)
 import Ui.Event
 
 type File (s : Region)
@@ -43,6 +44,6 @@ let keep () = scope s {
   Atom.set reader (fun () -> Files.read file)
 }
 
-//~ FLICK-G001 @30:51-30:56 holds `s`
-//~ FLICK-G001 @31:53-31:58 holds `s`
-//~ FLICK-G002 @43:30-43:45 this uses region `s`
+//~ FLICK-G001 @31:51-31:56 holds `s`
+//~ FLICK-G001 @32:53-32:58 holds `s`
+//~ FLICK-G002 @44:30-44:45 this uses region `s`

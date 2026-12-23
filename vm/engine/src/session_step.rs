@@ -121,6 +121,10 @@ impl SuspendedSessionEngine {
             machine.attn.set_external_interrupt(spec.external_interrupt);
             machine.configure_sandbox(spec.sandbox);
             machine.native_ffi = persistent.native_ffi.clone();
+            #[cfg(feature = "vm-plugins")]
+            {
+                machine.plugins = persistent.plugins.clone();
+            }
 
             let setup_res = persist_sync
                 .sync_in_machine(heap, &mut machine, persistent)

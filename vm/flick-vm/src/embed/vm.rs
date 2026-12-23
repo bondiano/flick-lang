@@ -86,6 +86,31 @@ impl EmbeddedVm {
         self.session.heap_live_bytes()
     }
 
+    /// Returns the per-drop work budget configured on this VM (`None` = eager).
+    #[must_use]
+    pub const fn drop_budget(&self) -> Option<usize> {
+        self.session.drop_budget()
+    }
+
+    /// Configures a bounded per-drop work budget so large cascades defer work
+    /// to [`Self::drain_drops`] between frames.
+    pub const fn set_drop_budget(&mut self, budget: Option<usize>) {
+        self.session.set_drop_budget(budget);
+    }
+
+    /// Returns the number of queued deferred drop items waiting to be drained.
+    #[must_use]
+    pub const fn pending_drop_count(&self) -> usize {
+        self.session.pending_drop_count()
+    }
+
+    /// Drains up to `budget` queued deferred drop items (frame-boundary hook).
+    pub fn drain_drops(&mut self, budget: usize) -> Result<usize, EmbedError> {
+        self.session
+            .drain_drops(budget)
+            .map_err(|err| EmbedError::Vm(err.to_string()))
+    }
+
     /// Returns stdout captured during the most recent completed call.
     #[must_use]
     pub fn last_stdout(&self) -> &str {

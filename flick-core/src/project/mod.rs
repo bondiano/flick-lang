@@ -52,13 +52,13 @@ pub use load::{
 };
 pub use load::{
     CachedModule, Compilation, Compiled, FormatPlugins, Fresh, MainKind, ModuleCache, PackageCache,
-    check, check_with, compile, compile_for, compile_with, host_services, main_kind,
+    check, check_for, check_with, compile, compile_for, compile_with, host_services, main_kind,
     stages_by_class,
 };
 #[cfg(feature = "native-project")]
 pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
 #[cfg(feature = "contracts")]
-pub use load::{prove, prove_with};
+pub use load::{prove, prove_for, prove_with};
 #[cfg(feature = "native-project")]
 pub use package_manifests::package_manifests;
 #[cfg(feature = "native-project")]
@@ -161,6 +161,23 @@ pub trait Host {
     fn package_selection(&self) -> Option<PackageSelection> {
         None
     }
+    /// Extra external plugin candidates `(package, component_path)` supplied
+    /// directly by the host (e.g. Wasm plugins loaded in the browser
+    /// playground without an on-disk `flick.toml`).
+    fn plugin_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
+        Vec::new()
+    }
+    /// Virtual source package roots `(package, root_dir)` supplied directly by
+    /// the host without an on-disk `flick.toml`.
+    fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
+        Vec::new()
+    }
+    /// Whether a host-supplied virtual source package may declare `flick:`
+    /// runtime bindings (trusted official packages such as `ui`).
+    fn virtual_package_trusted(&self, package: &str) -> bool {
+        let _ = package;
+        false
+    }
     /// The directory that stands for a declared `std`, so that its modules
     /// built into the run and those loaded as a package come from one
     /// source: `FLICK_STD_PATH`, which a checkout's own builds set.
@@ -169,6 +186,18 @@ pub trait Host {
         env::var_os("FLICK_STD_PATH")
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
+    }
+    /// The trusted directory of an official non-implicit source package (such
+    /// as `ui`), resolved from `FLICK_STD_PATH`, a compiler checkout, or the
+    /// verified seeded official package store without requiring `flick.lock`.
+    #[cfg(feature = "native-project")]
+    fn official_package_override(
+        &self,
+        name: &str,
+        source: &config::Source,
+    ) -> Option<(PathBuf, bool)> {
+        let _ = (name, source);
+        None
     }
     /// What the backend of `project` reports of its ecosystem's packages;
     /// a host without backends reports none.

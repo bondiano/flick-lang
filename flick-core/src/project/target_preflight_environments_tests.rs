@@ -3,6 +3,7 @@
 //! with the environment.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -10,6 +11,7 @@ use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::project::{BackendAxis, BackendTags, Host, Project, check, compile, discover};
 use crate::source::SourceMap;
+use crate::test_ui;
 
 struct MemHost {
     files: BTreeMap<PathBuf, Vec<u8>>,
@@ -34,14 +36,28 @@ impl Host for MemHost {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        self.files
-            .get(path)
-            .cloned()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path.display().to_string()))
+        if let Some(bytes) = self.files.get(path) {
+            return Ok(bytes.clone());
+        }
+        if path.starts_with(test_ui::src_dir()) {
+            return fs::read(path);
+        }
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            path.display().to_string(),
+        ))
     }
 
     fn display(&self, path: &Path) -> String {
         path.display().to_string()
+    }
+
+    fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
+        vec![("ui".to_owned(), test_ui::src_dir())]
+    }
+
+    fn virtual_package_trusted(&self, package: &str) -> bool {
+        package == "ui"
     }
 
     fn backend_tags(&self, _project: &Project) -> Vec<BackendTags> {
@@ -69,6 +85,7 @@ fn lua_backend() -> BackendTags {
             },
         ],
         environments: vec![("lua".into(), "standalone".into())],
+        handled_services: Vec::new(),
         foreign_adapters: Vec::new(),
         type_form_attributes: Vec::new(),
         value_abi: None,
@@ -393,7 +410,7 @@ fn library_export_policy_skips_gated_modules_and_checks_active_exports() {
         "gated JS module skipped and unused import allowed: {diags:?}"
     );
 
-    let shared_bad = "module Lib.Shared exposing (bad)\nimport Lib.JsOnly\nimport Ui.Core exposing (Ui)\nbad : Unit -> Ui\nlet bad () = Lib.JsOnly.view ()\n";
+    let shared_bad = "module Lib.Shared exposing (bad)\nimport Lib.JsOnly\nimport Ui exposing (Ui)\nbad : Unit -> Ui\nlet bad () = Lib.JsOnly.view ()\n";
     let (diags, sources) = check_project(
         &[
             ("/app/flick.toml", toml),
@@ -469,3 +486,6 @@ let main () =
         "{diagnostics:?}"
     );
 }
+
+#[path = "target_preflight_profiles_tests.rs"]
+mod profiles;

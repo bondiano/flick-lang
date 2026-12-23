@@ -40,6 +40,7 @@ mod subtyping;
 pub mod trace;
 mod type_calls;
 mod unify;
+mod variant;
 mod widen;
 mod zonk;
 
@@ -69,7 +70,7 @@ use flick_ir::StorageFieldMode;
 
 use crate::decls::Decls;
 use crate::eval::Program;
-use crate::syntax::{Name, Path, RowPrimitive, Term};
+use crate::syntax::{Con, Name, Path, RowPrimitive, Term};
 use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
 
 pub use compat::{
@@ -136,6 +137,8 @@ pub struct Checker<'d> {
     level: u32,
     /// `Γ`: the locals in scope, innermost last.
     locals: Vec<(Name, Scheme)>,
+    /// Known constructors, keyed by lexical index in Γ, most recent last.
+    variants: Vec<(usize, Rc<Con>)>,
     /// `φ` of the expression being checked so far.
     stage: Stage,
     /// The stage a signed lambda/task permits at this checking position.
@@ -238,6 +241,7 @@ impl<'d> Checker<'d> {
             slots: Vec::new(),
             level: 0,
             locals: Vec::new(),
+            variants: Vec::new(),
             stage: Stage::Pure,
             stage_bound: None,
             pending: Vec::new(),

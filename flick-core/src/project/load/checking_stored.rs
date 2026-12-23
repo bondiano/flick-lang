@@ -156,6 +156,7 @@ impl Checking<'_> {
     /// The key `loaded` is saved under, with the digest of each labeled
     /// part: every input of its checking, each import by the digest of its
     /// interface; `None` for a module whose inputs a key does not cover.
+    #[allow(clippy::too_many_lines)]
     fn stored_key(
         &self,
         loaded: &Loaded,
@@ -245,7 +246,9 @@ impl Checking<'_> {
         // which modules are the project's decides what is local and private
         let mut modules = String::new();
         for (name, &j) in self.by_name {
-            let _ = writeln!(modules, "{name} {:?}", self.modules[j].root);
+            if !matches!(self.modules[j].root, Root::Package(_)) {
+                let _ = writeln!(modules, "{name} {:?}", self.modules[j].root);
+            }
         }
         key.add("modules", modules);
         let names = reads::value_names(loaded, self.text_of(loaded));
@@ -254,28 +257,34 @@ impl Checking<'_> {
             // a test companion or focused REPL phrase reads all its module declares
             let digest = if self.sees_private_of(&loaded.name, import.module.as_str()) {
                 exported_digest(self.privates.get(&import.module)?)?
-            } else if let Some(&j) = self.by_name.get(&import.module)
-                && let Some(view) = interfaces[j].as_ref()
+            } else if let Some(view) = self.raw_interface(interfaces, &import.module)
                 && let Some(narrow) = names.as_ref().and_then(|names| reads::project(view, names))
             {
                 exported_digest(&narrow)?
             } else {
-                self.import_digest(&import.module, digests)?
+                self.import_digest(&import.module, interfaces, digests)?
             };
             key.add(format!("import {n}"), format!("{} {digest}", import.module));
         }
         Some(key.signed())
     }
 
-    /// The digest of the interface an import reads: a module of the run by
-    /// what checking it gave, a saved module of a package by the key of its
-    /// package, a built-in one by the salt.
-    fn import_digest(&self, name: &str, digests: &[Option<String>]) -> Option<String> {
+    /// The digest of the interface an import reads: a module of the run or a
+    /// saved module of a package by the digest of its exported interface, a
+    /// built-in one by the salt.
+    fn import_digest(
+        &self,
+        name: &str,
+        interfaces: &[Option<Interface>],
+        digests: &[Option<String>],
+    ) -> Option<String> {
         if let Some(&j) = self.by_name.get(name) {
             return digests[j].clone();
         }
-        if let Some(package) = self.precompiled.key_of_saved(name) {
-            return Some(format!("package {package}"));
+        if self.precompiled.key_of_saved(name).is_some()
+            && let Some(view) = self.raw_interface(interfaces, name)
+        {
+            return exported_digest(view);
         }
         let builtin = types::builtins_of(self.stages_by_class);
         (builtin.iter().any(|i| i.module == name)

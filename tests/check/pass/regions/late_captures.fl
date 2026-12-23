@@ -25,7 +25,7 @@ let literal _ =
   match
     (
       match (0, 0) with
-      | (_, _) -> None
+      | (_, _) -> identity None
     )
   with
   | Some s ->

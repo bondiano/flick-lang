@@ -98,6 +98,7 @@ fn literal_backend_tags() -> BackendTags {
         tags: vec!["literal".into()],
         axes: Vec::new(),
         environments: vec![("js".into(), "node".into())],
+        handled_services: Vec::new(),
         foreign_adapters: vec![
             AdapterWordSpec {
                 name: "callback".into(),

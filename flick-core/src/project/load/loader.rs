@@ -183,9 +183,13 @@ impl Loader<'_> {
     /// run without a project, or whose host selects `std`, when that `std`
     /// has it.
     fn imports_std_prelude(&self, root: &Root) -> bool {
-        #[cfg(feature = "native-project")]
         if let Root::Package(name) = root {
-            return self.packages.imports_std_prelude(name);
+            #[cfg(feature = "native-project")]
+            if self.packages.has(name) {
+                return self.packages.imports_std_prelude(name);
+            }
+            let _ = name;
+            return self.std_has_prelude();
         }
         // a host with an interactive package picker has no manifest of its
         // own: its selection stands for one, and one without `std` has no
@@ -291,17 +295,22 @@ impl Loader<'_> {
         }
     }
 
-    /// The source directory of each source package the project depends on.
-    #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
+    /// The source directory of each source package the project depends on,
+    /// plus any host-supplied virtual source packages.
     pub(super) fn package_sources(&self) -> Vec<(String, PathBuf)> {
+        let mut out: Vec<(String, PathBuf)> = Vec::new();
         #[cfg(feature = "native-project")]
-        return self
-            .packages
-            .sources()
-            .map(|(name, dir)| (name.to_owned(), dir.to_path_buf()))
-            .collect();
-        #[cfg(not(feature = "native-project"))]
-        Vec::new()
+        out.extend(
+            self.packages
+                .sources()
+                .map(|(name, dir)| (name.to_owned(), dir.to_path_buf())),
+        );
+        for (name, dir) in self.host.virtual_package_sources() {
+            if !out.iter().any(|(existing, _)| existing == &name) {
+                out.push((name, dir));
+            }
+        }
+        out
     }
 
     /// What is wrong with the header of the module at `path` in `root_dir`:

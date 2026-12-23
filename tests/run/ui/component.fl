@@ -8,6 +8,7 @@ import Action
 import Platform
 import Host
 import Ui.Server
+import Ui exposing (plugin ui, plugin component)
 
 greeting : Atom.Writable String
 let greeting = Atom.make "Hello"

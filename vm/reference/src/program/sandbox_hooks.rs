@@ -3,9 +3,9 @@
 
 use std::slice;
 
-use flick_vm_core::sandbox::{LimitKind, SandboxConfig, check_program_capabilities};
+use flick_vm_core::sandbox::{CapabilitySet, LimitKind, SandboxConfig, check_program_capabilities};
 #[cfg(not(target_arch = "wasm32"))]
-use flick_vm_core::sandbox::{CapabilitySet, is_embed_host_module};
+use flick_vm_core::sandbox::is_embed_host_module;
 use flick_vm_kernel::NoopObserver;
 use flick_vm_kernel::sandbox::{
     SandboxAbort, SandboxHost, SandboxRuntime, begin_sandbox_unwind, check_ffi_capability,

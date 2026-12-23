@@ -3,7 +3,7 @@
 
 use flick_core::fmt;
 use flick_core::fmt::canonical;
-use flick_core::project::Host as _;
+use flick_core::project::{FormatPlugins, Host as _};
 use flick_core::source::SourceMap;
 use serde_json::json;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -23,7 +23,22 @@ impl Session {
         })
         // each pass made only verified forms, so the text reached is kept
         .unwrap_or_else(|reached| reached);
-        format(&canonical)
+        let host = Demo::new(&canonical, &self.packages, &self.virtual_pkgs);
+        let mut sources = SourceMap::default();
+        let file = sources.add(host.display(&path()), &canonical);
+        let mut format_plugins = FormatPlugins::new(&host, &mut sources, None);
+        let plugins = format_plugins.of(&canonical, file);
+        match fmt::format_with(&canonical, file, &|head| plugins.get(head).cloned()) {
+            Ok(text) => json!({ "text": text }),
+            Err(diagnostics) => {
+                let mut events =
+                    serde_json::to_value(json_events(&sources, &diagnostics).collect::<Vec<_>>())
+                        .expect("diagnostic events serialize");
+                positions(&canonical, &mut events);
+                json!({ "diagnostics": events })
+            }
+        }
+        .to_string()
     }
 }
 
@@ -32,7 +47,7 @@ impl Session {
 #[wasm_bindgen]
 pub fn format(source: &str) -> String {
     let mut sources = SourceMap::default();
-    let file = sources.add(Demo("", &[]).display(&path()), source);
+    let file = sources.add(Demo::bare("", &[]).display(&path()), source);
     match fmt::format(source, file) {
         Ok(text) => json!({ "text": text }),
         Err(diagnostics) => {

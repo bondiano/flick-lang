@@ -13,6 +13,7 @@ import RawCause
 import Failure
 import Ui.Server
 import Ui.Dom
+import Ui exposing (plugin ui)
 
 serve : String -> String ->{IO} Unit
 foreign serve from "./dom.mjs" "serve"

@@ -22,7 +22,7 @@ use facades::{
     module_facade_uses,
 };
 pub(crate) use gated::needs_adapter;
-use gated::scan_item_gated_services;
+use gated::{GatedTable, scan_item_gated_services};
 pub use gated::{
     gated_service, handled_services, handles, std_root_handlers, std_root_handlers_for,
 };
@@ -34,7 +34,7 @@ use refs::{Reference, collect_item_references, initialization_refs, module_reexp
 pub use builtin::BuiltinPreflight;
 
 use super::builtins::builtin_preflight_of;
-use super::environment::ResolvedEnvironment;
+use super::environment::{BackendTags, ResolvedEnvironment};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::effects::bindings;
 use crate::iface::Interface;
@@ -62,6 +62,7 @@ pub(crate) struct CheckOptions<'a> {
     pub for_tests: bool,
     pub test_paths: &'a [PathBuf],
     pub handles: Option<HandlesService<'a>>,
+    pub backends: &'a [BackendTags],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -91,6 +92,7 @@ struct Preflight<'a> {
     sources: &'a SourceMap,
     env: &'a ResolvedEnvironment,
     handles: Option<HandlesService<'a>>,
+    gated: GatedTable,
     modules: Vec<&'a Module>,
     index: HashMap<reach::Key, (usize, usize)>,
     /// The built-in modules, read apart from their IR.
@@ -105,7 +107,7 @@ struct Preflight<'a> {
     nodes: Vec<PathNode>,
     queue: VecDeque<WorkItem>,
     seen: HashSet<(usize, usize)>,
-    seen_e020: HashSet<((usize, usize), u8)>,
+    seen_e020: HashSet<((usize, usize), u64)>,
     loaded: HashSet<String>,
     reported_p064: HashSet<(Unavailable, Option<Span>)>,
     reported_e020: HashSet<(String, Span)>,
@@ -116,7 +118,7 @@ struct WorkItem {
     key: reach::Key,
     origin: Option<Span>,
     node: usize,
-    covered: u8,
+    covered: u64,
 }
 
 /// Reject reachable uses of modules, packages, foreign bindings (`FLICK-P064`),
@@ -168,6 +170,7 @@ pub(crate) fn check(
         sources,
         env,
         handles: options.handles,
+        gated: GatedTable::from_backends(options.backends),
         modules,
         index,
         builtins: builtin_preflight_of(options.by_class),
@@ -510,6 +513,7 @@ impl Preflight<'_> {
                     item,
                     self.env,
                     self.handles,
+                    &self.gated,
                     work.covered,
                     &mut self.reported_e020,
                     self.diagnostics,
@@ -517,7 +521,14 @@ impl Preflight<'_> {
             }
 
             let mut refs = Vec::new();
-            collect_item_references(item, true, work.origin, work.covered, &mut refs);
+            collect_item_references(
+                item,
+                true,
+                work.origin,
+                work.covered,
+                Some(&self.gated),
+                &mut refs,
+            );
             if first_visit {
                 let item_ref = &self.compilation.modules[at.0].ir.items[at.1];
                 let mod_facades = self.facades_of(at.0);

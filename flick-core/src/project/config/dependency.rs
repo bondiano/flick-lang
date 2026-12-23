@@ -11,7 +11,7 @@ use toml::Spanned;
 
 use super::{Dependency, Source, official_source};
 use crate::diagnostics::{Diagnostic, codes};
-use crate::implicit_packages::{IMPLICIT_PACKAGES, STD, is_implicit_package};
+use crate::implicit_packages::{STD, is_official_package, official_packages};
 use crate::source::Span;
 
 /// The keys of a dependency's table, as written.
@@ -99,8 +99,9 @@ fn dependency(name: &str, mut table: Table) -> Result<(Source, bool), String> {
 
 /// The release `version` of the official package `name`.
 fn official(name: &str, version: &str, rest: &Table) -> Result<Source, String> {
-    if !is_implicit_package(name) {
-        let official = IMPLICIT_PACKAGES.join("`, `");
+    if !is_official_package(name) {
+        let official: Vec<&str> = official_packages().collect();
+        let official = official.join("`, `");
         return Err(format!(
             "a version alone names an official package (`{official}`); give `{name}` one source: \
              `{{ path = \"…\" }}`, `{{ git = \"…\", tag = \"…\" }}` or `{{ url = \"…\", sha256 = \"…\" }}`"

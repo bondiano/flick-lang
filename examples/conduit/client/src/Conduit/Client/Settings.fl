@@ -12,6 +12,7 @@ import Conduit.Client.View as View
 import Atom
 import Action
 import HttpApi
+import Ui exposing (plugin ui, plugin component)
 
 /// The fields of the settings form.
 picture : Atom.Writable String

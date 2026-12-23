@@ -28,7 +28,7 @@ import State exposing (
   has_tests,
   tr,
 )
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 choice : String -> Bool -> Bool -> (Unit ->{IO, Atom.Write} Unit) -> Ui

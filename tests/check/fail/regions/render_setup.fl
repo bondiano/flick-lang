@@ -3,9 +3,10 @@
 module App.RenderSetup exposing (..)
 
 import Atom
+import Ui exposing (plugin ui, plugin component)
 
 component again (n : Float) = ui {
   let made = Atom.local n
   text (show (Atom.value made))
 }
-//~ FLICK-U004 @8:14-8:26 service `Setup _` is not allowed here
+//~ ui/U004 @9:14-9:26 service `Setup _` is not allowed here

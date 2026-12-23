@@ -35,6 +35,8 @@ pub struct BackendTags {
     pub axes: Vec<BackendAxis>,
     /// Built-in `(backend, host)` environment pairs published by the backend.
     pub environments: Vec<(String, String)>,
+    /// Gated services natively handled per `(backend, platform)` environment.
+    pub handled_services: Vec<(String, String, Vec<String>)>,
     /// Backend-declared foreign adapter words.
     pub foreign_adapters: Vec<AdapterWordSpec>,
     /// Backend-declared foreign type-form attributes (such as `@ts`, `@go`).
@@ -94,6 +96,10 @@ impl BackendTags {
 pub struct TargetOverride {
     /// Selected backend short name or id (e.g. `"js"`, `"go"`, `"literal"`).
     pub target: Option<String>,
+    /// Explicit environment override (e.g. `--environment js/browser`), parsed
+    /// from CLI flags without modifying `flick.toml`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub environment: Option<BackendEnvironment>,
     /// True when `--target` selected a different backend than the project default.
     pub target_overridden: bool,
     /// Descriptor tags of the loaded backend component, when already loaded by the host.

@@ -19,7 +19,7 @@ of children written as the block's one line is the warning `FLICK-T086`,
 whose fix writes them as lines. See [ui](../../reference/ui/).
 
 ```flick fail T085
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 view : Ui
 let view = ui {
   text "a"
@@ -31,7 +31,7 @@ let view = ui {
 The redundant wrapper still compiles, but reports `FLICK-T086`:
 
 ```flick fail T086
-# import Ui exposing (Ui)
+# import Ui exposing (Ui, plugin ui)
 view : Ui
 let view = ui {
   fragment

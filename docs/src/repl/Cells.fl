@@ -29,7 +29,7 @@ import Render exposing (render_cell_output, syntax_nodes)
 import SourcePane exposing (save_source_pane, source_pane, source_toggle)
 import State exposing (Backend(..), Cell, Model, running_text, status_text, submission_disabled, tr)
 import Atom
-import Ui exposing (Ui)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 highlighted_phrase : Model -> String -> List Ui

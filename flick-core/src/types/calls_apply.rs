@@ -246,7 +246,14 @@ impl Checker<'_> {
 
     #[cfg_attr(target_arch = "wasm32", inline)]
     #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
-    fn close_apply(&mut self, head: &Node, args: &[&Node], ty: &mut Type, state: &mut ApplyState) {
+    fn close_apply(
+        &mut self,
+        head: &Node,
+        args: &[&Node],
+        hint: &StubHint<'_>,
+        ty: &mut Type,
+        state: &mut ApplyState,
+    ) {
         // a call that gave all but its children has none
         if !self
             .typing
@@ -256,16 +263,11 @@ impl Checker<'_> {
         {
             *ty = gathered;
         }
+        if state.unknown.len() == args.len() && head.kind == K::NameExpr {
+            self.stub_fix(state.since, head, args, &state.unknown, hint);
+        }
         let watched = state.watched.take();
         let given = mem::take(&mut state.given);
-        self.finish_apply(
-            state.since,
-            head,
-            args,
-            &state.unknown,
-            &state.params,
-            watched,
-            given,
-        );
+        self.finish_apply(head, args, &state.params, watched, given);
     }
 }

@@ -57,6 +57,7 @@ vm-plugins = [
     "dep:flick-wasmtime-host",
     "flick-wasmtime-host?/component-model",
     "flick-vm-core/vm-plugins",
+    "flick-vm-stdlib/vm-plugins",
     "flick-vm-reference/vm-plugins",
     "flick-vm-engine/vm-plugins",
 ]

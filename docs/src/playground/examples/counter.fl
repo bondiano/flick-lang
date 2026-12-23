@@ -2,6 +2,7 @@
 module Main exposing (main)
 
 import Atom
+import Ui exposing (plugin ui, plugin component)
 import Ui.Event
 import Host
 import Ui.Dom

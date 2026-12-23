@@ -20,6 +20,8 @@ use crate::iface::Interface;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::iface::Namespace;
 #[cfg(feature = "native-js")]
+use crate::implicit_packages::is_official_package;
+#[cfg(feature = "native-js")]
 use crate::ir;
 #[cfg(feature = "native-js")]
 use crate::project::Compiled;
@@ -84,15 +86,18 @@ pub(super) fn compiled_module(
         rt: ctx.settings.backend == Backend::Rt,
         natives: ctx.natives,
     };
+    let own = !module.package.as_deref().is_some_and(is_official_package);
     let (shared, issues) = shared_files(
         &module.name,
         built,
         &typing,
         ctx.settings.extras.dts,
-        ctx.settings.extras.promise_facade,
+        own && ctx.settings.extras.promise_facade,
     );
     out.extend(shared);
-    diagnostics.extend(issues);
+    if own {
+        diagnostics.extend(issues);
+    }
     #[cfg(feature = "native-project")]
     out.push(Artifact {
         path: format!("{}.iface", module.name.replace('.', "/")),

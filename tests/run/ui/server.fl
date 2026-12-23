@@ -6,6 +6,7 @@ import Atom
 import Ui.Server
 import Host
 import Platform
+import Ui exposing (plugin ui)
 
 settle : Unit ->{Async} Unit
 foreign settle from "./dom.mjs" "settle"

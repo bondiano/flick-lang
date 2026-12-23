@@ -4,7 +4,7 @@ use crate::types::builtin_sources;
 
 const MAIN: &str = "module App.Main exposing (..)
 
-import Ui
+import Ui exposing (plugin ui)
 import Check
 
 /// A person.
@@ -83,18 +83,31 @@ fn a_field_leads_to_its_declaration() {
             "age {nth}"
         );
     }
-    for (label, module) in [("class_name", "Ui"), ("maximum", "Check")] {
-        let [at] = &ide.field_definitions(file, f.at("App.Main", label, 0) + 1)[..] else {
-            panic!("{label}");
-        };
-        assert_eq!(at.target, Target::Builtin(module.into()), "{label}");
-        let text = builtin_sources()
-            .iter()
-            .find(|(n, _)| *n == module)
-            .expect("builtin")
-            .1;
-        assert_eq!(&text[at.start as usize..at.end as usize], label);
-    }
+    let [ui_at] = &ide.field_definitions(file, f.at("App.Main", "class_name", 0) + 1)[..] else {
+        panic!("class_name");
+    };
+    let Target::File(ui_file) = ui_at.target else {
+        panic!(
+            "expected file target for class_name, got {:?}",
+            ui_at.target
+        );
+    };
+    let ui_text = &f.sources.get(ui_file).text;
+    assert_eq!(
+        &ui_text[ui_at.start as usize..ui_at.end as usize],
+        "class_name"
+    );
+
+    let [at] = &ide.field_definitions(file, f.at("App.Main", "maximum", 0) + 1)[..] else {
+        panic!("maximum");
+    };
+    assert_eq!(at.target, Target::Builtin("Check".into()), "maximum");
+    let text = builtin_sources()
+        .iter()
+        .find(|(n, _)| *n == "Check")
+        .expect("builtin")
+        .1;
+    assert_eq!(&text[at.start as usize..at.end as usize], "maximum");
 }
 
 #[test]

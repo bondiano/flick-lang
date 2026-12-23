@@ -308,6 +308,10 @@ impl Machine<'_, '_> {
         self.cells = mem::take(&mut persistent.cells);
         self.lazies = mem::take(&mut persistent.lazies);
         self.native_ffi = persistent.native_ffi.clone();
+        #[cfg(feature = "vm-plugins")]
+        {
+            self.plugins.clone_from(&persistent.plugins);
+        }
     }
 
     fn save_persistent(&mut self, persistent: &mut SessionPersistentState) {

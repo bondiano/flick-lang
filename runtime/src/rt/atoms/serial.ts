@@ -11,8 +11,8 @@ import { type Atom, type Reading, type Registry, type Serial, mapped, patched } 
 import { taskAtom } from "./task.ts";
 import { toAsync } from "./services.ts";
 
-const LOADED = /*#__PURE__*/ tag("Atom.Async.Loaded");
-const FAILED = /*#__PURE__*/ tag("Atom.Async.Failed");
+const LOADED = /*#__PURE__*/ tag("ui/Atom.Async.Loaded");
+const FAILED = /*#__PURE__*/ tag("ui/Atom.Async.Failed");
 
 /** How a hydrated result reaches a task atom: the next run gives it instead of running. */
 const SEED = /*#__PURE__*/ Symbol.for("@flick-lang/runtime/Atom.seed");

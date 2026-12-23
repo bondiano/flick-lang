@@ -305,6 +305,7 @@ impl Checker<'_> {
                 local.binding = super::mutation::Binding::Let;
             }
         }
+        self.remember_let_variant(&parts, at);
         if let (Some(binder), Some(local)) = (binder, self.cx.locals.last()) {
             let ty = local.ty.clone();
             self.note_type(self.span(binder), &ty);
@@ -392,6 +393,7 @@ impl Checker<'_> {
         self.store.lower(&ty);
         if let Some(pattern) = parts.pattern {
             let pat = self.bind_pattern(pattern, &ty);
+            self.remember_pattern_alias(pattern, &pat);
             if parts.assert {
                 self.let_assert((&pat, &ty), pattern, decl, rest);
             } else if !decl.has_token(K::ElseKw) {

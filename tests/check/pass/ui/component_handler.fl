@@ -3,6 +3,7 @@
 module App.ComponentHandler exposing (..)
 
 import Atom
+import Ui exposing (plugin ui, plugin component)
 import Ui.Event
 
 count : Atom.Writable Int

@@ -62,10 +62,22 @@ const APP_TABLE: &str = "[project]\nkind = \"app\"\nentry = \"App.Main\"\n";
 /// The names of the packages `flick.lock` in `dir` pins, sorted.
 fn locked_names(dir: &Path) -> Vec<String> {
     let lock = fs::read_to_string(dir.join("flick.lock")).expect("a lock");
-    let mut names: Vec<String> = (lock.lines())
-        .filter_map(|l| l.strip_prefix("name = \"")?.strip_suffix('"'))
-        .map(str::to_owned)
-        .collect();
+    let mut names = Vec::new();
+    let mut in_package = false;
+    for line in lock.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_package = trimmed == "[[package]]";
+            continue;
+        }
+        if in_package
+            && let Some(name) = trimmed
+                .strip_prefix("name = \"")
+                .and_then(|s| s.strip_suffix('"'))
+        {
+            names.push(name.to_owned());
+        }
+    }
     names.sort();
     names
 }
@@ -206,7 +218,7 @@ fn a_consumer_of_the_release_gets_what_it_declares_with_their_dependencies() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "[2, 3, 5]");
 
     // `ui` holds on `js` only: on `go` its modules are not available
-    let page = "module App.Main exposing (main)\n\nimport Ui exposing (Ui)\n\npage : Ui\nlet page = ui {\n  heading (text \"count\")\n}\n\nmain : Unit -> Unit\nlet main () = ()\n";
+    let page = "module App.Main exposing (main)\n\nimport Ui exposing (Ui, plugin ui)\n\npage : Ui\nlet page = ui {\n  heading (text \"count\")\n}\n\nmain : Unit -> Unit\nlet main () = ()\n";
     let go = "[tools]\n\"flick/go\" = [\"go\"]\n\n[build]\ntarget = \"go\"\n\n";
     let ui = consumer("std-release-ui", &format!("{go}{APP_TABLE}"), &["ui"], page);
     let installed = flick(&ui, &["install"]);
@@ -257,7 +269,7 @@ fn official_release() -> &'static Path {
         let std = copy_packages(&sources);
         let tag = release_tag();
         let version = env!("CARGO_PKG_VERSION");
-        for name in IMPLICIT_PACKAGES {
+        for name in official_packages() {
             let packed = Command::new(env!("CARGO_BIN_EXE_flick"))
                 .args(["pack", "--out-dir", &out.to_string_lossy()])
                 .current_dir(sources.join(name))
@@ -281,7 +293,7 @@ fn official_release() -> &'static Path {
             // this checkout stands for; the copy names its own tag instead
             let manifest = dir.join("flick.toml");
             let mut text = fs::read_to_string(&manifest).expect("the released manifest");
-            for used in IMPLICIT_PACKAGES {
+            for used in official_packages() {
                 let shorthand = format!("\n{used} = \"{version}\"\n");
                 let at_tag = format!("\n{}", released_dependency(used));
                 text = text.replace(&shorthand, &at_tag);

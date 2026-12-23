@@ -1,10 +1,12 @@
 //! Project-level fixture harness for `tests/check/projects/`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::{fs, io};
 
 use flick_core::build::target_preflight;
 use flick_core::diagnostics::Diagnostic;
+use flick_core::plugin::{Expander, Native};
 use flick_core::project::config::BackendEnvironment;
 use flick_core::project::{self, Foreign, ForeignPackage, Host, Project};
 use flick_core::source::SourceMap;
@@ -27,6 +29,22 @@ impl Host for FixtureHost {
             .unwrap_or(path)
             .display()
             .to_string()
+    }
+
+    fn plugin(
+        &self,
+        package: &str,
+        _component: Option<&Path>,
+    ) -> Result<Arc<dyn Expander>, String> {
+        if package == "ui" {
+            Ok(Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin)))
+        } else {
+            Err(format!("no dependency provides plugin \"{package}\""))
+        }
+    }
+
+    fn std_override(&self) -> Option<PathBuf> {
+        Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std"))
     }
 
     /// Simulates the JS backend's package report for `tests/check/projects/`

@@ -26,6 +26,32 @@ pub fn prepare_session(
     engine_session::prepare_session(program, entry, root, extra_codes)
 }
 
+/// Validates `program` and prepares an Engine register bytecode image for a
+/// persistent session that runs plugin preparation passes before bytecode
+/// verification.
+#[cfg(feature = "vm-plugins")]
+pub fn prepare_session_for_plugins(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    extra_codes: &BTreeSet<CodeId>,
+) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    engine_session::prepare_session_for_plugins(program, entry, root, extra_codes)
+}
+
+#[cfg(feature = "vm-plugins")]
+pub fn prepare_session_for_plugins_with_opts(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    extra_codes: &BTreeSet<CodeId>,
+    opts: PrepareOpts,
+) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    engine_session::prepare_session_for_plugins_with_opts(program, entry, root, extra_codes, opts)
+}
+
 /// Validates `program` and prepares a session/warm-image Engine register
 /// bytecode image with explicit preparation optimization options `opts`.
 pub fn prepare_session_with_opts(

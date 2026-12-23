@@ -5,6 +5,7 @@ mod defects;
 pub use batch::inspect_batch;
 mod doc;
 pub use doc::doc;
+mod doc_official;
 mod doc_run;
 
 use std::mem;
@@ -604,10 +605,10 @@ pub fn projection_of(
 ) -> Result<Projected, String> {
     let fingerprint = project::analysis_fingerprint(&analysis.compilation)?;
     let lookup = |m: &str| interface_of(analysis, m);
-    let package = |m: &str| {
-        let own = analysis.module(m).is_some();
-        let name = project.and_then(|p| project::project_name(host, p));
-        own.then_some(name).flatten()
+    let package = |m: &str| match analysis.module(m) {
+        Some(found) if found.package.is_some() => found.package.clone(),
+        Some(_) => project.and_then(|p| project::project_name(host, p)),
+        None => None,
     };
     Ok(projection::project(
         module,
@@ -619,10 +620,11 @@ pub fn projection_of(
     ))
 }
 
-/// The interface of `module`: the analysis's own or a built-in.
+/// The interface of `module`: the analysis's own, a loaded package's, or a built-in.
 pub fn interface_of(analysis: &Analysis, module: &str) -> Option<Interface> {
     analysis
         .module(module)
         .map(|a| a.interface.clone())
+        .or_else(|| analysis.packages.get(module).map(|(i, _)| i.clone()))
         .or_else(|| builtins().iter().find(|i| i.module == module).cloned())
 }

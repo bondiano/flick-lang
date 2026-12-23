@@ -7,6 +7,7 @@ import type { BackendPin, BuildRequest } from "./backend-component.ts";
 import type { BackendWorkerPayload, BackendWorkerReply, BackendWorkerRequest } from "./backend.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
 import { diagnostics, type Diagnostic, type DiagnosticEvent } from "./diagnostics.ts";
+import { PluginComponent } from "./plugin-component.ts";
 
 export type { Diagnostic, Edit, Fix } from "./diagnostics.ts";
 
@@ -101,7 +102,14 @@ export type Operation =
   | { readonly action: "inlay_hints"; readonly source: string }
   | { readonly action: "signature"; readonly source: string; readonly at: number }
   | { readonly action: "actions"; readonly source: string; readonly from: number; readonly to: number }
-  | { readonly action: "format"; readonly source: string };
+  | { readonly action: "format"; readonly source: string }
+  | {
+      readonly action: "register_plugin";
+      readonly package: string;
+      readonly sources?: Readonly<Record<string, string>>;
+      readonly wasm?: Uint8Array;
+      readonly sha256?: string;
+    };
 
 /**
  * Each request names the official packages its module sees, so that a
@@ -240,9 +248,50 @@ const invokeBackend = async (
 // the selection the session has, as the requests name it
 let selected = "std";
 
+interface BundledPluginAssets {
+  readonly sourcesJson: string;
+  readonly plugin: PluginComponent;
+}
+
+const uiSourcesUrl = new URL("./wasm/ui-sources.json", import.meta.url);
+const uiManifestUrl = new URL("./wasm/ui-manifest.json", import.meta.url);
+const uiPluginUrl = new URL("./wasm/ui-plugin.wasm", import.meta.url);
+let uiAssetsPromise: Promise<BundledPluginAssets> | undefined;
+let uiRegisteredOn: Session | undefined;
+
+const loadUiAssets = async (): Promise<BundledPluginAssets> => {
+  const [sourcesRes, manifestRes, wasmRes] = await Promise.all([
+    fetch(uiSourcesUrl),
+    fetch(uiManifestUrl),
+    fetch(uiPluginUrl),
+  ]);
+  if (!sourcesRes.ok) throw new Error(`Failed to fetch ui package sources (HTTP ${sourcesRes.status})`);
+  if (!manifestRes.ok) throw new Error(`Failed to fetch ui plugin manifest (HTTP ${manifestRes.status})`);
+  if (!wasmRes.ok) throw new Error(`Failed to fetch ui plugin component (HTTP ${wasmRes.status})`);
+  const sourcesJson = await sourcesRes.text();
+  const manifest = (await manifestRes.json()) as { readonly package: string; readonly sha256: string };
+  const wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
+  const plugin = await PluginComponent.load(manifest.package || "ui", wasmBytes, manifest.sha256);
+  return { sourcesJson, plugin };
+};
+
+const ensureUiRegistered = async (current: Session): Promise<void> => {
+  if (uiRegisteredOn === current) return;
+  const assets = await (uiAssetsPromise ??= loadUiAssets().catch((error) => {
+    uiAssetsPromise = undefined;
+    throw error;
+  }));
+  current.register_package("ui", assets.sourcesJson);
+  current.register_plugin("ui", assets.plugin);
+  uiRegisteredOn = current;
+};
+
 /** The session, seeing the official packages `packages`: one selection serves its check, queries and emit. */
-const select = (packages: ReadonlyArray<string> = ["std"]): Session => {
+const select = async (packages: ReadonlyArray<string> = ["std"]): Promise<Session> => {
   session ??= new Session();
+  if (packages.includes("ui")) {
+    await ensureUiRegistered(session);
+  }
   const key = packages.join(",");
   if (key !== selected) {
     session.select_packages([...packages]);
@@ -251,11 +300,11 @@ const select = (packages: ReadonlyArray<string> = ["std"]): Session => {
   return session;
 };
 
-const analysed = (source: string, packages?: ReadonlyArray<string>): Array<DiagnosticEvent> =>
-  JSON.parse(select(packages).update(source)) as Array<DiagnosticEvent>;
+const analysed = async (source: string, packages?: ReadonlyArray<string>): Promise<Array<DiagnosticEvent>> =>
+  JSON.parse((await select(packages)).update(source)) as Array<DiagnosticEvent>;
 
 const emitted = async (source: string, packages: ReadonlyArray<string> | undefined, profile: string, declarations = false): Promise<Emitted> => {
-  analysed(source, packages);
+  await analysed(source, packages);
   const current = session as Session;
   const prepared = JSON.parse(current.prepare_emit(profile, declarations)) as PrepareReply;
   if (prepared.status === "done") return prepared.emitted;
@@ -308,7 +357,7 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
         result = offered_packages("js");
         break;
       case "check":
-        result = diagnostics(request.source, analysed(request.source, request.packages));
+        result = diagnostics(request.source, await analysed(request.source, request.packages));
         break;
       case "compile":
         result = await generated(request.source, request.packages, request.profile, request.declarations);
@@ -319,7 +368,7 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
         break;
       }
       case "hover": {
-        analysed(request.source, request.packages);
+        await analysed(request.source, request.packages);
         const current = session as Session;
         const raw =
           request.maxSteps !== undefined
@@ -329,34 +378,47 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
         break;
       }
       case "definition":
-        analysed(request.source, request.packages);
+        await analysed(request.source, request.packages);
         result = JSON.parse((session as Session).definition(request.at)) as DefinitionTarget | null;
         break;
       case "complete":
-        analysed(request.source, request.packages);
+        await analysed(request.source, request.packages);
         result = JSON.parse((session as Session).complete(request.at, request.dotted)) as Array<Completion>;
         break;
       case "tokens":
-        analysed(request.source, request.packages);
+        await analysed(request.source, request.packages);
         result = JSON.parse((session as Session).semantic_tokens()) as Tokens;
         break;
       case "inlay_hints":
-        analysed(request.source, request.packages);
+        await analysed(request.source, request.packages);
         result = JSON.parse((session as Session).inlay_hints()) as Array<InlayHint>;
         break;
       case "signature":
-        analysed(request.source, request.packages);
+        await analysed(request.source, request.packages);
         result = JSON.parse((session as Session).signature_help(request.at)) as Signature | null;
         break;
       case "actions":
-        analysed(request.source, request.packages);
+        await analysed(request.source, request.packages);
         result = JSON.parse((session as Session).code_actions(request.from, request.to)) as ReadonlyArray<Action>;
         break;
-      case "format":
+      case "format": {
         // the canonical function forms the session verifies, then the layout
-        session ??= new Session();
-        result = JSON.parse(session.format(request.source)) as { readonly text?: string };
+        const current = await select(request.packages);
+        result = JSON.parse(current.format(request.source)) as { readonly text?: string };
         break;
+      }
+      case "register_plugin": {
+        session ??= new Session();
+        if (request.sources !== undefined) {
+          session.register_package(request.package, JSON.stringify(request.sources));
+        }
+        if (request.wasm !== undefined) {
+          const plugin = await PluginComponent.load(request.package, request.wasm, request.sha256);
+          session.register_plugin(request.package, plugin);
+        }
+        result = "ok";
+        break;
+      }
     }
     postMessage({ id: request.id, result } satisfies Reply);
   } catch (error) {

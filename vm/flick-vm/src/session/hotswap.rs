@@ -192,6 +192,16 @@ impl VmSession {
             None => None,
         };
         let mut bytecode_verified = false;
+        #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+        if let Some(staged) = &staged_swap {
+            let extra_ifaces = swap
+                .as_ref()
+                .map_or(&[][..], |request| request.updated_interfaces.as_slice());
+            if let Err(message) = self.relink_vm_plugins_with(extra_ifaces) {
+                self.program.rollback_staged_swap(staged);
+                return Err(HotSwapError::Vm(message));
+            }
+        }
         if let Some(staged) = &staged_swap {
             match self.verify_staged_swap_bytecode(
                 staged,

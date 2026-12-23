@@ -1,3 +1,4 @@
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -25,7 +26,7 @@ impl Host for Module<'_> {
         if path == Path::new("/Main.fl") {
             Ok(self.0.as_bytes().to_vec())
         } else {
-            Err(io::ErrorKind::NotFound.into())
+            fs::read(path)
         }
     }
 
@@ -35,6 +36,21 @@ impl Host for Module<'_> {
 
     fn packages(&self) -> Option<&'static [&'static str]> {
         self.1
+    }
+
+    fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
+        if self.1.is_some_and(|pkgs| pkgs.contains(&"ui")) {
+            vec![(
+                "ui".to_owned(),
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src"),
+            )]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn virtual_package_trusted(&self, package: &str) -> bool {
+        package == "ui"
     }
 }
 
@@ -172,8 +188,11 @@ fn shared_browser_and_sql_programs_compile_without_server_modules() {
         let query = sql {\n  from user in Users\n  select { id = user.id }\n}\n";
     for source in [browser, sql] {
         for release in [false, true] {
-            let (artifacts, diagnostics) =
-                emit_with(source, Some(&["std", "ui", "http"]), &settings(release));
+            let (artifacts, diagnostics) = emit_with(
+                source,
+                Some(&["std", "stream", "ui", "http"]),
+                &settings(release),
+            );
             assert_eq!(diagnostics, []);
             assert!(artifacts.iter().any(|artifact| artifact.path == "Main.js"));
         }

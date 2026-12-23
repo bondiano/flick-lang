@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs, io, process};
 
-use flick_core::implicit_packages::is_implicit_package;
+use flick_core::implicit_packages::is_official_package;
 use flick_core::project::CONFIG_FILE;
 use flick_core::project::config::Source;
 use flick_core::project::trust::is_official_release;
@@ -297,7 +297,7 @@ fn find_seed_entry(
             .into_iter()
             .find(|p| p.name == name && p.version == version)
         {
-            if !is_implicit_package(&entry.name) {
+            if !is_official_package(&entry.name) {
                 return Err(format!(
                     "invalid seed manifest `{}`: `{}` is not an official package",
                     manifest_path.display(),

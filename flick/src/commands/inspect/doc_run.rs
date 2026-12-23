@@ -498,7 +498,9 @@ fn undeclared_import(checked: &Checked, text: &str) -> Option<(String, usize, us
                 .unwrap_or("");
             if !root.is_empty()
                 && !known.contains(root)
-                && !libraries.iter().any(|dir| dir.join(root).exists())
+                && !libraries
+                    .iter()
+                    .any(|dir| dir.join(root).exists() || dir.join(format!("{root}.fl")).exists())
             {
                 let leading = line.len() - line.trim_start().len();
                 return Some((root.to_owned(), offset + leading, offset + line.len()));

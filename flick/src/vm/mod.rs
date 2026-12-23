@@ -9,7 +9,7 @@ pub(crate) mod check;
 pub(crate) mod code;
 mod descriptor;
 #[cfg(feature = "vm")]
-mod extensions;
+pub(crate) mod extensions;
 #[cfg(feature = "vm")]
 mod literal;
 #[cfg(feature = "vm")]
@@ -28,6 +28,8 @@ mod run_image;
 mod signals;
 #[cfg(feature = "vm")]
 pub(crate) mod test;
+#[cfg(feature = "vm")]
+mod test_exec;
 #[cfg(feature = "vm")]
 mod test_report;
 
@@ -300,6 +302,7 @@ pub(super) fn target_override(
     TargetOverride {
         target: Some("vm".to_owned()),
         target_overridden,
+        environment: None,
         backend: None,
         options: BTreeMap::new(),
         rt: Some(false),

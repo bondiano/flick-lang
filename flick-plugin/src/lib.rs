@@ -45,8 +45,65 @@ pub use facts::{
     Structure, Tagged,
 };
 /// The records of the commands a plugin adds to `flick`.
-#[cfg(feature = "commands")]
+#[cfg(all(feature = "commands", not(target_arch = "wasm32")))]
 pub use flick_backend::command;
+/// The records of the commands a plugin adds to `flick`, generated directly
+/// from `wit/deps/command` in wasm32 guest builds without linking `flick-backend`.
+#[cfg(all(feature = "guest", target_arch = "wasm32"))]
+pub mod command {
+    pub use crate::guest::bindings::flick::command::types::*;
+
+    impl Plan {
+        /// A plan that does nothing.
+        pub fn empty() -> Self {
+            Self {
+                files: vec![],
+                steps: vec![],
+                diagnostics: vec![],
+                stdout: vec![],
+                resume: None,
+                needs: vec![],
+            }
+        }
+    }
+
+    impl Diagnostic {
+        /// An error of the contributor, `code` without its `FLICK-` prefix.
+        pub fn error(code: &str, message: String) -> Self {
+            Self {
+                code: code.into(),
+                severity: Severity::Error,
+                message,
+                notes: vec![],
+                span: None,
+                help: None,
+            }
+        }
+    }
+
+    /// The answer of a contributor that has no command `name`.
+    pub fn unknown(name: &str) -> Vec<Diagnostic> {
+        vec![Diagnostic::error(
+            "P052",
+            format!("this contributor has no command `{name}`"),
+        )]
+    }
+
+    /// The answer of a contributor that has no template `name`.
+    pub fn unknown_template(name: &str, available: &[TemplateDescriptor]) -> Vec<Diagnostic> {
+        let message = if available.is_empty() {
+            format!("unsupported template `{name}`: this contributor provides no project templates")
+        } else {
+            let list = available
+                .iter()
+                .map(|t| format!("  {} — {}", t.name, t.summary))
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!("unsupported template `{name}`; available templates:\n{list}")
+        };
+        vec![Diagnostic::error("P060", message)]
+    }
+}
 pub use flick_plugin_macros::flick;
 pub use literal::{literal_text, string_value};
 pub use metadata::{

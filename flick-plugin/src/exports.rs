@@ -1,7 +1,10 @@
 //! The trait a plugin implements: the exports of its component.
 
-#[cfg(feature = "commands")]
-use flick_backend::command;
+#[cfg(any(
+    all(feature = "commands", not(target_arch = "wasm32")),
+    all(feature = "guest", target_arch = "wasm32")
+))]
+use crate::command;
 
 use crate::{
     Arena, Artifact, Block, CallSite, Compiler, Completion, DeriveTarget, Diagnostic, Fact,
