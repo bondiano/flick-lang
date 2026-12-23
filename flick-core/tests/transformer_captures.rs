@@ -15,6 +15,8 @@ use flick_core::{resolve, syntax, types};
 mod hkt_computed;
 #[path = "transformer_captures/mtl.rs"]
 mod mtl;
+#[path = "transformer_captures/owner_providers.rs"]
+mod owner_providers;
 
 fn check(text: &str, imported: &[Interface]) -> (Interface, Vec<Diagnostic>) {
     let mut sources = SourceMap::default();
