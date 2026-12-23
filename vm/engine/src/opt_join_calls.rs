@@ -23,7 +23,7 @@ use flick_core::ir::memory::MemorySpan;
 
 use super::opcode::{CompiledFunction, DirectCallOp, Immediate, Instr, Prepared};
 use super::opt_pc::{
-    collect_jump_targets, compute_fallback_pcs, compute_live_ref_counts, compute_reachability,
+    Reachability, collect_jump_targets, compute_fallback_pcs, compute_live_ref_counts,
 };
 use super::opt_slots::instr_writes_slot;
 use super::verify_bytecode_opt::function_return_arity;
@@ -78,7 +78,7 @@ fn is_target_eligible(
     caller_code: usize,
     target_code: usize,
     global_inits: &BTreeSet<usize>,
-    reachable: &[Vec<bool>],
+    reachable: &Reachability,
     live_ref_counts: &[usize],
 ) -> bool {
     if target_code == caller_code
@@ -90,7 +90,7 @@ fn is_target_eligible(
     // Reject recursive/mutually-recursive targets unless `target_code` is a
     // unique single-caller helper arm of a live caller, which collapses the
     // match-arm chain cleanly into the cycle head without duplication.
-    let acyclic = !reachable[target_code][target_code] && !reachable[target_code][caller_code];
+    let acyclic = !reachable.is_recursive(target_code, caller_code);
     let unique_arm = live_ref_counts.get(caller_code).copied().unwrap_or(0) > 0
         && live_ref_counts.get(target_code).copied().unwrap_or(0) == 1;
     if !acyclic && !unique_arm {
@@ -172,7 +172,7 @@ fn plan_function_splices(
     prepared: &Prepared,
     caller_code: usize,
     global_inits: &BTreeSet<usize>,
-    reachable: &[Vec<bool>],
+    reachable: &Reachability,
     live_ref_counts: &[usize],
     session_mode: bool,
 ) -> Option<(Vec<ChunkPlan>, usize)> {
@@ -540,7 +540,7 @@ fn splice_function(
     prepared: &Prepared,
     caller_code: usize,
     global_inits: &BTreeSet<usize>,
-    reachable: &[Vec<bool>],
+    reachable: &Reachability,
     live_ref_counts: &[usize],
     session_mode: bool,
 ) -> Option<CompiledFunction> {
@@ -561,7 +561,7 @@ fn splice_function(
 pub(super) fn optimize_join_calls(prepared: &mut Prepared, session_mode: bool) {
     let global_inits: BTreeSet<usize> = prepared.globals.iter().copied().collect();
     for _ in 0..MAX_ROUNDS {
-        let reachable = compute_reachability(prepared);
+        let reachable = Reachability::new(prepared);
         let live_ref_counts = compute_live_ref_counts(prepared);
         let mut updates: Vec<(usize, CompiledFunction)> = Vec::new();
         for code in 0..prepared.functions.len() {

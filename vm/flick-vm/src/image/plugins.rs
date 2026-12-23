@@ -70,7 +70,8 @@ pub fn load_image_plugins(
         let pin = ComponentPin::from_json(&entry.pin_json)
             .map_err(|e| refuse(format!("`vm-plugin.json` is no VM plugin pin: {e}")))?;
         let host =
-            WasmtimePlugin::load(&pin, &entry.component_wasm).map_err(|e| refuse(e.to_string()))?;
+            WasmtimePlugin::load_with_capabilities(&pin, &entry.component_wasm, capabilities)
+                .map_err(|e| refuse(e.to_string()))?;
         let descriptor = plugins
             .load(Arc::new(host), capabilities)
             .map_err(|e| refuse(e.to_string()))?;

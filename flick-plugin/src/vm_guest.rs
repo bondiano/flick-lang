@@ -1,10 +1,9 @@
 //! The glue of a VM plugin built as a WebAssembly component, over the
-//! bindings of the `vm-plugin` world of `wit/vm/vm-plugin.wit`. A plugin
+//! bindings of `wit/vm/vm-plugin.wit` (`flick:vm-plugin@0.2.0`). A plugin
 //! implements [`Plugin`] and exports it with
-//! [`export_vm_plugin!`](crate::export_vm_plugin). The glue keeps the
-//! plugin's buffers, the `Bytes` the VM holds in the plugin's memory, and
-//! gives each call its bytes in place: lent ones it may read, moved ones it
-//! owns.
+//! [`export_vm_plugin!`](crate::export_vm_plugin) (zero host imports),
+//! [`export_vm_async_plugin!`](crate::export_vm_async_plugin), or
+//! [`export_vm_desktop_plugin!`](crate::export_vm_desktop_plugin).
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -26,8 +25,10 @@ pub mod bindings {
 }
 
 pub use bindings::exports::flick::vm_plugin::runtime::Descriptor;
-use bindings::flick::vm_plugin::types::Value as Wire;
-pub use bindings::flick::vm_plugin::types::{Buffer, Function};
+pub use bindings::flick::vm_plugin::types::{
+    Buffer, CallOutcome as WireCallOutcome, Function, InputEvent, PollOutcome as WirePollOutcome,
+    Value as Wire, WindowSize,
+};
 
 /// A value crossing into a call or out of it. `Bytes` the VM lent stay
 /// where they are and are borrowed; a call that changes them copies them
@@ -51,8 +52,25 @@ pub enum Value<'a> {
     Bytes(Cow<'a, [u8]>),
 }
 
-/// What a VM plugin implements. Each function is the export of the same
-/// name; an `Err` fails the call with its message.
+/// Outcome of a plugin host function: either an immediate value or a
+/// cooperative suspension on a wakeable host task (`task_id`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum CallOutcome<'a> {
+    Ready(Value<'a>),
+    Suspend(u64),
+}
+
+/// Outcome of polling a previously suspended host task after a wake fired.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PollOutcome<'a> {
+    Pending(u64),
+    Ready(Value<'a>),
+}
+
+/// What a VM plugin implements. Synchronous plugins override
+/// [`Self::invoke_host_function`]; async plugins override
+/// [`Self::invoke_host_function_async`], [`Self::poll_task`], and
+/// [`Self::cancel_task`].
 pub trait Plugin {
     fn describe() -> Descriptor;
 
@@ -67,6 +85,29 @@ pub trait Plugin {
         Err(format!("no host function `{name}`"))
     }
 
+    /// Invokes a host function that may either return immediately or suspend
+    /// the calling Flick fiber on a wakeable host task.
+    ///
+    /// # Errors
+    /// When `name` is no host function of these arguments, or it fails.
+    fn invoke_host_function_async(
+        name: &str,
+        args: Vec<Value<'_>>,
+    ) -> Result<CallOutcome<'static>, String> {
+        Self::invoke_host_function(name, args).map(CallOutcome::Ready)
+    }
+
+    /// Polls a previously suspended host task once its wake fired.
+    ///
+    /// # Errors
+    /// When `task_id` is unknown or fails.
+    fn poll_task(task_id: u64) -> Result<PollOutcome<'static>, String> {
+        Err(format!("no pending plugin task `{task_id}`"))
+    }
+
+    /// Cancels a previously suspended host task when its Flick fiber is aborted.
+    fn cancel_task(_task_id: u64) {}
+
     /// # Errors
     /// When `name` is no pass, or it fails.
     fn run_pass(name: &str, bytecode: Vec<u8>) -> Result<Vec<u8>, String> {
@@ -80,8 +121,7 @@ pub trait Plugin {
     }
 }
 
-/// Exports a [`Plugin`] as the component's `runtime`, with the glue that
-/// keeps its buffers.
+/// Exports a [`Plugin`] as the pure `vm-plugin` world (zero host imports).
 #[macro_export]
 macro_rules! export_vm_plugin {
     ($plugin:ty) => {
@@ -96,8 +136,8 @@ macro_rules! export_vm_plugin {
 
             fn invoke_intrinsic(
                 name: String,
-                args: Vec<$crate::vm_guest::bindings::flick::vm_plugin::types::Value>,
-            ) -> Result<$crate::vm_guest::bindings::flick::vm_plugin::types::Value, String> {
+                args: Vec<$crate::vm_guest::Wire>,
+            ) -> Result<$crate::vm_guest::Wire, String> {
                 $crate::vm_guest::invoke(
                     &name,
                     args,
@@ -107,13 +147,24 @@ macro_rules! export_vm_plugin {
 
             fn invoke_host_function(
                 name: String,
-                args: Vec<$crate::vm_guest::bindings::flick::vm_plugin::types::Value>,
-            ) -> Result<$crate::vm_guest::bindings::flick::vm_plugin::types::Value, String> {
-                $crate::vm_guest::invoke(
+                args: Vec<$crate::vm_guest::Wire>,
+            ) -> Result<$crate::vm_guest::WireCallOutcome, String> {
+                $crate::vm_guest::invoke_async(
                     &name,
                     args,
-                    <$plugin as $crate::vm_guest::Plugin>::invoke_host_function,
+                    <$plugin as $crate::vm_guest::Plugin>::invoke_host_function_async,
                 )
+            }
+
+            fn poll_task(task_id: u64) -> Result<$crate::vm_guest::WirePollOutcome, String> {
+                $crate::vm_guest::poll_task(
+                    task_id,
+                    <$plugin as $crate::vm_guest::Plugin>::poll_task,
+                )
+            }
+
+            fn cancel_task(task_id: u64) {
+                <$plugin as $crate::vm_guest::Plugin>::cancel_task(task_id);
             }
 
             fn run_pass(name: String, bytecode: Vec<u8>) -> Result<Vec<u8>, String> {
@@ -209,8 +260,7 @@ pub fn release(handles: &[u32]) {
     });
 }
 
-/// Calls `f` with `args`, their bytes in place, and keeps the bytes of its
-/// result as a buffer moved to the VM.
+/// Calls synchronous `f` with `args`, keeping returned bytes in a buffer.
 ///
 /// # Errors
 /// When an argument names no buffer, or `f` fails.
@@ -221,24 +271,69 @@ pub fn invoke(
     f: impl for<'a> FnOnce(&str, Vec<Value<'a>>) -> Result<Value<'static>, String>,
 ) -> Result<Wire, String> {
     BUFFERS.with(|buffers| {
-        // moved bytes leave the table before the call, lent ones stay in it
-        let mut moved = Vec::new();
-        for arg in &args {
-            if let Wire::OwnedBytes(buffer) = arg {
-                moved.push(buffers.borrow_mut().take(buffer.handle)?);
-            }
-        }
-        let result = {
-            let table = buffers.borrow();
-            let mut moved = moved.into_iter();
-            let values = args
-                .into_iter()
-                .map(|arg| from_wire(arg, &table, &mut moved))
-                .collect::<Result<Vec<_>, _>>()?;
-            f(name, values)?
-        };
+        let result = call_with_args(buffers, name, args, f)?;
         Ok(to_wire(result, &mut buffers.borrow_mut()))
     })
+}
+
+/// Calls async-capable host function `f` with `args`.
+///
+/// # Errors
+/// When an argument names no buffer, or `f` fails.
+#[doc(hidden)]
+pub fn invoke_async(
+    name: &str,
+    args: Vec<Wire>,
+    f: impl for<'a> FnOnce(&str, Vec<Value<'a>>) -> Result<CallOutcome<'static>, String>,
+) -> Result<WireCallOutcome, String> {
+    BUFFERS.with(|buffers| match call_with_args(buffers, name, args, f)? {
+        CallOutcome::Ready(val) => Ok(WireCallOutcome::Ready(to_wire(
+            val,
+            &mut buffers.borrow_mut(),
+        ))),
+        CallOutcome::Suspend(task_id) => Ok(WireCallOutcome::Suspend(task_id)),
+    })
+}
+
+/// Polls a previously suspended task `task_id`.
+///
+/// # Errors
+/// When `f` fails.
+#[doc(hidden)]
+pub fn poll_task(
+    task_id: u64,
+    f: impl FnOnce(u64) -> Result<PollOutcome<'static>, String>,
+) -> Result<WirePollOutcome, String> {
+    match f(task_id)? {
+        PollOutcome::Pending(next_id) => Ok(WirePollOutcome::Pending(next_id)),
+        PollOutcome::Ready(val) => BUFFERS.with(|buffers| {
+            Ok(WirePollOutcome::Ready(to_wire(
+                val,
+                &mut buffers.borrow_mut(),
+            )))
+        }),
+    }
+}
+
+fn call_with_args<R>(
+    buffers: &RefCell<Buffers>,
+    name: &str,
+    args: Vec<Wire>,
+    f: impl for<'a> FnOnce(&str, Vec<Value<'a>>) -> Result<R, String>,
+) -> Result<R, String> {
+    let mut moved = Vec::new();
+    for arg in &args {
+        if let Wire::OwnedBytes(buffer) = arg {
+            moved.push(buffers.borrow_mut().take(buffer.handle)?);
+        }
+    }
+    let table = buffers.borrow();
+    let mut moved = moved.into_iter();
+    let values = args
+        .into_iter()
+        .map(|arg| from_wire(arg, &table, &mut moved))
+        .collect::<Result<Vec<_>, _>>()?;
+    f(name, values)
 }
 
 fn from_wire<'a>(

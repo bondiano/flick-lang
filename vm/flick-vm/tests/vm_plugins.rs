@@ -321,8 +321,8 @@ fn a_component_that_differs_from_its_pin_is_refused() {
     );
 
     let mut newer = pin.clone();
-    newer.vm_plugin_api.minimum = "0.2.0".to_owned();
-    newer.vm_plugin_api.maximum_exclusive = "0.3.0".to_owned();
+    newer.vm_plugin_api.minimum = "0.3.0".to_owned();
+    newer.vm_plugin_api.maximum_exclusive = "0.4.0".to_owned();
     assert!(
         WasmtimePlugin::load(&newer, &bytes).is_err(),
         "another interface"

@@ -442,6 +442,7 @@ impl Machine<'_, '_> {
                         fiber: self.active_fiber,
                         binding,
                         catch_fn,
+                        plugin_wait: None,
                     },
                 );
                 self.park_current(ParkReason::HostTask { id: task_id })

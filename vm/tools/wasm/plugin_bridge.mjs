@@ -32,6 +32,8 @@ export function vmPlugin(runtime) {
       const call = intrinsic ? runtime.invokeIntrinsic : runtime.invokeHostFunction;
       return toJson(call(name, fromJson(args)));
     },
+    pollTask: (taskId) => toJson(runtime.pollTask(BigInt(taskId))),
+    cancelTask: (taskId) => runtime.cancelTask(BigInt(taskId)),
     runPass: (name, bytecode) => runtime.runPass(name, bytecode),
     adopt: (bytes) => JSON.stringify(runtime.adopt(bytes)),
     take: (handle) => runtime.take(handle),

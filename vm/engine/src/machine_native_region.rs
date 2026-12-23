@@ -160,6 +160,7 @@ impl Machine<'_, '_> {
             return false;
         };
         t2.regions.has_entry(code)
+            && !t2.regions.is_compiling()
             && (t2.hook == BailoutHook::None || t2.region_hook != RegionBailoutHook::None)
             && !t2.region_backoff.is_disabled(code, t2.region_hook)
     }

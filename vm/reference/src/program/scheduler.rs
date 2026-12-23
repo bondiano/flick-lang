@@ -279,10 +279,12 @@ impl Machine<'_, '_> {
 
     fn cancel_pending_host_task(&mut self, task_id: u64) -> Result<(), Error> {
         self.host_services.wake_hub().cancel(task_id);
-        if let Some(pending) = self.pending_host_tasks.remove(&task_id)
-            && let Some(cf) = pending.catch_fn
-        {
-            self.heap.drop_value(cf)?;
+        if let Some(pending) = self.pending_host_tasks.remove(&task_id) {
+            #[cfg(feature = "vm-plugins")]
+            self.cancel_plugin_wait(task_id, pending.plugin_wait.as_ref());
+            if let Some(cf) = pending.catch_fn {
+                self.heap.drop_value(cf)?;
+            }
         }
         Ok(())
     }
@@ -306,6 +308,7 @@ impl Machine<'_, '_> {
                         fiber: self.active_fiber,
                         binding,
                         catch_fn: None,
+                        plugin_wait: None,
                     },
                 );
                 self.park_current(ParkReason::HostTask { id: task_id })
@@ -321,15 +324,26 @@ impl Machine<'_, '_> {
         let ready = self.host_services.wake_hub().drain_ready(now_ns);
         let mut woke = false;
         for task_id in ready {
-            let Some(pending) = self.pending_host_tasks.remove(&task_id) else {
+            #[cfg_attr(not(feature = "vm-plugins"), allow(unused_mut))]
+            let Some(mut pending) = self.pending_host_tasks.remove(&task_id) else {
                 continue;
             };
-            if let Some(cf) = pending.catch_fn {
-                self.heap.drop_value(cf)?;
-            }
             let still_parked = self.fiber_table.get(&pending.fiber).is_some_and(|rec| {
                 matches!(rec.parked, Some(ParkReason::HostTask { id }) if id == task_id)
             });
+            #[cfg(feature = "vm-plugins")]
+            if let Some(pw) = pending.plugin_wait.take() {
+                if let Some(cf) = pending.catch_fn.take() {
+                    self.heap.drop_value(cf)?;
+                }
+                if self.poll_pending_plugin_task(task_id, pending, pw, still_parked)? {
+                    woke = true;
+                }
+                continue;
+            }
+            if let Some(cf) = pending.catch_fn {
+                self.heap.drop_value(cf)?;
+            }
             if still_parked {
                 self.wake_fiber_with_value(pending.fiber, pending.binding, Value::Unit)?;
                 woke = true;
@@ -390,6 +404,18 @@ impl Machine<'_, '_> {
                     .wake_hub()
                     .wait_timeout(Duration::from_nanos(wait_ns.max(100_000)));
             }
+        }
+        let next_timer_dl = self.timers.first_key_value().map(|(&(dl, _), _)| dl);
+        let next_hub_dl = self.host_services.wake_hub().earliest_deadline_ns();
+        if let Some(hub_dl) = next_hub_dl
+            && next_timer_dl.is_none_or(|timer_dl| hub_dl <= timer_dl)
+        {
+            if hub_dl > self.virtual_now_ns {
+                self.virtual_now_ns = hub_dl;
+            }
+            let woke_host = self.poll_host_tasks_nonblocking()?;
+            let woke_timers = kernel_scheduler::fire_due_timers(self)?;
+            return Ok(woke_host || woke_timers);
         }
         if let Some((_, entry)) = self.timers.pop_first() {
             if entry.deadline_ns > self.virtual_now_ns {

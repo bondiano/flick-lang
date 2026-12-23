@@ -71,12 +71,21 @@ pub enum LayerBuildTarget<B> {
     Provide(usize),
 }
 
-/// Parked fiber state waiting on an external or native host async task
+/// Identifies a suspended VM plugin host call waiting on a `HostWakeHub`
+/// registration so the scheduler can poll or cancel it cleanly.
+#[derive(Clone, Debug)]
+pub struct PendingPluginWait {
+    pub plugin: String,
+    pub name: String,
+}
+
+/// Parked fiber state waiting on an external, native, or plugin host async task
 /// (`ParkReason::HostTask { id }`). Shared between Reference and Engine.
 pub struct PendingHostTask<B, V = Value> {
     pub fiber: usize,
     pub binding: B,
     pub catch_fn: Option<V>,
+    pub plugin_wait: Option<PendingPluginWait>,
 }
 
 /// Reason a non-active fiber is parked out of `run_queue`.

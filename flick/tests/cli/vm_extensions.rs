@@ -129,12 +129,12 @@ fn a_component_for_another_interface_version_is_refused() {
     let app = fixture("vm-extensions-version");
     let bytes = fs::read(app.join("plugin/package/component.wasm")).expect("component");
     ship(&app, &bytes, |pin| {
-        pin["vm_plugin_api"]["minimum"] = "0.2.0".into();
-        pin["vm_plugin_api"]["maximum_exclusive"] = "0.3.0".into();
+        pin["vm_plugin_api"]["minimum"] = "0.3.0".into();
+        pin["vm_plugin_api"]["maximum_exclusive"] = "0.4.0".into();
     });
     refused(
         &run(&app, VM_TIERS[0], &[]),
-        "it speaks flick:vm-plugin [0.2.0, 0.3.0), this VM 0.1.0",
+        "it speaks flick:vm-plugin [0.3.0, 0.4.0), this VM 0.2.0",
     );
 }
 
@@ -145,7 +145,7 @@ fn a_component_of_another_world_is_refused() {
     refused(
         &run(&app, VM_TIERS[0], &[]),
         "package `vm-fixture`: VM plugin `vm_fixture` is not a `flick:vm-plugin` component: \
-         it exports no `flick:vm-plugin/runtime@0.1.0`",
+         it exports no `flick:vm-plugin/runtime@0.2.0`",
     );
 }
 
@@ -155,12 +155,27 @@ fn a_component_that_imports_anything_is_refused() {
     let wat = r#"(component
       (import "wasi:cli/environment@0.2.0" (instance))
       (instance $runtime)
-      (export "flick:vm-plugin/runtime@0.1.0" (instance $runtime)))"#;
+      (export "flick:vm-plugin/runtime@0.2.0" (instance $runtime)))"#;
     ship(&app, &wat::parse_str(wat).expect("WAT"), |_| {});
     refused(
         &run(&app, VM_TIERS[0], &[]),
         "package `vm-fixture`: VM plugin `vm_fixture` imports `wasi:cli/environment@0.2.0`, \
          which the VM does not grant",
+    );
+}
+
+#[test]
+fn a_component_importing_a_denied_host_interface_is_refused() {
+    let app = fixture("vm-extensions-denied-host-import");
+    let wat = r#"(component
+      (import "flick:vm-plugin/host-window@0.2.0" (instance))
+      (instance $runtime)
+      (export "flick:vm-plugin/runtime@0.2.0" (instance $runtime)))"#;
+    ship(&app, &wat::parse_str(wat).expect("WAT"), |_| {});
+    refused(
+        &run(&app, VM_TIERS[0], &["--deny-capability", "window"]),
+        "package `vm-fixture`: VM plugin `vm_fixture` imports `flick:vm-plugin/host-window@0.2.0`, \
+         which requires denied capability `window`",
     );
 }
 

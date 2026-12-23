@@ -16,6 +16,10 @@ workspace = true
 guest = ["dep:wit-bindgen", "commands"]
 # the glue of a VM plugin (`wit/vm`), a component that imports nothing
 vm-guest = ["dep:wit-bindgen"]
+# optional VM plugin world importing `host-clock` and `host-tasks`
+vm-guest-async = ["vm-guest"]
+# optional VM plugin world importing clock, tasks, window, input, and graphics
+vm-guest-desktop = ["vm-guest-async"]
 # the commands a plugin adds to `flick`; not in the compiler the browser runs
 commands = ["dep:flick-backend"]
 
