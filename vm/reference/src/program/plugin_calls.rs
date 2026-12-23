@@ -90,3 +90,73 @@ pub fn execute_main_with_plugins(
         stderr: machine.stderr,
     }
 }
+
+/// Discovers leaf test metadata on Reference under `capabilities` with
+/// linked VM `plugins` installed on the machine.
+#[expect(clippy::too_many_arguments, reason = "plugin test discovery entrypoint")]
+pub fn discover_tests_with_plugins(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    fuel_per_test: u64,
+    skip_groups: &[&str],
+    default_timeout_ms: Option<f64>,
+    host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: &Arc<dyn PluginInvoker>,
+) -> Result<Vec<DiscoveredTest>, Error> {
+    with_initialized_suite(
+        heap,
+        program,
+        entry,
+        root,
+        fuel_per_test,
+        host_mode,
+        capabilities,
+        Some(plugins),
+        #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+        None,
+        |machine, tests_val| {
+            test_helpers::discover_test_list(
+                machine.heap,
+                &entry.module,
+                tests_val,
+                skip_groups,
+                default_timeout_ms,
+            )
+            .map(|nodes| nodes.into_iter().map(|n| n.meta).collect())
+        },
+    )
+}
+
+/// Executes a `List Test.Test` suite on Reference under `capabilities` with
+/// linked VM `plugins` installed on the machine.
+#[expect(clippy::too_many_arguments, reason = "plugin test execution entrypoint")]
+pub fn execute_tests_with_plugins(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    seed: i32,
+    fuel_per_test: u64,
+    options: TestRunOptions<'_>,
+    host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: &Arc<dyn PluginInvoker>,
+) -> Result<TestRunOutcome, Error> {
+    execute_tests_program_inner(
+        heap,
+        program,
+        entry,
+        root,
+        seed,
+        fuel_per_test,
+        options,
+        host_mode,
+        capabilities,
+        Some(plugins),
+        #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+        None,
+    )
+}

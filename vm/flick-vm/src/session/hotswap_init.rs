@@ -3,13 +3,19 @@
 
 use std::collections::BTreeSet;
 use std::slice;
+use std::sync::Arc;
 
 use flick_core::iface::Interface;
 use flick_core::ir::memory::{CodeId, Name, Program};
 use flick_core::types::hot_swap::check_scheme_subsumes;
 
+use crate::engine::native::Prepared as NativePrepared;
+#[cfg(not(all(feature = "vm-plugins", not(target_arch = "wasm32"))))]
+use crate::engine::native::compile_prepared;
 use crate::engine::opcode::{PrepareError, Prepared};
 use crate::engine::session as engine_session;
+#[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+use crate::plugins::{self, Linked};
 use crate::reference::{
     ProgramOutcome, SessionRunSpec, Value, execute_session_step, release_staged_cells_and_lazies,
 };
@@ -138,12 +144,31 @@ impl VmSession {
         let extra_codes = self.all_pinned_codes();
         let mut all_verified = true;
         for entry_name in staged.temp_globals.iter().chain(added_names.iter()) {
-            match engine_session::prepare_session(
+            #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+            let prep_res = if let Some(linked) = self.linked_vm_plugins() {
+                engine_session::prepare_session_for_plugins(
+                    self.program.program(),
+                    entry_name,
+                    None,
+                    &extra_codes,
+                )
+                .and_then(|raw| plugins::apply_passes(raw, linked).map_err(PrepareError::Plugin))
+            } else {
+                engine_session::prepare_session(
+                    self.program.program(),
+                    entry_name,
+                    None,
+                    &extra_codes,
+                )
+            };
+            #[cfg(not(all(feature = "vm-plugins", not(target_arch = "wasm32"))))]
+            let prep_res = engine_session::prepare_session(
                 self.program.program(),
                 entry_name,
                 None,
                 &extra_codes,
-            ) {
+            );
+            match prep_res {
                 Ok(prepared) => {
                     verify_bytecode(&prepared).map_err(HotSwapError::BytecodeVerification)?;
                 }
@@ -290,6 +315,39 @@ impl VmSession {
         let _ = self.heap.drop_values(to_drop);
         self.program.rollback_staged_swap(staged);
     }
+    pub(super) fn get_or_prepare_native(
+        &mut self,
+        entry: &Name,
+        root: Option<&Name>,
+    ) -> Result<Arc<NativePrepared>, HotSwapError> {
+        let extra_codes = self.all_pinned_codes();
+        if let Some(cached) = self.native_cache.get(entry, root)
+            && extra_codes
+                .iter()
+                .all(|code| cached.bytecode.code_indices.contains_key(code))
+        {
+            return Ok(cached);
+        }
+        let bytecode = prepare_verified_engine(
+            self.program.program(),
+            entry,
+            root,
+            &extra_codes,
+            #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+            self.linked_vm_plugins(),
+        )?;
+        #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+        let prepared = self.compile_native_prepared(bytecode)?;
+        #[cfg(not(all(feature = "vm-plugins", not(target_arch = "wasm32"))))]
+        let prepared =
+            compile_prepared(bytecode).map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
+        let mut deps: BTreeSet<Name> = prepared.bytecode.global_names.iter().cloned().collect();
+        deps.extend(prepared.region_deps());
+        let arc = Arc::new(prepared);
+        self.native_cache
+            .insert(entry.clone(), root.cloned(), Arc::clone(&arc), deps);
+        Ok(arc)
+    }
 }
 
 fn describe_eval_outcome(eval: EvalOutcome) -> String {
@@ -311,13 +369,25 @@ fn describe_eval_outcome(eval: EvalOutcome) -> String {
     }
 }
 
-/// Prepares and structurally verifies an Engine [`Prepared`] image (`#992`).
+/// Prepares and structurally verifies an Engine [`Prepared`] image (`#992`),
+/// applying plugin preparation passes when `plugins` is active.
 pub(super) fn prepare_verified_engine(
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
     extra_codes: &BTreeSet<CodeId>,
+    #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))] plugins: Option<&Linked>,
 ) -> Result<Prepared, HotSwapError> {
+    #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+    let prepared = if let Some(linked) = plugins {
+        let raw = engine_session::prepare_session_for_plugins(program, entry, root, extra_codes)
+            .map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
+        plugins::apply_passes(raw, linked).map_err(|e| HotSwapError::InvalidIr(e.to_string()))?
+    } else {
+        engine_session::prepare_session(program, entry, root, extra_codes)
+            .map_err(|e| HotSwapError::InvalidIr(e.to_string()))?
+    };
+    #[cfg(not(all(feature = "vm-plugins", not(target_arch = "wasm32"))))]
     let prepared = engine_session::prepare_session(program, entry, root, extra_codes)
         .map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
     verify_bytecode(&prepared).map_err(HotSwapError::BytecodeVerification)?;

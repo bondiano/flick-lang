@@ -4,6 +4,7 @@ module Chunk.Core exposing (..)
 import Chunk.Tree as Tree
 import List
 import NonEmpty
+import Proven
 
 // It holds what a list of `a` holds: Go keeps an immutable balanced tree, JS
 // a frozen or freshly copied array, the VM a list. The covering body derives
@@ -45,6 +46,7 @@ let concat left right =
   | (ChunkTree l, ChunkTree r) -> ChunkTree (Tree.concat l r)
   @native "flick:rt" "chunkConcat" when js || go || vm
 
+@lang chunk_size
 /// How many elements the chunk has.
 size : Chunk a -> Int
 let size chunk =
@@ -58,6 +60,16 @@ let get index chunk =
   match chunk with
   | ChunkTree t -> Tree.get index t
   @native "flick:rt" "chunkGet" when js || go || vm
+
+@lang chunk_get_proven
+/// The element at `index`, where the code around the call proves that `index`
+/// is within the chunk: `if i >= 0 && i < Chunk.size chunk then …`. Any other
+/// call is `FLICK-T142`; `get` answers for an index that is not proven.
+get_proven : Int -> Chunk a -> a
+let get_proven index chunk =
+  match get index chunk with
+  | Some x -> x
+  | None -> Proven.out_of_reach ()
 
 /// Applies a pure function to each element.
 map : (a -> b)^c -> Chunk a -> Chunk b

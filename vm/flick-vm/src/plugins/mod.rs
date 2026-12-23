@@ -32,7 +32,7 @@ use crate::engine::native::region::hot::{HotFunction, HotParam};
 use crate::sandbox::{Capability, CapabilitySet};
 
 pub use flick_vm_core::plugins_abi::{
-    Copies, CopyCounter, HostBound, PluginError, PluginInvoker, PluginValue, plugin_of,
+    Copies, CopyCounter, HostBound, PluginError, PluginValue, plugin_of,
 };
 pub use flick_vm_core::plugins_buffers::Buffer;
 pub use link::Linked;

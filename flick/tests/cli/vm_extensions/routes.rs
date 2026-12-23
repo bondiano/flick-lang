@@ -1,7 +1,6 @@
-//! The other ways to run a program whose package ships a VM plugin: the
-//! test runner and a `.fvm` image link it under the checks of `flick run`,
-//! the REPL, `--attach`, `--exe` and `--store` refuse it by the package's
-//! name, and `flick.lock` pins its component.
+//! The checks a VM plugin keeps outside `flick run`: the test runner and a
+//! `.fvm` image hold it to its pin and to the capabilities granted, a build
+//! never reuses the image of another component, and `flick.lock` pins it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +9,6 @@ use std::process::Output;
 use super::{PREPARED, REFERENCE, fixture, refused, ship};
 use crate::common::flick_in;
 use crate::vm::{VM_TIERS, stderr, stdout};
-use crate::vm_exe::ensure_flick_vm_bin;
 
 const FIRST: &str = "module App.ATest exposing (tests)
 
@@ -79,21 +77,9 @@ fn run_image(image: &Path, tier: &[&str], extra: &[&str]) -> Output {
     flick_in(image.parent().expect("a directory"), &args)
 }
 
-/// Asserts that a route without VM plugins failed, printed nothing of the
-/// program and named the package.
-fn names_the_package(out: &Output) {
-    let err = format!("{}{}", stdout(out), stderr(out));
-    assert!(!out.status.success(), "{err}");
-    assert!(
-        err.contains("package `vm-fixture` ships a VM plugin"),
-        "{err}"
-    );
-    assert!(!err.contains("hello, vm"), "nothing runs: {err}");
-}
-
 #[test]
 fn tests_call_one_instance_of_the_plugin_on_every_tier() {
-    let app = with_tests("vm-extensions-test");
+    let app = with_tests("vm-routes-test");
     for tier in VM_TIERS {
         let out = test(&app, tier, &["--deny-capability", "ffi"]);
         assert!(
@@ -107,7 +93,7 @@ fn tests_call_one_instance_of_the_plugin_on_every_tier() {
 
 #[test]
 fn a_test_run_checks_the_pin_and_the_capability() {
-    let app = with_tests("vm-extensions-test-refused");
+    let app = with_tests("vm-routes-test-refused");
     refused(
         &test(&app, VM_TIERS[0], &["--deny-capability", "plugins"]),
         "package `vm-fixture`: the sandbox does not grant the capability `plugins`",
@@ -123,7 +109,7 @@ fn a_test_run_checks_the_pin_and_the_capability() {
 
 #[test]
 fn a_test_run_without_a_plugin_keeps_to_its_capabilities() {
-    let app = fixture("vm-extensions-test-capability");
+    let app = fixture("vm-routes-test-capability");
     let manifest = app.join("flick.toml");
     let text = fs::read_to_string(&manifest).expect("manifest");
     fs::write(
@@ -166,7 +152,7 @@ let tests = [
 
 #[test]
 fn an_image_runs_its_plugin_without_the_project() {
-    let image = image(&fixture("vm-extensions-image"));
+    let image = image(&fixture("vm-routes-image"));
     for (tier, expected) in VM_TIERS.iter().zip([REFERENCE, PREPARED, PREPARED]) {
         let out = run_image(&image, tier, &["--deny-capability", "ffi"]);
         assert!(out.status.success(), "{tier:?}: {}", stderr(&out));
@@ -188,7 +174,7 @@ fn an_image_runs_its_plugin_without_the_project() {
 
 #[test]
 fn an_image_without_a_plugin_keeps_to_its_capabilities() {
-    let app = fixture("vm-extensions-image-capability");
+    let app = fixture("vm-routes-image-capability");
     let manifest = app.join("flick.toml");
     let text = fs::read_to_string(&manifest).expect("manifest");
     let alone = text.replace("vm-fixture = { path = \"plugin\" }\n", "");
@@ -224,39 +210,22 @@ let main () =
 
 #[test]
 fn an_image_whose_plugin_was_changed_is_refused() {
-    let image = image(&fixture("vm-extensions-image-tampered"));
+    let image = image(&fixture("vm-routes-image-tampered"));
     let mut bytes = fs::read(&image).expect("image");
     let at = (bytes.windows(7))
         .rposition(|w| w == b"hello, ")
         .expect("the component is in the image");
     bytes[at..at + 7].copy_from_slice(b"howdy, ");
     fs::write(&image, bytes).expect("image");
-    let out = run_image(&image, VM_TIERS[1], &[]);
-    let err = stderr(&out);
-    assert!(!out.status.success(), "{err}");
-    assert_eq!(stdout(&out), "");
-    assert!(
-        err.contains("the VM plugin of package `vm-fixture` does not match its pin"),
-        "{err}"
+    refused(
+        &run_image(&image, VM_TIERS[1], &[]),
+        "package `vm-fixture`: VM plugin `vm_fixture` does not match its pin",
     );
 }
 
 #[test]
-fn an_image_of_an_older_format_asks_for_a_rebuild() {
-    let image = image(&fixture("vm-extensions-image-old"));
-    let mut bytes = fs::read(&image).expect("image");
-    bytes[4..8].copy_from_slice(&2_u32.to_le_bytes());
-    fs::write(&image, bytes).expect("image");
-    let out = run_image(&image, VM_TIERS[1], &[]);
-    let err = stderr(&out);
-    assert!(!out.status.success(), "{err}");
-    assert!(err.contains("format version 2 (expected 3)"), "{err}");
-    assert!(err.contains("Rebuild the image"), "{err}");
-}
-
-#[test]
 fn a_build_checks_the_component_and_never_reuses_the_image_of_another() {
-    let app = fixture("vm-extensions-image-rebuilt");
+    let app = fixture("vm-routes-image-rebuilt");
     image(&app);
     let component = app.join("plugin/package/component.wasm");
     let mut bytes = fs::read(&component).expect("component");
@@ -281,27 +250,8 @@ fn a_build_checks_the_component_and_never_reuses_the_image_of_another() {
 }
 
 #[test]
-fn routes_without_plugins_refuse_the_package() {
-    let app = fixture("vm-extensions-session");
-    names_the_package(&flick_in(&app, &["repl", "--eval", "1 + 1"]));
-    names_the_package(&flick_in(&app, &["run", "--target", "vm", "--attach"]));
-    names_the_package(&run_image(&image(&app), &[], &["--attach"]));
-    names_the_package(&flick_in(
-        &app,
-        &["build", "--target", "vm", "--runtime", "mobile"],
-    ));
-    names_the_package(&flick_in(
-        &app,
-        &["build", "--target", "vm", "--store", "store"],
-    ));
-    ensure_flick_vm_bin();
-    names_the_package(&flick_in(&app, &["build", "--target", "vm", "--exe"]));
-    assert!(!app.join("store").exists(), "nothing is pinned");
-}
-
-#[test]
 fn a_locked_install_reports_a_rebuilt_component() {
-    let app = fixture("vm-extensions-lock");
+    let app = fixture("vm-routes-lock");
     // a compiler plugin of the same package has an entry of its own
     let manifest = app.join("plugin/flick.toml");
     let text = fs::read_to_string(&manifest).expect("manifest");

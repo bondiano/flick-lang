@@ -398,13 +398,15 @@ pub fn execute_tests_program_with_options(
     )
 }
 
+#[expect(clippy::too_many_arguments, reason = "explicit host-mode discovery")]
 pub fn discover_tests_program_with_host(
     heap: &mut Heap,
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
     fuel_per_test: u64,
-    options: TestRunOptions<'_>,
+    skip_groups: &[&str],
+    default_timeout_ms: Option<f64>,
     host_mode: HostMode,
 ) -> Result<Result<Vec<DiscoveredTest>, Error>, PrepareError> {
     crate::ensure_host_installed();
@@ -414,7 +416,8 @@ pub fn discover_tests_program_with_host(
         entry,
         root,
         fuel_per_test,
-        options,
+        skip_groups,
+        default_timeout_ms,
         host_mode,
     )
 }
@@ -423,11 +426,19 @@ pub fn discover_prepared_tests(
     heap: &mut Heap,
     image: &Prepared,
     fuel_per_test: u64,
-    options: TestRunOptions<'_>,
+    skip_groups: &[&str],
+    default_timeout_ms: Option<f64>,
     host_mode: HostMode,
 ) -> Result<Vec<DiscoveredTest>, Error> {
     crate::ensure_host_installed();
-    flick_vm_engine::discover_prepared_tests(heap, image, fuel_per_test, options, host_mode)
+    flick_vm_engine::discover_prepared_tests(
+        heap,
+        image,
+        fuel_per_test,
+        skip_groups,
+        default_timeout_ms,
+        host_mode,
+    )
 }
 
 pub fn execute_prepared_tests(
@@ -470,6 +481,8 @@ pub fn execute_prepared_tests_with_options(
 
 #[cfg(feature = "vm-plugins")]
 use crate::plugins::{self, Linked};
+#[cfg(feature = "vm-plugins")]
+use crate::sandbox::CapabilitySet;
 
 #[cfg(feature = "vm-plugins")]
 pub fn prepare_with_plugins(
@@ -511,6 +524,64 @@ pub fn execute_main_with_plugins(
         program_args,
         console_sink,
     ))
+}
+
+#[cfg(feature = "vm-plugins")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "plugin test discovery entrypoint"
+)]
+pub fn discover_prepared_tests_with_plugins(
+    heap: &mut Heap,
+    image: &Prepared,
+    fuel_per_test: u64,
+    skip_groups: &[&str],
+    default_timeout_ms: Option<f64>,
+    host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: &Linked,
+) -> Result<Vec<DiscoveredTest>, Error> {
+    crate::ensure_host_installed();
+    let invoker = plugins.as_invoker();
+    flick_vm_engine::discover_prepared_tests_with_plugins(
+        heap,
+        image,
+        fuel_per_test,
+        skip_groups,
+        default_timeout_ms,
+        host_mode,
+        capabilities,
+        &invoker,
+    )
+}
+
+#[cfg(feature = "vm-plugins")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "plugin test execution entrypoint"
+)]
+pub fn execute_prepared_tests_with_plugins(
+    heap: &mut Heap,
+    image: &Prepared,
+    seed: i32,
+    fuel_per_test: u64,
+    options: TestRunOptions<'_>,
+    host_mode: HostMode,
+    capabilities: CapabilitySet,
+    plugins: &Linked,
+) -> Result<TestRunOutcome, Error> {
+    crate::ensure_host_installed();
+    let invoker = plugins.as_invoker();
+    flick_vm_engine::execute_prepared_tests_with_plugins(
+        heap,
+        image,
+        seed,
+        fuel_per_test,
+        options,
+        host_mode,
+        capabilities,
+        &invoker,
+    )
 }
 
 #[expect(

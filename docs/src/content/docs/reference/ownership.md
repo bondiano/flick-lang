@@ -191,10 +191,14 @@ where the record is built, where a signature or annotation names an `Owned`
 type, and where using a generic function fixes a type variable so that its
 `Owned` type would hold such a field. Nested `Owned` fields, linear values
 and immutable data are allowed, so two aliases of one mutable record cannot
-be repackaged as one exclusive value. Opaque standard library handles over
-mutable state, such as `SynchronizedRef` or `ScopedRef`, do not show that
-state in their types and are not covered yet: capability contracts for
-opaque types will close that gap.
+be repackaged as one exclusive value.
+
+Every field must also be [`Send`](#storage-capabilities-send-share-deepimmutable),
+because a type can reach shared state without showing it. A function or
+`task` field needs the qualifier `^{}`: under any other type, its code may
+capture a cell that its maker still writes. An opaque type needs a `Send`
+contract from its module. `SynchronizedRef` has one, since it orders the
+writes of every binding that shares it; `ScopedRef` has none and is rejected.
 
 A transfer consumes the previous binding implicitly. Binding the owner to a
 new name, passing it as an argument, destructuring a result that holds it,
@@ -890,6 +894,51 @@ separately.
   - Oracle, failing controls, seeded replay, and litmus matrix: `cargo test -p flick-model --test atomic_oracle`
   - Live trace capture & oracle replay across `flick/js`, `flick/go`, and `flick/vm`: `cargo test -p flick --profile e2e --test atomic_oracle_replay -- --include-ignored`
 
+## Arrays shared on one owner (`MutableArray`)
+
+`MutableArray a` is a fixed-length array that outlives a `mut` block. Every
+binding of one array sees each write to it; two `make` or `from_list` calls
+give independent arrays, and `from_list` and `to_list` copy, so a list never
+changes. `get` and `set` have the bounds of `Local.Array`: an index outside
+`0 .. length - 1` fails with `Local.Array.IndexError` and changes nothing, and
+a negative size makes an empty array.
+
+```flick
+module App.Visits exposing (..)
+
+import Local.Array exposing (IndexError)
+import MutableArray exposing (MutableArray)
+
+/// One counter for each page, which every holder of the array sees.
+visit : MutableArray Int -> Int ->{State; IndexError} Int
+let visit pages page =
+  let count = MutableArray.get pages page + 1
+  MutableArray.set pages page count
+  count
+
+twice : Unit ->{State; IndexError} List Int
+let twice () =
+  let pages = MutableArray.make 3 0
+  let alias = pages
+  let _ = visit pages 1
+  let _ = visit alias 1
+  MutableArray.to_list pages
+```
+
+The array stays with the code that made it. It is not `Send`, so a fiber
+cannot capture one (`FLICK-T120`), and an `Owned` record cannot hold one
+(`FLICK-T117`). To move storage to another owner, fill an `OwnedArray` instead
+and hand it off; `OwnedArray.from_list (MutableArray.to_list a)` copies the
+elements of an existing array. Choose by where the state lives:
+
+| Array | Lives in | Aliases | Crosses to another owner |
+| - | - | - | - |
+| `Local.Array` | one `mut` block | yes, in the block | no |
+| `MutableArray` | the owner that made it | yes | no |
+| `OwnedArray` | the binding that holds it | no | yes, by a move |
+
+The VM, JavaScript and Go run it. Direct Wasm refuses it with `FLICK-P012`.
+
 ## Disjoint owned arrays (`OwnedArray`)
 
 `OwnedArray a` (`affine type OwnedArray a`, `@capability Send when Send a`)
@@ -995,6 +1044,50 @@ disjoint `OwnedArray` partitions using `Parallel.sequential chunk_size`,
     run the same stable merge discipline with identical results; multi-worker
     `flick/go` execution is verified race-free with `go run -race` across
     `Workers 1/2/4/8` in `flick/tests/parallel_sort.rs`.
+
+## Choosing where state lives
+
+Start from the first row that fits. Each later row lets more code reach the
+state and promises less about it.
+
+| The state | Use | Rejected use |
+| - | - | - |
+| Lives in one call: a counter, an accumulator | A record or `let mut` in `mut { … }` ([private storage](../regions/#private-mutable-storage)) | A closure or result that keeps it: `FLICK-G002` |
+| Is a buffer filled in one call | `Local.Array` ([local arrays](../regions/#local-arrays)) | The same |
+| Is shared by the code of one fiber | A record with `mut` fields, or `MutableArray` | Capturing it in another fiber: `FLICK-T120` |
+| Has one user at a time and moves between stages or fibers | [`Owned r`](#handing-off-exclusive-storage-owned) or `OwnedArray` | Use after the move: `FLICK-T106` |
+| Is a number or flag that fibers update together | An [`atomic` field](#atomic-record-fields) | `field = field + 1`: `FLICK-T069` |
+| Is an immutable value that fibers replace as a whole | [`AtomicRef`](#versioned-snapshot-publication-atomicref) | A mutable payload: `FLICK-T122` |
+| Is the input of independent work | [`Parallel`](#deterministic-parallel-collections-parallel) or `OwnedArray.parallel_chunks` | A callback that captures mutable state: `FLICK-G001` |
+| Is a cell with the existing `Ref` contract | `Ref` | Capturing it in another fiber: `FLICK-T120` |
+
+`tests/run/stdlib/storage_choice.fl` uses these places in one program and
+prints the same lines on JS, Go and the VM. The tour runs
+[the same program](../../tour/storage/).
+
+### What each target runs
+
+| | JS | Go | VM | Direct Wasm |
+| - | - | - | - | - |
+| `mut { … }`, `Local.Array` | yes | yes | yes | yes |
+| Mutable records, `MutableArray` | yes | yes | yes | no: `FLICK-P012` or `FLICK-P013` |
+| `Owned`, `OwnedArray` | yes | yes | yes | no: `FLICK-P012` or `FLICK-P013` |
+| `atomic` fields, `AtomicRef` | yes | yes | yes | no: `FLICK-P012` or `FLICK-P013` |
+| Work of `Workers n` runs at the same time | no: fibers take turns | yes: goroutines | no: fibers take turns | |
+| `OwnedArray.split_at` and `join` copy no elements | yes | yes | yes | |
+| Lock-free progress | no: cooperative | scalars; `AtomicRef.load` | no: cooperative | |
+
+The first four rows say that a program gives the same result, not that it runs
+in parallel, shares memory or makes lock-free progress. The other rows say
+that. The [progress table](#progress-guarantees-per-operation-and-profile-atomicprogress)
+has each operation. The table describes the compiler of this version of the
+documentation; `Atomic.Progress` answers for the program that is running.
+
+Not available yet: hash maps, queues and builders on local storage, freezing a
+mutable buffer without a copy, and exporting a graph from an arena. A `mut`
+block is always written: the compiler offers it as a fix (`FLICK-E001`) and
+never adds one by itself. A spread `{ ...r; field = value }` of a mutable
+record makes a new record; nested mutable values stay shared.
 
 ## Foreign ownership contracts (FFI)
 

@@ -29,6 +29,8 @@ mod signals;
 #[cfg(feature = "vm")]
 pub(crate) mod test;
 #[cfg(feature = "vm")]
+mod test_exec;
+#[cfg(feature = "vm")]
 mod test_report;
 
 #[cfg(any(test, feature = "vm"))]

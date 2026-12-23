@@ -156,6 +156,7 @@ impl VmReplEngine {
             }
         }
 
+        let updated_interfaces = merge_declaration_interfaces(compilation, updated_interfaces);
         let swapped_count = if swap_bindings.is_empty() && added_bindings.is_empty() {
             for iface in updated_interfaces {
                 self.host.register_module_interface(iface);
@@ -286,6 +287,27 @@ impl VmReplEngine {
             notices,
         }
     }
+}
+
+fn merge_declaration_interfaces(
+    compilation: &Compilation,
+    mut updated: Vec<Interface>,
+) -> Vec<Interface> {
+    for m in &compilation.modules {
+        if m.name.starts_with("Repl.") || m.test {
+            continue;
+        }
+        if let Some(slot) = updated.iter_mut().find(|iface| iface.module == m.name) {
+            for export in &m.declarations.exports {
+                if !slot.exports.iter().any(|e| e.entity == export.entity) {
+                    slot.exports.push(export.clone());
+                }
+            }
+        } else {
+            updated.push((*m.declarations).clone());
+        }
+    }
+    updated
 }
 
 const fn plan_name(plan: &ReloadPlan) -> &'static str {

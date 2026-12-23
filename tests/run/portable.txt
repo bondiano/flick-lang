@@ -256,6 +256,10 @@ stdlib/http/auth
 stdlib/http/derive
 stdlib/http/inject
 stdlib/markdown
+stdlib/mutable_array
+stdlib/index_proven
+stdlib/index_proven_chunks
+stdlib/storage_choice
 stdlib/http/spa
 stdlib/http/error_cases
 stdlib/http/error_cases_opaque

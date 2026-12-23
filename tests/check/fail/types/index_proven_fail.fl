@@ -1,0 +1,148 @@
+// A read at an index nothing proves is within the collection, and the uses
+// of the operation that are no application to both arguments.
+module App.IndexUnproven exposing (..)
+
+import Buffer
+import List
+
+no_upper : Int -> List Int -> Int
+let no_upper i xs = if i >= 0 then List.get_proven i xs else 0
+
+no_lower : Int -> List Int -> Int
+let no_lower i xs = if i < List.length xs then List.get_proven i xs else 0
+
+neither : Int -> List Int -> Int
+let neither i xs = List.get_proven i xs
+
+one_past : Int -> List Int -> Int
+let one_past i xs = if i >= 0 && i <= List.length xs then List.get_proven i xs else 0
+
+another_list : Int -> List Int -> List Int -> Int
+let another_list i xs ys = if i >= 0 && i < List.length ys then List.get_proven i xs else 0
+
+rebound : Int -> List Int -> Int
+let rebound i xs =
+  if i >= 0 && i < List.length xs then
+    let i = i * 2
+    List.get_proven i xs
+  else
+    0
+
+rebound_list : Int -> List Int -> Int
+let rebound_list i xs =
+  if i >= 0 && i < List.length xs then
+    let xs = List.drop 1 xs
+    List.get_proven i xs
+  else
+    0
+
+mutable : Int -> List Int -> Int
+let mutable start xs =
+  let mut i = start
+  i = i + 1
+  if i >= 0 && i < List.length xs then List.get_proven i xs else 0
+
+// `i + 1` wraps past the last `Int`, so a bound of `i` says nothing of it
+wrapping : Int -> List Int -> Int
+let wrapping i xs = if i >= 0 && i + 1 < List.length xs then List.get_proven (i + 1) xs else 0
+
+deferred : Int -> List Int -> Unit -> Int
+let deferred i xs =
+  if i >= 0 && i < List.length xs then fun () -> List.get_proven i xs else fun () -> 0
+
+capacity : Buffer.Fin n -> Buffer.Buffer m n Int -> Int
+let capacity i b =
+  let at = Buffer.index i
+  if at >= 0 && at < Buffer.capacity b then Buffer.get_proven at b else 0
+
+negative_literal : List Int -> Int
+let negative_literal xs = if List.length xs > 1 then List.get_proven (-1) xs else 0
+
+too_short : List Int -> Int
+let too_short xs = if List.length xs > 1 then List.get_proven 2 xs else 0
+
+compared_again : Int -> (Unit -> List Int) -> Int
+let compared_again i make =
+  if i >= 0 && i < List.length (make ()) then List.get_proven i (make ()) else 0
+
+passed : List Int -> List (Int -> Int)
+let passed xs = List.map (fun ys -> List.get_proven _ ys) [xs]
+
+named : Int -> List Int -> Int
+let named = List.get_proven
+
+piped : Int -> List Int -> Int
+let piped i xs = if i >= 0 && i < List.length xs then xs |> List.get_proven i else 0
+
+maybe_empty : List Int -> Int
+let maybe_empty xs = if List.is_empty xs then List.get_proven 0 xs else 0
+
+// a condition of more parts than a proof reads proves nothing past them
+too_long : Bool -> Int -> List Int -> Int
+let too_long b i xs =
+  if b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && b
+    && i >= 0
+    && i < List.length xs then
+    List.get_proven i xs
+  else
+    0
+
+//~ FLICK-T142 @9:36-9:56 nothing here establishes `i < List.length xs`
+//~ FLICK-T142 @12:48-12:68 nothing here establishes `i >= 0`
+//~ FLICK-T142 @15:20-15:40 nothing here establishes `i >= 0` and `i < List.length xs`
+//~ FLICK-T142 @18:59-18:79 nothing here establishes `i < List.length xs`
+//~ FLICK-T142 @21:65-21:85 nothing here establishes `i < List.length xs`
+//~ FLICK-T142 @27:5-27:25 nothing here establishes `i >= 0` and `i < List.length xs`
+//~ FLICK-T142 @35:5-35:25 nothing here establishes `i < List.length xs`
+//~ FLICK-T142 @43:40-43:60 nothing here establishes `i >= 0` and `i < List.length xs`; bind the index with `let` and compare that name
+//~ FLICK-T142 @47:62-47:88 nothing here establishes `i + 1 >= 0` and `i + 1 < List.length xs`; bind the index with `let` and compare that name
+//~ FLICK-T142 @51:50-51:70 nothing here establishes `i >= 0` and `i < List.length xs`
+//~ FLICK-T142 @56:45-56:67 nothing here establishes `at < Buffer.length b`
+//~ FLICK-T142 @59:54-59:77 nothing here establishes `-1 >= 0`
+//~ FLICK-T142 @62:47-62:67 nothing here establishes `List.length xs > 2`
+//~ FLICK-T142 @66:47-66:74 nothing here establishes `i < List.length (make ())`; bind the collection with `let` and compare that name
+//~ FLICK-T142 @69:37-69:52 `List.get_proven` reads only where it is applied to an index and a collection
+//~ FLICK-T142 @72:13-72:28 `List.get_proven` reads only where it is applied to an index and a collection
+//~ FLICK-T142 @75:61-75:76 `List.get_proven` reads only where it is applied to an index and a collection
+//~ FLICK-T142 @78:47-78:67 nothing here establishes `List.length xs > 0`
+//~ FLICK-T038 @82:5-82:13 `too_long` has a complexity of 43, more than 10
+//~ FLICK-T142 @125:5-125:25 nothing here establishes `i >= 0` and `i < List.length xs`

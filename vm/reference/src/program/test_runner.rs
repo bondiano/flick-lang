@@ -67,13 +67,15 @@ pub fn execute_tests_program_with_host(
 /// # Errors
 /// Returns [`Error`] on invalid program, unknown entry, suite initialization failure,
 /// or unsupported test node tags.
+#[expect(clippy::too_many_arguments, reason = "explicit host-mode discovery")]
 pub fn discover_tests_program_with_host(
     heap: &mut Heap,
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
     fuel_per_test: u64,
-    options: TestRunOptions<'_>,
+    skip_groups: &[&str],
+    default_timeout_ms: Option<f64>,
     host_mode: HostMode,
 ) -> Result<Vec<DiscoveredTest>, Error> {
     with_initialized_suite(
@@ -83,7 +85,9 @@ pub fn discover_tests_program_with_host(
         root,
         fuel_per_test,
         host_mode,
-        options.sandbox,
+        CapabilitySet::all(),
+        #[cfg(feature = "vm-plugins")]
+        None,
         #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
         None,
         |machine, tests_val| {
@@ -91,8 +95,8 @@ pub fn discover_tests_program_with_host(
                 machine.heap,
                 &entry.module,
                 tests_val,
-                options.skip_groups,
-                options.default_timeout_ms,
+                skip_groups,
+                default_timeout_ms,
             )
             .map(|nodes| nodes.into_iter().map(|n| n.meta).collect())
         },
@@ -125,6 +129,9 @@ pub fn execute_tests_program_with_options(
         fuel_per_test,
         options,
         host_mode,
+        CapabilitySet::all(),
+        #[cfg(feature = "vm-plugins")]
+        None,
         #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
         None,
     )
@@ -158,6 +165,9 @@ pub fn execute_tests_program_with_bridge(
         fuel_per_test,
         options,
         host_mode,
+        CapabilitySet::all(),
+        #[cfg(feature = "vm-plugins")]
+        None,
         Some(bridge),
     )? {
         TestRunOutcome::Completed(results) => Ok(results),
@@ -173,7 +183,8 @@ fn with_initialized_suite<T>(
     root: Option<&Name>,
     fuel_per_test: u64,
     host_mode: HostMode,
-    sandbox: Option<TestSandbox<'_>>,
+    capabilities: CapabilitySet,
+    #[cfg(feature = "vm-plugins")] plugins: Option<&Arc<dyn PluginInvoker>>,
     #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))] bridge: Option<&mut (dyn ForeignBridge + 'static)>,
     run: impl FnOnce(&mut Machine<'_, '_>, &Value) -> Result<T, Error>,
 ) -> Result<T, Error> {
@@ -182,6 +193,12 @@ fn with_initialized_suite<T>(
     }
     if !program.globals.iter().any(|g| &g.name == entry) {
         return Err(Error::UnknownGlobal(entry.clone()));
+    }
+    if capabilities != CapabilitySet::all()
+        && let Err(err) =
+            check_program_capabilities(program, Some(slice::from_ref(entry)), capabilities)
+    {
+        return Err(sandbox_error_to_vm_error(err));
     }
     let start_global = root.unwrap_or(entry);
     let main_stage = match root {
@@ -194,18 +211,14 @@ fn with_initialized_suite<T>(
     let execution = next_execution_id();
     let mut machine = Machine::new(heap, program, execution, vec![], fuel_per_test, main_stage);
     machine.host_mode = host_mode;
+    machine.sandbox.capabilities = capabilities;
+    #[cfg(feature = "vm-plugins")]
+    {
+        machine.plugins = plugins.cloned();
+    }
     #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
     {
         machine.bridge = bridge;
-    }
-    if let Some(TestSandbox { config, plugins }) = sandbox {
-        #[cfg(feature = "vm-plugins")]
-        {
-            machine.plugins = Some(Arc::clone(plugins));
-        }
-        #[cfg(not(feature = "vm-plugins"))]
-        let _ = plugins;
-        machine.configure_sandbox(config);
     }
     let tests_val = match machine
         .link_native_ffi()
@@ -262,6 +275,8 @@ fn execute_tests_program_inner(
     fuel_per_test: u64,
     options: TestRunOptions<'_>,
     host_mode: HostMode,
+    capabilities: CapabilitySet,
+    #[cfg(feature = "vm-plugins")] plugins: Option<&Arc<dyn PluginInvoker>>,
     #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))] bridge: Option<&mut (dyn ForeignBridge + 'static)>,
 ) -> Result<TestRunOutcome, Error> {
     with_initialized_suite(
@@ -271,7 +286,9 @@ fn execute_tests_program_inner(
         root,
         fuel_per_test,
         host_mode,
-        options.sandbox,
+        capabilities,
+        #[cfg(feature = "vm-plugins")]
+        plugins,
         #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
         bridge,
         |machine, tests_val| {

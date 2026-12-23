@@ -55,9 +55,7 @@ use flick_vm_stdlib::session_types::{
     SessionHandlerKind, SessionPersistentState, SessionRunSpec, SessionStepStatus,
     SessionSyntheticCodes,
 };
-use flick_vm_stdlib::test_helpers::{
-    self, DiscoveredTest, TestRunOptions, TestRunOutcome, TestSandbox,
-};
+use flick_vm_stdlib::test_helpers::{self, DiscoveredTest, TestRunOptions, TestRunOutcome};
 use flick_vm_stdlib::{
     self as stdlib, ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostCallbacks, HostContext,
     HostMode, HostServices, ListCbState, ListCbStep, ListSortState, ListSortStep, primitives,

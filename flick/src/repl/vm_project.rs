@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::sync::Arc;
 
 use flick_core::diagnostics::Diagnostic;
@@ -13,6 +14,7 @@ use flick_core::repl::{PrintOptions, Session, render_diagnostics};
 use flick_core::source::SourceMap;
 use flick_core::types::Type;
 use flick_vm::repl_host::{ReplHost, ReplHostConfig};
+use flick_vm::runtime::Service;
 use flick_vm::session::{AddedBinding, EvalOutcome, SwapDefinitionsRequest};
 
 pub use super::backend_prepare::discover_project_roots;
@@ -76,22 +78,26 @@ impl VmReplEngine {
             context.explicit_project.as_deref(),
         );
         let explicit_requested = context.explicit_project.is_some();
+        let runtime = context.runtime;
         engine.project_state.context = Some(context);
-        if let Ok(project) = &discovered
-            && let Err(diagnostic) = extensions::shipped(project.as_ref())
-                .and_then(|shipped| extensions::refuse(&shipped, "the REPL"))
-        {
-            engine.session = Session::with_host(Arc::new(host), "vm");
-            engine.fail_startup(diagnostic, print_options.color);
-            return engine;
-        }
         match discovered {
             Ok(Some(project)) => {
                 let roots = discover_project_roots(&project);
                 let tests = sources::test_files(&project);
+                let plugin_load = if runtime.has(Service::VmPlugins) {
+                    extensions::load_for_project(
+                        &project,
+                        engine.host.config().sandbox.capabilities,
+                    )
+                } else {
+                    Ok(None)
+                };
                 let host_arc = Arc::new(host);
                 engine.session = Session::with_project(project, sources, host_arc, "vm");
                 engine.session.set_test_roots(&tests);
+                if !engine.apply_project_vm_plugins(plugin_load, print_options.color) {
+                    return engine;
+                }
                 match engine.session.prepare_project_files(&roots) {
                     Ok(prepared) => {
                         if let Err(err) =
@@ -139,6 +145,35 @@ impl VmReplEngine {
             }
         }
         engine
+    }
+
+    fn apply_project_vm_plugins(
+        &mut self,
+        plugin_load: Result<Option<extensions::LoadedProjectPlugins>, Diagnostic>,
+        color: bool,
+    ) -> bool {
+        match plugin_load {
+            Ok(Some(loaded)) => {
+                self.host.session_mut().install_vm_plugins(
+                    loaded.plugins,
+                    loaded.packages,
+                    loaded.bundled,
+                );
+                true
+            }
+            Ok(None) => true,
+            Err(diagnostic) => {
+                let rendered = vm_errors::render_diagnostics(
+                    &self.session,
+                    slice::from_ref(&diagnostic),
+                    color,
+                );
+                self.project_state.startup_diagnostics = vec![diagnostic];
+                self.project_state.startup_error = Some(rendered.clone());
+                self.project_state.startup_notice = Some(rendered);
+                false
+            }
+        }
     }
 
     pub(super) fn load_file_impl(&mut self, raw_path: &str) -> EngineResponse {

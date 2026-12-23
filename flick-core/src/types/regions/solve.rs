@@ -306,8 +306,13 @@ impl Checker<'_> {
         // a written bound names the failure exactly; reporting it first lets
         // it cover an inferred one at the same span
         holds.sort_by_key(|hold| !hold.written);
+        self.cx.closures.clear();
         for hold in holds {
             self.under(&hold.givens, |this| this.report_one_hold(&hold));
+            // a constraint on what a closure captures is reported after this
+            if matches!(hold.visible, Visible::Owner) {
+                self.cx.closures.push((hold.hold.span, hold.hold.held));
+            }
         }
         // after the holds: what a qualifier holds too much is theirs to name
         self.compare_deferred();

@@ -169,7 +169,14 @@ impl VmSession {
 
         let (report, metrics) = if self.handlers.is_empty() {
             let extra_codes = self.all_pinned_codes();
-            match prepare_verified_engine(self.program.program(), entry, None, &extra_codes) {
+            match prepare_verified_engine(
+                self.program.program(),
+                entry,
+                None,
+                &extra_codes,
+                #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+                self.linked_vm_plugins(),
+            ) {
                 Ok(image) => {
                     let provided_reps: Vec<Value> = self
                         .layers
@@ -239,8 +246,14 @@ impl VmSession {
             };
         }
         let extra_codes = self.all_pinned_codes();
-        let image = match prepare_verified_engine(self.program.program(), entry, None, &extra_codes)
-        {
+        let image = match prepare_verified_engine(
+            self.program.program(),
+            entry,
+            None,
+            &extra_codes,
+            #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+            self.linked_vm_plugins(),
+        ) {
             Ok(image) => image,
             Err(err) => {
                 self.rollback_module(&entry.module);

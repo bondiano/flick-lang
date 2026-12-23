@@ -1,181 +1,241 @@
-//! The VM plugins a program's packages ship, carried in its image: each pin
-//! with its component, so the image runs away from the project.
+//! Verification, linking, and tier execution for `[package] vm-plugin`
+//! components bundled inside a standalone [`VmImage`].
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
+use std::sync::Arc;
 
-#[cfg(not(target_arch = "wasm32"))]
 use flick_core::iface::{Decl, Entity, Export, Interface, Namespace};
-#[cfg(not(target_arch = "wasm32"))]
-use flick_core::types::Type;
-use serde::{Deserialize, Serialize};
-use serde_bytes as byte_string;
+use flick_core::ir::memory::Name;
 
-use super::format::sha256_bytes;
-use super::{ImageError, VmImage, compiler_hash, format_hash, memory_ir_hash};
+use super::{BundledVmPlugin, ImageError, ModuleRecord, VmImage};
+use crate::engine::{self, native};
+use crate::plugins::{ComponentPin, Linked, PluginError, Plugins, WasmtimePlugin};
+use crate::reference::{self, ExecutionReport, Heap, HostMode};
+use crate::sandbox::{CapabilitySet, SandboxConfig, verify_image};
+use crate::session::VmSession;
+use crate::stdlib::ConsoleSink;
 
-/// The VM plugin of one package.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ImagePlugin {
-    /// The package that ships it.
-    pub package: String,
-    /// The text of its `vm-plugin.json`.
-    pub pin: String,
-    #[serde(with = "byte_string")]
-    pub component: Vec<u8>,
+pub(super) type PreparedSessionPlugins = (Plugins, Vec<(String, String)>);
+
+/// Loads the plugins `image` brings to `session`: none when the session runs
+/// the same ones, whose live instances it keeps.
+///
+/// # Errors
+/// A plugin that fails its checks, or a session that runs other plugins: one
+/// set would replace the other under code that is already loaded.
+pub(super) fn prepare_session_plugins(
+    session: &VmSession,
+    image: &VmImage,
+) -> Result<Option<PreparedSessionPlugins>, ImageError> {
+    let running = session.bundled_vm_plugins();
+    if image.vm_plugins().is_empty() || image.vm_plugins() == running {
+        return Ok(None);
+    }
+    if !running.is_empty() {
+        return Err(ImageError::Vm(
+            "the image brings other VM plugins than the session runs: load it in a session of its own"
+                .into(),
+        ));
+    }
+    load_image_plugins(image.vm_plugins(), session.capabilities()).map(Some)
 }
 
-/// What a build without the component host reads of a pin.
-#[derive(Deserialize)]
-struct PinHead {
-    identity: PinIdentity,
-    sha256: String,
+pub(super) fn install_session_plugins(
+    session: &mut VmSession,
+    image: &VmImage,
+    loaded: Option<PreparedSessionPlugins>,
+) -> Result<(), ImageError> {
+    for iface in image_declaration_interfaces(image.interfaces()) {
+        session
+            .module_declarations
+            .insert(iface.module.clone(), iface);
+    }
+    if let Some((plugins, packages)) = loaded {
+        session.install_vm_plugins(plugins, packages, image.vm_plugins().to_vec());
+    }
+    session.relink_vm_plugins().map_err(ImageError::Vm)
 }
 
-#[derive(Deserialize)]
-struct PinIdentity {
-    id: String,
+/// Loads every bundled VM plugin component into a [`Plugins`] registry,
+/// verifying each `vm-plugin.json` pin, SHA-256 digest, WIT API version range,
+/// and `capabilities`. Returns `(plugins, package_by_plugin_id)`.
+pub fn load_image_plugins(
+    bundled: &[BundledVmPlugin],
+    capabilities: CapabilitySet,
+) -> Result<(Plugins, Vec<(String, String)>), ImageError> {
+    let mut plugins = Plugins::new();
+    let mut packages = Vec::with_capacity(bundled.len());
+    for entry in bundled {
+        let refuse =
+            |reason: String| ImageError::Vm(format!("package `{}`: {reason}", entry.package));
+        let pin = ComponentPin::from_json(&entry.pin_json)
+            .map_err(|e| refuse(format!("`vm-plugin.json` is no VM plugin pin: {e}")))?;
+        let host =
+            WasmtimePlugin::load(&pin, &entry.component_wasm).map_err(|e| refuse(e.to_string()))?;
+        let descriptor = plugins
+            .load(Arc::new(host), capabilities)
+            .map_err(|e| refuse(e.to_string()))?;
+        packages.push((descriptor.id.clone(), entry.package.clone()));
+    }
+    Ok((plugins, packages))
 }
 
-impl ImagePlugin {
-    fn head(&self) -> Result<PinHead, ImageError> {
-        serde_json::from_str(&self.pin).map_err(|err| {
-            ImageError::Corrupt(format!(
-                "the VM plugin of package `{}` has no readable pin: {err}",
-                self.package
-            ))
-        })
-    }
-
-    /// The plugin's id, `<id>` of `from "plugin:<id>"`.
-    ///
-    /// # Errors
-    /// When the pin is unreadable.
-    pub fn id(&self) -> Result<String, ImageError> {
-        self.head().map(|head| head.identity.id)
-    }
-
-    /// Why `route` refuses the program, naming the package.
-    #[must_use]
-    pub fn unsupported(&self, route: &str) -> String {
-        format!(
-            "package `{}` ships a VM plugin, which {route} does not link; \
-             use `flick run --target vm`",
-            self.package
-        )
-    }
-
-    fn check(&self) -> Result<(), ImageError> {
-        let digest = format_hash(&sha256_bytes(&self.component));
-        if self.head()?.sha256.eq_ignore_ascii_case(&digest) {
-            return Ok(());
-        }
-        Err(ImageError::Corrupt(format!(
-            "the VM plugin of package `{}` does not match its pin: its sha256 is {digest}",
-            self.package
-        )))
-    }
-}
-
-impl VmImage {
-    /// The VM plugins of the program's packages, in the order they load.
-    #[must_use]
-    pub fn plugins(&self) -> &[ImagePlugin] {
-        &self.plugins
-    }
-
-    /// Attaches the VM plugins of the program's packages.
-    ///
-    /// # Errors
-    /// When a component differs from its pin, two plugins are of one
-    /// package, or the image carries live state.
-    pub fn with_plugins(mut self, plugins: Vec<ImagePlugin>) -> Result<Self, ImageError> {
-        self.plugins = plugins;
-        self.check_plugins()?;
-        Ok(self)
-    }
-
-    /// Checks the plugins of an image that may come from anywhere.
-    pub(super) fn check_plugins(&self) -> Result<(), ImageError> {
-        let mut packages = BTreeSet::new();
-        for plugin in &self.plugins {
-            if !packages.insert(plugin.package.as_str()) {
-                return Err(ImageError::Corrupt(format!(
-                    "two VM plugins of package `{}`",
-                    plugin.package
-                )));
+/// Reconstructs closed module declaration interfaces from [`VmImage::interfaces`],
+/// merging non-exported `foreign_schemes` back into exports so plugin signature
+/// linking validates private `foreign ... from "plugin:<id>"` bindings too.
+pub(super) fn image_declaration_interfaces(records: &[ModuleRecord]) -> Vec<Interface> {
+    records
+        .iter()
+        .map(|rec| {
+            let mut iface = rec.interface.clone();
+            for (name, scheme) in &rec.foreign_schemes {
+                if iface.find(Namespace::Value, name).is_none() {
+                    iface.exports.push(Export {
+                        entity: Entity {
+                            module: rec.name.clone(),
+                            namespace: Namespace::Value,
+                            name: name.clone(),
+                        },
+                        decl: Decl::Foreign,
+                        parent: None,
+                        scheme: Some(scheme.clone()),
+                        definition: None,
+                        blocked: None,
+                        at: None,
+                        via: Vec::new(),
+                    });
+                }
             }
-            plugin.check()?;
-        }
-        // a run with plugins starts from the initializers, not from saved values
-        if !self.plugins.is_empty()
-            && (self.has_initialized_globals() || !self.heap.objects.is_empty())
-        {
-            return Err(ImageError::Corrupt(
-                "an image with saved state carries VM plugins".into(),
-            ));
-        }
-        Ok(())
-    }
+            iface
+        })
+        .collect()
+}
 
-    /// The interface of each module with its private `foreign` bindings,
-    /// against which plugins are linked.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[must_use]
-    pub fn declared_interfaces(&self) -> Vec<Interface> {
-        (self.interfaces.iter())
-            .map(|record| {
-                let mut interface = record.interface.clone();
-                let private = foreign_exports(&record.name, &record.foreign_schemes);
-                interface.exports.extend(private);
-                interface
-            })
-            .collect()
+fn plugin_of(error: &PluginError) -> Option<&str> {
+    match error {
+        PluginError::Unbound { plugin, .. } | PluginError::Signature { plugin, .. } => Some(plugin),
+        _ => None,
     }
 }
 
-/// The `foreign` bindings of `module` with `schemes`, as exports.
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn foreign_exports<'a>(
-    module: &'a str,
-    schemes: &'a BTreeMap<String, Type>,
-) -> impl Iterator<Item = Export> + 'a {
-    schemes.iter().map(|(name, scheme)| Export {
-        entity: Entity {
-            module: module.to_owned(),
-            namespace: Namespace::Value,
-            name: name.clone(),
-        },
-        decl: Decl::Foreign,
-        parent: None,
-        scheme: Some(scheme.clone()),
-        definition: None,
-        blocked: None,
-        at: None,
-        via: Vec::new(),
-    })
+/// Verifies and links all bundled VM plugins in `image` under `capabilities`.
+/// Returns `Ok(None)` when `image` has no bundled plugins and no `plugin:`
+/// foreign calls (or when linking succeeds with an empty registry and full
+/// capabilities).
+pub fn link_image_plugins(
+    image: &VmImage,
+    capabilities: CapabilitySet,
+) -> Result<Option<Linked>, ImageError> {
+    let (plugins, packages) = load_image_plugins(image.vm_plugins(), capabilities)?;
+    let interfaces = if packages.is_empty() {
+        Vec::new()
+    } else {
+        image_declaration_interfaces(image.interfaces())
+    };
+    let linked = plugins.link(image.program(), &interfaces).map_err(|e| {
+        let package = packages
+            .iter()
+            .find(|(id, _)| plugin_of(&e) == Some(id.as_str()))
+            .map(|(_, package)| package.as_str());
+        match package {
+            Some(pkg) => ImageError::Vm(format!("package `{pkg}`: {e}")),
+            None => ImageError::Vm(e.to_string()),
+        }
+    })?;
+    Ok((!packages.is_empty()).then_some(linked))
 }
 
-/// Checks that this build can load `image` and that it needs no VM plugin:
-/// a host that links none must not run the program without them.
-pub(super) fn verify_loadable(image: &VmImage) -> Result<(), ImageError> {
-    let expected_compiler = compiler_hash();
-    if image.compiler_hash != expected_compiler {
-        return Err(ImageError::CompilerHashMismatch {
-            expected: expected_compiler,
-            found: image.compiler_hash,
-        });
-    }
-    let expected_ir = memory_ir_hash();
-    if image.memory_ir_hash != expected_ir {
-        return Err(ImageError::MemoryIrHashMismatch {
-            expected: expected_ir,
-            found: image.memory_ir_hash,
-        });
-    }
-    if let Some(plugin) = image.plugins().first() {
-        return Err(ImageError::Vm(plugin.unsupported("this route")));
+fn check_image_for_plugin_run(image: &VmImage, entry: &Name) -> Result<(), ImageError> {
+    crate::ensure_host_installed();
+    image.verify_hashes()?;
+    verify_image(image)?;
+    image.check_compiled_runtime(entry)?;
+    if image.has_initialized_globals() || !image.heap.objects.is_empty() {
+        return Err(ImageError::Vm(
+            "warm images with snapshotted globals do not support bundled VM plugins yet".into(),
+        ));
     }
     Ok(())
+}
+
+/// Executes `entry` in a standalone [`VmImage`] on Reference with linked VM
+/// `plugins` under `sandbox`.
+#[expect(clippy::too_many_arguments, reason = "sandboxed plugin image runner")]
+pub fn execute_sandboxed_image_main_with_plugins(
+    heap: &mut Heap,
+    image: &VmImage,
+    entry: &Name,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+    sandbox: &SandboxConfig,
+    plugins: &Linked,
+) -> Result<ExecutionReport, ImageError> {
+    check_image_for_plugin_run(image, entry)?;
+    Ok(reference::execute_main_with_plugins(
+        heap,
+        image.program(),
+        entry,
+        image.root_layer(),
+        host_mode,
+        sandbox,
+        plugins,
+        program_args,
+        Some(console_sink),
+    ))
+}
+
+/// Executes `entry` in a standalone [`VmImage`] on the Engine with linked VM
+/// `plugins` under `sandbox`.
+#[expect(clippy::too_many_arguments, reason = "sandboxed plugin image runner")]
+pub fn execute_sandboxed_image_main_engine_with_plugins(
+    heap: &mut Heap,
+    image: &VmImage,
+    entry: &Name,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+    sandbox: &SandboxConfig,
+    plugins: &Linked,
+) -> Result<ExecutionReport, ImageError> {
+    check_image_for_plugin_run(image, entry)?;
+    engine::execute_main_with_plugins(
+        heap,
+        image.program(),
+        entry,
+        image.root_layer(),
+        host_mode,
+        sandbox,
+        plugins,
+        program_args,
+        Some(console_sink),
+    )
+    .map_err(|err| ImageError::Vm(err.to_string()))
+}
+
+/// Executes `entry` in a standalone [`VmImage`] on Engine+native with linked VM
+/// `plugins` under `sandbox`.
+#[expect(clippy::too_many_arguments, reason = "sandboxed plugin image runner")]
+pub fn execute_sandboxed_image_main_native_with_plugins(
+    heap: &mut Heap,
+    image: &VmImage,
+    entry: &Name,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+    sandbox: &SandboxConfig,
+    plugins: &Linked,
+) -> Result<ExecutionReport, ImageError> {
+    check_image_for_plugin_run(image, entry)?;
+    native::execute_main_with_plugins(
+        heap,
+        image.program(),
+        entry,
+        image.root_layer(),
+        host_mode,
+        sandbox,
+        plugins,
+        program_args,
+        Some(console_sink),
+    )
+    .map_err(|err| ImageError::Vm(err.to_string()))
 }

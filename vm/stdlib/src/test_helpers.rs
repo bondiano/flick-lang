@@ -1,15 +1,11 @@
 //! Shared test-runner discovery, selection, value inspection, and assertion
 //! formatting helpers used by both Reference and the Engine test runners.
 
-use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
 use crate::primitives;
-use flick_vm_core::sandbox::SandboxConfig;
-use flick_vm_core::{
-    CauseToken, Data, Error, Heap, LanguageExit, PluginInvoker, Reason, TestCaseResult, Value,
-};
+use flick_vm_core::{CauseToken, Data, Error, Heap, LanguageExit, Reason, TestCaseResult, Value};
 
 /// Metadata discovered for one leaf test case before any test body executes.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,13 +31,6 @@ pub enum OnlyMode {
     Forbid,
 }
 
-/// The sandbox a test suite runs in and the VM plugins linked to it.
-#[derive(Debug, Clone, Copy)]
-pub struct TestSandbox<'a> {
-    pub config: &'a SandboxConfig,
-    pub plugins: &'a Arc<dyn PluginInvoker>,
-}
-
 /// Selection and policy options applied before any test body executes.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TestRunOptions<'a> {
@@ -49,8 +38,6 @@ pub struct TestRunOptions<'a> {
     pub filter: Option<&'a str>,
     pub only_mode: OnlyMode,
     pub default_timeout_ms: Option<f64>,
-    /// `None` runs the suite unrestricted and with no plugin.
-    pub sandbox: Option<TestSandbox<'a>>,
 }
 
 /// Outcome of executing a test suite with explicit [`TestRunOptions`].

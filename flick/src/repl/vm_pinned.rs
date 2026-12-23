@@ -85,7 +85,7 @@ impl VmReplEngine {
         });
         let (base, entries, globals) = match loaded {
             Ok(loaded) => loaded,
-            Err(diagnostic) => return self.fail_startup(diagnostic, color),
+            Err(diagnostic) => return self.fail_pinned(diagnostic, color),
         };
         let specs: Vec<_> = (base.image.interfaces().iter())
             .filter(|record| base.modules.contains(&record.name))
@@ -112,7 +112,7 @@ impl VmReplEngine {
         ));
     }
 
-    pub(super) fn fail_startup(&mut self, diagnostic: Diagnostic, color: bool) {
+    fn fail_pinned(&mut self, diagnostic: Diagnostic, color: bool) {
         let rendered =
             render_diagnostics(&SourceMap::default(), slice::from_ref(&diagnostic), color);
         self.project_state.startup_diagnostics = vec![diagnostic];

@@ -79,6 +79,10 @@ pub fn execute_prepared_main_with_persistent(
         machine.cells = flat_cells;
         machine.lazies = flat_lazies;
         machine.native_ffi = persistent.native_ffi.clone();
+        #[cfg(feature = "vm-plugins")]
+        {
+            machine.plugins.clone_from(&persistent.plugins);
+        }
         if !persistent.globals.is_empty() {
             let unused: Vec<Value> = mem::take(&mut persistent.globals).into_values().collect();
             let _ = heap.drop_values(unused);

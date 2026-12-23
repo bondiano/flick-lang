@@ -5,7 +5,6 @@ use std::slice;
 use flick_core::ir::memory::Name;
 
 use super::load::restore_standalone_persistent;
-use super::plugins::verify_loadable;
 use super::{ImageError, VmImage};
 use crate::engine::native;
 use crate::engine::{self, PrepareOpts, RunStats, session as engine_session};
@@ -199,7 +198,7 @@ fn execute_image_main_bytecode_measured(
     sandbox: Option<&SandboxConfig>,
 ) -> Result<(ExecutionReport, RunStats), ImageError> {
     crate::ensure_host_installed();
-    verify_loadable(image)?;
+    image.verify_hashes()?;
     verify_image(image)?;
     image.check_compiled_runtime(entry)?;
     if let Some(cfg) = sandbox
@@ -337,7 +336,7 @@ fn execute_image_main_bytecode(
     sandbox: Option<&SandboxConfig>,
 ) -> Result<ExecutionReport, ImageError> {
     crate::ensure_host_installed();
-    verify_loadable(image)?;
+    image.verify_hashes()?;
     verify_image(image)?;
     image.check_compiled_runtime(entry)?;
     if let Some(cfg) = sandbox

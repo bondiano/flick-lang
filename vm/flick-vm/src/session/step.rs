@@ -128,6 +128,14 @@ impl VmSession {
             return Err(denied);
         }
         self.program.load(incoming);
+        #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+        if let Err(message) = self.relink_vm_plugins() {
+            self.rollback_module(&entry.module);
+            return Err(EvalOutcome::Fault {
+                message,
+                stdout: String::new(),
+            });
+        }
         if let Some(err_outcome) = self.ensure_root_layer(root, None) {
             self.rollback_module(&entry.module);
             return Err(err_outcome);

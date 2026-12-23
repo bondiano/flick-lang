@@ -90,7 +90,7 @@ const bytesToHex = (bytes: Uint8Array): string => {
   return out;
 };
 
-/** Reads the 32-byte compiler and memory-IR hashes from a v3 `.fvm` (`FLKM`) header. */
+/** Reads the 32-byte compiler and memory-IR hashes from a v2 `.fvm` (`FLKM`) header. */
 export const readImageHeaderHashes = (
   bytes: Uint8Array,
 ): { readonly compilerHash: string; readonly memoryIrHash: string } | null => {
@@ -99,7 +99,7 @@ export const readImageHeaderHashes = (
     return null;
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (view.getUint32(4, true) !== 3) return null;
+  if (view.getUint32(4, true) !== 2) return null;
   return {
     compilerHash: bytesToHex(bytes.subarray(8, 40)),
     memoryIrHash: bytesToHex(bytes.subarray(40, 72)),

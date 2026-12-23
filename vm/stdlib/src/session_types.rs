@@ -34,6 +34,8 @@ pub struct SessionPersistentState {
     pub cells: Vec<Value>,
     pub lazies: Vec<Value>,
     pub native_ffi: LinkedFfi,
+    #[cfg(feature = "vm-plugins")]
+    pub plugins: Option<Arc<dyn flick_vm_core::PluginInvoker>>,
 }
 
 /// Parameters for one phrase/command evaluation step on a persistent session.

@@ -15,6 +15,7 @@ workspace = true
 native-host = []
 record-shapes = ["flick-vm-core/record-shapes"]
 ffi = ["native-host"]
+vm-plugins = ["flick-vm-core/vm-plugins"]
 
 [dependencies]
 base64 = "0.22.1"

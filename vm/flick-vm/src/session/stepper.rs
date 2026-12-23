@@ -10,8 +10,7 @@ use flick_core::ir::memory::{CodeId, Name, Program};
 use crate::debug::DebugRun;
 use crate::engine::PreparedStats;
 use crate::engine::native::{
-    BailoutHook, ExecutionCounters, Prepared as NativePrepared, RegionBailoutHook,
-    compile_prepared, execute_session_prepared,
+    BailoutHook, ExecutionCounters, RegionBailoutHook, execute_session_prepared,
 };
 use crate::engine::opcode::Prepared;
 use crate::engine::session as engine_session;
@@ -454,7 +453,14 @@ impl VmSession {
             return Ok(((*compiled.bytecode).clone(), Some(native)));
         }
         let extra_codes = self.all_pinned_codes();
-        let prepared = prepare_verified_engine(self.program.program(), entry, None, &extra_codes)?;
+        let prepared = prepare_verified_engine(
+            self.program.program(),
+            entry,
+            None,
+            &extra_codes,
+            #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+            self.linked_vm_plugins(),
+        )?;
         Ok((prepared, None))
     }
 
@@ -472,7 +478,14 @@ impl VmSession {
         {
             return Ok(Arc::clone(&cached.image));
         }
-        let prepared = prepare_verified_engine(self.program.program(), entry, root, &extra_codes)?;
+        let prepared = prepare_verified_engine(
+            self.program.program(),
+            entry,
+            root,
+            &extra_codes,
+            #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
+            self.linked_vm_plugins(),
+        )?;
         let deps: BTreeSet<Name> = prepared.global_names.iter().cloned().collect();
         let arc = Arc::new(prepared);
         self.engine_cache.insert(
@@ -482,30 +495,6 @@ impl VmSession {
                 deps,
             },
         );
-        Ok(arc)
-    }
-
-    pub(super) fn get_or_prepare_native(
-        &mut self,
-        entry: &Name,
-        root: Option<&Name>,
-    ) -> Result<Arc<NativePrepared>, HotSwapError> {
-        let extra_codes = self.all_pinned_codes();
-        if let Some(cached) = self.native_cache.get(entry, root)
-            && extra_codes
-                .iter()
-                .all(|code| cached.bytecode.code_indices.contains_key(code))
-        {
-            return Ok(cached);
-        }
-        let bytecode = prepare_verified_engine(self.program.program(), entry, root, &extra_codes)?;
-        let prepared =
-            compile_prepared(bytecode).map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
-        let mut deps: BTreeSet<Name> = prepared.bytecode.global_names.iter().cloned().collect();
-        deps.extend(prepared.region_deps());
-        let arc = Arc::new(prepared);
-        self.native_cache
-            .insert(entry.clone(), root.cloned(), Arc::clone(&arc), deps);
         Ok(arc)
     }
 

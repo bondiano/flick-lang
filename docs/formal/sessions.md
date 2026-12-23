@@ -233,12 +233,10 @@ live `VmSession` into a self-framing `FLKM` binary container:
      values (closures, partial applications, ADTs, canonical/shaped records,
      `Ref` cycles, and `Lazy` cells with exact reference counts);
    - `repl-meta` (optional): session phrase metadata for `:image save|load`.
-   - `plugins` (optional): the VM plugin of each package that ships one, its
-     pin and its component, which must match the pin's sha256;
-   - `requirements` (required) records one reachable binding
+   - `requirements` (required in format v2) records one reachable binding
      per service, with its source span when available. The loader recomputes
      this list from verified code and compares the deterministic CBOR bytes.
-     It rejects images of older formats. Before mutating a live session, it also checks
+     It rejects v1 images. Before mutating a live session, it also checks
      dependencies resolved by the link, the selected entry and any code
      referenced by the restored heap against the active runtime. Sandbox
      permissions apply separately.
