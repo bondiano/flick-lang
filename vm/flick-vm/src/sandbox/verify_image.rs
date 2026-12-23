@@ -68,9 +68,8 @@ pub fn verify_image_bytes(bytes: &[u8]) -> Result<VmImage, ImageError> {
             bytes.len()
         )));
     }
-    let image = VmImage::decode(bytes)?;
-    verify_image(&image)?;
-    Ok(image)
+    // Decoding ends with [`verify_image`].
+    VmImage::decode(bytes)
 }
 
 /// Performs full security verification on a decoded [`VmImage`] before loading
@@ -80,11 +79,17 @@ pub fn verify_image_bytes(bytes: &[u8]) -> Result<VmImage, ImageError> {
 /// Returns [`ImageError::Corrupt`] if any structural or security invariant is
 /// violated.
 pub fn verify_image(image: &VmImage) -> Result<(), ImageError> {
+    verify_image_contents(image)?;
+    verify_prepared_metadata(image)
+}
+
+/// [`verify_image`] without the embedded Engine metadata, for a caller that
+/// prepares and verifies the bytecode it runs itself. The metadata of an image
+/// read from bytes was checked when it was decoded.
+pub(crate) fn verify_image_contents(image: &VmImage) -> Result<(), ImageError> {
     verify_manifest(image)?;
     verify_program_and_globals(image)?;
-    verify_heap(image)?;
-    verify_prepared_metadata(image)?;
-    Ok(())
+    verify_heap(image)
 }
 
 fn verify_manifest(image: &VmImage) -> Result<(), ImageError> {
@@ -487,7 +492,7 @@ mod tests {
         Block, Exit, Function, Global, Instruction, Name, Operation, Program,
     };
 
-    use super::{ImageError, MAX_SYNTH_FUNCTIONS, verify_image};
+    use super::{ImageError, MAX_SYNTH_FUNCTIONS, verify_image, verify_image_bytes};
     use crate::image::build_static_image;
 
     #[test]
@@ -526,6 +531,11 @@ mod tests {
             .expect("prepared metadata")
             .functions = base_fns + MAX_SYNTH_FUNCTIONS + 1;
 
+        let bytes = image.encode().expect("encode");
+        assert!(
+            verify_image_bytes(&bytes).is_err(),
+            "decoding must reject the tampered metadata before anything runs"
+        );
         let err = verify_image(&image).expect_err("tampered prepared count must be rejected");
         match err {
             ImageError::Corrupt(msg) => assert!(
