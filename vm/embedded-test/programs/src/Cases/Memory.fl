@@ -11,7 +11,11 @@ import Device.Host
 import Device.Memory exposing (Blocks, Request, Use(..))
 import Device.Sensor exposing (Sensor)
 import Device.Timer
+import List
+import Result
 import Static exposing (Area, Claimed(..))
+import Std.Base exposing (race_first)
+import String
 import UInt8
 
 // What went wrong, or "ok".
