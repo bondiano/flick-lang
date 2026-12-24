@@ -1,0 +1,368 @@
+//! `flick build --memory-report`: where the output of a build uses memory, and
+//! whether it fits the memory profile of its target.
+
+use std::cmp::Reverse;
+use std::path::Path;
+
+use flick_backend::sha256;
+use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::project::memory::{Entry, Fit, Known, Measured, Profile, Use};
+use serde::Serialize;
+
+use crate::artifact::Artifact;
+
+mod parts;
+#[cfg(test)]
+mod tests;
+mod text;
+
+/// The version of the JSON form.
+const SCHEMA: u32 = 1;
+
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub schema: u32,
+    pub target: String,
+    /// `debug` or `release`.
+    pub build: &'static str,
+    /// Names everything the memory profile says; `null` without one.
+    pub profile: Option<String>,
+    /// The firmware the profile counts.
+    pub firmware: Option<String>,
+    pub programs: Vec<Program>,
+}
+
+/// One entry of the build, or the library it makes.
+#[derive(Debug, Serialize)]
+pub struct Program {
+    pub entry: Option<String>,
+    pub module: Option<String>,
+    /// `null` when the build made no single file for it.
+    pub artifact: Option<Built>,
+    pub figures: Vec<Figure>,
+    pub regions: Vec<Region>,
+    pub overruns: Vec<Overrun>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Built {
+    pub path: String,
+    pub stage: Stage,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// The step of a build a file comes from, and so what its size says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Stage {
+    /// Source in another language: an engine compiles it when it runs.
+    GeneratedSource,
+    /// WebAssembly, which an engine compiles when it runs.
+    WebAssembly,
+    /// An image a virtual machine loads.
+    VmImage,
+    /// A virtual machine and an image in one file.
+    #[cfg(feature = "vm")]
+    PackedImage,
+    /// An executable a linker made.
+    LinkedBinary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Figure {
+    pub name: String,
+    /// What the number counts.
+    pub of: Quantity,
+    /// `null` when it is not known.
+    pub bytes: Option<u64>,
+    pub basis: Basis,
+    /// Where the number comes from, or why there is none.
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Quantity {
+    /// Bytes of the built file.
+    File,
+    /// Memory the program sees as its own.
+    GuestMemory,
+    /// Memory of the target that a use takes.
+    TargetMemory,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Basis {
+    /// Counted in the built file, or fixed by it.
+    Exact,
+    /// Set by an option or the memory profile.
+    Limit,
+    /// Seen in a run of this very program.
+    Measured,
+    Unknown,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Region {
+    #[serde(flatten)]
+    pub fit: Fit,
+    /// `null` when a use has no known size.
+    pub unassigned: Option<u64>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Overrun {
+    /// The region, or the use that is above its limit.
+    pub place: String,
+    pub required: u64,
+    pub available: u64,
+    pub entries: Vec<Entry>,
+}
+
+/// What a build knows when its files are ready.
+pub struct Input<'a> {
+    pub target: &'a str,
+    pub release: bool,
+    /// The entries, by name and module.
+    pub entries: &'a [(String, String)],
+    /// The path of the file each entry starts from, by its name.
+    pub runners: &'a [(String, String)],
+    pub artifacts: &'a [Artifact],
+    pub profile: Option<&'a Profile>,
+    /// The heap limit of the virtual machine, in counted bytes.
+    pub heap_limit: Option<u64>,
+}
+
+impl Report {
+    pub fn new(input: &Input<'_>) -> Self {
+        let programs = if input.entries.is_empty() {
+            let files = (input.artifacts.iter()).filter(|file| {
+                parts::stage(file).is_some_and(|stage| stage != Stage::GeneratedSource)
+            });
+            let mut all: Vec<_> = files.map(|file| program(input, None, Some(file))).collect();
+            if all.is_empty() {
+                all.push(program(input, None, None));
+            }
+            all
+        } else {
+            let entries = input.entries.iter();
+            entries
+                .map(|entry| program(input, Some(entry), started_from(input, &entry.0)))
+                .collect()
+        };
+        Self {
+            schema: SCHEMA,
+            target: input.target.to_owned(),
+            build: if input.release { "release" } else { "debug" },
+            profile: input.profile.map(Profile::identity),
+            firmware: (input.profile)
+                .and_then(|profile| profile.firmware.as_ref())
+                .map(|firmware| format!("{} {}", firmware.name, firmware.identity)),
+            programs,
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("a report is plain data")
+    }
+
+    /// An error for each region and limit that is too small.
+    pub fn problems(&self) -> Vec<Diagnostic> {
+        let overruns = self.programs.iter().flat_map(|program| {
+            let what = program.artifact.as_ref().map_or_else(
+                || program.entry.clone().unwrap_or_else(|| "the build".into()),
+                |built| built.path.clone(),
+            );
+            (program.overruns.iter()).map(move |overrun| overrun.diagnostic(&what))
+        });
+        overruns.collect()
+    }
+}
+
+impl Overrun {
+    fn diagnostic(&self, what: &str) -> Diagnostic {
+        let mut entries: Vec<_> = self.entries.iter().collect();
+        entries.sort_by_key(|entry| Reverse(entry.bytes));
+        let entries = (entries.iter())
+            .map(|entry| format!("{} {}", entry.name, entry.bytes))
+            .collect::<Vec<_>>();
+        let listed = if entries.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", entries.join(", "))
+        };
+        Diagnostic::new(
+            codes::P073,
+            Severity::Error,
+            format!(
+                "`{what}` needs {} bytes of `{}`, which has {}, {} too few{listed}",
+                self.required,
+                self.place,
+                self.available,
+                self.required - self.available,
+            ),
+        )
+    }
+}
+
+/// The file the entry `name` starts from. A backend that writes a module and
+/// no runner names the module after the entry.
+fn started_from<'a>(input: &Input<'a>, name: &str) -> Option<&'a Artifact> {
+    let runner = (input.runners.iter())
+        .find(|(entry, _)| entry == name)
+        .and_then(|(_, path)| input.artifacts.iter().find(|file| file.path == *path));
+    runner.or_else(|| {
+        input.artifacts.iter().find(|file| {
+            let path = Path::new(&file.path);
+            parts::stage(file).is_some() && path.file_stem().is_some_and(|stem| stem == name)
+        })
+    })
+}
+
+fn program(
+    input: &Input<'_>,
+    entry: Option<&(String, String)>,
+    file: Option<&Artifact>,
+) -> Program {
+    let mut known = Known::new();
+    let mut figures;
+    let stage = file.and_then(parts::stage);
+    match file.zip(stage) {
+        None | Some((_, Stage::GeneratedSource)) => figures = parts::sources(input.artifacts),
+        Some((file, stage)) => figures = parts::figures(file, stage, &mut known),
+    }
+    if input.profile.is_some() || stage == Some(Stage::VmImage) {
+        uses(input, &known, &mut figures);
+    }
+    let sha256 = file.map(|file| sha256(&file.contents));
+    if let Some((profile, sha256)) = input.profile.zip(sha256.as_deref())
+        && let Some(measured) = &profile.measured
+    {
+        peaks(input.target, sha256, profile, measured, &mut figures);
+    }
+    if stage.is_some_and(|stage| stage != Stage::VmImage) {
+        figures.push(Figure::unknown(
+            "process",
+            Quantity::TargetMemory,
+            "only a run shows how much memory the process takes",
+        ));
+    }
+    let fits = (input.profile).map_or_else(Vec::new, |profile| profile.fit(&known));
+    let mut overruns: Vec<Overrun> = (fits.iter())
+        .filter(|fit| fit.missing().is_some())
+        .map(|fit| Overrun {
+            place: fit.region.clone(),
+            required: fit.at_start,
+            available: fit.capacity,
+            entries: fit.entries.clone(),
+        })
+        .collect();
+    let above = (input.profile).map_or_else(Vec::new, |profile| profile.above_limit(&known));
+    overruns.extend(above.into_iter().map(|(it, required, available)| Overrun {
+        place: format!("limits.{}", it.name()),
+        required,
+        available,
+        entries: Vec::new(),
+    }));
+    Program {
+        entry: entry.map(|(name, _)| name.clone()),
+        module: entry.map(|(_, module)| module.clone()),
+        artifact: file
+            .zip(stage)
+            .zip(sha256)
+            .map(|((file, stage), sha256)| Built {
+                path: file.path.clone(),
+                stage,
+                bytes: file.contents.len() as u64,
+                sha256,
+            }),
+        figures,
+        regions: (fits.into_iter())
+            .map(|fit| Region {
+                unassigned: fit.unassigned(),
+                fit,
+            })
+            .collect(),
+        overruns,
+    }
+}
+
+/// What each use of the target's memory takes.
+fn uses(input: &Input<'_>, known: &Known, figures: &mut Vec<Figure>) {
+    if let Some(limit) = input.heap_limit {
+        figures.push(Figure {
+            name: "counted heap".into(),
+            of: Quantity::GuestMemory,
+            bytes: Some(limit),
+            basis: Basis::Limit,
+            source: "the option `heap-bytes`; counts values, not the memory they are kept in"
+                .into(),
+        });
+    }
+    for it in Use::ALL {
+        let limit = (input.profile).and_then(|profile| profile.limits.get(&it));
+        let figure = if let Some(&bytes) = known.get(&it) {
+            Figure {
+                name: it.name().into(),
+                of: Quantity::TargetMemory,
+                bytes: Some(bytes),
+                basis: Basis::Exact,
+                source: "the built file".into(),
+            }
+        } else if let Some(&bytes) = limit {
+            Figure {
+                name: it.name().into(),
+                of: Quantity::TargetMemory,
+                bytes: Some(bytes),
+                basis: Basis::Limit,
+                source: format!("`target.{}.limits.{}`", input.target, it.name()),
+            }
+        } else {
+            Figure::unknown(
+                it.name(),
+                Quantity::TargetMemory,
+                format!("`target.{}.limits.{}` is not set", input.target, it.name()),
+            )
+        };
+        figures.push(figure);
+    }
+}
+
+/// The peaks of a run, when it ran the file `sha256` names.
+fn peaks(
+    target: &str,
+    sha256: &str,
+    profile: &Profile,
+    measured: &Measured,
+    figures: &mut Vec<Figure>,
+) {
+    if let Some(what) = measured.differs(target, sha256, profile.firmware.as_ref()) {
+        figures.push(Figure::unknown(
+            "peaks",
+            Quantity::TargetMemory,
+            format!("`{}` was measured with another {what}", measured.path),
+        ));
+        return;
+    }
+    figures.extend(measured.run.peaks.iter().map(|(it, &bytes)| Figure {
+        name: format!("{} at most", it.name()),
+        of: Quantity::TargetMemory,
+        bytes: Some(bytes),
+        basis: Basis::Measured,
+        source: format!("`{}`", measured.path),
+    }));
+}
+
+impl Figure {
+    fn unknown(name: &str, of: Quantity, why: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            of,
+            bytes: None,
+            basis: Basis::Unknown,
+            source: why.into(),
+        }
+    }
+}

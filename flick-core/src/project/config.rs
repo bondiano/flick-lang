@@ -28,6 +28,8 @@ mod deps;
 #[cfg(feature = "native-project")]
 mod lint;
 #[cfg(feature = "native-project")]
+pub mod memory;
+#[cfg(feature = "native-project")]
 mod parse;
 #[cfg(feature = "native-project")]
 mod parse_targets;
@@ -223,6 +225,9 @@ pub struct Config {
     /// `[target.<name>]`: backend-declared options by target short name.
     #[cfg(feature = "native-project")]
     pub targets: BTreeMap<String, BTreeMap<String, TargetOption>>,
+    /// `[target.<name>.memory]` and `[target.<name>.limits]`, by target.
+    #[cfg(feature = "native-project")]
+    pub memory: BTreeMap<String, memory::TargetMemory>,
     /// `[sql] dialect`: the dialect of the database `sql` blocks are for.
     pub sql_dialect: &'static str,
     /// `[lint] allow`: warnings that are not reported.
@@ -426,6 +431,8 @@ impl Default for Config {
             build: Build::default(),
             #[cfg(feature = "native-project")]
             targets: BTreeMap::new(),
+            #[cfg(feature = "native-project")]
+            memory: BTreeMap::new(),
             sql_dialect: "",
             allow: Vec::new(),
             max_params_by_function: Vec::new(),

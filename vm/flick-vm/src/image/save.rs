@@ -151,6 +151,7 @@ fn save_session_modules_inner(
         modules: selected.into_iter().collect(),
         external_imports,
         code_owners,
+        static_areas: Vec::new(),
     };
 
     #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
@@ -275,6 +276,7 @@ pub fn build_static_image(
         modules: modules_set.into_iter().collect(),
         external_imports: BTreeMap::new(),
         code_owners,
+        static_areas: Vec::new(),
     };
 
     Ok(VmImage {

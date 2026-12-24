@@ -90,6 +90,10 @@ impl BuildCommand {
         progress.stage("Restoring cached artifacts");
         self.record(output, None, &output.entries, &artifacts);
         if current && !self.generation {
+            let too_large = self.check_memory(output, &artifacts);
+            if !too_large.is_empty() {
+                return Some(too_large);
+            }
             if !cache::outputs_current(&state, &output.out_dir, &paths) {
                 progress.stage("Recording build outputs");
                 if let Err(err) = cache::record_if(&state, &output.out_dir, paths, validate) {
@@ -139,6 +143,9 @@ impl BuildCommand {
         {
             super::hooks::emit(project, emitted);
         }
+        emitted
+            .diagnostics
+            .extend(self.check_memory(output, &emitted.artifacts));
         emitted.artifacts.extend(extra);
         let root = project.filter(|_| !self.generation).map(state_root);
         super::publication::publish_if(output, emitted, progress, root.as_deref(), validate);

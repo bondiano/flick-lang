@@ -97,6 +97,7 @@ pub fn pack(options: &PackArguments, global: &GlobalArguments) -> Outcome {
                 target: options.target.clone(),
                 out_dir: Some(stage.join("dist").to_string_lossy().into_owned()),
                 emit_ir: None,
+                memory_report: None,
                 profile: Some(ProfileArgument::Release),
                 backend_fuel: None,
                 labels: None,
@@ -111,6 +112,7 @@ pub fn pack(options: &PackArguments, global: &GlobalArguments) -> Outcome {
             generation: false,
             dev: false,
             built: RefCell::default(),
+            memory: RefCell::default(),
             modules: None,
         };
         entries = build.entries(&project);

@@ -224,6 +224,11 @@ pub struct BuildArguments {
     #[arg(long, value_enum, value_name = "FORMAT", num_args = 0..=1, default_missing_value = "json")]
     pub emit_ir: Option<IrFormat>,
 
+    /// Print where the built program uses memory, and whether it fits
+    /// `target.<name>.memory` of the project; `json` for other programs.
+    #[arg(long, value_enum, value_name = "FORMAT", num_args = 0..=1, default_missing_value = "text")]
+    pub memory_report: Option<ReportFormat>,
+
     /// `debug`, the reference lowering, or `release`, optimized; by default
     /// `build.profile` of the project.
     #[arg(long, value_enum)]
@@ -267,6 +272,12 @@ pub enum LabelsArgument {
     All,
     Components,
     None,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ReportFormat {
+    Text,
+    Json,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]

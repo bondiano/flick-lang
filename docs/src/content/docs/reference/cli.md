@@ -29,7 +29,7 @@ and [Contributed commands](../commands/)).
 | `init [--target <name>] [--template <name>] [--from <source> [--tag <tag> [--subdir <dir>] \| --sha256 <hex>]]` | adds the template files to the working directory while keeping existing unrelated files; every colliding template file is reported before anything is written (`FLICK-P019`), except an existing `AGENTS.md`, which is kept, and `flick.lock`, into which new pins are merged |
 | `check [paths] [--target <name>] [--environment <backend/platform>] [--watch] [--fix [--only codes]]` | checks Flick sources and standalone `.fln` files; without paths the source and test roots; `--target <name>` and `--environment <backend/platform>` override the target profile for environment preflight (`FLICK-P064` / `FLICK-E020`) and backend `check-target` validation (`FLICK-P059` on unknown target, `FLICK-P065` on malformed or mismatched environment); `--fix` applies the fixes that keep the program's meaning (such as removing a type annotation the value already has, `FLICK-T021`) to those files and reports what is left; `--only E002,F001` applies only the fixes of those codes, for a migration that changes nothing else |
 | `prove [paths] [--watch]` | verifies the proof modules of the proof root (`project.proof-dir`) and the function contracts (`where require ... ensure ...`) of the project's source and test modules, or of the files given, with the code they name; `check`, `build` and `test` type-check contracts without proving or lowering them and never read the proof root (see [the proof contract](https://github.com/bondiano/flick-lang/blob/main/docs/formal/proofs.md)) |
-| `build [paths] [--target <name>] [--runtime <name>] [--profile] [--labels all\|components\|none] [--emit-ir[=json\|cbor]] [--out-dir] [--watch] [--backend-fuel <n>] [--no-native-overrides] [<backend options>]` | compiles the project with the selected target backend; target-specific flags are declared by the selected backend (see [Target and backend options](#target-and-backend-options)); `--emit-ir` adds `program.ir.json` (or `program.ir.cbor`): the IR the backend gets, optimized in a release build, with the version of the IR it is written in; `--no-native-overrides` lowers Flick fallback bodies instead of `@native` overrides for conformance testing; shows build phases on stderr, then the module count and entry runners, or error counts and locations; `--silent`/`--quiet` and `--diagnostics json` suppress progress and the summary |
+| `build [paths] [--target <name>] [--runtime <name>] [--profile] [--labels all\|components\|none] [--emit-ir[=json\|cbor]] [--memory-report[=text\|json]] [--out-dir] [--watch] [--backend-fuel <n>] [--no-native-overrides] [<backend options>]` | compiles the project with the selected target backend; target-specific flags are declared by the selected backend (see [Target and backend options](#target-and-backend-options)); `--emit-ir` adds `program.ir.json` (or `program.ir.cbor`): the IR the backend gets, optimized in a release build, with the version of the IR it is written in; `--memory-report` shows where the built program uses memory (see [Memory profile and report](#memory-profile-and-report)); `--no-native-overrides` lowers Flick fallback bodies instead of `@native` overrides for conformance testing; shows build phases on stderr, then the module count and entry runners, or error counts and locations; `--silent`/`--quiet` and `--diagnostics json` suppress progress and the summary |
 | `build [paths] --inputs` | prints a conservative JSON input inventory (`key`, `files`, `roots`, `modules`) without writing build artifacts or cache entries |
 | `run [name] [--target <name>] [--runtime <name>] [--vm-tier <tier>] [--native on\|off] [--attach [addr]] [--attach-token-file <path>] [--entry M] [--profile] [--backend-fuel <n>] [--no-native-overrides] [--resources] [<backend options>] -- args` | builds with the selected target backend and runs the `main` of the entry `name` (the only one when left out), or with `--target vm` runs a project entry, standalone `.fl` file, or built `.fvm` image in process on the VM (with optional `--attach` opening an authenticated `flick-attach/0.1` REPL socket — off by default in all profiles); a `name` that is not an entry runs a script of [`[scripts]`](../project/#scripts), its shell commands in order until one fails, with `args` as their `"$@"`; a client entry (`target = "client"`) delegates to the selected backend's client runner (`FLICK-P067` if the backend has none); `--resources` prints on stderr, after the app ends, [the regions it opened and the resources of each](../resources/#seeing-what-a-run-acquired), with the same stdout and exit code, on a target whose runtime writes the runtime trace |
 | `dev [name] [--target <name>] [--entry M] [--profile] [--backend-fuel <n>] [--no-native-overrides] [<backend options>] -- args` | rebuilds on changes and replaces the running app; in a project with several entries and none named, it runs every non-client entry and, if any entry has `target = "client"`, delegates the client runner to the selected backend |
@@ -136,6 +136,111 @@ overrides `build.backend-fuel` in `flick.toml`. Use a positive integer for `n`.
 Wasmtime grants 10 billion units by default to each `generate` call, including
 the replay that checks determinism. Preflight, plugin and memory limits stay
 the same. The `flick/vm` flag `--fuel` limits execution of the program itself.
+
+### Memory profile and report
+
+`flick build --memory-report` prints where the built program uses memory; `--memory-report json` prints the same as JSON on standard output. It needs no board and no tools of a platform.
+
+```sh
+flick build --target vm --memory-report
+```
+
+```text
+Memory of the debug build for `vm`
+
+App.Main: main.fvm, VM image, 87437 bytes, sha256 0c5fd21eef08
+  In the files
+    header                               220  a section of the image
+    interfaces                         20273  a section of the image
+    code                               61058  a section of the image
+    …
+  In the memory of the target
+    image                              87437  the built file
+    static                                70  the built file
+    heap                                   ?  unknown: `target.vm.limits.heap` is not set
+    …
+```
+
+Every figure says what it counts and what it rests on:
+
+| `basis` | Meaning |
+| - | - |
+| `exact` | counted in the built file, or fixed by it |
+| `limit` | set by an option or by `[target.<name>.limits]`; the program may need less |
+| `measured` | the most a run of this very file took |
+| `unknown` | nothing says it; `bytes` is `null`, never zero |
+
+| `stage` of the file | What it is | Known from the build |
+| - | - | - |
+| `vm-image`, `packed-image` | an image a VM loads, alone or in one file with the VM | each section of the image; the bytes of every `Static.area` |
+| `web-assembly` | a module or component | code, data and names; the linear memory it declares |
+| `linked-binary` | an executable a linker made | its size, not its sections |
+| `generated-source` | source that an engine compiles when it runs | the size of the sources, maps and declarations of all entries together |
+
+The size of a file is not the memory of the process that runs it, so the report has no figure for the process. The heap limit of the VM (`heap-bytes`) counts values, not the memory they are kept in. No target proves a bound in bytes; [`@no_alloc`](/reference/syntax/) proves that a function takes none.
+
+A project may describe the memory of its target. Then every build, also one from the cache, checks that the program fits, and `FLICK-P073` names the region that is too small and what takes the most of it:
+
+```toml
+[target.vm.memory]
+version = 1
+firmware = "firmware.json"  # optional
+measured = "peaks.json"     # optional
+
+[target.vm.memory.regions.flash]
+size = "4MiB"
+origin = 0x42000000
+access = "read-only"
+
+[target.vm.memory.regions.sram]
+size = "320KiB"
+origin = 0x3FC88000
+align = 16
+reserve = "16KiB"
+features = ["dma"]
+
+[target.vm.memory.uses]
+image = "flash"
+static = "sram"
+heap = "sram"
+task-stack = "sram"
+
+[target.vm.limits]
+heap = "128KiB"
+task-stack = "8KiB"
+```
+
+- The uses are `image`, `bytecode`, `constants`, `static`, `heap`, `frames`, `registers`, `arguments`, `scheduler`, `task-stack`, `scratch`, `buffers` and `verifier`. `verifier` is given back before the program runs.
+- A use counts with its limit, or with its exact size when it has no limit. A use with neither leaves the free space of its region unknown.
+- Sizes are integers or strings with `KiB`, `MiB` or `GiB`. Each use is rounded up to `align` of its region; the report shows the sum as `padding`.
+- `alias-of` names the region that another one is a view of. Its uses count once, in the region it shows.
+- `board = "boards/one.toml"` reads `[memory]` and `[limits]` from a file of the board. Then `flick.toml` places uses and lowers limits, and may not define regions.
+
+The profile only plans: a build does not place anything in these regions.
+
+`firmware` names a manifest of what the program runs beside. A section with `load` also takes its size in the region that stores its initial values:
+
+```json
+{
+  "schema": 1,
+  "name": "app",
+  "identity": "build-17",
+  "sections": [
+    { "name": ".text", "region": "flash", "bytes": 200000 },
+    { "name": ".data", "region": "sram", "bytes": 1024, "load": "flash" }
+  ]
+}
+```
+
+`"map": "firmware.map"` reads the sections from a link map of GNU `ld` or LLD instead; with both, they have to agree.
+
+`measured` names the peaks of a run. They are shown only when `target`, the SHA-256 of the file and the `identity` of the firmware are those of this build:
+
+```json
+{ "schema": 1, "target": "vm", "artifact": "4f0c…", "firmware": "build-17", "peaks": { "heap": 90112 } }
+```
+
+The JSON report has `schema` (now `1`), `target`, `build`, `profile` and `firmware`, and for each entry in `programs` the `artifact`, the `figures`, the `regions` with their `entries`, and the `overruns`. `at_start` counts all uses of a region, `running` leaves out what is given back before the program runs, and `unassigned` is `null` when a use has no known size.
 
 ### Project templates (`new` and `init`)
 

@@ -7,6 +7,7 @@ use std::{fmt, ops};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
+use super::memory::{RawLimits, RawMemory, TargetMemory};
 use super::{
     BackendEnvironment, BackendPackage, Build, Profile, TargetDependency, TargetOption, TargetValue,
 };
@@ -17,6 +18,8 @@ use crate::types;
 
 pub(super) struct RawTargetTable {
     dependencies: Option<Spanned<RawDepsField>>,
+    memory: Option<RawMemory>,
+    limits: Option<RawLimits>,
     options: BTreeMap<Spanned<String>, Spanned<toml::Value>>,
 }
 
@@ -34,18 +37,25 @@ impl<'de> Deserialize<'de> for RawTargetTable {
                 f.write_str("a target options table")
             }
             fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut dependencies = None;
+                let (mut dependencies, mut memory, mut limits) = (None, None, None);
                 let mut options = BTreeMap::new();
                 while let Some(key) = map.next_key::<Spanned<String>>()? {
-                    if key.get_ref() == "dependencies" {
-                        dependencies = Some(map.next_value::<Spanned<RawDepsField>>()?);
-                    } else {
-                        let value = map.next_value::<Spanned<toml::Value>>()?;
-                        options.insert(key, value);
+                    match key.get_ref().as_str() {
+                        "dependencies" => {
+                            dependencies = Some(map.next_value::<Spanned<RawDepsField>>()?);
+                        }
+                        "memory" => memory = Some(map.next_value()?),
+                        "limits" => limits = Some(map.next_value()?),
+                        _ => {
+                            let value = map.next_value::<Spanned<toml::Value>>()?;
+                            options.insert(key, value);
+                        }
                     }
                 }
                 Ok(RawTargetTable {
                     dependencies,
+                    memory,
+                    limits,
                     options,
                 })
             }
@@ -228,22 +238,19 @@ pub(super) fn parse_build(
     })
 }
 
-#[allow(
-    clippy::type_complexity,
-    reason = "parsed target options plus extracted target dependencies"
-)]
+/// What the `[target]` tables hold.
+#[derive(Default)]
+pub(super) struct Targets {
+    pub options: BTreeMap<String, BTreeMap<String, TargetOption>>,
+    pub dependencies: Vec<TargetDependency>,
+    pub memory: BTreeMap<String, TargetMemory>,
+}
+
 pub(super) fn parse_targets(
     raw: RawTargets,
     span: &dyn Fn(ops::Range<usize>) -> Span,
-) -> Result<
-    (
-        BTreeMap<String, BTreeMap<String, TargetOption>>,
-        Vec<TargetDependency>,
-    ),
-    Diagnostic,
-> {
-    let mut out = BTreeMap::new();
-    let mut target_dependencies = Vec::new();
+) -> Result<Targets, Diagnostic> {
+    let mut out = Targets::default();
     for (name, table) in raw {
         let name_span = span(name.span());
         let name = name.into_inner();
@@ -258,8 +265,18 @@ pub(super) fn parse_targets(
         }
         let RawTargetTable {
             dependencies,
+            memory,
+            limits,
             options: raw_options,
         } = table.into_inner();
+        if memory.is_some() || limits.is_some() {
+            let memory = TargetMemory {
+                file: name_span.file,
+                memory: memory.unwrap_or_default(),
+                limits: limits.unwrap_or_default(),
+            };
+            out.memory.insert(name.clone(), memory);
+        }
         if let Some(deps) = dependencies {
             let value_span = span(deps.span());
             let RawDepsField::Table(entries) = deps.into_inner() else {
@@ -281,7 +298,7 @@ pub(super) fn parse_targets(
                         dep_span,
                     ));
                 };
-                target_dependencies.push(TargetDependency {
+                out.dependencies.push(TargetDependency {
                     target: name.clone(),
                     name: dep_name,
                     version,
@@ -324,9 +341,9 @@ pub(super) fn parse_targets(
                 },
             );
         }
-        out.insert(name, options);
+        out.options.insert(name, options);
     }
-    Ok((out, target_dependencies))
+    Ok(out)
 }
 
 fn is_target_name(name: &str) -> bool {

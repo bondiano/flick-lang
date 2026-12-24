@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::engine::native::is_native_regions_enabled;
-use crate::image::{ImageError, ImageHash, VmImage, compiler_hash, memory_ir_hash};
+use crate::image::{ImageError, ImageHash, Parts, VmImage, compiler_hash, memory_ir_hash};
 use crate::quickbin_stamp;
 use crate::sandbox::{
     CapabilitySet, MAX_IMAGE_BYTES, ResourceLimits, SandboxConfig, verify_cbor_budget,
@@ -417,6 +417,27 @@ pub fn read_quickbin_from_bytes(bytes: &[u8]) -> Result<Option<LoadedQuickbin>, 
         .get(start..start + total)
         .ok_or_else(|| ImageError::Truncated("quickbin payload slice out of bounds".into()))?;
     decode_payload(&parsed, payload).map(Some)
+}
+
+/// The parts of the Quickbin `bytes` before its image with their sizes, and the
+/// image; `None` when `bytes` has no Quickbin trailer.
+pub fn quickbin_parts(bytes: &[u8]) -> Result<Option<(Parts, &[u8])>, ImageError> {
+    let Some(at) = bytes.len().checked_sub(QUICKBIN_TRAILER_BYTES) else {
+        return Ok(None);
+    };
+    let trailer = bytes[at..].try_into().expect("the length of a trailer");
+    let Some(parsed) = parse_trailer(trailer, bytes.len() as u64)? else {
+        return Ok(None);
+    };
+    let image = (at.checked_sub(parsed.image_len))
+        .map(|start| &bytes[start..at])
+        .ok_or_else(|| ImageError::Truncated("quickbin image out of bounds".into()))?;
+    let parts = vec![
+        ("virtual machine", parsed.meta_offset),
+        ("run policy", parsed.meta_len as u64),
+        ("trailer", QUICKBIN_TRAILER_BYTES as u64),
+    ];
+    Ok(Some((parts, image)))
 }
 
 /// Inspects an open executable file for an appended Quickbin trailer by seeking

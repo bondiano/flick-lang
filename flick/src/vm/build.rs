@@ -14,7 +14,7 @@ use flick_vm::runtime::{Runtime, Service};
 use flick_vm::sandbox::SandboxConfig;
 
 use super::descriptor::{parse_exec_tier, parse_sandbox_config};
-use super::{RuntimeBinary, extensions, lower};
+use super::{RuntimeBinary, extensions, lower, static_areas};
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::sources::FsHost;
@@ -227,10 +227,14 @@ fn encode_image(
         .iter()
         .map(|m| m.declarations.as_ref())
         .collect();
+    let areas = static_areas::of(&lowered.program, &compilation.modules);
     timings::timed("vm image encode", || {
         let image = build_static_image(lowered.program, interfaces.to_vec(), entry, lowered.root)
             .and_then(|img| img.with_declaration_foreign_schemes(&declarations))
-            .map(|img| img.with_vm_plugins(bundled_plugins))
+            .map(|img| {
+                img.with_vm_plugins(bundled_plugins)
+                    .with_static_areas(areas)
+            })
             .map_err(|err| {
                 Diagnostic::new(
                     codes::P012,

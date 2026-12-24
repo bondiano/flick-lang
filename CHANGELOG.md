@@ -56,6 +56,13 @@ break programs.
 - **Steady loops on the VM.** The Engine reuses its working buffers, so a
   call, a read of a byte or a write into a buffer asks the system for no
   memory of its own.
+- **Where a program uses memory.** `flick build --memory-report` breaks the
+  built file into parts and says for every figure whether it is exact, a
+  limit, measured or unknown; `json` prints it for other programs. A project
+  may describe the memory of its target in `[target.<name>.memory]` and
+  `[target.<name>.limits]`, with a board file, a firmware manifest or a link
+  map. A profile that cannot be is `FLICK-P072`, a program that does not fit
+  is `FLICK-P073`.
 - **Writes without an error value.** `Local.Array.try_set` answers whether
   the index is inside the array. `Buffer.Local.set` uses it and allocates
   nothing on direct Wasm, and `Bytes.get_proven` reads the byte alone there.

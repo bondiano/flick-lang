@@ -13,6 +13,8 @@ mod load;
 #[cfg(feature = "native-project")]
 pub mod lock;
 #[cfg(feature = "native-project")]
+pub mod memory;
+#[cfg(feature = "native-project")]
 mod package_manifests;
 #[cfg(feature = "native-project")]
 mod packages;

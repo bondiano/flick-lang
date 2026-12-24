@@ -30,6 +30,9 @@ use super::{
 };
 use crate::sandbox::{MAX_IMAGE_BYTES, verify_cbor_budget, verify_image};
 
+mod sizes;
+pub use sizes::{Parts, image_parts};
+
 /// Fixed 4-byte container magic header.
 pub const IMAGE_MAGIC: &[u8; 4] = b"FLKM";
 
