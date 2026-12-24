@@ -199,6 +199,9 @@ impl Checker<'_> {
                 if self.names_region(c) && (direct || lease) {
                     *out = out.union(&self.zonk_caps(&self.qualifier_of(t, c)));
                 }
+                // the bound is on lifetimes: bare code under it still admits
+                // storage only its owner may use (E1)
+                out.owner |= !how.closed && self.bare_code(t);
                 match self.resolve(t) {
                     Type::Var(v @ Var::Named(_)) if !self.is_region(&v) => {
                         bounded.push((v, c.clone()));
@@ -252,6 +255,16 @@ impl Checker<'_> {
             | Type::Module(_)
             | Type::OpenedModule(..)
             | Type::Env(_) => {}
+        }
+    }
+
+    /// Whether `t` is a function or a task no qualifier is written on.
+    fn bare_code(&self, t: &Type) -> bool {
+        match self.follow(t) {
+            Type::Fun(..) | Type::Eff(..) => true,
+            Type::Bounded(t, _) => self.bare_code(&t),
+            Type::Forall(s) => self.bare_code(&s.body),
+            _ => false,
         }
     }
 

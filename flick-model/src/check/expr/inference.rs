@@ -164,10 +164,8 @@ impl Checker<'_> {
                 self.check(body, &full)
             }
             (_, Type::Forall(s)) => {
-                let qualifier = self
-                    .hidden_qualifiers(&full)
-                    .into_iter()
-                    .fold(Caps::default(), |a, b| a.union(&b));
+                let qualifiers = self.hidden_qualifiers(&full).into_iter();
+                let qualifier = qualifiers.reduce(|a, b| a.union(&b));
                 self.check_qualified_forall(e, s, qualifier, None, false)
             }
             // (Lam) against `(τ₁ →φ τ₂)^C` takes `C`, against a bare arrow `∅`.
@@ -276,7 +274,7 @@ impl Checker<'_> {
     /// (Let-Sig) with `σ` a `∀`: the value is checked with rigid variables,
     /// and a runtime step while it is built is `FLICK-T013` (`docs/formal/core.md#an-annotation-with-forall-bypasses-let-sig`).
     pub(super) fn check_forall(&mut self, e: &Term, s: &Scheme) -> Check<()> {
-        self.check_qualified_forall(e, s, Caps::default(), None, true)
+        self.check_qualified_forall(e, s, None, None, true)
     }
 
     /// (Let-Sig) against `(∀ᾱ. τ)^C`: the value has `τ^C`. A signed `let
@@ -287,7 +285,7 @@ impl Checker<'_> {
         &mut self,
         e: &Term,
         s: &Scheme,
-        qualifier: Caps,
+        qualifier: Option<Caps>,
         rec: Option<(&Name, &Scheme)>,
         bind_tyvars: bool,
     ) -> Check<()> {
@@ -304,8 +302,11 @@ impl Checker<'_> {
             self.locals.push((f.clone(), own));
         }
         self.note(e, |n| n.rigid = Some(rigid.clone()));
-        if !qualifier.is_empty() {
-            body = Self::qualify_hidden(body, &[qualifier]);
+        if let Some(c) = qualifier {
+            body = match body {
+                Type::Captured(t, own) => Type::Captured(t, own.union(&c)),
+                t => Type::Captured(Rc::new(t), c),
+            };
         }
         let outer = mem::replace(&mut self.stage, Stage::Pure);
         let steps = self.storage_steps();
