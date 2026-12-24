@@ -302,7 +302,7 @@ theorem State.reclaimLeases_holder (s : State) (holder : OwnerId) :
   | some b0 =>
       simp only [hb0, Option.map_some, Option.some.injEq] at hb
       subst hb
-      rw [ArenaBlock.reclaimHolder_holderOf]
+      rw [ArenaBlock.reclaimHolder_holderOf, ArenaBlock.clearHeld_holderOf]
       split <;> simp_all
 
 end Flick.MemoryMachine

@@ -1349,6 +1349,16 @@ Close first waits for owned work and runs the registered finalizers while
 their data is live; only then may backing storage be reclaimed. Closing
 twice must not release storage twice.
 
+A successful `PoolAcquireZeroed` clears the selected slot and marks that
+lease for a second clear. Explicit release and owner close both clear its
+elements before making it available again. The mark expires on return.
+Unmarked leases retain their elements. This applies to one-slot static
+areas as well. The memory machine models numeric zero as `Val.int 0`.
+`ArenaBlock.reclaim_zeroed` proves that a marked slot held by the closing
+owner becomes free and contains only zeroes. This property concerns the
+slot's observable elements and does not cover external copies or physical
+memory after process termination.
+
 `packages/std/src/Arena.fl` exposes opaque `Arena s` and `Value s a` with
 `make : Unit ->{Scope s} Arena s`,
 `alloc : Arena s -> a^c ->{} Value s (a^c)`, and
@@ -1545,6 +1555,22 @@ contribute no counted edge. These are ledger theorems, not proofs of heap
 acyclicity, physical reclamation, fresh identities, stale-handle rejection or
 the Rust implementation. Arbitrary counted scope work, persistent host ownership
 and verified compiler extraction remain separate obligations.
+
+### Request-loop retention measurement
+
+Run `cargo test -p flick-vm --test stats_json ref_retention -- --nocapture`
+to compare 1,000 and 10,000 requests in a single execution of each VM tier.
+Each request produces a different string of the same length. The test
+checks every response and records peak live objects, peak accounted bytes
+and the number of cells holding counted objects when teardown starts.
+These counters measure the VM heap. Process RSS includes other allocations.
+
+A fresh `Ref` per request retains one payload per request. Replacing the
+contents of one shared cell keeps just the latest payload. Frame-local
+`let mut` uses no root cells. The test checks that both latter peaks stay
+bounded as the request count grows, and that all three runs release their
+objects on teardown. Reuse a cell only if requests may share it. Prefer
+frame-local state for independent requests.
 
 ## 6. M4 proof summary, assumptions, unsupported constructs, and implementation-proof boundary
 

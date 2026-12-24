@@ -487,6 +487,7 @@ fn region_op(module: &str, export: &str) -> Option<RegionOp> {
         ("flick:rt", "bufferPoolMake") => RegionOp::PoolMake,
         ("flick:rt", "bufferPoolFree") => RegionOp::PoolFree,
         ("flick:rt", "bufferPoolAcquire") => RegionOp::PoolAcquire,
+        ("flick:rt", "bufferPoolAcquireZeroed") => RegionOp::PoolAcquireZeroed,
         ("flick:rt", "bufferPoolRelease") => RegionOp::PoolRelease,
         ("flick:rt", "staticArea") => RegionOp::StaticArea,
         ("flick:Scope", "flickAddFinalizer") => RegionOp::AddFinalizer,

@@ -1006,6 +1006,7 @@
 @flick-lang/runtime/rt borrowRead
 @flick-lang/runtime/rt bracket
 @flick-lang/runtime/rt bufferPoolAcquire
+@flick-lang/runtime/rt bufferPoolAcquireZeroed
 @flick-lang/runtime/rt bufferPoolFree
 @flick-lang/runtime/rt bufferPoolMake
 @flick-lang/runtime/rt bufferPoolRelease

@@ -70,11 +70,14 @@ main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (sum_mod7 10000))
 ";
 
-fn lower_loop_program() -> (Program, Name, Name) {
+#[path = "stats_json/ref_retention.rs"]
+mod ref_retention;
+
+fn lower_program(source: &str) -> (Program, Name, Name) {
     let entry = Name::new("StatsBench", "main");
     let mut sources = SourceMap::default();
     let (diags, comp) = project::compile(
-        &MemHost(LOOP_PROGRAM),
+        &MemHost(source),
         &mut sources,
         None,
         &[PathBuf::from("/StatsBench.fl")],
@@ -103,7 +106,7 @@ fn lower_loop_program() -> (Program, Name, Name) {
 
 #[test]
 fn measured_sandboxed_engine_and_native_report_deterministic_counters_with_zero_leaks() {
-    let (program, entry, root) = lower_loop_program();
+    let (program, entry, root) = lower_program(LOOP_PROGRAM);
     let sandbox = SandboxConfig::unrestricted();
     // Closed form for sum_{i=1}^{10000} (i % 7): floor(10000/7)*21 + 4*5/2 = 1428*21 + 10 = 29998.
     let expected = "29998\n";
@@ -192,7 +195,7 @@ fn measured_sandboxed_engine_and_native_report_deterministic_counters_with_zero_
 
 #[test]
 fn flick_vm_cli_stats_json_writes_file_or_stderr_without_polluting_stdout() {
-    let (program, entry, root) = lower_loop_program();
+    let (program, entry, root) = lower_program(LOOP_PROGRAM);
     let image = build_static_image(program, Vec::new(), Some(entry), Some(root))
         .expect("build static image");
     let encoded = image.encode().expect("encode image");

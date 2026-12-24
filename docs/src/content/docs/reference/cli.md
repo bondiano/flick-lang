@@ -451,6 +451,10 @@ the second is strictly less) and `before`, the text the edit replaces as it
 was checked. `check --fix`, `fmt` and the editor skip a rewrite whose file
 no longer reads `before` there, and `check --fix` writes no file that
 changed while it was checked (`FLICK-P004`).
+`fmt` stages each change beside the original. It refuses to replace a symbolic
+link. On Unix it also refuses files with multiple hard links and preserves
+the owner, group and permission bits on replacement. If it cannot do so,
+it leaves the source in place and reports `FLICK-P004`.
 In human mode the app's stderr passes through as it is.
 `test --reporter json` writes its object to stdout, and the stdout of
 `flick lsp` carries only the protocol.

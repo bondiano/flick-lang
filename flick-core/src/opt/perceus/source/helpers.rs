@@ -42,6 +42,9 @@ pub(super) fn foreign_intrinsic(value: &Foreign) -> Option<Intrinsic> {
         ("flick:rt", "arenaAlloc", ForeignMode::Sync) => Some(Intrinsic::ArenaAlloc),
         ("flick:rt", "arenaGet", ForeignMode::Sync) => Some(Intrinsic::ArenaGet),
         ("flick:rt", "arenaMakeIn", ForeignMode::Effect) => Some(Intrinsic::Arena(Arena::MakeIn)),
+        ("flick:rt", "bufferPoolAcquireZeroed", ForeignMode::Effect) => {
+            Some(Intrinsic::Arena(Arena::PoolAcquireZeroed))
+        }
         ("flick:rt", "bufferPoolAcquire", ForeignMode::Effect) => {
             Some(Intrinsic::Arena(Arena::PoolAcquire))
         }

@@ -61,6 +61,17 @@ let claims () = scope {
     say ("first keeps " ++ seen)
     BufferPool.release lease
   | Err Claimed -> say "first: still claimed"
+  match Static.claim_zeroed first with
+  | Err Claimed -> say "first: claimed"
+  | Ok lease ->
+    say ("zeroed " ++ show (BufferPool.borrow lease (BufferPool.copy_out _)))
+    BufferPool.borrow lease (BufferPool.fill 8 _)
+    BufferPool.release lease
+  match Static.claim first with
+  | Ok lease ->
+    say ("after release " ++ show (BufferPool.borrow lease (BufferPool.copy_out _)))
+    BufferPool.release lease
+  | Err Claimed -> say "first: still claimed"
 }
 
 main : Unit ->{State, Host.Console} Unit

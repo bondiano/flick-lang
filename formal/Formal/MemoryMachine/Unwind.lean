@@ -90,7 +90,7 @@ the close of `holder` does before its own arenas retire. -/
 def State.reclaimLeases (s : State) (holder : OwnerId) : State :=
   { s with owners := s.owners.map fun o =>
       { o with arenas := o.arenas.map fun a =>
-          { a with block := a.block.map (·.reclaimHolder holder) } } }
+          { a with block := a.block.map fun b => (b.clearHeld holder (.int 0)).reclaimHolder holder } } }
 
 /-- Single operational step of C0–C6 owner closing. -/
 def stepClosing (s : State) (oid : OwnerId) (exit : ExitPath)
