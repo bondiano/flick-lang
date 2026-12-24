@@ -39,6 +39,7 @@ codes! {
     S030 = Syntax 30, "`use` without statements after it";
     S031 = Syntax 31, "`use` in a `do` block or `for` clauses";
     S032 = Syntax 32, "malformed or misplaced `@inline` attribute";
+    S033 = Syntax 33, "malformed or misplaced `@no_alloc` attribute";
     R001 = Resolve 1, "module name does not match the file path";
     R002 = Resolve 2, "two files declare the same module";
     R003 = Resolve 3, "unknown module";
@@ -190,6 +191,8 @@ codes! {
     T141 = Types 141, "a `provide` block that holds only another `provide` block";
     T142 = Types 142, "a read of an element not proven to be in the collection";
     T143 = Types 143, "a revealed secret in a log message";
+    T144 = Types 144, "`@no_alloc` twice on one function or on a declaration that cannot take it";
+    T145 = Types 145, "a `@no_alloc` function that may allocate or that the target cannot confirm";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

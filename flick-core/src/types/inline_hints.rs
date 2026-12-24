@@ -1,9 +1,8 @@
-//! `@inline`, `@inline always` and `@inline never` before a top-level
-//! function. A hint before the signature or the `let` belongs to the one
-//! function they declare, so a function takes at most one, and only a Flick
-//! function with a body takes one. Malformed hints and hints outside the top
-//! level, as before a module or an import, are syntax errors and are skipped
-//! here.
+//! `@inline` and `@no_alloc` before a top-level function. An attribute before
+//! the signature or the `let` belongs to the one function they declare, so a
+//! function takes at most one of each, and only a Flick function with a body
+//! takes one. Malformed attributes and those outside the top level, as before
+//! a module or an import, are syntax errors and are skipped here.
 
 use flick_ir::InlineHint;
 
@@ -13,22 +12,41 @@ use super::toplevel::next_non_attr;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::Namespace;
 use crate::source::FileId;
-use crate::syntax::attr::inline_hint;
+use crate::syntax::attr::{inline_hint, no_alloc};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::lex;
 
-const BELONGS: &str = "`@inline` belongs before a Flick function with a body";
+/// An attribute that belongs to one Flick function with a body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FunctionAttribute {
+    Inline,
+    NoAlloc,
+}
+
+impl FunctionAttribute {
+    /// Whether `node` is this attribute, written correctly.
+    fn is(self, node: &Node, text: &str) -> bool {
+        match self {
+            Self::Inline => inline_hint(node, text).is_some_and(|hint| hint.is_ok()),
+            Self::NoAlloc => no_alloc(node, text).is_some_and(|condition| condition.is_ok()),
+        }
+    }
+}
 
 impl Checker<'_> {
-    /// Reports a second hint of one top-level function (`FLICK-T112`) and a
-    /// hint before a declaration that is no function (`FLICK-T113`).
-    pub(super) fn check_inline_hints(&mut self, decls: &[&Node]) {
+    /// Reports a second `attribute` of one top-level function and one before a
+    /// declaration that is no function, and keeps the first of each function.
+    pub(super) fn check_function_attribute(
+        &mut self,
+        attribute: FunctionAttribute,
+        decls: &[&Node],
+    ) {
         let mut pending: Vec<&Node> = Vec::new();
         for (i, &decl) in decls.iter().enumerate() {
             match decl.kind {
                 K::Attribute => {
-                    if inline_hint(decl, self.text).is_some_and(|hint| hint.is_ok())
+                    if attribute.is(decl, self.text)
                         && self.directly_before(decl, decls.get(i + 1).copied())
                     {
                         pending.push(decl);
@@ -45,19 +63,31 @@ impl Checker<'_> {
                         continue;
                     }
                     match let_parts(decl, self.text).name {
-                        Some(name) if self.is_function_value(&name) => {
-                            self.repeated_hints(&pending, &name);
-                            self.record_hint(pending[0], name);
-                        }
+                        Some(name) if self.is_function_value(&name) => match attribute {
+                            FunctionAttribute::Inline => {
+                                self.repeated_hints(&pending, &name);
+                                self.record_hint(pending[0], name);
+                            }
+                            FunctionAttribute::NoAlloc => self.demand_no_alloc(&pending, name),
+                        },
                         Some(name) => {
-                            self.misplaced_hints(&pending, &format!(": `{name}` is no function"));
+                            self.misplaced_attribute(
+                                attribute,
+                                &pending,
+                                &format!(": `{name}` is no function"),
+                            );
                         }
-                        None => self.misplaced_hints(&pending, ", not a destructuring `let`"),
+                        None => self.misplaced_attribute(
+                            attribute,
+                            &pending,
+                            ", not a destructuring `let`",
+                        ),
                     }
                     pending.clear();
                 }
                 K::RecGroup => {
-                    self.misplaced_hints(
+                    self.misplaced_attribute(
+                        attribute,
                         &pending,
                         ": put it before one function of the `rec` group",
                     );
@@ -67,17 +97,17 @@ impl Checker<'_> {
                         .filter(|n| n.kind == K::Members)
                         .flat_map(Node::nodes)
                         .collect();
-                    self.check_inline_hints(&members);
+                    self.check_function_attribute(attribute, &members);
                 }
                 K::ForeignGroup => {
-                    self.misplaced_hints(&pending, ", not a `foreign` declaration");
+                    self.misplaced_attribute(attribute, &pending, ", not a `foreign` declaration");
                     pending.clear();
                     let members: Vec<&Node> = decl
                         .nodes()
                         .filter(|n| n.kind == K::Members)
                         .flat_map(Node::nodes)
                         .collect();
-                    self.check_inline_hints(&members);
+                    self.check_function_attribute(attribute, &members);
                 }
                 // the parser reports a broken declaration, the syntax check a hint before a module
                 K::Error | K::InlineModuleDecl | K::ModuleApplyDecl => pending.clear(),
@@ -93,7 +123,7 @@ impl Checker<'_> {
                         K::ModuleTypeDecl => ", not a module type",
                         _ => ", not this declaration",
                     };
-                    self.misplaced_hints(&pending, what);
+                    self.misplaced_attribute(attribute, &pending, what);
                     pending.clear();
                 }
             }
@@ -101,14 +131,16 @@ impl Checker<'_> {
     }
 
     /// A hint inside a record field or a constructor.
-    pub(super) fn inline_on_part(&mut self, parent: K, node: &Node) {
+    pub(super) fn function_attribute_on_part(&mut self, parent: K, node: &Node) {
         let what = match parent {
             K::RecordTypeField => ", not a record field",
             K::Variant => ", not a constructor",
             _ => return,
         };
-        if inline_hint(node, self.text).is_some_and(|hint| hint.is_ok()) {
-            self.misplaced_hints(&[node], what);
+        for attribute in [FunctionAttribute::Inline, FunctionAttribute::NoAlloc] {
+            if attribute.is(node, self.text) {
+                self.misplaced_attribute(attribute, &[node], what);
+            }
         }
     }
 
@@ -146,13 +178,18 @@ impl Checker<'_> {
         if let Some(Ok(argument)) = inline_hint(hint, self.text)
             && let Some(hint) = InlineHint::from_argument(argument)
         {
-            self.typing.inline_hints.push((name, hint));
+            self.typing.function_marks.inline.push((name, hint));
         }
     }
 
-    fn misplaced_hints(&mut self, hints: &[&Node], what: &str) {
-        for &hint in hints {
-            self.error(codes::T113, self.span(hint), format!("{BELONGS}{what}"));
+    fn misplaced_attribute(&mut self, attribute: FunctionAttribute, nodes: &[&Node], what: &str) {
+        let (code, name) = match attribute {
+            FunctionAttribute::Inline => (codes::T113, "@inline"),
+            FunctionAttribute::NoAlloc => (codes::T144, "@no_alloc"),
+        };
+        for &node in nodes {
+            let message = format!("`{name}` belongs before a Flick function with a body{what}");
+            self.error(code, self.span(node), message);
         }
     }
 

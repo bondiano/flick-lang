@@ -311,13 +311,16 @@ impl ExprKind {
 }
 
 impl Module {
-    /// Calls `f` on the span of every item, preamble, host export, and expression.
+    /// Calls `f` on the span of every item, preamble, host export, `@no_alloc`, and expression.
     pub fn each_span(&self, f: &mut dyn FnMut(Span)) {
         for preamble in &self.preambles {
             f(preamble.span);
         }
         for export in &self.exports.host {
             f(export.span);
+        }
+        for demand in &self.exports.no_alloc {
+            f(demand.span);
         }
         for item in &self.items {
             f(item.span);
@@ -346,13 +349,16 @@ impl Module {
         }
     }
 
-    /// Calls `f` on the span of every item, preamble, host export, and expression.
+    /// Calls `f` on the span of every item, preamble, host export, `@no_alloc`, and expression.
     pub fn each_span_mut(&mut self, f: &mut dyn FnMut(&mut Span)) {
         for preamble in &mut self.preambles {
             f(&mut preamble.span);
         }
         for export in &mut self.exports.host {
             f(&mut export.span);
+        }
+        for demand in &mut self.exports.no_alloc {
+            f(&mut demand.span);
         }
         for item in &mut self.items {
             f(&mut item.span);

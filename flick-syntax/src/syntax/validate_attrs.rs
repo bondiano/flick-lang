@@ -1,11 +1,11 @@
 //! Validation for core compiler attributes (`@lang`, `@derive`, `@maker`,
 //! `@cell`, `@label`, `@owner`, `@sync`, `@stores`, `@capability`,
-//! `@reviewed`, `@implicit`, `@when`, `@export` and `@inline`).
+//! `@reviewed`, `@implicit`, `@when`, `@export`, `@inline` and `@no_alloc`).
 //! Backend-declared type-form attributes (such as `@ts` or `@go`) and unknown
 //! attribute errors are validated by the checker against the active backend's
 //! descriptor.
 
-use super::attr::{attr_parts, inline_hint};
+use super::attr::{attr_parts, inline_hint, no_alloc};
 use super::capability_attr;
 use super::cst::Node;
 use super::export_attr;
@@ -63,7 +63,21 @@ pub(super) fn check(
         return;
     }
     let next = before.map(|n| n.kind);
-    if let Some(hint) = inline_hint(node, src) {
+    let function_attribute = match inline_hint(node, src) {
+        Some(hint) => Some((
+            codes::S032,
+            hint.err(),
+            "`@inline` belongs before a top-level function",
+        )),
+        None => no_alloc(node, src).map(|condition| {
+            (
+                codes::S033,
+                condition.err(),
+                "`@no_alloc` belongs before a top-level function",
+            )
+        }),
+    };
+    if let Some((code, malformed, misplaced)) = function_attribute {
         // the checker rejects a field, a constructor or a declaration that is no function
         let placed = matches!(placement, Placement::Variant | Placement::RecordField)
             || (top_level
@@ -73,14 +87,14 @@ pub(super) fn check(
                         K::ModuleHeader | K::ImportDecl | K::InlineModuleDecl | K::ModuleApplyDecl
                     )
                 }));
-        let message = match hint {
-            Err(why) => why,
-            Ok(_) if placed => return,
-            Ok(_) => "`@inline` belongs before a top-level function",
+        let message = match malformed {
+            Some(why) => why,
+            None if placed => return,
+            None => misplaced,
         };
         let (start, end) = node.range();
         errors.push(Diagnostic::error(
-            codes::S032,
+            code,
             message,
             Span::new(file, start, end),
         ));

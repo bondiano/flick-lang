@@ -214,7 +214,7 @@ fn a_reader_takes_only_its_own_minor_version_before_1_0() {
     assert!(!compatible("0.23.0"));
     assert!(!compatible("0.24.0"));
     assert!(!compatible("0.25.0"));
-    for incompatible in ["0.33.0", "0.35.0"] {
+    for incompatible in ["0.34.0", "0.36.0"] {
         let mut p = program(1.0);
         p.ir_version = incompatible.into();
         let error = Error::Version {
@@ -541,6 +541,7 @@ fn the_exports_of_a_module_survive_both_forms_as_a_reader_is_told() {
             span: Span::new(FileId::new(0), 0, 18),
         }],
         ownership_evidence: Vec::new(),
+        no_alloc: Vec::new(),
     };
     let written: serde_json::Value = serde_json::from_str(&p.to_json()).expect("JSON");
     assert_eq!(

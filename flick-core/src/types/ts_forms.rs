@@ -27,6 +27,7 @@ const CORE_ATTRS_AFTER_BACKEND: &[&str] = &[
     "when",
     "export",
     "inline",
+    "no_alloc",
 ];
 
 pub(crate) fn is_reserved_core_attribute(name: &str) -> bool {
@@ -141,8 +142,8 @@ impl Checker<'_> {
         };
         let name = parts.name;
         if !parts.namespaced && is_core_attribute(name) {
-            if name == "inline" {
-                self.inline_on_part(parent_kind, node);
+            if matches!(name, "inline" | "no_alloc") {
+                self.function_attribute_on_part(parent_kind, node);
             }
             return;
         }

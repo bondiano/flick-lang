@@ -2,14 +2,13 @@
 //! values, with the stages of a Sync one and the summary of a projection,
 //! and what it exports of others.
 
-#[cfg(not(target_arch = "wasm32"))]
 use std::mem;
 
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_ir::{
-    Exported, Exports, InlineHint, Item, ItemKind, Module, Namespace as IrNamespace, Projection,
-    Reexport,
+    Exported, Exports, InlineHint, Item, ItemKind, Module, Namespace as IrNamespace, NoAlloc,
+    Projection, Reexport,
 };
 
 use crate::iface::{Decl, Interface, Namespace};
@@ -106,10 +105,8 @@ pub fn exports(module: &Module, interface: &Interface) -> Exports {
 /// into `module.exports.host`.
 #[inline]
 pub fn fill_exports(module: &mut Module, interface: &Interface) {
-    #[cfg(not(target_arch = "wasm32"))]
     let mut out = exports(module, interface);
-    #[cfg(target_arch = "wasm32")]
-    let out = exports(module, interface);
+    out.no_alloc = mem::take(&mut module.exports.no_alloc);
     #[cfg(not(target_arch = "wasm32"))]
     {
         out.host = mem::take(&mut module.exports.host);
@@ -153,14 +150,32 @@ pub(super) fn host_exports(typing: &Typing, items: &[Item]) -> Exports {
             .collect();
         Exports {
             host,
+            no_alloc: no_alloc(typing, items),
             ..Exports::default()
         }
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (typing, items);
-        Exports::default()
+        Exports {
+            no_alloc: no_alloc(typing, items),
+            ..Exports::default()
+        }
     }
+}
+
+/// The `@no_alloc` demands of the functions in `items`. One whose `@native`
+/// binding was selected keeps it: the host's code has to be confirmed too.
+fn no_alloc(typing: &Typing, items: &[Item]) -> Vec<NoAlloc> {
+    (typing.function_marks.no_alloc.iter())
+        .filter(|demand| {
+            items.iter().any(|item| match &item.kind {
+                ItemKind::Value { name, .. } => *name == demand.item,
+                ItemKind::Foreign(f) => f.name == demand.item,
+                _ => false,
+            })
+        })
+        .cloned()
+        .collect()
 }
 
 /// The summary of the value `name` of `module` when it is a projection

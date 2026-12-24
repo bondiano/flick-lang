@@ -120,6 +120,7 @@ fn program_with_projection() -> Program {
         reexports: Vec::new(),
         host: Vec::new(),
         ownership_evidence: Vec::new(),
+        no_alloc: Vec::new(),
     };
     Program::new("flick test", vec![module(exports)], Vec::new(), &|_| {
         "file.fl".to_owned()

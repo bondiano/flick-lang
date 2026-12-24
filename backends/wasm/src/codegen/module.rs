@@ -16,12 +16,14 @@ use wasm_encoder::{
 
 use super::body::Body;
 use super::intrinsic::Intrinsic;
+use super::no_alloc::Step;
 use super::{CodegenError, Result};
 
-struct Slot {
+pub(super) struct Slot {
     params: Vec<ValType>,
     result: Option<ValType>,
     body: Option<Function>,
+    pub steps: Vec<(Step, Option<Span>)>,
 }
 
 #[derive(Clone)]
@@ -34,17 +36,17 @@ pub(super) struct Import {
 
 pub(super) struct Generator<'p> {
     layout_engine: LayoutEngine<'p>,
-    spec: &'p SpecializedProgram,
+    pub(super) spec: &'p SpecializedProgram,
     pub kernels: BTreeMap<(Intrinsic, TypeRef), u32>,
     pub intrinsics: BTreeMap<SymbolId, Intrinsic>,
     pub program: &'p Program,
     pub equality: BTreeMap<TypeRef, u32>,
-    definitions: BTreeMap<SymbolId, u32>,
+    pub(super) definitions: BTreeMap<SymbolId, u32>,
     pub direct: BTreeMap<SymbolId, (u32, usize)>,
     pub imports: BTreeMap<SymbolId, Import>,
-    import_names: Vec<(String, String)>,
-    exports: BTreeMap<String, u32>,
-    slots: Vec<Slot>,
+    pub import_names: Vec<(String, String)>,
+    pub exports: BTreeMap<String, u32>,
+    pub slots: Vec<Slot>,
     pub layout_tags: BTreeMap<TypeRef, i32>,
     pub alloc: u32,
     pub retain: u32,
@@ -151,6 +153,7 @@ impl<'p> Generator<'p> {
                 .ok_or_else(|| CodegenError::at(def.span, "missing type of Wasm export"))?;
             genr.export_root(format!("{module}.{name}"), symbol, ty, def.span)?;
         }
+        genr.confirm_no_alloc()?;
         Ok(genr)
     }
 
@@ -321,12 +324,15 @@ impl<'p> Generator<'p> {
             params,
             result,
             body: None,
+            steps: Vec::new(),
         });
         index
     }
 
-    pub fn set(&mut self, index: u32, body: Body) {
-        self.slots[index as usize].body = Some(body.finish());
+    pub fn set(&mut self, index: u32, mut body: Body) {
+        let slot = &mut self.slots[index as usize];
+        slot.steps = body.take_steps();
+        slot.body = Some(body.finish());
     }
 
     pub fn helper(

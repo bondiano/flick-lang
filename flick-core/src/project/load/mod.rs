@@ -416,6 +416,7 @@ fn run_in(
         // it declares; a build never loads a companion, nor makes this code
         let mut exports = ir::exports(&c.ir, privates.get(&c.name).unwrap_or(&c.interface));
         exports.host.clone_from(&c.ir.exports.host);
+        exports.no_alloc.clone_from(&c.ir.exports.no_alloc);
         #[cfg(not(target_arch = "wasm32"))]
         ir::keep_lowered_evidence(&mut exports, &c.ir);
         exports

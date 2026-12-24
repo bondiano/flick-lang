@@ -147,7 +147,7 @@ pub(super) fn lower_vm_payload(
     if entries.is_empty() {
         return Ok((None, None));
     }
-    let lowered = lower_compilation(compilation, entries, false)?;
+    let lowered = lower_compilation(compilation, entries, false).map_err(|err| err.to_string())?;
     let cbor_b64 = encode_memory_ir_cbor_b64(&lowered.program)?;
     Ok((Some(cbor_b64), lowered.root))
 }

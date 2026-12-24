@@ -1,0 +1,24 @@
+// `flick check` accepts a demand of every form; a build confirms it.
+module App.NoAlloc exposing (..)
+
+@no_alloc
+twice : Int -> Int
+let twice x = x + x
+
+@no_alloc when wasm || (vm && !js)
+/// Adds the numbers from `n` down.
+sum : Int -> Int -> Int
+let rec sum n total = if n == 0 then total else sum (n - 1) (total + n)
+
+@inline never
+quad : Int -> Int
+let quad x = twice (twice x)
+
+rec {
+  @no_alloc when go
+  is_even : Int -> Bool
+  let is_even n = if n == 0 then true else is_odd (n - 1)
+
+  is_odd : Int -> Bool
+  let is_odd n = if n == 0 then false else is_even (n - 1)
+}

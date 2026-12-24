@@ -224,7 +224,7 @@ impl ReplSession {
         let entry = MemoryName::new(&checked.module, last_name);
         let lowered = match lower_compilation(&checked.compilation, &entries, release) {
             Ok(lowered) => lowered,
-            Err(err) => return fail_message(&err),
+            Err(err) => return fail_message(&err.to_string()),
         };
         let cbor_b64 = match encode_memory_ir_cbor_b64(&lowered.program) {
             Ok(encoded) => encoded,

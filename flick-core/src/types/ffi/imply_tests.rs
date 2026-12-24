@@ -58,6 +58,21 @@ fn host_implies_backend_and_conjunction_implies_component() {
     assert!(!env.implies(&parse("go"), &parse("cgo")));
     assert!(env.implies(&parse("node && rt"), &parse("node")));
     assert!(env.implies(&parse("node && rt"), &parse("js")));
+    assert!(env.implies(&parse("wasi"), &parse("wasm")));
+}
+
+#[test]
+fn a_demand_stands_where_its_condition_holds_or_cannot_be_decided() {
+    let env = NativeOverrideEnv::official_js();
+    assert!(env.demands("js"));
+    assert!(env.demands("wasm || node"));
+    assert!(!env.demands("wasm"));
+    assert!(NativeOverrideEnv::builtins().demands("wasm"));
+    let unresolved = NativeOverrideEnv {
+        active_tags: None,
+        ..env
+    };
+    assert!(unresolved.demands("wasm"));
 }
 
 #[test]

@@ -141,6 +141,7 @@ impl VmReplEngine {
             }
             None => lower::lower(compilation, entries, false),
         }
+        .map_err(|err| err.to_string())
     }
 
     /// Whether the session runs on pinned code.

@@ -134,7 +134,8 @@ fn prepare(
     let entry = entries
         .last()
         .ok_or("phrase defines no value binding to disassemble")?;
-    let lowered = lower::lower(&checked.compilation, &entries, release)?;
+    let lowered =
+        lower::lower(&checked.compilation, &entries, release).map_err(|err| err.to_string())?;
     let prepared = if let Some(root) = &lowered.root {
         engine::prepare_rooted(&lowered.program, entry, root)
     } else {

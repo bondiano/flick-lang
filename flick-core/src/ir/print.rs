@@ -18,6 +18,9 @@ pub fn print(module: &Module) -> String {
     for export in &module.exports.host {
         let _ = writeln!(out, "export {:?} = {}", export.export_name, export.name);
     }
+    for demand in &module.exports.no_alloc {
+        let _ = writeln!(out, "no_alloc {}", demand.item);
+    }
     for item in &module.items {
         let line = match &item.kind {
             ItemKind::Value {

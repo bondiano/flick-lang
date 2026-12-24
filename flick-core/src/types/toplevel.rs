@@ -9,6 +9,7 @@ use std::mem;
 use super::Checker;
 use super::bindings::{let_parts, pattern_names, signature_name};
 use super::convert::is_type;
+use super::inline_hints::FunctionAttribute;
 use super::ownership::Lends;
 use super::ty::Type;
 use crate::diagnostics::codes;
@@ -184,7 +185,8 @@ impl<'a> Checker<'a> {
         self.tagged_references(&decls);
         self.labelled(&decls);
         self.check_host_exports(&decls);
-        self.check_inline_hints(&decls);
+        self.check_function_attribute(FunctionAttribute::Inline, &decls);
+        self.check_function_attribute(FunctionAttribute::NoAlloc, &decls);
         self.recursion();
         self.unknown_types();
         self.func_ref_dictionaries();

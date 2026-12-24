@@ -21,6 +21,20 @@ pub struct Exports {
     /// Validated per-site ownership, exclusivity, and loan claims for this module.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ownership_evidence: Vec<OwnershipEvidence>,
+    /// The `@no_alloc` demands of this module's functions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_alloc: Vec<NoAlloc>,
+}
+
+/// A function marked `@no_alloc`: a backend confirms that its code allocates
+/// nothing from entry to return, or refuses the build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoAlloc {
+    /// The function in this module.
+    pub item: String,
+    /// Where the attribute stands.
+    pub span: Span,
 }
 
 impl Exports {
@@ -29,6 +43,7 @@ impl Exports {
             && self.reexports.is_empty()
             && self.host.is_empty()
             && self.ownership_evidence.is_empty()
+            && self.no_alloc.is_empty()
     }
 }
 

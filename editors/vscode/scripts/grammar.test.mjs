@@ -106,6 +106,8 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor('@export "addNumbers"', '"addNumbers"').includes("string.quoted.double.flick"));
   assert.ok(scopesFor("@inline always", "@inline").includes("entity.other.attribute-name.flick"));
   assert.ok(scopesFor("@inline always", "always").includes("keyword.other.flick"));
+  assert.ok(scopesFor("@no_alloc when wasm", "@no_alloc").includes("entity.other.attribute-name.flick"));
+  assert.ok(scopesFor("@no_alloc when wasm", "when").includes("keyword.control.flick"));
   assert.ok(scopesFor("@inline never", "never").includes("keyword.other.flick"));
   assert.ok(scopesFor("@inline.hot never", "@inline.hot").includes("entity.other.attribute-name.flick"));
   assert.ok(!scopesFor("let x = never always", "always").includes("keyword.other.flick"));

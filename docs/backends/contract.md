@@ -155,6 +155,10 @@ demands `storage.local` only of a program that calls it. JS, Go and the counted 
 `Confined`, and `Exclusive` handles). `Shared` storage, atomic RMW/stores,
 `storage.publication`, and `storage.transfer` require explicit profile support.
 Allocation requires both the owner's capability and those of the declared slots.
+A reached function of `Module.exports.no_alloc` requires `memory.no-alloc`: the
+backend confirms that the code it generates for that function, with all it calls,
+allocates nothing from entry to return, and refuses with `FLICK-T145` otherwise.
+Direct WebAssembly advertises it; JS, Go and the VM do not.
 The reserved IR type namespace `$storage` preserves the qualified handle and
 slot modes through the existing type pool and substitutions. A generic
 `Local s a` can forward its handle. Substituting a mutable record for `a`

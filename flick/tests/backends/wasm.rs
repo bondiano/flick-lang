@@ -60,6 +60,9 @@ mod arenas;
 #[path = "wasm/local.rs"]
 mod local;
 
+#[path = "wasm/no_alloc.rs"]
+mod no_alloc;
+
 type Nested = Result<Vec<String>, Option<String>>;
 
 #[test]

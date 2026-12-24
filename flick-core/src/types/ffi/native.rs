@@ -233,7 +233,7 @@ impl Checker<'_> {
         Span::new(self.file, start, end)
     }
 
-    fn validate_override_tags(
+    pub(in crate::types) fn validate_override_tags(
         &mut self,
         cond: &str,
         cond_span: Span,

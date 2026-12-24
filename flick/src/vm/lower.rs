@@ -2,6 +2,7 @@
 //! [`flick_core::repl::memory_lower`].
 
 use flick_core::ir::memory::Name as MemoryName;
+use flick_core::opt::perceus::LowerError;
 use flick_core::project::Compilation;
 pub(crate) use flick_core::repl::LoweredProgram;
 use flick_core::repl::{lower_compilation, lower_compilation_for_vm_run};
@@ -12,7 +13,7 @@ pub(crate) fn lower(
     compilation: &Compilation,
     entries: &[MemoryName],
     release: bool,
-) -> Result<LoweredProgram, String> {
+) -> Result<LoweredProgram, LowerError> {
     lower_compilation(compilation, entries, release)
 }
 
@@ -24,6 +25,6 @@ pub(crate) fn lower_for_run(
     entries: &[MemoryName],
     release: bool,
     include_all_module_globals: bool,
-) -> Result<LoweredProgram, String> {
+) -> Result<LoweredProgram, LowerError> {
     lower_compilation_for_vm_run(compilation, entries, release, include_all_module_globals)
 }

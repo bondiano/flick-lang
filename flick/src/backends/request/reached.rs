@@ -97,6 +97,7 @@ pub(super) fn with_items(module: &Module, keep: impl Fn(usize) -> bool) -> Modul
         }
     }
     (exports.ownership_evidence).retain(|claim| defined.contains(&claim.item));
+    (exports.no_alloc).retain(|demand| defined.contains(&demand.item));
     Module {
         name: module.name.clone(),
         items,

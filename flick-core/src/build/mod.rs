@@ -21,6 +21,7 @@ pub mod go;
 mod inline_tests;
 mod interfaces;
 mod javascript;
+mod no_alloc;
 mod paths;
 #[cfg(all(test, feature = "native-js"))]
 mod shadowed_tests;
@@ -45,6 +46,7 @@ pub use javascript::{
     map_dir as javascript_map_dir, source_path as javascript_source_path,
     source_path_in as javascript_source_path_in,
 };
+pub use no_alloc::unconfirmed_no_alloc;
 
 use std::path::{Path, PathBuf};
 

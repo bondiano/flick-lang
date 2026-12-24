@@ -990,8 +990,14 @@ pure-stage specialization (`pure_effects`) so effect-polymorphic helpers called
 with pure callbacks execute as direct `Stage::Pure` calls with zero runtime
 overhead.
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.34.0"`),
-checked against the `ir` version range (`[0.34.0, 0.35.0)`) in its descriptor.
+IR 0.35 adds `Exports.no_alloc`: the `@no_alloc` functions of a module, each with
+the span of its attribute. A condition after `when` is already decided, so a
+backend reads no environment tags here. A program that runs such a function
+requires the capability `memory.no-alloc`. A backend that advertises it has to
+confirm the code it generates or refuse the build with `FLICK-T145`.
+
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.35.0"`),
+checked against the `ir` version range (`[0.35.0, 0.36.0)`) in its descriptor.
 The program holds the project's modules and the built-in modules they reach
 (transitively through imports, IR references, entry runners, test roots,
 `Program.lang` owners, and root handlers for reached services), and every

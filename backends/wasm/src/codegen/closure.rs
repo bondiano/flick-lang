@@ -2,12 +2,13 @@
 //! table slot in the low word and its captured environment pointer in the high.
 
 use flick_backend_support::specialize::{SpecExpr, SpecParam, SpecPat, SymbolId, ValueRep};
-use flick_ir::{IrType, Span, TypeRef};
-use wasm_encoder::{Instruction as I, ValType};
+use flick_ir::{IrType, Span, Stage, TypeRef};
+use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use super::body::{Body, mem};
 use super::module::Generator;
 use super::ownership::Kind;
+use super::runtime::FAILURE;
 use super::{CodegenError, Result};
 
 impl Body {
@@ -24,6 +25,8 @@ impl Body {
         }
         let mut current = expression;
         let mut stages = Vec::new();
+        // only the last argument may run effects: the direct body runs whole
+        let mut runs = false;
         while let E::App {
             func,
             arg,
@@ -31,8 +34,11 @@ impl Body {
             stage,
         } = &current.kind
         {
-            if *stage == flick_ir::Stage::Runtime {
-                return Ok(false);
+            if *stage == Stage::Runtime {
+                if !stages.is_empty() {
+                    return Ok(false);
+                }
+                runs = true;
             }
             stages.push((arg.as_ref(), *arg_first));
             current = func;
@@ -44,7 +50,7 @@ impl Body {
                 };
                 direct
             }
-            E::CallForeign { target, dicts, .. } if dicts.is_empty() => {
+            E::CallForeign { target, dicts, .. } if dicts.is_empty() && !runs => {
                 let Some(op) = g.intrinsics.get(target).copied() else {
                     return Ok(false);
                 };
@@ -89,7 +95,17 @@ impl Body {
         } else {
             I::Call(index)
         });
+        if runs && !tail {
+            self.propagate_failure(g);
+        }
         Ok(true)
+    }
+
+    /// Leaves with the failure of the call just made, if it failed.
+    pub(super) fn propagate_failure(&mut self, g: &Generator<'_>) {
+        self.ops([I::GlobalGet(FAILURE), I::If(BlockType::Empty)]);
+        self.propagate(g);
+        self.op(I::End);
     }
 
     pub fn apply(&mut self, closure: u32, arg: u32, tail: bool) {

@@ -35,6 +35,7 @@ fn failure(message: impl Into<String>) -> Vec<Diagnostic> {
 
 fn unsupported(error: CodegenError) -> Vec<Diagnostic> {
     let mut diagnostics = failure(error.message);
+    diagnostics[0].code = error.code.into();
     diagnostics[0].span = error.span.map(|s| Span {
         file: s.file.index(),
         start: s.start,
@@ -83,7 +84,7 @@ impl Backend for Wasm {
                 version: env!("CARGO_PKG_VERSION").into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
-            ir: range("0.34.0", "0.35.0"),
+            ir: range("0.35.0", "0.36.0"),
             language: range("0.4.0", "0.5.0"),
             runtime_abis: vec![
                 NamedRange {
@@ -108,6 +109,7 @@ impl Backend for Wasm {
             capabilities: [
                 CHECK_TARGET_CAPABILITY,
                 "storage.local",
+                "memory.no-alloc",
                 "flick.build-only.browser",
                 "flick.build-only.component",
                 "flick.launch-runtime.node.node",
@@ -149,7 +151,7 @@ impl Backend for Wasm {
         inputs: &mut dyn Inputs,
     ) -> Result<TargetSupport> {
         let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
-        flick_backend::check_storage(request, &program, &["storage.local"])?;
+        flick_backend::check_storage(request, &program, &["storage.local", "memory.no-alloc"])?;
         let roots = roots(request)?;
         if let Some(world) = World::requested(request, inputs)? {
             world.check(&program, request)?;
@@ -165,7 +167,7 @@ impl Backend for Wasm {
 
     fn generate(&self, request: &BuildRequest, inputs: &mut dyn Inputs) -> Result<BuildResult> {
         let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
-        flick_backend::check_storage(request, &program, &["storage.local"])?;
+        flick_backend::check_storage(request, &program, &["storage.local", "memory.no-alloc"])?;
         let core = codegen::emit(&program, &roots(request)?).map_err(unsupported)?;
         let world = World::requested(request, inputs)?;
         outputs::generate(request, &program, core, world.as_ref())

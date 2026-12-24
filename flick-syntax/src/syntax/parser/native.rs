@@ -99,7 +99,7 @@ fn foreign_source(p: &mut Parser) {
 /// Parses an unquoted environment condition after `when` (`!`, `&&`, `||`, `( )`,
 /// and tags including hyphenated names like `effect-adapter`), then verifies the
 /// slice against [`when::parse`] for exact tag lexical rules.
-fn when_cond(p: &mut Parser) {
+pub(super) fn when_cond(p: &mut Parser) {
     let m = p.start();
     let start = p.raw().start;
     let before = p.pos;

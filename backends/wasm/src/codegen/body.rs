@@ -2,12 +2,14 @@
 //! i64 carrier on the operand stack; boundary and storage types are explicit.
 
 use std::collections::BTreeMap;
+use std::mem;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind as E, SpecPat, SpecStmt};
 use flick_ir::{Lit, Span, Stage};
 use wasm_encoder::{BlockType, Function, Instruction as I, MemArg, ValType};
 
 use super::module::Generator;
+use super::no_alloc::Step;
 use super::ownership::{Kind, Ownership};
 use super::{CodegenError, Result};
 
@@ -20,6 +22,9 @@ pub(super) struct Body {
     pub ownership: Ownership,
     pub(super) depth: u32,
     pub(super) handler: Option<(u32, usize)>,
+    /// The expression being emitted, and what its code can do about memory.
+    at: Option<Span>,
+    steps: Vec<(Step, Option<Span>)>,
 }
 
 pub(super) fn mem(offset: u64, align: u32) -> MemArg {
@@ -44,6 +49,8 @@ impl Body {
             I::End => self.depth -= 1,
             _ => {}
         }
+        self.steps
+            .extend(Step::of(&instr).map(|step| (step, self.at)));
         self.instructions.push(instr);
     }
 
@@ -64,6 +71,10 @@ impl Body {
         let local = self.temp(ty);
         self.op(I::LocalSet(local));
         local
+    }
+
+    pub fn take_steps(&mut self) -> Vec<(Step, Option<Span>)> {
+        mem::take(&mut self.steps)
     }
 
     pub fn finish(mut self) -> Function {
@@ -91,6 +102,7 @@ impl Body {
     }
 
     pub fn expr(&mut self, genr: &mut Generator<'_>, e: &SpecExpr, tail: bool) -> Result<()> {
+        let outer = self.at.replace(e.span);
         self.enter_expression(genr, e);
         let mark = self.checkpoint();
         let owned = self.expression(genr, e, tail).map_err(|mut error| {
@@ -102,6 +114,7 @@ impl Body {
             self.own_borrowed(genr, kind, e.ty.as_ref(), e.span)?;
         }
         self.clean(genr, mark);
+        self.at = outer;
         Ok(())
     }
 
@@ -267,12 +280,7 @@ impl Body {
         }
         self.apply(closure, arg, tail);
         if !tail && *stage == Stage::Runtime {
-            self.ops([
-                I::GlobalGet(super::runtime::FAILURE),
-                I::If(BlockType::Empty),
-            ]);
-            self.propagate(genr);
-            self.op(I::End);
+            self.propagate_failure(genr);
         }
         Ok(())
     }

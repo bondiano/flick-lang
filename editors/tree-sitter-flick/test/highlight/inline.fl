@@ -7,3 +7,7 @@
 let never = always
 //  ^ function
 //          ^ variable
+@no_alloc when wasm
+// <- attribute
+//         ^ keyword
+//              ^ variable

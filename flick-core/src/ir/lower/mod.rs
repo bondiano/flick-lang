@@ -386,8 +386,19 @@ impl Lower<'_> {
                     dicts,
                     dict_constraints,
                     ty,
-                    inline: (self.typing.inline_hints.iter())
-                        .find_map(|(n, hint)| (n == name).then_some(*hint)),
+                    // what `@no_alloc` checks has to stay a function of the program
+                    inline: if self
+                        .typing
+                        .function_marks
+                        .no_alloc
+                        .iter()
+                        .any(|d| d.item == *name)
+                    {
+                        Some(flick_ir::InlineHint::Never)
+                    } else {
+                        (self.typing.function_marks.inline.iter())
+                            .find_map(|(n, hint)| (n == name).then_some(*hint))
+                    },
                     body,
                 }
             }

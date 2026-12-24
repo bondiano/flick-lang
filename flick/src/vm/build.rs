@@ -215,13 +215,7 @@ fn encode_image(
     let lowered = timings::timed("vm lower & specialize", || {
         lower::lower_for_run(compilation, roots, release, false)
     })
-    .map_err(|err| {
-        Diagnostic::new(
-            codes::P012,
-            Severity::Error,
-            format!("VM lowering failed: {err}"),
-        )
-    })?;
+    .map_err(|err| super::check::lowering_failed(&err))?;
     super::check::check_lowered(runtime, &lowered, roots, &compilation.modules)?;
     let bundled_plugins = if runtime.has(Service::VmPlugins) {
         extensions::bundle(project)?
