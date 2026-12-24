@@ -111,6 +111,26 @@ test("a Result mismatch offers propagation only where it checks", async ({ page 
   await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });
 });
 
+test("a failed request for quick fixes can be retried in the same tooltip", async ({ page }) => {
+  await page.goto("/course/options-02/");
+  await expect(page.locator(".fp-diagnostics")).toContainText("FLICK-T003", { timeout: 60_000 });
+  await page.evaluate(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: unknown[]) {
+      if ((message as { action?: string }).action === "actions") {
+        Worker.prototype.postMessage = post;
+        throw new Error("test worker unavailable");
+      }
+      return Reflect.apply(post, this, [message, ...rest]);
+    };
+  });
+  await page.locator(".cm-lintRange-error").first().hover();
+  const diagnostic = page.locator(".cm-diagnostic");
+  await diagnostic.getByRole("button", { name: /Try again/ }).click();
+  await diagnostic.getByRole("button", { name: /handle with/ }).click();
+  await expect(page.locator(".cm-content")).toContainText("None -> todo");
+});
+
 test("advice without an edit is readable but never a dead button", async ({ page }) => {
   await page.goto("/play/");
   await ready(page);

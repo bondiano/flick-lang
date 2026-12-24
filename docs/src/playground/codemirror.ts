@@ -52,6 +52,7 @@ const colors = ViewPlugin.fromClass(Colors, { decorations: (plugin) => plugin.de
 interface HoverSession {
   generation: number;
   controller?: AbortController;
+  fixes?: AbortController;
   coords?: { readonly x: number; readonly y: number };
 }
 
@@ -164,6 +165,7 @@ class HoverLifecycle implements PluginValue {
   }
 
   update(update: ViewUpdate): void {
+    if (update.docChanged) hoverSessions.get(this.view)?.fixes?.abort();
     if (update.docChanged || update.selectionSet) {
       abortHover(this.view);
     }
@@ -171,6 +173,7 @@ class HoverLifecycle implements PluginValue {
 
   destroy(): void {
     abortHover(this.view);
+    hoverSessions.get(this.view)?.fixes?.abort();
     definitionController?.abort();
     document.querySelector(".fp-ide-definition")?.remove();
     this.view.dom.removeEventListener("mouseleave", this.onLeave);
@@ -309,7 +312,7 @@ export const replace = (view: EditorView, text: string): void => {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, annotations: external.of(true) });
 };
 
-const diagnosticButton = (message: HTMLElement, label: string, apply: () => void): void => {
+const diagnosticButton = (message: HTMLElement, label: string, apply: () => void): HTMLButtonElement => {
   const button = message.ownerDocument.createElement("button");
   button.type = "button";
   button.className = "cm-diagnosticAction";
@@ -317,27 +320,40 @@ const diagnosticButton = (message: HTMLElement, label: string, apply: () => void
   button.addEventListener("mousedown", (event) => event.preventDefault());
   button.addEventListener("click", apply);
   message.append(button);
+  return button;
 };
 
 /** Ask for checked rewrites only when the reader opens the diagnostic. */
-const addQuickFixes = async (message: HTMLElement, view: EditorView, source: string, d: Diagnostic): Promise<void> => {
+const addQuickFixes = async (message: HTMLElement, view: EditorView, source: string, d: Diagnostic, signal: AbortSignal): Promise<void> => {
   if (d.code === "FLICK-R021") {
     const picker = message.ownerDocument.querySelector<HTMLButtonElement>(".fp-packages-button");
     if (picker?.title) {
       diagnosticButton(message, picker.title, () => {
-        if (view.state.doc.toString() !== source) return;
+        if (signal.aborted) return;
         picker.focus();
         picker.click();
       });
     }
     return;
   }
-  const actions = await codeActions(source, d.start, d.start).catch(() => []);
-  if (!message.isConnected || view.state.doc.toString() !== source) return;
+  const actions = await codeActions(source, d.start, d.start, signal).catch(() => null);
+  if (signal.aborted || !message.isConnected) return;
+  if (actions === null) {
+    const label = view.dom.parentElement?.dataset.retryFixes;
+    if (!label) return;
+    const retry = diagnosticButton(message, label, () => {
+      retry.remove();
+      if (!signal.aborted) void addQuickFixes(message, view, source, d, signal);
+    });
+    repositionTooltips(view);
+    return;
+  }
   for (const action of actions) {
     // The cursor can also offer unrelated refactorings and fixes for an enclosing expression.
     if (action.kind !== "quickfix" || !action.edits.some((edit) => edit.from === d.start && edit.to === d.end)) continue;
-    diagnosticButton(message, action.title, () => rewrite(view, source, action));
+    diagnosticButton(message, action.title, () => {
+      if (!signal.aborted) rewrite(view, source, action);
+    });
   }
   repositionTooltips(view);
 };
@@ -345,6 +361,10 @@ const addQuickFixes = async (message: HTMLElement, view: EditorView, source: str
 /** Underlines the `diagnostics` of `source` with their fixes, unless the text has moved on since. */
 export const mark = (view: EditorView, source: string, diagnostics: ReadonlyArray<Diagnostic>): void => {
   if (view.state.doc.toString() !== source) return;
+  const session = getHoverSession(view);
+  session.fixes?.abort();
+  session.fixes = new AbortController();
+  const { signal } = session.fixes;
   const length = view.state.doc.length;
   const shown = diagnostics
     .filter((d) => d.start >= 0)
@@ -355,18 +375,18 @@ export const mark = (view: EditorView, source: string, diagnostics: ReadonlyArra
       source: d.code,
       message: d.message,
       renderMessage: (view) => {
-        const current = view.state.doc.toString() === source;
+        const current = !signal.aborted && view.state.doc.toString() === source;
         const lines = [d.message];
         if (current) lines.push(...d.related.map((note) => `${note.at} — ${note.message}`), ...d.hints);
         const message = renderMarkdown(lines.join("\n\n"), view.dom.ownerDocument);
-        if (current && d.hints.length > 0) void addQuickFixes(message, view, source, d);
+        if (current && d.hints.length > 0) void addQuickFixes(message, view, source, d, signal);
         return message;
       },
       actions: d.fixes.map((fix) => ({
         name: fix.message,
         // a fix's offsets are those of `source`, the text it was found in
         apply: (view: EditorView) => {
-          if (view.state.doc.toString() !== source) return;
+          if (signal.aborted || view.state.doc.toString() !== source) return;
           view.dispatch({ changes: fix.edits.map((edit) => ({ from: edit.start, to: edit.end, insert: edit.insert })) });
           view.focus();
         },
@@ -377,5 +397,6 @@ export const mark = (view: EditorView, source: string, diagnostics: ReadonlyArra
 
 /** Re-requests semantic tokens and clears stale lints after a compiler switch. */
 export const refreshIde = (view: EditorView): void => {
+  hoverSessions.get(view)?.fixes?.abort();
   view.dispatch({ effects: refreshIdeEffect.of(null) });
 };

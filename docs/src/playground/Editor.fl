@@ -150,7 +150,9 @@ component source_pane (props : Source) =
 
       // CodeMirror opens in `#fp-cm` after the page; the native field serves until then
       div { class_name = if m.editor_open then "fp-editor fp-editor-open" else "fp-editor" }
-        (Ui.with_host { ...Ui.host; id = Some "fp-cm" } (div { class_name = "fp-cm" }))
+        (attributes
+          [("data-retry-fixes", tr m.locale "Quick fixes unavailable. Try again" "Не удалось загрузить исправления. Повторить")]
+          (Ui.with_host { ...Ui.host; id = Some "fp-cm" } (div { class_name = "fp-cm" })))
         (keyed
           (show m.revision)
           (Ui.with_host
