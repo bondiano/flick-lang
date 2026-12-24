@@ -314,6 +314,8 @@ function classifyNonCrateFile(file, state) {
       flags.run_plugins = true;
     } else {
       crateSeeds.push({ crate: "flick-core", defaultFeatureOnly: false });
+      // its tests give every binding of the packages a class
+      crateSeeds.push({ crate: "flick-backend-support", defaultFeatureOnly: false });
       flags.run_docs = true;
       flags.run_kernel = true;
       flags.run_go_linux = true;
