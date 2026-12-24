@@ -284,6 +284,7 @@ impl Machine<'_, '_> {
     fn cancel_pending_host_task(&mut self, task_id: u64) -> Result<(), Error> {
         self.host_services.wake_hub().cancel(task_id);
         if let Some(pending) = self.pending_host_tasks.remove(&task_id) {
+            #[cfg(not(target_arch = "wasm32"))]
             self.tell_embed_host_cancelled(task_id);
             #[cfg(feature = "vm-plugins")]
             self.cancel_plugin_wait(task_id, pending.plugin_wait.as_ref());
