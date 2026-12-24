@@ -241,9 +241,11 @@ of that index and that collection; otherwise the call is `FLICK-T142`, which
 names the missing inequality. It must be applied to both arguments where it
 is written. `HashMap.get_proven key m` works the same way under
 `HashMap.has key m`, for a map with the canonical witness; a map after
-`insert` or `remove` needs its own test. The bounds are still checked when the program runs, so this is
-about the type of the result, not the speed. Use `get` for an index the code
-does not check.
+`insert` or `remove` needs its own test. The bounds are still checked when the
+program runs, so this is about the type of the result, not the speed. A release
+build makes one check of the two for a `List` whose guard is just
+`i >= 0 && i < List.length xs`, or the same with a name for the length. Use
+`get` for an index the code does not check.
 
 `List.map`, `List.reverse` and `List.sort` keep the length, so after
 `let ys = List.map f xs` a check against `List.length xs` also proves a read

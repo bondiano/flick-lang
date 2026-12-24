@@ -219,6 +219,38 @@ Lean (`Formal/Refine/Bounds.lean`): `Num.before_sound` is the law of two interva
 
 The model types and runs `get_proven` as the function it is; it does not decide the obligation.
 
+**In a release build.** The guard and the read check the same bounds. The optimizer (`opt/bounds.rs`) makes one checked read of them:
+
+```
+if i >= 0 && i < length xs then A[get_proven i xs] else B
+  ⇒ match get i xs with | Some x -> A[x] | _ -> B
+```
+
+It does so where `i` and `xs` are immutable locals and the guard is these two comparisons alone; the length may have a name. No unchecked read is made, so a wrong rewrite could give a wrong branch, not a read outside the list.
+
+A build with optimizer telemetry reports each function changed, before and after. `flick_model::opt_evidence` replays the change from these two alone, also in another process. It needs all of this:
+
+| Condition | Why |
+| - | - |
+| the guard proves `0 <= i < length xs`, by a certificate that `logic::omega::check` accepts | `A` runs only where `Some` is given |
+| `0 <= i < length xs` proves the guard, the same way | `B` runs only where it ran before |
+| both are of the `i` and `xs` that are read, each bound once in the function; a named length is looked up there | a guard says nothing of another value |
+| no arithmetic in the guard | an `Int` wraps, an integer of the proof does not |
+| `get_proven` in the library is the match on `get` | the element is the one that was read |
+| `x` is no name of the function, `A` with its reads replaced is the first arm, `B` the second | nothing else changed |
+
+The verdict is `Unchanged`, `Verified`, `Rejected` with the reason, or `Unsupported` for a change of another kind. A test verifies what the optimizer reports and breaks one condition at a time.
+
+What is covered: `proven_read` in Lean is the first row for the list of the core. The other direction and the rewrite itself have no theorem: they rest on this check and on `tests/run/codegen/guarded_read.fl`, which runs on the model, JS, Go, the VM and Flick's runtime. The check trusts that the function before is well scoped, and says nothing of the passes after it or of a backend.
+
+Evidence for other rewrites would need more than this one has:
+
+- several folds of one list in one loop: that they read the same list, and that running their functions in turn shows nothing, so each is pure and none fails or diverges before another one would;
+- reuse of a cell in place: that no other reference is alive at the write, so the owners of the cell and every use after the write;
+- a rewrite of a `lazy`: which fiber makes it, that it does not escape, and what its first `await` ran or failed with;
+- a specialization: the types and dictionaries it was made for, and that each call site gives exactly these;
+- a chain of rewrites: the function between each two of them, since a verdict is of one step.
+
 ## 9. Facts of lists that operations keep
 
 What each operation of `List` keeps of the list it is given. A dash is a fact the operation ends; "≤" is a bound that holds and that nothing reads.

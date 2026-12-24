@@ -1,0 +1,65 @@
+// A guard that is the bounds check of a proven read gives what `List.get`
+// gives, at every index around the ends of an empty, a single and a longer
+// list, also for elements that are themselves absent.
+module App.Main exposing (main)
+
+import Host
+import List
+import Platform
+
+plain : Int -> List Int -> Int
+let plain i xs = if i >= 0 && i < List.length xs then List.get_proven i xs else -1
+
+turned : Int -> List Int -> Int
+let turned i xs = if List.length xs > i && i >= 0 then List.get_proven i xs else -1
+
+expected : Int -> List Int -> Int
+let expected i xs = List.get i xs orelse -1
+
+named : Int -> List Int -> Int
+let named i xs =
+  let n = List.length xs
+  if i >= 0 && i < n then List.get_proven i xs else -1
+
+// the index of the inner read has the name of the outer one
+mirrored : Int -> List Int -> Int
+let mirrored i xs =
+  let n = List.length xs
+  if i >= 0 && i < n then
+    let i = n - i - 1
+    if i >= 0 && i < n then List.get_proven i xs else -2
+  else
+    -1
+
+twice : Int -> List Int -> Int
+let twice i xs =
+  if i >= 0 && i < List.length xs then
+    let first = List.get_proven i xs
+    first * 10 + List.get_proven i xs
+  else
+    List.length xs - i
+
+nested : Int -> List (Option Int) -> String
+let nested i xs = if i >= 0 && i < List.length xs then show (List.get_proven i xs) else "outside"
+
+unread : Int -> List Int -> String
+let unread i xs =
+  if i >= 0 && i < List.length xs then
+    if List.length xs > 2 then show (List.get_proven i xs) else "short"
+  else
+    "outside"
+
+around : (Int -> a) -> List a
+let around = List.map _ [-1, 0, 1, 2, 3]
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  for xs <- [[], [7], [4, 5, 6]] do
+    Platform.stdout_line (show (around (plain _ xs)))
+    Platform.stdout_line
+      (show (around (fun i -> turned i xs == expected i xs && plain i xs == expected i xs)))
+    Platform.stdout_line (show (around (named _ xs)))
+    Platform.stdout_line (show (around (mirrored _ xs)))
+    Platform.stdout_line (show (around (twice _ xs)))
+    Platform.stdout_line (show (around (unread _ xs)))
+  Platform.stdout_line (show (around (nested _ [None, Some 1])))

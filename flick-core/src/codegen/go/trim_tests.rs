@@ -94,6 +94,7 @@ let step flag opt xs =
   | Some s -> Log.info s
   | None -> ()
   let _ = [for _ <- xs yield matched]
+  let _size = List.length xs
   msg
 
 main : Unit ->{Host.Console} Unit
@@ -117,6 +118,8 @@ let main () =
     // Write-only mutable variable and zero-read 1-variant unit ADT scrutinee retain `_ = ...` so Go compiles.
     assert!(go.contains("_ = l_write_only"), "{go}");
     assert!(go.contains("_ = l_tok"), "{go}");
+    // A conversion is no statement in Go, so an unread length has a target.
+    assert!(go.contains("_ = int32(len(l_xs))"), "{go}");
     // Wildcard comprehension loop uses `for range l_xs` with no unused loop element variable.
     assert!(go.contains("for range l_xs {"), "{go}");
 }

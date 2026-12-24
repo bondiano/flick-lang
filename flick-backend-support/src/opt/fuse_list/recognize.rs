@@ -380,7 +380,7 @@ pub(super) fn list_elem_ty(list_ty: Option<&TypeRef>, lang: &Known<'_>) -> Optio
     }
 }
 
-pub(super) fn some_ctor(lang: &Known<'_>, out_elem_ty: Option<&TypeRef>) -> Option<Constructor> {
+pub(crate) fn some_ctor(lang: &Known<'_>, out_elem_ty: Option<&TypeRef>) -> Option<Constructor> {
     let (opt_mod, opt_name) = lang.get(Lang::Option)?;
     let (some_mod, some_name) = lang.get(Lang::Some)?;
     if opt_mod != some_mod {
