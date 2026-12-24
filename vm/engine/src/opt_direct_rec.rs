@@ -291,6 +291,7 @@ pub(super) fn synthesize_self_rec_direct(
         instructions: instrs,
         spans,
         debug: leaf.debug.clone(),
+        reserve: None,
         block_len,
     })
 }

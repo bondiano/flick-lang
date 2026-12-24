@@ -5,18 +5,18 @@
 // The counting allocator forwards every call to `System` unchanged.
 #![allow(unsafe_code)]
 
+mod support;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
-use std::{fs, io};
 
-use flick_core::diagnostics::Severity;
 use flick_core::ir::memory::Name;
-use flick_core::opt::perceus::lower_roots_with_declarations;
-use flick_core::source::SourceMap;
-use flick_core::{build, project};
-use flick_vm_engine::{PrepareOpts, execute_prepared_outcome, prepare_with_opts};
+use flick_vm_core::sandbox::SandboxConfig;
+use flick_vm_engine::native::compile_prepared;
+use flick_vm_engine::{execute_prepared_outcome, execute_prepared_sandboxed_native, prepare};
 use flick_vm_reference::{Heap, HostMode, ProgramOutcome, Value};
+
+const FUEL: u64 = 200_000_000;
 
 struct Counting;
 
@@ -111,21 +111,267 @@ let buffer_writes n = mut {
 }
 ";
 
-struct Source;
+/// Loops that only `@no_alloc` functions run. Later rounds reach branches and
+/// calls the first one does not.
+const CONFIRMED: &str = r#"module Confirmed exposing (..)
 
-impl project::Host for Source {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        if path == Path::new("/virtual/Rounds.fl") {
-            return Ok(ROUNDS.as_bytes().to_vec());
-        }
-        fs::read(path)
-    }
-    fn display(&self, path: &Path) -> String {
-        path.display().to_string()
-    }
-    fn packages(&self) -> Option<&'static [&'static str]> {
-        Some(&["std"])
-    }
+import Buffer exposing (Size)
+import Buffer.Local as LocalBuffer
+import Bytes
+import Fail
+import Float
+import Float32
+import Int
+import Int16
+import Int64
+import Int8
+import List
+import UInt32
+import UInt8
+
+type Mode = Idle | Busy Int | Paused Mode Int
+
+type Colour = Red | Green | Blue
+
+type alias Reading = { level : Float; count : Int; name : String }
+
+limit : Int
+let limit = 1000
+
+@no_alloc
+next : Mode -> Int -> Int
+let next mode tick =
+  match (mode, tick % 3) with
+  | (Idle, 0) -> 1
+  | (Idle, _) -> 2
+  | (Busy n, 1) when n > tick -> n
+  | (Busy n, _) -> n + tick
+  | (Paused (Busy n) by, _) -> n * by
+  | (Paused _ by, _) -> by
+
+@no_alloc
+drive : Mode -> Mode -> Int -> Int -> Int
+let rec drive a b n total =
+  if n == 0 then total else drive b a (n - 1) ((total + next a n) % limit)
+
+modes : Int -> Int
+let modes n = drive (Paused (Busy 3) 4) (Busy 20) n 0 + drive Idle (Paused Idle 2) n 0
+
+@no_alloc
+shade : Colour -> Int -> Int
+let shade colour n =
+  match n with
+  | 0 | 1 -> 7
+  | _ -> if colour == Green then n else if colour != Red then 1 else 0
+
+@no_alloc
+paint : Colour -> Int -> Int -> Int
+let rec paint colour n total =
+  if n == 0 then
+    total
+  else
+    let twice x = x + x
+    paint (if n % 2 == 0 then Red else Green) (n - 1) ((total + twice (shade colour n)) % limit)
+
+colours : Int -> Int
+let colours n = paint Blue n 0
+
+@no_alloc
+smooth : Reading -> Int -> Float -> Float
+let rec smooth reading n level =
+  if n == 0 || level == reading.level && reading.name == "none" then
+    level
+  else
+    let { count = shift } = reading
+    let part = Float.floor (level * 0.5) + Int.to_float (n % shift)
+    smooth reading (n - 1) (Float.min part (Float.sqrt (0.0 - level)) + reading.level / 4.0)
+
+levels : Int -> Int
+let levels n =
+  let level = smooth { level = 2.5; count = 3; name = "probe" } n 1.0
+  if level != level then -1 else 1
+
+@no_alloc
+checksum : Bytes.Bytes -> Int -> Int -> UInt8 -> UInt8
+let rec checksum bytes i n total =
+  if n == 0 then
+    total
+  else if i >= 0 && i < Bytes.length bytes then
+    checksum bytes (i + 1) (n - 1) (total + UInt8.wrapping_from_int (Bytes.get_proven i bytes))
+  else
+    checksum bytes 0 n (total - 1u8)
+
+sums : Int -> Int
+let sums n =
+  match Bytes.from_list (List.initialize 64 (fun i -> (73 * i + 19) % 256)) with
+  | Err _ -> -1
+  | Ok bytes -> UInt8.to_int (checksum bytes 0 n 0u8)
+
+four : Size 4
+let four = Buffer.double (Buffer.double Buffer.one)
+
+@no_alloc
+fill : LocalBuffer.Mutable s Buffer.Managed 4 Int -> Int ->{mut s} Int
+let rec fill b n =
+  if n == 0 then
+    0
+  else if LocalBuffer.set b (n % 4) n && not (LocalBuffer.set b 9 n) then
+    fill b (n - 1)
+  else
+    n
+
+writes : Int -> Int
+let writes n = mut {
+  match LocalBuffer.make four 4 0 with
+  | None -> -1
+  | Some buffer -> fill buffer n
+}
+
+@no_alloc
+order : String -> String -> BigInt -> Int64 -> Int
+let order a b big wide =
+  let words = if a < b then 1 else if a == b then 2 else 3
+  words + (if big > big then 1 else 0) + (if wide <= wide then 1 else 0)
+
+@no_alloc
+sorted : (String, String) -> BigInt -> Int64 -> Int -> Int -> Int
+let rec sorted (a, b) big wide n total =
+  if n == 0 then
+    total
+  else
+    sorted_next a b big wide n total
+
+@no_alloc
+sorted_next : String -> String -> BigInt -> Int64 -> Int -> Int -> Int
+let rec sorted_next a b big wide n total =
+  if n == 0 then total else sorted_next b a big wide (n - 1) ((total + order a b big wide) % limit)
+
+@no_alloc
+whole : Int64 -> UInt32 -> Int -> Int
+let whole wide word n =
+  let bits = Int.bit_xor (Int.shift_left n 3) (Int.bit_not (Int.shift_right_unsigned n 1))
+  let small = Int8.to_int (Int8.wrapping_from_int bits * 3i8) + Int16.to_int (Int16.wrapping_from_int64 wide)
+  let words = UInt32.wrapping_from_int n + word * 7u32
+  let divided = Int.unsafe_div bits 7 + Int.unsafe_rem bits 5 + bits / 3 - bits ** 2
+  Int.bit_and (small + divided + Int.truncate (UInt32.to_float words)) 65535
+
+@no_alloc
+real : Int64 -> Float -> Float32 -> Float
+let real wide x y =
+  let rounded = Float.round x + Float.trunc x + Float.ceil x - Float.floor x
+  let curved = Float.log (Float.abs x + 1.0) * Float.sqrt x ** 2.0 % 9.0
+  let single = Float32.to_float (y * y - y / 3.0f32)
+  if Float.is_nan curved || Float.is_integer single && x >= curved then
+    Int64.to_float wide
+  else
+    Float.max rounded (Float.min curved single) + Int64.to_float wide
+
+@no_alloc
+measure : Int64 -> Int -> Int -> Int
+let rec measure wide n total =
+  if n == 0 then
+    total
+  else
+    let level = real wide (Int.to_float n / 7.0) 1.5f32
+    measure wide (n - 1) ((total + whole wide 9u32 n + Int.truncate level) % limit)
+
+numbers : Int -> Int
+let numbers n = measure 5i64 n 0
+
+type Side = Left | Right
+
+@no_alloc
+nth : List Int -> Int -> Int
+let nth xs i = if i >= 0 && i < List.length xs then List.get_proven i xs else 0
+
+@no_alloc
+weigh : (Int, Int) -> Side -> Int
+let weigh pair side =
+  match pair with
+  | (0, high) -> high
+  | (low, high) -> if side == Left then low else high
+
+@no_alloc
+visit : List Int -> List (Int, Int) -> Int -> Int -> Int
+let rec visit xs pairs n total =
+  if n == 0 then
+    total
+  else
+    match List.get (n % 4) pairs with
+    | None -> visit xs pairs (n - 1) total
+    | Some pair ->
+      let side = if n % 3 == 0 then Left else Right
+      visit xs pairs (n - 1) ((total + nth xs (n % 9) + weigh pair side) % limit)
+
+places : Int -> Int
+let places n = visit [n, 2, 3, 5, 8, 13, 21] [(0, n), (n, 2), (3, n)] n 0
+
+type error Low = Low Int
+
+risky : Int ->{; Low} Int
+let risky n = if n > 0 then Fail.fail (Low n) else 0
+
+guards : Int -> Int
+let guards n =
+  try risky n with
+  | Low by when paint Red by 0 > 0 -> by
+  | Low by -> -by
+
+texts : Int -> Int
+let texts n = sorted ("ключ", "key") 0xAB54_A98C_EB1F_0AD2n 5i64 n 0
+"#;
+
+/// Runs each entry with each of the `rounds` and gives what it returned and
+/// how often it asked the system for memory: in the interpreter, or optimized,
+/// under limits and with native code next to it.
+fn allocations<const N: usize>(
+    (module, text): (&str, &str),
+    entries: &[&str],
+    native: bool,
+    rounds: [i32; N],
+) -> Vec<[(Value, usize); N]> {
+    let entries: Vec<_> = (entries.iter())
+        .map(|entry| Name::new(module, entry))
+        .collect();
+    let compilation = support::compiled(module, text);
+    let program = support::lowered(&compilation, &entries, native).expect("lowered");
+    let limits = SandboxConfig::unrestricted()
+        .with_fuel(FUEL)
+        .with_heap_bytes(1 << 24)
+        .with_wall_time_ms(60_000)
+        .with_max_stack_depth(1000);
+    let measure = |entry: &Name| {
+        let bytecode = prepare(&program, entry).expect("prepared");
+        let compiled = compile_prepared(bytecode).expect("compiled");
+        rounds.map(|rounds| {
+            let mut heap = Heap::new();
+            let (arguments, mode) = (vec![Value::Int(rounds)], HostMode::Deterministic);
+            let before = ALLOCATIONS.with(Cell::get);
+            let run = if native {
+                execute_prepared_sandboxed_native(
+                    &mut heap,
+                    &compiled.bytecode,
+                    &compiled.loops,
+                    &compiled.regions,
+                    arguments,
+                    mode,
+                    Vec::new(),
+                    false,
+                    None,
+                    &limits,
+                    None,
+                )
+            } else {
+                execute_prepared_outcome(&mut heap, &compiled.bytecode, arguments, FUEL, mode)
+            };
+            let allocations = ALLOCATIONS.with(Cell::get) - before;
+            let ProgramOutcome::Returned(value) = run.outcome else {
+                panic!("{entry:?}: {:?}", run.outcome);
+            };
+            (value, allocations)
+        })
+    };
+    entries.iter().map(measure).collect()
 }
 
 #[test]
@@ -136,47 +382,29 @@ fn a_longer_loop_asks_the_system_for_no_more_memory() {
         "short_lived_pairs",
         "bytes_read",
         "buffer_writes",
-    ]
-    .map(|name| Name::new("Rounds", name));
-    let mut sources = SourceMap::default();
-    let path = PathBuf::from("/virtual/Rounds.fl");
-    let (diagnostics, compiled) = project::compile(&Source, &mut sources, None, &[path]);
-    assert!(
-        diagnostics.iter().all(|d| d.severity != Severity::Error),
-        "{diagnostics:#?}"
-    );
-    let modules: Vec<_> = (compiled.modules.iter())
-        .map(|module| (*module.ir).clone())
-        .chain(build::builtin_modules().iter().cloned())
-        .collect();
-    let declarations: Vec<_> = (compiled.modules.iter())
-        .map(|module| module.declarations.as_ref())
-        .chain(build::builtin_declarations().iter().map(AsRef::as_ref))
-        .collect();
-    let roots: Vec<_> = entries.iter().collect();
-    let program =
-        lower_roots_with_declarations(modules.iter(), declarations, &roots).expect("lowered");
-
-    for entry in &entries {
-        let prepared =
-            prepare_with_opts(&program, entry, None, PrepareOpts::default()).expect("prepared");
-        let [short, long] = [300, 3000].map(|rounds| {
-            let mut heap = Heap::new();
-            let before = ALLOCATIONS.with(Cell::get);
-            let run = execute_prepared_outcome(
-                &mut heap,
-                &prepared,
-                vec![Value::Int(rounds)],
-                200_000_000,
-                HostMode::Deterministic,
-            );
-            let allocations = ALLOCATIONS.with(Cell::get) - before;
-            assert!(
-                matches!(run.outcome, ProgramOutcome::Returned(_)),
-                "{entry:?}"
-            );
-            allocations
-        });
-        assert_eq!(short, long, "{entry:?}");
+    ];
+    let runs = allocations(("Rounds", ROUNDS), &entries, false, [300, 3000]);
+    for (entry, [short, long]) in entries.iter().zip(runs) {
+        assert_eq!(short.1, long.1, "{entry}");
     }
+}
+
+fn confirmed_loops_take_only_their_stack(native: bool) {
+    let entries = [
+        "modes", "colours", "levels", "sums", "writes", "texts", "guards", "numbers", "places",
+    ];
+    let runs = allocations(("Confirmed", CONFIRMED), &entries, native, [1, 2, 3000]);
+    for (entry, [one, two, many]) in entries.iter().zip(runs) {
+        assert_eq!((one.1, one.1), (two.1, many.1), "{entry}: {:?}", many.0);
+    }
+}
+
+#[test]
+fn a_confirmed_loop_takes_its_stack_on_entry_and_nothing_after() {
+    confirmed_loops_take_only_their_stack(false);
+}
+
+#[test]
+fn a_confirmed_loop_takes_nothing_under_limits_and_beside_native_code() {
+    confirmed_loops_take_only_their_stack(true);
 }

@@ -155,19 +155,23 @@ pub(crate) fn flat_eval_cold_to_val(
 ) -> Result<FlatVal, Error> {
     let mut cold = Heap::new();
     let mut out_st = MarshalOutState::default();
-    let mut cold_args = Vec::with_capacity(args.len());
-    for &a in args {
-        match export_value(flat, &mut cold, a, &mut out_st) {
-            Ok(v) => cold_args.push(v),
-            Err(err) => {
-                let _ = cold.drop_values(cold_args);
-                let _ = out_st.drain_owned(&mut cold);
-                return Err(err);
-            }
-        }
+    // numbers go there and back without memory
+    let mut few = [const { Value::Unit }; 4];
+    let mut many = Vec::new();
+    let cold_args = if let Some(few) = few.get_mut(..args.len()) {
+        few
+    } else {
+        many.resize_with(args.len(), || Value::Unit);
+        &mut many
+    };
+    let exported = (cold_args.iter_mut().zip(args)).try_for_each(|(slot, &arg)| {
+        *slot = export_value(flat, &mut cold, arg, &mut out_st)?;
+        Ok(())
+    });
+    let res = exported.and_then(|()| f(&mut cold, cold_args));
+    for arg in cold_args {
+        let _ = cold.drop_value(mem::replace(arg, Value::Unit));
     }
-    let res = f(&mut cold, &cold_args);
-    let _ = cold.drop_values(cold_args);
     let cold_out = match res {
         Ok(v) => v,
         Err(err) => {
@@ -179,7 +183,10 @@ pub(crate) fn flat_eval_cold_to_val(
     let mut in_st = MarshalInState {
         seen: mem::take(&mut out_st.reverse_seen),
     };
-    let flat_res = import_value(&cold, flat, &cold_out, &mut in_st);
+    let flat_res = match cold_out {
+        Value::Float(x) if x.is_nan() => Ok(flat.from_float(f64::NAN)),
+        _ => import_value(&cold, flat, &cold_out, &mut in_st),
+    };
     let _ = cold.drop_value(cold_out);
     let _ = out_st.drain_owned(&mut cold);
     cold.finish()?;

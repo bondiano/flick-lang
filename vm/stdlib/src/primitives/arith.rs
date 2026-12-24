@@ -1,7 +1,3 @@
-#[expect(
-    clippy::float_cmp,
-    reason = "only a base of exactly one is special"
-)]
 fn arith_binary(
     heap: &mut Heap,
     op: Arith,
@@ -68,26 +64,32 @@ fn arith_binary(
             let (Value::Float32(a), Value::Float32(b)) = (left, right) else {
                 return Err(unsupported("Float32 arithmetic type mismatch"));
             };
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "binary32 pow rounds f64::powf once to f32, matching JS Math.fround and Go"
-            )]
-            let out = match op {
-                Arith::Add => a + b,
-                Arith::Sub => a - b,
-                Arith::Mul => a * b,
-                Arith::Div => a / b,
-                Arith::Rem => a % b,
-                Arith::Pow if b.is_nan() || a.abs() == 1.0 && b.is_infinite() => f32::NAN,
-                Arith::Pow => f64::from(*a).powf(f64::from(*b)) as f32,
-            };
-            Value::Float32(out)
+            Value::Float32(float32_arith(op, *a, *b))
         }
         Num::BigInt => {
             // Standalone execute deliberately has no fuel or automatic cleanup.
             return bigint_binary(heap, op, left, right, |_| Ok(()));
         }
     })
+}
+
+/// Arithmetic on `Float32`, with the powers of JavaScript.
+#[expect(clippy::float_cmp, reason = "only a base of exactly one is special")]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "binary32 pow rounds f64::powf once to f32, matching JS Math.fround and Go"
+)]
+#[must_use]
+pub fn float32_arith(op: Arith, a: f32, b: f32) -> f32 {
+    match op {
+        Arith::Add => a + b,
+        Arith::Sub => a - b,
+        Arith::Mul => a * b,
+        Arith::Div => a / b,
+        Arith::Rem => a % b,
+        Arith::Pow if b.is_nan() || a.abs() == 1.0 && b.is_infinite() => f32::NAN,
+        Arith::Pow => f64::from(a).powf(f64::from(b)) as f32,
+    }
 }
 
 /// Arithmetic on `Float`, with the powers of JavaScript.

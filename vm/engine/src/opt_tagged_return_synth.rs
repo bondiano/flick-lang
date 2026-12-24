@@ -497,6 +497,7 @@ pub(super) fn synthesize_sum_sret_fn(
         instructions: new_instrs,
         spans: new_spans,
         debug: base.debug.clone(),
+        reserve: None,
         block_len,
     })
 }

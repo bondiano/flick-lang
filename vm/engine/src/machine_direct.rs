@@ -197,6 +197,9 @@ impl Machine<'_, '_> {
         let vals = self.take_fast_args(base, args)?;
         self.frames.last_mut().expect("running frame").pc = next_pc;
         let new_base = self.registers.len();
+        if let Some(need) = callee_fn.reserve {
+            self.reserve_stack(need, self.frames.len(), new_base);
+        }
         self.registers
             .resize_with(new_base + callee_fn.slots, || FlatVal::UNINIT);
         for (&param_slot, val) in callee_fn.params.iter().zip(vals) {
@@ -232,6 +235,9 @@ impl Machine<'_, '_> {
         let Some(vals) = self.take_fast_args(base, args) else {
             return false;
         };
+        if let Some(need) = callee_fn.reserve {
+            self.reserve_stack(need, self.frames.len() - 1, base);
+        }
         let target_len = base + callee_fn.slots;
         if self.registers.len() != target_len {
             self.registers.resize_with(target_len, || FlatVal::UNINIT);
@@ -264,6 +270,13 @@ impl Machine<'_, '_> {
         let vals = self.take_fast_args(base, &op.args)?;
         self.frames.last_mut().expect("running frame").pc = op.hit_pc;
         let new_base = self.registers.len();
+        if let Some(mut need) = callee_fn.reserve {
+            if op.dsts.len() > 1 {
+                need.frames += 1;
+                need.registers += callee_fn.slots;
+            }
+            self.reserve_stack(need, self.frames.len(), new_base);
+        }
         self.registers
             .resize_with(new_base + callee_fn.slots, || FlatVal::UNINIT);
         for (&param_slot, val) in callee_fn.params.iter().zip(vals) {
@@ -297,6 +310,9 @@ impl Machine<'_, '_> {
         let Some(vals) = self.take_fast_args(base, &op.args) else {
             return false;
         };
+        if let Some(need) = callee_fn.reserve {
+            self.reserve_stack(need, self.frames.len() - 1, base);
+        }
         let target_len = base + callee_fn.slots;
         if self.registers.len() != target_len {
             self.registers.resize_with(target_len, || FlatVal::UNINIT);

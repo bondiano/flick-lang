@@ -78,6 +78,7 @@ pub fn lower_roots_with_stdlib_bridge<'a>(
             allow_foreign_bridge: true,
             stdlib_foreign_only: true,
             allow_native_c_ffi: cfg!(not(target_arch = "wasm32")),
+            confirms_no_alloc: true,
             ..LowerFlags::default()
         },
         module_dirs,
@@ -106,6 +107,7 @@ pub fn lower_roots_for_attach_client<'a>(
             stdlib_foreign_only: allow_stdlib_bridge,
             allow_native_c_ffi: cfg!(not(target_arch = "wasm32")),
             enable_list_fuse: false,
+            confirms_no_alloc: true,
             ..LowerFlags::default()
         },
         BTreeMap::new(),

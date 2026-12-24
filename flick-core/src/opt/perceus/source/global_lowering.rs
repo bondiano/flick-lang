@@ -125,6 +125,9 @@ impl Lower<'_> {
             .aggregates
             .is_fallback_function(&name.module, &name.name);
         let value_result = match &item.kind {
+            ItemKind::Value { dicts, body, .. } if self.direct.demands(name) => {
+                self.curried_entry(name, dicts, body, &mut block)
+            }
             ItemKind::Value { dicts, body, .. } => {
                 let fused = self.maybe_fuse_list(name, body);
                 let body = fused.as_ref().unwrap_or(body);
@@ -331,6 +334,13 @@ impl Lower<'_> {
             } else {
                 Ok(result)
             };
+        }
+        if arguments.is_empty()
+            && let Some(arguments) = block.take_waiting(kind.arity())
+        {
+            let result = self.intrinsic(kind, unit, arguments, block, span)?;
+            block.saturation = Some(Saturation::Done(result));
+            return Ok(result);
         }
         let code = self.reserve(span)?;
         let mut function = Code::new(vec![0, 1]);

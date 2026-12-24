@@ -738,12 +738,14 @@ let rec count_high bytes i total =
     total
 ```
 
-Direct WebAssembly confirms the demand today: the backend follows every call of
-the generated code, in debug and in release builds apart, and names the calls
-that lead to an allocation. JavaScript, Go and the VM refuse a program that runs
-such a function, since the JavaScript engine, the Go compiler and the VM's own
-working memory are outside the proof. `@no_alloc when wasm` limits the demand to
-the targets the condition holds for, with the condition of
+Direct WebAssembly and the Engine of the VM confirm the demand: each follows
+every call of the code that will run, in debug and in release builds apart, and
+names the calls that lead to an allocation. The VM keeps more values in objects,
+so it confirms fewer functions: see
+[what the VM confirms](../vm/#functions-that-do-not-allocate). JavaScript and Go
+refuse a program that runs such a function, since the JavaScript engine and the
+Go compiler decide about memory on their own. `@no_alloc when wasm` limits the
+demand to the targets the condition holds for, with the condition of
 [native overrides](../ffi/#native-overrides). The other targets build the function as usual, without the
 guarantee.
 
@@ -759,6 +761,7 @@ guarantee.
 | taking and returning a ready slot of a reserved pool, or a bump inside a reserved arena | no, but a wrapper around the result is one |
 | the adapter a component puts around an export to convert its arguments and result | no: it runs outside the function, and it does allocate |
 | stack space | no: `@no_alloc` does not bound the stack |
+| what leads only to a defect, such as building its message | not on the VM, since the function never returns; direct WebAssembly counts it |
 
 So reading with `Bytes.get` allocates its `Some` where `Bytes.get_proven` reads the
 byte alone, and `Buffer.Local.set` writes in place. The demand says nothing about
