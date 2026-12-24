@@ -86,7 +86,7 @@ fn interrupted_publication_preserves_the_previous_generation() {
     let path = dir.join("action");
     write(&path, b"old verified result").expect("old result");
     for partial in [&b""[..], b"incomplete new result"] {
-        let result = super::replace(&path, |file| {
+        let result = super::replace(&path, fs::File::options(), |file| {
             use std::io::Write;
             file.write_all(partial)?;
             Err(io::Error::other("simulated failure before rename"))
