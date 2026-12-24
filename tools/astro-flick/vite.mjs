@@ -19,14 +19,17 @@ export const declare = (binary, paths, warn = console.warn) =>
   );
 
 /**
- * @param {{ binary?: string, profile?: "debug" | "release", outDir?: string }} options
+ * @param {{ binary?: string, profile?: "debug" | "release", runtime?: "rt" | "effect", outDir?: string }} options
  * `binary` is the `flick` CLI (`FLICK_BIN`, else `flick` on the PATH);
  * `profile` is by default `release` for `vite build` and `debug` otherwise;
- * `outDir` holds the builds (by default `<vite cache>/flick`);
+ * `runtime` overrides the project runtime (default: the compiler’s `rt`);
+ * `outDir` holds the builds (by default `.flick/vite` in the dev server,
+ * `<vite cache>/flick` for production builds);
  * `declarations: false` stops writing `Name.d.fl.ts` beside each import.
  */
 export const flickVite = (options = {}) => {
   const binary = options.binary ?? process.env.FLICK_BIN ?? "flick";
+  const runtime = options.runtime === undefined ? [] : ["--runtime", options.runtime];
   let profile = options.profile ?? "debug";
   let outBase = options.outDir;
   let watcher;
@@ -36,7 +39,11 @@ export const flickVite = (options = {}) => {
     name: "flick",
     enforce: "pre",
     configResolved(config) {
-      outBase ??= path.join(config.cacheDir, "flick");
+      // Vite skips dependency discovery under node_modules. In development
+      // our generated sources need the same CommonJS transforms as user JS.
+      outBase ??= config.command === "serve"
+        ? path.join(config.root, ".flick", "vite")
+        : path.join(config.cacheDir, "flick");
       if (options.profile === undefined && config.command === "build") profile = "release";
     },
     configureServer(server) {
@@ -56,12 +63,12 @@ export const flickVite = (options = {}) => {
         const output = inputs.then(async (inventory) => {
           const name = inventory.modules.find((module) => path.resolve(module.path) === file)?.name;
           if (!name) throw new Error(`${file} has no \`module\` header`);
-          const hash = createHash("sha256").update(JSON.stringify([file, profile, inventory.key]));
+          const hash = createHash("sha256").update(JSON.stringify([file, profile, runtime, inventory.key]));
           const out = path.join(outBase, hash.digest("hex").slice(0, 16));
           await compile(
             binary,
-            // Emit JS on Flick's own runtime, even if flick.toml sets typescript = true
-            ["build", file, "--target", "js", "--typescript=false", "--runtime", "rt", "--out-dir", out, "--profile", profile, "--color", "never"],
+            // Vite imports JS even when the project normally emits TypeScript.
+            ["build", file, "--target", "js", "--typescript=false", ...runtime, "--out-dir", out, "--profile", profile, "--color", "never"],
             { cwd: path.dirname(file), encoding: "utf8" },
           );
           if (options.declarations !== false) await declare(binary, [file]);

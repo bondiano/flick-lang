@@ -36,6 +36,35 @@ fn the_fullstack_template_checks_and_is_formatted() {
     assert!(page.contains("<title>todos</title>"), "{page}");
 }
 
+/// Vite builds just its imported file. Its graph contains no server entry,
+/// but the client entry must still be checked for server-only references.
+#[test]
+fn explicit_browser_build_keeps_the_client_boundary_and_only_its_runner() {
+    let dir = fullstack_project("fullstack_browser_build");
+    let build = || flick_in(&dir, &["build", "src/App/Web.fl", "--offline"]);
+    let whole = flick_in(&dir, &["build", "--offline"]);
+    assert!(whole.status.success(), "{whole:?}");
+    assert!(dir.join("dist/flick-server.js").is_file());
+    for _ in 0..2 {
+        let page = build();
+        assert!(page.status.success(), "{page:?}");
+        assert!(dir.join("dist/flick-web.js").is_file());
+        assert!(!dir.join("dist/flick-server.js").exists());
+        assert!(!dir.join("dist/App/Server.js").exists());
+    }
+    fs::write(
+        dir.join("src/App/Web.fl"),
+        "module App.Web exposing (main)\nimport App.Api\nmain : Unit ->{; AppError} Unit\nlet main () =\n  let _ = [server App.Api.add]\n  ()\n",
+    )
+    .expect("client reaching a server function implementation");
+    let leak = build();
+    assert_eq!(leak.status.code(), Some(1), "{leak:?}");
+    assert!(
+        String::from_utf8_lossy(&leak.stderr).contains("FLICK-E009"),
+        "{leak:?}"
+    );
+}
+
 /// The answer of a call of `tag` with `payload`, made with `cookie`.
 fn call(port: u16, tag: &str, payload: &str, cookie: &str) -> String {
     let script = format!(
