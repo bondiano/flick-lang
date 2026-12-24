@@ -237,7 +237,7 @@ fn a_board_without_a_service_refuses_before_it_does_anything() {
         watch(&mut vm, 1),
         Err(EmbedError::MissingService {
             service: SENSOR.namespace.into(),
-            function: "read_block".into(),
+            function: "fill_block".into(),
         })
     );
     assert!(board.borrow().events.is_empty());

@@ -11,9 +11,9 @@ use std::cell::Cell;
 use std::thread::LocalKey;
 
 use flick_core::ir::memory::ArenaIntrinsic as Op;
-use flick_vm_core::flat::{FlatHeap, FlatVal};
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 use flick_vm_core::{ArenaBlock, Heap};
-use flick_vm_kernel::arena_blocks::arena_op;
+use flick_vm_kernel::arena_blocks::{Outcome, arena_op};
 use flick_vm_kernel::kernel_heap::KernelHeap;
 use flick_vm_kernel::scopes::OwnerState;
 
@@ -101,19 +101,29 @@ fn refused_creation_allocates_nothing() {
     assert_eq!(flat.live_bytes(), live);
 }
 
+fn run(
+    heap: &mut FlatHeap,
+    owners: &mut [OwnerState<FlatVal, FlatCause, FlatId>],
+    op: Op,
+    args: &mut Vec<FlatVal>,
+) -> Outcome<FlatVal> {
+    // only a static area adds to the roots
+    arena_op(heap, 0, owners, 0, &mut Vec::new(), op, args)
+}
+
 #[test]
 fn engine_writes_and_reads_allocate_nothing_and_a_refused_make_registers_nothing() {
     let mut heap = FlatHeap::new();
-    let mut owners: Vec<OwnerState<FlatVal, _, _>> = vec![OwnerState::default()];
+    let mut owners = vec![OwnerState::default()];
     heap.set_byte_limit(Some(heap.live_bytes() + Heap::placed_arena_bytes(64) - 1));
     let mut args = vec![FlatVal::from_int(0), FlatVal::from_int(64)];
-    let refused = arena_op(&mut heap, 0, &mut owners, 0, Op::MakeIn, &mut args).expect("make");
+    let refused = run(&mut heap, &mut owners, Op::MakeIn, &mut args).expect("make");
     assert_eq!(heap.k_peek_option(&refused).expect("option"), None);
     assert!(owners[0].arenas.is_empty());
 
     heap.set_byte_limit(None);
     let mut args = vec![FlatVal::from_int(0), FlatVal::from_int(64)];
-    let made = arena_op(&mut heap, 0, &mut owners, 0, Op::MakeIn, &mut args).expect("make");
+    let made = run(&mut heap, &mut owners, Op::MakeIn, &mut args).expect("make");
     let arena = heap
         .k_peek_option(&made)
         .expect("option")
@@ -125,7 +135,7 @@ fn engine_writes_and_reads_allocate_nothing_and_a_refused_make_registers_nothing
         FlatVal::from_int(4),
         FlatVal::from_int(7),
     ];
-    let buffer = arena_op(&mut heap, 0, &mut owners, 0, Op::BufferIn, &mut args).expect("buffer");
+    let buffer = run(&mut heap, &mut owners, Op::BufferIn, &mut args).expect("buffer");
     let buffer = heap
         .k_peek_option(&buffer)
         .expect("option")
@@ -136,19 +146,19 @@ fn engine_writes_and_reads_allocate_nothing_and_a_refused_make_registers_nothing
         for i in 0..4 {
             args.clear();
             args.extend([buffer, FlatVal::from_int(i), FlatVal::from_int(i * 100)]);
-            arena_op(&mut heap, 0, &mut owners, 0, Op::Write, &mut args).expect("write");
+            run(&mut heap, &mut owners, Op::Write, &mut args).expect("write");
             args.clear();
             args.extend([buffer, FlatVal::from_int(i)]);
-            let read = arena_op(&mut heap, 0, &mut owners, 0, Op::Read, &mut args).expect("read");
+            let read = run(&mut heap, &mut owners, Op::Read, &mut args).expect("read");
             assert_eq!(read.as_int(), Some(i * 100));
             args.clear();
             args.push(arena);
-            arena_op(&mut heap, 0, &mut owners, 0, Op::Remaining, &mut args).expect("remaining");
+            run(&mut heap, &mut owners, Op::Remaining, &mut args).expect("remaining");
         }
     });
     assert_eq!((allocated, freed), (0, 0));
     let mut args = vec![arena];
-    let remaining = arena_op(&mut heap, 0, &mut owners, 0, Op::Remaining, &mut args).expect("left");
+    let remaining = run(&mut heap, &mut owners, Op::Remaining, &mut args).expect("left");
     // 16 bytes of payload and a 16-byte slot record out of 64.
     assert_eq!(remaining.as_int(), Some(32));
 }
