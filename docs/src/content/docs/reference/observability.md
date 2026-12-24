@@ -15,6 +15,25 @@ registry when a scraper requests it. Without an exporter, telemetry is not
 sent to an OTLP collector; the default logger still writes to the
 console.
 
+## Secrets in log messages
+
+`show` prints a `Redacted` value as `<redacted>`, so a message can name it
+safely. `Redacted.reveal` gives an ordinary value, and one that reaches a
+`Log` call is the warning [`FLICK-T143`](../errors/flick-t143/), which
+points at the reveal and at each name on the way:
+
+```flick
+import Log exposing (Log)
+
+signed_in : String -> Redacted String ->{Log} Unit
+let signed_in user token = Log.info "\{user} signed in with \{show token}"
+```
+
+The warning follows a value through `let`, `++` and string holes inside one
+function. It does not follow calls of other functions, `foreign` bindings
+or span attributes and metrics: keep the `Redacted` value there too, and
+reveal it only where it is used.
+
 ## Spans
 
 `Tracer.with_span name options task` runs `task` in a new span, which

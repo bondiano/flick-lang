@@ -1,6 +1,23 @@
+use std::process::Command;
+
 use crate::common;
 
 use common::{flick, stdout};
+
+/// What `flick` prints with a cache of its own. Outside a project the help lists
+/// the commands of every cached backend, and other tests fill the shared cache.
+fn help_text(args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(args)
+        .env(
+            "XDG_CACHE_HOME",
+            concat!(env!("CARGO_TARGET_TMPDIR"), "/help-cache"),
+        )
+        .output()
+        .expect("runs");
+    assert!(out.status.success(), "{args:?} failed: {out:?}");
+    String::from_utf8(out.stdout).expect("utf-8")
+}
 
 #[test]
 fn version() {
@@ -11,8 +28,11 @@ fn version() {
 fn help_describes_global_and_build_options() {
     for command in [None, Some("check"), Some("build"), Some("fmt")] {
         let (help, flag) = match command {
-            Some(command) => (stdout(&["help", command]), stdout(&[command, "--help"])),
-            None => (stdout(&["help"]), stdout(&["--help"])),
+            Some(command) => (
+                help_text(&["help", command]),
+                help_text(&[command, "--help"]),
+            ),
+            None => (help_text(&["help"]), help_text(&["--help"])),
         };
         assert_eq!(help, flag);
         for option in ["--quiet", "--silent", "--verbose", "--timings"] {

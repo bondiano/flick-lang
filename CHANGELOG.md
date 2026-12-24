@@ -130,6 +130,10 @@ break programs.
 
 ### Tooling
 
+- **Secrets in log messages.** A value that `Redacted.reveal` let out and
+  that reaches the message of a `Log` call is the warning `FLICK-T143`. It
+  follows `let`, `++` and string holes inside one function and shows the way
+  from the reveal, never the value.
 - **Storage capabilities of the code a program runs.** A built-in function
   demands a storage capability only when code the program runs uses it;
   before, every function of a built-in module the program reached counted.

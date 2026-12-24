@@ -14,7 +14,6 @@ mod highlights;
 mod hints;
 mod hover;
 mod imports;
-mod locals;
 mod navigate;
 mod paths;
 mod placeholders;
@@ -44,6 +43,7 @@ pub use tokens::TOKEN_TYPES;
 use std::path::PathBuf;
 
 use crate::iface::{Entity, Interface, Namespace};
+use crate::locals;
 use crate::project::{Analysis, Analyzed};
 use crate::resolve::{declarations, import_entries};
 use crate::source::{FileId, SourceMap};
