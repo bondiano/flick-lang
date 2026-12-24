@@ -115,8 +115,9 @@ func (o *Owner) closeArenas() {
 	arenas := o.arenas
 	o.arenas = nil
 	o.mu.Unlock()
-	for _, close := range arenas {
-		close()
+	// A pool lease registers after its own arena. Reclaim it while the block is live.
+	for i := len(arenas) - 1; i >= 0; i-- {
+		arenas[i]()
 	}
 }
 

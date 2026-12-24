@@ -17,6 +17,11 @@ type EqHash w a = Witness (a -> a -> Bool)^{} (a -> Int)^{}
 /// The witness of the canonical `Eq` and `Hash` instances.
 type Canonical
 
+/// A bounded construction requires a positive limit and refuses the first
+/// distinct key that would exceed it for one full hash.
+type LimitError = InvalidLimit | CollisionLimit
+  deriving Show
+
 /// Calls `body` with a witness of a fresh identity made of `eq` and `hash`,
 /// which must agree: equal values have equal hashes. Neither may capture
 /// anything, so the witness and its collections can cross fibers.

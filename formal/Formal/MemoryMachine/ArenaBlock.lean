@@ -37,6 +37,7 @@ inductive ArenaOp where
   | poolAcquire
   | poolRelease
   | staticArea
+  | poolAcquireZeroed
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- The bytes each request charges for its slot record. -/
@@ -79,6 +80,8 @@ structure ArenaBuffer (α : Type) where
   role : SlotRole := .plain
   /-- The owner a pool slot is leased to. -/
   holder : Option Nat := none
+  /-- A zeroed lease clears its payload once more on return. -/
+  zeroOnReturn : Bool := false
   deriving Repr, BEq, Inhabited
 
 structure ArenaBlock (α : Type) where

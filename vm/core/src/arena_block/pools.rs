@@ -1,6 +1,6 @@
 //! Pools of equal buffers in a block. One request reserves a slot record for
 //! the pool and a buffer for each slot, or nothing. A slot is lent to one
-//! holder at a time, and its elements stay as the last holder left them.
+//! holder at a time. Ordinary leases retain the elements between holders.
 
 use std::ops::Range;
 
@@ -75,15 +75,37 @@ impl ArenaBlock {
         Some(free)
     }
 
+    /// Clears the slot before lending it and again before it becomes free.
+    pub fn pool_acquire_zeroed(&mut self, first: usize, holder: usize) -> Option<Option<usize>> {
+        let taken = self.pool_acquire(first, holder)?;
+        if let Some(index) = taken {
+            self.zero_slot(index);
+            self.buffers[index].zero_on_return = true;
+        }
+        Some(taken)
+    }
+
+    fn zero_slot(&mut self, index: usize) {
+        let slot = self.buffers[index];
+        for i in 0..slot.count {
+            self.store(slot, i, 0).expect("in bounds");
+        }
+    }
+
     /// Returns slot `index` to its pool; `false` when it is no lent slot.
     pub fn pool_release(&mut self, index: usize) -> bool {
-        match self.buffers.get_mut(index) {
-            Some(slot) if slot.role != Role::Plain && slot.holder != 0 => {
-                slot.holder = 0;
-                true
-            }
-            _ => false,
+        let Some(slot) = self.buffers.get(index) else {
+            return false;
+        };
+        if slot.role == Role::Plain || slot.holder == 0 {
+            return false;
         }
+        if slot.zero_on_return {
+            self.zero_slot(index);
+            self.buffers[index].zero_on_return = false;
+        }
+        self.buffers[index].holder = 0;
+        true
     }
 
     /// Returns every slot of the pool from `first` that `holder` still holds.
@@ -92,9 +114,9 @@ impl ArenaBlock {
             return;
         };
         let mark = u32::try_from(holder + 1).expect("owner indices fit u32");
-        for slot in &mut self.buffers[slots] {
-            if slot.holder == mark {
-                slot.holder = 0;
+        for index in slots {
+            if self.buffers[index].holder == mark {
+                self.pool_release(index);
             }
         }
     }
@@ -124,6 +146,50 @@ mod tests {
         assert_eq!(block.remaining(), 0);
         assert_eq!(block.pool_free(first), Some(2));
         assert_eq!(block.reserve_pool(1, 0, 3, 0), None);
+    }
+
+    #[test]
+    fn a_zeroed_lease_clears_only_its_payload_on_acquire_release_and_reclaim() {
+        // The middle slot spans two words and shares one with each neighbor.
+        let mut block = ArenaBlock::reserve(128).expect("reserved");
+        let first = block.reserve_pool(2, 1, 3, 3).expect("fits");
+        let remaining = block.remaining();
+        let [left, middle, right] =
+            [first, first + 1, first + 2].map(|i| block.buffer(i).expect("slot"));
+        for slot in [left, middle, right] {
+            for i in 0..3 {
+                block.store(slot, i, 0xabcd).expect("in bounds");
+            }
+        }
+        assert_eq!(block.pool_acquire(first, 1), Some(Some(first)));
+        assert_eq!(block.pool_acquire_zeroed(first, 2), Some(Some(first + 1)));
+        assert_eq!(block.pool_acquire(first, 2), Some(Some(first + 2)));
+        for i in 0..3 {
+            assert_eq!(block.load(middle, i), Some(0));
+            block.store(middle, i, 0xffff).expect("in bounds");
+        }
+        assert_eq!(block.pool_acquire_zeroed(first, 3), Some(None));
+        assert_eq!(block.load(middle, 0), Some(0xffff));
+        assert!(block.pool_release(first + 1));
+        for i in 0..3 {
+            assert_eq!(block.load(middle, i), Some(0));
+        }
+        assert_eq!(block.pool_acquire_zeroed(first, 2), Some(Some(first + 1)));
+        block.store(middle, 2, 0x1234).expect("in bounds");
+        block.pool_reclaim(first, 2);
+        assert_eq!(block.pool_free(first), Some(2));
+        assert_eq!(block.pool_holder(first), Some(1));
+        for i in 0..3 {
+            assert_eq!(block.load(left, i), Some(0xabcd));
+            assert_eq!(block.load(middle, i), Some(0));
+            assert_eq!(block.load(right, i), Some(0xabcd));
+        }
+        // A later ordinary lease of the same slot keeps its original semantics.
+        assert_eq!(block.pool_acquire(first, 3), Some(Some(first + 1)));
+        block.store(middle, 0, 0x4321).expect("in bounds");
+        assert!(block.pool_release(first + 1));
+        assert_eq!(block.load(middle, 0), Some(0x4321));
+        assert_eq!(block.remaining(), remaining);
     }
 
     #[test]

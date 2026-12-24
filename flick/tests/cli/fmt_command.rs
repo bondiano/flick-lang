@@ -85,6 +85,9 @@ fn fmt_files_in_place_and_check() {
     assert_eq!(flick(&["fmt", "--check", dir_arg]).status.code(), Some(0));
 }
 
+#[cfg(unix)]
+mod files;
+
 #[test]
 fn fmt_needs_paths_or_stdin() {
     assert_eq!(flick(&["fmt"]).status.code(), Some(2));

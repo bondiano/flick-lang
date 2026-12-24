@@ -134,6 +134,12 @@ first.
   reservations; direct Wasm refuses an area with `FLICK-P012`, and `.fvm`
   save refuses one. The IR moves to 0.33.0 for the static area intrinsic,
   so backend components built for 0.32.0 are refused.
+- **Slots without leftovers.** `BufferPool.acquire_zeroed` and
+  `Static.claim_zeroed` clear the slot before the lease and again on its
+  return, also when the scope closes or is cancelled.
+- **Collections from untrusted input.** `HashMap.from_list_bounded` and
+  `HashSet.from_list_bounded` refuse more than a given number of distinct
+  keys with one hash. Later insertions have no such limit.
 - **Provider lists.** `[lint] provider-lists` (`FLICK-T141`, an error by
   default) reports a `provide` block whose body is only another `provide`
   block. Its safe fix writes the providers as one list,
@@ -196,6 +202,10 @@ first.
   that reaches the message of a `Log` call is the warning `FLICK-T143`. It
   follows `let`, `++` and string holes inside one function and shows the way
   from the reveal, never the value.
+- **Contracts nobody can meet.** `flick prove` warns with `FLICK-T146` when
+  no input satisfies the `require` clauses together.
+- **Safer `flick fmt`.** It refuses to replace a symbolic link. On Unix it
+  also refuses a file with several hard links and keeps owner and mode.
 - **Storage capabilities of the code a program runs.** A built-in function
   demands a storage capability only when code the program runs uses it;
   before, every function of a built-in module the program reached counted.

@@ -15,19 +15,22 @@ static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 /// Rename the completed file on its destination filesystem. A cache needs
 /// atomic visibility across processes; a power loss can still leave a miss.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    replace(path, |file| file.write_all(bytes))
+    replace(path, File::options(), |file| file.write_all(bytes))
 }
 
-fn replace(
+/// Only publish a newly created sibling once its contents and metadata are ready.
+pub(crate) fn replace(
     path: &Path,
+    mut options: fs::OpenOptions,
     write_contents: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir)?;
+    options.read(true).write(true).create_new(true);
     let (pending, mut file) = loop {
         let n = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
         let pending = dir.join(format!("{STAGING}{}-{n}.tmp", process::id()));
-        match File::create_new(&pending) {
+        match options.open(&pending) {
             Ok(file) => break (pending, file),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(err),

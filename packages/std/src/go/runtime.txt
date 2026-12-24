@@ -107,6 +107,7 @@ arenaElements ArenaElements
 bufferPoolMake BufferPoolMake
 bufferPoolFree BufferPoolFree
 bufferPoolAcquire *BufferPoolAcquire
+bufferPoolAcquireZeroed *BufferPoolAcquireZeroed
 bufferPoolRelease BufferPoolRelease
 staticArea StaticArea
 arenaAlignment ArenaAlignment
