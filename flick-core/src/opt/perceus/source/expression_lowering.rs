@@ -418,7 +418,7 @@ fn constructor(operand: &Expr) -> Option<&Expr> {
         ExprKind::Field(object, field)
             if field.label == "_tag"
                 && operand.ty.is_none()
-                && matches!(object.ty.as_deref(), Some(IrType::Named { .. })) =>
+                && matches!(object.ty.as_deref(), Some(flick_ir::IrType::Named { .. })) =>
         {
             Some(object)
         }
