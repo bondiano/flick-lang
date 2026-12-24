@@ -3,7 +3,12 @@
 //! Compare counter growth within each tier, independent of allocator and RSS.
 
 use super::{CaptureSink, Heap, HostMode, Name, Program, ProgramOutcome, engine, lower_program};
-use flick_vm::reference;
+use flick_vm::image::{
+    build_static_image, execute_sandboxed_image_main_engine_with_sink,
+    execute_sandboxed_image_main_with_sink,
+};
+use flick_vm::reference::{self, Error};
+use flick_vm::sandbox::{LimitKind, SandboxConfig};
 
 #[derive(Clone, Copy, Debug)]
 enum Handler {
@@ -155,6 +160,56 @@ fn server_request_retention_is_bounded_only_for_reused_or_local_state() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn a_heap_budget_stops_retained_requests_and_releases_their_root_cells() {
+    let sandbox = SandboxConfig::unrestricted().with_heap_bytes(64 * 1024);
+    for handler in [Handler::Fresh, Handler::Reused, Handler::Local] {
+        let (program, entry, root) = handler.program(1_000);
+        let image = build_static_image(program, vec![], Some(entry.clone()), Some(root))
+            .expect("server image");
+        for tier in [Tier::Reference, Tier::Engine] {
+            let run = match tier {
+                Tier::Reference => execute_sandboxed_image_main_with_sink,
+                Tier::Engine => execute_sandboxed_image_main_engine_with_sink,
+            };
+            let mut heap = Heap::new();
+            let mut sink = CaptureSink::default();
+            let report = run(
+                &mut heap,
+                &image,
+                &entry,
+                HostMode::Deterministic,
+                vec![],
+                &mut sink,
+                &sandbox,
+            )
+            .expect("sandboxed server");
+            let expected = match handler {
+                Handler::Fresh => matches!(
+                    report.outcome,
+                    ProgramOutcome::Fault(Error::LimitExceeded(LimitKind::HeapMemory))
+                ),
+                Handler::Reused | Handler::Local => {
+                    matches!(report.outcome, ProgramOutcome::Returned(_))
+                }
+            };
+            assert!(expected, "{tier:?} {handler:?}: {:?}", report.outcome);
+            assert_eq!(
+                sink.stdout,
+                if matches!(handler, Handler::Fresh) {
+                    ""
+                } else {
+                    "1000\n"
+                }
+            );
+            report.outcome.release(&mut heap).expect("release outcome");
+            let stats = heap.finish().expect("teardown after a bounded run");
+            assert_eq!(stats.allocations, stats.frees);
+            assert_eq!(heap.live_bytes(), 0);
         }
     }
 }

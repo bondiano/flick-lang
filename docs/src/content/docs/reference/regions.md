@@ -611,6 +611,13 @@ reference counting (see [Phase M: memory without GC](../../spec/05-errors-and-co
   payload; for scoped reclamation, use `Arena s`, `ScopedRef`, or frame-scoped
   `let mut`. Foreign/host strong cycles across FFI require an explicit release
   contract and are not reclaimed automatically.
+- **Keep request-local state local.** In a long-running VM loop, a fresh
+  `Ref.make payload` on every request keeps one payload per request, even
+  after the handler returns. Use `let mut` for independent requests. If the
+  loop only needs the latest value and access is serialized, allocate one
+  cell before the loop and overwrite it with `Ref.set`. A VM `heap-bytes`
+  limit stops the execution with `heap_memory` if the counted heap exceeds
+  the budget. It does not collect cells between requests.
 - **Functional in-place (FBIP) reuse is invisible to aliases.** When a dead
   ADT constructor, tuple, or record is uniquely owned (`references == 1`) with
   a compatible layout (matching field count and abstract cell layout), counted
