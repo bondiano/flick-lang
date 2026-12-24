@@ -481,6 +481,7 @@ fn switch_tag_verifier_rejects_malformed_tables_and_runtime_checks_kind() {
             Instr::Return { value: 1 },
         ],
         spans: vec![None; 3],
+        reserve: None,
         block_len: Box::new([]),
         debug: FunctionDebug::default(),
     };

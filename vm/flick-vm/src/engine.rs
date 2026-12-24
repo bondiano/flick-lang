@@ -25,6 +25,26 @@ pub fn prepare(program: &Program, entry: &Name) -> Result<Prepared, PrepareError
     flick_vm_engine::prepare(program, entry)
 }
 
+/// Confirms the `@no_alloc` functions that `entry` reaches in the bytecode it
+/// gets. Other failures are left to the preparation that runs it.
+///
+/// # Errors
+/// [`PrepareError::NoAlloc`] at the place that may allocate.
+pub fn confirm_no_alloc(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+) -> Result<(), PrepareError> {
+    #[cfg(feature = "vm-plugins")]
+    let prepared = flick_vm_engine::prepare_for_plugins(program, entry, root);
+    #[cfg(not(feature = "vm-plugins"))]
+    let prepared = flick_vm_engine::prepare_with_opts(program, entry, root, PrepareOpts::all());
+    match prepared {
+        Err(err @ PrepareError::NoAlloc { .. }) => Err(err),
+        _ => Ok(()),
+    }
+}
+
 pub fn prepare_rooted(
     program: &Program,
     entry: &Name,
@@ -493,7 +513,9 @@ pub fn prepare_with_plugins(
 ) -> Result<Prepared, PrepareError> {
     crate::ensure_host_installed();
     let prepared = flick_vm_engine::prepare_for_plugins(program, entry, root)?;
-    plugins::apply_passes(prepared, plugins).map_err(PrepareError::Plugin)
+    let mut prepared = plugins::apply_passes(prepared, plugins).map_err(PrepareError::Plugin)?;
+    flick_vm_engine::confirm_no_alloc(program, &mut prepared)?;
+    Ok(prepared)
 }
 
 #[cfg(feature = "vm-plugins")]

@@ -413,6 +413,8 @@ pub enum BytesIntrinsic {
     Empty,
     Length,
     Get,
+    /// The byte at an index that is known to be within the sequence.
+    At,
     Slice,
     FromList,
     ToList,
@@ -431,7 +433,7 @@ impl BytesIntrinsic {
     pub fn arity(self) -> usize {
         match self {
             Self::Empty => 0,
-            Self::Get | Self::EqualConstantTime => 2,
+            Self::Get | Self::At | Self::EqualConstantTime => 2,
             Self::Slice => 3,
             _ => 1,
         }

@@ -123,6 +123,7 @@ pub mod vm_live_timers;
 #[cfg(feature = "vm")]
 pub mod vm_memory_report;
 pub mod vm_native;
+pub mod vm_no_alloc;
 pub mod vm_pinned;
 pub mod vm_runtime;
 pub mod vm_static;

@@ -80,6 +80,9 @@ mod machine_state;
 mod machine_step_control;
 mod machine_try_fuse;
 pub mod native;
+mod no_alloc;
+mod no_alloc_steps;
+pub use no_alloc::confirm_no_alloc;
 pub mod opcode;
 pub mod opcode_meta;
 #[cfg(test)]

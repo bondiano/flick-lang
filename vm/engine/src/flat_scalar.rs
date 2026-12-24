@@ -8,12 +8,13 @@ use flick_core::ir::memory::BytesIntrinsic;
 use flick_core::numeric::{Num, int8_arith, int16_arith, uint8_arith, uint16_arith, uint32_arith};
 use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
-use flick_vm_stdlib::primitives::float_arith;
+use flick_vm_stdlib::primitives::{float_arith, float32_arith};
 
 use super::flat_hamt_hash::{alloc_option_none, alloc_option_some, flat_charge};
 
-/// The result of an operator whose operands and result need no object, `None`
-/// for the others.
+/// The result of an operator that needs no memory: on scalars, and a comparison
+/// of strings, wide integers and constructors without fields. `None` for the
+/// others.
 pub(super) fn eval_scalar_binary(
     heap: &FlatHeap,
     op: BinOp,
@@ -35,22 +36,36 @@ pub(super) fn eval_scalar_binary(
     narrow!(as_uint32, UInt32, from_uint32, uint32_arith);
     narrow!(as_int8, Int8, from_int8, int8_arith);
     narrow!(as_int16, Int16, from_int16, int16_arith);
-    if let (Some(a), Some(b)) = (left.as_nominal_tag_id(), right.as_nominal_tag_id()) {
+    if let (Some(a), Some(b)) = (left.as_float32(), right.as_float32()) {
         return match op {
-            BinOp::Same => Some(FlatVal::from_bool(a == b)),
-            BinOp::NotSame => Some(FlatVal::from_bool(a != b)),
-            _ => None,
+            BinOp::Arith(arith, Num::Float32) => {
+                Some(FlatVal::from_float32(float32_arith(arith, a, b)))
+            }
+            _ => compared(op, a.partial_cmp(&b)),
         };
     }
-    if let (Some(a), Some(b)) = (left.as_float32(), right.as_float32()) {
-        return compared(op, a.partial_cmp(&b));
+    if let (Ok(a), Ok(b)) = (heap.as_float(left), heap.as_float(right)) {
+        return match op {
+            BinOp::Arith(arith, Num::Float) => immediate_float(float_arith(arith, a, b)),
+            _ => compared(op, a.partial_cmp(&b)),
+        };
     }
-    let (Ok(a), Ok(b)) = (heap.as_float(left), heap.as_float(right)) else {
+    if !matches!(
+        op,
+        BinOp::Same | BinOp::NotSame | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+    ) {
+        return None;
+    }
+    if let Some(order) = heap.object_order(left, right) {
+        return compared(op, Some(order));
+    }
+    let (Ok((a, _, 0)), Ok((b, _, 0))) = (heap.tagged_info(left), heap.tagged_info(right)) else {
         return None;
     };
     match op {
-        BinOp::Arith(arith, Num::Float) => immediate_float(float_arith(arith, a, b)),
-        _ => compared(op, a.partial_cmp(&b)),
+        BinOp::Same => Some(FlatVal::from_bool(a == b)),
+        BinOp::NotSame => Some(FlatVal::from_bool(a != b)),
+        _ => None,
     }
 }
 
@@ -85,6 +100,9 @@ pub(super) fn try_eval_bytes_flat(
     match op {
         BytesIntrinsic::Length => Some(bytes_length(heap, args[0], fuel)),
         BytesIntrinsic::Get => Some(bytes_get(heap, args[0], args[1], fuel)),
+        BytesIntrinsic::At => Some(byte_at(heap, args[0], args[1], fuel).and_then(|byte| {
+            byte.ok_or(Error::UnsupportedOperation("a byte outside its sequence"))
+        })),
         _ => None,
     }
 }
@@ -101,13 +119,23 @@ fn bytes_get(
     bytes: FlatVal,
     fuel: &mut u64,
 ) -> Result<FlatVal, Error> {
+    match byte_at(heap, index, bytes, fuel)? {
+        Some(byte) => alloc_option_some(heap, byte),
+        None => alloc_option_none(heap),
+    }
+}
+
+fn byte_at(
+    heap: &FlatHeap,
+    index: FlatVal,
+    bytes: FlatVal,
+    fuel: &mut u64,
+) -> Result<Option<FlatVal>, Error> {
     flat_charge(fuel, 1)?;
     let index = index.as_int().ok_or(Error::ExpectedInt)?;
     let bytes = heap.bytes_slice(bytes)?;
-    match usize::try_from(index).ok().and_then(|at| bytes.get(at)) {
-        Some(&byte) => alloc_option_some(heap, FlatVal::from_int(i32::from(byte))),
-        None => alloc_option_none(heap),
-    }
+    let byte = usize::try_from(index).ok().and_then(|at| bytes.get(at));
+    Ok(byte.map(|&byte| FlatVal::from_int(i32::from(byte))))
 }
 
 #[cfg(test)]

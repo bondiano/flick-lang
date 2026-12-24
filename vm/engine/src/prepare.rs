@@ -12,6 +12,7 @@ use flick_core::ir::memory::{
 use flick_vm_core::DictLabelId;
 
 use super::block_table::compute_block_lengths;
+use super::no_alloc::confirm_no_alloc;
 use super::opcode::{
     CompiledFunction, FunctionDebug, Instr, PrepareError, PrepareOpts, Prepared, PreparedOp,
 };
@@ -379,7 +380,7 @@ pub(super) fn prepare_inner(
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     apply_prepare_opts(&mut prepared, opts, false);
-    Ok(prepared)
+    confirm_no_alloc(program, &mut prepared).map(|()| prepared)
 }
 
 impl Lowering<'_> {
@@ -445,6 +446,7 @@ impl Lowering<'_> {
             slots: slots.count,
             instructions,
             spans,
+            reserve: None,
             block_len,
             debug: {
                 let function = self.program.debug.functions.get(&code);

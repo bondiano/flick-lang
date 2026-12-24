@@ -105,7 +105,7 @@ impl Lower<'_> {
                     body: result,
                 };
                 let fields = self.matching_local(
-                    value,
+                    &[value],
                     None,
                     &[arm],
                     &Env::new(),

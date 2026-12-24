@@ -207,12 +207,23 @@ pub struct CompiledFunction {
     pub slots: usize,
     pub instructions: Vec<Instr>,
     pub spans: Vec<Option<MemorySpan>>,
+    /// The stack a `@no_alloc` function and all it calls may use, `None` for
+    /// any other function.
+    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    pub reserve: Option<StackNeed>,
     /// Precomputed straight-line batchable basic-block lengths per PC.
     #[cfg_attr(feature = "vm-plugins", serde(skip))]
     pub block_len: Box<[u16]>,
     /// Debugger metadata, which no instruction reads.
     #[cfg_attr(feature = "vm-plugins", serde(skip))]
     pub debug: FunctionDebug,
+}
+
+/// Frames, and registers in them, from the frame of a function on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StackNeed {
+    pub frames: usize,
+    pub registers: usize,
 }
 
 /// What a debugger knows of a compiled function.
@@ -236,6 +247,8 @@ pub enum PrepareError {
         operation: String,
         span: Option<MemorySpan>,
     },
+    /// A function marked `@no_alloc` may allocate at `span`.
+    NoAlloc { message: String, span: MemorySpan },
     /// A VM plugin refused or broke the preparation, as a pass does.
     #[cfg(feature = "vm-plugins")]
     Plugin(PluginError),
@@ -246,6 +259,7 @@ impl PrepareError {
     pub const fn span(&self) -> Option<MemorySpan> {
         match self {
             Self::Unsupported { span, .. } => *span,
+            Self::NoAlloc { span, .. } => Some(*span),
             Self::Invalid(_) | Self::UnknownEntry(_) => None,
             #[cfg(feature = "vm-plugins")]
             Self::Plugin(_) => None,
@@ -256,7 +270,7 @@ impl PrepareError {
     pub fn operation(&self) -> Option<&str> {
         match self {
             Self::Unsupported { operation, .. } => Some(operation),
-            Self::Invalid(_) | Self::UnknownEntry(_) => None,
+            Self::Invalid(_) | Self::UnknownEntry(_) | Self::NoAlloc { .. } => None,
             #[cfg(feature = "vm-plugins")]
             Self::Plugin(_) => None,
         }
@@ -286,6 +300,7 @@ impl fmt::Display for PrepareError {
                 f,
                 "the Engine VM does not support operation `{operation}` in memory code {code}"
             ),
+            Self::NoAlloc { message, .. } => write!(f, "{message}"),
             #[cfg(feature = "vm-plugins")]
             Self::Plugin(error) => write!(f, "{error}"),
         }
@@ -298,7 +313,7 @@ impl error::Error for PrepareError {
             Self::Invalid(error) => Some(error),
             #[cfg(feature = "vm-plugins")]
             Self::Plugin(error) => Some(error),
-            Self::UnknownEntry(_) | Self::Unsupported { .. } => None,
+            Self::UnknownEntry(_) | Self::Unsupported { .. } | Self::NoAlloc { .. } => None,
         }
     }
 }

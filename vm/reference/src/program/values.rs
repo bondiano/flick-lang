@@ -269,6 +269,11 @@ impl Machine<'_, '_> {
     }
 
     fn direct_call(&mut self, binding: Local, code: CodeId, args: &[Local]) -> Result<(), Error> {
+        if (self.program.no_alloc.iter()).any(|demand| demand.code == code) {
+            return Err(Error::UnsupportedOperation(
+                "`@no_alloc` functions, which only the Engine runs without allocating",
+            ));
+        }
         self.stage(args.iter().copied())?;
         let destination = self
             .frames
