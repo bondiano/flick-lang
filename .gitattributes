@@ -37,3 +37,4 @@ tests/compat/quantified/iface_v55_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v56_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v57_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v58_quantified.json linguist-generated=true
+tests/compat/quantified/iface_v59_quantified.json linguist-generated=true

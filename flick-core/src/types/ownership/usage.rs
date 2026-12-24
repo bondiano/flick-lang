@@ -112,9 +112,9 @@ impl Checker<'_> {
                     return;
                 }
                 MoveState::Borrowed {
-                    span: loan, lease, ..
+                    span: loan, lender, ..
                 } if !allowed_shared => {
-                    self.record_use_after_move(index, loan, span, MoveErrorReason::lent(lease));
+                    self.record_use_after_move(index, loan, span, MoveErrorReason::Lent(lender));
                     return;
                 }
                 _ => {}
@@ -143,9 +143,9 @@ impl Checker<'_> {
                 exclusive: false, ..
             } if self.cx.ownership.allowing_shared_borrow == Some(index) => {}
             MoveState::Borrowed {
-                span: loan, lease, ..
+                span: loan, lender, ..
             } => {
-                self.record_use_after_move(index, loan, span, MoveErrorReason::lent(lease));
+                self.record_use_after_move(index, loan, span, MoveErrorReason::Lent(lender));
             }
         }
     }
@@ -232,10 +232,10 @@ impl Checker<'_> {
             return;
         }
         if let MoveState::Borrowed {
-            span: loan, lease, ..
+            span: loan, lender, ..
         } = self.cx.ownership.states[index]
         {
-            self.record_use_after_move(index, loan, span, MoveErrorReason::lent(lease));
+            self.record_use_after_move(index, loan, span, MoveErrorReason::Lent(lender));
             return;
         }
         if self.cx.ownership.states[index] == MoveState::Live {
@@ -431,7 +431,7 @@ impl Checker<'_> {
             return;
         }
         for i in floor..end {
-            if self.cx.ownership.states[i] != MoveState::Live {
+            if !self.cx.ownership.states[i].owns() {
                 continue;
             }
             let local = &self.cx.locals[i];
@@ -474,7 +474,7 @@ impl Checker<'_> {
             let floor = self.cx.ownership.try_frames[f_idx].apart_floor;
             let mut added = Vec::new();
             for i in floor..len {
-                if self.cx.ownership.states[i] != MoveState::Live {
+                if !self.cx.ownership.states[i].owns() {
                     continue;
                 }
                 if self.cx.ownership.try_frames[f_idx]

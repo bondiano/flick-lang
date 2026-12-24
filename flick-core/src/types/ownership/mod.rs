@@ -6,6 +6,7 @@ mod borrow;
 mod borrow_syntax_tests;
 mod control_flow;
 mod generalize;
+mod lends;
 mod loans;
 mod paths;
 mod settle;
@@ -16,9 +17,12 @@ mod usage;
 use self::paths::FrozenView;
 use crate::source::Span;
 use crate::types::ty::Type;
+use crate::types::typing::Range;
 
 pub(in crate::types) use borrow::ActiveBorrow;
 pub(in crate::types) use control_flow::LiveObligation;
+pub(in crate::types) use lends::ForeignLoan;
+pub use lends::Lends;
 
 /// Move state of one local binding along the current control-flow path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,32 +30,48 @@ pub(in crate::types) enum MoveState {
     Live,
     Moved(Span),
     MaybeMoved(Span),
-    /// Lent to a callback from `span`; `lease` marks the slot of a lease.
+    /// Lent from `span` to `lender`.
     Borrowed {
         span: Span,
         exclusive: bool,
-        lease: bool,
+        lender: Lender,
     },
 }
 
+impl MoveState {
+    /// Whether the binding still owns its value: a foreign call gives back
+    /// what it borrows.
+    pub(in crate::types) fn owns(self) -> bool {
+        matches!(
+            self,
+            Self::Live
+                | Self::Borrowed {
+                    lender: Lender::ForeignCall,
+                    ..
+                }
+        )
+    }
+}
+
+/// What a loan lends to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::types) enum Lender {
+    Callback,
+    /// The callback that borrows the slot of a lease.
+    Lease,
+    ForeignCall,
+}
+
 /// Why a second or forbidden use triggered `FLICK-T106`, or `FLICK-T119` for
-/// a use of an owner lent to a callback (`FLICK-T135` for a lease).
+/// a use of a lent owner (`FLICK-T135` for a lease).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::types) enum MoveErrorReason {
     Moved,
     Loop,
-    Borrowed,
-    Leased,
+    Lent(Lender),
     ErrdeferRace,
     CompetingCleanup,
     AsPatternAlias,
-}
-
-impl MoveErrorReason {
-    /// A use of an owner lent to a callback.
-    pub(in crate::types) fn lent(lease: bool) -> Self {
-        if lease { Self::Leased } else { Self::Borrowed }
-    }
 }
 
 /// Saved ownership state across a control-flow split or join.
@@ -74,6 +94,8 @@ pub(in crate::types) enum DiscardReason {
     ProjectRecord,
     EarlyExit,
     LazyCapture,
+    /// Lent to a foreign call and kept by no binding.
+    Lent,
 }
 
 /// How an effect handler violated live ownership obligations (`FLICK-T110`).
@@ -196,6 +218,12 @@ pub(in crate::types) struct State {
     pub lending_path: Option<(u32, u32)>,
     /// The views frozen by the exclusive loans of their fields, innermost last.
     pub frozen: Vec<FrozenView>,
+    /// The name applied last, with the number of arguments written.
+    pub callee: Option<(Range, usize)>,
+    /// The application that is the stage of the pipe being checked.
+    pub piped: Option<Range>,
+    /// What the call of `callee` lends, until its application takes it.
+    pub lent: Option<ForeignLoan>,
     /// Set by `check_value` when unwrapping `Once` for an immediate lambda, `task`, or `lazy`.
     pub expecting_once: bool,
     /// `Owned` payloads instantiated from schemes, checked at settlement.

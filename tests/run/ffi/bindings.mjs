@@ -155,3 +155,15 @@ export const copyDeepCallbackArg = (callback, leaf, branch) => callback(copyDeep
 export const copyDeepCallbackResult = (callback) => spoilDeep(callback(undefined));
 export const copyDeepEffect = (value) => Effect.succeed(value);
 export const copyDeepAsync = (depth, leaf, branch) => Promise.resolve(copyDeep(depth, leaf, branch));
+
+/** A handle that refuses to be read after it was closed. */
+export const openHandle = (name) => ({ name, open: true });
+export const readHandle = (handle, line) => {
+  if (!handle.open) throw new Error(`${handle.name} is closed`);
+  return `${handle.name}:${line}`;
+};
+export const closeHandle = (handle) => {
+  if (!handle.open) throw new Error(`${handle.name} was closed twice`);
+  handle.open = false;
+  return `closed ${handle.name}`;
+};

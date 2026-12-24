@@ -135,6 +135,7 @@ let acquire p =
 /// Returns the slot to the pool it came from.
 release : Lease t m n a ->{State} Unit
 foreign release from "flick:rt" "bufferPoolRelease"
+  owned 0
   retention call
 
 @lang borrow_lease

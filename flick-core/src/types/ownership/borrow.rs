@@ -2,7 +2,7 @@
 //! and bounded synchronous callback borrows (`borrow_owned` / `borrow_read`).
 
 use super::loans::callback_lambda;
-use super::{DiscardReason, MoveErrorReason, MoveState, OwnershipCheck};
+use super::{DiscardReason, Lender, MoveErrorReason, MoveState, OwnershipCheck};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -64,6 +64,7 @@ impl Checker<'_> {
             return false;
         };
         self.ownership_leave_locals(frame.outer_mark, span);
+        self.ownership_leave_captures(&frame.captured, span);
         self.cx.ownership.states = frame.saved_outer;
         self.cx.ownership.diverged = frame.saved_diverged;
         self.ownership_sync();
@@ -120,6 +121,7 @@ impl Checker<'_> {
             return;
         };
         self.ownership_leave_locals(frame.outer_mark, span);
+        self.ownership_leave_captures(&frame.captured, span);
         self.cx.ownership.states = frame.saved_outer;
         self.cx.ownership.diverged = frame.saved_diverged;
         self.ownership_sync();
@@ -159,6 +161,7 @@ impl Checker<'_> {
             return;
         };
         self.ownership_leave_locals(frame.outer_mark, span);
+        self.ownership_leave_captures(&frame.captured, span);
         self.cx.ownership.states = frame.saved_outer;
         self.cx.ownership.diverged = frame.saved_diverged;
         self.ownership_sync();
@@ -202,13 +205,13 @@ impl Checker<'_> {
                     self.record_use_after_move(outer_idx, first, use_span, MoveErrorReason::Moved);
                 }
                 MoveState::Borrowed {
-                    span: loan, lease, ..
+                    span: loan, lender, ..
                 } => {
                     self.record_use_after_move(
                         outer_idx,
                         loan,
                         use_span,
-                        MoveErrorReason::lent(lease),
+                        MoveErrorReason::Lent(lender),
                     );
                 }
             }
@@ -337,7 +340,11 @@ impl Checker<'_> {
                     *slot = MoveState::Borrowed {
                         span,
                         exclusive: borrow.exclusive,
-                        lease: borrow.lease,
+                        lender: if borrow.lease {
+                            Lender::Lease
+                        } else {
+                            Lender::Callback
+                        },
                     };
                 }
                 if let Some(loop_frame) = self.cx.ownership.loops.last_mut() {

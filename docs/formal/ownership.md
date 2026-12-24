@@ -85,6 +85,10 @@ IR validator, and cross-runtime tests instead:
   are checked syntactically and statically at foreign declarations, while host
   JavaScript/Go/native code behavior behind a reviewed wrapper is a trusted
   audit boundary.
+  An argument `retention call` borrows is an exclusive loan of its binding
+  (`enter_borrow`), which ends when the call returns (`exit_borrow`): the
+  rules and their proofs are those of `loan_blocks_move_and_discharge`. That
+  the host returns nothing it was lent is part of the audit.
 - **IR, optimizer, and backend correspondence:** `StorageOp::Borrow` validation
   in `flick-ir`, inliner/hoist guards in `flick-backend-support`, and JS/Go/VM
   runtime implementations of `borrow_owned`, `borrow_read`, `Queue.offer_owned`,

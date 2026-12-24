@@ -17,6 +17,11 @@ bad : Ticket -> Int
 let bad t = 0
 ```
 
+A foreign function with `retention call` borrows the value and consumes
+nothing. Bind the value to a name, lend it in a direct call and consume it
+afterwards; a temporary, or an argument of the function used as a value, would
+be lost when the call returns.
+
 Consume or return the linear value on every path:
 
 ```flick

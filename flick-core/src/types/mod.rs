@@ -212,6 +212,7 @@ pub(crate) use local_storage::{field_payload, stored_record};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use options::ModuleFileLookup;
 pub use options::{Limits, Options, PluginAttribute};
+pub use ownership::Lends;
 pub use patterns::is_pattern;
 pub use pipes::{
     applied_order, composed_key, composition, param_key, result_key, right_application,

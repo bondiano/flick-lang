@@ -1,0 +1,30 @@
+// Importers read what a foreign function borrows from its interface.
+module App.Main exposing (..)
+
+import App.Again
+import App.Host exposing (Ticket(..), close_ticket)
+
+peek_then_close : Ticket ->{IO} Int
+let peek_then_close t =
+  let n = App.Host.peek t + App.Again.peek t
+  n + close_ticket t
+
+leaks : Ticket ->{IO} Int
+let leaks t = App.Host.peek t
+
+leaks_again : Ticket ->{IO} Int
+let leaks_again t = App.Again.peek t
+
+one_branch_leaks : Bool -> Ticket ->{IO} Int
+let one_branch_leaks b t = if b then App.Host.peek t else close_ticket t
+
+generic : forall (linear a). (a ->{IO} Int) -> a ->{IO} Int
+let generic f x = f x
+
+passed_as_a_value : Ticket ->{IO} Int
+let passed_as_a_value t = generic App.Host.peek t
+
+//~ FLICK-T107 @13:1-13:30 linear value `t` of type `Ticket` is not consumed before leaving scope
+//~ FLICK-T107 @16:1-16:37 linear value `t` of type `Ticket` is not consumed before leaving scope
+//~ FLICK-T107 @19:28-19:73 linear value `t` of type `Ticket` is moved on one branch but left unconsumed on another
+//~ FLICK-T107 @25:35-25:48 a foreign function with `retention call` only borrows this value of type `Ticket`
