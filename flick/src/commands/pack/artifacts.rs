@@ -308,6 +308,7 @@ mod tests {
                 target: Some("js".into()),
                 out_dir: None,
                 emit_ir: None,
+                memory_report: None,
                 profile: Some(ProfileArgument::Release),
                 backend_fuel: None,
                 labels: None,

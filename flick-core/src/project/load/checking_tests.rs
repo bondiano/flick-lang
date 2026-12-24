@@ -175,6 +175,8 @@ fn library(sources: &mut SourceMap) -> Project {
             build: Build::default(),
             #[cfg(feature = "native-project")]
             targets: BTreeMap::new(),
+            #[cfg(feature = "native-project")]
+            memory: BTreeMap::new(),
             sql_dialect: Default::default(),
             allow: Vec::new(),
             max_params_by_function: Vec::new(),

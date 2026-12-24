@@ -128,4 +128,6 @@ codes_part! {
     P067 = Project 67, "the backend has no client entry runner for this";
     P068 = Project 68, "an official package declares roles of another version";
     P071 = Project 71, "pinned code cannot be loaded";
+    P072 = Project 72, "the memory profile of a target is not valid";
+    P073 = Project 73, "the program does not fit the memory profile";
 }

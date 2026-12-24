@@ -27,6 +27,8 @@ mod run_image;
 #[cfg(feature = "vm")]
 mod signals;
 #[cfg(feature = "vm")]
+mod static_areas;
+#[cfg(feature = "vm")]
 pub(crate) mod test;
 #[cfg(feature = "vm")]
 mod test_exec;
