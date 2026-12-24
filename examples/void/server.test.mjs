@@ -3,47 +3,31 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
+import { voidFixture } from "./fixture.mjs";
 import { buildSeed } from "../../tools/release/seed.mjs";
 
 const repo = resolve(import.meta.dirname, "../..");
 const binary = resolve(process.env.FLICK_BIN ?? join(repo, "target/e2e/flick"));
-const source = "https://example.invalid/void-app";
 const read = path => readFileSync(path, "utf8");
 const remove = path => rmSync(path, { recursive: true, force: true });
 
 function prepare(root, dir, env) {
-  const pkg = join(root, "origin");
-  mkdirSync(pkg);
-  for (const file of ["src", "flick.toml"]) {
-    cpSync(join(repo, "packages/void-app", file), join(pkg, file), { recursive: true });
-  }
-  const git = (...args) => execFileSync("git", args, { cwd: pkg, encoding: "utf8" }).trim();
-  git("init", "--quiet");
-  git("add", ".");
-  git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
-    "commit", "--quiet", "-m", "test(void): package the fixture");
-  git("tag", "v0.1.0");
+  const fixture = voidFixture(root, env);
   buildSeed({ packagesDir: join(repo, "packages"), outDir: env.FLICK_SEED_DIR });
   cpSync(join(import.meta.dirname, "src"), join(dir, "src"), { recursive: true });
   const manifest = read(join(import.meta.dirname, "flick.toml")).replace(
-    'path = "../../packages/void-app"', 'git = "' + source + '", tag = "v0.1.0"');
+    'path = "../../packages/void-app"', 'git = "' + fixture.source + '", tag = "v0.1.0"');
   writeFileSync(join(dir, "flick.toml"), manifest);
-  const local = {
-    ...env, GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "url." + pathToFileURL(pkg).href + ".insteadOf",
-    GIT_CONFIG_VALUE_0: source,
-  };
-  execFileSync(binary, ["install"], { cwd: dir, env: local });
+  execFileSync(binary, ["install"], { cwd: dir, env: fixture.installEnv });
   const lock = () => read(join(dir, "flick.lock"));
   const pinned = lock();
-  assert.ok(pinned.includes(source) && pinned.includes(git("rev-parse", "HEAD")));
+  assert.ok(pinned.includes(fixture.source) && pinned.includes(fixture.rev));
   assert.ok(!pinned.includes(repo) && !pinned.includes(root));
-  remove(pkg);
+  fixture.remove();
   remove(env.FLICK_SEED_DIR);
   remove(join(dir, ".flick"));
   execFileSync(binary, ["install", "--locked", "--offline"], { cwd: dir, env });

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { globSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, globSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,6 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 
 import { allocateEphemeralPort } from "../../../../examples/conduit/compat/runtime-env.mjs";
+import { voidFixture } from "../../../../examples/void/fixture.mjs";
 import { buildSeed } from "../../../../tools/release/seed.mjs";
 
 const repo = resolve(import.meta.dirname, "../../../..");
@@ -19,9 +20,15 @@ const { chromium } = createRequire(join(repo, "examples/conduit/client/package.j
 const binary = resolve(process.env.FLICK_BIN ?? join(repo, "target/e2e/flick"));
 const read = (file) => readFileSync(file, "utf8");
 
-function install(root, dir, env) {
+function install(root, dir, env, fixture) {
   buildSeed({ packagesDir: join(repo, "packages"), outDir: env.FLICK_SEED_DIR });
   execFileSync(binary, ["new", "todos", "--template", "fullstack"], { cwd: root, env });
+  if (fixture) {
+    const manifest = join(dir, "flick.toml");
+    const dep = `void-app = { git = "${fixture.source}", tag = "v0.1.0" }`;
+    writeFileSync(manifest, read(manifest).replace("[dependencies]", `[dependencies]\n${dep}`));
+    copyFileSync(join(repo, "examples/void/todos/Server.fl"), join(dir, "src/App/Server.fl"));
+  }
   const app = JSON.parse(read(join(dir, "package.json")));
   const overrides = {};
   for (const source of ["runtime", "packages/effect-ts", "tools/astro-flick"]) {
@@ -34,10 +41,15 @@ function install(root, dir, env) {
   }
   writeFileSync(join(dir, "pnpm-workspace.yaml"), JSON.stringify({ overrides }));
   const run = (...args) => execFileSync(binary, args, { cwd: dir, env });
-  run("install");
+  execFileSync(binary, ["install"], { cwd: dir, env: fixture?.installEnv ?? env });
   const locks = () => ["flick.lock", "pnpm-lock.yaml"].map((file) => read(join(dir, file)));
   const before = locks();
   assert.ok(before.every((lock) => !lock.includes(repo)));
+  if (fixture) {
+    assert.ok(before[0].includes(fixture.source) && before[0].includes(fixture.rev));
+    assert.ok(!before[0].includes(root));
+    fixture.remove();
+  }
   for (const path of [env.FLICK_SEED_DIR, join(dir, "node_modules"), join(dir, ".flick")]) {
     rmSync(path, { recursive: true, force: true });
   }
@@ -45,7 +57,9 @@ function install(root, dir, env) {
   run("build", "--offline");
   assert.deepEqual(locks(), before);
   assert.match(read(join(dir, "dist/App/Store.js")), /App\.Store\.Store/);
-  assert.match(read(join(dir, "dist/App/Server.js")), /session=/);
+  const server = read(join(dir, "dist/App/Server.js"));
+  assert.match(server, /session=/);
+  if (fixture) assert.match(server, /Void\/Node\.js/);
   for (const name of Object.keys(overrides)) {
     assert.ok(realpathSync(join(dir, "node_modules", name)).startsWith(dir + "/"), name);
   }
@@ -90,7 +104,7 @@ function start(dir, env) {
 
 function checkClient(js) {
   assert.ok(js.includes("App.Api.add"), "browser loads the add RPC stub");
-  const leaked = js.match(/App\.Store\.Store|cannot listen on port|session=|node:http|add\$(?:impl|server)/);
+  const leaked = js.match(/App\.Store\.Store|Void\/Node\.js|cannot listen on port|session=|node:http|add\$(?:impl|server)/);
   assert.equal(leaked?.[0], undefined, "server implementation in browser JavaScript");
 }
 
@@ -154,7 +168,7 @@ async function checkPage(url, dir) {
   }
 }
 
-test("installed fullstack starter serves typed calls through Vite", async () => {
+async function exercise(withVoid) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flick-fullstack-")));
   const dir = join(root, "todos");
   const env = {
@@ -171,7 +185,7 @@ test("installed fullstack starter serves typed calls through Vite", async () => 
   delete env.FLICK_STD_PATH;
   delete env.NODE_PATH;
   try {
-    install(root, dir, env);
+    install(root, dir, env, withVoid ? voidFixture(root, env) : null);
     const dev = start(dir, env);
     try {
       await checkPage(await dev.address(), dir);
@@ -188,4 +202,7 @@ test("installed fullstack starter serves typed calls through Vite", async () => 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}
+
+test("installed fullstack starter serves typed calls through Vite", () => exercise(false));
+test("installed fullstack starter serves the same calls through Void.Node", () => exercise(true));

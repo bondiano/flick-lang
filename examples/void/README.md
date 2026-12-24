@@ -28,6 +28,33 @@ for this loopback demonstration only. The server chooses a free port when
 `PORT` is absent. Interrupting the process releases the listener and prints
 `closed` once.
 
-Run `just fullstack-starter` for the fetched-package test and the separate
-fullstack template's browser test. The tests use temporary projects and
-local archives. See [the ownership and migration guide](../../docs/src/content/docs/reference/server-fn.md#composing-a-void-application).
+## Use Void in a generated application
+
+The [optional server entry](todos/Server.fl) uses the generated application's
+`App.Api`, `App.Store` and browser as they are. It replaces the template's
+manual RPC handler and HTTP platform setup with `Void.Node`. Its sample
+`session=ada` cookie is only for local testing. Replace the verifier before
+using a real account.
+
+With a matching compiler, JS backend and npm packages, start in the
+repository root and choose a new directory for the project.
+
+```sh
+flick new todos --template fullstack
+cp examples/void/todos/Server.fl todos/src/App/Server.fl
+cd todos
+flick add void-app --path ../packages/void-app
+flick install
+flick dev
+```
+
+Open the URL Vite prints. The server and Vite proxy use port 3000 by
+default. Set `PORT` for both with `PORT=3001 flick dev` if needed.
+
+For a development checkout, `just fullstack-starter` at the repository root
+packs the local npm dependencies and creates temporary projects outside the
+workspace. It runs the generated application with each server entry. The
+Void cases use a tagged Git fixture, remove its source, then reinstall
+offline from the lock. Chromium checks the typed refusal and the accepted
+write, reload, hot update and absence of server code in the scripts.
+See [the ownership and migration guide](../../docs/src/content/docs/reference/server-fn.md#composing-a-void-application).

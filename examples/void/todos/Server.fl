@@ -1,0 +1,53 @@
+/// Drop-in server for the fullstack todos starter. The browser and the
+/// shared App.Api contract do not need to change.
+module App.Server exposing (main)
+
+import App
+import App.Api exposing (Session)
+import App.Store
+import Config
+import Deferred
+import Host
+import Http.Headers
+import Http.Router
+import Http.Server
+import Http.ServerError
+import Platform
+import Server
+import Void.Node as Node
+
+/// The starter accepts a demo cookie. Replace it with a session verifier
+/// before serving real users.
+check : Http.Headers.Headers ->{; Server.Unauthorized} Session.Impl
+let check headers =
+  let prefix = "session="
+  match Http.Headers.get "cookie" headers with
+  | Some cookie ->
+    if String.starts_with prefix cookie then
+      let name = String.slice (String.length prefix) (String.length cookie) cookie
+      { user = fun () -> name }
+    else
+      Fail.fail Server.Unauthorized
+  | None -> Fail.fail Server.Unauthorized
+
+main : Unit ->{State, Host.Environment, Host.Console, Async; AppError} Unit
+let main () =
+  let store = Layer.succeed App.Store.Store (App.Store.memory ())
+  provide (Layer.merge Node.platform.layer store) {
+    try
+      scope s {
+        // Match the starter's Vite proxy when PORT is unset.
+        let port = Config.get (Config.with_default 3000 (Config.port "PORT"))
+        let options = { host = "127.0.0.1"; port; gracefulShutdownTimeout = None }
+        let functions =
+          Server.authenticated Session check [server App.Api.add] ++ [server App.Api.list]
+        let routes : List (Http.Router.Route {Async} none) = []
+        let listening = Node.serve options functions routes
+        Platform.stdout_line
+          ("listening on " ++ Http.Server.format_address (Http.Server.address listening))
+        Deferred.await_ (Deferred.make ())
+      }
+    with
+    | Config.ConfigError _ -> App.fail "invalid PORT"
+    | Http.ServerError.ServeError _ -> App.fail "cannot start server"
+  }

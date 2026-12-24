@@ -206,9 +206,10 @@ a CORS middleware on the router of `Server.handler`, on either target.
 
 The [Void example](https://github.com/bondiano/flick-lang/tree/main/examples/void)
 runs a Node.js server on the Effect adapter (tier B). It is a source example
-for a matching build of Flick, its packages and its JS backend. The existing
-`fullstack` template remains a separate consumer. No published Void release
-is required.
+for a matching build of Flick, its packages and its JS backend. The [optional server entry](https://github.com/bondiano/flick-lang/blob/main/examples/void/todos/Server.fl)
+runs the existing `fullstack` template on Void without changing its API or
+browser code. The built-in template still works independently. No published
+Void release is required.
 
 A [plugin](https://github.com/bondiano/flick-lang/blob/main/packages/void-app/src/Void/App.fl)
 is a record with a display name and a `Layer inputs errors outputs`. Use
@@ -241,6 +242,7 @@ server and a fresh browser project. The server test fetches a tagged Git
 fixture, removes the source and package seed, installs the lock offline
 and builds. It checks startup failure, readiness, an unknown route,
 concurrent accepted and rejected calls, and exactly one release on shutdown.
-The browser test installs local npm archives and exercises the starter
-through Vite and Chromium. The first Void profile excludes Go and Cloudflare
+The browser test installs local npm archives. It runs the starter with both
+server entries through Vite and Chromium, checks a hot update and scans
+loaded scripts and the production bundle for server implementations. The first Void profile excludes Go and Cloudflare
 listeners, a native Flick runtime server, a REPL and hot replacement of layers.
