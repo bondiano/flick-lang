@@ -48,6 +48,13 @@ prints ten lines, and each host's output is compared with `owners` in
   released neither. Both are free after its scope closes, and one is acquired
   and filled again.
 
+[NoAlloc.fl](NoAlloc.fl) counts the same prefixes and writes to a buffer of four
+slots in functions marked `@no_alloc`. Direct Wasm and the Engine confirm them.
+The guest counter of direct Wasm is a separate check: each call must take as
+much memory for 0 bytes as for 64, and for one round of writes as for seven,
+since only the setup before the marked functions allocates. The Reference tier
+allocates freely and refuses to run the program.
+
 | Host | `just memory-contract smoke` in CI | Full run |
 | --- | --- | --- |
 | Direct Wasm core on Node and WIT component on Wasmtime | debug | debug, release |
@@ -56,7 +63,8 @@ prints ten lines, and each host's output is compared with `owners` in
 | VM Engine with native enabled | — | debug, release |
 
 Direct Wasm has no arena allocator, so `Owners.fl` runs on every host but
-those two. There the suite checks that the build is refused.
+those two. There the suite checks that the build is refused. `NoAlloc.fl` runs
+on direct Wasm core and on the Engine.
 
 The smoke run takes the first six queries from each table (24 total).
 Each command prints the path to
@@ -80,15 +88,23 @@ expression, and a file that was in the output directory stays as it was:
 | [RequiresExternal.fl](RequiresExternal.fl) passes a managed buffer to a driver that requires external RAM | JS, Go, VM, Wasm | `FLICK-T003` at the argument |
 | [OverlappingLoan.fl](OverlappingLoan.fl) borrows a lease that is already lent | JS, Go, VM, Wasm | `FLICK-T135` at the second loan |
 | [Owners.fl](Owners.fl) lends a pool's slot | Wasm | `FLICK-P013`, no `storage.borrow` |
+| [HiddenAllocation.fl](HiddenAllocation.fl) calls a function that makes a list from a marked one | VM, Wasm | `FLICK-T145` at the call |
+| [HiddenAllocation.fl](HiddenAllocation.fl), any marked function | JS, Go | `FLICK-T145` at the attribute: the engine or the Go compiler decides what goes to the heap |
 
 The report stores the source span of each in `rejections`. The first row
 checks the static location boundary. Actual device permissions are
 tested with the host mapping API in `cargo test -p flick-vm --lib embed::memory`.
 
-Two parts of the contract wait for their features: `@no_alloc` examples for
-[#2014](https://github.com/bondiano/flick-lang/issues/2014), since no target
-claims the check yet, and the compiler's memory report for
-[#2042](https://github.com/bondiano/flick-lang/issues/2042).
+Each result also holds `memoryReport`: what
+[`flick build --memory-report`](../../docs/src/content/docs/reference/cli.md#memory-profile-and-report)
+says about that very file. Its figures are exact, a limit or unknown. The
+counters under `metrics` were taken during the run. The two are never added up.
+
+The board made of software runs the same readings by scripted events:
+`just embedded-test`. A test compares the counts in
+[its scenarios](../../vm/embedded-test/scenarios) with the formula and the
+table here. A pool that is exhausted, a wait that is cancelled and a slot that
+is acquired again are in both.
 
 ### Full run with bounded buffers
 
@@ -122,6 +138,27 @@ Wasmtime 48.0.8. All 18 builds that must be refused were.
 | VM Reference | 622 | 613 |
 | VM Engine, native off | 341 | 336 |
 | VM Engine, native on | 309 | 305 |
+
+### Full run with `@no_alloc` and memory reports
+
+All host configurations passed their queries in debug and release on Linux
+x86-64 with Flick and flick-vm 0.4.0, IR 0.35.0, Node 24.22.3, Go 1.27.4 and
+Wasmtime 48.0.8: 47 rows of `Memory.fl` on eight, ten lines of `Owners.fl` on
+six and six rows of `NoAlloc.fl` on direct Wasm core and both modes of the
+Engine. All 26 builds that must be refused were, and the Reference tier refused
+`NoAlloc.fl` in both builds. The SHA-256 prefixes of `NoAlloc.fl` and the Wasm
+component were `dd8c2a413dad` and `2759effd1879`.
+
+| Release | Counted in the run | `memoryReport` |
+| --- | --- | --- |
+| `Memory.fl`, Wasm core | 12,841 allocation requests, 596 bytes live at the peak | 61,093 bytes of `program.wasm`, 65,536 of linear memory at the start |
+| `NoAlloc.fl`, Wasm core | 294 allocation requests, 368 bytes live at the peak | 13,783 bytes of `program.wasm`, 65,536 of linear memory at the start |
+| `NoAlloc.fl`, VM Engine, native off | 105 allocations and frees | 83,644 bytes of `main.fvm` |
+| `NoAlloc.fl`, VM Engine, native on | 99 allocations and frees | the same image |
+| `Memory.fl`, Go | unknown | 3,056,849 bytes of the executable |
+
+The allocations of `NoAlloc.fl` belong to the setup and, on the VM, to printing
+the results.
 
 ## Проверка на русском
 
@@ -180,6 +217,14 @@ Wasmtime 48.0.8. All 18 builds that must be refused were.
 В прямом Wasm нет аллокатора арен, поэтому там проверяется отказ сборки, а
 на остальных хостах программа выполняется.
 
+[NoAlloc.fl](NoAlloc.fl) считает те же префиксы и пишет в буфер из четырёх
+ячеек в функциях с пометкой `@no_alloc`. Прямой Wasm и Engine это
+подтверждают. Отдельно проверяется счётчик выделений в прямом Wasm: вызов для
+0 байтов должен занять столько же памяти, сколько для 64, а один круг записи —
+столько же, сколько семь, ведь память берёт только подготовка до помеченных
+функций. Reference выделяет память свободно и отказывается запускать такую
+программу.
+
 Путь к `report.json` в `target/memory-contract/` печатается в конце.
 В отчёте указаны версии, хеши и профиль каждого запуска. Для Wasm Core
 проверяется возврат числа живых объектов и байтов к исходным значениям
@@ -199,15 +244,23 @@ VM считает выделения и освобождения в управл
 | [RequiresExternal.fl](RequiresExternal.fl) передаёт обычный буфер драйверу, которому нужна внешняя RAM | JS, Go, VM, Wasm | `FLICK-T003` на аргументе |
 | [OverlappingLoan.fl](OverlappingLoan.fl) занимает ячейку, которая уже отдана | JS, Go, VM, Wasm | `FLICK-T135` на втором займе |
 | [Owners.fl](Owners.fl) отдаёт ячейку пула | Wasm | `FLICK-P013`, нет `storage.borrow` |
+| [HiddenAllocation.fl](HiddenAllocation.fl) вызывает из помеченной функции другую, которая строит список | VM, Wasm | `FLICK-T145` на вызове |
+| [HiddenAllocation.fl](HiddenAllocation.fl), любая помеченная функция | JS, Go | `FLICK-T145` на атрибуте: что попадёт в кучу, решает движок или компилятор Go |
 
 Позиции ошибок записаны в поле `rejections` отчёта. Права на реальный
 диапазон отдельно проверяет хост в тестах
 `cargo test -p flick-vm --lib embed::memory`.
 
-Две части контракта ждут своих возможностей: примеры с `@no_alloc` —
-[#2014](https://github.com/bondiano/flick-lang/issues/2014), пока такую
-проверку не заявляет ни одна цель, и отчёт компилятора о памяти —
-[#2042](https://github.com/bondiano/flick-lang/issues/2042).
+В каждом результате есть и `memoryReport`: что
+[`flick build --memory-report`](../../docs/src/content/docs/ru/reference/cli.md#профиль-и-отчёт-о-памяти)
+говорит именно об этом файле. Его значения точные, предельные или неизвестные.
+Счётчики в `metrics` сняты во время запуска. Одни с другими не складываются.
+
+Те же показания читает плата, сделанная программой, по событиям сценария:
+`just embedded-test`. Тест сверяет числа в
+[её сценариях](../../vm/embedded-test/scenarios) с формулой и с таблицей
+отсюда. Исчерпанный пул, отменённое ожидание и повторно взятая ячейка есть и
+там, и здесь.
 
 ### Полный прогон с буферами
 
@@ -241,3 +294,24 @@ Wasmtime 48.0.8. Все 18 сборок, которые должны быть о
 | VM Reference | 622 | 613 |
 | VM Engine без нативного исполнения | 341 | 336 |
 | VM Engine с нативным исполнением | 309 | 305 |
+
+### Полный прогон с `@no_alloc` и отчётами о памяти
+
+Все конфигурации прошли свои запросы в debug и release на Linux x86-64 с Flick
+и flick-vm 0.4.0, IR 0.35.0, Node 24.22.3, Go 1.27.4 и Wasmtime 48.0.8: 47 строк
+`Memory.fl` на восьми, десять строк `Owners.fl` на шести и шесть строк
+`NoAlloc.fl` на прямом Wasm core и в обоих режимах Engine. Все 26 сборок,
+которые должны быть отклонены, отклонены, а Reference отказался запускать
+`NoAlloc.fl` в обеих сборках. Начала SHA-256 у `NoAlloc.fl` и у компонента
+Wasm: `dd8c2a413dad` и `2759effd1879`.
+
+| Release | Посчитано при запуске | `memoryReport` |
+| --- | --- | --- |
+| `Memory.fl`, Wasm core | 12 841 запрос памяти, 596 живых байтов в пике | 61 093 байта `program.wasm`, 65 536 байтов линейной памяти на старте |
+| `NoAlloc.fl`, Wasm core | 294 запроса памяти, 368 живых байтов в пике | 13 783 байта `program.wasm`, 65 536 байтов линейной памяти на старте |
+| `NoAlloc.fl`, VM Engine без native | 105 выделений и освобождений | 83 644 байта `main.fvm` |
+| `NoAlloc.fl`, VM Engine с native | 99 выделений и освобождений | тот же образ |
+| `Memory.fl`, Go | неизвестно | 3 056 849 байтов исполняемого файла |
+
+Выделения в `NoAlloc.fl` приходятся на подготовку, а в VM ещё и на печать
+результатов.

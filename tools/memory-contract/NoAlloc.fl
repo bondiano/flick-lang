@@ -1,0 +1,44 @@
+// The sensor count of Memory.fl without an allocation from entry to return.
+// The bytes and the buffer are made before; the marked functions only use them.
+module NoAlloc exposing (high, marks)
+
+import Buffer
+import Buffer.Local as LocalBuffer
+import Bytes
+import List
+
+@no_alloc
+above : Bytes.Bytes -> Int -> Int -> Int -> Int
+let rec above bytes until i total =
+  if i >= until then
+    total
+  else if i >= 0 && i < Bytes.length bytes then
+    above bytes until (i + 1) (if Bytes.get_proven i bytes >= 128 then total + 1 else total)
+  else
+    -1
+
+@no_alloc
+mark : LocalBuffer.Mutable s Buffer.Managed 4 Int -> Int ->{mut s} Bool
+let rec mark b rounds =
+  if rounds == 0 then
+    true
+  else
+    LocalBuffer.set b (rounds % 4) rounds && not (LocalBuffer.set b 4 9) && mark b (rounds - 1)
+
+/// How many of the first `length` readings are at 128 or above.
+high : Int -> Int
+let high length =
+  match Bytes.from_list (List.initialize 64 (fun i -> (73 * i + 19) % 256)) with
+  | Err _ -> -2
+  | Ok bytes -> above bytes length 0 0
+
+/// The four slots after `rounds` writes, as digits; a write outside changes none.
+marks : Int -> Int
+let marks rounds = mut {
+  match LocalBuffer.make (Buffer.double (Buffer.double Buffer.one)) 4 0 with
+  | None -> -1
+  | Some b -> if mark b rounds then digits (LocalBuffer.freeze b) else -2
+}
+
+digits : List Int -> Int
+let digits = List.fold_left (fun total x -> total * 10 + x) 0 _

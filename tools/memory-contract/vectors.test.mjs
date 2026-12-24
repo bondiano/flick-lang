@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
-import { reads, vectors, wire, writes } from "./vectors.mjs";
+import { marks, reads, vectors, wire, writes } from "./vectors.mjs";
 
 test("the wire table covers a complete mixed-endian DataView and invalid padding", () => {
   const view = new DataView(new ArrayBuffer(16));
@@ -49,4 +51,38 @@ test("writes can replace or append but cannot leave holes", () => {
     const snapshot = Number(slots.join("").padEnd(3, "0"));
     assert.equal(result, accepted ? snapshot : -snapshot, `index ${index}`);
   }
+});
+
+test("the rounds of the marked loop leave the last write to each slot", () => {
+  for (const [rounds, digits] of marks) {
+    const slots = [0, 0, 0, 0];
+    for (let round = rounds; round > 0; round--) slots[round % 4] = round;
+    assert.equal(Number(slots.join("")), digits, `${rounds} rounds`);
+  }
+});
+
+// The board made of software gives a program these blocks of the same readings.
+test("the board scenarios count the readings as the table does", () => {
+  const high = (from, length) =>
+    Array.from({ length }, (_, i) => (73 * (from + i) + 19) % 256).filter(value => value >= 128).length;
+  assert.equal(high(0, 64), vectors.find(([from, to]) => from === 0 && to === 64)[2]);
+  const directory = join(import.meta.dirname, "../../vm/embedded-test/scenarios");
+  let compared = 0;
+  for (const file of readdirSync(directory)) {
+    let given = [];
+    for (const step of JSON.parse(readFileSync(join(directory, file), "utf8")).steps) {
+      if (step.block !== undefined) given.push(high(step.block, 64));
+      if (step.end === undefined) continue;
+      const told = step.end.match(/\b(2[78]|3[67])\b/g) ?? [];
+      // a late block reaches nobody, so each answer is one of the given ones, in order
+      let at = 0;
+      for (const count of told.map(Number)) {
+        at = given.indexOf(count, at) + 1;
+        assert.ok(at > 0, `${file}: ${step.end}, given ${given}`);
+        compared++;
+      }
+      given = [];
+    }
+  }
+  assert.ok(compared >= 10, `${compared} counts`);
 });

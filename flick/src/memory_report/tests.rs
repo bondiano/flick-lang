@@ -79,6 +79,25 @@ fn a_damaged_module_has_unknown_sections() {
 }
 
 #[test]
+fn a_module_that_a_script_starts_is_the_program() {
+    let entries = [("main".to_owned(), "App.Main".to_owned())];
+    let runners = [("main".to_owned(), "run-main.mjs".to_owned())];
+    let artifacts = [
+        file("program.mjs", ArtifactKind::Source, vec![0; 7]),
+        file("run-main.mjs", ArtifactKind::Source, vec![0; 30]),
+        file("program.wasm", ArtifactKind::Object, module(20)),
+        file("assets/filter.wasm", ArtifactKind::Resource, module(9)),
+    ];
+    let report = Report::new(&Input {
+        runners: &runners,
+        ..input(&entries, &artifacts)
+    });
+    let built = report.programs[0].artifact.as_ref().expect("a file");
+    assert_eq!(built.path, "program.wasm");
+    assert_eq!(bytes(&report, "code"), Some(20));
+}
+
+#[test]
 fn source_files_are_counted_together() {
     let artifacts = [
         file("flick-main.js", ArtifactKind::Source, vec![0; 7]),

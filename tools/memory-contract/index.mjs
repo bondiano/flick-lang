@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseVmStats } from "../../vm/bench/perf/vm-benches.mjs";
-import { owners, reads, vectors, wire, writes } from "./vectors.mjs";
+import { marks, owners, reads, vectors, wire, writes } from "./vectors.mjs";
 
 const mode = process.argv[2] ?? "full";
 assert(["smoke", "full"].includes(mode), "usage: just memory-contract [smoke|full]");
@@ -32,16 +32,21 @@ function artifactHash(file) {
   return hash.digest("hex");
 }
 const workloads = { scan: vectors, read: reads, write: writes, wire };
-const operations = Object.keys(workloads);
 const cases = Object.entries(workloads).flatMap(([name, rows]) =>
   (smoke ? rows.slice(0, 6) : rows).map(row => [name, ...row]));
-const output = cases.map(([, , , expected]) => expected).join("\n");
+// The marked functions count the same prefixes as `scan`.
+const steady = [
+  ...vectors.filter(([from, , count]) => from === 0 && count >= 0).map(([, length, count]) => ["high", length, count]),
+  ...marks.map(row => ["marks", ...row]),
+];
+const answers = rows => rows.map(row => row.at(-1)).join("\n");
 const report = {
   mode, cases, rejections: [], compiler: run(compiler, ["--version"]), node: process.version, go: run("go", ["version"]),
   vm: run(join(bin, "flick-vm"), ["--version"]),
   runtime: JSON.parse(readFileSync(join(root, "runtime/package.json"))).version,
   effect: JSON.parse(readFileSync(join(root, "packages/effect-ts/package.json"))).version,
   fixture: digest(join(import.meta.dirname, "Memory.fl")), owners: digest(join(import.meta.dirname, "Owners.fl")),
+  noAlloc: digest(join(import.meta.dirname, "NoAlloc.fl")),
   components: {}, results: [],
 };
 for (const name of ["js", "go", "wasm"]) {
@@ -51,47 +56,70 @@ for (const name of ["js", "go", "wasm"]) {
   report.components[name] = { ...identity, sha256, ir };
 }
 
-function project(name, config, entry) {
+function project(name, module, config, entry) {
   const cwd = join(dir, name);
   mkdirSync(join(cwd, "src"), { recursive: true });
-  copyFileSync(join(import.meta.dirname, "Memory.fl"), join(cwd, "src/Memory.fl"));
+  copyFileSync(join(import.meta.dirname, `${module}.fl`), join(cwd, `src/${module}.fl`));
   writeFileSync(join(cwd, "src/Entry.fl"), entry);
   writeFileSync(join(cwd, "flick.toml"), `schema-version = 1\n[project]\n${config}\n[dependencies]\nstd = "0.4.0"\n`);
   return cwd;
 }
 
-const consoleApp = project("console", `kind = "app"
+// A program that prints the answer to each row: a function, its arguments and
+// the expected result.
+const consoleProject = (name, module, rows) => project(name, module, `kind = "app"
 entry = "Entry"
 [tools]
 "flick/go" = ["go"]`, `module Entry exposing (main)
 import Host
-import Memory
+import ${module}
 import Platform
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
-${cases.map(([name, a, b]) => `  Platform.stdout_line (show (Memory.${name} (${a}) (${b})))`).join("\n")}
+${rows.map(([name, ...row]) => `  Platform.stdout_line (show (${module}.${name} ${row.slice(0, -1).map(x => `(${x})`).join(" ")}))`).join("\n")}
 `);
-const bindings = operations.map(name => `@export "${name}"
-${name} : Int -> Int -> Int
-let ${name} a b = Memory.${name} a b
-`).join("\n");
-const core = project("core", `kind = "app"
+
+const parameters = ["a", "b"];
+function bindings(module, rows) {
+  const arity = new Map(rows.map(([name, ...row]) => [name, row.length - 1]));
+  const names = [...arity.keys()].join(", ");
+  const code = [...arity].map(([name, count]) => {
+    const args = parameters.slice(0, count).join(" ");
+    return `@export "${name}"
+${name} : ${"Int -> ".repeat(count)}Int
+let ${name} ${args} = ${module}.${name} ${args}
+`;
+  }).join("\n");
+  return { names, code };
+}
+
+// The same functions as exports of a core module.
+function coreProject(name, module, rows) {
+  const { names, code } = bindings(module, rows);
+  return project(name, module, `kind = "app"
 entry = "Entry"
 [build]
-environment = "wasm/node"`, `module Entry exposing (main, ${operations.join(", ")})
-import Memory
-${bindings}
+environment = "wasm/node"`, `module Entry exposing (main, ${names})
+import ${module}
+${code}
 main : Unit -> Unit
 let main () = ()
 `);
-const wit = project("wit", `kind = "lib"
+}
+
+const consoleApp = consoleProject("console", "Memory", cases);
+const core = coreProject("core", "Memory", cases);
+const steadyApp = consoleProject("steady-console", "NoAlloc", steady);
+const steadyCore = coreProject("steady-core", "NoAlloc", steady);
+const world = bindings("Memory", cases);
+const wit = project("wit", "Memory", `kind = "lib"
 [build]
 environment = "wasm/component"
 [target.wasm]
-wit = "world.wit"`, `module Entry exposing (${operations.join(", ")})
+wit = "world.wit"`, `module Entry exposing (${world.names})
 import Memory
-${bindings}`);
-const functions = operations.map(name => `  export ${name}: func(a: s32, b: s32) -> s32;`);
+${world.code}`);
+const functions = Object.keys(workloads).map(name => `  export ${name}: func(a: s32, b: s32) -> s32;`);
 writeFileSync(join(wit, "world.wit"), `package flick:memory; world probe {
 ${functions.join("\n")}
 }
@@ -115,19 +143,31 @@ std = "0.4.0"
 }
 const ownersApp = standalone("Owners");
 
+// What the compiler says about the memory of each file it has built.
+const memoryReports = new Map();
 function build(cwd, profile, name, args, file) {
   const dest = join(cwd, `${name}-${profile}`);
-  run(compiler, ["build", "--offline", "--quiet", "--profile", profile, "--out-dir", dest, ...args], { cwd });
-  return join(dest, file);
+  const printed = run(compiler, ["build", "--offline", "--quiet", "--memory-report=json",
+    "--profile", profile, "--out-dir", dest, ...args], { cwd });
+  const { schema, programs: [{ artifact, figures }] } = JSON.parse(printed);
+  assert.equal(schema, 1);
+  const built = join(dest, file);
+  memoryReports.set(built, { artifact, figures });
+  return built;
 }
 
-function record(profile, target, artifact, actual, counters = {}, suite = "memory", expected = output) {
+function record(profile, target, artifact, actual, counters = {}, suite = "memory", expected = answers(cases)) {
   assert.equal(actual, expected, `${target} ${profile}: ${suite} results`);
   const metrics = {
     allocationRequests: null, backingGrowthBytes: null, copiedBytes: null,
     retainedBytes: null, peakLiveBytes: null, ...counters,
   };
-  report.results.push({ suite, profile, target, artifact: artifactHash(artifact), metrics });
+  const memoryReport = memoryReports.get(artifact);
+  // the JavaScript modules are reported together
+  if (!artifact.endsWith(".js")) {
+    assert.equal(memoryReport.artifact.sha256, digest(artifact), "the report is about another file");
+  }
+  report.results.push({ suite, profile, target, artifact: artifactHash(artifact), metrics, memoryReport });
   console.log(`${target} ${profile}: ${expected.split("\n").length} ${suite} results passed`);
 }
 
@@ -138,16 +178,19 @@ function hostRun(cmd, args, options) {
   return [actual, { processWallMs: performance.now() - start }];
 }
 
-async function wasm(profile) {
-  const file = build(core, profile, "core", [], "program.wasm");
+// Calls each row on a fresh instance. `answer` sees what one call allocated.
+async function coreRun(profile, app, rows, suite, answer = () => {}) {
+  const file = build(app, profile, "core", [], "program.wasm");
   const { instance: { exports: guest } } = await WebAssembly.instantiate(readFileSync(file));
   const before = guest.memory.buffer.byteLength;
   const live = guest.flick_heap_live_bytes();
   const objects = guest.flick_heap_live_objects();
   const allocations = guest.flick_heap_allocations();
   const start = performance.now();
-  const results = cases.map(([name, a, b]) => {
-    const value = guest[`Entry.${name}`](a, b);
+  const results = rows.map(([name, ...row]) => {
+    const taken = guest.flick_heap_allocations();
+    const value = guest[`Entry.${name}`](...row.slice(0, -1));
+    answer(name, guest.flick_heap_allocations() - taken);
     assert.equal(guest.flick_heap_live_objects(), objects, "guest leaked an object");
     assert.equal(guest.flick_heap_live_bytes(), live, "guest retained a payload");
     return value;
@@ -158,7 +201,17 @@ async function wasm(profile) {
     backingGrowthBytes: guest.memory.buffer.byteLength - before,
     retainedBytes: guest.flick_heap_live_bytes() - live,
     peakLiveBytes: guest.flick_heap_peak_live_bytes(),
-  });
+  }, suite, answers(rows));
+}
+
+async function wasm(profile) {
+  await coreRun(profile, core, cases);
+  // only the setup allocates, and it is the same for every length
+  const taken = {};
+  await coreRun(profile, steadyCore, steady, "no-alloc", (name, count) => (taken[name] ??= []).push(count));
+  for (const [name, counts] of Object.entries(taken)) {
+    assert.equal(new Set(counts).size, 1, `${name} allocates by its argument: ${counts}`);
+  }
   const component = build(wit, profile, "wit", [], "component.wasm");
   const input = cases.map(([name, a, b]) => `${name} ${a} ${b}\n`).join("");
   record(profile, "wasm-wit", component, ...hostRun(join(bin, "examples/memory_contract"), [component], { input }));
@@ -169,6 +222,10 @@ function vm(profile, app, ...expected) {
   const modes = [["reference"], ["engine", "off"]];
   if (!smoke) modes.push(["engine", "on"]);
   for (const [tier, native] of modes) {
+    if (tier === "reference" && app === steadyApp) {
+      refuseTier(profile, image);
+      continue;
+    }
     const name = `vm-${tier}${native ? "-" + native : ""}`;
     const path = join(dir, `${name}-${profile}.json`);
     const args = ["run", "--vm-tier", tier, "--stats-json", path];
@@ -182,6 +239,16 @@ function vm(profile, app, ...expected) {
       nativeCalls: stats.native_calls, regionCalls: stats.region_calls,
     }, ...expected);
   }
+}
+
+// The Reference tier allocates freely, so it refuses the call of a marked function.
+function refuseTier(profile, image) {
+  const result = spawnSync(join(bin, "flick-vm"), ["run", "--vm-tier", "reference", image], { env, encoding: "utf8" });
+  if (result.error) throw result.error;
+  assert.ok(result.status > 0, "the Reference tier ran a marked function");
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /`@no_alloc`/);
+  report.rejections.push({ fixture: "NoAlloc", profile, target: "vm-reference", code: null, range: null });
 }
 
 // The rest of the console hosts: both JS runtimes and Go.
@@ -213,6 +280,16 @@ const refusals = [
     name: "Owners", targets: ["wasm"], code: "FLICK-P013",
     message: /lacks required capability `storage\.borrow`/, at: /^BufferPool\.borrow lease/,
   },
+  // A function that takes no memory may not call one that does.
+  {
+    name: "HiddenAllocation", targets: ["vm", "wasm"], code: "FLICK-T145",
+    message: /`height` is marked `@no_alloc`, but `height` calls `pile`, which allocates memory/, at: /^pile n xs$/,
+  },
+  // The engine and the Go compiler choose where values live.
+  {
+    name: "HiddenAllocation", targets: ["js", "go"], code: "FLICK-T145",
+    message: /backend cannot confirm `@no_alloc`/, at: /^@no_alloc$/,
+  },
 ].map(refusal => ({ ...refusal, cwd: refusal.name === "Owners" ? ownersApp : standalone(refusal.name) }));
 
 function refuse(profile, target, { name, cwd, code, message, at }) {
@@ -243,6 +320,7 @@ for (const profile of smoke ? ["debug"] : ["debug", "release"]) {
     vm(profile, app, ...expected);
     hosts(profile, app, ...expected);
   }
+  vm(profile, steadyApp, "no-alloc", answers(steady));
 }
 const path = join(dir, "report.json");
 writeFileSync(path, JSON.stringify(report, null, 2) + "\n");

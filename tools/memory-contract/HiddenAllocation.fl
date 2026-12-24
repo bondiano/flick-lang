@@ -1,0 +1,20 @@
+module HiddenAllocation exposing (main)
+
+import Fail
+import List
+
+pile : Int -> List Int -> List Int
+let rec pile n xs = if n == 0 then xs else pile (n - 1) ([n] ++ xs)
+
+// nothing here allocates, but `pile` makes a list
+@no_alloc
+height : Int -> List Int -> Int
+let height n xs = List.length (pile n xs)
+
+// a release build works out a short list itself, and then nothing calls `pile`
+main : Unit ->{; AppError} Unit
+let main () =
+  if height 1000 [] == 1000 then
+    ()
+  else
+    Fail.fail (AppError { message = "wrong height"; details = None })
