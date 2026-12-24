@@ -35,6 +35,14 @@ pub(super) fn run(
                 None => heap.construct("Prelude.Option.None", vec![]),
             }
         }
+        BytesIntrinsic::At => {
+            let index = expect_int(&args[0])?;
+            let byte = usize::try_from(index)
+                .ok()
+                .and_then(|at| heap.bytes(&args[1]).ok()?.get(at).copied());
+            let byte = byte.ok_or(Error::UnsupportedOperation("a byte outside its sequence"))?;
+            Ok(Value::Int(i32::from(byte)))
+        }
         BytesIntrinsic::Slice => bytes_slice(heap, &args[0], &args[1], &args[2], fuel),
         BytesIntrinsic::FromList => bytes_from_list(heap, &args[0], fuel),
         BytesIntrinsic::ToList => {

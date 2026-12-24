@@ -27,6 +27,7 @@ mod migrate_purity;
 mod plugins;
 pub(crate) mod program;
 pub(crate) mod program_swap;
+mod remap;
 mod repl_step;
 mod step;
 mod stepper;

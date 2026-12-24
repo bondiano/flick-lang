@@ -16,7 +16,7 @@ pub use super::opcode_ops::{
 };
 pub use super::opcode_types::{
     BitOp, CompiledFunction, CompiledHandlerOp, FunctionDebug, PoolEntry, PoolNodeKind, PoolVal,
-    PreparedOp, SpecCaptureSource, SpecRecipe,
+    PreparedOp, SpecCaptureSource, SpecRecipe, StackNeed,
 };
 pub use super::opcode_types::{PrepareError, PrepareOpts, Prepared, PreparedStats, StringReadKind};
 

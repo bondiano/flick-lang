@@ -15,7 +15,10 @@ pub enum LowerError {
         span: Span,
     },
     /// A `@no_alloc` the memory representation cannot confirm.
-    NoAlloc(Span),
+    NoAlloc {
+        why: &'static str,
+        span: Span,
+    },
     UnboundLocal {
         name: String,
         span: Span,
@@ -46,9 +49,7 @@ impl fmt::Display for LowerError {
             Self::Unsupported { form, span } => {
                 write!(f, "memory lowering does not yet support {form} at {span:?}")
             }
-            Self::NoAlloc(span) => {
-                write!(f, "memory lowering cannot confirm `@no_alloc` at {span:?}")
-            }
+            Self::NoAlloc { why, .. } => write!(f, "cannot confirm `@no_alloc`: {why}"),
             Self::UnboundLocal { name, span } => {
                 write!(f, "unbound memory source local {name} at {span:?}")
             }

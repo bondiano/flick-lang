@@ -136,9 +136,23 @@ pub struct Program {
     /// [`ValueRep::CStruct`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub c_structs: Vec<CStructLayout>,
+    /// The functions marked `@no_alloc`, whose engine confirms them or
+    /// refuses the program.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_alloc: Vec<NoAllocCode>,
     /// Optional source names for a debugger; see [`DebugInfo`].
     #[serde(default, skip_serializing_if = "DebugInfo::is_empty")]
     pub debug: DebugInfo,
+}
+
+/// A code that has to run from entry to return without allocating.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoAllocCode {
+    pub code: CodeId,
+    /// The marked function.
+    pub name: Name,
+    /// Where `@no_alloc` stands.
+    pub span: MemorySpan,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

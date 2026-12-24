@@ -216,6 +216,7 @@ pub(super) fn synthesize_scalar_arg_fn(
         instructions: instrs,
         spans,
         debug: base.debug.clone(),
+        reserve: None,
         block_len,
     })
 }
@@ -398,6 +399,7 @@ pub(super) fn synthesize_sret_fn(
             instructions: new_instrs,
             spans: new_spans,
             debug: base.debug.clone(),
+            reserve: None,
             block_len,
         });
     }
@@ -410,6 +412,7 @@ pub(super) fn synthesize_sret_fn(
         instructions: instrs,
         spans,
         debug: base.debug.clone(),
+        reserve: None,
         block_len,
     })
 }

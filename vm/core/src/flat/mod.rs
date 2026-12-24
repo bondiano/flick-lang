@@ -3,6 +3,7 @@
 
 pub mod c_struct;
 pub mod cold;
+mod compare;
 mod deferred_drop;
 pub mod heap;
 pub mod interners;
@@ -32,6 +33,7 @@ pub mod ops_strings;
 mod ops_unpack;
 pub mod patterns;
 mod patterns_checks;
+mod patterns_test;
 mod plugin_values;
 pub mod val;
 

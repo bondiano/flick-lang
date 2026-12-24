@@ -9,7 +9,7 @@ use flick_backend::Verb;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compiled, Project};
-use flick_core::source::{FileId, SourceMap, Span};
+use flick_core::source::SourceMap;
 use flick_vm::engine::{self, PrepareError, native};
 use flick_vm::ffi::link_program;
 use flick_vm::image::IMAGE_MAGIC;
@@ -591,14 +591,8 @@ pub(super) fn prepare_failure(
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
-    let diagnostic = match err.span() {
-        Some(mem_span) if (mem_span.file as usize) < sources.files().count() => Diagnostic::error(
-            codes::P012,
-            err.to_string(),
-            Span::new(FileId::new(mem_span.file), mem_span.start, mem_span.end),
-        ),
-        _ => Diagnostic::new(codes::P012, Severity::Error, err.to_string()),
-    };
+    let files = sources.files().count();
+    let diagnostic = super::check::preparation_failed(err, |file| (file.index() as usize) < files);
     report::render(global, sources, &[diagnostic]);
     ExitCode::from(1)
 }

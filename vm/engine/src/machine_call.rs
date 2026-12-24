@@ -11,7 +11,7 @@ use flick_vm_core::{Data, Error};
 use flick_vm_kernel::value::KernelValue;
 
 use super::machine::{ColdEnd, End, Frame, GlobalState, Machine};
-use super::opcode::MAX_TAIL_ARGS;
+use super::opcode::{MAX_TAIL_ARGS, StackNeed};
 
 impl Machine<'_, '_> {
     pub(super) fn push_call(
@@ -70,11 +70,24 @@ impl Machine<'_, '_> {
                 .push(Frame::new(code, base, self.current_evidence, end));
             return Ok(());
         }
+        let base = self.registers.len();
+        // only the code of a selection asks its frame for the recovery
         let recovery_id = match &end {
-            End::RecoverySelection { id } | End::RecoveryHelper { id, .. } => Some(*id),
+            End::RecoverySelection { id } | End::RecoveryHelper { id, .. }
+                if function.reserve.is_none() =>
+            {
+                Some(*id)
+            }
             _ => None,
         };
-        let base = self.registers.len();
+        if let Some(mut need) = function.reserve {
+            if !Self::is_tail_safe_end(&end) {
+                // its first tail call leaves this frame in place
+                need.frames += 1;
+                need.registers += function.slots;
+            }
+            self.reserve_stack(need, self.frames.len(), base);
+        }
         self.registers
             .resize_with(base + function.slots, || FlatVal::UNINIT);
         for (&slot, arg) in function.params.iter().zip(args) {
@@ -88,6 +101,17 @@ impl Machine<'_, '_> {
             end,
         ));
         Ok(())
+    }
+
+    /// Takes the stack that a function whose frame has the number `frame` and
+    /// starts at `base` may use, so that nothing it calls asks for more.
+    #[cold]
+    pub(super) fn reserve_stack(&mut self, need: StackNeed, frame: usize, base: usize) {
+        let frames = (frame + need.frames).saturating_sub(self.frames.len());
+        self.frames.reserve(frames);
+        let registers = (base + need.registers).saturating_sub(self.registers.len());
+        self.registers.reserve(registers);
+        self.scratch.reserve(MAX_TAIL_ARGS);
     }
 
     pub(super) fn is_tail_safe_end(end: &End) -> bool {
@@ -162,6 +186,9 @@ impl Machine<'_, '_> {
         let base = self.frame().base;
         let evidence = self.current_evidence;
         let function = &self.image.functions[code];
+        if let Some(need) = function.reserve {
+            self.reserve_stack(need, self.frames.len() - 1, base);
+        }
         self.registers
             .resize_with(base + function.slots, || FlatVal::UNINIT);
         for (&slot, value) in function.params.iter().zip(values) {

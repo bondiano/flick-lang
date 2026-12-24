@@ -104,7 +104,7 @@ impl Lower<'_> {
             inside.insert(name, value);
         }
         let result = self.matching_local(
-            1,
+            &[1],
             None,
             errors,
             &inside,

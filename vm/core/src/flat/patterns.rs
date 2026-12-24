@@ -13,7 +13,8 @@ use super::layout::{
     word0_slot_count, word1_aux_id, word1_meta,
 };
 pub use super::patterns_checks::update_fields;
-use super::patterns_checks::{check, materialize};
+use super::patterns_checks::{check, con_matches, materialize};
+use super::patterns_test::{Subject, holds};
 use super::val::FlatVal;
 use crate::heap::{Error, charge_fuel_u64 as charge};
 
@@ -257,70 +258,21 @@ pub fn test_compiled(
     pattern: &CompiledFlatPat,
     fuel: &mut u64,
 ) -> Result<bool, Error> {
+    flat.admit_ordinary(root)?;
+    // the usual arm of a match: only the tag decides
     if let CompiledFlatPat::Con(con, items) = pattern
         && matches!(con.rep, CompiledConRep::Tagged)
         && items.iter().all(|p| matches!(p, CompiledFlatPat::Wild))
     {
-        return test_tagged_con_wilds(flat, root, con, items.len(), fuel);
-    }
-    flat.admit_ordinary(root)?;
-    Ok(select(flat, root, pattern, fuel)?.is_some())
-}
-
-#[inline]
-pub fn test_tagged_con_wilds(
-    flat: &FlatHeap,
-    root: FlatVal,
-    con: &CompiledFlatCon,
-    item_count: usize,
-    fuel: &mut u64,
-) -> Result<bool, Error> {
-    flat.admit_ordinary(root)?;
-    charge(fuel, 1)?;
-    let (tag, ord, len) = if let Some(raw) = root.as_nominal_tag_id() {
-        (TagId::from_raw(raw), 0, 0)
-    } else {
-        let ptr = flat
-            .check_ptr(root)
-            .map_err(|_| Error::PatternKind("constructor"))?;
-        let k = word0_kind(flat.word0(ptr));
-        if k != OBJ_TAGGED && k != OBJ_AGGREGATE {
-            return Err(Error::PatternKind("constructor"));
+        charge(fuel, 1)?;
+        let (_, tag, ord, len) = tagged_value(flat, root, "constructor")?;
+        let matches = con_matches(con, items.len(), (tag, ord, len), fuel)?;
+        if matches {
+            charge(fuel, items.len().saturating_mul(2))?;
         }
-        let (tag, ord, len) = tagged_fields_info(flat, ptr)?;
-        tagged_boundary_id(tag, ord, len)?;
-        (tag, ord, len)
-    };
-    let tag_bytes = if tag == con.tag {
-        con.tag_cost
-    } else {
-        tag.byte_len()
-    };
-    charge(
-        fuel,
-        con.tag_cost.saturating_add(tag_bytes).saturating_add(2),
-    )?;
-    if tag != con.tag {
-        return Ok(false);
+        return Ok(matches);
     }
-    if item_count != len {
-        return Err(Error::PatternLayout {
-            expected: item_count,
-            actual: len,
-        });
-    }
-    if ord != con.arity || len - ord != con.dicts {
-        return Err(Error::PatternEvidenceLayout {
-            expected_fields: con.arity,
-            actual_fields: ord,
-            expected_dicts: con.dicts,
-            actual_dicts: len - ord,
-        });
-    }
-    if item_count != 0 {
-        charge(fuel, item_count.saturating_mul(2))?;
-    }
-    Ok(true)
+    holds(flat, Subject::Value(root), pattern, fuel)
 }
 
 pub fn execute(
@@ -374,7 +326,7 @@ pub fn execute_compiled(
     Ok(out)
 }
 
-fn select<'p>(
+pub(super) fn select<'p>(
     flat: &FlatHeap,
     root: FlatVal,
     pattern: &'p CompiledFlatPat,
@@ -446,7 +398,12 @@ fn retry<'p>(
     clippy::cast_possible_truncation,
     reason = "FlatHeap identities and word indices fit within target pointer width"
 )]
-fn read_slot(flat: &FlatHeap, ptr: u32, w0: u64, index: usize) -> Result<FlatVal, Error> {
+pub(super) fn read_slot(
+    flat: &FlatHeap,
+    ptr: u32,
+    w0: u64,
+    index: usize,
+) -> Result<FlatVal, Error> {
     use crate::heap::ObjectId;
     if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
         let sc = word0_slot_count(w0) as usize;
@@ -552,10 +509,29 @@ pub(super) fn tagged(
     place: &Place,
     kind: &'static str,
 ) -> Result<(TaggedSrc, TagId, usize, usize), Error> {
-    let val = actual(flat, root, place)?;
+    let (ptr, tag, ord, len) = tagged_value(flat, actual(flat, root, place)?, kind)?;
+    let src = match ptr {
+        Some(ptr) if word0_kind(flat.word0(ptr)) == OBJ_TAGGED => TaggedSrc::Object(ptr),
+        _ => TaggedSrc::Agg,
+    };
+    Ok((src, tag, ord, len))
+}
+
+/// The object of a constructor or tuple, if it has one, with its tag and its
+/// ordinary and all fields.
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(clippy::inline_always, reason = "part of the usual arm of a match")
+)]
+pub(super) fn tagged_value(
+    flat: &FlatHeap,
+    val: FlatVal,
+    kind: &'static str,
+) -> Result<(Option<u32>, TagId, usize, usize), Error> {
     if let Some(raw_tag) = val.as_nominal_tag_id() {
         let tag = TagId::from_raw(raw_tag);
-        return Ok((TaggedSrc::Agg, tag, 0, 0));
+        return Ok((None, tag, 0, 0));
     }
     let ptr = flat.check_ptr(val).map_err(|_| Error::PatternKind(kind))?;
     let k = word0_kind(flat.word0(ptr));
@@ -564,10 +540,5 @@ pub(super) fn tagged(
     }
     let (tag, ord, len) = tagged_fields_info(flat, ptr)?;
     tagged_boundary_id(tag, ord, len)?;
-    let src = if k == OBJ_TAGGED {
-        TaggedSrc::Object(ptr)
-    } else {
-        TaggedSrc::Agg
-    };
-    Ok((src, tag, ord, len))
+    Ok((Some(ptr), tag, ord, len))
 }
