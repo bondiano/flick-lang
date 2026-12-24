@@ -19,6 +19,7 @@ import Device.Pin
 import Device.Sensor exposing (Sensor)
 import Device.Serial exposing (Serial)
 import Device.Timer exposing (Timer)
+import Std.Base exposing (parallel_all, race_first)
 import String
 
 /// Three blocks. The first has as many readings at the limit as it takes.
