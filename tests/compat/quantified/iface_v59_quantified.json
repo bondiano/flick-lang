@@ -1,0 +1,1896 @@
+{
+  "iface-version": 59,
+  "compiler": "0.4.0",
+  "module": "Compat.Quant",
+  "exports": [
+    {
+      "module": "Compat.Quant",
+      "namespace": "type",
+      "name": "MonadTrans",
+      "decl": "class",
+      "definition": {
+        "kind": {
+          "arrow": [
+            {
+              "arrow": [
+                {
+                  "arrow": [
+                    "type",
+                    "type"
+                  ]
+                },
+                {
+                  "arrow": [
+                    "type",
+                    "type"
+                  ]
+                }
+              ]
+            },
+            "constraint"
+          ]
+        },
+        "form": "class",
+        "params": [
+          "t"
+        ],
+        "supers": [
+          {
+            "forall": {
+              "vars": [
+                {
+                  "name": "m",
+                  "kind": {
+                    "arrow": [
+                      "type",
+                      "type"
+                    ]
+                  }
+                }
+              ],
+              "constraints": [
+                {
+                  "app": {
+                    "head": {
+                      "con": {
+                        "module": "Prelude",
+                        "name": "Monad"
+                      }
+                    },
+                    "arg": {
+                      "var": "m"
+                    }
+                  }
+                }
+              ],
+              "body": {
+                "app": {
+                  "head": {
+                    "con": {
+                      "module": "Prelude",
+                      "name": "Monad"
+                    }
+                  },
+                  "arg": {
+                    "app": {
+                      "head": {
+                        "var": "t"
+                      },
+                      "arg": {
+                        "var": "m"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "methods": [
+          "lift"
+        ],
+        "variance": [
+          "invariant"
+        ]
+      },
+      "at": [
+        250,
+        260
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "value",
+      "name": "lift",
+      "decl": "method",
+      "parent": "MonadTrans",
+      "type": {
+        "forall": {
+          "vars": [
+            {
+              "name": "t",
+              "kind": {
+                "arrow": [
+                  {
+                    "arrow": [
+                      "type",
+                      "type"
+                    ]
+                  },
+                  {
+                    "arrow": [
+                      "type",
+                      "type"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "name": "c",
+              "kind": "capture-row"
+            },
+            {
+              "name": "m",
+              "kind": {
+                "arrow": [
+                  "type",
+                  "type"
+                ]
+              }
+            },
+            {
+              "name": "a",
+              "kind": "type"
+            }
+          ],
+          "constraints": [
+            {
+              "app": {
+                "head": {
+                  "con": {
+                    "module": "Compat.Quant",
+                    "name": "MonadTrans"
+                  }
+                },
+                "arg": {
+                  "var": "t"
+                }
+              }
+            },
+            {
+              "app": {
+                "head": {
+                  "con": {
+                    "module": "Prelude",
+                    "name": "Monad"
+                  }
+                },
+                "arg": {
+                  "var": "m"
+                }
+              }
+            }
+          ],
+          "body": {
+            "fun": {
+              "param": {
+                "captured": {
+                  "ty": {
+                    "app": {
+                      "head": {
+                        "var": "m"
+                      },
+                      "arg": {
+                        "var": "a"
+                      }
+                    }
+                  },
+                  "captures": {
+                    "row": {
+                      "entries": [
+                        [
+                          "^owner-local",
+                          {
+                            "tuple": []
+                          }
+                        ]
+                      ],
+                      "tail": {
+                        "var": "c"
+                      }
+                    }
+                  },
+                  "value": false
+                }
+              },
+              "result": {
+                "captured": {
+                  "ty": {
+                    "app": {
+                      "head": {
+                        "app": {
+                          "head": {
+                            "var": "t"
+                          },
+                          "arg": {
+                            "var": "m"
+                          }
+                        }
+                      },
+                      "arg": {
+                        "var": "a"
+                      }
+                    }
+                  },
+                  "captures": {
+                    "row": {
+                      "entries": [
+                        [
+                          "^owner-local",
+                          {
+                            "tuple": []
+                          }
+                        ]
+                      ],
+                      "tail": {
+                        "var": "c"
+                      }
+                    }
+                  },
+                  "value": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "at": [
+        302,
+        306
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "type",
+      "name": "ReaderT",
+      "decl": "adt",
+      "definition": {
+        "kind": {
+          "arrow": [
+            "type",
+            {
+              "arrow": [
+                {
+                  "arrow": [
+                    "type",
+                    "type"
+                  ]
+                },
+                {
+                  "arrow": [
+                    "type",
+                    "type"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "form": "adt",
+        "constructors": [
+          "ReaderT"
+        ],
+        "variance": [
+          "contravariant",
+          "invariant",
+          "invariant"
+        ]
+      },
+      "at": [
+        361,
+        368
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "constructor",
+      "name": "ReaderT",
+      "decl": "constructor",
+      "parent": "ReaderT",
+      "type": {
+        "forall": {
+          "vars": [
+            {
+              "name": "r",
+              "kind": "type",
+              "ownership": "linear"
+            },
+            {
+              "name": "m",
+              "kind": {
+                "arrow": [
+                  "type",
+                  "type"
+                ]
+              },
+              "ownership": "linear"
+            },
+            {
+              "name": "a",
+              "kind": "type",
+              "ownership": "linear"
+            },
+            {
+              "name": "captures",
+              "kind": "capture-row"
+            }
+          ],
+          "body": {
+            "fun": {
+              "param": {
+                "captured": {
+                  "ty": {
+                    "fun": {
+                      "param": {
+                        "var": "r"
+                      },
+                      "result": {
+                        "captured": {
+                          "ty": {
+                            "app": {
+                              "head": {
+                                "var": "m"
+                              },
+                              "arg": {
+                                "var": "a"
+                              }
+                            }
+                          },
+                          "captures": {
+                            "var": "captures"
+                          },
+                          "value": false
+                        }
+                      }
+                    }
+                  },
+                  "captures": {
+                    "var": "captures"
+                  },
+                  "value": false
+                }
+              },
+              "result": {
+                "captured": {
+                  "ty": {
+                    "app": {
+                      "head": {
+                        "app": {
+                          "head": {
+                            "app": {
+                              "head": {
+                                "con": {
+                                  "module": "Compat.Quant",
+                                  "name": "ReaderT"
+                                }
+                              },
+                              "arg": {
+                                "var": "r"
+                              }
+                            }
+                          },
+                          "arg": {
+                            "var": "m"
+                          }
+                        }
+                      },
+                      "arg": {
+                        "var": "a"
+                      }
+                    }
+                  },
+                  "captures": {
+                    "row": {
+                      "entries": [
+                        [
+                          "^captures",
+                          {
+                            "var": "captures"
+                          }
+                        ]
+                      ]
+                    }
+                  },
+                  "value": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "at": [
+        377,
+        384
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "value",
+      "name": "run_reader",
+      "decl": "let",
+      "type": {
+        "forall": {
+          "vars": [
+            {
+              "name": "r",
+              "kind": "type"
+            },
+            {
+              "name": "m",
+              "kind": {
+                "arrow": [
+                  "type",
+                  "type"
+                ]
+              }
+            },
+            {
+              "name": "a",
+              "kind": "type"
+            },
+            {
+              "name": "c",
+              "kind": "capture-row"
+            },
+            {
+              "name": "d",
+              "kind": "capture-row"
+            }
+          ],
+          "body": {
+            "fun": {
+              "param": {
+                "captured": {
+                  "ty": {
+                    "app": {
+                      "head": {
+                        "app": {
+                          "head": {
+                            "app": {
+                              "head": {
+                                "con": {
+                                  "module": "Compat.Quant",
+                                  "name": "ReaderT"
+                                }
+                              },
+                              "arg": {
+                                "var": "r"
+                              }
+                            }
+                          },
+                          "arg": {
+                            "var": "m"
+                          }
+                        }
+                      },
+                      "arg": {
+                        "var": "a"
+                      }
+                    }
+                  },
+                  "captures": {
+                    "row": {
+                      "entries": [
+                        [
+                          "^owner-local",
+                          {
+                            "tuple": []
+                          }
+                        ]
+                      ],
+                      "tail": {
+                        "var": "c"
+                      }
+                    }
+                  },
+                  "value": false
+                }
+              },
+              "result": {
+                "fun": {
+                  "param": {
+                    "bounded": {
+                      "ty": {
+                        "var": "r"
+                      },
+                      "captures": {
+                        "row": {
+                          "entries": [
+                            [
+                              "^owner-local",
+                              {
+                                "tuple": []
+                              }
+                            ]
+                          ],
+                          "tail": {
+                            "var": "d"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "result": {
+                    "captured": {
+                      "ty": {
+                        "app": {
+                          "head": {
+                            "var": "m"
+                          },
+                          "arg": {
+                            "var": "a"
+                          }
+                        }
+                      },
+                      "captures": {
+                        "row": {
+                          "entries": [
+                            [
+                              "^owner-local",
+                              {
+                                "tuple": []
+                              }
+                            ]
+                          ],
+                          "tail": {
+                            "union": [
+                              {
+                                "var": "c"
+                              },
+                              {
+                                "var": "d"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "value": false
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "at": [
+        456,
+        466
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "type",
+      "name": "Inspect",
+      "decl": "class",
+      "definition": {
+        "kind": {
+          "arrow": [
+            "type",
+            "constraint"
+          ]
+        },
+        "form": "class",
+        "params": [
+          "a"
+        ],
+        "param_ownership": [
+          "linear"
+        ],
+        "methods": [
+          "inspect_tag"
+        ],
+        "variance": [
+          "contravariant"
+        ]
+      },
+      "at": [
+        986,
+        993
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "value",
+      "name": "inspect_tag",
+      "decl": "method",
+      "parent": "Inspect",
+      "type": {
+        "forall": {
+          "vars": [
+            {
+              "name": "a",
+              "kind": "type",
+              "ownership": "linear"
+            }
+          ],
+          "constraints": [
+            {
+              "app": {
+                "head": {
+                  "con": {
+                    "module": "Compat.Quant",
+                    "name": "Inspect"
+                  }
+                },
+                "arg": {
+                  "var": "a"
+                }
+              }
+            }
+          ],
+          "body": {
+            "fun": {
+              "param": {
+                "var": "a"
+              },
+              "result": {
+                "con": {
+                  "module": "Prelude",
+                  "name": "String"
+                }
+              }
+            }
+          }
+        }
+      },
+      "at": [
+        1009,
+        1020
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "type",
+      "name": "LinWrap",
+      "decl": "class",
+      "definition": {
+        "kind": {
+          "arrow": [
+            {
+              "arrow": [
+                "type",
+                "type"
+              ]
+            },
+            "constraint"
+          ]
+        },
+        "form": "class",
+        "params": [
+          "f"
+        ],
+        "param_ownership": [
+          "linear"
+        ],
+        "supers": [
+          {
+            "forall": {
+              "vars": [
+                {
+                  "name": "a",
+                  "kind": "type",
+                  "ownership": "linear"
+                }
+              ],
+              "constraints": [
+                {
+                  "app": {
+                    "head": {
+                      "con": {
+                        "module": "Compat.Quant",
+                        "name": "Inspect"
+                      }
+                    },
+                    "arg": {
+                      "var": "a"
+                    }
+                  }
+                }
+              ],
+              "body": {
+                "app": {
+                  "head": {
+                    "con": {
+                      "module": "Compat.Quant",
+                      "name": "Inspect"
+                    }
+                  },
+                  "arg": {
+                    "app": {
+                      "head": {
+                        "var": "f"
+                      },
+                      "arg": {
+                        "var": "a"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "methods": [
+          "lin_mark"
+        ],
+        "variance": [
+          "invariant"
+        ]
+      },
+      "at": [
+        1093,
+        1100
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "value",
+      "name": "lin_mark",
+      "decl": "method",
+      "parent": "LinWrap",
+      "type": {
+        "forall": {
+          "vars": [
+            {
+              "name": "f",
+              "kind": {
+                "arrow": [
+                  "type",
+                  "type"
+                ]
+              },
+              "ownership": "linear"
+            },
+            {
+              "name": "a",
+              "kind": "type",
+              "ownership": "linear"
+            }
+          ],
+          "constraints": [
+            {
+              "app": {
+                "head": {
+                  "con": {
+                    "module": "Compat.Quant",
+                    "name": "LinWrap"
+                  }
+                },
+                "arg": {
+                  "var": "f"
+                }
+              }
+            },
+            {
+              "app": {
+                "head": {
+                  "con": {
+                    "module": "Compat.Quant",
+                    "name": "Inspect"
+                  }
+                },
+                "arg": {
+                  "var": "a"
+                }
+              }
+            }
+          ],
+          "body": {
+            "fun": {
+              "param": {
+                "app": {
+                  "head": {
+                    "var": "f"
+                  },
+                  "arg": {
+                    "var": "a"
+                  }
+                }
+              },
+              "result": {
+                "con": {
+                  "module": "Prelude",
+                  "name": "String"
+                }
+              }
+            }
+          }
+        }
+      },
+      "at": [
+        1131,
+        1139
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "type",
+      "name": "LinBox",
+      "decl": "adt",
+      "definition": {
+        "kind": {
+          "arrow": [
+            "type",
+            "type"
+          ]
+        },
+        "form": "adt",
+        "constructors": [
+          "LinBox"
+        ],
+        "variance": [
+          "covariant"
+        ],
+        "ownership": "linear"
+      },
+      "at": [
+        1201,
+        1207
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "constructor",
+      "name": "LinBox",
+      "decl": "constructor",
+      "parent": "LinBox",
+      "type": {
+        "forall": {
+          "vars": [
+            {
+              "name": "a",
+              "kind": "type",
+              "ownership": "linear"
+            },
+            {
+              "name": "captures",
+              "kind": "capture-row"
+            }
+          ],
+          "body": {
+            "fun": {
+              "param": {
+                "bounded": {
+                  "ty": {
+                    "var": "a"
+                  },
+                  "captures": {
+                    "var": "captures"
+                  }
+                }
+              },
+              "result": {
+                "captured": {
+                  "ty": {
+                    "app": {
+                      "head": {
+                        "con": {
+                          "module": "Compat.Quant",
+                          "name": "LinBox"
+                        }
+                      },
+                      "arg": {
+                        "var": "a"
+                      }
+                    }
+                  },
+                  "captures": {
+                    "row": {
+                      "entries": [
+                        [
+                          "^captures",
+                          {
+                            "var": "captures"
+                          }
+                        ]
+                      ]
+                    }
+                  },
+                  "value": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "at": [
+        1212,
+        1218
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "type",
+      "name": "CapTag",
+      "decl": "class",
+      "definition": {
+        "kind": {
+          "arrow": [
+            "type",
+            "constraint"
+          ]
+        },
+        "form": "class",
+        "params": [
+          "a"
+        ],
+        "methods": [
+          "cap_tag"
+        ],
+        "variance": [
+          "contravariant"
+        ]
+      },
+      "at": [
+        1433,
+        1439
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "value",
+      "name": "cap_tag",
+      "decl": "method",
+      "parent": "CapTag",
+      "type": {
+        "forall": {
+          "vars": [
+            {
+              "name": "a",
+              "kind": "type"
+            }
+          ],
+          "constraints": [
+            {
+              "app": {
+                "head": {
+                  "con": {
+                    "module": "Compat.Quant",
+                    "name": "CapTag"
+                  }
+                },
+                "arg": {
+                  "var": "a"
+                }
+              }
+            }
+          ],
+          "body": {
+            "fun": {
+              "param": {
+                "var": "a"
+              },
+              "result": {
+                "con": {
+                  "module": "Prelude",
+                  "name": "Int"
+                }
+              }
+            }
+          }
+        }
+      },
+      "at": [
+        1446,
+        1453
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "type",
+      "name": "CapLift",
+      "decl": "class",
+      "definition": {
+        "kind": {
+          "arrow": [
+            {
+              "arrow": [
+                "type",
+                "type"
+              ]
+            },
+            "constraint"
+          ]
+        },
+        "form": "class",
+        "params": [
+          "f"
+        ],
+        "supers": [
+          {
+            "forall": {
+              "vars": [
+                {
+                  "name": "s",
+                  "kind": "region"
+                },
+                {
+                  "name": "a",
+                  "kind": "type"
+                }
+              ],
+              "constraints": [
+                {
+                  "app": {
+                    "head": {
+                      "con": {
+                        "module": "Compat.Quant",
+                        "name": "CapTag"
+                      }
+                    },
+                    "arg": {
+                      "var": "a"
+                    }
+                  }
+                }
+              ],
+              "body": {
+                "app": {
+                  "head": {
+                    "con": {
+                      "module": "Compat.Quant",
+                      "name": "CapTag"
+                    }
+                  },
+                  "arg": {
+                    "captured": {
+                      "ty": {
+                        "fun": {
+                          "param": {
+                            "var": "a"
+                          },
+                          "result": {
+                            "con": {
+                              "module": "Prelude",
+                              "name": "Int"
+                            }
+                          }
+                        }
+                      },
+                      "captures": {
+                        "row": {
+                          "entries": [
+                            [
+                              "^s",
+                              {
+                                "var": "s"
+                              }
+                            ],
+                            [
+                              "^owner-local",
+                              {
+                                "tuple": []
+                              }
+                            ]
+                          ]
+                        }
+                      },
+                      "value": false
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "methods": [
+          "cap_lift"
+        ],
+        "variance": [
+          "invariant"
+        ]
+      },
+      "at": [
+        1525,
+        1532
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "value",
+      "name": "cap_lift",
+      "decl": "method",
+      "parent": "CapLift",
+      "type": {
+        "forall": {
+          "vars": [
+            {
+              "name": "f",
+              "kind": {
+                "arrow": [
+                  "type",
+                  "type"
+                ]
+              }
+            },
+            {
+              "name": "c",
+              "kind": "capture-row"
+            },
+            {
+              "name": "a",
+              "kind": "type"
+            }
+          ],
+          "constraints": [
+            {
+              "app": {
+                "head": {
+                  "con": {
+                    "module": "Compat.Quant",
+                    "name": "CapLift"
+                  }
+                },
+                "arg": {
+                  "var": "f"
+                }
+              }
+            },
+            {
+              "app": {
+                "head": {
+                  "con": {
+                    "module": "Compat.Quant",
+                    "name": "CapTag"
+                  }
+                },
+                "arg": {
+                  "var": "a"
+                }
+              }
+            }
+          ],
+          "body": {
+            "fun": {
+              "param": {
+                "bounded": {
+                  "ty": {
+                    "var": "a"
+                  },
+                  "captures": {
+                    "row": {
+                      "entries": [
+                        [
+                          "^owner-local",
+                          {
+                            "tuple": []
+                          }
+                        ]
+                      ],
+                      "tail": {
+                        "var": "c"
+                      }
+                    }
+                  }
+                }
+              },
+              "result": {
+                "captured": {
+                  "ty": {
+                    "app": {
+                      "head": {
+                        "var": "f"
+                      },
+                      "arg": {
+                        "var": "a"
+                      }
+                    }
+                  },
+                  "captures": {
+                    "row": {
+                      "entries": [
+                        [
+                          "^owner-local",
+                          {
+                            "tuple": []
+                          }
+                        ]
+                      ],
+                      "tail": {
+                        "var": "c"
+                      }
+                    }
+                  },
+                  "value": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "at": [
+        1556,
+        1564
+      ]
+    },
+    {
+      "module": "Compat.Quant",
+      "namespace": "type",
+      "name": "TransContract",
+      "decl": "module-type",
+      "definition": {
+        "kind": "module",
+        "form": "module-contract",
+        "requirements": [
+          {
+            "member": "nominal",
+            "name": "MonadTrans",
+            "category": "class",
+            "identity": null,
+            "definition": {
+              "kind": {
+                "arrow": [
+                  {
+                    "arrow": [
+                      {
+                        "arrow": [
+                          "type",
+                          "type"
+                        ]
+                      },
+                      {
+                        "arrow": [
+                          "type",
+                          "type"
+                        ]
+                      }
+                    ]
+                  },
+                  "constraint"
+                ]
+              },
+              "form": "class",
+              "params": [
+                "t"
+              ],
+              "supers": [
+                {
+                  "forall": {
+                    "vars": [
+                      {
+                        "name": "m",
+                        "kind": {
+                          "arrow": [
+                            "type",
+                            "type"
+                          ]
+                        }
+                      }
+                    ],
+                    "constraints": [
+                      {
+                        "app": {
+                          "head": {
+                            "con": {
+                              "module": "Prelude",
+                              "name": "Monad"
+                            }
+                          },
+                          "arg": {
+                            "var": "m"
+                          }
+                        }
+                      }
+                    ],
+                    "body": {
+                      "app": {
+                        "head": {
+                          "con": {
+                            "module": "Prelude",
+                            "name": "Monad"
+                          }
+                        },
+                        "arg": {
+                          "app": {
+                            "head": {
+                              "var": "t"
+                            },
+                            "arg": {
+                              "var": "m"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "methods": [
+                "lift"
+              ]
+            },
+            "methods": [
+              [
+                "lift",
+                {
+                  "forall": {
+                    "vars": [
+                      {
+                        "name": "t",
+                        "kind": {
+                          "arrow": [
+                            {
+                              "arrow": [
+                                "type",
+                                "type"
+                              ]
+                            },
+                            {
+                              "arrow": [
+                                "type",
+                                "type"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "name": "c",
+                        "kind": "capture-row"
+                      },
+                      {
+                        "name": "m",
+                        "kind": {
+                          "arrow": [
+                            "type",
+                            "type"
+                          ]
+                        }
+                      },
+                      {
+                        "name": "a",
+                        "kind": "type"
+                      }
+                    ],
+                    "constraints": [
+                      {
+                        "app": {
+                          "head": {
+                            "var": "MonadTrans"
+                          },
+                          "arg": {
+                            "var": "t"
+                          }
+                        }
+                      },
+                      {
+                        "app": {
+                          "head": {
+                            "con": {
+                              "module": "Prelude",
+                              "name": "Monad"
+                            }
+                          },
+                          "arg": {
+                            "var": "m"
+                          }
+                        }
+                      }
+                    ],
+                    "body": {
+                      "fun": {
+                        "param": {
+                          "captured": {
+                            "ty": {
+                              "app": {
+                                "head": {
+                                  "var": "m"
+                                },
+                                "arg": {
+                                  "var": "a"
+                                }
+                              }
+                            },
+                            "captures": {
+                              "row": {
+                                "entries": [
+                                  [
+                                    "^owner-local",
+                                    {
+                                      "tuple": []
+                                    }
+                                  ]
+                                ],
+                                "tail": {
+                                  "var": "c"
+                                }
+                              }
+                            },
+                            "value": false
+                          }
+                        },
+                        "result": {
+                          "captured": {
+                            "ty": {
+                              "app": {
+                                "head": {
+                                  "app": {
+                                    "head": {
+                                      "var": "t"
+                                    },
+                                    "arg": {
+                                      "var": "m"
+                                    }
+                                  }
+                                },
+                                "arg": {
+                                  "var": "a"
+                                }
+                              }
+                            },
+                            "captures": {
+                              "row": {
+                                "entries": [
+                                  [
+                                    "^owner-local",
+                                    {
+                                      "tuple": []
+                                    }
+                                  ]
+                                ],
+                                "tail": {
+                                  "var": "c"
+                                }
+                              }
+                            },
+                            "value": false
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            ]
+          }
+        ]
+      },
+      "at": [
+        1619,
+        1632
+      ]
+    }
+  ],
+  "params": [
+    [
+      "run_reader",
+      2
+    ]
+  ],
+  "instances": [
+    {
+      "module": "Compat.Quant",
+      "name": "Functor (ReaderT r m)",
+      "vars": [
+        {
+          "name": "m",
+          "kind": {
+            "arrow": [
+              "type",
+              "type"
+            ]
+          }
+        },
+        {
+          "name": "r",
+          "kind": "type"
+        }
+      ],
+      "context": [
+        {
+          "app": {
+            "head": {
+              "con": {
+                "module": "Prelude",
+                "name": "Functor"
+              }
+            },
+            "arg": {
+              "var": "m"
+            }
+          }
+        }
+      ],
+      "head": {
+        "app": {
+          "head": {
+            "con": {
+              "module": "Prelude",
+              "name": "Functor"
+            }
+          },
+          "arg": {
+            "app": {
+              "head": {
+                "app": {
+                  "head": {
+                    "con": {
+                      "module": "Compat.Quant",
+                      "name": "ReaderT"
+                    }
+                  },
+                  "arg": {
+                    "var": "r"
+                  }
+                }
+              },
+              "arg": {
+                "var": "m"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "module": "Compat.Quant",
+      "name": "Applicative (ReaderT r m)",
+      "vars": [
+        {
+          "name": "m",
+          "kind": {
+            "arrow": [
+              "type",
+              "type"
+            ]
+          }
+        },
+        {
+          "name": "r",
+          "kind": "type"
+        }
+      ],
+      "context": [
+        {
+          "app": {
+            "head": {
+              "con": {
+                "module": "Prelude",
+                "name": "Applicative"
+              }
+            },
+            "arg": {
+              "var": "m"
+            }
+          }
+        }
+      ],
+      "head": {
+        "app": {
+          "head": {
+            "con": {
+              "module": "Prelude",
+              "name": "Applicative"
+            }
+          },
+          "arg": {
+            "app": {
+              "head": {
+                "app": {
+                  "head": {
+                    "con": {
+                      "module": "Compat.Quant",
+                      "name": "ReaderT"
+                    }
+                  },
+                  "arg": {
+                    "var": "r"
+                  }
+                }
+              },
+              "arg": {
+                "var": "m"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "module": "Compat.Quant",
+      "name": "Monad (ReaderT r m)",
+      "vars": [
+        {
+          "name": "m",
+          "kind": {
+            "arrow": [
+              "type",
+              "type"
+            ]
+          }
+        },
+        {
+          "name": "r",
+          "kind": "type"
+        }
+      ],
+      "context": [
+        {
+          "app": {
+            "head": {
+              "con": {
+                "module": "Prelude",
+                "name": "Monad"
+              }
+            },
+            "arg": {
+              "var": "m"
+            }
+          }
+        }
+      ],
+      "head": {
+        "app": {
+          "head": {
+            "con": {
+              "module": "Prelude",
+              "name": "Monad"
+            }
+          },
+          "arg": {
+            "app": {
+              "head": {
+                "app": {
+                  "head": {
+                    "con": {
+                      "module": "Compat.Quant",
+                      "name": "ReaderT"
+                    }
+                  },
+                  "arg": {
+                    "var": "r"
+                  }
+                }
+              },
+              "arg": {
+                "var": "m"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "module": "Compat.Quant",
+      "name": "MonadTrans (ReaderT r)",
+      "vars": [
+        {
+          "name": "r",
+          "kind": "type"
+        }
+      ],
+      "head": {
+        "app": {
+          "head": {
+            "con": {
+              "module": "Compat.Quant",
+              "name": "MonadTrans"
+            }
+          },
+          "arg": {
+            "app": {
+              "head": {
+                "con": {
+                  "module": "Compat.Quant",
+                  "name": "ReaderT"
+                }
+              },
+              "arg": {
+                "var": "r"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "module": "Compat.Quant",
+      "name": "Inspect Int",
+      "head": {
+        "app": {
+          "head": {
+            "con": {
+              "module": "Compat.Quant",
+              "name": "Inspect"
+            }
+          },
+          "arg": {
+            "con": {
+              "module": "Prelude",
+              "name": "Int"
+            }
+          }
+        }
+      }
+    },
+    {
+      "module": "Compat.Quant",
+      "name": "Inspect (LinBox a)",
+      "vars": [
+        {
+          "name": "a",
+          "kind": "type",
+          "ownership": "linear"
+        }
+      ],
+      "context": [
+        {
+          "app": {
+            "head": {
+              "con": {
+                "module": "Compat.Quant",
+                "name": "Inspect"
+              }
+            },
+            "arg": {
+              "var": "a"
+            }
+          }
+        }
+      ],
+      "head": {
+        "app": {
+          "head": {
+            "con": {
+              "module": "Compat.Quant",
+              "name": "Inspect"
+            }
+          },
+          "arg": {
+            "app": {
+              "head": {
+                "con": {
+                  "module": "Compat.Quant",
+                  "name": "LinBox"
+                }
+              },
+              "arg": {
+                "var": "a"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "module": "Compat.Quant",
+      "name": "LinWrap LinBox",
+      "head": {
+        "app": {
+          "head": {
+            "con": {
+              "module": "Compat.Quant",
+              "name": "LinWrap"
+            }
+          },
+          "arg": {
+            "con": {
+              "module": "Compat.Quant",
+              "name": "LinBox"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "abi": {
+    "data": [
+      {
+        "type": "ReaderT",
+        "constructors": [
+          {
+            "name": "ReaderT",
+            "id": "Compat.Quant.ReaderT.ReaderT",
+            "tag": "ReaderT#49f811217875",
+            "arity": 1
+          }
+        ]
+      },
+      {
+        "type": "LinBox",
+        "constructors": [
+          {
+            "name": "LinBox",
+            "id": "Compat.Quant.LinBox.LinBox",
+            "tag": "LinBox#22f398d4fdaf",
+            "arity": 1
+          }
+        ]
+      }
+    ],
+    "dictionaries": [
+      {
+        "instance": "Functor (ReaderT r m)",
+        "export": "$i_Functor_ReaderT_r_m_51befe1b",
+        "context": 1,
+        "methods": [
+          "map"
+        ]
+      },
+      {
+        "instance": "Applicative (ReaderT r m)",
+        "export": "$i_Applicative_ReaderT_r_m_86ec50ee",
+        "context": 1,
+        "methods": [
+          "pure",
+          "map2"
+        ],
+        "supers": [
+          "Functor"
+        ]
+      },
+      {
+        "instance": "Monad (ReaderT r m)",
+        "export": "$i_Monad_ReaderT_r_m_c4c4f51f",
+        "context": 1,
+        "methods": [
+          "flat_map"
+        ],
+        "supers": [
+          "Applicative"
+        ]
+      },
+      {
+        "instance": "MonadTrans (ReaderT r)",
+        "export": "$i_MonadTrans_ReaderT_r_0fe20334",
+        "context": 0,
+        "methods": [
+          "lift"
+        ],
+        "supers": [
+          "Monad"
+        ]
+      },
+      {
+        "instance": "Inspect Int",
+        "export": "$i_Inspect_Int",
+        "context": 0,
+        "methods": [
+          "inspect_tag"
+        ]
+      },
+      {
+        "instance": "Inspect (LinBox a)",
+        "export": "$i_Inspect_LinBox_a_4978bfa7",
+        "context": 1,
+        "methods": [
+          "inspect_tag"
+        ]
+      },
+      {
+        "instance": "LinWrap LinBox",
+        "export": "$i_LinWrap_LinBox",
+        "context": 0,
+        "methods": [
+          "lin_mark"
+        ],
+        "supers": [
+          "Inspect"
+        ]
+      }
+    ],
+    "values": [
+      {
+        "name": "run_reader",
+        "stages": "..",
+        "dicts": 0,
+        "partial": true
+      }
+    ]
+  },
+  "targets": [
+    "js"
+  ]
+}

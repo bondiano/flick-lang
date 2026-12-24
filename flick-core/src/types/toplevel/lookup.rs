@@ -239,9 +239,9 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The rows each foreign function passes through, which an interface
-    /// checked without bodies carries too.
-    pub(super) fn foreign_row_passes(&mut self) {
+    /// The rows each foreign function passes through and the arguments it
+    /// borrows, which an interface checked without bodies carries too.
+    pub(super) fn foreign_contracts(&mut self) {
         for i in 0..self.top.items.len() {
             let item = &self.top.items[i];
             if !matches!(item.decl.kind, K::ForeignDecl | K::ForeignEntry) {
@@ -252,6 +252,7 @@ impl<'a> Checker<'a> {
                 continue;
             };
             self.foreign_passes(&name, decl, group, &scheme);
+            self.foreign_lends(&name, decl, group, &scheme);
         }
     }
 }

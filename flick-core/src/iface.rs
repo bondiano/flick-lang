@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::types::Form;
 pub use crate::types::Variance;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::types::{Form, Lends};
 use crate::types::{Instance, ModuleSignature, Type, TypeDef};
 
 mod abi;
@@ -29,7 +29,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 58;
+pub const IFACE_VERSION: u32 = 59;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -210,6 +210,9 @@ pub struct Interface {
     /// of its own beyond calls at those rows and raises.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passes: Vec<(String, Vec<String>)>,
+    /// The arguments each foreign function borrows for the call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lends: Vec<Lends>,
     /// Ordered pure-implementation fast paths attached to exported values via
     /// `@pure_impl helper`: each `(owner, [(helper, scheme), ...])` lets callers
     /// whose instantiated type matches `scheme` dispatch directly to `helper`

@@ -8,7 +8,7 @@ mod suggestions;
 use std::mem;
 
 use super::call_args::applied_where_written;
-use super::ownership::ActiveBorrow;
+use super::ownership::{ActiveBorrow, ForeignLoan};
 use super::stub::StubHint;
 use super::ty::{Effects, Type};
 use super::typing::{Ref, range};
@@ -44,6 +44,7 @@ impl Checker<'_> {
         let ty = if matches!(self.typing.names.get(&node.range()), Some(Ref::Local)) {
             ty
         } else {
+            self.lend_or_drop(node, &ty);
             Type::Bounded {
                 ty: Box::new(ty),
                 captures: Box::new(Type::empty_row()),

@@ -80,6 +80,7 @@ raw_worker_to_slice : forall (s : Region) a. WorkerSlice a ->{State} (Slice s a,
 foreign raw_worker_to_slice from "flick:rt" "ownedArrayAsSlice"
   arity 1
   retention call
+  owned 0
 
 quiet_supervisor : (Failure e -> Unit)^{}
 let quiet_supervisor _ = ()

@@ -191,41 +191,36 @@ fn owner_classes_loaded() -> bool {
 /// Whether `decl` (or its enclosing `ForeignGroup`) sets `retention owner`
 /// after accounting for entry-level overrides and `no retention`.
 pub fn keeps_for_owner_in(decl: &Node, group: Option<&Node>, text: &str) -> bool {
-    if !matches!(decl.kind, K::ForeignDecl | K::ForeignEntry) {
-        return false;
-    }
-    let meta_retention = |owner: &Node| -> Option<Option<&str>> {
-        let mut found = None;
-        for item in owner
-            .nodes()
-            .filter(|n| n.kind == K::ForeignMeta)
-            .flat_map(Node::nodes)
-        {
-            let Some(name) = item.child_tokens().find(|t| t.kind == K::Ident) else {
-                continue;
-            };
-            let word = name.text(text);
-            if word == "retention" {
-                let value = item.nodes().next().map(|n| {
-                    let (s, e) = n.range();
-                    text[s as usize..e as usize].trim()
-                });
-                found = Some(value);
-            } else if word == "no"
-                && item.nodes().next().is_some_and(|n| {
-                    let (s, e) = n.range();
-                    text[s as usize..e as usize].trim() == "retention"
-                })
-            {
-                found = Some(None);
-            }
-        }
-        found
-    };
-    if let Some(entry_ret) = meta_retention(decl) {
-        return entry_ret == Some("owner");
-    }
-    group.and_then(meta_retention) == Some(Some("owner"))
+    matches!(decl.kind, K::ForeignDecl | K::ForeignEntry)
+        && contract_word(decl, group, "retention", text) == Some("owner")
+}
+
+/// The argument of the metadata line `word` of `decl`, or of the group around
+/// it unless the entry opts out with `no word`.
+pub fn contract_word<'t>(
+    decl: &Node,
+    group: Option<&Node>,
+    word: &str,
+    text: &'t str,
+) -> Option<&'t str> {
+    contract_words(decl, word, text).pop().or_else(|| {
+        let group = group.filter(|_| !contract_words(decl, "no", text).contains(&word))?;
+        contract_words(group, word, text).pop()
+    })
+}
+
+/// The first argument of each metadata line `word` written in `owner`.
+pub fn contract_words<'t>(owner: &Node, word: &str, text: &'t str) -> Vec<&'t str> {
+    (owner.nodes().filter(|n| n.kind == K::ForeignMeta))
+        .flat_map(Node::nodes)
+        .filter(|item| {
+            (item.child_tokens().find(|t| t.kind == K::Ident)).is_some_and(|t| t.text(text) == word)
+        })
+        .filter_map(|item| {
+            let (start, end) = item.nodes().next()?.range();
+            Some(text[start as usize..end as usize].trim())
+        })
+        .collect()
 }
 
 /// Whether `decl` is a foreign declaration that says `retention owner`.

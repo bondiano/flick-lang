@@ -372,12 +372,14 @@ foreign effect lazy_make_local from "flick:rt" "lazyMakeLocal"
 lazy_force : forall (r : ServiceRow) (e : ErrorRow) (linear a). Lazy r e a ->{State | r; e} a
 foreign effect lazy_force from "flick:rt" "lazyForce"
   retention call
+  owned 0
 
 @lang lazy_read
 /// Forces a cell and gives its outcome, like `lazy_force`.
 lazy_read : forall (r : ServiceRow) (e : ErrorRow) (linear a). Lazy r e a ->{State | r; e} a
 foreign effect lazy_read from "flick:rt" "lazyForce"
   retention call
+  owned 0
 
 @lang lazy_done
 /// A lazy already done with `value`: forcing it runs nothing and gives

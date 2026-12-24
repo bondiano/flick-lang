@@ -1,0 +1,107 @@
+// A foreign function with `retention call` borrows a non-duplicable argument
+// for the call: the caller keeps it, and still has to consume a linear one.
+module ForeignLoans exposing (..)
+
+linear type Ticket = Ticket Int
+
+affine type Lease = Lease Int
+
+type alias Counter = { id : Int; mut count : Int }
+
+close_ticket : Ticket -> Int
+let close_ticket t =
+  match t with
+  | Ticket n -> n
+
+drop_lease : Lease -> Int
+let drop_lease l =
+  match l with
+  | Lease n -> n
+
+peek : Ticket ->{IO} Int
+foreign effect peek from "host-native" "peek"
+  retention call
+  reviewed "host-native@1.0.0"
+
+peek_with : Ticket -> Int ->{IO} Int
+foreign effect peek_with from "host-native" "peekWith"
+  retention call
+  reviewed "host-native@1.0.0"
+
+// the first argument is given away, the second one lent
+swap : Ticket -> Ticket ->{IO} Ticket
+foreign effect swap from "host-native" "swap"
+  owned 0
+  retention call
+  reviewed "host-native@1.0.0"
+
+peek_lease : Lease ->{IO} Int
+foreign effect peek_lease from "host-native" "peekLease"
+  retention call
+  reviewed "host-native@1.0.0"
+
+read_counter : Owned Counter ->{IO} Int
+foreign effect read_counter from "host-native" "readCounter"
+  retention call
+  reviewed "host-native@1.0.0"
+
+foreign effect from "host-native"
+  retention call
+  reviewed "host-native@1.0.0"
+{
+  peek_grouped : Ticket ->{IO} Int "peekGrouped"
+  take_grouped : Ticket ->{IO} Int "takeGrouped"
+    owned 0
+}
+
+peek_then_close : Ticket ->{IO} Int
+let peek_then_close t =
+  let n = peek t
+  n + close_ticket t
+
+peek_twice : Ticket ->{IO} Int
+let peek_twice t = peek t + peek_with (t) 2 + close_ticket t
+
+peek_piped : Ticket ->{IO} Int
+let peek_piped t =
+  let n = t |> peek
+  let m = 3 |> peek_with t
+  n + m + close_ticket t
+
+grouped : Ticket ->{IO} Int
+let grouped t =
+  let n = peek_grouped t
+  n + take_grouped t
+
+swap_keeps_the_second : Ticket -> Ticket ->{IO} Int
+let swap_keeps_the_second a b =
+  let c = swap a b
+  close_ticket b + close_ticket c
+
+peek_in_a_loop : List Int -> Ticket ->{IO} Int
+let peek_in_a_loop xs t =
+  for _ <- xs do
+    let _ = peek t
+    ()
+  close_ticket t
+
+peek_in_a_task : Ticket ->{IO} Int
+let peek_in_a_task t =
+  let job = task {
+    let n = peek t
+    n + close_ticket t
+  }
+  await job
+
+// an affine value and an `Owned` record may also be dropped after the loan
+lease_twice : Lease ->{IO} Int
+let lease_twice l = peek_lease l + peek_lease l
+
+lease_as_value : List Lease ->{IO} List Int
+let lease_as_value ls = List.map peek_lease ls
+
+counter_after_a_read : Owned Counter ->{IO, State} Int
+let counter_after_a_read o =
+  let before = read_counter o
+  o.count = o.count + before
+  o.count

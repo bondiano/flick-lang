@@ -75,6 +75,10 @@ impl Checker<'_> {
             .filter(|(name, _)| exported.contains(&name.as_str()))
             .cloned()
             .collect();
+        interface.lends = (self.top.lends.iter())
+            .filter(|(name, ..)| exported.contains(&name.as_str()))
+            .cloned()
+            .collect();
         interface.pure_impls = (self.typing.pure_impls.iter())
             .filter(|(name, _)| exported.contains(&name.as_str()))
             .cloned()
@@ -413,6 +417,7 @@ impl Checker<'_> {
                 .collect(),
             tags,
             passes: self.typing.passes.clone(),
+            lends: self.top.lends.clone(),
             pure_impls: self.typing.pure_impls.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             docs: doc::comments(self.text).into_iter().collect(),

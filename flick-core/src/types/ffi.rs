@@ -25,7 +25,7 @@ pub use imply::{
     AxisTagModel, BackendTagModel, HostTagModel, NativeOverrideEnv, OverrideSelection,
 };
 pub use native::{NativeOverrideInfo, RepresentedType, type_native_condition};
-pub use retention::{keeps_for_owner, keeps_for_owner_in};
+pub use retention::{contract_word, contract_words, keeps_for_owner, keeps_for_owner_in};
 pub use spec::{
     AdapterArgKind, AdapterArgSpec, AdapterWordSpec, CORE_FOREIGN_META, CoreForeignMeta,
     ForeignBackendSpec, TypeFormAttrSpec, core_foreign_meta,
@@ -179,6 +179,9 @@ impl Checker<'_> {
             retention,
             span,
         );
+        if pending.native_override.is_some() {
+            self.check_native_lends(scheme, &params, &info, span);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.check_pending_foreign_value_abi(
             decl,

@@ -153,7 +153,7 @@ contributed by the active package backend's descriptor.
 | `nullable` | the result is `Option a`: `null` and `undefined` (or host absent values) become `None` |
 | `optional i` | argument `i` (from 0) is `Option a`: `None` is passed as absent (`undefined` on JS) |
 | `reviewed "<pkg>@<ver> sha256:…"` | the binding was checked against that declaration of a package export; `flick ffi check` compares it with the installed one |
-| `owned i` | argument `i` (from 0) transfers ownership to the foreign call |
+| `owned i` | argument `i` (from 0) transfers ownership to the foreign call; without it `retention call` [lends the argument](../ownership/#foreign-ownership-contracts-ffi), and the caller owns it after the call |
 | `passes r` | the binding takes no runtime step of its own beyond calling its arguments at the service row `r`, so a `mut` block of a pure function may call it with local callbacks; trusted, for a binding with no Flick body (a Flick body shows it) |
 
 ### Backend-declared adapter words and type-form attributes

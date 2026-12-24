@@ -42,3 +42,11 @@ export declare const copyDeepCallbackArg: (callback: (value: CopyDeep) => number
 export declare const copyDeepCallbackResult: (callback: (unit: undefined) => CopyDeep) => number;
 export declare const copyDeepEffect: (value: CopyDeep) => import("@flick-lang/effect-ts").Effect.Effect<CopyDeep>;
 export declare const copyDeepAsync: (depth: number, leaf: CopyDeep, branch: CopyDeep) => Promise<CopyDeep>;
+
+export interface Handle {
+  name: string;
+  open: boolean;
+}
+export declare const openHandle: (name: string) => Handle;
+export declare const readHandle: (handle: Handle, line: number) => string;
+export declare const closeHandle: (handle: Handle) => string;

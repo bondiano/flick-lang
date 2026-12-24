@@ -474,7 +474,8 @@ pub(super) fn foreign_intrinsic_adapter_valid(value: &Foreign, kind: Intrinsic) 
         && value.catch.is_none()
         && adapter.words.is_empty()
         && adapter.optional.is_empty()
-        && adapter.owned.is_empty()
+        // these operations take their arguments anyway
+        && (internal_owned || adapter.owned.is_empty())
         && !adapter.result.nullable
         && callbacks_valid
         && copies_valid
