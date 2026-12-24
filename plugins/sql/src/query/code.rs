@@ -93,13 +93,16 @@ impl Emit<'_, '_, '_> {
             let unit = self.b.expr(Expr::Unit);
             bound.push((format!("px{n}"), self.apply("Sql.Proxy", vec![unit])));
         }
-        let holes: Vec<(String, Span)> = (self.cx.captures.iter().enumerate())
-            .map(|(k, c)| (format!("c{k}"), c.inner))
-            .chain((self.cx.literals.iter().enumerate()).map(|(k, l)| (format!("l{k}"), l.at)))
-            .collect();
-        for (var, span) in holes {
-            let hole = self.hole(span);
-            bound.push((var, hole));
+        for k in 0..self.cx.captures.len() {
+            let capture = &self.cx.captures[k];
+            let value = match capture.guard {
+                Some(guard) if guard != k => self.name(&format!("c{guard}")),
+                _ => self.hole(capture.inner),
+            };
+            bound.push((format!("c{k}"), value));
+        }
+        for k in 0..self.cx.literals.len() {
+            bound.push((format!("l{k}"), self.hole(self.cx.literals[k].at)));
         }
         self.bind(bound, template)
     }
@@ -144,7 +147,7 @@ impl Emit<'_, '_, '_> {
             }
         }
         for (k, c) in self.cx.captures.iter().enumerate() {
-            if !c.template && !c.form.as_ref().is_some_and(|f| f.via) {
+            if !c.template && !c.list && !c.form.as_ref().is_some_and(|f| f.via) {
                 checks.push(W::Call(
                     "typed_by",
                     vec![W::Proxy(c.proxy), W::Raw(format!("c{k}"))],
@@ -277,10 +280,14 @@ impl Emit<'_, '_, '_> {
             }
             W::Capture(k) => {
                 let c = &self.cx.captures[*k];
-                let (via, proxy) = (c.form.as_ref().is_some_and(|f| f.via), c.proxy);
+                let direct = c.list || c.form.as_ref().is_some_and(|f| f.via);
+                let proxy = c.proxy;
+                let guarded = c.guard.is_some() && c.form.is_some();
                 self.b.at(at);
                 let var = self.name(&format!("c{k}"));
-                if via {
+                if guarded {
+                    self.apply("Sql.Derive.inner", vec![var])
+                } else if direct {
                     var
                 } else {
                     let px = self.name(&format!("px{proxy}"));

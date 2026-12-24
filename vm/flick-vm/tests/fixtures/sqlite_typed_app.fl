@@ -86,6 +86,15 @@ let from_id floor = sql p {
   select { body = n.body; score = n.score; level = n.level; pinned = n.pinned }
 }
 
+by_lists : Option (List Level) -> List String -> Sql.Template Sqlite {} { body : String }
+let by_lists levels bodies = sql {
+  from n in Notes
+  where_some $levels, in_list n.level $levels
+  where in_list n.body $bodies && n.id >= 1i64
+  order_by n.id
+  select n.body
+}
+
 page : Sql.Template Sqlite { take : Int; skip : Int } { body : String }
 let page = sql p {
   from n in Notes
@@ -170,6 +179,16 @@ let typed () =
   let second =
     Sql.bind add { body = "second"; score = None; level = Level 9000000000i64; pinned = false }
   say ("inserted " ++ show (Vm.Sqlite.apply second))
+  let levels = [Level 9000000000i64, Level 3i64]
+  let bodies = ["second", "'; DELETE FROM notes; --"]
+  let selected = Sql.bind (by_lists (Some levels) bodies) {}
+  say ("list slots " ++ show (Sql.parameter_count selected))
+  say ("list " ++ show (List.map .body (Vm.Sqlite.fetch selected)))
+  let empty = Sql.bind (by_lists (Some []) bodies) {}
+  say ("empty slots " ++ show (Sql.parameter_count empty))
+  say ("empty " ++ show (List.map .body (Vm.Sqlite.fetch empty)))
+  let omitted = Sql.bind (by_lists None bodies) {}
+  say ("omitted " ++ show (List.map .body (Vm.Sqlite.fetch omitted)))
   show_rows 1i64 None
   show_rows 1i64 (Some 1.0)
   say ("changed " ++ show (Vm.Sqlite.apply (Sql.bind (unpin "first") {})))

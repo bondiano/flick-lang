@@ -97,3 +97,47 @@ let captured d = sql { from user in Users; where user.id == $d; select { name = 
 unbound : Sql.Template Pg {} { name : String }
 let unbound = sql { from user in Users; where user.id == $nowhere; select { name = user.name } }
 //                                                        ^^^^^^^ FLICK-T001 cannot find value `nowhere`
+
+outer_typo : Sql.Template Pg {} { name : String }
+let outer_typo = sql {
+  from user in Users
+  where exists (sql { from post in Posts; where user.nmae == post.title; select post.id })
+//                                              ^^^^^^^^^ std/Q001 `Users` has no column `nmae`
+  select user.name
+}
+
+outer_type : Sql.Template Pg {} { name : String }
+let outer_type = sql {
+  from user in Users
+  where exists (sql { from post in Posts; where post.author == user.born; select post.id })
+//                                                             ^^^^^^^^^ FLICK-T003 expected `UserId`, found `Date`
+  select user.name
+}
+
+outer_ambiguous : Sql.Template Pg {} { name : String }
+let outer_ambiguous = sql {
+  from user in Users
+  join other in Users on other.id == user.id
+  where exists (sql { from post in Posts; where name == post.title; select post.id })
+//                                              ^^^^ std/Q003 `name` is a column of `user` and `other`
+  select user.name
+}
+
+shadow : Sql.Template Pg {} { name : String }
+let shadow = sql {
+  from user in Users
+  where exists (sql { from user in Posts; select user.id })
+//                         ^^^^ std/Q004 the alias `user` shadows a table of the enclosing query
+  select user.name
+}
+
+// EXISTS discards its inner row. The selected expressions still have to typecheck.
+outer_selection : Sql.Template Pg {} { active : Bool }
+let outer_selection = sql {
+  from user in Users
+  select { active = exists (sql {
+    from post in Posts
+    select { same = post.author == user.born }
+//                                 ^^^^^^^^^ FLICK-T003 expected `UserId`, found `Date`
+  }) }
+}

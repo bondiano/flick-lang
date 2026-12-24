@@ -4,6 +4,9 @@
 module Sql.Derive exposing (..)
 
 import Sql
+import Int
+import List
+import String
 
 /// A column as the runtime reads it: its name, its SQL kind, whether it may
 /// be `NULL` and the codec of its values, of any types.
@@ -111,6 +114,10 @@ let avg _ _ = phantom ()
 equal : a -> a -> Bool
 let equal _ _ = true
 
+/// The elements of an `in_list` argument have the column's type.
+member : a -> List a -> Bool
+let member _ _ = true
+
 /// `coalesce a b`: values of one type.
 either : a -> a -> a
 let either a _ = a
@@ -156,3 +163,64 @@ let nothing = {}
 /// a value of the wrong type is wrong where the query uses it.
 with : a -> (a -> b) -> b
 let with x f = f x
+
+/// Checked SQL text or a slot with the values to bind at that position.
+/// Only a SQLite list can supply more or fewer than one value.
+type Part = Words String | Values Int (List Erased)
+
+/// Include the entire clause, with its slots, only for a present capture.
+optional : Option a -> List Part -> List Part
+let optional guard parts =
+  match guard with
+  | None -> []
+  | Some _ -> parts
+
+/// Join active predicates, omitting WHERE when none remain.
+filters : List (List Part) -> List Part
+let filters predicates =
+  let active = List.filter (fun parts -> not (List.is_empty parts)) predicates
+  if List.is_empty active then
+    []
+  else
+    [Words " WHERE "] ++ List.concat (List.intersperse [Words " AND "] active)
+
+type alias Rendered = {
+  text : String
+  params : List Erased
+  seen : List { slot : Int; markers : String }
+}
+
+/// Number the active slots in SQL order. A repeated parameter refers to
+/// the same markers, even across a nested query or an omitted clause.
+render : String -> Rendered -> Part -> Rendered
+let render prefix acc part =
+  match part with
+  | Words words -> { ...acc; text = acc.text ++ words }
+  | Values slot values ->
+    match List.find (fun entry -> entry.slot == slot) acc.seen with
+    | Some entry -> { ...acc; text = acc.text ++ entry.markers }
+    | None ->
+      let first = List.length acc.params + 1
+      let markers =
+        if List.is_empty values then
+          "SELECT NULL WHERE FALSE"
+        else
+          List.map_indexed (fun i _ -> prefix ++ Int.to_string (first + i)) values
+          |> String.join ", "
+      {
+        text = acc.text ++ markers
+        params = acc.params ++ values
+        seen = [{ slot; markers }] ++ acc.seen
+      }
+
+/// Build the same template record as a fixed query. SQL names and words
+/// come from the plugin. Only placeholder indices become text here.
+assemble :
+  String ->
+  List Part ->
+  List Erased ->
+  List Erased ->
+  { text : String; tables : List Erased; params : List Erased; columns : List Erased }
+let assemble prefix parts tables columns =
+  let result = List.fold_left (render prefix) { text = ""; params = []; seen = [] } parts
+  { text = result.text; tables; params = result.params; columns }

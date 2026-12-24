@@ -1,7 +1,6 @@
-/// Articles, their tags and favorites, in the database. One query gives
-/// both a page of a list and a single article: each row with its author,
-/// its number of favorites, and whether the reader, if anyone, favorited it
-/// and follows its author. A filter left `None` keeps every article.
+/// Articles, their tags and favorites, in the database. A slug lookup
+/// reads one row. A page reads the matching rows and their total count.
+/// Only responses that show an article need its tags and favorite count.
 module Conduit.Server.Articles exposing (..)
 
 import Sql exposing (Pg)
@@ -9,18 +8,22 @@ import Database exposing (Database)
 import Conduit.Server.Db as Db
 import Conduit.Server.Schema exposing (Articles, ArticleTags, Favorites, Follows, Tags, Users)
 import BigInt
+import HashMap
+import EqHash
+import NonEmpty
 
-/// What to list: `slug` picks one article, `feed` the authors a user
-/// follows; the others are the API's filters.
-type alias Filter = {
-  slug? : String
-  tag? : String
-  author? : String
-  favorited? : String
-  feed? : BigInt
-}
+/// Filters of the public list. A feed instead selects authors the reader follows.
+type alias Filter = { tag? : String; author? : String; favorited? : String }
 
-/// An article with its author, its favorites and what the reader does.
+type Listing = Search Filter | Feed BigInt
+
+/// The active filters for the page and its count.
+filters : Listing -> (Filter, Option BigInt)
+let filters = fun
+  | Search f -> (f, None)
+  | Feed reader -> ({}, Some reader)
+
+/// An article, its author and what the reader does.
 type alias Row = {
   id : BigInt
   slug : String
@@ -33,113 +36,157 @@ type alias Row = {
   username : String
   bio : Option String
   image : Option String
-  favorites : BigInt
-  favorited : BigInt
-  following : BigInt
+  favorited : Bool
+  following : Bool
 }
 
 /// What an author writes of an article.
 type alias Fields = { title : String; description : String; body : String }
 
-/// The ids of the articles `f` keeps: what `rows` lists and `total` counts.
-matching : Filter -> Sql.Template Pg {} { id : BigInt }
-let matching f = sql {
+/// A lookup by the unique slug, without pagination or list filters.
+by_slug : Option BigInt -> String -> Sql.Template Pg {} Row
+let by_slug reader slug = sql {
   from a in Articles
   join u in Users on u.id == a.author_id
-  where (is_null $(f.slug) || a.slug == $(f.slug))
-    && (is_null $(f.author) || u.username == $(f.author))
-    && (is_null $(f.tag)
-      || is_in
-        a.id
-        (sql {
-          from at in ArticleTags
-          join t in Tags on t.id == at.tag_id
-          where t.name == $(f.tag)
-          select at.article_id
-        }))
-    && (is_null $(f.favorited)
-      || is_in
-        a.id
-        (sql {
-          from fv in Favorites
-          join fu in Users on fu.id == fv.user_id
-          where fu.username == $(f.favorited)
-          select fv.article_id
-        }))
-    && (is_null $(f.feed)
-      || is_in
-        a.author_id
-        (sql {
-          from fo in Follows
-          where fo.follower_id == $(f.feed)
-          select fo.followed_id
-        }))
-  select a.id
-}
-
-/// A page of the articles `f` keeps, newest first, as `reader` sees them.
-rows : Option BigInt -> Filter -> Int -> Int -> Sql.Template Pg {} Row
-let rows reader f limit offset = sql {
-  from a in Articles
-  join u in Users on u.id == a.author_id
-  left_join fav in Favorites on fav.article_id == a.id
-  left_join mine in Favorites on mine.article_id == a.id && mine.user_id == $reader
-  left_join fol in Follows on fol.followed_id == u.id && fol.follower_id == $reader
-  where is_in a.id $(matching f)
-  group_by a.id, a.slug, a.title, a.description, a.body, a.created_at, a.updated_at, a.author_id, u.username, u.bio, u.image
-  order_by desc a.created_at, desc a.id
-  limit $limit
-  offset $offset
-  select {
-    id = a.id;
-    slug = a.slug;
-    title = a.title;
-    description = a.description;
-    body = a.body;
-    created_at = a.created_at;
-    updated_at = a.updated_at;
-    author_id = a.author_id;
-    username = u.username;
-    bio = u.bio;
-    image = u.image;
-    favorites = count fav.user_id;
-    favorited = count mine.user_id;
-    following = count fol.follower_id;
+  where a.slug == $slug
+  select a, u.username, u.bio, u.image, {
+    favorited = exists (sql {
+      from mine in Favorites
+      where mine.article_id == a.id && mine.user_id == $reader
+      select mine.user_id
+    });
+    following = exists (sql {
+      from fol in Follows
+      where fol.followed_id == a.author_id && fol.follower_id == $reader
+      select fol.follower_id
+    });
   }
 }
 
-/// How many articles the filter keeps, as `rows` would list them.
-total : Filter -> Sql.Template Pg {} { n : BigInt }
-let total f = sql {
-  from a in Articles
-  where is_in a.id $(matching f)
-  select { n = count_all }
-}
-
-/// A page of the articles the filter keeps, newest first, and their number.
-page : Option BigInt -> Filter -> { limit : Int; offset : Int } ->{Async, Database} (List Row, Int)
-let page reader f at =
-  let found = Db.rows (rows reader f at.limit at.offset)
-  let n = Option.map .n (Db.first (total f)) |> Option.with_default 0n
-  (found, Int.truncate (BigInt.to_number n))
-
 /// The article of `slug`, as `reader` sees it.
 find : Option BigInt -> String ->{Async, Database} Option Row
-let find reader slug = Db.first (rows reader { slug = Some slug } 1 0)
+let find reader slug = Db.first (by_slug reader slug)
 
-/// The tags of an article, in the order its author gave them.
-tags_of : BigInt ->{Async, Database} List String
-let tags_of id =
-  List.map
-    .name
-    (Db.rows
-      (sql {
-        from at in ArticleTags
-        join t in Tags on t.id == at.tag_id
-        where at.article_id == $id
-        order_by at.position
-        select t.name
-      }))
+/// The public list or a reader's feed, newest first. Only the active
+/// membership tests appear in the query, so each article still gives one row.
+rows : Option BigInt -> Listing -> Int -> Int -> Sql.Template Pg {} Row
+let rows reader listing limit offset =
+  let (f, feed) = filters listing
+  sql {
+    from a in Articles
+    join u in Users on u.id == a.author_id
+    where_some $f.author, u.username == $f.author
+    where_some $f.tag, exists (sql {
+      from at in ArticleTags
+      join t in Tags on t.id == at.tag_id
+      where at.article_id == a.id && t.name == $f.tag
+      select at.article_id
+    })
+    where_some $f.favorited, exists (sql {
+      from fv in Favorites
+      join fu in Users on fu.id == fv.user_id
+      where fv.article_id == a.id && fu.username == $f.favorited
+      select fv.article_id
+    })
+    where_some $feed, exists (sql {
+      from fo in Follows
+      where fo.followed_id == a.author_id && fo.follower_id == $feed
+      select fo.followed_id
+    })
+    order_by desc a.created_at, desc a.id
+    limit $limit
+    offset $offset
+    select a, u.username, u.bio, u.image, {
+      favorited = exists (sql {
+        from mine in Favorites
+        where mine.article_id == a.id && mine.user_id == $reader
+        select mine.user_id
+      });
+      following = exists (sql {
+        from fol in Follows
+        where fol.followed_id == a.author_id && fol.follower_id == $reader
+        select fol.follower_id
+      });
+    }
+  }
+
+/// Count the same articles before pagination. Only the author filter needs Users.
+total : Listing -> Sql.Template Pg {} { n : BigInt }
+let total listing =
+  let (f, feed) = filters listing
+  sql {
+    from a in Articles
+    join_some u in Users, $f.author on u.id == a.author_id && u.username == $f.author
+    where_some $f.tag, exists (sql {
+      from at in ArticleTags
+      join t in Tags on t.id == at.tag_id
+      where at.article_id == a.id && t.name == $f.tag
+      select at.article_id
+    })
+    where_some $f.favorited, exists (sql {
+      from fv in Favorites
+      join fu in Users on fu.id == fv.user_id
+      where fv.article_id == a.id && fu.username == $f.favorited
+      select fv.article_id
+    })
+    where_some $feed, exists (sql {
+      from fo in Follows
+      where fo.followed_id == a.author_id && fo.follower_id == $feed
+      select fo.followed_id
+    })
+    select { n = count_all }
+  }
+
+/// A page and the number of articles across all pages.
+page : Option BigInt -> Listing -> { limit : Int; offset : Int } ->{Async, Database} (List Row, Int)
+let page reader listing at =
+  let found = Db.rows (rows reader listing at.limit at.offset)
+  let n = Option.map .n (Db.first (total listing)) |> Option.with_default 0n
+  (found, Int.truncate (BigInt.to_number n))
+
+/// A page's tags in the order each author gave them.
+tags : List BigInt -> Sql.Template Pg {} { article_id : BigInt; name : String }
+let tags ids = sql {
+  from at in ArticleTags
+  join t in Tags on t.id == at.tag_id
+  where in_list at.article_id $ids
+  order_by at.article_id, at.position
+  select at.article_id, t.name
+}
+
+/// Count favorites only for the articles on the page.
+counts : List BigInt -> Sql.Template Pg {} { article_id : BigInt; n : BigInt }
+let counts ids = sql {
+  from fv in Favorites
+  where in_list fv.article_id $ids
+  group_by fv.article_id
+  select fv.article_id, { n = count_all }
+}
+
+/// Relations loaded once per page, indexed by article id.
+type alias Details = { tags : List String; favorites : BigInt }
+
+details : List BigInt ->{Async, Database} (BigInt -> Details)
+let details ids =
+  if List.is_empty ids then
+    fun _ -> { tags = []; favorites = 0n }
+  else
+    let names =
+      Db.rows (tags ids)
+      |> List.group_with (fun a b -> a.article_id == b.article_id)
+      |> List.map (fun group -> (
+        (NonEmpty.head group).article_id,
+        List.map .name (NonEmpty.to_list group),
+      ))
+      |> HashMap.from_list EqHash.canonical
+    let favorites =
+      Db.rows (counts ids)
+      |> List.map (fun row -> (row.article_id, row.n))
+      |> HashMap.from_list EqHash.canonical
+    fun id -> {
+      tags = Option.with_default [] (HashMap.get id names)
+      favorites = Option.with_default 0n (HashMap.get id favorites)
+    }
 
 /// The tags in use, the most used first.
 all_tags : Unit ->{Async, Database} List String

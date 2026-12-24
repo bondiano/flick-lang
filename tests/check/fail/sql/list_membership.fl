@@ -1,0 +1,29 @@
+module App.ListMembership exposing (..)
+
+import Sql exposing (Pg)
+
+type Id = Id BigInt
+
+codec_id : PureCodec BigInt Id
+let codec_id = Sql.codec (fun n -> Ok (Id n)) (fun (Id n) -> n)
+
+sql table Users "users" {
+  id : bigint primary key as Id via codec_id
+  name : text not null as String
+}
+
+wrong : List BigInt -> Sql.Template Pg {} { name : String }
+let wrong ids = sql { from u in Users; where in_list u.id $ids; select u.name }
+//                                                        ^^^^ FLICK-T003 expected `List Id`, found `List BigInt`
+
+scalar : String -> Sql.Template Pg {} { name : String }
+let scalar x = sql { from u in Users; where in_list u.name $x; select u.name }
+//                                                         ^^ FLICK-T003 expected `List String`, found `String`
+
+bad_order_by : String -> Sql.Template Pg {} { name : String }
+let bad_order_by bad = sql { from u in Users; order_by in_list u.name $bad; select u.name }
+//                                                                    ^^^^ FLICK-T003 expected `List String`, found `String`
+
+bad_group_by : String -> Sql.Template Pg {} { n : BigInt }
+let bad_group_by bad = sql { from u in Users; group_by in_list u.name $bad; select { n = count_all } }
+//                                                                    ^^^^ FLICK-T003 expected `List String`, found `String`

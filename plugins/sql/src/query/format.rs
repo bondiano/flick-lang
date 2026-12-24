@@ -56,7 +56,7 @@ pub fn format(block: &Block) -> Option<Vec<Piece>> {
         let glued = t.text == "on"
             && line
                 .first()
-                .is_some_and(|f| matches!(f.text.as_str(), "join" | "left_join"));
+                .is_some_and(|f| matches!(f.text.as_str(), "join" | "left_join" | "join_some"));
         if (i == 0 || breaks[i]) && !glued {
             if !line.is_empty() {
                 out.push(Piece::Text(spaced_refs(&line)));

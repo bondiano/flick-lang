@@ -123,3 +123,26 @@ func TestSqlIntKindPreservesInt32AndRejectsFloats(t *testing.T) {
 		t.Fatalf("r1.bonus = %#v, want None", r1.Get("bonus"))
 	}
 }
+
+func TestSqlListIsOneParameterWithEscapedArrayElements(t *testing.T) {
+	users := Rec("name", "users", "columns", []Value{SqlColumn("name", "text", false, Unit)})
+	tpl := SqlTemplate(Rec(
+		"text", `SELECT 1 FROM "users" WHERE "name" = ANY($1)`,
+		"tables", []Value{users},
+		"params", []Value{Rec("name", "xs", "nullable", false, "table", int32(0), "column", "name", "list", true)},
+		"columns", []Value{},
+	))
+	for _, tc := range []struct {
+		values []Value
+		want   string
+	}{
+		{[]Value{}, "{}"},
+		{[]Value{`x"',--;\`, "NULL", "", "{x,y}"}, `{"x\"',--;\\","NULL","","{x,y}"}`},
+	} {
+		query := SqlBind(tpl, Rec("xs", tc.values)).(*sqlQuery)
+		args := sqlArgs(nil, query)
+		if len(args) != 1 || args[0] == nil || *args[0] != tc.want {
+			t.Fatalf("want one array parameter %q, got %v", tc.want, args)
+		}
+	}
+}

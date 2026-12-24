@@ -230,7 +230,10 @@ let publishing = [
       let path = { slug = slug article }
       let comment = { comment = { body = Some "first!" } }
       let added = (send (at (Some jo) path comment) Api.Articles.endpoints.add_comment).comment
-      let listed = (send (at None path ()) Api.Articles.endpoints.list_comments).comments
+      ignore (send
+        (at (Some ian) { username = username jo.username } ())
+        Api.Users.endpoints.follow)
+      let listed = (send (at (Some ian) path ()) Api.Articles.endpoints.list_comments).comments
       let one = {
         slug = slug article
         comment_id = from_result (Route.CommentId.parse (show added.id))
@@ -247,6 +250,7 @@ let publishing = [
         (Test.all [
           Test.equal ["first!"] (List.map .body listed),
           Test.equal "jo-commenter" added.author.username,
+          Test.equal [true] (List.map .author.following listed),
           Test.equal "forbidden" forbidden,
           Test.equal 0 (List.length left),
         ])
@@ -256,7 +260,11 @@ let publishing = [
     (task {
       let kim = sign_up "kim-reader"
       let lee = sign_up "lee-writer"
-      ignore (publish lee "Followed news" [])
+      let first = publish lee "Followed news" ["z-news", "a-news"]
+      let path = { slug = slug first }
+      ignore (send (at (Some kim) path ()) Api.Articles.endpoints.favorite)
+      ignore (send (at (Some lee) path ()) Api.Articles.endpoints.favorite)
+      ignore (publish lee "More news" [])
       ignore (send
         (at (Some kim) { username = username lee.username } ())
         Api.Users.endpoints.follow)
@@ -276,10 +284,23 @@ let publishing = [
         send
           { path = (); query = by; headers = as_user None; payload = () }
           Api.Articles.endpoints.list_articles
+      let filters = { ...by; tag = Some "a-news"; favorited = Some kim.username }
+      let filtered =
+        send
+          { path = (); query = filters; headers = as_user None; payload = () }
+          Api.Articles.endpoints.list_articles
       Test.check
         (Test.all [
-          Test.equal ["Followed news"] (List.map .title feed.articles),
-          Test.equal 1 listed.articlesCount,
+          Test.equal ["More news", "Followed news"] (List.map .title feed.articles),
+          Test.equal [[], ["z-news", "a-news"]] (List.map .tagList feed.articles),
+          Test.equal [0, 2] (List.map .favoritesCount feed.articles),
+          Test.equal [false, true] (List.map .favorited feed.articles),
+          Test.is_true "following the author" (List.all .author.following feed.articles),
+          Test.equal 2 listed.articlesCount,
+          Test.equal ["More news"] (List.map .title listed.articles),
+          Test.equal 1 filtered.articlesCount,
+          Test.equal ["Followed news"] (List.map .title filtered.articles),
+          Test.equal [false] (List.map .favorited filtered.articles),
         ])
     }),
 ]

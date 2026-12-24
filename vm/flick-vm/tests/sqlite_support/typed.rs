@@ -23,6 +23,11 @@ fn checked_queries_run_against_sqlite_and_decode_their_rows() {
         out,
         "added [1]\n\
          inserted 1\n\
+         list slots 5\n\
+         list [\"second\"]\n\
+         empty slots 3\n\
+         empty []\n\
+         omitted [\"second\"]\n\
          first Some 1.5 3 true\n\
          second None 9000000000 false\n\
          first Some 1.5 3 true\n\

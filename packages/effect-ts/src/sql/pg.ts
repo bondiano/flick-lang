@@ -123,7 +123,19 @@ const encode = (query: Query): Result.Result<ReadonlyArray<unknown>, EncodeError
       }
       value = value.value;
     }
-    const encoded = encodeColumn(columnOf(query.template, p), value);
+    const column = columnOf(query.template, p);
+    if (p.list === true) {
+      if (!Array.isArray(value)) return Result.fail(encodeError(p.name, "not a List"));
+      const elements: Array<unknown> = [];
+      for (const item of value) {
+        const encoded = encodeColumn(column, item);
+        if (Result.isFailure(encoded)) return Result.fail(encodeError(p.name, encoded.failure));
+        elements.push(encoded.success);
+      }
+      out.push(elements);
+      continue;
+    }
+    const encoded = encodeColumn(column, value);
     if (Result.isFailure(encoded)) return Result.fail(encodeError(p.name, encoded.failure));
     out.push(encoded.success);
   }

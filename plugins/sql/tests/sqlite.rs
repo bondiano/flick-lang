@@ -144,3 +144,20 @@ fn a_rowid_is_given_by_sqlite_and_another_key_may_be_null() {
         "{code}"
     );
 }
+
+#[test]
+fn sqlite_list_length_is_known_when_the_capture_is_evaluated() {
+    let code = last("let q ids = sql { from n in Notes; where in_list n.id $ids; select n.body }")
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert!(code.contains("Sql.Derive.member"), "{code}");
+    assert!(code.contains("List.map"), "{code}");
+    assert!(!code.contains("list = true"), "{code}");
+    assert!(!code.contains("ANY("), "{code}");
+    let query = "let q = sql p { from n in Notes; where in_list n.id p.ids; select n.body }";
+    assert_eq!(
+        last(query).expect_err(query),
+        [
+            "Q014 `p.ids`: a named `in_list` parameter (use a capture instead) is not supported for SQLite"
+        ]
+    );
+}

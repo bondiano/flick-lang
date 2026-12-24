@@ -24,6 +24,8 @@ export interface Value {
   readonly nullable: boolean;
   /** How the runtime passes a value no column decides: `kind` is a word of Flick. */
   readonly sql_kind?: string;
+  /** A PostgreSQL array, encoded one element at a time through the column. */
+  readonly list?: boolean;
   readonly table?: number;
   readonly column?: string;
   readonly value?: unknown;
