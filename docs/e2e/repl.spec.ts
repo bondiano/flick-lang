@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { scanAccessibility } from "./a11y.ts";
-import { hoverWord } from "./helpers.ts";
+import { hoverWord, saveSource } from "./helpers.ts";
 
 const submitRepl = async (page: Page, source: string): Promise<void> => {
   const content = page.locator("#fr-cm .cm-content");
@@ -220,11 +220,65 @@ test("the source pane keeps watches on the latest accepted revision through edit
   await page.waitForTimeout(1_000);
   await expect(watches.nth(0)).toContainText("= 126 : Int");
 
+  // a watch that fails at a new revision keeps its last value and that value's revision
+  await saveSource(page, "import Int\n\nprice : Int -> Int\nlet price n = Int.unsafe_div 38 (n - 2)");
+  const next = Number(shown) + 1;
+  await expect(watches.nth(0)).toHaveText(`#1 Scratch.price 21 = 2 : Int (rev ${next})`, { timeout: 20_000 });
+  await expect(watches.nth(1)).toContainText(`#2 Scratch.price 2 = 12 : Int (rev ${shown}; rev ${next} failed)`);
+
   // a watch sees only the accepted source, never a session name
   await submitRepl(page, "let local = 1");
   await expect(page.locator(".fr-cell").last()).toContainText("Added to the session", { timeout: 20_000 });
   await submitRepl(page, ":watch local + 1");
   await expect(page.locator(".fr-cell").last()).toContainText("a watch sees only project code", { timeout: 20_000 });
+});
+
+test("a watch result that arrives after a later one does not replace it", async ({ page }) => {
+  // holds back the answer to one watch calculation while `holdNext` is set
+  await page.addInitScript(() => {
+    const scope = window as unknown as { holdNext: boolean; releaseHeld?: () => void };
+    const held = new Set<unknown>();
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: unknown[]) {
+      const { action, id } = (message ?? {}) as { action?: unknown; id?: unknown };
+      if (action === "run_watches" && scope.holdNext) {
+        scope.holdNext = false;
+        held.add(id);
+      }
+      return Reflect.apply(post, this, [message, ...rest]);
+    } as typeof post;
+    const native = Object.getOwnPropertyDescriptor(Worker.prototype, "onmessage")!;
+    Object.defineProperty(Worker.prototype, "onmessage", {
+      ...native,
+      set(this: Worker, handler: (event: MessageEvent) => void) {
+        native.set!.call(this, (event: MessageEvent) => {
+          if (held.delete((event.data as { id?: unknown } | null)?.id)) scope.releaseHeld = () => handler(event);
+          else handler(event);
+        });
+      },
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+  const watch = page.locator("#fr-watch-list .fr-watch");
+  const price = (factor: number) => saveSource(page, `price : Int -> Int\nlet price n = n * ${factor}`);
+
+  await page.locator("#fr-source-toggle").click();
+  await price(2);
+  await expect(page.locator("#fr-source-revision")).toContainText("rev 1", { timeout: 20_000 });
+  await submitRepl(page, ":watch Scratch.price 21");
+  await expect(watch).toHaveText("#1 Scratch.price 21 = 42 : Int (rev 1)", { timeout: 20_000 });
+
+  await page.evaluate(() => { (window as unknown as { holdNext: boolean }).holdNext = true; });
+  await price(3);
+  await page.waitForFunction(() => "releaseHeld" in window, undefined, { timeout: 20_000 });
+  await expect(watch).toHaveText("#1 Scratch.price 21 = 42 : Int (rev 1)");
+  await price(4);
+  await expect(watch).toHaveText("#1 Scratch.price 21 = 84 : Int (rev 3)", { timeout: 20_000 });
+  await page.evaluate(() => (window as unknown as { releaseHeld: () => void }).releaseHeld());
+  await page.waitForTimeout(500);
+  await expect(watch).toHaveText("#1 Scratch.price 21 = 84 : Int (rev 3)");
 });
 
 test("a source save that breaks a phrase waits with its watches kept until Save anyway reloads the session", async ({
@@ -481,6 +535,30 @@ test("Stop interrupts an endless phrase and preserves earlier session bindings",
 
   await submitRepl(page, "survivor + 1");
   await expect(page.locator(".fr-cell").nth(2)).toContainText("42 : Int", { timeout: 20_000 });
+});
+
+test("a phrase past a sandbox limit stops by itself and leaves the session as it was", async ({ page }) => {
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+  const cell = page.locator(".fr-cell");
+
+  await submitRepl(page, "let survivor = 41");
+  await expect(cell.nth(0)).toContainText("Added to the session", { timeout: 20_000 });
+  await submitRepl(page, "let rec grow xs = if List.is_empty xs then 0 else grow (xs ++ xs)");
+  await expect(cell.nth(1)).toContainText("Added to the session", { timeout: 20_000 });
+
+  // Endless, and one that doubles a list until the heap is full: nobody presses Stop.
+  for (const [index, phrase, limit] of [
+    [2, "while true do ()", /sandbox limit: .*(fuel|wall|time)/i],
+    [3, "grow [1, 2, 3, 4]", /sandbox limit: .*heap/i],
+  ] as const) {
+    await submitRepl(page, phrase);
+    await expect(cell.nth(index)).toContainText(limit, { timeout: 30_000 });
+    await expect(page.locator("#fr-stop-btn")).toBeDisabled();
+  }
+
+  await submitRepl(page, "survivor + 1");
+  await expect(cell.nth(4)).toContainText("42 : Int", { timeout: 20_000 });
 });
 
 test(":backend js and :backend vm transfer declarations and plain-data let! bindings seamlessly", async ({

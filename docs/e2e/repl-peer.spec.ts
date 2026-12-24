@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { countWatchRuns, saveSource, watchRuns } from "./helpers.ts";
 
 async function openRepl(page: Page, locale: "en" | "ru") {
   await page.goto(locale === "en" ? "/repl/" : "/ru/repl/");
@@ -30,6 +31,18 @@ async function copyCode(from: Page, to: Page) {
   await to.locator("#fr-peer-input").fill(await outgoing.innerText());
 }
 
+/** Connects the two pages over WebRTC with codes copied by hand. */
+async function connect(host: Page, guest: Page) {
+  await Promise.all([host.locator("#fr-peer-toggle").click(), guest.locator("#fr-peer-toggle").click()]);
+  await Promise.all([host.locator("#fr-peer-direct-toggle").click(), guest.locator("#fr-peer-direct-toggle").click()]);
+  await host.locator("#fr-peer-offer").click();
+  await copyCode(host, guest);
+  await guest.locator("#fr-peer-answer").click();
+  await copyCode(guest, host);
+  await host.locator("#fr-peer-accept").click();
+  await expect(guest.locator("#fr-peer-status")).toHaveAttribute("data-role", "guest", { timeout: 30_000 });
+}
+
 test("two browsers evaluate in the host's live VM and the guest can return to its own session", async ({
   page: host, browser, baseURL,
 }) => {
@@ -48,14 +61,7 @@ test("two browsers evaluate in the host's live VM and the guest can return to it
     const privateDraft = "let unsent = 17";
     await typePhrase(guest, privateDraft);
 
-    await Promise.all([host.locator("#fr-peer-toggle").click(), guest.locator("#fr-peer-toggle").click()]);
-    await Promise.all([host.locator("#fr-peer-direct-toggle").click(), guest.locator("#fr-peer-direct-toggle").click()]);
-    await host.locator("#fr-peer-offer").click();
-    await copyCode(host, guest);
-    await guest.locator("#fr-peer-answer").click();
-    await copyCode(guest, host);
-    await host.locator("#fr-peer-accept").click();
-    await expect(guest.locator("#fr-peer-status")).toHaveAttribute("data-role", "guest", { timeout: 30_000 });
+    await connect(host, guest);
     await expect(host.locator("#fr-peer-status")).toHaveAttribute("data-peers", "1");
     await expect(cell(guest, hostDefinition)).toBeVisible();
     await expect(cell(host, guestDefinition)).toHaveCount(0);
@@ -111,6 +117,68 @@ test("two browsers evaluate in the host's live VM and the guest can return to it
     await expect(cell(guest, "double 21")).toContainText("63 : Int");
     await submit(host, "Ref.get shared + 1");
     await expect(cell(host, "Ref.get shared + 1")).toContainText("54 : Int");
+  } finally {
+    await guestContext.close();
+  }
+});
+
+test("a guest over WebRTC sees the watches the host calculates, and none of an older list sent again", async ({
+  page: host, browser, baseURL,
+}) => {
+  await host.context().grantPermissions(["microphone"]);
+  const guestContext = await browser.newContext({ baseURL });
+  try {
+    await Promise.all([countWatchRuns(host.context()), countWatchRuns(guestContext)]);
+    // keeps each watch list the host sends, so that the test can send one again
+    await host.addInitScript(() => {
+      const scope = window as unknown as { resend: Array<() => void> };
+      scope.resend = [];
+      const send = RTCDataChannel.prototype.send;
+      RTCDataChannel.prototype.send = function (this: RTCDataChannel, data: string | Uint8Array<ArrayBuffer>) {
+        if (typeof data !== "string" && new TextDecoder().decode(data).includes('"type":"watch/changed"')) {
+          const copy = data.slice();
+          scope.resend.push(() => send.call(this, copy));
+        }
+        Reflect.apply(send, this, [data]);
+      } as typeof send;
+    });
+    const guest = await guestContext.newPage();
+    await Promise.all([openRepl(host, "en"), openRepl(guest, "en")]);
+    const watches = (page: Page) => page.locator("#fr-watch-list .fr-watch");
+    const shared = async (lines: string[]) => {
+      await expect(watches(host)).toHaveText(lines, { timeout: 30_000 });
+      await expect(watches(guest)).toHaveText(lines, { timeout: 30_000 });
+    };
+    const price = (factor: number) => saveSource(host, `price : Int -> Int\nlet price n = n * ${factor}`);
+
+    await host.locator("#fr-source-toggle").click();
+    await price(2);
+    await expect(host.locator("#fr-source-revision")).toContainText("rev 1", { timeout: 30_000 });
+    await submit(host, ":watch Scratch.price 2");
+    await connect(host, guest);
+    await guest.locator("#fr-source-toggle").click();
+    await shared(["#1 Scratch.price 2 = 4 : Int (rev 1)"]);
+
+    await submit(guest, ":watch Scratch.price 5");
+    await shared(["#1 Scratch.price 2 = 4 : Int (rev 1)", "#2 Scratch.price 5 = 10 : Int (rev 1)"]);
+    await price(3);
+    await shared(["#1 Scratch.price 2 = 6 : Int (rev 2)", "#2 Scratch.price 5 = 15 : Int (rev 2)"]);
+    await submit(guest, ":unwatch 1");
+    await shared(["#2 Scratch.price 5 = 15 : Int (rev 2)"]);
+
+    // the first list again: a phrase after it shows that the guest has read it
+    await host.evaluate(() => (window as unknown as { resend: Array<() => void> }).resend[0]!());
+    await submit(host, "6 * 7");
+    await expect(cell(guest, "6 * 7")).toContainText("42 : Int");
+    await shared(["#2 Scratch.price 5 = 15 : Int (rev 2)"]);
+
+    expect(await watchRuns(guest)).toBe(0);
+    await guest.locator("#fr-peer-leave").click();
+    await expect(watches(guest)).toHaveCount(0);
+    await expect(host.locator("#fr-peer-status")).toHaveAttribute("data-peers", "0");
+    await price(4);
+    await expect(watches(host)).toHaveText(["#2 Scratch.price 5 = 20 : Int (rev 3)"], { timeout: 30_000 });
+    expect(await watchRuns(host)).toBe(4);
   } finally {
     await guestContext.close();
   }

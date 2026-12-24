@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 
 /** The compiler has loaded and checked the first example, and the editor has opened. */
 export const ready = async (page: Page): Promise<void> => {
@@ -34,4 +34,28 @@ export const wordAt = (page: Page, line: string, word: string, lines = ".cm-line
 export const hoverWord = async (page: Page, line: string, word: string, lines?: string): Promise<void> => {
   const box = await wordAt(page, line, word, lines);
   await page.mouse.move(box.x, box.y);
+};
+
+/** Counts the watch calculations each tab of `context` asks its VM worker for. */
+export const countWatchRuns = (context: BrowserContext): Promise<unknown> =>
+  context.addInitScript(() => {
+    const scope = window as unknown as { watchRuns: number };
+    scope.watchRuns = 0;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: unknown[]) {
+      if ((message as { action?: unknown } | null)?.action === "run_watches") scope.watchRuns++;
+      return Reflect.apply(post, this, [message, ...rest]);
+    } as typeof post;
+  });
+
+/** How many watch calculations `page` has asked for since it opened. */
+export const watchRuns = (page: Page): Promise<number> =>
+  page.evaluate(() => (window as unknown as { watchRuns: number }).watchRuns);
+
+/** Saves the REPL's source pane with `body` as its module `Scratch`. */
+export const saveSource = async (page: Page, body: string): Promise<void> => {
+  await page.locator("#fr-source-cm .cm-content").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(`module Scratch exposing (..)\n\n${body}\n`);
+  await page.locator("#fr-source-save-btn").click();
 };
