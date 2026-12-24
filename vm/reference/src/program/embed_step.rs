@@ -308,14 +308,18 @@ pub fn fail_embed_host_task(
     result
 }
 
-pub fn abandon_embed_call(
-    heap: &mut Heap,
+/// Ends a call the host gives up. Its finalizers run and may call `host`,
+/// which must not suspend: nothing would wake the call again.
+pub fn abandon_embed_call<'h>(
+    heap: &'h mut Heap,
     program: &Program,
     persistent: &mut SessionPersistentState,
     state: SuspendedSessionEval,
+    host: &'h mut dyn EmbedHostBridge,
 ) -> ExecutionReport {
     let (mut machine, phase, _rollback_module, prev_alloc_module) =
         Machine::from_suspended(heap, program, None, state);
+    machine.embed_host = Some(host);
     machine.debug = None;
     machine.idle_yield = None;
     machine.yield_on_idle = false;

@@ -8,6 +8,7 @@
 //! [`EmbeddedVm::step`], [`EmbeddedVm::run_until_idle`],
 //! [`EmbeddedVm::wake_host_task`], and [`EmbeddedVm::fail_host_task`].
 
+pub mod device;
 mod error;
 mod host;
 mod marshal;

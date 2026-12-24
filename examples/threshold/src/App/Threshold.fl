@@ -1,0 +1,36 @@
+/// Turns a pin on while enough readings of a block are at a limit or above it,
+/// and says so on the serial line. Names no board: a host gives the services,
+/// a test gives scripted ones.
+module App.Threshold exposing (Setup, count, watch)
+
+import Bytes exposing (Bytes)
+import Device exposing (DeviceError, Level(..))
+import Device.Pin exposing (Pins)
+import Device.Sensor exposing (Sensor)
+import Device.Serial exposing (Serial)
+import List
+
+/// The pin to drive, the bytes of a block, the limit of a reading, and how
+/// many readings at the limit or above it turn the pin on.
+type alias Setup = { pin : Int; block : Int; limit : Int; enough : Int }
+
+/// How many bytes are at the limit or above it.
+count : Int -> Bytes -> Int
+let count limit block = List.length (List.filter (>= limit) (Bytes.to_list block))
+
+/// Reads this many blocks and gives the count of each. Gives the pin back at
+/// the end.
+watch : Setup -> Int ->{Pins, Sensor, Serial, Async; DeviceError} List Int
+let watch setup blocks = scope {
+  let lamp = Device.Pin.output setup.pin Low
+  let rec go left seen =
+    if left == 0 then
+      seen
+    else
+      let found = count setup.limit (Sensor.read_block setup.block)
+      let level = if found >= setup.enough then High else Low
+      Device.Pin.set lamp level
+      Device.Serial.write_line (show found ++ " " ++ show level)
+      go (left - 1) (seen ++ [found])
+  go blocks []
+}

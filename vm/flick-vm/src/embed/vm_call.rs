@@ -71,9 +71,7 @@ impl EmbeddedVm {
             self.session.capabilities(),
         )?;
         for (from, name) in reachable_host_calls(self.session.program.program(), &entry) {
-            if !self.host_registry.is_registered(&from, &name) {
-                return Err(EmbedError::UnboundHostFunction { from, name });
-            }
+            self.host_registry.check_call(from, name)?;
         }
         let root_name = self.session.root_layer_name.clone();
         if let Some(err_outcome) = self.session.ensure_root_layer(root_name.as_ref(), None) {
@@ -124,6 +122,7 @@ impl EmbeddedVm {
             let mut dispatch = HostDispatch {
                 registry: &mut self.host_registry,
                 interfaces: &self.session.modules,
+                resumes: true,
             };
             step_embed_call(
                 &mut self.session.heap,
@@ -246,7 +245,8 @@ impl EmbeddedVm {
     }
 
     /// Abandons the currently active call, running LIFO scope finalizers and
-    /// releasing all execution roots cleanly.
+    /// releasing all execution roots cleanly. The finalizers may call host
+    /// functions, but one that suspends fails: the call does not go on.
     pub fn abandon_call(&mut self) -> Result<(), EmbedError> {
         self.host_registry.clear_pending_tasks();
         let Some(mut active) = self.active_call.take() else {
@@ -255,11 +255,17 @@ impl EmbeddedVm {
         let Some(state) = active.suspended.take() else {
             return Ok(());
         };
+        let mut dispatch = HostDispatch {
+            registry: &mut self.host_registry,
+            interfaces: &self.session.modules,
+            resumes: false,
+        };
         let report = abandon_embed_call(
             &mut self.session.heap,
             self.session.program.program(),
             &mut self.session.persistent,
             *state,
+            &mut dispatch,
         );
         self.last_stdout = report.stdout;
         self.last_stderr = report.stderr;

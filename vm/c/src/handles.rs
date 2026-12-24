@@ -213,9 +213,10 @@ pub(crate) const fn embed_error_to_status(err: &EmbedError) -> FlickStatus {
             FlickStatus::ErrMissingExport
         }
         EmbedError::SignatureMismatch { .. } => FlickStatus::ErrSignatureMismatch,
-        EmbedError::UnboundHostFunction { .. } | EmbedError::UnknownHostTask(_) => {
-            FlickStatus::ErrInvalidArg
-        }
+        EmbedError::UnboundHostFunction { .. }
+        | EmbedError::MissingService { .. }
+        | EmbedError::IncompleteService { .. }
+        | EmbedError::UnknownHostTask(_) => FlickStatus::ErrInvalidArg,
         EmbedError::ArityMismatch { .. } | EmbedError::TypeMismatch { .. } => {
             FlickStatus::ErrTypeMismatch
         }

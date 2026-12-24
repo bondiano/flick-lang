@@ -1,0 +1,65 @@
+/// Digital pins, by the numbers of the board. A scope owns each pin it takes,
+/// and gives it back when it closes, also when it fails or is cancelled.
+module Device.Pin exposing (Pins, Output, Input, output, input, set, read, changed)
+
+import Device exposing (DeviceError, Level)
+import Fiber
+import Resource
+
+/// What a board does with a pin it knows by number. Programs take pins with
+/// `output` and `input`, which give them back.
+service Pins =
+  /// Makes the pin an output that has the level from its first moment.
+  /// `Busy` when it is taken, `Unsupported` when the board has no such pin or
+  /// cannot drive it.
+  take_output : Int -> Level ->{; DeviceError} Unit
+  /// Makes the pin an input. Fails as `take_output` does.
+  take_input : Int ->{; DeviceError} Unit
+  /// Makes a taken pin an input that nobody holds. Runs once for each pin
+  /// taken, and cannot fail.
+  give_back : Int -> Unit
+  /// Drives a taken output.
+  write_level : Int -> Level ->{; DeviceError} Unit
+  /// The level of a taken input now.
+  read_level : Int ->{; DeviceError} Level
+  /// Waits until a taken input differs from the level, and gives the new one.
+  /// A pulse that ends before the wait looks may go unseen.
+  wait_change : Int -> Level ->{Async; DeviceError} Level
+
+/// A pin that region `s` drives.
+opaque type Output (s : Region) = Output Int
+
+/// A pin that region `s` reads.
+opaque type Input (s : Region) = Input Int
+
+/// Takes a pin and drives it to the level.
+output : Fiber.Provided {Pins} s => Int -> Level ->{Pins, Scope s; DeviceError} (Output s)^{s}
+let output pin level =
+  Resource.make
+    (task {
+      Pins.take_output pin level
+      Output pin
+    })
+    (fun _ _ -> Pins.give_back pin)
+
+/// Takes a pin to read it.
+input : Fiber.Provided {Pins} s => Int ->{Pins, Scope s; DeviceError} (Input s)^{s}
+let input pin =
+  Resource.make
+    (task {
+      Pins.take_input pin
+      Input pin
+    })
+    (fun _ _ -> Pins.give_back pin)
+
+/// Drives the pin to the level.
+set : (Output s)^c -> Level ->{Pins; DeviceError} Unit
+let set (Output pin) level = Pins.write_level pin level
+
+/// The level of the pin now.
+read : (Input s)^c ->{Pins; DeviceError} Level
+let read (Input pin) = Pins.read_level pin
+
+/// Waits until the pin differs from the level, and gives the new one.
+changed : (Input s)^c -> Level ->{Pins, Async; DeviceError} Level
+let changed (Input pin) level = Pins.wait_change pin level

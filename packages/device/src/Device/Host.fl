@@ -1,0 +1,96 @@
+/// The services of the board that runs this program. The host application
+/// gives each one as functions in a namespace of its own, such as
+/// `host:device/serial`, and names in its manifest those it has.
+@when "vm"
+module Device.Host exposing (serial, timer, pins, sensor, memory)
+
+import Bytes exposing (Bytes)
+import Device exposing (DeviceError, Level)
+import Device.Memory exposing (Blocks, Request)
+import Device.Pin exposing (Pins)
+import Device.Sensor exposing (Sensor)
+import Device.Serial exposing (Serial)
+import Device.Timer exposing (Timer)
+import Layer
+
+serial_write : Bytes ->{IO; DeviceError} Unit
+foreign effect serial_write from "host:device/serial" "write"
+
+serial_flush : Unit ->{IO, Async; DeviceError} Unit
+foreign effect serial_flush from "host:device/serial" "flush"
+
+serial_read : Int ->{IO, Async; DeviceError} Bytes
+foreign effect serial_read from "host:device/serial" "read"
+
+/// The serial line of the board.
+serial : Layer {IO} none {Serial}
+let serial = Layer.succeed Serial { write = serial_write; flush = serial_flush; read = serial_read }
+
+timer_now : Unit ->{IO} Int64
+foreign effect timer_now from "host:device/timer" "now"
+
+timer_wait : Int64 ->{IO, Async; DeviceError} Unit
+foreign effect timer_wait from "host:device/timer" "wait_until"
+
+/// The timer of the board.
+timer : Layer {IO} none {Timer}
+let timer = Layer.succeed Timer { now = timer_now; wait_until = timer_wait }
+
+pin_output : Int -> Level ->{IO; DeviceError} Unit
+foreign effect pin_output from "host:device/pins" "take_output"
+
+pin_input : Int ->{IO; DeviceError} Unit
+foreign effect pin_input from "host:device/pins" "take_input"
+
+pin_give_back : Int ->{IO} Unit
+foreign effect pin_give_back from "host:device/pins" "give_back"
+
+pin_write : Int -> Level ->{IO; DeviceError} Unit
+foreign effect pin_write from "host:device/pins" "write_level"
+
+pin_read : Int ->{IO; DeviceError} Level
+foreign effect pin_read from "host:device/pins" "read_level"
+
+pin_wait : Int -> Level ->{IO, Async; DeviceError} Level
+foreign effect pin_wait from "host:device/pins" "wait_change"
+
+/// The pins of the board.
+pins : Layer {IO} none {Pins}
+let pins =
+  Layer.succeed Pins {
+    take_output = pin_output
+    take_input = pin_input
+    give_back = pin_give_back
+    write_level = pin_write
+    read_level = pin_read
+    wait_change = pin_wait
+  }
+
+sensor_block : Int ->{IO, Async; DeviceError} Bytes
+foreign effect sensor_block from "host:device/sensor" "read_block"
+
+/// The sensor of the board.
+sensor : Layer {IO} none {Sensor}
+let sensor = Layer.succeed Sensor { read_block = sensor_block }
+
+memory_take : Request ->{IO; DeviceError} Int
+foreign effect memory_take from "host:device/memory" "take_block"
+
+memory_give_back : Int ->{IO} Unit
+foreign effect memory_give_back from "host:device/memory" "give_back_block"
+
+memory_write : Int -> Int -> Bytes ->{IO; DeviceError} Unit
+foreign effect memory_write from "host:device/memory" "write_block"
+
+memory_read : Int -> Int -> Int ->{IO; DeviceError} Bytes
+foreign effect memory_read from "host:device/memory" "read_block"
+
+/// The regions of memory the board lends from.
+memory : Layer {IO} none {Blocks}
+let memory =
+  Layer.succeed Blocks {
+    take_block = memory_take
+    give_back_block = memory_give_back
+    write_block = memory_write
+    read_block = memory_read
+  }

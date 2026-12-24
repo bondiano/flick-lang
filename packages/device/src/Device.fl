@@ -1,0 +1,57 @@
+/// What a program asks of a board: a serial line, a timer, pins and sensors.
+/// Each is a service, so the same program runs on a board, in a simulator and
+/// in a test that scripts its input.
+///
+/// An operation that did not happen fails with a `DeviceError` that says why,
+/// and changes nothing. A host that lacks a service refuses the program before
+/// it starts.
+///
+/// A fiber that is cancelled while it waits for a device gives its request up:
+/// the device is free for the next one, and an answer that comes late is lost.
+module Device exposing (Problem(..), DeviceError(..), Level(..), flip, describe)
+
+/// Why an operation of a device did not happen.
+type Problem =
+  /// The host has this service but not this operation or this pin.
+  | Unsupported String
+  /// An argument is outside what the device accepts.
+  | Invalid String
+  /// Another scope holds the device, or its queue has no room now.
+  | Busy
+  /// The device did not answer in time.
+  | Timeout
+  /// The device went away; a new scope may find it again.
+  | Disconnected
+  /// The memory asked for cannot be used by this device.
+  | Misplaced String
+  /// The address is not a multiple of the alignment the device needs.
+  | Misaligned Int
+  /// The region or queue has no room left.
+  | Exhausted String
+  deriving Eq, Show
+
+type error DeviceError = DeviceError Problem
+
+/// The state of a pin.
+type Level = Low | High
+  deriving Eq, Show
+
+/// The other level.
+flip : Level -> Level
+let flip level =
+  match level with
+  | Low -> High
+  | High -> Low
+
+/// One line for a log.
+describe : Problem -> String
+let describe problem =
+  match problem with
+  | Unsupported what -> "unsupported: " ++ what
+  | Invalid what -> "invalid: " ++ what
+  | Busy -> "busy"
+  | Timeout -> "timeout"
+  | Disconnected -> "disconnected"
+  | Misplaced region -> "not usable from " ++ region
+  | Misaligned bytes -> "not aligned to " ++ show bytes
+  | Exhausted region -> "no room in " ++ region

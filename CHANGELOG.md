@@ -21,6 +21,11 @@ break programs.
   fits `(Unit -> Int)^{}` (`FLICK-G001`), code under `^{}` is `Send` and
   `Share` when what it captures is, and code typed `^{s}` or `^c` is never
   `Send`. No function is `DeepImmutable`. Interfaces move to version 57.
+- **Devices.** The new source package `device` has services for a serial
+  line, a timer, pins, a sensor and the memory of a board. A program names no
+  board, and every operation that did not happen says why with one
+  `Problem`. A Rust host lists its services and memory regions in a
+  `Manifest`; a program that needs another service is refused before it runs.
 - **Generic values that may be cells.** Code that captures a value of
   `a^{}`, `a^{s}` or `(List a)^{}` holds storage that only its owner may use
   unless the signature asks for `Send a`: such a qualifier is on regions, and
@@ -244,6 +249,9 @@ break programs.
 - **Faster start of VM images.** `flick-vm run` starts a program on the
   interpreter while its native code compiles on another thread. Runs with
   resource limits or `--stats-json` still compile first.
+- **Embedding.** The cleanup of a call that the host gives up
+  (`EmbeddedVm::abandon_call`, `shutdown`) reaches the host functions. It
+  used to stop at the first one.
 
 ### Breaking
 
