@@ -34,6 +34,7 @@ fn minimal_valid_prepared() -> Prepared {
                 Instr::Return { value: 0 },
             ],
             spans: vec![None, None],
+            reserve: None,
             block_len: Box::from([1u16, 1]),
             debug: FunctionDebug::default(),
         }],
@@ -179,6 +180,7 @@ fn push_structural_corpus(cases: &mut Vec<(&'static str, Prepared)>) {
         slots: MAX_TAIL_ARGS + 2,
         instructions: vec![Instr::ReturnUnit],
         spans: vec![None],
+        reserve: None,
         block_len: Box::from([1u16]),
         debug: FunctionDebug::default(),
     });
@@ -375,6 +377,7 @@ fn push_duplicate_loop_arg_case(cases: &mut Vec<(&'static str, Prepared)>) {
         slots: 3,
         instructions: body_instrs,
         spans: vec![None, None, None],
+        reserve: None,
         block_len: body_blocks,
         debug: FunctionDebug::default(),
     });
@@ -463,6 +466,7 @@ fn clone_prepared(src: &Prepared) -> Prepared {
                 slots: f.slots,
                 instructions: f.instructions.clone(),
                 spans: f.spans.clone(),
+                reserve: f.reserve,
                 block_len: f.block_len.clone(),
                 debug: f.debug.clone(),
             })

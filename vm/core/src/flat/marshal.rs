@@ -385,16 +385,20 @@ pub(crate) fn export_ptr(
     ptr: u32,
     state: &mut MarshalOutState,
 ) -> Result<Value, Error> {
-    if let Some(existing) = state.seen.get(&ptr) {
-        return cold.dup(&existing.representation());
-    }
     let w0 = flat.word0(ptr);
     let w1 = flat.word1(ptr);
     let kind = word0_kind(w0);
+    // a number has no identity to remember
+    match kind {
+        OBJ_I64 => return Ok(Value::Int64(w1 as i64)),
+        OBJ_U64 => return Ok(Value::UInt64(w1)),
+        OBJ_BOXED_F64 => return Ok(Value::Float(f64::from_bits(w1))),
+        _ => {}
+    }
+    if let Some(existing) = state.seen.get(&ptr) {
+        return cold.dup(&existing.representation());
+    }
     let val = match kind {
-        OBJ_I64 => Value::Int64(w1 as i64),
-        OBJ_U64 => Value::UInt64(w1),
-        OBJ_BOXED_F64 => Value::Float(f64::from_bits(w1)),
         OBJ_TAGGED => {
             if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
                 match flat.cold_get(word1_aux_id(w1)) {

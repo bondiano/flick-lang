@@ -44,6 +44,15 @@ pub(super) struct Code {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) ownership: Vec<(usize, OwnershipEvidence)>,
     names: Vec<(NameSite, String)>,
+    pub(super) saturation: Option<Saturation>,
+}
+
+/// A call that hands a foreign function all its arguments at once.
+pub(super) enum Saturation {
+    /// The arguments, until the operation behind the function takes them.
+    Waiting(Vec<Local>),
+    /// What the operation gave.
+    Done(Local),
 }
 
 impl Code {
@@ -62,6 +71,19 @@ impl Code {
             #[cfg(not(target_arch = "wasm32"))]
             ownership: Vec::new(),
             names: Vec::new(),
+            saturation: None,
+        }
+    }
+
+    /// The waiting arguments of a foreign function, when an operation of
+    /// `arity` takes them all.
+    pub(super) fn take_waiting(&mut self, arity: usize) -> Option<Vec<Local>> {
+        match self.saturation.take() {
+            Some(Saturation::Waiting(arguments)) if arguments.len() == arity => Some(arguments),
+            other => {
+                self.saturation = other;
+                None
+            }
         }
     }
 
@@ -181,6 +203,7 @@ impl Code {
             #[cfg(not(target_arch = "wasm32"))]
             ownership: vec![],
             names: vec![],
+            saturation: None,
         }
     }
 }

@@ -31,5 +31,10 @@ square : Int -> Int
 let square x = x * x
 ```
 
+Direct WebAssembly and the Engine of the VM confirm the demand, or name the
+place and the calls that lead to an allocation. The VM keeps more values in
+objects than direct WebAssembly does, `Int64` and mutable variables among them,
+so it can refuse a function that WebAssembly confirms.
+
 `@no_alloc` says nothing about stack depth, running time or copying into memory
 that already exists.

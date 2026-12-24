@@ -540,6 +540,7 @@ pub(super) fn synthesize_dict_spec(
         instructions: new_instrs,
         spans: new_spans,
         debug: target_fn.debug,
+        reserve: None,
         block_len,
     };
     let total_needed = 1 + pending_direct_methods.len();

@@ -245,6 +245,7 @@ pub(crate) fn descriptor() -> Descriptor {
                 flick_ir::STORAGE_PUBLICATION_CAPABILITY,
                 flick_ir::STORAGE_PUBLICATION_RC_STRATEGY,
                 flick_ir::ATOMIC_PROGRESS_COOPERATIVE,
+                flick_ir::NO_ALLOC_CAPABILITY,
             ])
             .map(|name| BackendCapability {
                 name: name.into(),
@@ -472,14 +473,17 @@ pub(super) fn parse_sandbox_config(
 }
 
 #[test]
-fn the_vm_declares_only_the_storage_guarantees_checked_by_lowering() {
+fn the_vm_declares_only_the_storage_guarantees_it_checks() {
     use flick_ir::{
-        MemoryPlace, MemoryProperty, PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION,
-        VERSION,
+        MemoryPlace, MemoryProperty, NO_ALLOC_CAPABILITY, PRIVATE_STORAGE_CAPABILITIES,
+        STORAGE_CAPABILITY_VERSION, VERSION,
     };
     let d = descriptor();
     assert_eq!(d.ir.minimum, VERSION);
-    for name in PRIVATE_STORAGE_CAPABILITIES {
+    for name in PRIVATE_STORAGE_CAPABILITIES
+        .into_iter()
+        .chain([NO_ALLOC_CAPABILITY])
+    {
         assert!(
             d.capabilities
                 .iter()
@@ -489,7 +493,6 @@ fn the_vm_declares_only_the_storage_guarantees_checked_by_lowering() {
     for property in [
         MemoryProperty::Location(MemoryPlace::ExternalRam),
         MemoryProperty::Alignment(32),
-        MemoryProperty::NoAlloc,
     ] {
         let name = property
             .capability()

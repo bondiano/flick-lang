@@ -509,6 +509,7 @@ fn specialize_entry_load_pool_fn(
             instructions: spec_instrs,
             spans: spec_spans,
             debug: caller.debug.clone(),
+            reserve: None,
             block_len: spec_block_len,
         },
         caller_idx,

@@ -46,12 +46,16 @@ break programs.
 - **Functions that do not allocate.** `@no_alloc` before a top-level
   function demands that it allocates no memory from entry to return, also
   when it fails. The build for a target confirms it or stops with
-  `FLICK-T145` at the call that leads to an allocation. Direct Wasm confirms
-  it in debug and release builds; JavaScript, Go and the VM refuse.
+  `FLICK-T145` at the call that leads to an allocation. Direct Wasm and the
+  Engine of the VM confirm it in debug and release builds; JavaScript, Go and
+  the Reference tier of the VM refuse.
   `@no_alloc when wasm` limits the demand to the targets the condition holds
   for. `FLICK-S033` and `FLICK-T144` report a misplaced or repeated
   attribute. The IR moves to 0.35.0 for the demand, so backend components
   built for 0.34.0 are refused.
+- **Steady loops on the VM.** The Engine reuses its working buffers, so a
+  call, a read of a byte or a write into a buffer asks the system for no
+  memory of its own.
 - **Writes without an error value.** `Local.Array.try_set` answers whether
   the index is inside the array. `Buffer.Local.set` uses it and allocates
   nothing on direct Wasm, and `Bytes.get_proven` reads the byte alone there.

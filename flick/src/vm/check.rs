@@ -1,8 +1,6 @@
 //! Check runtime availability on the same lowered entry graph used for execution.
 #[cfg(feature = "vm")]
 use super::lower;
-#[cfg(feature = "vm")]
-use flick_core::build::unconfirmed_no_alloc;
 use flick_core::diagnostics::Diagnostic;
 #[cfg(feature = "vm")]
 use flick_core::diagnostics::{Severity, codes};
@@ -15,6 +13,8 @@ use flick_core::project::Compiled;
 use flick_core::project::{Compilation, Project};
 #[cfg(feature = "vm")]
 use flick_core::source::{FileId, Span};
+#[cfg(feature = "vm")]
+use flick_vm::engine::{self, PrepareError};
 #[cfg(feature = "vm")]
 use flick_vm::runtime::{Runtime, requirements::MissingService};
 
@@ -70,8 +70,8 @@ pub(crate) fn check_target(project: &Project, compilation: &Compilation) -> Vec<
 /// The diagnostic for a program the memory lowering refuses.
 #[cfg(feature = "vm")]
 pub(super) fn lowering_failed(err: &LowerError) -> Diagnostic {
-    if let LowerError::NoAlloc(span) = err {
-        return unconfirmed_no_alloc("flick/vm", *span);
+    if let LowerError::NoAlloc { span, .. } = err {
+        return Diagnostic::error(codes::T145, err.to_string(), *span);
     }
     Diagnostic::new(
         codes::P012,
@@ -90,7 +90,29 @@ pub(super) fn check_lowered(
     let roots: Vec<_> = entries.iter().chain(&lowered.root).cloned().collect();
     runtime
         .check(&lowered.program, Some(&roots))
-        .map_err(|err| diagnose(&err, modules))
+        .map_err(|err| diagnose(&err, modules))?;
+    if lowered.program.no_alloc.is_empty() {
+        return Ok(());
+    }
+    entries.iter().try_for_each(|entry| {
+        engine::confirm_no_alloc(&lowered.program, entry, lowered.root.as_ref())
+            .map_err(|err| preparation_failed(&err, |file| modules.iter().any(|m| m.file == file)))
+    })
+}
+
+/// The diagnostic for bytecode the Engine cannot prepare, at its span when the
+/// file it names is `known`.
+#[cfg(feature = "vm")]
+pub(super) fn preparation_failed(err: &PrepareError, known: impl Fn(FileId) -> bool) -> Diagnostic {
+    let code = match err {
+        PrepareError::NoAlloc { .. } => codes::T145,
+        _ => codes::P012,
+    };
+    let span = (err.span()).map(|at| Span::new(FileId::new(at.file), at.start, at.end));
+    match span.filter(|span| known(span.file)) {
+        Some(span) => Diagnostic::error(code, err.to_string(), span),
+        None => Diagnostic::new(code, Severity::Error, err.to_string()),
+    }
 }
 
 #[cfg(feature = "vm")]
