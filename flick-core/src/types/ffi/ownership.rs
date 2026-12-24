@@ -188,7 +188,11 @@ impl Checker<'_> {
         }
     }
 
-    fn foreign_ownership_givens(&self, scheme: &Type, binders: &[Binder]) -> Vec<(Type, Dict)> {
+    pub(in crate::types) fn foreign_ownership_givens(
+        &self,
+        scheme: &Type,
+        binders: &[Binder],
+    ) -> Vec<(Type, Dict)> {
         let mut givens: Vec<(Type, Dict)> = Vec::new();
         let var_tys: Vec<Type> = binders.iter().map(|b| Type::Var(b.name.clone())).collect();
         for c in binder_implicit_constraints(binders, &var_tys) {

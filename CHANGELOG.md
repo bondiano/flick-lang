@@ -107,6 +107,15 @@ break programs.
   effect there. Before, a child interrupted before it ran did nothing, and
   an owner moved into it was dropped without its cleanup. So a child spawned
   just before its scope ends may now do work it did not do before.
+- **Foreign calls lend linear values.** An argument that a foreign function
+  borrows by `retention call` stays the caller's. A direct call cannot use the
+  value again before it returns (`FLICK-T119`), and the caller has to consume
+  a `linear` one afterwards; before, the call counted as its consumption, so
+  the value was lost, and using it again was `FLICK-T106`. A temporary, a
+  partial application and the function as a value cannot lend a `linear`
+  argument (`FLICK-T107`), and a `@native` override cannot borrow one
+  (`FLICK-F002`). A host that consumes, keeps or returns the value takes it
+  with `owned i`. Interfaces move to version 59.
 - **Unread lengths in Go.** `let _n = List.length xs` no longer breaks the Go
   build.
 - **Evaluation order in JS and Go.** Operands run in the order they are

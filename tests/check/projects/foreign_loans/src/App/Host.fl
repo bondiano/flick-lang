@@ -1,0 +1,20 @@
+module App.Host exposing (..)
+
+linear type Ticket = Ticket Int
+
+close_ticket : Ticket -> Int
+let close_ticket (Ticket n) = n
+
+peek : Ticket ->{IO} Int
+foreign effect peek from "host-native" "peek"
+  retention call
+  reviewed "host-native@1.0.0"
+
+// callers give the ticket to the function a host replaces
+sealed : Ticket -> Int
+let sealed t = close_ticket t
+  @native "./host.mjs" "sealed" when js
+    retention call
+    reviewed "host-native@1.0.0"
+
+//~ FLICK-F002 @16:3-16:40 a native override cannot borrow the linear parameter 0 of type `Ticket` with `retention call`

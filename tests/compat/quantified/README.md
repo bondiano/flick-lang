@@ -22,22 +22,24 @@ quantified constraints held by GADT constructors.
 | Static reservations | #2039 | `56` | `0.34.0` | `[0.34.0, 0.35.0)` | IR `0.34.0` adds the arena intrinsic `StaticArea`, which makes the storage of a `Static.area`, so older readers are refused by version; `.iface` is unchanged. |
 | Owner element in capture rows | #1280 | `57` | `0.34.0` | `[0.34.0, 0.35.0)` | `.iface` v57 writes the owner element (`^owner-local`) into capture rows: every written qualifier but `^{}` admits storage only its owner may use, and a v56 reader would take `^{s}` as ruling it out. IR is unchanged. |
 | Canonical pure arrows | #2350 | `58` | `0.34.0` | `[0.34.0, 0.35.0)` | `.iface` v58 stores every solved pure arrow in one canonical form (`effects` omitted) with `"stage": "runtime"` for runtime-staged empty-row arrows (such as service operations); a v57 reader would drop `stage` and treat those operations as pure. IR is unchanged. |
+| Borrowed foreign arguments | #2580 | `59` | `0.34.0` | `[0.34.0, 0.35.0)` | `.iface` v59 lists the arguments each foreign function borrows (`lends`), so an importer keeps what `retention call` lends; a v58 reader would drop the list and take a lent linear value as consumed. IR is unchanged. |
 
 ## Fixture Matrix
 
 ### `.iface` fixtures (verified by `flick-core::iface::quantified_compat_tests`)
 
-- `iface_v51_pre1965_plain.json` — pre-#1965 v51 plain class interface; rejected by the v58 reader with `` `iface-version` 51 is not supported; this compiler reads 58 ``.
-- `iface_v51_1965_quantified.json` — #1965 v51 quantified superclass interface; rejected by the v58 reader with `` `iface-version` 51 is not supported; this compiler reads 58 ``.
-- `iface_v52_quantified.json` — v52 quantified superclass interface, written before value summaries carried inline hints; rejected by the v58 reader with `` `iface-version` 52 is not supported; this compiler reads 58 ``.
-- `iface_v53_quantified.json` — v53 quantified superclass interface, written before optional `param_name` on `fun`; rejected by the v58 reader with `` `iface-version` 53 is not supported; this compiler reads 58 ``.
-- `iface_v54_quantified.json` — v54 quantified superclass interface, written before unified effects (`#2279`); rejected by the v58 reader with `` `iface-version` 54 is not supported; this compiler reads 58 ``.
-- `iface_v55_quantified.json` — v55 quantified superclass interface, written before storage capability contracts (`#1280`); rejected by the v58 reader with `` `iface-version` 55 is not supported; this compiler reads 58 ``.
-- `iface_v56_quantified.json` — v56 quantified superclass interface, written before the owner element in capture rows (`#1280`); rejected by the v58 reader with `` `iface-version` 56 is not supported; this compiler reads 58 ``.
-- `iface_v57_quantified.json` — v57 quantified superclass interface, written before canonical pure arrows with `stage` (`#2350`); rejected by the v58 reader with `` `iface-version` 57 is not supported; this compiler reads 58 ``.
-- `iface_v58_quantified.json` — current v58 quantified superclass interface (`Compat.Quant`: higher-kinded `MonadTrans`, `ReaderT` instances + ABI superclass slots, `linear` `LinWrap`, capture-qualified `CapLift`, and `type module TransContract`); accepted by the v58 reader, roundtrips identically, and checks `Compat.Use` from `.iface` alone.
-- A GADT constructor holding a quantified constraint (`flick-core::iface::quantified_gadt_compat_tests`) writes and reads back the same v58 interface, and another module builds and matches the constructor from that interface alone.
-- `iface_v59_future_unknown_form.json` — future v59 interface with unknown `Form` variant; rejected by the v58 reader with `` `iface-version` 59 is not supported; this compiler reads 58 `` rather than an opaque deserialization error.
+- `iface_v51_pre1965_plain.json` — pre-#1965 v51 plain class interface; rejected by the v59 reader with `` `iface-version` 51 is not supported; this compiler reads 59 ``.
+- `iface_v51_1965_quantified.json` — #1965 v51 quantified superclass interface; rejected by the v59 reader with `` `iface-version` 51 is not supported; this compiler reads 59 ``.
+- `iface_v52_quantified.json` — v52 quantified superclass interface, written before value summaries carried inline hints; rejected by the v59 reader with `` `iface-version` 52 is not supported; this compiler reads 59 ``.
+- `iface_v53_quantified.json` — v53 quantified superclass interface, written before optional `param_name` on `fun`; rejected by the v59 reader with `` `iface-version` 53 is not supported; this compiler reads 59 ``.
+- `iface_v54_quantified.json` — v54 quantified superclass interface, written before unified effects (`#2279`); rejected by the v59 reader with `` `iface-version` 54 is not supported; this compiler reads 59 ``.
+- `iface_v55_quantified.json` — v55 quantified superclass interface, written before storage capability contracts (`#1280`); rejected by the v59 reader with `` `iface-version` 55 is not supported; this compiler reads 59 ``.
+- `iface_v56_quantified.json` — v56 quantified superclass interface, written before the owner element in capture rows (`#1280`); rejected by the v59 reader with `` `iface-version` 56 is not supported; this compiler reads 59 ``.
+- `iface_v57_quantified.json` — v57 quantified superclass interface, written before canonical pure arrows with `stage` (`#2350`); rejected by the v59 reader with `` `iface-version` 57 is not supported; this compiler reads 59 ``.
+- `iface_v58_quantified.json` — v58 quantified superclass interface, written before the borrowed arguments of foreign functions (`#2580`); rejected by the v59 reader with `` `iface-version` 58 is not supported; this compiler reads 59 ``.
+- `iface_v59_quantified.json` — current v59 quantified superclass interface (`Compat.Quant`: higher-kinded `MonadTrans`, `ReaderT` instances + ABI superclass slots, `linear` `LinWrap`, capture-qualified `CapLift`, and `type module TransContract`); accepted by the v59 reader, roundtrips identically, and checks `Compat.Use` from `.iface` alone.
+- A GADT constructor holding a quantified constraint (`flick-core::iface::quantified_gadt_compat_tests`) writes and reads back the same v59 interface, and another module builds and matches the constructor from that interface alone.
+- `iface_v60_future_unknown_form.json` — future v60 interface with unknown `Form` variant; rejected by the v59 reader with `` `iface-version` 60 is not supported; this compiler reads 59 `` rather than an opaque deserialization error.
 
 ### Portable IR fixtures (verified by `flick-ir::program::tests`)
 

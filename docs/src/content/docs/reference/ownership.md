@@ -1111,6 +1111,16 @@ type must declare explicit ownership and retention behavior:
 - Every non-duplicable parameter needs `owned <index>` (callee consumes it)
   or `retention call` (synchronous borrow only; `Async` is rejected on
   call-borrowed `Owned`) (`FLICK-F002`).
+- An argument that `retention call` borrows stays the caller's. A direct call
+  with all its arguments borrows a local by its name: the local cannot be
+  used until the call returns (`FLICK-T119`) and is live again after it, so a
+  `linear` value must still be consumed (`FLICK-T107`). A temporary has no
+  owner left to consume it, and neither has an argument of the function used
+  as a value or applied to a part of its arguments; a `linear` one is
+  `FLICK-T107` there. An argument of type `Once` is consumed all the same.
+- A host that consumes the value, keeps it or returns it takes it with
+  `owned <index>`. A `@native` override takes every `linear` parameter that
+  way: the function it replaces has consumed them (`FLICK-F002`).
 - `retention owner` on a non-duplicable parameter requires `owned <index>`
   (`FLICK-F002`).
 - Direct external non-`effect` bindings reject suspending `Async` callbacks

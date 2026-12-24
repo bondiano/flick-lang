@@ -4,6 +4,7 @@ struct ApplyState {
     parametric: bool,
     first: Option<Type>,
     borrow: Option<ActiveBorrow>,
+    lent: Option<ForeignLoan>,
     layer_run_ro: Option<Type>,
     unknown: Vec<Type>,
     params: Vec<Type>,
@@ -47,8 +48,10 @@ impl Checker<'_> {
         // written takes the type of its parameter from the argument, inferred
         // first, as `let r = user` would give it
         let first = self.apply_written_first(head, args);
+        self.note_callee(head, args);
         let ty = self.infer(head);
         let borrow = self.begin_borrow_call(head, args);
+        let lent = self.cx.ownership.lent.take().filter(|_| borrow.is_none());
         let layer_run_ro = self.layer_run_outputs(head, &ty);
         // the places a plugin watches: read before any argument, so an
         // application of a name none watches pays only the lookup
@@ -61,6 +64,7 @@ impl Checker<'_> {
                 parametric,
                 first,
                 borrow,
+                lent,
                 layer_run_ro,
                 unknown: Vec::new(),
                 params: Vec::new(),
@@ -174,6 +178,9 @@ impl Checker<'_> {
                 self.after_borrow_callback(b);
             }
         }
+        if let Some(loan) = &mut state.lent {
+            self.lend_argument(loan, i, arg, argument);
+        }
         if entered_layer_run {
             self.cx.regions.immediate_provide = None;
         }
@@ -254,6 +261,8 @@ impl Checker<'_> {
         ty: &mut Type,
         state: &mut ApplyState,
     ) {
+        // the pipe this application is a stage of gives the last argument
+        self.cx.ownership.lent = state.lent.take().filter(|loan| loan.waits(args.len()));
         // a call that gave all but its children has none
         if !self
             .typing

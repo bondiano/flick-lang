@@ -175,12 +175,14 @@ impl Checker<'_> {
         let application = unparen(rhs);
         let since = self.diagnostics.len();
         let hint = StubHint::piped(lhs, &arg, expected);
+        self.note_piped(application);
         let function = if application.kind == K::AppExpr {
             self.piped_late = Some(Vec::new());
             self.infer_with_hint(rhs, &hint)
         } else {
             self.infer(rhs)
         };
+        let lent = self.cx.ownership.lent.take();
         self.remove_pipe_echo(lhs, rhs);
         let layer_run_ro = self.layer_run_outputs(rhs, &function);
         let late = self.piped_late.take().unwrap_or_default();
@@ -203,6 +205,7 @@ impl Checker<'_> {
                     self.meeting_parameter(rhs, 0, &param, |c| c.expect(&arg, &param, c.span(lhs)));
                     self.explain_pipe(since, lhs, rhs, &param);
                 }
+                self.lend_piped(lent, lhs, &arg);
                 if let Some(e) = effects {
                     let call_span = Span::new(self.file, call.0, call.1);
                     let e = self.live_call(&function, &e);

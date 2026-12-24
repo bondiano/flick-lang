@@ -3,7 +3,7 @@
 
 use std::mem;
 
-use super::{DiscardReason, MoveErrorReason, OwnershipCheck, ResumeViolation};
+use super::{DiscardReason, Lender, MoveErrorReason, OwnershipCheck, ResumeViolation};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
 use crate::types::Checker;
@@ -80,7 +80,13 @@ impl Checker<'_> {
                                 ),
                                 None,
                             ),
-                            MoveErrorReason::Borrowed | MoveErrorReason::Leased => (
+                            MoveErrorReason::Lent(Lender::ForeignCall) => (
+                                format!(
+                                    "`{name}` is lent to a foreign call: it cannot be used, moved or lent again until the call returns"
+                                ),
+                                Some((first_move, "the loan starts here")),
+                            ),
+                            MoveErrorReason::Lent(_) => (
                                 format!(
                                     "`{name}` is lent to a callback: it cannot be used, moved or lent again until the callback returns"
                                 ),
@@ -106,8 +112,8 @@ impl Checker<'_> {
                             ),
                         };
                         let code = match reason {
-                            MoveErrorReason::Borrowed => codes::T119,
-                            MoveErrorReason::Leased => codes::T135,
+                            MoveErrorReason::Lent(Lender::Lease) => codes::T135,
+                            MoveErrorReason::Lent(_) => codes::T119,
                             _ => codes::T106,
                         };
                         let mut diag = Diagnostic::error(code, message, second_use);
@@ -169,6 +175,9 @@ impl Checker<'_> {
                             ),
                             (_, DiscardReason::LazyCapture) => format!(
                                 "`lazy` captures linear value of type `{shown}` which would be discarded if never forced{suffix}"
+                            ),
+                            (_, DiscardReason::Lent) => format!(
+                                "a foreign function with `retention call` only borrows this value of type `{shown}`: bind it to a name, lend it in a direct call, and consume it afterwards{suffix}"
                             ),
                             (None, _) => format!(
                                 "linear value of type `{shown}` cannot be implicitly discarded{suffix}"

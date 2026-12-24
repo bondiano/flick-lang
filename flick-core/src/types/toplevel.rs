@@ -9,6 +9,7 @@ use std::mem;
 use super::Checker;
 use super::bindings::{let_parts, pattern_names, signature_name};
 use super::convert::is_type;
+use super::ownership::Lends;
 use super::ty::Type;
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
@@ -33,6 +34,8 @@ pub struct TopLevel<'a> {
     /// The item being checked, whose uses of other items are recorded.
     current: Option<usize>,
     edges: Vec<(usize, usize, Span)>,
+    /// The arguments each foreign function of the module borrows.
+    pub(super) lends: Vec<Lends>,
 }
 
 struct Item<'a> {
@@ -124,7 +127,7 @@ impl<'a> Checker<'a> {
         self.declare_invariants(&decls);
         self.collect(&decls);
         self.collect_pure_impls(&decls);
-        self.foreign_row_passes();
+        self.foreign_contracts();
         if self.mode == super::BuiltinCheckMode::InterfaceOnly {
             for item in &mut self.top.items {
                 if item.scheme.is_some() {

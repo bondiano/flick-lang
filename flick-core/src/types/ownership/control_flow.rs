@@ -228,6 +228,7 @@ impl Checker<'_> {
         };
         // Check locals declared inside the closure body before truncating.
         self.ownership_leave_locals(frame.outer_mark, span);
+        self.ownership_leave_captures(&frame.captured, span);
         // Restore outer scope's ownership states.
         self.cx.ownership.states = frame.saved_outer;
         self.cx.ownership.diverged = frame.saved_diverged;

@@ -221,7 +221,7 @@ To keep nested blocks, set `provider-lists = "off"` under
 | Format | 0.4 | 0.5 | Refused with |
 | - | - | - | - |
 | Portable IR | `0.28.0` | `0.34.0` | `FLICK-P013` |
-| `.iface` schema | 53 | 58 | `FLICK-P010` |
+| `.iface` schema | 53 | 59 | `FLICK-P010` |
 | `flick:plugin` | `0.6.0` | `0.7.0` | `FLICK-P035` |
 | `flick:vm-plugin` | `0.1.0` | `0.2.0` | `FLICK-P035` |
 

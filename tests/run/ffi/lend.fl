@@ -1,0 +1,31 @@
+// A linear value lent to a host by `retention call` is the caller's again when
+// the call returns: the host reads the same handle twice before it is closed.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+linear type Handle
+
+open_handle : String ->{IO} Handle
+foreign open_handle from "./bindings.mjs" "openHandle"
+  reviewed "./bindings.mjs@1.0.0"
+
+read_handle : Handle -> Int ->{IO} String
+foreign read_handle from "./bindings.mjs" "readHandle"
+  retention call
+  reviewed "./bindings.mjs@1.0.0"
+
+close_handle : Handle ->{IO} String
+foreign close_handle from "./bindings.mjs" "closeHandle"
+  owned 0
+  reviewed "./bindings.mjs@1.0.0"
+
+main : Unit ->{IO, Host.Console} Unit
+let main () =
+  let handle = open_handle "notes"
+  let first = read_handle handle 1
+  let second = 2 |> read_handle handle
+  Platform.stdout_line first
+  Platform.stdout_line second
+  Platform.stdout_line (close_handle handle)

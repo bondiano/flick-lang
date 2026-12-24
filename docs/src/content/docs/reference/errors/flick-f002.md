@@ -7,6 +7,9 @@ capabilities (a region, or a capture qualifier `^c`) needs a `retention`
 contract: `retention call` when the JS code keeps nothing past the call, or
 `retention owner` when it keeps it until the owner of the region closes.
 Without one, the compiler cannot tell how long the JS code holds the value.
+A `@native` override cannot borrow a `linear` parameter with `retention call`:
+the caller gives the value to the function, so the host has to consume it
+(`owned i`).
 
 ```flick
 each : forall c a r. (a ->{r} Unit)^c -> (List a ->{IO | r} Unit)^c
