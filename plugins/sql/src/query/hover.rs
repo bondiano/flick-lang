@@ -9,7 +9,7 @@ use crate::shown::Shown;
 use super::parse::{self, E, Query, Tok};
 
 /// The clause words, with what each does.
-pub const CLAUSES: [(&str, &str); 19] = [
+pub const CLAUSES: [(&str, &str); 21] = [
     ("from", "Introduces a table alias: `from alias in Table`."),
     ("join", "Joins a table; followed by `on condition`."),
     (
@@ -21,6 +21,14 @@ pub const CLAUSES: [(&str, &str); 19] = [
         "The join condition, checked against the aliases introduced so far.",
     ),
     ("where", "Filters rows before grouping."),
+    (
+        "where_some",
+        "Includes the condition only for Some: `where_some $name, u.name == $name`.",
+    ),
+    (
+        "join_some",
+        "Joins only for Some: `join_some a in Accounts, $owner on a.user_id == $owner`. The alias is local to `on`.",
+    ),
     (
         "select",
         "The result row: `select { label = alias.column }`, columns, or a whole alias.",
@@ -56,7 +64,7 @@ pub const CLAUSES: [(&str, &str); 19] = [
 ];
 
 /// The functions a query may call, with what each does.
-pub const FUNCTIONS: [(&str, &str); 12] = [
+pub const FUNCTIONS: [(&str, &str); 13] = [
     ("is_null", "Tests whether a SQL value is NULL."),
     ("is_not_null", "Tests whether a SQL value is not NULL."),
     (
@@ -70,7 +78,14 @@ pub const FUNCTIONS: [(&str, &str); 12] = [
     ("avg", "The average of a group's values."),
     ("min", "The minimum of a group's values."),
     ("max", "The maximum of a group's values."),
-    ("exists", "Tests whether a subquery returns any rows."),
+    (
+        "exists",
+        "Tests whether a subquery returns any rows. An inline query may refer to enclosing aliases.",
+    ),
+    (
+        "in_list",
+        "Tests a column against a list of its values, using the column's codec.",
+    ),
     ("is_in", "Tests membership in a single-column subquery."),
 ];
 
@@ -395,7 +410,7 @@ fn written_aliases(toks: &[Tok]) -> Vec<(String, String, bool)> {
     let mut out = Vec::new();
     for (i, t) in toks.iter().enumerate() {
         match t.text.as_str() {
-            "from" | "join" | "left_join" => {
+            "from" | "join" | "left_join" | "join_some" => {
                 let alias = toks
                     .get(i + 1)
                     .filter(|a| a.kind == flick_plugin::TokenKind::Ident);

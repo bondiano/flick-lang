@@ -82,10 +82,132 @@ fn a_query_that_breaks_a_rule_of_sql_is_refused_where_it_does() {
         ),
         (
             "let q = sql { from u in Users; select { n = ifnull u.name } }",
-            "Q010 `ifnull`: `ifnull` is not a SQL function; known: is_null, is_not_null, is_not_distinct_from, coalesce, count, count_all, sum, avg, min, max, exists, is_in",
+            "Q010 `ifnull`: `ifnull` is not a SQL function; known: is_null, is_not_null, is_not_distinct_from, coalesce, count, count_all, sum, avg, min, max, exists, is_in, in_list",
         ),
     ] {
         let errors = last(query).expect_err(query);
         assert_eq!(errors, [expected], "{query}");
+    }
+}
+
+#[test]
+fn exists_resolves_columns_in_the_nearest_scope_and_checks_grouping_at_the_owner() {
+    let code = last(
+        "let q = sql {
+           from u in Users
+           where exists (sql { from a in Accounts; where a.user_id == u.id; select a.id })
+           group_by u.id
+           select { active = exists (sql {
+             from a in Accounts
+             where exists (sql { from b in Accounts; where b.id == a.id && b.user_id == u.id; select id })
+             select a.id
+           }) }
+         }",
+    )
+    .unwrap_or_else(|errors| panic!("{errors:?}"))
+    .replace("\\\"", "\"");
+    for expected in [
+        "SELECT EXISTS (SELECT \"a\".\"id\"",
+        "WHERE EXISTS (SELECT \"b\".\"id\"",
+        "(\"b\".\"id\" = \"a\".\"id\")",
+        "(\"b\".\"user_id\" = \"u\".\"id\")",
+        "WHERE EXISTS (SELECT \"a\".\"id\"",
+        "(\"a\".\"user_id\" = \"u\".\"id\")",
+    ] {
+        assert!(code.contains(expected), "missing {expected} in {code}");
+    }
+}
+
+#[test]
+fn exists_does_not_leak_aliases_or_bypass_grouping() {
+    for (query, expected) in [
+        (
+            "let q = sql { from u in Users; where exists (sql { from a in Accounts; where u.typo == a.user_id; select a.id }); select u.id }",
+            "Q001 `u.typo`: `Users` has no column `typo`",
+        ),
+        (
+            "let q = sql { from u in Users; where exists (sql { from a in Accounts; select a.id }); where exists (sql { from b in Accounts; where a.id == b.id; select b.id }); select u.id }",
+            "Q002 `a.id`: no table `a` in this query",
+        ),
+        (
+            "let q = sql { from u in Users; join v in Users on u.id == v.id; where exists (sql { from a in Accounts; where name == u.name; select a.id }); select u.id }",
+            "Q003 `name`: `name` is a column of `u` and `v`: name the alias",
+        ),
+        (
+            "let q = sql { from u in Users; where exists (sql { from u in Accounts; select u.id }); select u.id }",
+            "Q004 `u`: the alias `u` shadows a table of the enclosing query",
+        ),
+        (
+            "let q = sql { from u in Users; where exists (sql { from a in Accounts; join u in Users on a.user_id == u.id; select a.id }); select u.id }",
+            "Q004 `u`: the alias `u` shadows a table of the enclosing query",
+        ),
+        (
+            "let q = sql { from u in Users; group_by u.name; select { active = exists (sql { from a in Accounts; where a.user_id == u.id; select a.id }) } }",
+            "Q005 `active = exists (sql { from a in Accounts; where a.user_id == u.id; select a.id })`: `u.id` is neither grouped nor aggregated: add it to `group_by` or aggregate it",
+        ),
+        (
+            "let q = sql { from u in Users; group_by exists (sql { from a in Accounts; where a.user_id == u.id; select a.id }); select u.id }",
+            "Q005 `u.id`: `u.id` is neither grouped nor aggregated: add it to `group_by` or aggregate it",
+        ),
+        (
+            "let q = sql { from u in Users; where exists (sql { from a in Accounts; where is_in a.id (sql { from b in Accounts; where b.user_id == u.id; select b.id }); select a.id }); select u.id }",
+            "Q002 `u.id`: no table `u` in this query",
+        ),
+    ] {
+        assert_eq!(last(query).expect_err(query), [expected], "{query}");
+    }
+}
+
+#[test]
+fn optional_clauses_check_the_guard_and_limit_the_join_alias_to_its_condition() {
+    let code = last("let q name = sql { from u in Users; join_some a in Accounts, $name on a.user_id == u.id; where_some $name, u.name == $name; select u.id }")
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert!(code.contains("Sql.Derive.assemble"), "{code}");
+    for (query, expected) in [
+        (
+            "let q name = sql { from u in Users; join_some a in Accounts, $name on a.user_id == u.id; select a.id }",
+            "Q002 `a.id`: no table `a` in this query",
+        ),
+        (
+            "let q = sql { from u in Users; where_some u.name, is_null u.email; select u.id }",
+            "Q010 `u.name`: the guard of `where_some` must capture an Option with `$`",
+        ),
+        (
+            "let q name = sql { from u in Users; where_some $name, u.unknown == $name; select u.id }",
+            "Q001 `u.unknown`: `Users` has no column `unknown`",
+        ),
+    ] {
+        assert_eq!(last(query).expect_err(query), [expected]);
+    }
+}
+
+#[test]
+fn list_membership_binds_one_array_per_column_without_scalar_casts() {
+    let code = last("let q ids = sql p { from u in Users; where in_list u.id $ids && in_list u.name p.names; select u.id }")
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert!(code.contains(" = ANY($1)"), "{code}");
+    assert!(code.contains(" = ANY($2)"), "{code}");
+    assert_eq!(code.matches("list = true").count(), 2, "{code}");
+    assert_eq!(code.matches("Sql.Derive.member").count(), 2, "{code}");
+    assert!(!code.contains("Sql.cast_"), "{code}");
+    for (query, expected) in [
+        (
+            "let q = sql p { from u in Users; where in_list u.id p.ids && is_null p.ids; select u.id }",
+            "Q010 `p.ids`: a list parameter belongs in `in_list`",
+        ),
+        (
+            "let q = sql p { from u in Users; where in_list u.id p.ids && in_list u.name p.ids; select u.id }",
+            "Q010 `p.ids`: a list parameter belongs to one column",
+        ),
+        (
+            "let q = sql { from u in Users; where in_list u.name u.email; select u.id }",
+            "Q010 `u.email`: `in_list` expects a list capture or parameter",
+        ),
+        (
+            "let q ids = sql { from u in Users; where in_list (u.id + 1n) $ids; select u.id }",
+            "Q010 `(u.id + 1n)`: `in_list` expects a column first",
+        ),
+    ] {
+        assert_eq!(last(query).expect_err(query), [expected], "{query}");
     }
 }

@@ -17,17 +17,16 @@ type alias Row = {
   username : String
   bio : Option String
   image : Option String
-  following : BigInt
+  following : Bool
 }
 
-/// The comments `which` keeps, oldest first.
-rows : Option BigInt -> Option BigInt -> Option BigInt -> Sql.Template Pg {} Row
+/// The comments of an article, optionally restricted to one comment.
+rows : Option BigInt -> BigInt -> Option BigInt -> Sql.Template Pg {} Row
 let rows reader article id = sql {
   from c in Comments
   join u in Users on u.id == c.author_id
-  left_join fol in Follows on fol.followed_id == u.id && fol.follower_id == $reader
-  where (is_null $article || c.article_id == $article) && (is_null $id || c.id == $id)
-  group_by c.id, c.body, c.created_at, c.updated_at, c.author_id, u.username, u.bio, u.image
+  where c.article_id == $article
+  where_some $id, c.id == $id
   order_by c.created_at, c.id
   select {
     id = c.id;
@@ -38,17 +37,21 @@ let rows reader article id = sql {
     username = u.username;
     bio = u.bio;
     image = u.image;
-    following = count fol.follower_id;
+    following = exists (sql {
+      from fol in Follows
+      where fol.followed_id == c.author_id && fol.follower_id == $reader
+      select fol.follower_id
+    });
   }
 }
 
 /// The comments of an article, oldest first.
 of_article : Option BigInt -> BigInt ->{Async, Database} List Row
-let of_article reader article = Db.rows (rows reader (Some article) None)
+let of_article reader article = Db.rows (rows reader article None)
 
 /// The comment `id` of the article, as `reader` sees it.
 find : Option BigInt -> BigInt -> BigInt ->{Async, Database} Option Row
-let find reader article id = Db.first (rows reader (Some article) (Some id))
+let find reader article id = Db.first (rows reader article (Some id))
 
 /// Stores a comment: its id.
 insert : BigInt -> BigInt -> String -> String ->{Async, Database} BigInt

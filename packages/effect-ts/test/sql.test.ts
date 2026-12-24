@@ -343,3 +343,20 @@ test("int columns decode 32-bit integers and reject floating-point OIDs and over
     { _tag: errorsOf(overflowExit)[0]?._tag, _0: { column: "remaining", message: "2147483648 is not an Int" } },
   ]);
 });
+
+test("list parameters use one driver array and report bad elements before executing", async () => {
+  const { pool, calls } = fakePool(() => rows([], []));
+  const db = databaseOf(pool);
+  const template = sqlTemplate({
+    text: 'DELETE FROM "users" WHERE "id" = ANY($1)',
+    tables: [users],
+    params: [{ name: "ids", nullable: false, table: 0, column: "id", list: true }],
+    columns: [],
+  });
+  await Effect.runPromise(db.run_execute(sqlBind(template, { ids: [] })));
+  await Effect.runPromise(db.run_execute(sqlBind(template, { ids: [123456789012345678n, 2n] })));
+  assert.deepEqual(calls.map((call) => call.values), [[[]], [["123456789012345678", "2"]]]);
+  const exit = await Effect.runPromiseExit(db.run_execute(sqlBind(template, { ids: [1n, "oops"] })));
+  assert.deepEqual(errorsOf(exit)[0]?._0, { parameter: "ids", message: "not a BigInt" });
+  assert.equal(calls.length, 2);
+});

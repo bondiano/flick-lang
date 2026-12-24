@@ -54,7 +54,7 @@ fn prepared() -> (Container, String) {
 
 /// Builds `tests/postgres/<name>.fl` for `emit` and `profile` and runs it
 /// against `url`, checking its stdout against `<name>.stdout`.
-fn run_program_with_profile(name: &str, emit: &str, profile: &str, url: &str) {
+fn run_program_with_profile(name: &str, emit: &str, profile: &str, url: &str) -> String {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/postgres");
     let out =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("postgres_{name}_{emit}_{profile}"));
@@ -97,6 +97,7 @@ fn run_program_with_profile(name: &str, emit: &str, profile: &str, url: &str) {
         String::from_utf8_lossy(&run.stderr)
     );
     assert!(run.status.success(), "{run:?}");
+    stdout.into_owned()
 }
 
 /// Builds `tests/postgres/<name>.fl` for `emit` and runs it against `url`,
@@ -107,7 +108,7 @@ fn run_program(name: &str, emit: &str, url: &str) {
 
 fn queries(emit: &str) {
     let (container, url) = prepared();
-    run_program("app", emit, &url);
+    let output = run_program_with_profile("app", emit, "debug", &url);
     // the payload stayed data: the table is still there
     let count = docker(&[
         "exec",
@@ -119,6 +120,32 @@ fn queries(emit: &str) {
         "select count(*) from users",
     ]);
     assert_eq!(count, "2");
+
+    // EXPLAIN the actual one-parameter lookup with no values available
+    // to the planner. Give the table enough rows to favor an index scan.
+    let lookup = output
+        .lines()
+        .find(|line| line.starts_with("SELECT ") && line.contains(r#"WHERE ("u"."id" = $1)"#))
+        .expect("lookup SQL");
+    let plan = docker(&[
+        "exec",
+        &container.0,
+        "psql",
+        "-U",
+        "postgres",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        "insert into users(name) select i::text from generate_series(1,10000) i",
+        "-c",
+        "analyze users",
+        "-c",
+        &format!("EXPLAIN (GENERIC_PLAN) {lookup}"),
+    ]);
+    assert!(
+        plan.contains("users_pkey") && plan.contains("Index Cond:"),
+        "{plan}"
+    );
 }
 
 fn transactions_and_cancellation(emit: &str) {

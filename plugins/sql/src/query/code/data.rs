@@ -3,17 +3,16 @@
 //! be `NULL` as the classes `Sql.Param` (PostgreSQL) or `Sql.SqliteParam`
 //! (SQLite) say of its type.
 
-use flick_plugin::{Expr, Field, NodeId};
+use flick_plugin::{Expr, Field, NodeId, Pat};
 
 use super::super::text::Piece;
-use super::super::{At, Form, Out, Query};
+use super::super::{At, Form, Out, Query, Sql};
 use super::{Emit, field};
 use crate::dialect::Dialect;
 
 impl Emit<'_, '_, '_> {
     /// The text, tables, placeholders and results as the runtime reads them.
     pub(super) fn data(&mut self, query: &Query, outputs: &[Option<usize>]) -> NodeId {
-        let text = self.sql(&query.sql.0);
         let tables: Vec<NodeId> = (0..self.cx.tables.len())
             .map(|t| {
                 let table = self.table(t);
@@ -21,19 +20,110 @@ impl Emit<'_, '_, '_> {
             })
             .collect();
         let tables = self.b.expr(Expr::Items(tables));
-        let slots = self.cx.slots.clone();
-        let params: Vec<NodeId> = slots.iter().map(|at| self.slot_value(*at)).collect();
-        let params = self.b.expr(Expr::Items(params));
         let columns: Vec<NodeId> = (query.columns.iter().zip(outputs))
             .map(|(c, proxy)| self.result(c, *proxy))
             .collect();
         let columns = self.b.expr(Expr::Items(columns));
+        let dynamic = self
+            .cx
+            .captures
+            .iter()
+            .any(|c| c.guard.is_some() || (self.cx.dialect == Dialect::Sqlite && c.list));
+        if dynamic {
+            let prefix = self.text(match self.cx.dialect {
+                Dialect::Postgres => "$",
+                Dialect::Sqlite => "?",
+            });
+            let parts = self.parts(&query.sql);
+            return self.apply("Sql.Derive.assemble", vec![prefix, parts, tables, columns]);
+        }
+        let text = self.sql(&query.sql.0);
+        let slots = self.cx.slots.clone();
+        let params: Vec<NodeId> = slots.iter().map(|at| self.slot_value(*at)).collect();
+        let params = self.b.expr(Expr::Items(params));
         self.b.expr(Expr::Record(vec![
             field("text", text),
             field("tables", tables),
             field("params", params),
             field("columns", columns),
         ]))
+    }
+
+    /// Nullable PostgreSQL captures need a cast when their type is
+    /// otherwise unknown. A guarded comparison has a present value.
+    fn cast(&self, n: usize) -> Option<(usize, flick_plugin::Span)> {
+        let At::Capture(k) = self.cx.slots[n] else {
+            return None;
+        };
+        let c = &self.cx.captures[k];
+        let column_typed = c.form.as_ref().is_some_and(|f| f.via || c.guard.is_some());
+        (self.cx.dialect == Dialect::Postgres && !c.template && !c.list && !column_typed)
+            .then_some((c.proxy, c.span))
+    }
+
+    /// Keep a slot together with its values until the active clauses are
+    /// known. No SQL string is parsed or searched for placeholder markers.
+    fn parts(&mut self, sql: &Sql) -> NodeId {
+        let mut parts = Vec::new();
+        for piece in &sql.0 {
+            let part = match piece {
+                Piece::When(k, body) => {
+                    let body = self.parts(body);
+                    self.b.at(self.cx.captures[*k].span);
+                    let guard = self.name(&format!("c{k}"));
+                    let included = self.apply("Sql.Derive.optional", vec![guard, body]);
+                    self.b.at(self.cx.block.whole());
+                    included
+                }
+                Piece::Where(conditions) => {
+                    let conditions = conditions.iter().map(|c| self.parts(c)).collect();
+                    let items = self.b.expr(Expr::Items(conditions));
+                    self.apply("Sql.Derive.filters", vec![items])
+                }
+                Piece::Slot(n) => self.slot_parts(*n),
+                Piece::Text(s) => {
+                    let text = self.text(s);
+                    let words = self.apply("Sql.Derive.Words", vec![text]);
+                    self.b.expr(Expr::Items(vec![words]))
+                }
+                Piece::Cast(method, proxy) => {
+                    let cast = self.method(method, *proxy);
+                    let words = self.apply("Sql.Derive.Words", vec![cast]);
+                    self.b.expr(Expr::Items(vec![words]))
+                }
+            };
+            parts.push(part);
+        }
+        match parts[..] {
+            [] => self.b.expr(Expr::Items(vec![])),
+            [one] => one,
+            _ => self.b.expr(Expr::Concat(parts)),
+        }
+    }
+
+    fn slot_parts(&mut self, n: usize) -> NodeId {
+        let values = match self.cx.slots[n] {
+            At::Capture(k) if self.cx.captures[k].list && self.cx.dialect == Dialect::Sqlite => {
+                self.sqlite_list(k)
+            }
+            at => {
+                let value = self.slot_value(at);
+                self.b.expr(Expr::Items(vec![value]))
+            }
+        };
+        let slot = u32::try_from(n).expect("a query has fewer than 2^32 slots");
+        let index = self.b.expr(Expr::Number(f64::from(slot)));
+        let bind = self.apply("Sql.Derive.Values", vec![index, values]);
+        let Some((proxy, span)) = self.cast(n) else {
+            return self.b.expr(Expr::Items(vec![bind]));
+        };
+        self.b.at(span);
+        let open = self.method("cast_open", proxy);
+        let close = self.method("cast_close", proxy);
+        self.b.at(self.cx.block.whole());
+        let before = self.apply("Sql.Derive.Words", vec![open]);
+        let after = self.apply("Sql.Derive.Words", vec![close]);
+        self.b.expr(Expr::Items(vec![before, bind, after]))
     }
 
     /// The text of `pieces`: literals joined, and the casts of the types.
@@ -48,19 +138,11 @@ impl Emit<'_, '_, '_> {
         };
         for piece in pieces {
             match piece {
+                Piece::When(..) | Piece::Where(_) => unreachable!("a conditional query uses parts"),
                 Piece::Text(s) => text.push_str(s),
                 Piece::Slot(n) => {
                     let placeholder = self.cx.dialect.placeholder(n + 1);
-                    let cast = match self.cx.slots[*n] {
-                        // SQLite types `?1 IS NULL` without a cast
-                        _ if self.cx.dialect == Dialect::Sqlite => None,
-                        At::Capture(k) => {
-                            let c = &self.cx.captures[k];
-                            let plain = !c.template && !c.form.as_ref().is_some_and(|f| f.via);
-                            plain.then_some((c.proxy, c.span))
-                        }
-                        _ => None,
-                    };
+                    let cast = self.cast(*n);
                     match cast {
                         Some((proxy, span)) => {
                             flush(self, &mut text, &mut parts);
@@ -103,6 +185,34 @@ impl Emit<'_, '_, '_> {
         node
     }
 
+    /// SQLite expands a captured list into ordinary scalar parameters,
+    /// each passed through the column's codec by the usual binder.
+    pub(super) fn sqlite_list(&mut self, k: usize) -> NodeId {
+        let c = &self.cx.captures[k];
+        let (name, form) = (c.text.clone(), c.form.clone());
+        let mut fields = vec![
+            field("name", self.text(&name)),
+            field("nullable", self.b.expr(Expr::Boolean(false))),
+            field("value", self.name("item")),
+        ];
+        self.form(&mut fields, form.as_ref(), None, None);
+        let record = self.b.expr(Expr::Record(fields));
+        let body = self.apply("Sql.Derive.erase", vec![record]);
+        let item = self.b.pat(Pat::Var("item".into()));
+        let each = self.b.expr(Expr::Lambda {
+            params: vec![item],
+            body,
+        });
+        let capture = self.name(&self.capture_name(k));
+        let items = if self.cx.captures[k].guard.is_some() {
+            let empty = self.b.expr(Expr::Items(vec![]));
+            self.apply("Option.with_default", vec![empty, capture])
+        } else {
+            capture
+        };
+        self.apply("List.map", vec![each, items])
+    }
+
     fn slot_record(&mut self, at: At) -> NodeId {
         if let At::Capture(k) = at
             && self.cx.captures[k].template
@@ -131,13 +241,17 @@ impl Emit<'_, '_, '_> {
             }
             At::Capture(k) => {
                 let c = &self.cx.captures[k];
-                let via = c.form.as_ref().is_some_and(|f| f.via);
+                let via = c.list || c.form.as_ref().is_some_and(|f| f.via);
                 (
                     c.text.clone(),
-                    via.then_some(false),
+                    if c.guard.is_some() {
+                        Some(true)
+                    } else {
+                        via.then_some(false)
+                    },
                     c.form.clone(),
                     c.proxy,
-                    Some(format!("c{k}")),
+                    Some(self.capture_name(k)),
                 )
             }
             At::Literal(k) => {
@@ -152,6 +266,14 @@ impl Emit<'_, '_, '_> {
             }
         };
         let mut fields = vec![field("name", self.text(&name))];
+        let list = match at {
+            At::Param(i) => self.cx.params[i].list,
+            At::Capture(k) => self.cx.captures[k].list,
+            At::Literal(_) => false,
+        };
+        if list {
+            fields.push(field("list", self.b.expr(Expr::Boolean(true))));
+        }
         let nullable = match nullable {
             Some(n) => self.b.expr(Expr::Boolean(n)),
             None => self.class_method("nullable_of", proxy),

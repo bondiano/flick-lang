@@ -1,11 +1,11 @@
 //! The code of a checked query:
 //!
 //! ```text
-//! with (Sql.Proxy ()) (fun px0 -> … with <$e> (fun c0 -> … with <literal> (fun l0 ->
+//! with (Sql.Proxy (), <$e>, <literal>) (fun (px0, c0, l0) ->
 //!   Sql.Derive.query
 //!     ((fun p -> with (Sql.Derive.columns Users.table) (fun a0 -> …
 //!        Sql.Derive.checked [conditions] row)) : { x : _ } -> _)
-//!     { text = …; tables = […]; params = […]; columns = […] })))
+//!     { text = …; tables = […]; params = […]; columns = […] })
 //! ```
 //!
 //! `Sql.Derive.with x f` types `x` before `f`, so a value of the wrong type
@@ -93,29 +93,48 @@ impl Emit<'_, '_, '_> {
             let unit = self.b.expr(Expr::Unit);
             bound.push((format!("px{n}"), self.apply("Sql.Proxy", vec![unit])));
         }
-        let holes: Vec<(String, Span)> = (self.cx.captures.iter().enumerate())
-            .map(|(k, c)| (format!("c{k}"), c.inner))
-            .chain((self.cx.literals.iter().enumerate()).map(|(k, l)| (format!("l{k}"), l.at)))
-            .collect();
-        for (var, span) in holes {
-            let hole = self.hole(span);
-            bound.push((var, hole));
+        for k in 0..self.cx.captures.len() {
+            let capture = &self.cx.captures[k];
+            if capture.guard.is_none_or(|guard| guard == k) {
+                bound.push((format!("c{k}"), self.hole(capture.inner)));
+            }
+        }
+        for k in 0..self.cx.literals.len() {
+            bound.push((format!("l{k}"), self.hole(self.cx.literals[k].at)));
         }
         self.bind(bound, template)
     }
 
-    /// `with v0 (fun x0 -> with v1 (fun x1 -> … body))`.
+    /// Each use of a guard refers to the same evaluated value, even if
+    /// its column needs a different encoder.
+    fn capture_name(&self, k: usize) -> String {
+        format!("c{}", self.cx.captures[k].guard.unwrap_or(k))
+    }
+
+    /// Bind independent values together in evaluation order. Nesting a
+    /// `with` per slot makes the depth of the serialized IR grow with
+    /// the number of parameters in an otherwise flat query.
     fn bind(&mut self, bound: Vec<(String, NodeId)>, body: NodeId) -> NodeId {
-        let mut body = body;
-        for (var, value) in bound.into_iter().rev() {
-            let param = self.b.pat(Pat::Var(var));
-            let lambda = self.b.expr(Expr::Lambda {
-                params: vec![param],
-                body,
-            });
-            body = self.apply("Sql.Derive.with", vec![value, lambda]);
+        if bound.is_empty() {
+            return body;
         }
-        body
+        let (patterns, values): (Vec<_>, Vec<_>) = bound
+            .into_iter()
+            .map(|(name, value)| (self.b.pat(Pat::Var(name)), value))
+            .unzip();
+        let (param, value) = if patterns.len() == 1 {
+            (patterns[0], values[0])
+        } else {
+            (
+                self.b.pat(Pat::Tuple(patterns)),
+                self.b.expr(Expr::Tuple(values)),
+            )
+        };
+        let lambda = self.b.expr(Expr::Lambda {
+            params: vec![param],
+            body,
+        });
+        self.apply("Sql.Derive.with", vec![value, lambda])
     }
 
     /// The user's expression at `span`, as the compiler parses it.
@@ -144,10 +163,10 @@ impl Emit<'_, '_, '_> {
             }
         }
         for (k, c) in self.cx.captures.iter().enumerate() {
-            if !c.template && !c.form.as_ref().is_some_and(|f| f.via) {
+            if !c.template && !c.list && !c.form.as_ref().is_some_and(|f| f.via) {
                 checks.push(W::Call(
                     "typed_by",
-                    vec![W::Proxy(c.proxy), W::Raw(format!("c{k}"))],
+                    vec![W::Proxy(c.proxy), W::Raw(self.capture_name(k))],
                 ));
             }
         }
@@ -277,10 +296,14 @@ impl Emit<'_, '_, '_> {
             }
             W::Capture(k) => {
                 let c = &self.cx.captures[*k];
-                let (via, proxy) = (c.form.as_ref().is_some_and(|f| f.via), c.proxy);
+                let direct = c.list || c.form.as_ref().is_some_and(|f| f.via);
+                let proxy = c.proxy;
+                let guarded = c.guard.is_some() && c.form.is_some();
                 self.b.at(at);
-                let var = self.name(&format!("c{k}"));
-                if via {
+                let var = self.name(&self.capture_name(*k));
+                if guarded {
+                    self.apply("Sql.Derive.inner", vec![var])
+                } else if direct {
                     var
                 } else {
                     let px = self.name(&format!("px{proxy}"));

@@ -9,12 +9,14 @@ use flick_plugin::{Block, Diagnostic, Span, Token, TokenKind};
 use crate::table::MALFORMED;
 
 /// The words that start a clause.
-pub const CLAUSES: [&str; 19] = [
+pub const CLAUSES: [&str; 21] = [
     "from",
     "join",
+    "join_some",
     "left_join",
     "on",
     "where",
+    "where_some",
     "group_by",
     "having",
     "order_by",
@@ -304,7 +306,10 @@ impl Parser<'_> {
         let span = join(word.span, last);
         let mut at = start + 1;
         let mut alias = None;
-        if matches!(word.text.as_str(), "from" | "join" | "left_join") {
+        if matches!(
+            word.text.as_str(),
+            "from" | "join" | "left_join" | "join_some"
+        ) {
             let named = (self.toks.get(at)).filter(|t| t.kind == TokenKind::Ident && at < end);
             let Some(name) = named else {
                 return Err(wrong(
