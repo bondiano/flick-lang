@@ -241,6 +241,12 @@ test("effect-ts edits enable flick-effect-surface coverage without running all c
   assert.equal(scope.unit_crates_packages, "flick-effect-surface");
 });
 
+test("package edits test the crate that classifies their bindings", () => {
+  const scope = computeScope({ changedFiles: ["packages/device/src/Device/Host.fl"], isPr: true, graph });
+  const crates = scope.unit_crates_packages;
+  assert.ok(crates === "ALL" || crates.split(" ").includes("flick-backend-support"), crates);
+});
+
 test("unrecognized top-level paths and null file lists fail closed to Linux checks", () => {
   const unknown = computeScope({ changedFiles: ["brand-new-subsystem/foo.rs"], isPr: true, graph });
   assert.equal(unknown.lint_rust_scope, "workspace");

@@ -321,4 +321,9 @@ flickToLocaleUpperCase host
 [flick:ui/server] adapter
 [flick:ui/tracing] adapter
 [flick:Version] adapter
+[host:device/memory] host
+[host:device/pins] host
+[host:device/sensor] host
+[host:device/serial] host
+[host:device/timer] host
 [wit:flick:plugin/compiler@0.7.0] host

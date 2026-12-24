@@ -48,8 +48,8 @@ a line `export class` below it gives one export another; a kernel export
 always has a line of its own. `cargo test -p flick-backend-support kernel`
 fails on a binding the manifest does not classify and on one it names that
 the standard library no longer binds, and prints the count of each class
-(with `-- --nocapture`). With kernel `0.1.0`, 3,319 declarations refer to
-3,108 pairs. Of these pairs, 70 are `kernel`, 2,524 `flick`, 379 `host` and
+(with `-- --nocapture`). With kernel `0.1.0`, 3,475 declarations refer to
+3,227 pairs. Of these pairs, 70 are `kernel`, 2,621 `flick`, 401 `host` and
 135 `adapter`. The 13 WIT imports of `flick:plugin/compiler@0.7.0` belong to
 `host`. The compiler supplies them when it loads a plugin.
 
