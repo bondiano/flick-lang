@@ -61,7 +61,7 @@ function project(name, module, config, entry) {
   mkdirSync(join(cwd, "src"), { recursive: true });
   copyFileSync(join(import.meta.dirname, `${module}.fl`), join(cwd, `src/${module}.fl`));
   writeFileSync(join(cwd, "src/Entry.fl"), entry);
-  writeFileSync(join(cwd, "flick.toml"), `schema-version = 1\n[project]\n${config}\n[dependencies]\nstd = "0.4.0"\n`);
+  writeFileSync(join(cwd, "flick.toml"), `schema-version = 1\n[project]\n${config}\n[dependencies]\nstd = "0.5.0"\n`);
   return cwd;
 }
 
@@ -137,7 +137,7 @@ entry = "${name}"
 [tools]
 "flick/go" = ["go"]
 [dependencies]
-std = "0.4.0"
+std = "0.5.0"
 `);
   return cwd;
 }

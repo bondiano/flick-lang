@@ -15,7 +15,7 @@ export function verifyQuickbins(stage, flick, reduced, env) {
 kind = "app"
 entry = "Main"
 [dependencies]
-std = "0.4.0"
+std = "0.5.0"
 `);
   writeFileSync(join(project, "src/Main.fl"), `module Main exposing (main)
 import Host

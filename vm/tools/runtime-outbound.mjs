@@ -24,8 +24,8 @@ export async function probeOutbound(stage, flick, runtime, env) {
 kind = "app"
 entry = "Main"
 [dependencies]
-std = "0.4.0"
-http = "0.4.0"
+std = "0.5.0"
+http = "0.5.0"
 [target.vm]
 runtime = "client"
 tier = "reference"

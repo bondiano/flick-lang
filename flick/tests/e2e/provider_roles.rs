@@ -292,7 +292,7 @@ kind = \"app\"
 entry = \"App.Main\"
 
 [dependencies]
-std = \"0.4.0\"
+std = \"0.5.0\"
 stores = { git = \"https://example.com/stores\", tag = \"v1.0.0\", subdir = \"lib\" }
 ";
 

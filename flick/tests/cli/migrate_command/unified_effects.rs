@@ -13,7 +13,7 @@ kind = \"lib\"
 source-dir = \"src\"
 
 [dependencies]
-std = \"0.4.0\"
+std = \"0.5.0\"
 ";
 
 const UTIL_BEFORE: &str = "\

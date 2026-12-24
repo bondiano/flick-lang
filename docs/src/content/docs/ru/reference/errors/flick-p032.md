@@ -1,6 +1,6 @@
 ---
 title: "FLICK-P032"
-source_hash: "642aaf34346082f7"
+source_hash: "ef1c799b4faecbd2"
 ---
 
 Зависимость в `[dependencies]` не указывает ровно один источник, или
@@ -14,11 +14,11 @@ source_hash: "642aaf34346082f7"
 [package]
 name = "ids"
 version = "0.2.0"
-flick = ">=0.4, <0.5"
+flick = ">=0.5, <0.6"
 
 [dependencies]
 geo = { path = "../geo" }
-std = { version = "0.4.0", prelude = false }
-http = "0.4.0"
+std = { version = "0.5.0", prelude = false }
+http = "0.5.0"
 text = { url = "https://example.com/text-1.0.0.tgz", sha256 = "<64 hexadecimal digits>" }
 ```

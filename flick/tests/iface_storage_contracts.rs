@@ -12,7 +12,7 @@ use common::{APP, flick_in, project};
 use flick_core::iface;
 
 const LIB_MANIFEST: &str = concat!(
-    "schema-version = 1\n\n[package]\nname = \"storage-lib\"\nversion = \"0.1.0\"\nflick = \">=0.4, <0.5\"\n\n",
+    "schema-version = 1\n\n[package]\nname = \"storage-lib\"\nversion = \"0.1.0\"\nflick = \">=0.5, <0.6\"\n\n",
     official_packages!(),
     "\n[project]\nkind = \"lib\"\n"
 );

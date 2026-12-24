@@ -121,7 +121,7 @@ fn monoids_of_std_run_on_go() {
 #[test]
 fn the_release_shorthand_is_the_checkout_std_under_flick_std_path() {
     // cargo sets `FLICK_STD_PATH`, which stands for a declared `std`
-    let dir = app("std-monoids-shorthand", "std = \"0.4.0\"\n", MAIN);
+    let dir = app("std-monoids-shorthand", "std = \"0.5.0\"\n", MAIN);
     let checked = flick_in(&dir, &["check", "--offline"]);
     assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stderr));
 }
@@ -252,7 +252,7 @@ fn in_store(dir: &Path, store: &Path, args: &[&str]) -> Output {
 
 #[test]
 fn a_locked_offline_install_keeps_the_shorthand_pinned() {
-    // the official release `std = "0.4.0"` names, as a fetch left it
+    // the official release `std = "0.5.0"` names, as a fetch left it
     let manifest = fs::read_to_string(std_dir().join("flick.toml")).expect("std's manifest");
     let store = project(
         "std-shorthand-store",
@@ -264,11 +264,11 @@ fn a_locked_offline_install_keeps_the_shorthand_pinned() {
             ),
         ],
     );
-    let key = official_source("std", "0.4.0").key();
+    let key = official_source("std", "0.5.0").key();
     let lock = format!(
-        "version = 1\n\n[[package]]\nname = \"std\"\nversion = \"0.4.0\"\nsource = \"{key}#0123abcd\"\nchecksum = \"sha256:{HASH}\"\n"
+        "version = 1\n\n[[package]]\nname = \"std\"\nversion = \"0.5.0\"\nsource = \"{key}#0123abcd\"\nchecksum = \"sha256:{HASH}\"\n"
     );
-    let dir = app("std-shorthand-locked", "std = \"0.4.0\"\n", MAIN);
+    let dir = app("std-shorthand-locked", "std = \"0.5.0\"\n", MAIN);
     fs::write(dir.join("flick.lock"), &lock).expect("the lock");
     let installed = in_store(&dir, &store, &["install", "--locked", "--offline"]);
     assert!(installed.status.success(), "{}", text(&installed.stderr));
@@ -292,7 +292,7 @@ fn an_official_package_checks_as_its_own_root() {
 
 #[test]
 fn pack_of_std_checks_the_modules_it_does_not_build_in() {
-    let package = "schema-version = 1\n\n[package]\nname = \"std\"\nversion = \"0.4.0\"\n\n[project]\nkind = \"lib\"\n";
+    let package = "schema-version = 1\n\n[package]\nname = \"std\"\nversion = \"0.5.0\"\n\n[project]\nkind = \"lib\"\n";
     let good = "module Extra exposing (twice)\n\ntwice : Int -> Int\nlet twice n = n * 2\n";
     let dir = project(
         "std-pack-ordinary",
@@ -334,7 +334,7 @@ fn pack_of_std_checks_the_modules_it_does_not_build_in() {
     let packed = flick_in(&dir, &["pack", "--out-dir", &out_dir]);
     assert!(packed.status.success(), "{}", text(&packed.stderr));
     assert!(
-        text(&packed.stdout).contains("std-0.4.0"),
+        text(&packed.stdout).contains("std-0.5.0"),
         "{}",
         text(&packed.stdout)
     );

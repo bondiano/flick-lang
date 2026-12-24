@@ -6,6 +6,15 @@ break programs.
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-25
+
+To upgrade a 0.4 project, set the official packages and the runtime
+dependencies to `0.5.0`, then run `flick update`,
+`flick migrate unified-effects --write`, `flick check --fix` and `flick fmt`.
+Read the [breaking changes](#breaking) and the
+[upgrade guide](docs/src/content/docs/handbook/upgrading.md#changes-in-05)
+first.
+
 ### Language and libraries
 
 - **Checked SQL.** `where_some` and `join_some` omit inactive filters and
@@ -272,7 +281,7 @@ break programs.
   `import Ui exposing (Ui, plugin ui, plugin component)`. Its diagnostics
   are named `ui/U0…`. The
   [upgrade guide](docs/src/content/docs/handbook/upgrading.md#changes-in-05)
-  covers these and the format versions: IR 0.34.0 and `.iface` 58.
+  covers these and the format versions: IR 0.35.0 and `.iface` 59.
 - **Browser share links and autosave.** A share link and the autosaved
   session now carry the source pane's text and watches; neither has a
   version. Links made before this change no longer open, and a session

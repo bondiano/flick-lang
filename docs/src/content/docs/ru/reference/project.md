@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: "caf31ac9995de2b5"
+source_hash: "514924cd5e114da7"
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -21,7 +21,7 @@ test-dir = "test"
 entry = "App.Main"
 
 [dependencies]
-std = "0.4.0"
+std = "0.5.0"
 
 [build]
 out-dir = "dist"
@@ -303,21 +303,21 @@ grants = { fs-read = ["schema/"], net = ["localhost:3306"] }
 ```toml
 [dependencies]
 contract = { path = "../contract" }
-std = { git = "https://github.com/bondiano/flick-lang", tag = "std-v0.4.0", subdir = "packages/std" }
+std = { git = "https://github.com/bondiano/flick-lang", tag = "std-v0.5.0", subdir = "packages/std" }
 text = { url = "https://example.com/text-1.0.0.tgz", sha256 = "<64 шестнадцатеричные цифры>" }
 ```
 
 Официальный пакет (один из таблицы ниже) может назвать только свой выпуск:
-`std = "0.4.0"` или `std = { version = "0.4.0" }` — это git-источник
-официального репозитория с тегом `std-v0.4.0` и `subdir = "packages/std"`;
+`std = "0.5.0"` или `std = { version = "0.5.0" }` — это git-источник
+официального репозитория с тегом `std-v0.5.0` и `subdir = "packages/std"`;
 все официальные пакеты одного выпуска делят этот тег. Версия — три числа, и
 `version` не сочетается с другими ключами источника. Версия без источника у
 другого имени даёт `FLICK-P032`.
 
 ```toml
 [dependencies]
-std = "0.4.0"
-http = { version = "0.4.0" }
+std = "0.5.0"
+http = { version = "0.5.0" }
 ```
 
 Каждый модуль проекта, объявившего `std` из любого источника, импортирует
@@ -329,7 +329,7 @@ http = { version = "0.4.0" }
 
 ```toml
 [dependencies]
-std = { version = "0.4.0", prelude = false }
+std = { version = "0.5.0", prelude = false }
 ```
 
 Модуль `std`, которого нет в его `src/modules.txt`, например `Monoids`, —
@@ -365,8 +365,8 @@ std = { version = "0.4.0", prelude = false }
 
 ```toml
 [dependencies]
-std = "0.4.0"
-http = "0.4.0" # also brings `stream`
+std = "0.5.0"
+http = "0.5.0" # also brings `stream`
 ```
 
 `flick new` записывает в манифест `std` своего выпуска и пакеты, которые
@@ -426,7 +426,7 @@ path, git или tarball, загружается как обычный паке�
 которые его используют; его `@lang` и привязки `flick:` дают `FLICK-R016`.
 
 Каждый официальный пакет указывает в `[package]` диапазон версий компилятора
-(`flick = ">=0.4, <0.5"`) и версию ABI ролей (`roles = 1`). Компилятор
+(`flick = ">=0.5, <0.6"`) и версию ABI ролей (`roles = 1`). Компилятор
 проверяет оба поля ещё до проверки модулей: компилятор вне диапазона `flick`
 даёт `FLICK-P033`, другая версия `roles` даёт `FLICK-P068`, а неисправный набор
 ролей (например, роль, объявленная дважды или пакетом, которому она не
@@ -457,7 +457,7 @@ path, git или tarball в `[dependencies]`.
 [package]
 name = "text"
 version = "1.0.0"
-flick = ">=0.4, <0.5"
+flick = ">=0.5, <0.6"
 
 [package.abi]
 "flick.javascript-ffi" = "0.1.0"

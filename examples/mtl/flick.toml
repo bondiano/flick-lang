@@ -21,4 +21,4 @@ runtime = "effect"
 # not the release a compiler fetches
 [dependencies]
 std = { path = "../../packages/std" }
-cli = "0.4.0"
+cli = "0.5.0"

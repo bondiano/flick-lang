@@ -1161,7 +1161,7 @@ dependencies = [
 
 [[package]]
 name = "flick"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anstyle",
  "ciborium",
@@ -1228,7 +1228,7 @@ dependencies = [
 
 [[package]]
 name = "flick-backend-go"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ciborium",
  "flick-backend",
@@ -1244,7 +1244,7 @@ dependencies = [
 
 [[package]]
 name = "flick-backend-js"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ciborium",
  "flick-backend",
@@ -1272,7 +1272,7 @@ dependencies = [
 
 [[package]]
 name = "flick-backend-wasm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "flick-backend",
  "flick-backend-support",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "flick-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "ciborium",
@@ -1352,7 +1352,7 @@ dependencies = [
 
 [[package]]
 name = "flick-embedded-test"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "flick-core",
  "flick-vm",
@@ -1568,7 +1568,7 @@ dependencies = [
 
 [[package]]
 name = "flick-vm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "ciborium",
@@ -1592,7 +1592,7 @@ dependencies = [
 
 [[package]]
 name = "flick-vm-c"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "flick-core",
  "flick-vm",
@@ -1600,7 +1600,7 @@ dependencies = [
 
 [[package]]
 name = "flick-vm-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "flick-core",
  "flick-scalar",
@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "flick-vm-engine"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "flick-core",
  "flick-vm-core",
@@ -1627,7 +1627,7 @@ dependencies = [
 
 [[package]]
 name = "flick-vm-heap"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -1635,7 +1635,7 @@ dependencies = [
 
 [[package]]
 name = "flick-vm-host"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "flick-core",
  "flick-vm-core",
@@ -1655,7 +1655,7 @@ dependencies = [
 
 [[package]]
 name = "flick-vm-kernel"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "flick-core",
  "flick-vm-core",
@@ -1665,7 +1665,7 @@ dependencies = [
 
 [[package]]
 name = "flick-vm-reference"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "flick-core",
@@ -1679,7 +1679,7 @@ dependencies = [
 
 [[package]]
 name = "flick-vm-stdlib"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "flick-core",
@@ -1693,7 +1693,7 @@ dependencies = [
 
 [[package]]
 name = "flick-vm-wasm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "ciborium",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "flick-wasm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ciborium",
  "flick-backend",

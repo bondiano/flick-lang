@@ -1,9 +1,9 @@
 {
   "identity": {
     "id": "flick/js",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
-  "sha256": "aa35c4658ced40e86293225892d2f0aa3b6d801a0b5e589430ec5a43547b6adf",
+  "sha256": "048414be0e1a8cf3c13c51d24082bbfb04861787cbba544dae745df0139c1b9c",
   "backend_api": {
     "minimum": "0.1.0",
     "maximum_exclusive": "0.2.0"

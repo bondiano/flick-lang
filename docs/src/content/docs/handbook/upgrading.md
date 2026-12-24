@@ -1,22 +1,21 @@
 ---
-title: Upgrading to 0.4
+title: Upgrading to 0.5
 description: What changed since Flick 0.1.0, and how to update a project.
 ---
 
+For a 0.4 project, see [Changes in 0.5](#changes-in-05).
+
 For a 0.3 project, first update any existing official package pins in
 `flick.toml` and the Flick runtime dependencies in `package.json` to
-`0.4.0`. Run `flick migrate explicit-std` to preview the
+`0.5.0`. Run `flick migrate explicit-std` to preview the
 [missing dependencies and imports](#explicit-std-dependencies-and-imports).
 Apply the changes with `flick migrate explicit-std --write`, then run
 `flick install` and `flick check --fix`. The migration preserves existing pins.
+Continue with the changes in 0.5.
 
 This guide also covers earlier releases back to 0.1.0.
-For a 0.4 project, see [Changes in 0.5](#changes-in-05).
 
 ## Changes in 0.5
-
-Flick 0.5 is not released yet. This section describes `main`; the versions of
-packages and backends below exist once the release is published.
 
 ### Update a 0.4 project
 
@@ -220,7 +219,7 @@ To keep nested blocks, set `provider-lists = "off"` under
 
 | Format | 0.4 | 0.5 | Refused with |
 | - | - | - | - |
-| Portable IR | `0.28.0` | `0.34.0` | `FLICK-P013` |
+| Portable IR | `0.28.0` | `0.35.0` | `FLICK-P013` |
 | `.iface` schema | 53 | 59 | `FLICK-P010` |
 | `flick:plugin` | `0.6.0` | `0.7.0` | `FLICK-P035` |
 | `flick:vm-plugin` | `0.1.0` | `0.2.0` | `FLICK-P035` |
@@ -1674,7 +1673,7 @@ entry = "App.Main"
 source-dir = "src"
 
 [dependencies]
-std = "0.4.0"
+std = "0.5.0"
 
 [build]
 target = "vm"

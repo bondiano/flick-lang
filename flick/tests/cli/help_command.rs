@@ -21,7 +21,7 @@ fn help_text(args: &[&str]) -> String {
 
 #[test]
 fn version() {
-    insta::assert_snapshot!(stdout(&["--version"]), @"flick 0.4.0");
+    insta::assert_snapshot!(stdout(&["--version"]), @"flick 0.5.0");
 }
 
 #[test]

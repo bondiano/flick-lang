@@ -54,26 +54,26 @@ const makeCliArchiveWithDevRuntime = (version) => {
   return readFileSync(file);
 };
 
-const cliArchive = makeCliArchiveWithDevRuntime("0.4.0");
-const serverArchive = makeVmArchive("0.4.0", "server");
-const clientArchive = makeVmArchive("0.4.0", "client");
+const cliArchive = makeCliArchiveWithDevRuntime("0.5.0");
+const serverArchive = makeVmArchive("0.5.0", "server");
+const clientArchive = makeVmArchive("0.5.0", "client");
 const wrongDistArchive = makeVmArchive("0.4.1", "server", "dev");
 
 const routes = {
-  [`/owner/repo/releases/download/v0.4.0/flick-${TARGET}.tar.gz`]: { body: cliArchive },
-  [`/owner/repo/releases/download/v0.4.0/flick-${TARGET}.tar.gz.sha256`]: {
+  [`/owner/repo/releases/download/v0.5.0/flick-${TARGET}.tar.gz`]: { body: cliArchive },
+  [`/owner/repo/releases/download/v0.5.0/flick-${TARGET}.tar.gz.sha256`]: {
     body: Buffer.from(`${sha(cliArchive)}  flick-${TARGET}.tar.gz\n`),
   },
-  [`/owner/repo/releases/download/v0.4.0/flick-vm-server-${TARGET}.tar.gz`]: {
+  [`/owner/repo/releases/download/v0.5.0/flick-vm-server-${TARGET}.tar.gz`]: {
     body: serverArchive,
   },
-  [`/owner/repo/releases/download/v0.4.0/flick-vm-server-${TARGET}.tar.gz.sha256`]: {
+  [`/owner/repo/releases/download/v0.5.0/flick-vm-server-${TARGET}.tar.gz.sha256`]: {
     body: Buffer.from(`${sha(serverArchive)}  flick-vm-server-${TARGET}.tar.gz\n`),
   },
-  [`/owner/repo/releases/download/v0.4.0/flick-vm-client-${TARGET}.tar.gz`]: {
+  [`/owner/repo/releases/download/v0.5.0/flick-vm-client-${TARGET}.tar.gz`]: {
     body: clientArchive,
   },
-  [`/owner/repo/releases/download/v0.4.0/flick-vm-client-${TARGET}.tar.gz.sha256`]: {
+  [`/owner/repo/releases/download/v0.5.0/flick-vm-client-${TARGET}.tar.gz.sha256`]: {
     body: Buffer.from(`${sha(clientArchive)}  flick-vm-client-${TARGET}.tar.gz\n`),
   },
   [`/owner/repo/releases/download/v0.4.1/flick-${TARGET}.tar.gz`]: {
@@ -117,7 +117,7 @@ after(() => server.close());
 const envFor = (overrides = {}) => {
   const dir = mkdtempSync(path.join(tmpdir(), "flick-vm-rt-action-"));
   return {
-    INPUT_VERSION: "v0.4.0",
+    INPUT_VERSION: "v0.5.0",
     INPUT_REPOSITORY: "owner/repo",
     INPUT_INSTALL_DIR: path.join(dir, "cache"),
     INPUT_TOKEN: "",

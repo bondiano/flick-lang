@@ -9,5 +9,5 @@ entries = { server = "App.Main", close-ok = "App.CloseOk", close-error = "App.Cl
 "flick/go" = ["go"]
 
 [dependencies]
-std = "0.4.0"
-http = "0.4.0"
+std = "0.5.0"
+http = "0.5.0"
