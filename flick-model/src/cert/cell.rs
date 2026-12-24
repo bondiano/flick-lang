@@ -68,7 +68,8 @@ impl Cx<'_> {
         let proof = format!(
             "(Typ.const (c := .{name}) (ι := ⟨{}, .base .unit, {}, .cnil, .cnil⟩) (by cell_ok) (by le_live))",
             self.ty(&t)?,
-            caps(&capacity, &self.env)?
+            // the content may be, or hold, code that admits the owner element
+            caps(&capacity.union(&Caps::owner()), &self.env)?
         );
         Ok((proof, at))
     }

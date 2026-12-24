@@ -65,6 +65,22 @@ theorem Row.Sub.of_none (r : Row) : Row.Sub Row.none r := fun _ h => h.elim
 
 theorem Caps.Sub.of_empty (C : Caps) : Caps.Sub Caps.none C := fun _ h => h.elim
 
+theorem Caps.none_ne_owner : (Caps.none = fun x => x = .o) = False :=
+  eq_false fun h => (congrFun h .o).mpr rfl
+
+theorem Caps.none_apply (a : Atom) : Caps.none a = False := rfl
+
+theorem Caps.substT_none (σ : Atom → Ty) : Caps.substT σ Caps.none = Caps.none := by
+  funext a; simp [Caps.substT, Caps.none]
+
+theorem Caps.substT_atom (σ : Atom → Ty) (b : Atom) :
+    Caps.substT σ (fun x => x = b) = (b.substTy σ).reach := by
+  funext a; simp [Caps.substT]
+
+theorem Caps.substT_or (σ : Atom → Ty) (A B : Caps) :
+    Caps.substT σ (fun x => A x ∨ B x) = fun x => A.substT σ x ∨ B.substT σ x := by
+  funext a; simp [Caps.substT, or_and_right, exists_or]
+
 end Flick
 
 namespace Flick.Cert
@@ -114,11 +130,14 @@ macro "stage_le" : tactic => `(tactic| first
      | exact Stage.le_refl _
      | (refine ⟨?_, ?_⟩ <;> row_set)))
 
-/-- `σ.inst ts = T` of a concrete scheme at a concrete instance. -/
+/-- `σ.inst ts = T` of a concrete scheme at a concrete instance. An arrow of the scheme without
+captures is not one that admits the owner element, which `Caps.none_ne_owner` refutes before
+the sets of the other arrows are compared: `inst_le` goes on to compare them by `≤`. -/
 macro "inst_eq" : tactic => `(tactic| (
   simp only [Scheme.inst, Scheme.mono, Scheme.up, Scheme.substT, liftT_zero, Ty.up_def, Ty.substT,
     Ty.isStage, ite_true, Ty.spine, Lit.base]
-  try simp [instT, liftT, Ty.up, Ty.ren, Ty.substT, Ty.isStage, Ty.spine, shiftV, Lit.base]
+  try simp [instT, liftT, Ty.up, Ty.ren, Ty.substT, Ty.isStage, Ty.spine, shiftV, Lit.base,
+    Caps.none_ne_owner]
   all_goals first
     | caps_set
     | row_set
@@ -273,15 +292,16 @@ macro_rules
 theorem le_of_eq {S : Sig} {a b : Ty} (h : a = b) : LeLive S a b := h ▸ .refl
 
 /-- `LeLive S (σ.inst ts) T` of a concrete scheme at a concrete instance: the instance is `T`
-(`inst_eq`), or else it is written out and compared as `le_live` does, rows and stages by what
-they stand for. -/
+(`inst_eq`), or else it is written out, its capture sets computed (`Caps.substT_atom`), and
+compared as `le_live` does, rows and stages by what they stand for. -/
 macro "inst_le" : tactic => `(tactic| first
   | (apply Cert.le_of_eq; inst_eq)
   | (simp only [Scheme.inst, Scheme.mono, Scheme.up, Scheme.substT, liftT_zero, Ty.up_def,
       Ty.substT, Ty.isStage, ite_true, Ty.spine, Lit.base, instT, liftT, Ty.up, Ty.ren, shiftV,
       List.length_cons, List.length_nil, Nat.reduceAdd, Nat.reduceSub, Nat.reduceLT,
       Nat.lt_irrefl, dite_true, dite_false, List.getElem_cons_zero, List.getElem_cons_succ,
-      Bool.false_eq_true, ↓reduceIte, ↓reduceDIte]; le_live))
+      Bool.false_eq_true, ↓reduceIte, ↓reduceDIte, Caps.substT_none, Caps.substT_atom,
+      Caps.substT_or, Atom.substTy, Ty.reach, Caps.none_apply, or_false, false_or]; le_live))
 
 /-- The row outside a handler of `E ū` fits its body (`Row.hBody`): `E` in it only at `ū`, its
 variables without `E`. -/
