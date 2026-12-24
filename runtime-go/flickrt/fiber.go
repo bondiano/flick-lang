@@ -82,6 +82,8 @@ type fiberState struct {
 	signal      chan struct{}          // lazily allocated on first blocking wait; closed when interruption is asked for
 	cancelCtx   context.Context        // external cancellation source (e.g. HTTP request context), if any
 	cancelStop  func() bool            // stops AfterFunc on cancelCtx once armed
+	firstTurn   bool                   // it has not waited yet: an interruption is held until then (FiberSpawn); its goroutine writes it, under sigMu
+	held        bool                   // an interruption is held, under sigMu
 	mask        int                    // depth of uninterruptible regions; only the fiber's goroutine touches it
 	checks      uint32                 // checkpoints run on this fiber's goroutine
 	clock       fiberClock             // the test clock that counts the fiber as running, if any
@@ -106,14 +108,40 @@ func (s *fiberState) interrupt(by int64) {
 		return
 	}
 	s.sigMu.Lock()
-	if !s.requested.Load() {
-		s.by.Store(by)
-		s.requested.Store(true)
-		if s.signal != nil {
-			close(s.signal)
-		}
+	defer s.sigMu.Unlock()
+	if s.held {
+		return
 	}
-	s.sigMu.Unlock()
+	if s.firstTurn {
+		s.held = true
+		s.by.Store(by)
+		return
+	}
+	s.request(by)
+}
+
+// request makes the fiber see the interruption; the caller holds sigMu.
+func (s *fiberState) request(by int64) {
+	if s.requested.Load() {
+		return
+	}
+	s.by.Store(by)
+	s.requested.Store(true)
+	if s.signal != nil {
+		close(s.signal)
+	}
+}
+
+// endFirstTurn lets an interruption held until now reach the fiber, which
+// calls it on its own goroutine.
+func (s *fiberState) endFirstTurn() {
+	s.sigMu.Lock()
+	defer s.sigMu.Unlock()
+	s.firstTurn = false
+	if s.held {
+		s.held = false
+		s.request(s.by.Load())
+	}
 }
 
 // isRequested reports whether an interruption has been requested on `s`,
@@ -142,11 +170,7 @@ func (s *fiberState) signalChan() <-chan struct{} {
 	}
 	if s.cancelCtx != nil && s.cancelStop == nil {
 		if s.cancelCtx.Err() != nil {
-			s.by.Store(0)
-			s.requested.Store(true)
-			if s.signal != nil {
-				close(s.signal)
-			}
+			s.request(0)
 			s.sigMu.Unlock()
 			return closedChannel()
 		}
@@ -196,6 +220,9 @@ func Check(fb *Fiber) {
 		s.checks++
 		if s.checks == 1024 {
 			armSignals()
+			if s.firstTurn { // it runs long without a wait
+				s.endFirstTurn()
+			}
 		}
 	}
 	if s.isRequested() && s.mask == 0 {

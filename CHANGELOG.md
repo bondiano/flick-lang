@@ -96,6 +96,12 @@ break programs.
   `provide a, b { body }`, which runs the same; `flick fmt` and
   `flick check --fix` make it. Set the key to `"warn"` or `"off"` to keep
   nested blocks.
+- **A child reaches its first wait.** A child of `Fiber.spawn` or
+  `Fiber.spawn_once` runs up to its first `Async` operation even when it is
+  interrupted, or its owner closes, before that; the interruption takes
+  effect there. Before, a child interrupted before it ran did nothing, and
+  an owner moved into it was dropped without its cleanup. So a child spawned
+  just before its scope ends may now do work it did not do before.
 - **Unread lengths in Go.** `let _n = List.length xs` no longer breaks the Go
   build.
 - **Evaluation order in JS and Go.** Operands run in the order they are

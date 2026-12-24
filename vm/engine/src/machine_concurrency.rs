@@ -6,6 +6,7 @@ use flick_vm_stdlib::runtime::coop as std_coop;
 
 use flick_vm_core::flat::{FlatVal, TAG_TUPLE};
 use flick_vm_core::{Data, DefectSpec, Error};
+use flick_vm_kernel::FirstTurn;
 use flick_vm_kernel::kernel_heap::KernelHeap;
 use flick_vm_kernel::kernel_heap_rt::KernelRuntimeHeap;
 use flick_vm_stdlib::primitives;
@@ -275,6 +276,7 @@ impl Machine<'_, '_> {
         self.owners[owner].watchers += 1;
         if let Some(rec) = self.fiber_table.get_mut(&child_id) {
             rec.owner = Some(owner);
+            rec.first_turn = Some(FirstTurn::NEW);
             rec.supervisor = Some(SupervisorHook {
                 owner,
                 callback: supervisor,

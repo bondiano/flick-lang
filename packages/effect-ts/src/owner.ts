@@ -15,6 +15,7 @@ export { readOwnerEvidence, withOwnerEvidence } from "./owner_evidence.ts";
 export type { OwnerEvidence } from "./owner_evidence.ts";
 
 import { Failure, dropSignalsOnDie } from "./cause.ts";
+import { holdFirstTurn } from "./first_turn.ts";
 import { spawnedChild, traceChild, traceEvent, traceId, traceSites, tracing } from "./trace.ts";
 
 /** The owner of the innermost scope; the entry runner's root owner outside one. */
@@ -286,6 +287,7 @@ export const fiberSpawn = <A, E, R, R2>(
       return yield* Effect.die(new Error("the owner is closing: it admits no new children"));
     }
     const child = yield* Effect.forkDetach(inside(owner, withOwnerEvidence(owner, () => task)));
+    holdFirstTurn(child);
     owner.children.add(child);
     const watcher = yield* Effect.forkDetach(
       Effect.uninterruptible(

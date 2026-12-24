@@ -7,7 +7,7 @@ use std::fmt;
 use flick_vm_core::{CauseToken, DefectSpec, Error};
 
 use crate::async_types::{
-    CachedCellState, CachedEntry, FiberOutcome, FiberRecord, FiberWaitKind, FiberWaiter,
+    CachedCellState, CachedEntry, FiberOutcome, FiberRecord, FiberWaitKind, FiberWaiter, FirstTurn,
     ParkReason, PendingProvideResult, SupervisorHook, TimerAction,
 };
 use crate::evidence::OwnerEvidence;
@@ -222,6 +222,7 @@ pub fn exec_fiber_spawn<H: FiberOpsHost>(
     host.f_owners_mut()[owner].watchers += 1;
     if let Some(rec) = host.f_fiber_table_mut().get_mut(&child_id) {
         rec.owner = Some(owner);
+        rec.first_turn = Some(FirstTurn::NEW);
         rec.supervisor = Some(SupervisorHook {
             owner,
             callback: supervisor,

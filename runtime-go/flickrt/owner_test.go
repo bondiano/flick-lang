@@ -70,3 +70,39 @@ func TestAFailingListenerSupervisorIsReported(t *testing.T) {
 		t.Error("the supervisor's failure is reported")
 	}
 }
+
+// A child interrupted before it ran reaches its first wait, so the cleanup it
+// registers before that runs.
+func TestAnInterruptedChildReachesItsFirstWait(t *testing.T) {
+	for range 100 {
+		closed := 0
+		Run(rootFiber(), Eff(func(fb *Fiber) Value {
+			return Scope(fb, func(fb *Fiber, owner, _ Value) Value {
+				ignore := Fn(func(*Fiber, Value) Value { return Unit })
+				child := FiberSpawn(fb, owner, ignore, Eff(func(fb *Fiber) Value {
+					return Scope(fb, func(fb *Fiber, owner, _ Value) Value {
+						owner.(*Owner).add(fb, func(*Fiber, *Cause) Value { closed++; return Unit })
+						return EffectNever(fb)
+					})
+				}))
+				return FiberInterrupt(fb, child)
+			})
+		}))
+		if closed != 1 {
+			t.Fatalf("the child's scope closed %d times", closed)
+		}
+	}
+}
+
+func TestAChildThatNeverWaitsIsInterrupted(t *testing.T) {
+	Run(rootFiber(), Eff(func(fb *Fiber) Value {
+		return Scope(fb, func(fb *Fiber, owner, _ Value) Value {
+			ignore := Fn(func(*Fiber, Value) Value { return Unit })
+			return FiberInterrupt(fb, FiberSpawn(fb, owner, ignore, Eff(func(fb *Fiber) Value {
+				for {
+					Check(fb)
+				}
+			})))
+		})
+	}))
+}

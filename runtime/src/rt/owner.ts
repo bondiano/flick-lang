@@ -376,6 +376,8 @@ export const fiberSpawn = (owner: Owner, supervisor: (failure: Failure) => unkno
   }
   const ctx = owned(currentCtx(), owner, owner);
   const child = fork(task, ctx);
+  // it reaches its first wait whatever happens, so the cleanup of what it was given is in place by then
+  child._t = true;
   (owner._c ??= new Set()).add(child);
   const id = traced ? traceId() : 0;
   if (traced) spawned.set(child, id);

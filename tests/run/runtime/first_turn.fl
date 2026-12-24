@@ -1,0 +1,31 @@
+// A child runs up to its first wait even when it is interrupted, or its owner
+// closes, before it ran: the cleanup it registers by then runs once, and the
+// interruption takes effect at that wait.
+module App.Main exposing (main)
+
+import Effect
+import Fiber
+import Host
+
+/// Prints through the trusted host adapter, which a cleanup may use.
+say : String ->{IO} Unit
+let say = Host.raw_stdout_line
+
+worker : String ->{IO, Async} Unit
+let worker name = scope {
+  defer { say (name ++ " cleaned up") }
+  say (name ++ " starts")
+  Effect.yield_now ()
+  say (name ++ " is not reached")
+}
+
+main : Unit ->{IO, Async} Unit
+let main () =
+  scope s {
+    let child = Fiber.spawn s (fun _ -> ()) (task { worker "an interrupted child" })
+    Fiber.interrupt child
+  }
+  scope s {
+    let _ = Fiber.spawn s (fun _ -> ()) (task { worker "a child of a closing owner" })
+    ()
+  }

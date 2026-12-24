@@ -92,6 +92,7 @@ pub fn park_current<H: FiberWakeHost>(
     if let Some(rec) = host.w_fiber_table_mut().get_mut(&fid) {
         rec.parked = Some(reason);
     }
+    end_first_turn(host, fid)?;
     host.w_schedule_next(false)
 }
 
@@ -101,6 +102,7 @@ pub fn yield_current<H: FiberWakeHost>(
     front_child: Option<usize>,
 ) -> Result<(), Error> {
     let fid = host.w_active_fiber();
+    end_first_turn(host, fid)?;
     host.w_run_queue_mut().push_back(fid);
     if let Some(child) = front_child {
         host.w_run_queue_mut().retain(|&id| id != child);
@@ -129,16 +131,29 @@ pub fn interrupt_cause<H: FiberWakeHost>(host: &mut H, by: u64) -> Result<H::Cau
     heap.k_cause(&[KernelReason::Interrupt { fiber_id: fid }], fuel)
 }
 
+/// Ends the first turn of `fiber`: an interruption held until now reaches it.
+pub fn end_first_turn<H: FiberWakeHost>(host: &mut H, fiber: usize) -> Result<(), Error> {
+    let turn = (host.w_fiber_table_mut().get_mut(&fiber)).and_then(|rec| rec.first_turn.take());
+    match turn.and_then(|turn| turn.held) {
+        Some(by) => request_interrupt(host, fiber, by),
+        None => Ok(()),
+    }
+}
+
 /// Requests interruption of fiber `target` attributed to `by`.
 pub fn request_interrupt<H: FiberWakeHost>(
     host: &mut H,
     target: usize,
     by: u64,
 ) -> Result<(), Error> {
-    let Some(rec) = host.w_fiber_table().get(&target) else {
+    let Some(rec) = host.w_fiber_table_mut().get_mut(&target) else {
         return Ok(());
     };
     if !matches!(rec.outcome, FiberOutcome::Running) {
+        return Ok(());
+    }
+    if let Some(turn) = &mut rec.first_turn {
+        turn.held.get_or_insert(by);
         return Ok(());
     }
     let masked = if target == host.w_active_fiber() {

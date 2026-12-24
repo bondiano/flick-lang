@@ -292,3 +292,22 @@ let main () =
     tail_report.outcome.release(&mut heap).expect("release");
     heap.finish().expect("zero leaks on tail ResumeTwice");
 }
+
+#[test]
+fn a_child_that_never_waits_is_interrupted_after_its_first_turn() {
+    let src = "module App.Main exposing (main)
+
+import Fiber
+
+spin : Int ->{Async} Int
+let rec spin n = spin (n + 1)
+
+main : Unit ->{Async} String
+let main () = scope s {
+  let child = Fiber.spawn s (fun _ -> ()) (task { spin 0 })
+  Fiber.interrupt child
+  \"interrupted\"
+}
+";
+    assert_source_returns_string_matching_reference(src, "\"interrupted\"", 1_000_000);
+}

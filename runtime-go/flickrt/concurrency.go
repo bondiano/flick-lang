@@ -50,8 +50,13 @@ func markConcurrent() {
 }
 
 func fork(fb *Fiber, owner *Owner, task Value, ended func(*child)) *child {
+	return forkAs(newState(), fb, owner, task, ended)
+}
+
+// forkAs is `fork` of a fiber with the state given.
+func forkAs(state *fiberState, fb *Fiber, owner *Owner, task Value, ended func(*child)) *child {
 	markConcurrent()
-	c := &child{state: newState(), done: make(chan struct{})}
+	c := &child{state: state, done: make(chan struct{})}
 	forked(fb.state, c.state)
 	inner := *fb
 	inner.state, inner.owner = c.state, owner
@@ -192,7 +197,10 @@ func FiberSpawn(fb *Fiber, owner, supervisor, task Value) Value {
 	watcher.state.mask = 1
 	var c *child
 	traced := tracing && o.trace != 0
-	c = fork(WithOwnerEvidence(fb, o), o, task, func(c *child) {
+	// it reaches its first wait whatever happens, so the cleanup of what it was given is in place by then
+	state := newState()
+	state.firstTurn = true
+	c = forkAs(state, WithOwnerEvidence(fb, o), o, task, func(c *child) {
 		defer o.watchers.Done()
 		o.mu.Lock()
 		if traced {

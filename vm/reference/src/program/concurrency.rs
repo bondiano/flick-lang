@@ -228,6 +228,7 @@ impl Machine<'_, '_> {
         self.owners[owner].watchers += 1;
         if let Some(rec) = self.fiber_table.get_mut(&child_id) {
             rec.owner = Some(owner);
+            rec.first_turn = Some(FirstTurn::NEW);
             rec.supervisor = Some(SupervisorHook {
                 owner,
                 callback: supervisor,

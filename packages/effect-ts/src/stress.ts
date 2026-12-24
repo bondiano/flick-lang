@@ -5,6 +5,7 @@
 // trace of each. The same seed gives the same shuffles.
 import { Effect, type Fiber, Scheduler } from "effect";
 
+import { inFirstTurn } from "./first_turn.ts";
 import { env } from "./host.ts";
 
 /** A generator of numbers in [0, 1) from a seed (mulberry32). */
@@ -58,7 +59,7 @@ class ShufflingScheduler implements Scheduler.Scheduler {
   }
 
   shouldYield(fiber: Fiber.Fiber<unknown, unknown>): boolean {
-    return this.#base.shouldYield(fiber) || this.#random() < 0.05;
+    return this.#base.shouldYield(fiber) || (!inFirstTurn(fiber) && this.#random() < 0.05);
   }
 
   makeDispatcher(): Scheduler.SchedulerDispatcher {

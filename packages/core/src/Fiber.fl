@@ -56,6 +56,8 @@ foreign effect spawn from "flick:rt" "fiberSpawn"
 
 /// Starts a one-shot `task` (which may capture affine or linear owners) as a
 /// child of `owner`, transferring its captures atomically into the child fiber.
+/// The child runs up to its first `Async` operation even if it is interrupted
+/// earlier: register the cleanup of a moved owner before that.
 spawn_once :
   forall (s : Region) (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
   (Send c, Send a, Send e) =>
