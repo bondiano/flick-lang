@@ -367,6 +367,7 @@ function classifyNonCrateFile(file, state) {
       flags.run_vm_fast = true;
       flags.run_kernel = true;
     } else if (file.startsWith("tests/kernel/")) flags.run_kernel = true;
+    else if (file.startsWith("tests/postgres/")) flags.run_postgres = true;
     else if (file.startsWith("tests/book/")) flags.run_docs = true;
     else if (file.startsWith("tests/plugins/")) flags.run_plugins = true;
     else if (file.startsWith("tests/backends/")) flags.run_backends = true;

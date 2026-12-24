@@ -14,7 +14,7 @@ import Effect
 import Host
 import Platform
 import App
-import Ref
+import AtomicRef
 
 type UserId = UserId BigInt
   deriving Show
@@ -130,7 +130,7 @@ let gone pid =
       wait (tries - 1)
   wait 20
 
-run : Unit ->{Host.Console, Async, Database; EncodeError, DbError, DecodeError} Unit
+run : Unit ->{State, Host.Console, Async, Database; EncodeError, DbError, DecodeError} Unit
 let run () =
   let a = account "outcomes"
   Database.transaction (task { put a 1n })
@@ -154,7 +154,7 @@ let run () =
         })
     }))
   Platform.stdout_line ("died: balance " ++ balance a)
-  let pid = Ref.make 0
+  let pid = AtomicRef.make 0
   let interrupted =
     timeout_option
       200
@@ -162,7 +162,7 @@ let run () =
         Database.transaction
           (task {
             match Database.query backend with
-            | [row] -> Ref.set pid row.n
+            | [row] -> ignore (AtomicRef.store row.n pid)
             | _ -> ()
             put a 100n
             nap 10000
@@ -170,9 +170,9 @@ let run () =
       })
   Platform.stdout_line
     ("interrupted: " ++ show (Option.is_none interrupted) ++ ", balance " ++ balance a)
-  Platform.stdout_line ("its connection dropped: " ++ show (gone (Ref.get pid)))
+  Platform.stdout_line ("its connection dropped: " ++ show (gone (AtomicRef.get pid)))
 
-main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Environment, Host.Console, Async; AppError} Unit
 let main () =
   match Platform.env "DATABASE_URL" with
   | None -> App.fail "DATABASE_URL is not set"
