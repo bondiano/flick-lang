@@ -1349,6 +1349,16 @@ Close first waits for owned work and runs the registered finalizers while
 their data is live; only then may backing storage be reclaimed. Closing
 twice must not release storage twice.
 
+A successful `PoolAcquireZeroed` clears the selected slot and marks that
+lease for a second clear. Explicit release and owner close both clear its
+elements before making it available again. The mark expires on return.
+Unmarked leases retain their elements. This applies to one-slot static
+areas as well. The memory machine models numeric zero as `Val.int 0`.
+`ArenaBlock.reclaim_zeroed` proves that a marked slot held by the closing
+owner becomes free and contains only zeroes. This property concerns the
+slot's observable elements and does not cover external copies or physical
+memory after process termination.
+
 `packages/std/src/Arena.fl` exposes opaque `Arena s` and `Value s a` with
 `make : Unit ->{Scope s} Arena s`,
 `alloc : Arena s -> a^c ->{} Value s (a^c)`, and

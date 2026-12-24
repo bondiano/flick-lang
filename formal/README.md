@@ -323,6 +323,7 @@ signature and golden certificates.
   defined errors/defects/faults (`progress_validated`), exactly-once LIFO
   finalization strictly before arena retirement across all four exit paths
   (`closeOwner_c0_c6_lifo`, `finalization_lifo_exact_once_all_exits`),
+  clearing marked buffer slots on owner close (`ArenaBlock.reclaim_zeroed`),
   one-shot continuation defect/discontinuation (`control_resume_twice_defects`,
   `control_discontinue_triggers_discard`), exhaustive op/instruction rule
   coverage (`every_memOp_has_rule`, `every_instr_has_rule`, cross-checked in

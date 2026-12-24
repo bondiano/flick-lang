@@ -23,6 +23,8 @@ pub struct BufferDesc {
     role: Role,
     /// The holder of a pool slot plus one, or 0 while it is free.
     holder: u32,
+    /// Only the current lease can ask for clearing on return.
+    zero_on_return: bool,
 }
 
 /// A buffer's place in a pool: a pool's slots are consecutive buffers, the
@@ -137,6 +139,7 @@ impl ArenaBlock {
             code,
             role: Role::Plain,
             holder: 0,
+            zero_on_return: false,
         });
         Some(self.buffers.len() - 1)
     }

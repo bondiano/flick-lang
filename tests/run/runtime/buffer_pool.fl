@@ -116,6 +116,18 @@ let leases () = scope {
           say ("filled " ++ cleared)
           BufferPool.release c
         | Err BufferPool.Exhausted -> say "exhausted"
+        match BufferPool.acquire_zeroed pool with
+        | Ok c ->
+          say ("zeroed " ++ show (BufferPool.borrow c (BufferPool.copy_out _)))
+          BufferPool.borrow c (BufferPool.fill 8 _)
+          BufferPool.release c
+        | Err BufferPool.Exhausted -> say "exhausted"
+        match BufferPool.acquire pool with
+        | Ok c ->
+          say ("after release " ++ show (BufferPool.borrow c (BufferPool.copy_out _)))
+          BufferPool.release c
+        | Err BufferPool.Exhausted -> say "exhausted"
+        say ("neighbor " ++ show (BufferPool.borrow b (BufferPool.copy_out _)))
         BufferPool.release b
       | (Ok a, Err _) -> BufferPool.release a
       | (Err _, Ok b) -> BufferPool.release b
