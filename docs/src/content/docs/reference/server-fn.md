@@ -211,12 +211,13 @@ for a matching build of Flick, its packages and its JS backend. The existing
 is required.
 
 A [plugin](https://github.com/bondiano/flick-lang/blob/main/packages/void-app/src/Void/App.fl)
-is a record containing a display name list and a `Layer inputs errors outputs`.
-`Void.App.combine` merges independent providers. `Void.App.provide_to`
-feeds one plugin's services into another and retains both outputs.
-`Void.App.describe` lists the names in declaration order without acquiring
-services or reading configuration. Service rows determine dependencies.
-Names are for display only.
+is a record with a display name and a `Layer inputs errors outputs`. Use
+`Layer.merge` directly where the application knows both providers. This lets
+Flick report duplicate services (`FLICK-E004`) at the call site. A generic
+wrapper can hide the overlap. For a dependent provider, use
+`Layer.provide_merge` to supply its dependencies and keep both outputs.
+Service rows determine dependencies. Reading a plugin's name does not
+acquire its services or read configuration.
 
 [App.Main](https://github.com/bondiano/flick-lang/blob/main/examples/void/src/App/Main.fl)
 combines the Node platform with a `Greeting` layer. A verifier supplies

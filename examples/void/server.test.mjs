@@ -52,6 +52,29 @@ function prepare(root, dir, env) {
   assert.match(read(join(dir, "dist/flick-main.js")), /@flick-lang\/effect-ts/);
 }
 
+// Composition must leave service overlap visible at the application site.
+// Exercise the same package and compiler cache used by the positive build.
+function checkProviders(dir, env) {
+  const file = join(dir, "src/App/Main.fl");
+  const source = read(file);
+  const check = (changed, code) => {
+    assert.notEqual(changed, source);
+    writeFileSync(file, changed);
+    const result = spawnSync(binary, ["check", "--offline", "--diagnostics", "json"], {
+      cwd: dir, env, encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stderr);
+    const errors = result.stderr.trim().split("\n").map(line => JSON.parse(line));
+    assert.ok(errors.some(d => d.code === code && d.message.includes("Greeting")), result.stderr);
+  };
+  try {
+    check(source.replace("Node.platform.layer", "(Layer.merge Node.platform.layer greetings.layer)"), "FLICK-E004");
+    check(source.replace("greetings.layer", "Layer.empty"), "FLICK-E002");
+  } finally {
+    writeFileSync(file, source);
+  }
+}
+
 // The emitted code resolves the same npm artifacts a release would publish.
 function installRuntime(root, dir) {
   const dependencies = {};
@@ -138,6 +161,7 @@ test("external locked Void application, startup, auth isolation and shutdown", {
   for (const key of ["FLICK_STD_PATH", "NODE_PATH", "PORT", "VOID_DEMO_TOKEN"]) delete env[key];
   try {
     prepare(root, dir, env);
+    checkProviders(dir, env);
     installRuntime(root, dir);
     await exercise(dir, env);
   } finally {

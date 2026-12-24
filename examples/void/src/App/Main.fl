@@ -66,6 +66,6 @@ let start () =
 
 main : Unit ->{State, Async, Host.Console, Host.Environment; AppError} Unit
 let main () =
-  let application = Void.combine Node.platform greetings
-  Platform.stdout_line (Void.describe application)
-  provide application.layer { start () }
+  let application = Layer.merge Node.platform.layer greetings.layer
+  Platform.stdout_line (Node.platform.name ++ " + " ++ greetings.name)
+  provide application { start () }

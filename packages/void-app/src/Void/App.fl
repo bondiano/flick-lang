@@ -1,35 +1,14 @@
 /// Application composition. Metadata describes the build; the service rows
 /// of the layer remain the executable contract.
-module Void.App exposing (Plugin, plugin, combine, provide_to, describe)
-
-import Layer
+module Void.App exposing (Plugin, plugin)
 
 /// A plugin declares the services it needs, errors it can raise during
 /// acquisition, and services it makes available to its consumer.
 type alias Plugin (input : ServiceRow) (errors : ErrorRow) (output : ServiceRow) = {
-  names : List String
+  name : String
   layer : Layer input errors output
 }
 
 /// Name a service provider without building it or inspecting its secrets.
 plugin : String -> Layer i e o -> Plugin i e o
-let plugin name layer = { names = [name]; layer }
-
-/// Install independent providers. Service identity comes from the typed
-/// layer, never from the display name.
-combine : Plugin i e o -> Plugin j f p -> Plugin (i + j) (e + f) (o + p)
-let combine left right = {
-  names = List.append left.names right.names
-  layer = Layer.merge left.layer right.layer
-}
-
-/// Supply a dependent plugin, keeping the dependency's services available.
-provide_to : Plugin i e o -> Plugin (o + j) f p -> Plugin (i + j) (e + f) (p + o)
-let provide_to dependency consumer = {
-  names = List.append dependency.names consumer.names
-  layer = Layer.provide_merge dependency.layer consumer.layer
-}
-
-/// The composition in declaration order. No resources are acquired.
-describe : Plugin i e o -> String
-let describe application = String.join " + " application.names
+let plugin name layer = { name; layer }
