@@ -7,6 +7,7 @@ use flick_core::iface::Namespace;
 use flick_core::ir::memory::Name;
 use flick_core::types::{Type, show_type};
 
+use super::device::{MEMORY, Manifest};
 use super::error::{
     CallHandle, EmbedError, ExportedFunction, HostCallContext, HostCallOutcome, HostTaskId,
 };
@@ -160,6 +161,39 @@ impl EmbeddedVm {
     {
         self.host_registry
             .register(from.into(), name.into(), signature.into(), callback)
+    }
+
+    /// Calls `listener` when a program gives up waiting for a host task, before
+    /// the program goes on: a device that works for the task has to stop, as
+    /// the program may now give its memory back. An answer to that task fails
+    /// with [`EmbedError::UnknownHostTask`].
+    pub fn on_host_task_cancelled(&mut self, listener: impl FnMut(HostTaskId) + 'static) {
+        self.host_registry.on_cancel = Some(Box::new(listener));
+    }
+
+    /// Lets programs call the services of `manifest` and no others. Fails when
+    /// a function of one of them is not registered or has another type, and
+    /// then changes nothing. The VM itself answers for the memory.
+    pub fn set_manifest(&mut self, manifest: Manifest) -> Result<(), EmbedError> {
+        if self.active_call.is_some() {
+            return Err(EmbedError::HostError(
+                "cannot set a manifest while a call is in progress".to_owned(),
+            ));
+        }
+        let mut services = manifest.services;
+        services.retain(|service| *service != MEMORY);
+        self.host_registry.check_registered(&services)?;
+        if let Some(memory) = manifest.memory {
+            for &(name, signature) in MEMORY.functions {
+                let memory = memory.clone();
+                self.register_host_fn(MEMORY.namespace, name, signature, move |_, args| {
+                    memory.call(name, args).map(Into::into)
+                })?;
+            }
+            services.push(MEMORY);
+        }
+        self.host_registry.offer(&services);
+        Ok(())
     }
 
     /// Verifies, validates host-binding signatures, and links `image` into this VM.

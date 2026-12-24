@@ -1,0 +1,22 @@
+/// A sensor that gives its readings in blocks.
+module Device.Sensor exposing (Sensor, fill)
+
+import Bytes exposing (Bytes)
+import Device exposing (DeviceError)
+import Device.Memory exposing (Block)
+
+service Sensor =
+  /// Waits for the next block of exactly `n` bytes and copies it. One request
+  /// at a time: `Busy` while another one waits. `Invalid` when the sensor has
+  /// no blocks of this size.
+  read_block : Int ->{Async; DeviceError} Bytes
+  /// Waits for the next block, which the sensor writes by itself into the
+  /// block of this number. `Unsupported` when the sensor can only copy,
+  /// `Invalid` when the block was not taken for `Receive "sensor"`.
+  fill_block : Int ->{Async; DeviceError} Unit
+
+/// Waits until the sensor has filled the block, without a copy. Take the block
+/// for `Receive "sensor"`. When the wait is cancelled, the memory stays
+/// reserved until the sensor has stopped.
+fill : (Block s)^c ->{Sensor, Async; DeviceError} Unit
+let fill block = Sensor.fill_block (Device.Memory.number block)

@@ -120,7 +120,9 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
     both the CLI (`flick/src/repl/vm_*.rs`) and `flick-vm-wasm`
     (`vm/wasm/src/repl/`).
   - `src/embed/` — safe Rust embedding API (`EmbeddedVm`) and host-owned
-    non-blocking scheduler (non-`wasm32`).
+    non-blocking scheduler (non-`wasm32`). `embed/device/` lists the host
+    functions of `packages/device`: change both together
+    (`tests/embed_device.rs`).
   - `src/attach/` — opt-in authenticated REPL attach listener (`native-host`).
   - `src/session/`, `src/image/`, `src/sandbox/` — persistent `VmSession`
     hot-swap/migrations, `.fvm` image save/load/unload, and CBOR/image
@@ -134,6 +136,12 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 - `c/` (`flick-vm-c`) — thin C99 ABI wrapper (`cdylib`, `staticlib`, `rlib`)
   around `flick_vm::embed` (`include/flick_vm.h`, `src/{lib,handles,config,vm,call,values}.rs`,
   `tests/header_and_abi.rs`).
+- `embedded-test/` (`flick-embedded-test`) — a board made of software for
+  `packages/device`: programs (`programs/`), scenarios with the trace each has
+  to leave (`scenarios/*.json`) and their runner. A scenario names no part of
+  this board, so a real one can run it too. Write the expected trace by hand,
+  never from the output of a run. `FLICK_EMBEDDED_REPORT=<file>` keeps the
+  traces and the peak of each region as JSON.
 - `wasm/` (`flick-vm-wasm`) — `wasm-bindgen` wrapper around `flick-vm`
   (`default-features = false`, `features = ["record-shapes", "wasm-region-emit"]`)
   exposing single-threaded cooperative `VmSession` and `ReplVmSession`, browser
@@ -228,6 +236,7 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   `tests/plugin-fixture/plugin` (`tests/plugin-bytes/plugin`)
 - `cargo test -p flick-vm-c`, `cargo clippy -p flick-vm-c --all-targets -- -D warnings`,
   and `just vm-embed`
+- `just embedded-test` after changing `embed/device/` or `packages/device`
 - `cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown -- -D warnings`,
   `cargo test -p flick-vm-wasm`, `cargo test -p flick-vm --test wasm_deps`,
   `just vm-wasm`, and `just vm-wasm-plugins`

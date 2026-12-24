@@ -31,6 +31,13 @@ impl Heap {
                 );
                 Ok(false)
             }
+            Data::Arena {
+                contents, block, ..
+            } => {
+                *block = None;
+                detached.append(contents);
+                Ok(false)
+            }
             _ => Err(Error::ExpectedCell),
         }
     }

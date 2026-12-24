@@ -1,0 +1,19 @@
+{
+  "name": "waits end at their deadlines, and in the order they began",
+  "steps": [
+    { "start": "Cases.Devices.deadlines" },
+    { "advance": 2500 },
+    { "advance": 500 },
+    { "end": "returned 3000" }
+  ],
+  "trace": [
+    "0 timer set 3000",
+    "0 timer set 1000",
+    "0 timer set 1000",
+    "1000 timer",
+    "1000 serial takes 6: first",
+    "1000 serial takes 7: second",
+    "3000 timer",
+    "3000 serial takes 5: late"
+  ]
+}

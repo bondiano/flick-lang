@@ -22,14 +22,13 @@ pub fn make<H: ArenaBlockHeap>(heap: &mut H, execution: usize, args: &[H::Val]) 
     heap.k_construct_option(pool).map_err(Err)
 }
 
-/// The storage of a `Static.area`: a pool of one slot in a block the root
-/// owner holds until the execution ends, so every execution has its own.
-/// `args` are alignment times eight plus element code, elements, and the
-/// element.
+/// The storage of a `Static.area`: a pool of one slot in a block among the
+/// `cells`, so a session keeps it from one execution to the next. `args` are
+/// alignment times eight plus element code, elements, and the element.
 pub fn make_static<H: ArenaBlockHeap>(
     heap: &mut H,
     execution: usize,
-    owners: &mut [OwnerState<H::Val, H::Cause, H::Id>],
+    cells: &mut Vec<H::Val>,
     args: &[H::Val],
 ) -> Outcome<H::Val> {
     let spec = size(&args[0]).map_err(Err)?;
@@ -39,7 +38,7 @@ pub fn make_static<H: ArenaBlockHeap>(
     else {
         return Err(Ok(DefectSpec::custom("the host refused a static area")));
     };
-    owners[0].arenas.push(root);
+    cells.push(root);
     let pool = reserve(heap, execution, &arena, (spec, elements, 1), &args[2]);
     heap.k_drop(arena).map_err(Err)?;
     pool?.ok_or_else(|| Ok(DefectSpec::custom("a checked static area did not fit")))

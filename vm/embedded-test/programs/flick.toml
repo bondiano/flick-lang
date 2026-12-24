@@ -1,0 +1,13 @@
+schema-version = 1
+
+[package]
+name = "embedded-test-programs"
+version = "0.1.0"
+
+[project]
+kind = "lib"
+
+[dependencies]
+std = "0.4.0"
+device = { path = "../../../packages/device" }
+threshold = { path = "../../../examples/threshold" }

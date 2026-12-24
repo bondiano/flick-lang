@@ -1,12 +1,13 @@
 //! Embedder host-function registry, signature validation, and `reference` callback bridge.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::iface::Interface;
 use flick_core::ir::memory::ForeignCallSpec;
 use flick_core::types::Type;
 
-use super::error::{EmbedError, HostCallContext, HostCallOutcome};
+use super::device::Service;
+use super::error::{EmbedError, HostCallContext, HostCallOutcome, HostTaskId};
 use super::marshal::to_heap_value;
 use super::signature::{RequiredHostBinding, same_signature};
 use super::value::{EmbedValue, from_heap_value};
@@ -21,6 +22,8 @@ struct RegisteredHostFn {
     callback: HostCallback,
 }
 
+type CancelListener = Box<dyn FnMut(HostTaskId)>;
+
 /// Registry of host callbacks (`"host"` / `"host:<ns>"`) and loaded image
 /// binding metadata for [`super::EmbeddedVm`].
 pub(crate) struct HostRegistry {
@@ -28,6 +31,9 @@ pub(crate) struct HostRegistry {
     required_bindings: Vec<RequiredHostBinding>,
     next_task_id: u64,
     pending_task_return_types: BTreeMap<u64, Option<Type>>,
+    pub(crate) on_cancel: Option<CancelListener>,
+    /// The namespaces of the manifest, once the host has set one.
+    offered: Option<BTreeSet<&'static str>>,
 }
 
 impl Default for HostRegistry {
@@ -43,7 +49,56 @@ impl HostRegistry {
             required_bindings: Vec::new(),
             next_task_id: 1,
             pending_task_return_types: BTreeMap::new(),
+            on_cancel: None,
+            offered: None,
         }
+    }
+
+    /// Whether every function of `services` is registered with its type.
+    pub(crate) fn check_registered(&self, services: &[Service]) -> Result<(), EmbedError> {
+        for service in services {
+            for &(function, signature) in service.functions {
+                let key = (service.namespace.to_owned(), function.to_owned());
+                let Some(registered) = self.registered.get(&key) else {
+                    return Err(EmbedError::IncompleteService {
+                        service: key.0,
+                        function: key.1,
+                    });
+                };
+                if !same_signature(signature, &registered.signature) {
+                    return Err(EmbedError::SignatureMismatch {
+                        binding: format!("{}.{}", key.0, key.1),
+                        expected: signature.to_owned(),
+                        actual: registered.signature.clone(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets programs call `services` and no others.
+    pub(crate) fn offer(&mut self, services: &[Service]) {
+        self.offered = Some(services.iter().map(|it| it.namespace).collect());
+    }
+
+    /// Refuses a call the host cannot answer, before the program runs.
+    pub(crate) fn check_call(&self, from: String, name: String) -> Result<(), EmbedError> {
+        let offered = self.offered.as_ref();
+        if offered.is_some_and(|offered| !offered.contains(from.as_str())) {
+            return Err(EmbedError::MissingService {
+                service: from,
+                function: name,
+            });
+        }
+        let key = (from, name);
+        if self.registered.contains_key(&key) {
+            return Ok(());
+        }
+        Err(EmbedError::UnboundHostFunction {
+            from: key.0,
+            name: key.1,
+        })
     }
 
     pub(crate) fn register<F>(
@@ -128,11 +183,6 @@ impl HostRegistry {
         self.required_bindings.extend(bindings);
     }
 
-    pub(crate) fn is_registered(&self, from: &str, name: &str) -> bool {
-        self.registered
-            .contains_key(&(from.to_owned(), name.to_owned()))
-    }
-
     pub(crate) fn return_type_for(&self, from: &str, name: &str, module: &str) -> Option<Type> {
         self.required_bindings
             .iter()
@@ -165,9 +215,18 @@ impl HostRegistry {
 pub(crate) struct HostDispatch<'a> {
     pub(crate) registry: &'a mut HostRegistry,
     pub(crate) interfaces: &'a BTreeMap<String, Interface>,
+    /// Whether the call goes on later, so that a host function may suspend it.
+    pub(crate) resumes: bool,
 }
 
 impl EmbedHostBridge for HostDispatch<'_> {
+    fn cancelled(&mut self, task_id: u64) {
+        self.registry.remove_pending_task(task_id);
+        if let Some(listener) = &mut self.registry.on_cancel {
+            listener(HostTaskId::new(task_id));
+        }
+    }
+
     fn invoke(
         &mut self,
         heap: &mut Heap,
@@ -219,6 +278,10 @@ impl EmbedHostBridge for HostDispatch<'_> {
                     .map_err(embed_err_to_reference)?;
                 Ok(EmbedHostResult::TypedError(heap_val))
             }
+            HostCallOutcome::Suspend(_) if !self.resumes => Ok(EmbedHostResult::Fault(format!(
+                "`{from}`.`{}` suspended a call that the host gave up",
+                spec.name
+            ))),
             HostCallOutcome::Suspend(task_id) => {
                 let raw = task_id.as_u64();
                 if raw == 0 {

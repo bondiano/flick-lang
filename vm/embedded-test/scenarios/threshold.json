@@ -1,0 +1,28 @@
+{
+  "name": "as many readings at the limit as it takes turn the pin on",
+  "steps": [
+    { "start": "Cases.Devices.threshold" },
+    { "block": 0 },
+    { "advance": 500 },
+    { "block": 64 },
+    { "block": 128 },
+    { "end": "returned [28, 27, 36]" }
+  ],
+  "trace": [
+    "0 pin 5 output",
+    "0 pin 5 low",
+    "0 sensor asked",
+    "0 sensor gives from 0",
+    "0 pin 5 high",
+    "0 serial takes 8: 28 High",
+    "0 sensor asked",
+    "500 sensor gives from 64",
+    "500 pin 5 low",
+    "500 serial takes 7: 27 Low",
+    "500 sensor asked",
+    "500 sensor gives from 128",
+    "500 pin 5 high",
+    "500 serial takes 8: 36 High",
+    "500 pin 5 given back"
+  ]
+}

@@ -17,6 +17,9 @@ pub trait EmbedHostBridge {
         spec: &ForeignCallSpec,
         args: &[Value],
     ) -> Result<EmbedHostResult, Error>;
+
+    /// The call gave up waiting for `task_id`: nobody takes its answer.
+    fn cancelled(&mut self, task_id: u64);
 }
 
 /// Result of advancing an active embedded call by one bounded fuel slice.
@@ -308,20 +311,25 @@ pub fn fail_embed_host_task(
     result
 }
 
-pub fn abandon_embed_call(
-    heap: &mut Heap,
+/// Ends a call the host gives up. Its finalizers run and may call `host`,
+/// which must not suspend: nothing would wake the call again.
+pub fn abandon_embed_call<'h>(
+    heap: &'h mut Heap,
     program: &Program,
     persistent: &mut SessionPersistentState,
     state: SuspendedSessionEval,
+    host: &'h mut dyn EmbedHostBridge,
 ) -> ExecutionReport {
     let (mut machine, phase, _rollback_module, prev_alloc_module) =
         Machine::from_suspended(heap, program, None, state);
+    machine.embed_host = Some(host);
     machine.debug = None;
     machine.idle_yield = None;
     machine.yield_on_idle = false;
     let mut catch_roots = Vec::new();
     for (id, task) in mem::take(&mut machine.pending_host_tasks) {
         machine.host_services.wake_hub().cancel(id);
+        machine.tell_embed_host_cancelled(id);
         if let Some(rec) = machine.fiber_table.get_mut(&task.fiber)
             && matches!(rec.parked, Some(ParkReason::HostTask { .. }))
         {
@@ -350,6 +358,14 @@ impl Machine<'_, '_> {
             .copied()
             .filter(|&id| !HostWakeHub::is_native_id(id))
             .collect()
+    }
+
+    fn tell_embed_host_cancelled(&mut self, task_id: u64) {
+        if !HostWakeHub::is_native_id(task_id)
+            && let Some(host) = self.embed_host.as_deref_mut()
+        {
+            host.cancelled(task_id);
+        }
     }
 
     fn next_timer_delay_ns(&self) -> Option<u64> {

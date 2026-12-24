@@ -1,0 +1,29 @@
+{
+  "name": "a board with external memory and flash",
+  "board": {
+    "regions": [
+      { "name": "iram", "bytes": 256, "sensor_align": 4 },
+      { "name": "psram", "bytes": 1024 },
+      { "name": "flash", "bytes": 64, "read_only": true }
+    ]
+  },
+  "steps": [
+    { "start": "Cases.Memory.requests" },
+    { "end": "returned ok\nok\nok\nunsupported: flash is read-only\nok\nok\nnot usable from psram" }
+  ],
+  "trace": [
+    "0 iram lends block 1: 128 bytes after 0",
+    "0 iram has block 1 back",
+    "0 iram lends block 2: 129 bytes after 0",
+    "0 iram has block 2 back",
+    "0 psram lends block 3: 256 bytes after 0",
+    "0 psram has block 3 back",
+    "0 flash lends block 4: 16 bytes after 0",
+    "0 flash has block 4 back",
+    "0 iram lends block 5: 64 bytes after 0",
+    "0 iram has block 5 back",
+    "0 iram lends block 6: 64 bytes after 0",
+    "0 iram has block 6 back",
+    "0 psram refuses 64 bytes: Misplaced(\"psram\")"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "a full queue takes all of a line or nothing",
+  "steps": [
+    { "start": "Cases.Devices.serial" },
+    { "send": 40 },
+    { "send": 21 },
+    { "end": "returned ok, busy, invalid: the queue holds 64 bytes, ok" }
+  ],
+  "trace": [
+    "0 serial takes 61: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "0 serial busy",
+    "0 serial refuses 65",
+    "0 serial flush asked",
+    "0 serial sent 40",
+    "0 serial sent 21",
+    "0 serial takes 5: more"
+  ]
+}

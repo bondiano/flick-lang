@@ -209,6 +209,10 @@ pub enum EmbedError {
     },
     /// A reachable `"host"` / `"host:..."` foreign binding has no registered callback.
     UnboundHostFunction { from: String, name: String },
+    /// The program calls `function` of a service the manifest of the host does not name.
+    MissingService { service: String, function: String },
+    /// The manifest names a service, but the host registered no such function of it.
+    IncompleteService { service: String, function: String },
     /// Caller supplied the wrong number of arguments for an exported function.
     ArityMismatch {
         export: String,
@@ -262,6 +266,14 @@ impl fmt::Display for EmbedError {
             Self::UnboundHostFunction { from, name } => {
                 write!(f, "unbound host function `{from}`.`{name}`")
             }
+            Self::MissingService { service, function } => write!(
+                f,
+                "this host has no service `{service}`, which the program needs for `{function}`"
+            ),
+            Self::IncompleteService { service, function } => write!(
+                f,
+                "the manifest names `{service}`, but its function `{function}` is not registered"
+            ),
             Self::ArityMismatch {
                 export,
                 expected,

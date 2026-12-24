@@ -1,0 +1,23 @@
+{
+  "name": "a wait for a pin ends at its next change",
+  "steps": [
+    { "drive": { "pin": 3, "high": true } },
+    { "start": "Cases.Devices.button" },
+    { "advance": 10 },
+    { "drive": { "pin": 3, "high": false } },
+    { "drive": { "pin": 3, "high": false } },
+    { "advance": 5 },
+    { "drive": { "pin": 3, "high": true } },
+    { "end": "returned Low High" }
+  ],
+  "trace": [
+    "0 pin 3 driven high",
+    "0 pin 3 input",
+    "0 pin 3 watched",
+    "10 pin 3 driven low",
+    "10 pin 3 watched",
+    "10 pin 3 driven low",
+    "15 pin 3 driven high",
+    "15 pin 3 given back"
+  ]
+}

@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: "a240645c8c5d2d4e"
+source_hash: "2eba661eb939f97e"
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -537,6 +537,7 @@ let apply_turn turn = turn.score + turn.points + turn_bonus ()
 
 - **Основные типы:** `EmbeddedVm`, `ExportedFunction`, `EmbedValue`, `HostCallContext`, `HostTaskId`, `HostCallOutcome` (`Ready`, `TypedError`, `Suspend`, `Fault`), `CallHandle`, `CallOutcome` (`Returned`, `TypedError`, `LimitExceeded`, `CapabilityDenied`, `Fault`), `EmbedStepOutcome` (`Yielded`, `Idle`, `Completed`) и `EmbedError`.
 - **Синхронное и неблокирующее исполнение:** создание через `EmbeddedVm::new(SandboxConfig)` или `with_host_mode`, регистрация колбэков через `register_host_fn(from, name, signature, callback)`, загрузка образов через `load_image` / `load_image_bytes` / `load_image_file`, поиск экспортов через `lookup_export(module, name)`, синхронный вызов через `call` либо кооперативное исполнение без блокировки потоков хоста через `start_call`, `step(fuel)`, `run_until_idle`, `pending_host_tasks`, `wake_host_task`, `fail_host_task`, `abandon_call` и `shutdown`.
+- **Сервисы платы:** в `flick_vm::embed::device` лежат функции пакета `device` и манифест сервисов и памяти, которые предлагает хост; см. [Устройства](../devices/).
 - **Ограниченная работа освобождения на кадр:** `set_drop_budget(Some(n))` (`None` сохраняет немедленное освобождение) ограничивает число узлов, освобождаемых за один `drop`, складывая оставшееся освобождение простой памяти в LIFO-очередь без пауз кадра. Между кадрами хост разбирает очередь через `drain_drops(budget)` и проверяет остаток через `pending_drop_count()`. Живые продолжения и внешние дескрипторы всегда освобождаются немедленно, сохраняя порядок финализаторов LIFO (C0–C6); перед срабатыванием лимита памяти кучи очередь разбирается по требованию, а `shutdown()` полностью очищает её перед проверкой на отсутствие утечек.
 
 ```rust
