@@ -65,6 +65,10 @@ model theorems in `Formal/Axioms/MemoryModel.lean`; imported by
 #guard_msgs in
 #print axioms Flick.MemoryMachine.ArenaBlock.reclaimHolder_once
 
+/-- info: 'Flick.MemoryMachine.ArenaBlock.reclaim_zeroed' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.reclaim_zeroed
+
 /-- info: 'Flick.MemoryMachine.ArenaBlock.reclaim_then_acquire' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.MemoryMachine.ArenaBlock.reclaim_then_acquire

@@ -6,4 +6,7 @@ first writes [7, 9, 7]
 free 1
 reacquired keeps [7, 9, 7]
 filled [0, 0, 5]
+zeroed [0, 0, 0]
+after release [0, 0, 0]
+neighbor [7, 7, 7]
 free 2 of 2

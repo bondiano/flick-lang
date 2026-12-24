@@ -40,8 +40,9 @@ let reclaim () = scope {
           quiet
           (task {
             scope {
-              match BufferPool.acquire slots with
+              match BufferPool.acquire_zeroed slots with
               | Ok lease ->
+                BufferPool.borrow lease (BufferPool.fill 9 _)
                 say ("child holds the slot, free " ++ show (BufferPool.free slots))
                 ignore (Deferred.succeed () started)
                 Effect.never ()
@@ -56,6 +57,7 @@ let reclaim () = scope {
     match BufferPool.acquire slots with
     | Ok lease ->
       say "reacquired"
+      say ("after cancellation " ++ show (BufferPool.borrow lease (BufferPool.copy_out _)))
       BufferPool.release lease
     | Err BufferPool.Exhausted -> say "exhausted"
 }

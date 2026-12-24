@@ -88,7 +88,12 @@ fn rejects_an_unregistered_foreign_at_the_declaration_before_emission() {
 #[test]
 fn refuses_arenas_and_buffer_pools_by_name_before_emission() {
     let ty = super::int();
-    for member in ["arenaMake", "bufferPoolAcquire", "staticArea"] {
+    for member in [
+        "arenaMake",
+        "bufferPoolAcquire",
+        "bufferPoolAcquireZeroed",
+        "staticArea",
+    ] {
         let (root, foreign) = binding("make", "flick:rt", member, &ty, &ty);
         let mut ir = program(vec![("make", root)]);
         ir.modules[0].items.push(foreign);

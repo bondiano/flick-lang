@@ -7,7 +7,7 @@
 /// known location, a constant layout and constant elements. An area is
 /// writable through one lease at a time; a table is read-only and may be
 /// placed in read-only flash.
-module Static exposing (Area, Table, Claimed(..), area, table, claim, get, length)
+module Static exposing (Area, Table, Claimed(..), area, table, claim, claim_zeroed, get, length)
 
 import Arena exposing (Layout, Location)
 import Buffer exposing (Fin)
@@ -52,6 +52,18 @@ foreign effect take from "flick:rt" "bufferPoolAcquire"
 claim : Area m n a ->{State, Scope t} Result Claimed (Lease t m n a)
 let claim place =
   match take place with
+  | Some lease -> Ok lease
+  | None -> Err Claimed
+
+take_zeroed : Area m n a ->{State, Scope t} Option (Lease t m n a)
+foreign effect take_zeroed from "flick:rt" "bufferPoolAcquireZeroed"
+  retention call
+
+/// Like `claim`, but zeroes the area before handing it out and again on
+/// release or owner cancellation. A failed claim leaves the area untouched.
+claim_zeroed : Area m n a ->{State, Scope t} Result Claimed (Lease t m n a)
+let claim_zeroed place =
+  match take_zeroed place with
   | Some lease -> Ok lease
   | None -> Err Claimed
 

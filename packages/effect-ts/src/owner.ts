@@ -236,11 +236,14 @@ export const arenaMakeIn = (code: number, bytes: number): Effect.Effect<Option<A
   });
 
 /** `BufferPool.acquire`: a lease held by the same owner until released. */
-export const bufferPoolAcquire = (pool: BufferPool): Effect.Effect<Option<ArenaBuffer>> =>
+const acquireLease = (pool: BufferPool, zeroed: boolean): Effect.Effect<Option<ArenaBuffer>> =>
   Effect.map(Effect.service(CurrentOwner), (owner) => {
     if (owner === undefined) throw new Error("a lease requires a scope owner");
-    return ownedLease(owner, pool);
+    return ownedLease(owner, pool, zeroed);
   });
+
+export const bufferPoolAcquire = (pool: BufferPool): Effect.Effect<Option<ArenaBuffer>> => acquireLease(pool, false);
+export const bufferPoolAcquireZeroed = (pool: BufferPool): Effect.Effect<Option<ArenaBuffer>> => acquireLease(pool, true);
 
 /** Resolve foreign identity only when a raw scoped operation activates it. */
 export const ownerHooks: { activate?: (owner: object) => Owner } = {};

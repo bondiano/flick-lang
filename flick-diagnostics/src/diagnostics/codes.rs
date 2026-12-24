@@ -193,6 +193,7 @@ codes! {
     T143 = Types 143, "a revealed secret in a log message";
     T144 = Types 144, "`@no_alloc` twice on one function or on a declaration that cannot take it";
     T145 = Types 145, "a `@no_alloc` function that may allocate or that the target cannot confirm";
+    T146 = Types 146, "no input satisfies the contract's preconditions";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

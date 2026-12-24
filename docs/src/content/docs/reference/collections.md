@@ -295,6 +295,20 @@ Shipped collections are implemented in `core` and `std`.
 | `OrderedMap k v` | ascending `Ord k` | `O(log n) + O(k)` | `O(1)` | `lookup` `O(log n)` | — | `O(n)` |
 | `OrderedSet a` | ascending `Ord a` | `O(log n) + O(k)` | `O(1)` | `member` `O(log n)` | — | `fold` `O(n)` |
 
+A lookup can compare every distinct key with the same full hash. When
+building a collection from untrusted input, use
+`HashMap.from_list_bounded limit entries` or `HashSet.from_list_bounded limit values`.
+Both use the canonical instances. They return `Err EqHash.InvalidLimit` for
+a nonpositive limit and `Err EqHash.CollisionLimit` before inserting the
+first distinct key over the limit for any one hash. Duplicates keep their
+position, and the last value for a map key wins. Successful construction
+preserves the usual traversal order.
+
+The bound applies only during construction. Later insertions are unrestricted.
+The counter table uses space proportional to the number of different hashes.
+Limit the input size and the cost of hashing and comparing individual keys
+separately.
+
 `PriorityQueue` gives `peek` in `O(1)`, and `push` and `pop` in `O(log n)` in
 the worst case, also on old versions. `combine q1 q2` renumbers the `m` pairs
 of `q2` after those of `q1`, so on equal priorities the pairs of `q1` leave

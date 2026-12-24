@@ -553,6 +553,10 @@ result to a `Bool`, one entry a line or one inline. The compiler types a
 contract against the function's signature, in a context of its own, so it
 adds nothing to the function's type or its dictionaries; it runs nowhere.
 `flick prove` checks it.
+If checking the certificate rules out every input before reaching the body,
+`flick prove` reports `FLICK-T146`. The implication holds, but its `ensure`
+clauses give no guarantee for actual calls. A single reachable branch is
+enough to avoid this warning. Use `--warnings-as-errors` to make it fail CI.
 
 ```flick
 consume : Int -> Int -> Int

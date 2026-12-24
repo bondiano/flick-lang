@@ -7,23 +7,45 @@ use std::mem;
 
 use std::collections::BTreeMap;
 
-use super::arena_blocks::{Block, Pool, SLOT_BYTES, WIDTHS, int, lit, option};
+use super::arena_blocks::{Block, Buffer, Holder, Pool, SLOT_BYTES, WIDTHS, int, lit, option};
 use super::regions::Region;
 use super::{Control, Machine, Step, stuck};
-use crate::syntax::{Path, RegionOp, Term};
+use crate::syntax::{Lit, Path, RegionOp, Term};
+
+type Buffers = BTreeMap<usize, Buffer>;
+
+impl Pool {
+    /// Both transitions of a zeroed lease clear only its own elements.
+    fn set_holder(&mut self, i: usize, next: Option<Holder>, buffers: &mut Buffers) {
+        if self.holders[i].or(next).is_some_and(|h| h.zeroed) {
+            let Term::Cap(_, _, id) = &self.slots[i] else {
+                unreachable!("pool slots are buffer handles")
+            };
+            let slot = buffers.get_mut(id).expect("a reserved slot");
+            slot.elements.fill(Term::Lit(self.zero.clone()));
+        }
+        self.holders[i] = next;
+    }
+}
 
 impl Machine<'_> {
     /// The pool whose handle is object `id` of `owner`.
-    fn pool(&mut self, owner: usize, id: usize) -> Result<&mut Pool, super::Outcome> {
+    fn pool(
+        &mut self,
+        owner: usize,
+        id: usize,
+    ) -> Result<(&mut Pool, &mut Buffers), super::Outcome> {
         let arena = *self
             .lambda
             .pools
             .get(&id)
             .ok_or_else(|| stuck(format!("not a buffer pool: object {id}")))?;
-        self.block(owner, arena)?
+        let block = self.block(owner, arena)?;
+        let pool = block
             .pools
             .get_mut(&id)
-            .ok_or_else(|| stuck(format!("not a buffer pool: object {id}")))
+            .ok_or_else(|| stuck(format!("not a buffer pool: object {id}")))?;
+        Ok((pool, &mut block.buffers))
     }
 
     /// `BufferPool.make_in` and the leases of what it makes.
@@ -72,22 +94,33 @@ impl Machine<'_> {
                     .ok_or_else(|| stuck("a checked static area did not fit"))?
             }
             (RegionOp::PoolFree, [Term::Cap(_, Some(owner), id)]) => {
-                let pool = self.pool(*owner, *id)?;
+                let (pool, _) = self.pool(*owner, *id)?;
                 lit(
                     i64::try_from(pool.holders.iter().filter(|h| h.is_none()).count())
                         .expect("a count"),
                 )
             }
-            (RegionOp::PoolAcquire, [Term::Cap(_, Some(owner), id)]) => {
+            (
+                RegionOp::PoolAcquire | RegionOp::PoolAcquireZeroed,
+                [Term::Cap(_, Some(owner), id)],
+            ) => {
                 let holder = self
                     .owner()
                     .ok_or_else(|| stuck(format!("`{p}` outside every region")))?;
                 let holder = self.live(holder)?;
-                let pool = self.pool(*owner, *id)?;
+                let (pool, buffers) = self.pool(*owner, *id)?;
                 let Some(i) = pool.holders.iter().position(Option::is_none) else {
                     return Ok(Control::Ret(option(None)));
                 };
-                pool.holders[i] = Some(holder);
+                let zeroed = op == RegionOp::PoolAcquireZeroed;
+                pool.set_holder(
+                    i,
+                    Some(Holder {
+                        region: holder,
+                        zeroed,
+                    }),
+                    buffers,
+                );
                 let lease = pool.slots[i].clone();
                 let leased = &mut self.lambda.regions[holder].pools;
                 if !leased.contains(id) {
@@ -107,12 +140,12 @@ impl Machine<'_> {
                         .slots
                         .iter()
                         .position(|s| matches!(s, Term::Cap(_, _, x) if x == id))?;
-                    Some(&mut pool.holders[i])
+                    pool.holders[i].map(|_| (pool, i))
                 });
-                match held {
-                    Some(holder @ Some(_)) => *holder = None,
-                    _ => return Err(stuck(format!("the lease {id} is not held"))),
-                }
+                let Some((pool, i)) = held else {
+                    return Err(stuck(format!("the lease {id} is not held")));
+                };
+                pool.set_holder(i, None, &mut block.buffers);
                 Term::unit()
             }
             (op, args) => return Err(stuck(format!("{op:?} of {args:?}"))),
@@ -155,12 +188,23 @@ impl Machine<'_> {
             unreachable!("a pool capability")
         };
         let holders = vec![None; handles.len()];
+        let zero = match code {
+            0 => Lit::UInt8(0),
+            1 => Lit::UInt16(0),
+            2 => Lit::UInt32(0),
+            3 => Lit::Int(0),
+            4 => Lit::Int64(0),
+            5 => Lit::Float32(0.0),
+            6 => Lit::Float(0.0),
+            _ => unreachable!("checked element code"),
+        };
         let pools = &mut self.block(owner, id)?.pools;
         pools.insert(
             pool,
             Pool {
                 slots: handles,
                 holders,
+                zero,
             },
         );
         self.lambda.pools.insert(pool, id);
@@ -198,10 +242,12 @@ impl Machine<'_> {
                 .arenas
                 .get_mut(&arena)
                 .and_then(|a| a.block.as_mut());
-            if let Some(slots) = block.and_then(|b| b.pools.get_mut(&pool)) {
-                for holder in &mut slots.holders {
-                    if *holder == Some(pi) {
-                        *holder = None;
+            if let Some(block) = block
+                && let Some(slots) = block.pools.get_mut(&pool)
+            {
+                for i in 0..slots.holders.len() {
+                    if slots.holders[i].is_some_and(|h| h.region == pi) {
+                        slots.set_holder(i, None, &mut block.buffers);
                     }
                 }
             }

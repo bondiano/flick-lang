@@ -72,36 +72,63 @@ func BufferPoolFree(pool Value) Value {
 // BufferPoolAcquire leases a free slot to fb.owner until it is released or
 // the owner closes, or returns None when every slot is leased.
 func BufferPoolAcquire(fb *Fiber, pool Value) Value {
+	return acquireSlot(fb, pool, false)
+}
+
+// BufferPoolAcquireZeroed clears the slot both on entry and on return,
+// including when the owner reclaims an interrupted lease.
+func BufferPoolAcquireZeroed(fb *Fiber, pool Value) Value {
+	return acquireSlot(fb, pool, true)
+}
+
+func acquireSlot(fb *Fiber, pool Value, zeroed bool) Value {
 	if fb.owner == nil {
 		panic(Defect{"a lease requires a scope owner"})
 	}
 	p, o := pool.(*bufferPool), fb.owner
-	p.mu.Lock()
-	i := -1
-	if p.free > 0 {
-		i = slices.Index(p.holders, nil)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.arenasClosed {
+		panic(Defect{"arena owner is closed"})
 	}
-	if i < 0 {
-		p.mu.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.free == 0 {
 		return None
+	}
+	i := slices.Index(p.holders, nil)
+	slot := p.slots[i]
+	if zeroed {
+		slot.zeroPayload()
+		slot.zeroOnReturn = true
 	}
 	p.holders[i] = o
 	p.free--
-	registered := slices.Contains(p.owners, o)
-	if !registered {
+	if !slices.Contains(p.owners, o) {
 		p.owners = append(p.owners, o)
-	}
-	p.mu.Unlock()
-	if !registered {
-		o.mu.Lock()
-		if o.arenasClosed {
-			o.mu.Unlock()
-			panic(Defect{"arena owner is closed"})
-		}
 		o.arenas = append(o.arenas, func() { p.reclaim(o) })
-		o.mu.Unlock()
 	}
-	return Some(p.slots[i])
+	return Some(slot)
+}
+
+func (b *arenaBuffer) zeroPayload() {
+	b.owner.mu.Lock()
+	defer b.owner.mu.Unlock()
+	if b.owner.closed {
+		panic(Defect{"arena is closed"})
+	}
+	clear(b.owner.block[b.start : b.start+b.count*arenaWidths[b.code]])
+}
+
+// Called under the pool lock so a new holder can only see the cleared slot.
+func (p *bufferPool) returnSlot(i int) {
+	slot := p.slots[i]
+	if slot.zeroOnReturn {
+		slot.zeroPayload()
+		slot.zeroOnReturn = false
+	}
+	p.holders[i] = nil
+	p.free++
 }
 
 func BufferPoolRelease(lease Value) Value {
@@ -115,8 +142,7 @@ func BufferPoolRelease(lease Value) Value {
 	if p.holders[b.slot] == nil {
 		panic(Defect{"the lease is not held"})
 	}
-	p.holders[b.slot] = nil
-	p.free++
+	p.returnSlot(b.slot)
 	return Unit
 }
 
@@ -126,8 +152,7 @@ func (p *bufferPool) reclaim(o *Owner) {
 	defer p.mu.Unlock()
 	for i, holder := range p.holders {
 		if holder == o {
-			p.holders[i] = nil
-			p.free++
+			p.returnSlot(i)
 		}
 	}
 	p.owners = slices.DeleteFunc(p.owners, func(x *Owner) bool { return x == o })
