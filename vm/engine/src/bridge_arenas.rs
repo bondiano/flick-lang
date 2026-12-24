@@ -338,6 +338,7 @@ impl Machine<'_, '_> {
             self.execution,
             &mut self.owners,
             self.current_owner,
+            &mut self.cells,
             op,
             &mut self.scratch,
         ) {

@@ -163,6 +163,14 @@ impl EmbeddedVm {
             .register(from.into(), name.into(), signature.into(), callback)
     }
 
+    /// Calls `listener` when a program gives up waiting for a host task, before
+    /// the program goes on: a device that works for the task has to stop, as
+    /// the program may now give its memory back. An answer to that task fails
+    /// with [`EmbedError::UnknownHostTask`].
+    pub fn on_host_task_cancelled(&mut self, listener: impl FnMut(HostTaskId) + 'static) {
+        self.host_registry.on_cancel = Some(Box::new(listener));
+    }
+
     /// Lets programs call the services of `manifest` and no others. Fails when
     /// a function of one of them is not registered or has another type, and
     /// then changes nothing. The VM itself answers for the memory.

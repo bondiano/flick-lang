@@ -111,12 +111,13 @@ fn buffer_in<H: ArenaBlockHeap>(
 }
 
 /// Runs one arena operation. `Place` takes its value from the end of `args`;
-/// the caller releases the rest.
+/// the caller releases the rest. `cells` are the roots a session keeps.
 pub fn arena_op<H: ArenaBlockHeap + KernelRuntimeHeap>(
     heap: &mut H,
     execution: usize,
     owners: &mut [OwnerState<H::Val, H::Cause, H::Id>],
     current_owner: usize,
+    cells: &mut Vec<H::Val>,
     op: Op,
     args: &mut Vec<H::Val>,
 ) -> Outcome<H::Val> {
@@ -212,7 +213,7 @@ pub fn arena_op<H: ArenaBlockHeap + KernelRuntimeHeap>(
             op == Op::PoolAcquireZeroed,
         )?,
         Op::PoolRelease => buffer_pools::release(heap, execution, &args[0])?,
-        Op::StaticArea => buffer_pools::make_static(heap, execution, owners, args)?,
+        Op::StaticArea => buffer_pools::make_static(heap, execution, cells, args)?,
     };
     Ok(out)
 }

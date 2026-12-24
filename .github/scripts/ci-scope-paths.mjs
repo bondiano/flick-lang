@@ -385,6 +385,7 @@ function classifyNonCrateFile(file, state) {
     if (file.startsWith("examples/conduit/")) flags.run_conduit = true;
     else if (TYPE_LEVEL_EXAMPLES.some((p) => file.startsWith(p))) flags.run_type_level_examples = true;
     else if (file.startsWith("examples/typed-dsl/")) flags.run_plugins = true;
+    else if (file.startsWith("examples/threshold/")) flags.run_vm_fast = true;
     else if (
       file.startsWith("examples/embed-") ||
       file.startsWith("examples/vm-mobile/") ||

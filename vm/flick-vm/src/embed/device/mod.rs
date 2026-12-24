@@ -4,7 +4,7 @@
 
 mod regions;
 
-pub use regions::{Memory, Region, Transfer, Usage};
+pub use regions::{Event, Memory, Region, Transfer, Usage};
 
 use super::error::HostCallOutcome;
 use super::value::EmbedValue;
@@ -50,7 +50,10 @@ pub const PINS: Service = Service {
 
 pub const SENSOR: Service = Service {
     namespace: "host:device/sensor",
-    functions: &[("read_block", "Int ->{Async, IO; DeviceError} Bytes")],
+    functions: &[
+        ("read_block", "Int ->{Async, IO; DeviceError} Bytes"),
+        ("fill_block", "Int ->{Async, IO; DeviceError} Unit"),
+    ],
 };
 
 /// The blocks of [`Manifest::memory`]. The VM supplies this one itself.

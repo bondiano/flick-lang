@@ -1,0 +1,25 @@
+{
+  "name": "a pool lends the slot of a cancelled wait again, and a late block does not reach it",
+  "steps": [
+    { "start": "Cases.Memory.slots" },
+    { "block": 0 },
+    { "advance": 1000 },
+    { "block": 64 },
+    { "block": 0 },
+    { "end": "returned 28, exhausted, cancelled, 1, 28, 2" }
+  ],
+  "trace": [
+    "0 sensor asked",
+    "0 sensor gives from 0",
+    "0 sensor asked",
+    "0 timer set 500",
+    "500 timer",
+    "500 timer set 1000",
+    "1000 timer",
+    "1000 sensor cancelled",
+    "1000 sensor asked",
+    "1000 sensor late from 64",
+    "1000 late answer refused",
+    "1000 sensor gives from 0"
+  ]
+}

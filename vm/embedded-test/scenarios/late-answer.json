@@ -1,0 +1,20 @@
+{
+  "name": "an answer that comes after the wait was cancelled is lost",
+  "steps": [
+    { "start": "Cases.Devices.impatient" },
+    { "advance": 1000 },
+    { "block": 64 },
+    { "block": 0 },
+    { "end": "returned too late, 28" }
+  ],
+  "trace": [
+    "0 sensor asked",
+    "0 timer set 1000",
+    "1000 timer",
+    "1000 sensor cancelled",
+    "1000 sensor asked",
+    "1000 sensor late from 64",
+    "1000 late answer refused",
+    "1000 sensor gives from 0"
+  ]
+}

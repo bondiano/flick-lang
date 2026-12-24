@@ -134,6 +134,9 @@ impl FlatHeap {
                 Ok(false)
             };
         }
+        if kind == OBJ_ARENA {
+            return self.arena_close(root, detached).map(|()| false);
+        }
         if kind == OBJ_LOCAL_ARRAY {
             let cold_idx = word1_aux_id(self.word1(ptr));
             let Some(ColdObject::LocalArray { fields, .. }) = self.cold_get_mut(cold_idx) else {

@@ -1,0 +1,19 @@
+{
+  "name": "the next request succeeds after a timeout and a lost device",
+  "steps": [
+    { "start": "Cases.Devices.attempts" },
+    { "advance": 100 },
+    { "fail": { "device": "sensor", "problem": "Timeout" } },
+    { "fail": { "device": "sensor", "problem": "Disconnected" } },
+    { "block": 0 },
+    { "end": "returned timeout, disconnected, 28" }
+  ],
+  "trace": [
+    "0 sensor asked",
+    "100 sensor fails: Timeout",
+    "100 sensor asked",
+    "100 sensor fails: Disconnected",
+    "100 sensor asked",
+    "100 sensor gives from 0"
+  ]
+}

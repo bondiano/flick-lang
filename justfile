@@ -470,6 +470,10 @@ vm-embed: e2e-cli
     cargo test -p flick-vm-c
     FLICK_BIN="{{flick}}" vm/mobile/build.sh test examples/vm-mobile Starloom
 
+# Run the device scenarios on a board made of software, offline and without board tools
+embedded-test:
+    cargo test --locked -p flick-embedded-test
+
 # Build any Flick mobile library with the common iOS and Android hosts.
 vm-mobile platform="both" project="examples/vm-mobile" name="Starloom":
     cargo build --locked -p flick --bin flick

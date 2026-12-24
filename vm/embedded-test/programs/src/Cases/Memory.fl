@@ -1,0 +1,193 @@
+/// Programs that use the memory of the board and buffers of their own.
+module Cases.Memory exposing (requests, direct, late, slots, visits)
+
+import App.Threshold exposing (count)
+import Arena
+import Buffer
+import BufferPool exposing (BufferPool, Exhausted(..), Lease)
+import Bytes exposing (Bytes)
+import Device exposing (DeviceError(..))
+import Device.Host
+import Device.Memory exposing (Blocks, Request, Use(..))
+import Device.Sensor exposing (Sensor)
+import Device.Timer
+import List
+import Result
+import Static exposing (Area, Claimed(..))
+import Std.Base exposing (race_first)
+import String
+import UInt8
+
+// What went wrong, or "ok".
+result : (Eff r {DeviceError} a)^c ->{r} String
+let result work =
+  try
+    let _ = await work
+    "ok"
+  with
+  | DeviceError problem -> Device.describe problem
+
+// Takes the block and writes its last byte.
+attempt : Request ->{Blocks} String
+let attempt request =
+  result
+    (task {
+      scope {
+        let block = Device.Memory.take request
+        Device.Memory.write block (Device.Memory.size block - 1) (Bytes.encode_utf8 "!")
+      }
+    })
+
+/// The same requests on boards with different memory.
+requests : Unit ->{IO, Async; DeviceError} String
+let requests () = provide Device.Host.memory {
+  String.join "\n" [
+    attempt { region = "iram"; bytes = 128; align = 4; use = Program },
+    attempt { region = "iram"; bytes = 129; align = 4; use = Program },
+    attempt { region = "psram"; bytes = 256; align = 4; use = Program },
+    attempt { region = "flash"; bytes = 16; align = 4; use = Program },
+    attempt { region = "iram"; bytes = 64; align = 4; use = Receive "sensor" },
+    attempt { region = "iram"; bytes = 64; align = 16; use = Receive "sensor" },
+    attempt { region = "psram"; bytes = 64; align = 16; use = Receive "sensor" },
+  ]
+}
+
+sample : Request
+let sample = { region = "iram"; bytes = 64; align = 16; use = Receive "sensor" }
+
+// The sensor writes into the block, and the readings at 128 or above are counted.
+fill : Unit ->{Blocks, Sensor, Async; DeviceError} String
+let fill () = scope {
+  let block = Device.Memory.take sample
+  Device.Sensor.fill block
+  show (count 128 (Device.Memory.read block 0 64))
+}
+
+/// One block that the sensor fills without a copy.
+direct : Unit ->{IO, Async; DeviceError} String
+let direct () = provide Device.Host.memory, Device.Host.sensor { fill () }
+
+/// Two blocks are all there is. The wait for one is cancelled while the sensor
+/// still writes to it: its place stays taken until the sensor has stopped.
+late : Unit ->{IO, Async; DeviceError} String
+let late () = provide Device.Host.memory, Device.Host.sensor, Device.Host.timer {
+  scope {
+    let kept = Device.Memory.take sample
+    Device.Sensor.fill kept
+    let first = count 128 (Device.Memory.read kept 0 64)
+    let second =
+      race_first
+        (task { fill () })
+        (task {
+          Device.Timer.sleep 1000i64
+          "cancelled"
+        })
+    let taken = result (task { scope { ignore Device.Memory.take sample } })
+    Device.Timer.sleep 1000i64
+    let third = fill ()
+    String.join ", " [show first, second, taken, third]
+  }
+}
+
+bound : Buffer.Size 64
+let bound =
+  Buffer.double
+    (Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double Buffer.one)))))
+
+layout : Arena.Layout UInt8 64
+let layout = { element = Arena.u8; align = 1; capacity = bound }
+
+type alias Held t = Lease t Buffer.Managed 64 UInt8
+
+// Copies the next block into the slot, and counts there. Holds the slot while
+// the sensor works.
+copied : Held t ->{Sensor, State, Async; DeviceError} (Int, Held t)
+let copied lease =
+  let block = Bytes.to_list (Sensor.read_block 64)
+  let kept =
+    BufferPool.borrow lease (fun slot ->
+      let rec store i left =
+        match left with
+        | [] -> ()
+        | [reading, ...rest] ->
+          match Buffer.fin bound i with
+          | Some at -> BufferPool.write at (UInt8.wrapping_from_int reading) slot
+          | None -> ()
+          store (i + 1) rest
+      store 0 block
+      BufferPool.copy_out slot
+    )
+  (List.length (List.filter (fun reading -> UInt8.to_int reading >= 128) kept), lease)
+
+// Two slots of 64 bytes cost 16 for the pool and 64 + 16 for each slot.
+two : Unit ->{State, Scope s} Option (BufferPool s Buffer.Managed 64 UInt8)
+let two () =
+  match (Arena.allocator Arena.managed_memory, Arena.budget 176) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Ok arena -> Result.to_option (BufferPool.make_in arena layout 2 0)
+    | Err _ -> None
+  | _ -> None
+
+// The next block in a slot of its own.
+sampled : BufferPool s Buffer.Managed 64 UInt8 ->{Sensor, State, Async; DeviceError} String
+let sampled pool = scope {
+  match BufferPool.acquire pool with
+  | Err Exhausted -> "exhausted"
+  | Ok lease ->
+    let (found, lease) = copied lease
+    BufferPool.release lease
+    show found
+}
+
+/// Two slots are all there is. One keeps a block while the wait for another
+/// block is cancelled; the slot of that wait is free again, and the block that
+/// comes too late does not reach it.
+slots : Unit ->{IO, Async; DeviceError} String
+let slots () = provide Device.Host.sensor, Device.Host.timer {
+  scope {
+    match two () with
+    | None -> "no memory"
+    | Some pool ->
+      match BufferPool.acquire pool with
+      | Err Exhausted -> "exhausted"
+      | Ok kept ->
+        let (first, kept) = copied kept
+        let second =
+          race_first
+            (task { sampled pool })
+            (task {
+              Device.Timer.sleep 500i64
+              let more = sampled pool
+              Device.Timer.sleep 500i64
+              more ++ ", cancelled"
+            })
+        let free = BufferPool.free pool
+        let third = sampled pool
+        BufferPool.release kept
+        String.join ", " [show first, second, show free, third, show (BufferPool.free pool)]
+  }
+}
+
+visited : Area Buffer.Managed 1 UInt8
+let visited =
+  Static.area Arena.managed_memory { element = Arena.u8; align = 1; capacity = Buffer.one } 0
+
+/// How many times the host has called this function.
+visits : Unit ->{IO, Async} String
+let visits () = scope {
+  match Static.claim visited with
+  | Err Claimed -> "claimed"
+  | Ok lease ->
+    let seen =
+      BufferPool.borrow lease (fun slot ->
+        match Buffer.fin Buffer.one 0 with
+        | None -> 0
+        | Some at ->
+          let seen = UInt8.to_int (BufferPool.read at slot) + 1
+          BufferPool.write at (UInt8.wrapping_from_int seen) slot
+          seen
+      )
+    BufferPool.release lease
+    show seen
+}

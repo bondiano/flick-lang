@@ -110,6 +110,7 @@ jobs:
       - run: cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins --test vm_bytes_plugin
       - run: cargo test -p flick-vm --features sqlite --test sqlite
       - run: just vm-embed
+      - run: just embedded-test
 
   vm-graphics-linux:
     needs: changes

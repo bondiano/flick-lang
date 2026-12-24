@@ -1,0 +1,20 @@
+{
+  "name": "after a reset the board and its clock begin again",
+  "steps": [
+    { "start": "Cases.Devices.threshold" },
+    { "advance": 700 },
+    "reset",
+    { "start": "Cases.Devices.attempts" },
+    { "advance": 1 },
+    { "block": 0 },
+    { "end": "returned 28" }
+  ],
+  "trace": [
+    "0 pin 5 output",
+    "0 pin 5 low",
+    "0 sensor asked",
+    "700 reset",
+    "0 sensor asked",
+    "1 sensor gives from 0"
+  ]
+}

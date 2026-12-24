@@ -1,0 +1,27 @@
+{
+  "name": "input keeps its order, and the reader learns of lost bytes once",
+  "board": { "serial_queue": 8 },
+  "steps": [
+    { "start": "Cases.Devices.echo" },
+    { "receive": "hello board" },
+    { "send": 8 },
+    { "receive": "!" },
+    { "end": "returned no room in serial input" }
+  ],
+  "trace": [
+    "0 serial read asked 4",
+    "0 serial got 11: hello board",
+    "0 serial lost 3",
+    "0 serial gives 4: hell",
+    "0 serial read asked 4",
+    "0 serial gives 4: o bo",
+    "0 serial takes 4: hell",
+    "0 serial takes 4: o bo",
+    "0 serial read asked 4",
+    "0 serial read asked 4",
+    "0 serial sent 8",
+    "0 serial got 1: !",
+    "0 serial gives 1: !",
+    "0 serial takes 1: !"
+  ]
+}

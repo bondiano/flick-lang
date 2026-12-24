@@ -1,0 +1,118 @@
+/// Programs that use the serial line, the pins, the timer and the sensor.
+module Cases.Devices exposing (
+  threshold,
+  serial,
+  echo,
+  deadlines,
+  pins,
+  button,
+  attempts,
+  impatient,
+)
+
+import App.Board
+import App.Threshold exposing (count)
+import Bytes
+import Device exposing (DeviceError(..), Level(..))
+import Device.Host
+import Device.Pin
+import Device.Sensor exposing (Sensor)
+import Device.Serial exposing (Serial)
+import Device.Timer exposing (Timer)
+import Std.Base exposing (parallel_all, race_first)
+import String
+
+/// Three blocks. The first has as many readings at the limit as it takes.
+threshold : Unit ->{IO, Async; DeviceError} String
+let threshold () = show (App.Board.run { pin = 5; block = 64; limit = 128; enough = 28 } 3)
+
+// What went wrong, or "ok".
+result : (Eff r {DeviceError} a)^c ->{r} String
+let result work =
+  try
+    let _ = await work
+    "ok"
+  with
+  | DeviceError problem -> Device.describe problem
+
+/// Fills the queue of the serial line, and goes on when it is empty.
+serial : Unit ->{IO, Async; DeviceError} String
+let serial () = provide Device.Host.serial {
+  let line = String.repeat 60 "x"
+  let first = result (task { Device.Serial.write_line line })
+  let second = result (task { Device.Serial.write_line "more" })
+  let long = result (task { Device.Serial.write_line (String.repeat 64 "x") })
+  Serial.flush ()
+  let third = result (task { Device.Serial.write_line "more" })
+  String.join ", " [first, second, long, third]
+}
+
+/// Sends back what comes in, in pieces of at most four bytes.
+echo : Unit ->{IO, Async; DeviceError} String
+let echo () = provide Device.Host.serial {
+  let first = Serial.read 4
+  let second = Serial.read 4
+  Serial.write first
+  Serial.write second
+  let lost = result (task { Serial.read 4 })
+  Serial.write (Serial.read 4)
+  lost
+}
+
+/// Two waits that end together go on in the order they began.
+deadlines : Unit ->{IO, Async; DeviceError} String
+let deadlines () = provide Device.Host.timer, Device.Host.serial {
+  let wait = fun name until -> task {
+    Timer.wait_until until
+    Device.Serial.write_line name
+  }
+  let _ = parallel_all 3 [wait "late" 3000i64, wait "first" 1000i64, wait "second" 1000i64]
+  Timer.wait_until 2000i64
+  show (Timer.now ())
+}
+
+/// A pin of the firmware, a pin the board does not have, and one pin twice.
+pins : Unit ->{IO, Async; DeviceError} String
+let pins () = provide Device.Host.pins {
+  scope {
+    let lamp = Device.Pin.output 5 High
+    let taken = result (task { scope { ignore Device.Pin.output 7 Low } })
+    let missing = result (task { scope { ignore Device.Pin.input 9 } })
+    let twice = result (task { scope { ignore Device.Pin.input 5 } })
+    Device.Pin.set lamp Low
+    String.join ", " [taken, missing, twice]
+  }
+}
+
+/// Waits for a button to go down and up.
+button : Unit ->{IO, Async; DeviceError} String
+let button () = provide Device.Host.pins {
+  scope {
+    let key = Device.Pin.input 3
+    let down = Device.Pin.changed key High
+    let up = Device.Pin.changed key down
+    show down ++ " " ++ show up
+  }
+}
+
+/// Asks the sensor until it answers.
+attempts : Unit ->{IO, Async; DeviceError} String
+let attempts () = provide Device.Host.sensor {
+  let rec ask seen =
+    try seen ++ show (count 128 (Sensor.read_block 64)) with
+    | DeviceError problem -> ask (seen ++ Device.describe problem ++ ", ")
+  ask ""
+}
+
+/// Gives the sensor one millisecond, then asks again.
+impatient : Unit ->{IO, Async; DeviceError} String
+let impatient () = provide Device.Host.sensor, Device.Host.timer {
+  let first =
+    race_first
+      (task { show (count 128 (Sensor.read_block 64)) })
+      (task {
+        Device.Timer.sleep 1000i64
+        "too late"
+      })
+  first ++ ", " ++ show (count 128 (Sensor.read_block 64))
+}
