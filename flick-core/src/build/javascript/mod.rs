@@ -15,7 +15,9 @@ pub use runner::{EntryFacts, entry_facts};
 
 use std::path::Path;
 
-use super::{Backend, Settings, bindings, builtin_modules_of, effects, specifier};
+use super::{
+    Backend, Settings, bindings, builtin_modules_of, effects, specifier, unconfirmed_no_alloc,
+};
 use crate::codegen::{self, Resolved};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::project::{Compilation, normalize};
@@ -33,7 +35,9 @@ pub fn preflight(
     let reached = flick_ir::Program::reached_items_from(&modules, [], []);
     for (module, items) in modules.into_iter().zip(reached) {
         module.each_storage_requirement_in(&items, |name, span| {
-            if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
+            if name == flick_ir::NO_ALLOC_CAPABILITY {
+                diagnostics.push(unconfirmed_no_alloc("flick/js", span));
+            } else if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
                 diagnostics.push(Diagnostic::error(
                     codes::P012,
                     format!("unsupported JavaScript storage capability `{name}`"),

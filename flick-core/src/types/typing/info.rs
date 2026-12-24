@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use flick_ir::{Adapter, Constructor, ForeignMode, StorageOwner};
+use flick_ir::{Adapter, Constructor, ForeignMode, InlineHint, NoAlloc, StorageOwner};
 use serde::{Deserialize, Serialize};
 
 use super::{ForeignOwnerPolicy, Owner, Typing};
@@ -34,6 +34,15 @@ pub(crate) type PendingResultService = (Type, Vec<Elem>, Option<Type>);
 
 pub fn range(span: Span) -> Range {
     (span.start, span.end)
+}
+
+/// What the attributes of top-level functions say about their code.
+#[derive(Debug, Default)]
+pub struct FunctionMarks {
+    /// The `@inline` hint of each function that has one.
+    pub inline: Vec<(String, InlineHint)>,
+    /// The `@no_alloc` demand of each function that has one.
+    pub no_alloc: Vec<NoAlloc>,
 }
 
 /// Checked layout of a fresh shallow update (`{ ...r; f = v }`) on a mutable

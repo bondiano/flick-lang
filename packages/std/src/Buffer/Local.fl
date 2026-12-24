@@ -50,12 +50,7 @@ let capacity b =
 at : Mutable s m n a -> Int ->{mut s} Option a
 let at b i =
   match b with
-  | Mutable slots p ->
-    if i < p.used then
-      try Some (Local.Array.get slots i) with
-      | Local.Array.IndexError _ -> None
-    else
-      None
+  | Mutable slots p -> if i < p.used then Local.Array.get_option slots i else None
 
 /// Read by a run-time index within the initialized prefix.
 get : Mutable s m n a -> Int ->{mut s} Option a
@@ -71,13 +66,9 @@ set : Mutable s Managed n a -> Int -> a ->{mut s} Bool
 let set b i x =
   match b with
   | Mutable slots p ->
-    if i <= p.used then
-      try
-        Local.Array.set slots i x
-        if i == p.used then p.used = i + 1
-        true
-      with
-      | Local.Array.IndexError _ -> false
+    if i <= p.used && Local.Array.try_set slots i x then
+      if i == p.used then p.used = i + 1
+      true
     else
       false
 

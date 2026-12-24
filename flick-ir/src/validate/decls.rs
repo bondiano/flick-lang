@@ -161,6 +161,20 @@ impl Validator<'_> {
                 ));
             }
         }
+        for demand in &module.exports.no_alloc {
+            self.span(demand.span);
+            let exists = module.items.iter().any(|item| match &item.kind {
+                ItemKind::Value { name, .. } => *name == demand.item,
+                ItemKind::Foreign(f) => f.name == demand.item,
+                _ => false,
+            });
+            if !exists {
+                self.problems.push(format!(
+                    "`{}` demands no allocation of missing value `{}`",
+                    module.name, demand.item
+                ));
+            }
+        }
         let mut seen = BTreeSet::new();
         for decl in &module.types {
             if !seen.insert(decl.name.as_str()) {

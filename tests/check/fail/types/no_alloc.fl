@@ -1,0 +1,32 @@
+module App.NoAllocTargets exposing (..)
+
+@no_alloc
+@no_alloc when vm
+twice : Int -> Int
+let twice x = x + x
+//~ FLICK-T144 @4:1-4:18 `twice` already has `@no_alloc`: join the conditions with `||`
+
+@no_alloc
+@inline
+thrice : Int -> Int
+let thrice x = x + x + x
+//~ FLICK-T144 @9:1-9:10 `thrice` has `@inline` and `@no_alloc`: a function that is checked is never expanded, remove `@inline`
+
+@no_alloc
+limit : Int
+let limit = 10
+//~ FLICK-T144 @15:1-15:10 `@no_alloc` belongs before a Flick function with a body: `limit` is no function
+
+@no_alloc
+type Color = Red | Green
+//~ FLICK-T144 @20:1-20:10 `@no_alloc` belongs before a Flick function with a body, not a type
+
+@no_alloc
+floor : Float -> Int
+foreign pure floor from "math" "floor"
+//~ FLICK-T144 @24:1-24:10 `@no_alloc` belongs before a Flick function with a body, not a `foreign` declaration
+
+@no_alloc when wsam
+square : Int -> Int
+let square x = x * x
+//~ FLICK-P066 @29:16-29:20 unknown environment tag `wsam` in condition `wsam`; known tags: `browser`, `bun`, `cgo`, `cloudflare`, `component`, `effect`, `effect-adapter`, `go`, `js`, `native`, `node`, `rt`, `vm`, `wasi`, `wasm`

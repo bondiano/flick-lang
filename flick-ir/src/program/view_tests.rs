@@ -60,6 +60,7 @@ fn program_view_matches_owned_program_encoding_and_remaps_spans() {
         package: None,
         exports: crate::Exports {
             ownership_evidence: Vec::new(),
+            no_alloc: Vec::new(),
             values: vec![crate::Exported {
                 name: "pair".into(),
                 sync: Some(0),
@@ -347,6 +348,7 @@ fn each_referenced_module_finds_every_ir_module_reference() {
         package: None,
         exports: crate::Exports {
             ownership_evidence: Vec::new(),
+            no_alloc: Vec::new(),
             values: Vec::new(),
             reexports: vec![crate::Reexport {
                 module: "M.Reexport".into(),

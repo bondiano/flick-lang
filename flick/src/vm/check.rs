@@ -1,11 +1,15 @@
 //! Check runtime availability on the same lowered entry graph used for execution.
 #[cfg(feature = "vm")]
 use super::lower;
+#[cfg(feature = "vm")]
+use flick_core::build::unconfirmed_no_alloc;
 use flick_core::diagnostics::Diagnostic;
 #[cfg(feature = "vm")]
 use flick_core::diagnostics::{Severity, codes};
 #[cfg(feature = "vm")]
 use flick_core::ir::memory::Name;
+#[cfg(feature = "vm")]
+use flick_core::opt::perceus::LowerError;
 #[cfg(feature = "vm")]
 use flick_core::project::Compiled;
 use flick_core::project::{Compilation, Project};
@@ -54,17 +58,26 @@ pub(crate) fn check_target(project: &Project, compilation: &Compilation) -> Vec<
     let lowered = match lower::lower_for_run(compilation, &roots, false, false) {
         Ok(lowered) => lowered,
         Err(err) => {
-            return vec![Diagnostic::new(
-                codes::P012,
-                Severity::Error,
-                format!("VM lowering failed: {err}"),
-            )];
+            return vec![lowering_failed(&err)];
         }
     };
     check_lowered(runtime, &lowered, &roots, &compilation.modules)
         .err()
         .into_iter()
         .collect()
+}
+
+/// The diagnostic for a program the memory lowering refuses.
+#[cfg(feature = "vm")]
+pub(super) fn lowering_failed(err: &LowerError) -> Diagnostic {
+    if let LowerError::NoAlloc(span) = err {
+        return unconfirmed_no_alloc("flick/vm", *span);
+    }
+    Diagnostic::new(
+        codes::P012,
+        Severity::Error,
+        format!("VM lowering failed: {err}"),
+    )
 }
 
 #[cfg(feature = "vm")]

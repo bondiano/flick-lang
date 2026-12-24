@@ -256,6 +256,23 @@ fn attribute_hover_explains_inline_and_keeps_the_function_docs() {
 }
 
 #[test]
+fn attribute_hover_explains_no_alloc_with_its_condition() {
+    let source = "module App.Main exposing (twice)\n\n@no_alloc when wasm\ntwice : Int -> Int\nlet twice x = x + x\n";
+    let f = fixture_of(&[("src/App/Main.fl", source)]);
+    let start = u32::try_from(source.find("@no_alloc").expect("attribute")).expect("small");
+    let (markdown, range) = f
+        .ide()
+        .hover(f.file("App.Main"), start + 1)
+        .expect("@no_alloc");
+    assert!(
+        markdown.contains("```flick\n@no_alloc when wasm\n```"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("allocates no memory"), "{markdown}");
+    assert_eq!(range, (start, start + 9));
+}
+
+#[test]
 fn attribute_hover_explains_capability_claims_and_their_review() {
     let source = "module App.Main exposing (..)\n\n@reviewed \"native-pool@3.0.1 sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"\n@capability Share when Share a\ntype Pool a\n";
     let f = fixture_of(&[("src/App/Main.fl", source)]);

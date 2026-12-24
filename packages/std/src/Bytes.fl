@@ -65,6 +65,7 @@ let get_proven index bytes =
   match get index bytes with
   | Some x -> x
   | None -> Proven.out_of_reach ()
+  @native "flick:rt" "bytesAt" when wasm
 
 /// The bytes in `[start, end)` when `0 <= start <= end <= length bytes`.
 /// A valid empty range yields `Some empty`.

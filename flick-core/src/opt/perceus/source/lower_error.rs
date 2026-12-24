@@ -10,13 +10,30 @@ use super::super::Error as OwnershipError;
 #[derive(Debug)]
 pub enum LowerError {
     Declarations(String),
-    Unsupported { form: String, span: Span },
-    UnboundLocal { name: String, span: Span },
-    UnknownGlobal { name: Name, span: Option<Span> },
+    Unsupported {
+        form: String,
+        span: Span,
+    },
+    /// A `@no_alloc` the memory representation cannot confirm.
+    NoAlloc(Span),
+    UnboundLocal {
+        name: String,
+        span: Span,
+    },
+    UnknownGlobal {
+        name: Name,
+        span: Option<Span>,
+    },
     DuplicateGlobal(Name),
     Limit(Span),
-    Ownership { code: CodeId, error: OwnershipError },
-    Pattern { error: memory::Error, span: Span },
+    Ownership {
+        code: CodeId,
+        error: OwnershipError,
+    },
+    Pattern {
+        error: memory::Error,
+        span: Span,
+    },
     Program(memory::Error),
 }
 
@@ -28,6 +45,9 @@ impl fmt::Display for LowerError {
             }
             Self::Unsupported { form, span } => {
                 write!(f, "memory lowering does not yet support {form} at {span:?}")
+            }
+            Self::NoAlloc(span) => {
+                write!(f, "memory lowering cannot confirm `@no_alloc` at {span:?}")
             }
             Self::UnboundLocal { name, span } => {
                 write!(f, "unbound memory source local {name} at {span:?}")

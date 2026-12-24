@@ -18,7 +18,7 @@ use crate::iface::Interface;
 use crate::numeric::Num;
 use crate::source::Span;
 use crate::types::lang::Lang;
-use flick_ir::{InlineHint, Label};
+use flick_ir::Label;
 
 mod finish;
 mod info;
@@ -30,8 +30,8 @@ pub(super) use info::PendingConUse;
 pub(crate) use info::PendingResultService;
 pub(super) use info::{AtOnceSite, OpenScopes, PendingPureImpl};
 pub use info::{
-    Coercion, DefaultShape, ForeignInfo, Identity, IndexWorker, Range, Ref, StorageSpreadInfo,
-    passes_dictionary, range,
+    Coercion, DefaultShape, ForeignInfo, FunctionMarks, Identity, IndexWorker, Range, Ref,
+    StorageSpreadInfo, passes_dictionary, range,
 };
 mod owner_productivity;
 mod owner_templates;
@@ -190,8 +190,7 @@ pub struct Typing {
     #[cfg(not(target_arch = "wasm32"))]
     /// Top-level functions marked with `@export "name"` for host export.
     pub host_exports: Vec<flick_ir::HostExport>,
-    /// The `@inline` hint of each top-level function that has one.
-    pub inline_hints: Vec<(String, InlineHint)>,
+    pub function_marks: FunctionMarks,
     /// Top-level functions tagged by an enclosing factory.
     pub makers: HashMap<String, String>,
     /// The types of the module marked `@cell`: a value of one holds one value.

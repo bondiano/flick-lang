@@ -16,7 +16,7 @@ use crate::build::LoweredBuiltin;
 use crate::iface::{Decl, Interface, Namespace};
 use crate::ir::memory::{self, Name as MemoryName};
 use crate::ir::{Item, ItemKind, Module, Pat};
-use crate::opt::perceus;
+use crate::opt::perceus::{self, LowerError};
 use crate::project::{Compilation, Compiled};
 use crate::types::NativeOverrideEnv;
 use reachability::reachable_builtins;
@@ -58,7 +58,7 @@ pub fn lower_compilation(
     compilation: &Compilation,
     entries: &[MemoryName],
     release: bool,
-) -> Result<LoweredProgram, String> {
+) -> Result<LoweredProgram, LowerError> {
     let modules = &compilation.modules;
     let explicit_ir: Vec<Module> = modules
         .iter()
@@ -111,8 +111,7 @@ pub fn lower_compilation(
         module_dirs,
         policy,
         cfg!(not(target_arch = "wasm32")),
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     Ok(LoweredProgram { program, root })
 }
 
@@ -134,7 +133,7 @@ pub fn lower_compilation_for_vm_run(
     entries: &[MemoryName],
     release: bool,
     include_all_module_globals: bool,
-) -> Result<LoweredProgram, String> {
+) -> Result<LoweredProgram, LowerError> {
     let modules = &compilation.modules;
     let explicit_ir: Vec<Module> = modules
         .iter()
@@ -185,7 +184,7 @@ pub fn lower_compilation_for_vm_run(
         })
         .collect();
 
-    let try_lower_set = |target_roots: &[&MemoryName]| -> Result<memory::Program, String> {
+    let try_lower_set = |target_roots: &[&MemoryName]| -> Result<memory::Program, LowerError> {
         match perceus::lower_roots_for_vm(
             ir.iter().map(AsRef::as_ref),
             declarations.iter().map(AsRef::as_ref),
@@ -202,7 +201,7 @@ pub fn lower_compilation_for_vm_run(
                 module_dirs.clone(),
                 policy.clone(),
             )
-            .map_err(|_| closed_err.to_string()),
+            .map_err(|_| closed_err),
         }
     };
 
@@ -266,7 +265,7 @@ pub fn lower_compilation_against_externals(
     entries: &[MemoryName],
     external_globals: &BTreeSet<MemoryName>,
     allow_stdlib_bridge: bool,
-) -> Result<LoweredProgram, String> {
+) -> Result<LoweredProgram, LowerError> {
     let modules = &compilation.modules;
     let explicit_ir: Vec<Module> = modules.iter().map(|m| (*m.ir).clone()).collect();
     let extra_seeds: Vec<&str> = external_globals.iter().map(|g| g.module.as_str()).collect();
@@ -303,8 +302,7 @@ pub fn lower_compilation_against_externals(
         &roots,
         external_globals.clone(),
         allow_stdlib_bridge,
-    )
-    .map_err(|err| err.to_string())?;
+    )?;
     Ok(LoweredProgram {
         program,
         root: None,
@@ -314,7 +312,7 @@ pub fn lower_compilation_against_externals(
 fn declarations_from<'a>(
     modules: &'a [Compiled],
     reachable: &[&'static LoweredBuiltin],
-) -> Result<Vec<Cow<'a, Interface>>, String> {
+) -> Result<Vec<Cow<'a, Interface>>, LowerError> {
     let mut roots = HashMap::new();
     let mut resolved = Vec::new();
     for module in modules {
@@ -323,10 +321,10 @@ fn declarations_from<'a>(
             .insert(declaration.module.as_str(), resolved.len())
             .is_some()
         {
-            return Err(format!(
-                "invalid counted declaration context: duplicate declaration context {}",
+            return Err(LowerError::Declarations(format!(
+                "duplicate declaration context {}",
                 declaration.module
-            ));
+            )));
         }
         resolved.push(Cow::Borrowed(declaration));
     }

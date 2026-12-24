@@ -104,7 +104,11 @@ fn program(entries: Vec<(&str, Expr)>) -> Program {
 
 fn instance(name: &str, body: Expr) -> (Store<()>, Instance) {
     let ir = program(vec![(name, body)]);
-    let bytes = emit(&ir, &[("Example".into(), name.into())]).expect("emit Wasm");
+    instance_of(&ir, &[("Example".into(), name.into())])
+}
+
+fn instance_of(ir: &Program, roots: &[(String, String)]) -> (Store<()>, Instance) {
+    let bytes = emit(ir, roots).expect("emit Wasm");
     let engine = Engine::default();
     let module = wasmtime::Module::new(&engine, bytes).expect("validate native Wasm code");
     let mut store = Store::new(&engine, ());
@@ -361,6 +365,7 @@ fn unsupported_task_and_storage_report_the_same_span_in_check_and_emission() {
     for (kind, name) in [(task, "task"), (transfer, "storage"), (atomic, "storage")] {
         let source = program(vec![("entry", expr(kind, int()))]);
         let expected = super::CodegenError {
+            code: "P012",
             span: Some(span()),
             message: format!("unsupported Wasm seed expression: {name}"),
         };
@@ -379,6 +384,7 @@ fn a_pool_slot_is_refused_by_name_in_check_and_emission() {
     let source = program(vec![("entry", expr(slot, int()))]);
     let roots = [("Example".into(), "entry".into())];
     let expected = super::CodegenError {
+        code: "P012",
         span: Some(span()),
         message: "direct Wasm does not support arenas or buffer pools: a pool slot needs the vm, \
                   js or go target"
@@ -423,6 +429,7 @@ fn independently_allocated_records_compare_by_contents() {
 mod heap;
 mod kernels;
 mod managed_values;
+mod no_alloc;
 
 #[test]
 fn empty_list_in_a_generalized_record_survives_a_concrete_use() {

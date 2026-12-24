@@ -1,9 +1,10 @@
 use flick_backend::{
     Capability, Descriptor, location_requirements_view, storage_requirements_view,
 };
+use flick_core::build::unconfirmed_no_alloc;
 use flick_core::diagnostics::{Diagnostic, codes};
 use flick_core::source::Span;
-use flick_ir::STORAGE_CAPABILITY_VERSION;
+use flick_ir::{NO_ALLOC_CAPABILITY, STORAGE_CAPABILITY_VERSION};
 
 use super::Prepared;
 
@@ -43,6 +44,15 @@ pub(super) fn prepare(data: &mut Prepared, descriptor: &Descriptor) {
             .any(|cap| cap.name == name && cap.version == STORAGE_CAPABILITY_VERSION)
         {
             let span = Span::new(data.files[site.file.index() as usize], site.start, site.end);
+            if name == NO_ALLOC_CAPABILITY {
+                // the preflight of JavaScript has already refused every site
+                if !data.diagnostics.iter().any(|d| d.code == codes::T145) {
+                    let backend = &data.request.backend.identity.id;
+                    let refusal = unconfirmed_no_alloc(backend, span);
+                    data.diagnostics.push(refusal);
+                }
+                continue;
+            }
             data.diagnostics.push(Diagnostic::error(
                 codes::P013,
                 format!("backend lacks required capability `{name}`"),

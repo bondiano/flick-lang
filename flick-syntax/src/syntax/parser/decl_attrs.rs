@@ -23,6 +23,7 @@ pub(super) fn attribute(p: &mut Parser) {
 pub(super) fn attribute_with(p: &mut Parser, stop: AttrStop) {
     let m = p.start();
     p.bump();
+    let conditional = p.at_word("no_alloc");
     if p.at(K::Ident) || p.current().is_keyword() {
         p.bump_as(K::Ident);
         if p.raw().kind == K::Dot
@@ -36,6 +37,16 @@ pub(super) fn attribute_with(p: &mut Parser, stop: AttrStop) {
         }
     } else {
         p.expect(K::Ident);
+    }
+    if conditional && p.at(K::WhenKw) && !p.raw().line_start {
+        p.push(Ctx::Inline {
+            threshold: u32::MAX,
+        });
+        p.bump();
+        when_cond(p);
+        p.pop();
+        p.complete(m, K::Attribute);
+        return;
     }
     // words, strings, numbers and commas on the attribute's line:
     // `@ts "ReadonlyArray<{0}>"`, `@default -1`, `@capability Send when Send k, Send v`;

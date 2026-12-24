@@ -67,3 +67,25 @@ pub fn inline_hint<'a>(node: &Node, src: &'a str) -> Option<Result<&'a str, &'st
         _ => Err("`@inline` takes `always`, `never` or nothing"),
     })
 }
+
+/// The condition of a `@no_alloc` attribute: `None` inside for a bare one,
+/// the text after `when` otherwise. `None` when `node` is another attribute,
+/// `Some(Err(..))` when something else follows the name.
+#[must_use]
+pub fn no_alloc<'a>(node: &Node, src: &'a str) -> Option<Result<Option<&'a str>, &'static str>> {
+    let parts = attr_parts(node, src)?;
+    if parts.namespaced || parts.name != "no_alloc" {
+        return None;
+    }
+    if parts.args.is_empty() {
+        return Some(Ok(None));
+    }
+    let condition = node.nodes().find(|n| n.kind == K::WhenCond).map(|cond| {
+        let (start, end) = cond.range();
+        src[start as usize..end as usize].trim()
+    });
+    Some(match condition {
+        Some(text) if !text.is_empty() => Ok(Some(text)),
+        _ => Err("`@no_alloc` takes nothing or `when` and a condition, as `@no_alloc when wasm`"),
+    })
+}

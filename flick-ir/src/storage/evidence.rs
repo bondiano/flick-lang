@@ -9,6 +9,10 @@ use super::{StorageExpr, StorageOp, StorageOwner};
 
 pub const MEMORY_EVIDENCE_VERSION: u8 = 1;
 
+/// The backend confirms that code allocates nothing: `@no_alloc`, and a
+/// storage operation that requires [`MemoryProperty::NoAlloc`].
+pub const NO_ALLOC_CAPABILITY: &str = "memory.no-alloc";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MemoryPlace {
     Managed,
@@ -72,7 +76,7 @@ impl MemoryProperty {
                 direction: DeviceDirection::FromDevice,
                 ..
             } => "memory.device.receive",
-            Self::NoAlloc => "memory.no-alloc",
+            Self::NoAlloc => NO_ALLOC_CAPABILITY,
         })
     }
 

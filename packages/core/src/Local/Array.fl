@@ -14,6 +14,7 @@ module Local.Array exposing (
   get,
   get_option,
   set,
+  try_set,
   to_list,
 )
 
@@ -94,6 +95,16 @@ let set a index x =
     store a index x
   else
     Fail.fail (IndexError { index; length = size a })
+
+/// Replaces the element at `index` and answers whether there is one. Outside
+/// the array it changes nothing and, unlike `set`, builds no error.
+try_set : Array s a -> Int -> a ->{mut s} Bool
+let try_set a index x =
+  if index >= 0 && index < size a then
+    store a index x
+    true
+  else
+    false
 
 /// A list of the current elements, independent of later writes.
 to_list : Array s a ->{mut s} List a

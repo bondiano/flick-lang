@@ -1,7 +1,10 @@
 use crate::Expr;
 use std::collections::BTreeSet;
 
-use super::{PRIVATE_STORAGE_CAPABILITIES, StorageFieldMode, StorageLayout, StorageOp, slot_type};
+use super::{
+    NO_ALLOC_CAPABILITY, PRIVATE_STORAGE_CAPABILITIES, StorageFieldMode, StorageLayout, StorageOp,
+    slot_type,
+};
 
 impl crate::Module {
     /// Enumerate storage instructions in this module that are not supported on
@@ -126,6 +129,11 @@ impl crate::Module {
                 f("ownership.invalid-evidence", span);
             } else if let Some(cap) = claim.required_capability {
                 f(cap.as_str(), span);
+            }
+        }
+        for demand in &self.exports.no_alloc {
+            if counts(item_at(&demand.item)) {
+                f(NO_ALLOC_CAPABILITY, demand.span);
             }
         }
         for exported in &self.exports.values {

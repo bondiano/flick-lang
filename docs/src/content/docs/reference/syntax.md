@@ -153,7 +153,8 @@ Contextual words are ordinary names everywhere except in one position:
   and `:` in a type (see [packed modules](../modules/#packed-modules-and-existential-results));
 - foreign modes `pure`, `effect`, `blocked`, the sources `global` and `inline`
   after `from`, and `inline` after `foreign module`;
-- `always` and `never` after `@inline` (see [inline hints](#inline-hints));
+- `always` and `never` after `@inline` (see [inline hints](#inline-hints)), and
+  `when` after `@no_alloc`;
 - foreign metadata: core contract words (`arity`, `catch`, `retention`,
   `nullable`, `optional`, `reviewed`, `owned`) plus adapter words declared by
   the active backend (such as `this`, `cancel`, `variadic` on `flick/js` and
@@ -664,6 +665,7 @@ type Gauge = Gauge Float
 | `@native` | indented after a top-level `let` body | environment-conditional native binding override over the Flick fallback body | [native overrides](../ffi/#native-overrides) |
 | `@export "name"` | a top-level `let` function | exports the function to host callers under `"name"`; validated by the target backend | [host exports and libraries](../codegen/#host-exports-and-libraries) |
 | `@inline`, `@inline always`, `@inline never` | the signature or `let` of a top-level function | a hint for the release optimizer, one per function | [inline hints](#inline-hints) |
+| `@no_alloc`, `@no_alloc when wasm` | the signature or `let` of a top-level function | the target confirms that the function allocates no memory while it runs, or the build fails | [functions that do not allocate](#functions-that-do-not-allocate) |
 | `@stores` | a type without constructors or a body, or a native type | its values keep the functions they are given | [qualifiers](../regions/#qualifiers) |
 | `@capability Class`, `@capability Class when Class a, …` | a type without constructors or a body, or a native type | it has a storage capability, `Send`, `Share` or `DeepImmutable`, when each listed parameter has the class listed with it | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
 | `@reviewed "pkg@1.2.0 sha256:…"` | a type with `@capability` claims | the package and version whose representation someone reviewed for the claims; needed outside the built-in modules | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
@@ -673,8 +675,9 @@ type Gauge = Gauge Float
 | `@name` / `@ns.name` (plugin-declared) | a declaration, variant, or record type field | plugin-defined metadata exposed to derives and editor hover | [plugins](../plugins/#what-a-plugin-gives) |
 
 An unknown attribute, a misplaced one, or one with arguments it does not take
-is `FLICK-S014`; `@inline` has [codes of its own](#inline-hints). Hovering an
-attribute in the editor shows what it says.
+is `FLICK-S014`; `@inline` and `@no_alloc` have
+[codes](#inline-hints) [of their own](#functions-that-do-not-allocate). Hovering
+an attribute in the editor shows what it says.
 
 ### Inline hints
 
@@ -712,6 +715,61 @@ malformed or misplaced hint is `FLICK-S032`, a second hint of one function
 `FLICK-T112`, and a hint before a declaration that is no Flick function with a
 body, such as a value, a type, a record field or a `foreign` declaration,
 `FLICK-T113`.
+
+### Functions that do not allocate
+
+`@no_alloc` stands before the signature or the `let` of a top-level Flick
+function. It demands that the function allocates no memory from entry to return,
+also when it fails with a typed error. The build proves this for the chosen
+target and profile or stops with `FLICK-T145`: nothing is assumed, and a
+measured count of zero is not a proof.
+
+```flick
+import Bytes
+
+/// How many bytes from `i` on are at least 128.
+@no_alloc when wasm
+count_high : Bytes.Bytes -> Int -> Int -> Int
+let rec count_high bytes i total =
+  if i >= 0 && i < Bytes.length bytes then
+    let found = if Bytes.get_proven i bytes >= 128 then 1 else 0
+    count_high bytes (i + 1) (total + found)
+  else
+    total
+```
+
+Direct WebAssembly confirms the demand today: the backend follows every call of
+the generated code, in debug and in release builds apart, and names the calls
+that lead to an allocation. JavaScript, Go and the VM refuse a program that runs
+such a function, since the JavaScript engine, the Go compiler and the VM's own
+working memory are outside the proof. `@no_alloc when wasm` limits the demand to
+the targets the condition holds for, with the condition of
+[native overrides](../ffi/#native-overrides). The other targets build the function as usual, without the
+guarantee.
+
+| In the function or in what it calls | Counts as an allocation |
+| - | - |
+| a request to the target's allocator, also one served from a freed block | yes |
+| growing memory, or storage that grows on demand | yes |
+| a list, record, tuple, closure, `Some x` or an error with a payload | yes, unless the target keeps it out of memory |
+| a call of a function value, or of a host function without evidence | yes: its code is unknown |
+| storage made on first use, such as a lazy static | yes, at that use |
+| the arguments, and buffers the caller made | no: they exist before the entry |
+| writing into, or copying into, memory that already exists | no |
+| taking and returning a ready slot of a reserved pool, or a bump inside a reserved arena | no, but a wrapper around the result is one |
+| the adapter a component puts around an export to convert its arguments and result | no: it runs outside the function, and it does allocate |
+| stack space | no: `@no_alloc` does not bound the stack |
+
+So reading with `Bytes.get` allocates its `Some` where `Bytes.get_proven` reads the
+byte alone, and `Buffer.Local.set` writes in place. The demand says nothing about
+running time, suspension or copying. The optimizer never expands such a function
+at its calls, so the checked code is the code that runs. Every copy
+specialization makes is checked, and a function the program never reaches
+demands nothing.
+
+A function takes one `@no_alloc`, not together with `@inline`. A malformed or
+misplaced one is `FLICK-S033`; a second one, one beside `@inline`, and one
+before a declaration that is no Flick function with a body are `FLICK-T144`.
 
 ## Types, rows and kinds
 

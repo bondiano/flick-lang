@@ -105,6 +105,9 @@ const OFFICIAL_MODELS: &[BuiltinBackend] = &[
     ),
     ("flick/go", "go", &[(&["cgo"], None, false)], &["native"]),
     ("flick/vm", "vm", &[], &["native"]),
+    // Its hosts `node` and `browser` are left out: outside a project these tags
+    // mean the hosts of JS, and `when node` has to stay narrower than `when js`.
+    ("flick/wasm", "wasm", &[], &["wasi", "component"]),
 ];
 
 fn owned(items: &[&str]) -> Vec<String> {
@@ -122,7 +125,7 @@ fn eval_world(expr: &when::Expr, world: &[&str]) -> bool {
 }
 
 impl NativeOverrideEnv {
-    /// Default standalone environment (`flick/js` + `flick/go` vocabulary, active `js/rt/node`).
+    /// Default standalone environment (the tags of the official backends, active `js/rt/node`).
     pub fn default_js() -> &'static Self {
         static DEFAULT: OnceLock<NativeOverrideEnv> = OnceLock::new();
         DEFAULT.get_or_init(Self::official_js)
@@ -138,8 +141,8 @@ impl NativeOverrideEnv {
         })
     }
 
-    /// Builds an environment with the official `flick/js` and `flick/go` models
-    /// and default active tags `{js, rt, node}`.
+    /// Builds an environment with the models of the official backends and
+    /// the default active tags `{js, rt, node}`.
     pub fn official_js() -> Self {
         let mut backends = Vec::with_capacity(OFFICIAL_MODELS.len());
         let mut vocabulary = BTreeSet::new();
@@ -158,6 +161,11 @@ impl NativeOverrideEnv {
             let foreign_spec = match short {
                 "go" => ForeignBackendSpec::go(),
                 "vm" => ForeignBackendSpec::vm(),
+                // a WIT import takes no adapter words
+                "wasm" => ForeignBackendSpec {
+                    backend_id: id.to_owned(),
+                    ..ForeignBackendSpec::default()
+                },
                 _ => ForeignBackendSpec::js(),
             };
             backends.push(BackendTagModel {
@@ -222,6 +230,19 @@ impl NativeOverrideEnv {
             }
         }
         holds
+    }
+
+    /// Whether a demand made `when condition` stands in this environment. One
+    /// that cannot be decided stands, as does one of a built-in module, whose
+    /// IR every environment shares: it must not disappear unnoticed.
+    pub fn demands(&self, condition: &str) -> bool {
+        let (false, Some(active), Ok(expr)) =
+            (self.every_clause, &self.active_tags, when::parse(condition))
+        else {
+            return true;
+        };
+        let active: Vec<&str> = active.iter().map(String::as_str).collect();
+        eval_world(&expr, &active)
     }
 
     /// Selects the unique strictly most-specific matching override among `conds`,

@@ -381,7 +381,9 @@ fn global_sources<'a>(
     for (&module, items) in module_vec.iter().zip(reached) {
         let mut missing = None;
         module.each_storage_requirement_in(items, |name, span| {
-            if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
+            if name == flick_ir::NO_ALLOC_CAPABILITY {
+                missing.get_or_insert(LowerError::NoAlloc(span));
+            } else if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
                 missing.get_or_insert_with(|| unsupported(name, span));
             }
         });

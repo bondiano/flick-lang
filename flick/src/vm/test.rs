@@ -244,13 +244,8 @@ pub(crate) fn run_compiled(
         .iter()
         .map(|suite| MemoryName::new(suite, "tests"))
         .collect();
-    let lowered = lower::lower(compilation, &entries, setup.release).map_err(|err| {
-        TestError::Diagnostics(vec![Diagnostic::new(
-            codes::P012,
-            Severity::Error,
-            format!("VM lowering failed: {err}"),
-        )])
-    })?;
+    let lowered = lower::lower(compilation, &entries, setup.release)
+        .map_err(|err| TestError::Diagnostics(vec![super::check::lowering_failed(&err)]))?;
     super::check::check_lowered(
         setup.execution.runtime,
         &lowered,

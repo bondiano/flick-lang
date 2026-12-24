@@ -1,6 +1,7 @@
 //! Module header, imports and declarations.
 
 use super::decl_context::{context_ahead, variant_context_ahead};
+use super::native::when_cond;
 use super::{Ctx, Done, EntryMode, K, Parser, expr, pattern, types};
 use crate::diagnostics::codes;
 use crate::syntax::kind::FOREIGN_MODES;

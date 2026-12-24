@@ -43,6 +43,18 @@ break programs.
   what is missing. `List.map`, `List.reverse` and `List.sort` keep a proven
   length. A release build checks the bounds once where the guard of a `List`
   read is those two conditions alone.
+- **Functions that do not allocate.** `@no_alloc` before a top-level
+  function demands that it allocates no memory from entry to return, also
+  when it fails. The build for a target confirms it or stops with
+  `FLICK-T145` at the call that leads to an allocation. Direct Wasm confirms
+  it in debug and release builds; JavaScript, Go and the VM refuse.
+  `@no_alloc when wasm` limits the demand to the targets the condition holds
+  for. `FLICK-S033` and `FLICK-T144` report a misplaced or repeated
+  attribute. The IR moves to 0.35.0 for the demand, so backend components
+  built for 0.34.0 are refused.
+- **Writes without an error value.** `Local.Array.try_set` answers whether
+  the index is inside the array. `Buffer.Local.set` uses it and allocates
+  nothing on direct Wasm, and `Bytes.get_proven` reads the byte alone there.
 - **One sort.** A release build drops `List.sort` of `Int`s that an earlier
   `List.sort` left in order, through `List.filter` and `List.take`.
 - **Standard library.** `EqHash.with`, the `Schema` builders `unsafe_case`,

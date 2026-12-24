@@ -34,7 +34,7 @@ pub use data::{
     Constructor, ConstructorDecl, EnumLit, ForeignTypeForm, JsClass, Rep, TypeDecl, TypeName,
 };
 pub use dict::Dict;
-pub use exports::{Exported, Exports, HostExport, Reexport};
+pub use exports::{Exported, Exports, HostExport, NoAlloc, Reexport};
 pub use expr::{
     Arm, BinOp, Expr, ExprKind, Initialization, Item, ItemKind, Label, Lit, Module, Param, Pat,
     Prefix, RecordField, Stmt, operation_arity,
@@ -68,7 +68,7 @@ pub use storage::{
     ARENA_MODULE, ATOMIC_PROGRESS_COOPERATIVE, ATOMIC_PROGRESS_SCALAR_LOCK_FREE,
     ATOMIC_PROGRESS_SNAPSHOT_CONDITIONAL, AtomicAccess, BUFFER_POOL_MODULE, ByteOrder,
     DeviceDirection, MEMORY_EVIDENCE_VERSION, MemoryEvidence, MemoryPlace, MemoryProperty,
-    MemoryRange, PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION,
+    MemoryRange, NO_ALLOC_CAPABILITY, PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION,
     STORAGE_PUBLICATION_CAPABILITY, STORAGE_PUBLICATION_GC_STRATEGY,
     STORAGE_PUBLICATION_RC_STRATEGY, StorageExpr, StorageFieldMode, StorageLayout, StorageOp,
     StorageOrder, StorageOwner,

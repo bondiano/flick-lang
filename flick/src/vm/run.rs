@@ -270,11 +270,7 @@ fn run_source_program(
     ) {
         Ok(lowered) => lowered,
         Err(err) => {
-            let diagnostic = Diagnostic::new(
-                codes::P012,
-                Severity::Error,
-                format!("VM lowering failed: {err}"),
-            );
+            let diagnostic = super::check::lowering_failed(&err);
             report::render(global, sources, &[diagnostic]);
             return ExitCode::from(1);
         }

@@ -65,6 +65,17 @@ let independent xs = mut {
   before ++ Local.Array.to_list a ++ xs
 }
 
+// `try_set` answers instead of failing; a refused write changes nothing
+tried : Unit -> (List Bool, List Int)
+let tried () = mut {
+  let a = Local.Array.make 3 0
+  let below = Local.Array.try_set a (-1) 7
+  let first = Local.Array.try_set a 0 8
+  let last = Local.Array.try_set a 2 9
+  let above = Local.Array.try_set a 3 7
+  ([below, first, last, above], Local.Array.to_list a)
+}
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line (show (summed ()))
@@ -73,3 +84,4 @@ let main () =
   Platform.stdout_line (edges 3)
   Platform.stdout_line (show (shared ()))
   Platform.stdout_line (show (independent [1, 2]))
+  Platform.stdout_line (show (tried ()))
