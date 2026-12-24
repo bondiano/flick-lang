@@ -251,6 +251,7 @@ pub fn build_into_generation_for(
             target: options.target.clone(),
             out_dir: Some(generation.path().to_string_lossy().into_owned()),
             emit_ir: None,
+            memory_report: None,
             profile: options.profile,
             backend_fuel: options.backend_fuel,
             labels: None,
@@ -265,6 +266,7 @@ pub fn build_into_generation_for(
         generation: true,
         dev,
         built: RefCell::default(),
+        memory: RefCell::default(),
         modules,
     };
     let outcome = build.run();

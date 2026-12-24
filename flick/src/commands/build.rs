@@ -17,11 +17,12 @@ use super::out_dir::overlap;
 use super::summary::{self, Built};
 use crate::apart::drop_apart;
 use crate::args::{BuildArguments, LabelsArgument};
-use crate::artifact::{Artifact, resolve_root};
+use crate::artifact::resolve_root;
 use crate::backends::options::{self, ResolvedOptions, TargetChoice};
 use crate::backends::{self, Selected};
 use crate::cache;
 use crate::command::{Command, Outcome};
+use crate::memory_report::Report;
 use crate::package_cache;
 use crate::progress::{Mode, Progress};
 use crate::sources::FsHost;
@@ -32,6 +33,7 @@ mod cached;
 pub(crate) mod hooks;
 #[cfg(any(test, feature = "native-backends-development"))]
 mod js_artifacts;
+mod memory;
 mod native;
 mod plan;
 pub use plan::{BuildPlan, Purpose};
@@ -41,6 +43,7 @@ pub use publication::write;
 pub(super) use publication::{paths as publication_paths, publish_artifacts, write_artifacts};
 #[cfg(test)]
 mod publication_tests;
+mod record;
 pub(crate) mod settings;
 #[cfg(test)]
 mod snapshot_tests;
@@ -69,6 +72,8 @@ pub struct BuildCommand {
     pub dev: bool,
     /// What the last run wrote, for its summary.
     pub built: RefCell<Option<Built>>,
+    /// Where the last run uses memory, for `--memory-report`.
+    pub memory: RefCell<Option<Report>>,
     /// What the builds before this one compiled, for a command that builds
     /// again and again: `--watch` and `dev`. One build keeps nothing.
     pub modules: Option<Rc<RefCell<ModuleCache>>>,
@@ -85,6 +90,7 @@ impl BuildCommand {
             generation: false,
             dev: false,
             built: RefCell::default(),
+            memory: RefCell::default(),
         }
     }
 
@@ -96,40 +102,6 @@ impl BuildCommand {
         } else {
             Verb::Build
         }
-    }
-
-    fn record(
-        &self,
-        output: &BuildPlan,
-        modules: Option<usize>,
-        modules_of: &[(String, String)],
-        artifacts: &[Artifact],
-    ) {
-        let paths = output.backend.run_paths(artifacts);
-        let runners = modules_of
-            .iter()
-            .filter_map(|(name, module)| {
-                paths
-                    .iter()
-                    .find(|(n, _)| n == name)
-                    .map(|(_, path)| (module.clone(), output.out_dir.join(path)))
-            })
-            .collect();
-        let options = output
-            .options
-            .values
-            .iter()
-            .flat_map(|(key, values)| values.iter().map(move |value| (key.clone(), value.clone())))
-            .collect();
-        *self.built.borrow_mut() = Some(Built {
-            #[cfg(feature = "wasm-backends")]
-            backend: output.backend.pin(),
-            modules,
-            out_dir: output.out_dir.clone(),
-            runners,
-            launches: paths,
-            options,
-        });
     }
 }
 
@@ -145,9 +117,11 @@ impl Command for BuildCommand {
     fn run(&self) -> Outcome {
         // the cache key and the check of a cached build pin the same runtimes
         #[cfg(feature = "wasm-backends")]
-        return backends::packages::remembering_contents(|| self.build());
+        let outcome = backends::packages::remembering_contents(|| self.build());
         #[cfg(not(feature = "wasm-backends"))]
-        self.build()
+        let outcome = self.build();
+        self.print_memory();
+        outcome
     }
 }
 
@@ -221,9 +195,11 @@ impl BuildCommand {
         let resolved = match settings::resolve_options(
             self,
             host,
+            &mut sources,
             project.as_ref(),
             &backend,
             descriptor.as_ref(),
+            choice.short(),
         ) {
             Ok(resolved) => resolved,
             Err(diagnostics) => {

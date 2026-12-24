@@ -4,7 +4,7 @@
 //! records a pool once, the first time it acquires from it, and returns the
 //! slots it still holds when it closes.
 
-use flick_vm_core::arena_block::{SLOT_BYTES, WIDTHS};
+use flick_vm_core::arena_block::static_area_bytes;
 use flick_vm_core::{DefectSpec, Error};
 
 use crate::arena_blocks::{ArenaBlockHeap, Outcome, count, size};
@@ -34,12 +34,8 @@ pub fn make_static<H: ArenaBlockHeap>(
 ) -> Outcome<H::Val> {
     let spec = size(&args[0]).map_err(Err)?;
     let elements = size(&args[1]).map_err(Err)?;
-    // the pool's record, then its slot's record and elements
-    let budget = WIDTHS
-        .get(spec % 8)
-        .and_then(|&width| elements.checked_mul(width))
-        .and_then(|payload| payload.checked_add(2 * SLOT_BYTES));
-    let Some((_, arena, root)) = budget.and_then(|budget| heap.k_place_arena(execution, budget))
+    let Some((_, arena, root)) = static_area_bytes(spec % 8, elements)
+        .and_then(|budget| heap.k_place_arena(execution, budget))
     else {
         return Err(Ok(DefectSpec::custom("the host refused a static area")));
     };

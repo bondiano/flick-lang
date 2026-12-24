@@ -120,6 +120,8 @@ pub mod vm_http_hot_reload_guide;
 pub mod vm_image;
 pub mod vm_live_console;
 pub mod vm_live_timers;
+#[cfg(feature = "vm")]
+pub mod vm_memory_report;
 pub mod vm_native;
 pub mod vm_no_alloc;
 pub mod vm_pinned;

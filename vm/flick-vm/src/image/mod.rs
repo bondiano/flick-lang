@@ -36,7 +36,8 @@ use flick_core::types::Type;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-pub use format::{IMAGE_FORMAT_VERSION, IMAGE_MAGIC};
+pub use flick_vm_core::arena_block::static_area_bytes;
+pub use format::{IMAGE_FORMAT_VERSION, IMAGE_MAGIC, Parts, image_parts};
 #[cfg(not(target_arch = "wasm32"))]
 pub use load::execute_sandboxed_image_main_with_sink_measured;
 pub use load::{
@@ -179,6 +180,11 @@ pub(crate) struct ImageManifest {
     pub(crate) external_imports: BTreeMap<String, Interface>,
     /// Owning module name for each `CodeId` in `program`.
     pub(crate) code_owners: BTreeMap<CodeId, String>,
+    /// The bytes each `Static.area` of the program takes for as long as it
+    /// runs, `None` for one whose size the compiler could not tell. A plan for
+    /// the host: the reservation itself is checked when it is made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) static_areas: Vec<(Name, Option<u64>)>,
 }
 
 /// Compact CBOR byte-string serialization for raw WebAssembly components so a
@@ -298,6 +304,19 @@ impl VmImage {
     pub fn with_vm_plugins(mut self, plugins: Vec<BundledVmPlugin>) -> Self {
         self.vm_plugins = plugins;
         self
+    }
+
+    /// Records what each `Static.area` of the program takes, `None` when unknown.
+    #[must_use]
+    pub fn with_static_areas(mut self, areas: Vec<(Name, Option<u64>)>) -> Self {
+        self.manifest.static_areas = areas;
+        self
+    }
+
+    /// What each `Static.area` of the program takes, `None` when unknown.
+    #[must_use]
+    pub fn static_areas(&self) -> &[(Name, Option<u64>)] {
+        &self.manifest.static_areas
     }
 
     /// Returns whether any global in this image carries a snapshotted initial value.

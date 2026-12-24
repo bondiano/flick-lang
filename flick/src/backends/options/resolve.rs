@@ -131,6 +131,7 @@ pub(crate) fn resolve(
             values,
             #[cfg(feature = "vm")]
             vm_binary: None,
+            memory: None,
             backend_fuel: project.and_then(|p| p.config.build.backend_fuel),
         })
     } else {
