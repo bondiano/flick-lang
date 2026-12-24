@@ -32,22 +32,22 @@ whole : BigInt -> Int
 let whole n = Int.truncate (BigInt.to_number n)
 
 /// An article as the reader sees it, with its tags.
-article : Articles.Row -> List String -> Article
-let article row tags = {
+article : Articles.Row -> Articles.Details -> Article
+let article row details = {
   slug = row.slug
   title = row.title
   description = row.description
   body = row.body
-  tagList = tags
+  tagList = details.tags
   createdAt = row.created_at
   updatedAt = row.updated_at
-  favorited = row.favorited > 0n
-  favoritesCount = whole row.favorites
+  favorited = row.favorited
+  favoritesCount = whole details.favorites
   author = {
     username = row.username
     bio = row.bio
     image = row.image
-    following = row.following > 0n
+    following = row.following
   }
 }
 
@@ -62,6 +62,6 @@ let comment row = {
     username = row.username
     bio = row.bio
     image = row.image
-    following = row.following > 0n
+    following = row.following
   }
 }

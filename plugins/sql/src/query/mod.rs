@@ -14,8 +14,10 @@ mod code;
 mod expr;
 mod format;
 mod hover;
+mod list;
 pub mod parse;
 mod select;
+mod slots;
 mod text;
 mod write;
 
@@ -73,6 +75,13 @@ pub struct Scope {
     pub aliases: Vec<Alias>,
 }
 
+/// An enclosing query visible inside an inline `exists`. Its grouping
+/// rules apply to the columns the subquery reads from it.
+struct Outer {
+    scope: Scope,
+    bare: Vec<(String, String)>,
+}
+
 /// How a value crosses the driver, when a column decides it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Form {
@@ -113,6 +122,7 @@ pub enum At {
 
 /// A named parameter of the query.
 pub struct Param {
+    pub list: bool,
     pub name: String,
     pub span: Span,
     pub slot: usize,
@@ -124,6 +134,10 @@ pub struct Param {
 /// A value of the program, `$name`, `$name.field` or `$(e)`, passed beside
 /// the text: its expression and where its `$` is.
 pub struct Capture {
+    pub list: bool,
+    /// The capture controlling this clause, if this is the guard itself
+    /// or a use of its value. Each use can have its own column codec.
+    pub guard: Option<usize>,
     pub text: String,
     /// The whole capture, `$` with it.
     pub span: Span,
@@ -237,8 +251,11 @@ pub struct Cx<'b> {
     pub tables: Vec<Table>,
     /// The table of each alias variable.
     pub vars: Vec<usize>,
+    outer: Vec<Outer>,
     pub params: Vec<Param>,
     pub captures: Vec<Capture>,
+    /// Enclosing optional clauses, innermost last.
+    guards: Vec<usize>,
     pub literals: Vec<Literal>,
     pub slots: Vec<At>,
     pub proxies: usize,
@@ -270,91 +287,6 @@ impl Cx<'_> {
         }
     }
 
-    fn proxy(&mut self) -> usize {
-        self.proxies += 1;
-        self.proxies - 1
-    }
-
-    /// The named parameter `name`, added at its first use.
-    pub fn param(&mut self, name: &str, span: Span) -> usize {
-        if let Some(i) = self.params.iter().position(|p| p.name == name) {
-            return i;
-        }
-        let proxy = self.proxy();
-        self.params.push(Param {
-            name: name.to_owned(),
-            span,
-            slot: self.slots.len(),
-            nullable: false,
-            form: None,
-            proxy,
-        });
-        self.slots.push(At::Param(self.params.len() - 1));
-        self.params.len() - 1
-    }
-
-    /// A capture of the expression at `inner`, `$` and it at `span`.
-    pub fn capture(&mut self, text: String, span: Span, inner: Span) -> usize {
-        let proxy = self.proxy();
-        self.captures.push(Capture {
-            text,
-            span,
-            inner,
-            slot: self.slots.len(),
-            form: None,
-            proxy,
-            template: false,
-        });
-        self.slots.push(At::Capture(self.captures.len() - 1));
-        self.captures.len() - 1
-    }
-
-    /// A template of the program used as a subquery: its type says no kind
-    /// or cast, so it has no proxy.
-    pub fn template(&mut self, text: String, span: Span, inner: Span) -> usize {
-        self.captures.push(Capture {
-            text,
-            span,
-            inner,
-            slot: self.slots.len(),
-            form: None,
-            proxy: usize::MAX,
-            template: true,
-        });
-        self.slots.push(At::Capture(self.captures.len() - 1));
-        self.captures.len() - 1
-    }
-
-    /// A literal at `at`, passed beside the text.
-    pub fn literal(&mut self, at: Span) -> usize {
-        let proxy = self.proxy();
-        self.literals.push(Literal {
-            at,
-            slot: self.slots.len(),
-            proxy,
-        });
-        self.slots.push(At::Literal(self.literals.len() - 1));
-        self.literals.len() - 1
-    }
-
-    /// A placeholder compared with a column passes through its codec.
-    pub fn adopt(&mut self, a: &Val, b: &Val) {
-        for (p, other) in [(a, b), (b, a)] {
-            let Some(form) = &other.form else {
-                continue;
-            };
-            match p.at {
-                Some(At::Param(i)) if self.params[i].form.is_none() => {
-                    self.params[i].form = Some(form.clone());
-                }
-                Some(At::Capture(i)) if self.captures[i].form.is_none() => {
-                    self.captures[i].form = Some(form.clone());
-                }
-                _ => {}
-            }
-        }
-    }
-
     /// The columns of the table `i`.
     pub fn columns(&self, table: usize) -> &[ShownColumn] {
         &self.tables[table].shown.columns
@@ -383,8 +315,10 @@ pub fn expand(
         binder: parsed.binder.as_ref().map(|b| b.text.clone()),
         tables: Vec::new(),
         vars: Vec::new(),
+        outer: Vec::new(),
         params: Vec::new(),
         captures: Vec::new(),
+        guards: Vec::new(),
         literals: Vec::new(),
         slots: Vec::new(),
         proxies: 0,
@@ -403,7 +337,10 @@ pub fn expand(
         }
     }
     match query {
-        Some(query) if cx.wrong.is_empty() => Ok(code::arena(&mut cx, &query, declared.as_deref())),
+        Some(mut query) if cx.wrong.is_empty() => {
+            cx.share_captures(&mut query.sql);
+            Ok(code::arena(&mut cx, &query, declared.as_deref()))
+        }
         _ => Err(cx.wrong),
     }
 }

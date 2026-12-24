@@ -102,13 +102,12 @@ declare is `std/Q009`. A query without a name has no parameters.
 placeholder; `$name.field` captures a field of it and `$(e)` the value of any
 expression `e`, both written right after `$`: its type follows from where it is used, as a parameter's does,
 and it passes through the codec of the column it is compared with or
-written to. A capture of an `Option t` is a `t` that may be `NULL`: `None`
-is `NULL`, so `where is_null $tag || t.name == $tag` is a filter that may be
-absent. Of a base type it is cast to its SQL type (`CAST($1 AS text)`), as
-PostgreSQL cannot type `$1 IS NULL` alone. Beside a column with a codec a
-capture has the column's own type, never an `Option` of it (`FLICK-T003`),
-and a value whose type has no SQL form is `FLICK-C001`: the class
-`Sql.Param` has no instance for it. A capture is no parameter of the
+written to. In an ordinary comparison, an `Option t` capture passes `None`
+as SQL `NULL`. PostgreSQL needs the cast in `CAST($1 AS text)` to type a
+standalone null test. For a column with a codec, an ordinary capture takes
+the column's own type (`FLICK-T003` for an `Option` of it). A value without
+a SQL representation has no `Sql.Param` instance (`FLICK-C001`).
+Use `where_some` below to omit a filter. A capture is no parameter of the
 template, so a function builds the template from its arguments:
 
 ```flick
@@ -150,6 +149,8 @@ order whatever order they are written in:
 | `from x in T` | the first table; `T` is a `sql table` or a table of migrations, by its name (`std/Q010` otherwise) |
 | `join x in T` / `left_join x in T`, then `on e` | inner and left joins |
 | `where e` | a `Bool` condition without aggregates |
+| `where_some $value, e` | include this condition only for `Some` |
+| `join_some x in T, $value on e` | include this inner join only for `Some`. Only its `on` can use `x` |
 | `group_by e, …` | grouping keys |
 | `having e` | a condition on groups |
 | `select { label = e; … }`, `select a.x, b.y`, `select a` | the results; written as a list each takes its column's name, an alias alone selects all its columns |
@@ -176,12 +177,77 @@ has it: `std/Q003` otherwise), parameters, captures, literals, `== != < <= > >=`
 | `count e`, `count_all` | `COUNT(e)`, `COUNT(*)`: a `BigInt`, never `NULL` |
 | `sum e`, `avg e` | `NULL` over no rows: an `Option`; they take a column of a numeric SQL type (`std/Q010` otherwise) or a value of a type of the class `Sql.Numeric` (`FLICK-C001` otherwise) |
 | `min e`, `max e` | the least and the greatest value of any type, `NULL` over no rows: an `Option` of it |
-| `exists (sql { … })`, `is_in e (sql { … })` | uncorrelated subqueries |
+| `exists (sql { … })` | a non-null `Bool` in a condition or result. The inner query may read outer columns |
+| `is_in e (sql { … })` | membership in an uncorrelated single-column query |
+| `in_list x.column $ids` | membership in a list of the column's Flick type |
 
 `==` is SQL's comparison: it is `NULL` when either side is, and `where` keeps
 only rows where the condition is true. A comparison's sides have the same
 Flick type: comparing a `UserId` with a `Date` is a type error even when
 both are numbers in SQL.
+
+## Optional filters and batch reads
+
+A `SELECT` can take an `Option` capture as the first argument of `where_some`
+or after the table in `join_some`. The plugin checks the entire clause.
+When building the template, `None` drops that clause and all its parameters.
+With `Some x`, the same capture in the condition refers to `x`, including
+inside an inline `exists`. It uses the column's codec and a single slot.
+The remaining conditions are joined with `AND`.
+
+```flick
+# import Sql exposing (Pg)
+# type UserId = UserId BigInt
+# user_id : PureCodec BigInt UserId
+# let user_id = Sql.codec (fun n -> Ok (UserId n)) (fun (UserId n) -> n)
+# sql table Users "users" {
+#   id : bigint primary key as UserId via user_id
+#   name : text not null as String
+#   email : text as String
+# }
+# sql table Accounts "accounts" {
+#   id : bigint primary key as BigInt
+#   user_id : bigint not null as UserId via user_id
+# }
+#
+search : Option String -> Option BigInt -> Sql.Template Pg {} { id : UserId; active : Bool }
+let search name account = sql {
+  from u in Users
+  join_some a in Accounts, $account on a.user_id == u.id && a.id == $account
+  where_some $name, u.name == $name
+  select {
+    id = u.id;
+    active = exists (sql {
+      from owned in Accounts
+      where owned.user_id == u.id
+      select owned.id
+    });
+  }
+}
+
+accounts_of : List UserId -> Sql.Template Pg {} { id : BigInt; user_id : UserId }
+let accounts_of ids = sql {
+  from a in Accounts
+  where in_list a.user_id $ids
+  select a.id, a.user_id
+}
+```
+
+`search None None` has no outer `WHERE`, no join and no parameters.
+`search (Some "Ada") None` adds `WHERE ("u"."name" = $1)`. The inner
+`exists` checks each user's accounts without duplicating users. For an
+explicit null test use `where is_null u.email`, or guard that test with
+`where_some $missing, is_null u.email` where `missing` is an `Option Unit`.
+`Some ()` then selects only null emails and binds no value.
+
+`accounts_of` loads a whole page's accounts in one query. PostgreSQL binds
+one array for `= ANY($1)`, even for `[]`, which matches no rows. Each
+element goes through the `user_id` codec. A list of plain `BigInt` values
+would fail to typecheck here. On PostgreSQL a named parameter such as
+`in_list a.user_id p.ids` works too. On SQLite use a capture. It expands
+to numbered placeholders, one per element, or an empty subquery for `[]`.
+A named list parameter is `std/Q014` on SQLite because the template needs
+its length before binding.
 
 ## Reusing templates
 
@@ -249,9 +315,15 @@ aggregate they are `std/Q006`.
 
 ## Scopes
 
-Each `sql { … }` has its own aliases. A subquery sees the parameters of the
-query around it, never its aliases, and a query never sees the aliases of a
-subquery or a union (`std/Q002`).
+An inline `exists` can read aliases in the enclosing query. An unqualified
+column resolves in the nearest scope that has it. If two tables in that
+scope have the column, qualify it (`std/Q003`). Reusing an enclosing alias
+inside `exists` is `std/Q004`. Outer columns still obey their own query's
+grouping rules. A missing column is `std/Q001`.
+
+Inline subqueries share the outer query's parameters. An `is_in` subquery,
+a union branch and a separately built template have their own aliases.
+Inner aliases never escape their query (`std/Q002`).
 
 ## Running queries
 

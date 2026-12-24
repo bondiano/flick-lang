@@ -380,6 +380,34 @@ func columnOf(template *Record, v *Record) sqlColumn {
 	return own
 }
 
+// encodeSqlList writes PostgreSQL's text array format as a single parameter.
+// Quoting every element keeps an empty string, "NULL" and delimiters as data.
+func encodeSqlList(fb *Fiber, column sqlColumn, values []Value) (*string, string) {
+	var array strings.Builder
+	array.WriteByte('{')
+	for i, value := range values {
+		text, problem := encodeColumn(fb, column, value)
+		if problem != "" {
+			return nil, problem
+		}
+		if i != 0 {
+			array.WriteByte(',')
+		}
+		array.WriteByte('"')
+		for j := 0; j < len(*text); j++ {
+			c := (*text)[j]
+			if c == '"' || c == '\\' {
+				array.WriteByte('\\')
+			}
+			array.WriteByte(c)
+		}
+		array.WriteByte('"')
+	}
+	array.WriteByte('}')
+	result := array.String()
+	return &result, ""
+}
+
 // sqlArgs is the placeholder values of a query, each text or nil.
 func sqlArgs(fb *Fiber, q *sqlQuery) []*string {
 	var out []*string
@@ -417,7 +445,14 @@ func sqlArgs(fb *Fiber, q *sqlQuery) []*string {
 			}
 			v = UnwrapSome(v)
 		}
-		text, problem := encodeColumn(fb, columnOf(q.template, p), v)
+		column := columnOf(q.template, p)
+		var text *string
+		var problem string
+		if p.index("list") >= 0 && p.Get("list") == true {
+			text, problem = encodeSqlList(fb, column, List(v))
+		} else {
+			text, problem = encodeColumn(fb, column, v)
+		}
 		if problem != "" {
 			Fail(sqlEncodeError(name, problem))
 		}

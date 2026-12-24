@@ -2,14 +2,16 @@
 //! of each value, and the casts the type of a value decides, which the code
 //! writes as `Sql.cast_open (Sql.Derive.like px) ++ "$1" ++ …`.
 
-use std::fmt::Write;
-
 /// A piece of the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Piece {
     Text(String),
     /// The placeholder of a slot, `$n`, cast as its type says.
     Slot(usize),
+    /// A clause included only when the guard capture is Some.
+    When(usize, Sql),
+    /// Only non-empty conditions contribute a WHERE or AND.
+    Where(Vec<Sql>),
     /// `Sql.sum_cast` or `Sql.avg_cast` of a proxy.
     Cast(&'static str, usize),
 }
@@ -64,22 +66,20 @@ impl Sql {
         out
     }
 
-    /// The text with each placeholder and cast by name: what two values
-    /// are told apart by, as a key of `group_by`.
-    pub fn key(&self) -> String {
-        let mut out = String::new();
-        for piece in &self.0 {
+    /// Replace slot numbers after captures with the same encoder are shared.
+    pub fn remap(&mut self, indices: &[usize]) {
+        for piece in &mut self.0 {
             match piece {
-                Piece::Text(s) => out.push_str(s),
-                Piece::Slot(n) => {
-                    let _ = write!(out, "${}", n + 1);
+                Piece::Slot(n) => *n = indices[*n],
+                Piece::When(_, body) => body.remap(indices),
+                Piece::Where(conditions) => {
+                    for condition in conditions {
+                        condition.remap(indices);
+                    }
                 }
-                Piece::Cast(name, proxy) => {
-                    let _ = write!(out, "<{name} {proxy}>");
-                }
+                Piece::Text(_) | Piece::Cast(..) => {}
             }
         }
-        out
     }
 }
 

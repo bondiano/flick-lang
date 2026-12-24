@@ -146,6 +146,25 @@ let named = sql p {
   select u.id
 }
 
+/// A single array per column, including user-defined ids and empty lists.
+by_lists : List UserId -> Sql.Template Pg { names : List String } { name : String }
+let by_lists ids = sql p {
+  from u in Users
+  where in_list u.id $ids && in_list u.name p.names
+  order_by u.name
+  select u.name
+}
+
+check_lists : UserId ->{Host.Console, Async, Database; EncodeError, DbError, DecodeError} Unit
+let check_lists ada =
+  let names = ["NULL", "Ada", "'; DROP TABLE users; --", "{x,y}"]
+  let found = Sql.bind (by_lists [ada, ada]) { names }
+  Platform.stdout_line (Sql.text found)
+  Platform.stdout_line (show (Sql.parameter_count found))
+  Platform.stdout_line (show (Database.query found))
+  Platform.stdout_line (show (Database.query (Sql.bind (by_lists []) { names })))
+  Platform.stdout_line (show (Database.query (Sql.bind (by_lists [ada]) { names = [] })))
+
 accounts_of : UserId -> Sql.Template Pg {} { balance : BigDecimal }
 let accounts_of owner = sql {
   from a in Accounts
@@ -162,11 +181,59 @@ let set_email who email = sql {
   returning { email = Users.email }
 }
 
+/// With only an id, the generic plan can use users_pkey. With no
+/// filters there is no WHERE or JOIN, and an explicit NULL test binds nothing.
+lookup : Option UserId -> Option BigInt -> Option Unit -> Sql.Template Pg {} { name : String }
+let lookup id account missing = sql {
+  from u in Users
+  join_some a in Accounts, $account on a.user_id == u.id && a.id == $account
+  where_some $missing, is_null u.email
+  where_some $id, u.id == $id
+  select u.name
+}
+
+check_lookup :
+  UserId -> BigInt ->{Host.Console, Async, Database; EncodeError, DbError, DecodeError} Unit
+let check_lookup ada first =
+  let point = Sql.bind (lookup (Some ada) None None) {}
+  let all = Sql.bind (lookup None None None) {}
+  let unknown = Sql.bind (lookup None None (Some ())) {}
+  let joined = Sql.bind (lookup (Some ada) (Some first) None) {}
+  List.each
+    (fun q ->
+      Platform.stdout_line (Sql.text q)
+      Platform.stdout_line (show (Sql.parameter_count q))
+    )
+    [point, all, unknown, joined]
+  Platform.stdout_line (show (Database.query point))
+  Platform.stdout_line (show (Database.query unknown))
+  Platform.stdout_line (show (Database.query joined))
+
+/// A non-null flag per user, without a join that multiplies rows.
+owners : Sql.Template Pg {} { name : String; active : Bool }
+let owners = sql {
+  from u in Users
+  where exists (sql {
+    from other in Users
+    where other.id == u.id
+    select other.id
+  })
+  order_by u.id
+  select {
+    name = u.name;
+    active = exists (sql {
+      from a in Accounts
+      where a.user_id == u.id
+      select a.id
+    });
+  }
+}
+
 /// The users of a name, or all of them: a filter given or not.
 filtered : Option String -> Sql.Template Pg {} { name : String }
 let filtered name = sql {
   from u in Users
-  where is_null $name || u.name == $name
+  where_some $name, u.name == $name
   order_by u.name
   select u.name
 }
@@ -228,6 +295,9 @@ let run () =
       (Database.query (Sql.bind deposit { account = first; amount = BigDecimal.from_integer 7n })))
   Platform.stdout_line (show (Database.query (Sql.bind names {})))
   Platform.stdout_line (show (Database.query (Sql.bind savers {})))
+  check_lookup ada first
+  Platform.stdout_line (show (Database.query (Sql.bind owners {})))
+  check_lists ada
   Platform.stdout_line (show (Database.query (Sql.bind (accounts_of ada) {})))
   Platform.stdout_line (show (Database.query (Sql.bind (set_email ada None) {})))
   Platform.stdout_line (show (Database.query (Sql.bind (set_email bob (Some "'; --")) {})))

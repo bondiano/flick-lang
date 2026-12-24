@@ -3,11 +3,13 @@
 //! in SQL's order: tables, `where`, `group_by`, `select`, `having`,
 //! `order_by`, `limit`, `offset`, then `union`.
 
+use std::mem;
+
 use flick_plugin::Span;
 
 use super::expr::{column_of, value};
 use super::parse::{self, Clause, E};
-use super::text::{Sql, quote};
+use super::text::{Piece, Sql, quote};
 use super::write::write;
 use super::{Alias, Cx, Out, Phase, Query, Scope, TWICE, Table, UNGROUPED, Val, W};
 use crate::dialect::Dialect;
@@ -41,8 +43,16 @@ pub fn statement(cx: &mut Cx, q: &parse::Query) -> Option<Query> {
     }
 }
 
-/// A subquery: its own scope, the parameters of the enclosing query.
+/// `is_in` and `union` share parameters, but no aliases, with their query.
 pub fn subquery(cx: &mut Cx, e: &E) -> Option<Query> {
+    let outer = mem::take(&mut cx.outer);
+    let query = nested(cx, e);
+    cx.outer = outer;
+    query
+}
+
+/// An inline query with the enclosing scopes its caller made visible.
+pub(super) fn nested(cx: &mut Cx, e: &E) -> Option<Query> {
     let inner = match e {
         E::Paren(inner, _) => inner,
         other => other,
@@ -104,6 +114,17 @@ pub(super) fn table_alias(cx: &mut Cx, alias: &str, table: &E) -> Option<Alias> 
 
 fn alias_of(cx: &mut Cx, clause: &Clause) -> Option<Alias> {
     let name = clause.alias.as_ref()?;
+    if cx
+        .outer
+        .iter()
+        .any(|outer| outer.scope.aliases.iter().any(|a| a.name == name.text))
+    {
+        let message = format!(
+            "the alias `{}` shadows a table of the enclosing query",
+            name.text
+        );
+        cx.error(TWICE, name.span, message);
+    }
     let mut alias = table_alias(cx, &name.text, clause.items.first()?)?;
     alias.nullable = clause.word.text == "left_join";
     Some(alias)
@@ -132,7 +153,9 @@ fn select(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
     let allowed = [
         "join",
         "left_join",
+        "join_some",
         "on",
+        "where_some",
         "where",
         "group_by",
         "having",
@@ -145,13 +168,7 @@ fn select(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
     ];
     misplaced(cx, clauses, &allowed, "a `from` query");
     let (scope, mut sql) = from(cx, clauses)?;
-    let conditions: Vec<Sql> = (all(clauses, "where").flat_map(|c| &c.items))
-        .map(|n| condition(cx, &scope, n, Phase::Row).sql)
-        .collect();
-    if !conditions.is_empty() {
-        sql.push(" WHERE ");
-        sql.append(Sql::join(conditions, " AND "));
-    }
+    sql.append(filters(cx, &scope, clauses));
     let groups: Vec<Val> = (all(clauses, "group_by").flat_map(|c| &c.items))
         .map(|n| value(cx, &scope, n, Phase::Row))
         .collect();
@@ -202,47 +219,109 @@ fn select(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
     Some(paging(cx, &scope, clauses, text, columns))
 }
 
+/// Check the predicate even when the guard will be None. The guard is
+/// evaluated once, and its uses inside this clause share one placeholder.
+fn guarded(cx: &mut Cx, scope: &Scope, clause: &Clause, prefix: &str, predicate: &E) -> Sql {
+    let word = &clause.word.text;
+    let [first, second] = &clause.items[..] else {
+        let message = format!("`{word}` needs two expressions separated by `,`");
+        cx.error(MALFORMED, clause.span, message);
+        return Sql::default();
+    };
+    let guard = if word == "where_some" { first } else { second };
+    let E::Capture { inner, span } = guard else {
+        let message = format!("the guard of `{word}` must capture an Option with `$`");
+        cx.error(MALFORMED, guard.span(), message);
+        return Sql::default();
+    };
+    let k = cx.capture(cx.block.text_of(*span).to_owned(), *span, *inner);
+    cx.captures[k].guard = Some(k);
+    cx.guards.push(k);
+    let value = condition(cx, scope, predicate, Phase::Row);
+    cx.guards.pop();
+    Sql(vec![Piece::When(k, Sql::wrap(prefix, value.sql, ""))])
+}
+
+/// Preserve source order across mandatory and conditional predicates.
+fn filters(cx: &mut Cx, scope: &Scope, clauses: &[Clause]) -> Sql {
+    let mut conditions = Vec::new();
+    let mut optional = false;
+    for clause in clauses {
+        match clause.word.text.as_str() {
+            "where" => conditions.extend(
+                clause
+                    .items
+                    .iter()
+                    .map(|e| condition(cx, scope, e, Phase::Row).sql),
+            ),
+            "where_some" => {
+                optional = true;
+                if let Some(predicate) = clause.items.last() {
+                    conditions.push(guarded(cx, scope, clause, "", predicate));
+                }
+            }
+            _ => {}
+        }
+    }
+    if optional {
+        Sql(vec![Piece::Where(conditions)])
+    } else if conditions.is_empty() {
+        Sql::default()
+    } else {
+        Sql::wrap(" WHERE ", Sql::join(conditions, " AND "), "")
+    }
+}
+
 /// `from` and the joins: the aliases and the `FROM` clause.
 fn from(cx: &mut Cx, clauses: &[Clause]) -> Option<(Scope, Sql)> {
     let mut scope = Scope::default();
     let first = alias_of(cx, &clauses[0])?;
     let table = &cx.tables[first.table].shown.sql;
     let mut sql = Sql::text(format!(" FROM {} AS {}", quote(table), quote(&first.name)));
+    let mut names = vec![first.name.clone()];
     scope.aliases.push(first);
     for (i, clause) in clauses.iter().enumerate().skip(1) {
         let word = clause.word.text.as_str();
         match word {
-            "join" | "left_join" => {
+            "join" | "left_join" | "join_some" => {
                 let Some(alias) = alias_of(cx, clause) else {
                     continue;
                 };
-                if scope.aliases.iter().any(|a| a.name == alias.name) {
+                if names.contains(&alias.name) {
                     let message = format!("the query already has a table `{}`", alias.name);
                     cx.error(TWICE, clause.span, message);
                     continue;
                 }
                 let keyword = if alias.nullable { "LEFT JOIN" } else { "JOIN" };
                 let table = &cx.tables[alias.table].shown.sql;
-                sql.push(&format!(
-                    " {keyword} {} AS {}",
-                    quote(table),
-                    quote(&alias.name)
-                ));
+                let prefix = format!(" {keyword} {} AS {} ON ", quote(table), quote(&alias.name));
+                names.push(alias.name.clone());
                 scope.aliases.push(alias);
                 match clauses.get(i + 1) {
                     Some(on) if on.word.text == "on" => {
                         let cond = on.items.first()?;
-                        let v = condition(cx, &scope, cond, Phase::Row);
-                        sql.push(" ON ");
-                        sql.append(v.sql);
+                        if word == "join_some" {
+                            sql.append(guarded(cx, &scope, clause, &prefix, cond));
+                        } else {
+                            sql.push(&prefix);
+                            sql.append(condition(cx, &scope, cond, Phase::Row).sql);
+                        }
                     }
                     _ => {
                         let message = format!("`{word}` needs `on` with the join condition");
                         cx.error(MALFORMED, clause.span, message);
                     }
                 }
+                // Outside this ON, the table need not exist.
+                if word == "join_some" {
+                    scope.aliases.pop();
+                }
             }
-            "on" if !matches!(clauses[i - 1].word.text.as_str(), "join" | "left_join") => {
+            "on" if !matches!(
+                clauses[i - 1].word.text.as_str(),
+                "join" | "left_join" | "join_some"
+            ) =>
+            {
                 cx.error(MALFORMED, clause.span, "`on` belongs right after a `join`");
             }
             "from" => {
@@ -315,12 +394,19 @@ fn order_by(cx: &mut Cx, scope: &Scope, e: &E) -> (Val, &'static str, Span) {
 
 /// In a grouped query a column outside an aggregate must be grouped.
 fn in_groups(cx: &mut Cx, v: &Val, groups: &[Val], span: Span) {
-    if groups.iter().any(|g| g.sql.key() == v.sql.key()) {
+    if groups.iter().any(|g| g.sql == v.sql) {
         return;
     }
     for (alias, column) in &v.bare {
-        let grouped = (groups.iter())
-            .any(|g| g.bare.len() == 1 && g.bare[0] == (alias.clone(), column.clone()) && !g.agg);
+        // Grouping by an expression such as EXISTS groups its result,
+        // not every column the expression happens to read.
+        let grouped = groups.iter().any(|g| {
+            let mut term = &g.w;
+            while let W::At(inner, _) = term {
+                term = inner;
+            }
+            matches!(term, W::Column(..)) && g.bare.iter().any(|(a, c)| a == alias && c == column)
+        });
         if !grouped {
             let message = format!(
                 "`{alias}.{column}` is neither grouped nor aggregated: add it to `group_by` or aggregate it"

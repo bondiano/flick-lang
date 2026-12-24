@@ -32,3 +32,32 @@ let some name = sql p {
   limit p.n
   select u.id
 }
+
+/// Array membership keeps SQL nullability and infers the type of an empty list.
+members : List String -> Sql.Template Pg { ids : List BigInt } { known : Bool; found : Option Bool }
+let members names = sql p {
+  from u in Users
+  where in_list u.id p.ids
+  select { known = in_list u.name $([]); found = in_list u.email $names }
+}
+
+/// Omission and membership in the empty list are distinct.
+filtered : Option (List BigInt) -> Sql.Template Pg {} { id : BigInt }
+let filtered ids = sql {
+  from u in Users
+  where_some $ids, in_list u.id $ids
+  select u.id
+}
+
+/// An alias of the same column can reuse the named array in a subquery.
+repeated : Sql.Template Pg { ids : List BigInt } { id : BigInt }
+let repeated = sql p {
+  from u in Users
+  where in_list u.id p.ids
+  where exists (sql {
+    from v in Users
+    where v.id == u.id && in_list v.id p.ids
+    select v.id
+  })
+  select u.id
+}

@@ -2,8 +2,10 @@
 /// of articles, without a database.
 module Conduit.Server.CoreTest
 
+import Conduit.Server.Articles as Articles
 import Conduit.Server.Slug as Slug
 import Conduit.Server.Validate as Validate
+import Sql
 import Test exposing (expect, to)
 
 /// The problems of a registration, or none.
@@ -24,6 +26,34 @@ let bio_of bio =
 
 /// The checks of the pure core.
 suite "core" {
+  test "article counts bind only the filters in use" {
+    let all = Sql.bind (Articles.total (Articles.Search {})) {}
+    expect (Sql.parameter_count all) |> to.equal 0
+    expect (String.contains " WHERE " (Sql.text all)) |> to.equal false
+    expect (String.contains " JOIN " (Sql.text all)) |> to.equal false
+    let tagged = Sql.bind (Articles.total (Articles.Search { tag = Some "flick" })) {}
+    expect (Sql.parameter_count tagged) |> to.equal 1
+    expect (String.contains "EXISTS (" (Sql.text tagged)) |> to.be_true
+    let by_author = Sql.bind (Articles.total (Articles.Search { author = Some "ana" })) {}
+    expect (Sql.parameter_count by_author) |> to.equal 1
+    expect (String.contains " JOIN " (Sql.text by_author)) |> to.be_true
+    expect (String.contains " WHERE " (Sql.text by_author)) |> to.equal false
+    let feed = Sql.bind (Articles.total (Articles.Feed 7n)) {}
+    expect (Sql.parameter_count feed) |> to.equal 1
+    expect (String.contains "follows" (Sql.text feed)) |> to.be_true
+    expect (String.contains "favorites" (Sql.text feed)) |> to.equal false
+  }
+
+  test "slug lookups skip list filters, pagination and grouping" {
+    let point = Sql.bind (Articles.by_slug (Some 42n) "typed-sql") {}
+    expect (Sql.parameter_count point) |> to.equal 2
+    let text = Sql.text point
+    expect (String.contains "article_tags" text) |> to.equal false
+    expect (String.contains " GROUP BY " text) |> to.equal false
+    expect (String.contains " LIMIT " text) |> to.equal false
+    expect (String.contains " IN (" text) |> to.equal false
+  }
+
   test "a registration names each field it misses or gets wrong" {
     expect (problems { username = Some "  "; email = Some "not-an-email"; password = None })
       |> to.equal [

@@ -1,0 +1,24 @@
+module App.Optional exposing (..)
+
+import Sql exposing (Pg)
+
+sql table Users "users" {
+  id : bigint primary key as BigInt
+  name : text as String
+}
+
+wrong_guard : String -> Sql.Template Pg {} { id : BigInt }
+let wrong_guard name = sql {
+  from u in Users
+  where_some $name, is_null u.name
+//           ^^^^^ FLICK-T003 expected `Option _`, found `String`
+  select u.id
+}
+
+wrong_value : Option String -> Sql.Template Pg {} { id : BigInt }
+let wrong_value name = sql {
+  from u in Users
+  where_some $name, u.id == $name
+//                          ^^^^^ FLICK-T003 expected `BigInt`, found `String`
+  select u.id
+}
