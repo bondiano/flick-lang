@@ -16,8 +16,8 @@ use flick_model::check::Checker;
 use flick_model::decls::Decls;
 use flick_model::generate::{self, Program};
 use flick_model::run;
-use flick_model::syntax::{self, Const, Lit, Name, Term};
-use flick_model::types::{Row, Scheme, Type};
+use flick_model::syntax::{self, Con, Const, Lit, Name, Term};
+use flick_model::types::{Row, Scheme, Stage, Type};
 
 /// How many certificates `Golden.lean` has.
 const GOLDEN: usize = 32;
@@ -79,6 +79,45 @@ fn at_instance() -> Program {
     Program {
         scheme: Scheme::new(Vec::new(), Type::Eff(Row::none(), Row::none(), int)),
         term: Term::Task(Rc::new(Term::Provide(Rc::new(layer), Rc::new(take)))),
+    }
+}
+
+/// A cell of a function and a cell of an option of one, written and read: bare code in a cell
+/// admits the owner element whatever the capacity of the cell (`Bounded` in `elide.rs`).
+fn cells_of_functions() -> Program {
+    let int = Rc::new(Type::con("Prelude", "Int"));
+    let code = Type::Fun(int.clone(), Stage::Pure, int);
+    let some = Rc::new(Con {
+        ty: syntax::Path::new("Prelude", "Option"),
+        name: "Some".into(),
+        arity: 1,
+        dicts: 0,
+    });
+    let some = |e| Term::app(Term::konst_con(some.clone()), e);
+    let returns = |n| Term::lam("x", Term::Lit(Lit::Int(n)));
+    let cell = |x: &str, t: Type, e, then| {
+        let t = Scheme::new(Vec::new(), Type::Ref(Rc::new(t)));
+        let make = Term::app(Term::konst(Const::RefMake), e);
+        Term::Let(x.into(), Some(Rc::new(t)), Rc::new(make), Rc::new(then))
+    };
+    let set = |x: &str, e, then| {
+        let set = Term::apps(Term::konst(Const::RefSet), [Term::Var(x.into()), e]);
+        Term::Let("_".into(), None, Rc::new(set), Rc::new(then))
+    };
+    let get = Term::app(Term::konst(Const::RefGet), Term::Var("one".into()));
+    let read = Term::app(get, Term::Lit(Lit::Int(0)));
+    let maybe = Type::app(Type::con("Prelude", "Option"), code.clone());
+    let sets = set("one", returns(2), set("maybe", some(returns(3)), read));
+    let body = cell(
+        "one",
+        code,
+        returns(1),
+        cell("maybe", maybe, some(returns(1)), sets),
+    );
+    let int = Rc::new(Type::con("Prelude", "Int"));
+    Program {
+        scheme: Scheme::new(Vec::new(), Type::Eff(Row::io(), Row::none(), int)),
+        term: Term::Task(Rc::new(body)),
     }
 }
 
@@ -148,13 +187,17 @@ fn the_certificates_are_fresh() {
                   the model's generator whose certificates were once wrong\n(`flick-model/tests/certs.rs`), \
                   each above its typing in the core.\n-/\n\n";
     fresh("formal/FormalCert/Gen/Kept.lean", &file(header, &kept));
-    let p = at_instance();
-    let cert = certify(&decls, &sig, "box_int", &p).expect("a certificate");
-    let header = "/-!\n# A service at an instance\n\nA service with a parameter provided and asked at \
-                  `Box Int` (`flick-model/tests/certs.rs`).\n-/\n\n";
+    let instances = [("box_int", at_instance()), ("cells", cells_of_functions())]
+        .map(|(name, p)| {
+            let cert = certify(&decls, &sig, name, &p).expect("a certificate");
+            format!("{}{cert}\n", comment(&p))
+        })
+        .concat();
+    let header = "/-!\n# Programs at an instance\n\nA service with a parameter provided and asked at \
+                  `Box Int`, and cells of functions\n(`flick-model/tests/certs.rs`).\n-/\n\n";
     fresh(
         "formal/FormalCert/Gen/Instances.lean",
-        &file(header, &format!("{}{cert}\n", comment(&p))),
+        &file(header, &instances),
     );
 }
 

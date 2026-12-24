@@ -3,9 +3,10 @@
 import FormalCert.Match
 
 /-!
-# A service at an instance
+# Programs at an instance
 
-A service with a parameter provided and asked at `Box Int` (`flick-model/tests/certs.rs`).
+A service with a parameter provided and asked at `Box Int`, and cells of functions
+(`flick-model/tests/certs.rs`).
 -/
 
 namespace Flick.Cert.Golden
@@ -35,6 +36,75 @@ theorem box_int (S : Sig) (hS : GenSig S) :
         .lit
         (by stage_le) (by le_live))
       (by stage_le) (by body_row) (by ob_out) (by stage_le) (by le_live))
+    (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
+
+-- program : Eff {IO} none Int
+-- let program =
+--   (task {
+--     let one : Ref (Int -> Int) =
+--       (Ref.make (fun x ->
+--         1))
+--     let maybe : Ref (Option (Int -> Int)) =
+--       (Ref.make (Some (fun x ->
+--         1)))
+--     let _ =
+--       (Ref.set one (fun x ->
+--         2))
+--     let _ =
+--       (Ref.set maybe (Some (fun x ->
+--         3)))
+--     (Ref.get one 0) })
+theorem cells (S : Sig) (hS : GenSig S) :
+    Typ S [] Facts.none [] (.task (.let_ (.app (.const .refMake) (.lam (.lit (.int 1)))) (.let_ (.app (.const .refMake) (.app (.ctor "Prelude.Some") (.lam (.lit (.int 1))))) (.let_ (.app (.app (.const .refSet) (.var 1)) (.lam (.lit (.int 2)))) (.let_ (.app (.app (.const .refSet) (.var 1)) (.app (.ctor "Prelude.Some") (.lam (.lit (.int 3))))) (.app (.app (.const .refGet) (.var 3)) (.lit (.int 0))))))))
+      (.ex (.eff .cnil .cnil (.base .int) (fun x => x = .o)) .pure) :=
+  (.task (r := .cnil) (ε := .cnil) (t := (.base .int)) (C := (fun x => x = .o))
+    (.let_ (a := (.ref (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))))
+      (.app (a := (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))) (ψ := (.rt .cnil .cnil)) (t := (.ref (.arrow (.base .int) .pure (.base .int) (fun x => x = .o)))) (C := Caps.none)
+        (Typ.const (c := .refMake) (ι := ⟨(.arrow (.base .int) .pure (.base .int) (fun x => x = .o)), .base .unit, (fun x => x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
+        (.lam (a := (.base .int)) (ψ := .pure) (t := (.base .int)) (C := (fun x => x = .o))
+          .lit
+          (by simp [Tm.NoIns, Tm.Has]) (by le_live))
+        (by stage_le) (by le_live))
+      (.let_ (a := (.ref (.tapp (.adt "Prelude.Option") (.arrow (.base .int) .pure (.base .int) (fun x => x = .o)))))
+        (.app (a := (.tapp (.adt "Prelude.Option") (.arrow (.base .int) .pure (.base .int) (fun x => x = .o)))) (ψ := (.rt .cnil .cnil)) (t := (.ref (.tapp (.adt "Prelude.Option") (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))))) (C := Caps.none)
+          (Typ.const (c := .refMake) (ι := ⟨(.tapp (.adt "Prelude.Option") (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))), .base .unit, (fun x => x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
+          (.app (a := (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))) (ψ := .pure) (t := (.tapp (.adt "Prelude.Option") (.arrow (.base .int) .pure (.base .int) (fun x => x = .o)))) (C := Caps.none)
+            (Typ.ctor_plain S (K := "Prelude.Some") (us := [(.arrow (.base .int) .pure (.base .int) (fun x => x = .o))]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
+            (.lam (a := (.base .int)) (ψ := .pure) (t := (.base .int)) (C := (fun x => x = .o))
+              .lit
+              (by simp [Tm.NoIns, Tm.Has]) (by le_live))
+            (by stage_le) (by le_live))
+          (by stage_le) (by le_live))
+        (.let_ (a := (.base .unit))
+          (.app (a := (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))) (ψ := (.rt .cnil .cnil)) (t := (.base .unit)) (C := (fun x => x = .o))
+            (.app (a := (.ref (.arrow (.base .int) .pure (.base .int) (fun x => x = .o)))) (ψ := .pure) (t := (.arrow (.arrow (.base .int) .pure (.base .int) (fun x => x = .o)) (.rt .cnil .cnil) (.base .unit) (fun x => x = .o))) (C := Caps.none)
+            (Typ.const (c := .refSet) (ι := ⟨(.arrow (.base .int) .pure (.base .int) (fun x => x = .o)), .base .unit, (fun x => x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
+            (Cert.typ_var (ts := []) (T' := (.ref (.arrow (.base .int) .pure (.base .int) (fun x => x = .o)))) rfl rfl (by holds) (by inst_le) (by le_live))
+            (by stage_le) (by le_live))
+            (.lam (a := (.base .int)) (ψ := .pure) (t := (.base .int)) (C := (fun x => x = .o))
+              .lit
+              (by simp [Tm.NoIns, Tm.Has]) (by le_live))
+            (by stage_le) (by le_live))
+          (.let_ (a := (.base .unit))
+            (.app (a := (.tapp (.adt "Prelude.Option") (.arrow (.base .int) .pure (.base .int) (fun x => x = .o)))) (ψ := (.rt .cnil .cnil)) (t := (.base .unit)) (C := (fun x => x = .o))
+              (.app (a := (.ref (.tapp (.adt "Prelude.Option") (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))))) (ψ := .pure) (t := (.arrow (.tapp (.adt "Prelude.Option") (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))) (.rt .cnil .cnil) (.base .unit) (fun x => x = .o))) (C := Caps.none)
+              (Typ.const (c := .refSet) (ι := ⟨(.tapp (.adt "Prelude.Option") (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))), .base .unit, (fun x => x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
+              (Cert.typ_var (ts := []) (T' := (.ref (.tapp (.adt "Prelude.Option") (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))))) rfl rfl (by holds) (by inst_le) (by le_live))
+              (by stage_le) (by le_live))
+              (.app (a := (.arrow (.base .int) .pure (.base .int) Caps.none)) (ψ := .pure) (t := (.tapp (.adt "Prelude.Option") (.arrow (.base .int) .pure (.base .int) Caps.none))) (C := Caps.none)
+                (Typ.ctor_plain S (K := "Prelude.Some") (us := [(.arrow (.base .int) .pure (.base .int) Caps.none)]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
+                (.lam (a := (.base .int)) (ψ := .pure) (t := (.base .int)) (C := Caps.none)
+                  .lit
+                  (by simp [Tm.NoIns, Tm.Has]) (by le_live))
+                (by stage_le) (by le_live))
+              (by stage_le) (by le_live))
+            (.app (a := (.base .int)) (ψ := .pure) (t := (.base .int)) (C := (fun x => x = .o))
+              (.app (a := (.ref (.arrow (.base .int) .pure (.base .int) (fun x => x = .o)))) (ψ := (.rt .cnil .cnil)) (t := (.arrow (.base .int) .pure (.base .int) (fun x => x = .o))) (C := Caps.none)
+              (Typ.const (c := .refGet) (ι := ⟨(.arrow (.base .int) .pure (.base .int) (fun x => x = .o)), .base .unit, (fun x => x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
+              (Cert.typ_var (ts := []) (T' := (.ref (.arrow (.base .int) .pure (.base .int) (fun x => x = .o)))) rfl rfl (by holds) (by inst_le) (by le_live))
+              (by stage_le) (by le_live))
+              .lit
+              (by stage_le) (by le_live))))))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
 end Flick.Cert.Golden

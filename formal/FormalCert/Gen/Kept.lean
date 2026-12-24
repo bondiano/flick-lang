@@ -165,7 +165,7 @@ theorem program435 (S : Sig) (hS : GenSig S) :
                           (by stage_le) (by le_live))
                         (.let_ (a := (.ref (.adt "Prelude.JsValue")))
                           (.app (a := (.adt "Prelude.JsValue")) (ψ := (.rt .cnil .cnil)) (t := (.ref (.adt "Prelude.JsValue"))) (C := Caps.none)
-                            (Typ.const (c := .refMake) (ι := ⟨(.adt "Prelude.JsValue"), .base .unit, Caps.none, .cnil, .cnil⟩) (by cell_ok) (by le_live))
+                            (Typ.const (c := .refMake) (ι := ⟨(.adt "Prelude.JsValue"), .base .unit, (fun x => x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
                             (.app (a := (.base .string)) (ψ := .pure) (t := (.adt "Prelude.JsValue")) (C := Caps.none)
                               (Cert.typ_glob (ts := []) (T' := (.arrow (.base .string) .pure (.adt "Prelude.JsValue") Caps.none)) ((hS.glob 10 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
                               .lit
@@ -575,7 +575,7 @@ theorem program1929 (S : Sig) (hS : GenSig S) :
           (by stage_le) (by le_live))
         (.let_ (a := (.ref (.tapp (.adt "Prelude.Option") (.tapp (.adt "Fixture.Handle") (.tvar 0)))))
           (.app (a := (.tapp (.adt "Prelude.Option") (.tapp (.adt "Fixture.Handle") (.tvar 0)))) (ψ := (.rt .cnil .cnil)) (t := (.ref (.tapp (.adt "Prelude.Option") (.tapp (.adt "Fixture.Handle") (.tvar 0))))) (C := Caps.none)
-            (Typ.const (c := .refMake) (ι := ⟨(.tapp (.adt "Prelude.Option") (.tapp (.adt "Fixture.Handle") (.tvar 0))), .base .unit, (fun x => x = .v 0), .cnil, .cnil⟩) (by cell_ok) (by le_live))
+            (Typ.const (c := .refMake) (ι := ⟨(.tapp (.adt "Prelude.Option") (.tapp (.adt "Fixture.Handle") (.tvar 0))), .base .unit, (fun x => x = .v 0 ∨ x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
             (.app (a := (.tapp (.adt "Fixture.Handle") (.tvar 0))) (ψ := .pure) (t := (.tapp (.adt "Prelude.Option") (.tapp (.adt "Fixture.Handle") (.tvar 0)))) (C := Caps.none)
               (Typ.ctor_plain S (K := "Prelude.Some") (us := [(.tapp (.adt "Fixture.Handle") (.tvar 0))]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl (by le_live))
               (Cert.typ_var (ts := []) (T' := (.tapp (.adt "Fixture.Handle") (.tvar 0))) rfl rfl (by holds) (by inst_le) (by le_live))
@@ -676,7 +676,7 @@ theorem program1929 (S : Sig) (hS : GenSig S) :
                 (.lam (a := (.base .unit)) (ψ := (.rt .cnil .cnil)) (t := (.base .unit)) (C := (fun x => x = .v 0 ∨ x = .o))
                   (.match_
                     (.app (a := (.ref (.tapp (.adt "Prelude.Option") (.tapp (.adt "Fixture.Handle") (.tvar 0))))) (ψ := (.rt .cnil .cnil)) (t := (.tapp (.adt "Prelude.Option") (.tapp (.adt "Fixture.Handle") (.tvar 0)))) (C := Caps.none)
-                      (Typ.const (c := .refGet) (ι := ⟨(.tapp (.adt "Prelude.Option") (.tapp (.adt "Fixture.Handle") (.tvar 0))), .base .unit, (fun x => x = .v 0), .cnil, .cnil⟩) (by cell_ok) (by le_live))
+                      (Typ.const (c := .refGet) (ι := ⟨(.tapp (.adt "Prelude.Option") (.tapp (.adt "Fixture.Handle") (.tvar 0))), .base .unit, (fun x => x = .v 0 ∨ x = .o), .cnil, .cnil⟩) (by cell_ok) (by le_live))
                       (Cert.typ_var (ts := []) (T' := (.ref (.tapp (.adt "Prelude.Option") (.tapp (.adt "Fixture.Handle") (.tvar 0))))) rfl rfl (by holds) (by inst_le) (by le_live))
                       (by stage_le) (by le_live))
                     (.acons (.adt (.app (PatTy.head_plain S (K := "Prelude.Some") (ts := [(.tvar 0)]) (T := "Prelude.Option") (us := [(.tapp (.adt "Fixture.Handle") (.tvar 0))]) ((hS.ctor _ rfl).trans rfl) ((hS.res _ rfl).trans rfl) rfl) .var) rfl)

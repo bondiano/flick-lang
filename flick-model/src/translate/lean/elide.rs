@@ -147,6 +147,23 @@ pub(crate) fn ty(t: &Type, env: &Env) -> Result<String, String> {
     qualified(t, None, env)
 }
 
+/// What `t` is under its qualifiers and bounds, and whether it admits the owner
+/// element as code: a bound is on lifetimes, so its own qualifier says that, and
+/// bare code does.
+fn code(mut t: &Type) -> (&Type, bool) {
+    let mut owner = true;
+    loop {
+        t = match t {
+            Type::Captured(x, q) => {
+                owner = q.owner;
+                x
+            }
+            Type::Bounded(x, _) => x,
+            _ => return (t, owner),
+        };
+    }
+}
+
 fn code_caps(q: Option<&Caps>, env: &Env) -> Result<String, String> {
     match q {
         Some(q) => caps(q, env),
@@ -196,12 +213,11 @@ fn qualified(t: &Type, q: Option<&Caps>, env: &Env) -> Result<String, String> {
                 _ if env.ground
                     && (env.bounds.is_none() || !matches!(&**x, Type::Var(Var::Named(_)))) =>
                 {
-                    let mut inner = &**x;
-                    while let Type::Captured(y, _) | Type::Bounded(y, _) = inner {
-                        inner = y;
-                    }
-                    match inner {
-                        Type::Fun(..) | Type::Eff(..) => qualified(inner, Some(b), env)?,
+                    match code(x) {
+                        (inner @ (Type::Fun(..) | Type::Eff(..)), owner) => {
+                            let b = Caps { owner, ..b.clone() };
+                            qualified(inner, Some(&b), env)?
+                        }
                         _ => ty(x, env)?,
                     }
                 }
