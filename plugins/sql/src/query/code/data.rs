@@ -203,7 +203,7 @@ impl Emit<'_, '_, '_> {
             params: vec![item],
             body,
         });
-        let capture = self.name(&format!("c{k}"));
+        let capture = self.name(&self.capture_name(k));
         let items = if self.cx.captures[k].guard.is_some() {
             let empty = self.b.expr(Expr::Items(vec![]));
             self.apply("Option.with_default", vec![empty, capture])
@@ -251,7 +251,7 @@ impl Emit<'_, '_, '_> {
                     },
                     c.form.clone(),
                     c.proxy,
-                    Some(format!("c{k}")),
+                    Some(self.capture_name(k)),
                 )
             }
             At::Literal(k) => {
