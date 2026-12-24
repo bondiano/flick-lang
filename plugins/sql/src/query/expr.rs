@@ -2,21 +2,23 @@
 //! parameters, captures and literals as placeholders, comparisons in SQL's
 //! three-valued logic, `is_null`, `is_not_null`, null-safe
 //! `is_not_distinct_from`, `coalesce`, aggregates with their phase,
-//! `exists` and `is_in` over uncorrelated subqueries.
+//! correlated `exists` and single-column `is_in` subqueries.
+
+use std::iter;
 
 use flick_plugin::{Span, TokenKind};
 
 use super::parse::{E, Op, Tok};
 use super::text::{Sql, quote};
 use super::{
-    AMBIGUOUS, Alias, At, Cx, Form, Known, MISPLACED, NO_COLUMN, NO_TABLE, Phase, Scope, Val, W,
-    select,
+    AMBIGUOUS, Alias, At, Cx, Form, Known, MISPLACED, NO_COLUMN, NO_TABLE, Outer, Phase, Scope,
+    Val, W, select,
 };
 use crate::dialect::Dialect;
 use crate::table::MALFORMED;
 
 const FUNCTIONS: &str = "is_null, is_not_null, is_not_distinct_from, coalesce, count, \
-                         count_all, sum, avg, min, max, exists, is_in";
+                         count_all, sum, avg, min, max, exists, is_in, in_list";
 
 const NOT_SQL: &str =
     "this is not a SQL expression: use columns, parameters, literals, operators and SQL functions";
@@ -38,8 +40,7 @@ fn value_of(cx: &mut Cx, scope: &Scope, e: &E, phase: Phase) -> Val {
         }
         E::Literal(t) => literal(cx, t),
         E::Capture { inner, span } => {
-            let text = cx.block.text_of(*span).to_owned();
-            let k = cx.capture(text, *span, *inner);
+            let k = cx.reference(*span, *inner);
             let mut v = Val::plain(Sql::slot(cx.captures[k].slot), W::Capture(k));
             v.at = Some(At::Capture(k));
             v
@@ -114,43 +115,24 @@ fn path(cx: &mut Cx, scope: &Scope, words: &[Tok], span: Span, phase: Phase) -> 
             v
         }
         [name] if name.starts_with(|c: char| c.is_ascii_lowercase()) => {
-            let found: Vec<&Alias> = (scope.aliases.iter())
-                .filter(|a| cx.columns(a.table).iter().any(|c| c.name == name))
-                .collect();
-            match found[..] {
-                [alias] => {
-                    let alias = alias.clone();
-                    column_of(cx, &alias, name)
-                }
-                [] => {
-                    let message = format!("no table of this query has a column `{name}`");
-                    cx.error(NO_COLUMN, span, message);
-                    Val::error()
-                }
-                _ => {
-                    let names: Vec<String> =
-                        found.iter().map(|a| format!("`{}`", a.name)).collect();
-                    let message = format!(
-                        "`{name}` is a column of {}: name the alias",
-                        names.join(" and ")
-                    );
-                    cx.error(AMBIGUOUS, span, message);
-                    Val::error()
-                }
-            }
+            resolve_column(cx, scope, None, name, span)
         }
         [target, label]
             if cx.binder.as_deref() == Some(target) && words[0].kind == TokenKind::Ident =>
         {
             let i = cx.param(label, span);
             let p = &cx.params[i];
+            if p.list {
+                cx.error(MALFORMED, span, "a list parameter belongs in `in_list`");
+                return Val::error();
+            }
             let mut v = Val::plain(Sql::slot(p.slot), W::Param(i));
             v.null = p.nullable;
             v.form.clone_from(&p.form);
             v.at = Some(At::Param(i));
             v
         }
-        [alias, column] => qualified(cx, scope, alias, column, span),
+        [alias, column] => resolve_column(cx, scope, Some(alias), column, span),
         _ => {
             cx.error(MALFORMED, span, "this is not a column of the query");
             Val::error()
@@ -158,18 +140,66 @@ fn path(cx: &mut Cx, scope: &Scope, words: &[Tok], span: Span, phase: Phase) -> 
     }
 }
 
-/// `alias.column` of an alias of the query.
-fn qualified(cx: &mut Cx, scope: &Scope, alias: &str, column: &str, span: Span) -> Val {
-    let Some(a) = scope.aliases.iter().find(|a| a.name == alias).cloned() else {
-        cx.error(NO_TABLE, span, format!("no table `{alias}` in this query"));
+/// Search an unqualified column in the nearest scope containing it. A
+/// qualified name picks the table first, even if it lacks that column.
+fn resolve_column(
+    cx: &mut Cx,
+    scope: &Scope,
+    alias: Option<&str>,
+    column: &str,
+    span: Span,
+) -> Val {
+    let has_column = |a: &Alias| cx.columns(a.table).iter().any(|c| c.name == column);
+    let outer = cx
+        .outer
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, o)| (Some(i), &o.scope));
+    let found = iter::once((None, scope))
+        .chain(outer)
+        .find_map(|(owner, scope)| {
+            let matches: Vec<_> = scope
+                .aliases
+                .iter()
+                .filter(|a| match alias {
+                    Some(name) => a.name == name,
+                    None => has_column(a),
+                })
+                .collect();
+            (!matches.is_empty()).then_some((owner, matches))
+        });
+    let Some((owner, matches)) = found else {
+        if let Some(name) = alias {
+            cx.error(NO_TABLE, span, format!("no table `{name}` in this query"));
+        } else {
+            cx.error(
+                NO_COLUMN,
+                span,
+                format!("no table of this query has a column `{column}`"),
+            );
+        }
         return Val::error();
     };
-    if !cx.columns(a.table).iter().any(|c| c.name == column) {
+    let [a] = &matches[..] else {
+        let names: Vec<_> = matches.iter().map(|a| format!("`{}`", a.name)).collect();
+        let message = format!(
+            "`{column}` is a column of {}: name the alias",
+            names.join(" and ")
+        );
+        cx.error(AMBIGUOUS, span, message);
+        return Val::error();
+    };
+    if !has_column(a) {
         let message = format!("`{}` has no column `{column}`", a.table_name);
         cx.error(NO_COLUMN, span, message);
         return Val::error();
     }
-    column_of(cx, &a, column)
+    let mut value = column_of(cx, a, column);
+    if let Some(i) = owner {
+        cx.outer[i].bare.append(&mut value.bare);
+    }
+    value
 }
 
 /// A column of an alias that has it.
@@ -263,7 +293,7 @@ fn aggregate_allowed(cx: &mut Cx, phase: Phase, span: Span) {
 fn call(cx: &mut Cx, scope: &Scope, name: &Tok, args: &[E], span: Span, phase: Phase) -> Val {
     let arity = match name.text.as_str() {
         "is_null" | "is_not_null" | "count" | "sum" | "avg" | "min" | "max" | "exists" => 1,
-        "is_not_distinct_from" | "coalesce" | "is_in" => 2,
+        "is_not_distinct_from" | "coalesce" | "is_in" | "in_list" => 2,
         _ => {
             let message = format!("`{}` is not a SQL function; known: {FUNCTIONS}", name.text);
             cx.error(MALFORMED, name.span, message);
@@ -282,6 +312,7 @@ fn call(cx: &mut Cx, scope: &Scope, name: &Tok, args: &[E], span: Span, phase: P
         return Val::error();
     }
     match name.text.as_str() {
+        "in_list" => super::list::membership(cx, scope, args, phase),
         "exists" | "is_in" => membership(cx, scope, name, args, phase),
         "is_null" | "is_not_null" => {
             let v = value(cx, scope, &args[0], phase);
@@ -370,8 +401,7 @@ fn template(cx: &mut Cx, e: &E) -> Option<(Sql, W)> {
     Some((Sql::slot(cx.captures[k].slot), W::Call("tested", vec![row])))
 }
 
-/// `exists q` and `is_in e q` over an uncorrelated subquery, written in
-/// the query or a template of the program.
+/// Only an inline `exists` can reference aliases of the enclosing query.
 fn membership(cx: &mut Cx, scope: &Scope, word: &Tok, args: &[E], phase: Phase) -> Val {
     let name = word.text.as_str();
     if name == "exists" {
@@ -381,10 +411,21 @@ fn membership(cx: &mut Cx, scope: &Scope, word: &Tok, args: &[E], phase: Phase) 
             v.known = Known::Kind("bool".into(), "Bool".into());
             return v;
         }
-        let Some(sub) = select::subquery(cx, &args[0]) else {
+        cx.outer.push(Outer {
+            scope: scope.clone(),
+            bare: Vec::new(),
+        });
+        let sub = select::nested(cx, &args[0]);
+        let outer = cx.outer.pop().expect("the scope pushed for this exists");
+        let Some(sub) = sub else {
             return Val::error();
         };
+        // EXISTS discards its row, but the selected expressions must still typecheck.
+        for column in sub.columns {
+            cx.checks.push(W::Call("tested", vec![column.w]));
+        }
         let mut v = Val::plain(Sql::wrap("EXISTS (", sub.sql, ")"), W::Boolean(true));
+        v.bare = outer.bare;
         v.known = Known::Kind("bool".into(), "Bool".into());
         return v;
     }

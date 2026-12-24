@@ -133,6 +133,23 @@ let composed other = sql p {
   select u.name
 }
 
+/// A skipped subquery drops its literal too. Named parameters and
+/// repeated captures still bind once, across the remaining clauses.
+page : Option UserId -> Option String -> Sql.Template Pg { n : Int } { name : String }
+let page owner name = sql p {
+  from u in Users
+  where_some $owner, exists (sql {
+    from a in Accounts
+    where a.user_id == u.id && a.user_id == $owner && a.id > 0n
+    select a.id
+  })
+  where_some $name, u.name == $name || u.email == $name
+  where u.name != $default_name
+  limit p.n
+  offset p.n
+  select u.name
+}
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let q = Sql.bind by_name { name = "'; DROP TABLE users; --" }
@@ -153,3 +170,12 @@ let main () =
   let both = Sql.bind (composed "Bob") { n = 5 }
   Platform.stdout_line (Sql.text both)
   Platform.stdout_line (show (Sql.parameter_count both))
+  let empty = Sql.bind (page None None) { n = 2 }
+  Platform.stdout_line (Sql.text empty)
+  Platform.stdout_line (show (Sql.parameter_count empty))
+  let one = Sql.bind (page None (Some "Ada")) { n = 2 }
+  Platform.stdout_line (Sql.text one)
+  Platform.stdout_line (show (Sql.parameter_count one))
+  let full = Sql.bind (page (Some (UserId 7n)) (Some "Ada")) { n = 2 }
+  Platform.stdout_line (Sql.text full)
+  Platform.stdout_line (show (Sql.parameter_count full))

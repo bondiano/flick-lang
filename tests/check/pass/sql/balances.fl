@@ -55,3 +55,14 @@ load_balances : UserId ->{Async, Database; EncodeError, DbError, DecodeError} Li
 let load_balances user_id =
   let query = Sql.bind balances { user_id }
   Database.query query
+
+// A correlated EXISTS is a non-null Bool even with a nullable outer join.
+has_account : Sql.Template Pg {} { active : Bool }
+let has_account = sql {
+  from user in Users
+  left_join previous in Accounts on previous.user_id == user.id
+  where exists (sql { from account in Accounts; where account.user_id == user.id; select account.id })
+  select {
+    active = exists (sql { from account in Accounts; where account.user_id == previous.user_id; select account.id });
+  }
+}

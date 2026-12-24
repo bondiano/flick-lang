@@ -13,3 +13,9 @@ SELECT "u"."id" AS "id" FROM "users" AS "u" WHERE ((CAST($1 AS text) IS NULL) OR
 2
 SELECT "u"."name" AS "name" FROM "users" AS "u" WHERE (("u"."name" <> $1) AND (("u"."id" IN (SELECT "a"."user_id" AS "user_id" FROM "accounts" AS "a" JOIN "users" AS "u" ON ("u"."id" = "a"."user_id") WHERE ("u"."name" = $2))) AND EXISTS (SELECT "a"."user_id" AS "user_id" FROM "accounts" AS "a" JOIN "users" AS "u" ON ("u"."id" = "a"."user_id") WHERE ("u"."name" = $3)))) LIMIT $4
 4
+SELECT "u"."name" AS "name" FROM "users" AS "u" WHERE ("u"."name" <> $1) LIMIT $2 OFFSET $2
+2
+SELECT "u"."name" AS "name" FROM "users" AS "u" WHERE (("u"."name" = $1) OR ("u"."email" = $1)) AND ("u"."name" <> $2) LIMIT $3 OFFSET $3
+3
+SELECT "u"."name" AS "name" FROM "users" AS "u" WHERE EXISTS (SELECT "a"."id" AS "id" FROM "accounts" AS "a" WHERE (("a"."user_id" = "u"."id") AND (("a"."user_id" = $1) AND ("a"."id" > $2)))) AND (("u"."name" = $3) OR ("u"."email" = $3)) AND ("u"."name" <> $4) LIMIT $5 OFFSET $5
+5

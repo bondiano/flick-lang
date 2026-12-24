@@ -8,6 +8,11 @@ break programs.
 
 ### Language and libraries
 
+- **Checked SQL.** `where_some` and `join_some` omit inactive filters and
+  their parameters. Inline `exists` can read outer columns in conditions
+  and results. `in_list` binds a PostgreSQL array or expands a captured
+  list into SQLite parameters, applying the column codec to each element.
+
 - **Storage only its owner may use.** A function or `task` that captures a
   value whose type is not `Send` (a `Ref`, a `Local`, a mutable record, a
   value of a type variable) holds storage that only its owner may use. Only
