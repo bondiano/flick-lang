@@ -91,96 +91,23 @@ impl FlatHeap {
     }
 
     fn drop_ptr(&mut self, val: FlatVal) -> Result<(), Error> {
-        let ptr = self.check_ptr(val)?;
-        self.stats.drops += 1;
-        let rc = self.dec_rc(ptr);
-        if rc > 1 {
-            return Ok(());
-        }
-        self.free_object_tree(ptr)
-    }
-
-    pub fn drop_values(&mut self, values: Vec<FlatVal>) -> Result<(), Error> {
-        if self.should_defer_drops() {
-            self.push_pending_batch(values);
-            let budget = self.drop_budget.unwrap_or(0);
-            if budget > 0 {
-                self.drain_drops(budget)?;
-            }
-            return Ok(());
-        }
-        if self.pending_drop_items > 0 {
-            self.drain_all_drops()?;
-        }
-        let mut stack = values;
-        while let Some(v) = stack.pop() {
-            if !v.is_ptr() {
-                continue;
-            }
-            let ptr = self.check_ptr(v)?;
-            self.stats.drops += 1;
-            let rc = self.dec_rc(ptr);
-            if rc > 1 {
-                continue;
-            }
-            self.release_single_ptr(ptr, &mut stack);
+        if self.release_ref(val)? {
+            self.settle_drops()?;
         }
         Ok(())
     }
 
-    fn free_object_tree(&mut self, root_ptr: u32) -> Result<(), Error> {
-        if self.should_defer_drops() {
-            self.release_single_ptr_deferred(root_ptr);
-            let remaining = self.drop_budget.unwrap_or(0).saturating_sub(1);
-            if remaining > 0 {
-                self.drain_drops(remaining)?;
-            }
-            return Ok(());
-        }
-        if self.pending_drop_items > 0 {
-            self.drain_all_drops()?;
-        }
-        let mut stack = Vec::new();
-        self.release_single_ptr(root_ptr, &mut stack);
-        while let Some(v) = stack.pop() {
-            if !v.is_ptr() {
-                continue;
-            }
-            let ptr = self.check_ptr(v)?;
-            self.stats.drops += 1;
-            let rc = self.dec_rc(ptr);
-            if rc > 1 {
-                continue;
-            }
-            self.release_single_ptr(ptr, &mut stack);
-        }
-        Ok(())
+    pub fn drop_values(&mut self, mut values: Vec<FlatVal>) -> Result<(), Error> {
+        self.drop_batch(&mut values)
     }
 
-    fn release_single_ptr(&mut self, ptr: u32, stack: &mut Vec<FlatVal>) {
-        let w0 = self.words[ptr as usize];
-        let w1 = self.words[ptr as usize + 1];
-        let slot_count = word0_slot_count(w0) as usize;
-        for i in 0..slot_count {
-            let child = FlatVal::from_raw(self.words[ptr as usize + HEADER_WORDS + i]);
-            if child.is_ptr() {
-                stack.push(child);
-            }
+    /// Releases `values`, last first, and leaves the vector empty with its
+    /// memory for the next batch.
+    pub fn drop_batch(&mut self, values: &mut Vec<FlatVal>) -> Result<(), Error> {
+        while let Some(value) = values.pop() {
+            self.drop_val(value)?;
         }
-        let mut bytes = Self::block_cap_words(w0, w1) as usize * 8;
-        if let Some(cold_idx) = Self::cold_idx_of_header(w0, w1)
-            && let Some(cold_obj) = self.take_cold(cold_idx)
-        {
-            bytes += cold_obj.byte_size();
-            self.note_cold_drop(&cold_obj);
-            cold_obj.push_children(stack);
-        }
-        let cap_words = Self::block_cap_words(w0, w1);
-        self.clear_layout_flag(ptr, w0);
-        self.stats.frees += 1;
-        self.stats.live_objects -= 1;
-        self.sub_live_bytes(bytes);
-        self.free_block(ptr, cap_words);
+        Ok(())
     }
 
     pub fn construct_tagged(

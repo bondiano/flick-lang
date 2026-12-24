@@ -82,11 +82,7 @@ impl Machine<'_, '_> {
         let has_leftover = self.registers[base..].iter().any(FlatVal::needs_heap_drop);
         let reg = if has_leftover {
             self.pending = Some(reg);
-            let mut leftover = Vec::new();
-            for r in self.registers.drain(base..) {
-                KernelValue::push_roots(r, &mut leftover);
-            }
-            if let Err(error) = self.heap.drop_values(leftover) {
+            if let Err(error) = self.release_registers(base) {
                 self.flush_budget(sync);
                 self.frames.last_mut().expect("running frame").pc = pc + 1;
                 return Some(FastExit::StepError { code, pc, error });

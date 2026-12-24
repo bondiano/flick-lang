@@ -348,138 +348,166 @@ impl ColdObject {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "exhaustive ColdObject child slot traversal"
-    )]
-    pub fn push_children(&self, out: &mut Vec<FlatVal>) {
+    /// The entries of an object that may hold very many, released in parts.
+    #[must_use]
+    pub const fn entries(&self) -> Option<&Vec<FlatVal>> {
         match self {
             Self::LocalArray { fields, .. }
             | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
-            | Self::LargeAggregate { fields, .. } => out.extend(fields.iter().copied()),
-            Self::CStruct(data) => out.extend(data.boxed.iter().copied().filter(|v| v.is_ptr())),
-            Self::Cell { contents, .. } => out.extend(contents.iter().copied()),
-            Self::Arena { contents, .. } => out.extend(contents.iter().copied()),
+            | Self::LargeAggregate { fields, .. }
+            | Self::Arena {
+                contents: fields, ..
+            } => Some(fields),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn entries_mut(&mut self) -> Option<&mut Vec<FlatVal>> {
+        match self {
+            Self::LocalArray { fields, .. }
+            | Self::LargeTagged { fields, .. }
+            | Self::LargeRecord { fields, .. }
+            | Self::LargeAggregate { fields, .. }
+            | Self::Arena {
+                contents: fields, ..
+            } => Some(fields),
+            _ => None,
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive ColdObject child slot traversal"
+    )]
+    pub fn each_child(&self, visit: &mut impl FnMut(FlatVal)) {
+        match self {
+            Self::LocalArray { fields, .. }
+            | Self::LargeTagged { fields, .. }
+            | Self::LargeRecord { fields, .. }
+            | Self::LargeAggregate { fields, .. } => fields.iter().copied().for_each(visit),
+            Self::CStruct(data) => data.boxed.iter().copied().for_each(visit),
+            Self::Cell { contents, .. } => contents.iter().copied().for_each(visit),
+            Self::Arena { contents, .. } => contents.iter().copied().for_each(visit),
             Self::Lazy {
                 state: Some(st), ..
             } => match st {
                 FlatLazyState::Pending(v)
                 | FlatLazyState::DoneOk(v)
-                | FlatLazyState::DoneCause(v) => out.push(*v),
-                FlatLazyState::Running { task, .. } => out.push(*task),
-                FlatLazyState::RunningLocal { task } => out.extend(task.iter().copied()),
+                | FlatLazyState::DoneCause(v) => visit(*v),
+                FlatLazyState::Running { task, .. } => visit(*task),
+                FlatLazyState::RunningLocal { task } => task.iter().copied().for_each(visit),
             },
             Self::Iterator { state, .. } => match state {
-                FlatIteratorState::List { backing, .. } => out.push(*backing),
+                FlatIteratorState::List { backing, .. } => visit(*backing),
                 FlatIteratorState::Generator { .. } | FlatIteratorState::Exhausted => {}
             },
             Self::Seq(seq) => match seq {
-                FlatSeqData::FromList(v) => out.push(*v),
-                FlatSeqData::Generator { captures, .. } => out.extend(captures.iter().copied()),
+                FlatSeqData::FromList(v) => visit(*v),
+                FlatSeqData::Generator { captures, .. } => captures.iter().copied().for_each(visit),
             },
             Self::Exit(ex) | Self::ExitTask(ex) => match ex {
-                FlatExitData::Success(v) | FlatExitData::Failure(v) => out.push(*v),
+                FlatExitData::Success(v) | FlatExitData::Failure(v) => visit(*v),
             },
             Self::Cause(c) => {
-                out.extend(c.trace);
+                c.trace.into_iter().for_each(&mut *visit);
                 for r in &c.reasons {
-                    push_reason_children(r, out);
+                    each_reason_child(r, visit);
                 }
             }
-            Self::CauseReason(r) => push_reason_children(r, out),
-            Self::RecoveryResult { selected, .. } => out.extend(selected.iter().copied()),
-            Self::Context(map) => out.extend(map.values().copied()),
-            Self::ContextRef { default_fn, .. } => out.push(*default_fn),
+            Self::CauseReason(r) => each_reason_child(r, visit),
+            Self::RecoveryResult { selected, .. } => selected.iter().copied().for_each(visit),
+            Self::Context(map) => map.values().copied().for_each(visit),
+            Self::ContextRef { default_fn, .. } => visit(*default_fn),
             Self::Layer(l) => match l {
                 FlatLayerData::Succeed {
                     tag,
                     implementation,
                 } => {
-                    out.push(*tag);
-                    out.push(*implementation);
+                    visit(*tag);
+                    visit(*implementation);
                 }
                 FlatLayerData::Merge { left, right } => {
-                    out.push(*left);
-                    out.push(*right);
+                    visit(*left);
+                    visit(*right);
                 }
                 FlatLayerData::Context(v)
                 | FlatLayerData::Dynamic { build: v, .. }
                 | FlatLayerData::Fresh(v)
-                | FlatLayerData::OrDie(v) => out.push(*v),
-                FlatLayerData::MergeAll(items) => out.extend(items.iter().copied()),
+                | FlatLayerData::OrDie(v) => visit(*v),
+                FlatLayerData::MergeAll(items) => items.iter().copied().for_each(visit),
                 FlatLayerData::Empty => {}
             },
             Self::Task { captures, .. } | Self::LargeClosure { captures, .. } => {
-                out.extend(captures.iter().copied());
+                captures.iter().copied().for_each(&mut *visit);
             }
-            Self::MaskedTask { task, .. } => out.push(*task),
+            Self::MaskedTask { task, .. } => visit(*task),
             Self::CapturedEnv { services, refs } => {
-                out.extend(services.iter().copied());
-                out.extend(refs.values().copied());
+                services.iter().copied().for_each(&mut *visit);
+                refs.values().copied().for_each(&mut *visit);
             }
             Self::Dictionary { entries } => {
                 for (_, val) in entries {
                     match val {
-                        FlatDictVal::Value(v) | FlatDictVal::Getter(v) => out.push(*v),
+                        FlatDictVal::Value(v) | FlatDictVal::Getter(v) => visit(*v),
                     }
                 }
             }
-            Self::BoxedAgg { value, .. } => out.push(*value),
+            Self::BoxedAgg { value, .. } => visit(*value),
             Self::HamtLeaf { entries, .. } => {
                 for (k, v) in entries {
-                    out.push(*k);
-                    out.push(*v);
+                    visit(*k);
+                    visit(*v);
                 }
             }
-            Self::HamtBranch { children, .. } => out.extend(children.iter().copied()),
+            Self::HamtBranch { children, .. } => children.iter().copied().for_each(visit),
             Self::Queue(q) => {
-                out.extend(q.items.iter().copied());
-                out.push(q.done_d);
+                q.items.iter().copied().for_each(&mut *visit);
+                visit(q.done_d);
                 if let FlatQueueStatus::Failed(v) = &q.status {
-                    out.push(*v);
+                    visit(*v);
                 }
                 for o in &q.offers {
-                    out.push(o.item);
-                    out.push(o.deferred);
+                    visit(o.item);
+                    visit(o.deferred);
                 }
                 for t in &q.takes {
-                    out.push(t.deferred);
+                    visit(t.deferred);
                 }
             }
-            Self::CliSpec(spec) => push_cli_children(spec, out),
+            Self::CliSpec(spec) => each_cli_child(spec, visit),
             Self::Graph(g) => {
                 for n in &g.nodes {
-                    out.push(n.data);
+                    visit(n.data);
                 }
                 for e in &g.edges {
-                    out.push(e.data);
+                    visit(e.data);
                 }
             }
             Self::GraphWalker(w) => {
-                out.extend(w.indices.iter().copied());
-                out.extend(w.values.iter().copied());
+                w.indices.iter().copied().for_each(&mut *visit);
+                w.values.iter().copied().for_each(&mut *visit);
             }
             _ => {}
         }
     }
 }
 
-fn push_reason_children(r: &FlatStoredReason, out: &mut Vec<FlatVal>) {
+fn each_reason_child(r: &FlatStoredReason, visit: &mut impl FnMut(FlatVal)) {
     match r {
-        FlatStoredReason::Fail(v) | FlatStoredReason::Die(v) => out.push(*v),
+        FlatStoredReason::Fail(v) | FlatStoredReason::Die(v) => visit(*v),
         FlatStoredReason::Interrupt { .. } => {}
     }
 }
 
-fn push_cli_children(spec: &FlatCliSpec, out: &mut Vec<FlatVal>) {
+fn each_cli_child(spec: &FlatCliSpec, visit: &mut impl FnMut(FlatVal)) {
     for p in &spec.params {
-        out.push(p.dictionary);
+        visit(p.dictionary);
     }
     if let Some(h) = spec.handler {
-        out.push(h);
+        visit(h);
     }
     for (sub, _) in &spec.subcommands {
-        push_cli_children(sub, out);
+        each_cli_child(sub, visit);
     }
 }

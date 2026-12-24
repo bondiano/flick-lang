@@ -78,13 +78,14 @@ impl Machine<'_, '_> {
             self.record_guard_fallback();
             return Ok(());
         }
-        let mut vals = Vec::with_capacity(op.args.len());
-        for &slot in &op.args {
-            vals.push(self.take_reg(slot)?);
-        }
+        self.push_direct(op)
+    }
+
+    /// Enters `op.code`, whose guards hold and whose arguments are present.
+    fn push_direct(&mut self, op: &DirectCallOp) -> Result<(), Error> {
         let end = self.direct_end(&op.dsts);
         self.frame_mut().pc = op.hit_pc;
-        self.push_call(op.code, vals, end)
+        self.push_call_slots(op.code, &op.args, end)
     }
 
     pub(super) fn exec_tail_call_direct(&mut self, op: &DirectCallOp) -> Result<(), Error> {
@@ -101,49 +102,44 @@ impl Machine<'_, '_> {
             }
             return self.reuse_frame(op.code, values);
         }
-        let mut vals = Vec::with_capacity(op.args.len());
-        for &slot in &op.args {
-            vals.push(self.take_reg(slot)?);
-        }
-        let end = self.direct_end(&op.dsts);
-        self.frame_mut().pc = op.hit_pc;
-        self.push_call(op.code, vals, end)
+        self.push_direct(op)
     }
 
     pub(super) fn exec_return_multi(&mut self, values: &[usize]) -> Result<(), Error> {
-        let mut regs = Vec::with_capacity(values.len());
-        for &slot in values {
+        // a caller takes no more results than fit here
+        let mut regs = [const { FlatVal::UNINIT }; MAX_FAST_MULTI_RET];
+        let Some(regs) = regs.get_mut(..values.len()) else {
+            return Err(Error::UnsupportedOperation("multi-return arity mismatch"));
+        };
+        let mut taken = Ok(());
+        for (reg, &slot) in regs.iter_mut().zip(values) {
             match self.take_reg(slot) {
-                Ok(reg) => regs.push(reg),
+                Ok(value) => *reg = value,
                 Err(error) => {
-                    for r in regs {
-                        KernelValue::push_roots(r, &mut self.scratch);
-                    }
-                    return Err(error);
+                    taken = Err(error);
+                    break;
                 }
             }
         }
-        for &reg in &regs {
-            if reg.is_ptr()
-                && let Err(error) = self.heap.admit_ordinary(reg)
-            {
-                for r in regs {
-                    KernelValue::push_roots(r, &mut self.scratch);
-                }
-                return Err(error);
+        if taken.is_ok() {
+            taken = regs
+                .iter()
+                .filter(|reg| reg.is_ptr())
+                .try_for_each(|&reg| self.heap.admit_ordinary(reg));
+        }
+        if let Err(error) = taken {
+            for &reg in regs.iter() {
+                KernelValue::push_roots(reg, &mut self.scratch);
             }
+            return Err(error);
         }
 
         let mut frame = self.frames.pop().expect("returning frame");
         let base = frame.base;
         let has_heap = self.registers[base..].iter().any(FlatVal::needs_heap_drop);
         if has_heap {
-            let mut leftover = Vec::new();
-            for r in self.registers.drain(base..) {
-                KernelValue::push_roots(r, &mut leftover);
-            }
-            if let Err(error) = self.heap.drop_values(leftover) {
-                for r in regs {
+            if let Err(error) = self.release_registers(base) {
+                for &r in regs.iter() {
                     KernelValue::push_roots(r, &mut self.scratch);
                 }
                 return Err(error);
@@ -157,7 +153,7 @@ impl Machine<'_, '_> {
         let deliver = match frame.end {
             End::StoreMulti { dsts, len } if usize::from(len) == regs.len() => {
                 let mut outcome = Ok(());
-                for (&dst, reg) in dsts[..usize::from(len)].iter().zip(regs) {
+                for (&dst, reg) in dsts[..usize::from(len)].iter().zip(regs.iter().copied()) {
                     if outcome.is_ok() {
                         outcome = self.store_reg(dst as usize, reg);
                     } else {
@@ -167,7 +163,7 @@ impl Machine<'_, '_> {
                 outcome
             }
             _ => {
-                for r in regs {
+                for &r in regs.iter() {
                     KernelValue::push_roots(r, &mut self.scratch);
                 }
                 Err(Error::UnsupportedOperation("multi-return arity mismatch"))
@@ -365,11 +361,7 @@ impl Machine<'_, '_> {
         }
         let popped = self.frames.pop().expect("returning frame");
         if self.registers[base..].iter().any(FlatVal::needs_heap_drop) {
-            let mut leftover = Vec::new();
-            for r in self.registers.drain(base..) {
-                KernelValue::push_roots(r, &mut leftover);
-            }
-            if let Err(error) = self.heap.drop_values(leftover) {
+            if let Err(error) = self.release_registers(base) {
                 for r in regs.iter_mut().take(values.len()) {
                     KernelValue::push_roots(mem::replace(r, FlatVal::UNINIT), &mut self.scratch);
                 }

@@ -1,7 +1,7 @@
 use std::mem::size_of;
 
 use super::*;
-use crate::heap::{Heap, Value};
+use crate::heap::{Error, Heap, Value};
 
 #[test]
 fn flat_val_size_is_at_most_8_bytes() {
@@ -156,6 +156,36 @@ fn reuse_tagged_record_and_local_array_work_with_zero_leaks() {
     flat.drop_values(vec![n2, arr]).expect("drop values");
     let stats = flat.finish().expect("finish");
     assert!(stats.reuses >= 2);
+}
+
+#[test]
+fn a_reused_cell_releases_its_old_fields_and_a_refused_one_keeps_the_new() {
+    let mut flat = FlatHeap::new();
+    let node = intern_tag("Node");
+    let old = flat.from_int64(1);
+    let cell = flat.construct_tagged(node, 2, &[old, FlatVal::from_int(2)]);
+    let mut values = vec![flat.from_int64(3), FlatVal::from_int(4)];
+    let reused = flat
+        .reuse_with_dicts_and_layout(cell, node, &mut values, 2, None)
+        .expect("reuse");
+    assert_eq!(reused.ptr_word_idx(), cell.ptr_word_idx());
+    assert!(values.is_empty());
+    let first = flat.project(reused, 0).expect("first field");
+    assert_eq!(flat.as_int64(first), Ok(3));
+    flat.drop_val(first).expect("drop first field");
+
+    // a value that is no constructor field: everything goes back to the caller
+    let token = flat.drop_reuse(reused).expect("token");
+    let mut values = vec![flat.from_int64(5), FlatVal::reuse_null()];
+    assert_eq!(
+        flat.reuse_with_dicts_and_layout(token, node, &mut values, 2, None),
+        Err(Error::ReuseTokenEscape)
+    );
+    assert_eq!(values.pop(), Some(token));
+    flat.drop_values(values).expect("drop values");
+    flat.drop_val(token).expect("drop token");
+    let stats = flat.finish().expect("nothing left");
+    assert_eq!(stats.reuses, 1);
 }
 
 #[cfg(debug_assertions)]

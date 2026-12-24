@@ -33,25 +33,26 @@ impl Machine<'_, '_> {
     ) -> Result<(), Error> {
         self.stage_slots(fields)?;
         self.stage_slots(dicts)?;
-        let mut fields_owned = mem::take(&mut self.scratch);
         if let Some(layout) = self.c_layout(rep) {
-            let val = self.heap.construct_c_struct(&layout, fields_owned)?;
+            let values = mem::take(&mut self.scratch);
+            let val = self.heap.construct_c_struct(&layout, values)?;
             return self.store_value(dst, val);
         }
-        let dicts_owned = fields_owned.split_off(fields.len());
         let tag_id = self
             .flat_tables()
             .tag_ids
             .get(tag)
             .copied()
             .unwrap_or_else(|| intern_tag(&self.image.tags[tag]));
+        // the failure path releases the staged values
         let val = self.heap.construct_with_rep_and_layout(
             tag_id,
-            fields_owned,
-            dicts_owned,
+            &self.scratch,
+            fields.len(),
             rep,
-            layout.cloned(),
+            layout,
         )?;
+        self.scratch.clear();
         self.store_value(dst, val)
     }
 
@@ -68,8 +69,6 @@ impl Machine<'_, '_> {
         self.stage_slots(fields)?;
         self.stage_slots(dicts)?;
         let candidate = self.scratch.remove(0);
-        let mut fields_owned = mem::take(&mut self.scratch);
-        let dicts_owned = fields_owned.split_off(fields.len());
         let tag_id = self
             .flat_tables()
             .tag_ids
@@ -79,9 +78,9 @@ impl Machine<'_, '_> {
         let val = self.heap.reuse_with_dicts_and_layout(
             candidate,
             tag_id,
-            fields_owned,
-            dicts_owned,
-            layout.cloned(),
+            &mut self.scratch,
+            fields.len(),
+            layout,
         )?;
         self.store_value(dst, val)
     }
@@ -318,16 +317,24 @@ impl Machine<'_, '_> {
                 super::flat_queue::eval_queue_flat(self.heap, queue_op, &self.scratch, fuel)?
             }
             _ => {
-                if let Some(res) =
-                    super::flat_list::try_eval_list_flat(self.heap, kind, &self.scratch, fuel)
-                        .or_else(|| {
-                            super::flat_string::try_eval_string_flat(
-                                self.heap,
-                                kind,
-                                &self.scratch,
-                                fuel,
-                            )
-                        })
+                let bytes = match kind {
+                    Intrinsic::Bytes(op) => {
+                        super::flat_scalar::try_eval_bytes_flat(self.heap, op, &self.scratch, fuel)
+                    }
+                    _ => None,
+                };
+                if let Some(res) = bytes
+                    .or_else(|| {
+                        super::flat_list::try_eval_list_flat(self.heap, kind, &self.scratch, fuel)
+                    })
+                    .or_else(|| {
+                        super::flat_string::try_eval_string_flat(
+                            self.heap,
+                            kind,
+                            &self.scratch,
+                            fuel,
+                        )
+                    })
                 {
                     res?
                 } else {

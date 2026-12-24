@@ -192,11 +192,28 @@ impl Machine<'_, '_> {
             Some(id) => End::RecoveryHelper { id, dst },
             None => End::Store(dst),
         };
-        let mut vals = Vec::with_capacity(args.len());
-        for &slot in args {
-            vals.push(self.take_reg(slot)?);
+        self.push_call_slots(code, args, end)
+    }
+
+    /// Calls `code` with the values of the slots `args`.
+    pub(super) fn push_call_slots(
+        &mut self,
+        code: usize,
+        args: &[usize],
+        end: End,
+    ) -> Result<(), Error> {
+        if args.len() <= MAX_TAIL_ARGS {
+            let mut values = [const { FlatVal::UNINIT }; MAX_TAIL_ARGS];
+            for (&src, slot) in args.iter().zip(&mut values) {
+                *slot = self.take_reg(src)?;
+            }
+            return self.push_call(code, values.into_iter().take(args.len()), end);
         }
-        self.push_call(code, vals, end)
+        let mut values = Vec::with_capacity(args.len());
+        for &slot in args {
+            values.push(self.take_reg(slot)?);
+        }
+        self.push_call(code, values, end)
     }
 
     pub(super) fn can_tail_call_after_args(&self, args: &[usize]) -> bool {
@@ -348,11 +365,7 @@ impl Machine<'_, '_> {
         let base = frame.base;
         let has_heap = self.registers[base..].iter().any(FlatVal::needs_heap_drop);
         if has_heap {
-            let mut leftover = Vec::new();
-            for r in self.registers.drain(base..) {
-                KernelValue::push_roots(r, &mut leftover);
-            }
-            self.heap.drop_values(leftover)?;
+            self.release_registers(base)?;
         } else {
             self.registers.truncate(base);
         }

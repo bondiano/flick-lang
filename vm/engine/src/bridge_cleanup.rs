@@ -267,7 +267,7 @@ impl Machine<'_, '_> {
         let mut cold_http = Vec::new();
         self.host_services.take_http_handlers(&mut cold_http);
         let released = self.heap.drop_values(roots);
-        let _ = self.heap.take_dropped_continuations(self.execution);
+        while self.heap.pop_dropped_continuation(self.execution).is_some() {}
         let cold_owned = mem::take(&mut self.host_cold_owned);
         self.host_cold_reverse.clear();
         if let Some(cold) = self.host_cold_heap.as_mut() {

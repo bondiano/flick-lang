@@ -40,174 +40,138 @@ impl FlatHeap {
         }
     }
 
+    /// Builds a constructor of `values`: the fields, then the dictionaries from
+    /// `ordinary_fields` on. The caller keeps the values when this fails.
     pub fn construct_with_rep_and_layout(
         &mut self,
         tag: TagId,
-        mut fields: Vec<FlatVal>,
-        dicts: Vec<FlatVal>,
+        values: &[FlatVal],
+        ordinary_fields: usize,
         rep: ValueRep,
-        layout: Option<CellLayout>,
+        layout: Option<&CellLayout>,
     ) -> Result<FlatVal, Error> {
-        for &v in fields.iter().chain(&dicts) {
-            if let Err(err) = self.admit_ordinary(v) {
-                fields.extend(dicts);
-                self.drop_values(fields)?;
-                return Err(err);
-            }
-        }
-        let ordinary_fields = fields.len();
-        let Some(total) = ordinary_fields.checked_add(dicts.len()) else {
-            fields.extend(dicts);
-            self.drop_values(fields)?;
-            return Err(Error::ConstructorFieldOverflow);
-        };
-        if let Err(err) = tagged_boundary_id(tag, ordinary_fields, total) {
-            fields.extend(dicts);
-            self.drop_values(fields)?;
-            return Err(err);
-        }
-        fields.extend(dicts);
-        match rep {
+        self.admit_ordinary_slice(values)?;
+        tagged_boundary_id(tag, ordinary_fields, values.len())?;
+        Ok(match rep {
             // a C struct is a tagged object on this heap
             ValueRep::Cell | ValueRep::CStruct(_) => {
                 if layout.is_some() {
-                    let val = self.construct_tagged_boxed(tag, ordinary_fields, &fields);
-                    self.set_layout(val, layout);
-                    Ok(val)
+                    let val = self.construct_tagged_boxed(tag, ordinary_fields, values);
+                    self.set_layout(val, layout.cloned());
+                    val
                 } else {
-                    Ok(self.construct_tagged(tag, ordinary_fields, &fields))
+                    self.construct_tagged(tag, ordinary_fields, values)
                 }
             }
-            ValueRep::Aggregate => Ok(self.alloc_aggregate(tag, ordinary_fields, &fields)),
-        }
+            ValueRep::Aggregate => self.alloc_aggregate(tag, ordinary_fields, values),
+        })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "full reuse_with_dicts_and_layout fast-path and fallback"
-    )]
+    /// Builds a constructor of `values`, the fields and then the dictionaries
+    /// from `ordinary_fields` on, in the memory of `candidate` when that is free
+    /// and fits. On failure `values` holds all that is still to release, the
+    /// candidate with it.
     pub fn reuse_with_dicts_and_layout(
         &mut self,
         candidate: FlatVal,
         tag: TagId,
-        mut fields: Vec<FlatVal>,
-        dicts: Vec<FlatVal>,
-        layout: Option<CellLayout>,
+        values: &mut Vec<FlatVal>,
+        ordinary_fields: usize,
+        layout: Option<&CellLayout>,
     ) -> Result<FlatVal, Error> {
+        let reusable = match self.check_reuse(candidate, tag, values, ordinary_fields, layout) {
+            Ok(reusable) => reusable,
+            Err(err) => {
+                values.push(candidate);
+                return Err(err);
+            }
+        };
+        let Some(ptr) = reusable else {
+            self.stats.reuse_fallbacks += 1;
+            self.drop_val(candidate)?;
+            let out = if layout.is_some() {
+                let out = self.construct_tagged_boxed(tag, ordinary_fields, values);
+                self.set_layout(out, layout.cloned());
+                out
+            } else {
+                self.construct_tagged(tag, ordinary_fields, values)
+            };
+            values.clear();
+            return Ok(out);
+        };
+        let total = values.len();
+        let w0 = self.word0(ptr);
+        let mut flags = word0_flags(w0) & OBJ_FLAG_HAS_LAYOUT;
+        if ordinary_fields == total {
+            flags |= OBJ_FLAG_ORDINARY_TAG;
+        }
+        let gen14 = self.stamp_gen(ptr);
+        let cap = word1_cap_words(self.word1(ptr));
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "total and ordinary_fields verified <= u16"
+        )]
+        {
+            self.words[ptr as usize] = pack_word0(OBJ_TAGGED, flags, total as u16, 1);
+            self.words[ptr as usize + 1] = pack_word1(tag.raw(), cap, ordinary_fields as u16);
+        }
+        // the slots of a token hold nothing, those of a tagged value one field each
+        let held = word0_kind(w0) == OBJ_TAGGED;
+        for (slot, value) in (ptr as usize + HEADER_WORDS..).zip(values.iter_mut()) {
+            let old = mem::replace(&mut self.words[slot], value.raw());
+            *value = if held {
+                FlatVal::from_raw(old)
+            } else {
+                FlatVal::UNINIT
+            };
+        }
+        self.stats.reuses += 1;
+        self.drop_batch(values)?;
+        Ok(FlatVal::ptr(ptr, gen14))
+    }
+
+    /// The cell of `candidate` when the new constructor can take it over.
+    fn check_reuse(
+        &self,
+        candidate: FlatVal,
+        tag: TagId,
+        values: &[FlatVal],
+        ordinary_fields: usize,
+        layout: Option<&CellLayout>,
+    ) -> Result<Option<u32>, Error> {
         if let Ok(ptr) = self.check_ptr(candidate)
             && word0_kind(self.word0(ptr)) == OBJ_AGGREGATE
         {
-            fields.extend(dicts);
-            fields.push(candidate);
-            self.drop_values(fields)?;
             return Err(Error::AggregateReuseCandidate);
         }
-        let admit = self
-            .admit_reuse_candidate(candidate)
-            .and_then(|()| self.admit_ordinary_slice(&fields))
-            .and_then(|()| self.admit_ordinary_slice(&dicts));
-        if let Err(err) = admit {
-            fields.extend(dicts);
-            fields.push(candidate);
-            self.drop_values(fields)?;
-            return Err(err);
+        self.admit_reuse_candidate(candidate)?;
+        self.admit_ordinary_slice(values)?;
+        let total = values.len();
+        tagged_boundary_id(tag, ordinary_fields, total)?;
+        if !self.reuse_enabled || candidate.is_reuse_null() {
+            return Ok(None);
         }
-        let ordinary_fields = fields.len();
-        let Some(total) = ordinary_fields.checked_add(dicts.len()) else {
-            fields.extend(dicts);
-            fields.push(candidate);
-            self.drop_values(fields)?;
-            return Err(Error::ConstructorFieldOverflow);
+        let Ok(ptr) = self.check_ptr(candidate) else {
+            return Ok(None);
         };
-        if let Err(err) = tagged_boundary_id(tag, ordinary_fields, total) {
-            fields.extend(dicts);
-            fields.push(candidate);
-            self.drop_values(fields)?;
-            return Err(err);
+        let (w0, w1) = (self.word0(ptr), self.word1(ptr));
+        let cold = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
+        if cold || word0_refcount(w0) != 1 || self.cell_layout(candidate) != layout {
+            return Ok(None);
         }
-        fields.extend(dicts);
-
-        let reusable = if !self.reuse_enabled || candidate.is_reuse_null() {
-            false
-        } else if let Ok(ptr) = self.check_ptr(candidate) {
-            let w0 = self.word0(ptr);
-            let w1 = self.word1(ptr);
-            let kind = word0_kind(w0);
-            let cold = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
-            let rc = word0_refcount(w0);
-            let layout_match = self.cell_layout(candidate) == layout.as_ref();
-            if !cold && rc == 1 && layout_match {
-                match kind {
-                    OBJ_REUSE_TOKEN if word1_meta(w1) == 0 => {
-                        let cap = word1_cap_words(w1) as usize;
-                        HEADER_WORDS + total <= cap && total < u16::MAX as usize
-                    }
-                    OBJ_TAGGED => {
-                        let old_tag = TagId::from_raw(word1_aux_id(w1));
-                        let old_ord = word1_meta(w1) as usize;
-                        let old_len = word0_slot_count(w0) as usize;
-                        if let Err(err) = tagged_boundary_id(old_tag, old_ord, old_len) {
-                            fields.push(candidate);
-                            self.drop_values(fields)?;
-                            return Err(err);
-                        }
-                        old_len == total && total < u16::MAX as usize
-                    }
-                    _ => false,
-                }
-            } else {
-                false
+        let fits = match word0_kind(w0) {
+            OBJ_REUSE_TOKEN if word1_meta(w1) == 0 => {
+                HEADER_WORDS + total <= word1_cap_words(w1) as usize
             }
-        } else {
-            false
+            OBJ_TAGGED => {
+                let old_len = word0_slot_count(w0) as usize;
+                let old_tag = TagId::from_raw(word1_aux_id(w1));
+                tagged_boundary_id(old_tag, word1_meta(w1) as usize, old_len)?;
+                old_len == total
+            }
+            _ => false,
         };
-
-        if reusable {
-            let ptr = candidate.ptr_word_idx().expect("reusable ptr");
-            let w0 = self.word0(ptr);
-            let w1 = self.word1(ptr);
-            let kind = word0_kind(w0);
-            let cap = word1_cap_words(w1);
-            let mut old_fields = Vec::new();
-            if kind == OBJ_TAGGED {
-                let sc = word0_slot_count(w0) as usize;
-                for i in 0..sc {
-                    let prev = FlatVal::from_raw(self.words[ptr as usize + HEADER_WORDS + i]);
-                    if prev.is_ptr() {
-                        old_fields.push(prev);
-                    }
-                }
-            }
-            let mut flags = word0_flags(w0) & OBJ_FLAG_HAS_LAYOUT;
-            if ordinary_fields == total {
-                flags |= OBJ_FLAG_ORDINARY_TAG;
-            }
-            let gen14 = self.stamp_gen(ptr);
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "total and ordinary_fields verified <= u16"
-            )]
-            {
-                self.words[ptr as usize] = pack_word0(OBJ_TAGGED, flags, total as u16, 1);
-                self.words[ptr as usize + 1] = pack_word1(tag.raw(), cap, ordinary_fields as u16);
-            }
-            for (i, &f) in fields.iter().enumerate() {
-                self.words[ptr as usize + HEADER_WORDS + i] = f.raw();
-            }
-            self.stats.reuses += 1;
-            self.drop_values(old_fields)?;
-            Ok(FlatVal::ptr(ptr, gen14))
-        } else {
-            self.stats.reuse_fallbacks += 1;
-            self.drop_val(candidate)?;
-            if layout.is_some() {
-                let out = self.construct_tagged_boxed(tag, ordinary_fields, &fields);
-                self.set_layout(out, layout);
-                Ok(out)
-            } else {
-                Ok(self.construct_tagged(tag, ordinary_fields, &fields))
-            }
-        }
+        Ok((fits && total < u16::MAX as usize).then_some(ptr))
     }
 
     #[expect(

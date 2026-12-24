@@ -170,7 +170,11 @@ impl Machine<'_, '_> {
         );
         self.host_services.take_http_handlers(&mut roots);
         let released = self.heap.drop_values(roots);
-        let _ = self.heap.take_dropped_continuations(self.execution);
+        while self
+            .heap
+            .pop_dropped_continuation(self.execution)
+            .is_some()
+        {}
         let bridge_res = self.finish_foreign_bridge();
         failure.map_or(released.and(bridge_res), Err)
     }

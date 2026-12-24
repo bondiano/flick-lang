@@ -11,6 +11,7 @@ use flick_vm_core::flat::{FlatVal, OBJ_VAR_CELL, word0_kind};
 use flick_vm_stdlib::{self as stdlib, FuelCounter};
 
 use super::flat_cold_boundary::flat_eval_cold_to_val;
+use super::flat_scalar::eval_scalar_binary;
 use super::machine::Machine;
 use super::opcode::{BitOp, Immediate, ValueSource};
 
@@ -178,8 +179,19 @@ impl Machine<'_, '_> {
         if self.scratch.is_empty() {
             return Ok(());
         }
-        let values = mem::take(&mut self.scratch);
-        self.heap.drop_values(values)
+        self.heap.drop_batch(&mut self.scratch)
+    }
+
+    /// Releases what the registers from `base` on still hold, last first, and
+    /// the registers themselves.
+    pub(super) fn release_registers(&mut self, base: usize) -> Result<(), Error> {
+        let mut released = Ok(());
+        for reg in self.registers.drain(base..).rev() {
+            if released.is_ok() {
+                released = self.heap.drop_val(reg);
+            }
+        }
+        released
     }
 
     pub(super) fn stage_slots(&mut self, slots: &[usize]) -> Result<(), Error> {
@@ -252,6 +264,11 @@ impl Machine<'_, '_> {
         }
         if op == BinOp::ListConcat {
             return self.heap.list_concat_owned(left_reg, right_reg);
+        }
+        if let Some(value) = eval_scalar_binary(self.heap, op, left_reg, right_reg) {
+            self.heap.drop_val(left_reg)?;
+            self.heap.drop_val(right_reg)?;
+            return Ok(value);
         }
         self.eval_compute_slow(op, left_reg, right_reg)
     }

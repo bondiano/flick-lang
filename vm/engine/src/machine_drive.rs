@@ -191,11 +191,7 @@ impl Machine<'_, '_> {
     ) -> Option<FastExit> {
         self.pending = Some(reg);
         let popped = self.frames.pop().expect("returning frame");
-        let mut leftover = Vec::new();
-        for r in self.registers.drain(base..) {
-            KernelValue::push_roots(r, &mut leftover);
-        }
-        if let Err(error) = self.heap.drop_values(leftover) {
+        if let Err(error) = self.release_registers(base) {
             self.flush_budget(sync);
             return Some(FastExit::StepError { code, pc, error });
         }

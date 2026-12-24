@@ -307,7 +307,7 @@ impl Machine<'_, '_> {
                 for val in &dicts {
                     d_vals.push(self.eval_pool_val(val)?);
                 }
-                self.construct_pooled(tag, f_vals, d_vals, rep, layout)
+                self.construct_pooled(tag, f_vals, d_vals, rep, layout.as_ref())
             }
             PoolNodeKind::Record { fields } => {
                 let mut vals = Vec::with_capacity(fields.len());
@@ -343,10 +343,10 @@ impl Machine<'_, '_> {
     fn construct_pooled(
         &mut self,
         tag: usize,
-        fields: Vec<FlatVal>,
+        mut fields: Vec<FlatVal>,
         dicts: Vec<FlatVal>,
         rep: ValueRep,
-        layout: Option<CellLayout>,
+        layout: Option<&CellLayout>,
     ) -> Result<FlatVal, Error> {
         if let Some(c_layout) = self.c_layout(rep) {
             return self.heap.construct_c_struct(&c_layout, fields);
@@ -357,8 +357,15 @@ impl Machine<'_, '_> {
             .get(tag)
             .copied()
             .unwrap_or_else(|| intern_tag(&self.image.tags[tag]));
-        self.heap
-            .construct_with_rep_and_layout(tag_id, fields, dicts, rep, layout)
+        let ordinary = fields.len();
+        fields.extend(dicts);
+        let built = self
+            .heap
+            .construct_with_rep_and_layout(tag_id, &fields, ordinary, rep, layout);
+        if built.is_err() {
+            self.heap.drop_values(fields)?;
+        }
+        built
     }
 
     #[expect(
