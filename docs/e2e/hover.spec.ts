@@ -92,7 +92,10 @@ test("the options exercise offers a checked match, with a fallback for the reade
   await expect(page.locator(".fp-diagnostics")).toContainText("match on Some value");
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect(editor).toContainText("None -> todo");
+  // Wait for the diagnostics pane to finish resizing after redo before double-clicking.
+  await expect(page.locator(".fp-diagnostics")).toContainText("FLICK-T022");
   await page.locator(".cm-line").filter({ hasText: "None -> todo" }).getByText("todo", { exact: true }).dblclick();
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("todo");
   await page.keyboard.insertText("0");
   await expect(editor).toContainText("None -> 0");
   await page.getByRole("button", { name: "Check answer" }).click();
