@@ -381,6 +381,9 @@ impl SessionProgram {
         self.program
             .debug
             .retain_codes(|code| !remove_set.contains(&code));
+        self.program
+            .no_alloc
+            .retain(|demand| !remove_set.contains(&demand.code));
     }
 
     fn update_global_initializers(

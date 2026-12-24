@@ -27,6 +27,7 @@ mod core_strings;
 mod debug_names;
 mod derived;
 mod dictionaries;
+mod direct;
 mod eff_combinators;
 mod entry_points;
 pub use entry_points::{
@@ -51,6 +52,7 @@ mod loops;
 mod lower_error;
 pub use lower_error::LowerError;
 use lower_error::unsupported;
+mod match_in_place;
 mod matches;
 mod numeric_primitives;
 mod option_map2;
@@ -208,6 +210,8 @@ struct LowerFlags {
     allow_native_c_ffi: bool,
     enable_reuse: bool,
     enable_list_fuse: bool,
+    /// Whether the engine that prepares the program confirms its `@no_alloc`.
+    confirms_no_alloc: bool,
 }
 
 impl Default for LowerFlags {
@@ -218,6 +222,7 @@ impl Default for LowerFlags {
             allow_native_c_ffi: false,
             enable_reuse: true,
             enable_list_fuse: true,
+            confirms_no_alloc: false,
         }
     }
 }
@@ -376,13 +381,17 @@ pub fn lower_roots_with_declarations_without_reuse<'a>(
 fn global_sources<'a>(
     module_vec: &[&'a Module],
     reached: &[Vec<bool>],
+    confirms_no_alloc: bool,
 ) -> Result<HashMap<Name, &'a Item>, LowerError> {
     let mut sources = HashMap::new();
     for (&module, items) in module_vec.iter().zip(reached) {
         let mut missing = None;
         module.each_storage_requirement_in(items, |name, span| {
             if name == flick_ir::NO_ALLOC_CAPABILITY {
-                missing.get_or_insert(LowerError::NoAlloc(span));
+                if !confirms_no_alloc {
+                    let why = "only the Engine of the VM checks what a function allocates";
+                    missing.get_or_insert(LowerError::NoAlloc { why, span });
+                }
             } else if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
                 missing.get_or_insert_with(|| unsupported(name, span));
             }
@@ -437,6 +446,7 @@ fn lower_in<'a>(
         allow_native_c_ffi,
         enable_reuse,
         enable_list_fuse,
+        confirms_no_alloc,
     } = flags;
     let module_vec: Vec<&'a Module> = modules.into_iter().collect();
     #[cfg(not(target_arch = "wasm32"))]
@@ -459,7 +469,7 @@ fn lower_in<'a>(
             .iter()
             .map(|name| (name.module.as_str(), name.name.as_str())),
     );
-    let sources = global_sources(&module_vec, &reached_items)?;
+    let sources = global_sources(&module_vec, &reached_items, confirms_no_alloc)?;
     #[cfg(not(target_arch = "wasm32"))]
     let (c_structs, c_layouts) = c_structs::CStructs::plan(
         allow_native_c_ffi,
@@ -490,6 +500,7 @@ fn lower_in<'a>(
         ownership_plans,
         #[cfg(not(target_arch = "wasm32"))]
         list_fuse,
+        direct: Direct::new(&module_vec),
         current_in_fallback: false,
         higher_rank_locals: HashMap::new(),
         bridge_families,
@@ -515,9 +526,7 @@ fn lower_in<'a>(
     for root in roots {
         lower.enqueue_global(root, None);
     }
-    while let Some((name, span)) = lower.pending_globals.pop_front() {
-        lower.global(&name, span)?;
-    }
+    lower.pending()?;
     if allow_foreign_bridge {
         foreign_bridge::resolve_routes(&mut lower.program, lower.bridge_families);
     }
@@ -546,6 +555,7 @@ struct Lower<'a> {
     ownership_plans: BTreeMap<String, ModuleOwnershipPlan>,
     #[cfg(not(target_arch = "wasm32"))]
     list_fuse: Option<list_fuse::ListFuseContext>,
+    direct: Direct,
     current_in_fallback: bool,
     higher_rank_locals: HashMap<String, FallbackTarget>,
     bridge_families: foreign_bridge::BridgeFamilies,
@@ -569,8 +579,10 @@ struct Lower<'a> {
     debug_entry: bool,
 }
 
-use code_builder::{Code, SpannedBlock, SpannedFunction};
-use helpers::{abstract_params, dictionary, foreign_intrinsic, kept_for_call, lookup};
+use code_builder::{Code, Saturation, SpannedBlock, SpannedFunction};
+use direct::{Direct, float_equality, is_float};
+use helpers::{abstract_params, dictionary, foreign_intrinsic, kept_for_call, lookup, plain};
+use match_in_place::object_literal;
 include!("source/vm_roots.rs");
 include!("source/global_lowering.rs");
 include!("source/expression_lowering.rs");

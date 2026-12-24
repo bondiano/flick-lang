@@ -19,6 +19,7 @@ use super::flat_cold_boundary::{
 };
 use super::machine::Machine;
 use super::machine_native::NativeRuntime;
+use super::no_alloc::confirm_no_alloc;
 use super::opcode::{PrepareError, PrepareOpts, Prepared, PreparedOp};
 use super::prepare::{Interner, Lowering, Slots, apply_prepare_opts};
 use crate::native::ExecutionCounters;
@@ -203,6 +204,7 @@ fn prepare_session_inner(
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     apply_prepare_opts(&mut prepared, opts, true);
+    confirm_no_alloc(program, &mut prepared)?;
     Ok(prepared)
 }
 
@@ -294,7 +296,7 @@ pub fn extend_prepared(
         .iter()
         .map(|s| DictLabelId::intern(s))
         .collect();
-    let candidate = Prepared {
+    let mut candidate = Prepared {
         functions,
         record_read_sites: lowering.record_read_sites.count,
         ir_codes: lowering.codes.values,
@@ -320,6 +322,7 @@ pub fn extend_prepared(
         c_structs: program.c_structs.clone(),
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
+    confirm_no_alloc(program, &mut candidate)?;
     if let Err(err) = verify_bytecode(&candidate) {
         return Err(PrepareError::Unsupported {
             code: 0,

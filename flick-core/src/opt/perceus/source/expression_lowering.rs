@@ -6,7 +6,7 @@ impl Lower<'_> {
     fn expr(&mut self, expr: &Expr, env: &Env, block: &mut Code) -> Result<Local, LowerError> {
         let span = expr.span;
         match &expr.kind {
-            ExprKind::Lit(value) => block.emit(Operation::Literal(value.clone()), span),
+            ExprKind::Lit(value) => block.emit(Operation::Literal(plain(value)), span),
             ExprKind::ServiceTag(key) => block.emit(Operation::ServiceTag(key.clone()), span),
             ExprKind::Local(name) => lookup(env, name, span),
             ExprKind::Var(name) => {
@@ -80,6 +80,9 @@ impl Lower<'_> {
                 if let Some(local) = self.try_fallback_boundary_call(expr, env, block, false)? {
                     return Ok(local);
                 }
+                if let Some(local) = self.direct_call(expr, env, block, span)? {
+                    return Ok(local);
+                }
                 let (function, argument) = if *arg_first {
                     let argument = self.expr(arg, env, block)?;
                     (self.expr(func, env, block)?, argument)
@@ -93,14 +96,39 @@ impl Lower<'_> {
             ExprKind::If(condition, yes, no) => {
                 self.conditional(condition, yes, no, env, block, span)
             }
-            ExprKind::Match(value, arms) => self.matching(value, arms, env, block, span),
+            ExprKind::Match(value, arms) => {
+                if let Some(result) = self.checked_read(value, arms, env, block, span)? {
+                    return Ok(result);
+                }
+                self.matching(value, arms, env, block, span)
+            }
             ExprKind::Binary(BinOp::And, left, right) => {
                 self.short_circuit(true, left, right, env, block, span)
             }
             ExprKind::Binary(BinOp::Or, left, right) => {
                 self.short_circuit(false, left, right, env, block, span)
             }
+            ExprKind::Binary(op @ (BinOp::Eq | BinOp::NotEq), left, right)
+                if self.direct.active() && (is_float(left) || is_float(right)) =>
+            {
+                let left = self.expr(left, env, block)?;
+                let right = self.expr(right, env, block)?;
+                float_equality(*op, left, right, block, span)
+            }
+            ExprKind::Binary(op @ (BinOp::Same | BinOp::NotSame), left, right)
+                if self.direct.active() && (object_literal(left).or(object_literal(right))).is_some() =>
+            {
+                self.equals_literal(*op, left, right, env, block, span)
+            }
             ExprKind::Binary(op, left, right) => {
+                let (left, right) = match (op, constructor(left), constructor(right)) {
+                    (BinOp::Same | BinOp::NotSame, Some(left), Some(right))
+                        if self.direct.active() =>
+                    {
+                        (left, right)
+                    }
+                    _ => (&**left, &**right),
+                };
                 let left = self.expr(left, env, block)?;
                 let right = self.expr(right, env, block)?;
                 block.emit(
@@ -378,5 +406,22 @@ impl Lower<'_> {
         } else {
             self.expr(&value, env, block)
         }
+    }
+}
+
+/// The constructor without fields whose tag `operand` reads: a marked function
+/// compares the values, as the text of a tag takes memory. Only the comparison
+/// the compiler writes for constructors reads a tag without a type of its own;
+/// a field that a program calls `_tag` has one.
+fn constructor(operand: &Expr) -> Option<&Expr> {
+    match &operand.kind {
+        ExprKind::Field(object, field)
+            if field.label == "_tag"
+                && operand.ty.is_none()
+                && matches!(object.ty.as_deref(), Some(IrType::Named { .. })) =>
+        {
+            Some(object)
+        }
+        _ => None,
     }
 }

@@ -1,5 +1,6 @@
 use flick_ir::memory::ArenaIntrinsic as Arena;
 use flick_ir::{Adapter, Dict, Foreign, ForeignMode, Retention};
+use fln_literals::bigint_to_decimal;
 
 use super::{
     Env, Expr, ExprKind, HostPrimitive, Intrinsic, Lit, Local, LowerError, Param, Pat, Span, Stage,
@@ -179,4 +180,29 @@ pub(super) fn kept_for_call(adapter: &Adapter) -> Adapter {
         adapter.retention = None;
     }
     adapter
+}
+
+/// A literal as arithmetic writes its value: a `BigInt` in decimal digits,
+/// whatever base the source has.
+pub(super) fn plain(literal: &Lit) -> Lit {
+    let Lit::BigInt(text) = literal else {
+        return literal.clone();
+    };
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let sign = if digits.len() < text.len() { "-" } else { "" };
+    match bigint_to_decimal(digits).as_deref() {
+        Some("0") => Lit::BigInt("0".to_owned()),
+        Some(digits) => Lit::BigInt(format!("{sign}{digits}")),
+        None => literal.clone(),
+    }
+}
+
+#[test]
+fn a_big_literal_keeps_its_value_in_decimal_digits() {
+    for (text, value) in [("0xFF", "255"), ("-0b100", "-4"), ("-0", "0"), ("7", "7")] {
+        assert_eq!(
+            plain(&Lit::BigInt(text.to_owned())),
+            Lit::BigInt(value.to_owned())
+        );
+    }
 }

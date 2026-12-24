@@ -351,3 +351,32 @@ let make_eff n =
     );
     vm.shutdown().expect("zero leaks");
 }
+
+#[test]
+fn an_embedded_call_refuses_a_function_whose_allocations_only_the_engine_checks() {
+    let source = r"
+module Game.Steps exposing (marked, plain)
+
+@no_alloc
+marked : Int -> Int
+let marked x = x * 2
+
+plain : Int -> Int
+let plain x = x * 2
+";
+    let bytes = compile_module_bytes("/Game/Steps.fl", source);
+    let mut vm = EmbeddedVm::new(SandboxConfig::untrusted());
+    vm.load_image_bytes(&bytes).expect("load image bytes");
+    let mut call = |name: &str| {
+        let export = vm.lookup_export("Game.Steps", name).expect("the export");
+        vm.call(&export, &[EmbedValue::Int(21)])
+    };
+    let refused = call("marked").expect("the marked call");
+    assert!(
+        matches!(&refused, CallOutcome::Fault(why) if why.contains("`@no_alloc`")),
+        "{refused:?}"
+    );
+    // the refusal leaves the instance usable
+    let answer = call("plain").expect("the plain call");
+    assert_eq!(answer, CallOutcome::Returned(EmbedValue::Int(42)));
+}

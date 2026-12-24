@@ -17,6 +17,7 @@ pub fn lower_roots_for_vm<'a>(
         Some(declarations),
         LowerFlags {
             allow_native_c_ffi,
+            confirms_no_alloc: true,
             ..LowerFlags::default()
         },
         module_dirs,

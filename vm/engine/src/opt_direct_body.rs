@@ -349,6 +349,7 @@ fn synthesize_plain_direct(prepared: &Prepared, chain: &CurriedChain) -> Option<
             instructions: instrs,
             spans,
             debug: leaf.debug.clone(),
+            reserve: None,
             block_len,
         });
     }
@@ -524,6 +525,7 @@ fn synthesize_plain_direct(prepared: &Prepared, chain: &CurriedChain) -> Option<
         instructions: instrs,
         spans,
         debug: leaf.debug.clone(),
+        reserve: None,
         block_len,
     })
 }

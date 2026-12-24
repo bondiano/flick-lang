@@ -154,7 +154,10 @@ impl Machine<'_, '_> {
                     .get(*site)
                     .copied()
                     .unwrap_or_else(|| intern_field(field));
-                let val = self.read_record_field(receiver, fid, field, Some(*site))?;
+                // the cache of a place takes memory at its first read
+                let confirmed = self.image.functions[code].reserve.is_some();
+                let site = (!confirmed).then_some(*site);
+                let val = self.read_record_field(receiver, fid, field, site)?;
                 self.store_reg_at(base, *dst, val)?;
             }
             Instr::FieldSlot {

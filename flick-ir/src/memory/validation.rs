@@ -35,6 +35,11 @@ pub fn validate_program_with_externals(
         globals.insert(&global.name);
         code_arity(program, global.initializer, 0)?;
     }
+    for demand in &program.no_alloc {
+        if !program.functions.contains_key(&demand.code) {
+            return Err(Error::UnknownCode(demand.code));
+        }
+    }
     for (&code, function) in &program.functions {
         validate(function)
             .and_then(|()| symbols(&function.body, program, &globals))

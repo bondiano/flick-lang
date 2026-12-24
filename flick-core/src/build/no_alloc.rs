@@ -9,7 +9,6 @@ pub fn unconfirmed_no_alloc(backend: &str, span: Span) -> Diagnostic {
     let why = match backend {
         "flick/js" => "the JavaScript engine decides what it puts on the heap",
         "flick/go" => "the Go compiler decides what it puts on the heap",
-        "flick/vm" => "the VM allocates working memory while it runs a function",
         _ => "the backend does not advertise `memory.no-alloc`",
     };
     Diagnostic::error(

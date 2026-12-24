@@ -294,6 +294,47 @@ Reference executes over the counted `reference::Heap`, whereas the Engine execut
 | **Engine** (`vm/engine/src/`) | Flat register bytecode VM over contiguous 8-byte NaN-boxed `FlatVal` registers (`<= 8` B, including unboxed nullary constructors via `FlatVal::nominal`), `FlatHeap` compact inline headers/slots with interned `TagId`/`FieldId`/`ShapeId` tables (zero string allocations on construct/match/field hot paths; debug-only generation validation), inline `IntBit` bitwise/shift instructions (`Int` and `Int64`, zero frame push or heap allocation on `Int` bitops), batched inner dispatch (`run_fast_batch`) including `MatchBranch`, `MatchFlag`, `SwitchTag`, and `UnpackOwned`, and lean `Frame` windows: `prepare_base` translation, seventeen preparation passes (closed dictionary pooling `LoadPool`, closure capture/dictionary specialization `ClosureSpec`, direct multi-argument calls and in-place tail calls `CallDirect`/`TailCallDirect` including pooled static closures, scalarized aggregate arguments and multi-register returns `ReturnMulti` (including 2-tag sum returns for `Option`/`Result` across direct calls via `opt_tagged_return`), short pure application splicing `GuardInlined` + tail forwarding, owned projection elision `UnpackOwned` + `Reuse` cell retagging, scalar integer `OpClass::Tail` register handlers `PerformScalar`, fused `try` calls `TryCall` + pure `Unit` tail-arm memoization `PerformUnitMemo`, intra-frame join-call splicing `join_calls` for non-escaping helper branches, `Option` / `Result` combinator chain fusion `adt_fuse` (splicing standard `Option.{map,filter,bind,with_default,is_some,is_none}` and `Result.map`, folding constructor-to-match sites, promoting `Project`+`Drop` to `ProjectOwned`, inlining single-def callbacks, and folding constant boolean branches), fused `List.get` (including `List.head` and `List.last`) and `String.{char_code_at, code_point_at, char_at, at}` + `Option` match / `Option.with_default` lowering `ListGetBranch` / `StringCharCodeAtBranch` (skipping one-unit string materialization on unused `Some _` presence checks), fused list-iterator advancement and pattern binding `SeqNextBranch` with generator fallback, pooled-dictionary recursive worker specialization and forwarding-stub folding `dict_spec`, constructor-match unpacking plus fused 3-way `PrimitiveCompare` + `Ordering` branching `CompareOrdBranch` for allocation-free `OrderedMap.get` lookups, fused canonical primitive-key `HashMap.get` + immediate `Option` consumer lowering `HamtGetBranch` with custom-witness fallback, and O(1) indexed multi-way tagged constructor dispatch `SwitchTag`), plus intra-block peephole fusion (including `Literal`/`ReadCell` operands in `IntBit`) | Never falls back silently to Reference: any reachable unsupported operation fails `engine::prepare` up front with `FLICK-P012` and its source span. Every optimization guard miss falls back cleanly to unspecialized bytecode. With `--native off` the Engine only interprets this bytecode. |
 | **Engine, native code** (`vm/engine/src/native/`) | Compiles only `verify_bytecode`-verified eligible 32-bit integer loops (including `Int` bitwise/shift ops, structured forward `if`/`match` branches with mutable slot updates, period unrolling `2..=8`, exact `numeric-policy`) and eligible pure regions — including `Int` and `Int64` arithmetic/negation/bitwise/shift/comparisons (`IntBit`), unboxed `i64` fast paths, `OBJ_I64`/`OBJ_U64` inline unboxing/comparisons, inline `ListGetBranch` bounds-checked reads over `$list` and `OBJ_LIST_SLICE`, inline `StringCharCodeAtBranch` bounds-checked UTF-16 code-unit, code-point (surrogate-pair), and one-unit string reads (`char_code_at`, `code_point_at`, `char_at`, negative-indexed `at`) over ASCII `OBJ_STRING` and `OBJ_UTF16` (skipping string allocation on presence-only reads, with zero-alloc UTF-8 host fallback), inline `SeqNextBranch` list-iterator advancement over `OBJ_LIST_ITER` (guarding before advancing), inline 3-way `CompareOrdBranch` (`Int` fast path with `PrimitiveCompare` fallback), O(1) `BrTable` `SwitchTag` dispatch over `TAG_NOMINAL` and `OBJ_TAGGED` constructors, and fixed-width conversions/bitwise ops (`ToInt8`..`ToUInt64`, `ToFloat32`, `ToFloat64`, `Int64Bit*`, `Int64Shift*`) under exact `numeric-policy` — into core WebAssembly importing only from `"flick_vm"`, with a 64 MiB (`NATIVE_REGION_ARENA_LIMIT`) linear-memory bump arena and loop/tail watermark compaction | On by default for `flick run`, `flick test`, `flick build --target vm --exe`, `flick-vm run` (builds with `native-regions`), and `flick-vm-wasm` (`native: true`). Runs via `wasmtime` + Cranelift natively or host `WebAssembly` in `wasm32`. Any guard miss, trap, arena cap, stack cap, fuel boundary, or active scheduler state bails out cleanly with zero leaks and replays on the interpreted Engine with original inputs; region entries that repeatedly bail out, exceed the boundary node cap (`HEAVY_BOUNDARY_NODES = 64`), or copy more boundary state than their work justifies back off for the rest of the run. |
 
+### Functions that do not allocate
+
+The Engine confirms [`@no_alloc`](../syntax/#functions-that-do-not-allocate) on
+the bytecode it is about to run, after every preparation pass and with every
+function the marked one enters. `flick check`, `flick build`, `flick run` and
+`flick test` stop with `FLICK-T145` at the place that allocates, and an image or
+a session is checked again when the Engine prepares it.
+
+While a confirmed function runs, the VM asks the system for no memory. It takes
+the stack for the whole call on entry, before the first instruction, and
+interprets the function: a marked function is not compiled to native code.
+
+| In a marked function, or in what it calls | On the VM |
+| - | - |
+| `Int`, the narrow integers, `Float`, `Float32`, `Bool`, constructors without fields | confirmed |
+| reading fields and the parts of tuples and constructors, also by `match` | confirmed |
+| `List.length` and `List.get_proven`, `Bytes.length` and `Bytes.get_proven`, `Buffer.Local.length` and `set`, `Ref.get` and `Ref.set` | confirmed |
+| `match List.get i xs with` an arm for `Some x` and one for `None`, whose `Some` is never built | confirmed |
+| calls of known functions with up to eight arguments, recursion as the last step | confirmed |
+| comparing with a text, `BigInt` or 64-bit literal, in a pattern or with `==` | confirmed |
+| a record, tuple, list, closure, `Some x` or another constructor with fields | refused |
+| arithmetic on `Int64`, `UInt64` and `BigInt`, which the VM keeps in objects | refused |
+| a text or `BigInt` literal as a value | refused |
+| `let mut`, `while` and `for` | refused: write the loop as a recursion |
+| `==` on records, tuples, lists and constructors with fields | refused: compare the fields |
+| a list pattern, or alternatives, that give names | refused |
+| recursion before the last step | refused: its stack has no bound |
+| a function value, a partial application, a method of an instance not known here | refused |
+| other effects, host functions, plugins and C functions | refused |
+| a top-level value that is computed at its first read | refused if computing it allocates |
+
+Outside the demand are a defect, running out of fuel or of another limit, the
+debugger and the profiler. A call that a release build computes at compile time
+runs nothing, so it demands nothing.
+
+Reference is the executable specification and allocates freely, so it refuses to
+call a marked function: `flick run --vm-tier reference`, `flick repl` and the
+Rust and C embedding APIs, which run on Reference, answer with an error that
+names `@no_alloc`. The rest of the program works there. Write
+`@no_alloc when wasm` if only direct WebAssembly has to give the guarantee.
+
 ## Guarantee matrix
 
 Every guarantee below states its exact verification status:

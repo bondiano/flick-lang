@@ -7,7 +7,7 @@ use flick_core::ir::JsClass;
 
 use super::cold::ColdObject;
 use super::heap::FlatHeap;
-use super::interners::{FieldId, TAG_LIST, TAG_TUPLE};
+use super::interners::{FieldId, ShapeId, TAG_LIST, TAG_TUPLE, TagId};
 use super::layout::{
     HEADER_WORDS, OBJ_BIGINT, OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING,
     OBJ_TAGGED, OBJ_UTF16, word0_flags, word0_kind, word0_refcount, word1_aux_id,
@@ -65,36 +65,7 @@ pub(super) fn check<'p>(
                 CompiledConRep::Typeof(class) => {
                     layout(items.len(), 1)?;
                     let val = actual(flat, root, place)?;
-                    let ok = match class {
-                        JsClass::Number => {
-                            val.as_int().is_some()
-                                || val.as_int8().is_some()
-                                || val.as_int16().is_some()
-                                || val.as_uint8().is_some()
-                                || val.as_uint16().is_some()
-                                || val.as_uint32().is_some()
-                                || val.as_float32().is_some()
-                                || val.is_unboxed_float()
-                                || flat.check_kind_opt(val, super::layout::OBJ_BOXED_F64)
-                        }
-                        JsClass::String => {
-                            flat.check_kind_opt(val, OBJ_STRING)
-                                || flat.check_kind_opt(val, OBJ_UTF16)
-                        }
-                        JsClass::Boolean => val.as_bool().is_some(),
-                        JsClass::Bigint => {
-                            flat.check_kind_opt(val, super::layout::OBJ_I64)
-                                || flat.check_kind_opt(val, super::layout::OBJ_U64)
-                                || flat.check_kind_opt(val, OBJ_BIGINT)
-                        }
-                        JsClass::Array => {
-                            flat.check_kind_opt(val, OBJ_LIST_SLICE)
-                                || flat
-                                    .tagged_info(val)
-                                    .is_ok_and(|(t, _, _)| t == TAG_LIST || t == TAG_TUPLE)
-                        }
-                    };
-                    if !ok {
+                    if !class_matches(flat, val, *class) {
                         return Ok(false);
                     }
                     work.push(Work::Check(&items[0], place.clone()));
@@ -113,6 +84,38 @@ pub(super) fn check<'p>(
     }
 }
 
+/// Whether `val` is of the primitive or array `class` an unboxed case holds.
+pub(super) fn class_matches(flat: &FlatHeap, val: FlatVal, class: JsClass) -> bool {
+    match class {
+        JsClass::Number => {
+            val.as_int().is_some()
+                || val.as_int8().is_some()
+                || val.as_int16().is_some()
+                || val.as_uint8().is_some()
+                || val.as_uint16().is_some()
+                || val.as_uint32().is_some()
+                || val.as_float32().is_some()
+                || val.is_unboxed_float()
+                || flat.check_kind_opt(val, super::layout::OBJ_BOXED_F64)
+        }
+        JsClass::String => {
+            flat.check_kind_opt(val, OBJ_STRING) || flat.check_kind_opt(val, OBJ_UTF16)
+        }
+        JsClass::Boolean => val.as_bool().is_some(),
+        JsClass::Bigint => {
+            flat.check_kind_opt(val, super::layout::OBJ_I64)
+                || flat.check_kind_opt(val, super::layout::OBJ_U64)
+                || flat.check_kind_opt(val, OBJ_BIGINT)
+        }
+        JsClass::Array => {
+            flat.check_kind_opt(val, OBJ_LIST_SLICE)
+                || flat
+                    .tagged_info(val)
+                    .is_ok_and(|(t, _, _)| t == TAG_LIST || t == TAG_TUPLE)
+        }
+    }
+}
+
 fn check_tagged_con<'p>(
     flat: &FlatHeap,
     root: FlatVal,
@@ -123,16 +126,38 @@ fn check_tagged_con<'p>(
     work: &mut Vec<Work<'p>>,
 ) -> Result<bool, Error> {
     let (source, tag, ord, len) = tagged(flat, root, place, "constructor")?;
+    if !con_matches(con, items.len(), (tag, ord, len), fuel)? {
+        return Ok(false);
+    }
+    tagged_children(items, source, place, 0, fuel, work)?;
+    Ok(true)
+}
+
+/// Whether `con` built an object with this tag, ordinary fields and fields.
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(clippy::inline_always, reason = "part of the usual arm of a match")
+)]
+pub(super) fn con_matches(
+    con: &CompiledFlatCon,
+    items: usize,
+    (tag, ord, len): (TagId, usize, usize),
+    fuel: &mut u64,
+) -> Result<bool, Error> {
+    let tag_bytes = if tag == con.tag {
+        con.tag_cost
+    } else {
+        tag.byte_len()
+    };
     charge(
         fuel,
-        con.tag_cost
-            .saturating_add(tag.byte_len())
-            .saturating_add(2),
+        con.tag_cost.saturating_add(tag_bytes).saturating_add(2),
     )?;
     if tag != con.tag {
         return Ok(false);
     }
-    layout(items.len(), len)?;
+    layout(items, len)?;
     let actual_dicts = len - ord;
     if ord != con.arity || actual_dicts != con.dicts {
         return Err(Error::PatternEvidenceLayout {
@@ -142,11 +167,10 @@ fn check_tagged_con<'p>(
             actual_dicts,
         });
     }
-    tagged_children(items, source, place, 0, fuel, work)?;
     Ok(true)
 }
 
-fn layout(expected: usize, actual: usize) -> Result<(), Error> {
+pub(super) fn layout(expected: usize, actual: usize) -> Result<(), Error> {
     if expected == actual {
         Ok(())
     } else {
@@ -223,7 +247,15 @@ fn record<'p>(
     fuel: &mut u64,
     work: &mut Vec<Work<'p>>,
 ) -> Result<bool, Error> {
-    let val = actual(flat, root, place)?;
+    let (ptr, shape) = record_shape(flat, actual(flat, root, place)?)?;
+    for (fid, pat) in patterns.iter().rev() {
+        let index = field_index(shape, *fid, fuel)?;
+        work.push(Work::Check(pat, Place::record(ptr, index)));
+    }
+    Ok(true)
+}
+
+pub(super) fn record_shape(flat: &FlatHeap, val: FlatVal) -> Result<(u32, ShapeId), Error> {
     let ptr = flat.check_ptr(val).map_err(|_| Error::ExpectedRecord)?;
     let w0 = flat.word0(ptr);
     if word0_kind(w0) != OBJ_RECORD {
@@ -238,32 +270,31 @@ fn record<'p>(
             _ => return Err(Error::ExpectedRecord),
         }
     };
-    let shape = super::interners::ShapeId::from_raw(shape_raw).get();
-    for (fid, pat) in patterns.iter().rev() {
-        let mut found = None;
-        for (index, &sfid) in shape.fields.iter().enumerate() {
-            charge(
-                fuel,
-                fid.byte_len()
-                    .saturating_add(sfid.byte_len())
-                    .saturating_add(1),
-            )?;
-            if *fid == sfid {
-                found = Some(index);
-                break;
-            }
+    Ok((ptr, ShapeId::from_raw(shape_raw)))
+}
+
+/// The place of `field` in a record of `shape`, charged for each name compared.
+pub(super) fn field_index(shape: ShapeId, field: FieldId, fuel: &mut u64) -> Result<usize, Error> {
+    for (index, &label) in shape.fields().iter().enumerate() {
+        charge(
+            fuel,
+            field
+                .byte_len()
+                .saturating_add(label.byte_len())
+                .saturating_add(1),
+        )?;
+        if field == label {
+            return Ok(index);
         }
-        let index = found.ok_or_else(|| Error::MissingNamedField(fid.as_str().to_owned()))?;
-        work.push(Work::Check(pat, Place::record(ptr, index)));
     }
-    Ok(true)
+    Err(Error::MissingNamedField(field.as_str().to_owned()))
 }
 
 #[expect(
     clippy::float_cmp,
     reason = "literal Float matching uses numeric equality"
 )]
-fn literal_matches(
+pub(super) fn literal_matches(
     flat: &FlatHeap,
     value: FlatVal,
     literal: &CompiledFlatLit,

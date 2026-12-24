@@ -58,6 +58,7 @@ fn bytes_or_hash_intrinsic(from: &str, bind: &str, stages: usize) -> Option<Intr
     let kind = match (from, bind) {
         ("flick:rt", "bytesLength") => Intrinsic::Bytes(BytesIntrinsic::Length),
         ("flick:rt", "bytesGet") => Intrinsic::Bytes(BytesIntrinsic::Get),
+        ("flick:rt", "bytesAt") => Intrinsic::Bytes(BytesIntrinsic::At),
         ("flick:rt", "bytesSlice") => Intrinsic::Bytes(BytesIntrinsic::Slice),
         ("flick:rt", "bytesFromList") => Intrinsic::Bytes(BytesIntrinsic::FromList),
         ("flick:rt", "bytesToList") => Intrinsic::Bytes(BytesIntrinsic::ToList),

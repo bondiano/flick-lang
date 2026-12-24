@@ -54,6 +54,8 @@ impl RegionPlan {
             .functions
             .iter()
             .enumerate()
+            // native code is made while the program runs, which takes memory
+            .filter(|(_, func)| func.reserve.is_none())
             .filter_map(|(idx, func)| {
                 func.instructions
                     .iter()
