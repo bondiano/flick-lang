@@ -11,6 +11,224 @@ Apply the changes with `flick migrate explicit-std --write`, then run
 `flick install` and `flick check --fix`. The migration preserves existing pins.
 
 This guide also covers earlier releases back to 0.1.0.
+For a 0.4 project, see [Changes in 0.5](#changes-in-05).
+
+## Changes in 0.5
+
+Flick 0.5 is not released yet. This section describes `main`; the versions of
+packages and backends below exist once the release is published.
+
+### Update a 0.4 project
+
+1. Set the official packages in `flick.toml` and the Flick runtime
+   dependencies in `package.json` to `0.5.0`. If a package of your own
+   declares `flick = ">=0.4, <0.5"`, raise the range too, or the compiler
+   refuses it with [`FLICK-P033`](../../reference/errors/flick-p033/).
+2. Run the commands below in the project. `migrate` prints its plan when you
+   leave out `--write`.
+
+```sh
+flick update
+flick migrate unified-effects --write
+flick check --fix
+flick fmt
+```
+
+`flick install` keeps the backend that `flick.lock` pins, and a backend of 0.4
+does not read the new IR: the build stops with
+[`FLICK-P013`](../../reference/errors/flick-p013/) `incompatible IR version`.
+`flick update` moves the pin.
+
+| Change | Automatic | What you see |
+| - | - | - |
+| [Effects name allocation, state and I/O](#effects-name-allocation-state-and-io) | mostly: `flick migrate unified-effects --write` | `FLICK-E001`, `FLICK-E002`, `FLICK-F001` |
+| [`ui` and `component` are imported](#ui-and-component-are-imported) | no | `FLICK-T001`, `FLICK-S007`, `FLICK-R011`, `FLICK-R022` |
+| [Cells stay with their fiber](#cells-stay-with-their-fiber) | no | `FLICK-T120`, `FLICK-T121`, `FLICK-T117`, `FLICK-G001` |
+| [Nested `provide` is one list](#nested-provide-is-one-list) | yes: `flick check --fix` | `FLICK-T141` |
+| [Record fields are punned](#record-fields-are-punned) | yes: `flick fmt` | `flick fmt --check` fails |
+| [Plugins, backends and libraries are rebuilt](#plugins-backends-and-libraries-are-rebuilt) | no | `FLICK-P010`, `FLICK-P013`, `FLICK-P035` |
+
+### Effects name allocation, state and I/O
+
+`->{}` now means the same as `->`: a function that does nothing but return.
+Making a `Ref` needs `Alloc`, reading or writing one needs `State`, and a call
+to the host needs `IO` or a service of its own.
+
+```flick fail E002
+import Ref
+
+counter : Unit ->{} Ref Int
+let counter () = Ref.make 0
+```
+
+```flick
+import Ref
+
+counter : Unit ->{Alloc} Ref Int
+let counter () = Ref.make 0
+
+next : Ref Int ->{State} Int
+let next = Ref.modify _ (_1, _1 + 1)
+```
+
+A `foreign` without `pure` calls the host, so its row may not be empty:
+
+```flick fail F001
+now_ms : Unit ->{} Float
+foreign now_ms from "./clock.mjs" "nowMs"
+```
+
+Write `->{IO}`, as the migration does, or `foreign pure` if the function only
+computes its result.
+
+The migration edits the signatures of functions. It lists what it leaves to
+you under `remaining manual items`: a function in a record or a service gets
+its effects from the declared field, so change the field. In the `fullstack`
+template that is the service `Store`:
+
+```flick
+service Store =
+  all : Unit ->{State} List String
+  add : String ->{State} Unit
+```
+
+One function now takes pure and effectful callbacks, so `List.map` replaces
+`List.map_effect`, and so on for the other `*_effect` names. The old names
+still work.
+
+### `ui` and `component` are imported
+
+The package `ui` now brings its own syntax. Name the type and the blocks a
+module uses:
+
+| 0.4 | 0.5 |
+| - | - |
+| `import Ui`, or no import | `import Ui exposing (Ui, plugin ui, plugin component)` |
+
+```flick fail S007 T001
+greeting : String -> Ui
+let greeting name = ui { text name }
+```
+
+```flick
+import Ui exposing (Ui, plugin ui)
+
+greeting : String -> Ui
+let greeting name = ui { text name }
+```
+
+Without `plugin component` the parser does not know the block, so the first
+error is often `FLICK-S007: expected a declaration, found component`. The
+diagnostics of `ui` blocks are named `ui/U0…` instead of `std/U0…`.
+
+### Cells stay with their fiber
+
+A `Ref`, a `Local` and a mutable record belong to the fiber that made them. A
+child fiber may not capture one, and neither may code typed `(A -> B)^{}`:
+
+```flick fail T120
+import Fiber
+import Ref
+
+run : Unit ->{Async, State, Alloc} Unit
+let run () =
+  let cell = Ref.make 0
+  scope s {
+    let child = Fiber.spawn s (fun _ -> ()) (task { Ref.set cell 1 })
+    Fiber.join child
+  }
+```
+
+Use a cell that is made for sharing:
+
+```flick
+import Fiber
+import SynchronizedRef
+
+run : Unit ->{Async, State, Alloc} Unit
+let run () =
+  let cell = SynchronizedRef.make 0
+  scope s {
+    let child = Fiber.spawn s (fun _ -> ()) (task { SynchronizedRef.set 1 cell })
+    Fiber.join child
+  }
+```
+
+Generic code does not know whether its argument is a cell. If it hands the
+argument to a fiber, ask for `Send`; `a^{}` in the signature is not enough:
+
+```flick fail T120
+import Fiber
+
+later : Fiber.Owner s -> a ->{Async, Scope s} Unit
+let later s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+```
+
+```flick
+import Fiber
+
+later : Send a => Fiber.Owner s -> a ->{Async, Scope s} Unit
+let later s x =
+  let _ = Fiber.spawn s (fun _ -> ()) (task { ignore x })
+  ()
+```
+
+A function field of an `Owned` record is written `(A -> B)^{}`
+([`FLICK-T117`](../../reference/errors/flick-t117/)). See
+[ownership](../../reference/ownership/) for what each type may cross.
+
+### Nested `provide` is one list
+
+```flick fail T141
+service Log =
+  write : String -> Unit
+
+service Clock =
+  now : Unit -> Int
+
+run : Log.Impl -> Clock.Impl -> Int
+let run log clock =
+  provide Log log {
+    provide Clock clock { Clock.now () }
+  }
+```
+
+`flick check --fix` writes one list, which runs the same:
+
+```flick
+service Log =
+  write : String -> Unit
+
+service Clock =
+  now : Unit -> Int
+
+run : Log.Impl -> Clock.Impl -> Int
+let run log clock = provide Log log, Clock clock { Clock.now () }
+```
+
+To keep nested blocks, set `provider-lists = "off"` under
+`[lint]`.
+
+### Record fields are punned
+
+`flick fmt` writes `{ title }` for `{ title = title }`. Run it once, or
+`flick fmt --check` fails in CI.
+
+### Plugins, backends and libraries are rebuilt
+
+| Format | 0.4 | 0.5 | Refused with |
+| - | - | - | - |
+| Portable IR | `0.28.0` | `0.34.0` | `FLICK-P013` |
+| `.iface` schema | 53 | 58 | `FLICK-P010` |
+| `flick:plugin` | `0.6.0` | `0.7.0` | `FLICK-P035` |
+| `flick:vm-plugin` | `0.1.0` | `0.2.0` | `FLICK-P035` |
+
+Rebuild your own components and published libraries with the new compiler and
+update their pins. `flick.lock` also records the VM plugin of a path
+dependency, so `flick install --locked` fails until `flick install` has run
+once.
 
 ## Changes in 0.4
 
