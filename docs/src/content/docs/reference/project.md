@@ -67,6 +67,7 @@ max-params = 4
 | `build.solver-steps` | instance resolution steps per definition | `100000` |
 | `build.solver-depth` | depth of nested class constraints | `256` |
 | `build.labels` | what a release build labels `Module.name` for debugging tools: `"all"` (the values of every type marked `@label`: atoms, views, actions), `"components"` (those of the kind `component`: views and actions) or `"none"`; debug labels all; `flick build --labels` overrides it | `"all"` |
+| `target.<name>.memory`, `target.<name>.limits` | the regions of the target's memory, what the program keeps in each and the most each use may take; a build that does not fit is `FLICK-P073` (see [Memory profile and report](../cli/#memory-profile-and-report)) | — |
 | `sql.dialect` | the SQL dialect of `sql table` and `sql { … }` (see [sql.md](../sql/)): `"postgresql"` or `"sqlite"`; `"mysql"`, `"clickhouse"` and `"oracle"` are recognized but not supported yet | `"postgresql"` |
 | `lint.allow` | warning codes not reported, such as `"FLICK-T021"`; errors cannot be turned off | `[]` |
 | `lint.no-let-assert` | Reject `let assert` in blocks (`FLICK-T027`) in `flick check`, `build`, `test` and the editor. Set to `false` to allow [pattern assertions](../types/#patterns) for internal invariants. | `true` |

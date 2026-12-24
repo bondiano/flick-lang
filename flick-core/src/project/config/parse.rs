@@ -9,7 +9,7 @@ use toml::{Spanned, de};
 use super::dependency::{RawDependency, dependencies};
 use super::deps::{RawGrants, RawHost, RawPackage, grants, host, package};
 use super::lint::{self, RawLint};
-use super::parse_targets::{RawBuild, RawTargets, parse_build, parse_targets};
+use super::parse_targets::{RawBuild, RawTargets, Targets, parse_build, parse_targets};
 use super::workspace::RawWorkspace;
 use super::{Build, Config, Entry, Kind, MAIN_ENTRY, Manifest, Script};
 use crate::diagnostics::{Code, Diagnostic, Severity, codes};
@@ -295,10 +295,11 @@ fn config(
         Some(raw_build) => parse_build(raw_build, span)?,
         None => Build::default(),
     };
-    let (targets, target_dependencies) = match raw.target {
-        Some(raw_targets) => parse_targets(raw_targets.into_inner(), span)?,
-        None => (BTreeMap::new(), Vec::new()),
-    };
+    let Targets {
+        options: targets,
+        dependencies: target_dependencies,
+        memory,
+    } = parse_targets(raw.target.map_or_default(Spanned::into_inner), span)?;
     Ok(Config {
         kind: project.kind,
         source_dir: project.source_dir,
@@ -312,6 +313,7 @@ fn config(
         host,
         build,
         targets,
+        memory,
         sql_dialect,
         allow,
         max_params_by_function,

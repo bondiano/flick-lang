@@ -15,6 +15,7 @@ use crate::vm::RuntimeBinary;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
 #[cfg(feature = "wasm-backends")]
 use flick_backend::OptionValue;
@@ -26,6 +27,7 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes, suggest};
 use flick_core::project::config::BackendPackage;
 #[cfg(feature = "wasm-backends")]
 use flick_core::project::config::TargetValue;
+use flick_core::project::memory::Profile;
 use flick_core::project::{BackendAxis, BackendTags, Project};
 use flick_core::types::{
     AbiConversion, AbiDirection, AdapterArgKind, AdapterArgSpec, AdapterWordSpec, TypeFormAttrSpec,
@@ -335,6 +337,8 @@ pub(crate) struct ResolvedOptions {
     /// Verified host input for a Quickbin build. Never sent to a backend.
     #[cfg(feature = "vm")]
     pub vm_binary: Option<RuntimeBinary>,
+    /// The memory the project says the target has. Never sent to a backend.
+    pub memory: Option<Arc<Profile>>,
 }
 
 impl ResolvedOptions {
@@ -410,6 +414,7 @@ impl ResolvedOptions {
             backend_fuel: None,
             #[cfg(feature = "vm")]
             vm_binary: None,
+            memory: None,
         }
     }
 }

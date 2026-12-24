@@ -13,6 +13,14 @@ pub const BASE_ALIGNMENT: usize = 8;
 /// The width of each element code of `Arena.Element`: u8 u16 u32 i32 i64 f32 f64.
 pub const WIDTHS: [usize; 7] = [1, 2, 4, 4, 8, 4, 8];
 
+/// What a `Static.area` of `elements` elements of the type `code` takes: the
+/// pool's record, then its slot's record and elements.
+#[must_use]
+pub fn static_area_bytes(code: usize, elements: usize) -> Option<usize> {
+    let payload = WIDTHS.get(code)?.checked_mul(elements)?;
+    payload.checked_add(2 * SLOT_BYTES)
+}
+
 /// Where a buffer's elements are in its block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BufferDesc {

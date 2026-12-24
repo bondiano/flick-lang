@@ -1,6 +1,6 @@
 //! Shared host preparation of native and component frontend projections.
 
-use super::{BuildCommand, BuildPlan};
+use super::{BuildCommand, BuildPlan, memory};
 use crate::args::ProfileArgument;
 use crate::artifact::Artifact;
 use crate::backends::Selected;
@@ -15,7 +15,7 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::TargetOverride;
 use flick_core::project::config::{Build, Profile};
 use flick_core::project::{self, Compilation, Project};
-use flick_core::source::FileId;
+use flick_core::source::{FileId, SourceMap};
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,20 +24,27 @@ use std::path::{Path, PathBuf};
 pub(super) fn resolve_options(
     command: &BuildCommand,
     host: &FsHost,
+    sources: &mut SourceMap,
     project: Option<&Project>,
     backend: &Selected,
     descriptor: Option<&Descriptor>,
+    target: &str,
 ) -> Result<ResolvedOptions, Vec<Diagnostic>> {
+    let memory = memory::profile(host, sources, project, target)?;
     let Some(descriptor) = descriptor else {
-        return Ok(ResolvedOptions::default());
+        return Ok(ResolvedOptions {
+            memory,
+            ..ResolvedOptions::default()
+        });
     };
-    let options = options::resolve(
+    let mut options = options::resolve(
         descriptor,
         command.verb(),
         project,
         &command.options.backend_options,
     )?
     .with_cli_fuel(command.options.backend_fuel);
+    options.memory = memory;
     #[cfg(feature = "vm")]
     if matches!(backend, Selected::Vm) {
         return vm::prepare_build(host, options).map_err(|diag| vec![diag]);

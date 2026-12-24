@@ -32,6 +32,7 @@ mod component;
 mod fetch;
 mod fln_files;
 mod lsp;
+mod memory_report;
 mod package_cache;
 mod plugins;
 mod progress;

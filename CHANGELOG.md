@@ -52,6 +52,13 @@ break programs.
   for. `FLICK-S033` and `FLICK-T144` report a misplaced or repeated
   attribute. The IR moves to 0.35.0 for the demand, so backend components
   built for 0.34.0 are refused.
+- **Where a program uses memory.** `flick build --memory-report` breaks the
+  built file into parts and says for every figure whether it is exact, a
+  limit, measured or unknown; `json` prints it for other programs. A project
+  may describe the memory of its target in `[target.<name>.memory]` and
+  `[target.<name>.limits]`, with a board file, a firmware manifest or a link
+  map. A profile that cannot be is `FLICK-P072`, a program that does not fit
+  is `FLICK-P073`.
 - **Writes without an error value.** `Local.Array.try_set` answers whether
   the index is inside the array. `Buffer.Local.set` uses it and allocates
   nothing on direct Wasm, and `Bytes.get_proven` reads the byte alone there.

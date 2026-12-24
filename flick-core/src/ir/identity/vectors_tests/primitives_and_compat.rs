@@ -363,6 +363,7 @@ fn build_compat_sidecar() -> (Program, SemanticSidecar) {
             host: None,
             build: Build::default(),
             targets: BTreeMap::new(),
+            memory: BTreeMap::new(),
             sql_dialect: Default::default(),
             allow: Vec::new(),
             max_params_by_function: Vec::new(),

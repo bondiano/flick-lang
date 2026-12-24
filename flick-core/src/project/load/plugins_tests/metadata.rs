@@ -348,6 +348,7 @@ fn project_with(sources: &mut SourceMap, deps: &[&str]) -> Project {
             host: None,
             build: Build::default(),
             targets: BTreeMap::new(),
+            memory: BTreeMap::new(),
             sql_dialect: Default::default(),
             allow: Vec::new(),
             max_params_by_function: Vec::new(),
