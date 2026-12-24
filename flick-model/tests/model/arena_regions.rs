@@ -6,10 +6,10 @@ use std::path::Path;
 use std::rc::Rc;
 
 use flick_model::check::{Checker, check_program};
-use flick_model::eval::{Machine, Outcome, Program};
+use flick_model::eval::{Machine, Outcome, Program, equal};
 use flick_model::native;
 use flick_model::run;
-use flick_model::syntax::{Const, Lit, Path as Global, RegionOp, Term};
+use flick_model::syntax::{Arm, Const, Lit, Pat, Path as Global, RegionOp, Term};
 use flick_model::types::{Caps, Kind, Row, Scheme, Stage, Type, Var};
 
 fn var(name: &str) -> Term {
@@ -41,6 +41,67 @@ fn get(view: Term) -> Term {
 
 fn scope(body: Term) -> Term {
     Term::Scope("s".into(), Rc::new(body))
+}
+
+fn claim(operation: RegionOp, body: Term) -> Term {
+    let some = native::prelude("Option", "Some", 1);
+    Term::Match(
+        Rc::new(op("claim", operation, [var("area")])),
+        Rc::from([Arm {
+            pat: Pat::Con(some, Rc::from([Pat::Var("lease".into())])),
+            guard: None,
+            body,
+        }]),
+    )
+}
+
+#[test]
+fn zeroed_claim_clears_on_entry_and_on_release_or_scope_close() {
+    let int = |x| Term::Lit(Lit::Int(x));
+    let byte = |x| Term::Lit(Lit::UInt8(x));
+    let read = || op("elements", RegionOp::ArenaElements, [var("lease")]);
+    let write = || {
+        op(
+            "write",
+            RegionOp::ArenaWrite,
+            [var("lease"), int(1), byte(9)],
+        )
+    };
+    let release = || op("release", RegionOp::PoolRelease, [var("lease")]);
+    for explicit in [true, false] {
+        let area = op("area", RegionOp::StaticArea, [int(8), int(2), byte(7)]);
+        let body = if explicit {
+            let_("_", release(), var("before"))
+        } else {
+            var("before")
+        };
+        let held = claim(
+            RegionOp::PoolAcquireZeroed,
+            let_("before", read(), let_("_", write(), body)),
+        );
+        // Inspect through ordinary leases, first before the releasing scope
+        // closes, then after a regular write to ensure the policy did not stick.
+        let observed = Term::Tuple(Rc::from([
+            if explicit { held } else { scope(held) },
+            claim(
+                RegionOp::PoolAcquire,
+                let_(
+                    "old",
+                    read(),
+                    let_("_", write(), let_("_", release(), var("old"))),
+                ),
+            ),
+            claim(RegionOp::PoolAcquire, read()),
+        ]));
+        let program = Program::default();
+        let outcome = Machine::new(&program, 10_000).run(let_("area", area, scope(observed)));
+        let Outcome::Value(value) = outcome else {
+            panic!("expected snapshots, got {outcome:?}");
+        };
+        let snapshot = |x| Term::List(Rc::from([byte(0), byte(x)]));
+        let expected = Term::Tuple(Rc::from([snapshot(0), snapshot(0), snapshot(9)]));
+        assert_eq!(equal(&value, &expected), Some(true), "{value:?}");
+    }
 }
 
 fn with_view(body: Term) -> Term {

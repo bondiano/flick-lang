@@ -61,9 +61,9 @@ export const arenaMakeIn = (code: number, bytes: number): Option<Arena> => {
 };
 
 /** A free slot of `pool` held by `owner` until it is released or `owner` closes. */
-export const ownedLease = (owner: object, pool: BufferPool): Option<ArenaBuffer> => {
+export const ownedLease = (owner: object, pool: BufferPool, zeroed = false): Option<ArenaBuffer> => {
   if (arenasClosed(owner)) throw new Error("arena owner is closed");
-  const lease = pool.acquire(owner);
+  const lease = pool.acquire(owner, zeroed);
   if (lease._tag === "Some") {
     let pools = leased.get(owner);
     if (pools === undefined) leased.set(owner, (pools = new Set()));
@@ -73,10 +73,13 @@ export const ownedLease = (owner: object, pool: BufferPool): Option<ArenaBuffer>
 };
 
 /** `BufferPool.acquire`: the lease belongs to the compiler-selected owner. */
-export const bufferPoolAcquire = (pool: BufferPool): Option<ArenaBuffer> => {
+const acquire = (pool: BufferPool, zeroed: boolean): Option<ArenaBuffer> => {
   const owner = currentCtx().owner;
   if (owner === undefined) throw new Error("a lease requires a scope owner");
-  const lease = ownedLease(owner, pool);
+  const lease = ownedLease(owner, pool, zeroed);
   owner.arenas = 1;
   return lease;
 };
+
+export const bufferPoolAcquire = (pool: BufferPool): Option<ArenaBuffer> => acquire(pool, false);
+export const bufferPoolAcquireZeroed = (pool: BufferPool): Option<ArenaBuffer> => acquire(pool, true);

@@ -71,6 +71,7 @@ borrowOwned @flick-lang/runtime/rt/builtins
 borrowRead @flick-lang/runtime/rt/builtins
 bracket @flick-lang/runtime/rt/owner
 bufferPoolAcquire @flick-lang/runtime/rt/arena-owner
+bufferPoolAcquireZeroed @flick-lang/runtime/rt/arena-owner
 bufferPoolFree @flick-lang/runtime/core/BufferPool
 bufferPoolMake @flick-lang/runtime/core/BufferPool
 bufferPoolRelease @flick-lang/runtime/core/BufferPool

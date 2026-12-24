@@ -16,8 +16,8 @@ use flick_core::source::{FileId, SourceMap, Span};
 
 use crate::args::{CommandArguments, FmtArguments};
 use crate::command::{Command, Outcome, done};
-use crate::fln_files;
 use crate::sources::{self, FsHost};
+use crate::{fln_files, saved};
 
 pub struct FmtCommand {
     options: FmtArguments,
@@ -248,23 +248,46 @@ impl Command for FmtCommand {
     }
 }
 
-/// Writes `out` over the file at `path` when it still holds `before`, the
-/// text formatted: through a file beside it, so a failed write leaves the
-/// file whole, and never over an edit made meanwhile.
+/// Stage privately, then check the source again just before replacing it.
 fn write(path: &str, before: &str, out: &str) -> Option<Diagnostic> {
-    let cannot = |why: String| {
-        let message = format!("cannot write `{path}`: {why}");
-        Some(Diagnostic::new(codes::P004, Severity::Error, message))
+    let options = fs::File::options();
+    #[cfg(unix)]
+    let options = {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut private = options;
+        private.mode(0o600);
+        private
     };
-    if fs::read_to_string(path).ok().as_deref() != Some(before) {
-        return cannot("it changed while it was formatted".to_owned());
-    }
-    let beside = format!("{path}.flick-fmt");
-    if let Err(err) = fs::write(&beside, out).and_then(|()| fs::rename(&beside, path)) {
-        let _ = fs::remove_file(&beside);
-        return cannot(err.to_string());
-    }
-    None
+    saved::replace(Path::new(path), options, |file| {
+        file.write_all(out.as_bytes())?;
+        let source = fs::symlink_metadata(path)?;
+        if !source.is_file() {
+            return Err(io::Error::other("expected a regular file, not a link"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, fchown};
+            if source.nlink() != 1 {
+                return Err(io::Error::other("the file has multiple hard links"));
+            }
+            let staged = file.metadata()?;
+            if (source.uid(), source.gid()) != (staged.uid(), staged.gid()) {
+                fchown(&*file, Some(source.uid()), Some(source.gid()))?;
+            }
+        }
+        if fs::read_to_string(path)? != before {
+            return Err(io::Error::other("it changed while it was formatted"));
+        }
+        file.set_permissions(source.permissions())
+    })
+    .err()
+    .map(|err| {
+        Diagnostic::new(
+            codes::P004,
+            Severity::Error,
+            format!("cannot write `{path}`: {err}"),
+        )
+    })
 }
 
 /// `P002` pointing at the first line that formatting changes.

@@ -4,8 +4,8 @@
 /// slot is out. `Pool` manages general asynchronous resources instead.
 ///
 /// Every slot is filled once when the pool is made. A reacquired slot keeps
-/// the elements its previous holder left there: fill it before reading if
-/// that matters.
+/// the elements its previous holder left there. Use `acquire_zeroed` for
+/// data that must not pass between holders.
 module BufferPool exposing (
   BufferPool,
   Lease,
@@ -15,6 +15,7 @@ module BufferPool exposing (
   slots,
   free,
   acquire,
+  acquire_zeroed,
   release,
   borrow,
   capacity,
@@ -129,6 +130,22 @@ let acquire p =
   match p with
   | BufferPool pool _ ->
     match take pool with
+    | Some lease -> Ok lease
+    | None -> Err Exhausted
+
+take_zeroed : Pool s m n a ->{State, Scope t} Option (Lease t m n a)
+foreign effect take_zeroed from "flick:rt" "bufferPoolAcquireZeroed"
+  retention call
+
+/// Like `acquire`, but zeroes every element before handing out the lease
+/// and again before the slot becomes free, even if its owner is cancelled.
+/// Copies outside the slot are unaffected.
+acquire_zeroed :
+  Fiber.Outlives {s} t => BufferPool s m n a ->{State, Scope t} Result Exhausted (Lease t m n a)
+let acquire_zeroed p =
+  match p with
+  | BufferPool pool _ ->
+    match take_zeroed pool with
     | Some lease -> Ok lease
     | None -> Err Exhausted
 

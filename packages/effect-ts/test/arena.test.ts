@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, type Context, Effect, Exit } from "effect";
 
-import { type Arena, arenaAlloc, arenaGet } from "@flick-lang/runtime/core/Arena";
-import { type Owner, arenaMake, closeOwn, fiberSpawn, scopeRun, within } from "../src/owner.ts";
+import { type Arena, arenaAlloc, arenaElements, arenaGet } from "@flick-lang/runtime/core/Arena";
+import { bufferPoolRelease, staticArea } from "@flick-lang/runtime/core/BufferPool";
+import { type Owner, arenaMake, bufferPoolAcquire, bufferPoolAcquireZeroed, closeOwn, fiberSpawn, scopeRun, within } from "../src/owner.ts";
 import { handle } from "../src/handlers.ts";
 import { layerRun, layerSucceed } from "../src/layer.ts";
 import { promiseCallback, RuntimeFailure } from "../src/stdlib/callbacks.ts";
@@ -229,4 +230,22 @@ test("layerRun preserves selected outer arena and promiseCallback rejects late c
   const lateCb = pcb;
   await assert.rejects(() => lateCb("late"), RuntimeFailure);
   assert.throws(() => readAfter?.(), /closed/);
+});
+
+test("a zeroed static lease clears all elements on acquisition and interruption", async () => {
+  const area = staticArea(4 * 8 + 2, 2, 123);
+  const exit = await Effect.runPromiseExit(scopeRun(() => Effect.gen(function* () {
+    const lease = yield* bufferPoolAcquireZeroed(area);
+    assert.ok(lease._tag === "Some");
+    assert.deepEqual(arenaElements(lease.value), [0, 0]);
+    lease.value.write(1, 0xffffffff);
+    return yield* Effect.interrupt;
+  })));
+  assert.ok(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+  await Effect.runPromise(scopeRun(() => Effect.gen(function* () {
+    const lease = yield* bufferPoolAcquire(area);
+    assert.ok(lease._tag === "Some");
+    assert.deepEqual(arenaElements(lease.value), [0, 0]);
+    bufferPoolRelease(lease.value);
+  })));
 });

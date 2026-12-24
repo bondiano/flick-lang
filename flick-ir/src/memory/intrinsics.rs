@@ -222,6 +222,8 @@ pub enum ArenaIntrinsic {
     /// Alignment times eight plus element code, elements, fill: a pool of one
     /// slot in a block the execution's root owner holds until it ends.
     StaticArea,
+    /// As `PoolAcquire`, clearing the slot before use and on release or reclamation.
+    PoolAcquireZeroed,
 }
 
 impl ArenaIntrinsic {
@@ -246,6 +248,7 @@ impl ArenaIntrinsic {
             | Self::Alignment
             | Self::PoolFree
             | Self::PoolAcquire
+            | Self::PoolAcquireZeroed
             | Self::PoolRelease => 1,
             Self::MakeIn | Self::Place | Self::Read => 2,
             Self::Write | Self::StaticArea => 3,

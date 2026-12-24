@@ -99,15 +99,18 @@ pub fn acquire<H: ArenaBlockHeap>(
     owners: &mut [OwnerState<H::Val, H::Cause, H::Id>],
     owner: usize,
     pool: &H::Val,
+    zeroed: bool,
 ) -> Outcome<H::Val> {
     if owners[owner].is_closed() {
         return Err(Ok(DefectSpec::arena_owner_closed()));
     }
     let (slot, arena, index) = first(heap, pool).map_err(Err)?;
-    let taken = heap
-        .k_buffer_block(execution, &slot)?
-        .0
-        .pool_acquire(index, owner);
+    let (block, _) = heap.k_buffer_block(execution, &slot)?;
+    let taken = if zeroed {
+        block.pool_acquire_zeroed(index, owner)
+    } else {
+        block.pool_acquire(index, owner)
+    };
     let lease = match taken.ok_or_else(not_a_pool)? {
         Some(at) => Some(heap.k_project(pool, at - index).map_err(Err)?),
         None => None,
