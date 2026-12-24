@@ -44,3 +44,7 @@ export const owners = [
   "cancel: after the child, free 2",
   "cancel: reacquired [0, 4]",
 ];
+
+// (rounds, the four slots as digits). Round r writes r to slot r mod 4, from the
+// last round down to the first; a write to slot 4 is refused each time.
+export const marks = [[1, 100], [2, 120], [7, 4123]];

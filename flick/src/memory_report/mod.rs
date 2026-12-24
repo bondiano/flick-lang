@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::path::Path;
 
-use flick_backend::sha256;
+use flick_backend::{ArtifactKind, sha256};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::memory::{Entry, Fit, Known, Measured, Profile, Use};
 use serde::Serialize;
@@ -208,11 +208,20 @@ impl Overrun {
 }
 
 /// The file the entry `name` starts from. A backend that writes a module and
-/// no runner names the module after the entry.
+/// no runner names the module after the entry. When the runner is a script that
+/// loads the only module of the build, the program is that module.
 fn started_from<'a>(input: &Input<'a>, name: &str) -> Option<&'a Artifact> {
     let runner = (input.runners.iter())
         .find(|(entry, _)| entry == name)
         .and_then(|(_, path)| input.artifacts.iter().find(|file| file.path == *path));
+    if runner.is_some_and(|file| parts::stage(file) == Some(Stage::GeneratedSource)) {
+        let mut modules = (input.artifacts.iter()).filter(|file| {
+            file.kind != ArtifactKind::Resource && parts::stage(file) == Some(Stage::WebAssembly)
+        });
+        if let (Some(module), None) = (modules.next(), modules.next()) {
+            return Some(module);
+        }
+    }
     runner.or_else(|| {
         input.artifacts.iter().find(|file| {
             let path = Path::new(&file.path);
