@@ -191,6 +191,10 @@ test("formal, postgres, conduit, and budget edits trigger only their own gates o
   assert.equal(formal.flags.run_model_reference, true);
   assert.equal(formal.flags.run_lint_rust, false);
 
+  const postgres = computeScope({ changedFiles: ["tests/postgres/tx.fl"], isPr: true, graph });
+  assert.equal(postgres.flags.run_postgres, true);
+  assert.equal(postgres.flags.run_lint_rust, false);
+
   const conduit = computeScope({ changedFiles: ["examples/conduit/server/src/Main.fl"], isPr: true, graph });
   assert.equal(conduit.flags.run_conduit, true);
   assert.equal(conduit.flags.run_lint_rust, false);

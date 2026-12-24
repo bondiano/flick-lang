@@ -167,7 +167,7 @@ let cancelled () =
     parallel_all
       20
       (List.map
-        (fun _ -> task { timeout_option 200 (task { Database.query sleeper }) })
+        (fun _ -> task { timeout_option 200 (task { ignore (Database.query sleeper) }) })
         (List.range 0 20))
   Platform.stdout_line ("interrupted: " ++ show (List.length (List.filter Option.is_none stopped)))
   match Database.query sleeping with
