@@ -87,6 +87,15 @@ pub(super) fn tm(e: &Term, ctx: &[Name], sig: &Sig) -> Result<String, Unsupporte
     })
 }
 
+/// The qualifier of code `^q` under the bound `b` of its value: a bound is on
+/// lifetimes, the code's own qualifier says whether it admits the owner element.
+fn within(b: &Caps, q: &Caps) -> Caps {
+    Caps {
+        owner: q.owner,
+        ..b.clone()
+    }
+}
+
 /// The computation `t` is: its rows, result and qualifier.
 pub(super) fn eff(t: &Type) -> Option<(&Row, &Row, &Type, Caps)> {
     match t {
@@ -96,10 +105,7 @@ pub(super) fn eff(t: &Type) -> Option<(&Row, &Row, &Type, Caps)> {
             Type::Captured(..) | Type::Bounded(..) => eff(x),
             _ => None,
         },
-        Type::Bounded(x, b) => match &**x {
-            Type::Eff(r, e, a) => Some((r, e, a, b.clone())),
-            _ => eff(x).map(|(r, e, a, _)| (r, e, a, b.clone())),
-        },
+        Type::Bounded(x, b) => eff(x).map(|(r, e, a, q)| (r, e, a, within(b, &q))),
         _ => None,
     }
 }
@@ -175,10 +181,7 @@ pub(super) fn arrow(t: &Type) -> Option<(&Type, &Stage, &Type, Caps)> {
             Type::Captured(..) | Type::Bounded(..) => arrow(f),
             _ => None,
         },
-        Type::Bounded(f, b) => match &**f {
-            Type::Fun(p, s, r) => Some((p, s, r, b.clone())),
-            _ => arrow(f).map(|(p, s, r, _)| (p, s, r, b.clone())),
-        },
+        Type::Bounded(f, b) => arrow(f).map(|(p, s, r, q)| (p, s, r, within(b, &q))),
         _ => None,
     }
 }

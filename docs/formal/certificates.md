@@ -108,10 +108,12 @@ Each certificate depends only on the axioms `propext`, `Classical.choice` and
   and a value bound `a^c` on one of its variables is `Facts.bnd`, rule 1 of
   the scheme translation. The `holds` tactic proves them at each instance. A
   bound on any other type is read as the core reads it: on data, the data; on
-  a function or a computation, its use qualifier. A cell's constants
+  a function or a computation, the lifetimes of its use qualifier, while its
+  own type says whether it admits the owner element. A cell's constants
   `Ref.make`, `Ref.get` and `Ref.set` are the core's `.const` at the content
   and capacity of the cell, and `Const.ok` checks that the content reaches no
-  more than the capacity.
+  more than the capacity, which always has the owner element: the content may
+  be, or hold, code that admits it.
 - **Hidden storage.** Data with a function field (`Fixture.Sealed`) is, as
   `Seq`, `T C ā` in the core: its first argument is the capture row its value
   hides, and a bare `T` hides none. Its constructor takes that row as its
