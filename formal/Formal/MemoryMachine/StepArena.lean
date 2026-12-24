@@ -179,7 +179,8 @@ def arenaNext (s : State) (f : Frame) (rest : List Frame) (binding : Local)
         match blk.poolFree first with
         | some n => ret s (.int n)
         | none => arenaFault s vals
-  | .poolAcquire, [.arenaView aid first] =>
+  | .poolAcquire, [.arenaView aid first]
+  | .poolAcquireZeroed, [.arenaView aid first] =>
       match s.getOwner s.currentOwner with
       | none => s.enterUnwind (.die .arenaOwnerClosed)
       | some holder =>
@@ -188,6 +189,7 @@ def arenaNext (s : State) (f : Frame) (rest : List Frame) (binding : Local)
             withBlock s vals aid fun o ar blk =>
               match blk.poolAcquire first s.currentOwner with
               | some (some (blk', i)) =>
+                  let blk' := if op == .poolAcquireZeroed then blk'.startZeroed i (.int 0) else blk'
                   storeTagged (s.setArena o { ar with block := some blk' }) f rest binding 1
                     [.arenaView aid i]
               | some none => storeTagged s f rest binding 0 []
@@ -195,7 +197,7 @@ def arenaNext (s : State) (f : Frame) (rest : List Frame) (binding : Local)
   | .poolRelease, [.arenaView aid i] =>
       withBlock s vals aid fun o ar blk =>
         match blk.poolRelease i with
-        | some blk' => ret (s.setArena o { ar with block := some blk' }) .unit
+        | some blk' => ret (s.setArena o { ar with block := some (blk'.finishLease i (.int 0)) }) .unit
         | none => s.enterUnwind (.die .leaseNotHeld)
   | .staticArea, [.int spec, .int count, fill] =>
       match s.getOwner rootOwner with

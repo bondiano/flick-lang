@@ -258,6 +258,8 @@ pub enum RegionOp {
     PoolFree,
     /// Leases a free slot to the current region, or none.
     PoolAcquire,
+    /// Leases a slot cleared before use and again on release or region close.
+    PoolAcquireZeroed,
     /// Returns a leased slot to its pool.
     PoolRelease,
     /// `Static.area`: a pool of one slot in a block of a region that never

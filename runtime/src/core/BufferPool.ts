@@ -1,14 +1,22 @@
 // A fixed set of equal buffers in a placed arena, lent one at a time. A lease
 // is the slot's buffer itself. Each slot records the owner holding it, so that
 // owner's close returns every slot it still holds.
+import { item } from "../internal.ts";
 import { type ArenaBuffer, PlacedArena, SLOT_BYTES, WIDTHS } from "./Arena.ts";
 import { none, type Option, some } from "./data.ts";
 
 const pools = /*#__PURE__*/ new WeakMap<ArenaBuffer, BufferPool>();
 
+// Zero the exact byte range, including all bytes of i64 and floating-point elements.
+const zero = (slot: ArenaBuffer): void => {
+  const block = slot.arena.block();
+  new Uint8Array(block.buffer, block.byteOffset + slot.start, slot.count * item(WIDTHS, slot.code)).fill(0);
+};
+
 export class BufferPool {
   readonly slots: ReadonlyArray<ArenaBuffer>;
   readonly #holders: Array<object | undefined>;
+  readonly #zeroOnReturn: Array<boolean> = [];
   #free: number;
 
   constructor(slots: ReadonlyArray<ArenaBuffer>) {
@@ -23,10 +31,14 @@ export class BufferPool {
   }
 
   /** The first free slot, now held by `holder`. */
-  acquire(holder: object): Option<ArenaBuffer> {
+  acquire(holder: object, zeroed = false): Option<ArenaBuffer> {
     const i = this.#free === 0 ? -1 : this.#holders.indexOf(undefined);
     const slot = this.slots[i];
     if (slot === undefined) return none;
+    if (zeroed) {
+      zero(slot);
+      this.#zeroOnReturn[i] = true;
+    }
     this.#holders[i] = holder;
     this.#free -= 1;
     return some(slot);
@@ -35,6 +47,14 @@ export class BufferPool {
   release(slot: ArenaBuffer): void {
     const i = this.slots.indexOf(slot);
     if (i < 0 || this.#holders[i] === undefined) throw new Error("the lease is not held");
+    this.#returnSlot(i);
+  }
+
+  #returnSlot(i: number): void {
+    if (this.#zeroOnReturn[i]) {
+      zero(item(this.slots, i));
+      this.#zeroOnReturn[i] = false;
+    }
     this.#holders[i] = undefined;
     this.#free += 1;
   }
@@ -43,8 +63,7 @@ export class BufferPool {
   reclaim(holder: object): void {
     for (let i = 0; i < this.#holders.length; i++) {
       if (this.#holders[i] !== holder) continue;
-      this.#holders[i] = undefined;
-      this.#free += 1;
+      this.#returnSlot(i);
     }
   }
 }

@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type Arena, arenaAlloc, arenaGet } from "../src/core/Arena.ts";
-import { arenaMake } from "../src/rt/arena-owner.ts";
+import { type Arena, PlacedArena, arenaAlloc, arenaElements, arenaGet } from "../src/core/Arena.ts";
+import { bufferPoolMake, bufferPoolRelease, staticArea } from "../src/core/BufferPool.ts";
+import { arenaMake, bufferPoolAcquire, bufferPoolAcquireZeroed } from "../src/rt/arena-owner.ts";
 import { closeOwn, addFinalizer, scopeRun, within } from "../src/rt/owner.ts";
 import { type Owner } from "../src/rt/owner.ts";
 import { handle, operation, service } from "../src/rt/handle.ts";
@@ -280,4 +281,47 @@ test("provider layers preserve selected outer arena and late async callbacks see
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(seen, ["open:outer-via-layer"]);
   assert.throws(() => lateRead?.(), /closed/);
+});
+
+test("a zeroed lease clears just its own bytes on acquisition and return", async () => {
+  const pools = bufferPoolMake(new PlacedArena(new ArrayBuffer(96)), 8 * 8 + 4, [3, 2], -1n);
+  assert.ok(pools._tag === "Some");
+  const pool = pools.value;
+  const exit = await root(() => scopeRun(() => {
+    const neighbor = bufferPoolAcquire(pool);
+    const lease = bufferPoolAcquireZeroed(pool);
+    assert.ok(neighbor._tag === "Some" && lease._tag === "Some");
+    assert.deepEqual(arenaElements(lease.value), [0n, 0n, 0n]);
+    lease.value.write(2, -1n);
+    assert.equal(bufferPoolAcquireZeroed(pool)._tag, "None");
+    assert.equal(lease.value.read(2), -1n);
+    bufferPoolRelease(lease.value);
+    const next = bufferPoolAcquire(pool);
+    assert.ok(next._tag === "Some");
+    assert.deepEqual(arenaElements(next.value), [0n, 0n, 0n]);
+    assert.deepEqual(arenaElements(neighbor.value), [-1n, -1n, -1n]);
+    next.value.write(0, 7n);
+    bufferPoolRelease(next.value);
+    assert.equal(next.value.read(0), 7n, "ordinary leases still retain data");
+    bufferPoolRelease(neighbor.value);
+  }));
+  assert.equal(exit.cause, undefined);
+});
+
+test("interrupting a zeroed static lease clears the slot before ordinary reuse", async () => {
+  const pool = staticArea(8, 3, 7);
+  const exit = await root(() => scopeRun(() => {
+    const lease = bufferPoolAcquireZeroed(pool);
+    assert.ok(lease._tag === "Some");
+    lease.value.write(1, 42);
+    return raise(interrupt(undefined));
+  }));
+  assert.ok(exit.cause);
+  const next = await root(() => scopeRun(() => {
+    const lease = bufferPoolAcquire(pool);
+    assert.ok(lease._tag === "Some");
+    assert.deepEqual(arenaElements(lease.value), [0, 0, 0]);
+    bufferPoolRelease(lease.value);
+  }));
+  assert.equal(next.cause, undefined);
 });

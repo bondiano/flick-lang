@@ -204,7 +204,14 @@ pub fn arena_op<H: ArenaBlockHeap + KernelRuntimeHeap>(
         }
         Op::PoolMake => buffer_pools::make(heap, execution, args)?,
         Op::PoolFree => buffer_pools::free(heap, execution, &args[0])?,
-        Op::PoolAcquire => buffer_pools::acquire(heap, execution, owners, current_owner, &args[0])?,
+        Op::PoolAcquire | Op::PoolAcquireZeroed => buffer_pools::acquire(
+            heap,
+            execution,
+            owners,
+            current_owner,
+            &args[0],
+            op == Op::PoolAcquireZeroed,
+        )?,
         Op::PoolRelease => buffer_pools::release(heap, execution, &args[0])?,
         Op::StaticArea => buffer_pools::make_static(heap, execution, cells, args)?,
     };

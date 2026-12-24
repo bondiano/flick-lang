@@ -38,8 +38,11 @@ let touch i x lease =
     )
   (seen, lease)
 
-reclaim : Unit ->{State, Host.Console, Async} Unit
-let reclaim () = scope {
+take : Bool ->{State, Scope t} Result Claimed (Bytes t)
+let take clear = if clear then Static.claim_zeroed second else Static.claim second
+
+reclaim : Bool ->{State, Host.Console, Async} Unit
+let reclaim clear = scope {
   scope owner {
     let started : Deferred.Deferred none Unit = Deferred.make ()
     let _child =
@@ -48,8 +51,9 @@ let reclaim () = scope {
         quiet
         (task {
           scope {
-            match Static.claim second with
+            match take clear with
             | Ok lease ->
+              if clear then BufferPool.borrow lease (BufferPool.fill 9 _)
               say "child holds the second area"
               ignore (Deferred.succeed () started)
               Effect.never ()
@@ -69,4 +73,6 @@ let reclaim () = scope {
 }
 
 main : Unit ->{State, Host.Console, Async; AppError} Unit
-let main () = reclaim ()
+let main () =
+  reclaim false
+  reclaim true

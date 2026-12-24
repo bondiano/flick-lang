@@ -14,7 +14,8 @@ the first free slot, or answers that none is free. `poolRelease` returns a
 leased slot, and the close of an owner returns every slot it still holds
 (`reclaimHolder`). None of them changes the budget, the offset, the request
 count, or a buffer's start, elements or role (`store`): leasing allocates
-nothing.
+nothing. The machine separately clears a zeroed lease when it is issued
+and before publishing its return, including on owner close.
 -/
 
 namespace Flick.MemoryMachine
@@ -106,6 +107,43 @@ def poolRelease (b : ArenaBlock α) (i : Nat) : Option (ArenaBlock α) :=
 def reclaimHolder (b : ArenaBlock α) (holder : Nat) : ArenaBlock α :=
   { b with buffers := b.buffers.map fun buf =>
       if buf.holder = some holder then { buf with holder := none } else buf }
+
+/-- Mark a new zeroed lease and clear its payload, leaving adjacent slots alone. -/
+def startZeroed (b : ArenaBlock α) (i : Nat) (zero : α) : ArenaBlock α :=
+  { b with buffers := b.buffers.modify i fun buf =>
+      { buf with elements := List.replicate buf.elements.length zero, zeroOnReturn := true } }
+
+/-- A lease's return policy expires with that lease, even for an empty slot. -/
+def clearOnReturn (zero : α) (buf : ArenaBuffer α) : ArenaBuffer α :=
+  if buf.zeroOnReturn then
+    { buf with elements := List.replicate buf.elements.length zero, zeroOnReturn := false }
+  else buf
+
+def finishLease (b : ArenaBlock α) (i : Nat) (zero : α) : ArenaBlock α :=
+  { b with buffers := b.buffers.modify i (clearOnReturn zero) }
+
+/-- Only slots still held by the closing owner are eligible for clearing. -/
+def clearHeld (b : ArenaBlock α) (holder : Nat) (zero : α) : ArenaBlock α :=
+  { b with buffers := b.buffers.map fun buf =>
+      if buf.holder = some holder then clearOnReturn zero buf else buf }
+
+theorem clearHeld_holderOf (b : ArenaBlock α) (holder i : Nat) (zero : α) :
+    (b.clearHeld holder zero).holderOf i = b.holderOf i := by
+  simp only [holderOf, clearHeld, List.getElem?_map]
+  cases b.buffers[i]? with
+  | none => rfl
+  | some buf =>
+    by_cases h : buf.holder = some holder <;>
+      cases hz : buf.zeroOnReturn <;> simp [h, clearOnReturn, hz]
+
+/-- On cancellation a marked slot is free and zeroed, regardless of its last write. -/
+theorem reclaim_zeroed {b : ArenaBlock α} {i holder : Nat} {buf : ArenaBuffer α}
+    (zero : α) (hi : b.buffers[i]? = some buf) (hh : buf.holder = some holder)
+    (hz : buf.zeroOnReturn = true) :
+    ((b.clearHeld holder zero).reclaimHolder holder).buffers[i]? =
+      some { buf with elements := List.replicate buf.elements.length zero,
+                      holder := none, zeroOnReturn := false } := by
+  simp [clearHeld, reclaimHolder, List.getElem?_map, hi, hh, clearOnReturn, hz]
 
 /-- The block without its leases: what leasing leaves as it was. -/
 def store (b : ArenaBlock α) : Nat × Nat × Nat × List (Nat × List α × SlotRole) :=

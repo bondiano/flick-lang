@@ -30,7 +30,15 @@ pub struct Block {
 #[derive(Clone, Debug)]
 pub struct Pool {
     pub slots: Vec<Term>,
-    pub holders: Vec<Option<usize>>,
+    pub holders: Vec<Option<Holder>>,
+    /// The typed value represented by all-zero bytes in this pool.
+    pub zero: Lit,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Holder {
+    pub region: usize,
+    pub zeroed: bool,
 }
 
 /// Elements at an offset of a block.
@@ -187,6 +195,7 @@ impl Machine<'_> {
                 RegionOp::PoolMake
                 | RegionOp::PoolFree
                 | RegionOp::PoolAcquire
+                | RegionOp::PoolAcquireZeroed
                 | RegionOp::PoolRelease
                 | RegionOp::StaticArea,
                 args,

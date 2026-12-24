@@ -2,3 +2,10 @@
 [("plum", 5), ("pear", 1), ("lime", 6), ("apple", 2), ("fig", 3), ("kiwi", 4)]
 ["plum", "pear", "lime", "apple", "kiwi"] [5, 1, 6, 20, 4]
 [9, 6, 3, 7, 4, 1, 2, 5, 8]
+[(2, 20), (4, 50), (3, 40), (1, 30)]
+CollisionLimit
+InvalidLimit
+[2, 4, 3, 1]
+CollisionLimit
+InvalidLimit
+[]

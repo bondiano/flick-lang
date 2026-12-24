@@ -269,11 +269,14 @@ pub fn check_contracts(
                     continue;
                 };
                 match verify_one(module.name, contract, info, &program, &mut verified, &lang) {
-                    Ok(()) => proven_out.push(ProvenContract {
-                        module: module.name.to_owned(),
-                        contract: (*contract).clone(),
-                        info: (*info).clone(),
-                    }),
+                    Ok(warning) => {
+                        diagnostics.extend(warning);
+                        proven_out.push(ProvenContract {
+                            module: module.name.to_owned(),
+                            contract: (*contract).clone(),
+                            info: (*info).clone(),
+                        });
+                    }
                     Err(failure) => {
                         verified.mark_unverified(module.name.to_owned(), info.name.clone());
                         diagnostics.push(failure.diagnostic(&info.name));
@@ -377,7 +380,7 @@ fn verify_one(
     program: &dyn Program,
     verified: &mut VerifiedContracts,
     lang: &LangTypes,
-) -> Result<(), ContractFailure> {
+) -> Result<Option<Diagnostic>, ContractFailure> {
     let refuse = |span: Span, why: String| Err(ContractFailure::Refused(Refused { span, why }));
     check_admissible(contract, info)?;
 
@@ -416,8 +419,15 @@ fn verify_one(
         .collect();
     let body_term = extract(body_expr, &ty_env, program, lang).map_err(ContractFailure::Refused)?;
 
-    verified.prove_and_record(&spec, &body_term, &info.data, program, lang)?;
-    Ok(())
+    let (_, coverage) = verified.prove_and_record_with_coverage(
+        &spec,
+        &body_term,
+        &info.data,
+        program,
+        lang,
+        logic::contract::Budgets::default(),
+    )?;
+    Ok(coverage.warning(&spec))
 }
 
 fn build_spec(

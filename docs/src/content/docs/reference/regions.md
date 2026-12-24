@@ -475,10 +475,16 @@ close returns the slot once, before the scope's own arenas close. Because a
 lease is linear, the scope that holds one cannot raise an error or abort
 while it is live: return the lease in the result instead.
 
-Every slot is filled once, when the pool is made. A reacquired slot keeps
-the elements its previous holder left: fill it before reading when that
-matters. Acquiring, releasing and lending allocate nothing and leave the
-budget unchanged.
+The pool fills every slot when it is made. Ordinary leases keep the elements
+their previous holder left. For sensitive data, use `BufferPool.acquire_zeroed`.
+It has the same signature and exhaustion behavior as `acquire`. It zeroes
+every element before handing out the lease and again on release or scope
+close, including cancellation. The next ordinary lease sees zeroes. A failed
+acquisition leaves held slots untouched.
+
+Clearing takes time proportional to the slot size. It covers only the slot.
+Copies made with `copy_out` and other copies remain the caller's responsibility.
+Acquiring, releasing and lending leave the arena budget unchanged.
 
 ```flick
 # import Arena
@@ -539,8 +545,11 @@ constant numbers.
 An area is a buffer pool of one slot that no scope owns, and its lease is
 the `BufferPool.Lease` of the previous section: it is released exactly
 once, `BufferPool.borrow` lends its elements, and the scope that claimed it
-returns it if it closes without releasing it. What a holder writes stays in
-the area for the next one. An area is writable, so it cannot be in
+returns it if it closes without releasing it. Ordinary claims retain writes.
+`Static.claim_zeroed` has the same signature as `claim` and clears the area
+on both acquisition and return, just like `BufferPool.acquire_zeroed`. A
+failed claim leaves the current holder's data untouched.
+An area is writable, so it cannot be in
 read-only flash. A table may name `Arena.read_only_flash` for a target that
 places read-only data there; every current target refuses that location
 with `FLICK-T133`.
@@ -602,6 +611,13 @@ reference counting (see [Phase M: memory without GC](../../spec/05-errors-and-co
   payload; for scoped reclamation, use `Arena s`, `ScopedRef`, or frame-scoped
   `let mut`. Foreign/host strong cycles across FFI require an explicit release
   contract and are not reclaimed automatically.
+- **Keep request-local state local.** In a long-running VM loop, a fresh
+  `Ref.make payload` on every request keeps one payload per request, even
+  after the handler returns. Use `let mut` for independent requests. If the
+  loop only needs the latest value and access is serialized, allocate one
+  cell before the loop and overwrite it with `Ref.set`. A VM `heap-bytes`
+  limit stops the execution with `heap_memory` if the counted heap exceeds
+  the budget. It does not collect cells between requests.
 - **Functional in-place (FBIP) reuse is invisible to aliases.** When a dead
   ADT constructor, tuple, or record is uniquely owned (`references == 1`) with
   a compatible layout (matching field count and abstract cell layout), counted
