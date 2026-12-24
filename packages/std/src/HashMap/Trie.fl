@@ -194,8 +194,12 @@ let put eq hash entry tree = insert eq { hash; keep = false } entry tree
 // inserting the first excess key. Replacements still use the usual insert.
 bounded :
   Hash k =>
-  Int -> (a -> k) -> (k -> t -> Bool) -> (a -> t -> t) -> t -> List a -> Result EqHash.LimitError t
-let bounded limit key_of has step initial entries =
+  Int ->
+  { key_of : a -> k; has : k -> t -> Bool; step : a -> t -> t } ->
+  t ->
+  List a ->
+  Result EqHash.LimitError t
+let bounded limit { key_of; has; step } initial entries =
   let rec go i counters acc =
     match List.get i entries with
     | None -> Ok acc

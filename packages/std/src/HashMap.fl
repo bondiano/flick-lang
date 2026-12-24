@@ -187,9 +187,7 @@ from_list_bounded :
 let from_list_bounded limit entries =
   Trie.bounded
     limit
-    (fun (key, _) -> key)
-    has
-    (fun (key, value) m -> insert key value m)
+    { key_of = fun (key, _) -> key; has; step = fun (key, value) m -> insert key value m }
     empty
     entries
 

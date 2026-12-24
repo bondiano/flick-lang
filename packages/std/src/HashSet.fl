@@ -96,7 +96,8 @@ let member value set =
 /// hash. Repetitions keep their place. Returns `Err` for a nonpositive limit
 /// or the first excess element. Later insertions have ordinary semantics.
 from_list_bounded : Hash a => Int -> List a -> Result EqHash.LimitError (HashSet EqHash.Canonical a)
-let from_list_bounded limit values = Trie.bounded limit (fun x -> x) member insert empty values
+let from_list_bounded limit values =
+  Trie.bounded limit { key_of = fun x -> x; has = member; step = insert } empty values
 
 /// The number of elements.
 size : HashSet w a -> Int
