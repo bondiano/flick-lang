@@ -322,7 +322,16 @@ impl Checker<'_> {
             Type::Record(f) => self.fields_hold(&f, false, walk, next),
             // a capture row as an argument: what the code under it holds
             Type::Caps(c) => holds(!c.owner).max(self.captures_hold(&c, walk)),
-            Type::Captured(inner, c) | Type::Bounded(inner, c) => {
+            // a value bound is on lifetimes: the code under it says by its own
+            // type whether it admits storage only its owner may use
+            Type::Bounded(inner, c) => {
+                let row = match walk.reach {
+                    Reach::Asked => self.captures_hold(&self.zonk_caps(&c), walk),
+                    Reach::Free | Reach::Captures => Verdict::Holds,
+                };
+                row.max(self.derive(&inner, walk, next))
+            }
+            Type::Captured(inner, c) => {
                 let c = self.zonk_caps(&c);
                 if walk.reach == Reach::Asked {
                     let verdict = self.captures_hold(&c, walk);

@@ -30,6 +30,37 @@ fn an_owner_refuses_a_closure_over_a_cell() {
     rejected_by(infer(&let_("cell", cell, generic)), "Owned");
 }
 
+/// `let cell : Ref code = Ref.make (fun _ -> 0)` around what `then` does with `Ref.get cell`.
+fn read_from_cell(code: Type, then: impl Fn(Term) -> Term) -> Term {
+    let make = konst(Const::RefMake, vec![Term::lam("_", int(0))]);
+    let read = konst(Const::RefGet, vec![var("cell")]);
+    let_sig("cell", mono(Type::Ref(Rc::new(code))), make, then(read))
+}
+
+/// The capacity of a cell of bare code is empty, its content admits the owner element.
+#[test]
+fn bare_code_read_from_a_cell_admits_storage_of_its_owner() {
+    let closed = || Type::Captured(Rc::new(thunk()), Caps::default());
+    let owned = |read| alloc(StorageOwner::Exclusive, "f", read);
+    rejected_by(infer(&read_from_cell(thunk(), owned)), "Owned");
+    infer(&read_from_cell(closed(), owned)).expect("closed code is moved in");
+
+    let same = |read| let_sig("g", mono(closed()), read, int(0));
+    infer(&read_from_cell(thunk(), same)).expect_err("bare code is not closed");
+    infer(&read_from_cell(closed(), same)).expect("closed code is");
+
+    let calls = Term::lam("_", Term::app(var("f"), Term::unit()));
+    let captured = |read| {
+        let_(
+            "f",
+            read,
+            let_sig("g", mono(closed()), calls.clone(), int(0)),
+        )
+    };
+    infer(&read_from_cell(thunk(), captured)).expect_err("a closure over it is not closed");
+    infer(&read_from_cell(closed(), captured)).expect("a closure over closed code is");
+}
+
 #[test]
 fn an_owner_holds_a_closure_that_captures_nothing() {
     let e = alloc(StorageOwner::Exclusive, "f", Term::lam("_", int(0)));

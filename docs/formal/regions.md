@@ -1316,6 +1316,23 @@ let shared () =
 - Lean keeps `o` in the premise of (Inst), which is stricter: it proves nothing of a call that gives a cell to a bounded variable. The premise on `lam`, `fix` and `task` that `formal/README.md` leaves to a follow-up must count such a variable.
 - Fixtures: `tests/check/fail/types/generic_owner_fail.fl`, `tests/check/pass/types/generic_owner.fl`, `tests/check/pass/regions/value_bound.fl` (`cell`), the model's `tests/model/owner_storage.rs`.
 
+### A bound around code from a cell was read as its qualifier
+
+Divergence: the reference checker took code out of a cell as if it captured nothing.
+
+```flick
+hold : Unit ->{IO, State} Owned { mut run : Unit ->{State} Int }
+let hold () =
+  let count = Ref.make 0
+  let cell : Ref (Unit ->{State} Int) = Ref.make (fun () -> Ref.get count)
+  { run = Ref.get cell }
+```
+
+- Symptom: the model accepted the read at `(Unit ->{State} Int)^{}`, in an `Owned` record and in a closure that is `^{}`. The checker refuses all three (`FLICK-G001`, `FLICK-T117`), and Lean refused the certificate of a program that sets such a cell.
+- Cause: `Ref.get : (Ref a)^c -> a^c` leaves `c` empty, as the type of a cell shows `o` by itself. At `a := Unit ->{State} Int` the model read the bound `a^c` as the qualifier of the function. A written `^{}` of a local signature was lost too: the model could not tell it from no qualifier.
+- Resolution, model: a bound is on regions whatever its variable stands for, so bare code under one still admits `o` (E1): `regions/reach.rs` `bare_code`, `capabilities.rs` `derive`. `check_qualified_forall` takes a written `^{}` apart from none. Certificates write the type the same way (`elide.rs` `code`).
+- Tests: `check/tests/owned_code.rs` `bare_code_read_from_a_cell_admits_storage_of_its_owner`; the certificate `cells` of `formal/FormalCert/Gen/Instances.lean`.
+
 ### A written `^{}` bounds what a type variable stands for
 
 Divergence: (Inst) refuses a value of `α` for `β^{}`, as `α ∉ ∅`, but the checker let a type variable through as no use of a region.

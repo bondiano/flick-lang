@@ -11,7 +11,7 @@ use super::regions::place_qualifiers;
 use super::{Check, Checker, error};
 use crate::subst::free_vars;
 use crate::syntax::{Name, Term};
-use crate::types::{Caps, Row, Scheme, Stage, Type, Var};
+use crate::types::{Row, Scheme, Stage, Type, Var};
 
 #[derive(Clone, Copy)]
 enum OperandTarget<'a> {
@@ -293,8 +293,8 @@ impl Checker<'_> {
             s.body = self.retain_storage(s.body, &[inferred]);
         }
         let (bare, qualifier) = match &s.body {
-            Type::Captured(t, c) => ((**t).clone(), c.clone()),
-            t => (t.clone(), Caps::default()),
+            Type::Captured(t, c) => ((**t).clone(), Some(c.clone())),
+            t => (t.clone(), None),
         };
         let bare = Scheme {
             body: bare,

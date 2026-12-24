@@ -220,7 +220,7 @@ fn ui_modules() -> Vec<Compiled> {
 /// The values of the built-in modules (std and core) and `ui` the model rejects:
 /// natives it has no translation or type for, and the values below, which
 /// it cannot type yet. Taking out every qualifier that names no region
-/// rejects nothing more: elision makes no use of them.
+/// rejects nothing more but `NEEDS_EMPTY`: elision makes no use of them.
 #[test]
 fn live_on_std() {
     let ui = ui_modules();
@@ -269,11 +269,14 @@ fn live_on_std() {
     );
     let known: BTreeSet<String> = UNTYPED.iter().map(|p| (*p).to_owned()).collect();
     assert_eq!(typed, known, "the std values the model cannot type changed");
-    assert!(
-        bare.is_subset(&rejected),
-        "elision introduces std rejections"
-    );
+    let more: Vec<&str> = bare.difference(&rejected).map(String::as_str).collect();
+    assert_eq!(more, NEEDS_EMPTY, "elision introduces std rejections");
 }
+
+/// The values of std whose body needs a written `^{}` of its signature, which
+/// is no elision: it rules out storage only its owner may use, and a task
+/// `^{}` in the body calls the callback it is written on.
+const NEEDS_EMPTY: &[&str] = &["OwnedArray.try_parallel_chunks"];
 
 /// The values of std, core and `ui` the model cannot type (`live_on_std`).
 const UNTYPED: &[&str] = &["Atom.local", "HttpApi.http_error", "Ui.element"];
