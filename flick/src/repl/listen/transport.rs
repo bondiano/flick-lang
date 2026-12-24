@@ -120,10 +120,10 @@ where
     let _ = flag::register(SIGINT, Arc::clone(&stop));
     let _ = flag::register(SIGTERM, Arc::clone(&stop));
 
-    while !hub.is_shutdown() && !stop.load(Ordering::Acquire) {
+    while !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, _)) => {
-                if let Err(err) = spawn_stream_client(&hub, stream, None) {
+                if let Err(err) = spawn_stream_client(&hub, stream, None, Arc::clone(&stop)) {
                     eprintln!("repl client error: {err}");
                 }
             }
@@ -195,10 +195,11 @@ where
     }
 
     let expected = Arc::new(token);
-    while !hub.is_shutdown() && !stop.load(Ordering::Acquire) {
+    while !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, _)) => {
-                if let Err(err) = spawn_stream_client(&hub, stream, Some(Arc::clone(&expected))) {
+                let token = Some(Arc::clone(&expected));
+                if let Err(err) = spawn_stream_client(&hub, stream, token, Arc::clone(&stop)) {
                     eprintln!("repl tcp client error: {err}");
                 }
             }
@@ -249,13 +250,16 @@ pub(super) fn spawn_tcp_client_for_test(
     stream: TcpStream,
     required_token: Option<Arc<String>>,
 ) -> io::Result<()> {
-    spawn_stream_client(hub, stream, required_token)
+    spawn_stream_client(hub, stream, required_token, Arc::default())
 }
 
+/// Sets `stop` when the client ends the session, after its answers are written:
+/// the process may exit as soon as `stop` is set.
 fn spawn_stream_client<S: BidirStream>(
     hub: &Arc<SessionHub>,
     stream: S,
     required_token: Option<Arc<String>>,
+    stop: Arc<AtomicBool>,
 ) -> io::Result<()> {
     stream.make_blocking()?;
     let mut writer_stream = stream.split_clone()?;
@@ -267,7 +271,7 @@ fn spawn_stream_client<S: BidirStream>(
         None
     };
 
-    if let Err(err) = thread::Builder::new()
+    let writer = match thread::Builder::new()
         .name(format!("flick-repl-out-{conn_id}"))
         .spawn(move || {
             while let Ok(msg) = client_rx.recv() {
@@ -275,13 +279,15 @@ fn spawn_stream_client<S: BidirStream>(
                     break;
                 }
             }
-        })
-    {
-        if let Some(id) = initial_client_id {
-            hub.unregister_client(id);
+        }) {
+        Ok(writer) => writer,
+        Err(err) => {
+            if let Some(id) = initial_client_id {
+                hub.unregister_client(id);
+            }
+            return Err(err);
         }
-        return Err(err);
-    }
+    };
 
     let reader_hub = Arc::clone(hub);
     if let Err(err) = thread::Builder::new()
@@ -290,6 +296,7 @@ fn spawn_stream_client<S: BidirStream>(
             let mut reader = BufReader::new(stream);
             let mut authed = required_token.is_none();
             let mut client_id = initial_client_id;
+            let mut ends_session = false;
             while let Ok(Some(msg)) = protocol::read(&mut reader) {
                 if !authed {
                     let supplied = msg
@@ -319,11 +326,17 @@ fn spawn_stream_client<S: BidirStream>(
                     }
                 }
                 if reader_hub.handle_message(client_id, &msg, &client_tx) {
+                    ends_session = true;
                     break;
                 }
             }
             if let Some(id) = client_id {
                 reader_hub.unregister_client(id);
+            }
+            if ends_session {
+                drop(client_tx);
+                let _ = writer.join();
+                stop.store(true, Ordering::Release);
             }
         })
     {
@@ -421,4 +434,75 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+    use std::sync::Mutex;
+
+    use flick_core::repl::PrintOptions;
+
+    use super::*;
+    use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
+
+    /// A client with its requests ready, to which every write is slow.
+    struct SlowClient {
+        requests: Cursor<Vec<u8>>,
+        received: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl Read for SlowClient {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.requests.read(buf)
+        }
+    }
+
+    impl Write for SlowClient {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            thread::sleep(Duration::from_millis(100));
+            self.received.lock().expect("received").extend(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl BidirStream for SlowClient {
+        fn split_clone(&self) -> io::Result<Self> {
+            Ok(Self {
+                requests: Cursor::default(),
+                received: Arc::clone(&self.received),
+            })
+        }
+        fn make_blocking(&self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_shutdown_is_answered_before_the_server_stops() {
+        let engine =
+            SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
+        let hub = SessionHub::start(engine, None);
+        let mut requests = Vec::new();
+        let request = json!({"jsonrpc": "2.0", "id": 7, "method": "shutdown"});
+        protocol::write(&mut requests, &request).expect("write request");
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let client = SlowClient {
+            requests: Cursor::new(requests),
+            received: Arc::clone(&received),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+
+        spawn_stream_client(&hub, client, None, Arc::clone(&stop)).expect("spawn client");
+        while !stop.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(1));
+        }
+
+        let answers = received.lock().expect("received").clone();
+        let answer = protocol::read(&mut Cursor::new(answers)).expect("whole answer");
+        assert_eq!(answer.expect("an answer")["id"], 7);
+    }
 }

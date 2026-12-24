@@ -276,6 +276,8 @@ first.
 - **Static areas in a session.** The second evaluation of a REPL session and
   the second call of an embedded VM that used a `Static.area` failed with
   `arena closed`. The area now lives as long as the session.
+- **REPL server.** `flick repl --listen` on a socket answers `shutdown`
+  before it exits.
 - **Embedding.** The cleanup of a call that the host gives up
   (`EmbeddedVm::abandon_call`, `shutdown`) reaches the host functions. It
   used to stop at the first one.
