@@ -96,7 +96,9 @@ let problem model m current diagnostic =
             text (if open then tr m.locale "Hide" "Скрыть" else tr m.locale "Explain" "Объяснить")
       paragraph msg_view
       if current then
-        Ui.fragment (List.map (related_note m.locale m.source) diagnostic.related)
+        Ui.fragment
+          (List.map (fun hint -> Ui.paragraph (render_inline_code hint)) diagnostic.hints
+            ++ List.map (related_note m.locale m.source) diagnostic.related)
       else
         empty
       if open && m.explanation != "" then div { class_name = "fp-explanation" } exp_view else empty

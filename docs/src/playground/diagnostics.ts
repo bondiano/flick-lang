@@ -15,6 +15,7 @@ export interface Diagnostic extends Related {
   readonly code: string;
   readonly severity: string;
   readonly related: Array<Related>;
+  readonly hints: Array<string>;
   readonly fixes: Array<Fix>;
 }
 
@@ -57,11 +58,17 @@ export const diagnostics = (source: string, events: ReadonlyArray<DiagnosticEven
     const column = from - before.lastIndexOf("\n");
     return { message, at: `${line}:${column}`, start: from, end: to };
   }),
-  // a fix that edits a built-in module cannot apply to the editor
-  fixes: (event.fixes ?? [])
-    .filter((fix) => fix.edits.every((edit) => edit.from !== undefined))
-    .map((fix) => ({
-      message: fix.message,
-      edits: fix.edits.map((edit) => ({ start: edit.from ?? 0, end: edit.to ?? 0, insert: edit.replacement })),
-    })),
+  // The compiler also uses fixes with no edits for advice that requires a decision.
+  hints: (event.fixes ?? []).filter((fix) => fix.edits.length === 0).map((fix) => fix.message),
+  fixes: (event.fixes ?? []).flatMap((fix) => {
+    const edits: Edit[] = [];
+    for (const { from, to, replacement } of fix.edits) {
+      // Only Main.fl edits have UTF-16 offsets. Never apply part of a multi-file change.
+      if (from === undefined || to === undefined || from < 0 || from > to || to > source.length) return [];
+      edits.push({ start: from, end: to, insert: replacement });
+    }
+    return edits.some((edit) => source.slice(edit.start, edit.end) !== edit.insert)
+      ? [{ message: fix.message, edits }]
+      : [];
+  }),
 }));

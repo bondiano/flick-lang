@@ -73,6 +73,54 @@ test("diagnostic hovers format inline code too", async ({ page }) => {
   await expect(page.locator(".cm-diagnostic")).not.toContainText("`missing`");
 });
 
+test("the options exercise offers a checked match, with a fallback for the reader to fill in", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/course/options-02/");
+  await expect(page.locator(".fp-diagnostics")).toContainText("FLICK-T003", { timeout: 60_000 });
+  const editor = page.locator(".cm-content");
+  await expect(editor).toBeVisible();
+  const starter = await editor.innerText();
+  await page.locator(".cm-lintRange-error").first().hover();
+  const diagnostic = page.locator(".cm-diagnostic");
+  await expect(diagnostic.locator("code")).toContainText(["Some value", "None"]);
+  await expect(diagnostic.getByRole("button")).toHaveText(["handle with `match`"]);
+  await diagnostic.getByRole("button").click();
+  await expect(editor).toContainText("match (Int.parse text) with | Some value -> value | None -> todo");
+  await expect(page.locator(".fp-diagnostics")).toContainText("FLICK-T022");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor).toHaveText(starter, { useInnerText: true });
+  await expect(page.locator(".fp-diagnostics")).toContainText("match on Some value");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(editor).toContainText("None -> todo");
+  await page.locator(".cm-line").filter({ hasText: "None -> todo" }).getByText("todo", { exact: true }).dblclick();
+  await page.keyboard.insertText("0");
+  await expect(editor).toContainText("None -> 0");
+  await page.getByRole("button", { name: "Check answer" }).click();
+  await expect(page.locator(".fp-lesson")).toContainText("Correct.", { timeout: 30_000 });
+});
+
+test("a Result mismatch offers propagation only where it checks", async ({ page }) => {
+  await page.goto("/play/");
+  await ready(page);
+  await replaceSource(page, "module Main exposing (..)\n\n// 🌙\ntwice : Int -> Int\nlet twice x = x + x\n\nf : Result String Int -> Result String Int\nlet f n = Ok (twice n)\n");
+  await page.locator(".cm-lintRange-error").first().hover();
+  const diagnostic = page.locator(".cm-diagnostic");
+  await expect(diagnostic).toContainText("match on Ok value");
+  await diagnostic.getByRole("button", { name: /propagate/ }).click();
+  await expect(page.locator(".cm-content")).toContainText("let f n = Ok (twice n?)");
+  await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });
+});
+
+test("advice without an edit is readable but never a dead button", async ({ page }) => {
+  await page.goto("/play/");
+  await ready(page);
+  await replaceSource(page, "module Main exposing (..)\n\nf : Int -> Bool -> String\nlet f n b = if b then show n else \"\"\n\ns : String\nlet s = f 1\n");
+  await page.locator(".cm-lintRange-error").first().hover();
+  const diagnostic = page.locator(".cm-diagnostic");
+  await expect(diagnostic).toContainText("passing one more argument of type Bool would give String");
+  await expect(diagnostic.getByRole("button")).toHaveCount(0);
+});
+
 test("type-level hover reductions, helper edits, emoji F12 go-to-definition, and cancellation work end to end", async ({ page }) => {
   const fixture = readFileSync(new URL("../../tests/check/pass/types/ide_type_queries.fl", import.meta.url), "utf8");
   await page.goto("/play/");

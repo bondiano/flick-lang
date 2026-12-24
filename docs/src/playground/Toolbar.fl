@@ -219,7 +219,10 @@ let packages_view model m =
   ui {
     div { class_name = "fp-packages" }
       attributes
-        [("popoverTarget", packages_menu)]
+        [
+          ("popoverTarget", packages_menu),
+          ("title", tr m.locale "Open package picker" "Открыть выбор пакетов"),
+        ]
         Ui.with_host {
           ...Ui.host
           class_name = Some "fp-packages-button"

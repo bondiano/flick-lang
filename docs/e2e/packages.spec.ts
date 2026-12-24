@@ -36,11 +36,11 @@ test("picking http lets a program that imports it check and run", async ({ page 
   await expect(page.locator(".fp-diagnostics")).toContainText("FLICK-R021");
   // its help names the picker, not a manifest the playground does not have
   await page.locator(".cm-lintRange-error").first().hover();
-  await expect(page.locator(".cm-diagnosticAction").first()).toHaveText("add `http` in the package picker");
-  await page.mouse.move(1, 1);
-  await expect(page.locator(".cm-diagnosticAction")).toHaveCount(0);
-
-  await pick(page, "http");
+  const diagnostic = page.locator(".cm-diagnostic").first();
+  await expect(diagnostic).toContainText("add http in the package picker");
+  await diagnostic.getByRole("button", { name: /Open package picker/ }).click();
+  await page.locator("#fp-packages-menu").getByRole("button", { name: "http", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Packages: std, http", exact: true })).toBeVisible();
   await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });
   await page.getByRole("button", { name: "Run", exact: true }).click();

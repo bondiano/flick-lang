@@ -250,6 +250,34 @@ fn signature_help_reaches_the_call_under_the_parenthesis() {
 }
 
 #[test]
+fn checked_actions_preserve_implicit_std_qualifiers() {
+    let source = include_str!("../../docs/exercises/options/02/starter.fl");
+    let mut session = Session::new();
+    let errors = json(&session.update(source));
+    assert_eq!(errors[0]["code"], "FLICK-T003", "{errors}");
+    let from = u32::try_from(errors[0]["from"].as_u64().expect("from")).expect("offset");
+    let to = u32::try_from(errors[0]["to"].as_u64().expect("to")).expect("offset");
+    let call = "Int.parse text";
+    assert!(source_after(source, from as usize).starts_with(call));
+    assert_eq!((to - from) as usize, call.encode_utf16().count());
+    let actions = json(&session.code_actions(from, from));
+    let fix = actions
+        .as_array()
+        .expect("actions")
+        .iter()
+        .find(|a| a["kind"] == "quickfix" && a["title"] == "handle with `match`")
+        .unwrap_or_else(|| panic!("{actions}"));
+    assert_eq!(
+        fix["edits"],
+        serde_json::json!([{
+            "from": from,
+            "to": to,
+            "text": "(match (Int.parse text) with | Some value -> value | None -> todo)"
+        }])
+    );
+}
+
+#[test]
 fn let_else_hover_actions_and_emission_work_in_wasm_session() {
     let source = "module Main exposing (main)\n\ngreet : Option String -> String\nlet greet raw =\n  let tag = \"é𝄞:\"\n  let Some name = raw else \"guest\"\n  tag ++ name\n\nmain : Unit -> Unit\nlet main () =\n  if greet (Some \"ada\") == \"\" then ()\n";
     let mut session = Session::new();

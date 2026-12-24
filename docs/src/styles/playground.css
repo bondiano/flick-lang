@@ -793,6 +793,8 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 }
 
 .fp-editor > textarea { min-width: 0; overflow: auto; word-break: normal; }
+/* Keep the splitter's expanded drag target behind open editor popups. */
+.fp-editor:has(.cm-tooltip) { z-index: 3; }
 
 /* CodeMirror takes the field's place once it loads, at the same metrics. */
 .fp-cm { position: relative; display: none; min-width: 0; min-height: 0; }
@@ -844,6 +846,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 }
 .fp-cm .cm-diagnostic { border-left: 0; }
 .fp-cm .cm-diagnostic .fp-hover { padding: 0; }
+.fp-cm .cm-diagnostic .fp-hover p + p { margin-top: 0.375rem; }
 .fp-cm .fp-hover {
   max-height: min(32rem, 70dvh);
   overflow: auto;
@@ -855,6 +858,10 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 .fp-cm .cm-diagnostic-error .cm-diagnosticSource { color: var(--flick-error); }
 .fp-cm .cm-diagnosticAction {
   display: block;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
   min-height: 1.75rem;
   margin: 0.5rem 0 0;
   padding: 0.125rem 0.5rem;

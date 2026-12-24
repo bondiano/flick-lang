@@ -107,7 +107,7 @@ const signature = StateField.define<DecorationSet>({
 });
 
 /** The edits of `action`, over the text they were offered for. */
-const rewrite = (view: EditorView, source: string, action: Action): void => {
+export const rewrite = (view: EditorView, source: string, action: Action): void => {
   if (view.state.doc.toString() !== source) return;
   const changes = action.edits
     .map((edit) => ({ from: edit.from, to: edit.to, insert: edit.text }))

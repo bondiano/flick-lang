@@ -2,7 +2,7 @@
 use super::super::Ide;
 use crate::diagnostics::{Diagnostic, Edit, Severity, apply_fixes, codes};
 use crate::source::{FileId, Span};
-use crate::types::{self, Watched};
+use crate::types::{self, STD_PRELUDE, Watched};
 use crate::{resolve, syntax};
 
 impl Ide<'_> {
@@ -71,7 +71,13 @@ impl Ide<'_> {
         if parsed.diagnostics.iter().any(|d| !accepts(d)) {
             return false;
         }
-        let syntax = resolve::module_syntax(&parsed.tree, candidate, file);
+        // Re-parsing recovers only written imports. Keep the project's package
+        // selection and implicit qualifiers such as `Int` from Std.Prelude.
+        let mut syntax = resolve::module_syntax(&parsed.tree, candidate, file);
+        syntax.packages.clone_from(&m.packages);
+        for name in &m.implicit {
+            syntax.import_implicitly(name, file);
+        }
         let module = resolve::Module {
             name: &m.name,
             file,
@@ -80,7 +86,11 @@ impl Ide<'_> {
             syntax: &syntax,
             generated: resolve::NO_GENERATED,
         };
-        let imported = |name: &str| self.interface(name).cloned();
+        let imported = |name: &str| {
+            self.interface(name)
+                .or_else(|| (name == STD_PRELUDE).then(types::std_prelude).flatten())
+                .cloned()
+        };
         let (mut interface, resolved) = resolve::resolve(&module, &imported);
         if resolved.iter().any(|d| !accepts(d)) {
             return false;

@@ -3,10 +3,10 @@ import { autocompletion, completionKeymap, type CompletionContext, type Completi
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { type Diagnostic as Mark, lintKeymap, setDiagnostics } from "@codemirror/lint";
 import { Annotation, EditorState, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, hoverTooltip, keymap, lineNumbers, type PluginValue, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, hoverTooltip, keymap, lineNumbers, type PluginValue, repositionTooltips, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
-import { complete, definition, hover } from "./compiler.ts";
-import { ide, refreshIdeEffect } from "./ide.ts";
+import { codeActions, complete, definition, hover } from "./compiler.ts";
+import { ide, refreshIdeEffect, rewrite } from "./ide.ts";
 import type { Diagnostic } from "./compiler.worker.ts";
 import { highlight } from "./highlight.ts";
 import { renderMarkdown } from "./markdown.ts";
@@ -309,6 +309,39 @@ export const replace = (view: EditorView, text: string): void => {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, annotations: external.of(true) });
 };
 
+const diagnosticButton = (message: HTMLElement, label: string, apply: () => void): void => {
+  const button = message.ownerDocument.createElement("button");
+  button.type = "button";
+  button.className = "cm-diagnosticAction";
+  button.textContent = label;
+  button.addEventListener("mousedown", (event) => event.preventDefault());
+  button.addEventListener("click", apply);
+  message.append(button);
+};
+
+/** Ask for checked rewrites only when the reader opens the diagnostic. */
+const addQuickFixes = async (message: HTMLElement, view: EditorView, source: string, d: Diagnostic): Promise<void> => {
+  if (d.code === "FLICK-R021") {
+    const picker = message.ownerDocument.querySelector<HTMLButtonElement>(".fp-packages-button");
+    if (picker?.title) {
+      diagnosticButton(message, picker.title, () => {
+        if (view.state.doc.toString() !== source) return;
+        picker.focus();
+        picker.click();
+      });
+    }
+    return;
+  }
+  const actions = await codeActions(source, d.start, d.start).catch(() => []);
+  if (!message.isConnected || view.state.doc.toString() !== source) return;
+  for (const action of actions) {
+    // The cursor can also offer unrelated refactorings and fixes for an enclosing expression.
+    if (action.kind !== "quickfix" || !action.edits.some((edit) => edit.from === d.start && edit.to === d.end)) continue;
+    diagnosticButton(message, action.title, () => rewrite(view, source, action));
+  }
+  repositionTooltips(view);
+};
+
 /** Underlines the `diagnostics` of `source` with their fixes, unless the text has moved on since. */
 export const mark = (view: EditorView, source: string, diagnostics: ReadonlyArray<Diagnostic>): void => {
   if (view.state.doc.toString() !== source) return;
@@ -322,9 +355,12 @@ export const mark = (view: EditorView, source: string, diagnostics: ReadonlyArra
       source: d.code,
       message: d.message,
       renderMessage: (view) => {
-        const notes = view.state.doc.toString() === source ? d.related : [];
-        const lines = [d.message, ...notes.map((note) => `${note.at} — ${note.message}`)];
-        return renderMarkdown(lines.join("\n\n"), view.dom.ownerDocument);
+        const current = view.state.doc.toString() === source;
+        const lines = [d.message];
+        if (current) lines.push(...d.related.map((note) => `${note.at} — ${note.message}`), ...d.hints);
+        const message = renderMarkdown(lines.join("\n\n"), view.dom.ownerDocument);
+        if (current && d.hints.length > 0) void addQuickFixes(message, view, source, d);
+        return message;
       },
       actions: d.fixes.map((fix) => ({
         name: fix.message,
@@ -332,6 +368,7 @@ export const mark = (view: EditorView, source: string, diagnostics: ReadonlyArra
         apply: (view: EditorView) => {
           if (view.state.doc.toString() !== source) return;
           view.dispatch({ changes: fix.edits.map((edit) => ({ from: edit.start, to: edit.end, insert: edit.insert })) });
+          view.focus();
         },
       })),
     }));

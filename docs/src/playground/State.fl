@@ -94,6 +94,7 @@ type alias Diagnostic = {
   at : String
   start : Int
   end : Int
+  hints : List String
   fixes : List Fix
   related : List Related
 }

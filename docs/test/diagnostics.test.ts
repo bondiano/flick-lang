@@ -35,3 +35,25 @@ test("a compiler event without notes still carries only locally applicable fixes
   assert.deepEqual(diagnostic?.related, []);
   assert.deepEqual(diagnostic?.fixes, [{ message: "rename", edits: [{ start: 0, end: 5, insert: "next" }] }]);
 });
+
+test("advice stays readable and only complete, source-changing fixes become actions", () => {
+  const rename = { from: 0, to: 5, replacement: "next" };
+  const [diagnostic] = diagnostics("first", [{
+    ...error,
+    fixes: [
+      { message: "match on `Some value`", edits: [] },
+      { message: "no change", edits: [{ ...rename, replacement: "first" }] },
+      { message: "missing end", edits: [{ from: 1, replacement: "!" }] },
+      { message: "partly off-file", edits: [rename, { replacement: "other" }] },
+      { message: "out of bounds", edits: [{ ...rename, to: 6 }] },
+      { message: "backwards", edits: [{ ...rename, from: 4, to: 1 }] },
+      { message: "rename", edits: [rename] },
+      { message: "append", edits: [{ from: 5, to: 5, replacement: "!" }] },
+    ],
+  }]);
+  assert.deepEqual(diagnostic?.hints, ["match on `Some value`"]);
+  assert.deepEqual(diagnostic?.fixes, [
+    { message: "rename", edits: [{ start: 0, end: 5, insert: "next" }] },
+    { message: "append", edits: [{ start: 5, end: 5, insert: "!" }] },
+  ]);
+});
