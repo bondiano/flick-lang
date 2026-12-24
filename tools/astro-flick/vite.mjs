@@ -2,10 +2,40 @@
 // runtime, built-ins and foreign JavaScript imports as usual.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const compile = promisify(execFile);
+
+// A shared RPC module exports both the stub and the server implementation.
+// Vite serves unbundled modules in dev. Tree-shake just the declared browser
+// entry in memory, leaving bare imports to the host's dependency optimizer.
+async function clientModule(root, entry) {
+  const vite = createRequire(path.join(root, "package.json")).resolve("vite");
+  const { build } = await import(pathToFileURL(vite).href);
+  const result = await build({
+    root,
+    configFile: false,
+    envFile: false,
+    logLevel: "error",
+    build: {
+      write: false,
+      minify: false,
+      lib: { entry, formats: ["es"], fileName: "client" },
+      rolldownOptions: {
+        external: (id) => !id.startsWith(".") && !path.isAbsolute(id),
+        output: { codeSplitting: false },
+      },
+    },
+  });
+  const chunks = [result].flat().flatMap((bundle) => bundle.output);
+  if (chunks.length !== 1 || !chunks[0].isEntry) {
+    throw new Error("expected a single JavaScript module for the Flick client entry");
+  }
+  return chunks[0].code;
+}
 
 /**
  * Writes `Name.d.fl.ts` beside each `.fl` file under `paths`: the types of
@@ -32,6 +62,7 @@ export const flickVite = (options = {}) => {
   const runtime = options.runtime === undefined ? [] : ["--runtime", options.runtime];
   let profile = options.profile ?? "debug";
   let outBase = options.outDir;
+  let devRoot;
   let watcher;
   const builds = new Map();
   const watched = new Map();
@@ -39,6 +70,7 @@ export const flickVite = (options = {}) => {
     name: "flick",
     enforce: "pre",
     configResolved(config) {
+      if (config.command === "serve") devRoot = config.root;
       // Vite skips dependency discovery under node_modules. In development
       // our generated sources need the same CommonJS transforms as user JS.
       outBase ??= config.command === "serve"
@@ -61,7 +93,8 @@ export const flickVite = (options = {}) => {
           { cwd: path.dirname(file), encoding: "utf8" },
         ).then(({ stdout }) => JSON.parse(stdout));
         const output = inputs.then(async (inventory) => {
-          const name = inventory.modules.find((module) => path.resolve(module.path) === file)?.name;
+          const entry = inventory.modules.find((module) => path.resolve(module.path) === file);
+          const name = entry?.name;
           if (!name) throw new Error(`${file} has no \`module\` header`);
           const hash = createHash("sha256").update(JSON.stringify([file, profile, runtime, inventory.key]));
           const out = path.join(outBase, hash.digest("hex").slice(0, 16));
@@ -72,13 +105,13 @@ export const flickVite = (options = {}) => {
             { cwd: path.dirname(file), encoding: "utf8" },
           );
           if (options.declarations !== false) await declare(binary, [file]);
-          return path.join(out, `${name.replaceAll(".", "/")}.js`);
+          return { target: path.join(out, `${name.replaceAll(".", "/")}.js`), client: entry.client };
         }).finally(() => builds.delete(key));
         builds.set(key, { inputs, output });
       }
       const pending = builds.get(key);
       try {
-        const [, target] = await Promise.all([
+        const [, { target, client }] = await Promise.all([
           pending.inputs.then((inventory) => {
             const files = inventory.files.map((source) => path.resolve(source));
             const roots = inventory.roots.map((root) => path.resolve(root));
@@ -90,6 +123,9 @@ export const flickVite = (options = {}) => {
           }),
           pending.output,
         ]);
+        if (client && devRoot && this.environment?.name === "client") {
+          return clientModule(devRoot, target);
+        }
         return `export * from ${JSON.stringify(target)};\n`;
       } catch (error) {
         if (typeof error.code === "string") {

@@ -294,6 +294,11 @@ form, and `flick run fix` writes the shorter one.
 
 ## Outputs and the cache
 
+In the `build --inputs` inventory, each item in `modules` has a `path` and
+a `name`. Only a configured browser entry includes `"client": true`. The
+Vite plugin uses this flag to remove unused server implementations before
+sending the client module to the browser during development.
+
 A build writes into `build.out-dir` (or `--out-dir`) and records the files
 it wrote in `.flick/artifacts.json`. After successful publication, obsolete
 manifest-owned files are removed, including after an emit-mode change or a

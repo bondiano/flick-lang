@@ -88,11 +88,24 @@ function start(dir, env) {
   };
 }
 
-async function checkPage(url) {
+function checkClient(js) {
+  assert.ok(js.includes("App.Api.add"), "browser loads the add RPC stub");
+  const leaked = js.match(/App\.Store\.Store|cannot listen on port|session=|node:http|add\$(?:impl|server)/);
+  assert.equal(leaked?.[0], undefined, "server implementation in browser JavaScript");
+}
+
+async function checkPage(url, dir) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
   try {
     const page = await browser.newPage();
     const errors = [];
+    const scripts = [];
+    await page.route("**/*", async (route) => {
+      if (route.request().resourceType() !== "script") return route.continue();
+      const response = await route.fetch();
+      if (response.ok()) scripts.push(await response.text());
+      await route.fulfill({ response });
+    });
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url, { waitUntil: "domcontentloaded" });
     const title = page.getByLabel("New todo");
@@ -123,9 +136,18 @@ async function checkPage(url) {
     });
     const row = page.getByText("ada: milk", { exact: true });
     await row.waitFor();
+    checkClient(scripts.join("\n"));
     await page.reload({ waitUntil: "domcontentloaded" });
     await row.waitFor();
     assert.equal(await row.count(), 1);
+
+    // A client edit must update the running page without a full reload.
+    const file = join(dir, "src/App/Web.fl");
+    await page.evaluate(() => { window.flickProbe = "active"; });
+    writeFileSync(file, read(file).replace("New todo", "New item"));
+    await page.getByLabel("New item").waitFor({ timeout: 60_000 });
+    assert.equal(await page.evaluate(() => window.flickProbe), "active");
+    checkClient(scripts.join("\n"));
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
@@ -152,7 +174,7 @@ test("installed fullstack starter serves typed calls through Vite", async () => 
     install(root, dir, env);
     const dev = start(dir, env);
     try {
-      await checkPage(await dev.address());
+      await checkPage(await dev.address(), dir);
     } catch (error) {
       throw new Error(dev.log(), { cause: error });
     } finally {
@@ -162,8 +184,7 @@ test("installed fullstack starter serves typed calls through Vite", async () => 
       cwd: dir, env,
     });
     const js = globSync("web-dist/**/*.js", { cwd: dir }).map((file) => read(join(dir, file))).join("\n");
-    assert.match(js, /App\.Api\.add/);
-    assert.doesNotMatch(js, /App\.Store\.Store|cannot listen on port|session=|node:http/);
+    checkClient(js);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

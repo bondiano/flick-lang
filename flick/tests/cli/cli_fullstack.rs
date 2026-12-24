@@ -41,6 +41,18 @@ fn the_fullstack_template_checks_and_is_formatted() {
 #[test]
 fn explicit_browser_build_keeps_the_client_boundary_and_only_its_runner() {
     let dir = fullstack_project("fullstack_browser_build");
+    for (module, client) in [("Web", true), ("Server", false), ("Api", false)] {
+        let path = format!("src/App/{module}.fl");
+        let inputs = flick_in(&dir, &["build", &path, "--inputs"]);
+        assert!(inputs.status.success(), "{inputs:?}");
+        let inventory: serde_json::Value = serde_json::from_slice(&inputs.stdout).expect("inputs");
+        let entry = &inventory["modules"][0];
+        assert_eq!(
+            entry.get("client").and_then(serde_json::Value::as_bool),
+            client.then_some(true),
+            "{entry}"
+        );
+    }
     let build = || flick_in(&dir, &["build", "src/App/Web.fl", "--offline"]);
     let whole = flick_in(&dir, &["build", "--offline"]);
     assert!(whole.status.success(), "{whole:?}");
