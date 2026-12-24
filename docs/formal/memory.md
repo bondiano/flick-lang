@@ -1556,6 +1556,22 @@ acyclicity, physical reclamation, fresh identities, stale-handle rejection or
 the Rust implementation. Arbitrary counted scope work, persistent host ownership
 and verified compiler extraction remain separate obligations.
 
+### Request-loop retention measurement
+
+Run `cargo test -p flick-vm --test stats_json ref_retention -- --nocapture`
+to compare 1,000 and 10,000 requests in a single execution of each VM tier.
+Each request produces a different string of the same length. The test
+checks every response and records peak live objects, peak accounted bytes
+and the number of cells holding counted objects when teardown starts.
+These counters measure the VM heap. Process RSS includes other allocations.
+
+A fresh `Ref` per request retains one payload per request. Replacing the
+contents of one shared cell keeps just the latest payload. Frame-local
+`let mut` uses no root cells. The test checks that both latter peaks stay
+bounded as the request count grows, and that all three runs release their
+objects on teardown. Reuse a cell only if requests may share it. Prefer
+frame-local state for independent requests.
+
 ## 6. M4 proof summary, assumptions, unsupported constructs, and implementation-proof boundary
 
 > **Explicit implementation-proof boundary:** The Lean theorems below prove
