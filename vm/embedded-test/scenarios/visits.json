@@ -1,0 +1,13 @@
+{
+  "name": "a static area keeps its elements from one call to the next",
+  "steps": [
+    { "start": "Cases.Memory.visits" },
+    { "end": "returned 1" },
+    { "start": "Cases.Memory.visits" },
+    { "end": "returned 2" },
+    "reset",
+    { "start": "Cases.Memory.visits" },
+    { "end": "returned 1" }
+  ],
+  "trace": ["0 reset"]
+}

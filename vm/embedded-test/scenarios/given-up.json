@@ -1,0 +1,23 @@
+{
+  "name": "a call the host gives up leaves the devices free for the next one",
+  "steps": [
+    { "start": "Cases.Devices.threshold" },
+    "stop",
+    { "block": 192 },
+    { "start": "Cases.Devices.attempts" },
+    { "block": 0 },
+    { "end": "returned 28" }
+  ],
+  "trace": [
+    "0 pin 5 output",
+    "0 pin 5 low",
+    "0 sensor asked",
+    "0 sensor cancelled",
+    "0 pin 5 given back",
+    "0 call given up",
+    "0 sensor late from 192",
+    "0 late answer refused",
+    "0 sensor asked",
+    "0 sensor gives from 0"
+  ]
+}

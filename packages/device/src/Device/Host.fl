@@ -69,9 +69,12 @@ let pins =
 sensor_block : Int ->{IO, Async; DeviceError} Bytes
 foreign effect sensor_block from "host:device/sensor" "read_block"
 
+sensor_fill : Int ->{IO, Async; DeviceError} Unit
+foreign effect sensor_fill from "host:device/sensor" "fill_block"
+
 /// The sensor of the board.
 sensor : Layer {IO} none {Sensor}
-let sensor = Layer.succeed Sensor { read_block = sensor_block }
+let sensor = Layer.succeed Sensor { read_block = sensor_block; fill_block = sensor_fill }
 
 memory_take : Request ->{IO; DeviceError} Int
 foreign effect memory_take from "host:device/memory" "take_block"

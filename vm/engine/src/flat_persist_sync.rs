@@ -6,14 +6,14 @@ use std::mem;
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_core::ClosureParts;
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+use flick_vm_core::flat::OBJ_SERVICE_TAG;
 use flick_vm_core::flat::cold::{ColdObject, FlatLazyState};
 use flick_vm_core::flat::{
-    FlatCause, FlatHeap, FlatVal, MarshalInState, MarshalOutState, OBJ_CELL, OBJ_LAZY,
+    FlatCause, FlatHeap, FlatVal, MarshalInState, MarshalOutState, OBJ_ARENA, OBJ_CELL, OBJ_LAZY,
     export_value, import_value, word0_kind, word1_aux_id,
 };
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use flick_vm_core::flat::{OBJ_ARENA, OBJ_SERVICE_TAG};
-use flick_vm_core::{CauseToken, Data, Error, Heap, LazyState, ObjectId, Value};
+use flick_vm_core::{ArenaHandle, CauseToken, Data, Error, Heap, LazyState, ObjectId, Value};
 use flick_vm_kernel::value::KernelOutcome;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_stdlib::HostServices;
@@ -181,6 +181,20 @@ impl PersistSync {
         for (&cid, &fv) in &self.cold_to_flat {
             in_st.seen.insert(cid, fv);
         }
+        // a view holds no count, so the arena of a static area comes before it
+        while self.synced_cells < persistent.cells.len() {
+            let cold_val = &persistent.cells[self.synced_cells];
+            let fv = import_value(cold, flat, cold_val, &mut in_st)?;
+            if fv.is_ptr()
+                && let Ok(ptr) = flat.check_ptr(fv)
+            {
+                self.flat_to_cold_rep
+                    .entry(ptr)
+                    .or_insert_with(|| cold_val.representation());
+            }
+            cells.push(fv);
+            self.synced_cells += 1;
+        }
         for (idx, name) in image.global_names.iter().enumerate() {
             match persistent.globals.get(name) {
                 Some(cold_val) => {
@@ -206,19 +220,6 @@ impl PersistSync {
                     }
                 }
             }
-        }
-        while self.synced_cells < persistent.cells.len() {
-            let cold_val = &persistent.cells[self.synced_cells];
-            let fv = import_value(cold, flat, cold_val, &mut in_st)?;
-            if fv.is_ptr()
-                && let Ok(ptr) = flat.check_ptr(fv)
-            {
-                self.flat_to_cold_rep
-                    .entry(ptr)
-                    .or_insert_with(|| cold_val.representation());
-            }
-            cells.push(fv);
-            self.synced_cells += 1;
         }
         while self.synced_lazies < persistent.lazies.len() {
             let cold_val = &persistent.lazies[self.synced_lazies];
@@ -271,6 +272,11 @@ impl PersistSync {
                     }
                     Data::Lazy { execution, .. } => {
                         out_st.seen.insert(ptr, Heap::lazy_handle(cid, execution));
+                        continue;
+                    }
+                    Data::Arena { execution, .. } => {
+                        let handle = ArenaHandle::from_raw(cid, execution);
+                        out_st.seen.insert(ptr, Value::Arena(handle));
                         continue;
                     }
                     _ => {}
@@ -338,7 +344,7 @@ impl PersistSync {
             let Some(cid) = cold_rep.object_id() else {
                 continue;
             };
-            if !matches!(word0_kind(flat.word0(ptr)), OBJ_CELL | OBJ_LAZY) {
+            if !matches!(word0_kind(flat.word0(ptr)), OBJ_CELL | OBJ_LAZY | OBJ_ARENA) {
                 continue;
             }
             match flat.cold_get(word1_aux_id(flat.word1(ptr))) {
@@ -354,6 +360,12 @@ impl PersistSync {
                         }
                     } else if let Some(unused) = new_c {
                         cold.drop_value(unused)?;
+                    }
+                }
+                // the storage of a static area; it holds no other values
+                Some(ColdObject::Arena { block, .. }) => {
+                    if let Data::Arena { block: dst, .. } = &mut cold.object_mut(cid)?.data {
+                        dst.clone_from(block);
                     }
                 }
                 Some(ColdObject::Lazy { state, .. }) => {

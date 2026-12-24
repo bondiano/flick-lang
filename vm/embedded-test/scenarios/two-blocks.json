@@ -1,0 +1,35 @@
+{
+  "name": "the memory of a cancelled transfer stays taken until the sensor has stopped",
+  "board": { "regions": [{ "name": "iram", "bytes": 128, "sensor_align": 16 }] },
+  "steps": [
+    { "start": "Cases.Memory.late" },
+    { "block": 0 },
+    { "advance": 1000 },
+    { "block": 64 },
+    { "advance": 1000 },
+    { "block": 0 },
+    { "end": "returned 28, cancelled, no room in iram, 28" }
+  ],
+  "trace": [
+    "0 iram lends block 1: 64 bytes after 0",
+    "0 sensor asked into block 1",
+    "0 sensor gives from 0",
+    "0 iram lends block 2: 64 bytes after 0",
+    "0 sensor asked into block 2",
+    "0 timer set 1000",
+    "1000 timer",
+    "1000 sensor cancelled",
+    "1000 iram keeps block 2 for its device",
+    "1000 iram refuses 64 bytes: Exhausted(\"iram\")",
+    "1000 timer set 2000",
+    "1000 sensor late from 64",
+    "1000 iram has block 2 back",
+    "1000 late answer refused",
+    "2000 timer",
+    "2000 iram lends block 3: 64 bytes after 0",
+    "2000 sensor asked into block 3",
+    "2000 sensor gives from 0",
+    "2000 iram has block 3 back",
+    "2000 iram has block 1 back"
+  ]
+}

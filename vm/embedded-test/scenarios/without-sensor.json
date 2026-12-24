@@ -1,0 +1,19 @@
+{
+  "name": "a board without a sensor refuses the program before it takes a pin",
+  "board": { "without": ["sensor"] },
+  "steps": [
+    { "start": "Cases.Devices.threshold" },
+    { "end": "refused without host:device/sensor" },
+    { "start": "Cases.Devices.pins" },
+    { "end": "returned busy, unsupported: pin 9, busy" }
+  ],
+  "trace": [
+    "0 pin 5 output",
+    "0 pin 5 high",
+    "0 pin 7 busy",
+    "0 pin 9 missing",
+    "0 pin 5 busy",
+    "0 pin 5 low",
+    "0 pin 5 given back"
+  ]
+}

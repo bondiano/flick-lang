@@ -17,6 +17,9 @@ pub trait EmbedHostBridge {
         spec: &ForeignCallSpec,
         args: &[Value],
     ) -> Result<EmbedHostResult, Error>;
+
+    /// The call gave up waiting for `task_id`: nobody takes its answer.
+    fn cancelled(&mut self, task_id: u64);
 }
 
 /// Result of advancing an active embedded call by one bounded fuel slice.
@@ -326,6 +329,7 @@ pub fn abandon_embed_call<'h>(
     let mut catch_roots = Vec::new();
     for (id, task) in mem::take(&mut machine.pending_host_tasks) {
         machine.host_services.wake_hub().cancel(id);
+        machine.tell_embed_host_cancelled(id);
         if let Some(rec) = machine.fiber_table.get_mut(&task.fiber)
             && matches!(rec.parked, Some(ParkReason::HostTask { .. }))
         {
@@ -354,6 +358,14 @@ impl Machine<'_, '_> {
             .copied()
             .filter(|&id| !HostWakeHub::is_native_id(id))
             .collect()
+    }
+
+    fn tell_embed_host_cancelled(&mut self, task_id: u64) {
+        if !HostWakeHub::is_native_id(task_id)
+            && let Some(host) = self.embed_host.as_deref_mut()
+        {
+            host.cancelled(task_id);
+        }
     }
 
     fn next_timer_delay_ns(&self) -> Option<u64> {

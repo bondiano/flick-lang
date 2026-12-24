@@ -1,0 +1,19 @@
+{
+  "name": "a board with one small region",
+  "board": { "regions": [{ "name": "iram", "bytes": 128, "sensor_align": 16 }] },
+  "steps": [
+    { "start": "Cases.Memory.requests" },
+    { "end": "returned ok\nno room in iram\nunsupported: region psram\nunsupported: region flash\nnot aligned to 16\nok\nunsupported: region psram" }
+  ],
+  "trace": [
+    "0 iram lends block 1: 128 bytes after 0",
+    "0 iram has block 1 back",
+    "0 iram refuses 129 bytes: Exhausted(\"iram\")",
+    "0 psram refuses 256 bytes: Unsupported(\"region psram\")",
+    "0 flash refuses 16 bytes: Unsupported(\"region flash\")",
+    "0 iram refuses 64 bytes: Misaligned(16)",
+    "0 iram lends block 2: 64 bytes after 0",
+    "0 iram has block 2 back",
+    "0 psram refuses 64 bytes: Unsupported(\"region psram\")"
+  ]
+}

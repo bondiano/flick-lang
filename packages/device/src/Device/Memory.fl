@@ -2,7 +2,7 @@
 /// never moves to another region: a request that the region cannot serve
 /// fails. A program sees neither the address of a block nor what else is in
 /// the region.
-module Device.Memory exposing (Blocks, Block, Request, Use(..), take, size, write, read)
+module Device.Memory exposing (Blocks, Block, Request, Use(..), take, size, write, read, number)
 
 import Bytes exposing (Bytes)
 import Device exposing (DeviceError)
@@ -26,7 +26,9 @@ service Blocks =
   /// `Misaligned` when it needs a greater alignment, `Exhausted` when the
   /// region has no room.
   take_block : Request ->{; DeviceError} Int
-  /// Gives a taken block back to its region.
+  /// Gives a taken block back to its region: at once, or when the device that
+  /// works with it has stopped. Until then the region has no room for others
+  /// there.
   give_back_block : Int -> Unit
   /// Copies the bytes into the block from an offset.
   write_block : Int -> Int -> Bytes ->{; DeviceError} Unit
@@ -47,11 +49,16 @@ let take request =
 size : (Block s)^c -> Int
 let size (Block block) = block.bytes
 
+/// The number of the block, for the service of the device it was taken for.
+number : (Block s)^c -> Int
+let number (Block block) = block.number
+
 /// Copies the bytes into the block from an offset. `Invalid` when they do not
 /// fit, `Unsupported` when the region is read-only.
 write : (Block s)^c -> Int -> Bytes ->{Blocks; DeviceError} Unit
 let write (Block block) offset bytes = Blocks.write_block block.number offset bytes
 
-/// Copies `n` bytes from an offset of the block. `Invalid` outside of it.
+/// Copies `n` bytes from an offset of the block. `Invalid` outside of it. Both
+/// `read` and `write` are `Busy` while a device works with the block.
 read : (Block s)^c -> Int -> Int ->{Blocks; DeviceError} Bytes
 let read (Block block) offset n = Blocks.read_block block.number offset n

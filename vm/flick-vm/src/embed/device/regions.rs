@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::rc::Rc;
 
 use super::Problem;
@@ -39,6 +40,32 @@ pub struct Usage {
     pub padding: usize,
 }
 
+/// What happened to a block, for a host that watches its memory. A block is
+/// always in the region its request names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Taken {
+        region: String,
+        block: i32,
+        bytes: usize,
+        padding: usize,
+    },
+    Refused {
+        region: String,
+        bytes: usize,
+        problem: Problem,
+    },
+    /// The program gave the block back while its device still works with it.
+    Kept {
+        region: String,
+        block: i32,
+    },
+    Freed {
+        region: String,
+        block: i32,
+    },
+}
+
 struct Request {
     region: String,
     bytes: usize,
@@ -46,24 +73,36 @@ struct Request {
     device: Option<(String, Direction)>,
 }
 
-#[derive(Debug)]
 struct Block {
     region: usize,
     start: usize,
     padding: usize,
     contents: Vec<u8>,
+    /// The device it was taken for.
+    device: Option<(String, Direction)>,
+    /// Whether the device works with it now.
+    in_transfer: bool,
+    /// Whether the program gave it back during a transfer.
+    given_back: bool,
 }
 
 /// The memory of one board and the blocks a program holds in it. A copy is
 /// the same memory, for the devices of the board.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Memory(Rc<RefCell<Regions>>);
 
-#[derive(Debug)]
 struct Regions {
     all: Vec<(Region, Usage)>,
     blocks: BTreeMap<i32, Block>,
     next: i32,
+    listener: Option<Box<dyn FnMut(Event)>>,
+}
+
+impl fmt::Debug for Memory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let regions = self.0.borrow();
+        f.debug_tuple("Memory").field(&regions.all).finish()
+    }
 }
 
 impl Memory {
@@ -88,7 +127,14 @@ impl Memory {
                 .collect(),
             blocks: BTreeMap::new(),
             next: 1,
+            listener: None,
         }))))
+    }
+
+    /// Calls `listener` with everything that happens to a block. It must not
+    /// use this memory.
+    pub fn on_event(&self, listener: impl FnMut(Event) + 'static) {
+        self.0.borrow_mut().listener = Some(Box::new(listener));
     }
 
     /// The bytes that blocks take in a region.
@@ -98,6 +144,47 @@ impl Memory {
         let mut all = regions.all.iter();
         all.find(|(it, _)| it.name == region)
             .map(|(_, usage)| *usage)
+    }
+
+    /// The device starts to work with a block that was taken for it, and gets
+    /// its bytes. Until the end of the transfer the program can neither use
+    /// the block nor take its place, also when it gives the block back.
+    pub fn begin_transfer(
+        &self,
+        block: i32,
+        device: &str,
+        direction: Direction,
+    ) -> Result<Vec<u8>, Problem> {
+        let mut regions = self.0.borrow_mut();
+        let block = regions.blocks.get_mut(&block).ok_or_else(gone)?;
+        let mut taken_for = block.device.iter();
+        if !taken_for.any(|(name, way)| name == device && *way == direction) {
+            return Err(Problem::Invalid(format!(
+                "the block was not taken for {device}"
+            )));
+        }
+        if block.in_transfer {
+            return Err(Problem::Busy);
+        }
+        block.in_transfer = true;
+        Ok(block.contents.clone())
+    }
+
+    /// The device stopped. `received` is what it wrote to the start of the
+    /// block. `false` when no transfer of this block was going on.
+    pub fn end_transfer(&self, number: i32, received: &[u8]) -> bool {
+        let mut regions = self.0.borrow_mut();
+        let block = regions.blocks.get_mut(&number);
+        let Some(block) = block.filter(|block| block.in_transfer) else {
+            return false;
+        };
+        let size = received.len().min(block.contents.len());
+        block.contents[..size].copy_from_slice(&received[..size]);
+        block.in_transfer = false;
+        if block.given_back {
+            regions.free(number);
+        }
+        true
     }
 
     pub(crate) fn call(
@@ -120,7 +207,7 @@ impl Regions {
         let result = match (function, args) {
             ("take_block", [request]) => {
                 let request = Request::read(request).ok_or("not a request for a block")?;
-                request.and_then(|request| self.take(&request).map(EmbedValue::Int))
+                request.and_then(|request| self.answer(&request).map(EmbedValue::Int))
             }
             ("give_back_block", [EmbedValue::Int(number)]) => {
                 self.give_back(*number);
@@ -147,6 +234,32 @@ impl Regions {
         Ok(result)
     }
 
+    fn tell(&mut self, event: Event) {
+        if let Some(listener) = &mut self.listener {
+            listener(event);
+        }
+    }
+
+    fn answer(&mut self, request: &Request) -> Result<i32, Problem> {
+        let taken = self.take(request);
+        let region = request.region.clone();
+        let bytes = request.bytes;
+        self.tell(match &taken {
+            Ok(block) => Event::Taken {
+                region,
+                block: *block,
+                bytes,
+                padding: self.blocks[block].padding,
+            },
+            Err(problem) => Event::Refused {
+                region,
+                bytes,
+                problem: problem.clone(),
+            },
+        });
+        taken
+    }
+
     fn take(&mut self, request: &Request) -> Result<i32, Problem> {
         let named = |(region, _): &(Region, Usage)| region.name == request.region;
         let index = (self.all.iter().position(named))
@@ -170,6 +283,9 @@ impl Regions {
                 start,
                 padding,
                 contents: vec![0; request.bytes],
+                device: request.device.clone(),
+                in_transfer: false,
+                given_back: false,
             },
         );
         let usage = &mut self.all[index].1;
@@ -231,15 +347,37 @@ impl Regions {
     }
 
     fn give_back(&mut self, number: i32) {
+        match self.blocks.get_mut(&number) {
+            Some(block) if block.in_transfer => {
+                block.given_back = true;
+                let region = self.all[block.region].0.name.clone();
+                self.tell(Event::Kept {
+                    region,
+                    block: number,
+                });
+            }
+            _ => self.free(number),
+        }
+    }
+
+    fn free(&mut self, number: i32) {
         if let Some(block) = self.blocks.remove(&number) {
-            let usage = &mut self.all[block.region].1;
+            let (region, usage) = &mut self.all[block.region];
             usage.live -= block.contents.len();
             usage.padding -= block.padding;
+            let region = region.name.clone();
+            self.tell(Event::Freed {
+                region,
+                block: number,
+            });
         }
     }
 
     fn write(&mut self, number: i32, at: i32, bytes: &[u8]) -> Result<(), Problem> {
         let block = self.blocks.get_mut(&number).ok_or_else(gone)?;
+        if block.in_transfer {
+            return Err(Problem::Busy);
+        }
         let region = &self.all[block.region].0;
         if region.read_only {
             return Err(Problem::Unsupported(format!(
@@ -258,6 +396,9 @@ impl Regions {
 
     fn read(&self, number: i32, at: i32, n: i32) -> Result<Vec<u8>, Problem> {
         let block = self.blocks.get(&number).ok_or_else(gone)?;
+        if block.in_transfer {
+            return Err(Problem::Busy);
+        }
         let start = usize::try_from(at).map_err(|_| outside())?;
         let n = usize::try_from(n).map_err(|_| outside())?;
         let place = start

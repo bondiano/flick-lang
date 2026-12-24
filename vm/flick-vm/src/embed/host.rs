@@ -7,7 +7,7 @@ use flick_core::ir::memory::ForeignCallSpec;
 use flick_core::types::Type;
 
 use super::device::Service;
-use super::error::{EmbedError, HostCallContext, HostCallOutcome};
+use super::error::{EmbedError, HostCallContext, HostCallOutcome, HostTaskId};
 use super::marshal::to_heap_value;
 use super::signature::{RequiredHostBinding, same_signature};
 use super::value::{EmbedValue, from_heap_value};
@@ -22,6 +22,8 @@ struct RegisteredHostFn {
     callback: HostCallback,
 }
 
+type CancelListener = Box<dyn FnMut(HostTaskId)>;
+
 /// Registry of host callbacks (`"host"` / `"host:<ns>"`) and loaded image
 /// binding metadata for [`super::EmbeddedVm`].
 pub(crate) struct HostRegistry {
@@ -29,6 +31,7 @@ pub(crate) struct HostRegistry {
     required_bindings: Vec<RequiredHostBinding>,
     next_task_id: u64,
     pending_task_return_types: BTreeMap<u64, Option<Type>>,
+    pub(crate) on_cancel: Option<CancelListener>,
     /// The namespaces of the manifest, once the host has set one.
     offered: Option<BTreeSet<&'static str>>,
 }
@@ -46,6 +49,7 @@ impl HostRegistry {
             required_bindings: Vec::new(),
             next_task_id: 1,
             pending_task_return_types: BTreeMap::new(),
+            on_cancel: None,
             offered: None,
         }
     }
@@ -216,6 +220,13 @@ pub(crate) struct HostDispatch<'a> {
 }
 
 impl EmbedHostBridge for HostDispatch<'_> {
+    fn cancelled(&mut self, task_id: u64) {
+        self.registry.remove_pending_task(task_id);
+        if let Some(listener) = &mut self.registry.on_cancel {
+            listener(HostTaskId::new(task_id));
+        }
+    }
+
     fn invoke(
         &mut self,
         heap: &mut Heap,

@@ -22,11 +22,13 @@ device = { git = "https://github.com/bondiano/flick-lang", tag = "device-v0.4.0"
 | `Device.Serial`, `Serial` | `write`, `flush`, `read` | `write` queues all bytes or none and does not wait. The queue holds at least 64 bytes, and bytes leave in the order of the calls. Input that nobody read in time is lost, and the next `read` says so once. |
 | `Device.Timer`, `Timer` | `now`, `wait_until` | Microseconds since the board started, as an `Int64`. The time never goes back, also when the date is set. A wait never ends early. |
 | `Device.Pin`, `Pins` | `output`, `input`, `set`, `read`, `changed` | A scope owns each pin it takes, and nobody else can take it. When the scope ends, fails or is cancelled, the pin becomes an input again. |
-| `Device.Sensor`, `Sensor` | `read_block` | One block at a time, copied to the program as `Bytes`. |
-| `Device.Memory`, `Blocks` | `take`, `write`, `read`, `size` | A block of a named region, for as long as the scope runs. It never moves to another region. |
+| `Device.Sensor`, `Sensor` | `read_block`, `fill` | One block at a time. `read_block` copies it to the program as `Bytes`; `fill` lets the sensor write into a block of `Device.Memory`. |
+| `Device.Memory`, `Blocks` | `take`, `write`, `read`, `size` | A block of a named region, for as long as the scope runs. It never moves to another region. While a device works with it, `read` and `write` are `Busy`. |
 
 A fiber that is cancelled while it waits gives its request up. The device is
-free for the next request, and an answer that comes late is lost.
+free for the next request, and an answer that comes late is lost. A block that
+the sensor still writes to stays taken until the sensor has stopped, also when
+its scope has ended.
 
 `Device.Host` holds the layers for the board that runs the program: `serial`,
 `timer`, `pins`, `sensor` and `memory`. It exists only on the VM.
@@ -112,8 +114,9 @@ What does not fit is refused before the program runs, so no device is touched:
 With a manifest a program may call the named services and no others. Without
 one it may call every registered function.
 
-An operation that waits returns `HostCallOutcome::Suspend`. A request that is
-no longer among `pending_host_tasks` was cancelled: stop the device then.
+An operation that waits returns `HostCallOutcome::Suspend`. When the program
+gives the request up, the listener of `on_host_task_cancelled` gets its number:
+stop the device then. `wake_host_task` refuses an answer to such a request.
 `abandon_call` and `shutdown` run the cleanup of the program first, so its pins
 and blocks come back.
 
@@ -124,7 +127,44 @@ The VM answers for `Device.Memory` itself, by the regions of the manifest. A
 it by themselves. Each `Transfer` says which device, whether it reads the
 block (`Send`) or fills it (`Receive`), the alignment it needs and the most it
 moves at once. Programs see names and sizes, never addresses.
-`Memory::usage(name)` gives the live bytes, their peak and the padding.
+`Memory::usage(name)` gives the live bytes, their peak and the padding, and
+`Memory::on_event` tells what happens to each block.
+
+A device that fills a block starts with `Memory::begin_transfer`, which checks
+the region and the alignment and gives the bytes, and ends with
+`Memory::end_transfer`. Call it also after a cancelled request, when the device
+has really stopped: only then can the block go to somebody else.
+
+## Tests without a board
+
+The crate `flick-embedded-test` (`vm/embedded-test`) is a board made of
+software. A scenario in JSON says what happens to the devices, and the trace
+the run has to leave:
+
+```json
+{
+  "name": "the next request succeeds after a timeout",
+  "steps": [
+    { "start": "Cases.Devices.attempts" },
+    { "advance": 100 },
+    { "fail": { "device": "sensor", "problem": "Timeout" } },
+    { "block": 0 },
+    { "end": "returned timeout, 28" }
+  ],
+  "trace": [
+    "0 sensor asked",
+    "100 sensor fails: Timeout",
+    "100 sensor asked",
+    "100 sensor gives from 0"
+  ]
+}
+```
+
+Its clock moves only by `advance`, so a run never sleeps. A run fails when the
+program does something that is not in the trace, when nobody takes an event, and
+when a pin, a block or a request is left at the end. The times are simulated,
+and the report says so: they tell nothing about the speed of a board.
+`just embedded-test` runs every scenario without a network or board tools.
 
 ## Other devices
 

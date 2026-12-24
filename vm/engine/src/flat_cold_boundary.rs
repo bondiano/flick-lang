@@ -197,6 +197,19 @@ pub(crate) fn import_persistent_consuming(
     let mut globals = Vec::with_capacity(image.globals.len());
     let mut in_st = MarshalInState::default();
     let mut to_drop = Vec::new();
+    // a view holds no count, so the arena of a static area comes before it
+    let old_cells = mem::take(&mut persistent.cells);
+    let mut cells = Vec::with_capacity(old_cells.len());
+    for v in &old_cells {
+        match import_value(cold, flat, v, &mut in_st) {
+            Ok(fv) => cells.push(fv),
+            Err(err) => {
+                let _ = cold.drop_values(old_cells);
+                let _ = flat.drop_values(cells);
+                return Err(err);
+            }
+        }
+    }
     for name in &image.global_names {
         if let Some(val) = persistent.globals.remove(name) {
             let fv = match import_value(cold, flat, &val, &mut in_st) {
@@ -204,6 +217,8 @@ pub(crate) fn import_persistent_consuming(
                 Err(err) => {
                     let _ = cold.drop_value(val);
                     let _ = cold.drop_values(to_drop);
+                    let _ = cold.drop_values(old_cells);
+                    let _ = flat.drop_values(cells);
                     for g in globals {
                         if let GlobalState::Ready(v) = g {
                             let _ = flat.drop_val(v);
@@ -216,24 +231,6 @@ pub(crate) fn import_persistent_consuming(
             to_drop.push(val);
         } else {
             globals.push(GlobalState::Empty);
-        }
-    }
-    let old_cells = mem::take(&mut persistent.cells);
-    let mut cells = Vec::with_capacity(old_cells.len());
-    for v in &old_cells {
-        match import_value(cold, flat, v, &mut in_st) {
-            Ok(fv) => cells.push(fv),
-            Err(err) => {
-                let _ = cold.drop_values(old_cells);
-                let _ = cold.drop_values(to_drop);
-                let _ = flat.drop_values(cells);
-                for g in globals {
-                    if let GlobalState::Ready(v) = g {
-                        let _ = flat.drop_val(v);
-                    }
-                }
-                return Err(err);
-            }
         }
     }
     let old_lazies = mem::take(&mut persistent.lazies);
