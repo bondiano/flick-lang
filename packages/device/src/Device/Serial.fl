@@ -1,0 +1,24 @@
+/// A serial line: bytes out through a bounded queue, bytes in as they come.
+module Device.Serial exposing (Serial, write_line)
+
+import Bytes exposing (Bytes)
+import Device exposing (DeviceError)
+
+service Serial =
+  /// Queues all of the bytes, or none, and does not wait: `Busy` when the
+  /// queue has no room for them now, `Invalid` when they are more than it
+  /// holds. The queue of every board holds at least 64 bytes. Bytes leave in
+  /// the order of the calls.
+  write : Bytes ->{; DeviceError} Unit
+  /// Waits until every queued byte has left. Cancelling the wait keeps them
+  /// in the queue.
+  flush : Unit ->{Async; DeviceError} Unit
+  /// Waits for the first byte, then takes what has come, at most `n` bytes.
+  /// `Invalid` when `n` is less than one, `Busy` while another fiber reads.
+  /// `Exhausted` when bytes were lost since the last call because nobody read
+  /// them in time; the next call goes on after the gap.
+  read : Int ->{Async; DeviceError} Bytes
+
+/// Queues a line of text, with the `\n` that ends it.
+write_line : String ->{Serial; DeviceError} Unit
+let write_line text = Serial.write (Bytes.encode_utf8 (text ++ "\n"))

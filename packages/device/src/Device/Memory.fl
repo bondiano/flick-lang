@@ -1,0 +1,57 @@
+/// Memory a board lends by the name of its region, such as `sram`. A block
+/// never moves to another region: a request that the region cannot serve
+/// fails. A program sees neither the address of a block nor what else is in
+/// the region.
+module Device.Memory exposing (Blocks, Block, Request, Use(..), take, size, write, read)
+
+import Bytes exposing (Bytes)
+import Device exposing (DeviceError)
+import Fiber
+import Resource
+
+/// Who works with a block: the program alone, or also a device that reads
+/// from it or writes to it by itself.
+type Use = Program | Send String | Receive String
+  deriving Eq, Show
+
+/// The region, the size in bytes, the alignment of the start as a power of
+/// two, and the use of the block.
+type alias Request = { region : String; bytes : Int; align : Int; use : Use }
+
+/// What a board does with a block it knows by number. Programs take blocks
+/// with `take`, which gives them back.
+service Blocks =
+  /// Reserves a block and gives its number. `Unsupported` without such a
+  /// region or device, `Misplaced` when the device cannot use the region,
+  /// `Misaligned` when it needs a greater alignment, `Exhausted` when the
+  /// region has no room.
+  take_block : Request ->{; DeviceError} Int
+  /// Gives a taken block back to its region.
+  give_back_block : Int -> Unit
+  /// Copies the bytes into the block from an offset.
+  write_block : Int -> Int -> Bytes ->{; DeviceError} Unit
+  /// Copies `n` bytes from an offset of the block.
+  read_block : Int -> Int -> Int ->{; DeviceError} Bytes
+
+/// A block that region `s` holds.
+opaque type Block (s : Region) = Block { number : Int; bytes : Int }
+
+/// Takes a block until the scope closes.
+take : Fiber.Provided {Blocks} s => Request ->{Blocks, Scope s; DeviceError} (Block s)^{s}
+let take request =
+  Resource.make
+    (task { Block { number = Blocks.take_block request; bytes = request.bytes } })
+    (fun (Block block) _ -> Blocks.give_back_block block.number)
+
+/// The bytes of the block.
+size : (Block s)^c -> Int
+let size (Block block) = block.bytes
+
+/// Copies the bytes into the block from an offset. `Invalid` when they do not
+/// fit, `Unsupported` when the region is read-only.
+write : (Block s)^c -> Int -> Bytes ->{Blocks; DeviceError} Unit
+let write (Block block) offset bytes = Blocks.write_block block.number offset bytes
+
+/// Copies `n` bytes from an offset of the block. `Invalid` outside of it.
+read : (Block s)^c -> Int -> Int ->{Blocks; DeviceError} Bytes
+let read (Block block) offset n = Blocks.read_block block.number offset n

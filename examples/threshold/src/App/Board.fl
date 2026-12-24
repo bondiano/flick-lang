@@ -1,0 +1,14 @@
+/// `App.Threshold` on the devices of the host application that runs it.
+@when "vm"
+module App.Board exposing (run)
+
+import App.Threshold exposing (Setup)
+import Device exposing (DeviceError)
+import Device.Host
+
+/// `App.Threshold.watch` with the pins, the sensor and the serial line of the
+/// board.
+run : Setup -> Int ->{IO, Async; DeviceError} List Int
+let run setup blocks = provide Device.Host.pins, Device.Host.sensor, Device.Host.serial {
+  App.Threshold.watch setup blocks
+}

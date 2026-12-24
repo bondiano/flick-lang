@@ -120,7 +120,9 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
     both the CLI (`flick/src/repl/vm_*.rs`) and `flick-vm-wasm`
     (`vm/wasm/src/repl/`).
   - `src/embed/` — safe Rust embedding API (`EmbeddedVm`) and host-owned
-    non-blocking scheduler (non-`wasm32`).
+    non-blocking scheduler (non-`wasm32`). `embed/device/` lists the host
+    functions of `packages/device`: change both together
+    (`tests/embed_device.rs`).
   - `src/attach/` — opt-in authenticated REPL attach listener (`native-host`).
   - `src/session/`, `src/image/`, `src/sandbox/` — persistent `VmSession`
     hot-swap/migrations, `.fvm` image save/load/unload, and CBOR/image

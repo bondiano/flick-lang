@@ -1,0 +1,18 @@
+/// Time since the board started, in microseconds.
+module Device.Timer exposing (Timer, sleep)
+
+import Device exposing (DeviceError)
+
+service Timer =
+  /// Microseconds since the board started. Never goes back, also when the
+  /// date of the board is set.
+  now : Unit -> Int64
+  /// Waits until `now` is at least this: never less, and not at all when it
+  /// already is. Waits that end together go on in the order they began.
+  /// `Busy` when the board has no free timer.
+  wait_until : Int64 ->{Async; DeviceError} Unit
+
+/// Waits for this many microseconds. A sequence of waits that has to keep its
+/// pace adds to one starting time and calls `Timer.wait_until`.
+sleep : Int64 ->{Timer, Async; DeviceError} Unit
+let sleep micros = Timer.wait_until (Timer.now () + micros)

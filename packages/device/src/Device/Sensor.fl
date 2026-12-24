@@ -1,0 +1,11 @@
+/// A sensor that gives its readings in blocks.
+module Device.Sensor exposing (Sensor)
+
+import Bytes exposing (Bytes)
+import Device exposing (DeviceError)
+
+service Sensor =
+  /// Waits for the next block of exactly `n` bytes and copies it. One request
+  /// at a time: `Busy` while another one waits. `Invalid` when the sensor has
+  /// no blocks of this size.
+  read_block : Int ->{Async; DeviceError} Bytes
