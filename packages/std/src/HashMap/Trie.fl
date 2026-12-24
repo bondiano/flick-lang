@@ -3,6 +3,7 @@
 /// in the same order.
 private module HashMap.Trie exposing (..)
 
+import EqHash
 import Int
 import List
 import Seq
@@ -187,6 +188,33 @@ let rec to_seq_held node =
 /// Replace the entry of a map.
 put : (k -> (k -> Bool)^c)^c -> Int -> (k, v) -> (Node k v, Int) -> (Node k v, Int)
 let put eq hash entry tree = insert eq { hash; keep = false } entry tree
+
+// Count distinct keys by full hash. Each counter uses its own key as its
+// hash, so two different counters never share a collision list. Stop before
+// inserting the first excess key. Replacements still use the usual insert.
+bounded :
+  Hash k =>
+  Int -> (a -> k) -> (k -> t -> Bool) -> (a -> t -> t) -> t -> List a -> Result EqHash.LimitError t
+let bounded limit key_of has step initial entries =
+  let rec go i counters acc =
+    match List.get i entries with
+    | None -> Ok acc
+    | Some entry ->
+      let key = key_of entry
+      if has key acc then
+        go (i + 1) counters (step entry acc)
+      else
+        let h = hash key
+        let (root, _) = counters
+        let count =
+          match find (==) h h root with
+          | None -> 0
+          | Some (_, n) -> n
+        if count >= limit then
+          Err EqHash.CollisionLimit
+        else
+          go (i + 1) (put (==) h (h, count + 1) counters) (step entry acc)
+  if limit < 1 then Err EqHash.InvalidLimit else go 0 (Empty, 0) initial
 
 /// Add a key to a set.
 add : (k -> (k -> Bool)^c)^c -> Int -> k -> (Node k Unit, Int) -> (Node k Unit, Int)

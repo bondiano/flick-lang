@@ -179,6 +179,20 @@ let has key m =
       | None -> false
   @native "flick:HashMap" "flickHas" when js || go || vm
 
+/// Builds a canonical map with at most `limit` distinct keys per full hash.
+/// Replacing a key keeps its place. Returns `Err` for a nonpositive limit or
+/// the first excess key. The resulting map has ordinary insertion semantics.
+from_list_bounded :
+  Hash k => Int -> List (k, v) -> Result EqHash.LimitError (HashMap EqHash.Canonical k v)
+let from_list_bounded limit entries =
+  Trie.bounded
+    limit
+    (fun (key, _) -> key)
+    has
+    (fun (key, value) m -> insert key value m)
+    empty
+    entries
+
 /// `get` with the key's hash already computed by the map's witness; another
 /// hash finds nothing.
 get_hash : k -> Int -> HashMap w k v -> Option v

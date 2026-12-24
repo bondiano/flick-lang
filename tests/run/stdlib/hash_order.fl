@@ -9,6 +9,26 @@ import EqHash
 import Platform
 import HashMap
 
+type Key = Key Int
+
+instance Eq Key =
+  let eq (Key a) (Key b) = a == b
+
+instance Hash Key =
+  let hash (Key i) = i % 2
+
+bounded_map : Int -> List (Key, Int) -> String
+let bounded_map limit entries =
+  match HashMap.from_list_bounded limit entries with
+  | Err problem -> show problem
+  | Ok m -> show (List.map (fun (Key k, v) -> (k, v)) (HashMap.to_list m))
+
+bounded_set : Int -> List Key -> String
+let bounded_set limit entries =
+  match HashSet.from_list_bounded limit entries with
+  | Err problem -> show problem
+  | Ok s -> show (List.map (fun (Key k) -> k) (HashSet.to_list s))
+
 main : Unit ->{Host.Console} Unit
 let main () =
   let numbers = HashSet.from_list EqHash.canonical (List.range 0 40)
@@ -30,3 +50,11 @@ let main () =
       HashSet.to_list (HashSet.from_list w [7, 4, 1, 9, 6, 2, 5, 8, 3])
     )
   Platform.stdout_line (show thirds)
+  let pairs = [(Key 3, 10), (Key 2, 20), (Key 1, 30), (Key 3, 40), (Key 4, 50)]
+  Platform.stdout_line (bounded_map 2 pairs)
+  Platform.stdout_line (bounded_map 2 (pairs ++ [(Key 5, 60)]))
+  Platform.stdout_line (bounded_map 0 [])
+  Platform.stdout_line (bounded_set 2 [Key 3, Key 2, Key 1, Key 3, Key 4])
+  Platform.stdout_line (bounded_set 2 [Key 3, Key 2, Key 1, Key 5])
+  Platform.stdout_line (bounded_set (-1) [])
+  Platform.stdout_line (bounded_set 1 [])

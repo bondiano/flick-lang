@@ -92,6 +92,12 @@ let member value set =
       | None -> false
   @native "flick:rt" "hashSetMember" when js || go || vm
 
+/// Builds a canonical set with at most `limit` distinct elements per full
+/// hash. Repetitions keep their place. Returns `Err` for a nonpositive limit
+/// or the first excess element. Later insertions have ordinary semantics.
+from_list_bounded : Hash a => Int -> List a -> Result EqHash.LimitError (HashSet EqHash.Canonical a)
+let from_list_bounded limit values = Trie.bounded limit (fun x -> x) member insert empty values
+
 /// The number of elements.
 size : HashSet w a -> Int
 let size set =
