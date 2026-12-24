@@ -10,10 +10,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::types::Variance;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::types::{Form, Lends};
-use crate::types::{Instance, ModuleSignature, Type, TypeDef};
+use crate::types::Form;
+pub use crate::types::Variance;
+use crate::types::{Instance, Lends, ModuleSignature, Type, TypeDef};
 
 mod abi;
 mod certificate;
