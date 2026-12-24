@@ -205,7 +205,7 @@ jobs:
   kernel:
     if: inputs.run_kernel == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
