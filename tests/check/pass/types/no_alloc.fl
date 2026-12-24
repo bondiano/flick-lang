@@ -1,7 +1,8 @@
-// `flick check` accepts a demand of every form; a build confirms it.
+// `flick check` accepts a demand in any place; a build confirms it. These
+// demand nothing of JavaScript, which builds every passing fixture.
 module App.NoAlloc exposing (..)
 
-@no_alloc
+@no_alloc when !js
 twice : Int -> Int
 let twice x = x + x
 
