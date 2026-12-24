@@ -78,3 +78,17 @@ let kept = codec Kept.schema {
 type alias Lossless = {
   item : Put "/items" { payload : Kept } Item {};
 } deriving HttpApi
+
+type alias BadHeaders = {
+  ping : Get "/ping" {} String {};
+} deriving HttpApi { headers = "Auth" }
+//~ std/D011 @84:12-84:19 `deriving HttpApi` accepts `{ headers = HeaderType }`
+
+// An omitted key and an explicit null require a lossless request codec.
+type alias PatchFields = { bio? : Option String }
+  deriving Schema
+
+type alias MissingPatchCodec = {
+  item : Put "/items" { payload : PatchFields } Item {};
+} deriving HttpApi { headers = Item }
+//~ FLICK-D011 @92:35-92:46 the JSON codec of `PatchFields`'s schema writes `None` and `Some None` of `Option (Option String)` alike as `null`: name a `PureCodec Json` of it after it in its module that keeps them apart, as `Codec.tagged_option` does

@@ -34,3 +34,12 @@ type alias Wrong = {
   option : Get (Users Login) {} Unit {};
   //~ FLICK-D009 @34:16-34:29 the `Option` field of `Users` is written as `None` or `Some …`
 } deriving HttpApi
+
+type FollowUrl : Symbol
+type alias FollowUrl = Profiles Username (Some Follow)
+
+type alias Shared = {
+  get : Get FollowUrl { path : ProfilePath } Unit {};
+  remove : Delete FollowUrl { path : ArticlePath } Unit {};
+  //~ FLICK-C001 @43:3-43:59 `PathParams "/profiles/:username/follow" { slug : Slug }` does not hold: the path `/profiles/:username/follow` has the parameters `username`, and its `path` part the fields `slug`
+} deriving HttpApi { headers = ProfilePath }

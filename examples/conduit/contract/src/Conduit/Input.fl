@@ -7,42 +7,43 @@ module Conduit.Input exposing (..)
 
 import Conduit.Route exposing (CommentId, Slug, Username)
 import Codec
+import Conduit.Wire as Wire
 
 /// The fields of a sign-up.
-type alias NewUser = { username : Option String; email : Option String; password : Option String }
+type alias NewUser = { username? : String; email? : String; password? : String }
   deriving Schema
 
 /// The fields of a sign-in.
-type alias Login = { email : Option String; password : Option String }
+type alias Login = { email? : String; password? : String }
   deriving Schema
 
 /// `Some None` is an explicit `null`: clear the field.
 type alias UpdateUser = {
-  email : Option (Option String)
-  username : Option (Option String)
-  password : Option (Option String)
-  bio : Option (Option String)
-  image : Option (Option String)
+  email? : Option String
+  username? : Option String
+  password? : Option String
+  bio? : Option String
+  image? : Option String
 } deriving Schema
 
 /// The fields of a new article; its tags are optional.
 type alias NewArticle = {
-  title : Option String
-  description : Option String
-  body : Option String
-  tagList : Option (List String)
+  title? : String
+  description? : String
+  body? : String
+  tagList? : List String
 } deriving Schema
 
 /// `tagList` set to `null` is `Some None`, which the server refuses.
 type alias UpdateArticle = {
-  title : Option String
-  description : Option String
-  body : Option String
-  tagList : Option (Option (List String))
+  title? : String
+  description? : String
+  body? : String
+  tagList? : Option (List String)
 } deriving Schema
 
 /// The text of a new comment.
-type alias NewComment = { body : Option String }
+type alias NewComment = { body? : String }
   deriving Schema
 
 /// The body of `POST /api/users`.
@@ -71,19 +72,19 @@ type alias NewCommentBody = { comment : NewComment }
 
 /// The filters of the article list, and its page.
 type alias ListQuery = {
-  tag : Option String
-  author : Option String
-  favorited : Option String
-  limit : Option Float
-  offset : Option Float
+  tag? : String
+  author? : String
+  favorited? : String
+  limit? : Float
+  offset? : Float
 } deriving Schema
 
 /// A page of the feed.
-type alias Page = { limit : Option Float; offset : Option Float }
+type alias Page = { limit? : Float; offset? : Float }
   deriving Schema
 
 /// The `Authorization` header, `Token <jwt>`, when the request has one.
-type alias Credentials = { authorization : Option String }
+type alias Credentials = { authorization? : String }
   deriving Schema
 
 /// The parameters of a path, each named after its type in `Conduit.Route`.
@@ -100,56 +101,31 @@ type alias CommentPath = { slug : Slug; comment_id : CommentId }
 
 /// A list of texts.
 texts : PureCodec Json (List String)
-let texts = Codec.list String.json
+let texts = Wire.texts
 
 /// Decodes a sign-up, every field optional.
 new_user : PureCodec Json NewUser
-let new_user = codec NewUser.schema {
-  username = optional_field "username" String.json
-  email = optional_field "email" String.json
-  password = optional_field "password" String.json
-}
+let new_user = Wire.optional "NewUser" NewUser.schema {}
 
 /// Decodes a sign-in, every field optional.
 login : PureCodec Json Login
-let login = codec Login.schema {
-  email = optional_field "email" String.json
-  password = optional_field "password" String.json
-}
+let login = Wire.optional "Login" Login.schema {}
 
 /// Decodes an update: a missing field keeps its value, `null` clears it.
 update_user : PureCodec Json UpdateUser
-let update_user = codec UpdateUser.schema {
-  email = optional_field "email" (option_as_null String.json)
-  username = optional_field "username" (option_as_null String.json)
-  password = optional_field "password" (option_as_null String.json)
-  bio = optional_field "bio" (option_as_null String.json)
-  image = optional_field "image" (option_as_null String.json)
-}
+let update_user = Wire.optional "UpdateUser" UpdateUser.schema {}
 
 /// Decodes a new article, every field optional.
 new_article : PureCodec Json NewArticle
-let new_article = codec NewArticle.schema {
-  title = optional_field "title" String.json
-  description = optional_field "description" String.json
-  body = optional_field "body" String.json
-  tagList = optional_field "tagList" texts
-}
+let new_article = Wire.optional "NewArticle" NewArticle.schema {}
 
 /// Decodes a change of an article: a missing field keeps its value.
 update_article : PureCodec Json UpdateArticle
-let update_article = codec UpdateArticle.schema {
-  title = optional_field "title" String.json
-  description = optional_field "description" String.json
-  body = optional_field "body" String.json
-  tagList = optional_field "tagList" (option_as_null texts)
-}
+let update_article = Wire.optional "UpdateArticle" UpdateArticle.schema {}
 
 /// Decodes a new comment.
 new_comment : PureCodec Json NewComment
-let new_comment = codec NewComment.schema {
-  body = optional_field "body" String.json
-}
+let new_comment = Wire.optional "NewComment" NewComment.schema {}
 
 /// The codec of `NewUserBody`, which `deriving HttpApi` finds by its name.
 new_user_body : PureCodec Json NewUserBody
@@ -189,26 +165,15 @@ let new_comment_body = codec NewCommentBody.schema {
 
 /// The query of the list, its numbers as text in the URL.
 list_query : PureCodec Json ListQuery
-let list_query = codec ListQuery.schema {
-  tag = optional_field "tag" String.json
-  author = optional_field "author" String.json
-  favorited = optional_field "favorited" String.json
-  limit = optional_field "limit" Codec.number_from_string
-  offset = optional_field "offset" Codec.number_from_string
-}
+let list_query = Wire.optional "ListQuery" ListQuery.schema {}
 
 /// The query of the feed.
 page : PureCodec Json Page
-let page = codec Page.schema {
-  limit = optional_field "limit" Codec.number_from_string
-  offset = optional_field "offset" Codec.number_from_string
-}
+let page = Wire.optional "Page" Page.schema {}
 
 /// The `Authorization` header, absent for a visitor.
 credentials : PureCodec Json Credentials
-let credentials = codec Credentials.schema {
-  authorization = optional_field "authorization" String.json
-}
+let credentials = Wire.optional "Credentials" Credentials.schema {}
 
 /// The `:username` of a path.
 profile_path : PureCodec Json ProfilePath

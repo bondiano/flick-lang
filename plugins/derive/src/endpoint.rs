@@ -3,7 +3,7 @@
 //! inside `Authed (…)` or `MaybeAuthed (…)`. Each type the user wrote is
 //! kept as its span, for the code to name it as written.
 
-use flick_plugin::{Block, Span, Token, TokenKind};
+use flick_plugin::{Block, DeriveTarget, Span, Token, TokenKind};
 
 /// Why a record is no API, and where.
 pub type Refusal = (Span, String);
@@ -51,15 +51,23 @@ impl Endpoint {
     }
 }
 
-/// The endpoints of the record `me` that `block` writes at `record`.
-pub fn read(block: &Block, me: &str, record: Span) -> Result<Vec<Endpoint>, Refusal> {
+/// The endpoints of the record `me` that `target` writes at `record`.
+pub fn read(target: &DeriveTarget, me: &str, record: Span) -> Result<Vec<Endpoint>, Refusal> {
+    let block = &target.decl;
     let not_record = || -> Refusal { (record, not_a_record(me)) };
     let r = Reader { block };
     let fields = r.inside(record, "{").ok_or_else(not_record)?;
+    let headers = r.shared_headers(target)?;
     let mut out = Vec::new();
     for field in r.split(fields, ";") {
         let (label, ty) = r.field(field).ok_or_else(not_record)?;
-        out.push(r.endpoint(me, field, label, ty)?);
+        let mut endpoint = r.endpoint(me, field, label, ty)?;
+        if let Some(span) = headers
+            && endpoint.part("headers").is_none()
+        {
+            endpoint.parts.insert(0, ("headers", span));
+        }
+        out.push(endpoint);
     }
     Ok(out)
 }
@@ -78,6 +86,55 @@ impl Reader<'_> {
 
     fn text(&self, t: &Token) -> &str {
         self.block.text_of(t.span)
+    }
+
+    /// Read the option from the declaration so the generated type holes
+    /// retain source spans in both project and standalone expansion.
+    fn shared_headers(&self, target: &DeriveTarget) -> Result<Option<Span>, Refusal> {
+        let Some((_, class)) = target
+            .deriving
+            .iter()
+            .zip(&target.deriving_spans)
+            .find(|(name, _)| name.rsplit('.').next() == Some("HttpApi"))
+        else {
+            return Ok(None);
+        };
+        let tokens = &self.block.tokens;
+        let start = tokens.partition_point(|t| t.span.start < class.end);
+        if tokens.get(start).is_none_or(|t| self.text(t) != "{") {
+            return Ok(None);
+        }
+        let refuse = || {
+            (
+                *class,
+                "`deriving HttpApi` accepts `{ headers = HeaderType }`".to_owned(),
+            )
+        };
+        let end = self.closing(tokens, start).ok_or_else(refuse)?;
+        let args = &tokens[start + 1..end];
+        if args.is_empty() {
+            return Ok(None);
+        }
+        let [key, eq, ty @ ..] = args else {
+            return Err(refuse());
+        };
+        if self.text(key) != "headers"
+            || self.text(eq) != "="
+            || ty.len().is_multiple_of(2)
+            || !ty.iter().enumerate().all(|(i, tok)| {
+                if i.is_multiple_of(2) {
+                    tok.kind == TokenKind::Con
+                } else {
+                    self.text(tok) == "."
+                }
+            })
+        {
+            return Err(refuse());
+        }
+        Ok(Some(Span {
+            start: ty[0].span.start,
+            end: ty[ty.len() - 1].span.end,
+        }))
     }
 
     /// The span inside `open … close` when `span` is just that.
