@@ -70,8 +70,20 @@ function installRuntime(root, dir) {
     dependencies[name] = "file:../" + archive;
   }
   writeFileSync(join(dir, "package.json"), JSON.stringify({ private: true, type: "module", dependencies }));
-  writeFileSync(join(dir, "pnpm-workspace.yaml"), JSON.stringify({ overrides: dependencies }));
-  execFileSync("pnpm", ["install", "--offline", "--ignore-scripts"], { cwd: dir });
+  writeFileSync(join(dir, "pnpm-workspace.yaml"), JSON.stringify({
+    overrides: dependencies,
+    storeDir: join(root, "pnpm-store"),
+    cacheDir: join(root, "pnpm-cache"),
+  }));
+  // A workspace lock does not populate registry metadata for a new app.
+  // Prime a private store and its policy metadata, then reinstall offline.
+  const install = (...args) => execFileSync("pnpm", ["install", "--ignore-scripts", ...args], { cwd: dir });
+  install("--no-frozen-lockfile");
+  const lock = join(dir, "pnpm-lock.yaml");
+  const pinned = read(lock);
+  remove(join(dir, "node_modules"));
+  install("--frozen-lockfile", "--offline");
+  assert.equal(read(lock), pinned);
   for (const name of Object.keys(dependencies)) {
     assert.ok(realpathSync(join(dir, "node_modules", name)).startsWith(dir + "/"));
   }
