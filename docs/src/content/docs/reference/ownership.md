@@ -530,11 +530,11 @@ let peek h =
   - **Post-acceptance cancellation:** interrupting a running child triggers its
     `defer`/`errdefer` cleanup once; the parent's old binding moved into
     `spawn_once` remains unavailable.
-  - **Cancellation before the first run:** a child interrupted before it ran at
-    all runs nothing of its task, `defer` and `errdefer` included, so an owner
-    it captured is dropped without that cleanup. Let the child complete a
-    `Deferred` once its cleanup is registered, and wait for it before code that
-    may interrupt the child.
+  - **Cancellation before the first wait:** a child always runs up to its first
+    `Async` operation. An interruption that comes earlier, also from an owner
+    that closes right after the spawn, takes effect there. Register the
+    `defer` or `errdefer` of an owner the child captured before that
+    operation, and the owner is released however early the interruption comes.
 - **`Option`, `Result`, and `List`:** Ownership-preserving combinators such
   as `Option.map`, `Option.bind`, `Option.to_result`, `Option.to_list`,
   `Option.flatten`, `Option.match_`, `Result.map`, `Result.map_err`,

@@ -41,6 +41,39 @@ test("a child stopped by its closing owner is a shutdown interruption", async ()
   assert.deepEqual(seen, [true]);
 });
 
+test("a child interrupted before it ran reaches its first wait, and its cleanup runs", async () => {
+  const seen: Array<string> = [];
+  const waits = (name: string) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => seen.push(name)),
+      () => Effect.never,
+      () => Effect.sync(() => seen.push(`${name} closed`)),
+    );
+  await Effect.runPromise(
+    scope((owner) =>
+      Effect.gen(function* () {
+        const child = yield* fiberSpawn(owner, () => Effect.void, waits("interrupted"));
+        yield* Fiber.interrupt(child.fiber);
+      }),
+    ),
+  );
+  await Effect.runPromise(scope((owner) => Effect.asVoid(fiberSpawn(owner, () => Effect.void, waits("left")))));
+  assert.deepEqual(seen, ["interrupted", "interrupted closed", "left", "left closed"]);
+});
+
+test("a child that never waits is interrupted after it ran long", async () => {
+  const exit = await Effect.runPromise(
+    scope((owner) =>
+      Effect.gen(function* () {
+        const child = yield* fiberSpawn(owner, () => Effect.void, Effect.forever(Effect.void, { disableYield: true }));
+        yield* Fiber.interrupt(child.fiber);
+        return yield* Fiber.await(child.fiber);
+      }),
+    ),
+  );
+  assert.equal(exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause), true);
+});
+
 test("join restores the child's failure, not only the supervisor sees it", async () => {
   const exit = await Effect.runPromiseExit(
     scope((owner) =>

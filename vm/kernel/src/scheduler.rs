@@ -53,6 +53,8 @@ pub trait SchedulerHost {
     fn s_interrupt_requested(&self) -> Option<u64>;
     fn s_has_modify_or_global_frame(&self) -> bool;
     fn s_check_active_interrupt(&mut self) -> Result<bool, Error>;
+    /// Ends the first turn of the active fiber, which ran long without a wait.
+    fn s_end_first_turn(&mut self) -> Result<(), Error>;
     fn s_deliver_host_interrupt(&mut self) -> Result<bool, Error>;
     fn s_await_host_interrupt(&mut self) -> Result<bool, Error>;
     fn s_sync_live_clock(&mut self) -> u64;
@@ -246,7 +248,17 @@ pub fn maybe_quantum_preempt<H: SchedulerHost>(host: &mut H) -> Result<(), Error
         *host.s_quantum_mut() = remaining - 1;
         return Ok(());
     }
-    *host.s_quantum_mut() = active_max_ops_before_yield(host);
+    let quantum = active_max_ops_before_yield(host);
+    *host.s_quantum_mut() = quantum;
+    let active = host.s_active_fiber();
+    if let Some(rec) = host.s_fiber_table_mut().get_mut(&active)
+        && let Some(turn) = &mut rec.first_turn
+    {
+        turn.steps_left = turn.steps_left.saturating_sub(quantum);
+        if turn.steps_left == 0 {
+            host.s_end_first_turn()?;
+        }
+    }
     if host.s_has_modify_or_global_frame() {
         return Ok(());
     }

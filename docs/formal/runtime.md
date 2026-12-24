@@ -238,6 +238,10 @@ Interruption points:
 - JS — any Effect step boundary with `m = 0` (`FX/internal/effect.ts:4644-4650`);
 - Go — `Check` (`fiber.go:70-74`): every `Run`, the head of the effect loop, and blocking waits (`wait`, `sleep`, `all`, `race`, semaphore permits, foreign calls).
 
+A child of (Spawn) has no interruption points in its **first turn**, which lasts from its start to its first wait: `q(k)` is kept, and (Int-Deliver) applies when the turn ends. So what the child does before its first wait, such as adding the finalizers of the values moved into it, happens whenever the request comes, also from an owner that closes right after the spawn. A turn without a wait ends after a bounded number of steps (JS: the operation budget of a fiber; Go: 1024 checks; VM: 16384 steps), so a child that never waits is still interrupted. A program may rely on the turn only up to its first `Async` operation. The branches of the combinators of §3.4 have no first turn. JS on Flick's runtime — `_t` in `rt/fiber.ts`; JS on Effect — `first_turn.ts`; Go — `firstTurn` in `fiber.go`; VM — `FirstTurn` in `vm/kernel/src/async_types.rs`.
+
+The rule removes interleavings and adds none, so the properties of §4 and T5, which hold for every interleaving, keep holding.
+
 The model takes the JS points. Go has fewer, so Go admits a subset of the interleavings. The exception is (Unmask): leaving a mask with a pending request must interrupt at once ([mask exit in Go](#go-leaving-a-mask-does-not-deliver-a-pending-interruption)).
 
 In both runtimes the following run under a mask:
@@ -276,7 +280,7 @@ The Lean core has no form of these combinators: its only cleanup is the finalize
                    π fresh, Λ(π) = ⟨open, ∅, ∅, ∅, [], [], ·⟩
 (Spawn)         spawn (own π) g t in f,  st(π) = open
                 →  fib k;  Φ += k ↦ ⟨await t, 0, ·, π, θ_f⟩,  w ↦ ⟨watch π k g, 1, ·, π, θ_f⟩;
-                   K(π) += k,  W(π) += w
+                   K(π) += k,  W(π) += w;  k starts in its first turn (§3.2)
 (Spawn-Closed)  spawn (own π) g t,  st(π) ≠ open  →  fail [Die "the owner is closing"]
 (Watch)         watch π k g,  Φ(k) = done x  →  K(π) -= k;  if x = fail c then g (Failure c sd),
                    where sd = (st(π) ≠ open and c is only Int);  a failure of g with c_g: D += c_g;  W(π) -= w

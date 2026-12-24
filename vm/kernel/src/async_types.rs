@@ -117,6 +117,25 @@ pub struct FiberRecord<B, V = Value, C = CauseToken, Id = ObjectId> {
     pub coord_parent: Option<(usize, usize)>,
     pub group_watchers: Vec<(usize, usize)>,
     pub is_supervisor_of: Option<usize>,
+    pub first_turn: Option<FirstTurn>,
+}
+
+/// A child from its start to its first wait. An interruption is held until
+/// then, so that the child gets to register the cleanup of what it was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FirstTurn {
+    /// The steps after which the turn ends without a wait.
+    pub steps_left: u32,
+    /// The fiber that asked for the interruption held.
+    pub held: Option<u64>,
+}
+
+impl FirstTurn {
+    /// The first turn of a child about to start.
+    pub const NEW: Self = Self {
+        steps_left: 16 * 1024,
+        held: None,
+    };
 }
 
 impl<B, V, C, Id> FiberRecord<B, V, C, Id> {
@@ -131,6 +150,7 @@ impl<B, V, C, Id> FiberRecord<B, V, C, Id> {
             coord_parent: None,
             group_watchers: Vec::new(),
             is_supervisor_of: None,
+            first_turn: None,
         }
     }
 }

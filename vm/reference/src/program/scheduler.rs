@@ -111,6 +111,10 @@ impl SchedulerHost for Machine<'_, '_> {
         self.check_active_interrupt()
     }
 
+    fn s_end_first_turn(&mut self) -> Result<(), Error> {
+        fibers_wake::end_first_turn(self, self.active_fiber)
+    }
+
     fn s_deliver_host_interrupt(&mut self) -> Result<bool, Error> {
         Ok(false)
     }

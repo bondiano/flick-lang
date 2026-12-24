@@ -93,7 +93,7 @@ export const chunkShouldYield = (): boolean => {
   if (current === undefined) return false;
   if (current._q !== 0 && current.mask === 0) raise(interrupt(current._q));
   if (current._n !== 0) return false;
-  if (++current._p >= BUDGET || (stress !== undefined && stress() < 0.05)) {
+  if (++current._p >= BUDGET || (stress !== undefined && !current._t && stress() < 0.05)) {
     current._p = 0;
     return true;
   }
@@ -202,6 +202,8 @@ export class Fiber {
   /** @internal */ _a = false;
   /** @internal */ _n = 0;
   /** @internal */ _q = 0;
+  /** @internal In its first turn: an interruption is held in `_h` until the turn ends. */ _t = false;
+  /** @internal */ _h = 0;
   /** @internal */ _o: Array<(exit: Exit) => void> = [];
   /** @internal */ _p = 0;
   /** @internal */ declare w: WaitSlot | undefined;
@@ -222,11 +224,21 @@ export class Fiber {
   /** Asks it to stop; a suspended interruptible fiber stops waiting at once. */
   interrupt(by: number): void {
     if (this.exit !== undefined) return;
+    if (this._t) {
+      if (this._h === 0) this._h = by;
+      return;
+    }
     if (this._q === 0) this._q = by;
     if (this._s && this.mask === 0) {
       this._c?.();
       wakeFiber(this, THROW, new Raise(interrupt(this._q)));
     }
+  }
+
+  /** @internal It suspended or ended for the first time: an interruption held until now reaches it. */
+  _e(): void {
+    this._t = false;
+    if (this._h !== 0) this.interrupt(this._h);
   }
 }
 
@@ -282,7 +294,7 @@ const driveFiber = (fiber: Fiber, base: Frame | null): boolean => {
       fiber.value = new Raise(fiber.mode === NEXT ? stop : withInterruption(causeOf(fiber.value), stop));
       fiber.mode = THROW;
     }
-    if ((++fiber._p >= BUDGET || (stress !== undefined && stress() < 0.05)) && fiber._n === 0) {
+    if ((++fiber._p >= BUDGET || (stress !== undefined && !fiber._t && stress() < 0.05)) && fiber._n === 0) {
       fiber._p = 0;
       pauseFiber(fiber);
       return true;
@@ -335,6 +347,7 @@ const evaluate = (fiber: Fiber): void => {
     current = fb;
     context = cb;
   }
+  if (fiber._t) fiber._e();
   // woken by a timer or I/O, outside a round: the fibers wait again, and no round comes to write stdout out
   if (fb === undefined && !running) flushStdout();
 };
@@ -462,6 +475,7 @@ export const runIn = (run: unknown): unknown => {
   atOnce++;
   try {
     while (driveFiber(fiber, base)) {
+      if (fiber._t) fiber._e();
       if (!runTasksUntil(() => !fiber._s)) {
         fiber._s = false;
         fiber._c?.();

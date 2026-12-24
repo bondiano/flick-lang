@@ -101,6 +101,12 @@ break programs.
   `provide a, b { body }`, which runs the same; `flick fmt` and
   `flick check --fix` make it. Set the key to `"warn"` or `"off"` to keep
   nested blocks.
+- **A child reaches its first wait.** A child of `Fiber.spawn` or
+  `Fiber.spawn_once` runs up to its first `Async` operation even when it is
+  interrupted, or its owner closes, before that; the interruption takes
+  effect there. Before, a child interrupted before it ran did nothing, and
+  an owner moved into it was dropped without its cleanup. So a child spawned
+  just before its scope ends may now do work it did not do before.
 - **Foreign calls lend linear values.** An argument that a foreign function
   borrows by `retention call` stays the caller's. A direct call cannot use the
   value again before it returns (`FLICK-T119`), and the caller has to consume

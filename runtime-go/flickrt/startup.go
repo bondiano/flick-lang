@@ -69,6 +69,9 @@ func holdForks(s *fiberState) {
 
 // suspended ends the fiber's run in its cohort and its hold on its forks'.
 func suspended(s *fiberState) {
+	if s.firstTurn {
+		s.endFirstTurn()
+	}
 	c := s.cohort
 	if c == nil && s.forks.Load() == nil {
 		return

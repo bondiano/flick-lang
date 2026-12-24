@@ -316,6 +316,41 @@ test("an interruption of the body closes the owner, and is delivered again on le
   assert.ok(currentCtx() !== undefined);
 });
 
+test("a child interrupted before it ran reaches its first wait, and its cleanup runs", async () => {
+  const { seen, say } = logger();
+  const waits = (name: string) => (): Run =>
+    scopeRun(function* (): Run {
+      yield addFinalizer(say(`${name} closed`));
+      seen.push(name);
+      yield sleep(1000);
+      seen.push("not reached");
+      return undefined;
+    });
+  await root(() =>
+    withOwner(() => {
+      const child = fiberSpawn(scopeCurrent() as Owner, ignoreFailure, waits("interrupted"));
+      child.fiber.interrupt(1);
+      return awaitFiber(child.fiber);
+    }),
+  );
+  await root(() => withOwner(() => void fiberSpawn(scopeCurrent() as Owner, ignoreFailure, waits("left"))));
+  assert.deepEqual(seen, ["interrupted", "interrupted closed", "left", "left closed"]);
+});
+
+test("a child that never waits is interrupted after it ran long", async () => {
+  function* busy(): Run {
+    for (;;) yield 0;
+  }
+  const exit = await root(() =>
+    withOwner(() => {
+      const child = fiberSpawn(scopeCurrent() as Owner, ignoreFailure, busy);
+      child.fiber.interrupt(1);
+      return awaitFiber(child.fiber);
+    }),
+  );
+  assert.deepEqual(asExit(exit.value).cause?.reasons.map((r) => r._tag), ["Interrupt"]);
+});
+
 test("a stage that runs at once waits for branches that close scopes", async () => {
   const { seen, say } = logger();
   const exit = await root(() =>

@@ -14,6 +14,7 @@ use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_core::sandbox::{LimitKind, WallDeadline};
 use flick_vm_kernel::OwnerEvidence;
+use flick_vm_kernel::fibers_wake::end_first_turn;
 use flick_vm_kernel::scheduler::{self as kernel_scheduler, SchedulerHost};
 use flick_vm_kernel::scheduler_fibers;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -128,6 +129,10 @@ impl SchedulerHost for Machine<'_, '_> {
 
     fn s_check_active_interrupt(&mut self) -> Result<bool, Error> {
         self.check_active_interrupt()
+    }
+
+    fn s_end_first_turn(&mut self) -> Result<(), Error> {
+        end_first_turn(self, self.active_fiber)
     }
 
     fn s_deliver_host_interrupt(&mut self) -> Result<bool, Error> {
