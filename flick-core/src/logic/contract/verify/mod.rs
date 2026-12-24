@@ -72,6 +72,22 @@ pub fn check_contract_cert_with_budgets(
     lang: &LangTypes,
     budgets: Budgets,
 ) -> Result<(), ContractFailure> {
+    check_coverage(spec, body, cert, data, program, verified, lang, budgets).map(|_| ())
+}
+
+/// Only the continuation of the outer assumptions enters the contract body.
+/// A dead subpath inside the body says nothing about the preconditions.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_coverage(
+    spec: &ContractSpec,
+    body: &Term,
+    cert: &ContractCert,
+    data: &Data,
+    program: &dyn Program,
+    verified: &VerifiedContracts,
+    lang: &LangTypes,
+    budgets: Budgets,
+) -> Result<super::Coverage, ContractFailure> {
     if cert.domain != DOMAIN_V2 {
         return invalid(
             spec.contract_span,
@@ -106,12 +122,14 @@ pub fn check_contract_cert_with_budgets(
         flat
     };
 
+    let mut coverage = super::Coverage::Vacuous;
     checker.assume_terms(
         &requires,
         &env,
         &mut state,
         &cert.root,
         &mut |verifier, state, cert| {
+            coverage = super::Coverage::ReachedBody;
             verifier.eval_term(
                 body,
                 &env,
@@ -129,7 +147,8 @@ pub fn check_contract_cert_with_budgets(
                 },
             )
         },
-    )
+    )?;
+    Ok(coverage)
 }
 
 fn invalid<T>(span: Span, why: impl Into<String>) -> Result<T, ContractFailure> {

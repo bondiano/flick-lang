@@ -13,7 +13,7 @@ pub mod verify;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::diagnostics::{Diagnostic, codes};
+use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::source::Span;
 
 use super::{DOMAIN_V2, Data, Program, Refused, Ty};
@@ -164,13 +164,26 @@ impl VerifiedContracts {
         lang: &LangTypes,
         budgets: Budgets,
     ) -> Result<ContractCert, ContractFailure> {
+        self.prove_and_record_with_coverage(spec, body, data, program, lang, budgets)
+            .map(|(cert, _)| cert)
+    }
+
+    pub(crate) fn prove_and_record_with_coverage(
+        &mut self,
+        spec: &ContractSpec,
+        body: &Term,
+        data: &Data,
+        program: &dyn Program,
+        lang: &LangTypes,
+        budgets: Budgets,
+    ) -> Result<(ContractCert, Coverage), ContractFailure> {
         let key = (spec.module.clone(), spec.name.clone());
-        match prove_contract_with_budgets(spec, body, data, program, self, lang, budgets) {
-            Ok(cert) => {
+        match prove_with_coverage(spec, body, data, program, self, lang, budgets) {
+            Ok(proof) => {
                 self.unverified.remove(&key);
                 self.summaries
                     .insert(key, ContractSummary::from_spec(spec, data));
-                Ok(cert)
+                Ok(proof)
             }
             Err(err) => {
                 self.summaries.remove(&key);
@@ -214,11 +227,50 @@ pub fn prove_contract_with_budgets(
     lang: &LangTypes,
     budgets: Budgets,
 ) -> Result<ContractCert, ContractFailure> {
+    prove_with_coverage(spec, body, data, program, verified, lang, budgets).map(|(cert, _)| cert)
+}
+
+/// Derived during replay, never trusted as part of the certificate.
+pub(crate) enum Coverage {
+    Vacuous,
+    ReachedBody,
+}
+
+impl Coverage {
+    pub(crate) fn warning(&self, spec: &ContractSpec) -> Option<Diagnostic> {
+        if matches!(self, Self::ReachedBody) {
+            return None;
+        }
+        let ((_, span), rest) = spec.requires.split_first()?;
+        let mut warning = Diagnostic::new(
+            codes::T146,
+            Severity::Warning,
+            format!(
+                "no input satisfies the preconditions of `{}`; the proof never reaches the body",
+                spec.name
+            ),
+        )
+        .with_span(*span);
+        for (_, other) in rest {
+            warning = warning.with_related(*other, "also required here");
+        }
+        Some(warning)
+    }
+}
+
+fn prove_with_coverage(
+    spec: &ContractSpec,
+    body: &Term,
+    data: &Data,
+    program: &dyn Program,
+    verified: &VerifiedContracts,
+    lang: &LangTypes,
+    budgets: Budgets,
+) -> Result<(ContractCert, Coverage), ContractFailure> {
     let cert = eval::prove_with_budgets(spec, body, data, program, verified, lang, budgets)?;
-    verify::check_contract_cert_with_budgets(
-        spec, body, &cert, data, program, verified, lang, budgets,
-    )?;
-    Ok(cert)
+    let coverage =
+        verify::check_coverage(spec, body, &cert, data, program, verified, lang, budgets)?;
+    Ok((cert, coverage))
 }
 
 /// An `Int` arithmetic operation that carries a range obligation in `PureTotalV2`.

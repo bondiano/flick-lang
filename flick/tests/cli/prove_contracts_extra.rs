@@ -484,3 +484,84 @@ where
 
     assert_eq!(prove(), before);
 }
+
+#[test]
+fn prove_warns_only_when_all_precondition_paths_are_impossible() {
+    let source = r"module App.Contract exposing (blocked, incompatible, either, partial, unconstrained)
+
+blocked : Int -> Int
+let blocked x
+where
+  require false
+  ensure (fun y -> y > x)
+=
+  x
+
+incompatible : Int -> Int
+let incompatible x
+where
+  require (x >= 4)
+  require (x <= 2)
+  ensure (fun y -> y > x)
+=
+  x
+
+either : Int -> Int
+let either x
+where
+  require (x < 0 || x > 2)
+  require (x == 1)
+  ensure (fun y -> y > x)
+=
+  x
+
+partial : Int -> Int
+let partial x
+where
+  require (x < 0 || x > 2)
+  require (x >= 0)
+  ensure (fun y -> y > 2)
+=
+  x
+
+unconstrained : Int -> Int
+let unconstrained x
+where
+  ensure (fun y -> y == x)
+=
+  x
+";
+    let dir = project(
+        "prove_vacuous_inputs",
+        &[("flick.toml", LIB), ("src/App/Contract.fl", source)],
+    );
+    let check = flick_in(&dir, &["check", "--diagnostics", "json"]);
+    assert!(check.status.success(), "{check:?}");
+    assert!(json_diagnostics(&check.stderr).is_empty());
+
+    let proof = flick_in(&dir, &["prove", "--diagnostics", "json"]);
+    assert!(proof.status.success(), "{proof:?}");
+    let diags = json_diagnostics(&proof.stderr);
+    assert_eq!(diags.len(), 3, "{diags:?}");
+    for (diag, name) in diags.iter().zip(["blocked", "incompatible", "either"]) {
+        assert_eq!(diag["code"], "FLICK-T146", "{diag:?}");
+        assert_eq!(diag["severity"], "warning");
+        assert!(diag["message"].as_str().expect("message").contains(name));
+        let start =
+            usize::try_from(diag["range"]["start"].as_u64().expect("start")).expect("offset");
+        assert!(source[..start].ends_with("require "), "{diag:?}");
+    }
+    assert_eq!(
+        diags[1]["related"]
+            .as_array()
+            .expect("other requirement")
+            .len(),
+        1
+    );
+    let strict = flick_in(
+        &dir,
+        &["prove", "--warnings-as-errors", "--diagnostics", "json"],
+    );
+    assert_eq!(strict.status.code(), Some(1), "{strict:?}");
+    assert_eq!(json_diagnostics(&strict.stderr)[0]["code"], "FLICK-T146");
+}
