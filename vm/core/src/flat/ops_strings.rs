@@ -1,13 +1,38 @@
-//! Borrowed string views and O(1) UTF-16 indexing helpers on [`FlatHeap`].
+//! Borrowed string and byte views and O(1) UTF-16 indexing helpers on [`FlatHeap`].
 
 use super::cold::ColdObject;
 use super::heap::FlatHeap;
-use super::layout::{OBJ_STRING, OBJ_UTF16, word0_kind, word1_aux_id};
+use super::layout::{OBJ_BYTES, OBJ_STRING, OBJ_UTF16, word0_kind, word1_aux_id};
 use super::val::FlatVal;
 use crate::heap::{AsciiState, Data, Error, StringRef, StringUnits};
 use crate::sandbox::LimitKind;
 
 impl FlatHeap {
+    /// The contents of a `Bytes` value, in place; a plugin's are taken out of
+    /// it the first time. `Bytes` never change, and the buffer stays put while
+    /// a reference to `val` is held.
+    pub fn bytes_slice(&self, val: FlatVal) -> Result<&[u8], Error> {
+        let ptr = self.check_ptr(val)?;
+        if word0_kind(self.word0(ptr)) != OBJ_BYTES {
+            return Err(Error::ExpectedObject);
+        }
+        match self.cold_get(word1_aux_id(self.word1(ptr))) {
+            Some(ColdObject::Bytes(bytes)) => bytes.bytes(),
+            _ => Err(Error::ExpectedObject),
+        }
+    }
+
+    /// The length of a `Bytes` value, known without a plugin's contents.
+    pub fn bytes_len(&self, val: FlatVal) -> Result<usize, Error> {
+        let ptr = self.check_ptr(val)?;
+        match Self::cold_idx_of_header(self.word0(ptr), self.word1(ptr))
+            .and_then(|idx| self.cold_get(idx))
+        {
+            Some(ColdObject::Bytes(bytes)) => Ok(bytes.len()),
+            _ => Err(Error::ExpectedObject),
+        }
+    }
+
     /// Returns a read-only view of a string without mutating `FlatHeap`.
     pub fn string_ref(&self, val: FlatVal) -> Result<StringRef<'_>, Error> {
         self.admit_ordinary(val)?;

@@ -10,6 +10,7 @@ use flick_core::numeric::Num;
 use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatVal, UNKNOWN_TABLE_IDX, intern_field};
 
+use super::flat_scalar::immediate_float;
 use super::machine::{End, Machine};
 use super::opcode::{Instr, ValueSource};
 
@@ -97,8 +98,8 @@ impl Machine<'_, '_> {
                     self.store_raw_at(base, *dst, FlatVal::from_int(v.wrapping_neg()));
                 } else if *num == Num::Float
                     && let Some(v) = reg.as_unboxed_float()
+                    && let Some(out) = immediate_float(-v)
                 {
-                    let out = self.heap.from_float(-v);
                     self.store_raw_at(base, *dst, out);
                 } else {
                     self.exec_neg_slow(*dst, *num, reg)?;

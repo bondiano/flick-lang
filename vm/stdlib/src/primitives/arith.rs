@@ -1,6 +1,6 @@
 #[expect(
     clippy::float_cmp,
-    reason = "language primitive equality uses exact IEEE comparisons"
+    reason = "only a base of exactly one is special"
 )]
 fn arith_binary(
     heap: &mut Heap,
@@ -62,15 +62,7 @@ fn arith_binary(
             let (Value::Float(a), Value::Float(b)) = (left, right) else {
                 return Err(unsupported("Float arithmetic type mismatch"));
             };
-            Value::Float(match op {
-                Arith::Add => a + b,
-                Arith::Sub => a - b,
-                Arith::Mul => a * b,
-                Arith::Div => a / b,
-                Arith::Rem => a % b,
-                Arith::Pow if b.is_nan() || a.abs() == 1.0 && b.is_infinite() => f64::NAN,
-                Arith::Pow => a.powf(*b),
-            })
+            Value::Float(float_arith(op, *a, *b))
         }
         Num::Float32 => {
             let (Value::Float32(a), Value::Float32(b)) = (left, right) else {
@@ -96,4 +88,19 @@ fn arith_binary(
             return bigint_binary(heap, op, left, right, |_| Ok(()));
         }
     })
+}
+
+/// Arithmetic on `Float`, with the powers of JavaScript.
+#[expect(clippy::float_cmp, reason = "only a base of exactly one is special")]
+#[must_use]
+pub fn float_arith(op: Arith, a: f64, b: f64) -> f64 {
+    match op {
+        Arith::Add => a + b,
+        Arith::Sub => a - b,
+        Arith::Mul => a * b,
+        Arith::Div => a / b,
+        Arith::Rem => a % b,
+        Arith::Pow if b.is_nan() || a.abs() == 1.0 && b.is_infinite() => f64::NAN,
+        Arith::Pow => a.powf(b),
+    }
 }

@@ -104,20 +104,6 @@ impl FlatHeap {
         self.alloc_cold(OBJ_BYTES, 0, ColdObject::Bytes(bytes))
     }
 
-    /// The contents of a `Bytes` value, in place; a plugin's are taken out of
-    /// it the first time. `Bytes` never change, and the buffer stays put while
-    /// a reference to `val` is held.
-    pub fn bytes_slice(&self, val: FlatVal) -> Result<&[u8], Error> {
-        let ptr = self.check_ptr(val)?;
-        if word0_kind(self.word0(ptr)) != OBJ_BYTES {
-            return Err(Error::ExpectedObject);
-        }
-        match self.cold_get(word1_aux_id(self.word1(ptr))) {
-            Some(ColdObject::Bytes(bytes)) => bytes.bytes(),
-            _ => Err(Error::ExpectedObject),
-        }
-    }
-
     pub fn alloc_bigint(&mut self, text: String) -> FlatVal {
         self.alloc_cold(OBJ_BIGINT, 0, ColdObject::BigInt(text))
     }

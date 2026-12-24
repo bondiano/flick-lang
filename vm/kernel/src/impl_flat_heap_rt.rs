@@ -148,8 +148,8 @@ impl KernelRuntimeHeap for FlatHeap {
     fn k_alloc_continuation(&mut self, execution: usize, id: usize) -> FlatVal {
         self.alloc_cold_leaf(Data::Continuation { execution, id })
     }
-    fn k_take_dropped_continuations(&mut self, execution: usize) -> Vec<usize> {
-        self.take_dropped_continuations(execution)
+    fn k_pop_dropped_continuation(&mut self, execution: usize) -> Option<usize> {
+        self.pop_dropped_continuation(execution)
     }
     fn k_alloc_list(&mut self, items: Vec<FlatVal>) -> Result<FlatVal, Error> {
         Ok(self.construct_tagged(TAG_LIST, items.len(), &items))

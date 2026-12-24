@@ -2,7 +2,6 @@
 //! lists, 2-word compact headers, optional debug-only generation validation, and
 //! cold object side slab.
 
-use std::array::from_fn;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,7 +15,6 @@ use crate::heap::{ArenaView, Error, Stats};
 use crate::record_shapes::RecordShapeConfig;
 
 use super::cold::ColdObject;
-use super::deferred_drop::PendingFlatDrop;
 #[cfg(debug_assertions)]
 use super::layout::{GEN14_MASK, OBJ_FREE, word0_refcount};
 use super::layout::{
@@ -32,6 +30,9 @@ const EXACT_FREE_MAX_WORDS: usize = 16;
 const LARGE_BUCKETS: [usize; 14] = [
     24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 1024, 2048, 4096, 8192,
 ];
+/// The class of blocks above every bucket, which differ in size.
+const UNBOUNDED_CLASS: usize = EXACT_FREE_MAX_WORDS - 1 + LARGE_BUCKETS.len();
+const FREE_CLASSES: usize = UNBOUNDED_CLASS + 1;
 
 /// Opaque identity of a [`FlatHeap`] instance for cross-heap checks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -118,9 +119,9 @@ pub struct FlatArenaView {
 pub struct FlatHeap {
     pub(crate) identity: u64,
     pub(crate) words: HeapWords,
-    exact_free: [Vec<u32>; EXACT_FREE_MAX_WORDS - 1],
-    large_free: [Vec<u32>; LARGE_BUCKETS.len()],
-    unbounded_free: Vec<(u32, u16)>,
+    /// The first free block of each size class. A free block names the next in
+    /// its second word, so freeing asks for no memory.
+    free: [u32; FREE_CLASSES],
     pub(crate) cold: Vec<Option<ColdObject>>,
     cold_free: Vec<u32>,
     pub(crate) arena_views: Vec<FlatArenaView>,
@@ -137,14 +138,15 @@ pub struct FlatHeap {
     pub(crate) byte_limit: Option<usize>,
     pub(crate) byte_limit_exceeded: bool,
     pub(crate) current_module: Option<String>,
-    pub(crate) dropped_continuations: BTreeMap<usize, Vec<usize>>,
+    /// Execution and id of each continuation that was dropped.
+    pub(crate) dropped_continuations: Vec<(usize, usize)>,
     pub(crate) cell_layouts: BTreeMap<u32, CellLayout>,
     pub(crate) reuse_enabled: bool,
     pub(crate) record_shape_config: RecordShapeConfig,
     pub(crate) ir_codes: Arc<[CodeId]>,
     pub(crate) execution: usize,
-    pub(crate) pending_drops: Vec<PendingFlatDrop>,
-    pub(crate) pending_drop_items: usize,
+    /// The newest object without references, linked through its count.
+    pub(crate) dead: u32,
     pub(crate) drop_budget: Option<usize>,
     pub(crate) live_eager_finalizers: usize,
 }
@@ -166,9 +168,7 @@ impl FlatHeap {
         Self {
             identity,
             words: HeapWords::from_vec(vec![0]), // word 0 reserved as null
-            exact_free: from_fn(|_| Vec::new()),
-            large_free: from_fn(|_| Vec::new()),
-            unbounded_free: Vec::new(),
+            free: [0; FREE_CLASSES],
             cold: Vec::new(),
             cold_free: Vec::new(),
             arena_views: Vec::new(),
@@ -185,14 +185,13 @@ impl FlatHeap {
             byte_limit: None,
             byte_limit_exceeded: false,
             current_module: None,
-            dropped_continuations: BTreeMap::new(),
+            dropped_continuations: Vec::new(),
             cell_layouts: BTreeMap::new(),
             reuse_enabled: true,
             record_shape_config: RecordShapeConfig::Named,
             ir_codes: Arc::from([]),
             execution: 0,
-            pending_drops: Vec::new(),
-            pending_drop_items: 0,
+            dead: 0,
             drop_budget: None,
             live_eager_finalizers: 0,
         }
@@ -224,7 +223,7 @@ impl FlatHeap {
     }
 
     #[must_use]
-    pub fn has_dropped_continuations(&self) -> bool {
+    pub const fn has_dropped_continuations(&self) -> bool {
         !self.dropped_continuations.is_empty()
     }
 
@@ -232,10 +231,10 @@ impl FlatHeap {
         self.stats.cells_detached_on_teardown += 1;
     }
 
-    pub fn take_dropped_continuations(&mut self, execution: usize) -> Vec<usize> {
-        self.dropped_continuations
-            .remove(&execution)
-            .unwrap_or_default()
+    pub fn pop_dropped_continuation(&mut self, execution: usize) -> Option<usize> {
+        let found = |&(owner, _): &(usize, usize)| owner == execution;
+        let at = self.dropped_continuations.iter().position(found)?;
+        Some(self.dropped_continuations.swap_remove(at).1)
     }
 
     #[must_use]
@@ -284,43 +283,58 @@ impl FlatHeap {
         u16::try_from(min_words).unwrap_or(u16::MAX)
     }
 
-    pub(crate) fn alloc_block(&mut self, cap_words: u16) -> u32 {
+    fn free_class(cap_words: u16) -> usize {
         let cap = cap_words as usize;
         if cap <= EXACT_FREE_MAX_WORDS {
-            if let Some(ptr) = self.exact_free[cap - 2].pop() {
-                return ptr;
+            return cap - 2;
+        }
+        let bucket = LARGE_BUCKETS.iter().position(|&words| words == cap);
+        bucket.map_or(UNBOUNDED_CLASS, |at| EXACT_FREE_MAX_WORDS - 1 + at)
+    }
+
+    /// Unlinks a free block of exactly `cap_words`; only the last class has to
+    /// look past its first block.
+    fn take_free_block(&mut self, cap_words: u16) -> Option<u32> {
+        let class = Self::free_class(cap_words);
+        let mut prev = 0;
+        let mut ptr = self.free[class];
+        while ptr != 0 {
+            let link = self.words[ptr as usize + 1];
+            let next = word1_aux_id(link);
+            if word1_cap_words(link) == cap_words {
+                if prev == 0 {
+                    self.free[class] = next;
+                } else {
+                    let cap = word1_cap_words(self.words[prev as usize + 1]);
+                    self.words[prev as usize + 1] = pack_word1(next, cap, 0);
+                }
+                return Some(ptr);
             }
-        } else if let Some(bucket) = LARGE_BUCKETS.iter().position(|&c| c == cap) {
-            if let Some(ptr) = self.large_free[bucket].pop() {
-                return ptr;
-            }
-        } else if let Some(pos) = self
-            .unbounded_free
-            .iter()
-            .position(|&(_, c)| c == cap_words)
-        {
-            return self.unbounded_free.swap_remove(pos).0;
+            prev = ptr;
+            ptr = next;
+        }
+        None
+    }
+
+    pub(crate) fn alloc_block(&mut self, cap_words: u16) -> u32 {
+        if let Some(ptr) = self.take_free_block(cap_words) {
+            return ptr;
         }
         let ptr = u32::try_from(self.words.len()).expect("FlatHeap 32-bit word limit exceeded");
-        self.words.resize(self.words.len() + cap, 0);
+        self.words.resize(self.words.len() + cap_words as usize, 0);
         #[cfg(debug_assertions)]
         self.word_gens.resize(self.words.len(), 0);
         ptr
     }
 
     pub(crate) fn free_block(&mut self, ptr: u32, cap_words: u16) {
+        let class = Self::free_class(cap_words);
         self.words[ptr as usize] = 0;
+        self.words[ptr as usize + 1] = pack_word1(self.free[class], cap_words, 0);
+        self.free[class] = ptr;
         #[cfg(debug_assertions)]
         {
             self.word_gens[ptr as usize] = 0;
-        }
-        let cap = cap_words as usize;
-        if cap <= EXACT_FREE_MAX_WORDS {
-            self.exact_free[cap - 2].push(ptr);
-        } else if let Some(bucket) = LARGE_BUCKETS.iter().position(|&c| c == cap) {
-            self.large_free[bucket].push(ptr);
-        } else {
-            self.unbounded_free.push((ptr, cap_words));
         }
     }
 
@@ -453,9 +467,9 @@ impl FlatHeap {
     pub(crate) fn push_cold(&mut self, obj: ColdObject) -> u32 {
         if Self::is_eager_finalizer_cold(&obj) {
             self.live_eager_finalizers += 1;
-            if self.pending_drop_items > 0 {
-                let _ = self.drain_all_drops();
-            }
+            self.dropped_continuations
+                .reserve(self.live_eager_finalizers);
+            let _ = self.drain_all_drops();
         }
         self.flat_stats.cold_objects_allocated += 1;
         if let Some(idx) = self.cold_free.pop() {
@@ -464,6 +478,9 @@ impl FlatHeap {
         } else {
             let idx = u32::try_from(self.cold.len()).expect("FlatHeap cold slab overflow");
             self.cold.push(Some(obj));
+            if self.cold_free.capacity() < self.cold.capacity() {
+                self.cold_free.reserve_exact(self.cold.capacity());
+            }
             idx
         }
     }

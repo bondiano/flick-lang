@@ -66,7 +66,7 @@ pub trait KernelRuntimeHeap: KernelHeap {
     fn k_alloc_fiber_group(&mut self, execution: usize, id: usize) -> Self::Val;
     fn k_fiber_group_id_of(&self, execution: usize, val: &Self::Val) -> Result<usize, Error>;
     fn k_alloc_continuation(&mut self, execution: usize, id: usize) -> Self::Val;
-    fn k_take_dropped_continuations(&mut self, execution: usize) -> Vec<usize>;
+    fn k_pop_dropped_continuation(&mut self, execution: usize) -> Option<usize>;
     fn k_alloc_list(&mut self, items: Vec<Self::Val>) -> Result<Self::Val, Error>;
     fn k_alloc_mask_restore(&mut self, execution: usize, outer_mask: usize) -> Self::Val;
     fn k_alloc_masked_task(&mut self, target_mask: usize, task: Self::Val) -> Self::Val;

@@ -40,6 +40,7 @@ mod flat_list;
 mod flat_persist_sync;
 mod flat_queue;
 mod flat_queue_take;
+mod flat_scalar;
 mod flat_string;
 pub mod flat_tables;
 mod kernel_bridge;

@@ -1,20 +1,14 @@
-//! Bounded deferred drop queue for [`FlatHeap`], keeping frame-time drop
-//! cascades bounded without changing C0-C6 finalizer ordering or zero-leak
-//! verification.
+//! Releases objects without asking the host for memory. An object that lost its
+//! last reference joins a list threaded through the object headers, and a drop
+//! budget bounds how much of that list one operation works through.
 
-use super::cold::{
-    ColdObject, FlatDictVal, FlatExitData, FlatIteratorState, FlatLayerData, FlatLazyState,
-    FlatQueueStatus, FlatSeqData,
-};
+use std::mem;
+
+use super::cold::ColdObject;
 use super::heap::FlatHeap;
-use super::layout::{HEADER_WORDS, word0_slot_count};
+use super::layout::{HEADER_WORDS, word0_refcount, word0_slot_count, word0_with_refcount};
 use super::val::FlatVal;
 use crate::heap::{Data, Error};
-
-pub(crate) enum PendingFlatDrop {
-    Single(FlatVal),
-    Batch(Vec<FlatVal>),
-}
 
 impl FlatHeap {
     /// Returns the per-drop work budget (`None` means unbounded eager freeing).
@@ -29,18 +23,33 @@ impl FlatHeap {
         self.drop_budget = budget;
     }
 
-    /// Returns the number of queued deferred drop items waiting to be drained.
+    /// Whether a drop left objects for [`Self::drain_drops`].
     #[must_use]
-    pub const fn pending_drop_count(&self) -> usize {
-        self.pending_drop_items
+    pub const fn has_pending_drops(&self) -> bool {
+        self.dead != 0
     }
 
-    #[inline]
-    pub(crate) const fn should_defer_drops(&self) -> bool {
+    /// Counts the drop steps already known to wait: one for a dead object and
+    /// one for each entry of a long one.
+    #[must_use]
+    pub fn pending_drop_count(&self) -> usize {
+        let mut count = 0;
+        let mut ptr = self.dead;
+        while ptr != 0 {
+            let w0 = self.word0(ptr);
+            let entries = Self::cold_idx_of_header(w0, self.word1(ptr))
+                .and_then(|idx| self.cold_get(idx))
+                .and_then(ColdObject::entries);
+            count += 1 + entries.map_or(0, Vec::len);
+            ptr = word0_refcount(w0);
+        }
+        count
+    }
+
+    const fn should_defer_drops(&self) -> bool {
         self.drop_budget.is_some() && self.live_eager_finalizers == 0
     }
 
-    #[inline]
     pub(crate) fn is_eager_finalizer_cold(obj: &ColdObject) -> bool {
         matches!(
             obj,
@@ -54,211 +63,112 @@ impl FlatHeap {
         )
     }
 
-    pub(crate) fn push_pending_val(&mut self, val: FlatVal) {
-        if val.is_ptr() {
-            self.pending_drops.push(PendingFlatDrop::Single(val));
-            self.pending_drop_items += 1;
+    /// Takes one reference away. An object that had no other joins the dead,
+    /// linked through its count, and the answer is `true`.
+    #[inline]
+    pub(crate) fn release_ref(&mut self, val: FlatVal) -> Result<bool, Error> {
+        if !val.is_ptr() {
+            return Ok(false);
         }
+        let ptr = self.check_ptr(val)?;
+        self.stats.drops += 1;
+        if self.dec_rc(ptr) > 1 {
+            return Ok(false);
+        }
+        let w0 = self.words[ptr as usize];
+        self.words[ptr as usize] = word0_with_refcount(w0, self.dead);
+        self.dead = ptr;
+        Ok(true)
     }
 
-    pub(crate) fn push_pending_batch(&mut self, values: Vec<FlatVal>) {
-        if !values.is_empty() {
-            self.pending_drop_items += values.len();
-            self.pending_drops.push(PendingFlatDrop::Batch(values));
-        }
+    /// Works through the dead: all of them, or a budget's worth.
+    pub(crate) fn settle_drops(&mut self) -> Result<(), Error> {
+        let budget = match self.drop_budget {
+            Some(budget) if self.should_defer_drops() => budget,
+            _ => usize::MAX,
+        };
+        self.drain_drops(budget).map(drop)
     }
 
-    fn pop_pending_val(&mut self) -> Option<FlatVal> {
-        loop {
-            match self.pending_drops.last_mut()? {
-                PendingFlatDrop::Single(_) => {
-                    if let Some(PendingFlatDrop::Single(v)) = self.pending_drops.pop() {
-                        self.pending_drop_items -= 1;
-                        return Some(v);
-                    }
-                }
-                PendingFlatDrop::Batch(batch) => {
-                    if let Some(v) = batch.pop() {
-                        self.pending_drop_items -= 1;
-                        if batch.is_empty() {
-                            self.pending_drops.pop();
-                        }
-                        return Some(v);
-                    }
-                    self.pending_drops.pop();
-                }
-            }
-        }
-    }
-
-    pub(crate) fn release_single_ptr_deferred(&mut self, ptr: u32) {
+    /// Takes the newest dead object apart and returns the steps spent, at least
+    /// one and at most `budget`. The entries of a long object go first, one
+    /// step each, and the object waits below any of them that dies.
+    fn release_newest(&mut self, budget: usize) -> Result<usize, Error> {
+        let ptr = self.dead;
         let w0 = self.words[ptr as usize];
         let w1 = self.words[ptr as usize + 1];
-        let slot_count = word0_slot_count(w0) as usize;
-        for i in 0..slot_count {
-            let child = FlatVal::from_raw(self.words[ptr as usize + HEADER_WORDS + i]);
-            if child.is_ptr() {
-                self.push_pending_val(child);
+        let cold_idx = Self::cold_idx_of_header(w0, w1);
+        if let Some(idx) = cold_idx {
+            let steps = self.release_entries(ptr, idx, budget)?;
+            if steps > 0 {
+                return Ok(steps);
             }
         }
-        let mut bytes = Self::block_cap_words(w0, w1) as usize * 8;
-        if let Some(cold_idx) = Self::cold_idx_of_header(w0, w1)
-            && let Some(cold_obj) = self.take_cold(cold_idx)
-        {
-            bytes += cold_obj.byte_size();
-            self.note_cold_drop(&cold_obj);
-            self.push_cold_children_deferred(cold_obj);
+        self.dead = word0_refcount(w0);
+        for slot in 0..word0_slot_count(w0) as usize {
+            let child = self.words[ptr as usize + HEADER_WORDS + slot];
+            self.release_ref(FlatVal::from_raw(child))?;
         }
         let cap_words = Self::block_cap_words(w0, w1);
+        let mut bytes = cap_words as usize * 8;
+        if let Some(cold_obj) = cold_idx.and_then(|idx| self.take_cold(idx)) {
+            bytes += cold_obj.byte_size();
+            self.note_cold_drop(&cold_obj);
+            let mut released = Ok(false);
+            cold_obj.each_child(&mut |child| {
+                if released.is_ok() {
+                    released = self.release_ref(child);
+                }
+            });
+            released?;
+        }
         self.clear_layout_flag(ptr, w0);
         self.stats.frees += 1;
         self.stats.live_objects -= 1;
         self.sub_live_bytes(bytes);
         self.free_block(ptr, cap_words);
+        Ok(1)
     }
 
-    fn push_cold_children_deferred(&mut self, cold_obj: ColdObject) {
-        match cold_obj {
-            ColdObject::LocalArray { fields, .. }
-            | ColdObject::LargeTagged { fields, .. }
-            | ColdObject::LargeRecord { fields, .. }
-            | ColdObject::LargeAggregate { fields, .. }
-            | ColdObject::Arena {
-                contents: fields, ..
-            }
-            | ColdObject::LargeClosure {
-                captures: fields, ..
-            }
-            | ColdObject::Task {
-                captures: fields, ..
-            }
-            | ColdObject::HamtBranch {
-                children: fields, ..
-            }
-            | ColdObject::Seq(FlatSeqData::Generator {
-                captures: fields, ..
-            })
-            | ColdObject::Layer(FlatLayerData::MergeAll(fields)) => {
-                self.push_pending_batch(fields);
-            }
-            ColdObject::Cell { contents, .. }
-            | ColdObject::RecoveryResult {
-                selected: contents, ..
-            } => {
-                if let Some(v) = contents {
-                    self.push_pending_val(v);
-                }
-            }
-            ColdObject::Lazy {
-                state: Some(st), ..
-            } => match st {
-                FlatLazyState::Pending(v)
-                | FlatLazyState::DoneOk(v)
-                | FlatLazyState::DoneCause(v)
-                | FlatLazyState::Running { task: v, .. } => self.push_pending_val(v),
-                FlatLazyState::RunningLocal { task } => {
-                    if let Some(v) = task {
-                        self.push_pending_val(v);
-                    }
-                }
-            },
-            ColdObject::Iterator {
-                state: FlatIteratorState::List { backing, .. },
-                ..
-            }
-            | ColdObject::Seq(FlatSeqData::FromList(backing))
-            | ColdObject::Exit(FlatExitData::Success(backing) | FlatExitData::Failure(backing))
-            | ColdObject::ExitTask(
-                FlatExitData::Success(backing) | FlatExitData::Failure(backing),
-            )
-            | ColdObject::ContextRef {
-                default_fn: backing,
-                ..
-            }
-            | ColdObject::MaskedTask { task: backing, .. }
-            | ColdObject::BoxedAgg { value: backing, .. } => self.push_pending_val(backing),
-            ColdObject::Dictionary { entries } => {
-                let mut vals = Vec::with_capacity(entries.len());
-                for (_, val) in entries {
-                    match val {
-                        FlatDictVal::Value(v) | FlatDictVal::Getter(v) if v.is_ptr() => {
-                            vals.push(v);
-                        }
-                        _ => {}
-                    }
-                }
-                self.push_pending_batch(vals);
-            }
-            ColdObject::Queue(q) => self.push_queue_children_deferred(*q),
-            other => {
-                let mut children = Vec::new();
-                other.push_children(&mut children);
-                self.push_pending_batch(children);
-            }
-        }
-    }
-
-    fn push_queue_children_deferred(&mut self, q: super::cold::FlatQueueState) {
-        let mut vals = Vec::new();
-        vals.extend(q.items.into_iter().filter(|v| v.is_ptr()));
-        if q.done_d.is_ptr() {
-            vals.push(q.done_d);
-        }
-        if let FlatQueueStatus::Failed(v) = q.status
-            && v.is_ptr()
+    fn release_entries(&mut self, ptr: u32, idx: u32, budget: usize) -> Result<usize, Error> {
+        let Some(obj) = self.cold_get_mut(idx) else {
+            return Ok(0);
+        };
+        let before = obj.byte_size();
+        let Some(mut entries) = obj.entries_mut().map(mem::take) else {
+            return Ok(0);
+        };
+        let mut steps = 0;
+        while steps < budget
+            && self.dead == ptr
+            && let Some(entry) = entries.pop()
         {
-            vals.push(v);
+            steps += 1;
+            self.release_ref(entry)?;
         }
-        for o in q.offers {
-            if o.item.is_ptr() {
-                vals.push(o.item);
+        if let Some(obj) = self.cold_get_mut(idx) {
+            if let Some(slot) = obj.entries_mut() {
+                *slot = entries;
             }
-            if o.deferred.is_ptr() {
-                vals.push(o.deferred);
-            }
+            let after = obj.byte_size();
+            self.sub_live_bytes(before - after);
         }
-        for t in q.takes {
-            if t.deferred.is_ptr() {
-                vals.push(t.deferred);
-            }
-        }
-        self.push_pending_batch(vals);
+        Ok(steps)
     }
 
-    /// Processes up to `budget` queued deferred drop items in LIFO order.
-    /// Returns the number of queued drop items processed.
+    /// Spends up to `budget` steps on the dead, the newest first, and returns
+    /// the steps spent.
     pub fn drain_drops(&mut self, budget: usize) -> Result<usize, Error> {
-        let mut drained = 0usize;
-        while drained < budget {
-            let Some(v) = self.pop_pending_val() else {
-                break;
-            };
-            drained += 1;
-            if !v.is_ptr() {
-                continue;
-            }
-            let ptr = self.check_ptr(v)?;
-            self.stats.drops += 1;
-            let rc = self.dec_rc(ptr);
-            if rc > 1 {
-                continue;
-            }
-            self.release_single_ptr_deferred(ptr);
+        let mut spent = 0;
+        while spent < budget && self.dead != 0 {
+            spent += self.release_newest(budget - spent)?;
         }
-        Ok(drained)
+        Ok(spent)
     }
 
-    /// Drains every remaining item in the deferred drop queue.
+    /// Releases every object that is still waiting.
     pub fn drain_all_drops(&mut self) -> Result<usize, Error> {
-        let mut total = 0usize;
-        while self.pending_drop_items > 0 {
-            let step = self.drain_drops(usize::MAX)?;
-            total = total.saturating_add(step);
-            if step == 0 {
-                break;
-            }
-        }
-        Ok(total)
+        self.drain_drops(usize::MAX)
     }
 
     /// Drains deferred drops until `self.live_bytes <= cap` or the queue is empty.
@@ -266,7 +176,7 @@ impl FlatHeap {
         let Some(cap) = self.byte_limit else {
             return;
         };
-        while self.pending_drop_items > 0 && self.live_bytes > cap {
+        while self.dead != 0 && self.live_bytes > cap {
             if self.drain_drops(64).unwrap_or(0) == 0 {
                 break;
             }
@@ -285,17 +195,14 @@ impl FlatHeap {
         }
     }
 
-    pub(crate) fn note_cold_drop(&mut self, obj: &ColdObject) {
+    fn note_cold_drop(&mut self, obj: &ColdObject) {
         if Self::is_eager_finalizer_cold(obj) {
             self.live_eager_finalizers = self.live_eager_finalizers.saturating_sub(1);
         }
         if let ColdObject::Leaf(leaf) = obj
             && let Data::Continuation { execution, id } = &**leaf
         {
-            self.dropped_continuations
-                .entry(*execution)
-                .or_default()
-                .push(*id);
+            self.dropped_continuations.push((*execution, *id));
         }
     }
 

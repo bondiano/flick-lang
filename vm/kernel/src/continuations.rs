@@ -419,8 +419,7 @@ pub fn drain_dropped_continuations<H: KernelRuntimeHeap, Frames, B>(
     execution: usize,
     continuations: &mut IdMap<CapturedSlot<Frames, B>>,
 ) {
-    let dropped = heap.k_take_dropped_continuations(execution);
-    for id in dropped {
+    while let Some(id) = heap.k_pop_dropped_continuation(execution) {
         if continuations
             .get(&id)
             .is_some_and(|slot| slot.continuation.is_none())

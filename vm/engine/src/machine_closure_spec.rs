@@ -30,10 +30,10 @@ impl Machine<'_, '_> {
         } else {
             self.stage_slots(captures)?;
             self.heap.admit_ordinary_slice(&self.scratch)?;
-            let captures_owned = mem::take(&mut self.scratch);
             let val =
                 self.heap
-                    .alloc_closure(self.execution, self.image.ir_codes[code], &captures_owned);
+                    .alloc_closure(self.execution, self.image.ir_codes[code], &self.scratch);
+            self.scratch.clear();
             self.store_raw(dst, val);
         }
         Ok(())

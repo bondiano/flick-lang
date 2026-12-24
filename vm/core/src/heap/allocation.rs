@@ -95,21 +95,11 @@ impl Heap {
         !self.dropped_continuations.is_empty()
     }
 
-    /// Drains continuation IDs whose last counted reference hit zero in `execution`.
-    pub fn take_dropped_continuations(&mut self, execution: usize) -> Vec<usize> {
-        if self.dropped_continuations.is_empty() {
-            return Vec::new();
-        }
-        let mut taken = Vec::new();
-        self.dropped_continuations.retain(|&(owner, id)| {
-            if owner == execution {
-                taken.push(id);
-                false
-            } else {
-                true
-            }
-        });
-        taken
+    /// Takes one id of a continuation of `execution` that lost its last reference.
+    pub fn pop_dropped_continuation(&mut self, execution: usize) -> Option<usize> {
+        let found = |&(owner, _): &(usize, usize)| owner == execution;
+        let at = self.dropped_continuations.iter().position(found)?;
+        Some(self.dropped_continuations.swap_remove(at).1)
     }
 
     /// Resolves either a flat `$list` or an O(1) `ListSlice` into `(backing_id, offset, len)`.
