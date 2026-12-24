@@ -1,6 +1,7 @@
 // A child runs up to its first wait even when it is interrupted, or its owner
 // closes, before it ran: the cleanup it registers by then runs once, and the
-// interruption takes effect at that wait.
+// interruption takes effect at that wait. The wait has no end of its own: on a
+// target with threads the child can reach it before its owner stops it.
 module App.Main exposing (main)
 
 import Effect
@@ -15,7 +16,7 @@ worker : String ->{IO, Async} Unit
 let worker name = scope {
   defer { say (name ++ " cleaned up") }
   say (name ++ " starts")
-  Effect.yield_now ()
+  Effect.never ()
   say (name ++ " is not reached")
 }
 
