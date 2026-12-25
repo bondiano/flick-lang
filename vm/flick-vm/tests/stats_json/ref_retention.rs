@@ -91,7 +91,7 @@ let single n =
   a
 
 init_fn : Int ->{{State}} Int
-let init_fn = identity
+let init_fn _ = -1
 
 recursive : Int ->{{State}} (Int ->{{State}} Int)
 let recursive base =
