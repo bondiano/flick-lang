@@ -8,8 +8,9 @@ use wasmtime::{Engine, Instance, Module, Store};
 use super::super::common::{flick_in, project};
 
 /// Loops over a mutable buffer of four slots, with writes in and out of range,
-/// and over bytes. The setup before the loops allocates, the loops do not.
-const LOOPS: &str = "module Entry exposing (main, writes, reads)
+/// and over bytes, read with a proof and with a `match`. The setup before the
+/// loops allocates, the loops do not.
+const LOOPS: &str = "module Entry exposing (main, writes, reads, matches)
 
 import Buffer exposing (Size)
 import Buffer.Local as LocalBuffer
@@ -56,6 +57,23 @@ let reads n =
   | Err _ -> -1
   | Ok bytes -> high bytes n 0 0
 
+@no_alloc
+matched : Bytes.Bytes -> Int -> Int -> Int -> Int
+let rec matched bytes n i total =
+  if n == 0 then
+    total
+  else
+    match Bytes.get i bytes with
+    | Some byte -> matched bytes (n - 1) (i + 1) (if byte >= 128 then total + 1 else total)
+    | None -> matched bytes n 0 total
+
+@export \"matches\"
+matches : Int -> Int
+let matches n =
+  match Bytes.from_list (List.initialize 64 (fun i -> (73 * i + 19) % 256)) with
+  | Err _ -> -1
+  | Ok bytes -> matched bytes n 0 0
+
 main : Unit -> Unit
 let main () = ()
 ";
@@ -88,6 +106,7 @@ fn confirmed_loops_allocate_as_much_in_ten_times_the_rounds() -> wasmtime::Resul
         for (name, few, many) in [
             ("Entry.writes", (40, 1), (400, 1)),
             ("Entry.reads", (64, 28), (640, 280)),
+            ("Entry.matches", (64, 28), (640, 280)),
         ] {
             let run = instance.get_typed_func::<i32, i32>(&mut store, name)?;
             let mut cost = |(rounds, expected)| -> wasmtime::Result<i32> {
@@ -136,10 +155,10 @@ const REFUSED: [(&str, &str, &str, &str); 7] = [
         "Entry.fl:12:14",
     ),
     (
-        "read_with_option",
-        "import Bytes\n\n@no_alloc\nfirst : Bytes.Bytes -> Int\nlet first bytes =\n  match Bytes.get 0 bytes with\n  | Some x -> x\n  | None -> 0\n\nprobe : Int -> Int\nlet probe x =\n  match Bytes.from_list [x] with\n  | Ok bytes -> first bytes\n  | Err _ -> 0\n",
-        "`first` allocates memory",
-        "Entry.fl:10:9",
+        "returned_option",
+        "import Bytes\n\n@no_alloc\nlast : Bytes.Bytes -> Option Int\nlet last bytes = Bytes.get (Bytes.length bytes - 1) bytes\n\nprobe : Int -> Int\nlet probe x =\n  match Bytes.from_list [x] with\n  | Ok bytes -> Option.with_default 0 (last bytes)\n  | Err _ -> 0\n",
+        "`last` allocates memory",
+        "Entry.fl:9:18",
     ),
     (
         "partial_application",
