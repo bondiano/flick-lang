@@ -364,15 +364,25 @@ pub fn watch_snapshot(paths: &[PathBuf]) -> WatchSnapshot {
         let Ok(meta) = fs::metadata(path) else {
             return;
         };
+        let directory = meta.is_dir();
+        // Vite writes these beside the source on the first page load.
+        // Watching their creation would restart the server during the first RPC.
+        if !directory && path.as_os_str().as_encoded_bytes().ends_with(b".d.fl.ts") {
+            return;
+        }
+        // Children already record membership. Directory metadata also changes
+        // when an ignored declaration is added or removed.
         out.push(WatchedPath {
             path: path.to_path_buf(),
-            modified: meta.modified().ok(),
-            size: meta.len(),
-            directory: meta.is_dir(),
+            modified: if directory {
+                None
+            } else {
+                meta.modified().ok()
+            },
+            size: if directory { 0 } else { meta.len() },
+            directory,
         });
-        if meta.is_dir()
-            && let Ok(entries) = fs::read_dir(path)
-        {
+        if directory && let Ok(entries) = fs::read_dir(path) {
             for entry in entries.flatten() {
                 capture(&entry.path(), out);
             }
@@ -445,6 +455,27 @@ mod tests {
     use std::time::UNIX_EPOCH;
 
     use super::*;
+
+    #[test]
+    fn vite_declarations_do_not_restart_a_running_server() {
+        let root = env::temp_dir().join(format!("flick-watch-vite-{}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("fixture");
+        let paths = [root.clone()];
+        let source = root.join("Web.fl");
+        fs::write(&source, "a").expect("source");
+        let before = watch_snapshot(&paths);
+        let sidecar = root.join("Web.d.fl.ts");
+        fs::write(&sidecar, "export {}").expect("declare");
+        assert_eq!(before, watch_snapshot(&paths));
+        fs::write(&sidecar, "export declare const x: number").expect("refresh");
+        assert_eq!(before, watch_snapshot(&paths));
+        fs::remove_file(sidecar).expect("clear");
+        assert_eq!(before, watch_snapshot(&paths));
+        fs::write(&source, "ab").expect("edit");
+        assert_ne!(before, watch_snapshot(&paths));
+        fs::remove_dir_all(root).expect("remove fixture");
+    }
 
     #[test]
     fn snapshots_follow_each_path_despite_future_timestamps() {

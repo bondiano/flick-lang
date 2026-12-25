@@ -1,0 +1,7 @@
+module Greetings exposing (Greeting, greetings)
+
+service Greeting =
+  prefix : Unit -> String
+
+greetings : Layer none none {Greeting}
+let greetings = Layer.succeed Greeting { prefix = fun () -> "hello" }

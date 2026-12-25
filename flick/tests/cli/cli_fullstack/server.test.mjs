@@ -1,4 +1,4 @@
-// Treat the framework as a third-party package. Fetch a tagged fixture through
+// Exercise an application with a third-party service. Fetch its provider through
 // Git, then take away both its source and the release seed before rebuilding.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -7,21 +7,34 @@ import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { voidFixture } from "./fixture.mjs";
-import { buildSeed } from "../../tools/release/seed.mjs";
+import { taggedPackage, version } from "./fixture.mjs";
+import { buildSeed } from "../../../../tools/release/seed.mjs";
 
-const repo = resolve(import.meta.dirname, "../..");
+const repo = resolve(import.meta.dirname, "../../../..");
 const binary = resolve(process.env.FLICK_BIN ?? join(repo, "target/e2e/flick"));
 const read = path => readFileSync(path, "utf8");
 const remove = path => rmSync(path, { recursive: true, force: true });
 
 function prepare(root, dir, env) {
-  const fixture = voidFixture(root, env);
+  const fixture = taggedPackage(root, env, {
+    "Greetings.fl": read(join(import.meta.dirname, "Greetings.fl")),
+  });
   buildSeed({ packagesDir: join(repo, "packages"), outDir: env.FLICK_SEED_DIR });
-  cpSync(join(import.meta.dirname, "src"), join(dir, "src"), { recursive: true });
-  const manifest = read(join(import.meta.dirname, "flick.toml")).replace(
-    'path = "../../packages/void-app"', 'git = "' + fixture.source + '", tag = "v0.1.0"');
-  writeFileSync(join(dir, "flick.toml"), manifest);
+  cpSync(join(import.meta.dirname, "Main.fl"), join(dir, "src/App/Main.fl"));
+  writeFileSync(join(dir, "flick.toml"), `schema-version = 1
+[project]
+kind = "app"
+entry = "App.Main"
+[dependencies]
+std = "${version}"
+http = "${version}"
+rpc = "${version}"
+${fixture.dependency}
+[build]
+target = "js"
+[target.js]
+runtime = "effect"
+`);
   execFileSync(binary, ["install"], { cwd: dir, env: fixture.installEnv });
   const lock = () => read(join(dir, "flick.lock"));
   const pinned = lock();
@@ -52,8 +65,9 @@ function checkProviders(dir, env) {
     assert.ok(errors.some(d => d.code === code && d.message.includes("Greeting")), result.stderr);
   };
   try {
-    check(source.replace("Node.platform.layer", "(Layer.merge Node.platform.layer greetings.layer)"), "FLICK-E004");
-    check(source.replace("greetings.layer", "Layer.empty"), "FLICK-E002");
+    const providers = "Layer.merge platform greetings";
+    check(source.replace(providers, `Layer.merge (${providers}) greetings`), "FLICK-E004");
+    check(source.replace(providers, "platform"), "FLICK-E002");
   } finally {
     writeFileSync(file, source);
   }
@@ -104,13 +118,13 @@ async function call(origin, authorization) {
 async function exercise(dir, env) {
   const entry = "dist/flick-main.js";
   const token = "local-test-value";
-  const options = { cwd: dir, env: { ...env, VOID_DEMO_TOKEN: token } };
+  const options = { cwd: dir, env: { ...env, TEST_AUTH_TOKEN: token } };
   const invalid = spawnSync(process.execPath, [entry], {
     ...options, env: { ...options.env, PORT: "70000" }, encoding: "utf8", timeout: 15000,
   });
   assert.equal(invalid.status, 1, invalid.stderr);
   assert.match(invalid.stderr, /invalid PORT/);
-  assert.equal(invalid.stdout.trim(), "node + greetings\nclosed");
+  assert.equal(invalid.stdout.trim(), "closed");
   assert.ok(!(invalid.stdout + invalid.stderr).includes(token));
 
   const server = spawn(process.execPath, [entry], options);
@@ -146,15 +160,15 @@ async function exercise(dir, env) {
   }
 }
 
-test("external locked Void application, startup, auth isolation and shutdown", { timeout: 150000 }, async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "void-consumer-")));
+test("external locked HTTP application, startup, auth isolation and shutdown", { timeout: 150000 }, async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "flick-server-")));
   const dir = join(root, "consumer");
   const env = {
     ...process.env, FLICK_NO_CHECKOUT_STD: "1", NO_COLOR: "1",
     FLICK_SEED_DIR: join(root, "seed"), FLICK_STORE: join(root, "store"),
     XDG_CACHE_HOME: join(root, "cache"), FLICK_BACKENDS_PATH: join(repo, "backends"),
   };
-  for (const key of ["FLICK_STD_PATH", "NODE_PATH", "PORT", "VOID_DEMO_TOKEN"]) delete env[key];
+  for (const key of ["FLICK_STD_PATH", "NODE_PATH", "PORT", "TEST_AUTH_TOKEN"]) delete env[key];
   try {
     prepare(root, dir, env);
     checkProviders(dir, env);
