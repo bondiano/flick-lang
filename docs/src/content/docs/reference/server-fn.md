@@ -202,47 +202,17 @@ Neither server adds CORS headers: a page served from the same origin as
 the functions calls them as it is, and a frontend on another origin needs
 a CORS middleware on the router of `Server.handler`, on either target.
 
-## Composing a Void application
+## Using a server package
 
-The [Void example](https://github.com/bondiano/flick-lang/tree/main/examples/void)
-runs a Node.js server on the Effect adapter (tier B). It is a source example
-for a matching build of Flick, its packages and its JS backend. The [optional server entry](https://github.com/bondiano/flick-lang/blob/main/examples/void/todos/Server.fl)
-runs the existing `fullstack` template on Void without changing its API or
-browser code. The built-in template still works independently. No published
-Void release is required.
+An application can supply its own layers and handlers from a Git dependency.
+The `http` and `rpc` packages provide the server roles and host bindings.
+An ordinary dependency that redeclares these roles or uses private `flick:`
+bindings gets `FLICK-R016`.
 
-A [plugin](https://github.com/bondiano/flick-lang/blob/main/packages/void-app/src/Void/App.fl)
-is a record with a display name and a `Layer inputs errors outputs`. Use
-`Layer.merge` directly where the application knows both providers. This lets
-Flick report duplicate services (`FLICK-E004`) at the call site. A generic
-wrapper can hide the overlap. For a dependent provider, use
-`Layer.provide_merge` to supply its dependencies and keep both outputs.
-Service rows determine dependencies. Reading a plugin's name does not
-acquire its services or read configuration.
+Run `just fullstack-starter` in the Flick repository to test an HTTP server
+with a locked Git dependency and the generated `fullstack` project in
+Chromium. The tests cover offline installation, authenticated calls,
+hot updates and shutdown.
 
-[App.Main](https://github.com/bondiano/flick-lang/blob/main/examples/void/src/App/Main.fl)
-combines the Node platform with a `Greeting` layer. A verifier supplies
-`Session` separately for each authenticated request. It reads a redacted
-demo token on the server. Replace the demo verifier with your application's
-session lookup. A malformed port fails before the listener starts.
-The enclosing scope owns the RPC handler and the listener. Closing the scope
-stops incoming requests before releasing the handler.
-
-| Surface | Owner and migration |
-| - | - |
-| `Layer`, scopes, effects, `Schema`, codecs, typed URL values, HTTP clients and SQL | Keep their existing Flick imports. The application supplies live or test providers. |
-| `server fn`, `server f`, `deriving HttpApi` | Keep using the built-in plugin. The compiler checks client reachability (`FLICK-E009`) and guarded implementations (`FLICK-E011`). |
-| `@lang wire_codec`, `@lang server`, `server_function`, `server_guarded` | The trusted providers are `http` and `rpc`. External packages use their public types. Copying these roles or `flick:` bindings into a source dependency fails with `FLICK-R016`. |
-| `Http.Router`, `Http.Server`, `HttpApi`, `Server`, `Rpc`, `Config` | Keep importing `http` and `rpc`. For a Node app declare `void-app` too and replace manual listener and RPC mounting with `Void.Node.serve`. The [package extraction](https://github.com/bondiano/flick-lang/issues/485) tracks the remaining moves. |
-| `Runner.Browser`, `Runner.Cloudflare` | Keep the current browser and per-request Fetch runners. Neither starts the Node listener. |
-| DOM, SSR, hydration, client routing and forms | [flick-ui](https://github.com/bondiano/flick-ui) owns these hosts and UI state. Keep existing `ui` consumers together until [the migration](https://github.com/bondiano/flick-ui/issues/14). Only public model data may enter a browser snapshot. |
-
-From the repository root, `just fullstack-starter` tests the packaged
-server and a fresh browser project. The server test fetches a tagged Git
-fixture, removes the source and package seed, installs the lock offline
-and builds. It checks startup failure, readiness, an unknown route,
-concurrent accepted and rejected calls, and exactly one release on shutdown.
-The browser test installs local npm archives. It runs the starter with both
-server entries through Vite and Chromium, checks a hot update and scans
-loaded scripts and the production bundle for server implementations. The first Void profile excludes Go and Cloudflare
-listeners, a native Flick runtime server, a REPL and hot replacement of layers.
+The [Void framework and its Conduit application](https://github.com/rogerok/flick-void)
+live in a separate repository.

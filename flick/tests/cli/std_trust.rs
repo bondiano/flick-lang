@@ -107,7 +107,7 @@ fn the_checkout_std_is_trusted_and_built_in() {
 #[test]
 fn a_framework_dependency_cannot_register_server_roles_or_runtime_bindings() {
     let dir = project(
-        "void-trust",
+        "server-trust",
         &[
             (
                 "app/flick.toml",
@@ -115,7 +115,7 @@ fn a_framework_dependency_cannot_register_server_roles_or_runtime_bindings() {
 [project]
 kind = "lib"
 [dependencies]
-void-app = { path = "../void-app" }
+third-party = { path = "../third-party" }
 "#,
             ),
             (
@@ -123,10 +123,10 @@ void-app = { path = "../void-app" }
                 "module Consumer exposing (answer)\nimport Boundary\nanswer : String\nlet answer = Boundary.value\n",
             ),
             (
-                "void-app/flick.toml",
+                "third-party/flick.toml",
                 r#"schema-version = 1
 [package]
-name = "void-app"
+name = "third-party"
 version = "0.1.0"
 flick = ">=0.5, <0.6"
 [project]
@@ -134,7 +134,7 @@ kind = "lib"
 "#,
             ),
             (
-                "void-app/src/Boundary.fl",
+                "third-party/src/Boundary.fl",
                 r#"module Boundary exposing (..)
 
 @lang server
@@ -160,7 +160,7 @@ foreign pure value from "flick:server/Functions" "value"
         assert!(
             diagnostic["path"]
                 .as_str()
-                .is_some_and(|p| Path::new(p).ends_with("void-app/src/Boundary.fl")),
+                .is_some_and(|p| Path::new(p).ends_with("third-party/src/Boundary.fl")),
             "{diagnostic}"
         );
     }
