@@ -112,8 +112,8 @@ function applyBridgeContractAndServer(stageDir, apiVersion) {
     const withImport = ensureModelImport(src, "TagsV2Body", "Api.fl");
     return replaceOnce(
       withImport,
-      /([ \t]*tags\s*:\s*Get\s+Tags\s*\{\s*headers\s*:\s*Credentials\s*\}\s*TagsBody\s*\{\})/,
-      '$1\n  tags_v2 : Get "/v2/tags" { headers : Credentials } TagsV2Body {}',
+      /([ \t]*tags\s*:\s*Get\s+Tags\s*\{\s*\}\s*TagsBody\s*\{\})/,
+      '$1\n  tags_v2 : Get "/v2/tags" {} TagsV2Body {}',
       "Api.fl: add GET /v2/tags endpoint",
     );
   });

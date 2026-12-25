@@ -294,6 +294,9 @@ form, and `flick run fix` writes the shorter one.
 
 ## Outputs and the cache
 
+In the `build --inputs` inventory, each item in `modules` has a `path` and
+a `name`. Only a configured browser entry includes `"client": true`.
+
 A build writes into `build.out-dir` (or `--out-dir`) and records the files
 it wrote in `.flick/artifacts.json`. After successful publication, obsolete
 manifest-owned files are removed, including after an emit-mode change or a
@@ -587,6 +590,9 @@ backend when no target is configured.
 - **Client runner**: client entries (`target = "client"`) run through Vite via
   the backend's `run-client` / `dev-client` commands (requiring `"node"` in
   `[tools]`).
+  In development the Vite plugin reads `"client": true` from `build --inputs`
+  and removes unused server implementations before sending the module to
+  the browser.
 - **Build cache inputs**: `package.json`, `pnpm-lock.yaml`, and the manifests
   and Flick sources of installed packages.
 - **Dependencies**: dependency commands run `pnpm` (requiring

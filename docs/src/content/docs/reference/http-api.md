@@ -148,11 +148,32 @@ import Codec
 #   let problem = { status = 404; body = Codec.json NotFound.schema }
 
 type alias Users = {
-  me : Authed (Get "/me" { headers : Credentials } String {Unauthorized});
-  profile : MaybeAuthed (Get "/profiles/:name" { headers : Credentials; path : Name } Profile {Unauthorized, NotFound});
-  post : Authed (Post "/notes" { headers : Credentials; payload : Note } (Created Note) {Unauthorized});
-} deriving HttpApi
+  me : Authed (Get "/me" {} String {Unauthorized});
+  profile : MaybeAuthed (Get "/profiles/:name" { path : Name } Profile {Unauthorized, NotFound});
+  post : Authed (Post "/notes" { payload : Note } (Created Note) {Unauthorized});
+} deriving HttpApi { headers = Credentials }
 ```
+
+The optional `headers = Credentials` argument sets the group's header type.
+A request can override it with an explicit `headers` field. In a guarded
+group every header type must still fit the same authentication check.
+Declaring headers alone does not require authentication. Use `Authed` or
+`MaybeAuthed` for that.
+
+For a path shared by several methods, name its `Symbol` once. For example,
+given the route from another module, write `type FollowUrl : Symbol` followed
+by `type alias FollowUrl = Profiles Username (Some Follow)`. Both
+`Post FollowUrl` and `Delete FollowUrl` still check the `username` field
+of the path parameters.
+
+For a partial update, `bio? : Option String` distinguishes an absent key
+(`None`), explicit `null` (`Some None`) and a string (`Some (Some text)`).
+The canonical JSON codec of the schema collapses the first two cases.
+Use `optional_field "bio" (option_as_null String.json)` in the request codec.
+In [Conduit](https://github.com/bondiano/flick-lang/blob/main/examples/conduit/contract/src/Conduit/Input.fl),
+[`Wire.optional`](https://github.com/bondiano/flick-lang/blob/main/examples/conduit/contract/src/Conduit/Wire.fl)
+selects each field's codec by type through `Record.AllFields`, so adding
+a field only requires editing the record declaration.
 
 - The field names the endpoint, and the type's name in snake case the group
   (`users`).

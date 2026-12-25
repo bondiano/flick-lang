@@ -1,0 +1,71 @@
+module App.Main exposing (main)
+
+import App
+import Config
+import Deferred
+import Host
+import Http.Headers
+import Http.Method
+import Http.Router
+import Http.Server
+import Http.ServerError
+import Http.ServerRequest exposing (ServerRequest)
+import Http.ServerResponse as Response exposing (ServerResponse)
+import Platform
+import Redacted
+import Scope
+import Server
+import Void.App as Void
+import Void.Node as Node
+
+service Greeting =
+  prefix : Unit -> String
+
+service Session =
+  user : Unit -> String
+
+greetings : Void.Plugin none none {Greeting}
+let greetings = Void.plugin "greetings" (Layer.succeed Greeting { prefix = fun () -> "hello" })
+
+greet : Unit ->{Server.Server, Greeting, Session; Server.Unauthorized} String
+server fn greet () = Greeting.prefix () ++ " " ++ Session.user ()
+
+/// A single demo principal. A real application supplies its session verifier.
+authenticate : Redacted String -> Http.Headers.Headers ->{; Server.Unauthorized} Session.Impl
+let authenticate token headers =
+  match Http.Headers.get "authorization" headers with
+  | Some header ->
+    if header == "Bearer " ++ Redacted.reveal token then
+      ({ user = fun () -> "Ada" })
+    else
+      Fail.fail Server.Unauthorized
+  | None -> Fail.fail Server.Unauthorized
+
+health : ServerRequest -> ServerResponse
+let health _ = Response.text "ready" Response.defaults
+
+start :
+  Unit ->{State, Async, Host.Console, Host.Environment, Server.Server, Greeting; AppError} Unit
+let start () =
+  try
+    scope s {
+      Scope.add_finalizer (task { Platform.stdout_line "closed" })
+      let token = Config.get (Config.redacted "VOID_DEMO_TOKEN")
+      if String.is_empty (Redacted.reveal token) then App.fail "empty VOID_DEMO_TOKEN"
+      let options = Node.options ()
+      let functions = Server.authenticated Session (authenticate token) [server greet]
+      let ready : Http.Router.Route {Async} none =
+        Http.Router.route (Some Http.Method.GET) "/health" health
+      let listening = Node.serve options functions [ready]
+      Platform.stdout_line ("ready " ++ Http.Server.format_address (Http.Server.address listening))
+      Deferred.await_ (Deferred.make ())
+    }
+  with
+  | Config.ConfigError _ -> App.fail "invalid PORT or VOID_DEMO_TOKEN"
+  | Http.ServerError.ServeError _ -> App.fail "cannot start server"
+
+main : Unit ->{State, Async, Host.Console, Host.Environment; AppError} Unit
+let main () =
+  let application = Layer.merge Node.platform.layer greetings.layer
+  Platform.stdout_line (Node.platform.name ++ " + " ++ greetings.name)
+  provide application { start () }

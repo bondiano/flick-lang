@@ -12,7 +12,8 @@ export default function flick(options = {}) {
     name: "@flick-lang/astro",
     hooks: {
       "astro:config:setup": async ({ config, updateConfig, logger }) => {
-        updateConfig({ vite: { plugins: [flickVite(options)] } });
+        // Astro widgets mount through the rt browser runner by default.
+        updateConfig({ vite: { plugins: [flickVite({ runtime: "rt", ...options })] } });
         if (options.declarations !== false) {
           const binary = options.binary ?? process.env.FLICK_BIN ?? "flick";
           await declare(binary, [fileURLToPath(config.srcDir)], (message) => logger.warn(message));

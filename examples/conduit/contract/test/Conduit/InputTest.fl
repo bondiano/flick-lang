@@ -4,7 +4,10 @@
 /// RealWorld's `{"errors": {…}}` body.
 module Conduit.InputTest
 
+import Conduit.Api as Api
 import Conduit.Input as Input
+import Conduit.Route as Route
+import HttpApi
 import Conduit.Problem as Problem exposing (Unprocessable(..))
 import Test exposing (expect, to)
 import Json
@@ -43,6 +46,32 @@ suite "inputs" {
     expect (bio "{\"user\":{\"bio\":\"hi\"}}") |> to.equal (Ok (Some (Some "hi")))
   }
 
+  test "omitted fields stay absent when encoding an update" {
+    let patch = ({} : Input.UpdateUser)
+    expect (encode Input.update_user_body { user = patch }) |> to.equal "{\"user\":{}}"
+    expect (encode Input.update_user_body { user = { ...patch; image = Some None } })
+    |> to.equal "{\"user\":{\"image\":null}}"
+    expect (encode Input.update_user_body { user = { ...patch; bio = Some (Some "hi") } })
+    |> to.equal "{\"user\":{\"bio\":\"hi\"}}"
+  }
+
+  test "only an update may send an explicit null tag list" {
+    expect (Result.is_err (decode Input.new_article "{\"tagList\":null}")) |> to.be_true
+    expect (Result.map .tagList (decode Input.update_article "{}")) |> to.equal (Ok None)
+    expect (Result.map .tagList (decode Input.update_article "{\"tagList\":null}"))
+    |> to.equal (Ok (Some None))
+    expect (Result.map .tagList (decode Input.update_article "{\"tagList\":[\"foo\"]}"))
+    |> to.equal (Ok (Some (Some ["foo"])))
+  }
+
+  test "a missing envelope, unknown key or malformed value is refused" {
+    expect (Result.is_err (decode Input.login_body "{}")) |> to.be_true
+    expect (Result.is_err (decode Input.new_user "{\"admin\":true}")) |> to.be_true
+    expect (Result.is_err (decode Input.new_comment "{\"body\":null}")) |> to.be_true
+    expect (Result.is_err (decode Input.update_user "{\"email\":42}")) |> to.be_true
+    expect (Result.is_err (decode Input.new_article "{\"tagList\":[42]}")) |> to.be_true
+  }
+
   test "the list query reads its numbers from texts" {
     expect (decode Input.list_query "{\"tag\":\"dragons\",\"limit\":\"5\"}")
       |> to.equal
@@ -57,6 +86,16 @@ suite "inputs" {
 
   test "a request without the header is anonymous" {
     expect (decode Input.credentials "{}") |> to.equal (Ok { authorization = None })
+  }
+
+  test "the collection and item URLs retain their typed path parameters" {
+    let base = "https://example.test/api"
+    let slug = from_result (Route.Slug.parse "a b")
+    let comment_id = from_result (Route.CommentId.parse "42")
+    expect (HttpApi.url base Api.Articles.endpoints.list_comments { slug } ())
+    |> to.equal (Ok "https://example.test/api/articles/a%20b/comments")
+    expect (HttpApi.url base Api.Articles.endpoints.delete_comment { slug; comment_id } ())
+    |> to.equal (Ok "https://example.test/api/articles/a%20b/comments/42")
   }
 
   test "an error is written as RealWorld's errors body" {

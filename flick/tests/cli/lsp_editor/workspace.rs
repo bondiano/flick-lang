@@ -42,16 +42,17 @@ fn conduit_endpoint_names_go_to_their_definitions() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// Names in the `update_user` endpoint, the offset of the cursor in each and
-/// the start of the line their definition is on.
+/// Names in the Users group from `update_user` through the shared headers,
+/// the cursor offset and the start of the definition line.
 const ENDPOINT: &[(&str, usize, &str)] = &[
     ("Authed", 0, "type Authed"),
     ("Authed", 3, "type Authed"),
     ("Put", 0, "type Put"),
-    ("Credentials;", 0, "type alias Credentials"),
-    ("Credentials;", 11, "type alias Credentials"),
+    ("Credentials", 0, "type alias Credentials"),
+    ("Credentials", 11, "type alias Credentials"),
     ("UpdateUserBody", 6, "type alias UpdateUserBody"),
-    ("\n      UserBody", 9, "type alias UserBody"),
+    ("UserBody {Unauthorized", 3, "type alias UserBody"),
+    ("FollowUrl", 4, "type alias FollowUrl"),
     ("Unauthorized,", 0, "type error Unauthorized"),
     ("Conflict,", 3, "type error Conflict"),
 ];
@@ -75,7 +76,10 @@ fn definitions_in(
     let _ = lsp.diagnostics(&uri(&api));
     let mut failed = Vec::new();
     for &(needle, offset, expected) in names {
-        let at = block + text[block..].find(needle).expect("in the block") + offset;
+        let relative = text[block..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("{name}: missing `{needle}` after update_user"));
+        let at = block + relative + offset;
         let found = definition_text(&mut lsp, &api, &text, at);
         if !found.as_deref().is_some_and(|f| f.contains(expected)) {
             failed.push(format!("{name}: {needle} +{offset}: {found:?}"));

@@ -101,3 +101,67 @@ fn the_checkout_std_is_trusted_and_built_in() {
     let found = check(&dir);
     assert!(found.is_empty(), "{found:#?}");
 }
+
+/// Framework packages can use the server API, but the roles and host
+/// bindings stay with the trusted http and rpc providers.
+#[test]
+fn a_framework_dependency_cannot_register_server_roles_or_runtime_bindings() {
+    let dir = project(
+        "void-trust",
+        &[
+            (
+                "app/flick.toml",
+                r#"schema-version = 1
+[project]
+kind = "lib"
+[dependencies]
+void-app = { path = "../void-app" }
+"#,
+            ),
+            (
+                "app/src/Consumer.fl",
+                "module Consumer exposing (answer)\nimport Boundary\nanswer : String\nlet answer = Boundary.value\n",
+            ),
+            (
+                "void-app/flick.toml",
+                r#"schema-version = 1
+[package]
+name = "void-app"
+version = "0.1.0"
+flick = ">=0.4, <0.5"
+[project]
+kind = "lib"
+"#,
+            ),
+            (
+                "void-app/src/Boundary.fl",
+                r#"module Boundary exposing (..)
+
+@lang server
+service Server
+
+@lang server_function
+type Function (r : ServiceRow)
+
+@lang server_guarded
+type Guarded (r : ServiceRow)
+
+@lang wire_codec
+value : String
+foreign pure value from "flick:server/Functions" "value"
+"#,
+            ),
+        ],
+    );
+    let found = check(&dir.join("app"));
+    assert_eq!(found.len(), 5, "{found:#?}");
+    for diagnostic in &found {
+        assert_eq!(diagnostic["code"], "FLICK-R016", "{diagnostic}");
+        assert!(
+            diagnostic["path"]
+                .as_str()
+                .is_some_and(|p| Path::new(p).ends_with("void-app/src/Boundary.fl")),
+            "{diagnostic}"
+        );
+    }
+}

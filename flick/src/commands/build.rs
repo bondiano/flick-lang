@@ -251,16 +251,29 @@ impl BuildCommand {
                         && !r.starts_with(p.proof_root())
                 })
         });
+        // A file import (e.g. Vite loading a browser entry) compiles only
+        // those roots and their imports. Do not send unrelated runners to
+        // the backend, or use a different entry set when restoring the cache.
+        let configured = match &project {
+            _ if is_library => Vec::new(),
+            None => self.entries_given(),
+            Some(p) => {
+                let mut entries = self.entries(p);
+                if self.entry.is_none() && !self.options.paths.is_empty() {
+                    let source = p.source_root();
+                    entries.retain(|(_, module)| {
+                        roots.contains(&source.join(project::module_path(module)))
+                    });
+                }
+                entries
+            }
+        };
         let cache_project = project.as_ref().filter(|_| !standalone_with_project);
         let cached_plan = cache_project.map(|p| {
             self.plan(
                 host,
                 Some(p),
-                if is_library {
-                    Vec::new()
-                } else {
-                    self.entries(p)
-                },
+                configured.clone(),
                 &backend,
                 &choice,
                 target_overridden,
@@ -360,29 +373,21 @@ impl BuildCommand {
             };
         }
         let modules = &compilation.modules;
-        let entries = if is_library {
-            Vec::new()
+        let entries = if is_library
+            || !configured.is_empty()
+            || (project.is_some() && !standalone_with_project)
+            || self.entry.is_some()
+        {
+            configured
         } else {
-            let configured = match &project {
-                Some(p) => self.entries(p),
-                None if self.entry.is_some() => self.entries_given(),
-                None => Vec::new(),
-            };
-            if !configured.is_empty()
-                || (project.is_some() && !standalone_with_project)
-                || self.entry.is_some()
-            {
-                configured
-            } else {
-                // files built alone (or with an external dependency manifest): the one that exports `main`
-                let mains: Vec<&Compiled> = modules
-                    .iter()
-                    .filter(|m| roots.contains(&m.path) && m.interface.exports_value("main"))
-                    .collect();
-                match mains[..] {
-                    [only] => vec![(MAIN_ENTRY.to_owned(), only.name.clone())],
-                    _ => Vec::new(),
-                }
+            // Files built alone (or with an external dependency manifest): the one that exports `main`.
+            let mains: Vec<&Compiled> = modules
+                .iter()
+                .filter(|m| roots.contains(&m.path) && m.interface.exports_value("main"))
+                .collect();
+            match mains[..] {
+                [only] => vec![(MAIN_ENTRY.to_owned(), only.name.clone())],
+                _ => Vec::new(),
             }
         };
         let mut output = self.plan(

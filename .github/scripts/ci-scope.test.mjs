@@ -342,3 +342,17 @@ test("every workflow reference to needs.changes.outputs.* matches changes.output
     }
   }
 });
+
+test("the fullstack browser job follows the starter, Vite integration and Void consumer", () => {
+  for (const file of [
+    "examples/void/src/App/Main.fl",
+    "packages/void-app/src/Void/Node.fl",
+    "backends/js/src/component/templates/fullstack/Api.fl",
+    "flick/tests/cli/cli_fullstack/browser.test.mjs",
+    "tools/astro-flick/vite.mjs",
+    "flick/src/commands/build.rs",
+  ]) {
+    const { flags } = computeScope({ changedFiles: [file], isPr: true, graph });
+    assert.equal(flags.run_conduit, true, file);
+  }
+});
