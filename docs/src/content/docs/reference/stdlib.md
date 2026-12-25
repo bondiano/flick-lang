@@ -149,6 +149,7 @@ For example, `Clock` is in `std`, `Stream` in `stream`, and `HttpApi` in `http`:
 | `Request`, `RequestResolver` | requests answered in batches by a resolver |
 | `Scheduler` | how fibers take turns |
 | `Sink`, `ChannelSchema` | what consumes a stream, and channels that decode or encode each chunk with a codec |
+| `Stream.Keyed` | the rows a condition keeps, their count and totals, revised from changes of single keys |
 | `Tx`, `TxRef`, `TxQueue`, `TxPriorityQueue`, `TxPubSub`, `TxHashMap`, `TxHashSet`, `TxChunk`, `TxDeferred`, `TxSemaphore`, `TxReentrantLock`, `TxSubscriptionRef` | transactional values, read and changed inside `Tx.atomically` |
 | `Order`, `Equivalence`, `Predicate`, `Filter`, `Function` | orders, equivalences, predicates, filters and function helpers as values |
 | `Combiner`, `Reducer` | ways to combine two values, and with a start value to fold a list |

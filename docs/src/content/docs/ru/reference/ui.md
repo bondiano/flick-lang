@@ -1,6 +1,6 @@
 ---
 title: "Пользовательские интерфейсы"
-source_hash: "4c9b215e891014b2"
+source_hash: "184ae28a0941ade8"
 ---
 
 `Ui` описывает пользовательский интерфейс и обработчики его событий
@@ -516,6 +516,47 @@ let place = Atom.mutation ["orders"] Shop.place
 
 Запрос — атом задачи: `Atom.serializable_task` передаёт его загруженное
 значение из серверного рендера клиенту под именем привязки.
+
+### Строки по изменениям
+
+Если источник сообщает, какие строки изменились,
+`Atom.keyed keys query changes` хранит строки, прошедшие условие, их число
+и суммы и не перечитывает остальные. `changes` — поток пакетов; изменение —
+это `Put key row`, строка ключа сейчас, или `Remove key`.
+
+```flick
+# import Atom
+# import Stream
+import Stream.Keyed exposing (Change(..))
+
+type alias Order = { paid : Bool; region : String; cents : Int }
+
+# order_changes : Stream.Stream none none (List (Change String Order))
+# let order_changes = Stream.from_list [[Put "A" { paid = true; region = "EU"; cents = 500 }]]
+#
+paid : Stream.Keyed.Query Order Int String
+let paid = { keep = .paid; project = .cents; group = .region; amount = .cents }
+
+paid_orders : Atom.Atom (Atom.Async (Stream.Keyed.View String Int String) none)
+let paid_orders = Atom.keyed ["orders"] paid order_changes
+
+summary : Stream.Keyed.View String Int String -> String
+let summary view =
+  show (Stream.Keyed.count view) ++ " paid, " ++ show (Stream.Keyed.total view) ++ " cents"
+```
+
+- `Stream.Keyed.rows view` возвращает отобранные строки по возрастанию
+  ключа, `Stream.Keyed.groups view` — число строк и сумму каждой группы, в
+  которой они есть. Это части одного значения, поэтому представление не
+  покажет строки одного пакета с суммой другого.
+- Для ключа действует последнее изменение в пакете; удаление ключа без
+  строки ничего не меняет. Правка вычисляет запрос только для изменённой
+  строки. Если большинство пакетов заменяет большую часть строк, дешевле
+  отфильтровать весь список.
+- Первый пакет `changes` должен содержать все строки. Мутация одного из
+  `keys`, ошибка и новый реестр запускают поток заново, без строк.
+- `Stream.Keyed.apply` делает то же для одного пакета без атома, на любой
+  цели сборки, `Stream.Keyed.live` — для потока.
 
 ## Поля, привязанные к состоянию
 

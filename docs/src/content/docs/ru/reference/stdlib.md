@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: "3acfba20893e3133"
+source_hash: "7c9f58e8c47a6090"
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -154,6 +154,7 @@ source_hash: "3acfba20893e3133"
 | `Request`, `RequestResolver` | запросы, на которые резолвер отвечает пакетами |
 | `Scheduler` | очерёдность выполнения файберов |
 | `Sink`, `ChannelSchema` | потребители потока и каналы, декодирующие или кодирующие каждый фрагмент кодеком |
+| `Stream.Keyed` | отобранные по условию строки, их число и суммы, обновляемые по изменениям отдельных ключей |
 | `Tx`, `TxRef`, `TxQueue`, `TxPriorityQueue`, `TxPubSub`, `TxHashMap`, `TxHashSet`, `TxChunk`, `TxDeferred`, `TxSemaphore`, `TxReentrantLock`, `TxSubscriptionRef` | транзакционные значения, которые читаются и меняются внутри `Tx.atomically` |
 | `Order`, `Equivalence`, `Predicate`, `Filter`, `Function` | порядки, эквивалентности, предикаты, фильтры и вспомогательные функции как значения |
 | `Combiner`, `Reducer` | способы объединить два значения, а с начальным значением — свернуть список |

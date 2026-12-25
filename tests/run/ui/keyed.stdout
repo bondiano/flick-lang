@@ -1,0 +1,9 @@
+all orders: [("A", 500)] count 1 total 500, looked at 101
+B is paid: [("A", 500), ("B", 300)] count 2 total 800, looked at 1
+A changes twice: [("A", 150), ("B", 300)] count 2 total 450, looked at 1
+B is removed: [("A", 150)] count 1 total 150, looked at 0
+the source fails: offline, looked at 1
+a retry: [("A", 150)] count 1 total 150, looked at 101
+a run in place of another: [("A", 150)] count 1 total 150, looked at 101
+mounted again: [("A", 150), ("D", 1000)] count 2 total 1150, looked at 1
+a new registry: [("A", 20)] count 1 total 20, looked at 101
