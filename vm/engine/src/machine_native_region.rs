@@ -33,6 +33,11 @@ const MIN_CALLS_FOR_TINY_WORK: u64 = 12_288;
 /// Minimum average Wasm fuel consumed per call to keep entering a high-frequency region.
 const MIN_FUEL_PER_CALL: u64 = 48;
 
+/// The same for a region over the heap, whose entry copies no arguments.
+/// Reading a record pays for the entry from about 10 units of fuel.
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+const MIN_FUEL_PER_HEAP_CALL: u64 = 12;
+
 const FLAG_DISABLED_BACKOFF: u8 = 1 << 0;
 const FLAG_DISABLED_TRAP: u8 = 1 << 1;
 const FLAG_DISABLED_ARENA: u8 = 1 << 2;
@@ -107,6 +112,7 @@ impl RegionBackoffTable {
         &mut self,
         code: usize,
         fuel_consumed: u64,
+        min_fuel: u64,
         boundary_nodes: usize,
         heavy_boundary: bool,
         hook: RegionBailoutHook,
@@ -130,7 +136,7 @@ impl RegionBackoffTable {
                         .total_boundary_nodes
                         .saturating_mul(WORK_PER_BOUNDARY_NODE))
             || (entry.calls >= MIN_CALLS_FOR_TINY_WORK
-                && entry.total_fuel < entry.calls.saturating_mul(MIN_FUEL_PER_CALL))
+                && entry.total_fuel < entry.calls.saturating_mul(min_fuel))
         {
             *flags |= FLAG_DISABLED_BACKOFF;
         }
@@ -306,12 +312,14 @@ impl Machine<'_, '_> {
         }
 
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-        let over_heap = self.run_over_heap(code, args, region_fuel, stack_budget);
+        let over_heap = (self.run_over_heap(code, args, region_fuel, stack_budget))
+            .map(|outcome| (outcome, MIN_FUEL_PER_HEAP_CALL));
         #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
         let over_heap = None;
-        let (outcome, copies) = match over_heap {
-            Some(outcome) => (outcome, 0),
-            None => execute_region_entry(
+        let ((outcome, min_fuel), copies) = if let Some(run) = over_heap {
+            (run, 0)
+        } else {
+            let (outcome, copies) = execute_region_entry(
                 handle,
                 meta,
                 self.heap,
@@ -322,7 +330,8 @@ impl Machine<'_, '_> {
                 region_fuel,
                 stack_budget,
                 hook,
-            ),
+            );
+            ((outcome, MIN_FUEL_PER_CALL), copies)
         };
         if let Some(t2) = self.native.as_mut() {
             t2.counters.region_copies += copies;
@@ -342,6 +351,7 @@ impl Machine<'_, '_> {
                     t2.region_backoff.record_completed(
                         code,
                         fuel_consumed,
+                        min_fuel,
                         boundary_nodes,
                         heavy_boundary,
                         hook,

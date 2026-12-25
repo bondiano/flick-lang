@@ -60,7 +60,8 @@ pub(crate) fn emit_bool_logic(em: &mut FnEmitter<'_, '_>, is_and: bool) {
     clippy::too_many_lines,
     reason = "inline numeric/bool/unit fast compare dispatcher"
 )]
-pub(crate) fn emit_fast_compare(em: &mut FnEmitter<'_, '_>, op: BinOp) {
+pub(crate) fn emit_fast_compare(em: &mut FnEmitter<'_, '_>, source_op: BinOp) {
+    let op = equality(source_op);
     // Fast inline path for two Ints, two Floats, two Bools, or two Units; fallback otherwise.
     em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
     em.f.instruction(&Instruction::I64Const(TAG_MASK as i64));
@@ -84,18 +85,20 @@ pub(crate) fn emit_fast_compare(em: &mut FnEmitter<'_, '_>, op: BinOp) {
     em.f.instruction(&Instruction::LocalSet(em.s_f64_1));
     match op {
         BinOp::Eq | BinOp::NotEq => {
-            // SameValueZero: (a == b) || (a.is_nan() && b.is_nan())
             em.f.instruction(&Instruction::LocalGet(em.s_f64_0));
             em.f.instruction(&Instruction::LocalGet(em.s_f64_1));
             em.f.instruction(&Instruction::F64Eq);
-            em.f.instruction(&Instruction::LocalGet(em.s_f64_0));
-            em.f.instruction(&Instruction::LocalGet(em.s_f64_0));
-            em.f.instruction(&Instruction::F64Ne);
-            em.f.instruction(&Instruction::LocalGet(em.s_f64_1));
-            em.f.instruction(&Instruction::LocalGet(em.s_f64_1));
-            em.f.instruction(&Instruction::F64Ne);
-            em.f.instruction(&Instruction::I32And);
-            em.f.instruction(&Instruction::I32Or);
+            if op == source_op {
+                // SameValueZero: (a == b) || (a.is_nan() && b.is_nan())
+                em.f.instruction(&Instruction::LocalGet(em.s_f64_0));
+                em.f.instruction(&Instruction::LocalGet(em.s_f64_0));
+                em.f.instruction(&Instruction::F64Ne);
+                em.f.instruction(&Instruction::LocalGet(em.s_f64_1));
+                em.f.instruction(&Instruction::LocalGet(em.s_f64_1));
+                em.f.instruction(&Instruction::F64Ne);
+                em.f.instruction(&Instruction::I32And);
+                em.f.instruction(&Instruction::I32Or);
+            }
             if op == BinOp::NotEq {
                 em.f.instruction(&Instruction::I32Eqz);
             }
@@ -172,13 +175,22 @@ pub(crate) fn emit_fast_compare(em: &mut FnEmitter<'_, '_>, op: BinOp) {
         });
         emit_box_bool(em);
         em.push_else();
-        emit_ptr_word_compare_or_fallback(em, op);
+        emit_ptr_word_compare_or_fallback(em, source_op);
         em.pop_end();
     } else {
-        emit_ptr_word_compare_or_fallback(em, op);
+        emit_ptr_word_compare_or_fallback(em, source_op);
     }
     em.pop_end();
     em.pop_end();
+}
+
+/// `===` as `==`, which differs from it only for `NaN`.
+const fn equality(op: BinOp) -> BinOp {
+    match op {
+        BinOp::Same => BinOp::Eq,
+        BinOp::NotSame => BinOp::NotEq,
+        _ => op,
+    }
 }
 
 fn emit_ptr_word_compare_or_fallback(em: &mut FnEmitter<'_, '_>, op: BinOp) {
@@ -244,9 +256,9 @@ fn emit_ptr_word_compare_or_fallback(em: &mut FnEmitter<'_, '_>, op: BinOp) {
         ],
     );
     em.push_if(BlockType::Result(ValType::I32));
-    emit_i64_cmp_i32(em, op, true);
+    emit_i64_cmp_i32(em, equality(op), true);
     em.push_else();
-    emit_i64_cmp_i32(em, op, false);
+    emit_i64_cmp_i32(em, equality(op), false);
     em.pop_end();
     emit_box_bool(em);
     em.push_else();

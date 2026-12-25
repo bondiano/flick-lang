@@ -121,6 +121,8 @@ const fn is_inline_op(op: BinOp) -> bool {
         | BinOp::Or
         | BinOp::Eq
         | BinOp::NotEq
+        | BinOp::Same
+        | BinOp::NotSame
         | BinOp::Lt
         | BinOp::Le
         | BinOp::Gt

@@ -16,7 +16,7 @@ use super::native_regions_support::{
 
 const SRC: &str = r#"
 module Regions.OverHeap exposing (
-  fields, returns_field, shapes, variants, lists, closures, enums, loops, floats, wide, elsewhere, allocates
+  fields, returns_field, shapes, variants, lists, closures, enums, loops, floats, wide, equal, elsewhere, equal_text, allocates
 )
 
 import Host
@@ -102,6 +102,22 @@ doubled : Int -> Point -> Point
 let rec doubled turns p =
   if turns > 0 then doubled (turns - 1) p else { ...p; x = p.x * 2 }
 
+same_point : Int -> Point -> Point -> Bool
+let rec same_point turns p q =
+  if turns == 0 then p.x == q.x && p.y != q.y else same_point (turns - 1) p q
+
+same_float : Int -> { u : Float; v : Float } -> Bool
+let rec same_float turns p =
+  if turns == 0 then p.u == p.v else same_float (turns - 1) p
+
+same_color : Int -> Color -> Color -> Bool
+let rec same_color turns a b =
+  if turns == 0 then a == b else same_color (turns - 1) a b
+
+same_name : Int -> Point -> Point -> Bool
+let rec same_name turns p q =
+  if turns == 0 then p.name == q.name else same_name (turns - 1) p q
+
 fields : Int ->{IO} (Int, Int)
 let fields n =
   let p = { x = n; y = n + 5; name = "p" }
@@ -166,6 +182,26 @@ let wide n =
   Host.raw_stdout_line "run"
   (open_sum 3 r)
 
+equal : Int ->{IO} (Bool, Bool, Bool, Bool)
+let equal n =
+  let p = { x = n; y = 1; name = "p" }
+  let q = { ...p; y = 2 }
+  let nan = 0.0 / 0.0
+  Host.raw_stdout_line "run"
+  (
+    same_point 3 p q,
+    same_float 3 { u = nan; v = nan },
+    same_float 3 { u = 0.0; v = -0.0 },
+    same_float 3 { u = Int.to_float n; v = 3.0 }
+  )
+
+equal_text : Int ->{IO} (Bool, Bool, Bool, Bool)
+let equal_text n =
+  let p = { x = n; y = 1; name = show n }
+  let c = next n Red
+  Host.raw_stdout_line "run"
+  (same_name 3 p { ...p; name = "3" }, same_name 3 p p, same_color 3 c Green, same_color 3 c Red)
+
 elsewhere : Int ->{IO} (Int, Int, Int)
 let elsewhere n =
   let add = fun m -> m * 3 + n
@@ -180,7 +216,7 @@ let allocates n =
   ((doubled 3 p).x, sum_point 3 (doubled 3 p))
 "#;
 
-const ONLY_READ: [&str; 10] = [
+const ONLY_READ: [&str; 11] = [
     "fields",
     "returns_field",
     "shapes",
@@ -191,13 +227,14 @@ const ONLY_READ: [&str; 10] = [
     "loops",
     "floats",
     "wide",
+    "equal",
 ];
 
 /// Runs `function` on `n` with native regions and checks it against the
 /// Reference.
 fn run(function: &str, n: i32) -> ExecutionCounters {
     static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
-        let entries = [&ONLY_READ[..], &["elsewhere", "allocates"]].concat();
+        let entries = [&ONLY_READ[..], &["elsewhere", "equal_text", "allocates"]].concat();
         let entries: Vec<_> = (entries.into_iter())
             .map(|entry| Name::new("Regions.OverHeap", entry))
             .collect();
@@ -243,6 +280,17 @@ fn a_closure_without_code_over_the_heap_runs_with_an_arena() {
         (3, 2),
         "{counters:?}"
     );
+}
+
+// constructors without fields are compared by name
+#[test]
+fn text_is_compared_with_an_arena() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let counters = run("equal_text", 3);
+    assert_eq!(counters.region_bailouts, 0, "{counters:?}");
+    assert!(counters.region_copies > 0, "{counters:?}");
 }
 
 #[test]

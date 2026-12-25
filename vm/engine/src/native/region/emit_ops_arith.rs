@@ -292,7 +292,14 @@ pub(crate) fn emit_binary_compute_into(
         BinOp::And | BinOp::Or => {
             emit_bool_logic(em, op == BinOp::And);
         }
-        BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+        BinOp::Eq
+        | BinOp::NotEq
+        | BinOp::Same
+        | BinOp::NotSame
+        | BinOp::Lt
+        | BinOp::Le
+        | BinOp::Gt
+        | BinOp::Ge => {
             emit_fast_compare(em, op);
         }
         _ => {

@@ -15,6 +15,7 @@ use crate::heap::{ArenaView, Error, Stats};
 use crate::record_shapes::RecordShapeConfig;
 use crate::ref_collection::RefSchedule;
 
+use super::arena_views::FlatArenaView;
 use super::cold::ColdObject;
 #[cfg(debug_assertions)]
 use super::layout::{GEN14_MASK, OBJ_FREE, word0_refcount};
@@ -23,6 +24,7 @@ use super::layout::{
     OBJ_LIST_SLICE, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL, SCALAR64_WORDS,
     pack_word0, pack_word1, word0_flags, word0_kind, word1_aux_id, word1_cap_words,
 };
+#[cfg(all(feature = "native-heap", not(target_arch = "wasm32")))]
 use super::native::NativeSlot;
 use super::val::FlatVal;
 
@@ -110,17 +112,10 @@ pub struct FlatStats {
     pub c_structs_allocated: usize,
 }
 
-#[derive(Clone, Debug)]
-pub struct FlatArenaView {
-    pub arena: FlatId,
-    pub execution: usize,
-    pub index: usize,
-    pub closed: bool,
-}
-
 pub struct FlatHeap {
     pub(crate) identity: u64,
     pub(crate) words: HeapWords,
+    #[cfg(all(feature = "native-heap", not(target_arch = "wasm32")))]
     pub(crate) native: NativeSlot,
     /// The first free block of each size class. A free block names the next in
     /// its second word, so freeing asks for no memory.
@@ -172,6 +167,7 @@ impl FlatHeap {
         Self {
             identity,
             words: HeapWords::from_vec(vec![0]), // word 0 reserved as null
+            #[cfg(all(feature = "native-heap", not(target_arch = "wasm32")))]
             native: NativeSlot::default(),
             free: [0; FREE_CLASSES],
             cold: Vec::new(),
@@ -574,24 +570,6 @@ impl FlatHeap {
             self.cold_free.push(cold_idx);
         }
         taken
-    }
-
-    pub fn alloc_arena_view(&mut self, arena: FlatId, execution: usize, index: usize) -> FlatVal {
-        let idx = u32::try_from(self.arena_views.len()).expect("arena_view overflow");
-        self.arena_views.push(FlatArenaView {
-            arena,
-            execution,
-            index,
-            closed: false,
-        });
-        FlatVal::arena_view_idx(idx)
-    }
-
-    pub fn get_arena_view(&self, val: FlatVal) -> Result<&FlatArenaView, Error> {
-        let idx = val.as_arena_view_idx().ok_or(Error::ExpectedArena)?;
-        self.arena_views
-            .get(idx as usize)
-            .ok_or(Error::ForeignArena)
     }
 }
 

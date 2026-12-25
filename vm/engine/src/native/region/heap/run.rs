@@ -1,6 +1,5 @@
 //! Compiles the regions over the heap and calls them.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,7 +9,6 @@ use flick_vm_heap::native::{HeapInstance, use_heap_memory};
 use flick_wasmtime_host::{EngineSpec, OptLevel, build_engine_with};
 use wasmtime::{Engine, Global, Instance, InstancePre, Linker, Module, Store, TypedFunc, Val};
 
-use super::super::RegionEntryMeta;
 use super::super::facts::RegionFacts;
 use super::super::layout::{val_initializing, val_uninit};
 use super::super::select::RegionPlan;
@@ -58,8 +56,14 @@ struct Exports {
     bailout: Global,
     unwind_loop: Global,
     fuel: Global,
-    globals: BTreeMap<usize, Global>,
-    entries: BTreeMap<usize, EntryCall>,
+    /// In the order of the plan.
+    entries: Vec<Entry>,
+}
+
+struct Entry {
+    call: EntryCall,
+    /// The VM globals the entry reads.
+    globals: Vec<(usize, Global)>,
 }
 
 /// The engine whose memories are heaps. An engine has one way to make memories,
@@ -106,9 +110,9 @@ impl HeapRegions {
         }))
     }
 
-    pub(crate) fn entry(&self, code: usize) -> Option<&RegionEntryMeta> {
-        let entry = *self.plan.entry_by_code.get(&code)?;
-        self.plan.entries.get(entry)
+    /// The place of the entry of `code`, for `run`.
+    pub(crate) fn entry(&self, code: usize) -> Option<usize> {
+        self.plan.entry_by_code.get(&code).copied()
     }
 
     /// Runs `entry` on `args`, which stay with the caller, as does the heap.
@@ -118,7 +122,7 @@ impl HeapRegions {
     )]
     pub(crate) fn run(
         &self,
-        entry: &RegionEntryMeta,
+        entry: usize,
         heap: &mut FlatHeap,
         execution: usize,
         globals: &[GlobalState],
@@ -133,23 +137,26 @@ impl HeapRegions {
             return HeapRun::Unavailable;
         };
         let exports = &loaded.exports;
+        let Entry {
+            call,
+            globals: read,
+        } = &exports.entries[entry];
         let run = loaded.instance.with(heap, |store, _| {
             exports
                 .reset
                 .call(&mut *store, (execution, 0, fuel, 0, stack_budget))
                 .ok()?;
-            for global in &entry.referenced_globals {
-                let value = match globals.get(*global) {
+            for (id, global) in read {
+                let value = match globals.get(*id) {
                     Some(GlobalState::Initializing) => val_initializing(),
                     Some(GlobalState::Ready(value)) => value.raw(),
                     _ => val_uninit(),
                 };
-                exports.globals[global]
+                global
                     .set(&mut *store, Val::I64(value.cast_signed()))
                     .ok()?;
             }
-            let result =
-                exports.entries[&entry.code].call(&mut *store, args.len(), |at| args[at].raw())?;
+            let result = call.call(&mut *store, args.len(), |at| args[at].raw())?;
             let gave_up = exports.bailout.get(&mut *store).i32() != Some(0)
                 || exports.unwind_loop.get(&mut *store).i32() != Some(-1);
             let fuel = exports.fuel.get(&mut *store).i64()?;
@@ -194,13 +201,16 @@ impl HeapRegions {
         let mut global = |name: &str| instance.get_global(&mut *store, name);
         let (bailout, unwind_loop) = (global("__bailout_code")?, global("__unwind_loop")?);
         let fuel = global("__fuel")?;
-        let globals = (self.plan.referenced_globals.iter())
-            .map(|&id| Some((id, global(&format!("__g_{id}"))?)))
-            .collect::<Option<_>>()?;
         let entries = (self.plan.entries.iter())
             .map(|entry| {
+                let globals = (entry.referenced_globals.iter())
+                    .map(|&id| {
+                        let global = instance.get_global(&mut *store, &format!("__g_{id}"))?;
+                        Some((id, global))
+                    })
+                    .collect::<Option<_>>()?;
                 let call = EntryCall::new(&mut *store, instance, entry.code, entry.param_count)?;
-                Some((entry.code, call))
+                Some(Entry { call, globals })
             })
             .collect::<Option<_>>()?;
         Some(Exports {
@@ -208,7 +218,6 @@ impl HeapRegions {
             bailout,
             unwind_loop,
             fuel,
-            globals,
             entries,
         })
     }
