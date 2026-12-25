@@ -70,6 +70,7 @@ codegen/waiting_fields
 codegen/computed_patch
 codegen/gadt_derive
 codegen/gadt_dicts
+codegen/gadt_index_calls
 codegen/handler_arms
 codegen/handlers
 codegen/partial_handlers

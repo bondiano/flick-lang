@@ -62,6 +62,7 @@ fn the_type_level_fixtures_check_in_the_model() {
         "type_safety.fl",
         "index_data.fl",
         "vec_replicate.fl",
+        "index_givens.fl",
     ] {
         let modules = run::compile(&fixture(name)).expect("flick-core accepts the fixture");
         let errors = run::check(&modules, &run::program(&modules));

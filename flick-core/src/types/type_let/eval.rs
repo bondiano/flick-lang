@@ -168,7 +168,8 @@ impl Checker<'_> {
     ) -> Result<Type, Stop> {
         let mut local_memo: Option<MemoKey> = None;
         loop {
-            if let Type::Meta(_) = ty {
+            // a rigid variable stands for what the branch being checked learned
+            if let Type::Meta(_) | Type::Skolem(_) = ty {
                 let resolved = self.store.resolve(&ty);
                 if resolved == ty {
                     return Ok(ty);

@@ -107,24 +107,25 @@ impl Checker<'_> {
         if metas.is_empty() {
             return Some(undecided(&x, &y));
         }
-        self.calls.push((x, y));
+        self.calls.push((x, y, self.branch_givens()));
         Some(Ok(()))
     }
 
-    /// Re-evaluates deferred call equalities as metas are solved; any remaining
-    /// undecided obligation fails.
+    /// Re-evaluates deferred call equalities as metas are solved, each under
+    /// the facts of the branch it arose in; any remaining undecided obligation
+    /// fails.
     pub(super) fn settle_calls(&mut self) -> Check<()> {
         loop {
             let waiting = mem::take(&mut self.calls);
             let before = waiting.len();
-            for (a, b) in waiting {
-                self.unify(&a, &b)?;
+            for (a, b, facts) in waiting {
+                self.under_givens(&facts, |c| c.unify(&a, &b))?;
             }
             if self.calls.is_empty() {
                 return Ok(());
             }
             if self.calls.len() >= before {
-                let (a, b) = &self.calls[0];
+                let (a, b, _) = &self.calls[0];
                 return undecided(&self.zonk(a), &self.zonk(b));
             }
         }
