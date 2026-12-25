@@ -769,7 +769,7 @@ wasm:
     target/tools/bin/wasm-bindgen --keep-debug --no-demangle --target web --out-dir docs/src/playground/wasm "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/flick_wasm.wasm"
     target/tools/bin/wasm-bindgen --keep-debug --no-demangle --target web --out-dir docs/src/playground/wasm "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/flick_vm_wasm.wasm"
     node tools/wasm-dedup/index.mjs docs/src/playground/wasm/flick_wasm_bg.wasm
-    node tools/wasm-dedup/index.mjs docs/src/playground/wasm/flick_vm_wasm_bg.wasm
+    node tools/wasm-dedup/index.mjs docs/src/playground/wasm/flick_vm_wasm_bg.wasm --vm
     @wasm="docs/src/playground/wasm/flick_wasm_bg.wasm"; \
     vm_wasm="docs/src/playground/wasm/flick_vm_wasm_bg.wasm"; \
     echo "flick_wasm_bg.wasm: $(wc -c < "$wasm") bytes, $(gzip -6c "$wasm" | wc -c) gzipped"; \

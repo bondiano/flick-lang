@@ -82,6 +82,8 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) registers: Vec<FlatVal>,
     pub(super) globals: Vec<GlobalState>,
     pub(super) cells: Vec<FlatVal>,
+    /// Shared with a cold session or reserved for ephemeral rollback.
+    pub(super) shared_cells: usize,
     pub(super) lazies: Vec<FlatVal>,
     pub(super) owners: Vec<OwnerState>,
     pub(super) current_owner: usize,
@@ -228,6 +230,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 .map(|_| GlobalState::Empty)
                 .collect(),
             cells: Vec::new(),
+            shared_cells: 0,
             lazies: Vec::new(),
             owners: vec![OwnerState::default()],
             current_owner: 0,

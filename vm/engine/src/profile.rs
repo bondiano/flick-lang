@@ -2,7 +2,6 @@
 //! stack profiler for REPL `:time` and `:profile` (`#1020`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -18,10 +17,8 @@ use flick_vm_kernel::value::{KernelLanguageExit, KernelOutcome};
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::SessionPersistentState;
 
-use super::flat_cold_boundary::{
-    export_outcome_with_seen, export_persistent_filtered, import_persistent_consuming,
-    new_flat_heap_like,
-};
+use super::flat_cold_boundary::{export_outcome_with_seen, new_flat_heap_like};
+use super::flat_persist_sync::{PersistSync, drop_flat_outcome};
 use super::machine::{End, Frame, Machine, MemoRestore, Provider};
 use super::opcode::{Instr, Prepared};
 
@@ -323,28 +320,8 @@ pub fn execute_session_prepared_measured(
         );
     };
 
-    let keep_globals: BTreeSet<Name> = persistent.globals.keys().cloned().collect();
-    let keep_cells = persistent.cells.len();
-    let keep_lazies = persistent.lazies.len();
-
     let mut flat = new_flat_heap_like(heap);
-    let (flat_globals, flat_cells, flat_lazies) =
-        match import_persistent_consuming(heap, &mut flat, image, persistent) {
-            Ok(loaded) => loaded,
-            Err(err) => {
-                let _ = flat.finish();
-                return (
-                    ExecutionReport {
-                        outcome: ProgramOutcome::Fault(err),
-                        stdout: String::new(),
-                        stderr: String::new(),
-                    },
-                    EngineMetrics::default(),
-                    None,
-                );
-            }
-        };
-
+    let mut sync = PersistSync::default();
     let (k_outcome, metrics, profile, out_st, stdout, stderr) = {
         let mut machine = Machine::new(
             &mut flat,
@@ -358,13 +335,13 @@ pub fn execute_session_prepared_measured(
         machine.set_execution(execution);
         machine.attn.set_external_interrupt(external_interrupt);
         machine.instrumentation = Some(Box::new(Instrumentation::new(sample_interval)));
-        machine.globals = flat_globals;
-        machine.cells = flat_cells;
-        machine.lazies = flat_lazies;
         machine.native_ffi = persistent.native_ffi.clone();
 
-        let setup_res =
-            install_engine_session_context(heap, &mut machine, root_layer, provided_layers);
+        let imported = sync.sync_in_machine(heap, &mut machine, persistent);
+        let loaded = imported.is_ok();
+        let setup_res = imported.and_then(|()| {
+            install_engine_session_context(heap, &mut machine, root_layer, provided_layers)
+        });
         let result = setup_res.and_then(|()| {
             let before_depth = machine.frames.len();
             machine.start_global_top(entry_id)?;
@@ -401,38 +378,17 @@ pub fn execute_session_prepared_measured(
             Err(error) => KernelOutcome::Fault(error),
         };
 
-        // Restore only pre-existing persistent globals/cells/lazies so ephemeral
-        // measurement artifacts are cleaned up with zero session leaks.
-        let g = mem::take(&mut machine.globals);
-        let c = mem::take(&mut machine.cells);
-        let l = mem::take(&mut machine.lazies);
-        let (rg, rc, rl, out_st) = export_persistent_filtered(
-            machine.heap,
-            heap,
-            machine.image,
-            g,
-            c,
-            l,
-            Some(&keep_globals),
-            Some(keep_cells),
-            Some(keep_lazies),
-            persistent,
-        );
-        machine.globals = rg;
-        machine.cells = rc;
-        machine.lazies = rl;
-
-        let norm_res = machine.normalize_session_closures();
-        let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
-            match outcome {
-                KernelOutcome::Returned(v) | KernelOutcome::Raised(v) => {
-                    let _ = machine.heap.drop_val(v);
-                }
-                KernelOutcome::Failed(c) => {
-                    let _ = machine.heap.drop_cause(c);
-                }
-                KernelOutcome::Fault(_) => {}
+        // A profile run updates previously imported mutable slots only.
+        // Leave new globals, cells and lazies to the machine's cleanup.
+        let saved = machine.normalize_session_closures().and_then(|()| {
+            if loaded {
+                sync.sync_out(machine.heap, heap, machine.image, &[], &[], &[], persistent)?;
             }
+            Ok(())
+        });
+        let out_st = sync.build_out_state(heap);
+        let outcome = if let Err(error) = saved.and(machine.cleanup()) {
+            drop_flat_outcome(machine.heap, outcome);
             KernelOutcome::Fault(error)
         } else {
             outcome

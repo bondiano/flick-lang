@@ -72,6 +72,8 @@ let main () = Platform.stdout_line (show (sum_mod7 10000))
 
 #[path = "stats_json/ref_retention.rs"]
 mod ref_retention;
+#[path = "stats_json/stepped_refs.rs"]
+mod stepped_refs;
 
 fn lower_program(source: &str) -> (Program, Name, Name) {
     let entry = Name::new("StatsBench", "main");

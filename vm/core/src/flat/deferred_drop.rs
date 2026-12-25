@@ -196,6 +196,7 @@ impl FlatHeap {
     }
 
     fn note_cold_drop(&mut self, obj: &ColdObject) {
+        self.stats.cells_freed += usize::from(matches!(obj, ColdObject::Cell { .. }));
         if Self::is_eager_finalizer_cold(obj) {
             self.live_eager_finalizers = self.live_eager_finalizers.saturating_sub(1);
         }
@@ -204,6 +205,18 @@ impl FlatHeap {
         {
             self.dropped_continuations.push((*execution, *id));
         }
+    }
+
+    #[must_use]
+    pub const fn take_byte_limit_exceeded(&mut self) -> bool {
+        let exceeded = self.byte_limit_exceeded;
+        self.byte_limit_exceeded = false;
+        exceeded
+    }
+
+    #[must_use]
+    pub fn byte_limit_hit(&self) -> bool {
+        self.byte_limit_exceeded || self.byte_limit.is_some_and(|cap| self.live_bytes > cap)
     }
 
     pub fn add_live_bytes(&mut self, bytes: usize) {

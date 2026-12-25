@@ -371,6 +371,7 @@ pub enum AsciiState {
 #[derive(Debug)]
 pub struct Object {
     pub(crate) references: usize,
+    ref_handles: Option<Arc<()>>,
     owner_module: Option<u32>,
     pub ascii_state: AsciiState,
     bytes: usize,
@@ -423,6 +424,7 @@ pub struct Heap {
     pending_drop_items: usize,
     drop_budget: Option<usize>,
     live_eager_finalizers: usize,
+    ref_schedule: RefSchedule,
 }
 
 static NEXT_HEAP: AtomicUsize = AtomicUsize::new(0);

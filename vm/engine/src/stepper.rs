@@ -26,7 +26,7 @@ use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::SessionPersistentState;
 
 use super::flat_cold_boundary::{
-    export_outcome_preserving_error, import_values_consuming, new_flat_heap_like,
+    export_outcome_with_seen, import_values_consuming, new_flat_heap_like,
 };
 use super::flat_persist_sync::{PersistSync, drop_flat_outcome, drop_flat_persistent_roots};
 use super::machine::{GlobalState, Machine};
@@ -384,7 +384,8 @@ impl SuspendedEngine {
             StepOutcome::Running { steps_taken } => EngineStepResult::Running { steps_taken },
             StepOutcome::Idle => EngineStepResult::Idle,
             StepOutcome::Finished(k_outcome, stdout, stderr) => {
-                let outcome = export_outcome_preserving_error(&mut self.flat_heap, heap, k_outcome);
+                let state = self.persist_sync.build_out_state(heap);
+                let outcome = export_outcome_with_seen(&mut self.flat_heap, heap, k_outcome, state);
                 let finished_flat = mem::replace(&mut self.flat_heap, Box::new(FlatHeap::new()));
                 let peak = finished_flat.peak_live_bytes();
                 if let Ok(stats) = finished_flat.finish() {

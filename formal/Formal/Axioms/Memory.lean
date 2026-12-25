@@ -17,6 +17,18 @@ model theorems in `Formal/Axioms/MemoryModel.lean`; imported by
 -/
 
 
+/-- info: 'Flick.MemoryArena.close_balance' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryArena.close_balance
+
+/-- info: 'Flick.MemoryArena.collect_preserves_lookup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryArena.collect_preserves_lookup
+
+/-- info: 'Flick.MemoryArena.collect_balance' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryArena.collect_balance
+
 /-- info: 'Flick.MemoryMachine.step_deterministic' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Flick.MemoryMachine.step_deterministic

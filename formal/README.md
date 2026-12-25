@@ -300,7 +300,16 @@ signature and golden certificates.
   `Formal/MemoryArena.lean` additionally proves exact
   per-object owner/slot inventories for root-cell allocation, strong reads,
   replacement and detach-all close, including aliases and independent
-  machine roots. `Formal/MemoryScopes.lean` covers multi-slot storage with
+  machine roots. For selective collection, `collect_preserves_lookup` proves
+  that every cell reachable from external support keeps its original lookup
+  and slot, including along cyclic paths. It assumes the supplied graph covers
+  the paths in question, subtracting arena owners and internal edges leaves
+  at least the external support, and marks include every positive residual
+  and are closed under outgoing edges. `collect_balance` proves that surviving
+  cells and the detached batch together preserve each object's multiplicity
+  for any marks. These results do not verify the Rust graph traversal,
+  completeness of reclamation, collection frequency or a memory bound.
+  `Formal/MemoryScopes.lean` covers multi-slot storage with
   one private owner per arena, allocation/read, selected-owner close
   preserving arbitrary other owners and external roots, and the M2 multi-phase
   owner close lifecycle (`open_` -> `closing` -> `finalizing` -> `closed`):

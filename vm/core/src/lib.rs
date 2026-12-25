@@ -30,6 +30,7 @@ pub mod plugins_abi;
 pub mod plugins_buffers;
 pub mod plugins_host;
 pub mod record_shapes;
+pub mod ref_collection;
 pub mod region_invalidator;
 pub mod sandbox;
 

@@ -599,25 +599,21 @@ reference counting (see [Phase M: memory without GC](../../spec/05-errors-and-co
 - **Immutable values are acyclic.** ADTs, records, tuples, lists, closures,
   tasks, and dictionaries form an acyclic ownership graph reclaimed promptly
   when their last reference is dropped.
-- **`Ref` cycles are supported via root-arena detach-all teardown.** Direct
-  self-cycles, mutual `Ref` cycles, and `Ref`-through-closure/ADT cycles are
-  accepted with no compile-time error: `Ref` handles are nonowning capabilities
-  that do not add reference-count edges, while cell slots strongly own their
-  current payload. At execution teardown (after work and finalizers finish),
-  all cell slots are detached before values and cells are dropped.
-- **Unreachable `Ref` cycles are not tracing-collected mid-execution.** Cells
-  retain their payload until overwritten or until execution teardown. Overwriting
-  a cyclic cell (`Ref.set cell None`) immediately releases the old cyclic
-  payload; for scoped reclamation, use `Arena s`, `ScopedRef`, or frame-scoped
-  `let mut`. Foreign/host strong cycles across FFI require an explicit release
-  contract and are not reclaimed automatically.
-- **Keep request-local state local.** In a long-running VM loop, a fresh
-  `Ref.make payload` on every request keeps one payload per request, even
-  after the handler returns. Use `let mut` for independent requests. If the
-  loop only needs the latest value and access is serialized, allocate one
-  cell before the loop and overwrite it with `Ref.set`. A VM `heap-bytes`
-  limit stops the execution with `heap_memory` if the counted heap exceeds
-  the budget. It does not collect cells between requests.
+- **A reachable cycle keeps its values and identity.** A cell strongly owns
+  its contents. It can point to itself, to another cell that points back, or
+  to a closure that captures the cell. Even if that closure is the only way
+  to reach the cycle, calling it still accesses the same cell.
+- **The VM periodically reclaims unreachable cells.** When allocating
+  `Ref` cells, Reference and the Engine can release earlier cells that the
+  program can no longer reach, including whole cycles. A fresh
+  `Ref.make payload` per request need not keep every response in memory.
+  Keeping all the cells in a list still grows the live heap and can exhaust
+  the `heap-bytes` budget with `heap_memory`.
+- **Choose a lifetime that fits the request.** Use `let mut` for frame-local
+  state or `Ref.set` to replace the contents of a shared cell. Collection
+  need not happen when the handler returns. Use `Arena s` or `ScopedRef`
+  for scoped lifetimes. Strong cycles through foreign code require an
+  explicit release contract.
 - **Functional in-place (FBIP) reuse is invisible to aliases.** When a dead
   ADT constructor, tuple, or record is uniquely owned (`references == 1`) with
   a compatible layout (matching field count and abstract cell layout), counted

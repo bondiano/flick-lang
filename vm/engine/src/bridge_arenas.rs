@@ -4,7 +4,7 @@ use std::mem;
 
 use flick_core::ir::memory::{ArenaIntrinsic, LayerIntrinsic};
 use flick_vm_core::Error;
-use flick_vm_core::flat::{FlatId, FlatVal};
+use flick_vm_core::flat::{FlatId, FlatVal, OBJ_CELL};
 use flick_vm_kernel::arena_blocks::arena_op;
 use flick_vm_kernel::arenas::{
     apply_modify_pair, arena_alloc, arena_get, arena_make, ref_get, ref_make, ref_same, ref_set,
@@ -209,7 +209,32 @@ impl Machine<'_, '_> {
         self.push_call(code, vals, End::Store(dst))
     }
 
+    pub(super) fn host_ref_pins(&self) -> Vec<FlatVal> {
+        self.host_cold_reverse
+            .values()
+            .filter_map(|&(kind, v)| (kind == OBJ_CELL).then_some(v))
+            .collect()
+    }
+
     pub(super) fn exec_ref_make(&mut self, dst: usize, src: usize) -> Result<(), Error> {
+        let count = self.cells.len() - self.shared_cells;
+        let limit = self.heap.byte_limit();
+        if self
+            .heap
+            .ref_schedule
+            .due(count, self.heap.live_bytes(), limit)
+        {
+            let pins = self.host_ref_pins();
+            let dead = self
+                .heap
+                .unreachable_refs(&self.cells[self.shared_cells..], &pins);
+            self.heap.release_refs(&mut self.cells, &dead)?;
+            self.heap.ref_schedule.scanned(
+                self.cells.len() - self.shared_cells,
+                self.heap.live_bytes(),
+                limit,
+            );
+        }
         self.stage_slots(&[src])?;
         let contents = self.scratch.pop().expect("cell initial contents");
         let handle = ref_make(self.heap, self.execution, &mut self.cells, contents);

@@ -30,9 +30,11 @@ impl Heap {
         self.module_names.get(idx as usize).map(String::as_str)
     }
 
-    /// Constructs a non-owning [`Value::Cell`] handle for an allocated `Data::Cell`.
+    /// Raw handle for a manually allocated, untracked `Data::Cell`.
+    /// For [`Self::allocate_ref`] use [`Self::ref_alias`] or clone a handle
+    /// so the arena can see the alias across collection safepoints.
     pub fn cell_handle(id: ObjectId, execution: usize) -> Value {
-        Value::Cell(CellHandle { id, execution })
+        Value::Cell(CellHandle::from_raw(id, execution))
     }
 
     /// Constructs a non-owning [`Value::Lazy`] handle for an allocated `Data::Lazy`.
@@ -272,6 +274,14 @@ fn push_data_child_refs<'a>(data: &'a Data, out: &mut Vec<&'a Value>) {
             state: IteratorState::List { backing, .. },
             ..
         } => out.push(backing),
+        Data::CliSpec(spec) => {
+            let mut pending = vec![spec.as_ref()];
+            while let Some(spec) = pending.pop() {
+                out.extend(spec.params.iter().map(|param| &param.dictionary));
+                out.extend(spec.handler.iter());
+                pending.extend(spec.subcommands.iter().map(|(sub, _)| sub));
+            }
+        }
         Data::Queue(queue) => queue.push_child_refs(out),
         Data::HamtLeaf { entries, .. } => {
             for (k, v) in entries {

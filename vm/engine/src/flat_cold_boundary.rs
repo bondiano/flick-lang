@@ -1,10 +1,8 @@
 //! Boundary marshaling helpers between Engine [`FlatHeap`]/[`FlatVal`] and
 //! external/cold [`Heap`]/[`Value`]/[`ProgramOutcome`].
 
-use std::collections::BTreeSet;
 use std::mem;
 
-use flick_core::ir::memory::Name;
 use flick_vm_core::flat::{
     FlatCause, FlatHeap, FlatVal, MarshalInState, MarshalOutState, export_cause, export_value,
     import_value,
@@ -264,74 +262,4 @@ pub(crate) fn import_persistent_consuming(
     to_drop.extend(old_lazies);
     cold.drop_values(to_drop)?;
     Ok((globals, cells, lazies))
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "exports persistent state to cold heap"
-)]
-pub(crate) fn export_persistent_filtered(
-    flat: &mut FlatHeap,
-    cold: &mut Heap,
-    image: &Prepared,
-    globals: Vec<GlobalState>,
-    cells: Vec<FlatVal>,
-    lazies: Vec<FlatVal>,
-    keep_globals: Option<&BTreeSet<Name>>,
-    keep_cells: Option<usize>,
-    keep_lazies: Option<usize>,
-    persistent: &mut SessionPersistentState,
-) -> (
-    Vec<GlobalState>,
-    Vec<FlatVal>,
-    Vec<FlatVal>,
-    MarshalOutState,
-) {
-    let mut out_st = MarshalOutState::default();
-    let mut remaining_globals = Vec::with_capacity(globals.len());
-    for (idx, state) in globals.into_iter().enumerate() {
-        match state {
-            GlobalState::Ready(fv) => {
-                let name = &image.global_names[idx];
-                let should_keep = keep_globals.is_none_or(|k| k.contains(name));
-                if should_keep {
-                    if let Ok(val) = export_value(flat, cold, fv, &mut out_st) {
-                        persistent.globals.insert(name.clone(), val);
-                    }
-                    let _ = flat.drop_val(fv);
-                    remaining_globals.push(GlobalState::Empty);
-                } else {
-                    remaining_globals.push(GlobalState::Ready(fv));
-                }
-            }
-            other => remaining_globals.push(other),
-        }
-    }
-    let cell_keep = keep_cells.unwrap_or(cells.len()).min(cells.len());
-    let mut cells = cells;
-    let extra_cells = cells.split_off(cell_keep);
-    persistent.cells.clear();
-    for fv in cells {
-        if export_value(flat, cold, fv, &mut out_st).is_ok()
-            && let Some(ptr) = fv.ptr_word_idx()
-            && let Some(owned) = out_st.owned_slots.remove(&ptr)
-        {
-            persistent.cells.push(owned);
-        }
-        let _ = flat.drop_val(fv);
-    }
-    let lazy_keep = keep_lazies.unwrap_or(lazies.len()).min(lazies.len());
-    let mut lazies = lazies;
-    let extra_lazies = lazies.split_off(lazy_keep);
-    persistent.lazies.clear();
-    for fv in lazies {
-        if export_value(flat, cold, fv, &mut out_st).is_ok()
-            && let Some(ptr) = fv.ptr_word_idx()
-            && let Some(owned) = out_st.owned_slots.remove(&ptr)
-        {
-            persistent.lazies.push(owned);
-        }
-        let _ = flat.drop_val(fv);
-    }
-    (remaining_globals, extra_cells, extra_lazies, out_st)
 }

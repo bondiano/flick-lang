@@ -28,6 +28,7 @@ impl Heap {
             pending_drop_items: 0,
             drop_budget: None,
             live_eager_finalizers: 0,
+            ref_schedule: RefSchedule::default(),
         }
     }
 

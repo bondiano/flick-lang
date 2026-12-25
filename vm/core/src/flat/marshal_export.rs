@@ -56,12 +56,8 @@ pub(crate) fn export_cold(
             execution,
             contents,
         } => {
-            let allocated = cold.allocate(Data::Cell {
-                execution: *execution,
-                contents: None,
-            });
+            let (handle, allocated) = cold.allocate_ref(*execution, None);
             let id = allocated.object_id().expect("cell object id");
-            let handle = Heap::cell_handle(id, *execution);
             state.seen.insert(ptr, handle.representation());
             state.reverse_seen.insert(id, flat.ptr_val_at(ptr));
             state.owned_slots.insert(ptr, allocated);

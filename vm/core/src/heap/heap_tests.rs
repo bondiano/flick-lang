@@ -30,7 +30,7 @@ mod tests {
             contents: Some(value),
         });
         let id = root.object_id().expect("root identity");
-        let handle = Value::Cell(CellHandle { id, execution: 0 });
+        let handle = Value::Cell(CellHandle::from_raw(id, 0));
         assert_eq!(heap.finish(), Err(Error::LiveObjects(2)));
         heap.drop_value(handle).expect("nonowning handle release");
         assert_eq!(heap.finish(), Err(Error::LiveObjects(2)));
