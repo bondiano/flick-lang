@@ -27,6 +27,8 @@ test("perf measures the same standalone VM that release packages", () => {
   const release = read(".github/workflows/release.yml");
   assert.match(release, /node tools\/release\/vm-archives\.mjs stage/);
   assert.match(release, /--target "\$\{\{ matrix\.target \}\}"/);
+  const built = [...release.matchAll(/--distributions ([\w,]+)/g)].flatMap((found) => found[1].split(","));
+  assert.deepEqual(built.sort(), ["client", "dev", "server"]);
   const archivesScript = read("tools/release/vm-archives.mjs");
   assert.match(archivesScript, /`build-vm-\$\{distribution\}`/);
 
