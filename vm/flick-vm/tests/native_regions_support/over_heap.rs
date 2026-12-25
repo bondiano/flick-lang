@@ -16,7 +16,7 @@ use super::native_regions_support::{
 
 const SRC: &str = r#"
 module Regions.OverHeap exposing (
-  fields, returns_field, shapes, variants, lists, closures, enums, loops, floats, wide, equal, elsewhere, equal_text, allocates
+  fields, returns_field, shapes, variants, lists, closures, enums, loops, floats, wide, equal, elsewhere, equal_text, allocates, often
 )
 
 import Host
@@ -209,6 +209,19 @@ let elsewhere n =
   Host.raw_stdout_line "run"
   (call_times 4 add 1, call_times 4 digits n, call_times 4 add 2)
 
+often : Int ->{IO} Int
+let often n =
+  let p = { x = n; y = 1; name = "p" }
+  repeat 13000 p 0
+
+repeat : Int -> Point -> Int ->{IO} Int
+let rec repeat times p acc =
+  if times == 0 then
+    acc
+  else
+    if times == 5 then Host.raw_stdout_line "run"
+    repeat (times - 1) p (acc % 1000 + sum_point 8 p)
+
 allocates : Int ->{IO} (Int, Int)
 let allocates n =
   let p = { x = n; y = 1; name = "q" }
@@ -230,11 +243,17 @@ const ONLY_READ: [&str; 11] = [
     "equal",
 ];
 
+const FUEL: u64 = 20_000_000;
+
 /// Runs `function` on `n` with native regions and checks it against the
 /// Reference.
 fn run(function: &str, n: i32) -> ExecutionCounters {
     static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
-        let entries = [&ONLY_READ[..], &["elsewhere", "equal_text", "allocates"]].concat();
+        let entries = [
+            &ONLY_READ[..],
+            &["elsewhere", "equal_text", "allocates", "often"],
+        ]
+        .concat();
         let entries: Vec<_> = (entries.into_iter())
             .map(|entry| Name::new("Regions.OverHeap", entry))
             .collect();
@@ -243,9 +262,9 @@ fn run(function: &str, n: i32) -> ExecutionCounters {
     let (entry, program) = (Name::new("Regions.OverHeap", function), &*PROGRAM);
     let prepared = native::prepare(program, &entry).expect("prepare");
     let args = || vec![Value::Int(n)];
-    let expected = run_reference_rendered(program, &entry, args(), 1_000_000);
+    let expected = run_reference_rendered(program, &entry, args(), FUEL);
     let (value, stdout, counters) =
-        run_native_prepared_rendered(&prepared, args(), 1_000_000, RegionBailoutHook::None);
+        run_native_prepared_rendered(&prepared, args(), FUEL, RegionBailoutHook::None);
     assert_eq!((value, stdout), expected, "{function} {n}");
     counters
 }
@@ -291,6 +310,15 @@ fn text_is_compared_with_an_arena() {
     let counters = run("equal_text", 3);
     assert_eq!(counters.region_bailouts, 0, "{counters:?}");
     assert!(counters.region_copies > 0, "{counters:?}");
+}
+
+#[test]
+fn short_reads_stay_native() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let counters = run("often", 3);
+    assert!(counters.region_heap_calls >= 13_000, "{counters:?}");
 }
 
 #[test]
