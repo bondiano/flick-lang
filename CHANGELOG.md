@@ -203,7 +203,8 @@ first.
 - **Contracts nobody can meet.** `flick prove` warns with `FLICK-T146` when
   no input satisfies the `require` clauses together.
 - **Server code stays on the server.** The Vite plugin removes unused server
-  implementations from the modules it sends to a browser in development.
+  implementations from the modules it sends to a browser in development. A
+  generated `.d.fl.ts` file no longer restarts the watched server.
 - **Safer `flick fmt`.** It refuses to replace a symbolic link. On Unix it
   also refuses a file with several hard links and keeps owner and mode.
 - **Storage capabilities of the code a program runs.** A built-in function
