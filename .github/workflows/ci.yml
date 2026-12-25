@@ -367,8 +367,13 @@ jobs:
       - run: just model-reference
 
   model-vm:
+    name: model-vm (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.run_model_vm == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/2, 2/2]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -389,7 +394,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm -C runtime build
           pnpm -C packages/effect-ts build
-      - run: just model-vm
+      - run: just model-vm ${{ matrix.part }}
 
   # Lean 4 mechanization in formal/: runs when formal/ changes or in full mode.
   lean:
