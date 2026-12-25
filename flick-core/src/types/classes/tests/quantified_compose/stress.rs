@@ -428,3 +428,37 @@ fn solver_default_depth_and_balanced_step_budgets_emit_clean_c009() {
         "balanced ComposeT levels=11 (2048 leaves) under 40-step budget must report C009 cleanly: {errs_bal11:?}"
     );
 }
+
+/// Evidence over an opaque alias that names itself is infinite without an
+/// instance of its own. The solver once took each unfolding of the alias for
+/// progress and never reached the budget.
+#[test]
+fn recursive_alias_constraints_end_at_the_budget() {
+    let result = check_all_with_limits(
+        &[(
+            "App.Stream",
+            "module App.Stream exposing (empty, text, put)
+
+opaque type alias Stream a = Option (a, Stream a)
+
+empty : Unit -> Stream a
+let empty () = None
+
+text : Unit -> String
+let text () = show (empty (), 1)
+
+put : Show a => Stream a -> String
+let put s = show s
+",
+        )],
+        Limits {
+            steps: 100_000,
+            depth: 8,
+        },
+    );
+    let codes: Vec<_> = errors_only(result.diagnostics)
+        .iter()
+        .map(|d| d.code)
+        .collect();
+    assert_eq!(codes, [codes::C009, codes::C009]);
+}

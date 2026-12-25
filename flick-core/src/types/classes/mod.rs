@@ -142,6 +142,9 @@ pub(in crate::types) enum WantedSite {
 #[derive(Debug, Clone)]
 pub struct Wanted {
     pub constraint: Type,
+    /// `constraint` as it was required. The solver expands this one each time:
+    /// expanding its own result would unfold a recursive alias once more.
+    written: Type,
     /// A predicate parameter takes a dictionary even when it is instantiated
     /// with a compiler relation whose concrete uses are erased.
     predicate_parameter: bool,
@@ -467,6 +470,7 @@ impl Checker<'_> {
         self.classes.required += 1;
         self.classes.wanted.push(Wanted {
             predicate_parameter: predicate_parameter(&constraint),
+            written: constraint.clone(),
             constraint,
             span,
             site,
