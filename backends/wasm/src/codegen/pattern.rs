@@ -5,8 +5,15 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use super::aggregate::{as_u32, list_item};
 use super::body::{Body, mem};
+use super::byte_match::ByteRead;
 use super::module::Generator;
 use super::{CodegenError, Result};
+
+/// What the arms of a match look at.
+enum Matched {
+    Value(u32),
+    Byte(ByteRead),
+}
 
 impl Body {
     pub fn match_expr(
@@ -17,14 +24,24 @@ impl Body {
         span: Span,
         tail: bool,
     ) -> Result<()> {
-        self.lower(genr, value)?;
-        let base = self.save(ValType::I64);
+        let matched = if let Some(read) = self.byte_read(genr, value, arms)? {
+            Matched::Byte(read)
+        } else {
+            self.lower(genr, value)?;
+            let base = self.save(ValType::I64);
+            self.ownership.plan.enter_match(value, base);
+            Matched::Value(base)
+        };
         self.op(I::Block(BlockType::Result(ValType::I64)));
-        self.ownership.plan.enter_match(value, base);
         for arm in arms {
             let outer = self.names.clone();
             self.shadow_pattern(&arm.pat);
-            self.pattern(genr, &arm.pat, base, value.ty.as_ref(), span)?;
+            match &matched {
+                Matched::Value(base) => {
+                    self.pattern(genr, &arm.pat, *base, value.ty.as_ref(), span)?;
+                }
+                Matched::Byte(read) => self.byte_pattern(genr, &arm.pat, read, span)?,
+            }
             self.op(I::If(BlockType::Empty));
             if let Some(guard) = &arm.guard {
                 self.lower(genr, guard)?;
@@ -311,16 +328,16 @@ impl Body {
         Ok(())
     }
 
-    fn start_pattern(&mut self) {
+    pub(super) fn start_pattern(&mut self) {
         self.op(I::Block(BlockType::Result(ValType::I32)));
     }
-    fn end_pattern(&mut self) {
+    pub(super) fn end_pattern(&mut self) {
         self.ops([I::I32Const(1), I::End]);
     }
-    fn require_match(&mut self) {
+    pub(super) fn require_match(&mut self) {
         self.ops([I::I32Eqz, I::BrIf(0), I::Drop]);
     }
-    fn subpattern(
+    pub(super) fn subpattern(
         &mut self,
         genr: &mut Generator<'_>,
         pat: &SpecPat,
