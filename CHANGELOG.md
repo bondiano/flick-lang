@@ -67,8 +67,7 @@ first.
   the Reference tier of the VM refuse.
   `@no_alloc when wasm` limits the demand to the targets the condition holds
   for. `FLICK-S033` and `FLICK-T144` report a misplaced or repeated
-  attribute. The IR moves to 0.35.0 for the demand, so backend components
-  built for 0.34.0 are refused.
+  attribute.
 - **Steady loops on the VM.** The Engine reuses its working buffers, so a
   call, a read of a byte or a write into a buffer asks the system for no
   memory of its own.
@@ -104,9 +103,7 @@ first.
   `State`, as `Ref.set` does. The VM, JavaScript and Go allocate in
   managed memory. A build for JavaScript or Go refuses another location
   with `FLICK-T133` at its witness, the VM refuses it at run time with
-  `Unsupported`, and direct Wasm refuses arenas with `FLICK-P012`. The IR
-  moves to 0.31.0 for the new arena intrinsics, so backend components built
-  for 0.30.0 are refused.
+  `Unsupported`, and direct Wasm refuses arenas with `FLICK-P012`.
 - **Buffer pools.** `BufferPool.make_in` reserves a fixed number of equal
   fixed-width buffers in a budgeted arena in one request. `BufferPool.acquire`
   leases a free slot to the acquiring scope without waiting, or fails at once
@@ -117,8 +114,7 @@ first.
   callback and `FLICK-T135` a use of the lease while it is lent. Slots are
   filled once, and a reacquired slot keeps what its previous holder wrote.
   Leasing allocates nothing. The VM, JavaScript and Go run pools; direct Wasm
-  refuses them with `FLICK-P012`. The IR moves to 0.32.0 for the pool
-  intrinsics, so backend components built for 0.31.0 are refused.
+  refuses them with `FLICK-P012`.
 - **Static reservations.** `Static.area` reserves writable storage and
   `Static.table` read-only data before the program runs, once per instance
   of the program: a Go process, a JavaScript runtime or a VM session fills
@@ -132,14 +128,16 @@ first.
   names read-only flash, which only a table accepts and every current
   target refuses with `FLICK-T133`. The VM, JavaScript and Go run
   reservations; direct Wasm refuses an area with `FLICK-P012`, and `.fvm`
-  save refuses one. The IR moves to 0.33.0 for the static area intrinsic,
-  so backend components built for 0.32.0 are refused.
+  save refuses one.
 - **Slots without leftovers.** `BufferPool.acquire_zeroed` and
   `Static.claim_zeroed` clear the slot before the lease and again on its
   return, also when the scope closes or is cancelled.
 - **Collections from untrusted input.** `HashMap.from_list_bounded` and
   `HashSet.from_list_bounded` refuse more than a given number of distinct
   keys with one hash. Later insertions have no such limit.
+- **HTTP contracts.** `deriving HttpApi { headers = Credentials }` sets the
+  header type of a whole group, and methods can share a path named by one
+  `Symbol` alias.
 - **Provider lists.** `[lint] provider-lists` (`FLICK-T141`, an error by
   default) reports a `provide` block whose body is only another `provide`
   block. Its safe fix writes the providers as one list,
@@ -204,6 +202,8 @@ first.
   from the reveal, never the value.
 - **Contracts nobody can meet.** `flick prove` warns with `FLICK-T146` when
   no input satisfies the `require` clauses together.
+- **Server code stays on the server.** The Vite plugin removes unused server
+  implementations from the modules it sends to a browser in development.
 - **Safer `flick fmt`.** It refuses to replace a symbolic link. On Unix it
   also refuses a file with several hard links and keeps owner and mode.
 - **Storage capabilities of the code a program runs.** A built-in function
@@ -213,8 +213,6 @@ first.
   longer needs `storage.local`, so a backend without it builds it again
   instead of failing with `FLICK-P013`. A built-in module's other top-level
   values and its instances still count once the program uses the module.
-  The IR moves to 0.33.0, so backend components built for 0.32.0, which
-  count the old way, are refused.
 - **Plugin protocol `0.7.0`.** `flick:plugin` moves from `0.6.0` to `0.7.0`,
   adding `Decl::{Service, Error, Class}`, effectful `Ty::Function`, open
   `Ty::Row` tails, `Ty::Captured`, `Expr::{Provide, RecordSpread}`, and
@@ -293,7 +291,8 @@ first.
   `import Ui exposing (Ui, plugin ui, plugin component)`. Its diagnostics
   are named `ui/U0…`. The
   [upgrade guide](docs/src/content/docs/handbook/upgrading.md#changes-in-05)
-  covers these and the format versions: IR 0.35.0 and `.iface` 59.
+  covers these and the format versions: IR 0.35.0 and `.iface` 59. A
+  backend component built for an earlier IR is refused.
 - **Browser share links and autosave.** A share link and the autosaved
   session now carry the source pane's text and watches; neither has a
   version. Links made before this change no longer open, and a session
