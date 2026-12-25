@@ -80,39 +80,52 @@ impl Checker<'_> {
     }
 
     /// Runs `f` under the equalities among `givens`, the assumptions a
-    /// deferred constraint was made with.
+    /// deferred constraint was made with, and no others: what an arm open
+    /// now learned need not hold where the constraint arose.
     pub(in crate::types) fn under<T>(
         &mut self,
         givens: &[Type],
         f: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let marks = self.push_givens(givens);
+        let open = self.replace_facts(givens);
         let out = f(self);
-        self.pop_givens(marks);
+        (self.store.equalities, self.store.row_equalities) = open;
         out
     }
 
-    fn push_givens(&mut self, givens: &[Type]) -> (usize, usize) {
-        let marks = (self.store.equalities.len(), self.store.row_equalities.len());
+    /// Puts the equalities among `givens` in force instead of the facts that
+    /// are, which it returns.
+    fn replace_facts(&mut self, givens: &[Type]) -> (Vec<Equality>, Vec<Equation>) {
+        let equalities = mem::take(&mut self.store.equalities);
+        let rows = mem::take(&mut self.store.row_equalities);
+        // a fact of an arm still open keeps its level: a constraint of that
+        // arm binds no variable from outside it
         for g in givens {
-            if let Some(row) = Equation::from_given(g) {
+            if let Some(mut row) = Equation::from_given(g) {
+                let open = (rows.iter())
+                    .find(|e| e.kind == row.kind && e.left == row.left && e.right == row.right);
+                row.level = open.and_then(|e| e.level);
                 self.store.row_equalities.push(row);
             } else if let Some(args) = args_of(g, Lang::TypeEq)
                 && let [Type::Skolem(s), ty] = args[..]
             {
+                let open = (equalities.iter()).find(|e| e.skolem == *s && e.ty == *ty);
                 self.store.equalities.push(Equality {
                     skolem: *s,
                     ty: ty.clone(),
-                    level: None,
+                    level: open.and_then(|e| e.level),
                 });
             }
         }
-        marks
+        (equalities, rows)
     }
 
-    fn pop_givens(&mut self, (equalities, rows): (usize, usize)) {
-        self.store.equalities.truncate(equalities);
-        self.store.row_equalities.truncate(rows);
+    /// The facts in force, as the assumptions [`Checker::under`] takes: those
+    /// of the open arms, or of the deferred constraint being solved.
+    pub(in crate::types) fn facts_in_force(&self) -> Vec<Type> {
+        let types = self.store.equalities.iter().map(Equality::given);
+        let rows = self.store.row_equalities.iter().map(Equation::given);
+        types.chain(rows).collect()
     }
 
     /// Records the type `ty` at `at` in a GADT branch as the branch knows
@@ -294,14 +307,13 @@ impl Checker<'_> {
             .collect();
         let level = Some(self.store.level);
         for (s, ty) in equals {
-            let ty = ty.substitute(&subst);
-            let given = Type::apps(Type::lang(Lang::TypeEq), [Type::Skolem(s), ty.clone()]);
-            self.classes.givens.push(given);
-            self.store.equalities.push(Equality {
+            let equality = Equality {
                 skolem: s,
-                ty,
+                ty: ty.substitute(&subst),
                 level,
-            });
+            };
+            self.classes.givens.push(equality.given());
+            self.store.equalities.push(equality);
         }
         for row in rows {
             let mut row = row.substitute(&subst);
