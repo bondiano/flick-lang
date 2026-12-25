@@ -485,7 +485,7 @@ fn execute_session_prepared_inner<'p, 'h>(
         machine.native_ffi = persistent.native_ffi.clone();
         #[cfg(feature = "vm-plugins")]
         {
-            machine.plugins = persistent.plugins.clone();
+            machine.plugins.clone_from(&persistent.plugins);
         }
         let imported = sync.sync_in_machine(heap, &mut machine, persistent);
         let loaded = imported.is_ok();
