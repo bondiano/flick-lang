@@ -170,11 +170,11 @@ impl Backend for Go {
             },
             backend_api: range("0.1.0", "0.2.0"),
             ir: range("0.35.0", "0.36.0"),
-            language: range("0.4.0", "0.5.0"),
+            language: range("0.5.0", "0.6.0"),
             runtime_abis: vec![
                 NamedRange {
                     name: "flickrt".into(),
-                    versions: range("0.4.0", "0.5.0"),
+                    versions: range("0.5.0", "0.6.0"),
                 },
                 NamedRange {
                     name: "flick.kernel".into(),

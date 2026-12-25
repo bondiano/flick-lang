@@ -128,7 +128,7 @@ void-app = { path = "../void-app" }
 [package]
 name = "void-app"
 version = "0.1.0"
-flick = ">=0.4, <0.5"
+flick = ">=0.5, <0.6"
 [project]
 kind = "lib"
 "#,

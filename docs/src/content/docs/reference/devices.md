@@ -11,8 +11,8 @@ one, and the program stays the same.
 
 ```toml
 [dependencies]
-std = "0.4.0"
-device = { git = "https://github.com/bondiano/flick-lang", tag = "device-v0.4.0", subdir = "packages/device" }
+std = "0.5.0"
+device = { git = "https://github.com/bondiano/flick-lang", tag = "device-v0.5.0", subdir = "packages/device" }
 ```
 
 ## Services

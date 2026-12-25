@@ -238,7 +238,7 @@ fn literal_abi_mismatch_request(
         target: TargetRequest {
             backend_api: flick_backend::VERSION.into(),
             ir_version: flick_ir::VERSION.into(),
-            language_version: "0.4.0".into(),
+            language_version: "0.5.0".into(),
             runtime_abis: vec![],
             environment: Environment {
                 backend: "js".into(),

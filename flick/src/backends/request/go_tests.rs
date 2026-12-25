@@ -34,14 +34,14 @@ fn go_descriptor() -> Descriptor {
     Descriptor {
         identity: BackendId {
             id: "flick/go".into(),
-            version: "0.4.0".into(),
+            version: "0.5.0".into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
         ir: range("0.35.0", "0.36.0"),
-        language: range("0.4.0", "0.5.0"),
+        language: range("0.5.0", "0.6.0"),
         runtime_abis: vec![NamedRange {
             name: "flickrt".into(),
-            versions: range("0.4.0", "0.5.0"),
+            versions: range("0.5.0", "0.6.0"),
         }],
         environments: vec![Environment {
             backend: "go".into(),
@@ -286,7 +286,7 @@ fn prepare_go_main(name: &str, main: &str) -> Prepared {
          [build]\n\
          target = \"go\"\n\
          [dependencies]\n\
-         std = \"0.4.0\"\n";
+         std = \"0.5.0\"\n";
     fs::write(root.join("flick.toml"), toml_text).expect("toml");
     fs::write(root.join("src/App/Main.fl"), main).expect("main");
     prepare_go_project(&root, toml_text)

@@ -60,11 +60,11 @@ fn an_incompatible_effect_blocks_build_and_run() {
             ("src/App/Main.fl", MAIN),
             (
                 "node_modules/@flick-lang/runtime/package.json",
-                "{ \"name\": \"@flick-lang/runtime\", \"version\": \"0.4.0\" }",
+                "{ \"name\": \"@flick-lang/runtime\", \"version\": \"0.5.0\" }",
             ),
             (
                 "node_modules/@flick-lang/effect-ts/package.json",
-                r#"{"version":"0.4.0","dependencies":{"effect":"4.1.2"}}"#,
+                r#"{"version":"0.5.0","dependencies":{"effect":"4.1.2"}}"#,
             ),
             (
                 "node_modules/@flick-lang/effect-ts/node_modules/effect/package.json",
@@ -100,7 +100,7 @@ fn the_installed_runtime_and_effect_are_in_the_cache_key() {
     fs::create_dir_all(&runtime).expect("dir");
     fs::write(
         runtime.join("package.json"),
-        "{ \"name\": \"@flick-lang/runtime\", \"version\": \"0.4.0\" }",
+        "{ \"name\": \"@flick-lang/runtime\", \"version\": \"0.5.0\" }",
     )
     .expect("write");
     build();
@@ -108,12 +108,12 @@ fn the_installed_runtime_and_effect_are_in_the_cache_key() {
     fs::create_dir_all(adapter.join("node_modules/effect")).expect("dir");
     fs::write(
         adapter.join("package.json"),
-        "{ \"name\": \"@flick-lang/effect-ts\", \"version\": \"0.4.0\" }",
+        "{ \"name\": \"@flick-lang/effect-ts\", \"version\": \"0.5.0\" }",
     )
     .expect("write");
     fs::write(
         adapter.join("package.json"),
-        r#"{"version":"0.4.0","dependencies":{"effect":"4.1.2"}}"#,
+        r#"{"version":"0.5.0","dependencies":{"effect":"4.1.2"}}"#,
     )
     .expect("write");
     fs::write(
@@ -172,7 +172,7 @@ fn rt_build_does_not_require_or_cache_effect() {
 fn a_mixed_rt_consumer_needs_a_compatible_adapter() {
     let adapter = |effect: &str| {
         format!(
-            r#"{{"name":"@flick-lang/effect-ts","version":"0.4.0","dependencies":{{"effect":"{effect}"}}}}"#
+            r#"{{"name":"@flick-lang/effect-ts","version":"0.5.0","dependencies":{{"effect":"{effect}"}}}}"#
         )
     };
     let dir = project(
@@ -182,7 +182,7 @@ fn a_mixed_rt_consumer_needs_a_compatible_adapter() {
             ("src/App/Main.fl", MAIN),
             (
                 "package.json",
-                r#"{"type":"module","dependencies":{"@flick-lang/effect-ts":"0.4.0"}}"#,
+                r#"{"type":"module","dependencies":{"@flick-lang/effect-ts":"0.5.0"}}"#,
             ),
             (
                 "node_modules/@flick-lang/effect-ts/package.json",
@@ -216,7 +216,7 @@ fn adapter_owns_its_effect_requirement() {
             ("src/App/Main.fl", MAIN),
             (
                 "node_modules/@flick-lang/effect-ts/package.json",
-                r#"{"name":"@flick-lang/effect-ts","version":"0.4.0","dependencies":{"effect":"4.2.0"}}"#,
+                r#"{"name":"@flick-lang/effect-ts","version":"0.5.0","dependencies":{"effect":"4.2.0"}}"#,
             ),
             (
                 "node_modules/@flick-lang/effect-ts/node_modules/effect/package.json",
@@ -229,7 +229,7 @@ fn adapter_owns_its_effect_requirement() {
     let manifest = dir.join("node_modules/@flick-lang/effect-ts/package.json");
     fs::write(
         &manifest,
-        r#"{"name":"@flick-lang/effect-ts","version":"0.4.0","dependencies":{"effect":"4.3.0"}}"#,
+        r#"{"name":"@flick-lang/effect-ts","version":"0.5.0","dependencies":{"effect":"4.3.0"}}"#,
     )
     .expect("write manifest");
     let out = flick_in(&dir, &["build"]);
@@ -247,7 +247,7 @@ fn contract_contents_invalidate_cache_without_a_version_change() {
             ("src/App/Main.fl", MAIN),
             (
                 "node_modules/@flick-lang/effect-ts/package.json",
-                r#"{"version":"0.4.0","dependencies":{"effect":"4.2.0"}}"#,
+                r#"{"version":"0.5.0","dependencies":{"effect":"4.2.0"}}"#,
             ),
             (
                 "node_modules/@flick-lang/effect-ts/node_modules/effect/package.json",
@@ -259,7 +259,7 @@ fn contract_contents_invalidate_cache_without_a_version_change() {
     let manifest = dir.join("node_modules/@flick-lang/effect-ts/package.json");
     fs::write(
         &manifest,
-        r#"{"version":"0.4.0","dependencies":{"effect":"4.2.0"},"contractRevision":2}"#,
+        r#"{"version":"0.5.0","dependencies":{"effect":"4.2.0"},"contractRevision":2}"#,
     )
     .expect("write");
     assert_eq!(code(&flick_in(&dir, &["build"])), Some(0));
@@ -282,7 +282,7 @@ fn adapter_resolves_dependencies_beside_the_real_pnpm_package() {
             ("src/App/Main.fl", MAIN),
             (
                 "node_modules/.pnpm/adapter/node_modules/@flick-lang/effect-ts/package.json",
-                r#"{"version":"0.4.0","dependencies":{"effect":"4.2.0"}}"#,
+                r#"{"version":"0.5.0","dependencies":{"effect":"4.2.0"}}"#,
             ),
             (
                 "node_modules/.pnpm/adapter/node_modules/effect/package.json",
@@ -315,7 +315,7 @@ fn locked_offline_install_checks_the_adapter_without_changing_manifests() {
             ("pnpm-lock.yaml", lock),
             (
                 "node_modules/@flick-lang/effect-ts/package.json",
-                r#"{"version":"0.4.0","dependencies":{"effect":"4.2.0"}}"#,
+                r#"{"version":"0.5.0","dependencies":{"effect":"4.2.0"}}"#,
             ),
             (
                 "node_modules/@flick-lang/effect-ts/node_modules/effect/package.json",
@@ -371,7 +371,7 @@ fn adapter_cannot_select_another_kernel_abi() {
             ("src/App/Main.fl", MAIN),
             (
                 "node_modules/@flick-lang/effect-ts/package.json",
-                r#"{"version":"0.4.0","dependencies":{"effect":"4.2.0","@flick-lang/runtime":"0.0.9"}}"#,
+                r#"{"version":"0.5.0","dependencies":{"effect":"4.2.0","@flick-lang/runtime":"0.0.9"}}"#,
             ),
             (
                 "node_modules/@flick-lang/effect-ts/node_modules/effect/package.json",
@@ -421,7 +421,7 @@ fn externally_linked_adapter_cannot_borrow_project_dependencies() {
     fs::create_dir(&external).expect("fresh external adapter");
     fs::write(
         external.join("package.json"),
-        r#"{"version":"0.4.0","dependencies":{"effect":"4.2.0"}}"#,
+        r#"{"version":"0.5.0","dependencies":{"effect":"4.2.0"}}"#,
     )
     .expect("manifest");
     fs::create_dir_all(dir.join("node_modules/@flick-lang")).expect("dir");
@@ -442,7 +442,7 @@ fn adapter_does_not_search_nested_node_modules_directories() {
             ("src/App/Main.fl", MAIN),
             (
                 "node_modules/@flick-lang/effect-ts/package.json",
-                r#"{"version":"0.4.0","dependencies":{"effect":"4.2.0"}}"#,
+                r#"{"version":"0.5.0","dependencies":{"effect":"4.2.0"}}"#,
             ),
             (
                 "node_modules/node_modules/effect/package.json",

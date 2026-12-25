@@ -24,11 +24,11 @@ let describe () = {
   }
   backend_api = range "0.1.0" "0.2.0"
   ir = range "0.35.0" "0.36.0"
-  language = range "0.4.0" "0.5.0"
+  language = range "0.5.0" "0.6.0"
   runtime_abis = [
     {
       name = "flickrt"
-      versions = range "0.4.0" "0.5.0"
+      versions = range "0.5.0" "0.6.0"
     },
     {
       name = "flick.kernel"

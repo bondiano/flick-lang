@@ -4,13 +4,13 @@
 # divergence `docs/formal` records. The list may only shrink.
 
 disagree docs/src/content/docs/reference/http-api.md 2e31308d084c0ace # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
-disagree docs/src/content/docs/reference/http-api.md 45b4a23ddcdbccb8 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
+disagree docs/src/content/docs/reference/http-api.md 2e4c514055fcf529 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/reference/regions.md 74e0a790d9f7b254 # the model's row has one `Scope` element, so acquiring into an inner and an outer region in one stage unifies the two (parameter-preserving rows: `Scope inner` and `Scope outer` are two elements)
 disagree docs/src/content/docs/reference/rpc.md abafd438ed31ded3 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/reference/rpc.md cf3996566f18614d # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/reference/server-fn.md 9a232262191b63ef # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/ru/reference/http-api.md 2e31308d084c0ace # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
-disagree docs/src/content/docs/ru/reference/http-api.md 45b4a23ddcdbccb8 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
+disagree docs/src/content/docs/ru/reference/http-api.md 2e4c514055fcf529 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/ru/reference/regions.md 74e0a790d9f7b254 # the model's row has one `Scope` element, so acquiring into an inner and an outer region in one stage unifies the two (parameter-preserving rows: `Scope inner` and `Scope outer` are two elements)
 disagree docs/src/content/docs/ru/reference/rpc.md abafd438ed31ded3 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/ru/reference/rpc.md cf3996566f18614d # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)

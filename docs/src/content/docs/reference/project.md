@@ -19,7 +19,7 @@ test-dir = "test"
 entry = "App.Main"
 
 [dependencies]
-std = "0.4.0"
+std = "0.5.0"
 
 [build]
 out-dir = "dist"
@@ -299,21 +299,21 @@ A project compiles the Flick libraries it depends on from their sources.
 ```toml
 [dependencies]
 contract = { path = "../contract" }
-std = { git = "https://github.com/bondiano/flick-lang", tag = "std-v0.4.0", subdir = "packages/std" }
+std = { git = "https://github.com/bondiano/flick-lang", tag = "std-v0.5.0", subdir = "packages/std" }
 text = { url = "https://example.com/text-1.0.0.tgz", sha256 = "<64 hexadecimal digits>" }
 ```
 
 An official package (one of the table below) may name only its release:
-`std = "0.4.0"`, or `std = { version = "0.4.0" }`, is the git source of the
-official repository at the tag `std-v0.4.0` with `subdir = "packages/std"`;
+`std = "0.5.0"`, or `std = { version = "0.5.0" }`, is the git source of the
+official repository at the tag `std-v0.5.0` with `subdir = "packages/std"`;
 every official package of a release shares that tag. The version is three
 numbers, and `version` goes with no other source key. Another name with a
 version alone is `FLICK-P032`.
 
 ```toml
 [dependencies]
-std = "0.4.0"
-http = { version = "0.4.0" }
+std = "0.5.0"
+http = { version = "0.5.0" }
 ```
 
 Every module of a project that declares `std`, from any source, imports
@@ -325,7 +325,7 @@ of its sources, turns the import off:
 
 ```toml
 [dependencies]
-std = { version = "0.4.0", prelude = false }
+std = { version = "0.5.0", prelude = false }
 ```
 
 A module of `std` that its `src/modules.txt` does not list, such as
@@ -363,8 +363,8 @@ declaring them; using one without a manifest is `FLICK-R021`.
 
 ```toml
 [dependencies]
-std = "0.4.0"
-http = "0.4.0" # also brings `stream`
+std = "0.5.0"
+http = "0.5.0" # also brings `stream`
 ```
 
 `flick new` writes `std` of its release into the manifest, with the
@@ -422,7 +422,7 @@ copy or a fork by path, git or tarball, loads as an ordinary package, and so do
 the official packages that use it; its `@lang` items and `flick:` bindings are
 `FLICK-R016`.
 
-Every official package declares its compiler version range (`flick = ">=0.4, <0.5"`)
+Every official package declares its compiler version range (`flick = ">=0.5, <0.6"`)
 and roles ABI version (`roles = 1`) under `[package]`. The compiler checks both
 before checking any module: a compiler outside the `flick` range is
 `FLICK-P033`, another `roles` version is `FLICK-P068`, and a broken set of
@@ -454,7 +454,7 @@ build it, the last a semver requirement:
 [package]
 name = "text"
 version = "1.0.0"
-flick = ">=0.4, <0.5"
+flick = ">=0.5, <0.6"
 
 [package.abi]
 "flick.javascript-ffi" = "0.1.0"
