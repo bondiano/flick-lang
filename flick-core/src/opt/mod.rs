@@ -289,7 +289,7 @@ mod eval_structural_tests;
 mod eval_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod fuse_list_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod fuse_shared_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gadt_tests;
