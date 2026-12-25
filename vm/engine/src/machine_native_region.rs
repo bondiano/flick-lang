@@ -398,7 +398,8 @@ impl Machine<'_, '_> {
         if t2.region_hook != RegionBailoutHook::None || t2.region_backoff.skips_heap(code) {
             return None;
         }
-        let budget = i64::try_from(fuel).unwrap_or(i64::MAX);
+        // a region counts no fuel from `i64::MAX`, and the backoff needs the count
+        let budget = i64::try_from(fuel).map_or(i64::MAX - 1, |fuel| fuel.min(i64::MAX - 1));
         let run = regions.run(
             entry,
             self.heap,
