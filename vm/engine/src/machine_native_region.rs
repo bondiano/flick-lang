@@ -276,7 +276,7 @@ impl Machine<'_, '_> {
             t2.counters.region_calls += 1;
         }
 
-        match execute_region_entry(
+        let (outcome, copies) = execute_region_entry(
             handle,
             meta,
             self.heap,
@@ -287,7 +287,11 @@ impl Machine<'_, '_> {
             region_fuel,
             stack_budget,
             hook,
-        ) {
+        );
+        if let Some(t2) = self.native.as_mut() {
+            t2.counters.region_copies += copies;
+        }
+        match outcome {
             RegionRunOutcome::Completed {
                 result,
                 remaining_fuel,

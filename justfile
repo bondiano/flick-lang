@@ -46,6 +46,7 @@ lint-wasm32-compiler:
     cargo clippy -p flick-wasmtime-host --target wasm32-unknown-unknown -- -D warnings
 
 lint-wasm32-vm:
+    cargo clippy -p flick-vm-heap --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-core --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-stdlib --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-kernel --target wasm32-unknown-unknown -- -D warnings
@@ -249,8 +250,10 @@ feature-check-core:
     cargo clippy -p flick --no-default-features -- -D warnings
 
 feature-check-vm:
+    cargo clippy -p flick-vm-heap --all-targets --no-default-features -- -D warnings
+    cargo clippy -p flick-vm-heap --all-targets -- -D warnings
     cargo clippy -p flick-vm-core --all-targets --no-default-features -- -D warnings
-    for feature in record-shapes vm-plugins; do cargo clippy -p flick-vm-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
+    for feature in record-shapes vm-plugins pinned-heap; do cargo clippy -p flick-vm-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-vm-stdlib --all-targets --no-default-features -- -D warnings
     for feature in native-host record-shapes ffi; do cargo clippy -p flick-vm-stdlib --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-vm-kernel --all-targets --no-default-features -- -D warnings

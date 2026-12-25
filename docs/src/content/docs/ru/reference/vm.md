@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: "2eba661eb939f97e"
+source_hash: "6218dcdf0d1db6bc"
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -261,16 +261,17 @@ let main () =
 
 ### Крейты рабочего пространства
 
-`flick-vm` выступает фасадом, реэкспортирующим публичный API ВМ и пробрасывающим все перечисленные Cargo-фичи поверх шести внутренних крейтов рабочего пространства с ациклическими границами, проверяемыми Cargo:
+`flick-vm` выступает фасадом, реэкспортирующим публичный API ВМ и пробрасывающим все перечисленные Cargo-фичи поверх семи внутренних крейтов рабочего пространства с ациклическими границами, проверяемыми Cargo:
 
 | Крейт | Путь | Ответственность и граница безопасности |
 | - | - | - |
+| `flick-vm-heap` | `vm/heap/` | Буфер слов кучи Движка, который можно закрепить по фиксированному адресу (`unsafe` изолирован в `vm/heap/src/reserve.rs`; без закрепления совместим с `wasm32`). |
 | `flick-vm-core` | `vm/core/` | Общие значения, куча с подсчётом ссылок `Heap`, плоские NaN-boxed значения `FlatVal` (`<= 8` Б) и куча `FlatHeap` Движка (`vm/core/src/flat/`), интернированные теги/поля/формы, причины ошибок, формы записей, снимки кучи, состояние отладчика и типы возможностей/лимитов песочницы (`#![forbid(unsafe_code)]`, совместим с `wasm32`). |
 | `flick-vm-stdlib` | `vm/stdlib/` | Уровнево-нейтральные хуки, чистые примитивы, движок CLI, кооперативные помощники рантайма, безопасные типы ABI для FFI и чистые/детерминированные швы хоста (`#![forbid(unsafe_code)]`, совместим с `wasm32`). |
 | `flick-vm-kernel` | `vm/kernel/` | Общее семантическое ядро рантайма (файберы, группы, обработчики, продолжения, слои, области/арены, генераторы, координаторы, восстановление, раскрутка, ленивые ячейки, ресурсы, планировщик, очистка, отладчик, песочница и вызовы FFI/плагинов), параметризованное трейтами представлений уровней (`#![forbid(unsafe_code)]`, совместим с `wasm32`). |
 | `flick-vm-reference` | `vm/reference/` | Интерпретатор Эталона по AST/CFG и трассировка правил Lean; зависит только от `flick-vm-core`, `flick-vm-stdlib` и `flick-vm-kernel` (`#![forbid(unsafe_code)]`, совместим с `wasm32`). |
 | `flick-vm-engine` | `vm/engine/` | Компилятор регистрового байткода Движка, проходы подготовки, верификатор, регистровая машина и эмиттер/бэкенд Cranelift `native/`; зависит только от `flick-vm-core`, `flick-vm-stdlib` и `flick-vm-kernel` (`#![forbid(unsafe_code)]`, совместим с `wasm32` под `wasm-region-emit`). |
-| `flick-vm-host` | `vm/host/` | Нативные сервисы ОС (`http`, `graphics`, `window`, `sqlite`, ФС/процессы/часы/окружение/случайные числа, Node `HostBridge`), HTTP-воркер ВМ и C FFI (исключён на `wasm32`; единственный Rust-крейт ВМ с разрешённым `unsafe`, изолированным в `vm/host/src/ffi/raw.rs`). |
+| `flick-vm-host` | `vm/host/` | Нативные сервисы ОС (`http`, `graphics`, `window`, `sqlite`, ФС/процессы/часы/окружение/случайные числа, Node `HostBridge`), HTTP-воркер ВМ и C FFI (исключён на `wasm32`; `unsafe` изолирован в `vm/host/src/ffi/raw.rs`). |
 | `flick-vm` | `vm/flick-vm/` | Публичный фасад, `VmSession`, кодек и верификатор образов `.fvm`, `--attach`, `embed`, `repl_host`, `plugins`, упаковка Quickbin и автономный бинарник `flick-vm` (`#![forbid(unsafe_code)]`). |
 
 ### Нативный и браузерный (`wasm32`) рантаймы
@@ -494,7 +495,7 @@ flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--entry <Module
 ```
 
 - Исполняет проверенные образы `.fvm` (холодные и тёплые) с теми же `Platform.args ()`, окружением, потоковым вводом-выводом и кодами выхода, что `flick run --target vm`, отклоняя несовпадающие хеши с выводом обоих 64-символьных хешей в stderr.
-- `--stats-json <PATH|->` записывает детерминированные счётчики `RunStats` в JSON-файл или stderr (`-`): `tier` (`"reference"` или `"engine"`), `native` (исполнял ли Движок нативный код), `instructions_dispatched`, `allocations`, `frees`, `dups`, `drops`, `reuses`, `frames`, `native_calls`, `region_calls`, `loop_bailouts`, `region_bailouts` и `guard_fallbacks`.
+- `--stats-json <PATH|->` записывает детерминированные счётчики `RunStats` в JSON-файл или stderr (`-`): `tier` (`"reference"` или `"engine"`), `native` (исполнял ли Движок нативный код), `instructions_dispatched`, `allocations`, `frees`, `dups`, `drops`, `reuses`, `frames`, `native_calls`, `region_calls`, `loop_bailouts`, `region_bailouts`, `region_copies` (объекты кучи, скопированные в память нативного региона и обратно) и `guard_fallbacks`.
 - Отслеживаемые бюджеты производительности и детерминированных счётчиков с нулевым допуском хранятся в [`tools/perf/budgets.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/budgets.json) (`vm.runtime.binary`, `vm.dispatch`, `vm.plugin.call` — микросекунды вызова плагина ВМ из программы на Движке, где пример байтов меняет 1 КиБ на месте, — `load.json.vm.*` и `vm.bench.{numeric,validation,mtl}` вместе с их `.dispatches`, `.allocations`, `.frames` и `.native_calls`) и проверяются в CI через [`.github/workflows/perf.yml`](https://github.com/bondiano/flick-lang/blob/main/.github/workflows/perf.yml) (`just perf`).
 - Корпус [flick-bench](https://github.com/bondiano/flick-bench), закреплённый в [`tools/perf/bench-pin.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/bench-pin.json), добавляет `bench.vm.ns_per_instr` (наносекунды на интерпретируемую инструкцию по наклону между шкалами `small` и `small2`), `bench.{vm.interp,vm.native,go,js}.ratio` (средние геометрические отношения процессорного времени Flick к рукописному Rust) и детерминированный `bench.vm.dispatches`. Корпус также измеряет Go, JavaScript, Java, OCaml, Erlang, Python и Lua на раннерах GitHub и публикует результаты на [bondiano.github.io/flick-bench](https://bondiano.github.io/flick-bench/).
 - `just profile-vm <image.fvm> [tier] [native]` (по умолчанию `engine off`) собирает `flick-vm` в Cargo-профиле `profiling` (символы, указатели кадров) и записывает профиль CPU образа через `perf`.

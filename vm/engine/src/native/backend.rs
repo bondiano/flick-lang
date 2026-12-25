@@ -52,6 +52,7 @@ pub struct RegionHostData {
     pub(crate) extra_record_fields: Vec<String>,
     pub(crate) boundary_nodes: usize,
     pub(crate) node_budget: Option<usize>,
+    pub(crate) copies: u64,
 }
 
 impl RegionHostData {
@@ -66,6 +67,7 @@ impl RegionHostData {
             extra_record_fields: Vec::new(),
             boundary_nodes: 0,
             node_budget: None,
+            copies: 0,
         }
     }
 
@@ -77,6 +79,7 @@ impl RegionHostData {
         self.extra_record_fields.clear();
         self.boundary_nodes = 0;
         self.node_budget = None;
+        self.copies = 0;
     }
 }
 

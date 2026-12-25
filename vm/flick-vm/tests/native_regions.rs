@@ -4,6 +4,8 @@
 
 #[path = "native_regions_support/bailouts.rs"]
 mod bailouts;
+#[path = "native_regions_support/copies.rs"]
+mod copies;
 #[path = "native_regions_support/int64.rs"]
 mod int64;
 #[path = "native_regions_support/mtl.rs"]

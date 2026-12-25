@@ -195,7 +195,7 @@ const main = async () => {
         const s = row.stats;
         console.log(
           `vm bench ${row.name}: VM ${row.vmMs} ms, JS ${row.jsMs} ms, Go ${row.goMs} ms, TS+Effect ${row.tsEffectMs} ms `
-          + `(checksum=${row.checksum}, dispatches=${s.instructions_dispatched}, allocs=${s.allocations}, frames=${s.frames}, native=${s.native_calls}, regions=${s.region_calls})`,
+          + `(checksum=${row.checksum}, dispatches=${s.instructions_dispatched}, allocs=${s.allocations}, frames=${s.frames}, native=${s.native_calls}, regions=${s.region_calls}, copies=${s.region_copies})`,
         );
       }
       const comparisonMd = formatVmComparisonTable(vmBench.comparisons, loadJsonSummary);
