@@ -447,9 +447,8 @@ export function classifyChangedPaths(files, { isPr = false, graph }) {
   for (const file of files) {
     const top = file.split("/")[0];
     // The Conduit job also drives the installed fullstack starter and the
-    // external Void server. Keep each path's normal compiler checks too.
-    if (file.startsWith("examples/void/") || file.startsWith("packages/void-app/") ||
-        file.startsWith("backends/js/src/component/templates/fullstack/") ||
+    // external HTTP consumer. Keep each path's normal compiler checks too.
+    if (file.startsWith("backends/js/src/component/templates/fullstack/") ||
         file.startsWith("flick/tests/cli/cli_fullstack") ||
         file === "flick/src/commands/build.rs" || file === "tools/astro-flick/vite.mjs") {
       state.flags.run_conduit = true;

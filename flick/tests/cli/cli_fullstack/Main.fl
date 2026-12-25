@@ -3,6 +3,7 @@ module App.Main exposing (main)
 import App
 import Config
 import Deferred
+import Greetings exposing (Greeting, greetings)
 import Host
 import Http.Headers
 import Http.Method
@@ -15,17 +16,9 @@ import Platform
 import Redacted
 import Scope
 import Server
-import Void.App as Void
-import Void.Node as Node
-
-service Greeting =
-  prefix : Unit -> String
 
 service Session =
   user : Unit -> String
-
-greetings : Void.Plugin none none {Greeting}
-let greetings = Void.plugin "greetings" (Layer.succeed Greeting { prefix = fun () -> "hello" })
 
 greet : Unit ->{Server.Server, Greeting, Session; Server.Unauthorized} String
 server fn greet () = Greeting.prefix () ++ " " ++ Session.user ()
@@ -50,22 +43,23 @@ let start () =
   try
     scope s {
       Scope.add_finalizer (task { Platform.stdout_line "closed" })
-      let token = Config.get (Config.redacted "VOID_DEMO_TOKEN")
-      if String.is_empty (Redacted.reveal token) then App.fail "empty VOID_DEMO_TOKEN"
-      let options = Node.options ()
+      let token = Config.get (Config.redacted "TEST_AUTH_TOKEN")
+      if String.is_empty (Redacted.reveal token) then App.fail "empty TEST_AUTH_TOKEN"
+      let port = Config.get (Config.with_default 0 (Config.port "PORT"))
+      let options = { host = "127.0.0.1"; port; gracefulShutdownTimeout = None }
       let functions = Server.authenticated Session (authenticate token) [server greet]
       let ready : Http.Router.Route {Async} none =
         Http.Router.route (Some Http.Method.GET) "/health" health
-      let listening = Node.serve options functions [ready]
+      let rpc = Http.Router.route (Some Http.Method.POST) Server.path (Server.handler functions)
+      let listening = Http.Server.serve options (Http.Router.router Http.Router.config [rpc, ready])
       Platform.stdout_line ("ready " ++ Http.Server.format_address (Http.Server.address listening))
       Deferred.await_ (Deferred.make ())
     }
   with
-  | Config.ConfigError _ -> App.fail "invalid PORT or VOID_DEMO_TOKEN"
+  | Config.ConfigError _ -> App.fail "invalid PORT or TEST_AUTH_TOKEN"
   | Http.ServerError.ServeError _ -> App.fail "cannot start server"
 
 main : Unit ->{State, Async, Host.Console, Host.Environment; AppError} Unit
 let main () =
-  let application = Layer.merge Node.platform.layer greetings.layer
-  Platform.stdout_line (Node.platform.name ++ " + " ++ greetings.name)
-  provide application { start () }
+  let platform = Layer.merge Server.node Http.Server.layer_services
+  provide (Layer.merge platform greetings) { start () }
