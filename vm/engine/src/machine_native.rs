@@ -163,7 +163,7 @@ pub(super) fn execute_prepared_with_runtime<'p>(
             );
         }
     };
-    let (k_outcome, counters, stdout, stderr) = {
+    let (k_outcome, mut counters, stdout, stderr) = {
         let mut machine = Machine::new(
             &mut flat,
             image,
@@ -183,7 +183,7 @@ pub(super) fn execute_prepared_with_runtime<'p>(
     let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
     match flat.finish() {
         Ok(stats) => heap.merge_external_stats(&stats, flat.peak_live_bytes()),
-        Err(error) => debug_assert!(false, "a run left objects: {error}"),
+        Err(_) => counters.left_objects = flat.stats().live_objects,
     }
     (
         ExecutionReport {

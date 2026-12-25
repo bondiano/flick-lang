@@ -349,6 +349,7 @@ fn run_program(
     heap.drop_value(value).expect("drop");
     heap.finish().expect("no leaks");
     assert_eq!((rendered, run.report.stdout), expected, "{function} {n}");
+    assert_eq!(run.counters.left_objects, 0, "{function} {n}");
     run.counters
 }
 
