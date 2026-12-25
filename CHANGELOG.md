@@ -162,13 +162,13 @@ first.
 - **Unread lengths in Go.** `let _n = List.length xs` no longer breaks the Go
   build.
 - **Evaluation order in JS and Go.** Operands run in the order they are
-  written, as the language specifies, also where a build reads them in
-  another order: in release JS, the `String` functions that act on their
-  last argument (`slice`, `join`, `replace_all`, `contains`,
-  `starts_with`, `ends_with`, `split`), `Option.with_default` over
-  `List.get`, piped `Int.max` and `Int.min`, and unpiped `List.contains`;
-  in Go, `xs ++ [x]` and, in release builds, `List.fold_left f init xs`.
-  Before, an effect or defect written first could happen second.
+  written, also where a build reads them in another order: in release JS,
+  the `String` functions that act on their last argument (`slice`, `join`,
+  `replace_all`, `contains`, `starts_with`, `ends_with`, `split`),
+  `Option.with_default` over `List.get`, piped `Int.max` and `Int.min`, and
+  unpiped `List.contains`; in Go, `xs ++ [x]` and, in release builds,
+  `List.fold_left f init xs`. Before, an effect or defect written first
+  could happen second.
 - **Record updates in release JS and Go.** `{ ...r; x = v }` no longer
   changes `r` where something still refers to it or reads it. A release build
   writes into a record nothing else refers to instead of copying it, and it
@@ -181,6 +181,8 @@ first.
   data, compare the cell itself, as `Ref.same`, JavaScript and Go do. The VM
   compares other mutable cells and arrays the same way. Before, it stopped
   with "cell equality requires Ref.same".
+- **Unreachable cells in the VM.** It frees `Ref` cells nothing can
+  reach, cycles too, as the program runs, not only at its end.
 - **Recursive local functions and `Send`.** A signed local `let rec` that
   captures no storage of its owner may be captured by a child fiber. Before,
   calling itself was enough for `FLICK-T120`. So may a value whose type
@@ -188,11 +190,11 @@ first.
 - **Closures inside data in callbacks.** A callback may return a closure over
   its parameter inside a list, a tuple, a record or a constructor, as in
   `map (fun x -> [fun () -> x]) fa`. Before, only the closure alone was
-  accepted, and the others were `FLICK-T007`.
+  accepted (`FLICK-T007`).
 - **Erased equality witnesses compose.** Several `erased (Eq a b)` parameters
   of one function hold together, and `Eq (List a) (List b)` also equates `a`
-  and `b`. The type checker accepted such functions, but the JS and Go
-  backends failed to build them with `FLICK-P013`.
+  and `b`. Before, JS and Go builds failed on such functions with
+  `FLICK-P013`.
 
 ### Tooling
 
