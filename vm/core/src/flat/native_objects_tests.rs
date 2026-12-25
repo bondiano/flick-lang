@@ -14,7 +14,8 @@ const CAP: usize = 3;
 fn make(heap: &mut FlatHeap, child: Option<FlatVal>) -> FlatVal {
     let at = heap.native.state;
     let log = heap.words[at + state::LOG_NEXT];
-    let head = at + state::HEAP_FREE + CAP - HEADER_WORDS;
+    let head = at + state::HEAP_FREE + list_of(CAP);
+    heap.words[at + state::LEFT] -= address(CAP);
     let free = heap.words[head] as usize;
     let ptr = if free != 0 && log < heap.words[at + state::LOG_END] {
         heap.words[log as usize / 8] = free as u64;
@@ -58,6 +59,19 @@ fn free_blocks(heap: &FlatHeap) -> Vec<u32> {
     })
     .take_while(|&ptr| ptr != 0)
     .collect()
+}
+
+#[test]
+fn each_size_of_blocks_has_a_list() {
+    let sizes: Vec<_> = (2..=LISTED_WORDS.1 + 1)
+        .map(|words| usize::from(FlatHeap::rounded_words(words)))
+        .filter(|&words| words <= LISTED_WORDS.1)
+        .collect();
+    let mut lists: Vec<_> = sizes.iter().map(|&words| list_of(words)).collect();
+    lists.dedup();
+    assert!(lists.is_sorted_by(|one, next| one < next));
+    assert!(lists.iter().all(|&list| list < LISTS));
+    assert_eq!(lists, LIST_OF_CLASS);
 }
 
 #[test]
@@ -127,7 +141,7 @@ fn new_objects_stay_under_a_limit_on_bytes() {
     heap.begin_new_objects().expect("a pinned heap");
     let one = make(&mut heap, Some(kept));
     let two = make(&mut heap, Some(one));
-    assert!(!heap.grow_new_objects(CAP as u32));
+    assert_eq!(heap.words[heap.native.state + state::LEFT], 0);
     let mut roots = [two];
     heap.adopt_new_objects(&mut roots).expect("roots");
     assert!(!heap.byte_limit_hit());

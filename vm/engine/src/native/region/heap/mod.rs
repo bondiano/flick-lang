@@ -24,15 +24,16 @@ use super::arena::GL_ARENA_END;
 const IMP_FIELD_SLOT: u32 = 0;
 const IMP_CLOSURE_CODE: u32 = 1;
 const IMP_GROW: u32 = 2;
+const IMP_LOG_FULL: u32 = 3;
 
 /// What a closure without code here runs.
-const FN_NO_CODE: u32 = 3;
+const FN_NO_CODE: u32 = 4;
 /// The functions of `objects`, which only a module that makes objects has.
-const FN_ALLOC: u32 = 4;
-const FN_RELEASE: u32 = 5;
-const FN_EMPTY: u32 = 6;
-const FN_REUSE: u32 = 7;
-const FN_UNIQUE: u32 = 8;
+const FN_ALLOC: u32 = 5;
+const FN_RELEASE: u32 = 6;
+const FN_EMPTY: u32 = 7;
+const FN_REUSE: u32 = 8;
+const FN_UNIQUE: u32 = 9;
 
 /// The address of the block native code keeps its state in.
 const GL_STATE: u32 = GL_ARENA_END;

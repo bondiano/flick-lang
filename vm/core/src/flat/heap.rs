@@ -30,12 +30,12 @@ use super::val::FlatVal;
 
 static NEXT_FLAT_HEAP_ID: AtomicU64 = AtomicU64::new(1);
 
-const EXACT_FREE_MAX_WORDS: usize = 16;
-const LARGE_BUCKETS: [usize; 14] = [
+pub(super) const EXACT_FREE_MAX_WORDS: usize = 16;
+pub(super) const LARGE_BUCKETS: [usize; 14] = [
     24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 1024, 2048, 4096, 8192,
 ];
 /// The class of blocks above every bucket, which differ in size.
-const UNBOUNDED_CLASS: usize = EXACT_FREE_MAX_WORDS - 1 + LARGE_BUCKETS.len();
+pub(super) const UNBOUNDED_CLASS: usize = EXACT_FREE_MAX_WORDS - 1 + LARGE_BUCKETS.len();
 const FREE_CLASSES: usize = UNBOUNDED_CLASS + 1;
 
 /// Opaque identity of a [`FlatHeap`] instance for cross-heap checks.

@@ -15,7 +15,7 @@ use super::native_regions_support::{lower_source, run_reference_rendered};
 
 const SRC: &str = r#"
 module Regions.Objects exposing (
-  chains, long_chain, trees, records, updates, shared, closures, options, whole_list, globals, wide, big, mixed, any_value, often, too_deep, after_too_deep
+  chains, long_chain, trees, records, updates, shared, closures, options, whole_list, globals, wide, big, mixed, any_value, often, replaced, too_deep, after_too_deep
 )
 
 import Host
@@ -260,6 +260,19 @@ let rec repeat turns acc p =
     if turns == 5 then Host.raw_stdout_line "run"
     repeat (turns - 1) ((acc + p.x) % 100003) (swapped 9 p)
 
+replaced : Int ->{IO} Int
+let replaced n =
+  Host.raw_stdout_line "run"
+  replace 30 n End
+
+replace : Int -> Int -> Chain Int ->{IO} Int
+let rec replace turns n items =
+  if turns <= 0 then
+    sum items 0
+  else
+    if turns == 5 then Host.raw_stdout_line "run"
+    replace (turns - 1) n (chain (n + sum items 0 % 2) End)
+
 too_deep : Int ->{IO} Int
 let too_deep n =
   Host.raw_stdout_line "run"
@@ -292,7 +305,13 @@ const IN_PLACE: [&str; 13] = [
 const FUEL: u64 = 50_000_000;
 
 static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
-    let others = ["any_value", "often", "too_deep", "after_too_deep"];
+    let others = [
+        "any_value",
+        "often",
+        "replaced",
+        "too_deep",
+        "after_too_deep",
+    ];
     let entries: Vec<_> = (IN_PLACE.iter().chain(&others))
         .map(|entry| Name::new("Regions.Objects", *entry))
         .collect();
@@ -302,7 +321,17 @@ static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
 /// Runs `function` on `n` in `heap` with native regions, checks it against the
 /// Reference, and that it left nothing.
 fn run_in(heap: &mut Heap, function: &str, n: i32) -> ExecutionCounters {
-    let (entry, program) = (Name::new("Regions.Objects", function), &*PROGRAM);
+    run_program(&PROGRAM, "Regions.Objects", heap, function, n)
+}
+
+fn run_program(
+    program: &Program,
+    module: &str,
+    heap: &mut Heap,
+    function: &str,
+    n: i32,
+) -> ExecutionCounters {
+    let entry = Name::new(module, function);
     let prepared = native::prepare(program, &entry).expect("prepare");
     let expected = run_reference_rendered(program, &entry, vec![Value::Int(n)], FUEL);
     let run = native::execute_prepared_with_region_hook(
@@ -367,9 +396,104 @@ fn many_calls_do_not_make_the_heap_larger() {
     if !native::is_native_regions_enabled() {
         return;
     }
-    let counters = run("often", 3);
-    assert!(counters.region_heap_calls >= 3000, "{counters:?}");
-    assert!(counters.heap_words < 5000, "{counters:?}");
+    for limit in [None, Some(64 << 10)] {
+        let mut heap = Heap::new();
+        heap.set_byte_limit(limit);
+        let counters = run_in(&mut heap, "often", 3);
+        assert!(counters.region_heap_calls >= 3000, "{counters:?}");
+        assert!(counters.heap_words < 5000, "{limit:?}: {counters:?}");
+    }
+}
+
+// each call makes a chain of 4-word links, and frees the one before
+#[test]
+fn a_call_uses_all_the_blocks_that_are_free() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let counters = run("replaced", 5000);
+    assert!(counters.region_heap_calls >= 28, "{counters:?}");
+    assert!(counters.heap_words < 50_000, "{counters:?}");
+}
+
+/// `inside` makes and frees a record of `fields` fields in each turn of one
+/// call, and each call of `between` one that the next call frees.
+fn wide_records(fields: usize) -> Program {
+    let list = |item: fn(usize) -> String| (0..fields).map(item).collect::<Vec<_>>().join("; ");
+    let (types, values) = (
+        list(|field| format!("f{field} : Int")),
+        list(|field| format!("f{field} = n + {field}")),
+    );
+    let source = format!(
+        r#"
+module Regions.Wide exposing (inside, between)
+
+import Host
+
+type alias Wide = {{ {types} }}
+
+fresh : Int -> Wide
+let fresh n = {{ {values} }}
+
+summed : Int -> Int -> Int
+let rec summed turns acc =
+  if turns <= 0 then
+    acc
+  else
+    let r = fresh turns
+    summed (turns - 1) ((acc + r.f1 + r.f9) % 1009)
+
+renewed : Int -> Wide -> Wide
+let rec renewed turns r =
+  if turns <= 0 then r else renewed (turns - 1) {{ ...r; f0 = r.f1; f1 = r.f0 + 1 }}
+
+inside : Int ->{{IO}} Int
+let inside n =
+  Host.raw_stdout_line "run"
+  summed n 0
+
+between : Int ->{{IO}} Int
+let between n =
+  Host.raw_stdout_line "run"
+  repeat n (fresh n)
+
+repeat : Int -> Wide ->{{IO}} Int
+let rec repeat turns r =
+  if turns <= 0 then
+    r.f0
+  else
+    if turns == 5 then Host.raw_stdout_line "run"
+    repeat (turns - 1) (renewed 9 r)
+"#
+    );
+    let entry = |name| Name::new("Regions.Wide", name);
+    lower_source(&source, &[entry("inside"), entry("between")])
+}
+
+// a record of n fields takes n + 2 words, which these sizes fill
+#[test]
+fn records_of_every_size_are_made_where_others_were() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    for words in [16, 24, 32, 48, 64, 96, 128] {
+        let program = wide_records(words - 2);
+        for limit in [None, Some(64 << 10)] {
+            let run = |function: &str| {
+                let mut heap = Heap::new();
+                heap.set_byte_limit(limit);
+                run_program(&program, "Regions.Wide", &mut heap, function, 2000)
+            };
+            let counters = run("inside");
+            assert!(is_in_place(&counters), "{words} {limit:?}: {counters:?}");
+            let counters = run("between");
+            assert!(counters.region_heap_calls >= 2000, "{words}: {counters:?}");
+            assert!(
+                counters.heap_words < 8000,
+                "{words} {limit:?}: {counters:?}"
+            );
+        }
+    }
 }
 
 #[test]

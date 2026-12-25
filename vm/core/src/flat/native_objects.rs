@@ -16,7 +16,7 @@
 
 use std::ops::Range;
 
-use super::heap::FlatHeap;
+use super::heap::{EXACT_FREE_MAX_WORDS, FlatHeap, LARGE_BUCKETS, UNBOUNDED_CLASS};
 #[cfg(debug_assertions)]
 use super::layout::word0_refcount;
 use super::layout::{
@@ -29,13 +29,44 @@ use crate::heap::Error;
 /// gives out generations from 1 in debug builds, and only 0 in release builds.
 pub const NEW_OBJECT_GEN: u16 = if cfg!(debug_assertions) { 0 } else { 1 };
 
-/// The free lists native code uses: blocks of 2 to 16 words, a list per size.
-pub const NATIVE_FREE_CLASSES: usize = 15;
+/// The sizes of blocks native code uses, in words: up to the first number each
+/// has a list of its own, and up to the second those the heap rounds to.
+pub const LISTED_WORDS: (usize, usize) =
+    (EXACT_FREE_MAX_WORDS, LARGE_BUCKETS[LARGE_BUCKETS.len() - 1]);
+
+/// The free lists native code uses.
+pub const LISTS: usize = list_of(LISTED_WORDS.1) + 1;
+
+/// The list of blocks of `cap` words. The larger sizes are powers of two and
+/// the numbers halfway between, so native code computes it as well.
+#[must_use]
+pub const fn list_of(cap: usize) -> usize {
+    if cap <= LISTED_WORDS.0 {
+        return cap - 2;
+    }
+    let log = cap.ilog2() as usize;
+    2 * log + ((cap >> (log - 1)) & 1) + 6
+}
+
+/// The list for each class of free blocks in the heap.
+const LIST_OF_CLASS: [usize; UNBOUNDED_CLASS] = {
+    let mut lists = [0; UNBOUNDED_CLASS];
+    let mut class = 0;
+    while class < UNBOUNDED_CLASS {
+        lists[class] = if class + 2 <= EXACT_FREE_MAX_WORDS {
+            class
+        } else {
+            list_of(LARGE_BUCKETS[class + 1 - EXACT_FREE_MAX_WORDS])
+        };
+        class += 1;
+    }
+    lists
+};
 
 /// The block that native code reads and writes, in words from its start. Native
 /// addresses count bytes, and the lists count words, as in the heap.
 pub mod state {
-    use super::NATIVE_FREE_CLASSES;
+    use super::LISTS;
 
     /// The address after the last new object at the end of the heap.
     pub const TAIL: usize = 2;
@@ -45,14 +76,15 @@ pub mod state {
     pub const LOG_NEXT: usize = 4;
     /// The address after the last entry of the log.
     pub const LOG_END: usize = 5;
-    /// The first free block of each size among the new objects.
-    pub const OWN_FREE: usize = 6;
-    /// The first free block of each size that the heap still offers.
-    pub const HEAP_FREE: usize = OWN_FREE + NATIVE_FREE_CLASSES;
-    /// The free blocks taken from the heap, a word each. When the log is full,
-    /// new objects go to the end of the heap.
-    pub const LOG: usize = HEAP_FREE + NATIVE_FREE_CLASSES;
-    pub const LOG_ENTRIES: usize = 2048;
+    /// The bytes that new objects may still take from the heap.
+    pub const LEFT: usize = 6;
+    /// The first free block of each list among the new objects.
+    pub const OWN_FREE: usize = 7;
+    /// The first free block of each list that the heap still offers.
+    pub const HEAP_FREE: usize = OWN_FREE + LISTS;
+    /// The free blocks taken from the heap, a word each.
+    pub const LOG: usize = HEAP_FREE + LISTS;
+    pub const LOG_ENTRIES: usize = 256;
     pub const WORDS: usize = LOG + LOG_ENTRIES;
 }
 
@@ -93,18 +125,15 @@ impl FlatHeap {
         let len = self.words.len();
         let limit = self.room_for(len + HEADROOM)?;
         let log = address(at + state::LOG);
-        // under a limit on bytes every new word counts, so none hides in a block
-        let entries = if self.byte_limit.is_some() {
-            0
-        } else {
-            state::LOG_ENTRIES
-        };
+        let left =
+            (self.byte_limit).map_or(usize::MAX, |bytes| bytes.saturating_sub(self.live_bytes));
         self.words[at + state::TAIL] = address(len);
         self.words[at + state::LIMIT] = address(limit);
         self.words[at + state::LOG_NEXT] = log;
-        self.words[at + state::LOG_END] = log + address(entries);
-        for class in 0..NATIVE_FREE_CLASSES {
-            self.words[at + state::HEAP_FREE + class] = u64::from(self.free[class]);
+        self.words[at + state::LOG_END] = log + address(state::LOG_ENTRIES);
+        self.words[at + state::LEFT] = u32::try_from(left).unwrap_or(u32::MAX).into();
+        for (&list, &free) in LIST_OF_CLASS.iter().zip(&self.free) {
+            self.words[at + state::HEAP_FREE + list] = free.into();
         }
         u32::try_from(address(at)).ok()
     }
@@ -122,48 +151,45 @@ impl FlatHeap {
         needed <= limit
     }
 
-    /// Commits the first `len` words and returns how many new objects may use.
+    /// Commits the first `len` words and returns how many there are.
     fn room_for(&mut self, len: usize) -> Option<usize> {
-        let mut limit = self.words.commit(len.min(MAX_WORDS))?.min(MAX_WORDS);
-        if let Some(bytes) = self.byte_limit {
-            let left = bytes.saturating_sub(self.live_bytes) / 8;
-            limit = limit.min(self.words.len() + left);
-        }
-        Some(limit)
+        let committed = self.words.commit(len.min(MAX_WORDS))?;
+        Some(committed.min(MAX_WORDS))
     }
 
-    fn taken_blocks(&self) -> usize {
+    /// Empties the log and returns the address of its next entry.
+    pub fn take_log(&mut self) -> u32 {
         let at = self.native.state;
-        (self.words[at + state::LOG_NEXT] - address(at + state::LOG)) as usize / 8
-    }
-
-    fn taken_block(&self, entry: usize) -> usize {
-        word1_aux_id(self.words[self.native.state + state::LOG + entry]) as usize
+        let next = self.words[at + state::LOG_NEXT] as usize / 8;
+        let entries = &self.words[at + state::LOG..next];
+        (self.native.taken).extend(entries.iter().map(|&entry| word1_aux_id(entry)));
+        self.words[at + state::LOG_NEXT] = address(at + state::LOG);
+        address(at + state::LOG) as u32
     }
 
     /// Forgets every new object.
     pub fn abandon_new_objects(&mut self) {
         let next = self.native.state + state::HEAP_FREE;
+        self.take_log();
         // the last block taken goes back first, which restores each list
-        for entry in (0..self.taken_blocks()).rev() {
-            let ptr = self.taken_block(entry);
+        while let Some(ptr) = self.native.taken.pop() {
+            let ptr = ptr as usize;
             let cap = word1_cap_words(self.words[ptr + 1]);
-            let first = next + cap as usize - HEADER_WORDS;
+            let first = next + list_of(cap.into());
             self.words[ptr] = 0;
             self.words[ptr + 1] = pack_word1(word1_aux_id(self.words[first]), cap, 0);
             self.words[first] = ptr as u64;
         }
         debug_assert!(
-            (self.free.iter().zip(&self.words[next..]))
-                .take(NATIVE_FREE_CLASSES)
-                .all(|(&free, &restored)| u64::from(free) == restored)
+            (LIST_OF_CLASS.iter().zip(&self.free))
+                .all(|(&list, &free)| self.words[next + list] == u64::from(free))
         );
         self.forget_own_free();
     }
 
     fn forget_own_free(&mut self) {
         let own = self.native.state + state::OWN_FREE;
-        self.words[own..own + NATIVE_FREE_CLASSES].fill(0);
+        self.words[own..own + LISTS].fill(0);
     }
 
     /// Makes the new objects ordinary ones, and `roots` pointers the caller owns.
@@ -175,7 +201,8 @@ impl FlatHeap {
         let at = self.native.state;
         let start = self.words.len();
         let tail = self.words[at + state::TAIL] as usize / 8;
-        if tail > start || self.taken_blocks() > 0 {
+        self.take_log();
+        if tail > start || !self.native.taken.is_empty() {
             self.words.extend_committed(tail);
             #[cfg(debug_assertions)]
             self.word_gens.resize(tail, 0);
@@ -188,8 +215,8 @@ impl FlatHeap {
                     end = ptr + word1_cap_words(heap.words[ptr + 1]) as usize;
                 }
             });
-            for class in 0..NATIVE_FREE_CLASSES {
-                self.free[class] = word1_aux_id(self.words[at + state::HEAP_FREE + class]);
+            for (&list, free) in LIST_OF_CLASS.iter().zip(&mut self.free) {
+                *free = word1_aux_id(self.words[at + state::HEAP_FREE + list]);
             }
             self.forget_own_free();
             self.each_new_block(start, |heap, ptr| {
@@ -200,6 +227,7 @@ impl FlatHeap {
             self.words.resize(end, 0);
             #[cfg(debug_assertions)]
             self.word_gens.truncate(end);
+            self.native.taken.clear();
         }
         for root in roots {
             *root = if root.is_new_object() {
@@ -214,9 +242,8 @@ impl FlatHeap {
     /// Runs `visit` with each block native code took, live or free. Those at the
     /// end of the heap start at `start`.
     fn each_new_block(&mut self, start: usize, mut visit: impl FnMut(&mut Self, usize)) {
-        for entry in 0..self.taken_blocks() {
-            let ptr = self.taken_block(entry);
-            visit(self, ptr);
+        for entry in 0..self.native.taken.len() {
+            visit(self, self.native.taken[entry] as usize);
         }
         let mut ptr = start;
         while ptr < self.words.len() {

@@ -19,12 +19,12 @@ use super::super::select::RegionPlan;
 use super::select::HeapPlan;
 use super::{
     FN_ALLOC, FN_EMPTY, FN_NO_CODE, FN_RELEASE, FN_REUSE, FN_UNIQUE, HeapContext, IMP_CLOSURE_CODE,
-    IMP_FIELD_SLOT, IMP_GROW, objects,
+    IMP_FIELD_SLOT, IMP_GROW, IMP_LOG_FULL, objects,
 };
 use crate::opcode::Prepared as EnginePrepared;
 
 const TY_FIELD_SLOT: u32 = 0;
-/// From one number to another: `closure_code`, `grow` and `alloc`.
+/// From one number to another: `alloc` and all imports but the first.
 const TY_NUMBER: u32 = 1;
 const TY_APPLY: u32 = 2;
 const TY_RESET: u32 = 3;
@@ -68,11 +68,13 @@ pub(super) fn encode(
     };
 
     let mut imports = ImportSection::new();
-    debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE, IMP_GROW), (0, 1, 2));
+    debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE), (0, 1));
+    debug_assert_eq!((IMP_GROW, IMP_LOG_FULL), (2, 3));
     for (name, ty) in [
         ("field_slot", TY_FIELD_SLOT),
         ("closure_code", TY_NUMBER),
         ("grow", TY_NUMBER),
+        ("log_full", TY_NUMBER),
     ] {
         imports.import("flick_vm", name, EntityType::Function(ty));
     }

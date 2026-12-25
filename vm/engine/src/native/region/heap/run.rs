@@ -223,6 +223,13 @@ fn linker(engine: &Engine, bytecode: &EnginePrepared) -> wasmtime::Result<Linker
             i32::from(caller.data_mut().grow_new_objects(cap.cast_unsigned()))
         },
     )?;
+    linker.func_wrap(
+        "flick_vm",
+        "log_full",
+        |mut caller: Caller<'_, FlatHeap>, _: i32| -> i32 {
+            caller.data_mut().take_log().cast_signed()
+        },
+    )?;
     let codes = bytecode.code_indices.clone();
     linker.func_wrap("flick_vm", "closure_code", move |code: i32| -> i32 {
         (codes.get(&code.cast_unsigned()))
