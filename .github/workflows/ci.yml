@@ -428,10 +428,12 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-26.04-arm}
-          # Windows builds from nothing for half of its limit, so its cases run
+          # Windows builds from nothing for up to 31 minutes, so its cases run
           # in shards and the platform checks on their own
-          - {os: windows-latest, timeout: 45, part: 1/2}
-          - {os: windows-latest, timeout: 45, part: 2/2}
+          - {os: windows-latest, timeout: 45, part: 1/4}
+          - {os: windows-latest, timeout: 45, part: 2/4}
+          - {os: windows-latest, timeout: 45, part: 3/4}
+          - {os: windows-latest, timeout: 45, part: 4/4}
           - {os: windows-latest, timeout: 45, part: platform}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout || 30 }}
