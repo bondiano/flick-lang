@@ -6,17 +6,18 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitCode};
-use std::time::{Duration, SystemTime};
-use std::{fs, thread};
+use std::thread;
+use std::time::Duration;
 
 use crate::artifact::{Artifact, resolve_root, validate_root};
 use flick_backend::Verb;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::project::{self, ModuleCache, Project};
+use flick_core::project::{self, ModuleCache};
 use flick_core::source::SourceMap;
 
 use super::build::{BuildPlan, Purpose, artifacts, publish_artifacts, release, target_override};
 use super::check::select;
+use super::watch::{settled_snapshot, watch_snapshot, watched};
 use crate::args::{GlobalArguments, Reporter, TestArguments};
 use crate::backends::options::{self, ResolvedOptions};
 use crate::backends::{self, Selected};
@@ -300,123 +301,6 @@ fn prepare(
     Ok(Runner::component(out, &backend))
 }
 
-/// The source and test roots and the configuration of the project.
-pub fn watched(global: &GlobalArguments) -> Vec<PathBuf> {
-    let host = FsHost::new();
-    let explicit = global.project.as_deref().map(Path::new);
-    match project::discover(&host, &mut SourceMap::default(), &host.cwd, explicit) {
-        Ok(Some(project)) => watched_roots(&project),
-        _ => vec![host.cwd],
-    }
-}
-
-/// Like [`watched`], also watching the project's proof root for `flick prove --watch`.
-pub fn watched_with_proofs(global: &GlobalArguments) -> Vec<PathBuf> {
-    let host = FsHost::new();
-    let explicit = global.project.as_deref().map(Path::new);
-    match project::discover(&host, &mut SourceMap::default(), &host.cwd, explicit) {
-        Ok(Some(project)) => {
-            let mut roots = watched_roots(&project);
-            let proof_root = project.proof_root();
-            if proof_root.is_dir() {
-                roots.push(proof_root);
-            }
-            roots
-        }
-        _ => vec![host.cwd],
-    }
-}
-
-/// What a watch of `project` follows: its roots, its configuration and the
-/// libraries it depends on by path.
-pub fn watched_roots(project: &Project) -> Vec<PathBuf> {
-    // shortcut: only direct path dependencies are watched, add theirs when a workspace nests libraries
-    let libraries = project
-        .config
-        .dependencies
-        .iter()
-        .filter_map(|d| Some(project::normalize(&project.root.join(d.path()?))));
-    [
-        project.source_root(),
-        project.test_root(),
-        project.root.join(project::CONFIG_FILE),
-    ]
-    .into_iter()
-    .chain(libraries)
-    .collect()
-}
-
-/// Per-path filesystem state, independent of the newest timestamp in the tree.
-#[derive(Debug, PartialEq, Eq)]
-pub struct WatchSnapshot(Vec<WatchedPath>);
-
-#[derive(Debug, PartialEq, Eq)]
-struct WatchedPath {
-    path: PathBuf,
-    modified: Option<SystemTime>,
-    size: u64,
-    directory: bool,
-}
-
-/// Captures changes, additions and removals even when another file is future-dated.
-pub fn watch_snapshot(paths: &[PathBuf]) -> WatchSnapshot {
-    fn capture(path: &Path, out: &mut Vec<WatchedPath>) {
-        let Ok(meta) = fs::metadata(path) else {
-            return;
-        };
-        let directory = meta.is_dir();
-        // Vite writes these beside the source on the first page load.
-        // Watching their creation would restart the server during the first RPC.
-        if !directory && path.as_os_str().as_encoded_bytes().ends_with(b".d.fl.ts") {
-            return;
-        }
-        // Children already record membership. Directory metadata also changes
-        // when an ignored declaration is added or removed.
-        out.push(WatchedPath {
-            path: path.to_path_buf(),
-            modified: if directory {
-                None
-            } else {
-                meta.modified().ok()
-            },
-            size: if directory { 0 } else { meta.len() },
-            directory,
-        });
-        if directory && let Ok(entries) = fs::read_dir(path) {
-            for entry in entries.flatten() {
-                capture(&entry.path(), out);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for path in paths {
-        capture(path, &mut out);
-    }
-    out.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-    WatchSnapshot(out)
-}
-
-/// The snapshot once two in a row agree: a save that truncates a file and
-/// then writes it is one change, not a build of each state. A file that
-/// keeps changing (a log in a watched directory) ends the wait after about
-/// a second, with the latest snapshot.
-pub fn settled_snapshot(paths: &[PathBuf]) -> WatchSnapshot {
-    settle(paths, || thread::sleep(Duration::from_millis(50)))
-}
-
-fn settle(paths: &[PathBuf], mut pause: impl FnMut()) -> WatchSnapshot {
-    let mut last = watch_snapshot(paths);
-    for _ in 0..20 {
-        pause();
-        let now = watch_snapshot(paths);
-        if now == last {
-            break;
-        }
-        last = now;
-    }
-    last
-}
-
 /// Stops a run: closing its stdin lets every running test close its scope,
 /// and the wait returns only once the runner has exited.
 fn stop(child: &mut Child) {
@@ -444,105 +328,5 @@ fn watch(options: &TestArguments, global: &GlobalArguments) -> ExitCode {
         }
         timings::discard();
         println!("\n— a file changed: running the tests again —\n");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::env;
-    use std::fs::{File, FileTimes};
-    use std::process;
-    use std::time::UNIX_EPOCH;
-
-    use super::*;
-
-    #[test]
-    fn vite_declarations_do_not_restart_a_running_server() {
-        let root = env::temp_dir().join(format!("flick-watch-vite-{}", process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("fixture");
-        let paths = [root.clone()];
-        let source = root.join("Web.fl");
-        fs::write(&source, "a").expect("source");
-        let before = watch_snapshot(&paths);
-        let sidecar = root.join("Web.d.fl.ts");
-        fs::write(&sidecar, "export {}").expect("declare");
-        assert_eq!(before, watch_snapshot(&paths));
-        fs::write(&sidecar, "export declare const x: number").expect("refresh");
-        assert_eq!(before, watch_snapshot(&paths));
-        fs::remove_file(sidecar).expect("clear");
-        assert_eq!(before, watch_snapshot(&paths));
-        fs::write(&source, "ab").expect("edit");
-        assert_ne!(before, watch_snapshot(&paths));
-        fs::remove_dir_all(root).expect("remove fixture");
-    }
-
-    #[test]
-    fn snapshots_follow_each_path_despite_future_timestamps() {
-        let root = env::temp_dir().join(format!("flick-watch-snapshot-{}", process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("fixture");
-        let future = root.join("Future.fl");
-        let ordinary = root.join("Main.fl");
-        fs::write(&future, "future").expect("future");
-        fs::write(&ordinary, "1").expect("main");
-        let set_time = |path: &Path, seconds| {
-            File::open(path)
-                .expect("file")
-                .set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)))
-                .expect("timestamp");
-        };
-        set_time(&future, 4_102_444_800);
-        set_time(&ordinary, 1_000);
-        let paths = [root.clone()];
-        let before = watch_snapshot(&paths);
-        assert_eq!(before, watch_snapshot(&paths), "stable order and state");
-        fs::write(&ordinary, "2").expect("change");
-        set_time(&ordinary, 2_000);
-        let changed = watch_snapshot(&paths);
-        assert_ne!(before, changed, "the future file cannot mask another file");
-        let created = root.join("New.fl");
-        fs::write(&created, "new").expect("create");
-        set_time(&created, 1_000);
-        let added = watch_snapshot(&paths);
-        assert_ne!(changed, added, "creation changes path identity");
-        fs::remove_file(created).expect("delete");
-        assert_ne!(
-            added,
-            watch_snapshot(&paths),
-            "deletion changes path identity"
-        );
-        fs::remove_dir_all(&root).expect("delete root");
-        assert_eq!(watch_snapshot(&paths), WatchSnapshot(Vec::new()));
-    }
-
-    #[test]
-    fn a_save_settles_on_the_saved_file_and_a_busy_file_ends_the_wait() {
-        let root = env::temp_dir().join(format!("flick-watch-settle-{}", process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("fixture");
-        let main = root.join("Main.fl");
-        fs::write(&main, "old").expect("old");
-        let paths = [root.clone()];
-        // a save has truncated the file and writes it during the first pause
-        File::create(&main).expect("truncate");
-        let mut saved = false;
-        let mut save = || {
-            if !saved {
-                fs::write(&main, "saved").expect("write");
-                saved = true;
-            }
-        };
-        let settled = settle(&paths, &mut save);
-        save();
-        assert_eq!(settled, watch_snapshot(&paths), "the saved file");
-        let mut writes = 0;
-        let busy = settle(&paths, || {
-            writes += 1;
-            fs::write(&main, "x".repeat(writes)).expect("write");
-        });
-        assert_eq!(writes, 20, "the wait is bounded");
-        assert_eq!(busy, watch_snapshot(&paths), "the latest state");
-        fs::remove_dir_all(&root).expect("delete root");
     }
 }

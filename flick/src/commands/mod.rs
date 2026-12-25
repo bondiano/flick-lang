@@ -30,6 +30,9 @@ mod tarball;
 mod test;
 mod tools;
 mod upgrade;
+mod watch;
+#[cfg(test)]
+mod watch_tests;
 
 pub use build::BuildCommand;
 pub use check::CheckCommand;
@@ -51,6 +54,7 @@ pub use repl::repl;
 pub use run::run;
 pub use scaffold::ScaffoldCommand;
 pub use script::script;
-pub use test::{settled_snapshot, test, watch_snapshot, watched, watched_with_proofs};
+pub use test::test;
 pub use tools::{doctor, explain};
 pub use upgrade::upgrade;
+pub use watch::{settled_snapshot, watch_snapshot, watched, watched_with_proofs};

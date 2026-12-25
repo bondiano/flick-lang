@@ -25,7 +25,7 @@ use signal_hook::consts::SIGTERM;
 #[cfg(feature = "wasm-backends")]
 use super::contributed;
 use super::run::{Generation, build_into_generation_for, dev_entries, find_project, launch};
-use super::test::{settled_snapshot, watch_snapshot, watched_roots};
+use super::watch::{settled_snapshot, watch_snapshot, watched_roots};
 use crate::args::{GlobalArguments, RunArguments};
 use crate::child::{self, Running};
 use crate::{report, timings, vm};
