@@ -10,11 +10,17 @@
 //! Every module of this crate forbids `unsafe_code` except `reserve`, the
 //! audited boundary whose invariant its documentation states.
 
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+pub mod native;
 mod reserve;
 
 use std::fmt;
 use std::ops::{Deref, DerefMut};
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+use std::sync::Arc;
 
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+use reserve::Range;
 use reserve::Reservation;
 
 /// The bytes [`HeapWords::pin`] reserves: the reach of a 32-bit WebAssembly
@@ -144,6 +150,15 @@ impl HeapWords {
     #[must_use]
     pub const fn is_pinned(&self) -> bool {
         matches!(self.repr, Repr::Pinned { .. })
+    }
+
+    /// The range the words sit in while the buffer is pinned.
+    #[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+    pub(crate) const fn range(&self) -> Option<&Arc<Range>> {
+        match &self.repr {
+            Repr::Moving(_) => None,
+            Repr::Pinned { words, .. } => Some(words.range()),
+        }
     }
 
     /// The fixed address of the first word while the buffer is pinned.

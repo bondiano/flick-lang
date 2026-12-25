@@ -11,6 +11,8 @@ mod int64;
 #[path = "native_regions_support/mtl.rs"]
 mod mtl;
 mod native_regions_support;
+#[path = "native_regions_support/over_heap.rs"]
+mod over_heap;
 #[path = "native_regions_support/regressions.rs"]
 mod regressions;
 #[path = "native_regions_support/regressions_tail_scope.rs"]

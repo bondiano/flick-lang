@@ -8,6 +8,10 @@ use wasm_encoder::{BlockType, Function, Instruction, MemArg, ValType};
 use super::layout::{ARENA_MAX_PAGES, BAILOUT_ARENA_LIMIT, HOOK_FORCE_ARENA_LIMIT};
 
 pub(crate) const GL_ARENA_PTR: u32 = 0;
+/// A module over the heap has no arena; there it is the execution that closures
+/// have to belong to.
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+pub(crate) const GL_EXECUTION: u32 = GL_ARENA_PTR;
 pub(crate) const GL_ARENA_END: u32 = 1;
 pub(crate) const GL_BAILOUT_CODE: u32 = 2;
 pub(crate) const GL_FUEL: u32 = 3;

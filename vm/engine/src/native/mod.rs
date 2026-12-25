@@ -16,6 +16,8 @@
 pub mod backend;
 mod compile;
 pub mod compiled;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+mod entry_call;
 mod hooks;
 mod measured;
 #[cfg(feature = "wasm-region-emit")]

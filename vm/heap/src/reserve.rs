@@ -4,49 +4,75 @@
 //!
 //! # Invariant
 //!
-//! A [`Reservation`] exclusively owns `reserved` bytes of address space starting
-//! at `base`. The first `committed` bytes are readable, writable and were zero
-//! when committed; the rest are inaccessible. `committed` only grows and never
-//! exceeds `reserved`, and both are multiples of [`PAGE`]. The range is
-//! released when the reservation drops. Nothing else maps, frees or aliases the
-//! range: the safe slices below borrow the reservation, so Rust's borrow rules
-//! cover every access made through them.
+//! A [`Reservation`] owns `reserved` bytes of address space starting at the base
+//! of its [`Range`]. The first `committed` bytes are readable, writable and were
+//! zero when committed; the rest, and the [`GUARD`] bytes after them, are
+//! inaccessible. `committed` only grows and never exceeds `reserved`, and both
+//! are multiples of [`PAGE`]. The range is released when its last owner drops.
+//! The safe slices below borrow the reservation, so Rust's borrow rules cover
+//! every access made through them.
+//!
+//! The only other access path is a [`HeapMemory`], through which WebAssembly
+//! reads and writes the same bytes. It shares the range, so the bytes outlive
+//! every instance over them, and `native` runs such an instance only while it
+//! holds the heap that owns the reservation exclusively: no slice is live then.
 
 #![allow(unsafe_code)]
 
 use std::ptr::NonNull;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+use std::sync::Arc;
 
 /// The unit of commitment: a WebAssembly page, so a committed prefix is always
 /// a whole number of pages of a linear memory over the same bytes.
 pub(crate) const PAGE: usize = 64 * 1024;
 
+/// The inaccessible bytes after a reservation. Compiled WebAssembly adds a
+/// static offset to a 32-bit address without checking it, and an access that
+/// leaves the reservation this way has to fault. This is Wasmtime's default.
+pub(crate) const GUARD: usize = 32 << 20;
+
 const WORD: usize = size_of::<u64>();
 
-pub(crate) struct Reservation {
+/// A mapped range of address space, unmapped on drop.
+pub(crate) struct Range {
     base: NonNull<u64>,
+    bytes: usize,
+}
+
+// SAFETY: a range is an address and a length; reaching its bytes takes one of
+// the access paths of the invariant, which state their own rules.
+unsafe impl Send for Range {}
+// SAFETY: as above; no method of a shared range reads or writes its bytes.
+unsafe impl Sync for Range {}
+
+impl Drop for Range {
+    fn drop(&mut self) {
+        // SAFETY: `base..base + bytes` is the range `os::reserve` returned,
+        // released exactly once, here, after its last owner is gone.
+        unsafe { os::release(self.base.cast(), self.bytes) };
+    }
+}
+
+pub(crate) struct Reservation {
+    range: Arc<Range>,
     reserved: usize,
     committed: usize,
 }
 
-// SAFETY: the reservation is the only owner of its range (see the invariant),
-// so moving it to another thread moves the only access path with it.
-unsafe impl Send for Reservation {}
-// SAFETY: shared references only read, through `words`, which borrows `self`.
-unsafe impl Sync for Reservation {}
-
 impl Reservation {
-    /// Reserves `reserved` bytes, rounded up to whole pages, with none of them
-    /// committed. `None` when the platform has no reservation or refuses this
-    /// one, for example under an address-space limit.
+    /// Reserves `reserved` bytes, rounded up to whole pages, and the guard after
+    /// them, with none of them committed. `None` when the platform has no
+    /// reservation or refuses this one, for example under an address-space limit.
     pub(crate) fn new(reserved: usize) -> Option<Self> {
         let reserved = reserved.checked_next_multiple_of(PAGE)?;
         if reserved == 0 {
             return None;
         }
-        let base = os::reserve(reserved)?;
+        let bytes = reserved.checked_add(GUARD)?;
+        let base = os::reserve(bytes)?.cast();
         Some(Self {
-            base: base.cast(),
+            range: Arc::new(Range { base, bytes }),
             reserved,
             committed: 0,
         })
@@ -73,7 +99,7 @@ impl Reservation {
         // SAFETY: `base..base + target` lies inside the range this reservation
         // owns (`target <= reserved`), and committing a prefix that is already
         // partly committed leaves those bytes unchanged.
-        let committed = unsafe { os::commit(self.base.cast(), target) };
+        let committed = unsafe { os::commit(self.range.base.cast(), target) };
         if committed {
             self.committed = target;
         }
@@ -89,7 +115,7 @@ impl Reservation {
         // SAFETY: the first `committed` bytes are readable, aligned (page
         // aligned base), initialized (zero when committed, then written only as
         // `u64`s) and owned by `self`, which the returned slice borrows.
-        unsafe { from_raw_parts(self.base.as_ptr(), len) }
+        unsafe { from_raw_parts(self.range.base.as_ptr(), len) }
     }
 
     /// The first `len` words, mutably; they must be committed.
@@ -99,20 +125,84 @@ impl Reservation {
             "words beyond the committed range"
         );
         // SAFETY: as in `words`, and `&mut self` makes the borrow exclusive.
-        unsafe { from_raw_parts_mut(self.base.as_ptr(), len) }
+        unsafe { from_raw_parts_mut(self.range.base.as_ptr(), len) }
     }
 
     /// The address of the first word; stable for the reservation's life.
     pub(crate) fn base_address(&self) -> usize {
-        self.base.as_ptr() as usize
+        self.range.base.as_ptr() as usize
+    }
+
+    /// The range itself, to share with a memory over it.
+    #[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+    pub(crate) const fn range(&self) -> &Arc<Range> {
+        &self.range
     }
 }
 
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        // SAFETY: `base..base + reserved` is the range `os::reserve` returned,
-        // released exactly once, here.
-        unsafe { os::release(self.base.cast(), self.reserved) };
+/// The words of a pinned heap as the linear memory of an instance.
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+pub(crate) struct HeapMemory {
+    range: Arc<Range>,
+    reserved: usize,
+}
+
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+impl HeapMemory {
+    /// `None` unless the range has room for `reserved` bytes and `guard` more.
+    pub(crate) fn new(range: Arc<Range>, reserved: usize, guard: usize) -> Option<Self> {
+        let fits = guard <= GUARD && reserved.checked_add(GUARD) == Some(range.bytes);
+        fits.then_some(Self { range, reserved })
+    }
+}
+
+// SAFETY: the range never moves and outlives the memory, which shares it. The
+// memory spans the whole reservation, so code compiled without bounds checks
+// either reaches committed bytes or faults: the uncommitted rest and the guard
+// are inaccessible. The heap commits pages by itself, so the memory never grows.
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+unsafe impl wasmtime::LinearMemory for HeapMemory {
+    fn byte_size(&self) -> usize {
+        self.reserved
+    }
+
+    fn byte_capacity(&self) -> usize {
+        self.reserved
+    }
+
+    fn grow_to(&mut self, _new_size: usize) -> wasmtime::Result<()> {
+        Err(wasmtime::Error::msg("the heap commits its own pages"))
+    }
+
+    fn as_ptr(&self) -> *mut u8 {
+        self.range.base.as_ptr().cast()
+    }
+}
+
+/// Hands each new instance the range that [`HeapMemory`] wraps, found by `next`.
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+pub(crate) struct HeapMemories {
+    pub(crate) next: fn() -> Option<Arc<Range>>,
+}
+
+// SAFETY: `HeapMemory::new` refuses a range that is smaller than the reservation
+// and guard Wasmtime compiled the module for. Its bytes are not zero, but they
+// are initialized, and a heap module declares no contents of its memory.
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+unsafe impl wasmtime::MemoryCreator for HeapMemories {
+    fn new_memory(
+        &self,
+        _ty: wasmtime::MemoryType,
+        _minimum: usize,
+        _maximum: Option<usize>,
+        reserved_size_in_bytes: Option<usize>,
+        guard_size_in_bytes: usize,
+    ) -> Result<Box<dyn wasmtime::LinearMemory>, String> {
+        let range = (self.next)().ok_or("an instance over a heap needs a pinned heap")?;
+        let reserved = reserved_size_in_bytes.ok_or("a heap memory needs a fixed reservation")?;
+        let memory = HeapMemory::new(range, reserved, guard_size_in_bytes)
+            .ok_or("the heap's reservation does not match the engine's")?;
+        Ok(Box::new(memory))
     }
 }
 

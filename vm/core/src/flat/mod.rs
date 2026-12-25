@@ -1,6 +1,7 @@
 //! Flat 64-bit NaN-boxed values, compact inline heap, and tag/field interners
 //! used by the Flick bytecode Engine.
 
+mod arena_views;
 pub mod c_struct;
 pub mod cold;
 mod compare;
@@ -14,6 +15,8 @@ pub mod marshal;
 pub mod marshal_cold;
 pub mod marshal_export;
 pub mod marshal_export_cold;
+#[cfg(all(feature = "native-heap", not(target_arch = "wasm32")))]
+mod native;
 pub mod ops;
 pub mod ops_arena_block;
 pub mod ops_closure;

@@ -10,6 +10,8 @@ use super::arena::{
 };
 use super::emit::emit_fuel_tick;
 use super::emit_calls::FnEmitter;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::heap;
 use super::layout::{
     BAILOUT_GUARD, OBJ_CLOSURE, OBJ_KIND_MASK, SCRATCH_ARGS_ADDR, TAG_MASK, TAG_PTR, TAG_SHIFT,
     TAG_STATIC_CLOSURE, UNKNOWN_TABLE_IDX, val_initializing, val_static_closure, val_uninit,
@@ -67,6 +69,17 @@ pub(crate) fn emit_tail_call(em: &mut FnEmitter<'_, '_>, target_code: usize, arg
 
 pub(crate) fn emit_self_tail_call(em: &mut FnEmitter<'_, '_>, args: &[usize]) {
     emit_fuel_tick(&mut em.f);
+    if em.ctx.reads_heap() {
+        for &arg in args {
+            em.f.instruction(&Instruction::LocalGet(em.slot(arg)));
+        }
+        let params = em.ctx.bytecode.functions[em.code].params.clone();
+        for &slot in params.iter().rev() {
+            em.f.instruction(&Instruction::LocalSet(em.slot(slot)));
+        }
+        emit_restart(em);
+        return;
+    }
     let count = i32::try_from(args.len()).expect("args len fits i32");
     for (i, &arg) in args.iter().enumerate() {
         let s = em.slot(arg);
@@ -102,6 +115,11 @@ pub(crate) fn emit_self_tail_call(em: &mut FnEmitter<'_, '_>, args: &[usize]) {
         em.f.instruction(&Instruction::I64Load(mem0(0, 3)));
         em.f.instruction(&Instruction::LocalSet(em.slot(*slot)));
     }
+    emit_restart(em);
+}
+
+/// Goes back to the first block of the function.
+fn emit_restart(em: &mut FnEmitter<'_, '_>) {
     if em.blocks_count > 1 {
         em.f.instruction(&Instruction::I32Const(0));
         em.f.instruction(&Instruction::LocalSet(em.pc_local));
@@ -209,16 +227,15 @@ pub(crate) fn emit_apply(
     emit_indirect_apply(em, d, f, a, is_tail);
 }
 
-pub(crate) fn emit_indirect_apply(
-    em: &mut FnEmitter<'_, '_>,
-    dst_local: u32,
-    fn_local: u32,
-    arg_local: u32,
-    is_tail: bool,
-) {
-    emit_fuel_tick(&mut em.f);
-    em.f.instruction(&Instruction::LocalGet(fn_local));
-    em.f.instruction(&Instruction::LocalTee(em.s_i64_0));
+/// Leaves the place in the table of the closure in `s_i64_0`, or
+/// `UNKNOWN_TABLE_IDX` when the region has no code for it.
+fn emit_table_index(em: &mut FnEmitter<'_, '_>) {
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    if em.ctx.reads_heap() {
+        heap::emit::emit_closure_index(em, em.s_i64_0);
+        return;
+    }
+    em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
 
     // Must be tagged
     em.f.instruction(&Instruction::I64Const(TAG_MASK as i64));
@@ -269,7 +286,19 @@ pub(crate) fn emit_indirect_apply(
     em.f.instruction(&Instruction::I32Const(UNKNOWN_TABLE_IDX as i32));
     em.pop_end();
     em.pop_end();
+}
 
+pub(crate) fn emit_indirect_apply(
+    em: &mut FnEmitter<'_, '_>,
+    dst_local: u32,
+    fn_local: u32,
+    arg_local: u32,
+    is_tail: bool,
+) {
+    emit_fuel_tick(&mut em.f);
+    em.f.instruction(&Instruction::LocalGet(fn_local));
+    em.f.instruction(&Instruction::LocalSet(em.s_i64_0));
+    emit_table_index(em);
     em.f.instruction(&Instruction::LocalTee(em.s_i32_0));
     em.f.instruction(&Instruction::I32Const(UNKNOWN_TABLE_IDX as i32));
     em.f.instruction(&Instruction::I32Eq);
@@ -378,9 +407,13 @@ pub(crate) fn emit_loop(
     // Break with value? (`LoopExit { value: None }` means `continue` -> fall out to loop restart.)
     em.f.instruction(&Instruction::GlobalGet(GL_UNWIND_HAS_VAL));
     em.push_if(BlockType::Empty);
-    emit_compact_loop_args(em, mark_loc, args, true);
-    em.f.instruction(&Instruction::I32Const(SCRATCH_ARGS_ADDR + argc_i32 * 8));
-    em.f.instruction(&Instruction::I64Load(mem0(0, 3)));
+    if em.ctx.reads_heap() {
+        em.f.instruction(&Instruction::GlobalGet(GL_UNWIND_VAL));
+    } else {
+        emit_compact_loop_args(em, mark_loc, args, true);
+        em.f.instruction(&Instruction::I32Const(SCRATCH_ARGS_ADDR + argc_i32 * 8));
+        em.f.instruction(&Instruction::I64Load(mem0(0, 3)));
+    }
     let d = em.slot(dst);
     em.f.instruction(&Instruction::LocalSet(d));
     em.f.instruction(&Instruction::Br(3)); // out of If(has_val) -> If(unwind==id) -> Loop -> Block
@@ -397,7 +430,9 @@ pub(crate) fn emit_loop(
     em.pop_end();
 
     // Continue loop: compact arena and branch back to Loop header.
-    emit_compact_loop_args(em, mark_loc, args, false);
+    if !em.ctx.reads_heap() {
+        emit_compact_loop_args(em, mark_loc, args, false);
+    }
     em.f.instruction(&Instruction::Br(0));
     em.pop_end(); // Loop
     em.pop_end(); // Block

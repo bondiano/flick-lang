@@ -21,7 +21,7 @@ pub mod trap;
 #[cfg(not(target_arch = "wasm32"))]
 pub use cancel::{ActiveCall, Cancellation};
 #[cfg(not(target_arch = "wasm32"))]
-pub use engine::{EngineSpec, OptLevel, build_engine};
+pub use engine::{EngineSpec, OptLevel, build_engine, build_engine_with};
 #[cfg(not(target_arch = "wasm32"))]
 pub use limits::{MemoryLimits, memory_limits};
 pub use pin::{PinDigestMismatch, sha256_hex, verify_sha256_pin, version_in_range};

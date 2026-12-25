@@ -48,6 +48,7 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 - `heap/` (`flick-vm-heap`) — the word buffer of the flat heap (`HeapWords`):
   a `Vec` that `pin()` moves once into reserved address space, after which
   growth never moves a word (`pinned` feature, 64-bit Unix and Windows).
+  `src/native.rs` (`wasmtime` feature) instantiates modules over those words.
   `unsafe` stays in `src/reserve.rs`, whose documentation states its invariant.
 - `core/` (`flick-vm-core`) — shared value representation (`Value`, `ObjectId`,
   `ObjectToken`), reference-counted heap (`heap/*`), `causes`, `dict_labels`,
@@ -104,8 +105,11 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   `native/` — native integer loop and pure region emitter/executor
   (`wasm-region-emit` pure-Rust `wasm-encoder`, `wasm32`-compatible;
   `native-regions` native `wasmtime` + Cranelift + `wasmparser` validation on
-  non-`wasm32`; hot plugin intrinsic splicing in `native/region/hot.rs`). Depends
-  only on `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel`; strictly
+  non-`wasm32`; hot plugin intrinsic splicing in `native/region/hot.rs`; regions
+  over the VM heap itself in `native/region/heap/`, which never write memory and
+  reject the module if an emitter does). Depends only on `flick-vm-core`,
+  `flick-vm-stdlib`, and `flick-vm-kernel` (`native-regions` adds
+  `flick-vm-heap`); strictly
   `#![forbid(unsafe_code)]`.
 - `host/` (`flick-vm-host`) — native OS host services (`host/*`), HTTP server
   (`host/http*.rs`, plus worker VM certification and execution in

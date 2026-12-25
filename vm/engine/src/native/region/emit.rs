@@ -62,6 +62,24 @@ pub(crate) struct EmitContext<'a> {
         )
     )]
     pub(crate) hot_budget: u32,
+    /// The next global a module over the heap can use as a cache; `None` in a
+    /// module with an arena.
+    pub(crate) heap_caches: Option<u32>,
+}
+
+impl EmitContext<'_> {
+    /// Whether the memory of the module is the VM heap.
+    pub(crate) const fn reads_heap(&self) -> bool {
+        cfg!(all(feature = "native-regions", not(target_arch = "wasm32")))
+            && self.heap_caches.is_some()
+    }
+
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    pub(super) fn next_heap_cache(&mut self) -> u32 {
+        let next = self.heap_caches.as_mut().expect("a module over the heap");
+        *next += 1;
+        *next - 1
+    }
 }
 
 #[cfg_attr(
@@ -396,6 +414,7 @@ fn encode_module(
             apply_type_idx,
             hot,
             hot_budget,
+            heap_caches: None,
         };
         for &code in &pure_codes {
             let func = emit_function_body(&mut ctx, code);
@@ -459,7 +478,7 @@ fn build_static_string_data(tables: &mut RegionTables) -> (Vec<u8>, i32) {
     (data, end)
 }
 
-fn build_reset_state(user_global_count: usize) -> Function {
+pub(super) fn build_reset_state(user_global_count: usize) -> Function {
     // params: 0: arena_ptr (i32), 1: arena_end (i32), 2: fuel (i64), 3: hook_flags (i32), 4: stack_budget (i32)
     let mut f = Function::new([]);
     f.instruction(&Instruction::LocalGet(0));
@@ -484,7 +503,7 @@ fn build_reset_state(user_global_count: usize) -> Function {
     f
 }
 
-fn build_entry_wrapper(target_fn: u32, param_count: usize) -> Function {
+pub(super) fn build_entry_wrapper(target_fn: u32, param_count: usize) -> Function {
     let mut f = Function::new([]);
     f.instruction(&Instruction::GlobalGet(GL_HOOK_FLAGS));
     f.instruction(&Instruction::I32Const(HOOK_FORCE_TRAP));

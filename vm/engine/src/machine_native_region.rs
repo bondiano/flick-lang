@@ -5,6 +5,8 @@
 use std::sync::atomic::Ordering;
 
 use super::machine::{Machine, RegVal, SliceBudget};
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use crate::native::region::heap::run::HeapRun;
 use crate::native::region::runtime::{RegionRunOutcome, execute_region_entry};
 use crate::native::{BailoutHook, RegionBailoutHook, RegionBailoutKind};
 use flick_vm_core::sandbox::WallDeadline;
@@ -31,9 +33,17 @@ const MIN_CALLS_FOR_TINY_WORK: u64 = 12_288;
 /// Minimum average Wasm fuel consumed per call to keep entering a high-frequency region.
 const MIN_FUEL_PER_CALL: u64 = 48;
 
+/// The same for a region over the heap, whose entry copies no arguments.
+/// Reading a record pays for the entry from about 10 units of fuel.
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+const MIN_FUEL_PER_HEAP_CALL: u64 = 12;
+
 const FLAG_DISABLED_BACKOFF: u8 = 1 << 0;
 const FLAG_DISABLED_TRAP: u8 = 1 << 1;
 const FLAG_DISABLED_ARENA: u8 = 1 << 2;
+/// The entry still runs with an arena.
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+const FLAG_DISABLED_HEAP: u8 = 1 << 3;
 
 #[derive(Debug, Clone, Default)]
 struct RegionBackoffEntry {
@@ -42,6 +52,8 @@ struct RegionBackoffEntry {
     consecutive_bailouts: u32,
     total_fuel: u64,
     total_boundary_nodes: u64,
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    consecutive_heap_bailouts: u32,
 }
 
 /// Per-run adaptive backoff state for compiled pure-region entries.
@@ -74,10 +86,33 @@ impl RegionBackoffTable {
         (&mut self.flags[code], &mut self.entries[code])
     }
 
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    fn skips_heap(&self, code: usize) -> bool {
+        self.flags
+            .get(code)
+            .is_some_and(|flags| flags & FLAG_DISABLED_HEAP != 0)
+    }
+
+    /// Notes whether a call over the heap went through, and stops trying after
+    /// several in a row that did not.
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    fn record_over_heap(&mut self, code: usize, completed: bool) {
+        let (flags, entry) = self.ensure_slot(code);
+        if completed {
+            entry.consecutive_heap_bailouts = 0;
+            return;
+        }
+        entry.consecutive_heap_bailouts += 1;
+        if entry.consecutive_heap_bailouts >= CONSECUTIVE_BAILOUT_LIMIT {
+            *flags |= FLAG_DISABLED_HEAP;
+        }
+    }
+
     fn record_completed(
         &mut self,
         code: usize,
         fuel_consumed: u64,
+        min_fuel: u64,
         boundary_nodes: usize,
         heavy_boundary: bool,
         hook: RegionBailoutHook,
@@ -101,7 +136,7 @@ impl RegionBackoffTable {
                         .total_boundary_nodes
                         .saturating_mul(WORK_PER_BOUNDARY_NODE))
             || (entry.calls >= MIN_CALLS_FOR_TINY_WORK
-                && entry.total_fuel < entry.calls.saturating_mul(MIN_FUEL_PER_CALL))
+                && entry.total_fuel < entry.calls.saturating_mul(min_fuel))
         {
             *flags |= FLAG_DISABLED_BACKOFF;
         }
@@ -276,18 +311,28 @@ impl Machine<'_, '_> {
             t2.counters.region_calls += 1;
         }
 
-        let (outcome, copies) = execute_region_entry(
-            handle,
-            meta,
-            self.heap,
-            self.image,
-            self.execution,
-            &self.globals,
-            args,
-            region_fuel,
-            stack_budget,
-            hook,
-        );
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        let over_heap = (self.run_over_heap(code, args, region_fuel, stack_budget))
+            .map(|outcome| (outcome, MIN_FUEL_PER_HEAP_CALL));
+        #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+        let over_heap = None;
+        let ((outcome, min_fuel), copies) = if let Some(run) = over_heap {
+            (run, 0)
+        } else {
+            let (outcome, copies) = execute_region_entry(
+                handle,
+                meta,
+                self.heap,
+                self.image,
+                self.execution,
+                &self.globals,
+                args,
+                region_fuel,
+                stack_budget,
+                hook,
+            );
+            ((outcome, MIN_FUEL_PER_CALL), copies)
+        };
         if let Some(t2) = self.native.as_mut() {
             t2.counters.region_copies += copies;
         }
@@ -306,6 +351,7 @@ impl Machine<'_, '_> {
                     t2.region_backoff.record_completed(
                         code,
                         fuel_consumed,
+                        min_fuel,
                         boundary_nodes,
                         heavy_boundary,
                         hook,
@@ -331,6 +377,66 @@ impl Machine<'_, '_> {
                         .record_bailout(code, kind, heavy_boundary, hook);
                 }
                 self.record_native_region_bailout(kind);
+                None
+            }
+        }
+    }
+    /// Runs entry `code` over the heap itself. `None` when it has to run with an
+    /// arena: it does not only read, or it met something that is not there.
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    fn run_over_heap(
+        &mut self,
+        code: usize,
+        args: &[RegVal],
+        fuel: u64,
+        stack_budget: i32,
+    ) -> Option<RegionRunOutcome> {
+        let t2 = self.native.as_mut()?;
+        let regions = t2.regions.heap()?;
+        let entry = regions.entry(code)?;
+        // the hooks force the bailouts of an arena
+        if t2.region_hook != RegionBailoutHook::None || t2.region_backoff.skips_heap(code) {
+            return None;
+        }
+        // a region counts no fuel from `i64::MAX`, and the backoff needs the count
+        let budget = i64::try_from(fuel).map_or(i64::MAX - 1, |fuel| fuel.min(i64::MAX - 1));
+        let run = regions.run(
+            entry,
+            self.heap,
+            self.execution,
+            &self.globals,
+            args,
+            budget,
+            stack_budget,
+        );
+        let bailout = |kind| {
+            Some(RegionRunOutcome::Bailout {
+                kind,
+                heavy_boundary: false,
+            })
+        };
+        match run {
+            HeapRun::Completed(result, left) => {
+                t2.region_backoff.record_over_heap(code, true);
+                t2.counters.region_heap_calls += 1;
+                let consumed = u64::try_from(budget - left).unwrap_or(0);
+                Some(RegionRunOutcome::Completed {
+                    result,
+                    remaining_fuel: if fuel == u64::MAX {
+                        fuel
+                    } else {
+                        fuel - consumed
+                    },
+                    fuel_consumed: consumed,
+                    boundary_nodes: 0,
+                    heavy_boundary: false,
+                })
+            }
+            // more memory does not help a region that ran out of fuel
+            HeapRun::Bailout(left) if left <= 0 => bailout(RegionBailoutKind::Guard),
+            HeapRun::Trap => bailout(RegionBailoutKind::Trap),
+            HeapRun::Bailout(_) | HeapRun::Unavailable => {
+                t2.region_backoff.record_over_heap(code, false);
                 None
             }
         }
