@@ -1,7 +1,7 @@
 ;;; flick-repl.el --- Project REPL client for Flick  -*- lexical-binding: t; -*-
 
 ;; Author: Flick contributors
-;; Version: 0.4.0
+;; Version: 0.5.0
 ;; Package-Requires: ((emacs "29.1"))
 ;; Keywords: languages, processes, tools
 ;; URL: https://github.com/bondiano/flick-lang

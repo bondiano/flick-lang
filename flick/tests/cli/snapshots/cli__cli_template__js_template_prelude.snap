@@ -95,10 +95,10 @@ short-functions = "require"
 === package.json ===
 {
   "dependencies": {
-    "@flick-lang/runtime": "0.4.0"
+    "@flick-lang/runtime": "0.5.0"
   },
   "flick": {
-    "compiler": "0.4.0"
+    "compiler": "0.5.0"
   },
   "name": "demo",
   "packageManager": "pnpm@12.16.1",

@@ -1,6 +1,6 @@
 ---
 title: "FLICK-P068"
-source_hash: "d53c0e83480e1e0f"
+source_hash: "d2a35f521aa3df09"
 ---
 
 Официальный пакет указывает версию ролей, которые его модули объявляют через
@@ -9,8 +9,8 @@ source_hash: "d53c0e83480e1e0f"
 ```toml
 [package]
 name = "std"
-version = "0.4.0"
-flick = ">=0.4, <0.5"
+version = "0.5.0"
+flick = ">=0.5, <0.6"
 roles = 1
 ```
 

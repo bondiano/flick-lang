@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use flick_backend::command::{self, File, Plan, TemplateDescriptor, TemplateRequest};
 
-const RUNTIME: &str = "0.4.0";
+const RUNTIME: &str = "0.5.0";
 const PNPM: &str = "12.16.1";
 const REACT: &str = "19.3.1";
 const VITE: &str = "8.3.5";
@@ -377,7 +377,7 @@ mod tests {
             let request = TemplateRequest {
                 name: "demo".into(),
                 template: template.into(),
-                compiler: "0.4.0".into(),
+                compiler: "0.5.0".into(),
                 init: false,
             };
             let plan = scaffold(&request).expect("plan");

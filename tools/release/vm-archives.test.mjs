@@ -36,27 +36,27 @@ test("archive and binary naming cover Unix and Windows release triples", () => {
 test("runtime-info validation accepts exact distribution services and rejects mismatches", () => {
   for (const dist of ["server", "client", "dev"]) {
     const info = validateRuntimeInfo(
-      { schema: 1, distribution: dist, version: "0.4.0", services: [...EXPECTED_SERVICES[dist]] },
+      { schema: 1, distribution: dist, version: "0.5.0", services: [...EXPECTED_SERVICES[dist]] },
       dist,
-      "0.4.0",
+      "0.5.0",
     );
     assert.equal(info.distribution, dist);
   }
   assert.throws(
     () =>
       validateRuntimeInfo(
-        { schema: 1, distribution: "dev", version: "0.4.0", services: EXPECTED_SERVICES.dev },
+        { schema: 1, distribution: "dev", version: "0.5.0", services: EXPECTED_SERVICES.dev },
         "server",
-        "0.4.0",
+        "0.5.0",
       ),
     /distribution/,
   );
   assert.throws(
     () =>
       validateRuntimeInfo(
-        { schema: 1, distribution: "server", version: "0.4.0", services: [...EXPECTED_SERVICES.server, "graphics"] },
+        { schema: 1, distribution: "server", version: "0.5.0", services: [...EXPECTED_SERVICES.server, "graphics"] },
         "server",
-        "0.4.0",
+        "0.5.0",
       ),
     /services/,
   );
@@ -72,7 +72,7 @@ test("packArchive, checksum verification, and unpack detect tampering and preser
     const manifest = buildVmManifest({
       distribution: "server",
       target: "x86_64-unknown-linux-gnu",
-      version: "0.4.0",
+      version: "0.5.0",
       binaryName: "flick-vm",
       binaryBytes: bytes,
       runtimeInfo: { schema: 1, distribution: "server", services: EXPECTED_SERVICES.server },

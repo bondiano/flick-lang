@@ -1,6 +1,6 @@
 ---
 title: "Устройства"
-source_hash: "04bc6d38487abc7b"
+source_hash: "f04d6fe5fde5ce68"
 ---
 
 С пакетом `device` программа читает датчик, управляет выводом, пишет в
@@ -12,8 +12,8 @@ source_hash: "04bc6d38487abc7b"
 
 ```toml
 [dependencies]
-std = "0.4.0"
-device = { git = "https://github.com/bondiano/flick-lang", tag = "device-v0.4.0", subdir = "packages/device" }
+std = "0.5.0"
+device = { git = "https://github.com/bondiano/flick-lang", tag = "device-v0.5.0", subdir = "packages/device" }
 ```
 
 ## Сервисы

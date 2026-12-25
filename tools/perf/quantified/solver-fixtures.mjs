@@ -24,7 +24,7 @@ kind = "lib"
 source-dir = "src"
 
 [dependencies]
-std = "0.4.0"
+std = "0.5.0"
 `;
   const tVars = Array.from({ length: depth }, (_, i) => `t${i}`);
   const genericStack = nestType(tVars, "m");
