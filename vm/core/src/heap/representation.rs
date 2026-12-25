@@ -425,6 +425,8 @@ pub struct Heap {
     drop_budget: Option<usize>,
     live_eager_finalizers: usize,
     ref_schedule: RefSchedule,
+    // Blocks of closed arenas, until the last host operation on them ends.
+    closed_blocks: Vec<(ObjectId, Box<ArenaBlock>)>,
 }
 
 static NEXT_HEAP: AtomicUsize = AtomicUsize::new(0);

@@ -77,11 +77,14 @@ def ArenaRecord.held (a : ArenaRecord) : List Val :=
   a.slots ++ (a.block.map fun b => b.buffers.flatMap ArenaBuffer.elements).getD []
 
 /-- Retire every arena owned by `o`, dropping all held values, releasing
-every block and marking every arena `retired := true`. -/
+every block and marking every arena `retired := true`. A block a host
+operation works with stays until that ends (`ArenaRecord.complete`): nothing
+reaches it through a retired arena. -/
 def retireOwnerArenas (h : Heap) (o : OwnerRecord) : Heap × OwnerRecord :=
   let allSlots := o.arenas.flatMap ArenaRecord.held
   let h' := h.dropVals dropFuelConst allSlots
-  let retiredArenas := o.arenas.map fun a => { a with slots := [], retired := true, block := none }
+  let retiredArenas := o.arenas.map fun a =>
+    { a with slots := [], retired := true, block := a.block.filter ArenaBlock.inFlight }
   (h', { o with phase := .closed, hooks := [], children := [], finalizers := [],
                 arenas := retiredArenas })
 

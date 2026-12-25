@@ -15,7 +15,9 @@ leased slot, and the close of an owner returns every slot it still holds
 (`reclaimHolder`). None of them changes the budget, the offset, the request
 count, or a buffer's start, elements or role (`store`): leasing allocates
 nothing. The machine separately clears a zeroed lease when it is issued
-and before publishing its return, including on owner close.
+and before publishing its return, including on owner close. A slot that a
+host operation still works with is not free, also when its lease went back
+(`HostLease.lean`).
 -/
 
 namespace Flick.MemoryMachine
@@ -73,13 +75,19 @@ def poolSlots (b : ArenaBlock α) (first : Nat) : Option (List Nat) :=
   | some .first => some (List.range' first (1 + nextSlots (b.roles.drop (first + 1))))
   | _ => none
 
-/-- Whether buffer `i` is held by no lease. -/
+/-- Whether buffer `i` is held by no lease and no host operation. -/
 def isFree (b : ArenaBlock α) (i : Nat) : Bool :=
   match b.buffers[i]? with
-  | some buf => buf.holder.isNone
+  | some buf => buf.holder.isNone && buf.flight.isNone
   | none => false
 
 def holderOf (b : ArenaBlock α) (i : Nat) : Option Nat := b.buffers[i]? >>= (·.holder)
+
+/-- The generation of the host operation that works with buffer `i`. -/
+def flightOf (b : ArenaBlock α) (i : Nat) : Option Nat := b.buffers[i]? >>= (·.flight)
+
+/-- Whether a host operation works with any slot of the block. -/
+def inFlight (b : ArenaBlock α) : Bool := b.buffers.any (·.flight.isSome)
 
 /-- The number of free slots of the pool from `first`. -/
 def poolFree (b : ArenaBlock α) (first : Nat) : Option Nat :=
@@ -188,8 +196,8 @@ theorem setHolder_other (b : ArenaBlock α) {i j : Nat} (holder : Option Nat) (h
   · rfl
 
 theorem setHolder_isFree (b : ArenaBlock α) (i : Nat) (hi : i < b.buffers.length) :
-    (b.setHolder i none).isFree i = true := by
-  simp [setHolder, isFree, hi]
+    (b.setHolder i none).isFree i = (b.flightOf i).isNone := by
+  simp [setHolder, isFree, flightOf, hi]
 
 theorem poolSlots_of_store {b b' : ArenaBlock α} (h : b'.store = b.store) (first : Nat) :
     b'.poolSlots first = b.poolSlots first := by
@@ -248,8 +256,11 @@ theorem poolAcquire_exhausted_free {b : ArenaBlock α} {first holder : Nat} {slo
   rw [poolAcquire_exhausted hs]
   simp [poolFree, hs, List.filter_eq_nil_iff]
 
+/-- A returned slot is held by no lease, and it is free unless a host
+operation still works with it. -/
 theorem poolRelease_some {b b' : ArenaBlock α} {i : Nat} (h : b.poolRelease i = some b') :
-    b'.store = b.store ∧ b'.isFree i = true ∧ (b.holderOf i).isSome := by
+    b'.store = b.store ∧ b'.isFree i = (b.flightOf i).isNone ∧ b'.holderOf i = none ∧
+      (b.holderOf i).isSome := by
   unfold poolRelease at h
   split at h
   · rename_i buf hbuf
@@ -257,7 +268,7 @@ theorem poolRelease_some {b b' : ArenaBlock α} {i : Nat} (h : b.poolRelease i =
     · rename_i hc
       cases h
       have hi := (List.getElem?_eq_some_iff.mp hbuf).1
-      refine ⟨setHolder_store _ _ _, setHolder_isFree _ _ hi, ?_⟩
+      refine ⟨setHolder_store _ _ _, setHolder_isFree _ _ hi, setHolder_holderOf _ _ _ hi, ?_⟩
       simp [holderOf, hbuf, hc.2]
     · cases h
   · cases h
@@ -265,24 +276,31 @@ theorem poolRelease_some {b b' : ArenaBlock α} {i : Nat} (h : b.poolRelease i =
 /-- A leased slot is released once: releasing it again is refused. -/
 theorem poolRelease_twice {b b' : ArenaBlock α} {i : Nat} (h : b.poolRelease i = some b') :
     b'.poolRelease i = none := by
-  have hfree := (poolRelease_some h).2.1
+  have hfree := (poolRelease_some h).2.2.1
   unfold poolRelease
-  unfold isFree at hfree
+  unfold holderOf at hfree
   split
   · rename_i buf hbuf
-    simp only [hbuf] at hfree
-    simp [Option.isNone_iff_eq_none.mp hfree]
+    simp only [hbuf, Option.bind_eq_bind, Option.bind_some] at hfree
+    simp [hfree]
   · rfl
 
-/-- After a slot of the pool is returned, the next acquisition succeeds. -/
+/-- While a slot of the pool is free, the next acquisition succeeds. -/
+theorem free_then_acquire {b : ArenaBlock α} {first i : Nat} (holder : Nat) {slots : List Nat}
+    (hs : b.poolSlots first = some slots) (hi : i ∈ slots) (hfree : b.isFree i = true) :
+    ∃ b' j, b.poolAcquire first holder = some (some (b', j)) := by
+  have hsome : (slots.find? b.isFree).isSome := List.find?_isSome.mpr ⟨i, hi, hfree⟩
+  obtain ⟨j, hj⟩ := Option.isSome_iff_exists.mp hsome
+  exact ⟨b.setHolder j (some holder), j, by simp [poolAcquire, hs, hj]⟩
+
+/-- After a slot of the pool is returned, the next acquisition succeeds. A
+slot in flight comes back later (`complete_then_acquire`). -/
 theorem release_then_acquire {b b' : ArenaBlock α} {first i holder : Nat} {slots : List Nat}
-    (hs : b.poolSlots first = some slots) (hi : i ∈ slots) (h : b.poolRelease i = some b') :
+    (hs : b.poolSlots first = some slots) (hi : i ∈ slots) (hf : b.flightOf i = none)
+    (h : b.poolRelease i = some b') :
     ∃ b'' j, b'.poolAcquire first holder = some (some (b'', j)) := by
   obtain ⟨hstore, hfree, -⟩ := poolRelease_some h
-  have hs' : b'.poolSlots first = some slots := by rw [poolSlots_of_store hstore, hs]
-  have hsome : (slots.find? b'.isFree).isSome := List.find?_isSome.mpr ⟨i, hi, hfree⟩
-  obtain ⟨j, hj⟩ := Option.isSome_iff_exists.mp hsome
-  exact ⟨b'.setHolder j (some holder), j, by simp [poolAcquire, hs', hj]⟩
+  exact free_then_acquire holder (by rw [poolSlots_of_store hstore, hs]) hi (by rw [hfree, hf]; rfl)
 
 theorem reclaimHolder_store (b : ArenaBlock α) (holder : Nat) :
     (b.reclaimHolder holder).store = b.store := by
@@ -303,28 +321,23 @@ theorem reclaimHolder_holderOf (b : ArenaBlock α) (holder i : Nat) :
 /-- Each slot is returned once: a second reclaim changes nothing. -/
 theorem reclaimHolder_once (b : ArenaBlock α) (holder : Nat) :
     (b.reclaimHolder holder).reclaimHolder holder = b.reclaimHolder holder := by
-  simp only [reclaimHolder, List.map_map, ArenaBlock.mk.injEq, true_and]
+  simp only [reclaimHolder, List.map_map, ArenaBlock.mk.injEq, true_and, and_true]
   apply List.map_congr_left
   intro buf _
   by_cases h : buf.holder = some holder <;> simp [h]
 
-/-- After the close of the holder of a slot, the next acquisition succeeds. -/
+/-- After the close of the holder of a slot, the next acquisition succeeds.
+A slot in flight comes back later (`complete_then_acquire`). -/
 theorem reclaim_then_acquire {b : ArenaBlock α} {first i holder holder' : Nat}
     {slots : List Nat} (hs : b.poolSlots first = some slots) (hi : i ∈ slots)
-    (hh : b.holderOf i = some holder) :
+    (hf : b.flightOf i = none) (hh : b.holderOf i = some holder) :
     ∃ b'' j, (b.reclaimHolder holder).poolAcquire first holder' = some (some (b'', j)) := by
-  have hstore := reclaimHolder_store b holder
-  have hs' : (b.reclaimHolder holder).poolSlots first = some slots := by
-    rw [poolSlots_of_store hstore, hs]
+  refine free_then_acquire holder' (by rw [poolSlots_of_store (reclaimHolder_store b holder), hs]) hi ?_
   have hlt := poolSlots_lt hs hi
-  have hfree : (b.reclaimHolder holder).isFree i = true := by
-    have hbuf : b.buffers[i]? = some b.buffers[i] := List.getElem?_eq_getElem hlt
-    have hh' : b.buffers[i].holder = some holder := by simpa [holderOf, hbuf] using hh
-    simp [isFree, reclaimHolder, hbuf, hh']
-  have hsome : (slots.find? (b.reclaimHolder holder).isFree).isSome :=
-    List.find?_isSome.mpr ⟨i, hi, hfree⟩
-  obtain ⟨j, hj⟩ := Option.isSome_iff_exists.mp hsome
-  exact ⟨(b.reclaimHolder holder).setHolder j (some holder'), j, by simp [poolAcquire, hs', hj]⟩
+  have hbuf : b.buffers[i]? = some b.buffers[i] := List.getElem?_eq_getElem hlt
+  have hh' : b.buffers[i].holder = some holder := by simpa [holderOf, hbuf] using hh
+  have hf' : b.buffers[i].flight = none := by simpa [flightOf, hbuf] using hf
+  simp [isFree, reclaimHolder, hbuf, hh', hf']
 
 theorem poolCost_offset (offset align payload n : Nat) :
     offset ≤ (poolCost offset align payload n).1 ∧

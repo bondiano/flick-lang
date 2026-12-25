@@ -1,10 +1,12 @@
 //! Pools of equal buffers in a block. One request reserves a slot record for
 //! the pool and a buffer for each slot, or nothing. A slot is lent to one
 //! holder at a time. Ordinary leases retain the elements between holders.
+//! A host operation keeps the slot it works with until it ends, also when the
+//! lease goes back before that.
 
 use std::ops::Range;
 
-use super::{ArenaBlock, BufferDesc, Role, SLOT_BYTES, WIDTHS};
+use super::{ArenaBlock, BufferDesc, Flight, Role, SLOT_BYTES, WIDTHS};
 
 impl ArenaBlock {
     /// Reserves `slots` buffers of `count` elements of `code`, each at a
@@ -60,7 +62,18 @@ impl ArenaBlock {
     #[must_use]
     pub fn pool_free(&self, first: usize) -> Option<usize> {
         let slots = self.pool_slots(first)?;
-        Some(self.buffers[slots].iter().filter(|b| b.holder == 0).count())
+        Some(slots.filter(|&i| self.is_free(i)).count())
+    }
+
+    fn is_free(&self, index: usize) -> bool {
+        self.buffers[index].holder == 0 && self.flight(index).is_none()
+    }
+
+    /// The generation of the host operation that works with slot `index`.
+    #[must_use]
+    pub fn flight(&self, index: usize) -> Option<u64> {
+        let mut flights = self.flights.iter();
+        flights.find(|f| f.slot == index).map(|f| f.generation)
     }
 
     /// Lends the first free slot of the pool from `first` to `holder` and
@@ -68,7 +81,7 @@ impl ArenaBlock {
     pub fn pool_acquire(&mut self, first: usize, holder: usize) -> Option<Option<usize>> {
         let slots = self.pool_slots(first)?;
         let mark = u32::try_from(holder + 1).expect("owner indices fit u32");
-        let free = slots.clone().find(|&i| self.buffers[i].holder == 0);
+        let free = slots.clone().find(|&i| self.is_free(i));
         if let Some(i) = free {
             self.buffers[i].holder = mark;
         }
@@ -92,7 +105,8 @@ impl ArenaBlock {
         }
     }
 
-    /// Returns slot `index` to its pool; `false` when it is no lent slot.
+    /// Returns slot `index` to its pool; `false` when it is no lent slot. One
+    /// a host operation works with is free only when that ends.
     pub fn pool_release(&mut self, index: usize) -> bool {
         let Some(slot) = self.buffers.get(index) else {
             return false;
@@ -105,6 +119,56 @@ impl ArenaBlock {
             self.buffers[index].zero_on_return = false;
         }
         self.buffers[index].holder = 0;
+        true
+    }
+
+    /// Lets a host operation work with lent slot `index`: its generation and
+    /// the bytes of the slot, or `None` when the slot is not lent or an
+    /// operation works with it already.
+    pub fn pool_hand_over(&mut self, index: usize) -> Option<(u64, Vec<u8>)> {
+        self.pool_holder(index)?;
+        if self.flight(index).is_some() {
+            return None;
+        }
+        let slot = self.buffers[index];
+        let bytes = slot.start..slot.start + slot.count * slot.width();
+        self.generation += 1;
+        self.flights.push(Flight {
+            slot: index,
+            generation: self.generation,
+        });
+        let bytes = bytes.map(|at| self.byte(at).to_le_bytes()[0]);
+        Some((self.generation, bytes.collect()))
+    }
+
+    /// Whether a host operation works with any slot.
+    #[must_use]
+    pub const fn in_flight(&self) -> bool {
+        !self.flights.is_empty()
+    }
+
+    /// Ends operation `generation` on slot `index`, which wrote `received` to
+    /// the start of the slot. Nobody reads these bytes when the lease went back
+    /// before, so they are dropped. `false`, with nothing changed, when no such
+    /// operation goes on.
+    pub fn pool_complete(&mut self, index: usize, generation: u64, received: &[u8]) -> bool {
+        let mut flights = self.flights.iter();
+        let ended = flights.position(|f| f.slot == index && f.generation == generation);
+        let Some(at) = ended else {
+            return false;
+        };
+        self.flights.swap_remove(at);
+        if self.pool_holder(index).is_some() {
+            let slot = self.buffers[index];
+            let bytes = BufferDesc {
+                count: slot.count * slot.width(),
+                code: 0,
+                ..slot
+            };
+            for (i, byte) in received.iter().enumerate() {
+                self.store(bytes, i, u64::from(*byte));
+            }
+        }
         true
     }
 
@@ -214,5 +278,56 @@ mod tests {
         assert_eq!(block.pool_holder(b), None);
         let buffer = block.buffer(first + 2).expect("slot");
         assert_eq!(buffer.start % 4, 0);
+    }
+
+    #[test]
+    fn a_slot_in_flight_is_neither_free_nor_lent_until_its_operation_ends() {
+        let mut block = ArenaBlock::reserve(128).expect("reserved");
+        let first = block.reserve_pool(2, 1, 2, 2).expect("fits");
+        let remaining = block.remaining();
+        assert_eq!(block.pool_hand_over(first), None, "a free slot");
+        assert_eq!(block.pool_acquire(first, 0), Some(Some(first)));
+        let slot = block.buffer(first).expect("slot");
+        block.store(slot, 0, 0x0201).expect("in bounds");
+        let (sent, bytes) = block.pool_hand_over(first).expect("lent");
+        assert_eq!(bytes, [1, 2, 0, 0]);
+        assert_eq!(block.pool_hand_over(first), None, "one operation at a time");
+        // the lease goes back, by itself and with its owner, but not the slot
+        assert!(block.pool_release(first));
+        assert!(!block.pool_release(first), "a lease goes back once");
+        block.pool_reclaim(first, 0);
+        assert_eq!(block.pool_free(first), Some(1));
+        assert_eq!(block.pool_acquire(first, 1), Some(Some(first + 1)));
+        assert_eq!(block.pool_acquire(first, 1), Some(None));
+        // the bytes of an operation nobody waits for are dropped
+        assert!(block.pool_complete(first, sent, &[9, 9]));
+        assert_eq!(block.load(slot, 0), Some(0x0201));
+        assert_eq!(block.pool_acquire(first, 2), Some(Some(first)));
+        assert_eq!(block.remaining(), remaining);
+    }
+
+    #[test]
+    fn an_operation_ends_once_and_an_old_one_ends_nothing() {
+        let mut block = ArenaBlock::reserve(128).expect("reserved");
+        let first = block.reserve_pool(1, 0, 2, 2).expect("fits");
+        assert_eq!(block.pool_acquire_zeroed(first, 0), Some(Some(first)));
+        let slot = block.buffer(first).expect("slot");
+        let (old, _) = block.pool_hand_over(first).expect("lent");
+        assert!(block.pool_complete(first, old, &[7]));
+        assert_eq!(block.load(slot, 0), Some(7));
+        assert!(!block.pool_complete(first, old, &[8]), "twice");
+        let (new, _) = block.pool_hand_over(first).expect("lent");
+        let before = block.clone();
+        for (slot, generation) in [(first, old), (first + 1, new), (99, new)] {
+            assert!(!block.pool_complete(slot, generation, &[8]));
+        }
+        assert_eq!(block, before);
+        // a zeroed lease is cleared on return, and late bytes do not undo it
+        block.pool_reclaim(first, 0);
+        assert_eq!(block.load(slot, 0), Some(0));
+        assert!(block.pool_complete(first, new, &[8]));
+        assert_eq!(block.load(slot, 0), Some(0));
+        assert_eq!(block.pool_free(first), Some(2));
+        assert!(!block.in_flight());
     }
 }

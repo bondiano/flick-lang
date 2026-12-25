@@ -8,6 +8,11 @@ break programs.
 
 - Set a release optimization goal per function with
   [`@optimize(speed)`, `@optimize(size)` or `@optimize(none)`](docs/src/content/docs/reference/syntax.md#optimization-goals).
+- A Rust host that embeds the VM can take the
+  [lease of a buffer pool slot](docs/src/content/docs/reference/vm.md#rust-embedding-api-flick_vmembed)
+  and work with the slot by itself. The slot stays taken until
+  `complete_lease`, also when the program stops waiting or closes the arena.
+  `EmbedValue` and `EmbedError` have a new variant each.
 - `check`, `build`, `test` and `prove` with `--watch`, and `dev`, start on a
   notification of the file system instead of walking the project every
   200 ms; where none come, they walk it as before. A path dependency added

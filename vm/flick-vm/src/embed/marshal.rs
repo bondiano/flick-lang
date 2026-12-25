@@ -490,6 +490,11 @@ fn to_heap_untyped(
             let allocated = alloc_untyped_vec(heap, fields, context, depth + 1)?;
             heap.construct(tag, allocated).map_err(map_heap_err)
         }
+        EmbedValue::Lease(_) => Err(EmbedError::TypeMismatch {
+            context: context.to_owned(),
+            expected: "plain data value".to_owned(),
+            actual: value.type_name().to_owned(),
+        }),
     }
 }
 

@@ -158,7 +158,12 @@ impl project::Host for MemHost {
 
 fn compile_c_test_image() -> Vec<u8> {
     let src = r#"
-module Game.Score exposing (apply_turn, fetch_sum, work, spin, alloc_big, may_fail_call)
+module Game.Score exposing (apply_turn, fetch_sum, work, spin, alloc_big, may_fail_call, send_area)
+
+import Arena
+import Buffer
+import BufferPool exposing (Lease)
+import Static exposing (Area)
 
 turn_bonus : () ->{IO} Int
 foreign turn_bonus from "host" "turn_bonus"
@@ -198,6 +203,23 @@ let rec alloc_big n acc =
 may_fail_call : Int ->{IO} Int
 let may_fail_call x =
     may_fail x
+
+exchange : Lease t m n UInt8 ->{Async, IO} Unit
+foreign effect exchange from "host:radio" "exchange"
+  retention call
+  reviewed "radio@1"
+
+area : Area Buffer.Managed 1 UInt8
+let area = Static.area Arena.managed_memory { element = Arena.u8; align = 1; capacity = Buffer.one } 0
+
+send_area : Unit ->{Async, IO, State} Unit
+let send_area () = scope {
+  match Static.claim area with
+  | Err Static.Claimed -> ()
+  | Ok lease ->
+    exchange lease
+    BufferPool.release lease
+}
 "#;
     let mut files = BTreeMap::new();
     let root_path = PathBuf::from("/Game/Score.fl");

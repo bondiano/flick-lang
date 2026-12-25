@@ -354,6 +354,9 @@ pub unsafe extern "C" fn flick_vm_register_host_fn(
         let res = vm
             .inner
             .register_host_fn(from_str, name_str, sig_str, move |ctx, args| {
+                if args.iter().any(|arg| arg.as_lease().is_some()) {
+                    return Err("a C host function cannot take a lease".to_owned());
+                }
                 let borrowed_vals: Vec<FlickVal> =
                     args.iter().cloned().map(FlickVal::borrowed).collect();
                 let arg_ptrs: Vec<*const FlickVal> =

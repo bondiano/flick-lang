@@ -11,6 +11,7 @@
 pub mod device;
 mod error;
 mod host;
+mod lease;
 mod marshal;
 pub mod memory;
 #[cfg(feature = "dist-mobile")]
@@ -24,6 +25,7 @@ pub use error::{
     CallHandle, CallOutcome, EmbedError, EmbedStepOutcome, ExportedFunction, HostCallContext,
     HostCallOutcome, HostTaskId,
 };
+pub use lease::HostLease;
 #[cfg(feature = "dist-mobile")]
 pub use mobile::{MobileApp, PointerPhase, PointerResult};
 pub use signature::same_signature;

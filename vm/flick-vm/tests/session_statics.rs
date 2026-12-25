@@ -6,7 +6,7 @@ mod embed_rust_support;
 use embed_rust_support::compile_library_image;
 use flick_core::ir::memory::Name;
 use flick_vm::reference::HostMode;
-use flick_vm::session::{EvalOutcome, ExecutionTier, VmSession};
+use flick_vm::session::{EvalOutcome, ExecutionTier, StepEvalOutcome, VmSession};
 
 const SOURCE: &str = r"
 module App.Main exposing (first, second, third, visit)
@@ -86,5 +86,36 @@ fn a_session_keeps_a_static_area_on_every_tier() {
         [EngineNative, Reference, Engine],
     ] {
         visits(tiers);
+    }
+}
+
+/// Saves after every step of a call, so also while the call holds the lease.
+#[test]
+fn an_image_saves_neither_an_area_nor_its_lease() {
+    use ExecutionTier::{Engine, Reference};
+    let program = compile_library_image(&[("/App/Main.fl", SOURCE)]);
+    for tier in [Reference, Engine] {
+        let mut session = VmSession::with_host_mode(HostMode::Deterministic);
+        let first = session.eval_phrase(program.program(), &name("first"), None, true, None);
+        assert_eq!(first, seen(1));
+        let task = session
+            .start_step_call(&name("visit"), tier)
+            .expect("start");
+        let mut steps = 0;
+        loop {
+            let saved = session.save_image(None).map(|_| ());
+            let error = saved.expect_err("a handle").to_string();
+            assert!(
+                error.contains("App.Main.visited") && error.contains("scoped arena handle"),
+                "step {steps} on {tier:?}: {error}"
+            );
+            if let StepEvalOutcome::Finished(outcome) = session.step_eval(task, 1).expect("step") {
+                assert_eq!(outcome, seen(2));
+                break;
+            }
+            steps += 1;
+        }
+        assert!(steps > 10, "{steps} steps on {tier:?}");
+        assert_eq!(session.shutdown(), Ok(()));
     }
 }

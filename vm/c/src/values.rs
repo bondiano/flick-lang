@@ -35,7 +35,8 @@ pub unsafe extern "C" fn flick_val_kind(val: *const FlickVal) -> FlickValKind {
             return FlickValKind::Unit;
         };
         match val.value {
-            EmbedValue::Unit => FlickValKind::Unit,
+            // `flick_vm_register_host_fn` refuses a call with a lease
+            EmbedValue::Unit | EmbedValue::Lease(_) => FlickValKind::Unit,
             EmbedValue::Bool(_) => FlickValKind::Bool,
             EmbedValue::Int(_) => FlickValKind::Int,
             EmbedValue::Int64(_) => FlickValKind::Int64,

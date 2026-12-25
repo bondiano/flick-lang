@@ -34,8 +34,9 @@ impl Heap {
             Data::Arena {
                 contents, block, ..
             } => {
-                *block = None;
+                let block = block.take();
                 detached.append(contents);
+                self.close_block(id, block);
                 Ok(false)
             }
             _ => Err(Error::ExpectedCell),
