@@ -102,6 +102,13 @@ test("VM-only changes skip core, docs, backends, plugins, Go, JS, and cross-plat
   }
 });
 
+test("a heap crate edit runs the VM feature, wasm32 and memory checks", () => {
+  const { flags } = computeScope({ changedFiles: ["vm/heap/src/reserve.rs"], isPr: true, graph });
+  for (const flag of ["run_lint_features_vm", "run_lint_wasm32_vm", "run_features_vm", "run_vm_fast", "run_memory_contract"]) {
+    assert.equal(flags[flag], true, `expected ${flag} for a heap edit`);
+  }
+});
+
 test("Go backend edit runs targeted Rust + Go/backends checks and skips VM, JS, docs, plugins", () => {
   const scope = computeScope({
     changedFiles: ["backends/go/src/emit.rs"],

@@ -40,6 +40,9 @@ pub(super) fn marshal_ptr(
     let w1 = heap.word1(ptr);
     let kind = word0_kind(w0);
     let cold = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
+    if kind != OBJ_CELL {
+        host.host_data_mut().copies += 1;
+    }
     match kind {
         F_BOXED_F64 => {
             if (w1 & TAG_MASK) == TAG_MASK {

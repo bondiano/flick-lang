@@ -260,16 +260,17 @@ let main () =
 
 ### Workspace crates
 
-`flick-vm` is a facade crate that re-exports the public VM API and forwards all Cargo features above over six internal workspace crates with Cargo-enforced acyclic boundaries:
+`flick-vm` is a facade crate that re-exports the public VM API and forwards all Cargo features above over seven internal workspace crates with Cargo-enforced acyclic boundaries:
 
 | Crate | Path | Responsibility and safety boundary |
 | - | - | - |
+| `flick-vm-heap` | `vm/heap/` | The Engine heap's word buffer, which can be pinned at a fixed address (`unsafe` isolated to `vm/heap/src/reserve.rs`; `wasm32`-clean without pinning). |
 | `flick-vm-core` | `vm/core/` | Shared values, reference-counted `Heap`, Engine NaN-boxed 8-byte `FlatVal`/`FlatHeap` (`vm/core/src/flat/`), interned tags/fields/shapes, causes, record shapes, heap snapshots, debugger state, and sandbox capability/limit types (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
 | `flick-vm-stdlib` | `vm/stdlib/` | Tier-neutral hooks, pure primitives, CLI command engine, cooperative runtime helpers, safe FFI ABI types, and pure/deterministic host seams (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
 | `flick-vm-kernel` | `vm/kernel/` | Shared runtime semantic kernel (fibers, groups, handlers, continuations, layers, scopes/arenas, generators, coordinators, recovery, unwinding, lazy cells, resources, scheduler, cleanup, debugger, sandbox, and foreign-call hooks) parameterized over tier representation traits (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
 | `flick-vm-reference` | `vm/reference/` | Reference AST/CFG executor and Lean rule tracing; depends only on `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel` (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
 | `flick-vm-engine` | `vm/engine/` | Engine register bytecode compiler, preparation passes, verifier, register machine, and `native/` emitter/Cranelift backend; depends only on `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel` (`#![forbid(unsafe_code)]`, `wasm32`-clean under `wasm-region-emit`). |
-| `flick-vm-host` | `vm/host/` | Native OS host services (`http`, `graphics`, `window`, `sqlite`, filesystem/process/clock/env/random, Node `HostBridge`), HTTP worker VM, and C FFI (excluded on `wasm32`; the only VM Rust crate permitting `unsafe`, isolated to `vm/host/src/ffi/raw.rs`). |
+| `flick-vm-host` | `vm/host/` | Native OS host services (`http`, `graphics`, `window`, `sqlite`, filesystem/process/clock/env/random, Node `HostBridge`), HTTP worker VM, and C FFI (excluded on `wasm32`; `unsafe` isolated to `vm/host/src/ffi/raw.rs`). |
 | `flick-vm` | `vm/flick-vm/` | Public facade, `VmSession`, `.fvm` image codec/verifier, `--attach`, `embed`, `repl_host`, `plugins`, Quickbin packaging, and standalone `flick-vm` executable (`#![forbid(unsafe_code)]`). |
 
 ### Native vs. browser `wasm32` runtime
@@ -492,7 +493,7 @@ flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--entry <Module
 ```
 
 - Executes verified `.fvm` images (cold or warm) with the same `Platform.args ()`, environment, live stdio streaming, and exit codes as `flick run --target vm`, refusing hash mismatches with both 64-hex digests on stderr.
-- `--stats-json <PATH|->` writes deterministic `RunStats` counters to a JSON file or stderr (`-`): `tier` (`"reference"` or `"engine"`), `native` (whether the Engine ran with native code), `instructions_dispatched`, `allocations`, `frees`, `dups`, `drops`, `reuses`, `frames`, `native_calls`, `region_calls`, `loop_bailouts`, `region_bailouts`, and `guard_fallbacks`.
+- `--stats-json <PATH|->` writes deterministic `RunStats` counters to a JSON file or stderr (`-`): `tier` (`"reference"` or `"engine"`), `native` (whether the Engine ran with native code), `instructions_dispatched`, `allocations`, `frees`, `dups`, `drops`, `reuses`, `frames`, `native_calls`, `region_calls`, `loop_bailouts`, `region_bailouts`, `region_copies` (heap objects copied into and out of native region memory), and `guard_fallbacks`.
 - Tracked VM performance and zero-tolerance deterministic counter budgets live in [`tools/perf/budgets.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/budgets.json) (`vm.runtime.binary`, `vm.dispatch`, `vm.plugin.call` — the µs of a VM plugin call from a program on the Engine, the bytes sample mixing 1 KiB in place — `load.json.vm.*`, and `vm.bench.{numeric,validation,mtl}` plus their `.dispatches`, `.allocations`, `.frames`, and `.native_calls` counters) and run in CI via [`.github/workflows/perf.yml`](https://github.com/bondiano/flick-lang/blob/main/.github/workflows/perf.yml) (`just perf`).
 - The [flick-bench](https://github.com/bondiano/flick-bench) corpus, pinned in [`tools/perf/bench-pin.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/bench-pin.json), adds `bench.vm.ns_per_instr` (nanoseconds per interpreted instruction, from the slope between its `small` and `small2` scales), `bench.{vm.interp,vm.native,go,js}.ratio` (geometric means of Flick's CPU time relative to hand-written Rust) and the deterministic `bench.vm.dispatches`. The corpus also measures Go, JavaScript, Java, OCaml, Erlang, Python and Lua on GitHub-hosted runners and publishes the results at [bondiano.github.io/flick-bench](https://bondiano.github.io/flick-bench/).
 - `just profile-vm <image.fvm> [tier] [native]` (default `engine off`) builds `flick-vm` in the `profiling` Cargo profile (symbols, frame pointers) and records a `perf` CPU profile of the image.
