@@ -49,6 +49,12 @@ impl Heap {
         Ok(())
     }
 
+    /// Only registered cells can be retired by the Ref collector.
+    #[must_use]
+    pub fn is_tracked_ref(&self, id: ObjectId) -> bool {
+        self.object(id).is_ok_and(|obj| obj.ref_handles.is_some())
+    }
+
     /// One flag per arena entry. Non-Ref roots are never candidates.
     #[must_use]
     pub fn unreachable_refs(&self, cells: &[Value]) -> Vec<bool> {
@@ -56,7 +62,7 @@ impl Heap {
             .iter()
             .map(|root| {
                 let id = root.object_id()?;
-                self.object(id).ok()?.ref_handles.as_ref().map(|_| id.index)
+                self.is_tracked_ref(id).then_some(id.index)
             })
             .collect();
         unreachable(self, &roots, &[])
