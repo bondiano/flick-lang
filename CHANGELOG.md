@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
+  query selects, their count and their totals up to date from changes of
+  single rows, without reading the others again. `Atom.keyed` shows such a
+  view on a page.
 - Set a release optimization goal per function with
   [`@optimize(speed)`, `@optimize(size)` or `@optimize(none)`](docs/src/content/docs/reference/syntax.md#optimization-goals).
 
