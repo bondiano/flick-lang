@@ -252,6 +252,7 @@ feature-check-core:
 feature-check-vm:
     cargo clippy -p flick-vm-heap --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm-heap --all-targets -- -D warnings
+    cargo clippy -p flick-vm-heap --all-targets --features wasmtime -- -D warnings
     cargo clippy -p flick-vm-core --all-targets --no-default-features -- -D warnings
     for feature in record-shapes vm-plugins pinned-heap; do cargo clippy -p flick-vm-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-vm-stdlib --all-targets --no-default-features -- -D warnings

@@ -1630,6 +1630,8 @@ name = "flick-vm-heap"
 version = "0.5.0"
 dependencies = [
  "rustix 1.1.6",
+ "wasmtime",
+ "wat",
  "windows-sys 0.61.2",
 ]
 

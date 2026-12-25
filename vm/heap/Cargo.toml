@@ -29,9 +29,18 @@ assert_is_empty = "allow"
 [features]
 default = ["pinned"]
 pinned = ["dep:rustix", "dep:windows-sys"]
+# Instances whose linear memory is a pinned heap.
+wasmtime = ["pinned", "dep:wasmtime"]
 
 [target.'cfg(all(unix, target_pointer_width = "64"))'.dependencies]
 rustix = { version = "1.1.6", features = ["mm"], optional = true }
 
 [target.'cfg(all(windows, target_pointer_width = "64"))'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wasmtime = { version = "=48.0.8", default-features = false, features = ["runtime", "std"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+wasmtime = { version = "=48.0.8", default-features = false, features = ["cranelift", "runtime", "std"] }
+wat = "=1.254.2"
