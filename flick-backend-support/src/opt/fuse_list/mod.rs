@@ -1,6 +1,6 @@
 //! Shared IR fusion for `List` combinator chains outside `for`:
 //! `List.{range, map, filter, filter_map, take, fold_left, length, sum, all, any, count_by}`
-//! and single-use `let` bindings chaining them.
+//! and single-use `let` bindings chaining them, or one `let` list two folds share.
 //!
 //! Two adjacent steps fuse only when interleaving their callbacks cannot
 //! change which exception or divergence the program observes (`prefix_total ||
@@ -12,8 +12,11 @@ mod recognize;
 mod rewrite;
 mod rewrite_driver;
 mod rewrite_emit;
+mod shared;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_shared;
 #[cfg(test)]
 mod tests_zip;
 mod zip;
@@ -30,6 +33,7 @@ use recognize::{
     lambda2_total_with, list_elem_ty, match_range, match_step,
 };
 use rewrite::{emit_fused_segment, wrap_step_expr, wrap_unfused_step};
+use shared::fuse_shared;
 use zip::{ZipMatch, ZipWithMatch, match_zip, match_zip_with};
 
 /// Controls which chains fuse in a given pass:
@@ -38,7 +42,9 @@ use zip::{ZipMatch, ZipWithMatch, match_zip, match_zip_with};
 /// - `All`: fuses every eligible chain (including single-step `List.range`).
 /// - `MultiStepRange`: requires `len >= 2` steps for `List.range` chains so
 ///   single-step `range -> op` keeps the VM's native `ListRange` + `ListCallback`
-///   fast path while multi-stage pipelines fuse into one loop.
+///   fast path while multi-stage pipelines fuse into one loop. A list two
+///   folds share is built: the loop is slower than its fast paths unless a
+///   release build has optimized it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FuseMode {
     DeferKnownLists,
@@ -74,7 +80,8 @@ fn fuse_here(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>, mode: FuseMode) 
     let mut changed = false;
     loop {
         if let ExprKind::Block(stmts, result) = &mut e.kind
-            && fuse_block_lets(stmts, result, lang)
+            && (fuse_block_lets(stmts, result, lang)
+                || fuse_shared(stmts, result, fresh, lang, mode))
         {
             changed = true;
             continue;

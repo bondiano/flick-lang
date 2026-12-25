@@ -31,6 +31,7 @@ codegen/record_order_std # no native for `labels` (flick:rt recordLabels)
 codegen/recursion # runs out of the model's steps
 codegen/release # no native for `timeout_option` (flick:rt timeoutOption)
 codegen/service_child # no native for `parallel` (flick:rt parallel)
+codegen/shared_folds # no native for `count_by` (flick:Array flickCountBy)
 codegen/sort_primitives_and_custom_ord # no native for `is_nan` (global Number.isNaN)
 codegen/string_operand_order # no native for `slice` (flick:String flickSlice)
 codegen/strings_utf16 # no native for `chars` (flick:rt stringChars)

@@ -248,7 +248,7 @@ fn unboxed_local_list_of_option_prim_skips_some_allocation_while_escaping_keeps_
          let unboxed_local raw =\n\
          \x20 let xs = List.map (fun i -> if i % 2 == 0 then Some i else None) raw\n\
          \x20 let s = List.fold_left (fun acc o -> match o with | Some x -> acc + x | None -> acc) 0 xs\n\
-         \x20 s + List.length xs\n\n\
+         \x20 s + List.length xs * List.length xs\n\n\
          escape_list : Int -> List (Option Int)\n\
          let escape_list n = List.map (fun i -> if i % 2 == 0 then Some i else None) (List.range 0 n)\n",
     );
@@ -293,7 +293,7 @@ fn unboxed_local_list_of_option_prim_from_range_skips_some_allocation() {
          let unboxed_range n =\n\
          \x20 let xs = List.map (fun i -> if i % 2 == 0 then Some i else None) (List.range 0 n)\n\
          \x20 let s = List.fold_left (fun acc o -> match o with | Some x -> acc + x | None -> acc) 0 xs\n\
-         \x20 s + List.length xs\n",
+         \x20 s + List.length xs * List.length xs\n",
     );
     let body = js
         .split("export const unboxed_range")

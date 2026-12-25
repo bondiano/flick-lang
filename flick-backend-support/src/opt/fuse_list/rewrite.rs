@@ -104,6 +104,16 @@ pub(super) enum PreparedStep {
     },
 }
 
+impl PreparedStep {
+    /// Whether the step ends the elements in an accumulator.
+    pub(super) fn is_fold(&self) -> bool {
+        !matches!(
+            self,
+            Self::Map(_) | Self::Filter(_) | Self::FilterMap { .. } | Self::Take { .. }
+        )
+    }
+}
+
 pub(super) fn wrap_unfused_step(prod: Producer, step: &Step, lang: &Known<'_>) -> Producer {
     let base = match prod {
         Producer::Range { start, until } => {
@@ -218,7 +228,7 @@ struct PrepState {
     state_vars: Vec<Stmt>,
     rem_vars: Vec<String>,
     has_short_circuit: bool,
-    result_var: Option<(String, Option<TypeRef>)>,
+    results: Accumulators,
 }
 
 fn prepare_sum_step(
@@ -293,7 +303,7 @@ fn prepare_sum_step(
         ty: sum_ty.clone(),
         value: init_val,
     });
-    st.result_var = Some((acc_var.clone(), sum_ty.clone()));
+    st.results.push((acc_var.clone(), sum_ty.clone()));
     PreparedStep::Sum {
         acc_var,
         sum_ty,
@@ -315,7 +325,7 @@ fn push_state_var(
         value,
     });
     if is_result {
-        st.result_var = Some((var.clone(), ty));
+        st.results.push((var.clone(), ty));
     }
     var
 }
@@ -420,6 +430,50 @@ pub(super) fn emit_fused_segment(
     let last_step = steps.last().expect("non-empty fused steps");
     let out_ty = last_step.out_ty.clone();
     let span = last_step.span;
+    let (mut stmts, driver, results) = emit_segment(producer, steps, fresh, lang);
+    match results.into_iter().next() {
+        Some((rv, rty)) => {
+            stmts.push(Stmt::Expr(driver));
+            let tail = Expr::with_ty(ExprKind::Var(rv), span, rty.or_else(|| out_ty.clone()));
+            Expr::with_ty(ExprKind::Block(stmts, Box::new(tail)), span, out_ty)
+        }
+        None if stmts.is_empty() => driver,
+        None => Expr::with_ty(ExprKind::Block(stmts, Box::new(driver)), span, out_ty),
+    }
+}
+
+/// One loop for a list and the two folds that end `steps`: the statements
+/// that run it, and the results of the folds in their order.
+pub(super) fn emit_shared_segment(
+    producer: Producer,
+    steps: Vec<Step>,
+    fresh: &mut usize,
+    lang: &Known<'_>,
+) -> (Vec<Stmt>, Vec<Expr>) {
+    let span = steps.last().expect("two folds").span;
+    let (mut stmts, driver, accumulators) = emit_segment(producer, steps, fresh, lang);
+    stmts.push(Stmt::Expr(driver));
+    let mut results = Vec::with_capacity(accumulators.len());
+    for (accumulator, ty) in accumulators.into_iter().rev() {
+        let read = Expr::with_ty(ExprKind::Var(accumulator), span, ty.clone());
+        results.push(hoist_non_atom(read, fresh, &mut stmts));
+    }
+    (stmts, results)
+}
+
+type Accumulators = Vec<(String, Option<TypeRef>)>;
+
+/// The statements that prepare a loop, the loop, and the accumulators of its
+/// folds from the last to the first.
+fn emit_segment(
+    producer: Producer,
+    steps: Vec<Step>,
+    fresh: &mut usize,
+    lang: &Known<'_>,
+) -> (Vec<Stmt>, Expr, Accumulators) {
+    let last_step = steps.last().expect("non-empty fused steps");
+    let out_ty = last_step.out_ty.clone();
+    let span = last_step.span;
     let tys = ChainTypes::from_lang(lang, out_ty.is_some());
     let inline_ok = match &producer {
         Producer::Gen(g) => {
@@ -434,7 +488,7 @@ pub(super) fn emit_fused_segment(
         state_vars: Vec::new(),
         rem_vars: Vec::new(),
         has_short_circuit: false,
-        result_var: None,
+        results: Vec::new(),
     };
     let mut prepared: Vec<PreparedStep> = steps
         .into_iter()
@@ -453,7 +507,7 @@ pub(super) fn emit_fused_segment(
         prepared: &prepared,
         done_var: done_var.as_deref(),
         has_take: !st.rem_vars.is_empty(),
-        is_scalar: st.result_var.is_some(),
+        is_scalar: !st.results.is_empty(),
         out_ty: &out_ty,
         span,
         tys: &tys,
@@ -469,15 +523,7 @@ pub(super) fn emit_fused_segment(
         Producer::Gen(gen_expr) => emit_gen_driver(gen_expr, &ctx, fresh),
     };
 
-    let mut all_stmts = st.pre_stmts;
-    all_stmts.extend(st.state_vars);
-    match st.result_var {
-        Some((rv, rty)) => {
-            all_stmts.push(Stmt::Expr(driver));
-            let tail = Expr::with_ty(ExprKind::Var(rv), span, rty.or_else(|| out_ty.clone()));
-            Expr::with_ty(ExprKind::Block(all_stmts, Box::new(tail)), span, out_ty)
-        }
-        None if all_stmts.is_empty() => driver,
-        None => Expr::with_ty(ExprKind::Block(all_stmts, Box::new(driver)), span, out_ty),
-    }
+    let mut stmts = st.pre_stmts;
+    stmts.extend(st.state_vars);
+    (stmts, driver, st.results)
 }

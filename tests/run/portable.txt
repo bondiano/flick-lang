@@ -47,6 +47,7 @@ codegen/default_signatures
 codegen/sections
 codegen/section_owners
 codegen/clause_functions
+codegen/shared_folds
 codegen/value_defaults
 codegen/defect
 codegen/do_notation

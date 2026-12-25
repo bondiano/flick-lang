@@ -220,7 +220,7 @@ fn substitute_local(e: &mut Expr, name: &str, replacement: &mut Option<Expr>) {
     e.each_child_mut(&mut |c| substitute_local(c, name, replacement));
 }
 
-fn stmt_target_ref(stmt: &Stmt) -> Option<&Expr> {
+pub(super) fn stmt_target_ref(stmt: &Stmt) -> Option<&Expr> {
     match stmt {
         Stmt::Let { value, .. }
         | Stmt::Var { value, .. }
@@ -230,7 +230,7 @@ fn stmt_target_ref(stmt: &Stmt) -> Option<&Expr> {
     }
 }
 
-fn stmt_target_mut(stmt: &mut Stmt) -> Option<&mut Expr> {
+pub(super) fn stmt_target_mut(stmt: &mut Stmt) -> Option<&mut Expr> {
     match stmt {
         Stmt::Let { value, .. }
         | Stmt::Var { value, .. }
@@ -268,9 +268,9 @@ fn count_strict_uses(e: &Expr, name: &str) -> usize {
     n
 }
 
-type BlockUses = (Vec<Option<(usize, usize)>>, Vec<usize>);
+pub(super) type BlockUses = (Vec<Option<(usize, usize)>>, Vec<usize>);
 
-fn collect_block_uses(stmts: &[Stmt], result: &Expr, lang: &Known<'_>) -> BlockUses {
+pub(super) fn collect_block_uses(stmts: &[Stmt], result: &Expr, lang: &Known<'_>) -> BlockUses {
     let n = stmts.len();
     let mut def_uses: Vec<Option<(usize, usize)>> = vec![None; n];
     let mut non_drop_prefix: Vec<usize> = Vec::with_capacity(n + 1);

@@ -10,6 +10,9 @@ break programs.
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
   view on a page.
+- Release builds compute a list that two of `List.sum`, `List.length`,
+  `List.count_by` and `List.fold_left` read in
+  [one loop](docs/src/content/docs/reference/codegen.md), without building it.
 - Set a release optimization goal per function with
   [`@optimize(speed)`, `@optimize(size)` or `@optimize(none)`](docs/src/content/docs/reference/syntax.md#optimization-goals).
 - `check`, `build`, `test` and `prove` with `--watch`, and `dev`, start on a

@@ -367,6 +367,9 @@ fn emit_pair_pipeline(
     let Some((step, rest)) = steps.split_first() else {
         return emit_pair_tuple_fallback(steps, x, y, done_var, fresh, tys);
     };
+    if step.is_fold() && !rest.is_empty() {
+        return emit_pair_tuple_fallback(steps, x, y, done_var, fresh, tys);
+    }
     match step {
         PreparedStep::Take { rem_var } => {
             let next = emit_pair_pipeline(rest, x, y, done_var, fresh, tys);
