@@ -59,6 +59,7 @@ module.exports = grammar({
       alias($._proof, $.keyword),
       $._native,
       $._inline,
+      $._optimize,
       $.attribute,
       $.char,
       $.label,
@@ -154,6 +155,12 @@ module.exports = grammar({
     _native: $ => seq(alias('@native', $.attribute), optional(alias(choice('global', 'inline'), $.keyword))),
     // `always`/`never` after `@inline` are keywords only there
     _inline: $ => seq(alias('@inline', $.attribute), optional(alias(choice('always', 'never'), $.keyword))),
+    _optimize: $ => seq(
+      alias('@optimize', $.attribute),
+      choice($.optimize_mode, alias($._optimize_parens, $.parens)),
+    ),
+    _optimize_parens: $ => seq('(', $.optimize_mode, ')'),
+    optimize_mode: _ => choice('speed', 'size', 'none'),
     // `component name` declares a component; elsewhere the word is a name
     _component: $ => seq(alias('component', $.keyword), $.identifier),
     // `plugin head` in an import's `exposing`, and `server fn`

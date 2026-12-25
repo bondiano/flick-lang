@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use crate::ir::{Expr, ExprKind, Pat, Stage, Stmt};
-use flick_ir::{Dict, TypeRef};
+use flick_ir::{Dict, OptimizeMode, TypeRef};
 
 use super::CostScope;
 use super::candidates::{Callee, CalleeOrigin, DeclineReason, LookupEntry};
@@ -13,7 +13,7 @@ use super::pass::{PassEnv, WalkMode, WalkState};
 use super::shape_signal::{
     SubstKind, evaluate_shape_benefit, substitute_once, substitute_record_fields,
 };
-use super::trial::{make_inline_decision, try_cost_or_always_trial};
+use super::trial::{make_inline_decision, try_inline_trial};
 use crate::opt::eval::{InlineDecisionOutcome, InlinePolicy};
 use crate::opt::inline;
 use crate::opt::walk::{respan, size};
@@ -132,8 +132,14 @@ pub(super) fn decide_call_site(
         WalkMode::ForeignOnly | WalkMode::TrialNested | WalkMode::TrialLeaf
     );
 
+    // Fast and shaped rewrites do not measure growth. For a size-sensitive
+    // caller, defer them to the same simplified trial as larger candidates.
+    let measure_size = st.optimize == Some(OptimizeMode::Size) && !callee.flags.is_always();
     // Tier 1: Cheap fast paths (zero speculative trial work, zero dict args).
-    if callee.dicts.is_empty() && st.mode != WalkMode::TrialLeaf && (!foreign_only_fast || !is_own)
+    if !measure_size
+        && callee.dicts.is_empty()
+        && st.mode != WalkMode::TrialLeaf
+        && (!foreign_only_fast || !is_own)
     {
         let allow_once = st.mode == WalkMode::FastOnly && st.trial_depth == 0;
         if let Some(reason) = classify_fast_path(&callee, raw.name, allow_once, st.env) {
@@ -162,7 +168,8 @@ pub(super) fn decide_call_site(
     }
 
     // Tier 2: Target-neutral shape-driven decisions (closure, branch, allocation wins).
-    if callee.dicts.is_empty()
+    if !measure_size
+        && callee.dicts.is_empty()
         && (!foreign_only_fast || !is_own)
         && let Some(subst) = evaluate_shape_benefit(&callee, &raw.args, data, taken_apart)
     {
@@ -171,13 +178,14 @@ pub(super) fn decide_call_site(
         return true;
     }
 
-    // Tier 3: Bounded speculative trial for `@inline always` and target `InlineCost`.
+    // Tier 3: Bounded speculative trial for explicit hints and target cost.
     let try_always = callee.flags.is_always();
-    let try_cost = st.env.cost_enabled && callee.flags.is_cost_eligible();
+    let try_cost =
+        (st.env.cost_enabled || st.optimize.is_some()) && callee.flags.is_cost_eligible();
     if (!try_always && !try_cost) || !matches!(st.mode, WalkMode::Full | WalkMode::TrialNested) {
         return false;
     }
-    let Some(replacement) = try_cost_or_always_trial(st, e, &raw, &callee, scope) else {
+    let Some(replacement) = try_inline_trial(st, e, &raw, &callee, scope) else {
         return false;
     };
     *e = replacement;

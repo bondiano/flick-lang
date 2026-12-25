@@ -100,7 +100,7 @@ impl Gen<'_, '_> {
         stmts: &'a [IrStmt],
         result: &'a Expr,
     ) -> Option<(usize, InlinableTailLoop<'a>)> {
-        if !self.options.release
+        if !self.optimize_body()
             || self.options.typescript()
             || self.generator
             || self.sync
@@ -173,7 +173,7 @@ impl Gen<'_, '_> {
         idx: usize,
         result: &Expr,
     ) -> Option<String> {
-        if !self.options.release || self.options.typescript() {
+        if !self.optimize_body() || self.options.typescript() {
             return None;
         }
         let IrStmt::Fun {

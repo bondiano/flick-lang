@@ -481,7 +481,7 @@ decl        = signature | let | rec_group | type_decl | kind_decl | error_decl
             | kind_sig | type_let
             | service | class | instance | foreign | module_contract | inline_module | proof
             | head { head_arg } ("{" { token } "}" | { token })   // a plugin's, to the next decl
-attribute   = "@" name { name | String }   // before a declaration, a member or a variant
+attribute   = "@" name { name | String } | "@optimize" "(" ("speed" | "size" | "none") ")"   // before a declaration, a member or a variant
 inline_module = "module" Con ["exposing" exposing] "=" indented { import | decl }
 module_contract = "type" "module" Con "=" indented { module_member }
 module_application = "module" Con "=" ModulePath "(" ModulePath { "," ModulePath } ")"
@@ -669,6 +669,7 @@ type Gauge = Gauge Float
 | `@native` | indented after a top-level `let` body | environment-conditional native binding override over the Flick fallback body | [native overrides](../ffi/#native-overrides) |
 | `@export "name"` | a top-level `let` function | exports the function to host callers under `"name"`; validated by the target backend | [host exports and libraries](../codegen/#host-exports-and-libraries) |
 | `@inline`, `@inline always`, `@inline never` | the signature or `let` of a top-level function | a hint for the release optimizer, one per function | [inline hints](#inline-hints) |
+| `@optimize(speed)`, `@optimize(size)`, `@optimize(none)` | the signature or `let` of a top-level function | favors speed, compact code or minimal optimization in release | [optimization goals](#optimization-goals) |
 | `@no_alloc`, `@no_alloc when wasm` | the signature or `let` of a top-level function | the target confirms that the function allocates no memory while it runs, or the build fails | [functions that do not allocate](#functions-that-do-not-allocate) |
 | `@stores` | a type without constructors or a body, or a native type | its values keep the functions they are given | [qualifiers](../regions/#qualifiers) |
 | `@capability Class`, `@capability Class when Class a, …` | a type without constructors or a body, or a native type | it has a storage capability, `Send`, `Share` or `DeepImmutable`, when each listed parameter has the class listed with it | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
@@ -679,9 +680,10 @@ type Gauge = Gauge Float
 | `@name` / `@ns.name` (plugin-declared) | a declaration, variant, or record type field | plugin-defined metadata exposed to derives and editor hover | [plugins](../plugins/#what-a-plugin-gives) |
 
 An unknown attribute, a misplaced one, or one with arguments it does not take
-is `FLICK-S014`; `@inline` and `@no_alloc` have
-[codes](#inline-hints) [of their own](#functions-that-do-not-allocate). Hovering
-an attribute in the editor shows what it says.
+usually gives `FLICK-S014`. [Inline hints](#inline-hints),
+[optimization goals](#optimization-goals) and
+[allocation checks](#functions-that-do-not-allocate) have dedicated codes.
+Hovering an attribute in the editor shows what it says.
 
 ### Inline hints
 
@@ -710,15 +712,52 @@ let describe = fun
 
 The compiler checks the hint and carries it with the function: on its value in
 the IR, on every copy specialization makes of it and in the summary of an
-exported function in its published `.iface`. No optimizer pass reads it yet, so
-it does not change generated code; that is the rest of
-[#2088](https://github.com/bondiano/flick-lang/issues/2088). A selected
-`@native` override still takes precedence over the Flick body, and the hint
+exported function in its published `.iface`. The release inliner uses this
+hint when deciding whether to expand a call. A selected `@native` override
+still takes precedence over the Flick body, and the hint
 promises nothing about purity, termination, allocation or a host compiler. A
 malformed or misplaced hint is `FLICK-S032`, a second hint of one function
 `FLICK-T112`, and a hint before a declaration that is no Flick function with a
 body, such as a value, a type, a record field or a `foreign` declaration,
 `FLICK-T113`.
+
+### Optimization goals
+
+Use `@optimize` once before the signature or the `let` of a top-level
+function, including a member of a `rec` group. The goal applies to the
+body, its nested lambdas and copies made by specialization. You can also
+write the mode without parentheses, as in `@optimize speed`.
+
+```flick
+@optimize(speed)
+score : Int -> Int
+let score x = x * 3 + x * 5
+
+@optimize(size)
+report : Int -> String
+let report x = show (score x)
+
+@optimize(none)
+trace : Int -> String
+let trace x = report (x + 1)
+```
+
+| Goal | What the release optimizer does |
+| - | - |
+| `speed` | Tries additional safe inlining opportunities within the compiler's work and growth limits. |
+| `size` | Keeps a call when expanding it would grow the simplified IR. An explicit `@inline always` on the callee can override this size preference. |
+| `none` | Skips optional body rewrites and prevents inlining into or out of this function. |
+
+An unannotated function uses the target's default policy. Debug builds
+ignore the goal. The compiler still checks types and ownership, lowers
+calls to the target's calling convention and checks `@no_alloc`. A selected
+`@native` implementation replaces the Flick body as usual. These hints
+cannot guarantee a particular running time or binary size, or prevent a
+host compiler or JIT from optimizing the generated code.
+
+A missing or invalid mode gives `FLICK-S034`. Using the attribute twice,
+putting it on a non-function or combining `@optimize(none)` with `@inline`
+or `@inline always` gives `FLICK-T147`. You can combine it with `@inline never`.
 
 ### Functions that do not allocate
 

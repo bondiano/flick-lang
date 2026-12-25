@@ -374,6 +374,7 @@ fn space((a, a_parent): (K, K), (b, b_parent): (K, K)) -> bool {
         // an accessor stands apart from what is before it, as an argument
         // does: `List.map .name`; its steps touch each other
         (_, K::Dot) if b_parent == K::AccessorStep && a_parent != K::AccessorStep => !opener(a),
+        (K::Ident, K::LParen) if b_parent == K::Attribute => false,
         // tight indexing `xs[i]` touches its `[` (unlike `f [1]` list application)
         (_, K::LBracket) if b_parent == K::IndexExpr => false,
         // the expression of a hole touches its `\{` and `}`

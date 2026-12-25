@@ -34,3 +34,28 @@ let never = always
   (identifier)
   (operator)
   (identifier))
+
+===================
+Optimization modes
+===================
+
+@optimize(speed)
+@optimize size
+@optimize(none)
+@optimize.custom
+let speed = size
+
+---
+
+(source_file
+  (attribute)
+  (parens (optimize_mode))
+  (attribute)
+  (optimize_mode)
+  (attribute)
+  (parens (optimize_mode))
+  (attribute)
+  (keyword)
+  (identifier)
+  (operator)
+  (identifier))

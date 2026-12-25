@@ -1,0 +1,25 @@
+module App.Optimize exposing (..)
+
+@optimize(speed)
+@inline always
+inc : Int -> Int
+let inc x = x + 1
+
+twice : Int -> Int
+@optimize(size)
+let twice x = inc (inc x)
+
+@inline never
+@optimize(none)
+keep : Int -> Int
+let keep x = x * x + 1
+
+rec {
+  @optimize speed
+  even : Int -> Bool
+  let even n = if n == 0 then true else odd (n - 1)
+
+  odd : Int -> Bool
+  @optimize size
+  let odd n = if n == 0 then false else even (n - 1)
+}

@@ -106,3 +106,35 @@ fn a_callback_lands_inside_the_loop_or_branch_that_calls_it() {
         assert!(!js.contains("runIn"), "{js}");
     }
 }
+
+#[test]
+fn optimize_none_keeps_the_body_while_siblings_are_folded() {
+    use super::tests::{builtin_arity, builtin_generic};
+    use crate::ir::inline_tests::GOALS;
+    use crate::ir::tests::lower_text;
+    use flick_ir::{ExprKind, ItemKind, Lit, Module};
+
+    fn function<'a>(module: &'a Module, target: &str) -> &'a flick_ir::Expr {
+        module
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                ItemKind::Value { name, body, .. } if name == target => Some(body),
+                _ => None,
+            })
+            .expect("function")
+    }
+
+    let original = lower_text("App", GOALS).expect("lowered");
+    let mut optimized = original.clone();
+    super::optimize(&mut optimized, &|_| true, &builtin_generic, &builtin_arity);
+    assert_eq!(function(&original, "trace"), function(&optimized, "trace"));
+    for name in ["fast", "compact", "plain"] {
+        let has_six = |module: &Module| {
+            function(module, name)
+                .any_node(&mut |node| matches!(node.kind, ExprKind::Lit(Lit::Int(6))))
+        };
+        assert!(!has_six(&original), "{name}");
+        assert!(has_six(&optimized), "{name}");
+    }
+}

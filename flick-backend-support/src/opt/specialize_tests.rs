@@ -108,6 +108,7 @@ fn specialize_handles_mixed_erased_and_typed_call_sites() {
             }],
             ty: Some(f_ty.clone()),
             inline: None,
+            optimize: None,
             body: Expr::with_ty(
                 ExprKind::Lambda {
                     params: vec![
@@ -154,6 +155,7 @@ fn specialize_handles_mixed_erased_and_typed_call_sites() {
                 dict_constraints: Vec::new(),
                 ty: Some(pair_int_str.clone()),
                 inline: None,
+                optimize: None,
                 body: Expr::with_ty(
                     ExprKind::App {
                         func: Box::new(Expr::with_ty(

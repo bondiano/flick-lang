@@ -189,7 +189,11 @@ fn projection(module: &Module, name: &str) -> Option<Projection> {
             inline,
             body,
             ..
-        } if n == name && dicts.is_empty() && *inline != Some(InlineHint::Never) => {
+        } if n == name
+            && dicts.is_empty()
+            && item.allows_optimization()
+            && *inline != Some(InlineHint::Never) =>
+        {
             Projection::of(type_params, body)
         }
         _ => None,

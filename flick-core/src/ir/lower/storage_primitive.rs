@@ -177,6 +177,7 @@ impl Lower<'_> {
                 dict_constraints: Vec::new(),
                 ty: foreign.ty.clone(),
                 inline: None,
+                optimize: None,
                 body,
             },
             span,

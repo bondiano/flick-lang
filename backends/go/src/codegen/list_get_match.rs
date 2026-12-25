@@ -337,7 +337,7 @@ impl<'a> Gen<'a> {
         arms: &[Arm],
         want: Want<'_>,
     ) -> Option<Typed<'a>> {
-        if !self.specialized {
+        if !self.optimize_body() {
             return None;
         }
         self.try_schema_json_match(e, scrutinee, arms, want)
@@ -345,7 +345,7 @@ impl<'a> Gen<'a> {
     }
 
     pub(super) fn try_special_match_tail(&mut self, scrutinee: &Expr, arms: &[Arm]) -> bool {
-        self.specialized
+        self.optimize_body()
             && (self.try_schema_json_match_tail(scrutinee, arms)
                 || self.try_match_direct_list_get_tail(scrutinee, arms))
     }

@@ -18,6 +18,12 @@ impl Lower<'_> {
         self.finish_with_hints(code, function, &hints)
     }
 
+    /// Includes closures and helpers of the current definition, even when
+    /// the VM lowers a direct entry point for an allocation check.
+    fn optimize_body(&self) -> bool {
+        self.optimize != Some(flick_ir::OptimizeMode::None)
+    }
+
     fn finish_with_hints(
         &mut self,
         code: CodeId,
@@ -28,7 +34,7 @@ impl Lower<'_> {
             params: spanned.params.clone(),
             body: spanned.body.block.clone(),
         };
-        let function = if self.enable_reuse {
+        let function = if self.enable_reuse && self.optimize_body() {
             insert_fbip_with_hints(&raw, hints)
         } else {
             insert_without_reuse(&raw)
@@ -81,6 +87,9 @@ impl Lower<'_> {
     fn maybe_fuse_list(&mut self, owner: &Name, expr: &Expr) -> Option<Expr> {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if !self.optimize_body() {
+                return None;
+            }
             self.list_fuse
                 .as_mut()
                 .and_then(|ctx| ctx.fuse_expr(owner, expr))

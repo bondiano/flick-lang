@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ir::{Expr, ExprKind, Item, ItemKind, Param, Pat, Stage};
-use flick_ir::InlineHint;
+use flick_ir::{InlineHint, OptimizeMode};
 
 use super::helpers::{dicts_cross_module_safe, item_refs, module_call_edges, reaches_self};
 use super::shape_signal::{ends_in_tuple, takes_apart};
@@ -337,7 +337,7 @@ fn foreign_callee(
     cost_callee_nodes: usize,
     always_callee_nodes: usize,
 ) -> Option<LookupEntry> {
-    if generic.inline == Some(InlineHint::Never) {
+    if generic.inline == Some(InlineHint::Never) || generic.optimize == Some(OptimizeMode::None) {
         return Some(LookupEntry::Declined(DeclineReason::HintNever));
     }
     let hinted = generic.inline;
@@ -524,6 +524,7 @@ fn classify_own_item(item: &Item, ctx: &OwnItemContext<'_>) -> Option<(String, L
         type_params,
         dicts,
         inline: hint,
+        optimize,
         body,
         ..
     } = &item.kind
@@ -531,7 +532,7 @@ fn classify_own_item(item: &Item, ctx: &OwnItemContext<'_>) -> Option<(String, L
         return None;
     };
     let hint = *hint;
-    if hint == Some(InlineHint::Never) {
+    if hint == Some(InlineHint::Never) || *optimize == Some(OptimizeMode::None) {
         return Some((
             name.clone(),
             LookupEntry::Declined(DeclineReason::HintNever),

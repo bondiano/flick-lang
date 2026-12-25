@@ -350,3 +350,48 @@ fn std_and_user_combinators_match_with_and_without_native_overrides_2095() {
         }
     }
 }
+
+#[test]
+#[ignore = "runs JS and Go debug/release binaries via official components; run `just e2e-tests`"]
+fn optimize_preserves_full_and_partial_calls_across_modules() {
+    let lib = "\
+module App.Lib exposing (fast, compact, trace)
+
+@optimize(speed)
+@inline never
+fast : Int -> Int -> Int
+let fast x y = x * 10 + y
+
+@optimize(size)
+@inline never
+compact : Int -> Int -> Int
+let compact x y = fast y x
+
+@optimize(none)
+trace : Int -> Int -> Int
+let trace x y = fast x y + compact x y
+";
+    let main = "\
+module App.Main exposing (main)
+
+import App.Lib as Lib
+import Host
+import List
+import Platform
+
+main : Unit ->{Host.Arguments, Host.Console} Unit
+let main () =
+  let n = List.length (Platform.args ())
+  let apply = Lib.trace n
+  Platform.stdout_line (show (Lib.fast n 4, Lib.compact n 4, apply 4, Lib.trace 4 n))
+";
+    let dir = project(
+        "optimize_calls",
+        &[
+            ("flick.toml", APP),
+            ("src/App/Lib.fl", lib),
+            ("src/App/Main.fl", main),
+        ],
+    );
+    assert_four_way_stdout(&dir, &["x", "y"], "(24, 42, 66, 66)\n", "optimize");
+}

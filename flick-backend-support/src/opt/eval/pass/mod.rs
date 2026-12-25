@@ -14,7 +14,7 @@ mod walk;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, DefaultHasher};
 
-use flick_ir::{Expr, ExprKind, ItemKind, Module, Pat};
+use flick_ir::{Expr, ExprKind, ItemKind, Module, OptimizeMode, Pat};
 
 pub use self::retry::RetryTracker;
 use super::materialize::{MaterializeContext, expr_cost};
@@ -142,10 +142,12 @@ pub(crate) fn run_module_pass_with_opt(
         telemetry,
         fresh,
         preserve_types,
+        compact: false,
         changed: false,
     };
 
     for item in &mut module.items {
+        ctx.compact = item.optimize_mode() == Some(OptimizeMode::Size);
         let is_destructure = matches!(item.kind, ItemKind::Destructure { .. });
         for body in bodies(item) {
             let hint = ctx.visit_expr(body, &Env::default(), false, 0);
@@ -179,6 +181,7 @@ pub(super) struct PassCtx<'a, 'b> {
     pub(super) telemetry: Option<&'b mut EvalTelemetry>,
     pub(super) fresh: &'b mut usize,
     pub(super) preserve_types: bool,
+    compact: bool,
     pub(super) changed: bool,
 }
 

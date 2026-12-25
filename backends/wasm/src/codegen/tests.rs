@@ -8,6 +8,7 @@ use flick_ir::{
 };
 use wasmtime::{Engine, Instance, Store};
 
+mod optimize;
 mod ownership_evidence;
 
 use super::emit;
@@ -75,6 +76,7 @@ fn program(entries: Vec<(&str, Expr)>) -> Program {
                     dict_constraints: vec![],
                     ty: body.ty.clone(),
                     inline: None,
+                    optimize: None,
                     body,
                 },
                 span: span(),

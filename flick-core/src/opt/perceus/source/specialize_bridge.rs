@@ -96,6 +96,7 @@ pub(super) fn materialize_specialized_modules(
                 dict_constraints: Vec::new(),
                 ty: def.ty.clone(),
                 inline: def.inline,
+                optimize: def.optimize,
                 body,
             },
         };

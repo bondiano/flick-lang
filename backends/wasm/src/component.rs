@@ -150,8 +150,7 @@ impl Backend for Wasm {
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
     ) -> Result<TargetSupport> {
-        let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
-        flick_backend::check_storage(request, &program, &["storage.local", "memory.no-alloc"])?;
+        let program = prepare(request)?;
         let roots = roots(request)?;
         if let Some(world) = World::requested(request, inputs)? {
             world.check(&program, request)?;
@@ -166,8 +165,7 @@ impl Backend for Wasm {
     }
 
     fn generate(&self, request: &BuildRequest, inputs: &mut dyn Inputs) -> Result<BuildResult> {
-        let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
-        flick_backend::check_storage(request, &program, &["storage.local", "memory.no-alloc"])?;
+        let program = prepare(request)?;
         let core = codegen::emit(&program, &roots(request)?).map_err(unsupported)?;
         let world = World::requested(request, inputs)?;
         outputs::generate(request, &program, core, world.as_ref())
@@ -195,4 +193,18 @@ fn roots(request: &BuildRequest) -> Result<Vec<(String, String)>> {
         names.insert((symbol.module.clone(), symbol.name.clone()));
     }
     Ok(names.into_iter().collect())
+}
+
+fn prepare(request: &BuildRequest) -> Result<Program> {
+    let mut program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
+    flick_backend::check_storage(request, &program, &["storage.local", "memory.no-alloc"])?;
+    apply_profile(&mut program, request.target.profile)?;
+    Ok(program)
+}
+
+pub(crate) fn apply_profile(program: &mut Program, profile: Profile) -> Result<()> {
+    if profile == Profile::Release {
+        codegen::optimize(program).map_err(unsupported)?;
+    }
+    Ok(())
 }

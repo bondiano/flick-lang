@@ -70,7 +70,7 @@ impl Lower<'_> {
         span: Span,
     ) -> Result<Local, LowerError> {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.enable_reuse
+        if self.enable_reuse && self.optimize_body()
             && let Some(owner_name) = self.debug_owner.clone()
             && let Some(plan) = self
                 .ownership_plans

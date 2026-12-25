@@ -1,10 +1,10 @@
-//! `@inline` and `@no_alloc` before a top-level function. An attribute before
+//! `@inline`, `@optimize` and `@no_alloc` before a top-level function. An attribute before
 //! the signature or the `let` belongs to the one function they declare, so a
 //! function takes at most one of each, and only a Flick function with a body
 //! takes one. Malformed attributes and those outside the top level, as before
 //! a module or an import, are syntax errors and are skipped here.
 
-use flick_ir::InlineHint;
+use flick_ir::{InlineHint, OptimizeMode};
 
 use super::Checker;
 use super::bindings::let_parts;
@@ -12,7 +12,7 @@ use super::toplevel::next_non_attr;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::Namespace;
 use crate::source::FileId;
-use crate::syntax::attr::{inline_hint, no_alloc};
+use crate::syntax::attr::{inline_hint, no_alloc, optimize_mode};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::lex;
@@ -21,6 +21,7 @@ use crate::syntax::lexer::lex;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FunctionAttribute {
     Inline,
+    Optimize,
     NoAlloc,
 }
 
@@ -29,6 +30,7 @@ impl FunctionAttribute {
     fn is(self, node: &Node, text: &str) -> bool {
         match self {
             Self::Inline => inline_hint(node, text).is_some_and(|hint| hint.is_ok()),
+            Self::Optimize => optimize_mode(node, text).is_some_and(|mode| mode.is_ok()),
             Self::NoAlloc => no_alloc(node, text).is_some_and(|condition| condition.is_ok()),
         }
     }
@@ -68,6 +70,7 @@ impl Checker<'_> {
                                 self.repeated_hints(&pending, &name);
                                 self.record_hint(pending[0], name);
                             }
+                            FunctionAttribute::Optimize => self.record_optimize(&pending, name),
                             FunctionAttribute::NoAlloc => self.demand_no_alloc(&pending, name),
                         },
                         Some(name) => {
@@ -137,7 +140,11 @@ impl Checker<'_> {
             K::Variant => ", not a constructor",
             _ => return,
         };
-        for attribute in [FunctionAttribute::Inline, FunctionAttribute::NoAlloc] {
+        for attribute in [
+            FunctionAttribute::Inline,
+            FunctionAttribute::Optimize,
+            FunctionAttribute::NoAlloc,
+        ] {
             if attribute.is(node, self.text) {
                 self.misplaced_attribute(attribute, &[node], what);
             }
@@ -182,9 +189,41 @@ impl Checker<'_> {
         }
     }
 
+    fn record_optimize(&mut self, hints: &[&Node], name: String) {
+        let Some((&first, rest)) = hints.split_first() else {
+            return;
+        };
+        for &again in rest {
+            let diagnostic = Diagnostic::error(
+                codes::T147,
+                format!("`{name}` already has `@optimize`: keep one mode"),
+                self.span(again),
+            )
+            .with_related(self.span(first), "the first `@optimize`");
+            self.diagnostic(diagnostic);
+        }
+        let Some(Ok(mode)) = optimize_mode(first, self.text) else {
+            return;
+        };
+        if mode == OptimizeMode::None && self.requests_inlining(&name) {
+            self.error(
+                codes::T147,
+                self.span(first),
+                format!("`{name}` cannot combine `@optimize(none)` with a request to inline it"),
+            );
+        }
+        self.typing.function_marks.optimize.push((name, mode));
+    }
+
+    pub(super) fn requests_inlining(&self, name: &str) -> bool {
+        (self.typing.function_marks.inline.iter())
+            .any(|(hinted, hint)| hinted == name && *hint != InlineHint::Never)
+    }
+
     fn misplaced_attribute(&mut self, attribute: FunctionAttribute, nodes: &[&Node], what: &str) {
         let (code, name) = match attribute {
             FunctionAttribute::Inline => (codes::T113, "@inline"),
+            FunctionAttribute::Optimize => (codes::T147, "@optimize"),
             FunctionAttribute::NoAlloc => (codes::T144, "@no_alloc"),
         };
         for &node in nodes {

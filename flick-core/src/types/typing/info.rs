@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
-use flick_ir::{Adapter, Constructor, ForeignMode, InlineHint, NoAlloc, StorageOwner};
+use flick_ir::{
+    Adapter, Constructor, ForeignMode, InlineHint, NoAlloc, OptimizeMode, StorageOwner,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{ForeignOwnerPolicy, Owner, Typing};
@@ -41,6 +43,8 @@ pub fn range(span: Span) -> Range {
 pub struct FunctionMarks {
     /// The `@inline` hint of each function that has one.
     pub inline: Vec<(String, InlineHint)>,
+    /// The explicit optimization mode of each annotated function.
+    pub optimize: Vec<(String, OptimizeMode)>,
     /// The `@no_alloc` demand of each function that has one.
     pub no_alloc: Vec<NoAlloc>,
 }

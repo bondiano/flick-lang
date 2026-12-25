@@ -1,11 +1,11 @@
 //! Validation for core compiler attributes (`@lang`, `@derive`, `@maker`,
 //! `@cell`, `@label`, `@owner`, `@sync`, `@stores`, `@capability`,
-//! `@reviewed`, `@implicit`, `@when`, `@export`, `@inline` and `@no_alloc`).
+//! `@reviewed`, `@implicit`, `@when`, `@export`, `@inline`, `@optimize` and `@no_alloc`).
 //! Backend-declared type-form attributes (such as `@ts` or `@go`) and unknown
 //! attribute errors are validated by the checker against the active backend's
 //! descriptor.
 
-use super::attr::{attr_parts, inline_hint, no_alloc};
+use super::attr::{attr_parts, inline_hint, no_alloc, optimize_mode};
 use super::capability_attr;
 use super::cst::Node;
 use super::export_attr;
@@ -38,7 +38,7 @@ pub(super) enum Placement {
 /// form, `@stores` marks a foreign or native type whose values store functions
 /// (data with hidden storage), `@implicit` a conversion instance,
 /// `@when` a module condition, `@export "name"` a host-named
-/// top-level function export, and `@inline` a hint for a top-level function.
+/// top-level function export, and `@inline` and `@optimize` hints for top-level functions.
 #[allow(clippy::too_many_lines)]
 pub(super) fn check(
     src: &str,
@@ -63,21 +63,13 @@ pub(super) fn check(
         return;
     }
     let next = before.map(|n| n.kind);
-    let function_attribute = match inline_hint(node, src) {
-        Some(hint) => Some((
-            codes::S032,
-            hint.err(),
-            "`@inline` belongs before a top-level function",
-        )),
-        None => no_alloc(node, src).map(|condition| {
-            (
-                codes::S033,
-                condition.err(),
-                "`@no_alloc` belongs before a top-level function",
-            )
-        }),
+    let function_attribute = match parts.name {
+        "inline" => inline_hint(node, src).map(|hint| (codes::S032, hint.err())),
+        "no_alloc" => no_alloc(node, src).map(|condition| (codes::S033, condition.err())),
+        "optimize" => optimize_mode(node, src).map(|mode| (codes::S034, mode.err())),
+        _ => None,
     };
-    if let Some((code, malformed, misplaced)) = function_attribute {
+    if let Some((code, malformed)) = function_attribute {
         // the checker rejects a field, a constructor or a declaration that is no function
         let placed = matches!(placement, Placement::Variant | Placement::RecordField)
             || (top_level
@@ -88,9 +80,9 @@ pub(super) fn check(
                     )
                 }));
         let message = match malformed {
-            Some(why) => why,
+            Some(why) => why.to_owned(),
             None if placed => return,
-            None => misplaced,
+            None => format!("`@{}` belongs before a top-level function", parts.name),
         };
         let (start, end) = node.range();
         errors.push(Diagnostic::error(
@@ -285,6 +277,7 @@ fn unseen_type(tag: &str, before: Option<&Node>, allow_trailing: bool) -> Option
 
 #[cfg(test)]
 mod tests {
+    use super::K;
     use crate::diagnostics::codes;
     use crate::source::FileId;
     use crate::syntax::parse;
@@ -341,6 +334,51 @@ mod tests {
             ("let f x = x\n@inline\n", (12, 19)),
         ] {
             assert_eq!(inline(bad), [span], "{bad}");
+        }
+    }
+
+    #[test]
+    fn optimize_accepts_one_mode_and_recovers_on_the_next_line() {
+        for attr in [
+            "@optimize(speed)",
+            "@optimize ( size )",
+            "@optimize(none)",
+            "@optimize speed",
+            "@optimize size",
+            "@optimize none",
+            "@optimize.plugin other",
+        ] {
+            let src = format!("{attr}\nlet f x = x\n");
+            let parsed = parse(&src, FileId::default());
+            assert!(
+                parsed.diagnostics.is_empty(),
+                "{src}: {:?}",
+                parsed.diagnostics
+            );
+        }
+        for attr in [
+            "@optimize",
+            "@optimize()",
+            "@optimize(fast)",
+            "@optimize(\"size\")",
+            "@optimize(speed, size)",
+            "@optimize(speed) size",
+            "@optimize(size",
+            "@optimize speed none",
+        ] {
+            let src = format!("{attr}\nlet f x = x\n");
+            let parsed = parse(&src, FileId::default());
+            assert_eq!(
+                parsed.diagnostics.len(),
+                1,
+                "{src}: {:?}",
+                parsed.diagnostics
+            );
+            let d = &parsed.diagnostics[0];
+            assert_eq!(d.code, codes::S034, "{src}");
+            let span = d.span.expect("attribute");
+            assert_eq!(&src[span.start as usize..span.end as usize], attr);
+            assert!(parsed.tree.nodes().any(|n| n.kind == K::LetDecl));
         }
     }
 

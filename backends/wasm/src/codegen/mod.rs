@@ -10,6 +10,7 @@ mod intrinsic;
 mod module;
 mod no_alloc;
 mod numeric;
+mod optimize;
 mod owned_fields;
 mod ownership;
 mod ownership_plan;
@@ -33,6 +34,7 @@ use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, ValueRep, specialize,
 };
 use flick_ir::{Lit, Program, Span};
+pub(crate) use optimize::optimize;
 
 /// A target limitation or invalid input at its original source location.
 #[derive(Debug, Clone, PartialEq, Eq)]

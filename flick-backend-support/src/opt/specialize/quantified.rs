@@ -42,6 +42,7 @@ struct QuantPending {
     dicts: Vec<String>,
     dict_constraints: Vec<Constraint>,
     inline: Option<InlineHint>,
+    optimize: Option<flick_ir::OptimizeMode>,
     body: Expr,
 }
 
@@ -116,6 +117,7 @@ pub(in crate::opt) fn specialize_quantified(
                 dict_constraints: next.dict_constraints,
                 ty,
                 inline: next.inline,
+                optimize: next.optimize,
                 body: next.body,
             },
             span,
@@ -340,6 +342,7 @@ fn get_or_build_copy(
         dicts: remaining_dicts,
         dict_constraints,
         inline: generic.inline,
+        optimize: generic.optimize,
         body: trial_body,
     });
     Some(copy)

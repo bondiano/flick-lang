@@ -95,7 +95,7 @@ impl<'d> Gen<'_, 'd> {
                     format!("$_{i}")
                 }
                 // release keeps the generator's name for a parameter nobody reads
-                Pat::Wild | Pat::Lit(Lit::Unit) if self.options.release => "$_".to_owned(),
+                Pat::Wild | Pat::Lit(Lit::Unit) if self.optimize_body() => "$_".to_owned(),
                 Pat::Wild | Pat::Lit(Lit::Unit) => "_".to_owned(),
                 pat => {
                     let t = self.temp();
@@ -419,7 +419,7 @@ impl<'d> Gen<'_, 'd> {
     /// a generator.
     fn generator_of(&mut self, stmts: &[Stmt<'d>]) -> Js<'d> {
         let a = self.a;
-        if self.options.release
+        if self.optimize_body()
             && let [only] = stmts
             && let Some((marks, value)) = only.ret
             && let Some((effect, flags)) = value.effect

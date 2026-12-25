@@ -72,7 +72,7 @@ impl<'a, 'd> Gen<'a, 'd> {
         l: Js<'d>,
         r: Js<'d>,
     ) -> Option<Js<'d>> {
-        if !self.options.release {
+        if !self.optimize_body() {
             return None;
         }
         let ty = lhs

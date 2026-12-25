@@ -186,6 +186,7 @@ impl<'a> Checker<'a> {
         self.labelled(&decls);
         self.check_host_exports(&decls);
         self.check_function_attribute(FunctionAttribute::Inline, &decls);
+        self.check_function_attribute(FunctionAttribute::Optimize, &decls);
         self.check_function_attribute(FunctionAttribute::NoAlloc, &decls);
         self.recursion();
         self.unknown_types();

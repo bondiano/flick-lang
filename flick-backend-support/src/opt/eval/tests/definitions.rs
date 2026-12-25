@@ -1,13 +1,13 @@
 //! The evaluator runs the code of other modules that names what its module
 //! keeps, which `generics` withholds from inlining and specialization.
 
-use flick_ir::{Arith, BinOp, ExprKind, ItemKind, Lit, Module, Num};
+use flick_ir::{Arith, BinOp, ExprKind, ItemKind, Lit, Module, Num, OptimizeMode};
 
-use super::super::{EvalConfig, NoPrimitives};
-use super::{app, bin, empty_module, global, int, lam, local, val_item};
+use super::super::{EvalConfig, EvalCounters, NoPrimitives, RetryTracker, run_module_pass};
+use super::{app, bin, empty_module, ex, global, int, lam, local, sp, val_item};
 use crate::Known;
 use crate::dict_norm::NoInstanceLookup;
-use crate::opt::{Generic, Generics, NoInlineCost, OptimizeContext, optimize_with_cost};
+use crate::opt::{Generic, Generics, NoInlineCost, OptimizeContext, devirt, optimize_with_cost};
 
 /// `Ext.shown n = Ext.helper n` and `Ext.helper n = n + 1` of a module that
 /// exports neither, as a build gives them to the evaluator.
@@ -27,6 +27,7 @@ fn kept(owner: &str, name: &str) -> Option<Generic> {
         body,
         projection: None,
         inline: None,
+        optimize: None,
     })
 }
 
@@ -73,4 +74,82 @@ fn a_call_of_code_the_evaluator_is_not_given_stays() {
         "{:?}",
         x(&module)
     );
+}
+
+#[test]
+fn optimize_none_hides_imported_and_transitive_callees_from_evaluation() {
+    for opaque in ["shown", "helper"] {
+        let module = optimized(&|owner, name| {
+            let mut def = kept(owner, name)?;
+            if name == opaque {
+                def.optimize = Some(OptimizeMode::None);
+            }
+            Some(def)
+        });
+        assert!(matches!(x(&module), ExprKind::App { .. }), "{opaque}");
+    }
+}
+
+#[test]
+fn compact_residuals_must_fit_the_original_call_even_for_captured_functions() {
+    let make = lam(
+        &["n"],
+        ex(ExprKind::Record(vec![
+            ("tag".into(), local("n")),
+            (
+                "get".into(),
+                lam(
+                    &["x"],
+                    bin(BinOp::Arith(Arith::Add, Num::Int), local("x"), local("n")),
+                ),
+            ),
+        ])),
+    );
+    let call = app(global("App", "make"), int(36));
+    let caller = |name, mode, start| {
+        let mut call = call.clone();
+        call.span = sp(start, start + 1);
+        let mut item = val_item(name, lam(&["_"], call));
+        let ItemKind::Value { optimize, .. } = &mut item.kind else {
+            unreachable!()
+        };
+        *optimize = mode;
+        item
+    };
+    let mut m = empty_module(
+        "App",
+        vec![
+            val_item("make", make),
+            caller("compact", Some(OptimizeMode::Size), 10),
+            caller("normal", None, 20),
+        ],
+    );
+    let lang = Known::of(&[]);
+    let generics = |_: &str, _: &str| None;
+    let lookup = devirt::Lookup::new(&m, &generics, &lang);
+    let config = EvalConfig::default();
+    let mut steps = config.max_module_steps;
+    assert!(run_module_pass(
+        &mut m,
+        &|_| true,
+        &lookup,
+        &generics,
+        &lang,
+        &NoPrimitives,
+        &config,
+        &mut steps,
+        &mut RetryTracker::default(),
+        &mut EvalCounters::default(),
+    ));
+    let result = |i: usize| {
+        let ItemKind::Value { body, .. } = &m.items[i].kind else {
+            unreachable!()
+        };
+        let ExprKind::Lambda { body, .. } = &body.kind else {
+            unreachable!()
+        };
+        &body.kind
+    };
+    assert!(matches!(result(1), ExprKind::App { .. }));
+    assert!(matches!(result(2), ExprKind::Record(_)));
 }

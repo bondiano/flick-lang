@@ -19,6 +19,7 @@ pub(super) fn fixture() -> (Program, Vec<DefKey>) {
                 dict_constraints: vec![],
                 ty: Some(fun(a.clone(), a.clone())),
                 inline: None,
+                optimize: None,
                 body: lam(
                     "x",
                     a.clone(),
@@ -35,6 +36,7 @@ pub(super) fn fixture() -> (Program, Vec<DefKey>) {
                 dict_constraints: vec![],
                 ty: Some(int.clone()),
                 inline: None,
+                optimize: None,
                 body: app(
                     Expr::with_ty(
                         ExprKind::Global {

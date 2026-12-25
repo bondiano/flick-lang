@@ -239,3 +239,24 @@ fn playground_rebuilds_release_js_after_inline_hint_and_body_edits() {
         );
     }
 }
+
+#[test]
+fn playground_rebuilds_after_optimize_mode_edits() {
+    let mut session = Session::new();
+    for mode in ["speed", "size", "none", "speed"] {
+        let source = format!(
+            "module Main exposing (result)\n\n@inline\nmix : Int -> Int\nlet mix x = x * 3 + x * 5 + x * 7\n\n@optimize({mode})\nresult : Int -> Int\nlet result x = mix x + 1\n"
+        );
+        let diags: Value = serde_json::from_str(&session.update(&source)).expect("JSON");
+        assert_eq!(diags, serde_json::json!([]));
+        for profile in ["debug", "release"] {
+            let out: Value = serde_json::from_str(&session.emit(profile)).expect("emit");
+            let js = out["js"].as_str().expect("js output");
+            assert_eq!(
+                js.contains("mix(x)"),
+                profile == "debug" || mode != "speed",
+                "{mode} {profile}: {js}"
+            );
+        }
+    }
+}

@@ -186,6 +186,8 @@ struct Gen<'a, 'd> {
     physical: &'a str,
     location: &'a dyn Fn(&str, &str) -> Option<String>,
     options: &'a Options<'a>,
+    /// The current definition's goal, independent of the module's calling convention.
+    optimize: Option<flick_ir::OptimizeMode>,
     #[cfg(feature = "component")]
     format: ModuleFormat,
     /// The module's labelled top-level values (see [`Gen::labelled`]).
@@ -312,6 +314,15 @@ struct Gen<'a, 'd> {
 }
 
 impl Gen<'_, '_> {
+    fn optimize_body(&self) -> bool {
+        self.options.release && self.optimize != Some(flick_ir::OptimizeMode::None)
+    }
+
+    #[cfg(feature = "release-opt")]
+    fn expand_loops(&self) -> bool {
+        self.optimize_body() && self.optimize != Some(flick_ir::OptimizeMode::Size)
+    }
+
     #[cfg_attr(
         not(feature = "release-opt"),
         expect(

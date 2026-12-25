@@ -35,6 +35,9 @@ pub fn module(module: &mut Module, elsewhere: Arity) -> bool {
 fn values(module: &mut Module, arity: Arity) -> bool {
     let mut changed = false;
     for item in &mut module.items {
+        if !item.allows_optimization() {
+            continue;
+        }
         let ItemKind::Value {
             dicts,
             ty: Some(ty),

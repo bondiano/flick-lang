@@ -9,6 +9,7 @@
 
 (keyword) @keyword
 (field_mode) @keyword
+(optimize_mode) @keyword
 ((keyword) @_op
   (#any-of? @_op "not" "orelse")) @keyword.operator
 ; `...` keeps the same operator scope in record spreads and list rest patterns.

@@ -1,0 +1,28 @@
+@optimize(speed)
+module App.OptimizeSyntax exposing (..)
+//~ FLICK-S034 @1:1-1:17 `@optimize` belongs before a top-level function
+
+@optimize
+twice : Int -> Int
+let twice x = x * 2
+//~ FLICK-S034 @5:1-5:10 `@optimize` takes one mode, `speed`, `size` or `none`
+
+@optimize(fast)
+three : Int -> Int
+let three x = x * 3
+//~ FLICK-S034 @10:1-10:16 `@optimize` takes one mode, `speed`, `size` or `none`
+
+@optimize(speed, size)
+four : Int -> Int
+let four x = x * 4
+//~ FLICK-S034 @15:1-15:23 `@optimize` takes one mode, `speed`, `size` or `none`
+
+class Sized a =
+  @optimize(size)
+  size : a -> Int
+//~ FLICK-S034 @21:3-21:18 `@optimize` belongs before a top-level function
+
+@optimize("size")
+half : Int -> Int
+let half x = x / 2
+//~ FLICK-S034 @25:1-25:18 `@optimize` takes one mode, `speed`, `size` or `none`

@@ -11,3 +11,13 @@ let never = always
 // <- attribute
 //         ^ keyword
 //              ^ variable
+@optimize(speed)
+// <- attribute
+//          ^ keyword
+@optimize size
+//          ^ keyword
+@optimize(none)
+//          ^ keyword
+let speed = size
+//  ^ function
+//          ^ variable

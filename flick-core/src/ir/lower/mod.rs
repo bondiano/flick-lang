@@ -386,6 +386,8 @@ impl Lower<'_> {
                     dicts,
                     dict_constraints,
                     ty,
+                    optimize: (self.typing.function_marks.optimize.iter())
+                        .find_map(|(n, mode)| (n == name).then_some(*mode)),
                     // what `@no_alloc` checks has to stay a function of the program
                     inline: if self
                         .typing
@@ -463,6 +465,7 @@ impl Lower<'_> {
                         dict_constraints: Vec::new(),
                         ty,
                         inline: None,
+                        optimize: None,
                         body,
                     };
                     items.push(Item {

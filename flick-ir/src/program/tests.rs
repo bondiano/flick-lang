@@ -27,6 +27,7 @@ fn program(x: f64) -> Program {
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body,
         },
         span,
@@ -183,6 +184,7 @@ fn fixed_width_literals_survive_both_forms() {
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body: Expr::new(ExprKind::Lit(lit.clone()), span),
         };
         assert_eq!(Program::from_json(&p.to_json()), Ok(p.clone()), "{lit:?}");
@@ -342,6 +344,7 @@ fn wire_interning_deduplicates_and_shares_types() {
         dict_constraints: Vec::new(),
         ty: Some(pair_ty.clone()),
         inline: None,
+        optimize: None,
         body: Expr::with_ty(ExprKind::Tuple(vec![a, b]), span, Some(pair_ty)),
     };
     let json = p.to_json();
@@ -393,6 +396,7 @@ fn wire_deserialization_accepts_modules_before_types() {
         dict_constraints: Vec::new(),
         ty: Some(pair_ty.clone()),
         inline: None,
+        optimize: None,
         body: Expr::with_ty(ExprKind::Tuple(vec![a, b]), span, Some(pair_ty)),
     };
 

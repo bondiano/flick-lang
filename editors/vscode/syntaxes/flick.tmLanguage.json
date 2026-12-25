@@ -119,6 +119,13 @@
           }
         },
         {
+          "match": "(@optimize)(?:[ \\t]*\\([ \\t]*|[ \\t]+)(speed|size|none)\\b",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.flick" },
+            "2": { "name": "keyword.other.flick" }
+          }
+        },
+        {
           "match": "(@inline)[ \\t]+(always|never)\\b",
           "captures": {
             "1": { "name": "entity.other.attribute-name.flick" },

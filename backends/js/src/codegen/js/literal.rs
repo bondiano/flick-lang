@@ -58,7 +58,7 @@ impl<'d> Gen<'_, 'd> {
 
     /// The negative number `text`, in parentheses.
     fn negative(&self, text: &str) -> Js<'d> {
-        if self.options.release {
+        if self.optimize_body() {
             self.leaf(text).in_parens()
         } else {
             Js::code(self.a.text(self.a.alloc_str(text)), Head::Other, &[]).in_parens()

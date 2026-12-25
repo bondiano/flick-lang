@@ -203,7 +203,9 @@ impl Lower<'_> {
                 self.lower_record_update(expr, object, fields, env, block, span)
             }
             ExprKind::Field(object, field) => {
-                let slot = if self.aggregates.specialize_record_reads {
+                let slot = if !self.optimize_body() {
+                    None
+                } else if self.aggregates.specialize_record_reads {
                     object
                         .ty
                         .as_ref()

@@ -403,7 +403,7 @@ const main = () => {
 
   // The VM benefits from inlining more single-use helpers. Keep the
   // compiler's smaller limit to preserve repetition for gzip.
-  const singleCallerLimit = process.argv[3] === "--vm" ? "64" : "40";
+  const singleCallerLimit = process.argv[3] === "--vm" ? "68" : "40";
   const before = readFileSync(file);
   const original = new WebAssembly.Module(before);
   const temporary = `${file}.${process.pid}.dedup`;

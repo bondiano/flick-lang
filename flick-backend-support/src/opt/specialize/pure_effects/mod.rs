@@ -39,6 +39,7 @@ struct PurePending {
     copy: String,
     type_params: Vec<String>,
     inline: Option<flick_ir::InlineHint>,
+    optimize: Option<flick_ir::OptimizeMode>,
     body: Expr,
 }
 
@@ -70,9 +71,10 @@ pub(in crate::opt) fn specialize_pure_effects(
                 dicts,
                 dict_constraints,
                 inline,
+                optimize,
                 body,
                 ..
-            } if dicts.is_empty() => Some((
+            } if item.allows_optimization() && dicts.is_empty() => Some((
                 name.clone(),
                 Generic {
                     type_params: type_params.clone(),
@@ -81,6 +83,7 @@ pub(in crate::opt) fn specialize_pure_effects(
                     body: body.clone(),
                     projection: None,
                     inline: *inline,
+                    optimize: *optimize,
                 },
             )),
             _ => None,
@@ -102,7 +105,11 @@ pub(in crate::opt) fn specialize_pure_effects(
         }
         found
             .entry((m.to_owned(), name.to_owned()))
-            .or_insert_with(|| definitions(m, name).filter(|g| g.dicts.is_empty()))
+            .or_insert_with(|| {
+                definitions(m, name).filter(|g| {
+                    g.optimize != Some(flick_ir::OptimizeMode::None) && g.dicts.is_empty()
+                })
+            })
             .clone()
     };
     let mut state = PureState {
@@ -132,6 +139,7 @@ pub(in crate::opt) fn specialize_pure_effects(
                 dict_constraints: Vec::new(),
                 ty,
                 inline: next.inline,
+                optimize: next.optimize,
                 body: next.body,
             },
             span,
@@ -414,6 +422,7 @@ fn get_or_build_pure_copy(
         copy: copy.clone(),
         type_params,
         inline: generic.inline,
+        optimize: generic.optimize,
         body: cloned,
     });
     Some(copy)

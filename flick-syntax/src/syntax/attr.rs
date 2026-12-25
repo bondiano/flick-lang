@@ -1,5 +1,7 @@
 //! Shared extraction of `K::Attribute` CST nodes (`@name args...` and `@ns.name args...`).
 
+use flick_ir::OptimizeMode;
+
 use super::cst::Node;
 use super::kind::SyntaxKind as K;
 
@@ -66,6 +68,25 @@ pub fn inline_hint<'a>(node: &Node, src: &'a str) -> Option<Result<&'a str, &'st
         }
         _ => Err("`@inline` takes `always`, `never` or nothing"),
     })
+}
+
+/// The single mode of `@optimize(speed)` or `@optimize speed`.
+#[must_use]
+pub fn optimize_mode(node: &Node, src: &str) -> Option<Result<OptimizeMode, &'static str>> {
+    let parts = attr_parts(node, src)?;
+    if parts.namespaced || parts.name != "optimize" {
+        return None;
+    }
+    let mut args = node.child_tokens().filter(|t| t.start >= parts.name_end);
+    let mut next = || args.next().map(|t| (t.kind, t.text(src)));
+    let mode = match (next(), next(), next(), next()) {
+        (Some((K::Ident, word)), None, None, None)
+        | (Some((K::LParen, _)), Some((K::Ident, word)), Some((K::RParen, _)), None) => {
+            OptimizeMode::from_argument(word)
+        }
+        _ => None,
+    };
+    Some(mode.ok_or("`@optimize` takes one mode, `speed`, `size` or `none`"))
 }
 
 /// The condition of a `@no_alloc` attribute: `None` inside for a bare one,

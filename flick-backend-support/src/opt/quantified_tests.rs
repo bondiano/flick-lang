@@ -142,6 +142,7 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
             dict_constraints: Vec::new(),
             ty: None,
             inline: Some(InlineHint::Never),
+            optimize: None,
             body: Expr::new(
                 ExprKind::Lambda {
                     params: vec![Param {
@@ -237,6 +238,7 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body: call_consumer(vec![qr.clone(), qe.clone(), mid.clone()]),
         },
     };
@@ -249,6 +251,7 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body: call_consumer(vec![qr.clone(), qe, mid.clone()]),
         },
     };
@@ -261,6 +264,7 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body: call_consumer(vec![
                 Dict::Field("f0".into()),
                 Dict::Field("f1".into()),
@@ -277,6 +281,7 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body: call_consumer(vec![qr, Dict::Field("f1".into()), mid]),
         },
     };

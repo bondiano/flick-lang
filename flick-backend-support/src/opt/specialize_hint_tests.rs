@@ -39,6 +39,7 @@ fn value(name: &str, dicts: &[&str], inline: Option<InlineHint>, body: Expr) -> 
             dict_constraints: Vec::new(),
             ty: None,
             inline,
+            optimize: None,
             body,
         },
         span: at(),
@@ -160,6 +161,31 @@ fn a_copy_keeps_the_hint_of_the_function_it_copies() {
     );
     super::specialize::specialize(&mut hinted, &|_, _| None, &known);
     assert_eq!(hint_of_callee(&hinted, "of_app"), Some(InlineHint::Always));
+}
+
+#[test]
+fn optimize_modes_control_numeric_copies_of_imported_functions() {
+    use flick_ir::OptimizeMode;
+
+    let lang = lang();
+    let known = Known::of(&lang);
+    for mode in [OptimizeMode::Speed, OptimizeMode::Size, OptimizeMode::None] {
+        let mut f = doubling(None);
+        let ItemKind::Value { optimize, .. } = &mut f.kind else {
+            unreachable!()
+        };
+        *optimize = Some(mode);
+        let lib = module("Lib", vec![f]);
+        let generics = |m: &str, n: &str| (m == "Lib").then(|| names_only(&lib, n, &|_| true))?;
+        let mut app = module("App", vec![caller("of_lib", "Lib")]);
+        super::specialize::specialize(&mut app, &generics, &known);
+        if mode == OptimizeMode::None {
+            assert_eq!(app.items, [caller("of_lib", "Lib")]);
+        } else {
+            assert_eq!(app.items.len(), 2);
+            assert_eq!(app.items[1].optimize_mode(), Some(mode));
+        }
+    }
 }
 
 #[test]

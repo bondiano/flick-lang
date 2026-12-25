@@ -91,7 +91,7 @@ impl<'d> Gen<'_, 'd> {
         {
             return Some(eq);
         }
-        if self.options.release {
+        if self.optimize_body() {
             return self
                 .eq_empty_list(span, op, lhs, rhs)
                 .or_else(|| self.eq_nullary_con(span, op, lhs, rhs));
@@ -138,7 +138,7 @@ impl<'d> Gen<'_, 'd> {
         // equal one keeps them, as `a + (b + c)` may round otherwise, unless
         // the operator is associative: `&&`, `||`, string `++`, or right `**`
         let p = operand_precedence(op);
-        let release = self.options.release;
+        let release = self.optimize_body();
         let binds = |e: &Expr, right: bool| match &e.kind {
             ExprKind::Binary(inner, ..) => {
                 // In release, closed `==`/`!=` may lower to infix `===`/`!==`, `&&`, or `||`
@@ -268,7 +268,7 @@ impl<'d> Gen<'_, 'd> {
         match (arith, num) {
             (Arith::Add | Arith::Sub, Num::Int) => infix(l, arith.symbol(), r, " | 0"),
             (Arith::Mul, Num::Int) => call(a, self.leaf("Math.imul"), &[l, r]),
-            (Arith::Div | Arith::Rem, Num::Int) if self.options.release && nonzero => {
+            (Arith::Div | Arith::Rem, Num::Int) if self.optimize_body() && nonzero => {
                 infix(l, arith.symbol(), r, " | 0")
             }
             (Arith::Div, Num::Int) => self.runtime_call("divInt", l, r),
@@ -325,7 +325,7 @@ impl<'d> Gen<'_, 'd> {
                 let expr = infix(l, arith.symbol(), r, "");
                 call(a, self.leaf("Math.fround"), &[expr])
             }
-            (Arith::Div | Arith::Rem, Num::BigInt) if self.options.release && nonzero => {
+            (Arith::Div | Arith::Rem, Num::BigInt) if self.optimize_body() && nonzero => {
                 infix(l, arith.symbol(), r, "")
             }
             (Arith::Div, Num::BigInt) => self.runtime_call("divBigInt", l, r),

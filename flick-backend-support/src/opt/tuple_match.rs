@@ -18,6 +18,9 @@ use std::mem;
 pub fn fold_tuple_matches(module: &mut Module) -> usize {
     let mut folded = 0;
     for item in &mut module.items {
+        if !item.allows_optimization() {
+            continue;
+        }
         match &mut item.kind {
             ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => {
                 folded += fold(body);
@@ -238,6 +241,7 @@ mod tests {
                         dict_constraints: Vec::new(),
                         ty: None,
                         inline: None,
+                        optimize: None,
                         body,
                     },
                     span: Span::new(FileId::default(), 0, 0),

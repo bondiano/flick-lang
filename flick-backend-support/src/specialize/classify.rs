@@ -31,6 +31,7 @@ pub(crate) enum ItemEntry<'p> {
         dicts: &'p [String],
         ty: Option<&'p TypeRef>,
         inline: Option<InlineHint>,
+        optimize: Option<flick_ir::OptimizeMode>,
         body: &'p Expr,
         span: Span,
     },
@@ -263,6 +264,7 @@ fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey
             dicts,
             ty,
             inline,
+            optimize,
             body,
             ..
         } => {
@@ -273,6 +275,7 @@ fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey
                     dicts,
                     ty: ty.as_ref(),
                     inline: *inline,
+                    optimize: *optimize,
                     body,
                     span: item.span,
                 },

@@ -67,6 +67,7 @@ fn fs_module() -> Module {
                     dicts: Vec::new(),
                     dict_constraints: Vec::new(),
                     inline: None,
+                    optimize: None,
                     body: expr(ExprKind::App {
                         func: Box::new(expr(ExprKind::Global {
                             module: "FileSystem".to_owned(),
@@ -106,6 +107,7 @@ fn migrate_module() -> Module {
                     dicts: Vec::new(),
                     dict_constraints: Vec::new(),
                     inline: None,
+                    optimize: None,
                     body: expr(ExprKind::Lambda {
                         params: vec![Param {
                             pat: Pat::Bind("text".to_owned()),
@@ -135,6 +137,7 @@ fn migrate_module() -> Module {
                     dicts: Vec::new(),
                     dict_constraints: Vec::new(),
                     inline: None,
+                    optimize: None,
                     body: expr(ExprKind::App {
                         func: Box::new(expr(ExprKind::Global {
                             module: "Database.Migrate".to_owned(),

@@ -119,7 +119,7 @@ impl<'d> Gen<'_, 'd> {
 
     #[cfg(feature = "release-opt")]
     fn is_sync_foreign(&self, e: &Expr) -> bool {
-        if !self.kernel || !self.options.release {
+        if !self.kernel || !self.optimize_body() {
             return false;
         }
         let Some(sync_foreigns) = self.options.sync_foreigns else {
@@ -236,7 +236,7 @@ impl<'d> Gen<'_, 'd> {
         if args.is_empty() {
             return Some(constant);
         }
-        if self.options.release && super::decl::is_closed_dict(dict) {
+        if self.optimize_body() && super::decl::is_closed_dict(dict) {
             return Some(self.hoisted_direct_method(module, name, method, dict, args, constant));
         }
         let args: Vec<Js<'d>> = args.iter().map(|d| self.dict(d)).collect();
@@ -286,7 +286,7 @@ impl<'d> Gen<'_, 'd> {
             return None;
         };
         if dicts.is_empty()
-            && self.options.release
+            && self.optimize_body()
             && let Some((callee, cbs)) = self.raw_callback_target(module, name, &args)
         {
             return Some(WorkerCall {

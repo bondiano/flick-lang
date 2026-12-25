@@ -97,6 +97,7 @@ impl<'a> Lookup<'a> {
                     dicts,
                     dict_constraints,
                     inline,
+                    optimize,
                     body,
                     ..
                 } if !dicts.is_empty() => {
@@ -109,6 +110,7 @@ impl<'a> Lookup<'a> {
                             body: body.clone(),
                             projection: None,
                             inline: *inline,
+                            optimize: *optimize,
                         },
                     );
                 }

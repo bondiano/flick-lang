@@ -252,6 +252,7 @@ fn golden_explicit_dictionary_instances_match_corpus() {
                 dict_constraints: vec![],
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: Expr::new(ExprKind::Lit(Lit::Int(n)), span),
             },
             span,

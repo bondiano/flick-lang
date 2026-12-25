@@ -6,6 +6,9 @@ break programs.
 
 ## Unreleased
 
+- Set a release optimization goal per function with
+  [`@optimize(speed)`, `@optimize(size)` or `@optimize(none)`](docs/src/content/docs/reference/syntax.md#optimization-goals).
+
 ## 0.5.0 — 2026-12-25
 
 The fifth release: [CHANGELOG-0.5.md](CHANGELOG-0.5.md).

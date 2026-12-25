@@ -225,6 +225,7 @@ mod tests {
                 dict_constraints: Vec::new(),
                 ty: None,
                 inline: None,
+                optimize: None,
                 body,
             },
             span: Span::new(FileId::new(0), 0, 0),

@@ -72,7 +72,7 @@ fn a_layout_copy_for_go_keeps_the_hint_of_its_source() {
     use crate::ir::lang_items;
 
     let source = "module App exposing (main)\n\n\
-                  @inline never\nkeep : a -> a\nlet keep x = x\n\n\
+                  @inline never\n@optimize(size)\nkeep : a -> a\nlet keep x = x\n\n\
                   @inline always\nbump : Int -> Int\nlet bump x = keep x + 1\n\n\
                   main : Unit -> Int\nlet main () = bump (keep 41)\n";
     let (ir, _) = check_text("App", source).expect("checks");
@@ -82,6 +82,13 @@ fn a_layout_copy_for_go_keeps_the_hint_of_its_source() {
     let specialized = specialize_program(&[&ir], &builtins, &lang_items(), &roots, &config)
         .expect("specializes")
         .expect("has a root");
+    for item in specialized.own.iter().flat_map(|m| &m.items) {
+        if let ItemKind::Value { name, .. } = &item.kind
+            && name.starts_with("keep")
+        {
+            assert_eq!(item.optimize_mode(), Some(flick_ir::OptimizeMode::Size));
+        }
+    }
     let hints: Vec<(&str, Option<InlineHint>)> = (specialized.own.iter())
         .flat_map(|m| &m.items)
         .filter_map(|item| match &item.kind {
@@ -102,4 +109,28 @@ fn a_layout_copy_for_go_keeps_the_hint_of_its_source() {
     );
     assert_eq!(of("bump"), [Some(InlineHint::Always)], "{hints:?}");
     assert_eq!(of("main"), [None], "{hints:?}");
+}
+
+#[test]
+fn optimize_modes_reach_the_public_interface() {
+    use crate::ir::inline_tests::GOALS;
+    use flick_ir::OptimizeMode;
+
+    let (ir, checked) = check_text("App", GOALS).expect("checks");
+    let built = interface(&ir, &checked, None, &[], &|_| None).expect("public ABI");
+    let text = iface::write(&built).expect("publish");
+    let read = iface::read(text.as_bytes(), "App").expect("import");
+    assert_eq!(read, built);
+    let values = read.abi.expect("value summaries").values;
+    for (name, mode) in [
+        ("fast", Some(OptimizeMode::Speed)),
+        ("compact", Some(OptimizeMode::Size)),
+        ("trace", Some(OptimizeMode::None)),
+        ("plain", None),
+    ] {
+        let value = values.iter().find(|s| s.name == name).expect("exported");
+        assert_eq!(value.optimize, mode, "{name}");
+    }
+    let broken = text.replace("\"optimize\": \"speed\"", "\"optimize\": \"fast\"");
+    assert!(iface::read(broken.as_bytes(), "App").is_err());
 }

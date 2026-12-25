@@ -1,6 +1,76 @@
 use super::*;
 use crate::repl::Session;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn vm_release_respects_optimize_none_beside_optimized_functions() {
+    use crate::ir::Lit;
+    use memory::{DebugFunctionKind, Instruction, Operation};
+
+    let mut session = Session::new();
+    let accepted = session
+        .enter(
+            r"@optimize(none)
+inspect : { a : Int; score : Int } -> Int
+let inspect row = row.score + (1 + 2)
+
+@optimize(speed)
+fast : { a : Int; score : Int } -> Int
+let fast row = row.score + (1 + 2)
+
+@optimize(size)
+compact : { a : Int; score : Int } -> Int
+let compact row = row.score + (1 + 2)
+
+ordinary : { a : Int; score : Int } -> Int
+let ordinary row = row.score + (1 + 2)
+",
+        )
+        .expect("checked function declarations");
+    let entries = accepted.phrase.value_globals();
+    assert_eq!(entries.len(), 4);
+    for release in [false, true] {
+        for lowered in [
+            lower_compilation(&accepted.compilation, &entries, release),
+            lower_compilation_for_vm_run(&accepted.compilation, &entries, release, false),
+        ] {
+            let program = lowered.expect("VM lowering").program;
+            assert_eq!(memory::validate_program(&program), Ok(()));
+            for entry in &entries {
+                let (&code, _) = program
+                    .debug
+                    .functions
+                    .iter()
+                    .find(|(_, f)| f.name == *entry && f.kind == DebugFunctionKind::Entry)
+                    .expect("named VM function");
+                let mut reads = Vec::new();
+                let mut literals = Vec::new();
+                for instruction in &program.functions[&code].body.instructions {
+                    if let Instruction::Let { value, .. } = instruction {
+                        match value {
+                            Operation::Field { field, .. } if field == "score" => reads.push(None),
+                            Operation::FieldSlot { field, slot, .. } if field == "score" => {
+                                reads.push(Some(*slot));
+                            }
+                            Operation::Literal(Lit::Int(n)) => literals.push(*n),
+                            _ => {}
+                        }
+                    }
+                }
+                // Constant folding happens in portable IR. Slot selection is
+                // a separate decision made by the VM's own memory lowering.
+                if release && entry.name != "inspect" {
+                    assert_eq!(reads, [Some(1)], "{entry:?}");
+                    assert_eq!(literals, [3], "{entry:?}");
+                } else {
+                    assert_eq!(reads, [None], "{entry:?}");
+                    assert_eq!(literals, [1, 2], "{entry:?}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn repl_simple_expr_loads_only_minimal_builtin_subset() {
     let mut session = Session::new();

@@ -34,7 +34,7 @@ use std::collections::HashSet;
 use crate::Known;
 use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
 use crate::ir::{Expr, Item, ItemKind, Module, Pat};
-use flick_ir::TypeRef;
+use flick_ir::{OptimizeMode, TypeRef};
 
 use super::eval::{EvalConfig, EvalCounters, InlineTelemetry, NoPrimitives, PrimitiveEval};
 use super::walk::size;
@@ -104,7 +104,7 @@ pub struct ModuleInlineStats {
     pub inline_node_growth: u32,
     /// Configured per-module IR node growth budget.
     pub max_module_growth: u32,
-    /// Number of call sites inlined because they reduced target boundary cost.
+    /// Call sites accepted by target cost or a caller's optimization preference.
     pub calls_inlined: u32,
     /// Number of profitable call sites declined due to per-call or per-module size budgets.
     pub calls_declined_budget: u32,
@@ -343,7 +343,16 @@ impl<'a> CostRound<'a> {
         let work_budget = ctx.inline_cost.work_budget();
         let cost_enabled =
             cfg!(feature = "typed-ir") && preserve_types && ctx.inline_cost.is_enabled();
-        let lookup = CallLookup::new(module_name, items, ctx, budget, cost_enabled);
+        // Even a target without a cost hook needs the bounded trial candidates
+        // when a caller requests speed or size. Only that caller may use them.
+        let trials = cost_enabled
+            || items.iter().any(|item| {
+                matches!(
+                    item.optimize_mode(),
+                    Some(OptimizeMode::Speed | OptimizeMode::Size)
+                )
+            });
+        let lookup = CallLookup::new(module_name, items, ctx, budget, trials);
         Self {
             lookup,
             consumed_once: RefCell::default(),
@@ -367,7 +376,9 @@ impl<'a> CostRound<'a> {
 
     pub(super) fn mode_of(item: &Item) -> (ItemMode, Option<String>) {
         match &item.kind {
-            ItemKind::Value { name, .. } => (ItemMode::Value, Some(name.clone())),
+            ItemKind::Value { name, optimize, .. } => {
+                (ItemMode::Value(*optimize), Some(name.clone()))
+            }
             ItemKind::Destructure { .. } => (ItemMode::Destructure, None),
             _ => (ItemMode::InstanceMethod, None),
         }

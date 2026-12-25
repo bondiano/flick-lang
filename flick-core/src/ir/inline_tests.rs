@@ -115,3 +115,52 @@ fn lowered_hints_survive_both_wire_forms() {
     assert_eq!(back, program);
     assert_eq!(Program::from_cbor(&program.to_cbor()), Ok(program));
 }
+
+pub(crate) const GOALS: &str = "\
+module App exposing (fast, compact, trace, plain)
+
+@optimize(speed)
+fast : Int -> Int
+let fast x = x + (2 * 3)
+
+compact : Int -> Int
+@optimize(size)
+let compact x = x + (2 * 3)
+
+rec {
+  @optimize(none)
+  trace : Int -> Int
+  let trace x = if x == 0 then 2 * 3 else trace (x - 1)
+}
+
+plain : Int -> Int
+let plain x = x + (2 * 3)
+";
+
+#[test]
+fn optimize_modes_belong_to_individual_functions() {
+    use flick_ir::OptimizeMode;
+
+    let module = lower_text("App", GOALS).expect("lowers");
+    let modes: Vec<_> = module
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::Value { name, optimize, .. } => Some((name.as_str(), *optimize)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        modes,
+        [
+            ("fast", Some(OptimizeMode::Speed)),
+            ("compact", Some(OptimizeMode::Size)),
+            ("trace", Some(OptimizeMode::None)),
+            ("plain", None),
+        ]
+    );
+    let printed = super::print(&module);
+    for mode in ["speed", "size", "none"] {
+        assert_eq!(printed.matches(&format!("@optimize({mode})")).count(), 1);
+    }
+}

@@ -65,7 +65,7 @@ impl<'a> Gen<'a> {
         body: &Expr,
         target: &Target,
     ) -> Option<(usize, String, GoType)> {
-        if !self.specialized {
+        if !self.expand_loops() {
             return None;
         }
         let members = [(target.clone(), params.len())];

@@ -357,6 +357,10 @@ one-step conversion between ground nominal types.
 | `dictionaries` | each instance the module declares: the JS `export` of its dictionary, how many context dictionaries it takes, its `methods` and the superclasses it has a `$Class` getter for |
 | `values` | each exported value: `stages` has one character per parameter of its definition, `.` for a pure and `!` for a runtime arrow; `dicts` counts the dictionaries it takes first; `partial` is `false` only when applying it to all its parameters certainly neither throws nor diverges; `inline` is the hint of its definition, if any |
 
+The optional `optimize` field in an exported function's summary holds
+`speed`, `size` or `none`. An absent field leaves the backend's usual
+policy in effect. Readers reject unknown modes.
+
 [codegen.md](../codegen/) describes the representation these fields name.
 
 ### Fingerprints

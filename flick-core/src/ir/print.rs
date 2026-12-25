@@ -22,6 +22,9 @@ pub fn print(module: &Module) -> String {
         let _ = writeln!(out, "no_alloc {}", demand.item);
     }
     for item in &module.items {
+        if let Some(mode) = item.optimize_mode() {
+            let _ = writeln!(out, "@optimize({})", mode.argument());
+        }
         let line = match &item.kind {
             ItemKind::Value {
                 name, dicts, body, ..

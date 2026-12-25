@@ -44,6 +44,7 @@ pub struct Generic {
     pub projection: Option<Projection>,
     /// Its `@inline` hint, which a copy of it keeps; none when unannotated.
     pub inline: Option<InlineHint>,
+    pub optimize: Option<flick_ir::OptimizeMode>,
 }
 
 /// A copy still to make, for `dicts`, named `copy`; one of another module
@@ -76,9 +77,10 @@ fn collect_own_generics(module: &Module) -> HashMap<String, Generic> {
                 dicts,
                 dict_constraints,
                 inline,
+                optimize,
                 body,
                 ..
-            } if !dicts.is_empty() => Some((
+            } if item.allows_optimization() && !dicts.is_empty() => Some((
                 name.clone(),
                 Generic {
                     type_params: type_params.clone(),
@@ -87,6 +89,7 @@ fn collect_own_generics(module: &Module) -> HashMap<String, Generic> {
                     body: body.clone(),
                     projection: None,
                     inline: *inline,
+                    optimize: *optimize,
                 },
             )),
             _ => None,
@@ -111,7 +114,11 @@ pub(super) fn specialize_with_types(
         }
         found
             .entry((m.to_owned(), name.to_owned()))
-            .or_insert_with(|| generics(m, name).filter(|g| !g.dicts.is_empty()))
+            .or_insert_with(|| {
+                generics(m, name).filter(|g| {
+                    g.optimize != Some(flick_ir::OptimizeMode::None) && !g.dicts.is_empty()
+                })
+            })
             .clone()
     };
     let mut made: HashSet<String> = HashSet::new();
@@ -175,6 +182,7 @@ pub(super) fn specialize_with_types(
                 dict_constraints: Vec::new(),
                 ty,
                 inline: generic.inline,
+                optimize: generic.optimize,
                 body,
             },
             span,
@@ -222,41 +230,43 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
             body,
             projection: None,
             inline: None,
+            optimize: None,
         });
     }
     // `<instance>#<method>`: a method of an instance, over its context
     let method = name.split_once('#');
-    let (type_params, dicts, dict_constraints, inline, body) =
-        module
-            .items
-            .iter()
-            .find_map(|item| match (&item.kind, method) {
-                (
-                    ItemKind::Value {
-                        name: n,
-                        type_params,
-                        dicts,
-                        dict_constraints,
-                        inline,
-                        body,
-                        ..
-                    },
-                    None,
-                ) if n == name => Some((
-                    type_params.as_slice(),
-                    dicts.as_slice(),
-                    dict_constraints.as_slice(),
-                    *inline,
+    let (type_params, dicts, dict_constraints, inline, optimize, body) = module
+        .items
+        .iter()
+        .find_map(|item| match (&item.kind, method) {
+            (
+                ItemKind::Value {
+                    name: n,
+                    type_params,
+                    dicts,
+                    dict_constraints,
+                    inline,
+                    optimize,
                     body,
-                )),
-                (ItemKind::Instance { info, methods }, Some((instance, method)))
-                    if info.name == instance =>
-                {
-                    let (_, body) = methods.iter().find(|(m, _)| m == method)?;
-                    Some((&[][..], info.context.as_slice(), &[][..], None, body))
-                }
-                _ => None,
-            })?;
+                    ..
+                },
+                None,
+            ) if n == name => Some((
+                type_params.as_slice(),
+                dicts.as_slice(),
+                dict_constraints.as_slice(),
+                *inline,
+                *optimize,
+                body,
+            )),
+            (ItemKind::Instance { info, methods }, Some((instance, method)))
+                if info.name == instance =>
+            {
+                let (_, body) = methods.iter().find(|(m, _)| m == method)?;
+                Some((&[][..], info.context.as_slice(), &[][..], None, None, body))
+            }
+            _ => None,
+        })?;
     let projection = (module.exports.values.iter())
         .find(|e| e.name == name)
         .and_then(|e| e.projection.clone())
@@ -268,6 +278,7 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
         body: body.clone(),
         projection,
         inline,
+        optimize,
     })
 }
 

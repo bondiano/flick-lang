@@ -31,7 +31,7 @@ impl<'a> Gen<'a> {
         rest: &[Stmt],
         result: &Expr,
     ) -> bool {
-        if !self.specialized {
+        if !self.optimize_body() {
             return false;
         }
         let Some((init_expr, native)) = self.match_scalar_ref_make(value) else {

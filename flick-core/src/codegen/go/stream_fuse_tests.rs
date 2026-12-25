@@ -367,3 +367,38 @@ fn fused_stream_stages_sinks_shadowing_take_and_queue_slices_match_debug() {
         "39|3|0|0|[1, 3]|4|50|10|0|[1, 2, 3, 10, 20]|3|3|ITLHlhti|[Some 10, None, Some 30]\n"
     );
 }
+
+#[test]
+fn optimize_selects_stream_fusion_per_function() {
+    let source = "\
+module App.Main exposing (main)
+
+import Stream
+import Host
+import Platform
+
+@optimize(speed)
+@inline never
+fast : Int -> Int
+let fast n = Stream.range 1 n |> Stream.run_count
+
+@optimize(size)
+@inline never
+compact : Int -> Int
+let compact n = Stream.range 1 n |> Stream.run_count
+
+@optimize(none)
+trace : Int -> Int
+let trace n = Stream.range 1 n |> Stream.run_count
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (fast 4, compact 4, trace 4))
+";
+    let rel = build_stream_go(source, true);
+    let main_go = find_go(&rel, "m_App_Main.go");
+    for name in ["fast", "compact", "trace"] {
+        let body = fn_block(main_go, &format!("func F_App_Main__{name}("));
+        assert_eq!(body.contains("for "), name == "fast", "{body}");
+    }
+    assert_eq!(run_emitted_go(&rel), "(4, 4, 4)\n");
+}
