@@ -174,8 +174,27 @@ unit-flick part="": e2e-vm
 # model properties on generated programs (`PROPTEST_CASES` sets how many)
 model: model-vm model-reference
 
-model-vm:
-    cargo test -p flick-vm -- --include-ignored
+# `part` is empty for everything, or `1/2` and `2/2` for every other test target
+model-vm part="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "{{part}}" =~ ^(1/2|2/2)?$ ]] || { echo "model-vm: part is 1/2 or 2/2" >&2; exit 2; }
+    if [ -z "{{part}}" ]; then exec cargo test -p flick-vm -- --include-ignored; fi
+    if [ "{{part}}" = 1/2 ]; then
+        cargo test -p flick-vm --lib --bins -- --include-ignored
+        cargo test -p flick-vm --doc -- --include-ignored
+    fi
+    # the test targets cargo finds: tests/*.rs and tests/*/main.rs
+    tests=()
+    index=0
+    for target in vm/flick-vm/tests/*.rs vm/flick-vm/tests/*/main.rs; do
+        name=${target#vm/flick-vm/tests/}
+        name=${name%/main.rs}
+        name=${name%.rs}
+        if [ $((index % 2 + 1))/2 = "{{part}}" ]; then tests+=(--test "$name"); fi
+        index=$((index + 1))
+    done
+    cargo test -p flick-vm "${tests[@]}" -- --include-ignored
 
 # The full model corpus can take an hour unoptimized. The e2e profile
 # keeps debug assertions and overflow checks enabled.

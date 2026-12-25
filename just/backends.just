@@ -36,7 +36,10 @@ backend-test-runtimes:
 # Test third-party components and the CLI's shipped default backend.
 wasm-backends: wasm-backend-tests wasm-default-backend
 
-wasm-backend-tests: backend-fixtures backend-test-runtimes
+wasm-backend-tests: wasm-backend-host-tests wasm-backend-cli-tests
+
+# The components themselves and the host that runs them.
+wasm-backend-host-tests: backend-fixtures backend-test-runtimes
     cargo clippy -p flick-test-backend --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick-test-backend --example interfaces --target wasm32-wasip2 -- -D warnings
     just check-component js
@@ -45,6 +48,9 @@ wasm-backend-tests: backend-fixtures backend-test-runtimes
     cargo clippy -p flick-backend --features host --all-targets -- -D warnings
     cargo test -p flick-backend --profile e2e --features host --test component_host -- --include-ignored
     cargo clippy -p flick --features wasm-backends --all-targets -- -D warnings
+
+# The CLI with components, then the conformance of the JS one.
+wasm-backend-cli-tests: backend-fixtures backend-test-runtimes
     cargo test -p flick --profile e2e --features wasm-backends --bin flick --test backends -- --include-ignored --skip plugins::wasm::benchmark::measure_typed_dsl_plugins
     node --test tools/backend-conformance/report.test.mjs
     node tools/backend-conformance/index.mjs {{flick}} target/backends/js.wasm

@@ -259,9 +259,15 @@ jobs:
           name: memory-contract-smoke
           path: target/memory-contract/run-*/report.json
 
-  # Backends and plugins split into four independent focused jobs.
+  # Backends and plugins split into independent focused jobs.
+  # One job took the whole hour on a cold cache and was cut off before it
+  # could save one
   backends:
     if: inputs.run_backends == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [host, cli]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -282,7 +288,7 @@ jobs:
         with:
           node-version-file: .tool-versions
           cache: pnpm
-      - run: just wasm-backend-tests
+      - run: just wasm-backend-${{ matrix.part }}-tests
 
   plugins-host:
     needs: e2e-fixtures
