@@ -276,6 +276,8 @@ first.
   `arena closed`. The area now lives as long as the session.
 - **REPL server.** `flick repl --listen` on a socket answers `shutdown`
   before it exits.
+- **Recursive opaque aliases.** `show` of an alias that names itself is
+  reported as `FLICK-C009`. The check used to overflow its stack.
 - **Embedding.** The cleanup of a call that the host gives up
   (`EmbeddedVm::abandon_call`, `shutdown`) reaches the host functions. It
   used to stop at the first one.
