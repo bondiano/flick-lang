@@ -56,7 +56,8 @@ fn region_copies_count_heap_objects_in_both_directions() {
     }
     for (function, arg, copies) in [
         ("scalars", (|_| Value::Int(3)) as fn(&mut Heap) -> Value, 0),
-        ("reads", record, 1),
+        // it reads the record in the heap
+        ("reads", record, 0),
         ("swaps", record, 2),
     ] {
         let counters = counters(function, arg, RegionBailoutHook::None);

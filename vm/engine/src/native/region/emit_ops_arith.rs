@@ -91,6 +91,10 @@ pub(crate) fn emit_alloc_word_obj(em: &mut FnEmitter<'_, '_>, kind: u32, word: u
 /// Boxes the `i64` payload on top of the stack into a 16-byte word object
 /// (`OBJ_I64`, `OBJ_U64`, `OBJ_BOXED_F64`, or `OBJ_BOXED_AGG`). Clobbers `s_i64_2` and `s_i32_0`.
 pub(crate) fn emit_box_word_obj(em: &mut FnEmitter<'_, '_>, kind: u32) {
+    if em.ctx.reads_heap() {
+        emit_no_arena(em);
+        return;
+    }
     push_ops(
         em,
         &[
@@ -122,6 +126,13 @@ pub(crate) fn emit_box_word_obj(em: &mut FnEmitter<'_, '_>, kind: u32) {
             Instruction::I64Or,
         ],
     );
+}
+
+/// Bails out of a module over the heap where one with an arena would allocate
+/// or ask the host, and stands for the value that would give.
+fn emit_no_arena(em: &mut FnEmitter<'_, '_>) {
+    em.emit_bail(BAILOUT_GUARD);
+    em.f.instruction(&Instruction::I64Const(0));
 }
 
 pub(crate) fn emit_box_i64(em: &mut FnEmitter<'_, '_>) {
@@ -207,7 +218,7 @@ pub(crate) fn emit_expect_tag_ptr_kind(em: &mut FnEmitter<'_, '_>, expected_kind
     em.emit_bail(BAILOUT_GUARD);
     em.pop_end();
     em.f.instruction(&Instruction::LocalGet(em.s_i64_2));
-    em.f.instruction(&Instruction::I32WrapI64);
+    em.emit_object_address();
     em.f.instruction(&Instruction::LocalTee(em.s_i32_2));
     em.f.instruction(&Instruction::I32Load(mem0(0, 2)));
     em.f.instruction(&Instruction::I32Const(OBJ_KIND_MASK as i32));
@@ -291,6 +302,10 @@ pub(crate) fn emit_binary_compute_into(
 }
 
 pub(crate) fn emit_prim_binary_fallback(em: &mut FnEmitter<'_, '_>, op: BinOp) {
+    if em.ctx.reads_heap() {
+        emit_no_arena(em);
+        return;
+    }
     let op_idx = em.ctx.tables.intern_bin_op(op);
     em.f.instruction(&Instruction::I32Const(op_idx));
     em.f.instruction(&Instruction::LocalGet(em.s_i64_0));

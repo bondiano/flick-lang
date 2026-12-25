@@ -34,12 +34,19 @@ pub(crate) struct RegionPlan {
 impl RegionPlan {
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     pub(crate) fn analyze(bytecode: &EnginePrepared, hot: &HotSet) -> Self {
-        Self::analyze_inner(bytecode, hot)
+        let is_pure = |instr: &Instr| is_pure_instr_syntax(instr) || hot_call(instr, hot).is_some();
+        Self::analyze_inner(bytecode, is_pure, hot)
+    }
+
+    /// Plans the functions that consist of instructions `keeps` admits.
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    pub(crate) fn analyze_heap(bytecode: &EnginePrepared, keeps: impl Fn(&Instr) -> bool) -> Self {
+        Self::analyze_inner(bytecode, keeps, &[])
     }
 
     #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
     pub(crate) fn analyze_plain(bytecode: &EnginePrepared) -> Self {
-        Self::analyze_inner(bytecode)
+        Self::analyze_inner(bytecode, is_pure_instr_syntax)
     }
 
     #[expect(
@@ -48,6 +55,7 @@ impl RegionPlan {
     )]
     fn analyze_inner(
         bytecode: &EnginePrepared,
+        keeps: impl Fn(&Instr) -> bool,
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))] hot: &HotSet,
     ) -> Self {
         let mut pure_funcs: BTreeSet<usize> = bytecode
@@ -56,21 +64,7 @@ impl RegionPlan {
             .enumerate()
             // native code is made while the program runs, which takes memory
             .filter(|(_, func)| func.reserve.is_none())
-            .filter_map(|(idx, func)| {
-                func.instructions
-                    .iter()
-                    .all(|instr| {
-                        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-                        {
-                            is_pure_instr_syntax(instr) || hot_call(instr, hot).is_some()
-                        }
-                        #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
-                        {
-                            is_pure_instr_syntax(instr)
-                        }
-                    })
-                    .then_some(idx)
-            })
+            .filter_map(|(idx, func)| func.instructions.iter().all(&keeps).then_some(idx))
             .collect();
 
         loop {

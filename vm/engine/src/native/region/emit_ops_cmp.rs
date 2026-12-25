@@ -200,19 +200,20 @@ fn emit_ptr_word_compare_or_fallback(em: &mut FnEmitter<'_, '_>, op: BinOp) {
         ],
     );
     em.push_if(BlockType::Result(ValType::I64));
+    em.f.instruction(&Instruction::LocalGet(em.s_i64_1));
+    em.emit_object_address();
+    em.f.instruction(&Instruction::LocalSet(em.s_i32_1));
+    em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
+    em.emit_object_address();
     push_ops(
         em,
         &[
-            Instruction::LocalGet(em.s_i64_0),
-            Instruction::I32WrapI64,
             Instruction::LocalTee(em.s_i32_0),
             Instruction::I32Load(mem0(0, 2)),
             Instruction::I32Const(OBJ_KIND_MASK as i32),
             Instruction::I32And,
             Instruction::LocalTee(em.s_i32_2),
-            Instruction::LocalGet(em.s_i64_1),
-            Instruction::I32WrapI64,
-            Instruction::LocalTee(em.s_i32_1),
+            Instruction::LocalGet(em.s_i32_1),
             Instruction::I32Load(mem0(0, 2)),
             Instruction::I32Const(OBJ_KIND_MASK as i32),
             Instruction::I32And,

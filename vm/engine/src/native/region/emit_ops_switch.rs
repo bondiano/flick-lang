@@ -3,12 +3,15 @@
 
 #![cfg(feature = "wasm-region-emit")]
 
+use flick_vm_core::flat::TagId;
 use wasm_encoder::{BlockType, Instruction};
 
 use super::arena::mem0;
 use super::emit::emit_fuel_tick;
 use super::emit_calls::FnEmitter;
 use super::emit_ops_arith::emit_expect_tag_ptr_kind;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::heap;
 use super::layout::{BAILOUT_GUARD, OBJ_TAGGED, TAG_NOMINAL};
 use crate::opcode::{SwitchTagArm, SwitchTagOp};
 
@@ -18,9 +21,37 @@ const MAX_DENSE_SPAN: u32 = 256;
 /// pure Wasm region, preserving exact `TAG_NOMINAL`, `OBJ_TAGGED`, layout, and
 /// bailout semantics.
 pub(crate) fn emit_switch_tag(em: &mut FnEmitter<'_, '_>, op: &SwitchTagOp) {
-    let s = em.slot(op.object);
+    emit_tag(em, op.object);
+    let mut resolved: Vec<(u32, &SwitchTagArm)> = Vec::with_capacity(op.arms.len());
+    let mut min_rid = u32::MAX;
+    let mut max_rid = 0u32;
+    for arm in &op.arms {
+        let tag_name = &em.ctx.bytecode.tags[arm.tag];
+        let rid = if em.ctx.reads_heap() {
+            TagId::intern(tag_name).raw()
+        } else {
+            u32::try_from(em.ctx.tables.intern_tag(tag_name)).expect("region tag fits u32")
+        };
+        min_rid = min_rid.min(rid);
+        max_rid = max_rid.max(rid);
+        resolved.push((rid, arm));
+    }
 
-    // Extract `(tag_id -> s_i32_1, ord -> s_i32_2, tot -> s_i32_3)`.
+    if !resolved.is_empty() && max_rid - min_rid <= MAX_DENSE_SPAN {
+        emit_dense_br_table(em, &resolved, min_rid, max_rid, op.default_pc);
+    } else {
+        emit_sparse_chain(em, &resolved, op.default_pc);
+    }
+}
+
+/// Extracts `(tag_id -> s_i32_1, ord -> s_i32_2, tot -> s_i32_3)`.
+fn emit_tag(em: &mut FnEmitter<'_, '_>, object: usize) {
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    if em.ctx.reads_heap() {
+        heap::emit::emit_tag(em, object);
+        return;
+    }
+    let s = em.slot(object);
     em.f.instruction(&Instruction::LocalGet(s));
     em.f.instruction(&Instruction::LocalTee(em.s_i64_0));
     em.f.instruction(&Instruction::I64Const(46));
@@ -60,23 +91,6 @@ pub(crate) fn emit_switch_tag(em: &mut FnEmitter<'_, '_>, op: &SwitchTagOp) {
     em.emit_bail(BAILOUT_GUARD);
     em.pop_end();
     em.pop_end();
-
-    let mut resolved: Vec<(u32, &SwitchTagArm)> = Vec::with_capacity(op.arms.len());
-    let mut min_rid = u32::MAX;
-    let mut max_rid = 0u32;
-    for arm in &op.arms {
-        let tag_name = &em.ctx.bytecode.tags[arm.tag];
-        let rid = u32::try_from(em.ctx.tables.intern_tag(tag_name)).expect("region tag fits u32");
-        min_rid = min_rid.min(rid);
-        max_rid = max_rid.max(rid);
-        resolved.push((rid, arm));
-    }
-
-    if !resolved.is_empty() && max_rid - min_rid <= MAX_DENSE_SPAN {
-        emit_dense_br_table(em, &resolved, min_rid, max_rid, op.default_pc);
-    } else {
-        emit_sparse_chain(em, &resolved, op.default_pc);
-    }
 }
 
 fn emit_arm_layout_check_and_jump(em: &mut FnEmitter<'_, '_>, arm: &SwitchTagArm) {

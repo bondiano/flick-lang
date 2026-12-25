@@ -16,7 +16,8 @@ native-host = ["flick-vm-stdlib/native-host", "flick-vm-kernel/native-host"]
 record-shapes = ["flick-vm-core/record-shapes", "flick-vm-stdlib/record-shapes", "flick-vm-kernel/record-shapes"]
 wasm-region-emit = ["dep:wasm-encoder"]
 native-regions = [
-    "flick-vm-core/pinned-heap",
+    "flick-vm-core/native-heap",
+    "dep:flick-vm-heap",
     "wasm-region-emit",
     "dep:wasmparser",
     "dep:wasmtime",
@@ -33,6 +34,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 wasm-encoder = { version = "=0.262.0", default-features = false, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+flick-vm-heap = { path = "../heap", optional = true }
 flick-wasmtime-host = { path = "../../flick-wasmtime-host", optional = true }
 wasm-encoder = { version = "=0.262.0", default-features = false, features = ["wasmparser"], optional = true }
 wasmparser = { version = "=0.262.0", default-features = false, features = ["validate", "std"], optional = true }

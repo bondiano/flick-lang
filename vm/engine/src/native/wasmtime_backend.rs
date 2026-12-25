@@ -13,9 +13,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use flick_wasmtime_host::{EngineSpec, OptLevel, build_engine};
-use wasmtime::{
-    Caller, Engine, Func, Global, Instance, Linker, Memory, Module, Store, TypedFunc, Val,
-};
+use wasmtime::{Caller, Engine, Global, Instance, Linker, Memory, Module, Store, TypedFunc, Val};
 
 use super::MAX_INPUTS;
 use super::backend::{
@@ -23,6 +21,7 @@ use super::backend::{
     RegionInstantiateSpec, RegionModuleHandle, RegionTables, dispatch_prim_binary,
     dispatch_prim_intrinsic, dispatch_prim_match, dispatch_prim_record_update,
 };
+use super::entry_call::EntryCall;
 use super::hooks::RegionBailoutKind;
 
 type LoopParams = (i32, i32, i32, i32, i32, i32, i32, i32, i64, i32);
@@ -220,15 +219,6 @@ impl ArenaHost for WasmtimeCallerArena<'_, '_> {
     }
 }
 
-enum EntryCall {
-    A0(TypedFunc<(), i64>),
-    A1(TypedFunc<i64, i64>),
-    A2(TypedFunc<(i64, i64), i64>),
-    A3(TypedFunc<(i64, i64, i64), i64>),
-    A4(TypedFunc<(i64, i64, i64, i64), i64>),
-    Dyn(Func),
-}
-
 struct RegionStoreState {
     store: Store<WasmtimeHostState>,
     mem: Memory,
@@ -340,34 +330,7 @@ impl RegionExecution for RegionStoreState {
 
     fn call_entry(&mut self, code: usize, args: &[u64]) -> Option<u64> {
         let call = self.entry_calls.get(&code)?;
-        let ret = match call {
-            EntryCall::A0(f) => f.call(&mut self.store, ()),
-            EntryCall::A1(f) => f.call(&mut self.store, args[0] as i64),
-            EntryCall::A2(f) => f.call(&mut self.store, (args[0] as i64, args[1] as i64)),
-            EntryCall::A3(f) => f.call(
-                &mut self.store,
-                (args[0] as i64, args[1] as i64, args[2] as i64),
-            ),
-            EntryCall::A4(f) => f.call(
-                &mut self.store,
-                (
-                    args[0] as i64,
-                    args[1] as i64,
-                    args[2] as i64,
-                    args[3] as i64,
-                ),
-            ),
-            EntryCall::Dyn(f) => {
-                let dyn_args: Vec<Val> = args.iter().map(|&v| Val::I64(v as i64)).collect();
-                let mut results = [Val::I64(0)];
-                f.call(&mut self.store, &dyn_args, &mut results)
-                    .map(|()| match results[0] {
-                        Val::I64(v) => v,
-                        _ => 0,
-                    })
-            }
-        };
-        ret.ok().map(|v| v as u64)
+        call.call(&mut self.store, args.len(), |at| args[at])
     }
 
     fn unwind_loop(&mut self) -> i32 {
@@ -400,6 +363,10 @@ impl RegionModuleHandle for WasmtimeRegionHandle {
 }
 
 impl RegionBackend for WasmtimeBackend {
+    fn runs_over_heap(&self) -> bool {
+        true
+    }
+
     fn instantiate_loop(&self, wasm_bytes: &[u8]) -> Result<Box<dyn LoopInstance>, String> {
         let engine = shared_loop_engine()?;
         let module = Module::new(engine, wasm_bytes).map_err(|err| err.to_string())?;
@@ -535,31 +502,7 @@ impl RegionBackend for WasmtimeBackend {
         }
         let mut entry_calls = BTreeMap::new();
         for &(code, param_count) in &spec.entries {
-            let name = format!("entry_{code}");
-            let entry_call = match param_count {
-                0 => instance
-                    .get_typed_func::<(), i64>(&mut store, &name)
-                    .ok()
-                    .map(EntryCall::A0),
-                1 => instance
-                    .get_typed_func::<i64, i64>(&mut store, &name)
-                    .ok()
-                    .map(EntryCall::A1),
-                2 => instance
-                    .get_typed_func::<(i64, i64), i64>(&mut store, &name)
-                    .ok()
-                    .map(EntryCall::A2),
-                3 => instance
-                    .get_typed_func::<(i64, i64, i64), i64>(&mut store, &name)
-                    .ok()
-                    .map(EntryCall::A3),
-                4 => instance
-                    .get_typed_func::<(i64, i64, i64, i64), i64>(&mut store, &name)
-                    .ok()
-                    .map(EntryCall::A4),
-                _ => None,
-            }
-            .or_else(|| instance.get_func(&mut store, &name).map(EntryCall::Dyn));
+            let entry_call = EntryCall::new(&mut store, &instance, code, param_count);
             if let Some(c) = entry_call {
                 entry_calls.insert(code, c);
             }

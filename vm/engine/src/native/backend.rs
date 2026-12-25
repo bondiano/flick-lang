@@ -167,6 +167,12 @@ pub trait RegionBackend: fmt::Debug + Send + Sync {
     fn prefers_lazy_instantiation(&self) -> bool {
         false
     }
+
+    /// Whether regions can also be compiled over the VM heap, which takes the
+    /// built-in Wasmtime engine.
+    fn runs_over_heap(&self) -> bool {
+        false
+    }
 }
 
 static REGISTERED_BACKEND: OnceLock<Arc<dyn RegionBackend>> = OnceLock::new();

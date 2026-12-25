@@ -1616,6 +1616,7 @@ version = "0.5.0"
 dependencies = [
  "flick-core",
  "flick-vm-core",
+ "flick-vm-heap",
  "flick-vm-kernel",
  "flick-vm-stdlib",
  "flick-wasmtime-host",

@@ -48,6 +48,8 @@ mod facts;
 #[cfg(feature = "wasm-region-emit")]
 mod facts_helpers;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+pub(crate) mod heap;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 pub mod hot;
 pub mod invalidation;
 #[cfg(feature = "wasm-region-emit")]
@@ -169,6 +171,8 @@ mod enabled {
 
     use super::RegionEntryMeta;
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    use super::heap::run::HeapRegions;
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     use super::hot::HotSet;
     use super::runtime::encode_plan;
     use super::select::RegionPlan;
@@ -200,6 +204,9 @@ mod enabled {
         background: bool,
         lazy_source: Mutex<Option<LazySource>>,
         call_hits: AtomicU32,
+        /// The regions that also run over the heap, once they are compiled.
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        heap: Arc<OnceLock<Option<HeapRegions>>>,
     }
 
     impl fmt::Debug for CompiledRegionModule {
@@ -278,12 +285,27 @@ mod enabled {
                         backend,
                     })),
                     call_hits: AtomicU32::new(0),
+                    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+                    heap: Arc::default(),
                 });
             }
             let encoded = encode_plan(bytecode, &plan)?;
             #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
             let wasm_bytes = Arc::clone(&encoded.wasm_bytes);
             let handle = Arc::<HandleSlot>::default();
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+            let heap = Arc::<OnceLock<Option<HeapRegions>>>::default();
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+            let compile_heap = {
+                let (slot, bytecode) = (Arc::clone(&heap), Arc::clone(bytecode));
+                let wanted = backend.runs_over_heap();
+                move || {
+                    let regions = wanted.then(|| HeapRegions::compile(&bytecode));
+                    // without them the same calls run with an arena
+                    debug_assert!(!matches!(regions, Some(Err(_))), "{regions:?}");
+                    let _ = slot.set(regions.and_then(Result::ok).flatten());
+                }
+            };
             if background {
                 let slot = Arc::clone(&handle);
                 // The module is valid already, so only the backend can fail
@@ -291,12 +313,16 @@ mod enabled {
                 // thread does not start.
                 let compile = move || {
                     let _ = slot.set(encoded.instantiate(backend.as_ref()).ok());
+                    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+                    compile_heap();
                 };
                 let _ = thread::Builder::new()
                     .name("flick-region-compile".to_owned())
                     .spawn(compile);
             } else {
                 let _ = handle.set(Some(encoded.instantiate(backend.as_ref())?));
+                #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+                compile_heap();
             }
             Ok(Self {
                 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -308,6 +334,8 @@ mod enabled {
                 background,
                 lazy_source: Mutex::new(None),
                 call_hits: AtomicU32::new(0),
+                #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+                heap,
             })
         }
 
@@ -331,6 +359,13 @@ mod enabled {
         pub(crate) fn entry_for(&self, code: usize) -> Option<&RegionEntryMeta> {
             let idx = *self.entry_by_code.get(&code)?;
             self.entries.get(idx)
+        }
+
+        /// The regions that need no copy of what they read.
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        #[must_use]
+        pub(crate) fn heap(&self) -> Option<&HeapRegions> {
+            self.heap.get()?.as_ref()
         }
 
         /// Returns the instantiated region handle, performing lazy Wasm

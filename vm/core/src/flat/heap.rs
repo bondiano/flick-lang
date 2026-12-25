@@ -23,6 +23,7 @@ use super::layout::{
     OBJ_LIST_SLICE, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL, SCALAR64_WORDS,
     pack_word0, pack_word1, word0_flags, word0_kind, word1_aux_id, word1_cap_words,
 };
+use super::native::NativeSlot;
 use super::val::FlatVal;
 
 static NEXT_FLAT_HEAP_ID: AtomicU64 = AtomicU64::new(1);
@@ -120,6 +121,7 @@ pub struct FlatArenaView {
 pub struct FlatHeap {
     pub(crate) identity: u64,
     pub(crate) words: HeapWords,
+    pub(crate) native: NativeSlot,
     /// The first free block of each size class. A free block names the next in
     /// its second word, so freeing asks for no memory.
     free: [u32; FREE_CLASSES],
@@ -170,6 +172,7 @@ impl FlatHeap {
         Self {
             identity,
             words: HeapWords::from_vec(vec![0]), // word 0 reserved as null
+            native: NativeSlot::default(),
             free: [0; FREE_CLASSES],
             cold: Vec::new(),
             cold_free: Vec::new(),

@@ -58,6 +58,14 @@ pub struct EngineSpec {
 
 /// Builds a Wasmtime [`Engine`] configured according to `spec`.
 pub fn build_engine(spec: &EngineSpec) -> Result<Engine, String> {
+    build_engine_with(spec, |_| {})
+}
+
+/// Like [`build_engine`], after `configure` sets what no spec describes.
+pub fn build_engine_with(
+    spec: &EngineSpec,
+    configure: impl FnOnce(&mut Config),
+) -> Result<Engine, String> {
     let mut config = Config::new();
     if let Some(level) = spec.opt_level {
         config.strategy(Strategy::Cranelift);
@@ -105,5 +113,6 @@ pub fn build_engine(spec: &EngineSpec) -> Result<Engine, String> {
         return Err("wasmtime cache support is not enabled in flick-wasmtime-host".to_owned());
     }
 
+    configure(&mut config);
     Engine::new(&config).map_err(|err| err.to_string())
 }

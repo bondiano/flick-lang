@@ -16,6 +16,8 @@ use super::emit_call_ops::{
     emit_tail_call,
 };
 use super::emit_ops::emit_op_instr;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::heap;
 use super::layout::{BAILOUT_GUARD, val_unit};
 use crate::opcode::Instr;
 
@@ -76,6 +78,16 @@ impl FnEmitter<'_, '_> {
         self.f.instruction(&Instruction::End);
         self.dispatch_depth -= 1;
         self.self_tail_loop_depth -= 1;
+    }
+
+    /// Turns the pointer on the stack into the address of its object.
+    pub(crate) fn emit_object_address(&mut self) {
+        self.f.instruction(&Instruction::I32WrapI64);
+        if self.ctx.reads_heap() {
+            // a pointer of the heap counts words
+            self.f.instruction(&Instruction::I32Const(3));
+            self.f.instruction(&Instruction::I32Shl);
+        }
     }
 
     pub(crate) fn emit_bail(&mut self, code: i32) {
@@ -353,6 +365,10 @@ fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<
 #[allow(clippy::too_many_lines)]
 fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize) {
     let instr = em.ctx.bytecode.functions[em.code].instructions[pc].clone();
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    if em.ctx.reads_heap() && heap::emit::emit_instr(em, &instr) {
+        return;
+    }
     match instr {
         Instr::Return { value } => {
             let s = em.slot(value);
