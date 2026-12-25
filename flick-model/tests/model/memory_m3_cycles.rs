@@ -6,8 +6,8 @@
 //!   and reclaim immediately with `cells_detached_on_teardown == 0`.
 //! - Cycles through `Ref` (direct self-cycle, mutual cycle, `Ref`-through-closure,
 //!   `Ref`-through-ADT/record) are supported deterministically via root-arena
-//!   cell ownership: payloads stay live until overwritten or execution teardown,
-//!   then detach-all teardown reclaims 100% of cyclic slots with zero leaks.
+//!   cell ownership. These short runs end before the first collection, so
+//!   teardown detaches the remaining cyclic slots and releases every token.
 //! - Breaking a `Ref` cycle via `Ref.set` before drop immediately reclaims the old
 //!   cyclic payload via normal RC drops before execution teardown.
 //! - Frame-scoped `let mut` reclaims on frame exit with zero root-arena `Ref` cells.

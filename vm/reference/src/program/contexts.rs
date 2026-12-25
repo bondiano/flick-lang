@@ -179,6 +179,7 @@ impl Machine<'_, '_> {
     fn ref_intrinsic(&mut self, kind: Intrinsic, binding: Local) -> Result<(), Error> {
         match kind {
             Intrinsic::RefMake => {
+                self.heap.collect_refs(&mut self.cells)?;
                 let contents = self.scratch.pop().expect("cell initial contents");
                 let value = arenas::ref_make(self.heap, self.execution, &mut self.cells, contents);
                 self.store(binding, value)?;

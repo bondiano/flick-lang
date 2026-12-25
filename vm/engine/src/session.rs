@@ -2,7 +2,6 @@
 //! and session execution hooks for the Engine.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
 
 use flick_core::ir::memory::{self, CodeId, HostPrimitive, Intrinsic, Name, Program};
 
@@ -14,9 +13,9 @@ use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::SessionPersistentState;
 
 use super::flat_cold_boundary::{
-    export_outcome_with_seen, export_persistent_filtered, import_persistent_consuming,
-    import_values_consuming, new_flat_heap_like,
+    export_outcome_with_seen, import_values_consuming, new_flat_heap_like,
 };
+use super::flat_persist_sync::{PersistSync, drop_flat_outcome, drop_flat_persistent_roots};
 use super::machine::Machine;
 use super::machine_native::NativeRuntime;
 use super::no_alloc::confirm_no_alloc;
@@ -467,22 +466,9 @@ fn execute_session_prepared_inner<'p, 'h>(
             );
         }
     };
-    let (flat_globals, flat_cells, flat_lazies) =
-        match import_persistent_consuming(heap, &mut flat, image, persistent) {
-            Ok(loaded) => loaded,
-            Err(err) => {
-                let _ = flat.drop_values(flat_args);
-                let _ = flat.finish();
-                return (
-                    ExecutionReport {
-                        outcome: ProgramOutcome::Fault(err),
-                        stdout: String::new(),
-                        stderr: String::new(),
-                    },
-                    ExecutionCounters::default(),
-                );
-            }
-        };
+    // A synchronous call may run between slices of other tasks. Reuse
+    // their cold cell identities and respect their outstanding pins.
+    let mut sync = PersistSync::default();
     let (k_outcome, counters, out_st, stdout, stderr) = {
         let mut machine = Machine::new(
             &mut flat,
@@ -496,52 +482,31 @@ fn execute_session_prepared_inner<'p, 'h>(
         machine.set_execution(execution);
         machine.host_callbacks = host_callbacks;
         machine.native = native;
-        machine.globals = flat_globals;
-        machine.cells = flat_cells;
-        machine.lazies = flat_lazies;
         machine.native_ffi = persistent.native_ffi.clone();
         #[cfg(feature = "vm-plugins")]
         {
-            machine.plugins = persistent.plugins.clone();
+            machine.plugins.clone_from(&persistent.plugins);
         }
-        let result = machine
-            .start_global_top(entry_id)
+        let imported = sync.sync_in_machine(heap, &mut machine, persistent);
+        let loaded = imported.is_ok();
+        let result = imported
+            .and_then(|()| machine.start_global_top(entry_id))
             .and_then(|()| machine.run());
         let outcome = match result.and_then(|exit| machine.report_exit(exit)) {
             Ok(outcome) => outcome,
             Err(error) => KernelOutcome::Fault(error),
         };
-        let norm_res = machine.normalize_session_closures();
-        let g = mem::take(&mut machine.globals);
-        let c = mem::take(&mut machine.cells);
-        let l = mem::take(&mut machine.lazies);
-        persistent.native_ffi.extend(&machine.native_ffi);
-        let (rg, rc, rl, out_st) = export_persistent_filtered(
-            machine.heap,
-            heap,
-            machine.image,
-            g,
-            c,
-            l,
-            None,
-            None,
-            None,
-            persistent,
-        );
-        machine.globals = rg;
-        machine.cells = rc;
-        machine.lazies = rl;
-        let counters = machine.take_counters();
-        let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
-            match outcome {
-                KernelOutcome::Returned(v) | KernelOutcome::Raised(v) => {
-                    let _ = machine.heap.drop_val(v);
-                }
-                KernelOutcome::Failed(c) => {
-                    let _ = machine.heap.drop_cause(c);
-                }
-                KernelOutcome::Fault(_) => {}
+        let saved = machine.normalize_session_closures().and_then(|()| {
+            if loaded {
+                sync.sync_out_machine(heap, &mut machine, persistent)?;
             }
+            Ok(())
+        });
+        let out_st = sync.build_out_state(heap);
+        drop_flat_persistent_roots(&mut machine);
+        let counters = machine.take_counters();
+        let outcome = if let Err(error) = saved.and(machine.cleanup()) {
+            drop_flat_outcome(machine.heap, outcome);
             KernelOutcome::Fault(error)
         } else {
             outcome

@@ -3,16 +3,17 @@
 
 use std::collections::HashMap;
 use std::mem;
+use std::sync::Arc;
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_core::ClosureParts;
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_core::flat::OBJ_SERVICE_TAG;
 use flick_vm_core::flat::cold::{ColdObject, FlatLazyState};
 use flick_vm_core::flat::{
     FlatCause, FlatHeap, FlatVal, MarshalInState, MarshalOutState, OBJ_ARENA, OBJ_CELL, OBJ_LAZY,
     export_value, import_value, word0_kind, word1_aux_id,
 };
+use flick_vm_core::ref_collection::RefSchedule;
 use flick_vm_core::{ArenaHandle, CauseToken, Data, Error, Heap, LazyState, ObjectId, Value};
 use flick_vm_kernel::value::KernelOutcome;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -42,6 +43,25 @@ fn cold_sig(v: &Value) -> ColdSig {
     }
 }
 
+/// Keep identity mappings for callbacks retained by the host. Mutable
+/// objects have a private cold owner until their last host alias disappears.
+pub(super) fn remember_host_roots(
+    flat: &FlatHeap,
+    out_st: &mut MarshalOutState,
+    host_cold_owned: &mut Vec<Value>,
+    host_cold_reverse: &mut HashMap<ObjectId, (u8, FlatVal)>,
+) {
+    for (oid, fv) in out_st.reverse_seen.drain() {
+        if let Ok(ptr) = flat.check_ptr(fv) {
+            let kind = word0_kind(flat.word0(ptr));
+            if matches!(kind, OBJ_CELL | OBJ_ARENA | OBJ_LAZY | OBJ_SERVICE_TAG) {
+                host_cold_reverse.insert(oid, (kind, fv));
+            }
+        }
+    }
+    host_cold_owned.extend(out_st.owned_slots.drain().map(|(_, v)| v));
+}
+
 pub(crate) fn drop_flat_persistent_roots(machine: &mut Machine<'_, '_>) {
     let mut vals = Vec::new();
     for state in mem::take(&mut machine.globals) {
@@ -49,6 +69,7 @@ pub(crate) fn drop_flat_persistent_roots(machine: &mut Machine<'_, '_>) {
             vals.push(fv);
         }
     }
+    machine.heap.detach_exported_refs(&machine.cells, &mut vals);
     vals.extend(mem::take(&mut machine.cells));
     vals.extend(mem::take(&mut machine.lazies));
     let _ = machine.heap.drop_values(vals);
@@ -75,8 +96,12 @@ pub(crate) struct PersistSync {
     global_sigs: flick_vm_core::IdMap<ColdSig>,
     global_flat_bits: flick_vm_core::IdMap<u64>,
     synced_cells: usize,
+    ref_schedule: RefSchedule,
+    suspended_refs: Vec<Arc<()>>,
     synced_lazies: usize,
 }
+
+mod refs;
 
 impl PersistSync {
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -128,15 +153,7 @@ impl PersistSync {
             let _ = flat.drop_val(flat_new);
             cold_relinks.push(((*old_code, cold_caps), cold_new?));
         }
-        for (oid, fv) in out_st.reverse_seen.drain() {
-            if let Ok(ptr) = flat.check_ptr(fv) {
-                let kind = word0_kind(flat.word0(ptr));
-                if matches!(kind, OBJ_CELL | OBJ_ARENA | OBJ_LAZY | OBJ_SERVICE_TAG) {
-                    host_cold_reverse.insert(oid, (kind, fv));
-                }
-            }
-        }
-        host_cold_owned.extend(out_st.owned_slots.drain().map(|(_, v)| v));
+        remember_host_roots(flat, &mut out_st, host_cold_owned, host_cold_reverse);
         let res = host_services.relink_http_handlers(cold, &cold_relinks);
         for ((_, caps), new_cv) in cold_relinks {
             let _ = cold.drop_values(caps);
@@ -151,6 +168,7 @@ impl PersistSync {
         machine: &mut Machine<'_, '_>,
         persistent: &SessionPersistentState,
     ) -> Result<(), Error> {
+        self.resume_refs(machine, persistent)?;
         self.sync_in(
             cold,
             machine.heap,
@@ -159,7 +177,9 @@ impl PersistSync {
             &mut machine.cells,
             &mut machine.lazies,
             persistent,
-        )
+        )?;
+        machine.shared_cells = self.synced_cells;
+        Ok(())
     }
 
     #[expect(
@@ -178,6 +198,9 @@ impl PersistSync {
     ) -> Result<(), Error> {
         globals.resize_with(image.globals.len(), || GlobalState::Empty);
         let mut in_st = MarshalInState::default();
+        // Imported payloads can disappear between slices, even when their
+        // containing cell survives. Discard stale generations before reuse.
+        self.cold_to_flat.retain(|&id, _| cold.object(id).is_ok());
         for (&cid, &fv) in &self.cold_to_flat {
             in_st.seen.insert(cid, fv);
         }
@@ -256,7 +279,8 @@ impl PersistSync {
             persistent,
         );
         persistent.native_ffi.extend(&machine.native_ffi);
-        res
+        res?;
+        self.collect_synced_refs(cold, machine, persistent)
     }
 
     pub(crate) fn build_out_state(&self, cold: &Heap) -> MarshalOutState {
@@ -267,7 +291,7 @@ impl PersistSync {
             {
                 match obj.data {
                     Data::Cell { execution, .. } => {
-                        out_st.seen.insert(ptr, Heap::cell_handle(cid, execution));
+                        out_st.seen.insert(ptr, cold.ref_alias(cid, execution));
                         continue;
                     }
                     Data::Lazy { execution, .. } => {

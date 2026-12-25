@@ -224,6 +224,7 @@ impl Heap {
             let slot = &mut self.objects[index];
             slot.object = Some(Object {
                 references: 1,
+                ref_handles: None,
                 owner_module: self.active_module,
                 ascii_state,
                 bytes,
@@ -236,6 +237,7 @@ impl Heap {
                 generation: 0,
                 object: Some(Object {
                     references: 1,
+                    ref_handles: None,
                     owner_module: self.active_module,
                     ascii_state,
                     bytes,

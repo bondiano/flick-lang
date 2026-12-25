@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::iter;
 use std::mem;
 use std::str;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{error, fmt};
 
@@ -21,6 +22,7 @@ use crate::cli_data::{CliMultiplicity, CliSpec};
 use crate::dict_labels::DictLabelId;
 use crate::native_handle::NativeHandle;
 use crate::record_shapes::{RecordShapeConfig, ShapeTransitions};
+use crate::ref_collection::RefSchedule;
 use crate::sandbox::{Capability, LimitKind};
 
 mod local_array;
@@ -29,6 +31,7 @@ mod record_fields;
 #[cfg(all(test, feature = "record-shapes"))]
 mod record_fields_tests;
 pub mod record_update;
+mod ref_collection;
 mod shape_pool;
 
 pub use record_fields::{RecordFields, RecordShape};
@@ -140,11 +143,21 @@ impl ObjectToken {
 /// Copying this capability never owns the contents or extends arena life.
 /// Its payload remains private so access always goes through the checked
 /// execution machinery, and releasing a closed handle never reads storage.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct CellHandle {
     pub(crate) id: ObjectId,
     pub(crate) execution: usize,
+    // Only the witness is shared. It has no pointer back to the heap.
+    witness: Option<Arc<()>>,
 }
+
+impl PartialEq for CellHandle {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.execution == other.execution
+    }
+}
+
+impl Eq for CellHandle {}
 
 impl CellHandle {
     #[must_use]
@@ -160,7 +173,11 @@ impl CellHandle {
     #[doc(hidden)]
     #[must_use]
     pub const fn from_raw(id: ObjectId, execution: usize) -> Self {
-        Self { id, execution }
+        Self {
+            id,
+            execution,
+            witness: None,
+        }
     }
 }
 
@@ -428,10 +445,7 @@ impl Value {
                 },
                 index: view.index,
             }),
-            Self::Cell(cell) => Self::Cell(CellHandle {
-                id: cell.id,
-                execution: cell.execution,
-            }),
+            Self::Cell(cell) => Self::Cell(cell.clone()),
             Self::Var(var) => Self::Var(VarHandle {
                 id: var.id,
                 execution: var.execution,

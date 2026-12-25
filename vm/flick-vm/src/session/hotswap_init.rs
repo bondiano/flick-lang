@@ -194,6 +194,7 @@ impl VmSession {
         added: &[Name],
         root_layer: Option<&Name>,
     ) -> Result<StagedSwapInit, HotSwapError> {
+        let _pins = self.heap.pin_refs(&self.persistent.cells);
         let prev_cells = self.persistent.cells.len();
         let prev_lazies = self.persistent.lazies.len();
         let had_root_layer = self.root_layer.is_some();

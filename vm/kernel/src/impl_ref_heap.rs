@@ -437,12 +437,7 @@ impl KernelHeap for Heap {
         buffer_pools::reclaim(self, slot, owner)
     }
     fn k_alloc_cell(&mut self, execution: usize, contents: Value) -> (Value, Value) {
-        let root = self.allocate(Data::Cell {
-            execution,
-            contents: Some(contents),
-        });
-        let id = root.object_id().expect("cell id");
-        (Value::Cell(CellHandle::from_raw(id, execution)), root)
+        self.allocate_ref(execution, Some(contents))
     }
     fn k_cell_read(&mut self, execution: usize, val: &Value) -> Result<Value, Error> {
         let Value::Cell(h) = val else {

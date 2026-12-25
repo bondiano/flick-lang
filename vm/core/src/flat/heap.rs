@@ -13,6 +13,7 @@ use flick_vm_heap::HeapWords;
 use crate::heap::ObjectId;
 use crate::heap::{ArenaView, Error, Stats};
 use crate::record_shapes::RecordShapeConfig;
+use crate::ref_collection::RefSchedule;
 
 use super::cold::ColdObject;
 #[cfg(debug_assertions)]
@@ -149,6 +150,7 @@ pub struct FlatHeap {
     pub(crate) dead: u32,
     pub(crate) drop_budget: Option<usize>,
     pub(crate) live_eager_finalizers: usize,
+    pub ref_schedule: RefSchedule,
 }
 
 impl Default for FlatHeap {
@@ -194,6 +196,7 @@ impl FlatHeap {
             dead: 0,
             drop_budget: None,
             live_eager_finalizers: 0,
+            ref_schedule: RefSchedule::default(),
         }
     }
 
@@ -235,18 +238,6 @@ impl FlatHeap {
         let found = |&(owner, _): &(usize, usize)| owner == execution;
         let at = self.dropped_continuations.iter().position(found)?;
         Some(self.dropped_continuations.swap_remove(at).1)
-    }
-
-    #[must_use]
-    pub const fn take_byte_limit_exceeded(&mut self) -> bool {
-        let exceeded = self.byte_limit_exceeded;
-        self.byte_limit_exceeded = false;
-        exceeded
-    }
-
-    #[must_use]
-    pub fn byte_limit_hit(&self) -> bool {
-        self.byte_limit_exceeded || self.byte_limit.is_some_and(|cap| self.live_bytes > cap)
     }
 
     pub fn set_allocation_module(&mut self, module: Option<&str>) -> Option<String> {
@@ -465,6 +456,7 @@ impl FlatHeap {
     }
 
     pub(crate) fn push_cold(&mut self, obj: ColdObject) -> u32 {
+        self.stats.cells_allocated += usize::from(matches!(obj, ColdObject::Cell { .. }));
         if Self::is_eager_finalizer_cold(&obj) {
             self.live_eager_finalizers += 1;
             self.dropped_continuations

@@ -45,6 +45,46 @@ fn mk_interface(
 }
 
 #[test]
+fn unloading_a_module_preserves_a_paused_tasks_cycle_until_the_last_pin_drops() {
+    let mut session = VmSession::with_host_mode(HostMode::Deterministic);
+    session.register_module_interface(mk_interface("Lib", "cell", "Int", &[]));
+    let prev = session.heap.set_allocation_module(Some("Lib"));
+    let (a, root_a) = session
+        .heap
+        .allocate_ref(session.execution, Some(Value::Unit));
+    let (b, root_b) = session
+        .heap
+        .allocate_ref(session.execution, Some(a.representation()));
+    let Value::Cell(alias) = &a else {
+        unreachable!()
+    };
+    *session
+        .heap
+        .cell_contents_mut(session.execution, alias)
+        .expect("first cell") = b;
+    session.heap.restore_allocation_module(prev);
+    let id = root_a.object_id().expect("first root");
+    session.persistent.cells.extend([root_a, root_b]);
+    session
+        .persistent
+        .globals
+        .insert(Name::new("Lib", "cell"), a);
+
+    // The paused Engine owns only a pin on the first cell. It must still be
+    // able to match both mirrors by their cold identities on the next step.
+    let pins = session.heap.pin_refs(&session.persistent.cells[..1]);
+    let report = session.unload_module("Lib").expect("unload Lib");
+    assert_eq!(report.remaining_live_slots, 2);
+    assert_eq!(session.persistent.cells.len(), 2);
+    assert_eq!(session.persistent.cells[0].object_id(), Some(id));
+    drop(pins);
+    session.reclaim_unloaded().expect("reclaim dead cycle");
+    assert_eq!(session.heap_inventory().live_slots_for("Lib"), 0);
+    assert!(session.persistent.cells.is_empty());
+    session.shutdown().expect("balanced session");
+}
+
+#[test]
 fn saving_host_resources_fails_with_exact_global_and_field_or_index_path() {
     let mut s = VmSession::with_host_mode(HostMode::Deterministic);
     let mut funcs = BTreeMap::new();

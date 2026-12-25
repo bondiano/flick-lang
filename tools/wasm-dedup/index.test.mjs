@@ -67,17 +67,19 @@ test("size optimization preserves exports, import effects and bindgen metadata",
   assert.equal(calls, 2);
 });
 
-test("similar functions keep distinct constants and observable import calls", (t) => {
-  const file = join(temporary(t), "compiler.wasm");
-  writeFileSync(file, fixture(true, 8));
-  execFileSync(process.execPath, [script, file]);
-  let calls = 0;
-  const module = new WebAssembly.Module(readFileSync(file));
-  const { exports } = new WebAssembly.Instance(module, { env: { touch: () => ++calls } });
-  assert.equal(exports.left(), 42);
-  assert.equal(exports.right(), 48);
-  assert.equal(calls, 2);
-});
+for (const [profile, args] of [["compiler", []], ["vm", ["--vm"]]]) {
+  test(`${profile} preserves distinct constants and observable import calls`, (t) => {
+    const file = join(temporary(t), `${profile}.wasm`);
+    writeFileSync(file, fixture(true, 8));
+    execFileSync(process.execPath, [script, file, ...args]);
+    let calls = 0;
+    const module = new WebAssembly.Module(readFileSync(file));
+    const { exports } = new WebAssembly.Instance(module, { env: { touch: () => ++calls } });
+    assert.equal(exports.left(), 42);
+    assert.equal(exports.right(), 48);
+    assert.equal(calls, 2);
+  });
+}
 
 test("named functions have the same packaged order in either link order", (t) => {
   const directory = temporary(t);

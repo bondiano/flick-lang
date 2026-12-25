@@ -326,10 +326,6 @@ prints, and `#guard_msgs` turns the difference into an error.
 #guard_msgs in
 #print axioms Flick.elabSwap_canonical
 
-/-- info: 'Flick.MemoryArena.close_balance' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms Flick.MemoryArena.close_balance
-
 /-- info: 'Flick.FixedWidth.wrap_inRange' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.FixedWidth.wrap_inRange

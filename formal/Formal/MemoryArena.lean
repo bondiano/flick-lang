@@ -8,7 +8,8 @@ allocates a `Data::Cell` object and keeps its sole private owner in
 `Machine.cells`; `CellHandle` is nonowning. Slots hold strong values.
 `RefGet` duplicates the current value, `RefSet` replaces before dropping,
 and `cleanup` takes ALL slots before ordinary `drop_values` of cell owners
-and detached contents. No reachability scan is represented or required.
+and detached contents. Selective collection uses this same detach phase
+on the unmarked cells before shutdown.
 
 Object numbers identify counted tokens, not their heap payloads. Multiplicity
 is retained, including aliases. Handles may name arbitrary, self, or mutually
@@ -178,6 +179,90 @@ theorem close_balance (id : Nat) (a : Arena) :
 theorem close_with_roots (id : Nat) (a : Arena) (roots : List Value) :
     inventory id (roots ++ (close a).2) = inventory id roots + balance id a := by
   simp [close_balance id a |>.2]
+
+/-! ## Selective collection
+
+For a cell, the liveness count includes the private arena owner and all
+handles. For an ordinary object it is the strong count. This accounting
+is independent of the object-token ledger.
+The candidate graph may pass through containers and closures. Each outgoing
+occurrence counts once, including duplicate edges to the same target. -/
+
+structure Trial where
+  candidates : List Nat
+  outgoing : Nat → List Nat
+  count : Nat → Nat
+
+def Trial.internal (t : Trial) (a : Arena) (k : Nat) : Nat :=
+  (a.map Cell.owner).count k + (t.candidates.flatMap t.outgoing).count k
+
+def Trial.residual (t : Trial) (a : Arena) (k : Nat) : Nat :=
+  t.count k - t.internal a k
+
+/-- Finite paths allow repeated nodes and cycles of arbitrary length. -/
+inductive Reachable (t : Trial) (external : Nat → Nat) : Nat → Prop
+  | root {k} : 0 < external k → Reachable t external k
+  | step {k j} : Reachable t external k → j ∈ t.outgoing k → Reachable t external j
+
+/-- Retain marked cells unchanged. Detach every other slot before returning
+the dead owners and contents to the normal drop path. -/
+def collect (keep : Nat → Bool) (a : Arena) : Arena × List Value :=
+  (a.filter fun c => keep c.owner, (close (a.filter fun c => !keep c.owner)).2)
+
+def lookup (a : Arena) (k : Nat) : Option Cell :=
+  a.find? fun c => c.owner == k
+
+private theorem lookup_kept (keep : Nat → Bool) (k : Nat) (hk : keep k = true)
+    (a : Arena) : lookup (collect keep a).1 k = lookup a k := by
+  induction a with
+  | nil => rfl
+  | cons c cs ih =>
+    simp only [lookup, collect] at *
+    by_cases h : c.owner = k
+    · simp [h, hk]
+    · cases hkeep : keep c.owner <;> simp [hkeep, h, ih]
+
+/-- Accounting may conservatively leave extra support in the residual.
+Assume the scan includes all relevant paths and the mark set contains
+the residual seeds and is closed under outgoing edges. -/
+theorem collect_preserves_lookup (t : Trial) (external : Nat → Nat)
+    (keep : Nat → Bool) (a : Arena)
+    (accounted : ∀ k, t.internal a k + external k ≤ t.count k)
+    (seed : ∀ k, 0 < t.residual a k → keep k = true)
+    (closed : ∀ k j, keep k = true → j ∈ t.outgoing k → keep j = true)
+    (k : Nat) (live : Reachable t external k) :
+    lookup (collect keep a).1 k = lookup a k := by
+  apply lookup_kept
+  induction live with
+  | @root k hk =>
+    apply seed
+    unfold Trial.residual
+    have := accounted k
+    omega
+  | @step i j _ edge ih => exact closed i j ih edge
+
+/-- The survivor ledger and the batch handed to drop partition the initial
+inventory, for each identity and every choice of marks. -/
+theorem collect_balance (id : Nat) (keep : Nat → Bool) (a : Arena) :
+    balance id a = balance id (collect keep a).1 + inventory id (collect keep a).2 := by
+  simp only [collect, (close_balance id _).2]
+  induction a with
+  | nil => rfl
+  | cons c cs ih =>
+    cases h : keep c.owner <;> simp [h] <;>
+      simp only [balance, owned, List.flatMap_cons, List.cons_append, inventory,
+        inventory_append] at * <;> omega
+
+-- Two captures of one handle plus its arena owner leave no external seed.
+example : (Trial.mk [7] (fun _ => [2, 2]) (fun _ => 3)).residual
+    [⟨2, some (.object 7)⟩] 2 = 0 := by decide
+
+-- Interleaved cycles: retain one intact and detach the other.
+example : collect (fun k => k < 2)
+    [⟨0, some (.handle 1)⟩, ⟨2, some (.handle 3)⟩,
+     ⟨1, some (.handle 0)⟩, ⟨3, some (.handle 2)⟩] =
+    ([⟨0, some (.handle 1)⟩, ⟨1, some (.handle 0)⟩],
+     [.object 2, .object 3, .handle 3, .handle 2]) := by decide
 
 -- Regression: a mutual handle cycle contributes only the two private owners.
 example : (close [⟨0, some (.handle 1)⟩, ⟨1, some (.handle 0)⟩]).2 =

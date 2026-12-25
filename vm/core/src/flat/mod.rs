@@ -35,6 +35,7 @@ pub mod patterns;
 mod patterns_checks;
 mod patterns_test;
 mod plugin_values;
+mod ref_collection;
 pub mod val;
 
 #[cfg(test)]

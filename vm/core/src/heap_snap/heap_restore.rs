@@ -87,10 +87,7 @@ impl Restorer<'_, '_> {
                     let prev = self.heap.set_allocation_module(
                         node.owner_module.as_deref().or(self.default_module),
                     );
-                    let tok = self.heap.allocate(Data::Cell {
-                        execution: self.execution,
-                        contents: None,
-                    });
+                    let (_, tok) = self.heap.allocate_ref(self.execution, None);
                     self.heap.restore_allocation_module(prev);
                     self.materialized[idx] = tok.object_id();
                     self.cells.push(tok);
@@ -218,7 +215,7 @@ impl Restorer<'_, '_> {
             SnapValue::Cell(id) => {
                 let obj_id = self.materialized[*id as usize]
                     .ok_or_else(|| HeapSnapError::Corrupt(format!("missing cell {id}")))?;
-                Heap::cell_handle(obj_id, self.execution)
+                self.heap.ref_alias(obj_id, self.execution)
             }
             SnapValue::Lazy(id) => {
                 let obj_id = self.materialized[*id as usize]
