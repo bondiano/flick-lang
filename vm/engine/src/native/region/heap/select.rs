@@ -34,12 +34,12 @@ pub(super) fn plan(bytecode: &EnginePrepared) -> HeapPlan {
         let any = |test: &dyn Fn(&Instr) -> bool| {
             (reached.iter()).any(|&code| bytecode.functions[code].instructions.iter().any(test))
         };
-        let makes = any(&|instr| makes(bytecode, instr));
-        if makes {
+        let allocates = any(&|instr| makes(bytecode, instr));
+        if allocates {
             makers.insert(entry.code);
             counting.extend(reached.iter().copied());
         }
-        let gains = makes || any(&reads_objects);
+        let gains = allocates || any(&reads_objects);
         if gains {
             needed.extend(reached);
         }

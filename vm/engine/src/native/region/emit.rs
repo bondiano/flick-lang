@@ -71,6 +71,10 @@ pub(crate) struct EmitContext<'a> {
 
 impl EmitContext<'_> {
     /// Whether the memory of the module is the VM heap.
+    #[cfg_attr(
+        not(all(feature = "native-regions", not(target_arch = "wasm32"))),
+        expect(clippy::unused_self, reason = "only native builds have the field")
+    )]
     pub(crate) const fn reads_heap(&self) -> bool {
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
         return self.heap.is_some();

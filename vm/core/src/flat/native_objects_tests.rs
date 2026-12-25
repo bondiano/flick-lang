@@ -14,13 +14,13 @@ const CAP: usize = 3;
 fn make(heap: &mut FlatHeap, child: Option<FlatVal>) -> FlatVal {
     let at = heap.native.state;
     let log = heap.words[at + state::LOG_NEXT];
-    let head = at + state::HEAP_FREE + list_of(CAP);
+    let first = at + state::HEAP_FREE + list_of(CAP);
     heap.words[at + state::LEFT] -= address(CAP);
-    let free = heap.words[head] as usize;
+    let free = heap.words[first] as usize;
     let ptr = if free != 0 && log < heap.words[at + state::LOG_END] {
         heap.words[log as usize / 8] = free as u64;
         heap.words[at + state::LOG_NEXT] += 8;
-        heap.words[head] = u64::from(word1_aux_id(heap.words[free + 1]));
+        heap.words[first] = u64::from(word1_aux_id(heap.words[free + 1]));
         free
     } else {
         let tail = heap.words[at + state::TAIL];

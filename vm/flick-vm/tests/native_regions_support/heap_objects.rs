@@ -313,7 +313,7 @@ static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
         "after_too_deep",
     ];
     let entries: Vec<_> = (IN_PLACE.iter().chain(&others))
-        .map(|entry| Name::new("Regions.Objects", *entry))
+        .map(|entry| Name::new("Regions.Objects", entry))
         .collect();
     lower_source(SRC, &entries)
 });

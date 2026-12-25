@@ -14,6 +14,11 @@
 //! What native code needs to know lives in one block of the heap, laid out by
 //! [`state`]. It has the header of a free block, but no list names it.
 
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "addresses in the heap have 32 bits"
+)]
+
 use std::ops::Range;
 
 use super::heap::{EXACT_FREE_MAX_WORDS, FlatHeap, LARGE_BUCKETS, UNBOUNDED_CLASS};
@@ -309,7 +314,9 @@ impl FlatHeap {
                 heap.words[ptr] = add(heap.words[ptr], 1 << 32);
             }
         };
-        roots.iter().for_each(|&root| count(self, root));
+        for &root in roots {
+            count(self, root);
+        }
         self.each_new_block(start, |heap, ptr| {
             let w0 = heap.words[ptr];
             if word0_kind(w0) != OBJ_FREE {

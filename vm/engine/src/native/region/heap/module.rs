@@ -67,18 +67,6 @@ pub(super) fn encode(
         })
     };
 
-    let mut imports = ImportSection::new();
-    debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE), (0, 1));
-    debug_assert_eq!((IMP_GROW, IMP_LOG_FULL), (2, 3));
-    for (name, ty) in [
-        ("field_slot", TY_FIELD_SLOT),
-        ("closure_code", TY_NUMBER),
-        ("grow", TY_NUMBER),
-        ("log_full", TY_NUMBER),
-    ] {
-        imports.import("flick_vm", name, EntityType::Function(ty));
-    }
-
     let mut functions = FunctionSection::new();
     functions.function(TY_APPLY);
     for (_, ty, _) in &helpers {
@@ -148,7 +136,7 @@ pub(super) fn encode(
     let mut module = Module::new();
     module
         .section(&types)
-        .section(&imports)
+        .section(&imports())
         .section(&functions)
         .section(&tables)
         .section(&memories)
@@ -162,6 +150,21 @@ pub(super) fn encode(
         .map_err(|err| format!("generated heap region is invalid: {err}"))?;
     expect_stores(&bytes, helpers.len() + 1, heap.stores)?;
     Ok(bytes)
+}
+
+fn imports() -> ImportSection {
+    debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE), (0, 1));
+    debug_assert_eq!((IMP_GROW, IMP_LOG_FULL), (2, 3));
+    let mut imports = ImportSection::new();
+    for (name, ty) in [
+        ("field_slot", TY_FIELD_SLOT),
+        ("closure_code", TY_NUMBER),
+        ("grow", TY_NUMBER),
+        ("log_full", TY_NUMBER),
+    ] {
+        imports.import("flick_vm", name, EntityType::Function(ty));
+    }
+    imports
 }
 
 /// The types whose indices are constants.

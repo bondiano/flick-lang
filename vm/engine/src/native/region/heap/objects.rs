@@ -79,6 +79,37 @@ fn give_up(f: &mut Function) {
     );
 }
 
+/// Counts the size of a block of `cap` words, which goes into `bytes`, or gives
+/// up when it is more than what is left.
+fn take_bytes(f: &mut Function, state: u32, cap: u32, bytes: u32) {
+    push(
+        f,
+        &[
+            I::LocalGet(state),
+            I::I32Load(of_state(state::LEFT)),
+            I::LocalGet(cap),
+            I::I32Const(3),
+            I::I32Shl,
+            I::LocalTee(bytes),
+            I::I32LtU,
+            I::If(EMPTY),
+        ],
+    );
+    give_up(f);
+    push(
+        f,
+        &[
+            I::End,
+            I::LocalGet(state),
+            I::LocalGet(state),
+            I::I32Load(of_state(state::LEFT)),
+            I::LocalGet(bytes),
+            I::I32Sub,
+            I::I32Store(of_state(state::LEFT)),
+        ],
+    );
+}
+
 /// Takes a block of `cap` words, a size the heap has, and returns its address.
 /// Its second word tells that size. Returns 0 after a bailout.
 pub(super) fn alloc() -> Function {
@@ -109,31 +140,11 @@ pub(super) fn alloc() -> Function {
         ],
     );
     take_first(&mut f, lists, block, state::OWN_FREE);
+    push(&mut f, &[I::End]);
+    take_bytes(&mut f, state, cap, bytes);
     push(
         &mut f,
         &[
-            I::End,
-            I::LocalGet(state),
-            I::I32Load(of_state(state::LEFT)),
-            I::LocalGet(cap),
-            I::I32Const(3),
-            I::I32Shl,
-            I::LocalTee(bytes),
-            I::I32LtU,
-            I::If(EMPTY),
-        ],
-    );
-    give_up(&mut f);
-    push(
-        &mut f,
-        &[
-            I::End,
-            I::LocalGet(state),
-            I::LocalGet(state),
-            I::I32Load(of_state(state::LEFT)),
-            I::LocalGet(bytes),
-            I::I32Sub,
-            I::I32Store(of_state(state::LEFT)),
             I::LocalGet(lists),
             I::I32Load(of_state(state::HEAP_FREE)),
             I::LocalTee(block),
