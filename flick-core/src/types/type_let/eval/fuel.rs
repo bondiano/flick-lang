@@ -4,6 +4,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::memo::EvalMemo;
 use crate::logic::conversion::Step;
 use crate::types::Checker;
 #[cfg(not(target_arch = "wasm32"))]
@@ -168,6 +169,7 @@ pub(in crate::types) struct Fuel<'a> {
     pub(in crate::types) cancelled: Option<&'a AtomicBool>,
     pub(in crate::types) blocked: Option<Type>,
     pub(in crate::types) trace: Option<Vec<Step>>,
+    pub(super) memo: EvalMemo,
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::types) diag: Option<Box<DiagTrace>>,
 }
@@ -189,6 +191,7 @@ impl<'a> Fuel<'a> {
             cancelled: None,
             blocked: None,
             trace: None,
+            memo: EvalMemo::default(),
             #[cfg(not(target_arch = "wasm32"))]
             diag: None,
         }

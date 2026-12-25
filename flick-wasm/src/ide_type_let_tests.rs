@@ -171,3 +171,50 @@ type let SubNat a b = a - b
         json(&session.eval_type_query("SubNat 0 1", 100_000, 500, 250_000, 1_048_576, 128));
     assert_eq!(domain["status"], "domain", "{domain}");
 }
+
+/// Whether a reduction fits its budget depends on that reduction alone: not
+/// on the declarations before it, nor on what the session checked earlier.
+#[test]
+fn budget_verdicts_do_not_depend_on_declaration_order_or_earlier_edits() {
+    let checked_in = |path: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/check")
+            .join(path);
+        read_to_string(path).expect("checked-in budget fixture")
+    };
+    let over = "Pick No 0 (Down 99998)";
+    let fixtures = [
+        (checked_in("fail/types/type_budget_after.fl"), true),
+        (checked_in("fail/types/type_budget_before.fl"), true),
+        (checked_in("pass/types/type_budget_fit.fl"), false),
+        (checked_in("fail/types/type_budget_alone.fl"), true),
+    ];
+    let mut session = Session::new();
+    for (source, exceeds) in fixtures.iter().chain(fixtures.iter().rev()) {
+        let diagnostics = json(&session.update(source));
+        let found: Vec<_> = diagnostics
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .map(|d| (d["code"].as_str(), d["from"].as_u64(), d["to"].as_u64()))
+            .collect();
+        let expected = exceeds.then(|| {
+            let from = source.find(over).expect(over);
+            (
+                Some("FLICK-T100"),
+                u64::try_from(from).ok(),
+                u64::try_from(from + over.len()).ok(),
+            )
+        });
+        assert_eq!(found, Vec::from_iter(expected), "{source}\n{diagnostics}");
+    }
+
+    let query =
+        |expr: &str| json(&session.eval_type_query(expr, 100_000, 500, 250_000, 1_048_576, 128));
+    assert_eq!(query(over)["budget_kind"], "steps");
+    for fits in ["Down 99998", "Pick No 0 (Down 99997)"] {
+        let report = query(fits);
+        assert_eq!(report["status"], "computed", "{report}");
+        assert_eq!(report["stats"]["steps"], 100_000, "{report}");
+    }
+}

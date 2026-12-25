@@ -4,7 +4,6 @@
 //! against that kind ([`index`]): type-level names and the parameters it
 //! binds, never a term. Applicative bodies are stored for reduction.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem;
 use std::sync::Arc;
@@ -21,7 +20,7 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 pub use eval::{BudgetKind, EvalBudget, EvalStats};
-pub(super) use eval::{EvalMemo, Fuel, Stop};
+pub(super) use eval::{Fuel, Stop};
 use index::Elab;
 pub(super) use obligations::{Obligations, row_call, waits};
 
@@ -30,8 +29,6 @@ pub(super) struct State {
     /// Calls written or instantiated where they wait: once their unknowns
     /// are solved, one may reject its input, which is checked at the end.
     pub(super) pending: Vec<(Type, Span, Option<String>)>,
-    /// Bounded closed-form memoization table scoped to one [`Checker`].
-    pub(super) memo: RefCell<EvalMemo>,
 }
 
 /// The index expressions of types, which only a reduction turns into a type.
@@ -366,7 +363,6 @@ impl Checker<'_> {
                 }) = self.env.type_def_mut(&name)
             {
                 *kept = Some(Arc::new(body));
-                self.indices.memo.borrow_mut().clear();
             }
             // one with a signature, or one that needs one, was reported with the signatures
             let inferred = !decl.has_token(K::RecKw)

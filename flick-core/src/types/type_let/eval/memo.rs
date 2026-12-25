@@ -1,11 +1,14 @@
 //! Bounded closed-form memoization for `type let` reductions.
 //!
+//! The table belongs to the [`Fuel`] of one normalization: a hit is cheaper
+//! than the calculation it stands for, so a table that outlived its goal would
+//! let what was checked earlier decide whether a later goal fits its budget.
+//!
 //! Only strictly closed arguments (no metavariables, type variables, skolems,
 //! errors, thunks, closures, or neutral calls) within a bounded key size and
 //! closed normal results are cached. Stopped calculations (`Budget`,
 //! `Cancelled`, `Stuck`, `Domain`, `Limit`) are never cached, so a stopped
-//! reduction never certifies equality or poisons a later query with a larger
-//! budget.
+//! reduction never certifies equality.
 
 use std::sync::Arc;
 
@@ -14,16 +17,17 @@ use crate::types::ty::{Fun, Index, Type};
 use crate::types::{Checker, Elem};
 
 const MAX_MEMO_ENTRIES: usize = 4096;
-const MEMO_BUCKETS: usize = 512;
+/// Allocated by each goal that keeps a result.
+const MEMO_BUCKETS: usize = 64;
 /// Maximum total AST nodes across call arguments eligible for closed-form
 /// memoization, preventing super-linear hashing/cloning on huge structures.
 const MAX_MEMO_ARG_NODES: u32 = 256;
 
 #[derive(Debug, Clone)]
-pub(super) struct MemoEntry {
-    pub(super) value: Type,
-    pub(super) nodes: u32,
-    pub(super) symbol_bytes: usize,
+struct MemoEntry {
+    value: Type,
+    nodes: u32,
+    symbol_bytes: usize,
 }
 
 #[derive(Debug)]
@@ -35,8 +39,7 @@ struct MemoSlot {
 }
 
 #[derive(Debug, Default)]
-pub(in crate::types) struct EvalMemo {
-    env_generation: u64,
+pub(super) struct EvalMemo {
     buckets: Vec<Vec<MemoSlot>>,
     len: usize,
 }
@@ -49,28 +52,8 @@ fn bucket_index(body_id: usize, args_hash: u64) -> usize {
 }
 
 impl EvalMemo {
-    pub(in crate::types) fn clear(&mut self) {
-        for bucket in &mut self.buckets {
-            bucket.clear();
-        }
-        self.len = 0;
-    }
-
-    fn is_empty_for(&self, env_generation: u64) -> bool {
-        self.len == 0 || self.env_generation != env_generation
-    }
-
-    fn get(
-        &self,
-        env_generation: u64,
-        body_id: usize,
-        args_hash: u64,
-        args: &[Type],
-    ) -> Option<&MemoEntry> {
-        if self.env_generation != env_generation || self.buckets.is_empty() {
-            return None;
-        }
-        let bucket = &self.buckets[bucket_index(body_id, args_hash)];
+    fn get(&self, body_id: usize, args_hash: u64, args: &[Type]) -> Option<&MemoEntry> {
+        let bucket = self.buckets.get(bucket_index(body_id, args_hash))?;
         bucket
             .iter()
             .find(|slot| {
@@ -81,20 +64,15 @@ impl EvalMemo {
             .map(|slot| &slot.entry)
     }
 
-    fn insert(
-        &mut self,
-        env_generation: u64,
-        body_id: usize,
-        args_hash: u64,
-        args: Vec<Type>,
-        entry: MemoEntry,
-    ) {
-        if self.env_generation != env_generation || self.len >= MAX_MEMO_ENTRIES {
-            self.clear();
-            self.env_generation = env_generation;
-        }
-        if self.buckets.is_empty() {
+    fn insert(&mut self, key: MemoKey, entry: MemoEntry) {
+        let MemoKey {
+            body_id,
+            args_hash,
+            args,
+        } = key;
+        if self.buckets.is_empty() || self.len >= MAX_MEMO_ENTRIES {
             self.buckets = (0..MEMO_BUCKETS).map(|_| Vec::new()).collect();
+            self.len = 0;
         }
         let bucket = &mut self.buckets[bucket_index(body_id, args_hash)];
         if bucket
@@ -114,7 +92,7 @@ impl EvalMemo {
 }
 
 pub(super) struct MemoKey {
-    env_gen: u64,
+    /// The address of the body, which the environment holds through the goal.
     body_id: usize,
     args_hash: u64,
     args: Vec<Type>,
@@ -134,14 +112,14 @@ impl Checker<'_> {
         capture_miss: bool,
         fuel: &mut Fuel<'_>,
     ) -> Result<MemoProbe, Stop> {
-        if fuel.trace.is_some() || fuel.diag_ref().is_some() {
+        // the kernel replays the evidence without a table, so it holds each step
+        if fuel.trace.is_some() {
             return Ok(MemoProbe::Skip);
         }
         let Fun::Let { module, name } = fun else {
             return Ok(MemoProbe::Skip);
         };
-        let env_gen = self.env.generation;
-        if !capture_miss && self.indices.memo.borrow().is_empty_for(env_gen) {
+        if !capture_miss && fuel.memo.len == 0 {
             return Ok(MemoProbe::Skip);
         }
         let Some(body) = self.let_body(module, name) else {
@@ -151,11 +129,7 @@ impl Checker<'_> {
             return Ok(MemoProbe::Skip);
         };
         let body_id = Arc::as_ptr(&body) as usize;
-        let hit = {
-            let memo = self.indices.memo.borrow();
-            memo.get(env_gen, body_id, args_hash, args).cloned()
-        };
-        if let Some(entry) = hit {
+        if let Some(entry) = fuel.memo.get(body_id, args_hash, args).cloned() {
             fuel.step()?;
             fuel.record_memo_hit();
             fuel.charge_nodes(entry.nodes)?;
@@ -164,31 +138,28 @@ impl Checker<'_> {
         }
         fuel.record_memo_miss();
         let key = capture_miss.then(|| MemoKey {
-            env_gen,
             body_id,
             args_hash,
             args: args.to_vec(),
         });
         Ok(MemoProbe::Miss(key))
     }
+}
 
-    pub(super) fn store_memo(&self, key: MemoKey, value: &Type) -> Option<MemoKey> {
-        let Some((nodes, symbol_bytes)) = closed_value_cost(value) else {
-            return Some(key);
-        };
-        self.indices.memo.borrow_mut().insert(
-            key.env_gen,
-            key.body_id,
-            key.args_hash,
-            key.args,
-            MemoEntry {
-                value: value.clone(),
-                nodes,
-                symbol_bytes,
-            },
-        );
-        None
-    }
+/// Keeps `value` for `key`, or gives the key back when `value` is not closed.
+pub(super) fn store_memo(key: MemoKey, value: &Type, fuel: &mut Fuel<'_>) -> Option<MemoKey> {
+    let Some((nodes, symbol_bytes)) = closed_value_cost(value) else {
+        return Some(key);
+    };
+    fuel.memo.insert(
+        key,
+        MemoEntry {
+            value: value.clone(),
+            nodes,
+            symbol_bytes,
+        },
+    );
+    None
 }
 
 /// Checks closedness and counts materialized nodes + symbol bytes in one walk.
