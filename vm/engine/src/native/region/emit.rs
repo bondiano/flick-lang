@@ -22,6 +22,8 @@ use super::arena_compact::build_promote_val;
 use super::arena_compact_array::build_compact_array;
 use super::emit_calls::emit_function_body;
 use super::facts::RegionFacts;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::heap::HeapContext;
 use super::layout::{
     ARENA_INITIAL_PAGES, ARENA_MAX_PAGES, ARENA_START, BAILOUT_GUARD, HOOK_FORCE_GUARD,
     HOOK_FORCE_TRAP, OBJ_FLAG_STRING_ASCII, OBJ_STRING, RegionTables, val_uninit,
@@ -62,23 +64,18 @@ pub(crate) struct EmitContext<'a> {
         )
     )]
     pub(crate) hot_budget: u32,
-    /// The next global a module over the heap can use as a cache; `None` in a
-    /// module with an arena.
-    pub(crate) heap_caches: Option<u32>,
+    /// What a module over the heap needs; `None` in a module with an arena.
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    pub(crate) heap: Option<HeapContext<'a>>,
 }
 
 impl EmitContext<'_> {
     /// Whether the memory of the module is the VM heap.
     pub(crate) const fn reads_heap(&self) -> bool {
-        cfg!(all(feature = "native-regions", not(target_arch = "wasm32")))
-            && self.heap_caches.is_some()
-    }
-
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    pub(super) fn next_heap_cache(&mut self) -> u32 {
-        let next = self.heap_caches.as_mut().expect("a module over the heap");
-        *next += 1;
-        *next - 1
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        return self.heap.is_some();
+        #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+        false
     }
 }
 
@@ -414,7 +411,8 @@ fn encode_module(
             apply_type_idx,
             hot,
             hot_budget,
-            heap_caches: None,
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+            heap: None,
         };
         for &code in &pure_codes {
             let func = emit_function_body(&mut ctx, code);

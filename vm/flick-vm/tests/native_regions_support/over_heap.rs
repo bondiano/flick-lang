@@ -229,7 +229,7 @@ let allocates n =
   ((doubled 3 p).x, sum_point 3 (doubled 3 p))
 "#;
 
-const ONLY_READ: [&str; 11] = [
+const IN_PLACE: [&str; 12] = [
     "fields",
     "returns_field",
     "shapes",
@@ -241,6 +241,7 @@ const ONLY_READ: [&str; 11] = [
     "floats",
     "wide",
     "equal",
+    "allocates",
 ];
 
 const FUEL: u64 = 20_000_000;
@@ -249,11 +250,7 @@ const FUEL: u64 = 20_000_000;
 /// Reference.
 fn run(function: &str, n: i32) -> ExecutionCounters {
     static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
-        let entries = [
-            &ONLY_READ[..],
-            &["elsewhere", "equal_text", "allocates", "often"],
-        ]
-        .concat();
+        let entries = [&IN_PLACE[..], &["elsewhere", "equal_text", "often"]].concat();
         let entries: Vec<_> = (entries.into_iter())
             .map(|entry| Name::new("Regions.OverHeap", entry))
             .collect();
@@ -270,11 +267,11 @@ fn run(function: &str, n: i32) -> ExecutionCounters {
 }
 
 #[test]
-fn regions_that_only_read_copy_nothing() {
+fn regions_over_the_heap_copy_nothing() {
     if !native::is_native_regions_enabled() {
         return;
     }
-    for function in ONLY_READ {
+    for function in IN_PLACE {
         for n in [3, 0, -8] {
             let counters = run(function, n);
             assert!(counters.region_heap_calls > 0, "{function}: {counters:?}");
@@ -319,13 +316,4 @@ fn short_reads_stay_native() {
     }
     let counters = run("often", 3);
     assert!(counters.region_heap_calls >= 13_000, "{counters:?}");
-}
-
-#[test]
-fn a_region_that_allocates_keeps_its_arena() {
-    if !native::is_native_regions_enabled() {
-        return;
-    }
-    let counters = run("allocates", 3);
-    assert!(counters.region_copies > 0, "{counters:?}");
 }

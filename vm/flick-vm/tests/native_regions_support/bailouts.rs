@@ -174,12 +174,13 @@ fn natural_guard_and_unrepresentable_value_bailouts_replay_cleanly() {
         assert!(counters.region_bailouts_of(RegionBailoutKind::Guard) >= 1);
     }
 
-    // 2. UnrepresentableValue: pass an Int64 value into a compiled pure region entry.
+    // 2. UnrepresentableValue: pass an Int64 value into a pure region with an arena, which text needs.
     let src = r"
 module Regions.Unrep exposing (pair_with_computed)
-pair_with_computed : a -> Int -> (a, Int)
+import Int
+pair_with_computed : a -> Int -> (a, String)
 let pair_with_computed x n =
-  let step = n * 3 + 1
+  let step = Int.to_string (n * 3 + 1)
   (x, step)
 ";
     let entry = Name::new("Regions.Unrep", "pair_with_computed");
@@ -201,7 +202,7 @@ let pair_with_computed x n =
     };
     assert_eq!(
         render_value(&heap, &val).expect("render tuple"),
-        "(123456, 31)"
+        "(123456, \"31\")"
     );
     heap.drop_value(val).expect("drop tuple");
     heap.finish()

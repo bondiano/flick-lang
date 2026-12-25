@@ -407,13 +407,9 @@ pub(crate) fn emit_loop(
     // Break with value? (`LoopExit { value: None }` means `continue` -> fall out to loop restart.)
     em.f.instruction(&Instruction::GlobalGet(GL_UNWIND_HAS_VAL));
     em.push_if(BlockType::Empty);
-    if em.ctx.reads_heap() {
-        em.f.instruction(&Instruction::GlobalGet(GL_UNWIND_VAL));
-    } else {
-        emit_compact_loop_args(em, mark_loc, args, true);
-        em.f.instruction(&Instruction::I32Const(SCRATCH_ARGS_ADDR + argc_i32 * 8));
-        em.f.instruction(&Instruction::I64Load(mem0(0, 3)));
-    }
+    emit_compact_loop_args(em, mark_loc, args, true);
+    em.f.instruction(&Instruction::I32Const(SCRATCH_ARGS_ADDR + argc_i32 * 8));
+    em.f.instruction(&Instruction::I64Load(mem0(0, 3)));
     let d = em.slot(dst);
     em.f.instruction(&Instruction::LocalSet(d));
     em.f.instruction(&Instruction::Br(3)); // out of If(has_val) -> If(unwind==id) -> Loop -> Block
@@ -430,9 +426,7 @@ pub(crate) fn emit_loop(
     em.pop_end();
 
     // Continue loop: compact arena and branch back to Loop header.
-    if !em.ctx.reads_heap() {
-        emit_compact_loop_args(em, mark_loc, args, false);
-    }
+    emit_compact_loop_args(em, mark_loc, args, false);
     em.f.instruction(&Instruction::Br(0));
     em.pop_end(); // Loop
     em.pop_end(); // Block

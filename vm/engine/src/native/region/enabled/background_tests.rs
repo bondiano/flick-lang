@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use flick_core::ir::memory::{
     Block, Exit, Function, Global, Instruction, Name, Operation, Program,
@@ -46,6 +47,10 @@ impl RegionBackend for GatedBackend {
             .flatten()
             .ok_or("no backend")?
             .instantiate_region(wasm, spec, tables)
+    }
+
+    fn runs_over_heap(&self) -> bool {
+        true
     }
 }
 
@@ -138,4 +143,22 @@ fn a_program_runs_before_its_regions_compile_and_enters_them_after() {
 #[test]
 fn a_region_module_that_fails_to_compile_leaves_the_program_interpreted() {
     assert_eq!(calls_around_release(None), (0, 0));
+}
+
+/// The backoff of the arena would switch off regions that are worth it over the
+/// heap.
+#[test]
+fn no_region_runs_with_an_arena_before_the_regions_over_the_heap_compile() {
+    let bytecode = Arc::new(sum());
+    let (_release, gate) = mpsc::channel();
+    let backend = Arc::new(GatedBackend(Mutex::new(gate)));
+    let plan = RegionPlan::analyze(&bytecode, &[]);
+    let regions =
+        CompiledRegionModule::from_plan(&bytecode, plan, backend, true).expect("encode regions");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while regions.heap.get().is_none() && Instant::now() < deadline {
+        thread::yield_now();
+    }
+    assert!(regions.is_compiling());
+    assert!(regions.heap.get().is_some());
 }

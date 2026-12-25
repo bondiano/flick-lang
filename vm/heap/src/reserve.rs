@@ -83,6 +83,11 @@ impl Reservation {
         self.reserved
     }
 
+    /// The bytes that are accessible.
+    pub(crate) const fn committed(&self) -> usize {
+        self.committed
+    }
+
     /// Makes at least the first `bytes` bytes accessible, rounding up to whole
     /// pages. Returns `false`, changing nothing, when `bytes` exceeds the
     /// reservation or the platform refuses to commit.

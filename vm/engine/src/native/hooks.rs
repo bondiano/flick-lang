@@ -81,8 +81,10 @@ pub struct ExecutionCounters {
     /// bailed out too. An object reached twice is copied twice; scalars and
     /// cells cost none.
     pub region_copies: u64,
-    /// Region calls that read their arguments in the heap, without copies.
+    /// Region calls that ran over the heap itself, without copies.
     pub region_heap_calls: u64,
+    /// The words the heap took up at the end, those of free blocks included.
+    pub heap_words: usize,
     /// Native C calls made through `foreign … from "<library>"` bindings.
     pub ffi_calls: u64,
     /// Values copied to make those calls: an exported or imported string,
@@ -131,6 +133,7 @@ impl ExecutionCounters {
         self.region_bailouts += other.region_bailouts;
         self.region_copies += other.region_copies;
         self.region_heap_calls += other.region_heap_calls;
+        self.heap_words = self.heap_words.max(other.heap_words);
         self.ffi_calls += other.ffi_calls;
         self.ffi_copies += other.ffi_copies;
         for (kind, count) in &other.bailouts_by_kind {

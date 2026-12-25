@@ -327,6 +327,7 @@ impl<'p, 'h> Machine<'p, 'h> {
     /// The run's counters: the native runtime's, and the native C calls made.
     pub(super) fn take_counters(&mut self) -> ExecutionCounters {
         let mut counters = self.native.take().map_or_default(|t2| t2.counters);
+        counters.heap_words = self.heap.size_in_words();
         counters.ffi_calls = self.ffi_calls;
         counters.ffi_copies = self.ffi_copies;
         counters

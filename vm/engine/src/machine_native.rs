@@ -181,8 +181,9 @@ pub(super) fn execute_prepared_with_runtime<'p>(
         (outcome, counters, machine.stdout, machine.stderr)
     };
     let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
+    match flat.finish() {
+        Ok(stats) => heap.merge_external_stats(&stats, flat.peak_live_bytes()),
+        Err(error) => debug_assert!(false, "a run left objects: {error}"),
     }
     (
         ExecutionReport {

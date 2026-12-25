@@ -16,17 +16,23 @@ use super::super::emit_calls::emit_function_body;
 use super::super::facts::RegionFacts;
 use super::super::layout::{BAILOUT_GUARD, RegionTables, val_uninit};
 use super::super::select::RegionPlan;
-use super::{IMP_CLOSURE_CODE, IMP_FIELD_SLOT};
+use super::select::HeapPlan;
+use super::{
+    FN_ALLOC, FN_EMPTY, FN_NO_CODE, FN_RELEASE, FN_REUSE, FN_UNIQUE, HeapContext, IMP_CLOSURE_CODE,
+    IMP_FIELD_SLOT, IMP_GROW, objects,
+};
 use crate::opcode::Prepared as EnginePrepared;
 
 const TY_FIELD_SLOT: u32 = 0;
-const TY_CLOSURE_CODE: u32 = 1;
+/// From one number to another: `closure_code`, `grow` and `alloc`.
+const TY_NUMBER: u32 = 1;
 const TY_APPLY: u32 = 2;
 const TY_RESET: u32 = 3;
-
-/// What a closure without code here runs; it follows the imports.
-const FN_NO_CODE: u32 = IMP_CLOSURE_CODE + 1;
-const FN_FIRST: u32 = FN_NO_CODE + 1;
+const TY_RELEASE: u32 = 4;
+const TY_EMPTY: u32 = 5;
+const TY_REUSE: u32 = 6;
+const TY_UNIQUE: u32 = 7;
+const TYPES: u32 = 8;
 
 /// The heap commits its own pages, so the module may reach all of them.
 const HEAP_PAGES: u64 = 1 << 16;
@@ -35,16 +41,24 @@ const HEAP_PAGES: u64 = 1 << 16;
 ///
 /// # Errors
 ///
-/// When the module is invalid or writes memory, which is a bug of the emitters.
+/// When the module is invalid or writes memory where it must not, which is a bug
+/// of the emitters.
 pub(super) fn encode(
     bytecode: &EnginePrepared,
-    plan: &RegionPlan,
+    heap_plan: &HeapPlan,
     facts: &RegionFacts,
 ) -> Result<Vec<u8>, String> {
+    let plan = &heap_plan.regions;
+    let helpers = if heap_plan.makers.is_empty() {
+        Vec::new()
+    } else {
+        helpers()
+    };
+    let first = index(FN_NO_CODE + 1, helpers.len());
     let mut types = fixed_types();
     let mut type_by_arity = BTreeMap::from([(2, TY_APPLY)]);
     let mut type_of = |types: &mut TypeSection, arity: usize| {
-        let next = TY_RESET + u32::try_from(type_by_arity.len()).expect("types fit u32");
+        let next = index(TYPES, type_by_arity.len() - 1);
         *type_by_arity.entry(arity).or_insert_with(|| {
             types
                 .ty()
@@ -54,22 +68,26 @@ pub(super) fn encode(
     };
 
     let mut imports = ImportSection::new();
-    debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE), (0, 1));
+    debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE, IMP_GROW), (0, 1, 2));
     for (name, ty) in [
         ("field_slot", TY_FIELD_SLOT),
-        ("closure_code", TY_CLOSURE_CODE),
+        ("closure_code", TY_NUMBER),
+        ("grow", TY_NUMBER),
     ] {
         imports.import("flick_vm", name, EntityType::Function(ty));
     }
 
     let mut functions = FunctionSection::new();
     functions.function(TY_APPLY);
+    for (_, ty, _) in &helpers {
+        functions.function(*ty);
+    }
     let mut func_index_by_code = BTreeMap::new();
     for (at, &code) in plan.pure_funcs.iter().enumerate() {
-        func_index_by_code.insert(code, index(FN_FIRST, at));
+        func_index_by_code.insert(code, index(first, at));
         functions.function(type_of(&mut types, bytecode.functions[code].params.len()));
     }
-    let entry_base = index(FN_FIRST, plan.pure_funcs.len());
+    let entry_base = index(first, plan.pure_funcs.len());
     for entry in &plan.entries {
         functions.function(type_of(&mut types, entry.param_count));
     }
@@ -93,6 +111,9 @@ pub(super) fn encode(
 
     let mut code = CodeSection::new();
     code.function(&no_code());
+    for (_, _, helper) in &helpers {
+        code.function(helper);
+    }
     let mut tables_of_names = RegionTables::build(bytecode, plan);
     let mut ctx = EmitContext {
         bytecode,
@@ -103,12 +124,16 @@ pub(super) fn encode(
         apply_type_idx: TY_APPLY,
         hot: Vec::new(),
         hot_budget: 0,
-        heap_caches: Some(first_cache),
+        heap: Some(HeapContext {
+            next_cache: first_cache,
+            counting: &heap_plan.counting,
+            stores: 0,
+        }),
     };
     for &function in &plan.pure_funcs {
         code.function(&emit_function_body(&mut ctx, function));
     }
-    let end_of_caches = ctx.heap_caches.unwrap_or(first_cache);
+    let heap = ctx.heap.take().expect("set above");
     for entry in &plan.entries {
         code.function(&build_entry_wrapper(
             func_index_by_code[&entry.code],
@@ -125,7 +150,7 @@ pub(super) fn encode(
         .section(&functions)
         .section(&tables)
         .section(&memories)
-        .section(&globals(plan.referenced_globals.len(), end_of_caches))
+        .section(&globals(plan.referenced_globals.len(), heap.next_cache))
         .section(&exports)
         .section(&elements)
         .section(&code);
@@ -133,7 +158,7 @@ pub(super) fn encode(
     Validator::new()
         .validate_all(&bytes)
         .map_err(|err| format!("generated heap region is invalid: {err}"))?;
-    expect_only_reads(&bytes)?;
+    expect_stores(&bytes, helpers.len() + 1, heap.stores)?;
     Ok(bytes)
 }
 
@@ -157,7 +182,30 @@ fn fixed_types() -> TypeSection {
         ],
         [],
     );
+    types.ty().function([ValType::I32], []);
+    types.ty().function([ValType::I64], [ValType::I64]);
     types
+        .ty()
+        .function([ValType::I64, ValType::I32], [ValType::I32]);
+    types.ty().function([ValType::I64], [ValType::I32]);
+    types
+}
+
+/// The functions that manage blocks: the index, the type and the body of each.
+fn helpers() -> Vec<(u32, u32, Function)> {
+    let helpers = vec![
+        (FN_ALLOC, TY_NUMBER, objects::alloc()),
+        (FN_RELEASE, TY_RELEASE, objects::release()),
+        (FN_EMPTY, TY_EMPTY, objects::empty()),
+        (FN_REUSE, TY_REUSE, objects::reuse()),
+        (FN_UNIQUE, TY_UNIQUE, objects::unique()),
+    ];
+    debug_assert!(
+        (FN_ALLOC..)
+            .zip(&helpers)
+            .all(|(at, helper)| at == helper.0)
+    );
+    helpers
 }
 
 fn index(base: u32, at: usize) -> u32 {
@@ -269,21 +317,29 @@ fn no_code() -> Function {
 /// The place in the table of closures whose code the image does not have.
 pub(super) const NO_CODE: u32 = UNKNOWN_TABLE_IDX;
 
-/// A write would corrupt the heap: its counts and its free blocks are not known
-/// to this module. The emitters share code with those of the arena, which store.
-fn expect_only_reads(bytes: &[u8]) -> Result<(), String> {
+/// The emitters share code with those of the arena, which store at addresses of
+/// their own. That would corrupt the heap, so all stores after the first `known`
+/// functions have to be the `expected` ones, meant for it.
+fn expect_stores(bytes: &[u8], known: usize, expected: usize) -> Result<(), String> {
+    let mut stores = 0;
+    let mut at = 0;
     for payload in Parser::new(0).parse_all(bytes) {
         let Payload::CodeSectionEntry(body) = payload.map_err(|err| err.to_string())? else {
             continue;
         };
+        at += 1;
+        if at <= known {
+            continue;
+        }
         for operator in body.get_operators_reader().map_err(|err| err.to_string())? {
-            let operator = operator.map_err(|err| err.to_string())?;
-            if writes(&operator) {
-                return Err(format!("a heap region writes memory: {operator:?}"));
-            }
+            stores += usize::from(writes(&operator.map_err(|err| err.to_string())?));
         }
     }
-    Ok(())
+    if stores == expected {
+        Ok(())
+    } else {
+        Err(format!("a heap region has {stores} stores, not {expected}"))
+    }
 }
 
 const fn writes(operator: &Operator<'_>) -> bool {

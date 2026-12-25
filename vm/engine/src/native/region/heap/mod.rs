@@ -1,16 +1,48 @@
 //! Regions whose linear memory is the VM heap itself: they read objects in
-//! place, so nothing is copied in or out.
+//! place and make new ones there, so nothing is copied in or out.
 //!
-//! A region is compiled this way when no function it can reach writes memory or
-//! allocates. Reference counts stay as they are during a call: the caller holds
-//! the arguments, so everything reachable from them stays alive.
+//! Counts of the objects that were there before a call stay as they are: the
+//! caller holds the arguments, so everything reachable from them stays alive.
+//! New objects are counted exactly, which [`linear`] makes sure of.
+//! `flick_vm_core::flat::native_objects` says how the heap takes them over.
 
+mod counts;
 mod direct;
 pub(super) mod emit;
+mod linear;
+mod make;
 mod module;
+mod objects;
 pub(crate) mod run;
 pub(super) mod select;
+
+use std::collections::BTreeSet;
+
+use super::arena::GL_ARENA_END;
 
 /// Imports of a module over the heap, in the order of their indices.
 const IMP_FIELD_SLOT: u32 = 0;
 const IMP_CLOSURE_CODE: u32 = 1;
+const IMP_GROW: u32 = 2;
+
+/// What a closure without code here runs.
+const FN_NO_CODE: u32 = 3;
+/// The functions of `objects`, which only a module that makes objects has.
+const FN_ALLOC: u32 = 4;
+const FN_RELEASE: u32 = 5;
+const FN_EMPTY: u32 = 6;
+const FN_REUSE: u32 = 7;
+const FN_UNIQUE: u32 = 8;
+
+/// The address of the block native code keeps its state in.
+const GL_STATE: u32 = GL_ARENA_END;
+
+/// What the emitters of a module over the heap share.
+pub(crate) struct HeapContext<'a> {
+    /// The next global a place can use as a cache.
+    next_cache: u32,
+    /// The functions that can meet new objects.
+    counting: &'a BTreeSet<usize>,
+    /// The stores into the heap emitted so far.
+    stores: usize,
+}

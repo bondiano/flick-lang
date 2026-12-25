@@ -312,9 +312,11 @@ mod enabled {
                 // here; the program then stays interpreted, as it does if the
                 // thread does not start.
                 let compile = move || {
-                    let _ = slot.set(encoded.instantiate(backend.as_ref()).ok());
+                    // First: calls that ran with an arena in between could
+                    // switch off regions that are worth it over the heap.
                     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
                     compile_heap();
+                    let _ = slot.set(encoded.instantiate(backend.as_ref()).ok());
                 };
                 let _ = thread::Builder::new()
                     .name("flick-region-compile".to_owned())

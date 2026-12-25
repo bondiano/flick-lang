@@ -119,7 +119,7 @@ pub struct FlatHeap {
     pub(crate) native: NativeSlot,
     /// The first free block of each size class. A free block names the next in
     /// its second word, so freeing asks for no memory.
-    free: [u32; FREE_CLASSES],
+    pub(super) free: [u32; FREE_CLASSES],
     pub(crate) cold: Vec<Option<ColdObject>>,
     cold_free: Vec<u32>,
     pub(crate) arena_views: Vec<FlatArenaView>,
@@ -260,7 +260,8 @@ impl FlatHeap {
         clippy::cast_possible_truncation,
         reason = "size-class word counts fit within u16"
     )]
-    pub(crate) fn rounded_words(needed: usize) -> u16 {
+    #[must_use]
+    pub fn rounded_words(needed: usize) -> u16 {
         let min_words = needed.max(2);
         if min_words <= EXACT_FREE_MAX_WORDS {
             return min_words as u16;
