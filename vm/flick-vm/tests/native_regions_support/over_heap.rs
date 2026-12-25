@@ -249,6 +249,10 @@ const FUEL: u64 = 20_000_000;
 /// Runs `function` on `n` with native regions and checks it against the
 /// Reference.
 fn run(function: &str, n: i32) -> ExecutionCounters {
+    run_with(function, n, FUEL)
+}
+
+fn run_with(function: &str, n: i32, fuel: u64) -> ExecutionCounters {
     static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
         let entries = [&IN_PLACE[..], &["elsewhere", "equal_text", "often"]].concat();
         let entries: Vec<_> = (entries.into_iter())
@@ -261,7 +265,7 @@ fn run(function: &str, n: i32) -> ExecutionCounters {
     let args = || vec![Value::Int(n)];
     let expected = run_reference_rendered(program, &entry, args(), FUEL);
     let (value, stdout, counters) =
-        run_native_prepared_rendered(&prepared, args(), FUEL, RegionBailoutHook::None);
+        run_native_prepared_rendered(&prepared, args(), fuel, RegionBailoutHook::None);
     assert_eq!((value, stdout), expected, "{function} {n}");
     counters
 }
@@ -314,6 +318,8 @@ fn short_reads_stay_native() {
     if !native::is_native_regions_enabled() {
         return;
     }
-    let counters = run("often", 3);
-    assert!(counters.region_heap_calls >= 13_000, "{counters:?}");
+    for fuel in [FUEL, u64::MAX] {
+        let counters = run_with("often", 3, fuel);
+        assert!(counters.region_heap_calls >= 13_000, "{counters:?}");
+    }
 }

@@ -62,8 +62,8 @@ pub(crate) struct Reservation {
 
 impl Reservation {
     /// Reserves `reserved` bytes, rounded up to whole pages, and the guard after
-    /// them, with none of them committed. `None` when the platform has no reservation or refuses this
-    /// one, for example under an address-space limit.
+    /// them, with none of them committed. `None` when the platform has no
+    /// reservation or refuses this one, for example under an address-space limit.
     pub(crate) fn new(reserved: usize) -> Option<Self> {
         let reserved = reserved.checked_next_multiple_of(PAGE)?;
         if reserved == 0 {
