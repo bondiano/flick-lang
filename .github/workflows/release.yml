@@ -89,6 +89,7 @@ jobs:
       - name: Seed official packages
         run: node tools/release/seed.mjs --out "target/${{ matrix.target }}/release/seed"
       - name: Build and package VM runtimes and CLI archives
+        shell: bash
         run: |
           node tools/release/vm-archives.mjs stage \
             --target "${{ matrix.target }}" \

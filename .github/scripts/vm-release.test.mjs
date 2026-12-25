@@ -34,3 +34,12 @@ test("perf measures the same standalone VM that release packages", () => {
   assert.match(perf, /^ +cargo build-vm-release$/m);
   assert.match(read("tools/perf/index.mjs"), /execFileSync\("cargo", \["build-vm-release"\]/);
 });
+
+test("a release step that Windows runs too does not continue a line in PowerShell", () => {
+  const jobs = read(".github/workflows/release.yml").split(/^ {2}(?=[\w-]+:$)/m);
+  const windows = jobs.filter((job) => /os: windows-/.test(job));
+  assert.equal(windows.length, 2);
+  for (const step of windows.flatMap((job) => job.split(/^ {6}- /m))) {
+    if (/\\$/m.test(step)) assert.match(step, /^ {8}shell: bash$/m, step);
+  }
+});
