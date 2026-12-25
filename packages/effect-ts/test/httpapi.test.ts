@@ -25,8 +25,8 @@ import {
   httpApiWithQuery,
   httpApiWithSuccess,
   httpApiWithTextSuccess,
-} from "../src/httpapi/index.ts";
-import { schemaJsonCodec, schemaNumber, schemaRecord, schemaString, schemaUnknown } from "../src/index.ts";
+} from "../.assembled/httpapi/index.ts";
+import { schemaJsonCodec, schemaNumber, schemaRecord, schemaString, schemaUnknown } from "../.assembled/index.ts";
 
 const json = (fields: ReadonlyArray<readonly [string, typeof schemaString]>) => schemaJsonCodec(schemaRecord(fields));
 const get = { _tag: "Get#0" };

@@ -5,7 +5,7 @@ import { Effect, Exit, Fiber } from "effect";
 import * as Headers from "effect/http/Headers";
 import { type CloseEvent, type Reader, SocketError, SocketCloseError, type Writer } from "effect/socket/Socket";
 
-import { isWebSocketUpgrade, WebSocket } from "../src/effect/http/HttpWebSocket.ts";
+import { isWebSocketUpgrade, WebSocket } from "../.assembled/effect/http/HttpWebSocket.ts";
 
 test("a second fiber reading a WebSocket fails instead of hanging", async () => {
   const reader: Reader = {

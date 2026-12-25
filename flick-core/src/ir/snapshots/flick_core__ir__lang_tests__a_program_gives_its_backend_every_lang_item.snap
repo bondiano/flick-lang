@@ -70,7 +70,7 @@ union_disjoint Type Record.UnionDisjoint
 overlay Type Record.Overlay
 map_fields Type Record.Map
 labels Type Record.Labels
-path_params Type HttpApi.Derive.PathParams in http
+path_params Type HttpApi.Derive.PathParams in void-http
 owner Type Fiber.Owner
 outlives Type Fiber.Outlives
 provided Type Fiber.Provided
@@ -151,11 +151,11 @@ buffer_length Value Buffer.length in std
 list_zip Value List.Core.zip in std
 list_zip_with Value List.Transform.zip_with in std
 record_label Value Record.label
-wire_codec Value HttpApi.Derive.wire_codec in http
+wire_codec Value HttpApi.Derive.wire_codec in void-http
 codec_json Value Codec.json in std
-server Type Server.Server in rpc
-server_function Type Server.Function in rpc
-server_guarded Type Server.Guarded in rpc
+server Type Server.Server in void-rpc
+server_function Type Server.Function in void-rpc
+server_guarded Type Server.Guarded in void-rpc
 float_infinity Value Float.infinity in std
 float_nan Value Float.nan in std
 layer_merge Value Layer.merge

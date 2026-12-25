@@ -6,8 +6,8 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { tag } from "@flick-lang/runtime/tags";
 
-import { flickAddress, flickServe, ownedServer } from "../src/effect/http/HttpServer.ts";
-import { acquireRelease, foreignAsync, scope } from "../src/owner.ts";
+import { flickAddress, flickServe, ownedServer } from "../.assembled/effect/http/HttpServer.ts";
+import { acquireRelease, foreignAsync, scope } from "../.assembled/owner.ts";
 
 test("successful and failed HTTP requests release their resources while the server stays open", async () => {
   const released: string[] = [];

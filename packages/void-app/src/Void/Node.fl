@@ -13,10 +13,11 @@ import Http.Server
 import Http.ServerError
 import Server
 import Void.App as App
+import Void.Server as Listener
 
 /// Server capability and the HTTP platform providers.
 platform : App.Plugin none none {Server.Server, Http.Platform.HttpPlatform, Http.Etag.Generator}
-let platform = App.plugin "node" (Layer.merge Server.node Http.Server.layer_services)
+let platform = App.plugin "node" (Layer.merge Server.node Listener.platform.layer)
 
 /// Listen on loopback. Missing PORT lets the OS allocate one. A malformed
 /// configured port fails before a socket is opened.

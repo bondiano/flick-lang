@@ -203,7 +203,7 @@ fn shared_browser_and_sql_programs_compile_without_server_modules() {
 fn server_fns_and_cli_blocks_are_plugins_of_std_in_every_build() {
     let server = "module Main exposing (ping)\nimport Server\n\
         ping : Unit ->{Server.Server;} Unit\nserver fn ping () = ()\n";
-    let (diagnostics, _, compilation) = compile_with(server, Some(&["std", "rpc"]));
+    let (diagnostics, _, compilation) = compile_with(server, Some(&["std", "void-rpc"]));
     assert!(
         diagnostics.iter().all(|d| d.severity != Severity::Error),
         "{diagnostics:?}"
@@ -255,7 +255,7 @@ fn an_inferred_row_argument_takes_the_kind_of_its_parameter() {
                   greet : String ->{Server.Server} String\n\
                   server fn greet name = \"Hello, \" ++ name\n\n\
                   let functions = [server greet]\n";
-    let (diagnostics, _, compilation) = compile_with(source, Some(&["std", "rpc"]));
+    let (diagnostics, _, compilation) = compile_with(source, Some(&["std", "void-rpc"]));
     let errors: Vec<_> = diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error)

@@ -20,13 +20,13 @@ let api =
   HttpApi.api "Conduit"
   |> HttpApi.info {
     version = "1.0.0"
-    description = "The RealWorld Conduit API, served by Flick on the go target"
+    description = "The RealWorld Conduit API, served by Void on Flick"
     servers = []
   }
   |> HttpApi.add_group Api.Public.api
   |> HttpApi.add_group (Api.Users.api token Session Auth.check Auth.maybe)
   |> HttpApi.add_group (Api.Articles.api token Session Auth.check Auth.maybe)
-  |> HttpApi.Mount.under "/api"
+  |> HttpApi.Mount.under Api.prefix
 
 let handlers = {
   public = { register = Accounts.register; login = Accounts.login; tags = Publishing.tags }

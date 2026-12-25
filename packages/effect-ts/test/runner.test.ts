@@ -3,10 +3,10 @@ import { test } from "node:test";
 
 import { Effect, Option } from "effect";
 
-import { applyRuntime, service } from "../src/effects.ts";
-import { start } from "../src/entry.ts";
-import { run } from "../src/runner/browser.ts";
-import { provideNodeServices } from "../src/runner/host.ts";
+import { applyRuntime, service } from "../.assembled/effects.ts";
+import { start } from "../.assembled/entry.ts";
+import { run } from "../.assembled/runner/browser.ts";
+import { provideNodeServices } from "../.assembled/runner/host.ts";
 
 const callOp = (key: string, op: string, args: ReadonlyArray<unknown>): Effect.Effect<unknown, unknown, unknown> =>
   Effect.flatMap(Effect.service(service(key)), (impl) => applyRuntime(Reflect.get(impl, op), args));

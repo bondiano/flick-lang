@@ -100,6 +100,11 @@ fn dependency(name: &str, mut table: Table) -> Result<(Source, bool), String> {
 /// The release `version` of the official package `name`.
 fn official(name: &str, version: &str, rest: &Table) -> Result<Source, String> {
     if !is_official_package(name) {
+        if let Some(replacement) = crate::implicit_packages::renamed_package(name) {
+            return Err(format!(
+                "replace `{name}` with `{replacement}` in `[dependencies]` and use the release matching this compiler"
+            ));
+        }
         let official: Vec<&str> = official_packages().collect();
         let official = official.join("`, `");
         return Err(format!(
@@ -257,6 +262,15 @@ mod tests {
             ]
         );
         assert!(prelude);
+    }
+
+    #[test]
+    fn only_a_version_of_the_retired_rpc_package_suggests_its_successor() {
+        let error = declared("[dependencies]\nrpc = \"0.5.0\"\n").expect_err("renamed provider");
+        assert!(error.contains("replace `rpc` with `void-rpc`"), "{error}");
+        let (found, _) =
+            declared("[dependencies]\nrpc = { path = \"../rpc\" }\n").expect("ordinary package");
+        assert_eq!(found, [("rpc".to_owned(), Source::Path("../rpc".into()))]);
     }
 
     #[test]

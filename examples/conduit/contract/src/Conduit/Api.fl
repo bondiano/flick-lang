@@ -31,6 +31,10 @@ import Conduit.Input exposing (
 )
 import Conduit.Problem exposing (Conflict, Forbidden, NotFound, Unauthorized, Unprocessable)
 
+/// The base used by the browser, router and OpenAPI document.
+prefix : String
+let prefix = "/api"
+
 /// A request of the API: its path, query and body, and the credentials.
 type alias Request p q b = HttpApi.Request p q Credentials b
 

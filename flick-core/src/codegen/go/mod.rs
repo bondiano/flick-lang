@@ -9,6 +9,8 @@ mod adt_tests;
 #[cfg(test)]
 mod bigint_tests;
 #[cfg(test)]
+mod binding_tests;
+#[cfg(test)]
 mod compose_tests;
 #[cfg(test)]
 mod decide_tests;

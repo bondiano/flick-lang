@@ -55,7 +55,7 @@ declaration. A module has these
 heads without an import: `cli "x" { … }`, with its body, and `server fn f x =
 …` or `server f` are blocks of `std`'s plugin, and the words stay ordinary
 names elsewhere. Each head belongs to the official package of its module,
-`cli` to `cli`, `server` to `rpc`, `ui` and `component` to `ui` and the others
+`cli` to `cli`, `server` to `void-rpc`, `ui` and `component` to `ui` and the others
 to `std`, and works where the project declares that package; elsewhere its
 block is `FLICK-R021` with the fix that declares it. Only a block without `{`, such as `cli Main`, needs `import
 Cli exposing (plugin cli)`; elsewhere such an import is `FLICK-R012`, which

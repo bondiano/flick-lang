@@ -303,7 +303,7 @@ function classifyNonCrateFile(file, state) {
   }
 
   if (file.startsWith("packages/")) {
-    if (file.startsWith("packages/effect-ts/")) {
+    if (file.startsWith("packages/effect-ts/") || /^packages\/void-[^/]+\/effect-ts\//.test(file)) {
       crateSeeds.push({ crate: "flick-effect-surface", defaultFeatureOnly: false });
       flags.run_js_packages = true;
       flags.run_e2e_tests = true;
@@ -448,7 +448,7 @@ export function classifyChangedPaths(files, { isPr = false, graph }) {
     const top = file.split("/")[0];
     // The Conduit job also drives the installed fullstack starter and the
     // external Void server. Keep each path's normal compiler checks too.
-    if (file.startsWith("examples/void/") || file.startsWith("packages/void-app/") ||
+    if (file.startsWith("examples/void/") || file.startsWith("packages/void-") ||
         file.startsWith("backends/js/src/component/templates/fullstack/") ||
         file.startsWith("flick/tests/cli/cli_fullstack") ||
         file === "flick/src/commands/build.rs" || file === "tools/astro-flick/vite.mjs") {
@@ -510,7 +510,9 @@ export function classifyChangedPaths(files, { isPr = false, graph }) {
       continue;
     }
 
-    const crate = crateForFile(file, graph);
+    // The trusted derive component still compiles the framework generators.
+    const crate = /^packages\/void-[^/]+\/derive\//.test(file)
+      ? "flick-plugin-derive" : crateForFile(file, graph);
     if (crate) classifyCrateFile(file, crate, state);
     else classifyNonCrateFile(file, state);
   }

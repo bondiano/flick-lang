@@ -129,7 +129,11 @@ fn std_templates_pin_default_std_version_and_check_against_seeded_store() {
         ("js", "app", &["std"]),
         ("js", "cli", &["std", "cli"]),
         ("js", "lib", &["std"]),
-        ("js", "fullstack", &["std", "ui", "http", "rpc"]),
+        (
+            "js",
+            "fullstack",
+            &["std", "ui", "http", "void-http", "void-rpc", "void-browser"],
+        ),
         ("go", "app", &["std"]),
         ("go", "cli", &["std", "cli"]),
         ("go", "lib", &["std"]),

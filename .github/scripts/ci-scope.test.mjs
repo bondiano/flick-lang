@@ -241,6 +241,14 @@ test("effect-ts edits enable flick-effect-surface coverage without running all c
   assert.equal(scope.unit_crates_packages, "flick-effect-surface");
 });
 
+test("Void adapter and derive sources keep their implementation checks", () => {
+  const scope = (file) => computeScope({ changedFiles: [file], isPr: true, graph }).flags;
+  const adapter = scope("packages/void-http/effect-ts/httpapi/server.ts");
+  assert.ok(adapter.run_js_packages && adapter.run_e2e_tests && adapter.run_unit_crates_effect_coverage);
+  const derive = scope("packages/void-http/derive/http_api.rs");
+  assert.ok(derive.run_plugins && derive.run_unit_core);
+});
+
 test("package edits test the crate that classifies their bindings", () => {
   const scope = computeScope({ changedFiles: ["packages/device/src/Device/Host.fl"], isPr: true, graph });
   const crates = scope.unit_crates_packages;
@@ -347,6 +355,9 @@ test("the fullstack browser job follows the starter, Vite integration and Void c
   for (const file of [
     "examples/void/src/App/Main.fl",
     "packages/void-app/src/Void/Node.fl",
+    "packages/void-http/src/Http/Router.fl",
+    "packages/void-rpc/derive/server_fn.rs",
+    "packages/void-browser/effect-ts/runner/browser.ts",
     "backends/js/src/component/templates/fullstack/Api.fl",
     "flick/tests/cli/cli_fullstack/browser.test.mjs",
     "tools/astro-flick/vite.mjs",

@@ -1,7 +1,7 @@
 schema-version = 1
 
 # The Conduit workspace: the contract, which the client and the server
-# compile from its sources, the Go server and the browser client. At this
+# compile from its sources, the Void server and the browser client. At this
 # root `flick check`, `build`, `test`, `fmt`, `clean` and `install` go
 # through each, the contract first; `--package server` picks one.
 [workspace]
@@ -18,32 +18,9 @@ test = "flick test"
 build = "flick build"
 db = "docker run --detach --rm --name conduit-db --env POSTGRES_PASSWORD=conduit --publish 54329:5432 postgres:17-alpine"
 migrate = "DATABASE_URL=postgres://postgres:conduit@localhost:54329/postgres flick run --package server migrate"
-api = [
-  "@build",
-  """
-  set -e
-  trap 'kill $server 2>/dev/null; docker stop conduit-api-db >/dev/null' EXIT
-  docker run --detach --rm --name conduit-api-db --env POSTGRES_PASSWORD=conduit --publish 54330:5432 postgres:17-alpine >/dev/null
-  until docker exec conduit-api-db pg_isready --quiet; do sleep 1; done
-  DATABASE_URL=postgres://postgres:conduit@localhost:54330/postgres JWT_SECRET=conduit-api PORT=8037 server/dist/flick-main &
-  server=$!
-  until curl --silent --output /dev/null localhost:8037/api/tags; do sleep 1; done
-  hurl --test --jobs 1 --variable host=http://localhost:8037 --variable uid=flick vendor/realworld/specs/api/hurl/*.hurl
-  """,
-]
-e2e = [
-  "flick build --package server",
-  "pnpm --dir client build",
-  """
-  set -e
-  trap 'kill $server 2>/dev/null; docker stop conduit-e2e-db >/dev/null' EXIT
-  docker run --detach --rm --name conduit-e2e-db --env POSTGRES_PASSWORD=conduit --publish 54331:5432 postgres:17-alpine >/dev/null
-  until docker exec conduit-e2e-db psql -h 127.0.0.1 -U postgres -c 'select 1' >/dev/null 2>&1; do sleep 1; done
-  DATABASE_URL=postgres://postgres:conduit@localhost:54331/postgres JWT_SECRET=conduit-e2e PORT=8038 STATIC_DIR=client/dist server/dist/flick-main &
-  server=$!
-  until curl --silent --output /dev/null localhost:8038/api/tags; do sleep 1; done
-  cd client
-  BASE_URL=http://localhost:8038 NODE_PATH="$PWD/node_modules" pnpm exec playwright test
-  """,
-]
-ci = ["@lint", "@test", "@api", "@e2e"]
+build-node = "flick build --package server --target js --runtime effect"
+api = ["@build", "node run-realworld.mjs go api"]
+api-node = ["@build-node", "node run-realworld.mjs node api"]
+e2e = ["flick build --package server", "pnpm --dir client build", "node run-realworld.mjs go e2e"]
+e2e-node = ["@build-node", "pnpm --dir client build", "node run-realworld.mjs node e2e"]
+ci = ["@lint", "@test", "@api", "@e2e", "@api-node", "@e2e-node"]

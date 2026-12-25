@@ -2,7 +2,7 @@ schema-version = 1
 
 # The contract between the Conduit client and server: the types on the wire
 # and the endpoints of the API. A source package: the client compiles it for
-# js and the server for go.
+# js and the server for Go or Node.js with Effect.
 [project]
 kind = "lib"
 source-dir = "src"
@@ -18,4 +18,4 @@ max-params = 4
 
 [dependencies]
 std = "0.5.0"
-http = "0.5.0"
+void-http = "0.5.0"

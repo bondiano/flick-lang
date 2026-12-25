@@ -18,7 +18,9 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
             "stream",
             "process",
             "http",
-            "rpc",
+            "void-http",
+            "void-rpc",
+            "void-browser",
             "observability",
             "cli",
             "js",
@@ -125,11 +127,24 @@ fn each_official_package_declares_the_packages_its_modules_import() {
             ("process", vec!["std".to_owned(), "stream".to_owned()]),
             ("http", vec!["std".to_owned(), "stream".to_owned()]),
             (
-                "rpc",
+                "void-http",
                 vec!["http".to_owned(), "std".to_owned(), "stream".to_owned()]
             ),
-            ("observability", vec!["http".to_owned(), "std".to_owned()]),
-            ("cli", vec!["rpc".to_owned(), "std".to_owned()]),
+            (
+                "void-rpc",
+                vec![
+                    "http".to_owned(),
+                    "std".to_owned(),
+                    "stream".to_owned(),
+                    "void-http".to_owned()
+                ]
+            ),
+            ("void-browser", vec!["std".to_owned()]),
+            (
+                "observability",
+                vec!["http".to_owned(), "std".to_owned(), "void-http".to_owned()]
+            ),
+            ("cli", vec!["std".to_owned(), "void-rpc".to_owned()]),
             ("js", vec![]),
             ("vm-host", vec!["std".to_owned()]),
         ]

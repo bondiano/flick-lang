@@ -2,6 +2,8 @@
 title: "Typed RPC"
 ---
 
+Declare `void-rpc` in `[dependencies]` and import `Rpc` as usual.
+
 Define a procedure once, then use its description on both sides of the
 connection. `Rpc` associates a name with codecs for the request, result and
 typed errors; a group carries the exact record type of its handlers.

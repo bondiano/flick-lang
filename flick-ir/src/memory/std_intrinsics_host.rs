@@ -70,7 +70,7 @@ pub enum HostServiceIntrinsic {
     ProcessOutputString,
     ProcessOutputLines,
 
-    // Native HTTP server & router (`packages/http/src/Http/{Server,Router}.fl`)
+    // Native HTTP server & router (`packages/void-http/src/Http/{Server,Router}.fl`)
     /// Listens with the serve options, the handler and the callback a
     /// request runs; answers the server handle, host and port.
     HttpBind,

@@ -117,7 +117,17 @@ pub fn example(example: &str, name: &str) -> path::PathBuf {
         for entry in fs::read_dir(from).expect("read dir") {
             let entry = entry.expect("entry");
             let name = entry.file_name();
-            if ["dist", ".flick", "node_modules"].contains(&name.to_string_lossy().as_ref()) {
+            if matches!(
+                name.to_str(),
+                Some(
+                    "dist"
+                        | ".flick"
+                        | "node_modules"
+                        | ".compat-artifacts"
+                        | "test-results"
+                        | "playwright-report"
+                )
+            ) {
                 continue;
             }
             let path = entry.path();
@@ -133,8 +143,19 @@ pub fn example(example: &str, name: &str) -> path::PathBuf {
         .join(example);
     let dir = path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&dir);
-    copy(&source, &dir);
-    dir
+    // Keep the relative path from Conduit's server to the source package
+    // valid without reaching out of the test directory.
+    let dest = if example == "conduit" {
+        copy(
+            &source.join("../../packages/void-app"),
+            &dir.join("packages/void-app"),
+        );
+        dir.join("examples/conduit")
+    } else {
+        dir
+    };
+    copy(&source, &dest);
+    dest
 }
 
 /// The entries of `[dependencies]` naming the optional official packages,
@@ -155,7 +176,13 @@ macro_rules! optional_packages {
             "http = \"",
             env!("CARGO_PKG_VERSION"),
             "\"\n",
-            "rpc = \"",
+            "void-http = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "void-rpc = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\"\n",
+            "void-browser = \"",
             env!("CARGO_PKG_VERSION"),
             "\"\n",
             "observability = \"",

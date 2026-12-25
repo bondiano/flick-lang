@@ -479,9 +479,12 @@ fn the_spec_examples_and_the_ci_set_pass() {
         Some(0)
     );
     let app = root.join("my-app");
-    // `App.Domain` below names `HttpApi` of `http`, which the template does not declare
+    // `App.Domain` below names `HttpApi` of `void-http`, which the template does not declare
     let config = fs::read_to_string(app.join("flick.toml")).expect("config");
-    let http = format!("[dependencies]\nhttp = \"{}\"\n", env!("CARGO_PKG_VERSION"));
+    let http = format!(
+        "[dependencies]\nvoid-http = \"{}\"\n",
+        env!("CARGO_PKG_VERSION")
+    );
     let config = config.replace("[dependencies]\n", &http);
     fs::write(
         app.join("flick.toml"),

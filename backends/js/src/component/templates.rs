@@ -214,7 +214,7 @@ fn package_json(name: &str, compiler: &str, template: &str) -> String {
 fn dependencies(template: &str, std_version: &str) -> String {
     let packages: &[&str] = match template {
         "cli" => &["std", "cli"],
-        "fullstack" => &["std", "ui", "http", "rpc"],
+        "fullstack" => &["std", "ui", "http", "void-http", "void-rpc", "void-browser"],
         "plugin" | "prelude" => &[],
         _ => &["std"],
     };

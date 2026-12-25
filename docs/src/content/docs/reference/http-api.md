@@ -2,6 +2,8 @@
 title: "Typed HTTP APIs"
 ---
 
+Declare `void-http` in `[dependencies]` and import `HttpApi` as usual.
+
 `HttpApi` describes an HTTP API as values: endpoints with the codecs of
 their parts, groups of endpoints and an API of groups (see [The boundary of the language core](../../spec/05-errors-and-concurrency/#the-boundary-of-the-language-core)). The type of an API is the record of handlers
 it needs, so serving it takes exactly one handler per endpoint; the client

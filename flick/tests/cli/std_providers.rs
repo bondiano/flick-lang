@@ -83,6 +83,24 @@ let codec = (HttpApi.Derive.wire_codec : PureCodec Json User)
 ";
 
 #[test]
+fn client_http_does_not_grant_the_server_or_its_derives() {
+    for module in ["Http.Router", "Http.Server", "HttpApi", "HttpApi.Derive"] {
+        let source = format!("module App.Main exposing (n)\nimport {module}\nn : Int\nlet n = 1\n");
+        let dir = app("providers_client_only", LIB, &["http"], &source);
+        let (out, found) = diagnostics(&dir, None);
+        let message =
+            format!("module `{module}` belongs to the package `void-http`, which is not declared");
+        assert!(!out.status.success());
+        assert!(
+            found
+                .iter()
+                .any(|d| d["code"] == "FLICK-R021" && d["message"] == message),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
 fn a_std_without_codec_json_reports_the_use_of_the_schema() {
     let std = packages_with("providers_codec_json", "std", "src/Codec.fl", |text| {
         text.replacen("@lang codec_json\n", "", 1)
@@ -90,7 +108,7 @@ fn a_std_without_codec_json_reports_the_use_of_the_schema() {
     let dir = app(
         "providers_codec_json/app",
         LIB,
-        &["std", "stream", "http"],
+        &["std", "stream", "void-http"],
         WIRE,
     );
     let (out, found) = diagnostics(&dir, Some(&std));
@@ -113,9 +131,12 @@ fn a_role_declared_twice_or_by_another_package_does_not_fit() {
     let twice = packages_with("providers_twice", "std", "src/Codec.fl", |text| {
         text + "\n@lang codec_json\nagain : Int\nlet again = 1\n"
     });
-    let stray = packages_with("providers_stray", "http", "src/HttpApi/Derive.fl", |text| {
-        text + "\n@lang queue\ntype Stray = Stray\n"
-    });
+    let stray = packages_with(
+        "providers_stray",
+        "void-http",
+        "src/HttpApi/Derive.fl",
+        |text| text + "\n@lang queue\ntype Stray = Stray\n",
+    );
     let main = "module App.Main exposing (x)\n\nx : Int\nlet x = 1\n";
     for (std, declared, expected) in [
         (
@@ -125,8 +146,8 @@ fn a_role_declared_twice_or_by_another_package_does_not_fit() {
         ),
         (
             &stray,
-            &["std", "http"][..],
-            "`HttpApi.Derive` of the package `http` declares `@lang queue`, a role of the package `std`",
+            &["std", "void-http"][..],
+            "`HttpApi.Derive` of the package `void-http` declares `@lang queue`, a role of the package `std`",
         ),
     ] {
         let dir = app("providers_misplaced", LIB, declared, main);
@@ -137,7 +158,7 @@ fn a_role_declared_twice_or_by_another_package_does_not_fit() {
             "{found:#?}"
         );
     }
-    // a project builds in only the packages of its graph: `http` is none of
+    // a project builds in only the packages of its graph: `void-http` is none of
     // a project that declares `std` alone
     let dir = app("providers_misplaced_elsewhere", LIB, &["std"], main);
     let (out, found) = diagnostics(&dir, Some(&stray));
@@ -147,7 +168,7 @@ fn a_role_declared_twice_or_by_another_package_does_not_fit() {
 #[test]
 fn a_package_of_another_roles_version_is_rejected_before_checking() {
     let std = packages_with("providers_roles", "std", "flick.toml", |text| {
-        text.replace("roles = 1", "roles = 2")
+        text.replace("roles = 2", "roles = 1")
     });
     let dir = app(
         "providers_roles/app",
@@ -159,12 +180,14 @@ fn a_package_of_another_roles_version_is_rejected_before_checking() {
     assert_eq!(codes(&found), ["FLICK-P068"], "{out:?}");
     let message = found[0]["message"].as_str().unwrap_or_default();
     assert!(
-        message.contains("`std`") && message.contains("version 2"),
+        message.contains("`std`")
+            && message.contains("declares its roles for version 1")
+            && message.contains("reads version 2"),
         "{message}"
     );
 }
 
-/// `ui { … }` of `ui`, `cli` of `cli` and `server fn` of `rpc`, with the
+/// `ui { … }` of `ui`, `cli` of `cli` and `server fn` of `void-rpc`, with the
 /// derive `Cli.Value`: each needs its package declared.
 const HEADS: &str = "module App.Main exposing (..)
 
@@ -200,7 +223,7 @@ fn package_blocks_derives_and_runners_need_their_package() {
         ("the derive `Cli.Value`", "cli"),
         ("module `Ui`", "ui"),
         ("the block `cli`", "cli"),
-        ("the block `server`", "rpc"),
+        ("the block `server`", "void-rpc"),
     ] {
         let message = format!("{what} belongs to the package `{package}`, which is not declared");
         let fix = format!("add `{package} = \"{version}\"` to `[dependencies]` of `flick.toml`");
@@ -213,7 +236,7 @@ fn package_blocks_derives_and_runners_need_their_package() {
     let declared = app(
         "providers_heads_declared",
         LIB,
-        &["std", "stream", "ui", "http", "rpc", "cli"],
+        &["std", "stream", "ui", "void-http", "void-rpc", "cli"],
         &format!(
             "{HEADS}\nresult_of : Unit ->{{; AppError}} Result (Errors {{AppError}}) Int\nlet result_of () = result {{ 1 }}\n"
         ),
@@ -228,18 +251,23 @@ const MAIN: &str = "module App.Main exposing (main)\n\nmain : Unit ->{} Unit\nle
 fn a_runner_of_an_undeclared_package_is_r021_and_a_declared_one_needs_no_import() {
     let app_manifest =
         |runner: &str| format!("kind = \"app\"\nentry = \"App.Main\"\nrunner = \"{runner}\"\n");
-    let dir = app(
-        "providers_runner",
-        &app_manifest("Runner.Cloudflare"),
-        &["std"],
-        "module App.Main exposing (main)\n\nmain : Unit ->{; AppError} Unit\nlet main () = ()\n",
-    );
-    let (out, found) = diagnostics(&dir, None);
-    assert_eq!(codes(&found), ["FLICK-R021"], "{out:?}");
-    assert_eq!(
-        found[0]["message"],
-        "runner `Runner.Cloudflare` belongs to the package `http`, which is not declared"
-    );
+    for (runner, owner) in [
+        ("Runner.Cloudflare", "void-http"),
+        ("Runner.Browser", "void-browser"),
+    ] {
+        let dir = app(
+            "providers_runner",
+            &app_manifest(runner),
+            &["std"],
+            "module App.Main exposing (main)\n\nmain : Unit ->{; AppError} Unit\nlet main () = ()\n",
+        );
+        let (out, found) = diagnostics(&dir, None);
+        assert_eq!(codes(&found), ["FLICK-R021"], "{out:?}");
+        assert_eq!(
+            found[0]["message"],
+            format!("runner `{runner}` belongs to the package `{owner}`, which is not declared")
+        );
+    }
     // a runner of a source package the project declares, which no module imports
     let root = project(
         "providers_runner_package",

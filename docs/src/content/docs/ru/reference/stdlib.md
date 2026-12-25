@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: "3acfba20893e3133"
+source_hash: "b4157c679917edfd"
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -43,7 +43,7 @@ source_hash: "3acfba20893e3133"
 `FLICK-R021`, исправление которой объявляет `std`. Вне проекта (отдельные файлы
 `.fl` и REPL без манифеста) граф хоста даёт только пакет языка, `std` и
 `Std.Prelude`; необязательные официальные пакеты (`stream`, `process`, `ui`,
-`http`, `rpc`, `observability`, `cli`, `js`) всегда требуют проекта, который
+`http`, `void-http`, `void-rpc`, `void-browser`, `observability`, `cli`, `js`) всегда требуют проекта, который
 объявляет их в `[dependencies]`.
 
 ## Prelude
@@ -133,7 +133,7 @@ source_hash: "3acfba20893e3133"
 Каждый из этих модулей описан в своём исходнике в
 `packages/<пакет>/src/`, в соответствующем
 [официальном пакете исходников](../project/#зависимости-flick).
-Например, `Clock` находится в `std`, `Stream` — в `stream`, а `HttpApi` — в `http`:
+Например, `Clock` находится в `std`, `Stream` — в `stream`, а `HttpApi` — в `void-http`:
 
 | Модуль | Содержимое |
 | - | - |

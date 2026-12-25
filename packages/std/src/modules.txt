@@ -96,7 +96,6 @@ Database
 Database.Migrate
 Test
 Runner.Node
-Runner.Browser
 RegExp
 Combiner
 Reducer

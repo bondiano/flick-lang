@@ -1,4 +1,4 @@
-//! Native Rust VM lowering for `packages/http` (`Http.Server`, `Http.Router`,
+//! Native Rust VM lowering for `packages/void-http` and `packages/http` (`Http.Server`, `Http.Router`,
 //! `Http.ServerRequest`, `Http.ServerResponse`, `Http.Platform`, `Http.Etag`,
 //! and `Http.Headers`).
 //!

@@ -16,7 +16,7 @@ for the epic [#1751](https://github.com/bondiano/flick-lang/issues/1751).
 | How optimizations find std | **Roles bound to package identity.** An entity is `(package, module, name)`. A trusted provider declares roles in source; `LangItem` in the IR carries the package. Name matching is replaced by roles or by package-scoped bindings. A missing optimization role means ordinary code, never a panic. | Content-digest roles in the style of Lean's `@[csimp]` (every std body change needs a compiler update); kernel-only with rewrite rules (an optimizer redesign beyond this epic); package-name matching as Gleam's withdrawn inliner did. |
 | Who may declare roles | **Official sources plus explicit development trust.** Accepted from an official package whose locked source is the official repository at a `std-v*` tag or the toolchain-seeded store (always re-verified by SHA-256 tree hash before trusting). A checkout or fork needs development trust: `FLICK_STD_PATH`, or being the compiler's own checkout that the run develops in (around the project or the working directory, or the one the binary was built from, unless `FLICK_NO_CHECKOUT_STD` disables checkout fallback); a copy or fork reached as a dependency is not trusted. Any other `@lang` is `FLICK-R016`. | Signed releases now (key infrastructure inside this epic); any package with a matching scheme (a wrong body silently miscompiles fused code, as unchecked GHC `RULES` can). |
 | Versioning | `std` keeps its own semver (`DEFAULT_STD_VERSION`, parsed from `packages/std/flick.toml` at build time and decoupled from the compiler version). Every built-in official package's `[package] flick` semver range (`FLICK-P033`) and `roles` ABI version (`FLICK-P068`) are checked before checking modules. `flick.lock` pins the exact source. The compiler embeds no std; release archives bundle `seed/` (`seed.json` + official packages) to seed the store offline. | std versioned with the compiler, as `base` is with GHC. |
-| Hosts without a manifest | A standalone file, the REPL outside a project and the playground use the **host graph**: language Prelude plus `std` (`DEFAULT_STD_VERSION`) with `Std.Prelude` alone. Optional packages (`stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js`) require a project manifest (or explicit host package selection, as in the playground, #1759). | Prelude only with a `--with std` flag; all nine packages implicitly available. |
+| Hosts without a manifest | A standalone file, the REPL outside a project and the playground use the **host graph**: language Prelude plus `std` (`DEFAULT_STD_VERSION`) with `Std.Prelude` alone. Optional packages (`stream`, `process`, `ui`, `http`, `void-http`, `void-rpc`, `void-browser`, `observability`, `cli`, `js`) require a project manifest (or explicit host package selection, as in the playground, #1759). | Prelude only with a `--with std` flag; all packages implicitly available. |
 | Rollout | **One user-visible cutover in one release.** No public opt-in flag and no forwarding period. `flick migrate explicit-std` rewrites manifests and imports. | Manifest flag, then default, then removal; permanent editions. |
 | Landing | The integration branch `epic/explicit-std`. Child PRs target it; one merge reaches `main`. | Hidden switch on `main`. |
 | Orphan instances | The language package (Prelude and kernel modules) is one package for `FLICK-C006`. Instances of language classes for language types live there. A class that moves to `std` takes its instances along. `std` gets no orphan exemption. | Granting `std` a language-companion exemption. |
@@ -27,7 +27,7 @@ for the epic [#1751](https://github.com/bondiano/flick-lang/issues/1751).
 | - | - | - | - |
 | Language | reserved, compiler-embedded | `Prelude`, the public kernel modules (`Instances`, `Row`, `Symbol`, `Services`, `Errors`, `Record`, `Enum`, `TypeEq`, `Numeric`, `CallSite`, `Fail`, `FuncRef`, `Flick.Defect`, `Flick.Debug`, and `Fiber`, `Scope`, `Layer`, `Exit` whole) and internal hook modules | `Prelude` unqualified in every module; the kernel modules by qualifier, without `import` |
 | `std` | `std`, official source | the library, `Std.Prelude` and the moved core modules | `Std.Prelude` imported implicitly when declared (or in the host graph); the rest by `import` |
-| Optional | `stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js` | domain packages | by `import` when declared in `[dependencies]`; each declares its own `[dependencies]` |
+| Optional | `stream`, `process`, `ui`, `http`, `void-http`, `void-rpc`, `void-browser`, `observability`, `cli`, `js` | domain packages | by `import` when declared in `[dependencies]`; each declares its own `[dependencies]` |
 
 Module paths stay unique within a graph. A user module `List` next to a
 declared `std` is a duplicate-module error instead of shadowing. Without
@@ -101,8 +101,8 @@ Classes:
 | `std:Queue` | `queue` | P | `std:Queue` | #1756 |
 | `std:Generic` | `generic`, `generic_sum`, `generic_con`, `generic_field` | P | `std:Generic` | #1756 |
 | `std:Codec` | `codec_json` | P | `std:Codec` | #1756 |
-| `http:HttpApi.Derive` | `path_params`, `wire_codec` | P | `http` | #1756 |
-| `rpc:Server` | `server`, `server_function`, `server_guarded` | P | `rpc` | #1756 |
+| `void-http:HttpApi.Derive` | `path_params`, `wire_codec` | P | `void-http` | #1756, #485 |
+| `void-rpc:Server` | `server`, `server_function`, `server_guarded` | P | `void-rpc` | #1756, #485 |
 | `stream:Stream.Core` | `stream` | P | `stream` | #1756 |
 | `ui:*` (25) | `atom*`, `action*`, `event_*`, `ui_*`, `view`, `serializable*`, `reactivity_*` | D (only `atom_read` has a checker read) | `ui` or removed with #474 | #1756 |
 
@@ -129,7 +129,7 @@ reproducible with `git grep "Lang::<Role>\b"` per area; this table groups it.
   declared twice, by a package that does not own it, a family of roles
   declared in part (`generic` without `generic_sum`), or a language role the
   language does not declare (`FLICK-P043`). A provider's `flick.toml` names
-  the roles version it declares for, `roles = 1` beside `flick`; another one
+  the roles version it declares for, `roles = 2` beside `flick`; another one
   is `FLICK-P068`. A use of a provider's feature without its role is a
   diagnostic at the use; an optimization role leaves ordinary code.
 - A rule of the plugin linked into the compiler, a block head, a derive or a
@@ -176,7 +176,7 @@ reproducible with `git grep "Lang::<Role>\b"` per area; this table groups it.
 
 ## Versioning and hosts
 
-- Official package manifests declare both `flick = ">=x, <y"` and `roles = 1`
+- Official package manifests declare both `flick = ">=x, <y"` and `roles = 2`
   under `[package]`. The compiler checks `[package] flick` (`FLICK-P033`) and
   `roles` (`FLICK-P068`) for every built-in official package before checking
   modules.

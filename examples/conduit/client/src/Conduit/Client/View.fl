@@ -5,7 +5,7 @@
 module Conduit.Client.View exposing (..)
 
 import Conduit.Api as Api
-import Conduit.Input exposing (ArticlePath, Credentials)
+import Conduit.Input exposing (ArticlePath)
 import Conduit.Model exposing (ArticleBody, ArticlePreview, Profile, User)
 import Conduit.Problem exposing (NotFound(..), Problems, Unauthorized(..))
 import Conduit.Route as Paths
@@ -147,7 +147,7 @@ let meta author created more = ui {
 /// Takes the favorite back when `favorited`, else favors the article.
 toggle :
   Bool ->
-  HttpApi.Request ArticlePath Unit Credentials Unit ->{Async; HttpApi.ClientError, Unauthorized, NotFound}
+  Api.Request ArticlePath Unit Unit ->{Async; HttpApi.ClientError, Unauthorized, NotFound}
   ArticleBody
 let toggle favorited request =
   if favorited then

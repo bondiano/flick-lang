@@ -684,6 +684,15 @@ conduit-e2e:
 fullstack-starter: e2e-js-prepare
     FLICK_BIN={{flick}} node --test --test-concurrency=1 examples/void/server.test.mjs flick/tests/cli/cli_fullstack/browser.test.mjs
 
+# RealWorld through the installed Go server and through Node.js on Effect,
+# with Chromium on both. Requires Docker, Go, Hurl and the Playwright browser.
+conduit-realworld: e2e-cli
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    cd runtime-go && go mod download
+    FLICK_BIN={{flick}} node --test examples/void/conduit.test.mjs
+    cd examples/conduit && export FLICK_BIN={{flick}} PATH="{{justfile_directory()}}/target/e2e:$PATH" && flick run e2e && flick run api-node && flick run e2e-node
+
 # Check released and candidate HTTP contracts in both deployment directions
 # (`old_client -> new_server` and `new_client -> old_server`) against pinned
 # fixtures, real JS/Go Flick decoders, and `examples/conduit/server` (`oasdiff 1.38.0`)

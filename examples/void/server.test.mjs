@@ -7,33 +7,45 @@ import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { voidFixture } from "./fixture.mjs";
-import { buildSeed } from "../../tools/release/seed.mjs";
+import { pathToFileURL } from "node:url";
+import { binary, buildInstalled } from "./fixture.mjs";
 
 const repo = resolve(import.meta.dirname, "../..");
-const binary = resolve(process.env.FLICK_BIN ?? join(repo, "target/e2e/flick"));
 const read = path => readFileSync(path, "utf8");
 const remove = path => rmSync(path, { recursive: true, force: true });
 
-function prepare(root, dir, env) {
-  const fixture = voidFixture(root, env);
-  buildSeed({ packagesDir: join(repo, "packages"), outDir: env.FLICK_SEED_DIR });
+// A second entry exercises the Worker host of the installed HTTP package.
+// Overlapping requests must receive only their own environment.
+function prepare(root, dir) {
   cpSync(join(import.meta.dirname, "src"), join(dir, "src"), { recursive: true });
   const manifest = read(join(import.meta.dirname, "flick.toml")).replace(
-    'path = "../../packages/void-app"', 'git = "' + fixture.source + '", tag = "v0.1.0"');
+    'entry = "App.Main"', 'entries = { main = "App.Main", worker = { module = "App.Worker", runner = "Runner.Cloudflare" } }');
   writeFileSync(join(dir, "flick.toml"), manifest);
-  execFileSync(binary, ["install"], { cwd: dir, env: fixture.installEnv });
-  const lock = () => read(join(dir, "flick.lock"));
-  const pinned = lock();
-  assert.ok(pinned.includes(fixture.source) && pinned.includes(fixture.rev));
-  assert.ok(!pinned.includes(repo) && !pinned.includes(root));
-  fixture.remove();
-  remove(env.FLICK_SEED_DIR);
-  remove(join(dir, ".flick"));
-  execFileSync(binary, ["install", "--locked", "--offline"], { cwd: dir, env });
-  execFileSync(binary, ["build", "--offline", "--warnings-as-errors"], { cwd: dir, env });
-  assert.equal(lock(), pinned);
+  writeFileSync(join(dir, "src/App/Worker.fl"), `module App.Worker exposing (main)
+
+import Http.ServerResponse as Response exposing (ServerResponse)
+import Runner.Cloudflare exposing (Env, Fetch)
+
+main : Fetch ->{Env; AppError} ServerResponse
+let main _ =
+  let tenant = Option.with_default "guest" (Runner.Cloudflare.var "TENANT")
+  Response.text tenant Response.defaults
+`);
+  const env = buildInstalled(root, dir, "js");
   assert.match(read(join(dir, "dist/flick-main.js")), /@flick-lang\/effect-ts/);
+  return env;
+}
+
+async function checkWorker(dir) {
+  const { default: worker } = await import(pathToFileURL(join(dir, "dist/flick-worker.js")));
+  const request = async env => {
+    const response = await worker.fetch(new Request("https://example.invalid/"), env);
+    assert.equal(response.status, 200);
+    return response.text();
+  };
+  assert.deepEqual(await Promise.all([
+    request({ TENANT: "Ada" }), request({ TENANT: "Ben" }), request({}),
+  ]), ["Ada", "Ben", "guest"]);
 }
 
 // Composition must leave service overlap visible at the application site.
@@ -149,17 +161,12 @@ async function exercise(dir, env) {
 test("external locked Void application, startup, auth isolation and shutdown", { timeout: 150000 }, async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "void-consumer-")));
   const dir = join(root, "consumer");
-  const env = {
-    ...process.env, FLICK_NO_CHECKOUT_STD: "1", NO_COLOR: "1",
-    FLICK_SEED_DIR: join(root, "seed"), FLICK_STORE: join(root, "store"),
-    XDG_CACHE_HOME: join(root, "cache"), FLICK_BACKENDS_PATH: join(repo, "backends"),
-  };
-  for (const key of ["FLICK_STD_PATH", "NODE_PATH", "PORT", "VOID_DEMO_TOKEN"]) delete env[key];
   try {
-    prepare(root, dir, env);
+    const env = prepare(root, dir);
     checkProviders(dir, env);
     installRuntime(root, dir);
     await exercise(dir, env);
+    await checkWorker(dir);
   } finally {
     remove(root);
   }

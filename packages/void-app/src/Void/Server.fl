@@ -1,0 +1,29 @@
+/// A scoped HTTP application on Go or Node.js with the Effect adapter.
+module Void.Server exposing (platform, run)
+
+import Effect
+import Http.Etag
+import Http.Middleware
+import Http.Platform
+import Http.Server
+import Http.ServerError
+import Void.App as App
+
+/// The HTTP platform and entity tags. The application adds its own providers.
+platform : App.Plugin none none {Http.Platform.HttpPlatform, Http.Etag.Generator}
+let platform = App.plugin "http" Http.Server.layer_services
+
+/// Open a listener, report its bound URL, and wait for interruption. The
+/// listener drains before the caller's layers close. A failed bind skips
+/// the callback, and a failed callback closes the listener too.
+run :
+  Detached r =>
+  Http.Server.ServeOptions ->
+  Http.Middleware.Handler r e ->
+  (String ->{q; f} Unit) ->{Async | r + q; Http.ServerError.ServeError | f}
+  Unit
+let run options handler ready = scope {
+  let server = Http.Server.serve options handler
+  ready (Http.Server.format_address (Http.Server.address server))
+  Effect.never ()
+}

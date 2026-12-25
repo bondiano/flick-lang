@@ -89,7 +89,7 @@ pub fn primitive_arity(op: Lang) -> Option<usize> {
 /// it declares its roles for, `roles` in `[package]` of its manifest, and is
 /// built in only with this one. A change to a role a provider declares bumps
 /// it.
-pub const ROLES_ABI: u32 = 1;
+pub const ROLES_ABI: u32 = 2;
 
 /// Roles the compiler reads together: a provider declares all of a family or
 /// none of it.

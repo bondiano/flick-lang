@@ -4,11 +4,11 @@ schema-version = 1
 name = "cli"
 version = "0.5.0"
 flick = ">=0.5, <0.6"
-roles = 1
+roles = 2
 
 [project]
 kind = "lib"
 
 [dependencies]
 std = "0.5.0"
-rpc = "0.5.0"
+void-rpc = "0.5.0"

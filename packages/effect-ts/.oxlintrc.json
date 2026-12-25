@@ -71,7 +71,8 @@
     },
     {
       "files": [
-        "src/**"
+        "src/**",
+        ".assembled/**"
       ],
       "rules": {
         "no-restricted-imports": [
@@ -93,7 +94,9 @@
     {
       "files": [
         "src/atoms.ts",
-        "src/effect/reactivity/**"
+        "src/effect/reactivity/**",
+        ".assembled/atoms.ts",
+        ".assembled/effect/reactivity/**"
       ],
       "rules": {
         "no-restricted-imports": "off"

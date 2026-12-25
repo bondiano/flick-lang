@@ -13,7 +13,9 @@ pub(crate) const PLAYGROUND: &[&str] = &[
     "stream",
     "ui",
     "http",
-    "rpc",
+    "void-http",
+    "void-rpc",
+    "void-browser",
     "observability",
     "cli",
     "js",
@@ -21,7 +23,7 @@ pub(crate) const PLAYGROUND: &[&str] = &[
 
 /// What the browser REPL's picker offers, whose phrases run on the VM: those
 /// of [`PLAYGROUND`] whose modules, runners aside, are not for JavaScript only.
-pub(crate) const REPL: &[&str] = &["std", "stream", "http", "rpc", "cli"];
+pub(crate) const REPL: &[&str] = &["std", "stream", "http", "void-http", "void-rpc", "cli"];
 
 /// The packages a session sees until it selects others.
 pub(crate) fn initial() -> Vec<&'static str> {

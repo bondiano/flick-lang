@@ -7,7 +7,7 @@ import type { Lesson } from "../../tour/load.ts";
 import { flick, repo } from "./verify-example.ts";
 
 /** The official packages: a lesson names any of them, as the playground lets it. */
-const officialPackages = ["std", "stream", "process", "ui", "http", "rpc", "observability", "cli", "js"];
+const officialPackages = ["std", "stream", "process", "ui", "http", "void-http", "void-rpc", "void-browser", "observability", "cli", "js"];
 
 /** `[dependencies]` declaring every official package of this compiler's release. */
 const officialDependencies = (): string => {

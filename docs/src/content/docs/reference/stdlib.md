@@ -39,7 +39,7 @@ project without `std` has the types and constructors of the Prelude, such as
 `FLICK-R021`, whose fix declares `std`. Outside a project (standalone `.fl`
 files and the REPL without a manifest), the host graph provides the language
 package plus `std` and `Std.Prelude` alone; optional official packages
-(`stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js`)
+(`stream`, `process`, `ui`, `http`, `void-http`, `void-rpc`, `void-browser`, `observability`, `cli`, `js`)
 always require a project declaring them in `[dependencies]`.
 
 ## Prelude
@@ -128,7 +128,7 @@ the full hierarchy, laws, instance matrix and complexity bounds.
 Each of these modules is documented in its source under
 `packages/<package>/src/`, in the
 [official source package](../project/#flick-dependencies) that owns it.
-For example, `Clock` is in `std`, `Stream` in `stream`, and `HttpApi` in `http`:
+For example, `Clock` is in `std`, `Stream` in `stream`, and `HttpApi` in `void-http`:
 
 | Module | Contents |
 | - | - |

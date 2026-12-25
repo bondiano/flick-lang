@@ -1,5 +1,5 @@
-// Isolated PostgreSQL container, ephemeral port allocation, and immutable Go
-// server lifecycle helpers for Conduit compatibility runs (#1631 / #1632).
+// Isolated PostgreSQL container, ephemeral port allocation, and process
+// lifecycle helpers shared by RealWorld and the compatibility matrix.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import net from "node:net";
@@ -131,9 +131,11 @@ export function createPairDatabase(containerId, dbName) {
   );
 }
 
-export async function startServer({ binaryPath, staticDir, databaseUrl, jwtSecret, port }) {
+export async function startServer({
+  binaryPath, staticDir, databaseUrl, jwtSecret, port, node = false, apiOnly = false,
+}) {
   const logs = [];
-  const child = spawn(binaryPath, [], {
+  const child = spawn(node ? process.execPath : binaryPath, node ? [binaryPath] : [], {
     cwd: dirname(binaryPath),
     env: {
       ...process.env,
@@ -149,6 +151,10 @@ export async function startServer({ binaryPath, staticDir, databaseUrl, jwtSecre
   child.stderr.on("data", (chunk) => logs.push(chunk.toString("utf8")));
 
   let exited = null;
+  child.once("error", (error) => {
+    logs.push(error.message);
+    exited = { code: error.code, signal: null };
+  });
   child.once("exit", (code, signal) => {
     exited = { code, signal };
   });
@@ -163,8 +169,13 @@ export async function startServer({ binaryPath, staticDir, databaseUrl, jwtSecre
       );
     }
     try {
-      const [apiRes, htmlRes] = await Promise.all([fetch(`${baseUrl}/api/tags`), fetch(`${baseUrl}/`)]);
-      if (apiRes.status === 200 && htmlRes.status === 200) {
+      const paths = apiOnly ? ["/api/tags"] : ["/api/tags", "/"];
+      const responses = await Promise.all(paths.map(async (path) => {
+        const response = await fetch(baseUrl + path, { signal: AbortSignal.timeout(2_000) });
+        await response.body?.cancel();
+        return response.status;
+      }));
+      if (responses.every(status => status === 200)) {
         ready = true;
         break;
       }

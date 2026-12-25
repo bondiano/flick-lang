@@ -76,6 +76,7 @@ jobs:
               'flick-syntax/src/**',
               'plugins/*/Cargo.toml',
               'plugins/*/src/**',
+              'packages/void-*/derive/**',
               'packages/*/flick.toml',
               'packages/*/src/modules.txt',
               'packages/*/src/**/*.fl',

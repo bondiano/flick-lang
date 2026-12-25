@@ -1,10 +1,10 @@
 ---
 title: "FLICK-R021"
-source_hash: "373057d1bd19ce9c"
+source_hash: "c5a15678a704c3ed"
 ---
 
 Модуль принадлежит официальному пакету, который манифест не объявляет.
-Модуль видит `Duration` из `std`, `Http.Server` из `http` или `Cli` из `cli`,
+Модуль видит `Duration` из `std`, `Http.Server` из `void-http` или `Cli` из `cli`,
 только если `flick.toml` его проекта или пакета называет этот пакет в
 `[dependencies]`; то же с `Monoids`, который переехал из компилятора в `std`.
 Безопасное исправление добавляет выпуск пакета, совпадающий с этим
@@ -19,7 +19,7 @@ std = "0.5.0"
 `import Monoids exposing (Sum(..))`, и `fold_map Sum [1, 2, 3]` проверится.
 
 То, что даёт плагин официального пакета, тоже принадлежит пакету: блок вроде
-`ui { … }` из `ui`, `cli` из `cli` или `server fn` из `rpc`, вывод вроде
-`deriving Cli.Value` и исполнитель вроде `Runner.Cloudflare` из `http`. То же
+`ui { … }` из `ui`, `cli` из `cli` или `server fn` из `void-rpc`, вывод вроде
+`deriving Cli.Value` и исполнитель вроде `Runner.Cloudflare` из `void-http`. То же
 исправление объявляет пакет. `result { … }` принадлежит языку, и пакет ему не
 нужен.

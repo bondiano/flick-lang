@@ -11,7 +11,9 @@ pub const IMPLICIT_PACKAGES: &[&str] = &[
     "stream",
     "process",
     "http",
-    "rpc",
+    "void-http",
+    "void-rpc",
+    "void-browser",
     "observability",
     "cli",
     "js",
@@ -96,6 +98,13 @@ pub fn name_moved_to(name: &str) -> Option<&'static str> {
     MOVED_NAMES.contains(&name).then_some(STD)
 }
 
+/// A migration hint for a retired official name. It does not grant trust or
+/// change how a path, Git or archive dependency of that name resolves.
+#[cfg(feature = "native-project")]
+pub(crate) fn renamed_package(name: &str) -> Option<&'static str> {
+    (name == "rpc").then_some("void-rpc")
+}
+
 /// Whether the package `name` is implicit.
 pub fn is_implicit_package(name: &str) -> bool {
     IMPLICIT_PACKAGES.contains(&name)
@@ -162,14 +171,15 @@ mod tests {
     #[test]
     fn a_declared_package_brings_those_it_uses_and_nothing_else() {
         let uses = |package: &str| match package {
-            "cli" => vec!["std", "rpc"],
-            "rpc" => vec!["std", "stream", "http"],
+            "cli" => vec!["std", "void-rpc"],
+            "void-rpc" => vec!["std", "stream", "http", "void-http"],
+            "void-http" => vec!["std", "stream", "http"],
             "http" | "stream" => vec!["std"],
             _ => Vec::new(),
         };
         assert_eq!(
             with_uses(["cli", "geo"], uses),
-            ["std", "stream", "http", "rpc", "cli"]
+            ["std", "stream", "http", "void-http", "void-rpc", "cli"]
         );
         assert_eq!(with_uses(["std", "js"], uses), ["std", "js"]);
         assert!(with_uses(["geo"], uses).is_empty());

@@ -21,6 +21,7 @@ import Platform
 import Http.Server
 import App
 import Crypto
+import Void.Server as Void
 
 /// What the server reads from its environment.
 type alias Settings = { port : Float; database : String; secret : String; files : String }
@@ -42,20 +43,15 @@ let serve config =
   // without its schema the server cannot answer anything
   let applied = Effect.or_die (Database.Migrate.run Schema.migrations)
   Platform.stdout_line "migrations applied: \{show applied}"
-  scope {
-    let options : Http.Server.ServeOptions = {
-      host = "0.0.0.0"
-      port = config.port
-      gracefulShutdownTimeout = None
-    }
-    let server = Http.Server.serve options (Server.router (Some config.files))
-    let url =
-      match Http.Server.address server with
-      | Http.Server.TcpAddress _ port -> "http://0.0.0.0:\{port}"
-      | Http.Server.UnixAddress path -> "unix://\{path}"
-    Platform.stdout_line "Conduit listens on \{url}"
-    Effect.never ()
+  let options : Http.Server.ServeOptions = {
+    host = "0.0.0.0"
+    port = config.port
+    gracefulShutdownTimeout = None
   }
+  Void.run
+    options
+    (Server.router (Some config.files))
+    (Platform.stdout_line "Conduit listens on \{_}")
 
 /// Serves Conduit; a wrong setting stops it with what is wrong.
 main : Unit ->{IO, Host.Environment, Host.Console, Async, Host.Clock; AppError} Unit
@@ -64,7 +60,7 @@ let main () =
     try settings () with
     | Config.ConfigError message -> App.fail "configuration: \{message}"
   let keys = Server.keys config.secret
-  let platform = Layer.merge Http.Server.layer_services FileSystem.node
+  let platform = Layer.merge Void.platform.layer FileSystem.node
   let database = Database.pg (Database.config config.database)
   provide (Layer.merge database (Layer.merge keys (Layer.merge Crypto.system platform))) {
     try serve config with

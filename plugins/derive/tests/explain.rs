@@ -17,9 +17,9 @@ fn std_explains_every_code_of_the_derives() {
     }
     let sources = [
         include_str!("../src/lib.rs"),
-        include_str!("../src/http_api.rs"),
+        include_str!("../../../packages/void-http/derive/http_api.rs"),
         include_str!("../src/codec.rs"),
-        include_str!("../src/server_fn.rs"),
+        include_str!("../../../packages/void-rpc/derive/server_fn.rs"),
     ]
     .concat();
     for code in CODES.iter().chain(&["E010"]) {

@@ -18,7 +18,9 @@ stream = { path = "../../../packages/stream" }
 process = { path = "../../../packages/process" }
 ui = { path = "../../../packages/ui" }
 http = { path = "../../../packages/http" }
-rpc = { path = "../../../packages/rpc" }
+void-http = { path = "../../../packages/void-http" }
+void-rpc = { path = "../../../packages/void-rpc" }
+void-browser = { path = "../../../packages/void-browser" }
 observability = { path = "../../../packages/observability" }
 cli = { path = "../../../packages/cli" }
 js = { path = "../../../packages/js" }

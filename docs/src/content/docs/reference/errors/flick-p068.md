@@ -10,7 +10,7 @@ An official package names the version of the roles its modules declare with
 name = "std"
 version = "0.5.0"
 flick = ">=0.5, <0.6"
-roles = 1
+roles = 2
 ```
 
 The compiler relies on those roles: on their names, on the package that

@@ -225,7 +225,16 @@ fn legacy_project_migrates_end_to_end_and_is_strictly_idempotent() {
         manifest_after.contains(&format!("std = \"{DEFAULT_STD_VERSION}\"")),
         "{manifest_after}"
     );
-    for unused in ["http =", "ui =", "cli =", "rpc =", "stream =", "process ="] {
+    for unused in [
+        "http =",
+        "ui =",
+        "cli =",
+        "void-http =",
+        "void-rpc =",
+        "void-browser =",
+        "stream =",
+        "process =",
+    ] {
         assert!(!manifest_after.contains(unused), "{manifest_after}");
     }
     assert!(dir.join("flick.lock").is_file(), "lockfile created");

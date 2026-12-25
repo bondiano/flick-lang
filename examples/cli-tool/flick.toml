@@ -18,5 +18,5 @@ runtime = "effect"
 
 [dependencies]
 std = "0.5.0"
-rpc = "0.5.0"
+void-rpc = "0.5.0"
 cli = "0.5.0"

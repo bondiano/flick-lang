@@ -5,4 +5,5 @@ kind = "app"
 entries = { api = "App.Api", web = { module = "App.Web", target = "client" }, home = { module = "App.Home", target = "client" }, admin = { module = "App.Admin", target = "client" } }
 
 [dependencies]
-rpc = "0.5.0"
+void-rpc = "0.5.0"
+void-browser = "0.5.0"

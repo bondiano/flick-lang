@@ -63,11 +63,11 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "prepare": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json",
-    "lint": "oxlint --type-aware --deny-warnings",
-    "test": "tsc -p tsconfig.build.json && node --test"
+    "build": "node tools/assemble.ts && tsc -p tsconfig.build.json",
+    "prepare": "node tools/assemble.ts && tsc -p tsconfig.build.json",
+    "typecheck": "node tools/assemble.ts && tsc -p tsconfig.json",
+    "lint": "node tools/assemble.ts --lint",
+    "test": "node tools/assemble.ts && tsc -p tsconfig.build.json && node --test"
   },
   "dependencies": {
     "@effect/platform-browser": "4.1.2",

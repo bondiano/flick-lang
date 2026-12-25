@@ -1,7 +1,9 @@
 ---
 title: "Типизированные HTTP API"
-source_hash: "bc3bab5427ff339c"
+source_hash: "e2301be6986f950b"
 ---
+
+Укажите `void-http` в `[dependencies]` и импортируйте `HttpApi` как обычно.
 
 `HttpApi` позволяет описать HTTP API значениями программы: эндпоинты
 с кодеками параметров, заголовков и тела, группы эндпоинтов и API

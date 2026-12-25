@@ -10,6 +10,10 @@ jobs:
   conduit-compat:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [compat, realworld]
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
@@ -30,7 +34,21 @@ jobs:
         with:
           node-version-file: .tool-versions
           cache: pnpm
+      - name: Install pinned Hurl 8.1.0
+        if: matrix.suite == 'realworld'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          archive=hurl-8.1.0-x86_64-unknown-linux-gnu
+          curl -fsSL "https://github.com/Orange-OpenSource/hurl/releases/download/8.1.0/$archive.tar.gz" -o "$tmp/hurl.tar.gz"
+          echo "b497e7ab328100c507f1f3323ebe7cc5990d831ae4f9473b74d40b02971da4ca  $tmp/hurl.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$tmp/hurl.tar.gz" -C "$HOME/.local/bin" --strip-components=2 "$archive/bin/hurl"
+          "$HOME/.local/bin/hurl" --version
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Install pinned oasdiff 1.38.0
+        if: matrix.suite == 'compat'
         run: |
           set -euo pipefail
           if ! command -v oasdiff >/dev/null 2>&1 || [ "$(oasdiff --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)" != "1.38.0" ]; then
@@ -50,11 +68,15 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-1.64.1
       - run: pnpm install --frozen-lockfile && pnpm -C examples/conduit/client exec playwright install chromium
+      - run: just conduit-realworld
+        if: matrix.suite == 'realworld'
       - run: just conduit-compat
+        if: matrix.suite == 'compat'
       # Reuse the compiler, npm packages and browser prepared above.
       - run: just --no-deps fullstack-starter
+        if: matrix.suite == 'compat'
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'compat' }}
         with:
           name: conduit-compat-evidence
           if-no-files-found: warn

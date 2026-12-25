@@ -3,7 +3,7 @@ title: "Server functions"
 ---
 
 A `server fn` is a function that runs on the server and that any code,
-the browser included, calls by its name. Declare the `rpc` package in
+the browser included, calls by its name. Declare the `void-rpc` package in
 [project dependencies](../project/#flick-dependencies). The built-in
 `server` plugin generates the endpoint, the client call and the codecs
 from one declaration. Import `Server` to name the service or handler.
@@ -231,10 +231,10 @@ stops incoming requests before releasing the handler.
 | Surface | Owner and migration |
 | - | - |
 | `Layer`, scopes, effects, `Schema`, codecs, typed URL values, HTTP clients and SQL | Keep their existing Flick imports. The application supplies live or test providers. |
-| `server fn`, `server f`, `deriving HttpApi` | Keep using the built-in plugin. The compiler checks client reachability (`FLICK-E009`) and guarded implementations (`FLICK-E011`). |
-| `@lang wire_codec`, `@lang server`, `server_function`, `server_guarded` | The trusted providers are `http` and `rpc`. External packages use their public types. Copying these roles or `flick:` bindings into a source dependency fails with `FLICK-R016`. |
-| `Http.Router`, `Http.Server`, `HttpApi`, `Server`, `Rpc`, `Config` | Keep importing `http` and `rpc`. For a Node app declare `void-app` too and replace manual listener and RPC mounting with `Void.Node.serve`. The [package extraction](https://github.com/bondiano/flick-lang/issues/485) tracks the remaining moves. |
-| `Runner.Browser`, `Runner.Cloudflare` | Keep the current browser and per-request Fetch runners. Neither starts the Node listener. |
+| `server fn`, `server f`, `deriving HttpApi` | The trusted plugin registers the generators shipped with the Void providers. The compiler checks client reachability (`FLICK-E009`) and guarded implementations (`FLICK-E011`). |
+| `@lang wire_codec`, `path_params`, `server`, `server_function`, `server_guarded` | `void-http` owns the first two roles and `void-rpc` the last three. Copying these roles or `flick:` bindings into an ordinary dependency fails with `FLICK-R016`. |
+| `Http.Router`, `Http.Server`, `HttpApi`, `Server`, `Rpc`, `Config` | Declare `void-http` and `void-rpc`. Add the `void-app` source package to use `Void.Node.serve` for RPC and HTTP on one port or `Void.Server.run` for an existing handler. |
+| `Runner.Browser`, `Runner.Cloudflare` | Declare `void-browser` for the browser and `void-http` for a Worker. Each Worker request gets its own `Env` bindings. |
 | DOM, SSR, hydration, client routing and forms | [flick-ui](https://github.com/bondiano/flick-ui) owns these hosts and UI state. Keep existing `ui` consumers together until [the migration](https://github.com/bondiano/flick-ui/issues/14). Only public model data may enter a browser snapshot. |
 
 From the repository root, `just fullstack-starter` tests the packaged
@@ -244,5 +244,13 @@ and builds. It checks startup failure, readiness, an unknown route,
 concurrent accepted and rejected calls, and exactly one release on shutdown.
 The browser test installs local npm archives. It runs the starter with both
 server entries through Vite and Chromium, checks a hot update and scans
-loaded scripts and the production bundle for server implementations. The first Void profile excludes Go and Cloudflare
-listeners, a native Flick runtime server, a REPL and hot replacement of layers.
+loaded scripts and the production bundle for server implementations. The Worker check calls
+`fetch` locally with different bindings on concurrent requests.
+
+[Conduit](https://github.com/bondiano/flick-lang/tree/main/examples/conduit)
+uses `Void.Server.run` with PostgreSQL. The application migrates its database,
+supplies the database, signing and filesystem layers and passes the API and
+static file routes to the listener. Run `just conduit-realworld` for Hurl and
+Playwright on Go and Node.js with Effect. It checks cancellation of a blocked
+query and release of connections on shutdown. The native Flick runtime migration
+is tracked in [#488](https://github.com/bondiano/flick-lang/issues/488).

@@ -133,7 +133,7 @@
       "id": "programs", "en": "Real programs", "ru": "Настоящие программы",
       "lessons": [
         { "id": "schema", "expect": "run" },
-        { "id": "config", "expect": "run", "packages": ["std", "rpc"] },
+        { "id": "config", "expect": "run", "packages": ["std", "void-rpc"] },
         { "id": "bytes", "expect": "run" },
         { "id": "sql", "expect": "local", "local": {"adapter": true, "command": "run", "exit": 0, "contains": ["SELECT \"b\".\"title\" AS \"title\", \"b\".\"pages\" AS \"pages\" FROM \"books\" AS \"b\" WHERE (\"b\".\"pages\" > $1) ORDER BY \"b\".\"pages\" DESC", "parameters: 1"], "targets": ["js", "go"]} },
         { "id": "cli", "expect": "local", "local": {"adapter": true, "command": "test", "exit": 0, "contains": ["HELLO, ADA", "2 passed", "0 failed"], "targets": ["js", "go"]} },

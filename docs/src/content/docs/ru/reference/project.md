@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: "514924cd5e114da7"
+source_hash: "8cc45c1bd703ef69"
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -359,7 +359,7 @@ std = { version = "0.5.0", prelude = false }
 Вне проекта (отдельные файлы `.fl` и REPL без `flick.toml`) граф хоста даёт
 только языковой Prelude и `std` (версии `std` по умолчанию, прочитанной из
 `packages/std/flick.toml` независимо от версии компилятора). Необязательные
-официальные пакеты (`stream`, `process`, `ui`, `http`, `rpc`, `observability`,
+официальные пакеты (`stream`, `process`, `ui`, `http`, `void-http`, `void-rpc`, `void-browser`, `observability`,
 `cli`, `js`, `vm-host`) требуют манифеста проекта, который их объявляет; обращение к ним
 без манифеста даёт `FLICK-R021`.
 
@@ -378,10 +378,12 @@ http = "0.5.0" # also brings `stream`
 | `stream` | `Channel`, `Sink`, `Stream` и их части | `std` |
 | `process` | `ChildProcess` | `std`, `stream` |
 | `ui` | реактивность, `Atom`, `Ui`, `Form`, `Action` | `std`, `stream` |
-| `http` | `Http.*`, `HttpApi` и `Runner.Cloudflare` | `std`, `stream` |
-| `rpc` | `Rpc`, `Server` и `Config` | `std`, `stream`, `http` |
-| `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http` |
-| `cli` | `Cli.Prompt`, `Cli` | `std`, `rpc` |
+| `http` | HTTP-клиент, URL, заголовки, кодеки и общие типы | `std`, `stream` |
+| `void-http` | `Http.Server`, `Http.Router`, обработчики, WebSocket, `HttpApi` и `Runner.Cloudflare` | `std`, `stream`, `http` |
+| `void-rpc` | `Rpc`, `Server` и `Config` | `std`, `stream`, `http`, `void-http` |
+| `void-browser` | `Runner.Browser` для клиентских точек входа | `std` |
+| `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http`, `void-http` |
+| `cli` | `Cli.Prompt`, `Cli` | `std`, `void-rpc` |
 | `js` | `Js`, `Js.Array`, `JsError` | ядро компилятора |
 | `vm-host` | `Vm.Host`, `Vm.Sqlite`, `Vm.Graphics`, `Vm.Window`, `Vm.Input` | `std` |
 
@@ -426,7 +428,7 @@ path, git или tarball, загружается как обычный паке�
 которые его используют; его `@lang` и привязки `flick:` дают `FLICK-R016`.
 
 Каждый официальный пакет указывает в `[package]` диапазон версий компилятора
-(`flick = ">=0.5, <0.6"`) и версию ABI ролей (`roles = 1`). Компилятор
+(`flick = ">=0.5, <0.6"`) и версию ABI ролей (`roles = 2`). Компилятор
 проверяет оба поля ещё до проверки модулей: компилятор вне диапазона `flick`
 даёт `FLICK-P033`, другая версия `roles` даёт `FLICK-P068`, а неисправный набор
 ролей (например, роль, объявленная дважды или пакетом, которому она не
@@ -437,7 +439,7 @@ path, git или tarball, загружается как обычный паке�
 `deriving Cli.Value`, и его проверки вызовов. Они работают в проекте, который
 объявляет пакет, а блок или вывод необъявленного пакета даёт `FLICK-R021` с
 исправлением, которое его объявляет. Так же и исполнитель из необъявленного
-пакета, например `runner = "Runner.Cloudflare"` без `http`. Исполнителю
+пакета, например `runner = "Runner.Cloudflare"` без `void-http`. Исполнителю
 объявленного пакета импорт не нужен. Блок `result { … }` принадлежит самому
 языку.
 

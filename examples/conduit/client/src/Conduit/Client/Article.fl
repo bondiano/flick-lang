@@ -4,7 +4,7 @@
 module Conduit.Client.Article exposing (page, articles, follow_button)
 
 import Conduit.Api as Api
-import Conduit.Input exposing (Credentials, ProfilePath)
+import Conduit.Input exposing (ProfilePath)
 import Conduit.Model exposing (
   Article,
   ArticleBody,
@@ -55,7 +55,7 @@ let articles =
 /// Follows the author, or stops; a visitor signs up first.
 toggle_follow :
   Bool ->
-  HttpApi.Request ProfilePath Unit Credentials Unit ->{Async; HttpApi.ClientError, Unauthorized, NotFound}
+  Api.Request ProfilePath Unit Unit ->{Async; HttpApi.ClientError, Unauthorized, NotFound}
   ProfileBody
 let toggle_follow following request =
   if following then

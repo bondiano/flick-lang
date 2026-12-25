@@ -358,7 +358,7 @@ Outside a project (standalone `.fl` files and the REPL without a `flick.toml`),
 the host graph provides the language Prelude plus `std` alone (at the compiler's
 default `std` version, read from `packages/std/flick.toml` independently of the
 compiler version). Optional official packages (`stream`, `process`, `ui`,
-`http`, `rpc`, `observability`, `cli`, `js`, `vm-host`) require a project manifest
+`http`, `void-http`, `void-rpc`, `void-browser`, `observability`, `cli`, `js`, `vm-host`) require a project manifest
 declaring them; using one without a manifest is `FLICK-R021`.
 
 ```toml
@@ -376,10 +376,12 @@ packages its template uses.
 | `stream` | `Channel`, `Sink`, `Stream` and their parts | `std` |
 | `process` | `ChildProcess` | `std`, `stream` |
 | `ui` | reactivity, `Atom`, `Ui`, `Form`, `Action` | `std`, `stream` |
-| `http` | `Http.*`, `HttpApi` and `Runner.Cloudflare` | `std`, `stream` |
-| `rpc` | `Rpc`, `Server` and `Config` | `std`, `stream`, `http` |
-| `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http` |
-| `cli` | `Cli.Prompt`, `Cli` | `std`, `rpc` |
+| `http` | HTTP client, URLs, headers, codecs and shared types | `std`, `stream` |
+| `void-http` | `Http.Server`, `Http.Router`, middleware, WebSockets, `HttpApi` and `Runner.Cloudflare` | `std`, `stream`, `http` |
+| `void-rpc` | `Rpc`, `Server` and `Config` | `std`, `stream`, `http`, `void-http` |
+| `void-browser` | `Runner.Browser` for client entries | `std` |
+| `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http`, `void-http` |
+| `cli` | `Cli.Prompt`, `Cli` | `std`, `void-rpc` |
 | `js` | `Js`, `Js.Array`, `JsError` | compiler core |
 | `vm-host` | `Vm.Host`, `Vm.Sqlite`, `Vm.Graphics`, `Vm.Window`, `Vm.Input` | `std` |
 
@@ -423,7 +425,7 @@ the official packages that use it; its `@lang` items and `flick:` bindings are
 `FLICK-R016`.
 
 Every official package declares its compiler version range (`flick = ">=0.5, <0.6"`)
-and roles ABI version (`roles = 1`) under `[package]`. The compiler checks both
+and roles ABI version (`roles = 2`) under `[package]`. The compiler checks both
 before checking any module: a compiler outside the `flick` range is
 `FLICK-P033`, another `roles` version is `FLICK-P068`, and a broken set of
 roles (such as a role declared twice or by a package that does not own it) is
@@ -434,7 +436,7 @@ such as `ui { … }`, `cli`, `server fn` or `test`, its derives, such as
 `deriving Cli.Value`, and its checks of calls. They work in a project that
 declares the package, and a block or derive of an undeclared one is
 `FLICK-R021` with the fix that declares it. So is a runner of an undeclared
-package, as `runner = "Runner.Cloudflare"` without `http`. A runner of a
+package, as `runner = "Runner.Cloudflare"` without `void-http`. A runner of a
 declared package needs no import. The `result { … }` block is the language's
 own.
 

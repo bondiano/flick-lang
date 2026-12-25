@@ -19,19 +19,19 @@ credentials : Option String -> Credentials
 let credentials jwt = { authorization = Option.map ("Token \{_}") jwt }
 
 /// A request with only the headers of `jwt`.
-asking : Option String -> HttpApi.Request Unit Unit Credentials Unit
+asking : Option String -> Api.Request Unit Unit Unit
 let asking jwt = { path = (); query = (); headers = credentials jwt; payload = () }
 
 /// A request of `jwt` with a path and a payload.
-at : Option String -> p -> b -> HttpApi.Request p Unit Credentials b
+at : Option String -> p -> b -> Api.Request p Unit b
 let at jwt path payload = { path; query = (); headers = credentials jwt; payload }
 
 /// Sends `request` to `endpoint` of the API on this page's origin.
 call :
-  HttpApi.Request p q h b ->
-  HttpApi.Endpoint l (HttpApi.Request p q h b ->{r; e} s) ->{Async; HttpApi.ClientError | e}
+  Api.Request p q b ->
+  HttpApi.Endpoint l (Api.Request p q b ->{r; e} s) ->{Async; HttpApi.ClientError | e}
   s
-let call = (HttpApi.call "/api" _2 _1)
+let call = (HttpApi.call Api.prefix _2 _1)
 
 /// The user a token signs in, if it still does.
 user : Atom.Family (Option String) (Atom.Atom (Atom.Async (Option User) {HttpApi.ClientError}))

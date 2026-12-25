@@ -1,6 +1,6 @@
 schema-version = 1
 
-# The Conduit API on the go target, over PostgreSQL. It serves the endpoints
+# The Conduit API on Go or Node.js with Effect, over PostgreSQL. It serves the endpoints
 # of the contract and, when built, the client's files; `migrate` only brings
 # the database up to date, as the server does when it starts.
 [project]
@@ -12,8 +12,9 @@ test-dir = "test"
 [dependencies]
 std = "0.5.0"
 process = "0.5.0"
-http = "0.5.0"
-rpc = "0.5.0"
+void-http = "0.5.0"
+void-rpc = "0.5.0"
+void-app = { path = "../../../packages/void-app" }
 contract = { path = "../contract" }
 
 [build]

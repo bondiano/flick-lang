@@ -254,7 +254,7 @@ lists every available template with its summary.
 The `app`, `cli`, `lib` and `fullstack` templates of the official backends
 declare `std` pinned to the default `std` release in `[dependencies]`
 (decoupled from the compiler version), with the official packages their modules
-use: `cli` for `cli`, and `ui`, `http` and `rpc` for `fullstack`. The `plugin`
+use: `cli` for `cli`, and `ui`, `http`, `void-browser`, `void-http` and `void-rpc` for `fullstack`. The `plugin`
 and `prelude` templates declare zero `[dependencies]` and check and build
 offline with the language `Prelude` alone.
 

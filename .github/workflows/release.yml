@@ -37,10 +37,15 @@ jobs:
             exit 1
           fi
           std="std-v$std_version"
-          if ! git ls-remote --exit-code --tags origin "refs/tags/$std" > /dev/null; then
-            echo "::error::tag $std is missing: packages/std/flick.toml names it as the default std"
-            exit 1
-          fi
+          # A seed must contain the same files as a fetch by its immutable
+          # tag. Check every provider, including packages added after a tag.
+          git fetch --no-tags --depth=1 origin "refs/tags/$std"
+          node --input-type=module <<'JS'
+          import { execFileSync } from "node:child_process";
+          import { OFFICIAL_PACKAGES } from "./tools/release/seed.mjs";
+          const paths = OFFICIAL_PACKAGES.map(name => "packages/" + name);
+          execFileSync("git", ["diff", "--exit-code", "--stat", "FETCH_HEAD", "HEAD", "--", ...paths], { stdio: "inherit" });
+          JS
 
   # the timeouts of these reusable workflows' own jobs are set in their files
   checks:

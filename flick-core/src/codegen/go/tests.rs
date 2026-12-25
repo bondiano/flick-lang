@@ -1,16 +1,13 @@
-use std::collections::{BTreeMap, HashSet};
-use std::fmt::Write as _;
+use std::collections::BTreeMap;
 
 pub(super) use super::fixture_tests::run_fixture;
-use super::{Input, Output, RUNTIME, go};
+use super::{Input, Output, go};
 use crate::build::builtin_modules;
 use crate::build::go::{bindings, unsupported};
 use crate::codegen::Known;
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::ir::tests::lower_text;
-use crate::ir::{ItemKind, Module, lang_items};
-use crate::syntax::when;
-use crate::types::builtins;
+use crate::ir::{Module, lang_items};
 
 /// The Go program of `text` with the built-in modules.
 pub(super) fn build(text: &str) -> Output {
@@ -380,121 +377,6 @@ fn a_missing_local_go_foreign_reports_a_target_diagnostic() {
     );
     assert_eq!(errors[0].severity, Severity::Error);
     assert!(errors[0].span.is_some());
-}
-
-/// The `[module]` and export (binding name under `[global M]`) pairs of
-/// `js_only.txt`.
-fn js_only_exports() -> HashSet<(String, String)> {
-    let mut module = "";
-    let mut out = HashSet::new();
-    for line in include_str!("js_only.txt").lines().map(str::trim) {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        match line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            Some(section) => module = section,
-            None => {
-                out.insert((module.to_owned(), line.to_owned()));
-            }
-        }
-    }
-    out
-}
-
-#[test]
-fn go_bindings_cover_builtins() {
-    let js_only_exports = js_only_exports();
-    let available_on_go = |name: &str| {
-        builtins()
-            .iter()
-            .find(|iface| iface.module == name)
-            .and_then(|iface| iface.when.as_deref())
-            .is_none_or(|cond| {
-                when::parse(cond)
-                    .expect("valid builtin @when condition")
-                    .eval(&|tag| matches!(tag, "go" | "native"))
-            })
-    };
-    let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for module in builtin_modules()
-        .iter()
-        .filter(|m| available_on_go(&m.name))
-    {
-        for item in &module.items {
-            let ItemKind::Foreign(f) = &item.kind else {
-                continue;
-            };
-            let (from, key, export) = match &f.binding {
-                flick_ir::Binding::Module { from, name } => {
-                    (from.clone(), name.clone(), name.as_str())
-                }
-                flick_ir::Binding::Global { name } => (
-                    format!("global {}", module.name),
-                    f.name.clone(),
-                    name.as_str(),
-                ),
-                flick_ir::Binding::Inline(_) => continue,
-            };
-            if (bindings().lookup(&module.name, &f.name, f.binding.from(), export)).is_some()
-                || js_only_exports.contains(&(from.clone(), key))
-            {
-                continue;
-            }
-            let entry = format!("{}.{} ({export})", module.name, f.name);
-            missing.entry(from).or_default().push(entry);
-        }
-    }
-    let report = missing
-        .iter()
-        .fold(String::new(), |mut out, (from, names)| {
-            let _ = writeln!(out, "{from} ({}): {}", names.len(), names.join(", "));
-            out
-        });
-    assert!(
-        missing.is_empty(),
-        "foreigns with no go binding, not in js_only.txt:\n{report}"
-    );
-}
-
-/// The function, variable or constant a line of Go declares at the top
-/// level or in a `var` block.
-fn declared(line: &str) -> Option<&str> {
-    fn ident(s: &str) -> Option<&str> {
-        let end = s
-            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .unwrap_or(s.len());
-        (end > 0).then(|| &s[..end])
-    }
-    if let Some(rest) = line.strip_prefix("func ") {
-        return ident(rest);
-    }
-    if let Some(rest) = line
-        .strip_prefix("var ")
-        .or_else(|| line.strip_prefix("const "))
-    {
-        return ident(rest);
-    }
-    let rest = line.strip_prefix('\t').filter(|r| !r.starts_with('\t'))?;
-    ident(rest).filter(|_| rest.contains(" = "))
-}
-
-#[test]
-fn go_bindings_name_runtime_functions() {
-    let defined: HashSet<&str> = RUNTIME
-        .iter()
-        .flat_map(|(_, text)| text.lines())
-        .filter_map(declared)
-        .collect();
-    let mut unknown: Vec<&str> = bindings()
-        .targets()
-        .filter(|go| !defined.contains(go))
-        .collect();
-    unknown.sort_unstable();
-    unknown.dedup();
-    assert!(
-        unknown.is_empty(),
-        "bindings to no function of flickrt: {unknown:?}"
-    );
 }
 
 #[path = "scalar_tests.rs"]

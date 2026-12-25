@@ -103,7 +103,7 @@ fn the_checkout_std_is_trusted_and_built_in() {
 }
 
 /// Framework packages can use the server API, but the roles and host
-/// bindings stay with the trusted http and rpc providers.
+/// bindings stay with the trusted void-http and void-rpc providers.
 #[test]
 fn a_framework_dependency_cannot_register_server_roles_or_runtime_bindings() {
     let dir = project(

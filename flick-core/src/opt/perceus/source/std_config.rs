@@ -1,4 +1,4 @@
-//! Audited `Config` pure IR adapters (`packages/rpc/src/Config.fl`, Stage 4D).
+//! Audited `Config` pure IR adapters (`packages/void-rpc/src/Config.fl`, Stage 4D).
 
 mod combinators;
 mod decode;

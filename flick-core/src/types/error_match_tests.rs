@@ -4,7 +4,7 @@ use crate::source::SourceMap;
 fn check(text: &str) -> Vec<Diagnostic> {
     let mut sources = SourceMap::default();
     let file = sources.add("Probe.fl", text.to_owned());
-    crate::check_with_packages(&sources, file, &["std", "http", "rpc"])
+    crate::check_with_packages(&sources, file, &["std", "http", "void-rpc"])
 }
 
 /// The fix of the `FLICK-T009` of `text`: its title, and `text` after it.

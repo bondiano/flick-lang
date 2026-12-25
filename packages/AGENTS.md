@@ -2,7 +2,7 @@
 
 Flick source packages: `core`, compiled into the compiler, and the official
 packages a project sees when its manifest declares them, with those they
-use (`USES` in `flick-core/src/implicit_packages.rs`). This
+use through their own manifests. This
 file covers the `.fl` packages; [effect-ts](effect-ts/AGENTS.md) is the
 TypeScript adapter. Ownership and `FLICK_STD_PATH` are in
 [CONTRIBUTING](../CONTRIBUTING.md#standard-library-source-packages).
@@ -13,10 +13,10 @@ TypeScript adapter. Ownership and `FLICK_STD_PATH` are in
   `flick-core/src/types/builtin_sources.rs` and embedded at build time.
 - List a new module in its package's `src/modules.txt` after the modules
   it imports; `import` every non-core module a module uses.
-- An official package whose modules import another's names it in `USES`
-  of `flick-core/src/implicit_packages.rs`, until manifests declare it.
+- An official package whose modules import another's declares that
+  dependency in its own `flick.toml`.
 - A `foreign … from "flick:M"` needs its JS export under `effect-ts/src/`
-  and a line in `src/go/*.txt` naming a `runtime-go/flickrt` function, or
+  or the owning Void package’s `effect-ts/` directory, and a line in `src/go/*.txt` naming a `runtime-go/flickrt` function, or
   a reasoned entry in `flick-core/src/codegen/go/js_only.txt`. Every
   binding also needs its class in
   `flick-backend-support/src/kernel/manifest.txt`.

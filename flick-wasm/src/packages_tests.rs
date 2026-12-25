@@ -140,5 +140,8 @@ fn a_selection_keeps_what_is_offered_with_what_it_uses() {
         selection(PLAYGROUND, &names(&["ui"])),
         ["std", "stream", "ui"]
     );
-    assert_eq!(selection(REPL, &names(&["ui", "js"])), Vec::<&str>::new());
+    assert_eq!(
+        selection(REPL, &names(&["ui", "js", "void-browser"])),
+        Vec::<&str>::new()
+    );
 }

@@ -1,4 +1,4 @@
-/// An HTTP server on Node.js: `serve` starts a server of a handler
+/// An HTTP server on Go or Node.js. `serve` starts a server of a handler
 /// that belongs to the scope of region `s`. Each request runs in a fiber of
 /// the server; when the scope closes, the server stops accepting
 /// connections, waits for the requests that are running and their

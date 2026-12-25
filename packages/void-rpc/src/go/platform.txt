@@ -1,4 +1,4 @@
-# Go bindings used by the rpc source package.
+# Go bindings used by the void-rpc source package.
 
 
 [flick:Config]

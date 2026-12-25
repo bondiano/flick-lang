@@ -183,7 +183,7 @@ entry = "Main"
 
 [dependencies]
 std = "0.5.0"
-http = "0.5.0"
+void-http = "0.5.0"
 
 [target.js]
 runtime = "effect"

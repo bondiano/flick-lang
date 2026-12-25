@@ -1,19 +1,18 @@
 # Conduit in Flick
 
 [RealWorld](https://github.com/realworld-apps/realworld)'s Conduit, a Medium
-clone, written end to end in Flick: a Go server over PostgreSQL and a
-single-page client in the browser, which share one typed contract of the
-API. It passes the official RealWorld suites as they are vendored in
-[`vendor/realworld`](vendor/realworld/SOURCE.md): the Hurl suite of the API
-and the Playwright suite of the frontend.
+clone, written end to end in Flick. A Void server on Go or Node.js with
+Effect talks to PostgreSQL. The browser and the server share a typed API
+contract. The [vendored RealWorld suites](vendor/realworld/SOURCE.md)
+check the API with Hurl and the frontend with Playwright.
 
-It needs no foreign bindings: the only JavaScript is the page's entry
-script and the Vite and Playwright configs, and the only SQL is in the
-checked `sql` blocks.
+The application defines no foreign bindings. Its queries and migrations
+are checked `sql` blocks. JavaScript starts the browser entry and runs the
+build and test tools.
 
 ```
 contract/   the API as types: endpoints, wire forms, errors (a lib, built for js and go)
-server/     the API on the go target, over PostgreSQL
+server/     the API on Go (default) or Node.js with Effect, over PostgreSQL
 client/     the pages on the js target, built with Vite
 vendor/     the RealWorld spec, theme and test suites, unchanged
 ```
@@ -21,7 +20,11 @@ vendor/     the RealWorld spec, theme and test suites, unchanged
 ## Running it
 
 You need Docker, Go, Node with pnpm, and a `flick` built from this
-repository.
+checkout with the matching source packages. From the repository root,
+run `pnpm install --frozen-lockfile`. For the Node server, build the local
+runtime and adapter with `pnpm -C runtime build` and
+`pnpm -C packages/effect-ts build`. The latter provides the PostgreSQL
+driver in this workspace.
 
 ```sh
 just conduit-run          # builds both, starts PostgreSQL and the server: http://127.0.0.1:8000
@@ -37,6 +40,15 @@ DATABASE_URL=postgres://postgres:conduit@localhost:54329/postgres \
   JWT_SECRET=conduit-api PORT=8037 server/dist/flick-main
 ```
 
+For Node.js, use the same database, browser files and server sources.
+Stop the first process before reusing its port.
+
+```sh
+flick run build-node
+DATABASE_URL=postgres://postgres:conduit@localhost:54329/postgres \
+  JWT_SECRET=conduit-api PORT=8037 node server/dist/flick-main.js
+```
+
 Open `http://127.0.0.1:8037/`. The server serves `client/dist` by default;
 set `STATIC_DIR` to another built client directory if needed. It listens on
 `0.0.0.0` so it is also reachable on the machine's IPv4 addresses.
@@ -50,9 +62,19 @@ From this directory, `flick run <name>` runs the steps of
 | `test` | every package's tests; the server's API suite starts its own PostgreSQL in Docker |
 | `build` | builds every package |
 | `db`, `migrate` | a PostgreSQL on port 54329, and the migrations applied to it |
-| `api` | the RealWorld Hurl suite against a fresh server and database (needs `hurl`) |
-| `e2e` | the RealWorld Playwright suite against the client as the server serves it (needs Chromium: set `CHROMIUM`, or `pnpm --dir client exec playwright install chromium`) |
-| `ci` | all of the above |
+| `build-node` | the same server with `--target js --runtime effect` |
+| `api`, `api-node` | RealWorld Hurl against Go or Node.js with a fresh database (needs `hurl`) |
+| `e2e`, `e2e-node` | RealWorld Playwright against the client served by Go or Node.js (set `CHROMIUM`, or `pnpm --dir client exec playwright install chromium`) |
+| `ci` | lint, package tests and both RealWorld suites on each server |
+
+[The acceptance runner](run-realworld.mjs) starts PostgreSQL 17 in a fresh
+container, allocates a port and waits for a successful response. The API
+check verifies that a duplicate bind fails before reporting readiness.
+It holds a table lock, aborts a blocked tags request and checks in
+PostgreSQL that the waiter disappears before releasing the lock. A new
+request must still succeed. Both suites send SIGTERM, expect exit 143
+and check that the listener and database sessions are gone before
+stopping PostgreSQL.
 
 To work on the client, run the server (`flick run --package server main`
 with `DATABASE_URL` and `JWT_SECRET`) and `pnpm --dir client dev`: Vite rebuilds
@@ -63,9 +85,14 @@ server on `API_PORT` (8000).
 
 ### One contract, two targets
 
-[`contract`](contract/flick.toml) is a source package. The workspace's
-packages depend on it by path, and each compiles it for its own target, so
-the client and the server agree on every type by construction.
+[`contract`](contract/flick.toml) is a source package. The client and
+server compile it for their own targets. `void-http` provides `HttpApi`
+and its derivation. The client uses `Runner.Browser` from `void-browser`
+and passes `Conduit.Api.Request` values to the generated endpoints.
+`Conduit.Api.prefix` sets the base path for the client and the server.
+The server takes `Config` from `void-rpc` and composes its providers through
+[`void-app`](../../packages/void-app). The API tests independently expect
+the RealWorld paths under `/api`.
 
 ### Every path, one type
 
@@ -91,18 +118,13 @@ and the errors it may answer with:
 
 ```flick
 type alias Users = {
-  follow : Authed
-    (Post
-      (Profiles Username (Some Follow))
-      { headers : Credentials; path : ProfilePath }
-      ProfileBody
-      {Unauthorized, NotFound});
+  follow : Authed (Post FollowUrl { path : ProfilePath } ProfileBody {Unauthorized, NotFound})
   …
-} deriving HttpApi
+} deriving HttpApi { headers = Credentials }
 ```
 
-`Profiles Username (Some Follow)` is `/profiles/:username/follow`; a
-misspelt path is a type error. `Authed` and `MaybeAuthed` say which
+`FollowUrl` names `Profiles Username (Some Follow)`, which is
+`/profiles/:username/follow`. A misspelt path is a type error. `Authed` and `MaybeAuthed` say which
 endpoints need a user. The server mounts the whole API under `/api`
 (`HttpApi.Mount.under`), and its OpenAPI document comes from the same
 value:
@@ -151,14 +173,18 @@ A query names tables and columns of that schema
 joins, aggregates and subqueries; its row type is checked against what it
 selects.
 
-### Services, not globals
+### Services and lifetime
 
 The server's handlers say what they need in their types:
 `{Session, Database, Crypto.Crypto | r; Unauthorized, NotFound}`.
 [`Conduit.Server.Main`](server/src/Conduit/Server/Main.fl) reads its
 settings with `Config`, provides the database, the signing key and the
-system's cryptography as layers, and serves
-[`Conduit.Server.App`](server/src/Conduit/Server/App.fl). Passwords are
+system's cryptography as layers, and adds `Void.Server.platform.layer`
+and the file system. `Void.Server.run` starts the
+[`Conduit.Server.App`](server/src/Conduit/Server/App.fl) handler, reports
+the address only after binding, and keeps the listener in a scope inside
+the database layer. On interruption the listener drains before the pool
+closes. Passwords are
 PBKDF2 (`Crypto.hash_password`), tokens HS256 JWTs (`Jwt`), and the
 validation of every request is a pure module
 ([`Validate`](server/src/Conduit/Server/Validate.fl)) with tests of its own.
@@ -205,12 +231,21 @@ frontend on the js target, rendered with React:
 
 ## Tests at a glance
 
+From the repository root, `just conduit-realworld` runs the acceptance
+gate with Docker, Hurl and Chromium. It first installs the Go server's
+dependencies from a local release fixture, removes the source and seed,
+then reinstalls from the lock file offline and runs Hurl on that build.
+It also runs Playwright on the workspace Go server, then Hurl and
+Playwright on Node.js with the Effect adapter. Each run gets a fresh
+database. The server's native JavaScript runtime and Cloudflare Workers
+are outside this gate.
+
 | Suite | Where | Runs |
 | - | - | - |
 | unit | `contract/test`, `server/test/…/CoreTest.fl`, `client/test` | `flick test` |
 | API, in process | `server/test/…/ApiTest.fl` | `flick test` (Docker) |
-| API, over HTTP | RealWorld Hurl | `flick run api`, `just conduit-api` |
-| frontend | RealWorld Playwright, `fullstack` mode | `flick run e2e`, `just conduit-e2e` |
+| API, over HTTP | RealWorld Hurl | `flick run api`, `flick run api-node`, `just conduit-api` (Go) |
+| frontend | RealWorld Playwright, `fullstack` mode | `flick run e2e`, `flick run e2e-node`, `just conduit-e2e` (Go) |
 | independent releases | `tools/http-compat`, `compat/` (4-pair matrix + live migration & rollback) | `just conduit-compat` |
 
 See the [independent client and server releases handbook](../../docs/src/content/docs/handbook/independent-releases.md)

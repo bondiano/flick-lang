@@ -15,6 +15,20 @@ Continue with the changes in 0.5.
 
 This guide also covers earlier releases back to 0.1.0.
 
+## Migrating to Void packages on the development branch
+
+These changes postdate `std-v0.5.0`. Build the compiler, backends, packages
+and Effect adapter from the same revision. Set `FLICK_STD_PATH="$PWD/packages/std"`
+at the repository root. External applications using the published tag need
+the next coordinated release to adopt these providers.
+
+In `[dependencies]`, replace `rpc` with `void-rpc`. Declare `void-http` for
+HTTP servers, routing, `HttpApi` or `Runner.Cloudflare`. Shared types and
+the HTTP client stay in `http`. Add `void-browser` for browser entries,
+including when `target = "client"` selects `Runner.Browser` by default.
+Keep the same Flick imports. Run `flick install` and `flick check` to
+refresh dependencies and check the project.
+
 ## Changes in 0.5
 
 ### Update a 0.4 project

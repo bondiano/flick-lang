@@ -322,6 +322,9 @@ test("playground WASM hashFiles key covers every crate, build script, package, a
   for (const pkg of implicitPackages) {
     assert.ok(matches(`packages/${pkg}/flick.toml`), `missing packages/${pkg}/flick.toml from cache key`);
     assert.ok(matches(`packages/${pkg}/src/modules.txt`), `missing packages/${pkg}/src/modules.txt from cache key`);
+    for (const file of walkFiles(`packages/${pkg}/derive`).filter((f) => f.endsWith(".rs"))) {
+      assert.ok(matches(file), `missing derive generator from cache key: ${file}`);
+    }
     for (const file of walkFiles(`packages/${pkg}/src`).filter((f) => f.endsWith(".fl"))) {
       assert.ok(matches(file), `missing implicit package source from cache key: ${file}`);
     }

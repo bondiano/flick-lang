@@ -3,8 +3,8 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { serverCall, serverWithOrigin } from "../src/effect/server/Functions.ts";
-import { clientError, rpcMake } from "../src/rpc/model.ts";
+import { serverCall, serverWithOrigin } from "../.assembled/effect/server/Functions.ts";
+import { clientError, rpcMake } from "../.assembled/rpc/model.ts";
 
 const place = rpcMake("place");
 

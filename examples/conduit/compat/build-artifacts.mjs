@@ -148,10 +148,16 @@ function computeWorkspaceSourceDigest(workspaceDir) {
 
 /** Build one isolated release inside `stagingRoot/<id>` and copy immutable artifacts to `outDir/releases/<id>`. */
 function buildSingleRelease(spec, { stagingRoot, outDir, flickBin, stdPath }) {
-  const stageDir = join(stagingRoot, spec.id);
+  // Preserve the server's relative source dependency and hash the exact
+  // framework sources compiled into each isolated release.
+  const releaseRoot = join(stagingRoot, spec.id);
+  const stageDir = join(releaseRoot, "examples/conduit");
   copyConduitSources(stageDir);
+  for (const file of ["flick.toml", "src"]) {
+    cpSync(join(REPO_ROOT, "packages/void-app", file), join(releaseRoot, "packages/void-app", file), { recursive: true });
+  }
   spec.transform(stageDir);
-  const sourceDigest = computeWorkspaceSourceDigest(stageDir);
+  const sourceDigest = computeWorkspaceSourceDigest(releaseRoot);
 
   const buildEnv = {
     ...process.env,

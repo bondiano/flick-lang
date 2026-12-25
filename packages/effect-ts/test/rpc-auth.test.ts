@@ -4,8 +4,8 @@ import { test } from "node:test";
 import { Context, Effect, Schema } from "effect";
 import * as RpcClient from "effect/rpc/RpcClient";
 
-import { rpcCallLocal } from "../src/rpc/local.ts";
-import { type Group, rpcMake, rpcWithAuth, rpcWithErrors, rpcWithSuccess } from "../src/rpc/model.ts";
+import { rpcCallLocal } from "../.assembled/rpc/local.ts";
+import { type Group, rpcMake, rpcWithAuth, rpcWithErrors, rpcWithSuccess } from "../.assembled/rpc/model.ts";
 
 const Session = Context.Service<{ readonly user: string }>("Session");
 

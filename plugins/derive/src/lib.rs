@@ -5,12 +5,17 @@
 //! and `T$api` with those of `HttpApi`. What they cannot derive is
 //! `std/D001`, `std/D009`, `std/D010` or `std/D011`.
 
+// Only this trusted host registers the hooks. The expansion logic ships
+// with its provider, compiled against the same plugin SDK and helpers.
 pub mod codec;
+#[path = "../../../packages/void-http/derive/endpoint.rs"]
 mod endpoint;
 mod form;
+#[path = "../../../packages/void-http/derive/http_api.rs"]
 mod http_api;
 mod module;
 mod schema;
+#[path = "../../../packages/void-rpc/derive/server_fn.rs"]
 pub mod server_fn;
 mod ty;
 mod url;
