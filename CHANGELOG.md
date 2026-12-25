@@ -8,6 +8,10 @@ break programs.
 
 - Set a release optimization goal per function with
   [`@optimize(speed)`, `@optimize(size)` or `@optimize(none)`](docs/src/content/docs/reference/syntax.md#optimization-goals).
+- `check`, `build`, `test` and `prove` with `--watch`, and `dev`, start on a
+  notification of the file system instead of walking the project every
+  200 ms; where none come, they walk it as before. A path dependency added
+  to `flick.toml` is [followed without a restart](docs/src/content/docs/reference/cli.md).
 
 ## 0.5.0 — 2026-12-25
 

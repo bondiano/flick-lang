@@ -14,8 +14,6 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
-use std::time::Duration;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::{ModuleCache, Project};
@@ -24,8 +22,10 @@ use signal_hook::consts::SIGTERM;
 
 #[cfg(feature = "wasm-backends")]
 use super::contributed;
-use super::run::{Generation, build_into_generation_for, dev_entries, find_project, launch};
-use super::watch::{settled_snapshot, watch_snapshot, watched_roots};
+use super::run::{
+    Generation, build_into_generation_for, dev_entries, find_project, find_project_at, launch,
+};
+use super::watch::{Watcher, watched_roots};
 use crate::args::{GlobalArguments, RunArguments};
 use crate::child::{self, Running};
 use crate::{report, timings, vm};
@@ -99,28 +99,23 @@ pub fn dev(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
         Ok(running) => running,
         Err(code) => return code,
     };
-    let paths = watched_roots(&project);
+    let mut watcher = watcher(&project);
     let mut live: Option<Live> = None;
     let mut seen = None;
     // what the builds of this session compiled: a change compiles what it reaches
     let modules: Rc<RefCell<ModuleCache>> = Rc::default();
     loop {
-        if seen.as_ref() != Some(&watch_snapshot(&paths)) {
-            let now = settled_snapshot(&paths);
+        if seen.as_ref().is_none_or(|seen| watcher.changed(seen)) {
             // the version running until now is no phase of the next build
             if seen.is_some() {
                 timings::discard();
             }
-            seen = Some(now);
-            let inputs = watch_snapshot(&paths);
+            // a write during the build is no part of it: the next look finds it
+            seen = Some(watcher.settled());
             let built =
                 build_into_generation_for(&project, options, global, Some(modules.clone()), true);
             // each build reports itself, before the version it built starts
             timings::report(global);
-            // a write during the build was not part of it: compile it next
-            if watch_snapshot(&paths) != inputs {
-                seen = None;
-            }
             if let Ok(generation) = built {
                 if let Some(old) = live.take()
                     && let Err(exit) = stop_previous(old, global)
@@ -167,8 +162,17 @@ pub fn dev(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
                 l.stop(SIGTERM as usize);
             }
         }
-        thread::sleep(Duration::from_millis(200));
+        watcher.pause();
     }
+}
+
+/// Follows the files of `project`, whose configuration may change.
+fn watcher(project: &Project) -> Watcher<'_> {
+    let now = || find_project_at(Some(&project.root)).ok();
+    Watcher::new(
+        move || now().map(|p| watched_roots(&p)),
+        watched_roots(project),
+    )
 }
 
 fn reject_unsupported_dev_flags(

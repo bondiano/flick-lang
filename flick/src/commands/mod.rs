@@ -57,4 +57,4 @@ pub use script::script;
 pub use test::test;
 pub use tools::{doctor, explain};
 pub use upgrade::upgrade;
-pub use watch::{settled_snapshot, watch_snapshot, watched, watched_with_proofs};
+pub use watch::Watcher;

@@ -6,8 +6,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitCode};
-use std::thread;
-use std::time::Duration;
 
 use crate::artifact::{Artifact, resolve_root, validate_root};
 use flick_backend::Verb;
@@ -17,7 +15,7 @@ use flick_core::source::SourceMap;
 
 use super::build::{BuildPlan, Purpose, artifacts, publish_artifacts, release, target_override};
 use super::check::select;
-use super::watch::{settled_snapshot, watch_snapshot, watched};
+use super::watch::Watcher;
 use crate::args::{GlobalArguments, Reporter, TestArguments};
 use crate::backends::options::{self, ResolvedOptions};
 use crate::backends::{self, Selected};
@@ -309,19 +307,19 @@ fn stop(child: &mut Child) {
 }
 
 fn watch(options: &TestArguments, global: &GlobalArguments) -> ExitCode {
-    let paths = watched(global);
+    let mut watcher = Watcher::of_project(global, false);
     // what the runs of this session compiled: a change compiles what it reaches
     let mut modules = ModuleCache::default();
     loop {
-        let before = settled_snapshot(&paths);
+        let before = watcher.settled();
         let prepared = prepare(options, global, Some(&mut modules));
         // each run reports its build, before its tests start
         timings::report(global);
         let mut child = prepared
             .ok()
             .and_then(|runner| start(&runner, options, global, true).ok());
-        while watch_snapshot(&paths) == before {
-            thread::sleep(Duration::from_millis(200));
+        while !watcher.changed(&before) {
+            watcher.pause();
         }
         if let Some(child) = &mut child {
             stop(child);
