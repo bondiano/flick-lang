@@ -43,7 +43,7 @@ impl<'a> Gen<'a> {
     }
 
     pub(super) fn record_local_schema_or_codec(&mut self, name: &str, value: &Expr) {
-        if !self.specialized {
+        if !self.expand_loops() {
             return;
         }
         if let Some(plan) = self.resolve_codec_plan(value) {

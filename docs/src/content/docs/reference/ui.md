@@ -492,6 +492,48 @@ let place = Atom.mutation ["orders"] Shop.place
 A query is a task atom: `Atom.serializable_task` hands its loaded value
 from a server render to the client under the binding's name.
 
+### Rows kept from changes
+
+When a source says which rows changed, `Atom.keyed keys query changes`
+keeps the rows a condition selects, their count and their totals without
+reading the others again. `changes` is a stream of batches; a change is
+`Put key row`, the row of the key now, or `Remove key`.
+
+```flick
+# import Atom
+# import Stream
+import Stream.Keyed exposing (Change(..))
+
+type alias Order = { paid : Bool; region : String; cents : Int }
+
+# order_changes : Stream.Stream none none (List (Change String Order))
+# let order_changes = Stream.from_list [[Put "A" { paid = true; region = "EU"; cents = 500 }]]
+#
+paid : Stream.Keyed.Query Order Int String
+let paid = { keep = .paid; project = .cents; group = .region; amount = .cents }
+
+paid_orders : Atom.Atom (Atom.Async (Stream.Keyed.View String Int String) none)
+let paid_orders = Atom.keyed ["orders"] paid order_changes
+
+summary : Stream.Keyed.View String Int String -> String
+let summary view =
+  show (Stream.Keyed.count view) ++ " paid, " ++ show (Stream.Keyed.total view) ++ " cents"
+```
+
+- `Stream.Keyed.rows view` gives the kept rows by ascending key and
+  `Stream.Keyed.groups view` the count and total of each group that has
+  rows. They are parts of one value, so a view never shows the rows of one
+  batch with the total of another.
+- The last change of a key in a batch wins, and removing a key without a
+  row changes nothing. An edit evaluates the query for the edited row only.
+  Where most batches replace a large part of the rows, filtering the whole
+  list is cheaper.
+- The first batch of `changes` must hold every row there is. A mutation of
+  one of `keys`, a failure and a new registry start the stream anew, from
+  no rows.
+- `Stream.Keyed.apply` does the same for one batch without an atom, on
+  every target; `Stream.Keyed.live` for a stream.
+
 ## Fields bound to a state
 
 `Ui.field { bind = query; placeholder = "Find"; on_input = None }` is an

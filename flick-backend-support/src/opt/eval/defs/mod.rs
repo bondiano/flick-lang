@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, DefaultHasher};
 use std::mem;
 
-use flick_ir::{Dict, Expr, ExprKind, ItemKind, Module};
+use flick_ir::{Dict, Expr, ExprKind, ItemKind, Module, OptimizeMode};
 
 use self::queues::{PolyCursor, RefQueues, enqueue_refs, walk_dict};
 use super::telemetry::BodyKey;
@@ -118,6 +118,11 @@ impl DefTable {
                     ..
                 } => {
                     let key = value_key(&module.name, name);
+                    if !item.allows_optimization() {
+                        // Reserve this name even for references from a preloaded module.
+                        queues.seen.insert(key);
+                        continue;
+                    }
                     self.record_own(
                         &mut queues.seen,
                         key,
@@ -185,6 +190,9 @@ impl DefTable {
 
         // Pass 2: collect external references from own items and own default methods.
         for item in &module.items {
+            if !item.allows_optimization() {
+                continue;
+            }
             item.each_body(&mut |body| enqueue_refs(body, &module.name, queues));
             if let ItemKind::Instance { info, .. } = &item.kind {
                 for (_, dict) in &info.supers {
@@ -251,12 +259,14 @@ impl DefTable {
             if let Some(key) = queues.values.pop() {
                 let found = split_value_key(&key).and_then(|(owner, name)| {
                     external_probes += 1;
-                    definitions(owner, name).map(|g| DefEntry {
-                        type_params: g.type_params,
-                        dicts: g.dicts,
-                        body: g.body,
-                        export_safe: export_generics(owner, name).is_some(),
-                    })
+                    definitions(owner, name)
+                        .filter(|g| g.optimize != Some(OptimizeMode::None))
+                        .map(|g| DefEntry {
+                            type_params: g.type_params,
+                            dicts: g.dicts,
+                            body: g.body,
+                            export_safe: export_generics(owner, name).is_some(),
+                        })
                 });
                 if let Some(entry) = found {
                     enqueue_refs(&entry.body, own_module, queues);

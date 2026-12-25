@@ -17,7 +17,7 @@ impl<'d> Gen<'_, 'd> {
     /// Release: a tagged constructor applied to all its fields, as the
     /// object it builds, `{ _tag: "Rect#…", _0: 3, _1: 4 }`.
     pub(super) fn constructed(&mut self, e: &Expr) -> Option<Js<'d>> {
-        if !self.options.release {
+        if !self.optimize_body() {
             return None;
         }
         let mut args = Vec::new();
@@ -98,7 +98,7 @@ impl<'d> Gen<'_, 'd> {
     /// `Float.{abs,floor,ceil,round,trunc}`, `Option.all`, `Option.with_default`,
     /// `.length`, and fused `List.{map,fold_left} ... (List.range ...)`.
     pub(super) fn primitive_sort_or_method(&mut self, e: &Expr) -> Option<Js<'d>> {
-        if !self.options.release {
+        if !self.optimize_body() {
             return None;
         }
         let (head, args, piped) = pure_call_parts(e, self.options.lang)?;

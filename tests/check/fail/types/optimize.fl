@@ -1,0 +1,38 @@
+module App.OptimizeTargets exposing (..)
+
+@optimize(speed)
+twice : Int -> Int
+@optimize(size)
+let twice x = x * 2
+//~ FLICK-T147 @5:1-5:16 `twice` already has `@optimize`: keep one mode
+
+@inline always
+@optimize(none)
+three : Int -> Int
+let three x = x * 3
+//~ FLICK-T147 @10:1-10:16 `three` cannot combine `@optimize(none)` with a request to inline it
+
+@optimize none
+four : Int -> Int
+@inline
+let four x = x * 4
+//~ FLICK-T147 @15:1-15:15 `four` cannot combine `@optimize(none)` with a request to inline it
+
+@optimize(speed)
+limit : Int
+let limit = 10
+//~ FLICK-T147 @21:1-21:17 `@optimize` belongs before a Flick function with a body: `limit` is no function
+
+@optimize(size)
+now_ms : Unit ->{IO} Float
+foreign now_ms from "./clock.js" "now"
+//~ FLICK-T147 @26:1-26:16 `@optimize` belongs before a Flick function with a body, not a `foreign` declaration
+
+type Shape = @optimize(size) Circle | Square
+//~ FLICK-T147 @31:14-31:29 `@optimize` belongs before a Flick function with a body, not a constructor
+
+@optimize size
+@optimize(size)
+half : Int -> Int
+let half x = x / 2
+//~ FLICK-T147 @35:1-35:16 `half` already has `@optimize`: keep one mode

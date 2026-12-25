@@ -117,6 +117,7 @@ fn compile_single_value_module(sp: Span, ty: TypeRef, body: Expr) -> String {
                 dict_constraints: Vec::new(),
                 ty: Some(ty),
                 inline: None,
+                optimize: None,
                 body,
             },
         }],
@@ -228,6 +229,7 @@ fn cyclic_top_level_aliases_stay_vars_without_looping() {
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body,
         },
     };

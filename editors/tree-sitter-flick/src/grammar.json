@@ -80,6 +80,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "_optimize"
+        },
+        {
+          "type": "SYMBOL",
           "name": "attribute"
         },
         {
@@ -1473,6 +1477,72 @@
               "type": "BLANK"
             }
           ]
+        }
+      ]
+    },
+    "_optimize": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "STRING",
+            "value": "@optimize"
+          },
+          "named": true,
+          "value": "attribute"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "optimize_mode"
+            },
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_optimize_parens"
+              },
+              "named": true,
+              "value": "parens"
+            }
+          ]
+        }
+      ]
+    },
+    "_optimize_parens": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "("
+        },
+        {
+          "type": "SYMBOL",
+          "name": "optimize_mode"
+        },
+        {
+          "type": "STRING",
+          "value": ")"
+        }
+      ]
+    },
+    "optimize_mode": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "speed"
+        },
+        {
+          "type": "STRING",
+          "value": "size"
+        },
+        {
+          "type": "STRING",
+          "value": "none"
         }
       ]
     },

@@ -205,6 +205,7 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
                 name,
                 dicts,
                 inline,
+                optimize,
                 body,
                 ..
             } => {
@@ -227,6 +228,7 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
                     dicts: dicts.len(),
                     partial: true,
                     inline: *inline,
+                    optimize: *optimize,
                 };
                 all.push((summary, Some(body)));
             }
@@ -245,6 +247,7 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
                     // foreign code is not ours to judge
                     partial: true,
                     inline: None,
+                    optimize: None,
                 };
                 all.push((summary, None));
             }

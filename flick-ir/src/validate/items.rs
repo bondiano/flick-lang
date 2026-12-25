@@ -18,6 +18,7 @@ impl Validator<'_> {
                     dict_constraints,
                     ty,
                     inline: _,
+                    optimize: _,
                     body,
                 } => {
                     self.check_value_item(

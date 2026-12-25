@@ -348,6 +348,11 @@ program by its code reference, its arguments written as Flick literals
 
 Watch commands compare individual paths and their state, including file
 creation and deletion; one unrelated timestamp cannot hide another edit.
+They wait for a notification of the file system and build once it has sent
+none for 10 ms and two looks at the files agree. Where notifications do not
+come, as on some network drives, they look at the files every 200 ms and
+wait 50 ms between the two looks. After a change they follow the source
+roots and path dependencies `flick.toml` has then.
 
 ## Running and replacing an app
 

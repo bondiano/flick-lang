@@ -40,6 +40,7 @@ codes! {
     S031 = Syntax 31, "`use` in a `do` block or `for` clauses";
     S032 = Syntax 32, "malformed or misplaced `@inline` attribute";
     S033 = Syntax 33, "malformed or misplaced `@no_alloc` attribute";
+    S034 = Syntax 34, "malformed or misplaced `@optimize` attribute";
     R001 = Resolve 1, "module name does not match the file path";
     R002 = Resolve 2, "two files declare the same module";
     R003 = Resolve 3, "unknown module";
@@ -194,6 +195,7 @@ codes! {
     T144 = Types 144, "`@no_alloc` twice on one function or on a declaration that cannot take it";
     T145 = Types 145, "a `@no_alloc` function that may allocate or that the target cannot confirm";
     T146 = Types 146, "no input satisfies the contract's preconditions";
+    T147 = Types 147, "invalid target or conflicting hints for `@optimize`";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

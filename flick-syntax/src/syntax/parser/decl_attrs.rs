@@ -24,6 +24,7 @@ pub(super) fn attribute_with(p: &mut Parser, stop: AttrStop) {
     let m = p.start();
     p.bump();
     let conditional = p.at_word("no_alloc");
+    let mut optimize = p.at_word("optimize");
     if p.at(K::Ident) || p.current().is_keyword() {
         p.bump_as(K::Ident);
         if p.raw().kind == K::Dot
@@ -32,6 +33,7 @@ pub(super) fn attribute_with(p: &mut Parser, stop: AttrStop) {
             && next.start == p.raw().end
             && (next.kind == K::Ident || next.kind.is_keyword())
         {
+            optimize = false;
             p.bump();
             p.bump_as(K::Ident);
         }
@@ -63,7 +65,11 @@ pub(super) fn attribute_with(p: &mut Parser, stop: AttrStop) {
         if stop == AttrStop::RecordField && starts_record_field_after_attr(p) {
             break;
         }
-        if matches!(p.current(), K::String | K::Number | K::BigInt) {
+        // Keep malformed mode lists on the attribute so its validator diagnoses
+        // them without consuming the declaration on the following line.
+        if matches!(p.current(), K::String | K::Number | K::BigInt)
+            || (optimize && matches!(p.current(), K::LParen | K::RParen))
+        {
             p.bump();
         } else if p.at(K::Minus) && matches!(p.nth(1), K::Number | K::BigInt) {
             p.bump();

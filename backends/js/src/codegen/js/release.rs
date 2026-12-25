@@ -10,11 +10,22 @@ use super::names;
 use crate::codegen::{EffectBridge, Worker};
 use crate::ir::{Expr, ExprKind, Item, ItemKind, Stage};
 
+// A worker may require an additional curried wrapper and export.
+fn allows_worker(item: &Item) -> bool {
+    !matches!(
+        item.optimize_mode(),
+        Some(flick_ir::OptimizeMode::None | flick_ir::OptimizeMode::Size)
+    )
+}
+
 /// The name and worker shape `name$n` a top-level `item` exports in release
 /// when the module exports it: a function of at least one value parameter and
 /// at least two JS parameters total (`dicts + arity >= 2`) whose value stages
 /// before the last are pure.
 pub fn exported_worker(item: &Item) -> Option<(&str, Worker)> {
+    if !allows_worker(item) {
+        return None;
+    }
     let (name, dicts, arity, before_last_pure, raw_callbacks) = match &item.kind {
         ItemKind::Value {
             name, dicts, body, ..
@@ -101,6 +112,9 @@ pub(super) fn workers(
 }
 
 fn worker_candidate(item: &Item) -> Option<(&str, usize, usize)> {
+    if !allows_worker(item) {
+        return None;
+    }
     let (name, dicts, arity, before_last_pure) = match &item.kind {
         ItemKind::Value {
             name, dicts, body, ..

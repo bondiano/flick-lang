@@ -1,0 +1,157 @@
+// A view kept from keyed changes in an atom: an edit evaluates the query for
+// the edited row alone, rows and totals change together, and a run after a
+// failure, a mutation or a new mount starts from its own full set of rows.
+module App.Main exposing (main)
+
+import Atom
+import Host
+import Platform
+import Queue
+import Stream
+import Stream.Keyed exposing (Change(..))
+import Ui exposing (plugin ui)
+import Ui.Dom
+
+type error Offline = Offline
+  deriving Show
+
+type alias Order = { paid : Bool; cents : Int }
+
+type alias Changes = List (Change String Order)
+
+setup : Unit ->{IO} Unit
+foreign setup from "./dom.mjs" "setup"
+  arity 0
+
+settle : Unit ->{Async} Unit
+foreign settle from "./dom.mjs" "settle"
+  arity 0
+
+text : Unit ->{IO} String
+foreign text from "./dom.mjs" "text"
+  arity 0
+
+looked : Bool -> Bool
+foreign pure looked from "./keyed.mjs" "looked"
+  arity 1
+
+looks_since : Unit ->{IO} Int
+foreign looks_since from "./keyed.mjs" "looksSince"
+  arity 0
+
+plug : Queue.Queue {Offline} Changes ->{IO} Unit
+foreign plug from "./keyed.mjs" "plug"
+  arity 1
+
+source : Unit -> Queue.Queue {Offline} Changes
+foreign pure source from "./keyed.mjs" "source"
+  arity 0
+
+/// The paid orders with their cents, in one group.
+paid : Stream.Keyed.Query Order Int Unit
+let paid = {
+  keep = (looked _.paid)
+  project = .cents
+  group = (fun _ -> ())
+  amount = .cents
+}
+
+/// The changes of all orders, from the queue plugged in last.
+changes : Stream.Stream none {Offline} Changes
+let changes = Stream.suspend (fun () -> Stream.from_queue (source ()))
+
+orders : Atom.Atom (Atom.Async (Stream.Keyed.View String Int Unit) {Offline})
+let orders = Atom.keyed ["orders"] paid changes
+
+again : Unit ->{Atom.Write} Unit
+let again = Atom.mutation ["orders"] (fun () -> ())
+
+page : Ui.View Unit
+let page =
+  Ui.view (fun () -> ui {
+    text
+      (
+        match Atom.get orders with
+        | Atom.Loading -> "loading"
+        | Atom.Failed _ -> "offline"
+        | Atom.Loaded view ->
+          show (Stream.Keyed.rows view)
+            ++ " count "
+            ++ show (Stream.Keyed.count view)
+            ++ " total "
+            ++ show (Stream.Keyed.total view)
+      )
+  })
+
+report : Failure e -> Unit
+let report _ = ()
+
+/// `A` paid with `cents` and a hundred orders nobody has paid.
+all : Int -> Changes
+let all cents =
+  [Put "A" { paid = true; cents }]
+    ++ List.map (fun n -> Put ("open " ++ show n) { paid = false; cents = n }) (List.range 0 100)
+
+/// A source that starts with all orders, for the next run to read.
+opened : Int ->{IO, Alloc, Async} Queue.Queue {Offline} Changes
+let opened cents =
+  let queue = Queue.unbounded ()
+  ignore (Queue.offer (all cents) queue)
+  plug queue
+  queue
+
+/// What the page shows once it is quiet, and how many rows the query saw.
+step : String ->{IO, Host.Console, Async} Unit
+let step name =
+  settle ()
+  Platform.stdout_line (name ++ ": " ++ text () ++ ", looked at " ++ show (looks_since ()))
+
+/// Mounts the page while `steps` run.
+mounted :
+  Ui.Dom.Container ->
+  (Unit ->{IO, Host.Console, Async, Atom.Write} Unit) ->{IO, Host.Clock, Host.Random, Host.Console, Async, Atom.Registry, Atom.Write; AppError}
+  Unit
+let mounted root steps = scope s {
+  let _page = Fiber.spawn s report (task { Ui.Dom.mount root report (Ui.render page ()) })
+  steps ()
+}
+
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+let main () =
+  setup ()
+  match Ui.Dom.container "app" with
+  | None -> Platform.stdout_line "no container"
+  | Some root ->
+    provide Atom.layer {
+      // the runs of the source read these in turn
+      let first = opened 500
+      let second = opened 150
+      let third = opened 150
+      mounted root (fun () ->
+        step "all orders"
+        ignore (Queue.offer [Put "B" { paid = true; cents = 300 }] first)
+        step "B is paid"
+        ignore (Queue.offer
+          [Put "A" { paid = true; cents = 1 }, Put "A" { paid = true; cents = 150 }]
+          first)
+        step "A changes twice"
+        ignore (Queue.offer [Remove "B"] first)
+        step "B is removed"
+        ignore (Queue.offer [Put "A" { paid = true; cents = 7 }] first)
+        ignore (Queue.fail Offline first)
+        step "the source fails"
+        again ()
+        step "a retry"
+        // a batch of the run the mutation ends is not part of the next one
+        ignore (Queue.offer [Put "C" { paid = true; cents = 9 }] second)
+        again ()
+        step "a run in place of another"
+      )
+      // the registry reads the atom on while nothing shows it
+      ignore (Queue.offer [Put "D" { paid = true; cents = 1000 }] third)
+      mounted root (fun () -> step "mounted again")
+    }
+    provide Atom.layer {
+      let _fourth = opened 20
+      mounted root (fun () -> step "a new registry")
+    }

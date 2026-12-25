@@ -16,6 +16,8 @@ use crate::dict_norm::NoInstanceLookup;
 use crate::opt::eval::{EvalConfig, InlineDecisionOutcome, InlinePolicy, NoPrimitives};
 use crate::opt::{Generic, optimize_with_telemetry};
 
+mod optimize;
+
 fn at(start: u32, end: u32) -> Span {
     Span::new(FileId::new(0), start, end)
 }
@@ -99,6 +101,7 @@ fn value(name: &str, inline: Option<InlineHint>, params: Vec<Param>, body: Expr)
             dict_constraints: vec![],
             ty: None,
             inline,
+            optimize: None,
             body: Expr::new(
                 ExprKind::Lambda {
                     params,
@@ -225,6 +228,7 @@ fn build_never_module(sp: Span) -> (Module, Generic) {
         body: ext_body,
         projection: Some(ext_proj),
         inline: Some(InlineHint::Never),
+        optimize: None,
     };
     (m, ext_generic)
 }
@@ -304,6 +308,7 @@ fn inline_always_expands_above_small_threshold_and_respects_small_budget_determi
             ),
             projection: None,
             inline: hint,
+            optimize: None,
         };
         (
             module("App", vec![value("caller", None, vec![param("x")], expr)]),
@@ -502,6 +507,7 @@ fn inline_always_declines_recursion_mutual_cycles_and_ineligible_barriers() {
         ),
         projection: None,
         inline: Some(InlineHint::Always),
+        optimize: None,
     };
     let exported = |_: &str| true;
     let generics =

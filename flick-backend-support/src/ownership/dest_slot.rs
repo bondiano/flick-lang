@@ -271,6 +271,9 @@ pub fn scalarize_private_scratch_slots(module: &mut Module) -> usize {
     let mut fresh = 0usize;
     let mut count = 0usize;
     for item in &mut module.items {
+        if !item.allows_optimization() {
+            continue;
+        }
         match &mut item.kind {
             ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => {
                 count += scalarize_expr(body, &mut fresh);

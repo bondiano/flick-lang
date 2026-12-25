@@ -1,12 +1,12 @@
 ---
 title: "FLICK-S014"
-source_hash: "c1e620446be58a6f"
+source_hash: "94f072e6efe6ce1b"
 ---
 
 Атрибут неизвестен, имеет неверные аргументы или расположен не на своём месте.
 Основные атрибуты компилятора: `@lang`, `@derive`, `@maker`, `@cell`, `@label`,
 `@owner`, `@sync`, `@stores`, `@capability`, `@reviewed`, `@implicit`, `@when`,
-`@export` и `@inline`; активный бэкенд
+`@export`, `@inline`, `@optimize` и `@no_alloc`. Активный бэкенд
 может объявлять внешние атрибуты формы типа (например, `@ts` в `flick/js` или
 `@go` в `flick/go`), а активные плагины могут объявлять пользовательские
 `@attributes` (простые или с пространством имён `@pkg.attr`) для объявлений,

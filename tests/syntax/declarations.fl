@@ -145,15 +145,18 @@ type module CertifiedOrder =
   proof order_laws where lawful Ord Key from order
 
 /// Adds one.
+@optimize(speed)
 @inline
 inc : Int -> Int
 let inc x = x + 1
 
 inc_twice : Int -> Int
 @inline always
+@optimize size
 let inc_twice x = inc (inc x)
 
 @inline never
+@optimize(none)
 @export "count"
 count : Int -> Int
 let rec count n = if n <= 0 then 0 else count (n - 1)

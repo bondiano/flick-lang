@@ -32,6 +32,17 @@ let sub a b = a - b
 }
 
 #[test]
+fn formats_optimize_modes_idempotently() {
+    let src = "@optimize ( speed )\nf : Int -> Int\n@inline never\nlet f x = x\n\n@optimize  size\nlet g x = f x\n";
+    let once = format(src, FileId::new(0)).expect("format");
+    assert_eq!(
+        once,
+        "@optimize(speed)\nf : Int -> Int\n@inline never\nlet f x = x\n\n@optimize size\nlet g x = f x\n"
+    );
+    assert_eq!(format(&once, FileId::new(0)).expect("format again"), once);
+}
+
+#[test]
 fn formats_record_field_and_namespaced_attributes_idempotently() {
     let messy = "\
 module Demo exposing (User(..), Profile)

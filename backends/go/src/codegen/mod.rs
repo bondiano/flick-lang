@@ -228,6 +228,8 @@ struct Gen<'a> {
     a: &'a DocumentArena<'a>,
     module: &'a str,
     specialized: bool,
+    /// The current definition's goal, independent of the module's calling convention.
+    optimize: Option<flick_ir::OptimizeMode>,
     ref_sync: RefSync,
     init_mode: InitMode,
     has_init: bool,
@@ -347,6 +349,7 @@ impl<'a> Gen<'a> {
         Gen {
             a,
             module,
+            optimize: None,
             specialized: false,
             ref_sync: RefSync::Concurrent,
             init_mode: InitMode::ModuleWhenNonEmpty,
@@ -520,5 +523,15 @@ impl<'a> Gen<'a> {
         let result = f(self);
         self.expr_depth = saved_depth;
         (mem::replace(&mut self.buf, saved), result)
+    }
+}
+
+impl Gen<'_> {
+    fn optimize_body(&self) -> bool {
+        self.specialized && self.optimize != Some(flick_ir::OptimizeMode::None)
+    }
+
+    fn expand_loops(&self) -> bool {
+        self.optimize_body() && self.optimize != Some(flick_ir::OptimizeMode::Size)
     }
 }

@@ -91,11 +91,24 @@ call that waits, a primitive applied outside its domain (`FLICK-T096`), and
 an exhausted budget (`FLICK-T100`). None of them is a proof of inequality.
 A call that reduces to another value than the one expected is a mismatch
 (`FLICK-T003`); an equality that still waits at the end of its definition
-is `FLICK-T101`. No reduction is cached, so a reduction that waits, runs
-out of budget or is cancelled never stands for a normal form. A
-`same_type` proof over computed types carries the checker's reduction as
-conversion evidence. The proof kernel retraces that evidence with its own
-reducer before it accepts `refl` ([proofs.md](proofs.md#2-statements)).
+is `FLICK-T101`. A `same_type` proof over computed types carries the
+checker's reduction as conversion evidence. The proof kernel retraces that
+evidence with its own reducer before it accepts `refl`
+([proofs.md](proofs.md#2-statements)).
+
+Each reduction has its own budget, and what it costs depends on that
+reduction alone. Independent declarations may change places, and an editor
+may check a module again, without a change of outcome. Within one reduction,
+once a call with closed arguments is reduced to a closed normal form, each
+later use of the same call takes one step, plus the nodes and the symbol
+bytes of that form; fixed bounds on the size of the arguments and on the
+number of kept forms decide what is shared. The kept forms are dropped with
+the reduction, and one that waits, runs out of budget or is cancelled is
+never among them, so it never stands for a normal form. A reduction repeated
+to explain an error shares and costs the same; one that records conversion
+evidence shares nothing, since the kernel takes every step. The reference
+model shares nothing either: it may exhaust its budget on a call that the
+checker brings to its value by sharing.
 
 ## Conversion
 

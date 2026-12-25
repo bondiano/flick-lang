@@ -27,6 +27,7 @@ const CORE_ATTRS_AFTER_BACKEND: &[&str] = &[
     "when",
     "export",
     "inline",
+    "optimize",
     "no_alloc",
 ];
 
@@ -142,7 +143,7 @@ impl Checker<'_> {
         };
         let name = parts.name;
         if !parts.namespaced && is_core_attribute(name) {
-            if matches!(name, "inline" | "no_alloc") {
+            if matches!(name, "inline" | "optimize" | "no_alloc") {
                 self.function_attribute_on_part(parent_kind, node);
             }
             return;

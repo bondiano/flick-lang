@@ -255,6 +255,39 @@ fn published_kind(text: &str, name: &str) -> String {
         .to_string()
 }
 
+/// One `Down 60000` fits the budget and two do not, so `Twice 60000` fits only
+/// by sharing: where it is written, and where it is known once `n` is inferred
+/// and decided at the end of the module.
+#[test]
+fn a_goal_decided_late_costs_what_it_costs_where_it_is_written() {
+    let source = r"module App.Shared exposing (..)
+
+type Tag (n : Nat) = Tag
+
+type Down : Nat -> Nat
+type let rec Down n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Down m
+
+type Twice : Nat -> Nat
+type let Twice n = Down n + Down n
+
+written : Tag (Twice 60000) -> Tag 0
+let written t = t
+
+twice : forall (n : Nat). Tag n -> Tag (Twice n)
+let twice _ = Tag
+
+big : Tag 60000
+let big = Tag
+
+inferred : Unit -> Tag 0
+let inferred _ = twice big
+";
+    assert_eq!(diagnostics(source), Vec::<String>::new());
+}
+
 #[test]
 fn a_kind_with_parameters_gives_each_member_a_kind_for_every_parameter() {
     let src = "module App.Kinds exposing (Tree(..), Rose(..))\n\

@@ -12,6 +12,7 @@ import CallSite exposing (CallSite)
 import Failure
 import Reactivity.Atom exposing (Registry)
 import Stream.Core
+import Stream.Keyed
 import Ui.Core exposing (Setup)
 
 @label atom
@@ -206,6 +207,19 @@ foreign pure loader from "flick:rt" "atomLoader"
 query_stream : List String -> Stream.Core.Stream none e a -> Atom (Async a e)
 foreign pure query_stream from "flick:rt" "atomQueryStream"
   arity 2
+
+/// The rows `query` keeps, with their count and totals, after the latest
+/// batch of `changes`: a `query_stream` of `Stream.Keyed.live`. The rows and
+/// the totals change together, in one write of the atom. A run that fails or
+/// is started anew forgets its rows, so the first batch of `changes` must
+/// hold every row there is.
+keyed :
+  (Ord k, Ord group) =>
+  List String ->
+  Stream.Keyed.Query row out group ->
+  (Stream.Core.Stream none e (List (Stream.Keyed.Change k row)))^{} ->
+  Atom (Async (Stream.Keyed.View k out group) e)
+let keyed keys query changes = query_stream keys (Stream.Keyed.live query changes)
 
 /// `f`, after which, when it succeeds, every `query` of one of `keys` the
 /// registry reads runs anew: `let place = Atom.mutation ["orders"] Shop.place`.

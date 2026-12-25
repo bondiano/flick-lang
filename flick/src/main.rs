@@ -1,9 +1,6 @@
 use std::env;
 use std::ffi::OsString;
-use std::path::PathBuf;
 use std::process::ExitCode;
-use std::thread;
-use std::time::Duration;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::source::SourceMap;
@@ -15,7 +12,7 @@ use crate::args::{
 use crate::command::{Command, Outcome, finish as report, run_command};
 use crate::commands::{
     AddLibraryCommand, BuildCommand, CheckCommand, FmtCommand, MigrateCommand, ScaffoldCommand,
-    Verb,
+    Verb, Watcher,
 };
 
 mod apart;
@@ -47,27 +44,23 @@ mod toolchain;
 mod vm;
 mod workspace;
 
-/// Runs `command` again after every change of `paths`.
-fn watch_paths(command: &impl Command, global: &GlobalArguments, paths: &[PathBuf]) -> ExitCode {
+/// Runs `command` again after every change of the project's files, with its
+/// proof modules when `proofs`.
+fn watch(command: &impl Command, global: &GlobalArguments, proofs: bool) -> ExitCode {
+    let mut watcher = Watcher::of_project(global, proofs);
     loop {
-        let before = commands::settled_snapshot(paths);
+        let before = watcher.settled();
         let _ = run_command(command, global);
         timings::report(global);
         // once a build has used a backend, a signal cancels it instead of ending `flick`
-        while !child::interrupted() && commands::watch_snapshot(paths) == before {
-            thread::sleep(Duration::from_millis(200));
+        while !child::interrupted() && !watcher.changed(&before) {
+            watcher.pause();
         }
         if child::interrupted() {
             return ExitCode::from(130);
         }
         report::log(global, "a file changed: running again");
     }
-}
-
-/// Runs `command` again after every change of the project's files.
-fn watch(command: &impl Command, global: &GlobalArguments) -> ExitCode {
-    let paths = commands::watched(global);
-    watch_paths(command, global, &paths)
 }
 
 /// The dependency verb of a CLI command.
@@ -245,8 +238,7 @@ fn prove(options: &ProveArguments, global: &GlobalArguments) -> ExitCode {
     let watching = options.watch;
     let command = CheckCommand::prove(options, global.project.clone());
     if watching {
-        let watched = commands::watched_with_proofs(global);
-        watch_paths(&command, global, &watched)
+        watch(&command, global, true)
     } else {
         run_command(&command, global)
     }
@@ -260,7 +252,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
             let watching = options.watch;
             let command = CheckCommand::new(options, global.project.clone());
             if watching {
-                watch(&command, global)
+                watch(&command, global, false)
             } else {
                 run_command(&command, global)
             }
@@ -274,7 +266,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
                 Some(progress::Mode::for_cli(global)),
             );
             if watching {
-                watch(&command, global)
+                watch(&command, global, false)
             } else {
                 run_command(&command, global)
             }

@@ -44,7 +44,7 @@ pub use foreign::{
     ResultAdapter, Retention, Shape,
 };
 pub use handler::{Handled, Handler, OpArm};
-pub use inline::InlineHint;
+pub use inline::{InlineHint, OptimizeMode};
 pub use instance::{GenericInfo, InstanceInfo, default_method};
 pub use lang::{Lang, LangItem, Namespace, STRUCTURAL};
 pub use num::{Arith, Num, NumKind};

@@ -34,7 +34,9 @@ impl<'d> Gen<'_, 'd> {
                 out.push(group_doc);
             }
             let mark = mark!(self, item.span);
+            self.optimize = item.optimize_mode();
             let code = self.item(item);
+            self.optimize = None;
             for stmt in self.pending_op_defs.drain(..) {
                 out.push(stmt.doc);
             }

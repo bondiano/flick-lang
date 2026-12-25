@@ -252,6 +252,7 @@ impl<'a, 'd> Gen<'a, 'd> {
             module: &module.name,
             physical: &module.name,
             location: &|_, _| None,
+            optimize: None,
             options,
             #[cfg(feature = "component")]
             format,

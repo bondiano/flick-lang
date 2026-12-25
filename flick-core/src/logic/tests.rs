@@ -599,6 +599,7 @@ fn a_checked_lemma_for_equal_definitions_keeps_its_exact_subject() {
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body: Expr::new(ExprKind::Lit(Lit::Bool(true)), span()),
         },
     });

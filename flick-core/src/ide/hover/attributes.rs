@@ -24,6 +24,7 @@ const IMPLICIT: &str = "Opts an instance into automatic conversion between two d
 const WHEN: &str = "Restricts the module to environments whose active backend and host tags satisfy the boolean condition (`&&`, `||`, `!`, and parentheses), for example `@when \"js && !browser\"`. Unused imports of the module are allowed in other environments; reachable uses report `FLICK-P064`. Belongs before the module header.";
 const EXPORT: &str = "Exports a top-level function to the host under an explicit name, for example `@export \"addNumbers\"`. The target backend validates the host name, enforces uniqueness across the package, and rejects generic or dictionary-taking functions.";
 const INLINE: &str = "Hints how release builds treat calls of the top-level function declared next: `@inline` lets its body be expanded at calls in other modules where that pays, `@inline always` prefers expansion even where the size heuristic declines, and `@inline never` keeps calls of the body. A function takes one hint, before its signature or its `let`. The hint is checked but does not change generated code yet; a selected `@native` override still wins, and the hint promises nothing about purity, termination or a host compiler.";
+const OPTIMIZE: &str = "Sets the optimization preference for the next top-level function in release builds. `@optimize(speed)` favors faster execution, `@optimize(size)` favors smaller code, and `@optimize(none)` limits optimization for debugging and keeps the function out of line. Write one mode before the signature or the `let`.";
 const NO_ALLOC: &str = "Demands that the top-level function declared next allocates no memory from entry to return, also when it fails. The build for a target proves it or stops with `FLICK-T145`; direct WebAssembly and the Engine of the VM can prove it, JavaScript and Go refuse. `@no_alloc when wasm` limits the demand to the targets the condition holds for. The function is never expanded at its calls. The demand says nothing about stack depth, running time or copying into existing memory.";
 const CAPABILITY: &str = "Claims a storage capability, `Send`, `Share` or `DeepImmutable`, for the type declared next, whose representation typing cannot see: a type without a body, or a native type. `when` lists the class each parameter needs, as `@capability Send when Send k, Send v`; a `Share` or `DeepImmutable` claim gives `Send` too. A native type's covering body must derive the claim (`FLICK-T120`, `FLICK-T121`, `FLICK-T122`). Outside the built-in modules a claim needs `@reviewed` (`FLICK-R016`).";
 const REVIEWED: &str = "Vouches for the `@capability` claims of the type declared next: names the package whose representation was reviewed and the SHA-256 of its version, as `@reviewed \"pkg@1.2.0 sha256:…\"`. Outside the built-in modules a claim needs it (`FLICK-R016`).";
@@ -125,6 +126,7 @@ impl Ide<'_> {
             "when" if !parts.namespaced => WHEN,
             "export" if !parts.namespaced => EXPORT,
             "inline" if !parts.namespaced => INLINE,
+            "optimize" if !parts.namespaced => OPTIMIZE,
             "no_alloc" if !parts.namespaced => NO_ALLOC,
             "capability" if !parts.namespaced => CAPABILITY,
             "reviewed" if !parts.namespaced => REVIEWED,
@@ -141,7 +143,15 @@ impl Ide<'_> {
             }
         };
         let mut code = format!("@{attr_name}");
-        let written = ["when", "export", "no_alloc", "capability", "reviewed"].contains(&attr_name);
+        let written = [
+            "when",
+            "export",
+            "optimize",
+            "no_alloc",
+            "capability",
+            "reviewed",
+        ]
+        .contains(&attr_name);
         if written || backend_attr.is_some() || plugin_attr {
             // its arguments are strings/numbers too: the attribute as written
             let (start, end) = attribute.range();

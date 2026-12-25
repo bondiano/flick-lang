@@ -101,6 +101,7 @@ fn value_item(name: &str, params: Vec<Param>, body: Expr) -> Item {
             dict_constraints: vec![],
             ty: None,
             inline: None,
+            optimize: None,
             body: Expr::new(
                 ExprKind::Lambda {
                     params,
@@ -450,6 +451,7 @@ fn builtin_identity_confers_no_ordinary_inlining_privilege() {
         ),
         projection: None,
         inline: None,
+        optimize: None,
     };
     let ext_hinted = Generic {
         inline: Some(InlineHint::Prefer),

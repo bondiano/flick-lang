@@ -37,6 +37,7 @@ fn typed(ty: &mut dyn FnMut(IrType) -> TypeRef) -> crate::Program {
         dict_constraints: Vec::new(),
         ty: Some(pair.clone()),
         inline: None,
+        optimize: None,
         body: Expr::with_ty(ExprKind::Tuple(vec![a, b]), span, Some(pair)),
     };
     p

@@ -119,6 +119,7 @@ fn def_table_caps_unavailable_polymorphic_cartesian_probes() {
                 dict_constraints: Vec::new(),
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: lam(
                     &["x"],
                     app(

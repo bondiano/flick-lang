@@ -69,6 +69,10 @@
           "named": true
         },
         {
+          "type": "optimize_mode",
+          "named": true
+        },
+        {
           "type": "parens",
           "named": true
         },
@@ -141,6 +145,10 @@
         },
         {
           "type": "operator",
+          "named": true
+        },
+        {
+          "type": "optimize_mode",
           "named": true
         },
         {
@@ -224,6 +232,10 @@
           "named": true
         },
         {
+          "type": "optimize_mode",
+          "named": true
+        },
+        {
           "type": "parens",
           "named": true
         },
@@ -245,6 +257,11 @@
   },
   {
     "type": "operator",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "optimize_mode",
     "named": true,
     "fields": {}
   },
@@ -306,6 +323,10 @@
         },
         {
           "type": "operator",
+          "named": true
+        },
+        {
+          "type": "optimize_mode",
           "named": true
         },
         {
@@ -382,6 +403,10 @@
         },
         {
           "type": "operator",
+          "named": true
+        },
+        {
+          "type": "optimize_mode",
           "named": true
         },
         {
@@ -847,6 +872,14 @@
   },
   {
     "type": "shared",
+    "named": false
+  },
+  {
+    "type": "size",
+    "named": false
+  },
+  {
+    "type": "speed",
     "named": false
   },
   {

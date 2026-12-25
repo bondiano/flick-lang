@@ -251,6 +251,8 @@ pub enum InlinePolicy {
     SingleUsePrivate,
     Shaped,
     HintAlways,
+    OptimizeSpeed,
+    OptimizeSize,
     CostTrial,
 }
 
@@ -263,6 +265,8 @@ impl InlinePolicy {
             Self::SingleUsePrivate => "single_use_private",
             Self::Shaped => "shaped",
             Self::HintAlways => "hint_always",
+            Self::OptimizeSpeed => "optimize_speed",
+            Self::OptimizeSize => "optimize_size",
             Self::CostTrial => "cost_trial",
         }
     }

@@ -11,6 +11,7 @@ use std::mem;
 
 use crate::Known;
 use crate::ir::{Expr, ExprKind, Lit, Pat, Stage, Stmt};
+use flick_ir::OptimizeMode;
 
 use super::candidates::CallLookup;
 use super::decision::decide_call_site;
@@ -41,7 +42,7 @@ pub(super) struct PassEnv<'a> {
 
 #[derive(Clone, Copy)]
 pub(in crate::opt) enum ItemMode {
-    Value,
+    Value(Option<OptimizeMode>),
     Destructure,
     InstanceMethod,
 }
@@ -64,6 +65,7 @@ pub(super) enum WalkMode {
 pub(super) struct WalkState<'p, 's> {
     pub env: &'p PassEnv<'p>,
     pub mode: WalkMode,
+    pub optimize: Option<OptimizeMode>,
     pub fresh: &'s mut usize,
     pub stats: &'s mut ModuleInlineStats,
     pub work: &'s mut InlineWorkState,
@@ -100,10 +102,11 @@ pub(super) fn run_walk(
     if !contains_pure_app(body) {
         return false;
     }
-    let (res_ctx, at_value_root) = match mode {
-        ItemMode::Value => (ResultContext::Natural, true),
-        ItemMode::Destructure => (ResultContext::Natural, false),
-        ItemMode::InstanceMethod => (ResultContext::Erased, false),
+    let (res_ctx, at_value_root, optimize) = match mode {
+        ItemMode::Value(Some(OptimizeMode::None)) => return false,
+        ItemMode::Value(optimize) => (ResultContext::Natural, true, optimize),
+        ItemMode::Destructure => (ResultContext::Natural, false, None),
+        ItemMode::InstanceMethod => (ResultContext::Erased, false, None),
     };
     let mut active = Vec::new();
     if let Some(name) = enclosing {
@@ -112,6 +115,7 @@ pub(super) fn run_walk(
     let mut walker = WalkState {
         env,
         mode: walk_mode,
+        optimize,
         fresh,
         stats,
         work,

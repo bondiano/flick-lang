@@ -360,6 +360,7 @@ impl<'a> Gen<'a> {
         self.context = Some("fb");
         let mut cases = Vec::new();
         for (k, (_, params, body)) in functions.iter().enumerate() {
+            self.optimize = items[self.groups[g].items[k]].optimize_mode();
             // local names are unique only within a definition
             self.go_types.clear();
             self.clear_schema_locals();
@@ -380,6 +381,7 @@ impl<'a> Gen<'a> {
             let stmts = a.concat(finish_stmts(a, stmts)).nest(a, INDENT);
             cases.push(statement(a, docvec![a, "case ", k, ":", stmts]));
         }
+        self.optimize = None;
         self.go_types.clear();
         self.clear_schema_locals();
         self.local_funcs.clear();

@@ -430,6 +430,7 @@ ui/form
 ui/host
 ui/host_field
 ui/hydrate
+ui/keyed
 ui/navigate
 ui/parity
 ui/query

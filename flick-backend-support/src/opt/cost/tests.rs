@@ -114,6 +114,7 @@ fn value_item(name: &str, type_params: Vec<String>, params: Vec<Param>, body: Ex
             dict_constraints: vec![],
             ty: None,
             inline: None,
+            optimize: None,
             body: lam,
         },
         span: at(),

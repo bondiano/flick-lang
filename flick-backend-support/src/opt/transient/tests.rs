@@ -102,6 +102,7 @@ fn val_item(name: &str, body: Expr) -> Item {
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body,
         },
         span: s(),
@@ -142,7 +143,7 @@ fn approves_fold_left_and_fold_right_and_respects_target_caps() {
         ),
         local("xs"),
     );
-    let m = module_of(vec![val_item("f1", fold_left), val_item("f2", fold_right)]);
+    let mut m = module_of(vec![val_item("f1", fold_left), val_item("f2", fold_right)]);
     let lang = Known::of(&[]);
 
     // Disabled by default (JS/Wasm).
@@ -154,6 +155,13 @@ fn approves_fold_left_and_fold_right_and_respects_target_caps() {
     assert_eq!(go.stats.fold_left_sessions, 1);
     assert_eq!(go.stats.fold_right_sessions, 1);
     assert_eq!(go.folds.len(), 2);
+
+    if let ItemKind::Value { optimize, .. } = &mut m.items[0].kind {
+        *optimize = Some(flick_ir::OptimizeMode::None);
+    }
+    let mixed = analyze_module(&m, &[], &lang, TransientCaps::ALL_GO);
+    assert_eq!(mixed.stats.fold_left_sessions, 0);
+    assert_eq!(mixed.stats.fold_right_sessions, 1);
 }
 
 #[test]

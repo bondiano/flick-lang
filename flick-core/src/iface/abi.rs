@@ -91,6 +91,9 @@ pub struct Summary {
     /// interface alone has no body to expand and keeps the call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inline: Option<InlineHint>,
+    /// The release optimization goal of the exported function.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optimize: Option<flick_ir::OptimizeMode>,
 }
 
 /// Whether a count is left out of the interface file.

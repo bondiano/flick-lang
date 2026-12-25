@@ -387,3 +387,66 @@ let main () =
         "specialized `@inline` copy must inline:\n{js_app}"
     );
 }
+
+#[test]
+fn optimize_modes_control_imported_calls_in_release_only() {
+    let lib = "\
+module Lib exposing (mix)
+
+@inline
+mix : Int -> Int
+let mix x = x * 3 + x * 5 + x * 7
+";
+    let app = "\
+module App exposing (fast, compact, trace, main)
+
+import Host
+import Lib
+import List
+import Platform
+
+@optimize(speed)
+@inline never
+fast : Int -> Int
+let fast x = Lib.mix x + 1
+
+@optimize(size)
+@inline never
+compact : Int -> Int
+let compact x = Lib.mix x + 1
+
+@optimize(none)
+trace : Int -> Int
+let trace x = Lib.mix x + 1
+
+main : Unit ->{Host.Arguments, Host.Console} Unit
+let main () =
+  let n = List.length (Platform.args ())
+  Platform.stdout_line (show (fast n + compact n + trace n))
+";
+    let files = [("src/Lib.fl", lib), ("src/App.fl", app)];
+    for release in [false, true] {
+        let (js, go) = build_project("App", "src/App.fl", &files, release);
+        let js_app = find_artifact(&js, "_flick/App.js");
+        let go_app = find_artifact(&go, "go/main/m_App.go");
+        for name in ["fast", "compact", "trace"] {
+            let keeps_call = !release || name != "fast";
+            assert_eq!(
+                js_export(js_app, name).contains("Lib.mix"),
+                keeps_call,
+                "{name} in JS:\n{js_app}"
+            );
+            assert_eq!(
+                go_fn(go_app, name).contains("F_Lib__mix"),
+                keeps_call,
+                "{name} in Go:\n{go_app}"
+            );
+        }
+        assert_eq!(
+            go_app.contains("//go:noinline\nfunc F_App__trace("),
+            release,
+            "{go_app}"
+        );
+        assert_eq!(run_emitted_go(&go, &["x"]), "48\n");
+    }
+}

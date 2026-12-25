@@ -47,6 +47,8 @@ flick-trace = { path = "../flick-trace" }
 flick-vm = { path = "../vm/flick-vm", default-features = false, features = ["native-host", "record-shapes"], optional = true }
 flick-wasmtime-host = { path = "../flick-wasmtime-host", features = ["component-model", "cache"], optional = true }
 fln = { workspace = true }
+# wakes `--watch` and `dev`; without it they walk the tree at every tick
+notify = "8.2.2"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 reedline = "=0.53.0"
 # the transitions of the bytecode inspector and the welcome banner

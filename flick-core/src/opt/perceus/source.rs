@@ -519,6 +519,7 @@ fn lower_in<'a>(
         iterable_loops: HashMap::new(),
         active_for_loop: None,
         in_for_each_body: HashSet::new(),
+        optimize: None,
         debug_owner: None,
         debug_types: HashMap::new(),
         debug_entry: false,
@@ -573,6 +574,8 @@ struct Lower<'a> {
     in_for_each_body: HashSet<String>,
     /// The global whose body is being lowered, for debugger names.
     debug_owner: Option<Name>,
+    /// The current global's mode also applies to nested lambdas and helpers.
+    optimize: Option<flick_ir::OptimizeMode>,
     /// Checker types of the unique local names of `debug_owner`.
     debug_types: HashMap<String, TypeRef>,
     /// Whether the next lambda is the function `debug_owner` binds.

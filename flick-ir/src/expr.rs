@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Arith, Constraint, Constructor, Dict, Exports, Foreign, Handler, InlineCode, InlineHint,
-    InstanceInfo, Lift, Num, Span, Stage, TypeDecl, TypeRef,
+    InstanceInfo, Lift, Num, OptimizeMode, Span, Stage, TypeDecl, TypeRef,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +79,20 @@ pub struct Item {
 }
 
 impl Item {
+    /// Explicit optimization goal of a function, absent on all other items.
+    pub fn optimize_mode(&self) -> Option<OptimizeMode> {
+        match &self.kind {
+            ItemKind::Value { optimize, .. } => *optimize,
+            _ => None,
+        }
+    }
+
+    /// Optional body rewrites must leave an explicit `@optimize(none)`
+    /// alone. Reachability, typing and mandatory lowering still see it.
+    pub fn allows_optimization(&self) -> bool {
+        self.optimize_mode() != Some(OptimizeMode::None)
+    }
+
     /// Each expression the item holds: a body, the methods of an instance
     /// and the `catch` mapping of a foreign function.
     pub fn each_body<'a>(&'a self, f: &mut impl FnMut(&'a Expr)) {
@@ -110,6 +124,9 @@ pub enum ItemKind {
         /// Its `@inline` hint; none when unannotated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         inline: Option<InlineHint>,
+        /// The function's optimization goal, independent of its inline hint.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        optimize: Option<OptimizeMode>,
         body: Expr,
     },
     /// `let (a, b) = …`.

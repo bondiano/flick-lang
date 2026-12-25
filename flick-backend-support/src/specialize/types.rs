@@ -186,6 +186,7 @@ pub struct SpecializedDef {
     pub ty: Option<TypeRef>,
     /// The `@inline` hint of its source definition, which every copy keeps.
     pub inline: Option<InlineHint>,
+    pub optimize: Option<flick_ir::OptimizeMode>,
     /// Representation of the definition's value (`Unboxed` for specialized,
     /// `Boxed` for fallback).
     pub rep: ValueRep,

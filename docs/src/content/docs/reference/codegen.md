@@ -996,6 +996,13 @@ backend reads no environment tags here. A program that runs such a function
 requires the capability `memory.no-alloc`. A backend that advertises it has to
 confirm the code it generates or refuse the build with `FLICK-T145`.
 
+The optional `optimize` field of `ItemKind::Value` carries a function's
+[optimization goal](../syntax/#optimization-goals). JS, Go and the VM use
+it in the shared optimizer. Direct Wasm runs simplification and inlining
+for `speed` and `size` functions before layout specialization. Required
+lowering and ownership checks still apply to `none` functions. Go release
+builds also mark those functions with `//go:noinline`.
+
 Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.35.0"`),
 checked against the `ir` version range (`[0.35.0, 0.36.0)`) in its descriptor.
 The program holds the project's modules and the built-in modules they reach

@@ -34,13 +34,10 @@ impl<'a> PassCtx<'a, '_> {
     {
         let limits = MaterializeLimits::from_config(self.config);
         if !contains_callable(val) {
-            return match materialize(val, e.span, self.mat_ctx, limits) {
-                Err(reason) => Err((reason, true, None)),
-                Ok(mat) => match check_profitability(orig, &mat, removed_credit, self.config) {
-                    Ok(()) => Ok((mat.expr, mat.nodes, mat.bytes)),
-                    Err(reason) => Err((reason, true, Some((mat.nodes, mat.bytes)))),
-                },
-            };
+            let mat = materialize(val, e.span, self.mat_ctx, limits)
+                .map_err(|reason| (reason, true, None))?;
+            let verdict = check_profitability(orig, &mat, removed_credit, self.config);
+            return self.accept_residual(orig, mat, verdict);
         }
         if matches!(val, Value::Callable(_)) && !self.should_materialize_callable(e, env) {
             return Err((StopReason::Unmaterializable, true, None));
@@ -71,6 +68,25 @@ impl<'a> PassCtx<'a, '_> {
         } else {
             check_profitability(orig, &mat, removed_credit, self.config)
         };
+        self.accept_residual(orig, mat, verdict)
+    }
+
+    /// Check the final replacement, including any simplified closure. In a
+    /// size-sensitive caller, even credit for a specialized definition cannot
+    /// justify growing the expression or its literal payload.
+    fn accept_residual(
+        &self,
+        orig: ExprCost,
+        mat: Materialized,
+        verdict: Result<(), StopReason>,
+    ) -> Result<MaterializeSuccess, MaterializeFailure> {
+        if self.compact && (mat.nodes > orig.nodes || mat.bytes > orig.bytes) {
+            return Err((
+                StopReason::ResidualGrowth,
+                true,
+                Some((mat.nodes, mat.bytes)),
+            ));
+        }
         verdict
             .map(|()| (mat.expr, mat.nodes, mat.bytes))
             .map_err(|reason| (reason, true, Some((mat.nodes, mat.bytes))))

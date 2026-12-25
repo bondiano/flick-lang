@@ -98,7 +98,12 @@ pub(super) fn simplify_staged(staged: &mut [(String, String, Item)], own_names: 
         }
         let has_tiny = callees.values().any(|c| c.nodes <= ALWAYS_INLINE_NODES);
         for entry in staged.iter_mut() {
-            if own_names.contains(entry.0.as_str()) {
+            if own_names.contains(entry.0.as_str())
+                || matches!(
+                    entry.2.optimize_mode(),
+                    Some(flick_ir::OptimizeMode::None | flick_ir::OptimizeMode::Size)
+                )
+            {
                 continue;
             }
             let ItemKind::Value { body, .. } = &mut entry.2.kind else {
@@ -151,7 +156,7 @@ fn collect_callees(
         else {
             continue;
         };
-        if !dicts.is_empty() || *inline == Some(InlineHint::Never) {
+        if !item.allows_optimization() || !dicts.is_empty() || *inline == Some(InlineHint::Never) {
             continue;
         }
         let ExprKind::Lambda {

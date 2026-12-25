@@ -43,6 +43,9 @@ pub fn analyze_module(
         claimed_exprs: HashSet::new(),
     };
     for item in &module.items {
+        if !item.allows_optimization() {
+            continue;
+        }
         match &item.kind {
             ItemKind::Value {
                 name, dicts, body, ..

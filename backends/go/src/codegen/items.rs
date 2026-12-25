@@ -37,6 +37,7 @@ impl<'a> Gen<'a> {
         self.in_go_loop = false;
         // whether the declaration made now holds a `//line` directive
         let lines = self.lines;
+        self.optimize = item.optimize_mode();
         match &item.kind {
             ItemKind::Value {
                 name, dicts, body, ..
@@ -61,6 +62,11 @@ impl<'a> Gen<'a> {
                     } => {}
                     Shape::Func { alias_of: None, .. } => {
                         let decl = self.function(name, dicts, body);
+                        let decl = if self.specialized && !item.allows_optimization() {
+                            docvec![a, "//go:noinline", a.line(), decl]
+                        } else {
+                            decl
+                        };
                         decls.push((decl, self.lines > lines));
                     }
                 }
@@ -109,6 +115,7 @@ impl<'a> Gen<'a> {
             // a service is its key, written where it is used
             ItemKind::Constructor(_) | ItemKind::Service { .. } => {}
         }
+        self.optimize = None;
     }
 
     fn instance_item(

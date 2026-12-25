@@ -106,7 +106,7 @@ impl<'d> Gen<'_, 'd> {
                 // exhaustive: what reaches a failure passes the last test
                 let (cases, default) = match cases.split_last() {
                     Some(((_, last), rest))
-                        if self.options.release && matches!(graph.nodes[*default], Node::Fail) =>
+                        if self.optimize_body() && matches!(graph.nodes[*default], Node::Fail) =>
                     {
                         (rest, *last)
                     }
@@ -157,7 +157,7 @@ impl<'d> Gen<'_, 'd> {
             Node::Leaf { arm, binds } => {
                 let body = &w.arms[*arm].body;
                 #[cfg(feature = "release-opt")]
-                if self.options.release {
+                if self.optimize_body() {
                     let body = self.inline_arm_fields(w, binds, body);
                     self.arm_body(&body, w.result, end);
                     return;
@@ -181,7 +181,7 @@ impl<'d> Gen<'_, 'd> {
         fall: Option<NodeId>,
         end: bool,
     ) -> bool {
-        if !self.options.release {
+        if !self.optimize_body() {
             return false;
         }
         let total: usize = cases.iter().map(|(ts, _)| ts.len()).sum();
@@ -260,7 +260,7 @@ impl<'d> Gen<'_, 'd> {
         fall: Option<NodeId>,
         end: bool,
     ) -> bool {
-        if !self.options.release {
+        if !self.optimize_body() {
             return false;
         }
         let total: usize = cases.iter().map(|(ts, _)| ts.len()).sum();

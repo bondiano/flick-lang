@@ -35,6 +35,8 @@
 //! runtime call: only pure code is rewritten, and the lazy cells of [`lazy`],
 //! each a contextual equivalence of the core.
 
+#[cfg(feature = "typed-ir")]
+mod annotated;
 mod beta;
 mod bounds;
 mod constants;
@@ -63,6 +65,8 @@ mod types;
 #[cfg(feature = "typed-ir")]
 mod variant_sroa;
 mod walk;
+#[cfg(feature = "typed-ir")]
+pub use annotated::optimize_annotated;
 pub use bounds::BoundsRewrite;
 pub use cost::{
     CostScope, InlineBudget, InlineCost, InlineWorkBudget, LocalBinding, ModuleInlineStats,
@@ -404,6 +408,7 @@ fn run_round(
     };
     for item in &mut module.items {
         let (mode, enclosing) = cost::CostRound::mode_of(item);
+        let compact = item.optimize_mode() == Some(flick_ir::OptimizeMode::Size);
         for body in bodies(item) {
             devirt::methods(body, &lookup, &mut st.fresh, 0);
             cost_round.run_fast_paths(
@@ -419,12 +424,16 @@ fn run_round(
                 &mut st.inline_work,
                 st.telemetry.as_mut().map(|(t, _)| &mut t.inline),
             );
-            project::projections(
-                body,
-                &|m, n| cost_round.projection_path(m, n),
-                ctx.lang,
-                &mut st.fresh,
-            );
+            // The compact call path measures the simplified replacement.
+            // Expanding a mapped projection here would bypass that check.
+            if !compact {
+                project::projections(
+                    body,
+                    &|m, n| cost_round.projection_path(m, n),
+                    ctx.lang,
+                    &mut st.fresh,
+                );
+            }
             fuse::fuse(body, &mut st.fresh, ctx.lang);
             lazy::hoist(body, &mut st.fresh, ctx.lang);
             simplify_with(body, &arities, ctx.lang, st.preserve_types);
@@ -510,7 +519,12 @@ fn run_eval_pass(
     }
 }
 
+/// Only optional rewrite passes use this view. In particular, keep walking
+/// every reference in a skipped body when computing reachability.
 fn bodies(item: &mut Item) -> Vec<&mut Expr> {
+    if !item.allows_optimization() {
+        return Vec::new();
+    }
     match &mut item.kind {
         ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => vec![body],
         ItemKind::Instance { methods, .. } => methods.iter_mut().map(|(_, m)| m).collect(),

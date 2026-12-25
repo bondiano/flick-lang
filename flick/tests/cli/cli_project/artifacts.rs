@@ -2,7 +2,8 @@ use super::*;
 #[cfg(feature = "wasm-backends")]
 use flick_core::types::{builtin_sources, implicit_package_of};
 use std::collections::BTreeSet;
-use std::str;
+use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::{str, thread};
 
 #[test]
 fn cache_identity_keeps_selected_roots_separate_from_available_sources() {
@@ -176,23 +177,26 @@ fn failed_generation_builds_release_their_reservations() {
     );
 }
 
-#[test]
-fn build_watch_follows_changes_creation_and_deletion_with_a_future_file() {
-    use std::thread;
-    use std::time::{Duration, Instant, UNIX_EPOCH};
+/// `flick build --watch` in a project, ended with the test.
+struct Watcher(process::Child);
 
-    struct Watcher(process::Child);
-    impl Drop for Watcher {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
+impl Watcher {
+    fn start(dir: &Path) -> Self {
+        Self(
+            process::Command::new(env!("CARGO_BIN_EXE_flick"))
+                .args(["build", "--watch"])
+                .current_dir(dir)
+                .stdout(Stdio::null())
+                .spawn()
+                .expect("watch"),
+        )
     }
-    fn until(child: &mut process::Child, ready: impl Fn() -> bool) {
+
+    fn until(&mut self, ready: impl Fn() -> bool) {
         let deadline = Instant::now() + Duration::from_mins(1);
         while !ready() {
             assert!(
-                child.try_wait().expect("watch status").is_none(),
+                self.0.try_wait().expect("watch status").is_none(),
                 "watch exited"
             );
             assert!(
@@ -202,6 +206,59 @@ fn build_watch_follows_changes_creation_and_deletion_with_a_future_file() {
             thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn build_watch_follows_a_library_added_while_it_runs() {
+    let library =
+        |answer| format!("module Lib.Answer exposing (answer)\nlet answer = \"{answer}\"\n");
+    let dir = project(
+        "cli_watch_added_library",
+        &[
+            ("app/flick.toml", LIB),
+            (
+                "app/src/Main.fl",
+                "module Main exposing (shown)\nlet shown = \"alone\"\n",
+            ),
+            (
+                "lib/flick.toml",
+                "schema-version = 1\n\n[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[project]\nkind = \"lib\"\n",
+            ),
+            ("lib/src/Lib/Answer.fl", &library("first")),
+        ],
+    );
+    let app = dir.join("app");
+    let built = |text: &str| {
+        let source = fs::read_to_string(app.join("dist/Main.js")).unwrap_or_default();
+        let library = fs::read_to_string(app.join("dist/Lib/Answer.js")).unwrap_or_default();
+        source.contains(text) || library.contains(text)
+    };
+    let mut watch = Watcher::start(&app);
+    watch.until(|| built("alone"));
+    fs::write(
+        app.join("flick.toml"),
+        format!("{LIB}\n[dependencies]\nlib = {{ path = \"../lib\" }}\n"),
+    )
+    .expect("dependency");
+    fs::write(
+        app.join("src/Main.fl"),
+        "module Main exposing (shown)\nimport Lib.Answer\nlet shown = Lib.Answer.answer\n",
+    )
+    .expect("import");
+    watch.until(|| built("first"));
+    fs::write(dir.join("lib/src/Lib/Answer.fl"), library("second")).expect("library");
+    watch.until(|| built("second"));
+}
+
+#[test]
+fn build_watch_follows_changes_creation_and_deletion_with_a_future_file() {
     let dir = project(
         "cli_watch_future",
         &[
@@ -224,15 +281,8 @@ fn build_watch_follows_changes_creation_and_deletion_with_a_future_file() {
     };
     set_time(&dir.join("src/Future.fl"), 4_102_444_800);
     set_time(&dir.join("src/Main.fl"), 1_000);
-    let mut watch = Watcher(
-        process::Command::new(env!("CARGO_BIN_EXE_flick"))
-            .args(["build", "--watch"])
-            .current_dir(&dir)
-            .stdout(Stdio::null())
-            .spawn()
-            .expect("watch"),
-    );
-    until(&mut watch.0, || cached(&dir) == 1);
+    let mut watch = Watcher::start(&dir);
+    watch.until(|| cached(&dir) == 1);
     let original = fs::read(dir.join("dist/Main.js")).expect("initial artifact");
     fs::write(
         dir.join("src/Main.fl"),
@@ -240,7 +290,7 @@ fn build_watch_follows_changes_creation_and_deletion_with_a_future_file() {
     )
     .expect("change");
     set_time(&dir.join("src/Main.fl"), 2_000);
-    until(&mut watch.0, || cached(&dir) == 2);
+    watch.until(|| cached(&dir) == 2);
     assert_ne!(
         fs::read(dir.join("dist/Main.js")).expect("changed artifact"),
         original
@@ -250,10 +300,10 @@ fn build_watch_follows_changes_creation_and_deletion_with_a_future_file() {
         "module New exposing (answer)\nlet answer = 3\n",
     )
     .expect("create");
-    until(&mut watch.0, || cached(&dir) == 3);
+    watch.until(|| cached(&dir) == 3);
     assert!(dir.join("dist/New.js").exists(), "new paths are built");
     fs::remove_file(dir.join("src/New.fl")).expect("delete");
-    until(&mut watch.0, || !dir.join("dist/New.js").exists());
+    watch.until(|| !dir.join("dist/New.js").exists());
     assert_eq!(
         cached(&dir),
         3,

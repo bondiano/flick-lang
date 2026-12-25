@@ -83,7 +83,7 @@ impl<'d> Gen<'_, 'd> {
         arms: &[Arm],
         into: Option<&str>,
     ) -> Option<Js<'d>> {
-        if !self.options.release {
+        if !self.optimize_body() {
             return None;
         }
         let get = direct_get_call(scrutinee, self.options.lang)?;
@@ -130,7 +130,7 @@ impl<'d> Gen<'_, 'd> {
     }
 
     pub(super) fn match_direct_get_tail(&mut self, scrutinee: &Expr, arms: &[Arm]) -> bool {
-        if !self.options.release {
+        if !self.optimize_body() {
             return false;
         }
         let Some(get) = direct_get_call(scrutinee, self.options.lang) else {
@@ -154,7 +154,7 @@ impl<'d> Gen<'_, 'd> {
     }
 
     pub(super) fn match_direct_get_discard(&mut self, scrutinee: &Expr, arms: &[Arm]) -> bool {
-        if !self.options.release {
+        if !self.optimize_body() {
             return false;
         }
         let Some(get) = direct_get_call(scrutinee, self.options.lang) else {

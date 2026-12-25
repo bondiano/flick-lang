@@ -21,6 +21,7 @@ fn source_name(unique: &str) -> &str {
 /// The names of the enclosing global while a nested global is lowered.
 pub(super) struct SavedOwner {
     owner: Option<Name>,
+    optimize: Option<flick_ir::OptimizeMode>,
     types: HashMap<String, TypeRef>,
     entry: bool,
 }
@@ -120,7 +121,12 @@ impl Lower<'_> {
     /// within it; `entry` tells whether it is a lambda. Returns what
     /// [`Self::leave_debug_owner`] restores.
     pub(super) fn enter_debug_owner(&mut self, owner: &Name, entry: bool) -> SavedOwner {
+        let optimize = self
+            .sources
+            .get(owner)
+            .and_then(|item| item.optimize_mode());
         SavedOwner {
+            optimize: mem::replace(&mut self.optimize, optimize),
             owner: self.debug_owner.replace(owner.clone()),
             types: mem::take(&mut self.debug_types),
             entry: mem::replace(&mut self.debug_entry, entry),
@@ -128,6 +134,7 @@ impl Lower<'_> {
     }
 
     pub(super) fn leave_debug_owner(&mut self, saved: SavedOwner) {
+        self.optimize = saved.optimize;
         self.debug_owner = saved.owner;
         self.debug_types = saved.types;
         self.debug_entry = saved.entry;

@@ -141,3 +141,19 @@ let known = Lib.inc 41
         );
     }
 }
+
+#[test]
+fn optimize_only_edits_change_the_cached_callers_policy() {
+    let lib = "module Lib exposing (mix)\n\n@inline\nmix : Int -> Int\nlet mix x = x * 3 + x * 5 + x * 7\n";
+    let mut warm_cache = ModuleCache::default();
+    warm_cache.keep_ir(true);
+    for mode in ["speed", "size", "none", "speed"] {
+        let app = format!(
+            "module App exposing (result)\n\nimport Lib\n\n@optimize({mode})\nresult : Int -> Int\nlet result x = Lib.mix x + 1\n"
+        );
+        let warm = emit_release_js_with_cache(lib, &app, Some(&mut warm_cache));
+        let cold = emit_release_js_with_cache(lib, &app, None);
+        assert_eq!(warm, cold, "{mode}");
+        assert_eq!(warm.contains("Lib.mix("), mode != "speed", "{mode}: {warm}");
+    }
+}

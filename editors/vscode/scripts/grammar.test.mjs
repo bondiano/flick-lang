@@ -109,6 +109,14 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("@no_alloc when wasm", "@no_alloc").includes("entity.other.attribute-name.flick"));
   assert.ok(scopesFor("@no_alloc when wasm", "when").includes("keyword.control.flick"));
   assert.ok(scopesFor("@inline never", "never").includes("keyword.other.flick"));
+  for (const mode of ["speed", "size", "none"]) {
+    for (const attr of [`@optimize(${mode})`, `@optimize ${mode}`]) {
+      assert.ok(scopesFor(attr, "@optimize").includes("entity.other.attribute-name.flick"));
+      assert.ok(scopesFor(attr, mode).includes("keyword.other.flick"));
+    }
+  }
+  assert.ok(!scopesFor("let speed = size", "size").includes("keyword.other.flick"));
+  assert.ok(!scopesFor("@optimize.plugin speed", "speed").includes("keyword.other.flick"));
   assert.ok(scopesFor("@inline.hot never", "@inline.hot").includes("entity.other.attribute-name.flick"));
   assert.ok(!scopesFor("let x = never always", "always").includes("keyword.other.flick"));
   assert.ok(scopesFor('@meta.prefix "v1"', "@meta.prefix").includes("entity.other.attribute-name.flick"));

@@ -80,6 +80,7 @@ fn long_let_chain_module(lines: usize) -> Module {
                 dict_constraints: vec![],
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: lambda,
             },
             span: at(),

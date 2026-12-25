@@ -1,0 +1,164 @@
+/// The rows a query keeps, their count and their integer totals, kept up to
+/// date from changes of single rows.
+///
+/// A source tells which rows changed, by key, and `apply` revises a view of
+/// them: it evaluates the query for the changed rows only and corrects the
+/// totals by the difference. A batch of `m` changes to a view of `n` rows
+/// takes `O(m log n)`, where filtering every row anew reads them all.
+///
+/// Rows, count and totals are parts of one value, so nobody sees a count of
+/// one batch beside the rows of another. A view is data and is never changed
+/// in place: a batch that fails before `apply` leaves the view that was there.
+module Stream.Keyed exposing (
+  Change(..),
+  Query,
+  Sums,
+  View,
+  empty,
+  apply,
+  live,
+  rows,
+  count,
+  total,
+  groups,
+)
+
+import List
+import Option
+import OrderedMap
+import Seq
+import Stream.Core exposing (Stream)
+import Stream.Transform
+
+/// A change of the row of one key.
+type Change k row =
+  /// The row of the key now, whether or not it had one.
+  | Put k row
+  /// The key has no row now. Removing a key without one changes nothing.
+  | Remove k
+
+/// What a view shows of its rows.
+type alias Query row out group = {
+  /// Whether the view shows the row.
+  keep : row -> Bool
+  /// What it shows of a kept row.
+  project : row -> out
+  /// The group a kept row counts in; `fun _ -> ()` for one group.
+  group : row -> group
+  /// What a kept row adds to the totals.
+  amount : row -> Int
+}
+
+/// The number of rows and the sum of their amounts, which wraps around as
+/// `Int` addition does.
+type alias Sums = { count : Int; total : Int }
+
+/// What a kept row contributes, stored to take it back later.
+type alias Kept out group = { out : out; group : group; amount : Int }
+
+/// The kept rows by key with their sums, in all and by group. Rows the query
+/// does not keep take no space.
+opaque type View k out group =
+  | View {
+    kept : OrderedMap.OrderedMap k (Kept out group)
+    total : Int
+    groups : OrderedMap.OrderedMap group Sums
+  }
+
+/// The view of no rows.
+empty : View k out group
+let empty = View { kept = OrderedMap.empty; total = 0; groups = OrderedMap.empty }
+
+/// `sums` with `rows` more rows and `amount` more in `group`; a group without
+/// rows is gone.
+counted :
+  Ord group =>
+  group -> Int -> Int -> OrderedMap.OrderedMap group Sums -> OrderedMap.OrderedMap group Sums
+let counted group rows amount sums =
+  let old = Option.with_default { count = 0; total = 0 } (OrderedMap.get group sums)
+  if old.count + rows == 0 then
+    OrderedMap.remove group sums
+  else
+    OrderedMap.insert group { count = old.count + rows; total = old.total + amount } sums
+
+/// The view with the contribution of `key` taken back.
+without : (Ord k, Ord group) => k -> View k out group -> View k out group
+let without key (View v) =
+  match OrderedMap.get key v.kept with
+  | None -> View v
+  | Some old ->
+    View {
+      kept = OrderedMap.remove key v.kept
+      total = v.total - old.amount
+      groups = counted old.group (-1) (0 - old.amount) v.groups
+    }
+
+/// The view with the contribution of `row`, whose key has none.
+with_row :
+  (Ord k, Ord group) => Query row out group -> k -> row -> View k out group -> View k out group
+let with_row query key row (View v) =
+  if query.keep row then
+    let new = { out = query.project row; group = query.group row; amount = query.amount row }
+    View {
+      kept = OrderedMap.insert key new v.kept
+      total = v.total + new.amount
+      groups = counted new.group 1 new.amount v.groups
+    }
+  else
+    View v
+
+/// The view after a batch of changes, starting from `empty` and the full set
+/// of rows as the first batch. The last change of a key wins, so the query is
+/// evaluated once for each changed key at most. Give every batch of a view
+/// the same query: rows that do not change keep what theirs gave.
+apply :
+  (Ord k, Ord group) =>
+  Query row out group -> List (Change k row) -> View k out group -> View k out group
+let apply query changes before =
+  let latest =
+    List.fold_left
+      (fun rows change ->
+        match change with
+        | Put key row -> OrderedMap.insert key (Some row) rows
+        | Remove key -> OrderedMap.insert key None rows
+      )
+      OrderedMap.empty
+      changes
+  Seq.fold
+    (fun after (key, change) ->
+      let taken = without key after
+      match change with
+      | Some row -> with_row query key row taken
+      | None -> taken
+    )
+    before
+    (OrderedMap.to_seq latest)
+
+/// The view after each batch of `changes`.
+///
+/// Each run of the stream starts from no rows. The first batch must therefore
+/// hold every row there is: a run after a failure or a new subscription then
+/// ends up where one without them does.
+live :
+  (Ord k, Ord group) =>
+  Query row out group -> (Stream r e (List (Change k row)))^c -> (Stream r e (View k out group))^c
+let live query changes =
+  // `scan` starts with the view before any batch, which is not a result yet
+  Stream.Transform.drop 1 (Stream.Transform.scan empty (fun v batch -> apply query batch v) changes)
+
+/// The kept rows as the query shows them, by ascending key.
+rows : View k out group -> List (k, out)
+let rows (View v) =
+  Seq.to_list (Seq.map (fun (key, kept) -> (key, kept.out)) (OrderedMap.to_seq v.kept))
+
+/// How many rows are kept, in `O(1)`.
+count : View k out group -> Int
+let count (View v) = OrderedMap.size v.kept
+
+/// The sum of the amounts of the kept rows, in `O(1)`.
+total : View k out group -> Int
+let total (View v) = v.total
+
+/// The groups that have kept rows with their sums, by ascending group.
+groups : View k out group -> List (group, Sums)
+let groups (View v) = Seq.to_list (OrderedMap.to_seq v.groups)

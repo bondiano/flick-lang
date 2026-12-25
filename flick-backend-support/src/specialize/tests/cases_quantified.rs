@@ -188,6 +188,7 @@ fn quantified_super_apply_devirtualizes_and_preserves_dynamic_identities() {
             dict_constraints: Vec::new(),
             ty: Some(fn_str.clone()),
             inline: None,
+            optimize: None,
             body: Expr::with_ty(
                 ExprKind::Lambda {
                     params: vec![param_x.clone()],
@@ -236,6 +237,7 @@ fn quantified_super_apply_devirtualizes_and_preserves_dynamic_identities() {
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body: Expr::new(
                 ExprKind::Dictionary(vec![(
                     "tag".into(),
@@ -327,6 +329,7 @@ fn quantified_super_apply_devirtualizes_and_preserves_dynamic_identities() {
             dict_constraints: Vec::new(),
             ty: Some(str_t.clone()),
             inline: None,
+            optimize: None,
             body: concat(
                 concat(
                     call_rq(q_reader.clone(), base_id, "0"),

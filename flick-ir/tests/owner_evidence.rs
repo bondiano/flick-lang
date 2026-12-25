@@ -49,6 +49,7 @@ fn program(body: Expr) -> Program {
                     dict_constraints: vec![],
                     ty: None,
                     inline: None,
+                    optimize: None,
                     body,
                 },
             }],

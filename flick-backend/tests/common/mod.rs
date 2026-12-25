@@ -26,6 +26,7 @@ pub fn request() -> BuildRequest {
                 dict_constraints: vec![],
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: Expr::new(
                     ExprKind::Lambda {
                         params: vec![Param {
