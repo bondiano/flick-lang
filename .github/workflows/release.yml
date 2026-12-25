@@ -58,14 +58,24 @@ jobs:
     with:
       mode: full
 
+  # Each VM distribution is a build of its own with full LTO. One job for the
+  # compiler and all three takes about its whole limit on macOS and Windows.
   build:
     needs: [version, checks, vm-checks, semantic-checks]
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.target }} (${{ matrix.part }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
+        part: [cli, vm]
+        target:
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - x86_64-pc-windows-msvc
+          - aarch64-pc-windows-msvc
         include:
           - { target: aarch64-apple-darwin, os: macos-15 }
           - { target: x86_64-apple-darwin, os: macos-15 }
@@ -81,24 +91,36 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.target }}
+          key: release-${{ matrix.target }}-${{ matrix.part }}
       - uses: actions/setup-node@v7
         with:
           node-version-file: .tool-versions
-      - run: cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
+      - if: matrix.part == 'cli'
+        run: cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
       - name: Seed official packages
+        if: matrix.part == 'cli'
         run: node tools/release/seed.mjs --out "target/${{ matrix.target }}/release/seed"
-      - name: Build and package VM runtimes and CLI archives
+      - name: Package the CLI with its dev VM
+        if: matrix.part == 'cli'
         shell: bash
         run: |
           node tools/release/vm-archives.mjs stage \
             --target "${{ matrix.target }}" \
             --out "target/release-archives/${{ matrix.target }}" \
+            --distributions dev \
             --with-cli \
             --seed-dir "target/${{ matrix.target }}/release/seed"
+      - name: Package the server and client VMs
+        if: matrix.part == 'vm'
+        shell: bash
+        run: |
+          node tools/release/vm-archives.mjs stage \
+            --target "${{ matrix.target }}" \
+            --out "target/release-archives/${{ matrix.target }}" \
+            --distributions server,client
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.target }}
+          name: ${{ matrix.target }}-${{ matrix.part }}
           path: |
             target/release-archives/${{ matrix.target }}/flick*-${{ matrix.target }}.tar.gz
             target/release-archives/${{ matrix.target }}/flick*-${{ matrix.target }}.zip
