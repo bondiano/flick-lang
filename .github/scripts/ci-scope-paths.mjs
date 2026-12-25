@@ -81,6 +81,7 @@ const DOC_ONLY_TOP_LEVEL = new Set([
   "CHANGELOG-0.2.md",
   "CHANGELOG-0.3.md",
   "CHANGELOG-0.4.md",
+  "CHANGELOG-0.5.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "DESIGN.md",
