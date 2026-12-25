@@ -1,0 +1,21 @@
+module App.TypeBudgetFit exposing (..)
+
+kind Truth = Yes | No
+
+type Tag (n : Nat) = Tag
+
+type Pick : Truth -> Nat -> Nat -> Nat
+type let Pick b x y = if b then x else y
+
+type Down : Nat -> Nat
+type let rec Down n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Down m
+
+// both take exactly the steps one reduction may take
+whole : Tag (Down 99998) -> Tag 0
+let whole t = t
+
+picked : Tag (Pick No 0 (Down 99997)) -> Tag 0
+let picked t = t

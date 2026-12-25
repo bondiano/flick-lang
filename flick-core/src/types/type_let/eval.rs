@@ -17,8 +17,7 @@ pub(super) use fuel::STEPS;
 pub use fuel::{BudgetKind, EvalBudget, EvalStats};
 pub(in crate::types) use fuel::{DiagTrace, Fuel, Stop};
 use matching::Matched;
-pub(in crate::types) use memo::EvalMemo;
-use memo::{MemoKey, MemoProbe};
+use memo::{MemoKey, MemoProbe, store_memo};
 pub(in crate::types) use ops::NAT;
 use ops::truth;
 
@@ -137,7 +136,7 @@ impl Checker<'_> {
             return Err(err);
         }
         if let Some(key) = memo_key {
-            self.store_memo(key, &normal);
+            store_memo(key, &normal, fuel);
         }
         Ok(normal)
     }
@@ -213,7 +212,7 @@ impl Checker<'_> {
             ty = rest.iter().cloned().fold(result, Type::app);
         }
         if let Some(key) = local_memo
-            && let Some(key) = self.store_memo(key, &ty)
+            && let Some(key) = store_memo(key, &ty, fuel)
             && outer_memo.is_none()
         {
             *outer_memo = Some(key);

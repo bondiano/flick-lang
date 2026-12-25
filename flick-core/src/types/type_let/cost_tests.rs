@@ -544,13 +544,13 @@ fn stopped_queries_do_not_poison_memo_and_open_terms_never_cache() {
     assert_eq!(generous.stats.memo_hits, 0);
     assert!(generous.stats.memo_misses >= 1);
 
-    // 4. Repeat closed query hits the memo table.
-    let mut warm = Fuel::with_budget(EvalBudget::COMPILE);
-    assert_eq!(checker.normalize_index(&call, &mut warm), Ok(value));
-    assert_eq!(warm.stats.memo_hits, 1);
-    assert_eq!(warm.stats.steps, 1);
+    // 4. The same query costs the same again: a result kept from an earlier
+    // goal would let the order of the goals decide which of them fit.
+    let mut again = Fuel::with_budget(EvalBudget::COMPILE);
+    assert_eq!(checker.normalize_index(&call, &mut again), Ok(value));
+    assert_eq!(again.stats, generous.stats);
 
-    // 5. Tighter symbol-byte budget STILL rejects even on a warm memo entry!
+    // 5. A tighter symbol-byte budget rejects a query that fitted before.
     let mut tiny_bytes = Fuel::with_budget(EvalBudget {
         max_symbol_bytes: 4,
         ..EvalBudget::COMPILE

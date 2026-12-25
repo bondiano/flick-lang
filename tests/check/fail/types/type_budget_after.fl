@@ -1,0 +1,23 @@
+module App.TypeBudgetAfter exposing (..)
+
+kind Truth = Yes | No
+
+type Tag (n : Nat) = Tag
+
+type Pick : Truth -> Nat -> Nat -> Nat
+type let Pick b x y = if b then x else y
+
+type Down : Nat -> Nat
+type let rec Down n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Down m
+
+warm : Tag (Down 2) -> Tag 0
+let warm t = t
+
+// one step over the limit, whatever was checked before it
+keep : Tag (Pick No 0 (Down 99998)) -> Tag 0
+let keep t = t
+
+//~ FLICK-T100 @20:13-20:35 reducing `Pick No 0 (Down 99998)` takes more than 100000 steps, or nests too deeply: compute less, or in a tail call
