@@ -1,0 +1,14 @@
+schema-version = 1
+
+[package]
+name = "void-app"
+version = "0.1.0"
+flick = ">=0.4, <0.5"
+
+[project]
+kind = "lib"
+
+[dependencies]
+std = "0.4.0"
+http = "0.4.0"
+rpc = "0.4.0"

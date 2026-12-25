@@ -1,10 +1,12 @@
 ---
 title: "Переносимый контракт UI и рендеринга"
 description: "Проект MVU в каждом компоненте, хранилищ как сервисов, компилируемых шаблонов, интерфейса хоста и метаданных для нативных целей."
-source_hash: 407aa8495a0fe0eb
+source_hash: "a38bc4d074cef873"
 ---
 
 **Проект архитектуры.** [Руководство по UI](../../reference/ui/) описывает доступный API. Этот проект заменяет решения, записанные для [#473](https://github.com/bondiano/flick-lang/issues/473): атомы как модель состояния, рендерер, получающий дерево целиком, и адаптер DOM на React. Он задаёт интерфейсы и поведение для работы в [эпике #385](https://github.com/bondiano/flick-lang/issues/385) и метаданные для нативных целей из [#496](https://github.com/bondiano/flick-lang/issues/496).
+
+В [репозитории flick-ui](https://github.com/bondiano/flick-ui) ведутся [DOM, серверный рендеринг и гидратация](https://github.com/bondiano/flick-ui/issues/17), [HTML на Go](https://github.com/bondiano/flick-ui/issues/18) и [терминальный хост](https://github.com/bondiano/flick-ui/issues/19). Flick предоставляет общие возможности плагинов. Контракт ниже описывает целевое поведение. Реализацию и тесты каждого хоста можно проверить в flick-ui.
 
 ## Задача
 

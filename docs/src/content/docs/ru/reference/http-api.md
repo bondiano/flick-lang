@@ -1,6 +1,6 @@
 ---
 title: "Типизированные HTTP API"
-source_hash: bada67c2ed9f5f32
+source_hash: "bc3bab5427ff339c"
 ---
 
 `HttpApi` позволяет описать HTTP API значениями программы: эндпоинты
@@ -156,11 +156,31 @@ import Codec
 #   let problem = { status = 404; body = Codec.json NotFound.schema }
 
 type alias Users = {
-  me : Authed (Get "/me" { headers : Credentials } String {Unauthorized});
-  profile : MaybeAuthed (Get "/profiles/:name" { headers : Credentials; path : Name } Profile {Unauthorized, NotFound});
-  post : Authed (Post "/notes" { headers : Credentials; payload : Note } (Created Note) {Unauthorized});
-} deriving HttpApi
+  me : Authed (Get "/me" {} String {Unauthorized});
+  profile : MaybeAuthed (Get "/profiles/:name" { path : Name } Profile {Unauthorized, NotFound});
+  post : Authed (Post "/notes" { payload : Note } (Created Note) {Unauthorized});
+} deriving HttpApi { headers = Credentials }
 ```
+
+Параметр `headers = Credentials` задаёт тип заголовков для всей группы.
+Эндпоинт может указать свой тип в поле `headers` запроса. Для защищённой
+группы все типы заголовков должны подходить одной проверке. Сами заголовки
+не включают проверку доступа. Для неё нужны `Authed` или `MaybeAuthed`.
+
+Если несколько методов используют один путь, дайте ему имя типа `Symbol`.
+Например, для маршрута из другого модуля объявите `type FollowUrl : Symbol`
+и затем `type alias FollowUrl = Profiles Username (Some Follow)`.
+В `Post FollowUrl` и `Delete FollowUrl` компилятор проверит поле
+`username` параметров пути.
+
+Для частичных обновлений `bio? : Option String` различает пропущенное поле
+(`None`), явный `null` (`Some None`) и строку (`Some (Some text)`).
+Канонический JSON-кодек схемы смешивает первые два случая. Укажите
+`optional_field "bio" (option_as_null String.json)` в кодеке запроса.
+В [Conduit](https://github.com/bondiano/flick-lang/blob/main/examples/conduit/contract/src/Conduit/Input.fl)
+функция [`Wire.optional`](https://github.com/bondiano/flick-lang/blob/main/examples/conduit/contract/src/Conduit/Wire.fl)
+выбирает кодек для каждого поля по его типу через `Record.AllFields`.
+Добавляйте поле в объявление записи один раз.
 
 - Поле называет эндпоинт, а имя типа в snake case — группу (`users`).
 - `Get`, `Post`, `Put`, `Patch` и `Delete` принимают путь, запрос — запись из

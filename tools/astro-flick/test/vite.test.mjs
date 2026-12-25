@@ -119,6 +119,23 @@ test("JS output follows project-wide source and configuration changes", async (t
   assert.equal((await load(plugin, file)).code, third.code, "deletions restore the matching input state");
 });
 
+test("Vite respects the project runtime and Astro keeps its rt browser runner", async (t) => {
+  const dir = fixture(t, "runtime");
+  const { config, file } = project(dir);
+  writeFileSync(config, readFileSync(config, "utf8").replace("[target.js]", '[target.js]\nruntime = "effect"'));
+  const options = { binary, outDir: path.join(dir, "out"), declarations: false };
+  const page = await load(flickVite(options), file);
+  assert.match(readFileSync(targetOf(page.code), "utf8"), /@flick-lang\/effect-ts/);
+
+  let plugin;
+  await flick(options).hooks["astro:config:setup"]({
+    updateConfig: ({ vite }) => { [plugin] = vite.plugins; },
+  });
+  const widget = await load(plugin, file);
+  assert.notEqual(targetOf(widget.code), targetOf(page.code));
+  assert.match(readFileSync(targetOf(widget.code), "utf8"), /@flick-lang\/runtime\/rt/);
+});
+
 test("concurrent SSR/client loads share only the in-flight real compiler build", async (t) => {
   const dir = fixture(t, "single-flight");
   const file = path.join(dir, "Shared.fl");
@@ -164,7 +181,7 @@ test("host build and dev profiles override project settings and respect an expli
     const file = path.join(root, "Profile.fl");
     writeFileSync(file, "module Profile exposing (state)\n\nimport Reactivity.Atom as Atom\n\nstate : Atom.Writable Int\nlet state = Atom.state 1\n");
     const plugin = flickVite({ binary, profile });
-    plugin.configResolved({ command, cacheDir: path.join(root, "cache") });
+    plugin.configResolved({ command, root, cacheDir: path.join(root, "cache") });
     const built = await imported((await load(plugin, file)).code);
     labels.push(built.state.label ?? null);
   }

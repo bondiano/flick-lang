@@ -34,3 +34,22 @@ type alias Lines = {
 
 find : HttpApi.Endpoint "find" (Handler Name Unit Unit Unit r {Gone} Name)
 let find = Lines.endpoints.find
+
+/// Shared headers apply to each request, with explicit per-endpoint overrides.
+type alias Auth = { authorization : String }
+  deriving Schema
+
+type alias Shared = {
+  profile : Get "/profiles/:name" { path : Name } Name {Gone}
+  ping : Get "/ping" {} String {}
+  trace : Get "/trace" { headers : Name } String {}
+} deriving HttpApi { headers = Auth }
+
+read_profile : HttpApi.Endpoint "profile" (Handler Name Unit Auth Unit r {Gone} Name)
+let read_profile = Shared.endpoints.profile
+
+ping : HttpApi.Endpoint "ping" (Handler Unit Unit Auth Unit r {} String)
+let ping = Shared.endpoints.ping
+
+trace : HttpApi.Endpoint "trace" (Handler Unit Unit Name Unit r {} String)
+let trace = Shared.endpoints.trace

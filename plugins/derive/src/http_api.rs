@@ -31,7 +31,7 @@ pub fn declarations(b: &mut Builder, target: &DeriveTarget) -> Result<NodeId, Re
     let record = (target.alias.as_ref())
         .map(|body| body.span)
         .ok_or_else(|| (whole, not_a_record(&me)))?;
-    let endpoints = endpoint::read(&target.decl, &me, record)?;
+    let endpoints = endpoint::read(target, &me, record)?;
     let guarded = endpoints.iter().filter(|e| e.guard != Guard::None).count();
     if guarded != 0 && guarded != endpoints.len() {
         return Err(fail(

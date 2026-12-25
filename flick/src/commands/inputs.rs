@@ -72,7 +72,17 @@ pub fn describe(
         if !roots.iter().any(|root| path.starts_with(root)) {
             roots.push(sibling_root(path, &name));
         }
-        modules.push(serde_json::json!({ "path": path, "name": name }));
+        let mut entry = serde_json::json!({ "path": path, "name": name });
+        if project.is_some_and(|p| {
+            p.config
+                .entries
+                .iter()
+                .any(|e| e.client && e.module == name)
+                && p.source_root().join(project::module_path(&name)) == *path
+        }) {
+            entry["client"] = serde_json::json!(true);
+        }
+        modules.push(entry);
     }
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return Outcome {

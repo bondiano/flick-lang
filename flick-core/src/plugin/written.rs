@@ -75,7 +75,7 @@ pub fn written(node: &Node, text: &str, origin: u32) -> Written {
                         start: f_start.saturating_sub(origin),
                         end: f_end.saturating_sub(origin),
                     },
-                    ty: written(ty, text, origin),
+                    ty: field_type(f, written(ty, text, origin)),
                     docs: docs_above_item(text, f_start, false),
                     source_index,
                     attributes,
@@ -110,6 +110,22 @@ pub fn written(node: &Node, text: &str, origin: u32) -> Written {
         _ => WrittenKind::Other,
     };
     Written { kind, span }
+}
+
+/// Match the checker's record representation. The implicit constructor
+/// keeps the source type's span. Qualifying it also prevents a local
+/// `Option` from changing the meaning of `field? : T`.
+fn field_type(field: &Node, ty: Written) -> Written {
+    if !field.has_token(K::Question) {
+        return ty;
+    }
+    Written {
+        span: ty.span,
+        kind: WrittenKind::Con {
+            name: "Prelude.Option".into(),
+            args: vec![ty],
+        },
+    }
 }
 
 /// Flattens leading `forall` and `=>` constraint layers into [`WrittenKind::Forall`].
@@ -298,6 +314,28 @@ mod tests {
         assert_eq!(row.errors.len(), 2);
         assert!(matches!(&row.errors[1].kind, WrittenKind::Con { name, .. } if name == "E.Bad"));
         assert!(matches!(result.kind, WrittenKind::Captured(_)));
+    }
+
+    #[test]
+    fn optional_fields_keep_the_outer_option_and_the_source_type_span() {
+        let source = "{ bio? : Option String; id : Int }";
+        let WrittenKind::Record { fields, .. } = of(source).0.kind else {
+            panic!("expected a record")
+        };
+        let ty = &fields[0].ty;
+        assert_eq!(
+            &source[ty.span.start as usize..ty.span.end as usize],
+            "Option String"
+        );
+        let WrittenKind::Con { name, args } = &ty.kind else {
+            panic!("expected an optional field")
+        };
+        assert_eq!(name, "Prelude.Option");
+        assert!(
+            matches!(&args[..], [Written { kind: WrittenKind::Con { name, .. }, span }]
+            if name == "Option" && span == &ty.span)
+        );
+        assert!(matches!(&fields[1].ty.kind, WrittenKind::Con { name, .. } if name == "Int"));
     }
 
     #[test]

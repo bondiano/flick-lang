@@ -1,0 +1,41 @@
+/// Conduit's optional request fields. The outer Option is key presence;
+/// an inner Option permits a present null. Only query numbers use text.
+module Conduit.Wire exposing (InputField, optional, texts)
+
+import Codec
+import Codec.Derive as Fields
+
+/// The same element policy for the new and updated tag lists.
+texts : PureCodec Json (List String)
+let texts = Codec.list String.json
+
+/// Each supported field type supplies its wire policy. A new field type
+/// without a policy fails the AllFields constraint at the DTO declaration.
+class InputField a =
+  wire : String -> a -> FieldCodec none a
+
+instance InputField (Option String) =
+  let wire key _ = optional_field key String.json
+
+instance InputField (Option (Option String)) =
+  let wire key _ = optional_field key (option_as_null String.json)
+
+instance InputField (Option (List String)) =
+  let wire key _ = optional_field key texts
+
+instance InputField (Option (Option (List String))) =
+  let wire key _ = optional_field key (option_as_null texts)
+
+instance InputField (Option Float) =
+  let wire key _ = optional_field key Codec.number_from_string
+
+/// The empty record literal, checked against the DTO, supplies every key
+/// once. The visitor uses its field dictionaries, never its default values.
+optional : Record.AllFields InputField r => String -> Schema r -> r -> PureCodec Json r
+let optional name schema empty_record =
+  let builders =
+    Record.map_fields
+      (Record.ForFields : Record.ForFields InputField)
+      (fun label value -> Fields.field label (wire label value))
+      empty_record
+  Fields.record name schema (fold (fun previous append -> append previous) Fields.fields builders)

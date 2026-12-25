@@ -679,6 +679,11 @@ conduit-e2e:
     CARGO_TARGET_DIR=target/own cargo build -p flick
     cd examples/conduit && PATH="$PWD/../../target/own/debug:$PATH" ../../target/own/debug/flick run e2e
 
+# External framework consumer and fresh fullstack starter. Requires Chromium
+# from examples/conduit/client and the pinned JS runtime dependencies.
+fullstack-starter: e2e-js-prepare
+    FLICK_BIN={{flick}} node --test --test-concurrency=1 examples/void/server.test.mjs flick/tests/cli/cli_fullstack/browser.test.mjs
+
 # Check released and candidate HTTP contracts in both deployment directions
 # (`old_client -> new_server` and `new_client -> old_server`) against pinned
 # fixtures, real JS/Go Flick decoders, and `examples/conduit/server` (`oasdiff 1.38.0`)
