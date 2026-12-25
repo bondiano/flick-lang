@@ -209,7 +209,7 @@ impl Checker<'_> {
             }
             progress |= left
                 .iter()
-                .any(|(w, _)| self.canon(&w.constraint) != w.constraint);
+                .any(|(w, _)| self.under(&w.givens, |this| this.canon(&w.written)) != w.constraint);
             if !progress && report {
                 let open: Vec<Type> = left.iter().map(|(w, _)| w.constraint.clone()).collect();
                 if self.default_numeric(&open) {
@@ -235,7 +235,7 @@ impl Checker<'_> {
     /// constraint. A question mark whose errors now agree needs no dictionary.
     fn solve_wanted(&mut self, w: &Wanted) -> (Type, Option<Outcome>) {
         self.under(&w.givens, |this| {
-            let c = this.canon(&w.constraint);
+            let c = this.canon(&w.written);
             if let WantedSite::ReturnResult(node) = w.site
                 && let Some(args) = super::args_of(&c, Lang::From)
                 && let [target, source] = args[..]

@@ -4,8 +4,8 @@
 //! format idempotently and type-check without panicking. `FLICK_FUZZ_ITERATIONS` sets the number of mutated
 //! inputs (default 20 000; the nightly CI job runs 1 000 000 in release).
 //! The checker runs on the stack the compiler gives it. Each input is written
-//! to `target/tmp/fuzz-input.fl` before it is parsed: after an abort, such as a
-//! stack overflow, which names no iteration, the file holds the input.
+//! to `target/tmp/fuzz-input-<thread>.fl` before it is parsed: after an abort,
+//! such as a stack overflow, which names no iteration, one of them is the input.
 
 use std::io::{Seek, SeekFrom, Write};
 use std::num::NonZero;
