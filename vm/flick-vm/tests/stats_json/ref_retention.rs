@@ -217,7 +217,10 @@ fn measure(tier: Tier, handler: Handler, requests: usize, program: &(Program, Na
             } else {
                 1
             };
-            assert!(stats.cells_allocated >= per_request * requests);
+            // native code makes and frees them without the heap
+            if !matches!(tier, Tier::Native) {
+                assert!(stats.cells_allocated >= per_request * requests);
+            }
             assert!(detached <= 128, "{tier:?}: {detached} cells at teardown");
         }
         Handler::Reused => assert_eq!(detached, 1),

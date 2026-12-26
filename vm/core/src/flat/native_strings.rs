@@ -25,7 +25,12 @@ pub enum TextKind {
     Ascii = 1,
     /// Units that are no valid text, such as half of a pair.
     Utf16 = 2,
+    /// The digits of a `BigInt`.
+    Digits = 3,
 }
+
+/// The bytes a loop may read before it pauses, a few milliseconds of it.
+const MOST_READ: usize = 16 << 20;
 
 /// The index of a new text and its kind.
 pub type NewText = (u32, TextKind);
@@ -40,6 +45,20 @@ impl FlatHeap {
     /// Like [`Self::new_text`] for units, which become a text if they can.
     pub fn new_units(&mut self, units: Vec<u16>) -> Option<NewText> {
         self.new_string(string_of_units(units))
+    }
+
+    /// Keeps `digits` for a new `BigInt`.
+    pub fn new_digits(&mut self, digits: String) -> Option<NewText> {
+        self.new_string((ColdObject::BigInt(digits), TextKind::Digits))
+    }
+
+    /// The digits of a `BigInt`, new or not.
+    #[must_use]
+    pub fn digits(&self, idx: u32) -> Option<&str> {
+        match self.cold_get(idx)? {
+            ColdObject::BigInt(digits) => Some(digits),
+            _ => None,
+        }
     }
 
     fn new_string(&mut self, (object, kind): (ColdObject, TextKind)) -> Option<NewText> {
@@ -157,6 +176,23 @@ impl FlatHeap {
         true
     }
 
+    /// Counts the bytes of the texts `idx` that an import reads. That takes time
+    /// but no fuel, so a loop pauses before its next turn after too many.
+    pub fn count_native_reads(&mut self, idx: &[u32]) {
+        let sizes = idx.iter().filter_map(|&idx| self.cold_get(idx));
+        let read: usize = sizes.map(ColdObject::byte_size).sum();
+        self.native.read = self.native.read.saturating_add(read);
+        // a call that makes nothing may have no state
+        if self.native.read > MOST_READ && self.native.state != 0 {
+            self.pause_loops_below(i64::MAX);
+        }
+    }
+
+    /// Leaves for native code what the call of an import used up.
+    pub fn set_native_work(&mut self, work: usize) {
+        self.words[self.native.state + state::WORK] = work as u64;
+    }
+
     fn take_new_bytes(&mut self, bytes: usize) -> Option<()> {
         let left = self.native.state + state::LEFT;
         self.words[left] = self.words[left].checked_sub(bytes as u64)?;
@@ -203,3 +239,7 @@ fn string_of_units(units: Vec<u16>) -> (ColdObject, TextKind) {
         Err(_) => (ColdObject::Utf16(units), TextKind::Utf16),
     }
 }
+
+#[cfg(test)]
+#[path = "native_strings_tests.rs"]
+mod tests;

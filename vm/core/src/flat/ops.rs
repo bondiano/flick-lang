@@ -7,9 +7,8 @@ use super::interners::{TAG_LIST, TAG_TUPLE, TagId};
 use super::layout::{
     HEADER_WORDS, LIST_SLICE_WORDS, OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CLOSURE, OBJ_COLD,
     OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_I64, OBJ_LIST_SLICE, OBJ_RECORD,
-    OBJ_REUSE_TOKEN, OBJ_SEQ, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL, VAR_CELL_WORDS, inline_slots,
-    word0_flags, word0_kind, word0_refcount, word0_slot_count, word0_with_refcount, word1_aux_id,
-    word1_meta,
+    OBJ_REUSE_TOKEN, OBJ_SEQ, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL, inline_slots, word0_flags,
+    word0_kind, word0_refcount, word0_slot_count, word0_with_refcount, word1_aux_id, word1_meta,
 };
 use super::val::FlatVal;
 use crate::heap::{Error, ObjectId};
@@ -295,10 +294,7 @@ impl FlatHeap {
         reason = "execution ID fits u32 FlatHeap header aux field"
     )]
     pub fn alloc_var(&mut self, exec: usize, initial: FlatVal) -> FlatVal {
-        let val = self.alloc_inline_header(OBJ_VAR_CELL, 0, 1, exec as u32, VAR_CELL_WORDS, 0);
-        let ptr = val.ptr_word_idx().expect("var ptr");
-        self.words[ptr as usize + HEADER_WORDS] = initial.raw();
-        val
+        self.alloc_slot_cell(OBJ_VAR_CELL, exec as u32, initial)
     }
 
     pub fn var_get(&mut self, var: FlatVal, exec: usize) -> Result<FlatVal, Error> {

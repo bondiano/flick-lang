@@ -265,14 +265,7 @@ fn inspect_seq_preserves_list_slice_bounds() {
     assert_eq!(off, 1);
     assert_eq!(len, 1);
     let backing_copy = flat.dup_id(b).expect("dup");
-    let (_, iter) = flat.alloc_iter(
-        1,
-        super::cold::FlatIteratorState::List {
-            backing: backing_copy,
-            next: off,
-            end: off + len,
-        },
-    );
+    let (_, iter) = flat.alloc_list_iter(1, backing_copy, off, off + len);
     assert_eq!(
         match flat.advance_iter(1, iter).expect("next 0") {
             FlatSeqNext::Element(v) => v.as_int(),

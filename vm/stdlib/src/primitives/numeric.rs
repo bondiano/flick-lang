@@ -56,8 +56,8 @@ pub(super) fn compare(
                     a.iter().copied().cmp(b.encode_utf16())
                 }
                 (Data::BigInt(a), Data::BigInt(b)) => {
-                    let a = normalize_bigint(a, |work| charge(fuel, work))?;
-                    let b = normalize_bigint(b, |work| charge(fuel, work))?;
+                    let a = normalize_bigint(a, &mut |work| charge(fuel, work))?;
+                    let b = normalize_bigint(b, &mut |work| charge(fuel, work))?;
                     charge(fuel, a.len().saturating_add(b.len()))?;
                     bigint_order(&a, &b)
                 }
@@ -96,7 +96,7 @@ pub(super) fn hash(heap: &Heap, value: &Value, fuel: Fuel<'_>) -> Result<i32, Er
             Data::String(text) => signed(hash_string(text, fuel)?),
             Data::Utf16(units) => signed(hash_utf16(units, fuel)?),
             Data::BigInt(text) => {
-                let decimal = normalize_bigint(text, |work| charge(fuel, work))?;
+                let decimal = normalize_bigint(text, &mut |work| charge(fuel, work))?;
                 signed(hash_string(&decimal, fuel)?)
             }
             Data::Tagged {

@@ -1,7 +1,7 @@
 //! `==` on values of any type.
 
 use flick_vm_core::flat::{
-    FlatVal, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, TAG_LIST, TagId,
+    FlatVal, OBJ_BIGINT, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, TAG_LIST, TagId,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -97,7 +97,7 @@ pub(super) fn equal() -> Body {
             ],
         );
     }
-    return_for_strings(&mut f, left, right);
+    return_for_texts(&mut f, left, right);
     return_for_wide(&mut f, left, right);
     for parts in [left, right] {
         push(&mut f, &[I::LocalGet(parts.name), I::LocalSet(kind)]);
@@ -337,19 +337,27 @@ fn return_for_immediates(f: &mut Body, left: u32, right: u32) {
     f.instruction(&I::End);
 }
 
-/// Returns the answer for two strings, with the kinds of the objects in `name`.
-fn return_for_strings(f: &mut Body, left: Parts, right: Parts) {
-    for parts in [left, right] {
+/// Returns the answer for two strings or two of `BigInt`, with the kinds of the
+/// objects in `name`.
+fn return_for_texts(f: &mut Body, left: Parts, right: Parts) {
+    push(
+        f,
+        &[I::LocalGet(left.name), I::LocalGet(right.name), I::I32Eq],
+    );
+    for kind in [OBJ_STRING, OBJ_BIGINT] {
         push(
             f,
             &[
-                I::LocalGet(parts.name),
-                I::I32Const(i32::from(OBJ_STRING)),
+                I::LocalGet(left.name),
+                I::I32Const(i32::from(kind)),
                 I::I32Eq,
             ],
         );
     }
-    push(f, &[I::I32And, I::If(EMPTY), I::I32Const(op::ORDER)]);
+    push(
+        f,
+        &[I::I32Or, I::I32And, I::If(EMPTY), I::I32Const(op::ORDER)],
+    );
     push_texts(f, left.object, right.object);
     push(f, &[I::Call(IMP_TEXT), I::I32Eqz, I::Return, I::End]);
 }

@@ -9,6 +9,15 @@ const submitRepl = async (page: Page, source: string): Promise<void> => {
   await page.keyboard.press("Enter");
 };
 
+/**
+ * Runs for seconds unless Stop ends it. Fuel counts steps, and an empty loop spends all of its fuel
+ * before a test can see the Stop button; comparing long strings takes time and almost no fuel.
+ */
+const SLOW_LOOP = "while true do ignore (long == other)";
+const SLOW_LOOP_SETUP = `import String
+let long = String.repeat 100000 "x"
+let other = String.repeat 100000 "x"`;
+
 for (const [prefix, readyWord] of [
   ["", "Ready"],
   ["ru/", "Готов"],
@@ -520,10 +529,10 @@ test("Stop interrupts an endless phrase and preserves earlier session bindings",
   await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
-  await submitRepl(page, "let survivor = 41");
+  await submitRepl(page, `${SLOW_LOOP_SETUP}\nlet survivor = 41`);
   await expect(page.locator(".fr-cell").nth(0)).toContainText("Added to the session", { timeout: 20_000 });
 
-  await submitRepl(page, "while true do ()");
+  await submitRepl(page, SLOW_LOOP);
   const stopBtn = page.locator("#fr-stop-btn");
   await expect(stopBtn).toBeEnabled({ timeout: 15_000 });
   await expect(page.locator(".fr-pending")).toBeVisible();
@@ -745,14 +754,17 @@ test("the REPL exposes a polite log region, returns focus, supports keyboard his
   await expect(editor).toBeFocused();
 
   // Keyboard Stop via Ctrl-C and Escape on endless loops, preserving `k`.
-  await page.keyboard.insertText("while true do ()");
+  await page.keyboard.insertText(SLOW_LOOP_SETUP);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".fr-cell").nth(3)).toContainText("Added to the session", { timeout: 20_000 });
+  await page.keyboard.insertText(SLOW_LOOP);
   await page.keyboard.press("Enter");
   await expect(page.locator("#fr-stop-btn")).toBeEnabled({ timeout: 15_000 });
   await page.keyboard.press("Control+c");
   await expect(page.locator("#fr-stop-btn")).toBeDisabled({ timeout: 20_000 });
   await expect(editor).toBeFocused();
 
-  await page.keyboard.insertText("while true do ()");
+  await page.keyboard.insertText(SLOW_LOOP);
   await page.keyboard.press("Enter");
   await expect(page.locator("#fr-stop-btn")).toBeEnabled({ timeout: 15_000 });
   await page.keyboard.press("Escape");
@@ -761,18 +773,18 @@ test("the REPL exposes a polite log region, returns focus, supports keyboard his
 
   await page.keyboard.insertText("k * 2");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".fr-cell").nth(5)).toContainText("40 : Int", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(6)).toContainText("40 : Int", { timeout: 20_000 });
 
   // Accessibility scan across populated cells (foldable value, diagnostic with fix, :bc, Connect REPLs) in dark and light themes.
   await page.keyboard.insertText(
     "if true then { let mut a = 0; ignore a; if true then { a = 1 } else ({ a = 2 }) } else ({ a = 3 })",
   );
   await page.keyboard.press("Enter");
-  await expect(page.locator(".fr-cell").nth(6)).toContainText("FLICK-T074", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(7)).toContainText("FLICK-T074", { timeout: 20_000 });
 
   await page.keyboard.insertText(":bc k + 1");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".fr-cell").nth(7).locator(".fr-bc-station")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(8).locator(".fr-bc-station")).toBeVisible({ timeout: 20_000 });
 
   await page.locator("#fr-peer-toggle").click();
   await expect(page.locator("#fr-peer-panel")).toBeVisible();

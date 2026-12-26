@@ -9,6 +9,7 @@ use flick_vm_core::sandbox::WallDeadline;
 use flick_vm_kernel::value::KernelValue;
 
 use super::machine::{End, Machine, RegVal, SliceBudget};
+use super::machine_state::LoopState;
 use crate::native::region::heap::run::{Call, HeapRun};
 use crate::native::region::layout::{HOOK_FORCE_GUARD, HOOK_FORCE_TRAP};
 use crate::native::{BailoutHook, RegionBailoutHook, RegionBailoutKind};
@@ -244,6 +245,7 @@ impl Machine<'_, '_> {
         let mut call = Call {
             execution: self.execution,
             globals: &mut self.globals,
+            refs: &mut self.cells,
             args,
             fuel,
             stack_budget,
@@ -288,6 +290,39 @@ impl Machine<'_, '_> {
         Some(result)
     }
 
+    /// Runs the loop of `state` natively from its next turn on, until it ends or
+    /// had its share of the fuel. `None` when the interpreter has to run the turn
+    /// after that.
+    pub(super) fn try_run_native_turns(
+        &mut self,
+        state: &LoopState,
+    ) -> Result<Option<RegionResult>, Error> {
+        let entry = self.native.as_ref().and_then(|native| {
+            let code = native.regions.loop_entry(state.code, state.id)?;
+            self.pending_handler.is_none().then_some(code)
+        });
+        // an interruption waits for the first steps of a child, which a region does
+        // not count
+        let is_first_turn = |machine: &Self| {
+            let fiber = machine.fiber_table.get(&machine.active_fiber);
+            fiber.is_some_and(|fiber| fiber.first_turn.is_some())
+        };
+        let Some(code) = entry.filter(|&code| self.has_native_region(code) && !is_first_turn(self))
+        else {
+            return Ok(None);
+        };
+        let Some(result) = self.try_run_native_region(code, &state.args, 1) else {
+            return Ok(None);
+        };
+        if !matches!(&result, Ok(value) if value.is_uninit()) {
+            return Ok(Some(result));
+        }
+        self.collect_refs()?;
+        // the next step looks for interruptions, timers and answers of the host
+        self.quantum = 0;
+        Ok(None)
+    }
+
     /// Goes on after a region that had `args`: with `end`, or with that of the
     /// frame when the region took its place.
     pub(super) fn finish_native_region(
@@ -301,6 +336,8 @@ impl Machine<'_, '_> {
             KernelValue::push_roots(arg, &mut roots);
         }
         self.heap.drop_values(roots)?;
+        // the region can have made some
+        self.collect_refs()?;
         match (result, end) {
             (Ok(value), Some(end)) => {
                 self.pending = Some(value);

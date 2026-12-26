@@ -19,7 +19,9 @@ use super::super::layout::{
 use super::dictionaries::emit_method;
 use super::patterns::emit_match;
 use super::strings::{self, emit_ordering};
-use super::{IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make, numbers, raise, reads, wide};
+use super::{
+    IMP_CLOSURE_CODE, IMP_FIELD_SLOT, bigs, cells, loops, make, numbers, raise, reads, wide,
+};
 use crate::opcode::Instr;
 
 /// The count of slots in a header, the high half of its first four bytes.
@@ -129,6 +131,7 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
                 || raise::emit_instr(em, pc, instr)
                 || cells::emit_instr(em, pc, instr)
                 || make::emit_instr(em, instr)
+                || bigs::emit_instr(em, instr)
                 || numbers::emit_instr(em, instr)
                 || reads::emit_instr(em, instr);
         }

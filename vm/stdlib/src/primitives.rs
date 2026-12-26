@@ -25,6 +25,7 @@ mod arbitrary_fmt;
 mod arbitrary_ops;
 mod arbitrary_shrink;
 mod bigint;
+pub use bigint::arithmetic as bigint_arithmetic;
 mod bigint_conversion;
 mod bigint_norm;
 mod bigint_ops;

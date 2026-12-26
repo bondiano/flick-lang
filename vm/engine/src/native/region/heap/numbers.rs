@@ -18,7 +18,7 @@ use super::super::layout::{TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT};
 use super::IMP_NUMBER;
 use super::emit::{bail_if, set_slot};
 use super::strings::emit_compare;
-use super::wide;
+use super::{bigs, wide};
 use crate::flat_cold_boundary::flat_eval_cold_to_val;
 use crate::flat_scalar::eval_scalar_binary;
 use crate::opcode::Instr;
@@ -213,6 +213,7 @@ pub(in super::super) fn emit_operator(em: &mut FnEmitter<'_, '_>, op: BinOp) -> 
     let (left, right) = (em.s_i64_0, em.s_i64_1);
     match op {
         BinOp::Arith(arith, num) if wide::is_covered_op(op) => wide::emit_arith(em, arith, num),
+        BinOp::Arith(arith, Num::BigInt) => bigs::emit_arith(em, arith),
         BinOp::Arith(..) if is_number_op(op) => {
             emit_number(em, NumberOp::Binary(op), left, right);
         }

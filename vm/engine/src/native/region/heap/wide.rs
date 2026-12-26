@@ -7,7 +7,7 @@
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{FixedWidthIntrinsic, Intrinsic};
 use flick_core::numeric::{Arith, Num};
-use flick_vm_core::flat::{OBJ_I64, OBJ_U64, SCALAR64_WORDS, pack_word0};
+use flick_vm_core::flat::{OBJ_BIGINT, OBJ_I64, OBJ_U64, SCALAR64_WORDS, pack_word0};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use super::super::body::Body;
@@ -184,13 +184,23 @@ fn emit_load(em: &mut FnEmitter<'_, '_>, value: u32, kind: u8) {
     push_ops(em, &[I::LocalGet(em.s_i32_1), I::I64Load(mem0(AUX, 3))]);
 }
 
-/// Leaves the number of the integer in the local `value` and then its kind.
+/// Leaves the number of the integer in the local `value`, for a `BigInt` the index
+/// of its digits, and then the kind of the object.
 pub(super) fn emit_wide(em: &mut FnEmitter<'_, '_>, value: u32) {
     em.f.instruction(&I::LocalGet(value));
     emit_object_kind(em);
     em.f.instruction(&I::Drop);
     is_wide_kind(&mut em.f, em.s_i32_2);
-    em.f.instruction(&I::I32Eqz);
+    push_ops(
+        em,
+        &[
+            I::LocalGet(em.s_i32_2),
+            I::I32Const(i32::from(OBJ_BIGINT)),
+            I::I32Eq,
+            I::I32Or,
+            I::I32Eqz,
+        ],
+    );
     bail_if(em);
     push_ops(
         em,

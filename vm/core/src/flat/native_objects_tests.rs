@@ -111,7 +111,8 @@ fn adopted_objects_are_ordinary_ones() {
     let outer = make(&mut heap, Some(middle));
     make(&mut heap, None);
     let mut roots = [outer, kept, FlatVal::from_int(3)];
-    heap.adopt_new_objects(&mut roots).expect("roots");
+    heap.adopt_new_objects(&mut roots, &mut Vec::new())
+        .expect("roots");
 
     assert_eq!(roots[1..], [kept, FlatVal::from_int(3)]);
     assert!(!roots[0].is_new_object());
@@ -143,7 +144,8 @@ fn new_objects_stay_under_a_limit_on_bytes() {
     let two = make(&mut heap, Some(one));
     assert_eq!(heap.words[heap.native.state + state::LEFT], 0);
     let mut roots = [two];
-    heap.adopt_new_objects(&mut roots).expect("roots");
+    heap.adopt_new_objects(&mut roots, &mut Vec::new())
+        .expect("roots");
     assert!(!heap.byte_limit_hit());
     assert_eq!(heap.live_bytes(), heap.byte_limit().expect("set above"));
     heap.drop_values(vec![roots[0], kept]).expect("drop");
