@@ -479,3 +479,29 @@ fn the_largest_objects_do_not_run_into_the_next() {
         flat.finish().expect("no leaks");
     }
 }
+
+#[test]
+fn lists_are_equal_by_their_items() {
+    let mut flat = FlatHeap::new();
+    let items = [1, 2, 3].map(FlatVal::from_int);
+    let list = flat.alloc_list(&items);
+    let same = flat.alloc_list(&items);
+    let shorter = flat.alloc_list(&items[..2]);
+    let backing = flat.alloc_list(&[0, 1, 2, 3].map(FlatVal::from_int));
+    let slice = flat.alloc_list_slice(backing, 1, 3);
+    let tuple = flat.construct_tagged(TAG_TUPLE, 3, &items);
+
+    for (other, expected) in [
+        (same, true),
+        (slice, true),
+        (shorter, false),
+        (tuple, false),
+    ] {
+        for (left, right) in [(list, other), (other, list)] {
+            assert_eq!(flat.structural_equal(left, right), Ok(expected));
+        }
+    }
+    flat.drop_values(vec![list, same, shorter, slice, tuple])
+        .expect("drop");
+    flat.finish().expect("no leaks");
+}

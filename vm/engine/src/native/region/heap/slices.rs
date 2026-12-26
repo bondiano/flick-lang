@@ -28,9 +28,11 @@ pub(super) fn emit_rest(em: &mut FnEmitter<'_, '_>, items: u32, place: u32) {
 
 /// Makes a slice of the items at `place`, whose address goes to `s_i32_1`.
 pub(super) fn emit_slice(em: &mut FnEmitter<'_, '_>, items: u32, place: u32) {
-    let cap = u16::try_from(LIST_SLICE_WORDS).expect("a small block");
     em.dup_value(items);
-    push_ops(em, &[I::I32Const(i32::from(cap)), I::Call(FN_ALLOC)]);
+    push_ops(
+        em,
+        &[I::I32Const(LIST_SLICE_WORDS as i32), I::Call(FN_ALLOC)],
+    );
     keep_block(em);
     em.heap_store(&[
         I::LocalGet(em.s_i32_1),
@@ -42,7 +44,7 @@ pub(super) fn emit_slice(em: &mut FnEmitter<'_, '_>, items: u32, place: u32) {
         I::LocalGet(place),
         I::I64Const(i64::from(u32::MAX)),
         I::I64And,
-        I::I64Const(pack_word1(0, cap, 0).cast_signed()),
+        I::I64Const(pack_word1(0, LIST_SLICE_WORDS, 0).cast_signed()),
         I::I64Or,
         I::I64Store(mem0(AUX, 3)),
     ]);

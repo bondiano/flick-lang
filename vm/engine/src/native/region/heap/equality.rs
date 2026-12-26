@@ -1,7 +1,8 @@
 //! `==` on values of any type.
 
 use flick_vm_core::flat::{
-    FlatVal, OBJ_BIGINT, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, TAG_LIST, TagId,
+    FlatVal, OBJ_BIGINT, OBJ_LIST, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, TAG_LIST,
+    TagId,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -383,24 +384,14 @@ fn return_for_wide(f: &mut Body, left: Parts, right: Parts) {
     );
 }
 
-/// Finds the fields of a constructor, a list or a record of the given `kind`.
-/// The first is a header after the address `object`.
-fn find_fields(f: &mut Body, parts: Parts, kind: u32) {
+/// [`find_fields`] of a slice.
+fn find_items(f: &mut Body, parts: Parts) {
     let Parts {
         value,
         object,
         name,
         len,
     } = parts;
-    let is_kind = |wanted| {
-        [
-            I::LocalGet(kind),
-            I::I32Const(i32::from(wanted)),
-            I::I32Eq,
-            I::If(EMPTY),
-        ]
-    };
-    push(f, &is_kind(OBJ_LIST_SLICE));
     push(
         f,
         &[
@@ -425,7 +416,7 @@ fn find_fields(f: &mut Body, parts: Parts, kind: u32) {
             I::I32Load(mem0(0, 2)),
             I::I32Const(INLINE_KIND),
             I::I32And,
-            I::I32Const(i32::from(OBJ_TAGGED)),
+            I::I32Const(i32::from(OBJ_LIST)),
             I::I32Ne,
             I::If(EMPTY),
         ],
@@ -440,6 +431,36 @@ fn find_fields(f: &mut Body, parts: Parts, kind: u32) {
             I::LocalSet(object),
             I::I32Const(TAG_LIST.raw().cast_signed()),
             I::LocalSet(name),
+        ],
+    );
+}
+
+/// Finds the fields of a constructor, a list or a record of the given `kind`.
+/// The first is a header after the address `object`.
+fn find_fields(f: &mut Body, parts: Parts, kind: u32) {
+    let Parts {
+        object, name, len, ..
+    } = parts;
+    let is_kind = |wanted| {
+        [
+            I::LocalGet(kind),
+            I::I32Const(i32::from(wanted)),
+            I::I32Eq,
+            I::If(EMPTY),
+        ]
+    };
+    push(f, &is_kind(OBJ_LIST_SLICE));
+    find_items(f, parts);
+    f.instruction(&I::Else);
+    push(f, &is_kind(OBJ_LIST));
+    push(
+        f,
+        &[
+            I::I32Const(TAG_LIST.raw().cast_signed()),
+            I::LocalSet(name),
+            I::LocalGet(object),
+            I::I32Load(mem0(AUX, 2)),
+            I::LocalSet(len),
             I::Else,
         ],
     );
@@ -483,5 +504,5 @@ fn find_fields(f: &mut Body, parts: Parts, kind: u32) {
         ],
     );
     give_up(f, I::I32Const(0));
-    push(f, &[I::End, I::End, I::End]);
+    push(f, &[I::End, I::End, I::End, I::End]);
 }

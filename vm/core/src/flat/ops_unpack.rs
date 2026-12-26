@@ -54,18 +54,11 @@ impl FlatHeap {
                 })
         } else {
             match self.cold_get(word1_aux_id(self.word1(ptr))) {
-                Some(
-                    ColdObject::LargeTagged {
-                        tag,
-                        ordinary_fields,
-                        fields,
-                    }
-                    | ColdObject::LargeAggregate {
-                        tag,
-                        ordinary_fields,
-                        fields,
-                    },
-                ) => {
+                Some(ColdObject::LargeAggregate {
+                    tag,
+                    ordinary_fields,
+                    fields,
+                }) => {
                     tagged_boundary_id(*tag, *ordinary_fields, fields.len()).is_ok()
                         && dsts.iter().all(|&(f, _)| {
                             f < *ordinary_fields
@@ -94,10 +87,7 @@ impl FlatHeap {
         if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
             let cold_idx = word1_aux_id(w1);
             match self.cold_get_mut(cold_idx) {
-                Some(
-                    ColdObject::LargeTagged { fields, .. }
-                    | ColdObject::LargeAggregate { fields, .. },
-                ) => {
+                Some(ColdObject::LargeAggregate { fields, .. }) => {
                     for (slot, &(f, _)) in out.iter_mut().zip(dsts) {
                         *slot = mem::replace(&mut fields[f], FlatVal::UNIT);
                     }

@@ -483,7 +483,6 @@ These stay in the interpreter:
 
 - code that performs effects, and the bodies of generators and comprehensions;
 - operations on `BigInt` of several hundred digits and more;
-- lists of more than 65,533 items;
 - calls that make `Ref`s and need more than 64 MiB for new objects: `Ref`s that
   hold themselves are only freed outside native code;
 - functions so small that entering native code costs more than they do.

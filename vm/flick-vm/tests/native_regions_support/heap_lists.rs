@@ -9,7 +9,7 @@ use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
 module Regions.Lists exposing (
-  grown, prepended, shared, viewed, nested, mapped, kept, searched, folded, flattened, dropped
+  grown, prepended, shared, viewed, nested, mapped, kept, searched, folded, flattened, dropped, large
 )
 
 import Host
@@ -53,8 +53,7 @@ let rec rest turns items acc =
 grown : Int ->{IO} (List Int, List Int, Int)
 let grown n =
   Host.raw_stdout_line "run"
-  // up to the largest list that fits into a block
-  let long = grow (n * 16_383 + 1) 1 []
+  let long = grow (n * 30_000) 1 []
   (grow (n * n * 10) n [], grow 3 1 [n], List.fold_left (fun acc item -> (acc * 3 + item) % 9973) (List.length long) long)
 
 prepended : Int ->{IO} (List Point, List Point)
@@ -161,6 +160,25 @@ let dropped n =
   let items = points n
   Host.raw_stdout_line "run"
   (drops (n + 2) items [], drops 1 [] [])
+
+joined : Int -> List Point -> List Point
+let rec joined turns items = if turns <= 0 then items else joined (turns - 1) (items ++ items)
+
+// the first item of the one list is another than that of the other
+sums : List Point -> List Point -> (Int, Bool, Bool, Int, List Point)
+let sums items others =
+  let sum = List.fold_left (fun acc point -> (acc * 3 + point.x) % 9973) 0 items
+  let last = List.filter (_.x == 1) items
+  (List.length items, items == others, List.drop 1 items == List.drop 1 others, sum, last)
+
+// more items than the first word of an object can count
+large : Int ->{IO} ((Int, Bool, Bool, Int, List Point), Int)
+let large n =
+  let short = points (n * 600)
+  let mine = joined 6 short
+  Host.raw_stdout_line "run"
+  let sum = sums (joined 6 short) ([{ x = 0; y = 0 }] ++ List.drop 1 mine)
+  (sum, List.length (joined 1 mine ++ mine))
 "#;
 
 #[test]
@@ -181,6 +199,7 @@ fn lists_are_joined_in_place() {
         "folded",
         "flattened",
         "dropped",
+        "large",
     ];
     let program = lower_source(SRC, &functions.map(|function| Name::new(module, function)));
     for function in functions {
