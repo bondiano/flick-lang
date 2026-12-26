@@ -12,6 +12,8 @@ mod heap_dictionaries;
 mod heap_equality;
 #[path = "native_regions_support/heap_lists.rs"]
 mod heap_lists;
+#[path = "native_regions_support/heap_loop_entries.rs"]
+mod heap_loop_entries;
 #[path = "native_regions_support/heap_loops.rs"]
 mod heap_loops;
 #[path = "native_regions_support/heap_numbers.rs"]

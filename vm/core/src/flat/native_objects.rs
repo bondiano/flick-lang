@@ -90,8 +90,10 @@ pub mod state {
     pub const LEFT: usize = 6;
     /// The address of the older cell that was written last.
     pub const WRITTEN: usize = 7;
+    /// The fuel below which a loop goes back to the machine.
+    pub const PAUSE: usize = 8;
     /// The first free block of each list among the new objects.
-    pub const OWN_FREE: usize = 8;
+    pub const OWN_FREE: usize = 9;
     /// The first free block of each list that the heap still offers.
     pub const HEAP_FREE: usize = OWN_FREE + LISTS;
     /// The free blocks taken from the heap, a word each.
@@ -149,6 +151,11 @@ impl FlatHeap {
             self.words[at + state::HEAP_FREE + list] = free.into();
         }
         u32::try_from(address(at)).ok()
+    }
+
+    /// Sets the fuel below which a loop that native code entered pauses.
+    pub fn pause_loops_below(&mut self, fuel: i64) {
+        self.words[self.native.state + state::PAUSE] = fuel.cast_unsigned();
     }
 
     /// Makes room for `cap` more words at the end. `false` when there is none.

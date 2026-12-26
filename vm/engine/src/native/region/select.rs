@@ -106,10 +106,16 @@ impl RegionPlan {
             if !is_entry_worthy(&func.instructions, is_apply) || !escaped_loops[&code].is_empty() {
                 continue;
             }
-            let read = |image| collect_transitive_deps(image, code, &pure_funcs, &global_by_init);
-            let (mut deps, referenced_globals) = read(bytecode);
+            let read =
+                |image, code| collect_transitive_deps(image, code, &pure_funcs, &global_by_init);
+            let (mut deps, referenced_globals) = read(bytecode, code);
             if !ptr::eq(bytecode, program) {
-                deps = read(program).0;
+                // only `bytecode` has functions for loops
+                let code = match &func.instructions[0] {
+                    Instr::Loop { code: turn, .. } if code >= program.functions.len() => *turn,
+                    _ => code,
+                };
+                deps = read(program, code).0;
             }
             all_deps.extend(deps.iter().cloned());
             all_referenced_globals.extend(referenced_globals.iter().copied());

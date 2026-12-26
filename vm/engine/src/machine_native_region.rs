@@ -9,6 +9,7 @@ use flick_vm_core::sandbox::WallDeadline;
 use flick_vm_kernel::value::KernelValue;
 
 use super::machine::{End, Machine, RegVal, SliceBudget};
+use super::machine_state::LoopState;
 use crate::native::region::heap::run::{Call, HeapRun};
 use crate::native::region::layout::{HOOK_FORCE_GUARD, HOOK_FORCE_TRAP};
 use crate::native::{BailoutHook, RegionBailoutHook, RegionBailoutKind};
@@ -287,6 +288,33 @@ impl Machine<'_, '_> {
             *remaining = remaining.saturating_sub(consumed);
         }
         Some(result)
+    }
+
+    /// Runs the loop of `state` natively from its next turn on. `None` when the
+    /// interpreter has to run that turn.
+    pub(super) fn try_run_native_turns(
+        &mut self,
+        state: &LoopState,
+    ) -> Result<Option<RegionResult>, Error> {
+        let entry = self.native.as_ref().and_then(|native| {
+            let code = native.regions.loop_entry(state.code, state.id)?;
+            self.pending_handler.is_none().then_some(code)
+        });
+        let Some(code) = entry else {
+            return Ok(None);
+        };
+        while self.has_native_region(code)
+            && let Some(result) = self.try_run_native_region(code, &state.args, 1)
+        {
+            if !matches!(&result, Ok(value) if value.is_uninit()) {
+                return Ok(Some(result));
+            }
+            self.collect_refs()?;
+            if matches!(self.slice_budget, SliceBudget::Active { remaining: 0, .. }) {
+                break;
+            }
+        }
+        Ok(None)
     }
 
     /// Goes on after a region that had `args`: with `end`, or with that of the

@@ -17,6 +17,9 @@ use crate::native::backend::{
     RegionBackend, RegionExecution, RegionInstance, RegionModule, RegionStart,
 };
 
+/// The fuel after which the machine gets a loop back, a few milliseconds of it.
+const LOOP_FUEL: i64 = 1_000_000;
+
 /// The compiled regions of one program.
 pub(crate) struct HeapRegions {
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -154,6 +157,7 @@ impl Loaded {
             let Some(state) = heap.begin_new_objects() else {
                 return HeapRun::Bailout;
             };
+            heap.pause_loops_below(call.fuel - LOOP_FUEL.min(call.fuel / 2));
             state.cast_signed()
         } else {
             0

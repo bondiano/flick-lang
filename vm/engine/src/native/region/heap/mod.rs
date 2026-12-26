@@ -18,6 +18,7 @@ mod equality;
 pub(crate) mod host;
 pub(super) mod linear;
 mod lists;
+pub(crate) mod loop_entries;
 pub(super) mod loops;
 mod make;
 pub(crate) mod module;
@@ -85,6 +86,8 @@ pub(crate) struct HeapContext<'a> {
     getters: &'a BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.
     leaving: &'a BTreeSet<usize>,
+    /// The first of the functions that only run a loop, which come last.
+    first_loop: usize,
     /// The functions that an error can leave.
     raising: &'a BTreeSet<usize>,
     /// The stores into the heap emitted so far.
