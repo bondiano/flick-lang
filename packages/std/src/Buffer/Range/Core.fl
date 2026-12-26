@@ -1,0 +1,46 @@
+/// What a range is made of, for the modules that lend one.
+private module Buffer.Range.Core exposing (..)
+
+import Buffer exposing (RangeError(..))
+
+// The storage of a pool's slot or of a buffer in an arena.
+type Block (u : Region) a
+
+type Cells (u : Region) a = InBlock (Block u a) | InArray (Local.Array.Array u a)
+
+/// Elements of a buffer that can be read in place during the loan of region
+/// `u`. Nothing can write them meanwhile, except the `Writer` they are a view
+/// of.
+type Range (u : Region) a = Range { cells : Cells u a; offset : Int; length : Int }
+
+/// Elements of a leased slot that can be written in place during the loan of
+/// region `u`. Nothing outside the loan can read or write them meanwhile.
+type Writer (u : Region) a = Writer { block : Block u a; offset : Int; length : Int }
+
+load_block : Block s a -> Int ->{mut s} a
+foreign load_block from "flick:storage" "slotLoad"
+  retention call
+
+store_block : Block s a -> Int -> a ->{mut s} Unit
+foreign store_block from "flick:storage" "slotStore"
+  retention call
+
+/// Why `count` elements from `start` are no part of `length` elements.
+refusal : Int -> Int -> Int -> Option RangeError
+let refusal start count length =
+  if start < 0 || count < 0 then
+    Some (NegativeRange { start; count })
+  else if start > length || count > length - start then
+    Some (RangeOutOfBounds { start; count; length })
+  else
+    None
+
+in_array : Local.Array.Array u a -> Cells u a
+let in_array slots = InArray slots
+
+/// `count` of the `length` elements of `cells`, from `offset`.
+part : Cells u a -> Int -> Int -> Int -> Result RangeError (Range u a)
+let part cells offset count length =
+  match refusal offset count length with
+  | Some e -> Err e
+  | None -> Ok (Range { cells; offset; length = count })

@@ -45,6 +45,8 @@ UInt64
 Float32
 Bytes
 Buffer
+Buffer.Range.Core
+Buffer.Range
 Buffer.Local
 Memory.Layout
 Memory.Placement

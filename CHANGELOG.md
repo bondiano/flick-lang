@@ -6,6 +6,11 @@ break programs.
 
 ## Unreleased
 
+- [`Buffer.Range`](docs/src/content/docs/reference/buffers.md) reads and writes
+  a part of a buffer without copying it. `LocalBuffer.lend`, `Arena.lend` and
+  `BufferPool.lend` lend elements to read, and `BufferPool.lend_writer` lends
+  elements of a leased slot to write. `Buffer.RangeError` has a new case,
+  `RangesOverlap`, so a `match` over all its cases needs one more branch.
 - `flick test` [does not repeat a run that passed](docs/src/content/docs/reference/testing.md)
   while the tests, their options and what they read stay the same: it shows
   what that run wrote. `[test] inputs` and `env` in `flick.toml` declare the

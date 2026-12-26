@@ -252,6 +252,8 @@ pub enum RegionOp {
     ArenaAlignment,
     /// Retypes a buffer as evidence of its alignment.
     ArenaCertify,
+    /// Lends a handle to a callback for the time of its call.
+    ArenaLend,
     /// `BufferPool.make_in`: slots of equal buffers in a budgeted arena.
     PoolMake,
     /// The number of slots of a pool no lease holds.
@@ -276,6 +278,7 @@ impl RegionOp {
             | RegionOp::ArenaAlloc
             | RegionOp::ArenaMakeIn
             | RegionOp::ArenaPlace
+            | RegionOp::ArenaLend
             | RegionOp::ArenaRead => 2,
             _ => 1,
         }

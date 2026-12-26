@@ -463,6 +463,8 @@ asynchronous resources instead and keeps its own behavior.
   lends the slot's elements to a callback, as `borrow_owned` lends a cell.
   `BufferPool.read`, `write`, `fill` and `copy_out` work on the `Slot`
   inside it, and `BufferPool.capacity` is pure.
+  `BufferPool.lend` and `lend_writer` lend a part of the slot
+  [in place](../buffers/#ranges-in-place).
 - `BufferPool.slots` is pure. `BufferPool.free` counts the free slots and
   needs `State`.
 

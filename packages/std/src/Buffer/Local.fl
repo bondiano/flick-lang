@@ -11,11 +11,14 @@ module Buffer.Local exposing (
   write,
   fill,
   copy,
+  lend,
   freeze,
   build,
 )
 
 import Buffer exposing (Buffer, Fin, Managed, RangeError(..), Size)
+import Buffer.Range exposing (Range)
+import Buffer.Range.Core as Core
 import List
 
 type alias Prefix = { mut used : Int }
@@ -123,6 +126,21 @@ let copy b start source =
     | Some x -> x
     | None -> Flick.Defect.defect "Invalid buffer view"
   )
+
+/// Lends `count` of the initialized elements from `start` to `body`, to read
+/// in place. `body` cannot write the buffer.
+lend :
+  Mutable s m n a ->
+  Int ->
+  Int ->
+  (forall (u : Region). Range u a ->{mut u} b)^c ->{mut s}
+  Result RangeError b
+let lend b start count body =
+  match b with
+  | Mutable slots p ->
+    match Core.part (Core.in_array slots) start count p.used with
+    | Ok range -> Ok (body range)
+    | Err e -> Err e
 
 /// An independent list of the initialized elements. The mutable buffer
 /// stays usable. Elements themselves are shared.
