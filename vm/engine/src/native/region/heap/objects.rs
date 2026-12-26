@@ -7,6 +7,7 @@ use wasm_encoder::{BlockType, Function, Instruction as I, MemArg, ValType};
 use super::super::arena::{GL_BAILOUT_CODE, mem0};
 use super::super::layout::BAILOUT_GUARD;
 use super::counts::{COUNT, address, drop, dup, is_new, push};
+use super::strings::free_text;
 use super::{FN_ALLOC, FN_EMPTY, FN_RELEASE, GL_STATE, IMP_GROW, IMP_LOG_FULL};
 
 /// The count of slots, in the first word.
@@ -67,13 +68,14 @@ fn find_lists(f: &mut Function, cap: u32, lists: u32, log: u32) {
     );
 }
 
-fn give_up(f: &mut Function) {
+/// Bails out of a function that returns `result` then.
+pub(super) fn give_up(f: &mut Function, result: I<'_>) {
     push(
         f,
         &[
             I::I32Const(BAILOUT_GUARD),
             I::GlobalSet(GL_BAILOUT_CODE),
-            I::I32Const(0),
+            result,
             I::Return,
         ],
     );
@@ -95,7 +97,7 @@ fn take_bytes(f: &mut Function, state: u32, cap: u32, bytes: u32) {
             I::If(EMPTY),
         ],
     );
-    give_up(f);
+    give_up(f, I::I32Const(0));
     push(
         f,
         &[
@@ -125,7 +127,7 @@ pub(super) fn alloc() -> Function {
             I::If(EMPTY),
         ],
     );
-    give_up(&mut f);
+    give_up(&mut f, I::I32Const(0));
     f.instruction(&I::End);
     find_lists(&mut f, cap, lists, block);
     push(
@@ -191,7 +193,7 @@ pub(super) fn alloc() -> Function {
             I::If(EMPTY),
         ],
     );
-    give_up(&mut f);
+    give_up(&mut f, I::I32Const(0));
     push(
         &mut f,
         &[
@@ -322,6 +324,7 @@ pub(super) fn release() -> Function {
             ],
         );
     });
+    free_text(&mut f, object);
     push(
         &mut f,
         &[

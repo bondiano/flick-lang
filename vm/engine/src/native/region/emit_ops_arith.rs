@@ -9,6 +9,8 @@ use wasm_encoder::{BlockType, Instruction, ValType};
 use super::arena::{GL_BAILOUT_CODE, mem0};
 use super::emit_calls::FnEmitter;
 use super::emit_ops_cmp::{emit_bool_logic, emit_fast_compare, emit_i64_cmp_i32};
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::heap::strings::emit_compare as emit_string_compare;
 use super::layout::{
     BAILOUT_GUARD, OBJ_BOXED_F64, OBJ_I64, OBJ_KIND_MASK, OBJ_U64, OBJ_VAR_CELL, SMALL_FLOAT32,
     SMALL_INT8, SMALL_INT16, SMALL_UINT8, SMALL_UINT16, SMALL_UINT32, TAG_BOOL, TAG_INT, TAG_MASK,
@@ -309,8 +311,11 @@ pub(crate) fn emit_binary_compute_into(
 }
 
 pub(crate) fn emit_prim_binary_fallback(em: &mut FnEmitter<'_, '_>, op: BinOp) {
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     if em.ctx.reads_heap() {
-        emit_no_arena(em);
+        if emit_string_compare(em, op).is_none() {
+            emit_no_arena(em);
+        }
         return;
     }
     let op_idx = em.ctx.tables.intern_bin_op(op);

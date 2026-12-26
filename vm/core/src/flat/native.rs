@@ -6,6 +6,7 @@ use flick_vm_heap::HeapWords;
 use flick_vm_heap::native::WordHeap;
 
 use super::heap::FlatHeap;
+use super::native_strings::NewTexts;
 
 /// Compiled code instantiated over this heap. Creating an instance costs more
 /// than a short call, and a heap outlives the machines that run on it.
@@ -18,6 +19,7 @@ pub(crate) struct NativeSlot {
     /// The free blocks the running call took from the heap, in order. The last
     /// ones can still be in the log of the state block.
     pub(super) taken: Vec<u32>,
+    pub(super) texts: NewTexts,
 }
 
 impl WordHeap for FlatHeap {

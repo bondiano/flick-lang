@@ -1,6 +1,7 @@
 //! Code that makes objects in the VM heap and takes them apart.
 
-use flick_core::ir::memory::ValueRep;
+use flick_core::ir::BinOp;
+use flick_core::ir::memory::{Intrinsic, ValueRep};
 use flick_vm_core::flat::{
     FieldId, FlatHeap, FlatVal, HEADER_WORDS, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_ORDINARY_TAG,
     OBJ_RECORD, OBJ_TAGGED, TAG_NONE, TAG_SOME, TagId, UNKNOWN_TABLE_IDX, pack_word0, pack_word1,
@@ -18,9 +19,10 @@ use super::emit::{
     emit_has_tag, emit_view_of, set_slot,
 };
 use super::patterns::{emit_bindings, is_covered};
+use super::strings::{self, emit_join, emit_literal, emit_show};
 use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS};
 use crate::flat_tables::compile_record_names;
-use crate::opcode::{Instr, Prepared as EnginePrepared};
+use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 
 /// Whether `instr` makes an object, which the code here can do.
 pub(super) fn makes_object(bytecode: &EnginePrepared, instr: &Instr) -> bool {
@@ -57,7 +59,7 @@ pub(super) fn makes_object(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         Instr::Update { .. } => true,
         Instr::Dictionary { entries, .. } => dictionaries::is_covered(bytecode, entries),
         Instr::Match { pattern, .. } => is_covered(pattern),
-        _ => false,
+        _ => strings::makes_string(instr),
     }
 }
 
@@ -137,6 +139,24 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             object,
             pattern,
         } => emit_bindings(em, *dst, *object, pattern),
+        Instr::String { dst, value } => emit_literal(em, *dst, value),
+        Instr::HostIntrinsic {
+            dst,
+            kind: Intrinsic::Show,
+            src,
+        } => emit_show(em, *dst, *src),
+        Instr::Binary {
+            dst,
+            op: BinOp::Concat,
+            left,
+            right,
+        }
+        | Instr::Compute {
+            dst,
+            op: BinOp::Concat,
+            left: ValueSource::Slot(left),
+            right: ValueSource::Slot(right),
+        } => emit_join(em, *dst, *left, *right),
         Instr::Closure {
             dst,
             code,

@@ -23,6 +23,7 @@ use super::emit::{
     AUX, FIRST_SLOT, bail_if, emit_expect_object, emit_field_slot, emit_tag, emit_view_of,
 };
 use super::make::{emit_constructor, keep_block, push_pointer, set_pointer};
+use super::strings::emit_is_literal;
 use crate::opcode::{CompiledFunction, Instr};
 
 /// Whether there is code for `pattern`.
@@ -34,7 +35,7 @@ fn is_tested(pattern: &Pat) -> bool {
     match pattern {
         Pat::Wild | Pat::Bind(_) => true,
         Pat::As(inner, _) => is_tested(inner),
-        Pat::Lit(lit) => constant(lit).is_some(),
+        Pat::Lit(lit) => matches!(lit, Lit::String(_)) || constant(lit).is_some(),
         Pat::Or(items) | Pat::Tuple(items) => items.iter().all(is_tested),
         Pat::List(items, rest) => {
             let is_whole = |rest: &Pat| matches!(rest, Pat::Wild | Pat::Bind(_));
@@ -52,7 +53,8 @@ fn is_tested(pattern: &Pat) -> bool {
 /// Whether a test for `pattern` can read an object.
 pub(super) fn reads_objects(pattern: &Pat) -> bool {
     match pattern {
-        Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => false,
+        Pat::Wild | Pat::Bind(_) => false,
+        Pat::Lit(lit) => matches!(lit, Lit::String(_)),
         Pat::As(inner, _) => reads_objects(inner),
         Pat::Or(items) => items.iter().any(reads_objects),
         Pat::Tuple(items) => !items.is_empty(),
@@ -293,6 +295,10 @@ fn test<'p>(
             let failed = em.dispatch_depth - failed;
             em.f.instruction(&I::Br(failed));
             em.pop_end();
+        }
+        Pat::Lit(Lit::String(text)) => {
+            emit_is_literal(em, value, text);
+            fail_unless(em, failed);
         }
         Pat::Lit(lit) => {
             test_constant(em, value, constant(lit).expect("a covered literal"));

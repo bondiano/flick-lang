@@ -16,7 +16,7 @@ use wasmtime::{
 use super::super::facts::RegionFacts;
 use super::super::layout::{val_initializing, val_uninit};
 use super::select::{HeapPlan, plan};
-use super::{direct, module};
+use super::{direct, module, texts};
 use crate::machine_state::GlobalState;
 use crate::native::entry_call::EntryCall;
 use crate::opcode::Prepared as EnginePrepared;
@@ -107,12 +107,12 @@ impl HeapRegions {
             return Ok(None);
         }
         let facts = RegionFacts::analyze(bytecode, &plan.regions);
-        let wasm = module::encode(bytecode, &plan, &facts)?;
+        let (wasm, literals) = module::encode(bytecode, &plan, &facts)?;
         let engine = heap_engine()?;
         let module = Module::new(engine, wasm).map_err(|err| err.to_string())?;
         // otherwise the first run does this, and takes memory for it
         (module.initialize_copy_on_write_image()).map_err(|err| err.to_string())?;
-        let instance = linker(engine, bytecode)
+        let instance = linker(engine, bytecode, literals)
             .and_then(|linker| linker.instantiate_pre(&module))
             .map_err(|err| err.to_string())?;
         Ok(Some(Self {
@@ -209,7 +209,11 @@ impl HeapRegions {
     }
 }
 
-fn linker(engine: &Engine, bytecode: &EnginePrepared) -> wasmtime::Result<Linker<FlatHeap>> {
+fn linker(
+    engine: &Engine,
+    bytecode: &EnginePrepared,
+    literals: Vec<String>,
+) -> wasmtime::Result<Linker<FlatHeap>> {
     let mut linker = Linker::new(engine);
     linker.func_wrap("flick_vm", "field_slot", |shape: i32, field: i32| -> i32 {
         ShapeId::from_raw(shape.cast_unsigned())
@@ -242,6 +246,13 @@ fn linker(engine: &Engine, bytecode: &EnginePrepared) -> wasmtime::Result<Linker
         // the lowest bit tells a getter
         i32::try_from(at * 2).map_or(-1, |place| place | i32::from(entries[at].1))
     })?;
+    linker.func_wrap(
+        "flick_vm",
+        "text",
+        move |mut caller: Caller<'_, FlatHeap>, op: i32, a: i64, b: i64| -> i32 {
+            texts::run(caller.data_mut(), &literals, op, a, b)
+        },
+    )?;
     let codes = bytecode.code_indices.clone();
     linker.func_wrap("flick_vm", "closure_code", move |code: i32| -> i32 {
         (codes.get(&code.cast_unsigned()))

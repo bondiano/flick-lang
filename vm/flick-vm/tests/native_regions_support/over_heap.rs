@@ -23,7 +23,6 @@ import Host
 import Int
 import List
 import Option
-import String
 
 type Shape = Circle Int | Rect Int Int | Empty
 type Color = Red | Green | Blue
@@ -205,9 +204,9 @@ let equal_text n =
 elsewhere : Int ->{IO} (Int, Int, Int)
 let elsewhere n =
   let add = fun m -> m * 3 + n
-  let digits = fun m -> String.length (show m) + m
+  let square = fun m -> m ** 2 % 7 + m
   Host.raw_stdout_line "run"
-  (call_times 4 add 1, call_times 4 digits n, call_times 4 add 2)
+  (call_times 4 add 1, call_times 4 square n, call_times 4 add 2)
 
 often : Int ->{IO} Int
 let often n =
@@ -246,7 +245,8 @@ let allocates n =
   ((doubled 3 p).x, sum_point 3 (doubled 3 p))
 "#;
 
-const IN_PLACE: [&str; 13] = [
+const IN_PLACE: [&str; 14] = [
+    "equal_text",
     "fields",
     "returns_field",
     "shapes",
@@ -272,7 +272,7 @@ fn run(function: &str, n: i32) -> ExecutionCounters {
 
 fn run_with(function: &str, n: i32, fuel: u64) -> ExecutionCounters {
     static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
-        let entries = [&IN_PLACE[..], &["elsewhere", "equal_text", "often"]].concat();
+        let entries = [&IN_PLACE[..], &["elsewhere", "often"]].concat();
         let entries: Vec<_> = (entries.into_iter())
             .map(|entry| Name::new("Regions.OverHeap", entry))
             .collect();
@@ -318,17 +318,6 @@ fn a_closure_without_code_over_the_heap_runs_with_an_arena() {
         (3, 2),
         "{counters:?}"
     );
-}
-
-// constructors without fields are compared by name
-#[test]
-fn text_is_compared_with_an_arena() {
-    if !native::is_native_regions_enabled() {
-        return;
-    }
-    let counters = run("equal_text", 3);
-    assert_eq!(counters.region_bailouts, 0, "{counters:?}");
-    assert!(counters.region_copies > 0, "{counters:?}");
 }
 
 #[test]
