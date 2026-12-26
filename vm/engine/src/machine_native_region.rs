@@ -404,7 +404,7 @@ impl Machine<'_, '_> {
             entry,
             self.heap,
             self.execution,
-            &self.globals,
+            &mut self.globals,
             args,
             budget,
             stack_budget,

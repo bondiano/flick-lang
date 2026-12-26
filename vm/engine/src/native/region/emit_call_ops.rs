@@ -354,6 +354,10 @@ pub(crate) fn emit_global_load(em: &mut FnEmitter<'_, '_>, dst: usize, global_id
     em.emit_check_bail_or_unwind();
     em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
     em.f.instruction(&Instruction::GlobalSet(gl_slot));
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    if em.ctx.reads_heap() {
+        heap::emit::emit_evaluated(em);
+    }
     em.pop_end();
 
     em.f.instruction(&Instruction::LocalGet(em.s_i64_0));

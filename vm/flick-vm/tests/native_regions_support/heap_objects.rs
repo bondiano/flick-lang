@@ -15,7 +15,7 @@ use super::native_regions_support::{lower_source, run_reference_rendered};
 
 const SRC: &str = r#"
 module Regions.Objects exposing (
-  chains, long_chain, trees, records, updates, shared, closures, options, whole_list, globals, wide, big, mixed, any_value, often, replaced, too_deep, after_too_deep
+  chains, long_chain, trees, records, updates, shared, closures, options, whole_list, globals, wide, big, mixed, any_value, often, replaced, too_deep, after_too_deep, unknown
 )
 
 import Host
@@ -284,6 +284,20 @@ let after_too_deep n =
   let freed = sum (increment (chain 50 End)) 0
   let below = deep (n * 3000) End
   (chain 5 End, freed + below, reverse (chain 5 End) End)
+
+planted : Tree
+let planted = grow 9
+
+many : Int -> (Int -> Int) -> Int -> Int
+let rec many turns f n =
+  if turns <= 0 then n else many (turns - 1) f (f n)
+
+// no region can tell from its own code that it reads `planted`
+unknown : Int ->{IO} (Int, Int, Int)
+let unknown n =
+  let f = if n % 2 == 0 then (+ 1) else fun m -> (weight planted + m) % 1009
+  Host.raw_stdout_line "run"
+  (many 2 f n, many 3 f n, many 4 f n)
 "#;
 
 const IN_PLACE: [&str; 13] = [
@@ -311,6 +325,7 @@ static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
         "replaced",
         "too_deep",
         "after_too_deep",
+        "unknown",
     ];
     let entries: Vec<_> = (IN_PLACE.iter().chain(&others))
         .map(|entry| Name::new("Regions.Objects", entry))
@@ -389,6 +404,19 @@ fn any_value_can_be_put_into_an_object() {
         "{counters:?}"
     );
     assert_eq!(counters.region_bailouts, 0, "{counters:?}");
+}
+
+#[test]
+fn the_vm_keeps_a_global_a_region_made() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let mut heap = Heap::new();
+    let counters = run_in(&mut heap, "unknown", 3);
+    assert_eq!(counters.region_heap_calls, 3, "{counters:?}");
+    // the tree has 88 nodes
+    let made = heap.stats().allocations;
+    assert!((88..176).contains(&made), "{made} objects");
 }
 
 // each call makes nine records, and only the last outlives it

@@ -1,8 +1,8 @@
 //! Compiles the regions over the heap and calls them.
 
-use std::fmt;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::{fmt, iter};
 
 use flick_vm_core::Error;
 use flick_vm_core::flat::{FieldId, FlatHeap, FlatVal, ShapeId};
@@ -53,9 +53,6 @@ struct Loaded {
     module: u64,
     instance: HeapInstance<FlatHeap>,
     exports: Exports,
-    /// Kept for the memory it has: the result of a call that makes objects, then
-    /// the globals that got one.
-    roots: Vec<FlatVal>,
 }
 
 struct Exports {
@@ -63,6 +60,9 @@ struct Exports {
     bailout: Global,
     unwind_loop: Global,
     fuel: Global,
+    evaluated: Global,
+    /// The VM globals some region reads.
+    globals: Vec<(usize, Global)>,
     /// In the order of the plan.
     entries: Vec<Entry>,
 }
@@ -71,8 +71,9 @@ struct Entry {
     call: EntryCall,
     /// Whether a call can make objects.
     makes: bool,
-    /// The VM globals the entry reads.
-    globals: Vec<(usize, Global)>,
+    /// The places in `Exports::globals` of those the entry reads. A closure it
+    /// applies can read more, which come here once one did.
+    globals: Vec<usize>,
 }
 
 /// The engine whose memories are heaps. An engine has one way to make memories,
@@ -136,7 +137,7 @@ impl HeapRegions {
         entry: usize,
         heap: &mut FlatHeap,
         execution: usize,
-        globals: &[GlobalState],
+        globals: &mut [GlobalState],
         args: &[FlatVal],
         fuel: i64,
         stack_budget: i32,
@@ -171,7 +172,6 @@ impl HeapRegions {
             module: self.id,
             instance,
             exports,
-            roots: Vec::new(),
         }))
     }
 
@@ -179,14 +179,14 @@ impl HeapRegions {
         let reset = instance.get_typed_func(&mut *store, "__reset_state").ok()?;
         let mut global = |name: &str| instance.get_global(&mut *store, name);
         let (bailout, unwind_loop) = (global("__bailout_code")?, global("__unwind_loop")?);
-        let fuel = global("__fuel")?;
+        let (fuel, evaluated) = (global("__fuel")?, global("__evaluated")?);
+        let globals: Vec<_> = (self.plan.regions.referenced_globals.iter())
+            .map(|&id| Some((id, global(&format!("__g_{id}"))?)))
+            .collect::<Option<_>>()?;
         let entries = (self.plan.regions.entries.iter())
             .map(|entry| {
                 let globals = (entry.referenced_globals.iter())
-                    .map(|&id| {
-                        let global = instance.get_global(&mut *store, &format!("__g_{id}"))?;
-                        Some((id, global))
-                    })
+                    .map(|id| globals.iter().position(|(global, _)| global == id))
                     .collect::<Option<_>>()?;
                 let call = EntryCall::new(&mut *store, instance, entry.code, entry.param_count)?;
                 let makes = self.plan.makers.contains(&entry.code);
@@ -202,6 +202,8 @@ impl HeapRegions {
             bailout,
             unwind_loop,
             fuel,
+            evaluated,
+            globals,
             entries,
         })
     }
@@ -249,17 +251,18 @@ impl Loaded {
         entry: usize,
         heap: &mut FlatHeap,
         execution: u16,
-        globals: &[GlobalState],
+        globals: &mut [GlobalState],
         args: &[FlatVal],
         fuel: i64,
         stack_budget: i32,
     ) -> HeapRun {
-        let (exports, roots) = (&self.exports, &mut self.roots);
+        let exports = &mut self.exports;
         let Entry {
             call,
             makes,
             globals: read,
-        } = &exports.entries[entry];
+        } = &mut exports.entries[entry];
+        let mut evaluated = Vec::new();
         let state = if *makes {
             // the code keeps the fields of a record in the order of the source
             if heap.record_shape_config() != RecordShapeConfig::Named {
@@ -272,7 +275,6 @@ impl Loaded {
         } else {
             0
         };
-        roots.clear();
         let run = self.instance.with(heap, |store, _| {
             exports
                 .reset
@@ -281,7 +283,8 @@ impl Loaded {
                     (execution.into(), state, fuel, 0, stack_budget),
                 )
                 .ok()?;
-            for (id, global) in read {
+            for &at in &*read {
+                let (id, global) = &exports.globals[at];
                 let value = match globals.get(*id) {
                     Some(GlobalState::Initializing) => val_initializing(),
                     Some(GlobalState::Ready(value)) => value.raw(),
@@ -296,12 +299,18 @@ impl Loaded {
             let gave_up = exports.bailout.get(&mut *store).i32() != Some(0)
                 || exports.unwind_loop.get(&mut *store).i32() != Some(-1);
             let fuel = exports.fuel.get(&mut *store).i64()?;
-            if *makes && !gave_up {
-                roots.push(result);
-                for (_, global) in read {
+            if exports.evaluated.get(&mut *store).i32() != Some(0) {
+                for (at, (id, global)) in exports.globals.iter().enumerate() {
                     let value = global.get(&mut *store).i64()?.cast_unsigned();
-                    let value = FlatVal::from_raw(value);
-                    roots.extend(value.is_new_object().then_some(value));
+                    let known =
+                        matches!(&globals[*id], GlobalState::Ready(known) if known.raw() == value);
+                    if known || [val_uninit(), val_initializing()].contains(&value) {
+                        continue;
+                    }
+                    evaluated.push((*id, FlatVal::from_raw(value)));
+                    if !read.contains(&at) {
+                        read.push(at);
+                    }
                 }
             }
             Some((result, gave_up, fuel))
@@ -317,21 +326,44 @@ impl Loaded {
             };
         };
         // the region borrowed its arguments, and the result can be in them
-        let result = if *makes {
-            adopt(heap, roots)
-        } else {
-            heap.dup(result)
-        };
-        result.map_or(HeapRun::Trap, |result| HeapRun::Completed(result, fuel))
+        adopt(heap, *makes, result, &evaluated, globals)
+            .map_or(HeapRun::Trap, |result| HeapRun::Completed(result, fuel))
     }
 }
 
-/// Makes the objects of a call ordinary ones and drops all `roots` but the
-/// first: the machine evaluates its globals itself.
-fn adopt(heap: &mut FlatHeap, roots: &mut [FlatVal]) -> Result<FlatVal, Error> {
-    heap.adopt_new_objects(roots)?;
-    for &global in &roots[1..] {
-        heap.drop_val(global)?;
+/// Takes over what a call gave: its result, which the caller owns then, and the
+/// globals it `evaluated`. The call can make objects if `makes`.
+fn adopt(
+    heap: &mut FlatHeap,
+    makes: bool,
+    result: FlatVal,
+    evaluated: &[(usize, FlatVal)],
+    globals: &mut [GlobalState],
+) -> Result<FlatVal, Error> {
+    if evaluated.is_empty() {
+        let mut roots = [result];
+        adopt_roots(heap, makes, &mut roots)?;
+        return Ok(roots[0]);
+    }
+    let values = evaluated.iter().map(|&(_, value)| value);
+    let mut roots: Vec<_> = iter::once(result).chain(values).collect();
+    adopt_roots(heap, makes, &mut roots)?;
+    for (&(id, _), &value) in evaluated.iter().zip(&roots[1..]) {
+        if matches!(globals[id], GlobalState::Empty) {
+            globals[id] = GlobalState::Ready(value);
+        } else {
+            heap.drop_val(value)?;
+        }
     }
     Ok(roots[0])
+}
+
+fn adopt_roots(heap: &mut FlatHeap, makes: bool, roots: &mut [FlatVal]) -> Result<(), Error> {
+    if makes {
+        return heap.adopt_new_objects(roots);
+    }
+    for root in roots {
+        *root = heap.dup(*root)?;
+    }
+    Ok(())
 }

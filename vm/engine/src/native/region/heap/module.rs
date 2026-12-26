@@ -18,8 +18,8 @@ use super::super::layout::{BAILOUT_GUARD, RegionTables, val_uninit};
 use super::super::select::RegionPlan;
 use super::select::HeapPlan;
 use super::{
-    FN_ALLOC, FN_EMPTY, FN_NO_CODE, FN_RELEASE, FN_REUSE, FN_UNIQUE, HeapContext, IMP_CLOSURE_CODE,
-    IMP_FIELD_SLOT, IMP_GROW, IMP_LOG_FULL, objects,
+    FN_ALLOC, FN_EMPTY, FN_NO_CODE, FN_RELEASE, FN_REUSE, FN_UNIQUE, GL_EVALUATED, HeapContext,
+    IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW, IMP_LOG_FULL, objects,
 };
 use crate::opcode::Prepared as EnginePrepared;
 
@@ -258,6 +258,7 @@ fn exports(
     exports.export("__bailout_code", ExportKind::Global, GL_BAILOUT_CODE);
     exports.export("__unwind_loop", ExportKind::Global, GL_UNWIND_LOOP);
     exports.export("__fuel", ExportKind::Global, GL_FUEL);
+    exports.export("__evaluated", ExportKind::Global, GL_EVALUATED);
     for (global, slot) in global_slot_by_idx {
         exports.export(&format!("__g_{global}"), ExportKind::Global, *slot);
     }

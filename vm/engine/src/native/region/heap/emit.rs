@@ -18,7 +18,7 @@ use super::super::emit_ops_match::emit_match_flag;
 use super::super::layout::{
     BAILOUT_GUARD, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_STATIC_CLOSURE,
 };
-use super::{IMP_CLOSURE_CODE, IMP_FIELD_SLOT, make};
+use super::{GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, make};
 use crate::opcode::Instr;
 
 /// The count of slots in a header, the high half of its first four bytes.
@@ -213,6 +213,11 @@ fn emit_no_constructor(em: &mut FnEmitter<'_, '_>) {
             I::I32And,
         ],
     );
+}
+
+/// Notes that the VM can take over a global from this call.
+pub(in super::super) fn emit_evaluated(em: &mut FnEmitter<'_, '_>) {
+    push_ops(em, &[I::I32Const(1), I::GlobalSet(GL_EVALUATED)]);
 }
 
 fn emit_project(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: usize) {

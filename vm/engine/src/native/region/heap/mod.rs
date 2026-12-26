@@ -18,7 +18,7 @@ pub(super) mod select;
 
 use std::collections::BTreeSet;
 
-use super::arena::GL_ARENA_END;
+use super::arena::{GL_ARENA_END, GL_HOOK_FLAGS};
 
 /// Imports of a module over the heap, in the order of their indices.
 const IMP_FIELD_SLOT: u32 = 0;
@@ -37,6 +37,8 @@ const FN_UNIQUE: u32 = 9;
 
 /// The address of the block native code keeps its state in.
 const GL_STATE: u32 = GL_ARENA_END;
+/// Whether the code evaluated a VM global itself. No hook runs here.
+const GL_EVALUATED: u32 = GL_HOOK_FLAGS;
 
 /// What the emitters of a module over the heap share.
 pub(crate) struct HeapContext<'a> {
