@@ -200,7 +200,7 @@ let undo after items total n =
   after (Ref.get total) + Ref.get total
 
 digits : Int -> Int
-let digits n = String.length (BigInt.to_string (into n * 1000003n))
+let digits n = String.length (BigInt.to_string (BigInt.gcd 0n (into n * 1000003n)))
 
 undone : Int ->{IO, State} (Int, Int, List Int)
 let undone n =

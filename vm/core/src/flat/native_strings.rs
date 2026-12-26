@@ -25,6 +25,8 @@ pub enum TextKind {
     Ascii = 1,
     /// Units that are no valid text, such as half of a pair.
     Utf16 = 2,
+    /// The digits of a `BigInt`.
+    Digits = 3,
 }
 
 /// The index of a new text and its kind.
@@ -40,6 +42,20 @@ impl FlatHeap {
     /// Like [`Self::new_text`] for units, which become a text if they can.
     pub fn new_units(&mut self, units: Vec<u16>) -> Option<NewText> {
         self.new_string(string_of_units(units))
+    }
+
+    /// Keeps `digits` for a new `BigInt`.
+    pub fn new_digits(&mut self, digits: String) -> Option<NewText> {
+        self.new_string((ColdObject::BigInt(digits), TextKind::Digits))
+    }
+
+    /// The digits of a `BigInt`, new or not.
+    #[must_use]
+    pub fn digits(&self, idx: u32) -> Option<&str> {
+        match self.cold_get(idx)? {
+            ColdObject::BigInt(digits) => Some(digits),
+            _ => None,
+        }
     }
 
     fn new_string(&mut self, (object, kind): (ColdObject, TextKind)) -> Option<NewText> {

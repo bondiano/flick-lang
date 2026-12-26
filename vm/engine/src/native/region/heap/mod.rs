@@ -7,6 +7,7 @@
 //! older ones only cells change, in a way that a bailout can undo.
 //! `flick_vm_core::flat::native_objects` says how the heap takes them over.
 
+mod bigs;
 mod builds;
 mod callbacks;
 mod cells;

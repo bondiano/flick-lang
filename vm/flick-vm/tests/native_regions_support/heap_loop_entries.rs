@@ -101,7 +101,7 @@ let long n =
   (sum, kept)
 
 digits : Int -> Int
-let digits n = String.length (BigInt.to_string (into n * 1000003n))
+let digits n = String.length (BigInt.to_string (BigInt.gcd 0n (into n * 1000003n)))
 
 // each third turn has no native code
 mixed : Int ->{IO} (Int, List Int)

@@ -482,7 +482,7 @@ back about every million units of fuel, which keeps interruption prompt.
 These stay in the interpreter:
 
 - code that performs effects, and the bodies of generators and comprehensions;
-- functions that compute with `BigInt`;
+- operations on `BigInt` of about a hundred digits and more;
 - lists of more than 65,533 items;
 - functions so small that entering native code costs more than they do.
 

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use flick_core::ir::BinOp;
-use flick_core::ir::memory::{Intrinsic, ListIntrinsic, ValueRep};
+use flick_core::ir::memory::{DebugIntrinsic, Intrinsic, ListIntrinsic, ValueRep};
 
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::hot::HotSet;
@@ -19,7 +19,7 @@ use super::loop_entries::{LoopEntries, add_loops};
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
 use super::raise::raising;
-use super::{numbers, patterns, wide};
+use super::{bigs, numbers, patterns, wide};
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 
 /// The regions of a program.
@@ -190,6 +190,7 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
             kind:
                 Intrinsic::StringLength
                 | Intrinsic::PrimitiveCompare
+                | Intrinsic::Debug(DebugIntrinsic::Todo | DebugIntrinsic::Assert)
                 | Intrinsic::List(ListIntrinsic::Length | ListIntrinsic::Get),
             ..
         } => true,
@@ -241,7 +242,7 @@ const fn is_inline_op(op: BinOp) -> bool {
         | BinOp::Le
         | BinOp::Gt
         | BinOp::Ge => true,
-        _ => numbers::is_number_op(op) || wide::is_covered_op(op),
+        _ => numbers::is_number_op(op) || wide::is_covered_op(op) || bigs::is_covered_op(op),
     }
 }
 

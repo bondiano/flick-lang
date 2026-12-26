@@ -5,9 +5,10 @@ use std::cmp::Ordering;
 use flick_core::ir::memory::StringIntrinsic;
 use flick_core::opt::js_number;
 use flick_vm_core::flat::native_strings::NewText;
-use flick_vm_core::flat::{FlatHeap, FlatVal, OBJ_I64, OBJ_U64, TagId};
+use flick_vm_core::flat::{FlatHeap, FlatVal, OBJ_BIGINT, OBJ_I64, OBJ_U64, TagId};
 use flick_vm_core::heap::Data;
 
+use super::bigs;
 use crate::flat_string::part;
 
 /// What the import `text` does with its two operands, texts by their indices
@@ -50,6 +51,17 @@ pub(super) mod op {
     /// Makes what one of [`super::PARTS`] takes for the two numbers. This is the
     /// first of them.
     pub(in super::super) const PART: i32 = 15;
+    /// Makes the `BigInt` with the digits of the literal with this number.
+    pub(in super::super) const BIG: i32 = 19;
+    /// Makes the `BigInt` of an integer. The operands are those of [`SHOW`].
+    pub(in super::super) const BIG_OF: i32 = 20;
+    /// Makes the text of a `BigInt`, by the index of its digits.
+    pub(in super::super) const BIG_SHOW: i32 = 21;
+    pub(in super::super) const BIG_NEGATE: i32 = 22;
+    /// Like [`IS_LITERAL`] for the digits of a `BigInt`.
+    pub(in super::super) const IS_BIG: i32 = 23;
+    /// The first of the operators on two of `BigInt`.
+    pub(in super::super) const BIG_ARITH: i32 = 24;
 }
 
 /// A bit next to the index of a text: its string is one of the running call. The
@@ -77,10 +89,10 @@ pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: 
         op::JOIN => made(heap.join_texts(first, second)),
         op::EXTEND => made(heap.extend_text(first, second)),
         op::SHOW => {
-            let text = match u8::try_from(b) {
-                Ok(OBJ_I64) => Some(a.to_string()),
-                Ok(OBJ_U64) => Some(a.cast_unsigned().to_string()),
-                _ => shown(FlatVal::from_raw(a.cast_unsigned())),
+            let text = if b == i64::from(OBJ_BIGINT) {
+                bigs::digits_of(heap, a, b).map(|digits| digits + "n")
+            } else {
+                wide_text(a, b).or_else(|| shown(FlatVal::from_raw(a.cast_unsigned())))
             };
             text.and_then(|text| made(heap.new_text(text)))
         }
@@ -93,6 +105,10 @@ pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: 
         op::IS_LITERAL => (heap.text(first)).map(|text| (text == literals[second as usize]).into()),
         op::STARTS => tell(heap, first, second, |part, text| text.starts_with(part)),
         op::IS_IN => tell(heap, first, second, |part, text| text.contains(part)),
+        op::BIG => made(heap.new_digits(literals[first as usize].clone())),
+        op::BIG_OF => bigs::digits_of(heap, a, b).and_then(|digits| made(heap.new_digits(digits))),
+        op::IS_BIG => bigs::is_literal(heap, first, &literals[second as usize]).map(i32::from),
+        op::BIG_SHOW.. => made(bigs::run(heap, op, first, second)),
         op::FREE => {
             heap.free_text(first);
             Some(0)
@@ -146,7 +162,19 @@ fn tell(heap: &FlatHeap, a: u32, b: u32, is_so: fn(&str, &str) -> bool) -> Optio
     Some(is_so(heap.text(a)?, heap.text(b)?).into())
 }
 
+/// The text of the 64-bit integer with this `number`, if `kind` is one of those.
+pub(super) fn wide_text(number: i64, kind: i64) -> Option<String> {
+    match u8::try_from(kind) {
+        Ok(OBJ_I64) => Some(number.to_string()),
+        Ok(OBJ_U64) => Some(number.cast_unsigned().to_string()),
+        _ => None,
+    }
+}
+
 fn order(heap: &FlatHeap, first: u32, second: u32) -> Option<Ordering> {
+    if let Some(order) = bigs::order(heap, first, second) {
+        return Some(order);
+    }
     if let (Some(a), Some(b)) = (heap.text(first), heap.text(second)) {
         return Some(if a == b {
             Ordering::Equal

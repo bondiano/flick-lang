@@ -14,8 +14,8 @@ break programs.
   in the browser. It no longer copies arguments and results, and the 64 MiB it
   could use before are not a limit any more. `flick_vm::sandbox` therefore has
   no `NATIVE_REGION_ARENA_LIMIT`.
-- Functions that raise typed errors or catch them with `try` also run as
-  native code of the VM.
+- Functions that raise typed errors, catch them with `try` or compute with
+  `BigInt` also run as native code of the VM.
 - So do functions that read and write `Ref`, and the loops of functions that
   perform effects, when the turns of a loop perform none. The
   [handbook](docs/src/content/docs/handbook/vm-tiers.md) lists what stays
