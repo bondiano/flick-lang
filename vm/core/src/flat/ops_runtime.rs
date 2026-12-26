@@ -5,14 +5,12 @@
 use flick_core::ir::Lit;
 use flick_core::ir::memory::{self, MemorySpan};
 
-use super::cold::{
-    ColdObject, FlatCauseData, FlatExitData, FlatIteratorState, FlatLazyState, FlatStoredReason,
-};
+use super::cold::{ColdObject, FlatCauseData, FlatExitData, FlatLazyState, FlatStoredReason};
 use super::heap::{FlatCause, FlatHeap, FlatId};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_ARENA, OBJ_BIGINT, OBJ_BYTES, OBJ_CAUSE, OBJ_COLD,
-    OBJ_CONTEXT, OBJ_EXIT, OBJ_FLAG_STRING_ASCII, OBJ_LAZY, OBJ_LIST_ITER, OBJ_RECOVERY,
-    OBJ_REUSE_TOKEN, OBJ_SERVICE_TAG, OBJ_STRING, word0_kind, word1_aux_id,
+    OBJ_CONTEXT, OBJ_EXIT, OBJ_FLAG_STRING_ASCII, OBJ_LAZY, OBJ_RECOVERY, OBJ_REUSE_TOKEN,
+    OBJ_SERVICE_TAG, OBJ_STRING, word0_kind, word1_aux_id,
 };
 use super::val::FlatVal;
 use crate::arena_block::ArenaBlock;
@@ -167,11 +165,6 @@ impl FlatHeap {
             },
         );
         (FlatId::from_ptr_val(v).expect("lazy id"), v)
-    }
-
-    pub fn alloc_iter(&mut self, execution: usize, state: FlatIteratorState) -> (FlatId, FlatVal) {
-        let v = self.alloc_cold(OBJ_LIST_ITER, 0, ColdObject::Iterator { execution, state });
-        (FlatId::from_ptr_val(v).expect("iter id"), v)
     }
 
     pub fn alloc_defect(&mut self, spec: DefectSpec, span: Option<MemorySpan>) -> FlatVal {

@@ -7,9 +7,7 @@ use crate::heap::{
     IteratorState, LayerData, LazyState, RecordFields, SeqData, Value,
 };
 
-use super::cold::{
-    ColdObject, FlatIteratorState, FlatLayerData, FlatLazyState, FlatSeqData, FlatStoredReason,
-};
+use super::cold::{ColdObject, FlatLayerData, FlatLazyState, FlatSeqData, FlatStoredReason};
 use super::heap::FlatHeap;
 use super::marshal::{MarshalOutState, alloc_cold_tagged, export_val_slice, export_value};
 use super::marshal_export_cold::{clone_leaf_data, export_cli_spec, export_exit, export_queue};
@@ -137,22 +135,12 @@ pub(crate) fn export_cold(
             }
             return Ok(handle);
         }
-        ColdObject::Iterator {
-            execution,
-            state: ist,
-        } => {
-            let ei = match ist {
-                FlatIteratorState::List { backing, next, end } => IteratorState::List {
-                    backing: export_value(flat, cold, *backing, state)?,
-                    next: *next,
-                    end: *end,
-                },
-                FlatIteratorState::Generator { id } => IteratorState::Generator { id: *id },
-                FlatIteratorState::Exhausted => IteratorState::Exhausted,
-            };
+        ColdObject::Iterator { execution, id } => {
             let out = cold.allocate(Data::Iterator {
                 execution: *execution,
-                state: ei,
+                state: id.map_or(IteratorState::Exhausted, |id| IteratorState::Generator {
+                    id,
+                }),
             });
             if let Some(id) = out.object_id() {
                 state.reverse_seen.insert(id, flat.ptr_val_at(ptr));

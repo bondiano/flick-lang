@@ -2,14 +2,17 @@
 //!
 //! Variables and `Ref` have the same cells. No function can capture a variable,
 //! so its cell is in no cycle and its count frees it. A `Ref` in a cycle stays
-//! until the machine looks for such cells. An iterator is a slice of its own
-//! whose start moves.
+//! until the machine looks for such cells. An iterator is a cell with the index
+//! of the next item.
+
+use std::iter;
 
 use flick_vm_core::flat::native_cells::TAKEN;
 use flick_vm_core::flat::native_objects::state;
 use flick_vm_core::flat::{
-    CELL_BEFORE, CELL_NEXT, CELL_WORDS, FlatVal, HEADER_WORDS, OBJ_CELL, OBJ_LIST_SLICE,
-    OBJ_TAGGED, OBJ_VAR_CELL, TAG_NONE, TAG_SOME, TAG_TUPLE, pack_word1,
+    CELL_BEFORE, CELL_NEXT, CELL_WORDS, FlatHeap, FlatVal, HEADER_WORDS, ITER_END, ITER_ITEMS,
+    ITER_WORDS, OBJ_CELL, OBJ_LIST_ITER, OBJ_TAGGED, OBJ_VAR_CELL, TAG_NONE, TAG_SOME, TAG_TUPLE,
+    pack_word1,
 };
 use wasm_encoder::{BlockType, Instruction as I, MemArg};
 
@@ -25,7 +28,6 @@ use super::emit::{
     emit_view_of, set_slot,
 };
 use super::make::{emit_block, emit_constructor, emit_header, push_pointer, set_pointer};
-use super::slices::emit_slice;
 use super::{FN_LOG_CELL, patterns};
 use crate::opcode::{CompiledFunction, Instr, ValueSource};
 use crate::opt_slots::{instr_reads_slot, instr_writes_slot};
@@ -144,7 +146,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
             let (kept, item) = (em.slot(iterator), em.s_i64_0);
             emit_has_next(em, kept);
             em.push_if(BlockType::Empty);
-            emit_next(em, item);
+            emit_next(em, item, kept);
             em.dup_value(item);
             emit_constructor(em, TAG_SOME, 1, &[item]);
             push_pointer(em);
@@ -165,21 +167,21 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
             none_pc,
             ..
         } => {
-            let (kept, item, more) = (em.slot(iterator), em.s_i64_0, em.s_i32_2);
+            let (kept, item, more) = (em.slot(iterator), em.s_i64_0, em.s_i64_1);
             emit_has_next(em, kept);
-            em.f.instruction(&I::LocalTee(more));
+            push_ops(em, &[I::I64ExtendI32U, I::LocalTee(more), I::I32WrapI64]);
             em.push_if(BlockType::Empty);
-            emit_next(em, item);
+            emit_next(em, item, kept);
             em.pop_end();
             em.drop_value(kept);
-            em.f.instruction(&I::LocalGet(more));
+            push_ops(em, &[I::LocalGet(more), I::I32WrapI64]);
             if let Some(dst) = dst {
                 em.push_if(BlockType::Empty);
                 em.dup_value(item);
                 em.f.instruction(&I::LocalGet(item));
                 set_slot(em, dst);
                 em.pop_end();
-                em.f.instruction(&I::LocalGet(more));
+                push_ops(em, &[I::LocalGet(more), I::I32WrapI64]);
             }
             emit_two_ways(em, some_pc, none_pc);
         }
@@ -238,9 +240,21 @@ fn is_replaced(function: &CompiledFunction, pc: usize, var: usize) -> bool {
 
 /// Sets the slot `dst` to a new cell with the value of the slot `src`.
 fn emit_make(em: &mut FnEmitter<'_, '_>, kind: u8, dst: usize, src: usize) {
-    let cap = u16::try_from(CELL_WORDS).expect("a small block");
-    emit_block(em, CELL_WORDS - HEADER_WORDS);
-    emit_header(em, kind, 0, 1);
+    emit_cell_header(em, kind, CELL_WORDS, 1);
+    em.heap_store(&[
+        I::LocalGet(em.s_i32_1),
+        I::LocalGet(em.slot(src)),
+        I::I64Store(mem0(FIRST_SLOT, 3)),
+    ]);
+    set_pointer(em, dst);
+}
+
+/// Makes a cell of `words` that no older cell was written before, whose address
+/// goes to `s_i32_1`.
+fn emit_cell_header(em: &mut FnEmitter<'_, '_>, kind: u8, words: usize, slots: usize) {
+    emit_block(em, words - HEADER_WORDS);
+    emit_header(em, kind, 0, slots);
+    let cap = FlatHeap::rounded_words(words);
     em.heap_store(&[
         I::LocalGet(em.s_i32_1),
         I::GlobalGet(GL_EXECUTION),
@@ -251,19 +265,17 @@ fn emit_make(em: &mut FnEmitter<'_, '_>, kind: u8, dst: usize, src: usize) {
     ]);
     em.heap_store(&[
         I::LocalGet(em.s_i32_1),
-        I::LocalGet(em.slot(src)),
-        I::I64Store(mem0(FIRST_SLOT, 3)),
-    ]);
-    em.heap_store(&[
-        I::LocalGet(em.s_i32_1),
         I::I64Const(0),
         I::I64Store(word(CELL_NEXT)),
     ]);
-    set_pointer(em, dst);
 }
 
 fn word(at: usize) -> MemArg {
     mem0(at as u64 * 8, 3)
+}
+
+fn word32(at: usize) -> MemArg {
+    mem0(at as u64 * 8, 2)
 }
 
 /// Sets the slot `dst` to the value of the cell in the slot `cell`, which this
@@ -322,20 +334,26 @@ fn emit_read(em: &mut FnEmitter<'_, '_>, kind: u8, to: u32, cell: u32, gives: bo
     }
 }
 
-/// Puts the local `value` into the cell in the local `cell`, and takes both.
-fn emit_write(em: &mut FnEmitter<'_, '_>, kind: u8, cell: u32, value: u32) {
-    let old = em.s_i64_1;
-    emit_cell(em, kind, cell);
+/// Leaves whether the cell in the local `cell`, whose address is `s_i32_1`, is
+/// older than the call and was not written yet.
+fn emit_unlogged(em: &mut FnEmitter<'_, '_>, cell: u32) {
     is_new(&mut em.f, cell);
     push_ops(
         em,
         &[
             I::LocalGet(em.s_i32_1),
-            I::I32Load(mem0(CELL_NEXT as u64 * 8, 2)),
+            I::I32Load(word32(CELL_NEXT)),
             I::I32Or,
             I::I32Eqz,
         ],
     );
+}
+
+/// Puts the local `value` into the cell in the local `cell`, and takes both.
+fn emit_write(em: &mut FnEmitter<'_, '_>, kind: u8, cell: u32, value: u32) {
+    let old = em.s_i64_1;
+    emit_cell(em, kind, cell);
+    emit_unlogged(em, cell);
     em.push_if(BlockType::Empty);
     push_ops(em, &[I::LocalGet(em.s_i32_1), I::Call(FN_LOG_CELL)]);
     em.pop_end();
@@ -422,13 +440,7 @@ fn emit_modify(em: &mut FnEmitter<'_, '_>, dst: usize, cell: usize, func: usize)
     set_slot(em, dst);
 }
 
-/// Bails out unless the slot `var` has an object of this call.
-fn expect_new(em: &mut FnEmitter<'_, '_>, value: u32) {
-    is_new(&mut em.f, value);
-    em.f.instruction(&I::I32Eqz);
-    bail_if(em);
-}
-
+/// Sets the slot `dst` to an iterator of the list in the slot `source`.
 fn emit_open(em: &mut FnEmitter<'_, '_>, dst: usize, source: usize) {
     let (source, items, place) = (em.slot(source), em.s_i64_0, em.s_i64_1);
     em.f.instruction(&I::LocalGet(source));
@@ -438,9 +450,12 @@ fn emit_open(em: &mut FnEmitter<'_, '_>, dst: usize, source: usize) {
         &[
             I::LocalGet(em.s_i64_2),
             I::LocalSet(items),
+            // the index of the first item, and above it the one after the last
             I::LocalGet(em.s_i32_2),
             I::I64ExtendI32U,
+            I::LocalGet(em.s_i32_2),
             I::LocalGet(em.s_i32_3),
+            I::I32Add,
             I::I64ExtendI32U,
             I::I64Const(32),
             I::I64Shl,
@@ -448,44 +463,80 @@ fn emit_open(em: &mut FnEmitter<'_, '_>, dst: usize, source: usize) {
             I::LocalSet(place),
         ],
     );
-    emit_slice(em, items, place);
-    push_pointer(em);
-    em.f.instruction(&I::LocalSet(items));
+    em.dup_value(items);
     em.drop_value(source);
-    em.f.instruction(&I::LocalGet(items));
-    set_slot(em, dst);
+    emit_cell_header(em, OBJ_LIST_ITER, ITER_WORDS, ITER_WORDS - HEADER_WORDS);
+    let index = FlatVal::from_int(0).raw().cast_signed();
+    let next = [
+        I::LocalGet(place),
+        I::I64Const(i64::from(u32::MAX)),
+        I::I64And,
+        I::I64Const(index),
+        I::I64Or,
+    ];
+    let end = [
+        I::LocalGet(place),
+        I::I64Const(32),
+        I::I64ShrU,
+        I::I64Const(index),
+        I::I64Or,
+    ];
+    let fields: [(usize, &[I<'_>]); 4] = [
+        (HEADER_WORDS, &next),
+        (CELL_BEFORE, &[I::I64Const(0)]),
+        (ITER_ITEMS, &[I::LocalGet(items)]),
+        (ITER_END, &end),
+    ];
+    for (at, value) in fields {
+        let store = I::I64Store(word(at));
+        let ops: Vec<_> = (iter::once(I::LocalGet(em.s_i32_1)))
+            .chain(value.iter().cloned())
+            .chain([store])
+            .collect();
+        em.heap_store(&ops);
+    }
+    set_pointer(em, dst);
 }
 
 /// Leaves whether the iterator in the local `iterator` has an item left. Its
 /// address goes to `s_i32_1`.
 fn emit_has_next(em: &mut FnEmitter<'_, '_>, iterator: u32) {
-    expect_new(em, iterator);
-    em.f.instruction(&I::LocalGet(iterator));
-    emit_expect_object(em, OBJ_LIST_SLICE);
+    emit_cell(em, OBJ_LIST_ITER, iterator);
     push_ops(
         em,
         &[
             I::LocalGet(em.s_i32_1),
-            I::I32Load(mem0(FIRST_SLOT + 8, 2)),
-            I::I32Const(0),
-            I::I32Ne,
+            I::I32Load(word32(HEADER_WORDS)),
+            I::LocalGet(em.s_i32_1),
+            I::I32Load(word32(ITER_END)),
+            I::I32LtU,
         ],
     );
 }
 
-/// Sets the local `item` to the next item, which the list keeps, and moves on.
-fn emit_next(em: &mut FnEmitter<'_, '_>, item: u32) {
-    let iterator = em.s_i32_1;
+/// Sets the local `item` to the next item, which the list keeps, and moves on the
+/// iterator in the local `iterator`, whose address is `s_i32_1`.
+fn emit_next(em: &mut FnEmitter<'_, '_>, item: u32, iterator: u32) {
+    let (at, kept) = (em.s_i32_1, em.s_i32_3);
+    push_ops(em, &[I::LocalGet(at), I::LocalSet(kept)]);
+    emit_unlogged(em, iterator);
+    em.push_if(BlockType::Empty);
+    // a list that is too long for the words has no items there
+    em.f.instruction(&I::LocalGet(at));
+    em.f.instruction(&I::I64Load(word(ITER_ITEMS)));
+    emit_expect_object(em, OBJ_TAGGED);
     push_ops(
         em,
-        &[I::LocalGet(iterator), I::I64Load(mem0(FIRST_SLOT, 3))],
+        &[I::LocalGet(kept), I::LocalTee(at), I::Call(FN_LOG_CELL)],
     );
+    em.pop_end();
+    push_ops(em, &[I::LocalGet(at), I::I64Load(word(ITER_ITEMS))]);
     em.emit_object_address();
     push_ops(
         em,
         &[
-            I::LocalGet(iterator),
-            I::I32Load(mem0(AUX, 2)),
+            I::LocalGet(at),
+            I::I32Load(word32(HEADER_WORDS)),
             I::I32Const(3),
             I::I32Shl,
             I::I32Add,
@@ -493,14 +544,12 @@ fn emit_next(em: &mut FnEmitter<'_, '_>, item: u32) {
             I::LocalSet(item),
         ],
     );
-    for (at, step) in [(AUX, 1), (FIRST_SLOT + 8, -1)] {
-        em.heap_store(&[
-            I::LocalGet(iterator),
-            I::LocalGet(iterator),
-            I::I32Load(mem0(at, 2)),
-            I::I32Const(step),
-            I::I32Add,
-            I::I32Store(mem0(at, 2)),
-        ]);
-    }
+    em.heap_store(&[
+        I::LocalGet(at),
+        I::LocalGet(at),
+        I::I32Load(word32(HEADER_WORDS)),
+        I::I32Const(1),
+        I::I32Add,
+        I::I32Store(word32(HEADER_WORDS)),
+    ]);
 }

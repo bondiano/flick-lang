@@ -61,6 +61,13 @@ pub const CELL_WORDS: usize = 5;
 pub const CELL_NEXT: usize = 3;
 /// The word of a cell with what it held before the first of those writes.
 pub const CELL_BEFORE: usize = 4;
+/// The iterator of a list: a cell with the index of the next item, then the two
+/// words below.
+pub const ITER_WORDS: usize = 7;
+/// The word of an iterator with the object that has the items.
+pub const ITER_ITEMS: usize = 5;
+/// The word of an iterator with the index after the last item.
+pub const ITER_END: usize = 6;
 pub const LIST_SLICE_WORDS: usize = 4;
 
 /// `slots` as a header counts them; `None` when no block has room for that many.

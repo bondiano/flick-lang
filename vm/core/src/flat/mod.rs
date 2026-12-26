@@ -10,6 +10,7 @@ mod deferred_drop;
 pub mod dictionaries;
 pub mod heap;
 pub mod interners;
+mod iterators;
 pub mod layout;
 pub mod list_append;
 mod list_append_fresh;

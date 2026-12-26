@@ -5,7 +5,7 @@ use crate::heap::{Data, Error, Heap, IteratorState, LayerData, LazyState, Object
 
 use super::cold::{
     ColdObject, FlatCauseData, FlatGraphData, FlatGraphEdge, FlatGraphNode, FlatGraphWalkerData,
-    FlatIteratorState, FlatLayerData, FlatLazyState, FlatSeqData, FlatStoredReason,
+    FlatLayerData, FlatLazyState, FlatSeqData, FlatStoredReason,
 };
 use super::heap::FlatHeap;
 use super::layout::{
@@ -253,18 +253,14 @@ pub(crate) fn import_cold_object(
         Data::Iterator {
             execution,
             state: ist,
-        } => {
-            let fi = match ist {
-                IteratorState::List { backing, next, end } => FlatIteratorState::List {
-                    backing: import_value(cold, flat, &backing.representation(), state)?,
-                    next: *next,
-                    end: *end,
-                },
-                IteratorState::Generator { id } => FlatIteratorState::Generator { id: *id },
-                IteratorState::Exhausted => FlatIteratorState::Exhausted,
-            };
-            flat.alloc_iter(*execution, fi).1
-        }
+        } => match ist {
+            IteratorState::List { backing, next, end } => {
+                let items = import_value(cold, flat, &backing.representation(), state)?;
+                flat.alloc_list_iter(*execution, items, *next, *end).1
+            }
+            IteratorState::Generator { id } => flat.alloc_generator_iter(*execution, Some(*id)),
+            IteratorState::Exhausted => flat.alloc_generator_iter(*execution, None),
+        },
         Data::Task {
             execution,
             code,
