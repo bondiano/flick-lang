@@ -21,15 +21,15 @@ pub const IMPLICIT_PACKAGES: &[&str] = &[
 /// Official first-party packages that ship as ordinary source packages (with
 /// their own `flick.toml` and optional Wasm plugin component) rather than
 /// being built into the compiler as implicit packages.
-pub const OFFICIAL_SOURCE_PACKAGES: &[&str] = &["ui"];
+pub const OFFICIAL_SOURCE_PACKAGES: &[&str] = &["ui", "machine"];
 
 /// The standard library: the first implicit package, and the one whose
 /// prelude its dependents import.
 pub const STD: &str = "std";
 
-/// The modules that left the compiler for an official package, with that
-/// package: a program that names one without declaring the package is told
-/// to declare it.
+/// The modules of official packages the compiler does not build in, with the
+/// package of each, and those that moved to `std`: a program that names one
+/// without declaring the package is told to declare it.
 pub const MOVED: &[(&str, &str)] = &[
     ("Monoids", STD),
     ("Ui.Core", "ui"),
@@ -45,6 +45,7 @@ pub const MOVED: &[(&str, &str)] = &[
     ("Ui.Server", "ui"),
     ("Form", "ui"),
     ("Action", "ui"),
+    ("Machine", "machine"),
 ];
 
 /// The official package a moved module now belongs to.

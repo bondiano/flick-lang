@@ -433,3 +433,4 @@ codegen/record_spread
 codegen/use_callbacks
 runtime/use_leases
 runtime/resource_report
+machine/upload

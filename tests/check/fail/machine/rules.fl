@@ -1,0 +1,18 @@
+// One rule decides a state and an event, and none leaves a terminal state.
+module Main exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Door {
+  data { opened : Int }
+  initial Closed { opened = 0 }
+  state Closed | Open
+  terminal Broken String
+  event Push | Hit Int
+  on Closed + Push -> Open
+  on Closed + Push -> stay
+//   ^^^^^^ FLICK-P036 a second rule for `Closed + Push`
+  on Broken _ + Push -> Closed
+//   ^^^^^^^^ FLICK-P036 `Broken` is terminal: no rule leaves it
+  otherwise reject
+}

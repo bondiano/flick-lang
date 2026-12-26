@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: "514924cd5e114da7"
+source_hash: "ba4bd424029cc2ef"
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -360,8 +360,8 @@ std = { version = "0.5.0", prelude = false }
 только языковой Prelude и `std` (версии `std` по умолчанию, прочитанной из
 `packages/std/flick.toml` независимо от версии компилятора). Необязательные
 официальные пакеты (`stream`, `process`, `ui`, `http`, `rpc`, `observability`,
-`cli`, `js`, `vm-host`) требуют манифеста проекта, который их объявляет; обращение к ним
-без манифеста даёт `FLICK-R021`.
+`cli`, `js`, `machine`, `vm-host`) требуют манифеста проекта, который их
+объявляет; обращение к ним без манифеста даёт `FLICK-R021`.
 
 ```toml
 [dependencies]
@@ -383,6 +383,7 @@ http = "0.5.0" # also brings `stream`
 | `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http` |
 | `cli` | `Cli.Prompt`, `Cli` | `std`, `rpc` |
 | `js` | `Js`, `Js.Array`, `JsError` | ядро компилятора |
+| `machine` | `Machine` | `std` |
 | `vm-host` | `Vm.Host`, `Vm.Sqlite`, `Vm.Graphics`, `Vm.Window`, `Vm.Input` | `std` |
 
 `Config` находится вместе с `Server`, поскольку секретной конфигурации нужна

@@ -1,0 +1,20 @@
+// A machine decides and runs nothing: a condition with an effect is refused.
+module Main exposing (..)
+
+import Host
+import Machine exposing (plugin machine)
+import Platform
+
+allowed : Unit ->{Host.Console} Bool
+let allowed () =
+  Platform.stdout_line "asked"
+  true
+
+machine Effectful {
+  initial Off
+  state Off | On
+  event Toggle
+  on Off + Toggle when allowed () -> On
+//                     ^^^^^^^^^^ FLICK-E001 this expression requires service `Console`, but `step` is pure
+  otherwise reject
+}

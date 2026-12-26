@@ -1320,6 +1320,7 @@ dependencies = [
  "flick-plugin",
  "flick-plugin-cli",
  "flick-plugin-derive",
+ "flick-plugin-machine",
  "flick-plugin-refined",
  "flick-plugin-sql",
  "flick-plugin-test",
@@ -1408,6 +1409,7 @@ dependencies = [
  "flick-backend-support",
  "flick-core",
  "flick-ir",
+ "flick-plugin-machine",
  "flick-plugin-ui",
  "flick-test-support",
  "flick-trace",
@@ -1440,6 +1442,15 @@ dependencies = [
 
 [[package]]
 name = "flick-plugin-derive"
+version = "0.1.0"
+dependencies = [
+ "flick-core",
+ "flick-plugin",
+ "insta",
+]
+
+[[package]]
+name = "flick-plugin-machine"
 version = "0.1.0"
 dependencies = [
  "flick-core",

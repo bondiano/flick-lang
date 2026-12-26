@@ -189,3 +189,4 @@ stdlib/effect/trie
 codegen/as_patterns
 codegen/compound_assign
 codegen/private_recursion
+machine/upload

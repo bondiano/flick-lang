@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- The new official package `machine` declares
+  [state machines](docs/src/content/docs/reference/machine.md). A `machine`
+  block with states, events and one rule for a pair gives types and a pure
+  `step`: the next state and the commands of an event, or why it is refused.
 - Native code of the VM calls the right function in a loop whose body picks
   one of several, as in `let apply = if doubles then (* 2) else other`. It
   could call the first of them on every turn. 0.5.0 has this error too.

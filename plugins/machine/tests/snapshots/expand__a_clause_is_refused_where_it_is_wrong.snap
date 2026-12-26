@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(\"  state Off\\n  event Toggle\\n  otherwise reject\")"
+---
+refused `Door`: the machine has no `initial` clause

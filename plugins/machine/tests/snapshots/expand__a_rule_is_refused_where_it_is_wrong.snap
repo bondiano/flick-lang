@@ -1,0 +1,6 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&door(\"  on Closed + Push -> Open\\n  on Closed + Push when data.opened > 1 -> Closed\\n  on Broken _ + Push -> Closed\"))"
+---
+refused `Closed`: a second rule for `Closed + Push`: one rule decides a pair, with `if` in its expressions where it needs more cases
+refused `Broken _`: `Broken` is terminal: no rule leaves it

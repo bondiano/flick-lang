@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&door(\"  states Ajar\"))"
+---
+refused `states`: a machine has no clause `states`
