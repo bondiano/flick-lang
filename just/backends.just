@@ -13,6 +13,8 @@ go-component: (backend-component "go")
 
 wasm-component: (backend-component "wasm")
 
+native-component: (backend-component "native")
+
 # Update the component `name` distributed with every compiler binary;
 # CI only checks that a rebuild reproduces it.
 update-component name: (backend-component name)
@@ -45,6 +47,7 @@ wasm-backend-host-tests: backend-fixtures backend-test-runtimes
     just check-component js
     just check-component go
     just check-component wasm
+    just check-component native
     cargo clippy -p flick-backend --features host --all-targets -- -D warnings
     cargo test -p flick-backend --profile e2e --features host --test component_host -- --include-ignored
     cargo clippy -p flick --features wasm-backends --all-targets -- -D warnings

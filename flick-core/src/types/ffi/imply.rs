@@ -108,6 +108,7 @@ const OFFICIAL_MODELS: &[BuiltinBackend] = &[
     // Its hosts `node` and `browser` are left out: outside a project these tags
     // mean the hosts of JS, and `when node` has to stay narrower than `when js`.
     ("flick/wasm", "wasm", &[], &["wasi", "component"]),
+    ("flick/native", "native", &[], &["linux-x86_64", "wasm32"]),
 ];
 
 fn owned(items: &[&str]) -> Vec<String> {

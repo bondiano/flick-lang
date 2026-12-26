@@ -29,4 +29,4 @@ foreign pure floor from "math" "floor"
 @no_alloc when wsam
 square : Int -> Int
 let square x = x * x
-//~ FLICK-P066 @29:16-29:20 unknown environment tag `wsam` in condition `wsam`; known tags: `browser`, `bun`, `cgo`, `cloudflare`, `component`, `effect`, `effect-adapter`, `go`, `js`, `native`, `node`, `rt`, `vm`, `wasi`, `wasm`
+//~ FLICK-P066 @29:16-29:20 unknown environment tag `wsam` in condition `wsam`; known tags: `browser`, `bun`, `cgo`, `cloudflare`, `component`, `effect`, `effect-adapter`, `go`, `js`, `linux-x86_64`, `native`, `node`, `rt`, `vm`, `wasi`, `wasm`, `wasm32`

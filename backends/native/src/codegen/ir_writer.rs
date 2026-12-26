@@ -1,0 +1,405 @@
+//! Deterministic textual LLVM IR builder with source-location debug metadata
+//! (`!llvm.dbg.cu`, `!DIFile`, `!DISubprogram`, `!DILocation`) and UTF-16
+//! string global interning.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use flick_ir::Span;
+
+use super::target::TargetProfile;
+use super::types::LlvmType;
+
+/// Maps source spans to `(file_index, 1-based line, 1-based column)` for DWARF metadata
+/// and `sourcemap.json`.
+#[derive(Debug, Clone, Default)]
+pub struct SourceIndex {
+    files: Vec<SourceFileLines>,
+}
+
+#[derive(Debug, Clone)]
+struct SourceFileLines {
+    path: String,
+    line_starts: Vec<u32>,
+}
+
+impl SourceIndex {
+    /// Builds a line-start index from `(file_path, source_text)` pairs in `request.sources` order.
+    #[must_use]
+    pub fn new(sources: &[(String, String)]) -> Self {
+        let files = sources
+            .iter()
+            .map(|(path, text)| {
+                let mut line_starts = vec![0u32];
+                for (idx, b) in text.bytes().enumerate() {
+                    if b == b'\n'
+                        && let Ok(next) = u32::try_from(idx + 1)
+                    {
+                        line_starts.push(next);
+                    }
+                }
+                SourceFileLines {
+                    path: path.clone(),
+                    line_starts,
+                }
+            })
+            .collect();
+        Self { files }
+    }
+
+    /// Resolves a byte offset span to `(file_index, 1-based line, 1-based column)`.
+    #[must_use]
+    pub fn locate(&self, span: Span) -> Option<(usize, u32, u32)> {
+        let idx = usize::try_from(span.file.index()).ok()?;
+        let file = self.files.get(idx)?;
+        let pos = file
+            .line_starts
+            .partition_point(|&start| start <= span.start)
+            .saturating_sub(1);
+        let line = u32::try_from(pos + 1).ok()?;
+        let col = span.start.saturating_sub(file.line_starts[pos]) + 1;
+        Some((idx, line, col))
+    }
+
+    #[must_use]
+    pub fn file_path(&self, index: usize) -> &str {
+        self.files
+            .get(index)
+            .map_or("<unknown>", |f| f.path.as_str())
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+}
+
+/// Source-map entry emitted alongside the LLVM IR module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceMapEntry {
+    pub symbol: String,
+    pub file: String,
+    pub line: u32,
+    pub column: u32,
+}
+
+/// Deterministic LLVM IR module assembler.
+pub struct ModuleWriter {
+    profile: TargetProfile,
+    emit_debug: bool,
+    globals: String,
+    decls: BTreeMap<String, String>,
+    funcs: String,
+    utf16_pool: BTreeMap<Vec<u16>, String>,
+    utf8_pool: BTreeMap<Vec<u8>, String>,
+    debug_subprograms: Vec<DebugSubprogram>,
+    debug_locs: Vec<DebugLoc>,
+    pub source_map: Vec<SourceMapEntry>,
+}
+
+struct DebugSubprogram {
+    id: u32,
+    name: String,
+    file_idx: usize,
+    line: u32,
+}
+
+struct DebugLoc {
+    id: u32,
+    line: u32,
+    column: u32,
+    scope_id: u32,
+}
+
+impl ModuleWriter {
+    #[must_use]
+    pub fn new(profile: TargetProfile, emit_debug: bool) -> Self {
+        Self {
+            profile,
+            emit_debug,
+            globals: String::new(),
+            decls: BTreeMap::new(),
+            funcs: String::new(),
+            utf16_pool: BTreeMap::new(),
+            utf8_pool: BTreeMap::new(),
+            debug_subprograms: Vec::new(),
+            debug_locs: Vec::new(),
+            source_map: Vec::new(),
+        }
+    }
+
+    /// Declares an external function once, keyed by its LLVM symbol name.
+    pub fn declare_extern(&mut self, name: &str, signature: &str) {
+        self.decls
+            .entry(name.to_owned())
+            .or_insert_with(|| signature.to_owned());
+    }
+
+    /// Interns an immutable UTF-16 code-unit array constant and returns `(global_name, len)`.
+    pub fn intern_utf16(&mut self, text: &str) -> (String, usize) {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let len = units.len();
+        if let Some(existing) = self.utf16_pool.get(&units) {
+            return (existing.clone(), len);
+        }
+        let id = self.utf16_pool.len();
+        let name = format!("@.str16.{id}");
+        let mut elems = String::new();
+        for (i, &u) in units.iter().enumerate() {
+            if i > 0 {
+                elems.push_str(", ");
+            }
+            let _ = write!(elems, "i16 {u}");
+        }
+        if !elems.is_empty() {
+            elems.push_str(", ");
+        }
+        elems.push_str("i16 0");
+        let _ = writeln!(
+            self.globals,
+            "{name} = private unnamed_addr constant [{} x i16] [{elems}], align 2",
+            len + 1
+        );
+        self.utf16_pool.insert(units, name.clone());
+        (name, len)
+    }
+
+    /// Interns an immutable UTF-8 byte array constant and returns `(global_name, len)`.
+    pub fn intern_utf8(&mut self, bytes: &[u8]) -> (String, usize) {
+        let len = bytes.len();
+        if let Some(existing) = self.utf8_pool.get(bytes) {
+            return (existing.clone(), len);
+        }
+        let id = self.utf8_pool.len();
+        let name = format!("@.str8.{id}");
+        let mut escaped = String::with_capacity(len * 2);
+        for &b in bytes {
+            if b.is_ascii_graphic() && b != b'\\' && b != b'"' {
+                escaped.push(char::from(b));
+            } else {
+                let _ = write!(escaped, "\\{b:02X}");
+            }
+        }
+        let _ = writeln!(
+            self.globals,
+            "{name} = private unnamed_addr constant [{len} x i8] c\"{escaped}\", align 1"
+        );
+        self.utf8_pool.insert(bytes.to_vec(), name.clone());
+        (name, len)
+    }
+
+    /// Registers a debug subprogram for `symbol` and records its source-map entry.
+    pub fn register_subprogram(
+        &mut self,
+        symbol: &str,
+        span: Span,
+        sources: &SourceIndex,
+    ) -> Option<u32> {
+        let (file_idx, line, col) = sources.locate(span).unwrap_or((0, 1, 1));
+        self.source_map.push(SourceMapEntry {
+            symbol: symbol.to_owned(),
+            file: sources.file_path(file_idx).to_owned(),
+            line,
+            column: col,
+        });
+        if !self.emit_debug {
+            return None;
+        }
+        let id = u32::try_from(self.debug_subprograms.len()).unwrap_or(0);
+        self.debug_subprograms.push(DebugSubprogram {
+            id,
+            name: symbol.to_owned(),
+            file_idx,
+            line,
+        });
+        Some(id)
+    }
+
+    /// Allocates a `!DILocation` node id attached to a subprogram.
+    pub fn register_loc(&mut self, subprogram_id: u32, line: u32, column: u32) -> u32 {
+        let id = u32::try_from(self.debug_locs.len()).unwrap_or(0);
+        self.debug_locs.push(DebugLoc {
+            id,
+            line,
+            column,
+            scope_id: subprogram_id,
+        });
+        id
+    }
+
+    /// Appends a completed function definition block to the module.
+    pub fn push_function(&mut self, body: &str) {
+        self.funcs.push_str(body);
+        if !body.ends_with('\n') {
+            self.funcs.push('\n');
+        }
+        self.funcs.push('\n');
+    }
+
+    /// Emits the complete textual LLVM IR module with header, declarations, definitions,
+    /// and optional DWARF debug metadata.
+    #[must_use]
+    pub fn finish(self, sources: &SourceIndex, emit_header_type: bool) -> String {
+        let mut out = String::new();
+        let _ = writeln!(out, "; Generated by flick/native ({})", self.profile.triple);
+        let _ = writeln!(out, "target datalayout = \"{}\"", self.profile.datalayout);
+        let _ = writeln!(out, "target triple = \"{}\"\n", self.profile.triple);
+        if emit_header_type {
+            out.push_str("%flick_header = type { i32, i16, i16, i32, i32, ptr }\n\n");
+        }
+        if !self.globals.is_empty() {
+            out.push_str(&self.globals);
+            out.push('\n');
+        }
+        for sig in self.decls.values() {
+            out.push_str(sig);
+            out.push('\n');
+        }
+        if !self.decls.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&self.funcs);
+        if self.emit_debug && !self.debug_subprograms.is_empty() {
+            write_debug_metadata(&mut out, sources, &self.debug_subprograms, &self.debug_locs);
+        }
+        out
+    }
+}
+
+fn write_debug_metadata(
+    out: &mut String,
+    sources: &SourceIndex,
+    subprograms: &[DebugSubprogram],
+    locs: &[DebugLoc],
+) {
+    out.push_str("!llvm.dbg.cu = !{!0}\n");
+    out.push_str("!llvm.module.flags = !{!1, !2}\n");
+    out.push_str("!0 = distinct !DICompileUnit(language: DW_LANG_C99, file: !3, producer: \"flick/native\", isOptimized: false, runtimeVersion: 0, emissionKind: LineTablesOnly)\n");
+    out.push_str("!1 = !{i32 2, !\"Debug Info Version\", i32 3}\n");
+    out.push_str("!2 = !{i32 7, !\"Dwarf Version\", i32 4}\n");
+    let file_count = sources.len().max(1);
+    for idx in 0..file_count {
+        let path = escape_meta(sources.file_path(idx));
+        let _ = writeln!(
+            out,
+            "!{} = !DIFile(filename: \"{path}\", directory: \".\")",
+            3 + idx
+        );
+    }
+    let type_node = 3 + file_count;
+    let _ = writeln!(out, "!{type_node} = !DISubroutineType(types: !{{}})");
+    let sp_base = type_node + 1;
+    for sp in subprograms {
+        let file_node = 3 + sp.file_idx.min(file_count - 1);
+        let name = escape_meta(&sp.name);
+        let _ = writeln!(
+            out,
+            "!{} = distinct !DISubprogram(name: \"{name}\", scope: !{file_node}, file: !{file_node}, line: {}, type: !{type_node}, spFlags: DISPFlagDefinition, unit: !0)",
+            sp_base + sp.id as usize,
+            sp.line
+        );
+    }
+    let loc_base = sp_base + subprograms.len();
+    for loc in locs {
+        let _ = writeln!(
+            out,
+            "!{} = !DILocation(line: {}, column: {}, scope: !{})",
+            loc_base + loc.id as usize,
+            loc.line,
+            loc.column,
+            sp_base + loc.scope_id as usize
+        );
+    }
+}
+
+fn escape_meta(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Deterministic SSA local register & block label allocator for a single LLVM function.
+pub struct FuncWriter {
+    pub buf: String,
+    next_reg: u32,
+    next_lbl: u32,
+    pub current_block: String,
+    pub terminated: bool,
+}
+
+impl FuncWriter {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            buf: String::new(),
+            next_reg: 0,
+            next_lbl: 0,
+            current_block: "entry".into(),
+            terminated: false,
+        }
+    }
+
+    pub fn fresh_reg(&mut self, prefix: &str) -> String {
+        let n = self.next_reg;
+        self.next_reg += 1;
+        format!("%{prefix}.{n}")
+    }
+
+    pub fn fresh_label(&mut self, prefix: &str) -> String {
+        let n = self.next_lbl;
+        self.next_lbl += 1;
+        format!("{prefix}.{n}")
+    }
+
+    pub fn start_block(&mut self, label: &str) {
+        let _ = writeln!(self.buf, "{label}:");
+        self.current_block.clear();
+        self.current_block.push_str(label);
+        self.terminated = false;
+    }
+
+    pub fn emit(&mut self, line: &str) {
+        if !self.terminated {
+            self.buf.push_str("  ");
+            self.buf.push_str(line);
+            self.buf.push('\n');
+        }
+    }
+
+    pub fn emit_term(&mut self, line: &str) {
+        if !self.terminated {
+            self.buf.push_str("  ");
+            self.buf.push_str(line);
+            self.buf.push('\n');
+            self.terminated = true;
+        }
+    }
+
+    pub fn emit_ret(&mut self, ty: LlvmType, val: &str) {
+        self.emit_term(&format!("ret {} {val}", ty.ir_name()));
+    }
+}
+
+impl Default for FuncWriter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Mangled LLVM-safe identifier for any Flick module/symbol name.
+#[must_use]
+pub fn mangle_symbol(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 8);
+    out.push_str("flick_fn_");
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || b == b'_' {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "_{b:02x}_");
+        }
+    }
+    out
+}

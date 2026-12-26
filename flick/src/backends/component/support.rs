@@ -159,7 +159,8 @@ pub(super) fn required_launches(
 ) -> Result<(), String> {
     let require_runs = require_runs
         && output.options.get("kind") != Some("library")
-        && !(output.purpose == Purpose::Build && output.options.flag("sources-only"));
+        && !(output.purpose == Purpose::Build
+            && (output.options.flag("sources-only") || output.options.flag("ir-only")));
     for (name, kind) in output
         .entries
         .iter()

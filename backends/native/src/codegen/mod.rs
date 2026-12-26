@@ -1,0 +1,296 @@
+//! Lower reachable, specialized Flick definitions into verified LLVM IR for
+//! native (`x86_64-unknown-linux-gnu`) and freestanding core `wasm32`.
+
+pub mod closure;
+mod emit;
+pub mod expr;
+mod expr_ctrl;
+mod expr_foreign;
+mod expr_match;
+pub mod ir_writer;
+pub mod numeric;
+pub mod pattern;
+pub mod runtime_calls;
+pub mod tail_trampoline;
+pub mod target;
+pub mod types;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_fixtures;
+#[cfg(test)]
+mod tests_managed;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::{error, fmt, mem, result};
+
+use flick_backend_support::specialize::{
+    SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, SymbolId, ValueRep, specialize,
+};
+use flick_ir::{Lit, Program, Span};
+
+use crate::runtime_assets::RuntimeUsage;
+
+use self::emit::{
+    emit_definition, emit_host_exports, emit_main_wrapper, emit_scc_trampoline, unwrap_lambda_body,
+};
+use self::ir_writer::{ModuleWriter, SourceIndex, SourceMapEntry, mangle_symbol};
+use self::pattern::{TypeRegistry, collect_pat_binders, simple_param_name};
+use self::runtime_calls::RuntimeEmitter;
+use self::tail_trampoline::{FnSig, TailMode, TailPlan};
+use self::target::TargetProfile;
+use self::types::{LlvmType, llvm_type_of_ref, llvm_type_of_rep, split_fun_type};
+
+/// A target limitation or invalid input anchored to a Flick source span when known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodegenError {
+    pub code: &'static str,
+    pub span: Option<Span>,
+    pub message: String,
+}
+
+impl CodegenError {
+    #[must_use]
+    pub fn at(span: Span, message: impl Into<String>) -> Self {
+        Self {
+            code: "P012",
+            span: Some(span),
+            message: message.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn program(message: impl Into<String>) -> Self {
+        Self {
+            code: "P012",
+            span: None,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for CodegenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl error::Error for CodegenError {}
+
+pub type Result<T> = result::Result<T, CodegenError>;
+
+/// Exported C / core-Wasm ABI symbol metadata produced alongside LLVM IR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportedSymbol {
+    pub export_name: String,
+    pub flick_module: String,
+    pub flick_name: String,
+    pub llvm_symbol: String,
+    pub params: Vec<String>,
+    pub ret: String,
+}
+
+/// Complete lowered LLVM IR output for one compilation unit.
+#[derive(Debug, Clone)]
+pub struct EmittedModule {
+    pub profile: TargetProfile,
+    pub llvm_ir: String,
+    pub exports: Vec<ExportedSymbol>,
+    pub has_main_entry: bool,
+    pub source_map: Vec<SourceMapEntry>,
+    pub runtime_usage: RuntimeUsage,
+}
+
+/// Validates that `program` + `roots` can be lowered for `profile` without emitting files.
+pub fn check(
+    program: &Program,
+    roots: &[(String, String)],
+    profile: TargetProfile,
+    sources: &SourceIndex,
+    emit_debug: bool,
+) -> Result<()> {
+    emit(program, roots, profile, sources, emit_debug).map(drop)
+}
+
+/// Emits deterministic textual LLVM IR, export metadata, and source mappings.
+pub fn emit(
+    program: &Program,
+    roots: &[(String, String)],
+    profile: TargetProfile,
+    sources: &SourceIndex,
+    emit_debug: bool,
+) -> Result<EmittedModule> {
+    let specialized = specialize_for_target(program, roots, profile)?;
+    let registry = TypeRegistry::build(program);
+    let sigs = build_signatures(program, &specialized)?;
+
+    let bodies: BTreeMap<SymbolId, &SpecExpr> = specialized
+        .definitions
+        .iter()
+        .map(|(sym, def)| (sym.clone(), unwrap_lambda_body(&def.body)))
+        .collect();
+    let tail_plan = TailPlan::build(&sigs, &bodies, profile.tail_strategy);
+
+    let mut mw = ModuleWriter::new(profile, emit_debug);
+    let mut rt = RuntimeEmitter::new(profile);
+
+    for scc in &tail_plan.sccs {
+        if matches!(
+            tail_plan.mode(&scc.members[0]),
+            TailMode::TrampolineScc { .. }
+        ) {
+            emit_scc_trampoline(
+                program,
+                &specialized,
+                &sigs,
+                &tail_plan,
+                &registry,
+                &mut mw,
+                &mut rt,
+                scc,
+            )?;
+        }
+    }
+
+    for (sym, def) in &specialized.definitions {
+        let sig = &sigs[sym];
+        let mode = tail_plan.mode(sym);
+        emit_definition(
+            program,
+            &specialized,
+            &sigs,
+            &tail_plan,
+            &registry,
+            &mut mw,
+            &mut rt,
+            sources,
+            sym,
+            def,
+            sig,
+            &mode,
+        )?;
+    }
+
+    let exports = emit_host_exports(program, &specialized, &sigs, &mut mw);
+    let has_main_entry = emit_main_wrapper(roots, &specialized, &sigs, profile, &mut mw)?;
+
+    let emit_header = rt.usage.needs_header_type();
+    let source_map = mw.source_map.clone();
+    let llvm_ir = mw.finish(sources, emit_header);
+
+    Ok(EmittedModule {
+        profile,
+        llvm_ir,
+        exports,
+        has_main_entry,
+        source_map,
+        runtime_usage: rt.usage,
+    })
+}
+
+fn specialize_for_target(
+    program: &Program,
+    roots: &[(String, String)],
+    profile: TargetProfile,
+) -> Result<SpecializedProgram> {
+    let mut specialized = specialize(
+        program,
+        roots,
+        &profile.primitive_table(),
+        &SpecializeConfig::default(),
+    )
+    .map_err(|err| CodegenError::program(err.to_string()))?;
+    for def in specialized.definitions.values_mut() {
+        join_lambdas(&mut def.body);
+    }
+    Ok(specialized)
+}
+
+fn join_lambdas(body: &mut SpecExpr) {
+    let SpecExprKind::Lambda { params, body } = &mut body.kind else {
+        return;
+    };
+    let mut names = Vec::new();
+    for p in params.iter() {
+        collect_pat_binders(&p.pat, &mut names);
+    }
+    let mut seen: BTreeSet<String> = names.into_iter().map(str::to_owned).collect();
+    while let SpecExprKind::Lambda {
+        params: inner,
+        body: rest,
+    } = &mut body.kind
+    {
+        let mut more = Vec::new();
+        for p in inner.iter() {
+            collect_pat_binders(&p.pat, &mut more);
+        }
+        if !more.into_iter().all(|n| seen.insert(n.to_owned())) {
+            return;
+        }
+        params.append(inner);
+        let unit = SpecExpr {
+            kind: SpecExprKind::Lit(Lit::Unit),
+            span: rest.span,
+            ty: None,
+            rep: ValueRep::Boxed,
+        };
+        let rest_expr = mem::replace(&mut **rest, unit);
+        **body = rest_expr;
+    }
+}
+
+fn build_signatures(
+    program: &Program,
+    specialized: &SpecializedProgram,
+) -> Result<BTreeMap<SymbolId, FnSig>> {
+    let mut sigs = BTreeMap::new();
+    for (sym, def) in &specialized.definitions {
+        if !def.runtime_dicts.is_empty() {
+            return Err(CodegenError::at(
+                def.span,
+                format!(
+                    "runtime dictionary parameter on `{}` is not yet supported on native",
+                    def.symbol
+                ),
+            ));
+        }
+        let llvm_name = mangle_symbol(sym.as_str());
+        let (params, ret) = if let SpecExprKind::Lambda { params, body } = &def.body.kind {
+            let (fun_param_tys, fun_ret_ty) = match def.ty.as_ref() {
+                Some(t) => {
+                    let (ps, r) = split_fun_type(t, params.len());
+                    (ps, Some(r))
+                }
+                None => (Vec::new(), None),
+            };
+            let mut out_params = Vec::with_capacity(params.len());
+            for (idx, p) in params.iter().enumerate() {
+                let pname = simple_param_name(&p.pat, idx);
+                let pty = llvm_type_of_rep(program, &p.rep, fun_param_tys.get(idx));
+                out_params.push((pname, pty));
+            }
+            let ret_ty = match &body.rep {
+                ValueRep::Unboxed(t) => llvm_type_of_ref(program, t),
+                ValueRep::Boxed => body
+                    .ty
+                    .as_ref()
+                    .or(fun_ret_ty.as_ref())
+                    .map_or(LlvmType::I32, |t| llvm_type_of_ref(program, t)),
+            };
+            (out_params, ret_ty)
+        } else {
+            let ret_ty = llvm_type_of_rep(program, &def.rep, def.ty.as_ref());
+            (Vec::new(), ret_ty)
+        };
+        sigs.insert(
+            sym.clone(),
+            FnSig {
+                llvm_name,
+                params,
+                ret,
+            },
+        );
+    }
+    Ok(sigs)
+}

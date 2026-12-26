@@ -89,6 +89,20 @@ pub fn official_backends() -> Vec<BackendTags> {
             value_abi: None,
         },
         BackendTags {
+            id: "flick/native".into(),
+            short: "native".into(),
+            tags: vec!["native".into()],
+            axes: Vec::new(),
+            environments: ["linux-x86_64", "wasm32"]
+                .map(|platform| ("native".into(), platform.into()))
+                .into(),
+            handled_services: Vec::new(),
+            foreign_adapters: Vec::new(),
+            type_form_attributes: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            value_abi: None,
+        },
+        BackendTags {
             id: "flick/vm".into(),
             short: "vm".into(),
             tags: vec!["vm".into()],
