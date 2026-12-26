@@ -709,11 +709,11 @@ let check_code model =
         m.locale
         "This is not the error the task starts with. Fix the new compiler errors first."
         "Это не та ошибка, с которой начинается задание. Сначала исправьте новые ошибки компилятора."
-    else if result == "warnings" then
+    else if result == "todo" then
       tr
         m.locale
-        "The code compiles. Fix the compiler warnings as well."
-        "Код компилируется. Исправьте и предупреждения компилятора."
+        "The code compiles. Replace the todo with your answer."
+        "Код компилируется. Замените todo своим ответом."
     else if result == "type" then
       tr
         m.locale

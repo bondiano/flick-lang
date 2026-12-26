@@ -76,7 +76,7 @@ test("a todo in an expression type-checks with T022, a warning the check rejects
   await expect(goal).toContainText("A todo in an expression takes the type its place needs", { timeout: 30_000 });
   await expect(page.locator(".fp-status")).toContainText("Type-checked");
   await page.getByRole("button", { name: "Check answer", exact: true }).click();
-  await expect(page.locator(".fp-lesson")).toContainText("Fix the compiler warnings as well.", { timeout: 30_000 });
+  await expect(page.locator(".fp-lesson")).toContainText("Replace the todo with your answer.", { timeout: 30_000 });
   await expect(page.locator(".fp-lesson")).not.toContainText("Lesson completed");
   expect(await page.evaluate(() => localStorage.getItem("flick.lesson.values.01.done"))).toBeNull();
 });

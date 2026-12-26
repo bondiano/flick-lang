@@ -24,8 +24,9 @@ when absent). Until it is fixed the answer is `fix-errors`; with any other
 error it is `other-errors`, and the learner reads that this is not the error
 the task starts with. For `signatures/01` the starter gives `fix-errors`, and
 a source that does not parse gives `other-errors`.
-A warning is refused too (`warnings`): a `todo` in an expression compiles with
-T022 and is not an answer, while the solution has no warning.
+A `todo` in an expression compiles with the warning T022 and is not an answer:
+the check gives `todo`. Any other warning is advice and does not fail an
+answer, while CI keeps the solution free of all of them.
 `runs = true` asks for an export that runs (`->{}`): its declared result is
 an Effect of the `return_type` that needs and fails with nothing.
 The current checker supports one or more curried primitive string, number, and boolean arguments,
@@ -64,8 +65,8 @@ then compares stdout. It does not invoke an arbitrary exported API with secret
 arguments: a compilable wrong-output fixture is a rejection regression, not a
 hidden test, which `suite.fl` holds. Complex argument/result types must be
 added to the shared loader/evaluator with browser and CI regressions when a
-course actually needs them. A `todo` needs no rule of its own: in a signature it
-is an error and in an expression a warning, and the check refuses both.
+course actually needs them. A `todo` in a
+signature needs no rule of its own: it is an error.
 
 In the browser, preparing the program, running it and running a hidden suite
 have ten seconds each; past any of them the check answers `timeout`. A second press of the button, an edit

@@ -115,16 +115,16 @@ test("running contracts require successful execution and expected stdout for bot
   }
 });
 
-test("the starter's own error, another error and a warning each have an outcome, and none is compiled", async () => {
+test("the starter's own error, another error and a todo each have an outcome, and none is compiled", async () => {
   const expected = { severity: "error", code: "FLICK-T003" };
   const other = { severity: "error", code: "FLICK-T009" };
-  const warning = { severity: "warning", code: "FLICK-T022" };
+  const todo = { severity: "warning", code: "FLICK-T022" };
   for (const [problems, outcome] of [
     [[expected], "fix-errors"],
-    [[expected, expected, warning], "fix-errors"],
+    [[expected, expected, todo], "fix-errors"],
     [[other], "other-errors"],
     [[expected, other], "other-errors"],
-    [[warning], "warnings"],
+    [[todo], "todo"],
   ] as const) {
     let compiled = false;
     assert.equal(await evaluateExercise(contract, {
@@ -134,4 +134,7 @@ test("the starter's own error, another error and a warning each have an outcome,
     }), outcome);
     assert.equal(compiled, false);
   }
+  // what the compiler's own fix for the starter of `options/02` leaves: a `match` that `Option.with_default` says shorter
+  const advice = { severity: "warning", code: "FLICK-T051" };
+  assert.equal(await evaluateExercise(contract, { ...operations, check: async () => [advice] }), "passed");
 });

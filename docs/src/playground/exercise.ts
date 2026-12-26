@@ -55,7 +55,8 @@ export const evaluateExercise = async (rules: ExerciseCheck, operations: Exercis
   const problems = await operations.check();
   const errors = problems.filter((problem) => problem.severity === "error");
   if (errors.length > 0) return errors.every((error) => error.code === rules.starter_error) ? "fix-errors" : "other-errors";
-  if (problems.some((problem) => problem.severity === "warning")) return "warnings";
+  // Other warnings are advice on style, which the compiler's own fixes can leave in a right answer.
+  if (problems.some((problem) => problem.code === "FLICK-T022")) return "todo";
   const generated = await operations.compile();
   const args = rules.argument_types.map((type) => `\\(\\s*[$\\w]+:\\s*${escape(type)}\\s*\\)\\s*=>\\s*`).join("");
   const value = escape(rules.return_type === "void" ? "undefined" : rules.return_type);
