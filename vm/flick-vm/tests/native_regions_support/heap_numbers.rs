@@ -17,8 +17,6 @@ import Int16
 import Int8
 import UInt8
 
-// each function keeps a list, so an arena would need a copy of it
-
 of_floats : List Float -> List Float -> List Float
 let rec of_floats items acc =
   match items with

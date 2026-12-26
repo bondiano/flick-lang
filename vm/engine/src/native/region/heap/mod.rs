@@ -14,11 +14,12 @@ mod dictionaries;
 mod direct;
 pub(super) mod emit;
 mod equality;
-mod linear;
+pub(crate) mod host;
+pub(super) mod linear;
 mod lists;
 pub(super) mod loops;
 mod make;
-mod module;
+pub(crate) mod module;
 pub(super) mod numbers;
 mod objects;
 pub(super) mod patterns;
@@ -32,11 +33,10 @@ pub(super) mod wide;
 
 use std::collections::BTreeSet;
 
-use self::numbers::NumberOp;
-use super::arena::{GL_ARENA_END, GL_HOOK_FLAGS};
+use self::host::RegionHost;
 use crate::opcode::CompiledFunction;
 
-/// Imports of a module over the heap, in the order of their indices.
+/// Imports of a region module, in the order of their indices.
 const IMP_FIELD_SLOT: u32 = 0;
 const IMP_CLOSURE_CODE: u32 = 1;
 const IMP_GROW: u32 = 2;
@@ -72,12 +72,7 @@ pub(super) fn locals(function: &CompiledFunction) -> usize {
 /// The most fields of an object made here; the size of its block fits a class.
 const MOST_FIELDS: usize = 8000;
 
-/// The address of the block native code keeps its state in.
-const GL_STATE: u32 = GL_ARENA_END;
-/// Whether the code evaluated a VM global itself. No hook runs here.
-const GL_EVALUATED: u32 = GL_HOOK_FLAGS;
-
-/// What the emitters of a module over the heap share.
+/// What a region module needs besides the code of its functions.
 pub(crate) struct HeapContext<'a> {
     /// The next global a place can use as a cache.
     next_cache: u32,
@@ -89,14 +84,5 @@ pub(crate) struct HeapContext<'a> {
     leaving: &'a BTreeSet<usize>,
     /// The stores into the heap emitted so far.
     stores: usize,
-    tables: Tables,
-}
-
-/// What the code names by its place when it calls an import.
-#[derive(Default)]
-struct Tables {
-    /// The strings that `text` makes or tests for.
-    literals: Vec<String>,
-    /// What `number` computes.
-    ops: Vec<NumberOp>,
+    host: RegionHost,
 }

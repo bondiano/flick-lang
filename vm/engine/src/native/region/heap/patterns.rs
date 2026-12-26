@@ -12,10 +12,10 @@ use flick_vm_core::flat::{
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use super::super::arena::mem0;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::TAG_MASK;
+use super::super::layout::mem0;
 use super::counts::address;
 use super::emit::{
     FIRST_SLOT, bail_if, emit_expect_object, emit_field_slot, emit_tag, emit_view_of,
@@ -54,18 +54,6 @@ fn is_tested(pattern: &Pat) -> bool {
             };
             fits && items.iter().all(is_tested)
         }
-    }
-}
-
-/// Whether a test for `pattern` can read an object.
-pub(super) fn reads_objects(pattern: &Pat) -> bool {
-    match pattern {
-        Pat::Wild | Pat::Bind(_) => false,
-        Pat::Lit(lit) => matches!(lit, Lit::String(_)),
-        Pat::As(inner, _) => reads_objects(inner),
-        Pat::Or(items) => items.iter().any(reads_objects),
-        Pat::Tuple(items) => !items.is_empty(),
-        Pat::List(..) | Pat::Record(_) | Pat::Con(..) => true,
     }
 }
 

@@ -449,11 +449,10 @@ native builds (`native-regions` Cargo feature) without introducing `unsafe` in
 - **Pure regions (`native_regions`)**: eligible pure call regions compile into
   the same validated core WebAssembly module with native locals, direct calls,
   a typed closure table, curried application devirtualization, closed-record
-  slot loads, 1-word nominal wrappers, serialized re-entrant entry, and a 64 MiB
-  linear-memory bump arena (`NATIVE_REGION_ARENA_LIMIT`) compacted at loop and
-  self-tail watermarks. Any guard miss, trap, arena-limit crossing, cell-identity
-  mismatch, or fuel boundary bails out cleanly and replays on the interpreted
-  Engine
+  slot loads and 1-word nominal wrappers. They run over the words of the
+  `FlatHeap` itself: older objects are only read, new ones have exact counts,
+  and the heap adopts them when the call returns. Any guard miss, trap or fuel
+  boundary forgets the new objects and replays on the interpreted Engine
   (`vm/flick-vm/tests/native_regions.rs`, `flick/tests/cli/vm_native.rs`).
 - **Live hot-swap invalidation**: `NativeRegionCache` implements
   `RegionInvalidator`, evicting compiled native regions whenever a referenced
@@ -533,8 +532,8 @@ images, and Engine register bytecode (`#992`):
   dictionary-field/loop/operation indices, register and var slot bounds,
   branch targets, terminators, call/closure/host-service arities, and handler
   frame invariants) form the security boundary. Any future native/JIT region
-  compiles exclusively from `verify_bytecode`-verified bytecode under the
-  64 MiB `NATIVE_REGION_ARENA_LIMIT` arena cap.
+  compiles exclusively from `verify_bytecode`-verified bytecode, and its
+  allocations count toward the heap limit.
 - **Fuzzing & native/wasm32 parity**: `vm/flick-vm/tests/fuzz_vm.rs` (wired into
   `just fuzz` alongside `flick-core --test fuzz`) tests a checked-in corpus of
   malformed images and bytecode plus multi-threaded mutation fuzzing

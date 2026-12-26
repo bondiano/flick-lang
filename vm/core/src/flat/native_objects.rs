@@ -22,11 +22,12 @@
 use std::ops::Range;
 
 use super::cold::ColdObject;
-use super::heap::{EXACT_FREE_MAX_WORDS, FlatHeap, LARGE_BUCKETS, UNBOUNDED_CLASS};
+use super::heap::{EXACT_FREE_MAX_WORDS, FREE_CLASSES, FlatHeap, LARGE_BUCKETS};
 #[cfg(debug_assertions)]
 use super::layout::word0_refcount;
 use super::layout::{
-    HEADER_WORDS, OBJ_FREE, OBJ_STRING, pack_word1, word0_kind, word0_slot_count, word1_aux_id,
+    HEADER_WORDS, OBJ_FREE, OBJ_STRING, OBJ_UTF16, pack_word1, word0_kind, word0_slot_count,
+    word1_aux_id,
 };
 use super::val::FlatVal;
 use crate::heap::Error;
@@ -55,10 +56,10 @@ pub const fn list_of(cap: usize) -> usize {
 }
 
 /// The list for each class of free blocks in the heap.
-const LIST_OF_CLASS: [usize; UNBOUNDED_CLASS] = {
-    let mut lists = [0; UNBOUNDED_CLASS];
+const LIST_OF_CLASS: [usize; FREE_CLASSES] = {
+    let mut lists = [0; FREE_CLASSES];
     let mut class = 0;
-    while class < UNBOUNDED_CLASS {
+    while class < FREE_CLASSES {
         lists[class] = if class + 2 <= EXACT_FREE_MAX_WORDS {
             class
         } else {
@@ -281,8 +282,8 @@ impl FlatHeap {
         self.stats.allocations += 1;
         self.stats.live_objects += 1;
         self.stats.peak_live_objects = self.stats.peak_live_objects.max(self.stats.live_objects);
-        let outside = if word0_kind(w0) == OBJ_STRING {
-            self.flat_stats.string_allocations += 1;
+        let outside = if matches!(word0_kind(w0), OBJ_STRING | OBJ_UTF16) {
+            self.flat_stats.string_allocations += usize::from(word0_kind(w0) == OBJ_STRING);
             (self.cold_get(word1_aux_id(self.words[ptr + 1]))).map_or(0, ColdObject::byte_size)
         } else {
             self.flat_stats.inline_objects_allocated += 1;

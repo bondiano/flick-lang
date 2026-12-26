@@ -1,6 +1,7 @@
-//! Encodes the regions over the heap into one module.
+//! Encodes the regions of a program into one module.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use flick_vm_core::flat::UNKNOWN_TABLE_IDX;
 use wasm_encoder::{
@@ -8,21 +9,28 @@ use wasm_encoder::{
     Function, FunctionSection, GlobalSection, GlobalType, ImportSection, Instruction,
     MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection, ValType,
 };
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::{Operator, Parser, Payload, Validator};
 
-use super::super::arena::{GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_UNWIND_LOOP};
+use super::super::body::SHARES_MEMORY;
 use super::super::emit::{EmitContext, build_entry_wrapper, build_reset_state};
 use super::super::emit_calls::emit_function_body;
 use super::super::facts::RegionFacts;
-use super::super::layout::{BAILOUT_GUARD, RegionTables, val_uninit};
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::super::hot::HotCall;
+use super::super::layout::{
+    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_EVALUATED, GL_FUEL, GL_HEAP_BASE,
+    GL_UNWIND_LOOP, val_uninit,
+};
 use super::super::select::RegionPlan;
+use super::host::RegionHost;
 use super::select::HeapPlan;
 use super::{
     FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_NO_CODE, FN_RELEASE, FN_REUSE,
-    FN_STRING, FN_UNIQUE, FN_WIDE, GL_EVALUATED, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
-    IMP_GROW, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, Tables, equality, lists, objects,
-    strings, wide,
+    FN_STRING, FN_UNIQUE, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW,
+    IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, equality, lists, objects, strings, wide,
 };
+use crate::native::backend::RegionImage;
 use crate::opcode::Prepared as EnginePrepared;
 
 const TY_FIELD_SLOT: u32 = 0;
@@ -44,18 +52,21 @@ const TYPES: u32 = 13;
 /// The heap commits its own pages, so the module may reach all of them.
 const HEAP_PAGES: u64 = 1 << 16;
 
-/// Encodes `plan`, whose `facts` were found.
+/// Encodes the regions of a plan.
 ///
 /// # Errors
 ///
 /// When the module is invalid or writes memory where it must not, which is a bug
 /// of the emitters.
-pub(super) fn encode(
-    bytecode: &EnginePrepared,
-    heap_plan: &HeapPlan,
-    facts: &RegionFacts,
-) -> Result<(Vec<u8>, Tables), String> {
+#[expect(clippy::too_many_lines, reason = "the sections share their indices")]
+#[cfg_attr(
+    not(all(feature = "native-regions", not(target_arch = "wasm32"))),
+    expect(clippy::unnecessary_wraps, reason = "`check` needs the native engine")
+)]
+pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
+    let bytecode = &*heap_plan.bytecode;
     let plan = &heap_plan.regions;
+    let facts = &RegionFacts::analyze(bytecode, plan);
     let helpers = if heap_plan.makers.is_empty() {
         Vec::new()
     } else {
@@ -99,44 +110,57 @@ pub(super) fn encode(
         .map(|(at, &global)| (global, index(GL_CACHE_BASE, at)))
         .collect();
     let first_cache = index(GL_CACHE_BASE, plan.referenced_globals.len());
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    let (hot, first_cache) = {
+        // their types and functions follow those of the region
+        let bases = (index(TYPES, type_by_arity.len() - 1), reset + 1);
+        let hot = hot_calls(plan, bases, first_cache);
+        (hot, first_cache + u32::from(!plan.hot.is_empty()))
+    };
 
     let mut code = CodeSection::new();
     code.function(&no_code());
-    code.function(&strings::order(!helpers.is_empty()));
-    code.function(&equality::equal());
+    code.function(&strings::order(!helpers.is_empty()).finish());
+    code.function(&equality::equal().finish());
     for (_, _, helper) in &helpers {
         code.function(helper);
     }
-    let mut tables_of_names = RegionTables::build(bytecode, plan);
     let mut ctx = EmitContext {
         bytecode,
         facts,
-        tables: &mut tables_of_names,
         func_index_by_code: &func_index_by_code,
         global_slot_by_idx: &global_slot_by_idx,
         apply_type_idx: TY_APPLY,
-        hot: Vec::new(),
-        hot_budget: 0,
-        heap: Some(HeapContext {
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        hot,
+        heap: HeapContext {
             next_cache: first_cache,
             counting: &heap_plan.counting,
             getters: &heap_plan.getters,
             leaving: &heap_plan.leaving,
             stores: 0,
-            tables: Tables::default(),
-        }),
+            host: RegionHost::new(bytecode),
+        },
     };
     for &function in &plan.pure_funcs {
-        code.function(&emit_function_body(&mut ctx, function));
+        code.function(&emit_function_body(&mut ctx, function).finish());
     }
-    let heap = ctx.heap.take().expect("set above");
+    let heap = ctx.heap;
     for entry in &plan.entries {
-        code.function(&build_entry_wrapper(
-            func_index_by_code[&entry.code],
-            entry.param_count,
-        ));
+        let target = func_index_by_code[&entry.code];
+        code.function(&build_entry_wrapper(target, entry.param_count).finish());
     }
-    code.function(&build_reset_state(plan.referenced_globals.len()));
+    code.function(&build_reset_state(plan.referenced_globals.len()).finish());
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    for call in &ctx.hot {
+        (call.function).splice(
+            &mut types,
+            &mut functions,
+            &mut code,
+            call.bases,
+            call.budget,
+        );
+    }
 
     let exports = exports(plan, &global_slot_by_idx, entry_base, reset);
     let mut module = Module::new();
@@ -144,30 +168,55 @@ pub(super) fn encode(
         .section(&types)
         .section(&imports())
         .section(&functions)
-        .section(&table)
-        .section(&heap_memory())
+        .section(&table);
+    if !SHARES_MEMORY {
+        let mut memories = MemorySection::new();
+        memories.memory(memory(Some(HEAP_PAGES)));
+        module.section(&memories);
+    }
+    module
         .section(&globals(plan.referenced_globals.len(), heap.next_cache))
         .section(&exports)
         .section(&elements)
         .section(&code);
-    let bytes = module.finish();
-    Validator::new()
-        .validate_all(&bytes)
-        .map_err(|err| format!("generated heap region is invalid: {err}"))?;
-    expect_stores(&bytes, helpers.len() + 3, heap.stores)?;
-    Ok((bytes, heap.tables))
+    let wasm = module.finish();
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    check(&wasm, helpers.len() + 3, heap.stores)?;
+    Ok(RegionImage {
+        wasm: Arc::new(wasm),
+        entries: (plan.entries.iter())
+            .map(|entry| (entry.code, entry.param_count))
+            .collect(),
+        globals: plan.referenced_globals.clone(),
+        host: heap.host,
+    })
 }
 
-fn heap_memory() -> MemorySection {
-    let mut memories = MemorySection::new();
-    memories.memory(MemoryType {
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+fn hot_calls(plan: &RegionPlan, mut bases: (u32, u32), budget: u32) -> Vec<HotCall> {
+    let calls = plan.hot.iter().map(|(plugin, name, function)| {
+        let (types, functions) = function.counts();
+        let call = HotCall {
+            plugin: plugin.clone(),
+            name: name.clone(),
+            function: Arc::clone(function),
+            bases,
+            budget,
+        };
+        bases = (bases.0 + types, bases.1 + functions);
+        call
+    });
+    calls.collect()
+}
+
+const fn memory(maximum: Option<u64>) -> MemoryType {
+    MemoryType {
         minimum: 0,
-        maximum: Some(HEAP_PAGES),
+        maximum,
         memory64: false,
         shared: false,
         page_size_log2: None,
-    });
-    memories
+    }
 }
 
 fn imports() -> ImportSection {
@@ -185,6 +234,9 @@ fn imports() -> ImportSection {
         ("number", TY_NUMBER_OP),
     ] {
         imports.import("flick_vm", name, EntityType::Function(ty));
+    }
+    if SHARES_MEMORY {
+        imports.import("flick_vm", "memory", memory(None));
     }
     imports
 }
@@ -233,7 +285,7 @@ fn fixed_types() -> TypeSection {
 
 /// The functions that manage blocks: the index, the type and the body of each.
 fn helpers() -> Vec<(u32, u32, Function)> {
-    let helpers = vec![
+    let helpers = [
         (FN_ALLOC, TY_NUMBER, objects::alloc()),
         (FN_RELEASE, TY_RELEASE, objects::release()),
         (FN_EMPTY, TY_EMPTY, objects::empty()),
@@ -244,13 +296,14 @@ fn helpers() -> Vec<(u32, u32, Function)> {
         (FN_APPEND, TY_APPLY, lists::append()),
         (FN_ADD, TY_APPLY, lists::add()),
         (FN_WIDE, TY_WIDE, wide::wide()),
-    ];
+    ]
+    .map(|(at, ty, body)| (at, ty, body.finish()));
     debug_assert!(
         (FN_ALLOC..)
             .zip(&helpers)
             .all(|(at, helper)| at == helper.0)
     );
-    helpers
+    helpers.into()
 }
 
 fn index(base: u32, at: usize) -> u32 {
@@ -299,6 +352,9 @@ fn exports(
     exports.export("__unwind_loop", ExportKind::Global, GL_UNWIND_LOOP);
     exports.export("__fuel", ExportKind::Global, GL_FUEL);
     exports.export("__evaluated", ExportKind::Global, GL_EVALUATED);
+    if SHARES_MEMORY {
+        exports.export("__heap_base", ExportKind::Global, GL_HEAP_BASE);
+    }
     for (global, slot) in global_slot_by_idx {
         exports.export(&format!("__g_{global}"), ExportKind::Global, *slot);
     }
@@ -312,7 +368,7 @@ fn exports(
     exports
 }
 
-/// The globals every region has, in the order of `arena`, then the globals of
+/// The globals every region has, in the order of `layout`, then the globals of
 /// the program and the caches.
 fn globals(program_globals: usize, end: u32) -> GlobalSection {
     let mut section = GlobalSection::new();
@@ -325,7 +381,7 @@ fn globals(program_globals: usize, end: u32) -> GlobalSection {
         section.global(ty, value);
     };
     add(ValType::I32, &ConstExpr::i32_const(0)); // GL_EXECUTION
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_ARENA_END, unused
+    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_STATE
     add(ValType::I32, &ConstExpr::i32_const(0)); // GL_BAILOUT_CODE
     add(ValType::I64, &ConstExpr::i64_const(0)); // GL_FUEL
     add(ValType::I32, &ConstExpr::i32_const(0)); // GL_HOOK_FLAGS
@@ -333,6 +389,7 @@ fn globals(program_globals: usize, end: u32) -> GlobalSection {
     add(ValType::I32, &ConstExpr::i32_const(0)); // GL_UNWIND_HAS_VAL
     add(ValType::I64, &ConstExpr::i64_const(0)); // GL_UNWIND_VAL
     add(ValType::I32, &ConstExpr::i32_const(i32::MAX)); // GL_STACK_BUDGET
+    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_HEAP_BASE
     for _ in 0..program_globals {
         add(
             ValType::I64,
@@ -363,10 +420,13 @@ fn no_code() -> Function {
 /// The place in the table of closures whose code the image does not have.
 pub(super) const NO_CODE: u32 = UNKNOWN_TABLE_IDX;
 
-/// The emitters share code with those of the arena, which store at addresses of
-/// their own. That would corrupt the heap, so all stores after the first `known`
-/// functions have to be the `expected` ones, meant for it.
-fn expect_stores(bytes: &[u8], known: usize, expected: usize) -> Result<(), String> {
+/// Checks a module. A store to a wrong address would corrupt the heap, so all
+/// stores after the first `known` functions have to be the `expected` ones.
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+fn check(bytes: &[u8], known: usize, expected: usize) -> Result<(), String> {
+    Validator::new()
+        .validate_all(bytes)
+        .map_err(|err| format!("generated region is invalid: {err}"))?;
     let mut stores = 0;
     let mut at = 0;
     for payload in Parser::new(0).parse_all(bytes) {
@@ -388,6 +448,7 @@ fn expect_stores(bytes: &[u8], known: usize, expected: usize) -> Result<(), Stri
     }
 }
 
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 const fn writes(operator: &Operator<'_>) -> bool {
     matches!(
         operator,

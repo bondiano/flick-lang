@@ -1,11 +1,9 @@
 //! Standalone Wasm validation, differential semantics, curried MTL closures,
-//! 1-word nominal wrappers, arena watermark compaction, 64 MiB `ArenaLimit`,
-//! `CellHandle` identity, and bailout replay tests for native pure regions.
+//! 1-word nominal wrappers, large heaps, `CellHandle` identity, and bailout
+//! replay tests for native pure regions.
 
 #[path = "native_regions_support/bailouts.rs"]
 mod bailouts;
-#[path = "native_regions_support/copies.rs"]
-mod copies;
 #[path = "native_regions_support/heap_builds.rs"]
 mod heap_builds;
 #[path = "native_regions_support/heap_dictionaries.rs"]
@@ -45,7 +43,7 @@ use std::sync::Arc;
 use std::thread;
 
 use flick_core::ir::memory::Name;
-use flick_vm::engine::native::{self, RegionBailoutHook, RegionBailoutKind};
+use flick_vm::engine::native::{self, RegionBailoutHook};
 use flick_vm::reference::{self, Heap, HostMode, ProgramOutcome, Value};
 
 use native_regions_support::{
@@ -60,7 +58,7 @@ module Regions.Test exposing (
   numeric_and_nan_guards,
   div_zero_bail_recovery,
   compacting_loop_over_64mib,
-  retaining_loop_hits_arena_limit,
+  retaining_loop,
   cell_identity_preserved,
   route_cells_in_region,
   seq_take_from,
@@ -135,8 +133,8 @@ let compacting_loop_over_64mib iters =
     i = i + 1
   acc.sum + acc.tag
 
-retaining_loop_hits_arena_limit : Int -> Int
-let retaining_loop_hits_arena_limit count =
+retaining_loop : Int -> Int
+let retaining_loop count =
   let pad0 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   let pad1 = pad0 ++ pad0 ++ pad0 ++ pad0
   let pad2 = pad1 ++ pad1 ++ pad1 ++ pad1
@@ -204,7 +202,7 @@ fn seq_take_from_matches_reference_without_hanging() {
 }
 
 #[test]
-fn standalone_wasm_validates_strictly_flick_vm_imports_and_64mib_cap() {
+fn standalone_wasm_validates_strictly_flick_vm_imports() {
     let entries = [
         Name::new("Regions.Test", "curried_state_pipeline"),
         Name::new("Regions.Test", "nominal_wrapper_roundtrip"),
@@ -281,7 +279,8 @@ fn differential_curried_closures_nominal_records_and_numeric_semantics() {
         ],
         true,
     );
-    assert_diff_rendered(&program, &entries[5], &[|| vec![Value::Int(25)]], true);
+    // the contents of a `Ref` are outside the heap, so the Engine runs this
+    assert_diff_rendered(&program, &entries[5], &[|| vec![Value::Int(25)]], false);
 }
 
 #[test]
@@ -389,12 +388,12 @@ let sum_fields r =
 }
 
 #[test]
-fn loop_arena_watermark_compacts_over_64mib_cumulative_when_live_small() {
+fn a_loop_makes_over_64mib_while_little_is_live() {
     let entry = Name::new("Regions.Test", "compacting_loop_over_64mib");
     let program = lower_source(REGIONS_SRC, slice::from_ref(&entry));
     let prepared = native::prepare(&program, &entry).expect("prepare compacting loop");
-    // 250,000 iterations * ~300 bytes/iter > 75 MiB cumulative (> 64 MiB arena cap),
-    // yet only 1 live record survives each iteration.
+    // 250,000 iterations * ~300 bytes/iter > 75 MiB cumulative, yet only 1 live
+    // record survives each iteration.
     let iters = 250_000;
     let (t0, _) = run_reference_rendered(&program, &entry, vec![Value::Int(iters)], 50_000_000);
     let (t2, _, counters) = run_native_prepared_rendered(
@@ -406,39 +405,34 @@ fn loop_arena_watermark_compacts_over_64mib_cumulative_when_live_small() {
     assert_eq!(t2, t0);
     if native::is_native_regions_enabled() {
         assert!(counters.region_calls >= 1);
-        assert_eq!(
-            counters.region_bailouts, 0,
-            "watermark compaction should stay under 64 MiB without ArenaLimit bailout: {counters:?}"
-        );
+        assert_eq!(counters.region_bailouts, 0, "{counters:?}");
+        assert!(counters.heap_words < 100_000, "{counters:?}");
     }
 }
 
 #[test]
-fn retaining_over_64mib_live_triggers_natural_arena_limit_bailout_and_replays() {
-    let entry = Name::new("Regions.Test", "retaining_loop_hits_arena_limit");
+fn a_region_can_keep_over_64mib_live() {
+    let entry = Name::new("Regions.Test", "retaining_loop");
     let program = lower_source(REGIONS_SRC, slice::from_ref(&entry));
     let prepared = native::prepare(&program, &entry).expect("prepare retaining loop");
-    // Retaining 350 live 256 KiB strings (> 87 MiB)
-    // exceeds the 64 MiB linear-memory arena cap cleanly without blowing the call stack.
+    // 350 live strings of 256 KiB take more than 87 MiB
     let count = 350;
     let (t0, _) = run_reference_rendered(&program, &entry, vec![Value::Int(count)], 50_000_000);
     let (t2, _, counters) = run_native_prepared_rendered(
         &prepared,
         vec![Value::Int(count)],
         50_000_000,
-        RegionBailoutHook::OnlyArena,
+        RegionBailoutHook::None,
     );
     assert_eq!(t2, t0);
     if native::is_native_regions_enabled() {
-        assert!(
-            counters.region_bailouts_of(RegionBailoutKind::ArenaLimit) >= 1,
-            "expected natural 64 MiB ArenaLimit bailout, got {counters:?}"
-        );
+        assert!(counters.region_completed >= 1, "{counters:?}");
+        assert_eq!(counters.region_bailouts, 0, "{counters:?}");
     }
 }
 
 #[test]
-fn foreign_cell_handle_triggers_cell_identity_bailout_without_leaks() {
+fn a_foreign_cell_handle_faults_without_leaks() {
     let cell_src = r"
 module Regions.CellArg exposing (make_cell, check_same)
 
@@ -482,13 +476,4 @@ let check_same r =
     let _ = r2.report.outcome.release(&mut h_run);
     h_run.finish().expect("zero leaks on foreign cell replay");
     h_foreign.finish().expect("zero leaks on foreign heap");
-    if native::is_native_regions_enabled() {
-        assert!(
-            r2.counters
-                .region_bailouts_of(RegionBailoutKind::CellIdentity)
-                >= 1,
-            "expected CellIdentity bailout on foreign cell, got {:?}",
-            r2.counters
-        );
-    }
 }

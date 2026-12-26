@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 use flick_vm_core::flat::OBJ_DICT;
 use wasm_encoder::{BlockType, Instruction as I};
 
-use super::super::arena::mem0;
 use super::super::emit_call_ops::emit_indirect_apply;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
+use super::super::layout::mem0;
 use super::emit::{AUX, FIRST_SLOT, bail_if, emit_cached, emit_expect_object, set_slot};
 use super::make::{emit_object, set_pointer};
 use super::{IMP_METHOD, MOST_FIELDS};
@@ -84,8 +84,7 @@ pub(super) fn emit_method(em: &mut FnEmitter<'_, '_>, dst: usize, dictionary: us
     );
     set_slot(em, dst);
     push_ops(em, &[I::LocalGet(entry), I::I32Const(1), I::I32And]);
-    let heap = em.ctx.heap.as_ref().expect("a module over the heap");
-    if heap.getters.contains(&field) {
+    if em.ctx.heap.getters.contains(&field) {
         em.push_if(BlockType::Empty);
         em.dup_value(method);
         em.dup_value(dictionary);

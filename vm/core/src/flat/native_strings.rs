@@ -18,15 +18,31 @@ pub(super) struct NewTexts {
     free: Vec<u32>,
 }
 
-/// The index of a new text, and whether it is ASCII.
-pub type NewText = (u32, bool);
+/// What the text of a string is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextKind {
+    Utf8 = 0,
+    Ascii = 1,
+    /// Units that are no valid text, such as half of a pair.
+    Utf16 = 2,
+}
+
+/// The index of a new text and its kind.
+pub type NewText = (u32, TextKind);
 
 impl FlatHeap {
     /// Keeps `text` for a new string. `None` when new objects may not take that
     /// many bytes any more.
     pub fn new_text(&mut self, text: String) -> Option<NewText> {
-        let is_ascii = text.is_ascii();
-        let object = string(text, is_ascii);
+        self.new_string(string(text))
+    }
+
+    /// Like [`Self::new_text`] for units, which become a text if they can.
+    pub fn new_units(&mut self, units: Vec<u16>) -> Option<NewText> {
+        self.new_string(string_of_units(units))
+    }
+
+    fn new_string(&mut self, (object, kind): (ColdObject, TextKind)) -> Option<NewText> {
         self.take_new_bytes(object.byte_size())?;
         let idx = if let Some(idx) = self.native.texts.free.pop() {
             self.cold[idx as usize] = Some(object);
@@ -36,10 +52,29 @@ impl FlatHeap {
             self.native.texts.made.push(idx);
             idx
         };
-        Some((idx, is_ascii))
+        Some((idx, kind))
     }
 
-    /// The text of a string, new or not.
+    /// The first string followed by the second. `None` when there is no room.
+    pub fn join_texts(&mut self, first: u32, second: u32) -> Option<NewText> {
+        if let (Some(first), Some(second)) = (self.text(first), self.text(second)) {
+            return self.new_text([first, second].concat());
+        }
+        let units = [self.units(first)?, self.units(second)?].concat();
+        self.new_units(units)
+    }
+
+    /// The UTF-16 units of a string, new or not.
+    #[must_use]
+    pub fn units(&self, idx: u32) -> Option<Vec<u16>> {
+        match self.cold_get(idx)? {
+            ColdObject::String { text, .. } => Some(text.encode_utf16().collect()),
+            ColdObject::Utf16(units) => Some(units.clone()),
+            _ => None,
+        }
+    }
+
+    /// The text of a string, new or not. `None` when its units are no text.
     #[must_use]
     pub fn text(&self, idx: u32) -> Option<&str> {
         match self.cold_get(idx)? {
@@ -48,10 +83,23 @@ impl FlatHeap {
         }
     }
 
+    /// The count of UTF-16 units in a string, new or not.
+    #[must_use]
+    pub fn text_len(&self, idx: u32) -> Option<usize> {
+        match self.cold_get(idx)? {
+            ColdObject::String { text, .. } if text.is_ascii() => Some(text.len()),
+            ColdObject::String { text, .. } => Some(text.encode_utf16().count()),
+            ColdObject::Utf16(units) => Some(units.len()),
+            _ => None,
+        }
+    }
+
     /// The UTF-16 units of the text `idx`, which a new string has or an older one.
     /// `None` when there is no room for them.
     pub fn text_units(&mut self, idx: u32, is_new: bool) -> Option<StringUnits<'_>> {
-        if is_new {
+        if matches!(self.cold_get(idx), Some(ColdObject::Utf16(_))) {
+            // the units are there already
+        } else if is_new {
             let left = self.words[self.native.state + state::LEFT];
             let bytes = self.make_units(idx, usize::try_from(left).ok()?).ok()??;
             self.take_new_bytes(bytes)?;
@@ -73,24 +121,40 @@ impl FlatHeap {
 
     /// Appends the text `more` to the text `idx`, which one new string has.
     pub fn extend_text(&mut self, idx: u32, more: u32) -> Option<NewText> {
+        if self.text(idx).is_none() || self.text(more).is_none() {
+            let units = [self.units(idx)?, self.units(more)?].concat();
+            let (object, kind) = string_of_units(units);
+            self.take_new_bytes(object.byte_size())?;
+            self.give_back(idx);
+            self.cold[idx as usize] = Some(object);
+            return Some((idx, kind));
+        }
         self.take_new_bytes(self.text(more)?.len())?;
         let Some(ColdObject::String { mut text, .. }) = self.cold[idx as usize].take() else {
             return None;
         };
         text.push_str(self.text(more)?);
-        let is_ascii = text.is_ascii();
-        self.cold[idx as usize] = Some(string(text, is_ascii));
-        Some((idx, is_ascii))
+        let (object, kind) = string(text);
+        self.cold[idx as usize] = Some(object);
+        Some((idx, kind))
     }
 
     /// Frees the text of a new string that is gone.
     pub fn free_text(&mut self, idx: u32) {
-        if let Some(object) = self.cold[idx as usize].take() {
-            let left = self.native.state + state::LEFT;
-            let bytes = self.words[left] + object.byte_size() as u64;
-            self.words[left] = bytes.min(u32::MAX.into());
+        if self.give_back(idx) {
             self.native.texts.free.push(idx);
         }
+    }
+
+    /// Removes a text and lets new objects have its bytes; `false` when it is gone.
+    fn give_back(&mut self, idx: u32) -> bool {
+        let Some(object) = self.cold[idx as usize].take() else {
+            return false;
+        };
+        let left = self.native.state + state::LEFT;
+        let bytes = self.words[left] + object.byte_size() as u64;
+        self.words[left] = bytes.min(u32::MAX.into());
+        true
     }
 
     fn take_new_bytes(&mut self, bytes: usize) -> Option<()> {
@@ -119,18 +183,23 @@ impl FlatHeap {
     }
 }
 
-fn string(text: String, is_ascii: bool) -> ColdObject {
-    ColdObject::String {
+fn string(text: String) -> (ColdObject, TextKind) {
+    let (ascii, kind) = if text.is_ascii() {
+        (AsciiState::Ascii, TextKind::Ascii)
+    } else {
+        (AsciiState::Unknown, TextKind::Utf8)
+    };
+    let object = ColdObject::String {
         text,
-        ascii: if is_ascii {
-            AsciiState::Ascii
-        } else {
-            AsciiState::Unknown
-        },
+        ascii,
         utf16_cache: None,
-    }
+    };
+    (object, kind)
 }
 
-#[cfg(test)]
-#[path = "native_strings_tests.rs"]
-mod tests;
+fn string_of_units(units: Vec<u16>) -> (ColdObject, TextKind) {
+    match String::from_utf16(&units) {
+        Ok(text) => string(text),
+        Err(_) => (ColdObject::Utf16(units), TextKind::Utf16),
+    }
+}

@@ -4,14 +4,16 @@ use flick_vm_core::flat::native_objects::{LISTED_WORDS, state};
 use flick_vm_core::flat::{
     FlatVal, OBJ_CLOSURE, OBJ_RECORD, OBJ_REUSE_TOKEN, SCALAR64_WORDS, pack_word0,
 };
-use wasm_encoder::{BlockType, Function, Instruction as I, MemArg, ValType};
+use wasm_encoder::{BlockType, Instruction as I, MemArg, ValType};
 
-use super::super::arena::{GL_BAILOUT_CODE, mem0};
-use super::super::layout::{BAILOUT_GUARD, TAG_MASK, TAG_PTR, TAG_SHIFT};
+use super::super::body::Body;
+use super::super::layout::{
+    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_STATE, TAG_MASK, TAG_PTR, TAG_SHIFT, mem0,
+};
 use super::counts::{COUNT, address, drop, dup, is_new, push};
 use super::strings::free_text;
 use super::wide::is_wide_kind;
-use super::{FN_ALLOC, FN_EMPTY, FN_RELEASE, GL_STATE, IMP_GROW, IMP_LOG_FULL};
+use super::{FN_ALLOC, FN_EMPTY, FN_RELEASE, IMP_GROW, IMP_LOG_FULL};
 
 /// The count of slots, in the first word.
 const SLOTS: u64 = 2;
@@ -30,7 +32,7 @@ fn of_state(word: usize) -> MemArg {
 
 /// Puts the state block plus 8 bytes for each list before that of blocks of
 /// `cap` words into the local `lists`: `list_of`. Clobbers `log`.
-fn find_lists(f: &mut Function, cap: u32, lists: u32, log: u32) {
+fn find_lists(f: &mut Body, cap: u32, lists: u32, log: u32) {
     push(
         f,
         &[
@@ -72,7 +74,7 @@ fn find_lists(f: &mut Function, cap: u32, lists: u32, log: u32) {
 }
 
 /// Bails out of a function that returns `result` then.
-pub(super) fn give_up(f: &mut Function, result: I<'_>) {
+pub(super) fn give_up(f: &mut Body, result: I<'_>) {
     push(
         f,
         &[
@@ -86,7 +88,7 @@ pub(super) fn give_up(f: &mut Function, result: I<'_>) {
 
 /// Bails out of a function that returns `result` then unless the local `value`
 /// points to an object, whose address goes to `object`.
-pub(super) fn expect_pointer(f: &mut Function, value: u32, object: u32, result: I<'_>) {
+pub(super) fn expect_pointer(f: &mut Body, value: u32, object: u32, result: I<'_>) {
     push(
         f,
         &[
@@ -106,7 +108,7 @@ pub(super) fn expect_pointer(f: &mut Function, value: u32, object: u32, result: 
 
 /// Counts the size of a block of `cap` words, which goes into `bytes`, or gives
 /// up when it is more than what is left.
-fn take_bytes(f: &mut Function, state: u32, cap: u32, bytes: u32) {
+fn take_bytes(f: &mut Body, state: u32, cap: u32, bytes: u32) {
     push(
         f,
         &[
@@ -137,9 +139,9 @@ fn take_bytes(f: &mut Function, state: u32, cap: u32, bytes: u32) {
 
 /// Takes a block of `cap` words, a size the heap has, and returns its address.
 /// Its second word tells that size. Returns 0 after a bailout.
-pub(super) fn alloc() -> Function {
+pub(super) fn alloc() -> Body {
     let (cap, state, lists, block, end, bytes) = (0, 1, 2, 3, 4, 5);
-    let mut f = Function::new([(5, ValType::I32)]);
+    let mut f = Body::new(1, [(5, ValType::I32)]);
     // no list holds the blocks above, so they would never be used again
     push(
         &mut f,
@@ -239,7 +241,7 @@ pub(super) fn alloc() -> Function {
 }
 
 /// Returns the address of `block`, the first of its list, which loses it.
-fn take_first(f: &mut Function, lists: u32, block: u32, first: usize) {
+fn take_first(f: &mut Body, lists: u32, block: u32, first: usize) {
     push(
         f,
         &[
@@ -258,7 +260,7 @@ fn take_first(f: &mut Function, lists: u32, block: u32, first: usize) {
 
 /// Puts the addresses of the first slot of `object` and of its end into locals
 /// and runs `body` with each slot, in a block and a loop of its own.
-fn each_slot(f: &mut Function, object: u32, slot: u32, end: u32, body: impl FnOnce(&mut Function)) {
+fn each_slot(f: &mut Body, object: u32, slot: u32, end: u32, body: impl FnOnce(&mut Body)) {
     push(
         f,
         &[
@@ -297,9 +299,9 @@ fn each_slot(f: &mut Function, object: u32, slot: u32, end: u32, body: impl FnOn
 
 /// Frees the object at `dead`, whose last pointer is gone, and all that only it
 /// kept. Those that wait are linked through their counts.
-pub(super) fn release() -> Function {
+pub(super) fn release() -> Body {
     let (dead, object, slot, end, child, count, lists, value) = (0, 1, 2, 3, 4, 5, 6, 7);
-    let mut f = Function::new([(6, ValType::I32), (1, ValType::I64)]);
+    let mut f = Body::new(1, [(6, ValType::I32), (1, ValType::I64)]);
     push(
         &mut f,
         &[
@@ -399,9 +401,9 @@ pub(super) fn release() -> Function {
 
 /// Drops the constructor or record `value` and returns its block as a token if
 /// that was the last pointer to a new object, or the token for no block.
-pub(super) fn empty() -> Function {
+pub(super) fn empty() -> Body {
     let (value, object, slot, end, child, count, held) = (0, 1, 2, 3, 4, 5, 6);
-    let mut f = Function::new([(5, ValType::I32), (1, ValType::I64)]);
+    let mut f = Body::new(1, [(5, ValType::I32), (1, ValType::I64)]);
     is_new(&mut f, value);
     push(
         &mut f,
@@ -460,9 +462,9 @@ pub(super) fn empty() -> Function {
 
 /// Returns the address of a block of at least `cap` words, that of `token` if
 /// it can. The block knows its size. Returns 0 after a bailout.
-pub(super) fn reuse() -> Function {
+pub(super) fn reuse() -> Body {
     let (token, cap, object) = (0, 1, 2);
-    let mut f = Function::new([(1, ValType::I32)]);
+    let mut f = Body::new(2, [(1, ValType::I32)]);
     push(
         &mut f,
         &[I::LocalGet(token), I::Call(FN_EMPTY), I::LocalSet(token)],
@@ -494,9 +496,9 @@ pub(super) fn reuse() -> Function {
 
 /// Returns the address of the record `value`, or of a copy when it is not a new
 /// one with no other pointer to it. Returns 0 after a bailout.
-pub(super) fn unique() -> Function {
+pub(super) fn unique() -> Body {
     let (value, object, slot, end, copy, count, held) = (0, 1, 2, 3, 4, 5, 6);
-    let mut f = Function::new([(5, ValType::I32), (1, ValType::I64)]);
+    let mut f = Body::new(1, [(5, ValType::I32), (1, ValType::I64)]);
     address(&mut f, value);
     f.instruction(&I::LocalSet(object));
     is_new(&mut f, value);

@@ -1,4 +1,4 @@
-//! Pure instruction classification, entry-worthiness, and transitive dependency
+//! Entry-worthiness, unboxed 64-bit integers, and transitive dependency
 //! helpers for native regions, split from `select.rs` to stay under 20 KB.
 
 #![cfg(feature = "wasm-region-emit")]
@@ -6,15 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::BinOp;
-use flick_core::ir::memory::{
-    FixedWidthIntrinsic, FloatIntrinsic, IntIntrinsic, Intrinsic, ListIntrinsic, Name,
-};
+use flick_core::ir::memory::{FixedWidthIntrinsic, Intrinsic, ListIntrinsic, Name};
 use flick_core::numeric::{Arith, Num};
 
 use crate::opcode::{
     BitOp, CompiledFunction, Immediate, Instr, Prepared as EnginePrepared, ValueSource,
 };
-use crate::opcode_meta::Purity;
 
 pub(super) fn collect_transitive_deps(
     bytecode: &EnginePrepared,
@@ -281,106 +278,6 @@ fn global_returns_impure_closure(
             },
             Instr::Return { value }
         ] if dst == value && !pure_funcs.contains(target)
-    )
-}
-
-pub(super) fn is_pure_instr_syntax(instr: &Instr) -> bool {
-    if matches!(instr, Instr::ListCb { .. }) {
-        return true;
-    }
-    // a region would build an ordinary object where the Engine keeps the C layout
-    if let Instr::Construct { rep, .. } | Instr::Record { rep, .. } = instr
-        && rep.c_struct().is_some()
-    {
-        return false;
-    }
-    match instr.meta().purity {
-        Purity::Pure => true,
-        Purity::Impure => false,
-        Purity::ConditionalIntrinsic => match instr {
-            Instr::HostIntrinsic {
-                kind: Intrinsic::Show,
-                ..
-            } => true,
-            Instr::Primitive { kind, .. } => is_supported_region_primitive(*kind),
-            _ => false,
-        },
-    }
-}
-
-pub(crate) const fn is_supported_region_primitive(kind: Intrinsic) -> bool {
-    matches!(
-        kind,
-        Intrinsic::Show
-            | Intrinsic::NumberToFloat
-            | Intrinsic::FloatMin
-            | Intrinsic::FloatMax
-            | Intrinsic::StringLength
-            | Intrinsic::StringStartsWith
-            | Intrinsic::StringIncludes
-            | Intrinsic::PrimitiveCompare
-            | Intrinsic::ArrayToList
-            | Intrinsic::ListRange
-            | Intrinsic::IntUnsafeDiv
-            | Intrinsic::IntUnsafeRem
-            | Intrinsic::List(
-                ListIntrinsic::Length
-                    | ListIntrinsic::Get
-                    | ListIntrinsic::Set
-                    | ListIntrinsic::Repeat
-                    | ListIntrinsic::Reverse
-                    | ListIntrinsic::Concat
-                    | ListIntrinsic::Take
-                    | ListIntrinsic::Drop
-                    | ListIntrinsic::Slice
-                    | ListIntrinsic::Zip
-                    | ListIntrinsic::Unzip
-                    | ListIntrinsic::TakeRight
-                    | ListIntrinsic::DropRight
-            )
-            | Intrinsic::Float(
-                FloatIntrinsic::ToString
-                    | FloatIntrinsic::IsNaN
-                    | FloatIntrinsic::IsFinite
-                    | FloatIntrinsic::IsInteger
-                    | FloatIntrinsic::IsSafeInteger
-                    | FloatIntrinsic::Abs
-                    | FloatIntrinsic::Floor
-                    | FloatIntrinsic::Ceil
-                    | FloatIntrinsic::Trunc
-                    | FloatIntrinsic::Sqrt
-                    | FloatIntrinsic::Log
-                    | FloatIntrinsic::Round
-            )
-            | Intrinsic::Int(
-                IntIntrinsic::Abs
-                    | IntIntrinsic::BitNot
-                    | IntIntrinsic::BitAnd
-                    | IntIntrinsic::BitOr
-                    | IntIntrinsic::BitXor
-                    | IntIntrinsic::ShiftLeft
-                    | IntIntrinsic::ShiftRight
-                    | IntIntrinsic::ShiftRightUnsigned
-            )
-            | Intrinsic::FixedWidth(
-                FixedWidthIntrinsic::ToInt8
-                    | FixedWidthIntrinsic::ToInt16
-                    | FixedWidthIntrinsic::ToInt32
-                    | FixedWidthIntrinsic::ToInt64
-                    | FixedWidthIntrinsic::ToUInt8
-                    | FixedWidthIntrinsic::ToUInt16
-                    | FixedWidthIntrinsic::ToUInt32
-                    | FixedWidthIntrinsic::ToUInt64
-                    | FixedWidthIntrinsic::ToFloat32
-                    | FixedWidthIntrinsic::ToFloat64
-                    | FixedWidthIntrinsic::Int64BitAnd
-                    | FixedWidthIntrinsic::Int64BitOr
-                    | FixedWidthIntrinsic::Int64BitXor
-                    | FixedWidthIntrinsic::Int64BitNot
-                    | FixedWidthIntrinsic::Int64ShiftLeft
-                    | FixedWidthIntrinsic::Int64ShiftRight
-                    | FixedWidthIntrinsic::Int64ShiftRightUnsigned
-            )
     )
 }
 

@@ -1,22 +1,18 @@
-//! Regression tests for #1836: O(1) cell marshaling, early heavy-boundary abort,
-//! and per-region adaptive bailout/work-ratio backoff with zero heap leaks.
+//! Regions that bail out or do too little work are no longer entered.
 
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use flick_core::diagnostics::Severity;
 use flick_core::ir::memory::{Name, Program};
 use flick_core::opt::perceus;
 use flick_core::source::SourceMap;
 use flick_core::{build, project};
-use flick_vm::engine::native::{self, RegionBailoutHook};
+use flick_vm::engine::native;
 use flick_vm::engine::{self, RunStats};
-use flick_vm::reference::{
-    Data, Heap, HostMode, ProgramOutcome, Value, execute_rooted_main_program_outcome,
-};
+use flick_vm::reference::{Heap, HostMode, ProgramOutcome, execute_rooted_main_program_outcome};
 use flick_vm::sandbox::SandboxConfig;
 use flick_vm::stdlib::ConsoleSink;
 
@@ -367,77 +363,6 @@ let main () =
             );
         }
     }
-}
-
-#[test]
-fn marshal_16k_cells_uses_o1_dedup_with_zero_leaks() {
-    // Exercise actual O(1) cell deduplication in `marshal_reg` at 16,384 cells
-    // by forcing execution past the early node budget with `ForceWasmGuard`.
-    let cell_src = r"
-module BackoffRepro exposing (touch)
-import List
-import Ref
-
-touch : List (Ref Int) -> Int
-let touch cells = List.length cells
-";
-    let entry = Name::new("BackoffRepro", "touch");
-    let mut sources = SourceMap::default();
-    let (diags, comp) = project::compile(
-        &MemHost(cell_src),
-        &mut sources,
-        None,
-        &[PathBuf::from("/BackoffRepro.fl")],
-    );
-    assert!(diags.iter().all(|d| d.severity != Severity::Error));
-    let modules: Vec<_> = comp
-        .modules
-        .iter()
-        .map(|m| (*m.ir).clone())
-        .chain(build::builtin_modules().iter().cloned())
-        .collect();
-    let decls: Vec<_> = comp
-        .modules
-        .iter()
-        .map(|m| m.declarations.as_ref())
-        .chain(build::builtin_declarations().iter().map(AsRef::as_ref))
-        .collect();
-    let prog =
-        perceus::lower_roots_with_declarations(modules.iter(), decls, &[&entry]).expect("lower");
-    let prep = native::prepare(&prog, &entry).expect("prepare");
-
-    let mut heap = Heap::new();
-    let mut cells = Vec::with_capacity(16_384);
-    for i in 0..8_192 {
-        let c = heap.allocate(Data::Cell {
-            execution: 0,
-            contents: Some(Value::Int(i)),
-        });
-        let dup = heap.dup(&c).expect("dup cell");
-        cells.push(c);
-        cells.push(dup);
-    }
-    let list = heap.construct("$list", cells).expect("list");
-    let started = Instant::now();
-    let res = native::execute_prepared_with_region_hook(
-        &mut heap,
-        &prep,
-        vec![list],
-        1_000_000,
-        HostMode::Deterministic,
-        RegionBailoutHook::ForceWasmGuard,
-    );
-    let elapsed = started.elapsed();
-    let ProgramOutcome::Returned(Value::Int(len)) = res.report.outcome else {
-        let _ = res.report.outcome.release(&mut heap);
-        panic!("expected Int outcome");
-    };
-    assert_eq!(len, 16_384);
-    heap.finish().expect("zero leaks after 16k cell marshal");
-    assert!(
-        elapsed.as_secs_f64() < 2.0,
-        "marshaling 16,384 cells took unexpectedly long ({elapsed:?}), suspect O(n^2)"
-    );
 }
 
 #[test]

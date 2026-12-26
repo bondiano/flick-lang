@@ -152,7 +152,7 @@ fn a_bailout_forgets_the_strings_made_before() {
     for _ in 0..2 {
         let counters = run_program(&PROGRAM, MODULE, &mut heap, "too_deep", 3);
         assert!(
-            counters.region_calls > counters.region_heap_calls,
+            counters.region_calls > counters.region_completed,
             "{counters:?}"
         );
     }

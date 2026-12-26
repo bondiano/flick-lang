@@ -5,12 +5,11 @@
 //! is enabled on native targets, compiles eligible 32-bit integer `while` loops
 //! and eligible pure entries once per prepared program through `wasmtime` + Cranelift
 //! (emitting `wasmparser`-validated core WebAssembly importing only from `"flick_vm"`,
-//! with zero `unsafe`, a 64 MiB linear-memory arena, and serialized concurrent calls
-//! per prepared region instance).
+//! with zero `unsafe`). Regions read and make objects in the words of the `FlatHeap`.
 //!
-//! Any guard failure, trap, 64 MiB arena limit, unrepresentable value, cell-identity
-//! mismatch, active scheduler state, or fuel boundary bails out cleanly without
-//! leaking region state and replays on the Engine with the original unmodified inputs.
+//! Any guard failure, trap, active scheduler state, or fuel boundary bails out cleanly:
+//! the heap forgets the new objects and the Engine replays the call with the original
+//! unmodified inputs.
 
 #[cfg(feature = "wasm-region-emit")]
 pub mod backend;

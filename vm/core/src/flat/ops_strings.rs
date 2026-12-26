@@ -76,10 +76,7 @@ impl FlatHeap {
         let kind = word0_kind(self.word0(ptr));
         let aux = word1_aux_id(self.word1(ptr));
         match kind {
-            OBJ_UTF16 => match self.cold_get(aux) {
-                Some(ColdObject::Utf16(units)) => Ok(StringUnits::Utf16(units.as_slice())),
-                _ => Err(Error::ExpectedString),
-            },
+            OBJ_UTF16 => self.units_of_text(aux),
             OBJ_STRING => {
                 let room =
                     (self.byte_limit).map_or(usize::MAX, |cap| cap.saturating_sub(self.live_bytes));
@@ -135,6 +132,7 @@ impl FlatHeap {
                 utf16_cache: Some(units),
                 ..
             }) => Ok(StringUnits::Utf16(units)),
+            Some(ColdObject::Utf16(units)) => Ok(StringUnits::Utf16(units)),
             _ => Err(Error::ExpectedString),
         }
     }

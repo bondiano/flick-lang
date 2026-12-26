@@ -8,9 +8,9 @@ use flick_vm_core::flat::{
 };
 use wasm_encoder::{BlockType, Instruction as I};
 
-use super::super::arena::{GL_EXECUTION, mem0};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
+use super::super::layout::{GL_EXECUTION, mem0};
 use super::super::layout::{TAG_INT, TAG_PTR};
 use super::counts::{NEW_POINTER, address};
 use super::dictionaries::{self, emit_dictionary};
