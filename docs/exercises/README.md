@@ -4,6 +4,15 @@ Each `<topic>/<number>/` contains `check.toml`, `starter.fl`, `solution.fl`,
 and `broken.fl`. The starter is the original prompt. The broken answer must compile
 and have the requested export, but produce the wrong output.
 
+An optional `suite.fl` holds hidden tests: `import` lines, then a `suite`. After
+the output matches, its imports join the answer's, its suite follows the code,
+and every test of the file must pass, the answer's own among them; otherwise
+the check answers `tests`. An exercise with a suite has one more file,
+`overfit.fl`: an answer that prints the expected output and fails the suite.
+`testing/01` has both: its `overfit.fl` returns 2 or 3 for the two inputs shown.
+The page's data holds the suite, so a learner who looks for it finds it, but
+neither the goal nor the messages quote it.
+
 `check.toml` supplies the exported function name, its TypeScript
 `argument_types` and `return_type`, expected trimmed stdout (`output`), and
 English/Russian `title`, `task`, and hints (Russian keys end in `_ru`): one
@@ -11,7 +20,13 @@ English/Russian `title`, `task`, and hints (Russian keys end in `_ru`): one
 alone. `question`, `choices` and `answer` (the index of the right choice) add
 a question the learner answers before the code is checked.
 `starter_error` names the one error code the starter reports (`FLICK-T003`
-when absent); CI checks it, while the browser only asks to fix the errors.
+when absent). Until it is fixed the answer is `fix-errors`; with any other
+error it is `other-errors`, and the learner reads that this is not the error
+the task starts with. For `signatures/01` the starter gives `fix-errors`, and
+a source that does not parse gives `other-errors`.
+A `todo` in an expression compiles with the warning T022 and is not an answer:
+the check gives `todo`. Any other warning is advice and does not fail an
+answer, while CI keeps the solution free of all of them.
 `runs = true` asks for an export that runs (`->{}`): its declared result is
 an Effect of the `return_type` that needs and fails with nothing.
 The current checker supports one or more curried primitive string, number, and boolean arguments,
@@ -48,7 +63,13 @@ expression hole that shows its inferred type: the goal does not infer holes.
 The evaluator checks the emitted export signature and runs the program's entrypoint,
 then compares stdout. It does not invoke an arbitrary exported API with secret
 arguments: a compilable wrong-output fixture is a rejection regression, not a
-hidden test. Hidden tests, a ban on `todo`, and complex argument/result types
-must be added to the shared loader/evaluator with browser and CI regressions
-when a course actually needs them. Browser error checking deliberately uses
-severity only; `starter_error` is the exact expected diagnostic code in CI.
+hidden test, which `suite.fl` holds. Complex argument/result types must be
+added to the shared loader/evaluator with browser and CI regressions when a
+course actually needs them. A `todo` in a
+signature needs no rule of its own: it is an error.
+
+In the browser, preparing the program, running it and running a hidden suite
+have ten seconds each; past any of them the check answers `timeout`. A second press of the button, an edit
+and a newer check stop the running one, and a stopped check never marks the
+exercise done. The program runs in a worker of the learner's own page: the
+rules keep an honest learner honest, and do not guard the answer.
