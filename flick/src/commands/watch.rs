@@ -289,9 +289,22 @@ impl<'a> Watcher<'a> {
 
     /// The state of the files once a save in progress has ended.
     pub fn settled(&mut self) -> WatchSnapshot {
-        if let Some(roots) = (self.find)() {
-            self.roots = roots;
+        let mut found = (self.find)();
+        loop {
+            if let Some(roots) = found {
+                self.roots = roots;
+            }
+            let snapshot = self.settled_roots();
+            // the save may have been of the configuration that gave the roots
+            found = (self.find)();
+            if found.as_ref().is_none_or(|roots| *roots == self.roots) {
+                self.walked = None;
+                return snapshot;
+            }
         }
+    }
+
+    fn settled_roots(&mut self) -> WatchSnapshot {
         // followed before the first snapshot: no change falls between the two
         if let Some(hints) = &mut self.hints
             && hints.follow(&self.roots).is_err()
@@ -299,7 +312,7 @@ impl<'a> Watcher<'a> {
             self.hints = None;
         }
         let (hints, announced) = (&self.hints, &mut self.announced);
-        let snapshot = settle(&self.roots, || match hints {
+        settle(&self.roots, || match hints {
             // the walk may have found a change before its notification came
             Some(hints) => {
                 *announced = *announced || heard(&hints.woken, PAUSE);
@@ -308,9 +321,7 @@ impl<'a> Watcher<'a> {
                 }
             }
             None => thread::sleep(PAUSE),
-        });
-        self.walked = None;
-        snapshot
+        })
     }
 
     /// Whether the files differ from `seen`. The first look after
