@@ -12,14 +12,15 @@ use wasm_encoder::{
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::{Operator, Parser, Payload, Validator};
 
+use super::super::body::SHARES_MEMORY;
 use super::super::emit::{EmitContext, build_entry_wrapper, build_reset_state};
 use super::super::emit_calls::emit_function_body;
 use super::super::facts::RegionFacts;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::hot::HotCall;
 use super::super::layout::{
-    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_EVALUATED, GL_FUEL, GL_UNWIND_LOOP,
-    val_uninit,
+    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_EVALUATED, GL_FUEL, GL_HEAP_BASE,
+    GL_UNWIND_LOOP, val_uninit,
 };
 use super::super::select::RegionPlan;
 use super::host::RegionHost;
@@ -58,6 +59,10 @@ const HEAP_PAGES: u64 = 1 << 16;
 /// When the module is invalid or writes memory where it must not, which is a bug
 /// of the emitters.
 #[expect(clippy::too_many_lines, reason = "the sections share their indices")]
+#[cfg_attr(
+    not(all(feature = "native-regions", not(target_arch = "wasm32"))),
+    expect(clippy::unnecessary_wraps, reason = "`check` needs the native engine")
+)]
 pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
     let bytecode = &*heap_plan.bytecode;
     let plan = &heap_plan.regions;
@@ -104,20 +109,19 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
     let global_slot_by_idx: BTreeMap<usize, u32> = (plan.referenced_globals.iter().enumerate())
         .map(|(at, &global)| (global, index(GL_CACHE_BASE, at)))
         .collect();
-    let mut first_cache = index(GL_CACHE_BASE, plan.referenced_globals.len());
+    let first_cache = index(GL_CACHE_BASE, plan.referenced_globals.len());
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    let hot = {
+    let (hot, first_cache) = {
         // their types and functions follow those of the region
         let bases = (index(TYPES, type_by_arity.len() - 1), reset + 1);
-        let budget = first_cache;
-        first_cache += u32::from(!plan.hot.is_empty());
-        hot_calls(plan, bases, budget)
+        let hot = hot_calls(plan, bases, first_cache);
+        (hot, first_cache + u32::from(!plan.hot.is_empty()))
     };
 
     let mut code = CodeSection::new();
     code.function(&no_code());
-    code.function(&strings::order(!helpers.is_empty()));
-    code.function(&equality::equal());
+    code.function(&strings::order(!helpers.is_empty()).finish());
+    code.function(&equality::equal().finish());
     for (_, _, helper) in &helpers {
         code.function(helper);
     }
@@ -139,16 +143,14 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
         },
     };
     for &function in &plan.pure_funcs {
-        code.function(&emit_function_body(&mut ctx, function));
+        code.function(&emit_function_body(&mut ctx, function).finish());
     }
     let heap = ctx.heap;
     for entry in &plan.entries {
-        code.function(&build_entry_wrapper(
-            func_index_by_code[&entry.code],
-            entry.param_count,
-        ));
+        let target = func_index_by_code[&entry.code];
+        code.function(&build_entry_wrapper(target, entry.param_count).finish());
     }
-    code.function(&build_reset_state(plan.referenced_globals.len()));
+    code.function(&build_reset_state(plan.referenced_globals.len()).finish());
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     for call in &ctx.hot {
         (call.function).splice(
@@ -166,8 +168,13 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
         .section(&types)
         .section(&imports())
         .section(&functions)
-        .section(&table)
-        .section(&heap_memory())
+        .section(&table);
+    if !SHARES_MEMORY {
+        let mut memories = MemorySection::new();
+        memories.memory(memory(Some(HEAP_PAGES)));
+        module.section(&memories);
+    }
+    module
         .section(&globals(plan.referenced_globals.len(), heap.next_cache))
         .section(&exports)
         .section(&elements)
@@ -202,16 +209,14 @@ fn hot_calls(plan: &RegionPlan, mut bases: (u32, u32), budget: u32) -> Vec<HotCa
     calls.collect()
 }
 
-fn heap_memory() -> MemorySection {
-    let mut memories = MemorySection::new();
-    memories.memory(MemoryType {
+const fn memory(maximum: Option<u64>) -> MemoryType {
+    MemoryType {
         minimum: 0,
-        maximum: Some(HEAP_PAGES),
+        maximum,
         memory64: false,
         shared: false,
         page_size_log2: None,
-    });
-    memories
+    }
 }
 
 fn imports() -> ImportSection {
@@ -229,6 +234,9 @@ fn imports() -> ImportSection {
         ("number", TY_NUMBER_OP),
     ] {
         imports.import("flick_vm", name, EntityType::Function(ty));
+    }
+    if SHARES_MEMORY {
+        imports.import("flick_vm", "memory", memory(None));
     }
     imports
 }
@@ -277,7 +285,7 @@ fn fixed_types() -> TypeSection {
 
 /// The functions that manage blocks: the index, the type and the body of each.
 fn helpers() -> Vec<(u32, u32, Function)> {
-    let helpers = vec![
+    let helpers = [
         (FN_ALLOC, TY_NUMBER, objects::alloc()),
         (FN_RELEASE, TY_RELEASE, objects::release()),
         (FN_EMPTY, TY_EMPTY, objects::empty()),
@@ -288,13 +296,14 @@ fn helpers() -> Vec<(u32, u32, Function)> {
         (FN_APPEND, TY_APPLY, lists::append()),
         (FN_ADD, TY_APPLY, lists::add()),
         (FN_WIDE, TY_WIDE, wide::wide()),
-    ];
+    ]
+    .map(|(at, ty, body)| (at, ty, body.finish()));
     debug_assert!(
         (FN_ALLOC..)
             .zip(&helpers)
             .all(|(at, helper)| at == helper.0)
     );
-    helpers
+    helpers.into()
 }
 
 fn index(base: u32, at: usize) -> u32 {
@@ -343,6 +352,9 @@ fn exports(
     exports.export("__unwind_loop", ExportKind::Global, GL_UNWIND_LOOP);
     exports.export("__fuel", ExportKind::Global, GL_FUEL);
     exports.export("__evaluated", ExportKind::Global, GL_EVALUATED);
+    if SHARES_MEMORY {
+        exports.export("__heap_base", ExportKind::Global, GL_HEAP_BASE);
+    }
     for (global, slot) in global_slot_by_idx {
         exports.export(&format!("__g_{global}"), ExportKind::Global, *slot);
     }
@@ -377,6 +389,7 @@ fn globals(program_globals: usize, end: u32) -> GlobalSection {
     add(ValType::I32, &ConstExpr::i32_const(0)); // GL_UNWIND_HAS_VAL
     add(ValType::I64, &ConstExpr::i64_const(0)); // GL_UNWIND_VAL
     add(ValType::I32, &ConstExpr::i32_const(i32::MAX)); // GL_STACK_BUDGET
+    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_HEAP_BASE
     for _ in 0..program_globals {
         add(
             ValType::I64,

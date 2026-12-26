@@ -3,8 +3,9 @@
 
 use flick_vm_core::flat::FlatVal;
 use flick_vm_core::flat::native_objects::NEW_OBJECT_GEN;
-use wasm_encoder::{BlockType, Function, Instruction as I};
+use wasm_encoder::{BlockType, Instruction as I};
 
+use super::super::body::Body;
 use super::super::emit_calls::FnEmitter;
 use super::super::layout::mem0;
 use super::FN_RELEASE;
@@ -15,14 +16,14 @@ pub(super) const COUNT: u64 = 4;
 /// A pointer to a new object, without the index of its first word.
 pub(super) const NEW_POINTER: i64 = FlatVal::ptr(0, NEW_OBJECT_GEN).raw().cast_signed();
 
-pub(super) fn push(f: &mut Function, ops: &[I<'_>]) {
+pub(super) fn push(f: &mut Body, ops: &[I<'_>]) {
     for op in ops {
         f.instruction(op);
     }
 }
 
 /// Leaves whether the local `value` points to a new object.
-pub(super) fn is_new(f: &mut Function, value: u32) {
+pub(super) fn is_new(f: &mut Body, value: u32) {
     push(
         f,
         &[
@@ -36,7 +37,7 @@ pub(super) fn is_new(f: &mut Function, value: u32) {
 }
 
 /// Leaves the address of the object the local `value` points to.
-pub(super) fn address(f: &mut Function, value: u32) {
+pub(super) fn address(f: &mut Body, value: u32) {
     push(
         f,
         &[I::LocalGet(value), I::I32WrapI64, I::I32Const(3), I::I32Shl],
@@ -44,7 +45,7 @@ pub(super) fn address(f: &mut Function, value: u32) {
 }
 
 /// Counts one more pointer like the local `value`. Clobbers `object`.
-pub(super) fn dup(f: &mut Function, value: u32, object: u32) {
+pub(super) fn dup(f: &mut Body, value: u32, object: u32) {
     is_new(f, value);
     f.instruction(&I::If(BlockType::Empty));
     address(f, value);
@@ -64,7 +65,7 @@ pub(super) fn dup(f: &mut Function, value: u32, object: u32) {
 
 /// Counts one pointer like the local `value` less, and frees an object without
 /// others. Clobbers `object` and `count`.
-pub(super) fn drop(f: &mut Function, value: u32, object: u32, count: u32) {
+pub(super) fn drop(f: &mut Body, value: u32, object: u32, count: u32) {
     is_new(f, value);
     f.instruction(&I::If(BlockType::Empty));
     address(f, value);

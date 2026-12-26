@@ -22,7 +22,7 @@ import { findSingleFvm } from "./checks.mjs";
 // the projects below use std's modules, so they declare this checkout's std
 const stdVersion = readFileSync(new URL("../../../packages/std/flick.toml", import.meta.url), "utf8").match(/^version = "(.+)"$/m)[1];
 
-function buildLibFvm(runChecked, flickBin, workDir, files, env, profile = "debug") {
+export function buildLibFvm(runChecked, flickBin, workDir, files, env, profile = "debug") {
   const projDir = path.join(workDir, "proj");
   const srcDir = path.join(projDir, "src");
   mkdirSync(srcDir, { recursive: true });
@@ -133,7 +133,7 @@ function buildMtlBenchFvm(runChecked, flickBin, repoRoot, workDir, env) {
   return readFileSync(findSingleFvm(path.join(projDir, "dist")));
 }
 
-function evalToCompletion(session, moduleName, entryName, mainProtocol = true, sliceFuel = 200_000) {
+export function evalToCompletion(session, moduleName, entryName, mainProtocol = true, sliceFuel = 200_000) {
   const started = JSON.parse(session.start_eval(moduleName, entryName, mainProtocol));
   assert.equal(started.ok, true, `start_eval(${moduleName}.${entryName}) failed: ${JSON.stringify(started)}`);
   for (let i = 0; i < 50_000; i++) {

@@ -10,33 +10,23 @@
 #[cfg(target_arch = "wasm32")]
 mod wasm_impl {
     use std::cell::RefCell;
-    use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex, OnceLock};
+    use std::mem;
+    use std::sync::{Arc, OnceLock};
 
-    use crate::regions_js::{
-        active_handle_count, loop_drop, loop_instantiate, loop_run, region_alloc,
-        region_call_entry, region_drop, region_get_bailout, region_get_fuel,
-        region_get_unwind_loop, region_instantiate, region_read_bytes_into, region_read_u32,
-        region_read_u64, region_reset_state, region_set_bailout, region_set_fuel,
-        region_set_user_global, region_write_bytes, region_write_u32, region_write_u64,
-        register_region_bridge,
-    };
+    use flick_vm::engine::native::MAX_INPUTS;
     use flick_vm::engine::native::backend::{
-        ArenaHost, LoopCallResult, LoopInstance, RegionBackend, RegionExecution, RegionHostData,
-        RegionInstantiateSpec, RegionModuleHandle, RegionTables, dispatch_prim_binary,
-        dispatch_prim_intrinsic, dispatch_prim_match, dispatch_prim_record_update,
+        FlatHeap, FlatVal, LoopCallResult, LoopInstance, RegionBackend, RegionEnd, RegionExecution,
+        RegionHost, RegionImage, RegionInstance, RegionModule, RegionStart,
         register_region_backend,
     };
-    use flick_vm::engine::native::{MAX_INPUTS, RegionBailoutKind};
     use wasm_bindgen::prelude::*;
+    use wasm_bindgen::{exports, memory};
 
-    // Standalone table for active region host state during re-entrant
-    // `"flick_vm"::"prim_*"` callbacks so callbacks never borrow `VmSession`
-    // or `ReplVmSession` and never hold a `RefCell` borrow across JS calls.
-    thread_local! {
-        static ACTIVE_REGION_HOSTS: RefCell<BTreeMap<u32, RegionHostData>> =
-            const { RefCell::new(BTreeMap::new()) };
-    }
+    use crate::regions_js::{
+        active_handle_count, loop_drop, loop_instantiate, loop_run, region_call, region_drop,
+        region_end, region_global, region_instantiate, region_reset, region_set_base,
+        region_set_global,
+    };
 
     #[derive(Debug)]
     struct BrowserLoopInstance {
@@ -68,289 +58,188 @@ mod wasm_impl {
         }
     }
 
-    struct BrowserCallbackArena<'a> {
-        id: u32,
-        data: &'a mut RegionHostData,
-    }
-
-    impl ArenaHost for BrowserCallbackArena<'_> {
-        fn read_u32(&self, off: u32) -> Option<u32> {
-            region_read_u32(self.id, off)
-        }
-
-        fn read_u64(&self, off: u32) -> Option<u64> {
-            region_read_u64(self.id, off)
-        }
-
-        fn read_bytes_into(&self, off: u32, dst: &mut [u8]) -> bool {
-            region_read_bytes_into(self.id, off, dst)
-        }
-
-        fn write_u32(&mut self, off: u32, val: u32) {
-            region_write_u32(self.id, off, val);
-        }
-
-        fn write_u64(&mut self, off: u32, val: u64) {
-            region_write_u64(self.id, off, val);
-        }
-
-        fn write_bytes(&mut self, off: u32, bytes: &[u8]) {
-            region_write_bytes(self.id, off, bytes);
-        }
-
-        #[allow(clippy::cast_sign_loss)]
-        fn alloc(&mut self, size: i32) -> Result<u32, RegionBailoutKind> {
-            let ptr = region_alloc(self.id, size).ok_or(RegionBailoutKind::Trap)?;
-            if ptr <= 0 {
-                return Err(RegionBailoutKind::ArenaLimit);
-            }
-            Ok(ptr as u32)
-        }
-
-        fn bailout_code(&mut self) -> i32 {
-            region_get_bailout(self.id)
-        }
-
-        fn set_bailout(&mut self, code: i32) {
-            region_set_bailout(self.id, code);
-        }
-
-        fn fuel(&mut self) -> i64 {
-            region_get_fuel(self.id)
-        }
-
-        fn set_fuel(&mut self, val: i64) {
-            region_set_fuel(self.id, val);
-        }
-
-        fn host_data(&self) -> &RegionHostData {
-            self.data
-        }
-
-        fn host_data_mut(&mut self) -> &mut RegionHostData {
-            self.data
-        }
-    }
-
-    struct RestoreGuard {
-        id: u32,
-        data: Option<RegionHostData>,
-    }
-
-    impl Drop for RestoreGuard {
-        fn drop(&mut self) {
-            if let Some(data) = self.data.take() {
-                ACTIVE_REGION_HOSTS.with(|cell| {
-                    cell.borrow_mut().insert(self.id, data);
-                });
-            }
-        }
-    }
-
     /// Conservative Wasm call-frame ceiling on browser/Node V8 stacks so deep
     /// non-tail or mutual recursion bails out cleanly through `GL_STACK_BUDGET`
     /// to the Engine before hitting a JS `RangeError` stack overflow.
     const MAX_BROWSER_STACK_BUDGET: i32 = 512;
 
-    struct EntryHostGuard<'a> {
+    /// The region that runs. Its code reads and writes the heap here, in the
+    /// memory of the VM.
+    struct Running {
         id: u32,
-        slot: &'a mut Option<RegionHostData>,
-        tables: Arc<RegionTables>,
+        host: Arc<RegionHost>,
+        heap: FlatHeap,
     }
 
-    impl Drop for EntryHostGuard<'_> {
-        fn drop(&mut self) {
-            // If a JS exception (e.g. V8 stack overflow) unwound past
-            // `dispatch_region_prim`, `RestoreGuard::drop` did not run on
-            // wasm32; reconstruct fresh transient host state from `tables`
-            // so subsequent bailout inspection and calls never panic.
-            let data = ACTIVE_REGION_HOSTS
-                .with(|cell| cell.borrow_mut().remove(&self.id))
-                .unwrap_or_else(|| RegionHostData::new(Arc::clone(&self.tables)));
-            *self.slot = Some(data);
-        }
+    thread_local! {
+        static RUNNING: RefCell<Option<Running>> = const { RefCell::new(None) };
     }
 
-    /// Internal host-import dispatch handle registered once with the inline JS
-    /// bridge so `"flick_vm"::"prim_*"` callbacks invoke a direct Wasm export
-    /// without relying on `wasm-bindgen` closure table entries across `wasm-opt`.
-    #[doc(hidden)]
-    #[wasm_bindgen]
-    pub struct RegionPrimBridge {
-        _private: (),
-    }
-
-    #[wasm_bindgen]
-    impl RegionPrimBridge {
-        #[allow(clippy::unused_self)]
-        pub fn dispatch(&self, id: u32, kind: u32, idx: i32, a: i64, b: i64, c: i32) -> i64 {
-            dispatch_region_prim(id, kind, idx, a, b, c)
-        }
-    }
-
-    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
-    fn dispatch_region_prim(id: u32, kind: u32, idx: i32, a: i64, b: i64, c: i32) -> i64 {
-        let Some(data) = ACTIVE_REGION_HOSTS.with(|cell| cell.borrow_mut().remove(&id)) else {
-            return 0;
-        };
-        let mut guard = RestoreGuard {
-            id,
-            data: Some(data),
-        };
-        let Some(host_data) = guard.data.as_mut() else {
-            return 0;
-        };
-        let mut arena = BrowserCallbackArena {
-            id,
-            data: host_data,
-        };
-        match kind {
-            0 => dispatch_prim_binary(&mut arena, idx, a as u64, b as u64) as i64,
-            1 => dispatch_prim_intrinsic(&mut arena, idx, c) as i64,
-            2 => dispatch_prim_match(&mut arena, idx, a as u64, c) as i64,
-            3 => dispatch_prim_record_update(&mut arena, idx, a as u64, c) as i64,
-            _ => 0,
-        }
-    }
-
-    struct BrowserRegionExec<'a> {
-        id: u32,
-        tables: Arc<RegionTables>,
-        data: &'a mut Option<RegionHostData>,
-    }
-
-    impl ArenaHost for BrowserRegionExec<'_> {
-        fn read_u32(&self, off: u32) -> Option<u32> {
-            region_read_u32(self.id, off)
-        }
-
-        fn read_u64(&self, off: u32) -> Option<u64> {
-            region_read_u64(self.id, off)
-        }
-
-        fn read_bytes_into(&self, off: u32, dst: &mut [u8]) -> bool {
-            region_read_bytes_into(self.id, off, dst)
-        }
-
-        fn write_u32(&mut self, off: u32, val: u32) {
-            region_write_u32(self.id, off, val);
-        }
-
-        fn write_u64(&mut self, off: u32, val: u64) {
-            region_write_u64(self.id, off, val);
-        }
-
-        fn write_bytes(&mut self, off: u32, bytes: &[u8]) {
-            region_write_bytes(self.id, off, bytes);
-        }
-
-        #[allow(clippy::cast_sign_loss)]
-        fn alloc(&mut self, size: i32) -> Result<u32, RegionBailoutKind> {
-            let ptr = region_alloc(self.id, size).ok_or(RegionBailoutKind::Trap)?;
-            if ptr <= 0 {
-                return Err(RegionBailoutKind::ArenaLimit);
+    /// Runs what a region imports. That can move the heap, so the region gets
+    /// its new address.
+    fn import<R>(run: impl FnOnce(&RegionHost, &mut FlatHeap) -> R) -> R {
+        RUNNING.with_borrow_mut(|running| {
+            let Running { id, host, heap } = running.as_mut().expect("a region runs");
+            let before = heap.base_address();
+            let result = run(host, heap);
+            if heap.base_address() != before {
+                set_base(*id, heap);
             }
-            Ok(ptr as u32)
-        }
-
-        fn bailout_code(&mut self) -> i32 {
-            region_get_bailout(self.id)
-        }
-
-        fn set_bailout(&mut self, code: i32) {
-            region_set_bailout(self.id, code);
-        }
-
-        fn fuel(&mut self) -> i64 {
-            region_get_fuel(self.id)
-        }
-
-        fn set_fuel(&mut self, val: i64) {
-            region_set_fuel(self.id, val);
-        }
-
-        fn host_data(&self) -> &RegionHostData {
-            self.data.as_ref().expect("region host data present")
-        }
-
-        fn host_data_mut(&mut self) -> &mut RegionHostData {
-            self.data.as_mut().expect("region host data present")
-        }
+            result
+        })
     }
 
-    impl RegionExecution for BrowserRegionExec<'_> {
-        fn reset_state(&mut self, fuel: i64, hook_flags: i32, stack_budget: i32) -> bool {
-            let effective_stack = stack_budget.clamp(0, MAX_BROWSER_STACK_BUDGET);
-            region_reset_state(self.id, fuel, hook_flags, effective_stack)
-        }
-
-        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-        fn set_user_global(&mut self, gid: usize, val: u64) {
-            region_set_user_global(self.id, gid as u32, val as i64);
-        }
-
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            clippy::cast_sign_loss
-        )]
-        fn call_entry(&mut self, code: usize, args: &[u64]) -> Option<u64> {
-            let host_data = self.data.take()?;
-            ACTIVE_REGION_HOSTS.with(|cell| {
-                cell.borrow_mut().insert(self.id, host_data);
-            });
-            let _guard = EntryHostGuard {
-                id: self.id,
-                slot: self.data,
-                tables: Arc::clone(&self.tables),
-            };
-            let mut inline = [0_i64; 8];
-            let mut overflow = Vec::new();
-            let slice: &[i64] = if args.len() <= inline.len() {
-                for (dst, &src) in inline.iter_mut().zip(args) {
-                    *dst = src as i64;
-                }
-                &inline[..args.len()]
-            } else {
-                overflow.extend(args.iter().map(|&v| v as i64));
-                &overflow
-            };
-            region_call_entry(self.id, code as u32, slice).map(|v| v as u64)
-        }
-
-        fn unwind_loop(&mut self) -> i32 {
-            region_get_unwind_loop(self.id)
-        }
+    /// `false` when the heap has no fixed place for native code.
+    fn set_base(id: u32, heap: &FlatHeap) -> bool {
+        let Some(base) = heap.base_address() else {
+            return false;
+        };
+        region_set_base(id, u32::try_from(base).expect("a 32-bit memory"));
+        true
     }
 
+    // Region modules import these exports by their names, so they are not for JS.
+    #[wasm_bindgen(skip_typescript)]
+    #[must_use]
+    pub fn region_field_slot(shape: i32, field: i32) -> i32 {
+        RegionHost::field_slot(shape, field)
+    }
+
+    #[wasm_bindgen(skip_typescript)]
+    #[must_use]
+    pub fn region_closure_code(code: i32) -> i32 {
+        import(|host, _| host.closure_code(code))
+    }
+
+    #[wasm_bindgen(skip_typescript)]
+    #[must_use]
+    pub fn region_method(shape: i32, field: i32) -> i32 {
+        import(|host, _| host.method(shape, field))
+    }
+
+    #[wasm_bindgen(skip_typescript)]
+    #[must_use]
+    pub fn region_grow(cap: i32) -> i32 {
+        import(|_, heap| RegionHost::grow(heap, cap))
+    }
+
+    #[wasm_bindgen(skip_typescript)]
+    #[must_use]
+    pub fn region_log_full(_next: i32) -> i32 {
+        import(|_, heap| RegionHost::log_full(heap))
+    }
+
+    #[wasm_bindgen(skip_typescript)]
+    #[must_use]
+    pub fn region_text(op: i32, a: i64, b: i64) -> i32 {
+        import(|host, heap| host.text(heap, op, a, b))
+    }
+
+    #[wasm_bindgen(skip_typescript)]
+    #[must_use]
+    pub fn region_number(op: i32, a: i64, b: i64) -> i64 {
+        import(|host, heap| host.number(heap, op, a, b))
+    }
+
+    /// The regions of a program. One instance serves every heap: each call sets
+    /// where its heap is.
     #[derive(Debug)]
-    struct BrowserRegionHandle {
+    struct BrowserRegions {
         id: u32,
-        tables: Arc<RegionTables>,
-        host_data: Mutex<Option<RegionHostData>>,
+        host: Arc<RegionHost>,
     }
 
-    impl Drop for BrowserRegionHandle {
+    impl Drop for BrowserRegions {
         fn drop(&mut self) {
             region_drop(self.id);
         }
     }
 
-    impl RegionModuleHandle for BrowserRegionHandle {
-        fn with_execution(&self, f: &mut dyn FnMut(&mut dyn RegionExecution)) -> bool {
-            let Ok(mut guard) = self.host_data.lock() else {
+    impl RegionModule for BrowserRegions {
+        fn instantiate(&self, heap: &mut FlatHeap) -> Option<Box<dyn RegionInstance>> {
+            heap.pin_words().then(|| {
+                let host = Arc::clone(&self.host);
+                Box::new(BrowserInstance { id: self.id, host }) as Box<dyn RegionInstance>
+            })
+        }
+    }
+
+    struct BrowserInstance {
+        id: u32,
+        host: Arc<RegionHost>,
+    }
+
+    impl RegionInstance for BrowserInstance {
+        fn is_over(&self, heap: &FlatHeap) -> bool {
+            heap.base_address().is_some()
+        }
+
+        fn enter(
+            &mut self,
+            heap: &mut FlatHeap,
+            body: &mut dyn FnMut(&mut dyn RegionExecution),
+        ) -> bool {
+            if !set_base(self.id, heap) {
                 return false;
-            };
-            if guard.is_none() {
-                *guard = Some(RegionHostData::new(Arc::clone(&self.tables)));
             }
-            let mut exec = BrowserRegionExec {
+            RUNNING.set(Some(Running {
                 id: self.id,
-                tables: Arc::clone(&self.tables),
-                data: &mut guard,
-            };
-            f(&mut exec);
+                host: Arc::clone(&self.host),
+                heap: mem::take(heap),
+            }));
+            body(&mut Entered(self.id));
+            // This panics if an import did not return: a JS exception went
+            // through it, and what it left of the heap is unknown.
+            *heap = RUNNING.take().expect("the region that ran").heap;
             true
+        }
+    }
+
+    struct Entered(u32);
+
+    impl RegionExecution for Entered {
+        fn reset(&mut self, start: RegionStart) -> bool {
+            region_reset(
+                self.0,
+                start.execution,
+                start.state,
+                start.fuel,
+                start.hook_flags,
+                start.stack_budget.clamp(0, MAX_BROWSER_STACK_BUDGET),
+            );
+            true
+        }
+
+        fn set_global(&mut self, at: usize, value: u64) {
+            region_set_global(self.0, at, value);
+        }
+
+        fn global(&mut self, at: usize) -> u64 {
+            region_global(self.0, at)
+        }
+
+        fn call(&mut self, entry: usize, args: &[FlatVal]) -> Option<u64> {
+            let mut inline = [0; 8];
+            if let Some(values) = inline.get_mut(..args.len()) {
+                for (value, arg) in values.iter_mut().zip(args) {
+                    *value = arg.raw();
+                }
+                return region_call(self.0, entry, values);
+            }
+            let values: Vec<_> = args.iter().map(|arg| arg.raw()).collect();
+            region_call(self.0, entry, &values)
+        }
+
+        fn end(&mut self) -> RegionEnd {
+            let mut out = [0; 3];
+            let fuel = region_end(self.0, &mut out);
+            let [bailout, unwind_loop, evaluated] = out;
+            RegionEnd {
+                bailout,
+                unwind_loop,
+                fuel,
+                evaluated,
+            }
         }
     }
 
@@ -366,31 +255,16 @@ mod wasm_impl {
             Ok(Box::new(BrowserLoopInstance { id }))
         }
 
-        fn instantiate_region(
-            &self,
-            wasm_bytes: &[u8],
-            spec: &RegionInstantiateSpec,
-            tables: Arc<RegionTables>,
-        ) -> Result<Box<dyn RegionModuleHandle>, String> {
-            let global_ids: Vec<u32> = spec
-                .referenced_globals
-                .iter()
-                .filter_map(|&gid| u32::try_from(gid).ok())
-                .collect();
-            let entry_codes: Vec<u32> = spec
-                .entries
-                .iter()
-                .filter_map(|&(code, _)| u32::try_from(code).ok())
-                .collect();
-            let id = region_instantiate(wasm_bytes, &global_ids, &entry_codes);
+        fn compile_regions(&self, image: RegionImage) -> Result<Box<dyn RegionModule>, String> {
+            let index = |at: usize| u32::try_from(at).expect("indices fit u32");
+            let globals: Vec<_> = image.globals.iter().map(|&at| index(at)).collect();
+            let entries: Vec<_> = image.entries.iter().map(|&(code, _)| index(code)).collect();
+            let id = region_instantiate(&image.wasm, memory(), exports(), &globals, &entries);
             if id == 0 {
                 return Err("browser WebAssembly region instantiation failed".to_owned());
             }
-            Ok(Box::new(BrowserRegionHandle {
-                id,
-                tables: Arc::clone(&tables),
-                host_data: Mutex::new(Some(RegionHostData::new(tables))),
-            }))
+            let host = Arc::new(image.host);
+            Ok(Box::new(BrowserRegions { id, host }))
         }
 
         fn prefers_lazy_instantiation(&self) -> bool {
@@ -401,7 +275,6 @@ mod wasm_impl {
     pub(crate) fn ensure_browser_region_backend() {
         static INSTALLED: OnceLock<()> = OnceLock::new();
         INSTALLED.get_or_init(|| {
-            register_region_bridge(RegionPrimBridge { _private: () });
             let _ = register_region_backend(Arc::new(BrowserRegionBackend));
         });
     }
@@ -413,9 +286,7 @@ mod wasm_impl {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use wasm_impl::{
-    RegionPrimBridge, active_browser_region_handles, ensure_browser_region_backend,
-};
+pub(crate) use wasm_impl::{active_browser_region_handles, ensure_browser_region_backend};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn ensure_browser_region_backend() {}

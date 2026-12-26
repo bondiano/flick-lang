@@ -7,8 +7,9 @@ use flick_vm_core::flat::interners::{TAG_ORDERING_EQ, TAG_ORDERING_GT, TAG_ORDER
 use flick_vm_core::flat::{
     FlatVal, HEADER_WORDS, OBJ_FLAG_STRING_ASCII, OBJ_STRING, pack_word0, pack_word1,
 };
-use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
+use wasm_encoder::{BlockType, Instruction as I, ValType};
 
+use super::super::body::Body;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
 use super::super::layout::{GL_BAILOUT_CODE, mem0};
@@ -57,7 +58,7 @@ pub(super) fn makes_string(instr: &Instr) -> bool {
 const EMPTY: BlockType = BlockType::Empty;
 
 /// Gives up unless the local `value` is a string, whose address goes to `object`.
-fn expect_string(f: &mut Function, value: u32, object: u32, result: I<'_>) {
+fn expect_string(f: &mut Body, value: u32, object: u32, result: I<'_>) {
     expect_pointer(f, value, object, result.clone());
     push(
         f,
@@ -75,10 +76,10 @@ fn expect_string(f: &mut Function, value: u32, object: u32, result: I<'_>) {
 
 /// Returns a pointer to a new string of the text with this answer. Like the
 /// other functions here, it returns a zero after a bailout.
-pub(super) fn string() -> Function {
+pub(super) fn string() -> Body {
     let (answer, object) = (0, 1);
     let cap = u16::try_from(HEADER_WORDS).expect("a small block");
-    let mut f = Function::new([(1, ValType::I32)]);
+    let mut f = Body::new(1, [(1, ValType::I32)]);
     push(
         &mut f,
         &[I::LocalGet(answer), I::I32Const(-1), I::I32Eq, I::If(EMPTY)],
@@ -126,7 +127,7 @@ pub(super) fn string() -> Function {
 }
 
 /// Sets the flags of the string at `object`, whose text gave `answer`.
-fn store_flags(f: &mut Function, object: u32, answer: u32) {
+fn store_flags(f: &mut Body, object: u32, answer: u32) {
     push(
         f,
         &[
@@ -142,7 +143,7 @@ fn store_flags(f: &mut Function, object: u32, answer: u32) {
 }
 
 /// The two texts of the strings at `first` and `second`.
-pub(super) fn push_texts(f: &mut Function, first: u32, second: u32) {
+pub(super) fn push_texts(f: &mut Body, first: u32, second: u32) {
     push(
         f,
         &[
@@ -157,9 +158,9 @@ pub(super) fn push_texts(f: &mut Function, first: u32, second: u32) {
 /// Takes two strings and returns the first followed by the second. That is the
 /// first itself when it is new and nothing else has it, so building a string
 /// piece by piece does not copy it each time.
-pub(super) fn join() -> Function {
+pub(super) fn join() -> Body {
     let (left, right, first, second, answer, count) = (0, 1, 2, 3, 4, 5);
-    let mut f = Function::new([(4, ValType::I32)]);
+    let mut f = Body::new(2, [(4, ValType::I32)]);
     expect_string(&mut f, left, first, I::I64Const(0));
     expect_string(&mut f, right, second, I::I64Const(0));
     is_new(&mut f, left);
@@ -212,9 +213,9 @@ pub(super) fn join() -> Function {
 
 /// Takes two strings or 64-bit integers and returns their order: -1, 0 or 1. New ones are only
 /// there when the module `makes` objects.
-pub(super) fn order(makes: bool) -> Function {
+pub(super) fn order(makes: bool) -> Body {
     let (left, right, first, second, answer, count) = (0, 1, 2, 3, 4, 5);
-    let mut f = Function::new([(4, ValType::I32), (2, ValType::I64)]);
+    let mut f = Body::new(2, [(4, ValType::I32), (2, ValType::I64)]);
     let places = [first, second, answer, count];
     return_order(&mut f, [left, right], places, [6, 7], makes);
     expect_string(&mut f, left, first, I::I32Const(0));
@@ -231,7 +232,7 @@ pub(super) fn order(makes: bool) -> Function {
 }
 
 /// Frees the text of the object at the local `object` if that is a string.
-pub(super) fn free_text(f: &mut Function, object: u32) {
+pub(super) fn free_text(f: &mut Body, object: u32) {
     push(
         f,
         &[

@@ -4,8 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use wasm_encoder::{BlockType, Function, Instruction};
+use wasm_encoder::{BlockType, Instruction};
 
+use super::body::Body;
 use super::facts::RegionFacts;
 use super::heap::HeapContext;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -29,8 +30,8 @@ pub(crate) struct EmitContext<'a> {
 
 /// The parameters are the values of the first globals: the execution, the state,
 /// the fuel, the hook flags and the stack budget.
-pub(super) fn build_reset_state(user_global_count: usize) -> Function {
-    let mut f = Function::new([]);
+pub(super) fn build_reset_state(user_global_count: usize) -> Body {
+    let mut f = Body::new(5, []);
     f.instruction(&Instruction::LocalGet(0));
     f.instruction(&Instruction::GlobalSet(GL_EXECUTION));
     f.instruction(&Instruction::LocalGet(1));
@@ -53,8 +54,8 @@ pub(super) fn build_reset_state(user_global_count: usize) -> Function {
     f
 }
 
-pub(super) fn build_entry_wrapper(target_fn: u32, param_count: usize) -> Function {
-    let mut f = Function::new([]);
+pub(super) fn build_entry_wrapper(target_fn: u32, param_count: usize) -> Body {
+    let mut f = Body::new(param_count, []);
     f.instruction(&Instruction::GlobalGet(GL_HOOK_FLAGS));
     f.instruction(&Instruction::I32Const(HOOK_FORCE_TRAP));
     f.instruction(&Instruction::I32And);
@@ -82,7 +83,7 @@ pub(super) fn build_entry_wrapper(target_fn: u32, param_count: usize) -> Functio
     f
 }
 
-pub(crate) fn emit_fuel_tick(f: &mut Function) {
+pub(crate) fn emit_fuel_tick(f: &mut Body) {
     f.instruction(&Instruction::GlobalGet(GL_FUEL));
     f.instruction(&Instruction::I64Const(0));
     f.instruction(&Instruction::I64LeS);

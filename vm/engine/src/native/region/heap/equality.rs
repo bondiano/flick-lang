@@ -3,8 +3,9 @@
 use flick_vm_core::flat::{
     FlatVal, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, TAG_LIST, TagId,
 };
-use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
+use wasm_encoder::{BlockType, Instruction as I, ValType};
 
+use super::super::body::Body;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::{GL_BAILOUT_CODE, GL_STACK_BUDGET, mem0};
@@ -54,7 +55,7 @@ struct Parts {
 
 /// Returns whether two values, which the caller keeps, are equal. Gives up on
 /// kinds of objects it does not know.
-pub(super) fn equal() -> Function {
+pub(super) fn equal() -> Body {
     let left = Parts {
         value: 0,
         object: 2,
@@ -68,7 +69,7 @@ pub(super) fn equal() -> Function {
         len: 7,
     };
     let (kind, at, next) = (8, 9, 10);
-    let mut f = Function::new([(8, ValType::I32), (1, ValType::I64)]);
+    let mut f = Body::new(2, [(8, ValType::I32), (1, ValType::I64)]);
     f.instruction(&I::Loop(EMPTY));
     push(
         &mut f,
@@ -111,7 +112,7 @@ pub(super) fn equal() -> Function {
 
 /// Returns the answer unless both objects have the same name and as many fields,
 /// one at least.
-fn return_for_shapes(f: &mut Function, left: Parts, right: Parts) {
+fn return_for_shapes(f: &mut Body, left: Parts, right: Parts) {
     push(
         f,
         &[
@@ -155,7 +156,7 @@ fn return_for_shapes(f: &mut Function, left: Parts, right: Parts) {
 
 /// Returns `false` when two fields but the last ones differ. The last ones take
 /// the place of the values, so a long chain needs no stack.
-fn return_for_fields(f: &mut Function, left: Parts, right: Parts, at: u32, next: u32) {
+fn return_for_fields(f: &mut Body, left: Parts, right: Parts, at: u32, next: u32) {
     let field = |parts: Parts, offset: u64| {
         [
             I::LocalGet(parts.object),
@@ -225,7 +226,7 @@ fn return_for_fields(f: &mut Function, left: Parts, right: Parts, at: u32, next:
 }
 
 /// Leaves whether the local `value` has `tag`.
-fn has_tag(f: &mut Function, value: u32, tag: u64) {
+fn has_tag(f: &mut Body, value: u32, tag: u64) {
     push(
         f,
         &[
@@ -239,7 +240,7 @@ fn has_tag(f: &mut Function, value: u32, tag: u64) {
 }
 
 /// Returns the answer for two different words unless both are pointers.
-fn return_for_immediates(f: &mut Function, left: u32, right: u32) {
+fn return_for_immediates(f: &mut Body, left: u32, right: u32) {
     has_tag(f, left, TAG_PTR);
     has_tag(f, right, TAG_PTR);
     push(f, &[I::I32And, I::I32Eqz, I::If(EMPTY)]);
@@ -337,7 +338,7 @@ fn return_for_immediates(f: &mut Function, left: u32, right: u32) {
 }
 
 /// Returns the answer for two strings, with the kinds of the objects in `name`.
-fn return_for_strings(f: &mut Function, left: Parts, right: Parts) {
+fn return_for_strings(f: &mut Body, left: Parts, right: Parts) {
     for parts in [left, right] {
         push(
             f,
@@ -353,7 +354,7 @@ fn return_for_strings(f: &mut Function, left: Parts, right: Parts) {
     push(f, &[I::Call(IMP_TEXT), I::I32Eqz, I::Return, I::End]);
 }
 
-fn return_for_wide(f: &mut Function, left: Parts, right: Parts) {
+fn return_for_wide(f: &mut Body, left: Parts, right: Parts) {
     is_wide_kind(f, left.name);
     push(
         f,
@@ -376,7 +377,7 @@ fn return_for_wide(f: &mut Function, left: Parts, right: Parts) {
 
 /// Finds the fields of a constructor, a list or a record of the given `kind`.
 /// The first is a header after the address `object`.
-fn find_fields(f: &mut Function, parts: Parts, kind: u32) {
+fn find_fields(f: &mut Body, parts: Parts, kind: u32) {
     let Parts {
         value,
         object,

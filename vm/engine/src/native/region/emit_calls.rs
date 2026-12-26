@@ -6,8 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::memory::Intrinsic;
-use wasm_encoder::{BlockType, Function, Instruction, ValType};
+use wasm_encoder::{BlockType, Instruction, ValType};
 
+use super::body::Body;
 use super::emit::{EmitContext, emit_fuel_tick};
 use super::emit_call_ops::{emit_apply, emit_direct_call, emit_self_tail_call, emit_tail_call};
 use super::emit_ops::emit_op_instr;
@@ -19,7 +20,7 @@ use crate::opcode::Instr;
 pub(crate) struct FnEmitter<'a, 'b> {
     pub(crate) ctx: &'a mut EmitContext<'b>,
     pub(crate) code: usize,
-    pub(crate) f: Function,
+    pub(crate) f: Body,
     pub(crate) slots_base: u32,
     pub(crate) s_i64_0: u32,
     pub(crate) s_i64_1: u32,
@@ -101,7 +102,7 @@ impl FnEmitter<'_, '_> {
     }
 }
 
-pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Function {
+pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Body {
     let (blocks, mut em) = new_fn_emitter(ctx, code);
     let params = em.ctx.bytecode.functions[code].params.clone();
     for (pidx, slot) in params.iter().enumerate() {
@@ -142,7 +143,7 @@ fn new_fn_emitter<'a, 'b>(
     let i32_base = scratch_base + i64_scratches;
     let i32_locals = 5 + extra_i32;
     let pattern_locals = u32::try_from(heap::locals(func)).expect("locals fit u32");
-    let f = Function::new([
+    let locals = [
         (
             u32::try_from(func.slots).expect("slots") + i64_scratches,
             ValType::I64,
@@ -150,7 +151,8 @@ fn new_fn_emitter<'a, 'b>(
         (i32_locals, ValType::I32),
         (2, ValType::F64),
         (pattern_locals, ValType::I64),
-    ]);
+    ];
+    let f = Body::new(func.params.len(), locals);
 
     let cb_locals = has_list_cb.then(|| {
         let cb_i32_base = i32_base + 5;

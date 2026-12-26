@@ -5,8 +5,9 @@ use flick_vm_core::flat::{
     HEADER_WORDS, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_LIST_SLICE, OBJ_TAGGED,
     TAG_LIST, pack_word0, pack_word1,
 };
-use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
+use wasm_encoder::{BlockType, Instruction as I, ValType};
 
+use super::super::body::Body;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::mem0;
@@ -27,7 +28,7 @@ const HALVED: i32 = 512;
 /// Puts the address of the first item of the list in the local `list` into
 /// `first` and their count into `len`. The object with the items goes to
 /// `object`. Clobbers `items`.
-fn find_items(f: &mut Function, list: u32, object: u32, first: u32, len: u32, items: u32) {
+fn find_items(f: &mut Body, list: u32, object: u32, first: u32, len: u32, items: u32) {
     let is_slice = [
         I::LocalGet(object),
         I::I32Load8U(mem0(0, 0)),
@@ -106,7 +107,7 @@ fn find_items(f: &mut Function, list: u32, object: u32, first: u32, len: u32, it
 
 /// Copies `len` items from the address `from` to `to`, and leaves both after the
 /// last. Clobbers `len`, `item` and `object`.
-fn copy_items(f: &mut Function, from: u32, to: u32, len: u32, item: u32, object: u32) {
+fn copy_items(f: &mut Body, from: u32, to: u32, len: u32, item: u32, object: u32) {
     push(
         f,
         &[
@@ -139,7 +140,7 @@ fn copy_items(f: &mut Function, from: u32, to: u32, len: u32, item: u32, object:
 
 /// Rounds the local `words` up to the size of a block: `FlatHeap::rounded_words`
 /// for the sizes that have a list. Clobbers `power`.
-fn round_up(f: &mut Function, words: u32, power: u32) {
+fn round_up(f: &mut Body, words: u32, power: u32) {
     push(
         f,
         &[
@@ -185,7 +186,7 @@ fn round_up(f: &mut Function, words: u32, power: u32) {
 /// Makes a list with room for `total` items, which are not there yet. Its
 /// address goes to `object`. Rounds up `words`, the size it needs, and clobbers
 /// `scratch`.
-fn emit_new(f: &mut Function, object: u32, words: u32, total: u32, scratch: u32) {
+fn emit_new(f: &mut Body, object: u32, words: u32, total: u32, scratch: u32) {
     round_up(f, words, scratch);
     push(
         f,
@@ -224,12 +225,12 @@ fn emit_new(f: &mut Function, object: u32, words: u32, total: u32, scratch: u32)
 
 /// Takes two lists and returns the items of both. They are added to the first
 /// one when it is new and nothing else has it.
-pub(super) fn append() -> Function {
+pub(super) fn append() -> Body {
     let (left, right) = (0, 1);
     let (object, left_first, left_len, right_first, right_len) = (2, 3, 4, 5, 6);
     let (to, total, words, scratch, count) = (7, 8, 9, 10, 11);
     let item = 12;
-    let mut f = Function::new([(10, ValType::I32), (1, ValType::I64)]);
+    let mut f = Body::new(2, [(10, ValType::I32), (1, ValType::I64)]);
     find_items(&mut f, right, object, right_first, right_len, item);
     find_items(&mut f, left, object, left_first, left_len, item);
     for (len, empty, other) in [(right_len, right, left), (left_len, left, right)] {
@@ -310,10 +311,10 @@ pub(super) fn append() -> Function {
 }
 
 /// Adds an item to a list that nothing else has, and returns the list.
-pub(super) fn add() -> Function {
+pub(super) fn add() -> Body {
     let (list, item) = (0, 1);
     let (object, len, words, bigger, scratch) = (2, 3, 4, 5, 6);
-    let mut f = Function::new([(5, ValType::I32)]);
+    let mut f = Body::new(2, [(5, ValType::I32)]);
     address(&mut f, list);
     push(
         &mut f,
@@ -348,7 +349,7 @@ pub(super) fn add() -> Function {
     f
 }
 
-fn set_len(f: &mut Function, object: u32, len: u32) {
+fn set_len(f: &mut Body, object: u32, len: u32) {
     for at in [SLOTS, META] {
         push(
             f,
@@ -362,7 +363,7 @@ fn set_len(f: &mut Function, object: u32, len: u32) {
 }
 
 /// Leaves a pointer to the new object at the address in the local `object`.
-fn push_pointer_to(f: &mut Function, object: u32) {
+fn push_pointer_to(f: &mut Body, object: u32) {
     push(
         f,
         &[
@@ -379,7 +380,7 @@ fn push_pointer_to(f: &mut Function, object: u32) {
 /// Moves the list at `object`, which nothing else has, to a larger block unless
 /// its own has `words` of them. The new one has room for as many items again, so
 /// a list that grows is not copied each time. Clobbers the locals after `object`.
-fn make_room(f: &mut Function, object: u32, words: u32, bigger: u32, scratch: u32) {
+fn make_room(f: &mut Body, object: u32, words: u32, bigger: u32, scratch: u32) {
     push(
         f,
         &[

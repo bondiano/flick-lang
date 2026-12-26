@@ -24,7 +24,7 @@ use super::layout::{
     OBJ_LIST_SLICE, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL, SCALAR64_WORDS,
     pack_word0, pack_word1, word0_flags, word0_kind, word1_aux_id, word1_cap_words,
 };
-#[cfg(all(feature = "native-heap", not(target_arch = "wasm32")))]
+#[cfg(feature = "native-heap")]
 use super::native::NativeSlot;
 use super::val::FlatVal;
 
@@ -115,7 +115,7 @@ pub struct FlatStats {
 pub struct FlatHeap {
     pub(crate) identity: u64,
     pub(crate) words: HeapWords,
-    #[cfg(all(feature = "native-heap", not(target_arch = "wasm32")))]
+    #[cfg(feature = "native-heap")]
     pub(crate) native: NativeSlot,
     /// The first free block of each size class. A free block names the next in
     /// its second word, so freeing asks for no memory.
@@ -167,7 +167,7 @@ impl FlatHeap {
         Self {
             identity,
             words: HeapWords::from_vec(vec![0]), // word 0 reserved as null
-            #[cfg(all(feature = "native-heap", not(target_arch = "wasm32")))]
+            #[cfg(feature = "native-heap")]
             native: NativeSlot::default(),
             free: [0; FREE_CLASSES],
             cold: Vec::new(),

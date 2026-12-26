@@ -9,7 +9,7 @@
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use flick_vm_core::flat::{FlatHeap, FlatVal};
+pub use flick_vm_core::flat::{FlatHeap, FlatVal};
 
 use super::MAX_INPUTS;
 pub use super::region::heap::host::RegionHost;
