@@ -93,7 +93,7 @@ pub fn official_backends() -> Vec<BackendTags> {
             short: "native".into(),
             tags: vec!["native".into()],
             axes: Vec::new(),
-            environments: ["linux-x86_64", "wasm32"]
+            environments: ["linux-x86_64", "linux-aarch64", "wasm32"]
                 .map(|platform| ("native".into(), platform.into()))
                 .into(),
             handled_services: Vec::new(),
