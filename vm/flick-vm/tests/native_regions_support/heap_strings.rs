@@ -14,6 +14,7 @@ module Regions.Strings exposing (made, joined, compared, tested, measured, store
 
 import Host
 import Int
+import String
 
 counted : Int -> String -> String
 let rec counted n text =
