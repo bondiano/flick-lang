@@ -237,8 +237,9 @@ pub struct BuildArguments {
     #[arg(long, value_enum, value_name = "FORMAT", num_args = 0..=1, default_missing_value = "text")]
     pub memory_report: Option<ReportFormat>,
 
-    /// `debug`, the reference lowering, or `release`, optimized; by default
-    /// `build.profile` of the project.
+    /// Build profile: `debug` (reference), `dev` (VM bytecode, no LLVM),
+    /// `fast` (native `-O1`, no LTO), `release` (standard `-O2`), or `max`
+    /// (`-O3` + LTO); by default `build.profile` of the project.
     #[arg(long, value_enum)]
     pub profile: Option<ProfileArgument>,
 
@@ -272,7 +273,10 @@ pub struct BuildArguments {
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ProfileArgument {
     Debug,
+    Dev,
+    Fast,
     Release,
+    Max,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]

@@ -24,9 +24,9 @@ use flick_backend::{
     Descriptor, OptionDescriptor, Verb,
 };
 use flick_core::diagnostics::{Diagnostic, Severity, codes, suggest};
-use flick_core::project::config::BackendPackage;
 #[cfg(feature = "wasm-backends")]
 use flick_core::project::config::TargetValue;
+use flick_core::project::config::{BackendPackage, Profile as BuildProfile};
 use flick_core::project::memory::Profile;
 use flick_core::project::{BackendAxis, BackendTags, Project};
 use flick_core::types::{
@@ -346,11 +346,20 @@ pub(crate) struct ResolvedOptions {
     pub vm_binary: Option<RuntimeBinary>,
     /// The memory the project says the target has. Never sent to a backend.
     pub memory: Option<Arc<Profile>>,
+    /// Extended build profile (`dev`, `fast`, `max`) forwarded to backends and cache keys.
+    pub build_profile: Option<BuildProfile>,
 }
 
 impl ResolvedOptions {
     pub(crate) fn with_cli_fuel(mut self, fuel: Option<NonZeroU64>) -> Self {
         self.backend_fuel = fuel.or(self.backend_fuel);
+        self
+    }
+
+    pub(crate) fn with_build_profile(mut self, profile: BuildProfile) -> Self {
+        if !matches!(profile, BuildProfile::Debug | BuildProfile::Release) {
+            self.build_profile = Some(profile);
+        }
         self
     }
 
@@ -371,6 +380,12 @@ impl ResolvedOptions {
     #[cfg(feature = "wasm-backends")]
     pub(crate) fn to_wire(&self) -> Vec<OptionValue> {
         let mut out = Vec::new();
+        if let Some(profile) = self.build_profile {
+            out.push(OptionValue {
+                key: "build.profile".into(),
+                value: profile.as_str().into(),
+            });
+        }
         for (name, values) in &self.values {
             let key = format!("option.{name}");
             for value in values {
@@ -385,6 +400,9 @@ impl ResolvedOptions {
 
     pub(crate) fn cache_key(&self) -> String {
         let mut out = String::new();
+        if let Some(profile) = self.build_profile {
+            let _ = write!(out, "build-profile={};", profile.as_str());
+        }
         if let Some(fuel) = self.backend_fuel {
             let _ = write!(out, "backend-fuel={fuel};");
         }
@@ -422,6 +440,7 @@ impl ResolvedOptions {
             #[cfg(feature = "vm")]
             vm_binary: None,
             memory: None,
+            build_profile: None,
         }
     }
 }

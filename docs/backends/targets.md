@@ -83,3 +83,33 @@ IDE analysis and `flick build`:
 `TargetRequest` carries the resolved active `tags` and optional `host-package`,
 and `BuildRequest` carries `package_targets` and std `root_handlers` for the
 selected environment. Host tool availability remains `FLICK-P015` / `FLICK-P029`.
+
+## Build profiles and native LLVM policies
+
+`--profile` (or `[build] profile` in `flick.toml`) selects a predictable
+tradeoff between edit latency and runtime optimization while preserving
+existing `debug` and `release` defaults, manifests, and cache keys:
+
+| Profile | Default target | Flick IR passes | LLVM IR (`opt`) | Target machine (`llc`) | Debug info | Link / LTO |
+| --- | --- | --- | --- | --- | --- | --- |
+| `debug` | Project target | Reference (`false`) | `O0` (`verify`) | `O0` | `full` | `none` |
+| `dev` | `vm` when `--target` omitted (no LLVM required) | Reference (`false`) | `O0` (if forced native) | `O0` | `full` | `none` |
+| `fast` | Project / `--target` | Optimized (`true`) | `O1` | `O1` | `full` | `none` |
+| `release` | Project / `--target` | Optimized (`true`) | `O2` | `O2` | `line-tables` | `none` (opt-in `--lto thin`) |
+| `max` | Project / `--target` | Optimized (`true`) | `O3` | `O3` | `none` | `thin` on ELF, `none` on `wasm32` |
+
+- **Ordinary Go comparison profile:** `release` (`O2`, no LTO, deterministic
+  without training data) is the preselected ordinary profile for combined
+  build-and-execution comparisons against `go build` (`#2547` / `#2527`).
+- **Orthogonal overrides on `flick/native`:** `--llvm-opt O0|O1|O2|O3`,
+  `--llc-opt O0|O1|O2|O3`, `--debug-info full|line-tables|none`,
+  `--lto none|thin|full`, and opt-in `--pgo-profile <path>` can be set
+  independently on CLI or under `[target.native]`.
+- **Cache keys and diagnostics:** the active profile and all resolved backend
+  options enter `BuildCommand::key`; changing any profile or option cleanly
+  invalidates cached artifacts without reusing another profile's output. Source
+  diagnostics and safety/cleanup checks remain identical across all profiles.
+- **Unsupported capability refusal:** `wasm32-unknown-unknown` explicitly
+  refuses `--lto thin|full` and `--pgo-profile` with `FLICK-P012`.
+- **Determinism:** omitting `--pgo-profile` produces deterministic builds
+  without any external training data.

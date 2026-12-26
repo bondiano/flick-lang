@@ -174,8 +174,13 @@ impl BuildCommand {
                 self.options.target.as_deref(),
             );
         }
+        let profile = settings::resolve_profile(
+            self.options.profile,
+            project.as_ref().map(|p| &p.config.build),
+        );
+        let target_arg = settings::effective_target(self.options.target.as_deref(), profile);
         let (backend, choice, target_overridden) =
-            match Selected::load_target(host, project.as_ref(), self.options.target.as_deref()) {
+            match Selected::load_target(host, project.as_ref(), target_arg) {
                 Ok(loaded) => loaded,
                 Err(diagnostic) => {
                     return Outcome {

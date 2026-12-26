@@ -55,11 +55,14 @@ impl BuildCommand {
             output.release,
             self.options.no_native_overrides
         );
+        let profile =
+            super::settings::resolve_profile(self.options.profile, Some(&project.config.build));
+        let target_arg = super::settings::effective_target(self.options.target.as_deref(), profile);
         cache::key_from(
             project,
             roots,
             &settings,
-            self.options.target.as_deref(),
+            target_arg,
             &output.options,
             |path| host.read(path),
         )

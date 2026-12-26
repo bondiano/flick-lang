@@ -193,9 +193,9 @@ fn rejects_with_spans() {
         ),
         ("[project]\nkind = \"lib\"\n", codes::P006, ""),
         (
-            "schema-version = 1\n[build]\nprofile = \"fast\"\n[project]\nkind = \"lib\"\n",
+            "schema-version = 1\n[build]\nprofile = \"turbo\"\n[project]\nkind = \"lib\"\n",
             codes::P005,
-            "\"fast\"",
+            "\"turbo\"",
         ),
         ("schema-version = 1\n[project\n", codes::P005, ""),
         (
