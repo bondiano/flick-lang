@@ -109,6 +109,11 @@ pub(super) fn layer_merge(args: &[Term], _: &mut String) -> Result<Term, String>
     Ok(Term::Apply(Head::Const(Const::LayerMerge), args.into()))
 }
 
+/// Lends the owner to the callback for the time of its call.
+pub(super) fn borrow_owned(args: &[Term], _: &mut String) -> Result<Term, String> {
+    Ok(Term::app(args[1].clone(), args[0].clone()))
+}
+
 pub(super) fn todo(args: &[Term], _: &mut String) -> Result<Term, String> {
     match args {
         [Term::Lit(Lit::String(s))] => Ok(Term::Die(s.clone())),

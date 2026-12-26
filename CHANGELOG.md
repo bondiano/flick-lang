@@ -6,6 +6,11 @@ break programs.
 
 ## Unreleased
 
+- [`Buffer.Range`](docs/src/content/docs/reference/buffers.md) reads and writes
+  a part of a buffer without copying it. `LocalBuffer.lend`, `Arena.lend` and
+  `BufferPool.lend` lend elements to read, and `BufferPool.lend_writer` lends
+  elements of a leased slot to write. `Buffer.RangeError` has a new case,
+  `RangesOverlap`, so a `match` over all its cases needs one more branch.
 - Native code of the VM calls the right function in a loop whose body picks
   one of several, as in `let apply = if doubles then (* 2) else other`. It
   could call the first of them on every turn. 0.5.0 has this error too.

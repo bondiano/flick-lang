@@ -98,6 +98,8 @@ natives! {
     RT, "int64ShiftLeft", 2 => numbers::int64_shift_left;
     RT, "int64ShiftRight", 2 => numbers::int64_shift_right;
     RT, "int64ShiftRightUnsigned", 2 => numbers::int64_shift_right_unsigned;
+    RT, "borrowOwned", 2 => effects::borrow_owned;
+    RT, "identity", 1 => |args, _| Ok(args[0].clone());
     RT, "stdoutLine", 1 => stdout_line;
     RT, "stderrLine", 1 => host::stderr_line;
     RT, "stdoutWrite", 1 => host::stdout_write;
