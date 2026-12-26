@@ -44,6 +44,7 @@ struct Records {
     /// What the module cache did with each module, sorted by name.
     reasons: Vec<(String, String)>,
     misses: Vec<String>,
+    reruns: Vec<String>,
     /// Each cache entry or stored object refused as damaged, and why.
     rejected: Vec<String>,
     /// What the remote store refused or why it stopped being asked.
@@ -61,6 +62,7 @@ static RECORDS: Mutex<Records> = Mutex::new(Records {
     modules: Vec::new(),
     reasons: Vec::new(),
     misses: Vec::new(),
+    reruns: Vec::new(),
     rejected: Vec::new(),
     remote: Vec::new(),
 });
@@ -136,6 +138,9 @@ impl<S: Subscriber> Layer<S> for Collect {
                 miss: Some(miss), ..
             } => records.misses.push(miss),
             Fields {
+                rerun: Some(rerun), ..
+            } => records.reruns.push(rerun),
+            Fields {
                 rejected: Some(rejected),
                 ..
             } => records.rejected.push(rejected),
@@ -183,6 +188,7 @@ impl<S: Subscriber> Layer<S> for Collect {
 struct Fields {
     stage: Option<String>,
     miss: Option<String>,
+    rerun: Option<String>,
     rejected: Option<String>,
     remote: Option<String>,
     module: Option<String>,
@@ -214,6 +220,7 @@ impl Visit for Fields {
         let slot = match field.name() {
             "stage" => &mut self.stage,
             "miss" => &mut self.miss,
+            "rerun" => &mut self.rerun,
             "rejected" => &mut self.rejected,
             "remote" => &mut self.remote,
             "module" => &mut self.module,
@@ -238,6 +245,7 @@ struct Report {
     modules: Vec<(String, u64)>,
     reasons: Vec<(String, String)>,
     misses: Vec<String>,
+    reruns: Vec<String>,
     rejected: Vec<String>,
     remote: Vec<String>,
 }
@@ -277,6 +285,7 @@ impl Report {
             modules,
             reasons: records.reasons,
             misses: records.misses,
+            reruns: records.reruns,
             rejected: records.rejected,
             remote: records.remote,
         }
@@ -335,6 +344,9 @@ impl Report {
         for miss in &self.misses {
             let _ = writeln!(out, "Build cache missed: {miss}");
         }
+        for rerun in &self.reruns {
+            let _ = writeln!(out, "The tests ran: {rerun}");
+        }
         for rejected in &self.rejected {
             let _ = writeln!(out, "Rejected as damaged: {rejected}");
         }
@@ -368,6 +380,7 @@ impl Report {
                 .map(|(module, reason)| json!({ "module": module, "reason": reason }))
                 .collect::<Vec<_>>(),
             "cache-misses": self.misses,
+            "test-runs": self.reruns,
             "rejected": self.rejected,
             "remote-store": self.remote,
         });
@@ -386,6 +399,7 @@ fn collected() -> Records {
         modules: Vec::new(),
         reasons: Vec::new(),
         misses: Vec::new(),
+        reruns: Vec::new(),
         rejected: Vec::new(),
         remote: Vec::new(),
     };
@@ -450,6 +464,7 @@ mod tests {
                 ("C".to_owned(), "import A ← source".to_owned()),
             ],
             misses: vec!["`config` differs".to_owned()],
+            reruns: vec!["`[test] inputs` declares none".to_owned()],
             rejected: vec!["build-artifacts-cbor-v1 a.entry: shorter than its checksum".to_owned()],
             remote: vec!["unreachable: timed out; asked nothing more".to_owned()],
         };
@@ -472,6 +487,7 @@ Module cache: 1 reused, 0 taken from the store, 2 checked
   A: source
   C: import A ← source
 Build cache missed: `config` differs
+The tests ran: `[test] inputs` declares none
 Rejected as damaged: build-artifacts-cbor-v1 a.entry: shorter than its checksum
 Remote store: unreachable: timed out; asked nothing more
 "
@@ -502,6 +518,7 @@ Remote store: unreachable: timed out; asked nothing more
             modules: Vec::new(),
             reasons: Vec::new(),
             misses: Vec::new(),
+            reruns: Vec::new(),
             rejected: Vec::new(),
             remote: Vec::new(),
         };

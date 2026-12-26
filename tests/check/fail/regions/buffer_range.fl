@@ -1,0 +1,126 @@
+// A range is reached only inside its callback, and the callback reaches the
+// elements only through it: not through the writer it is a part of, the slot,
+// the arena buffer or the local buffer, by any name. It cannot suspend or
+// raise, so the loan ends before its owner can close, and only the library
+// builds a range.
+module App.BufferRangeFail exposing (..)
+
+import Arena
+import Buffer
+import Buffer.Local as LocalBuffer
+import Buffer.Range as Range exposing (Range, Writer)
+import BufferPool exposing (Lease, Slot)
+import Effect
+
+type alias Bytes t = Lease t Buffer.Managed 2 UInt8
+
+// a part is returned from its callback
+part_leaves : Writer u UInt8 ->{mut u} Unit
+let part_leaves w = ignore (Range.split w 1 (fun left _ -> left))
+
+// the writer is used while its parts are lent
+whole_used : Writer u UInt8 ->{mut u} Unit
+let whole_used w = ignore (Range.split w 1 (fun _ _ -> Range.fill w 1))
+
+// a second writer of the slot is lent beside the first
+second_writer : Slot u 2 UInt8 ->{mut u} Unit
+let second_writer slot =
+  ignore (BufferPool.lend_writer slot 0 2 (fun w ->
+    Range.fill w 1
+    ignore (BufferPool.lend_writer slot 1 1 (Range.fill _ 2))
+  ))
+
+// the slot is written while a range of it is read
+slot_written : Slot u 2 UInt8 ->{mut u} Unit
+let slot_written slot =
+  ignore (BufferPool.lend slot 0 2 (fun range ->
+    BufferPool.fill 3 slot
+    Range.to_list range
+  ))
+
+// a range leaves the loan of its lease
+range_leaves_lease : Bytes t ->{State} Bytes t
+let range_leaves_lease lease =
+  let kept = BufferPool.borrow lease (BufferPool.lend _ 0 1 identity)
+  ignore kept
+  lease
+
+// the lease is lent again inside its loan
+lease_lent_twice : Bytes t ->{State} Bytes t
+let lease_lent_twice lease =
+  BufferPool.borrow lease (fun slot ->
+    BufferPool.fill 1 slot
+    BufferPool.borrow lease (BufferPool.fill 2 _)
+  )
+  lease
+
+// an arena buffer is written under another name while a range of it is read
+arena_written : Arena.Buffer s m 1 UInt8 ->{State, Scope s} Unit
+let arena_written b =
+  let alias = b
+  match Buffer.fin Buffer.one 0 with
+  | None -> ()
+  | Some i ->
+    ignore (Arena.lend b 0 1 (fun range ->
+      Arena.write i 9 alias
+      Range.to_list range
+    ))
+
+// the same for a local buffer
+local_written : LocalBuffer.Mutable s Buffer.Managed 2 UInt8 ->{mut s} Unit
+let local_written b =
+  let alias = b
+  ignore (LocalBuffer.lend b 0 1 (fun range ->
+    ignore (LocalBuffer.set alias 0 9)
+    Range.to_list range
+  ))
+
+// the lease goes back while a range of its slot is read
+returned_in_loan : Bytes t ->{State} Unit
+let returned_in_loan lease =
+  ignore (BufferPool.borrow lease (fun slot ->
+    BufferPool.lend slot 0 1 (fun range ->
+      BufferPool.release lease
+      Range.to_list range
+    )
+  ))
+
+pause : Writer u UInt8 ->{mut u, Async} Unit
+let pause w =
+  Effect.never ()
+  Range.fill w 0
+
+// the callback suspends, itself or through a helper
+suspends : Slot u 2 UInt8 ->{mut u} Unit
+let suspends slot =
+  ignore (BufferPool.lend_writer slot 0 2 (fun _ -> Effect.never ()))
+  ignore (BufferPool.lend_writer slot 0 2 pause)
+
+// a reader gets no right to write
+reader_writes : Range u UInt8 ->{mut u} Unit
+let reader_writes range = Range.fill range 1
+
+// only the library builds a range
+longer : Range u a -> Range u a
+let longer range =
+  match range with
+  | Range.Range r -> Range.Range { ...r; length = 100 }
+
+//~ FLICK-T007 @19:60-19:64
+//~ FLICK-E001 @23:56-23:70
+//~ FLICK-E001 @30:13-30:61
+//~ FLICK-E001 @37:5-37:27
+//~ FLICK-T007 @44:61-44:69
+//~ FLICK-T135 @53:23-53:28
+//~ FLICK-G004 @65:7-65:28
+//~ FLICK-E002 @65:7-65:28
+//~ FLICK-E001 @74:13-74:38
+//~ FLICK-T107 @80:1-86:5
+//~ FLICK-T108 @82:31-84:26
+//~ FLICK-E002 @83:7-83:31
+//~ FLICK-T135 @83:26-83:31
+//~ FLICK-E002 @96:53-96:68
+//~ FLICK-E002 @97:43-97:48
+//~ FLICK-T003 @101:38-101:43
+//~ FLICK-T001 @107:5-107:16
+//~ FLICK-T001 @107:22-107:33

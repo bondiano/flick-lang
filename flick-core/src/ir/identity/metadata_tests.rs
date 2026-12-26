@@ -31,7 +31,7 @@ use crate::iface::{self, Interface, Namespace};
 use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::plugin::source::BlockSource;
 use crate::plugin::{Expander, Failure, Native};
-use crate::project::config::{Build, Config, Dependency, Kind, Source};
+use crate::project::config::{Build, Config, Dependency, Kind, Source, TestConfig};
 use crate::project::{Compilation, Host, Project, compile};
 use crate::source::{FileId, SourceMap, Span};
 use crate::types::Thresholds;
@@ -274,6 +274,7 @@ pub(super) fn project_at(root: &Path, sources: &mut SourceMap, deps: &[&str]) ->
             thresholds: Thresholds::default(),
             plugins: BTreeMap::new(),
             tools: BTreeMap::new(),
+            test: TestConfig::default(),
         },
     }
 }

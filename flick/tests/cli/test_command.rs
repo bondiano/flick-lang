@@ -10,6 +10,8 @@ mod project_alias;
 
 #[path = "test_command/adapter_contract.rs"]
 mod adapter_contract;
+#[path = "test_command/verdicts.rs"]
+mod verdicts;
 #[path = "test_command/watch.rs"]
 mod watch;
 

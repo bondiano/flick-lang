@@ -23,10 +23,14 @@ module BufferPool exposing (
   write,
   fill,
   copy_out,
+  lend,
+  lend_writer,
 )
 
 import Arena exposing (Failure, Layout, Placed)
-import Buffer exposing (Fin)
+import Buffer exposing (Fin, RangeError)
+import Buffer.Range exposing (Range, Writer)
+import Buffer.Range.Core as Core
 import Fiber
 import Int
 
@@ -210,3 +214,34 @@ let rec fill_from i n x slot =
 /// An explicit copy of the elements into an ordinary list.
 copy_out : Slot u n a ->{mut u} List a
 let copy_out slot = snapshot slot
+
+// A slot without its capacity: a range checks its own bounds.
+block : Slot u n a -> Core.Block u a
+foreign pure block from "flick:rt" "identity"
+  retention call
+
+/// Lends `count` elements of the slot from `start` to `body`, to read in
+/// place. `body` cannot write the slot.
+lend :
+  Slot u n a ->
+  Int ->
+  Int ->
+  (forall (v : Region). Range v a ->{mut v} b)^c ->{mut u}
+  Result RangeError b
+let lend slot start count body =
+  match Core.part (Core.InBlock (block slot)) start count (capacity slot) with
+  | Ok range -> Ok (body range)
+  | Err e -> Err e
+
+/// Lends `count` elements of the slot from `start` to `body`, to write in
+/// place. `body` cannot reach the slot in another way.
+lend_writer :
+  Slot u n a ->
+  Int ->
+  Int ->
+  (forall (v : Region). Writer v a ->{mut v} b)^c ->{mut u}
+  Result RangeError b
+let lend_writer slot start count body =
+  match Core.refusal start count (capacity slot) with
+  | Some e -> Err e
+  | None -> Ok (body (Core.Writer { block = block slot; offset = start; length = count }))
