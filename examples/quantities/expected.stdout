@@ -1,0 +1,7 @@
+100 m in 20 s: 5 m/s
+that speed for 20 s: 100 m
+from 20 °C to 25 °C: 5 K
+20 °C and 5 K more: 25 °C
+0 °C: 273.15 K
+Duration.zero: NotPositive 0
+Duration.infinity: Endless

@@ -1,0 +1,122 @@
+module QuantityTest exposing (tests)
+
+import Duration exposing (Duration)
+import Quantity exposing (Quantity, QuantityError(..))
+import Test exposing (expect, to)
+
+nan : Float
+let nan = 0.0 / 0.0
+
+infinite : Float
+let infinite = 1.0 / 0.0
+
+/// The number `read` takes out of an amount that was made.
+number : (a -> Float) -> Result QuantityError a -> Float
+let number read made =
+  match made with
+  | Ok amount -> read amount
+  | Err _ -> nan
+
+/// Whether two numbers are nearer than a billionth.
+near : Float -> Float -> Bool
+let near a b = Float.abs (a - b) < 0.000000001
+
+lasting : Result e Duration -> Result QuantityError Quantity.PositiveTime
+let lasting made =
+  match made with
+  | Ok duration -> Quantity.positive_time duration
+  | Err _ -> Err Endless
+
+suite "amounts" {
+  test "100 m in 20 s is 5 m/s, and back" {
+    let speed = do {
+      length <- Quantity.metres 100
+      time <- Quantity.seconds 20
+      pure (Quantity.speed length time)
+    }
+    let length = do {
+      pace <- speed
+      time <- Quantity.seconds 20
+      pure (Quantity.distance pace time)
+    }
+    expect (number Quantity.value speed) |> to.equal 5.0
+    expect (number Quantity.value length) |> to.equal 100.0
+  }
+
+  test "a speed over a time is an acceleration" {
+    let pull : Result QuantityError Quantity.Acceleration = do {
+      length <- Quantity.metres 100
+      time <- Quantity.seconds 10
+      pure (Quantity.per time (Quantity.speed length time))
+    }
+    expect (number Quantity.value pull) |> to.equal 1.0
+  }
+
+  test "a distance times a distance is an area" {
+    let field : Result QuantityError Quantity.Area = do {
+      width <- Quantity.metres 20
+      height <- Quantity.metres 40
+      pure (Quantity.multiply width height)
+    }
+    expect (number Quantity.value field) |> to.equal 800.0
+  }
+
+  test "add, subtract and change sign in their own dimension" {
+    let left = do {
+      whole <- Quantity.metres 100
+      part <- Quantity.metres 30
+      pure (Quantity.add (Quantity.subtract whole part) (Quantity.negate part))
+    }
+    expect (number Quantity.value left) |> to.equal 40.0
+  }
+
+  test "are finite" {
+    expect (Result.is_err (Quantity.metres nan)) |> to.equal true
+    expect (Result.get_failure (Quantity.metres infinite)) |> to.equal (Some (NotFinite infinite))
+    expect (Result.get_failure (Quantity.kelvins infinite)) |> to.equal (Some (NotFinite infinite))
+  }
+}
+
+suite "a time that divides" {
+  test "is longer than zero and finite" {
+    expect (Result.get_failure (Quantity.seconds 0)) |> to.equal (Some (NotPositive 0))
+    expect (Result.get_failure (Quantity.seconds (-1))) |> to.equal (Some (NotPositive (-1)))
+    expect (Result.get_failure (Quantity.seconds infinite)) |> to.equal (Some (NotFinite infinite))
+  }
+
+  test "comes from a Duration that has an end" {
+    expect (number Quantity.in_seconds (lasting (Duration.millis 1500))) |> to.equal 1.5
+    expect (Result.get_failure (lasting (Ok Duration.zero))) |> to.equal (Some (NotPositive 0))
+    expect (Result.get_failure (lasting (Ok Duration.infinity))) |> to.equal (Some Endless)
+  }
+}
+
+suite "temperatures" {
+  test "0 °C is 273.15 K" {
+    expect (near (number Quantity.in_kelvins (Quantity.celsius 0)) 273.15) |> to.equal true
+  }
+
+  test "differ by an interval without the offset" {
+    let warmer = do {
+      warm <- Quantity.celsius 25
+      cool <- Quantity.celsius 20
+      pure (Quantity.difference warm cool)
+    }
+    expect (near (number Quantity.value warmer) 5.0) |> to.equal true
+  }
+
+  test "move by an interval" {
+    let moved = do {
+      cool <- Quantity.celsius 20
+      step <- Quantity.kelvins 5
+      pure (Quantity.shift cool step)
+    }
+    expect (near (number Quantity.in_celsius moved) 25.0) |> to.equal true
+  }
+
+  test "are not below absolute zero" {
+    expect (Result.get_failure (Quantity.kelvin (-1))) |> to.equal (Some (BelowAbsoluteZero (-1)))
+    expect (Result.is_ok (Quantity.celsius (-273.15))) |> to.equal true
+    expect (Result.is_err (Quantity.celsius (-274))) |> to.equal true
+  }
+}

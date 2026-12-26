@@ -1,0 +1,42 @@
+module App.Main exposing (main)
+
+import Duration
+import Host
+import Platform
+import Quantity exposing (QuantityError)
+
+/// Amounts are not rounded; what is printed is, to nine decimal places.
+shown : Float -> String
+let shown n = show (Float.round_to 9 n)
+
+report : Unit -> Result QuantityError (List String)
+let report () = do {
+  length <- Quantity.metres 100
+  time <- Quantity.seconds 20
+  let speed = Quantity.speed length time
+  warm <- Quantity.celsius 25
+  cool <- Quantity.celsius 20
+  ice <- Quantity.celsius 0
+  step <- Quantity.kelvins 5
+  pure [
+    "100 m in 20 s: \{shown (Quantity.value speed)} m/s",
+    "that speed for 20 s: \{shown (Quantity.value (Quantity.distance speed time))} m",
+    "from 20 °C to 25 °C: \{shown (Quantity.value (Quantity.difference warm cool))} K",
+    "20 °C and 5 K more: \{shown (Quantity.in_celsius (Quantity.shift cool step))} °C",
+    "0 °C: \{shown (Quantity.in_kelvins ice)} K",
+  ]
+}
+
+time_of : Duration.Duration -> String
+let time_of duration =
+  match Quantity.positive_time duration with
+  | Ok time -> "\{shown (Quantity.in_seconds time)} s"
+  | Err reason -> show reason
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  match report () with
+  | Ok lines -> List.each Platform.stdout_line lines
+  | Err reason -> Platform.stderr_line (show reason)
+  Platform.stdout_line "Duration.zero: \{time_of Duration.zero}"
+  Platform.stdout_line "Duration.infinity: \{time_of Duration.infinity}"

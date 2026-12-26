@@ -28,7 +28,7 @@ fn the_type_literals_example_prints_its_labels_on_go() {
 /// The signatures of the example `name` hold only for the indices the
 /// compiler computes; built for `emit`, the program prints what its
 /// `expected.stdout` holds.
-fn prints_expected(name: &str, emit: &str) {
+pub(super) fn prints_expected(name: &str, emit: &str) {
     let dir = common::example(name, &format!("examples/{name}-{emit}"));
     success(&dir, &["build", "--target", emit]);
     let out = built_main(&dir, emit).output().expect("the example runs");
