@@ -133,7 +133,7 @@ fn new_fn_emitter<'a, 'b>(
     });
 
     let has_list_cb = func.instructions.iter().any(|instr| match instr {
-        Instr::ListCb { .. } => true,
+        Instr::ListCb { .. } | Instr::Try { .. } => true,
         Instr::Primitive { kind, .. } => matches!(kind, Intrinsic::List(_) | Intrinsic::ListRange),
         _ => false,
     });
@@ -396,7 +396,7 @@ pub(super) fn emit_plain(em: &mut FnEmitter<'_, '_>, pc: usize, instr: Instr) {
             em.pop_end();
         }
         Instr::Call { dst, code, args } => {
-            emit_direct_call(em, dst, code, &args);
+            emit_direct_call(em, pc, dst, code, &args);
         }
         Instr::TailCall { code, args, .. } => {
             if code == em.code && em.has_self_tail {

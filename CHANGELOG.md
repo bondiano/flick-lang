@@ -14,6 +14,8 @@ break programs.
   in the browser. It no longer copies arguments and results, and the 64 MiB it
   could use before are not a limit any more. `flick_vm::sandbox` therefore has
   no `NATIVE_REGION_ARENA_LIMIT`.
+- Functions that raise typed errors or catch them with `try` also run as
+  native code of the VM.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a

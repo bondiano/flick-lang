@@ -9,7 +9,7 @@ use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
 use flick_vm_core::record_shapes::RecordShapeConfig;
 
-use super::super::layout::{val_initializing, val_uninit};
+use super::super::layout::{BAILOUT_RAISE, val_initializing, val_uninit};
 use super::module::encode;
 use super::select::HeapPlan;
 use crate::machine_state::GlobalState;
@@ -63,6 +63,8 @@ pub(crate) struct Call<'a> {
 pub(crate) enum HeapRun {
     /// The result, owned by the caller, and the fuel that is left.
     Completed(FlatVal, i64),
+    /// Like that, but with the error the region raised.
+    Raised(FlatVal, i64),
     /// The region gave up and changed nothing.
     Bailout,
     Trap,
@@ -166,7 +168,7 @@ impl Loaded {
         let entered = self.instance.enter(heap, &mut |region| {
             run = enter(region, entry, start, call, ids, globals, &mut evaluated);
         });
-        let Some(Ended::Completed(result, fuel)) = run else {
+        let Some(Ended::Completed(result, fuel, is_raised)) = run else {
             if *makes {
                 heap.abandon_new_objects();
             }
@@ -177,13 +179,19 @@ impl Loaded {
             };
         };
         // the region borrowed its arguments, and the result can be in them
-        adopt(heap, *makes, result, &evaluated, call.globals)
-            .map_or(HeapRun::Trap, |result| HeapRun::Completed(result, fuel))
+        adopt(heap, *makes, result, &evaluated, call.globals).map_or(HeapRun::Trap, |result| {
+            if is_raised {
+                HeapRun::Raised(result, fuel)
+            } else {
+                HeapRun::Completed(result, fuel)
+            }
+        })
     }
 }
 
 enum Ended {
-    Completed(FlatVal, i64),
+    /// The result, the fuel that is left and whether the result is an error.
+    Completed(FlatVal, i64, bool),
     Bailout,
 }
 
@@ -211,7 +219,8 @@ fn enter(
     }
     let result = FlatVal::from_raw(region.call(entry, call.args)?);
     let end = region.end();
-    if end.bailout != 0 || end.unwind_loop != -1 {
+    let is_raised = end.bailout == BAILOUT_RAISE;
+    if (end.bailout != 0 && !is_raised) || end.unwind_loop != -1 {
         return Some(Ended::Bailout);
     }
     if end.evaluated != 0 {
@@ -228,7 +237,7 @@ fn enter(
             }
         }
     }
-    Some(Ended::Completed(result, end.fuel))
+    Some(Ended::Completed(result, end.fuel, is_raised))
 }
 
 /// Takes over what a call gave: its result, which the caller owns then, and the

@@ -23,14 +23,19 @@ pub(in super::super) fn left_over(function: &CompiledFunction) -> BTreeMap<usize
     walk(function, |pc, held| {
         let mut held = held.clone();
         match &function.instructions[pc] {
-            Instr::Call { dst, .. } | Instr::Loop { dst, .. } => {
+            Instr::Call { dst, .. }
+            | Instr::Loop { dst, .. }
+            | Instr::Apply { dst, .. }
+            | Instr::Try { dst, .. }
+            | Instr::FromResult { dst, .. } => {
                 held.remove(dst);
             }
             Instr::Return { .. }
             | Instr::ReturnUnit
             | Instr::TailCall { .. }
             | Instr::TailApply { .. }
-            | Instr::LoopExit { .. } => {}
+            | Instr::LoopExit { .. }
+            | Instr::Raise { .. } => {}
             _ => return,
         }
         if !held.is_empty() {
@@ -151,7 +156,7 @@ fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
             }
             return Next::Goes(vec![(*some_pc, held.clone()), (*none_pc, none)]);
         }
-        Instr::Return { value } => return ends(take(&[*value])),
+        Instr::Return { value: src } | Instr::Raise { src } => return ends(take(&[*src])),
         Instr::ReturnUnit | Instr::MatchFail => return Next::Ends,
         Instr::TailCall { args, .. } => return ends(take(args)),
         Instr::TailApply {
@@ -189,7 +194,16 @@ fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
             // native code never takes the third way
             return Next::Goes(vec![(*some_pc, held.clone()), (*none_pc, none)]);
         }
+        Instr::Try {
+            dst,
+            body,
+            selector,
+        } => return falls(take(&[*body, *selector]) && held.insert(*dst)),
+        Instr::Recovery { dst, selected } => {
+            return falls(selected.is_none_or(|body| take(&[body])) && held.insert(*dst));
+        }
         Instr::HostIntrinsic { dst, src, .. }
+        | Instr::FromResult { dst, src }
         | Instr::VarMake { dst, src }
         | Instr::VarGet { dst, var: src }
         | Instr::SeqOpen { dst, source: src }

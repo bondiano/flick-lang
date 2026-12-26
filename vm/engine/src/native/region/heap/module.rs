@@ -138,6 +138,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
             counting: &heap_plan.counting,
             getters: &heap_plan.getters,
             leaving: &heap_plan.leaving,
+            raising: &heap_plan.raising,
             stores: 0,
             host: RegionHost::new(bytecode),
         },

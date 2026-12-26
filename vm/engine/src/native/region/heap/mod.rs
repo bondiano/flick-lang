@@ -23,6 +23,7 @@ pub(crate) mod module;
 pub(super) mod numbers;
 mod objects;
 pub(super) mod patterns;
+pub(super) mod raise;
 mod reads;
 pub(crate) mod run;
 pub(super) mod select;
@@ -82,6 +83,8 @@ pub(crate) struct HeapContext<'a> {
     getters: &'a BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.
     leaving: &'a BTreeSet<usize>,
+    /// The functions that an error can leave.
+    raising: &'a BTreeSet<usize>,
     /// The stores into the heap emitted so far.
     stores: usize,
     host: RegionHost,

@@ -17,6 +17,7 @@ use super::direct::take_direct_calls;
 use super::linear::is_linear;
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
+use super::raise::raising;
 use super::{numbers, patterns, wide};
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 
@@ -31,6 +32,8 @@ pub(crate) struct HeapPlan {
     pub(super) counting: BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.
     pub(super) leaving: BTreeSet<usize>,
+    /// The functions that an error can leave.
+    pub(super) raising: BTreeSet<usize>,
     /// The fields of dictionaries that can have a getter.
     pub(super) getters: BTreeSet<usize>,
 }
@@ -83,12 +86,14 @@ impl HeapPlan {
         }
         regions.pure_funcs = needed;
         let leaving = leaving(bytecode, &regions.pure_funcs);
+        let raising = raising(bytecode, &regions.pure_funcs);
         Self {
             bytecode: taken,
             regions,
             makers,
             counting,
             leaving,
+            raising,
             getters,
         }
     }
@@ -138,6 +143,10 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::LoadPool { .. }
         | Instr::Loop { .. }
         | Instr::LoopExit { .. }
+        | Instr::Try { .. }
+        | Instr::Recovery { .. }
+        | Instr::Raise { .. }
+        | Instr::FromResult { .. }
         | Instr::VarMake { .. }
         | Instr::VarGet { .. }
         | Instr::VarSet { .. }
@@ -229,7 +238,10 @@ fn reachable(
         let mut found = Vec::new();
         for instr in &bytecode.functions[code].instructions {
             let applies = match instr {
-                Instr::Apply { .. } | Instr::TailApply { .. } | Instr::ListCb { .. } => true,
+                Instr::Apply { .. }
+                | Instr::TailApply { .. }
+                | Instr::ListCb { .. }
+                | Instr::Try { .. } => true,
                 Instr::Method { field, .. } => getters.contains(field),
                 _ => false,
             };

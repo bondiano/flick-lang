@@ -45,6 +45,10 @@ pub(super) fn collect_escaping_closures(
                 | Instr::VarMake { src: value, .. }
                 | Instr::VarSet { value, .. }
                 | Instr::WriteCell { value, .. }
+                | Instr::Recovery {
+                    selected: Some(value),
+                    ..
+                }
                 | Instr::LoopExit {
                     value: Some(value), ..
                 } => mark_slot(*value, &mut escaping),
@@ -62,6 +66,10 @@ pub(super) fn collect_escaping_closures(
                     for &(_, s, _) in entries {
                         mark_slot(s, &mut escaping);
                     }
+                }
+                Instr::Try { body, selector, .. } => {
+                    mark_slot(*body, &mut escaping);
+                    mark_slot(*selector, &mut escaping);
                 }
                 Instr::Closure { captures, .. } => {
                     for &s in captures {

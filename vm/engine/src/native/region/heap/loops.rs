@@ -14,6 +14,7 @@ use super::super::emit_ops_arith::push_ops;
 use super::super::layout::BAILOUT_GUARD;
 use super::super::layout::{GL_BAILOUT_CODE, GL_UNWIND_HAS_VAL, GL_UNWIND_LOOP, GL_UNWIND_VAL};
 use super::emit::set_slot;
+use super::raise::{emit_check_raised, raises};
 use super::wide::is_number;
 use crate::opcode::{Instr, Prepared as EnginePrepared};
 
@@ -57,12 +58,10 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
         }
         Instr::Call { dst, code, args } if leaves(em, *code) => {
             emit_fuel_tick(&mut em.f);
-            emit_run(em, *code, args);
-            set_slot(em, *dst);
-            emit_unwinding(em);
-            em.push_if(BlockType::Empty);
-            emit_leave(em, pc);
-            em.pop_end();
+            let result = em.slot(*dst);
+            emit_run(em, *code, args, result);
+            emit_check_raised(em, pc, result, raises(em, Some(*code)), &[]);
+            emit_pass_unwound(em, pc, &[]);
         }
         _ => return false,
     }
@@ -77,10 +76,19 @@ fn leaves(em: &FnEmitter<'_, '_>, code: usize) -> bool {
     em.ctx.heap.leaving.contains(&code)
 }
 
-/// Returns from the function when the call before it did because of a bailout.
-/// A loop is left only through direct calls, which look for that themselves.
+/// Bails out unless the call before returned. This is for calls in the middle of
+/// an instruction, which leave no loop and pass no error on.
 pub(in super::super) fn emit_check_call(em: &mut FnEmitter<'_, '_>) {
-    emit_return_on_bailout(em);
+    em.f.instruction(&I::GlobalGet(GL_BAILOUT_CODE));
+    em.push_if(BlockType::Empty);
+    em.emit_bail(BAILOUT_GUARD);
+    em.pop_end();
+    emit_check_unwound(em);
+}
+
+/// Bails out when the call before is leaving a loop. Only direct calls and `try`
+/// pass that on, and they look for it themselves.
+pub(in super::super) fn emit_check_unwound(em: &mut FnEmitter<'_, '_>) {
     if !em.ctx.heap.leaving.is_empty() {
         emit_unwinding(em);
         em.push_if(BlockType::Empty);
@@ -90,19 +98,27 @@ pub(in super::super) fn emit_check_call(em: &mut FnEmitter<'_, '_>) {
     }
 }
 
-fn emit_return_on_bailout(em: &mut FnEmitter<'_, '_>) {
-    em.f.instruction(&I::GlobalGet(GL_BAILOUT_CODE));
-    em.push_if(BlockType::Empty);
-    push_ops(em, &[I::I64Const(0), I::Return]);
-    em.pop_end();
-}
-
 /// Leaves whether a loop is being left.
 fn emit_unwinding(em: &mut FnEmitter<'_, '_>) {
     push_ops(
         em,
         &[I::GlobalGet(GL_UNWIND_LOOP), I::I32Const(0), I::I32GeS],
     );
+}
+
+/// Returns when the call at `pc` is leaving a loop, which drops the locals `args`
+/// as well.
+pub(super) fn emit_pass_unwound(em: &mut FnEmitter<'_, '_>, pc: usize, args: &[u32]) {
+    if em.ctx.heap.leaving.is_empty() {
+        return;
+    }
+    emit_unwinding(em);
+    em.push_if(BlockType::Empty);
+    for &arg in args {
+        em.drop_value(arg);
+    }
+    emit_leave(em, pc);
+    em.pop_end();
 }
 
 /// Drops what the slots still hold after the instruction at `pc`.
@@ -120,16 +136,16 @@ fn emit_leave(em: &mut FnEmitter<'_, '_>, pc: usize) {
     push_ops(em, &[I::I64Const(0), I::Return]);
 }
 
-/// Leaves what the function `code` returns for the slots `args`.
-fn emit_run(em: &mut FnEmitter<'_, '_>, code: usize, args: &[usize]) {
+/// Sets the local `result` to what the function `code` returns for the slots
+/// `args`.
+fn emit_run(em: &mut FnEmitter<'_, '_>, code: usize, args: &[usize], result: u32) {
     emit_stack_enter(em);
     for &arg in args {
         em.f.instruction(&I::LocalGet(em.slot(arg)));
     }
     let function = em.ctx.func_index_by_code[&code];
-    em.f.instruction(&I::Call(function));
+    push_ops(em, &[I::Call(function), I::LocalSet(result)]);
     emit_stack_leave(em);
-    emit_return_on_bailout(em);
 }
 
 fn emit_loop(
@@ -148,8 +164,9 @@ fn emit_loop(
     for &arg in args {
         em.dup_value(em.slot(arg));
     }
-    emit_run(em, code, args);
-    em.f.instruction(&I::LocalSet(result));
+    emit_run(em, code, args, result);
+    let kept: Vec<_> = args.iter().map(|&arg| em.slot(arg)).collect();
+    emit_check_raised(em, pc, result, raises(em, Some(code)), &kept);
     if leaves(em, code) {
         emit_unwinding(em);
         em.push_if(BlockType::Empty);
@@ -162,8 +179,8 @@ fn emit_loop(
             ],
         );
         em.push_if(BlockType::Empty);
-        for &arg in args {
-            em.drop_value(em.slot(arg));
+        for &arg in &kept {
+            em.drop_value(arg);
         }
         emit_leave(em, pc);
         em.pop_end();
@@ -179,6 +196,8 @@ fn emit_loop(
             ],
         );
         em.pop_end();
+    } else {
+        emit_check_unwound(em);
     }
     em.drop_value(result);
     em.f.instruction(&I::Br(0));

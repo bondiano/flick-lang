@@ -8,7 +8,8 @@ use crate::opt_pc::compact_reachable;
 use crate::opt_scalar_pass::match_static_global_closure;
 
 /// `bytecode` with every direct call taken, or the calls it falls back to when
-/// the guards may not hold or the function returns several values at once.
+/// the guards may not hold or the function returns several values at once. A call
+/// under `try` always takes those.
 pub(super) fn take_direct_calls(bytecode: &Arc<EnginePrepared>) -> Arc<EnginePrepared> {
     let mut taken = Arc::clone(bytecode);
     let constants = (bytecode.dict_pool.iter())
@@ -60,6 +61,7 @@ fn direct(
         // the body is here already, and nothing but a debugger refuses it
         Instr::CallDirect(_)
         | Instr::TailCallDirect(_)
+        | Instr::TryCall(_)
         | Instr::GuardInlined { callee: None, .. } => Some(vec![Instr::Jump { target: pc + 1 }]),
         _ => None,
     }
