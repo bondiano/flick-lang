@@ -48,7 +48,7 @@ pub(crate) fn emit_switch_tag(em: &mut FnEmitter<'_, '_>, op: &SwitchTagOp) {
 fn emit_tag(em: &mut FnEmitter<'_, '_>, object: usize) {
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     if em.ctx.reads_heap() {
-        heap::emit::emit_tag(em, object);
+        heap::emit::emit_tag(em, em.slot(object));
         return;
     }
     let s = em.slot(object);

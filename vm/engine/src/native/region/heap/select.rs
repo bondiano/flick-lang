@@ -2,15 +2,15 @@
 
 use std::collections::BTreeSet;
 
+use flick_core::ir::BinOp;
 use flick_core::ir::memory::{Intrinsic, ListIntrinsic, ValueRep};
-use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::{Arith, Num};
 
-use super::super::emit_ops_match::is_simple_flag_pattern;
 use super::super::layout::TAG_MASK;
 use super::super::select::RegionPlan;
 use super::linear::is_linear;
 use super::make::{is_nominal, makes_object};
+use super::patterns;
 use crate::opcode::{Immediate, Instr, Prepared as EnginePrepared, ValueSource};
 
 /// The regions of `bytecode` that read or make objects.
@@ -112,7 +112,7 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         // the name of the constructor is a new string
         Instr::Field { field, .. } | Instr::FieldSlot { field, .. } => field != "_tag",
         Instr::MatchFlag { pattern, .. } | Instr::MatchBranch { pattern, .. } => {
-            is_simple_flag_pattern(pattern)
+            patterns::is_covered(pattern)
         }
         Instr::Closure { captures, .. } if captures.is_empty() => true,
         Instr::ClosureSpec(op) if op.hit_pc != 0 || op.captures.is_empty() => true,
@@ -184,7 +184,7 @@ fn reads_objects(instr: &Instr) -> bool {
         | Instr::Apply { .. }
         | Instr::TailApply { .. } => true,
         Instr::MatchFlag { pattern, .. } | Instr::MatchBranch { pattern, .. } => {
-            matches!(**pattern, Pat::Con(..) | Pat::List(..))
+            patterns::reads_objects(pattern)
         }
         _ => false,
     }

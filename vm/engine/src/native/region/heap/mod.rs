@@ -13,6 +13,7 @@ mod linear;
 mod make;
 mod module;
 mod objects;
+pub(super) mod patterns;
 pub(crate) mod run;
 pub(super) mod select;
 
