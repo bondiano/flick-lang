@@ -6,6 +6,11 @@ break programs.
 
 ## Unreleased
 
+- `flick test` [does not repeat a run that passed](docs/src/content/docs/reference/testing.md)
+  while the tests, their options and what they read stay the same: it shows
+  what that run wrote. `[test] inputs` and `env` in `flick.toml` declare the
+  files and variables the tests read. Tests that reach time, randomness, the
+  network or host code still run each time, and `--no-cache` runs them all.
 - Native code of the VM calls the right function in a loop whose body picks
   one of several, as in `let apply = if doubles then (* 2) else other`. It
   could call the first of them on every turn. 0.5.0 has this error too.

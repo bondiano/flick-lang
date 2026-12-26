@@ -11,7 +11,7 @@ use super::deps::{RawGrants, RawHost, RawPackage, grants, host, package};
 use super::lint::{self, RawLint};
 use super::parse_targets::{RawBuild, RawTargets, Targets, parse_build, parse_targets};
 use super::workspace::RawWorkspace;
-use super::{Build, Config, Entry, Kind, MAIN_ENTRY, Manifest, Script};
+use super::{Build, Config, Entry, Kind, MAIN_ENTRY, Manifest, Script, TestConfig};
 use crate::diagnostics::{Code, Diagnostic, Severity, codes};
 use crate::source::{FileId, Span};
 
@@ -41,6 +41,7 @@ struct Raw {
     host: Option<Spanned<RawHost>>,
     plugins: Option<Spanned<BTreeMap<String, Spanned<RawGrants>>>>,
     tools: Option<Spanned<BTreeMap<String, Vec<String>>>>,
+    test: Option<Spanned<TestConfig>>,
     workspace: Option<RawWorkspace>,
     #[serde(default)]
     scripts: BTreeMap<String, Spanned<RawScript>>,
@@ -181,6 +182,7 @@ pub fn parse_manifest(text: &str, file: FileId) -> Result<Manifest, Diagnostic> 
             ("host", raw.host.map(|h| h.span())),
             ("plugins", raw.plugins.map(|p| p.span())),
             ("tools", raw.tools.map(|t| t.span())),
+            ("test", raw.test.map(|t| t.span())),
         ];
         if let Some((table, at)) = settings.into_iter().find_map(|(t, at)| Some((t, at?))) {
             return Err(Diagnostic::error(
@@ -322,6 +324,7 @@ fn config(
         thresholds,
         plugins,
         tools: raw.tools.map_or_default(Spanned::into_inner),
+        test: raw.test.map_or_default(Spanned::into_inner),
     })
 }
 

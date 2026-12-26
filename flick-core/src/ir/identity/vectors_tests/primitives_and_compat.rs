@@ -18,7 +18,7 @@ use crate::ir::identity::{
     SpecializationKey, TypeHash, decode_canonical, decode_frame, encode_canonical, encode_frame,
     validate_sidecar,
 };
-use crate::project::config::{Build, Config, Kind};
+use crate::project::config::{Build, Config, Kind, TestConfig};
 use crate::project::{Host, Project, SidecarOptions, compile};
 use crate::source::SourceMap;
 use crate::types::Thresholds;
@@ -373,6 +373,7 @@ fn build_compat_sidecar() -> (Program, SemanticSidecar) {
             thresholds: Thresholds::default(),
             plugins: BTreeMap::new(),
             tools: BTreeMap::new(),
+            test: TestConfig::default(),
         },
     };
     let (diags, compilation) = compile(&host, &mut sources, Some(&project), &[file_path]);
