@@ -47,7 +47,7 @@ use crate::ir;
 use crate::plugin::reach::Outside;
 use crate::plugin::source::BlockSource;
 use crate::plugin::{Expander, Failure, Native};
-use crate::project::config::{Build, Config, Dependency, Kind, Source};
+use crate::project::config::{Build, Config, Dependency, Kind, Source, TestConfig};
 use crate::project::{Host, Project};
 use crate::source::{FileId, SourceMap, Span};
 use crate::types::Thresholds;
@@ -247,6 +247,7 @@ fn library(sources: &mut SourceMap) -> Project {
             thresholds: Thresholds::default(),
             plugins: BTreeMap::new(),
             tools: BTreeMap::new(),
+            test: TestConfig::default(),
         },
     }
 }
