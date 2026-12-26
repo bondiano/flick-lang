@@ -5,6 +5,7 @@
   #   nix build .#flick              # ./result/bin/flick
   #   nix profile install .#flick
   #   nix develop                    # toolchain, node, pnpm, go, just, and Binaryen
+  #   nix develop .#llvm             # default shell plus pinned LLVM 23 toolchain for native/wasm32 backend work
   #
   # On NixOS, add the package without the flake:
   #   nixpkgs.overlays = [ inputs.flick.overlays.default ];
@@ -113,12 +114,10 @@
         let
           pkgs = pkgsFor system;
           rustToolchain = rustDevToolchainFor pkgs;
-        in
-        {
-          default = pkgs.mkShell {
-            name = "flick-dev";
-
-            packages = with pkgs; [
+          llvmPackages = pkgs.llvmPackages_23;
+          basePackages =
+            with pkgs;
+            [
               rustToolchain
               nodejs_24
               # pnpm 10+ reads the packageManager pin from package.json and
@@ -134,12 +133,38 @@
             ]
             # a sampling profiler for the compiler: `perf record -e cpu-clock:u`
             ++ lib.optionals stdenv.hostPlatform.isLinux [ perf ];
+        in
+        {
+          default = pkgs.mkShell {
+            name = "flick-dev";
+
+            packages = basePackages;
 
             env.RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
 
             shellHook = ''
               echo "flick dev shell: $(${rustToolchain}/bin/rustc --version), node $(node --version)"
               echo "bootstrap: pnpm install --frozen-lockfile && just check"
+            '';
+          };
+
+          llvm = pkgs.mkShell {
+            name = "flick-llvm";
+
+            # Debug (-O0) native/C99 builds compile with -Werror; glibc warns when
+            # Nix's default fortify hardening injects _FORTIFY_SOURCE under -O0.
+            hardeningDisable = [ "fortify" ];
+
+            packages = basePackages ++ [
+              llvmPackages.llvm
+              llvmPackages.clang
+              llvmPackages.lld
+            ];
+
+            env.RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
+
+            shellHook = ''
+              echo "flick llvm shell: $(${rustToolchain}/bin/rustc --version), $(${llvmPackages.llvm}/bin/opt --version | grep -m1 'LLVM version' | xargs), $(${llvmPackages.clang}/bin/clang --version | head -n 1)"
             '';
           };
         }
