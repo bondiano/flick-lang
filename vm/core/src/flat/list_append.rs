@@ -1,6 +1,8 @@
 //! O(1) amortized in-place `$list` concatenation for unaliased [`FlatHeap`]
 //! backings and unique zero-offset `OBJ_LIST_SLICE` prefixes.
 
+use std::mem;
+
 use super::heap::{FlatHeap, FlatId};
 use super::layout::{
     HEADER_WORDS, OBJ_LIST, OBJ_LIST_SLICE, block_class, block_size, object_slots, pack_word1,
@@ -82,6 +84,24 @@ impl FlatHeap {
         let ptr = self.check_ptr(value)?;
         let w0 = self.word0(ptr);
         Ok((word0_refcount(w0) == 1 && word0_kind(w0) == OBJ_LIST).then_some(ptr))
+    }
+
+    /// Puts `item` in the place `at` of a list that nothing else has, and gives
+    /// back what was there. `None` when something else has the list too.
+    pub fn replace_item(
+        &mut self,
+        list: FlatVal,
+        at: usize,
+        item: FlatVal,
+    ) -> Result<Option<FlatVal>, Error> {
+        if !self.reuse_enabled {
+            return Ok(None);
+        }
+        let Some(ptr) = self.is_unique_flat_list(list)? else {
+            return Ok(None);
+        };
+        let word = &mut self.words[ptr as usize + HEADER_WORDS + at];
+        Ok(Some(FlatVal::from_raw(mem::replace(word, item.raw()))))
     }
 
     /// Takes the items out of the list at `ptr`, which has one owner.
