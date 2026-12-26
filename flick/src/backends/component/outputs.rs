@@ -31,10 +31,15 @@ impl Package {
     ) -> Result<(), Box<Diagnostic>> {
         let result = generated.result();
         let platform = &prepared.request.target.environment.platform;
+        let effective_platform = output
+            .options
+            .get("triple")
+            .filter(|t| t.starts_with("wasm32"))
+            .map_or(platform.as_str(), |_| "wasm32");
         let missing_runtime = self.missing_runtime(descriptor, platform).is_some();
         let build_only = descriptor.capabilities.iter().any(|c| {
             c.version == "0.1.0"
-                && c.name.strip_prefix(BUILD_ONLY_PLATFORM) == Some(platform.as_str())
+                && c.name.strip_prefix(BUILD_ONLY_PLATFORM) == Some(effective_platform)
         });
         let require_runs = !(output.purpose == Purpose::Build && (missing_runtime || build_only));
         required_launches(result, output, require_runs).map_err(|why| Box::new(failure(why)))?;

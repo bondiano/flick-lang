@@ -22,7 +22,8 @@ use crate::{fetch, timings};
 pub(super) const JS: &str = "flick/js";
 pub(super) const GO: &str = "flick/go";
 pub(super) const WASM: &str = "flick/wasm";
-pub(super) const IDS: [&str; 3] = [JS, GO, WASM];
+pub(super) const NATIVE: &str = "flick/native";
+pub(super) const IDS: [&str; 4] = [JS, GO, WASM, NATIVE];
 
 /// The index the release workflow keeps of every published component.
 const INDEX: &str =

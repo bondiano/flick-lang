@@ -1,0 +1,15 @@
+{
+  "identity": {
+    "id": "flick/native",
+    "version": "0.5.0"
+  },
+  "sha256": "f8b7b10c5429ac46e76baf78cbf050e0f98371389c9ceb735e37fccaa050a5de",
+  "backend_api": {
+    "minimum": "0.1.0",
+    "maximum_exclusive": "0.2.0"
+  },
+  "ir": {
+    "minimum": "0.35.0",
+    "maximum_exclusive": "0.36.0"
+  }
+}

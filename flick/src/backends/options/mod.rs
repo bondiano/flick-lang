@@ -161,6 +161,7 @@ pub(crate) fn descriptor_tags(descriptor: &Descriptor) -> BackendTags {
 pub(crate) const OFFICIAL_JS: &str = "flick/js";
 pub(crate) const OFFICIAL_GO: &str = "flick/go";
 pub(crate) const OFFICIAL_WASM: &str = "flick/wasm";
+pub(crate) const OFFICIAL_NATIVE: &str = "flick/native";
 pub(crate) const OFFICIAL_VM: &str = "flick/vm";
 
 /// The short name of a backend id (`flick/js` -> `js`, `test/literal` -> `literal`).
@@ -274,6 +275,10 @@ fn resolve_named_target(name: &str, project: Option<&Project>) -> Result<TargetC
             id: OFFICIAL_WASM,
             short: "wasm",
         }),
+        "native" | OFFICIAL_NATIVE => Ok(TargetChoice::Official {
+            id: OFFICIAL_NATIVE,
+            short: "native",
+        }),
         "vm" | OFFICIAL_VM => Ok(TargetChoice::Vm),
         other => {
             checkout_target(other, project).ok_or_else(|| unknown_target_diagnostic(other, project))
@@ -305,7 +310,9 @@ fn checkout_target(_name: &str, _project: Option<&Project>) -> Option<TargetChoi
 }
 
 fn unknown_target_diagnostic(name: &str, project: Option<&Project>) -> Diagnostic {
-    let mut known = ["js", "go", "vm", "wasm"].map(str::to_owned).to_vec();
+    let mut known = ["js", "go", "native", "vm", "wasm"]
+        .map(str::to_owned)
+        .to_vec();
     if let Some(package) = project.and_then(|p| p.config.build.backend.as_ref()) {
         let short = short_name(&package.id).to_owned();
         if !known.contains(&short) {

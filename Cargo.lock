@@ -1259,6 +1259,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "flick-backend-native"
+version = "0.5.0"
+dependencies = [
+ "flick-backend",
+ "flick-backend-support",
+ "flick-ir",
+ "serde_json",
+ "wasmtime",
+]
+
+[[package]]
 name = "flick-backend-support"
 version = "0.1.0"
 dependencies = [
