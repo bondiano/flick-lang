@@ -1,0 +1,128 @@
+//! Modular C99 runtime slices embedded deterministically into the component.
+//!
+//! Pure scalar programs select zero slices; managed programs include only the
+//! C99 units their lowered LLVM IR actually calls.
+
+/// Bitmask of embedded C99 runtime slices called by a lowered LLVM module.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RuntimeUsage(u8);
+
+impl RuntimeUsage {
+    const RC: u8 = 1 << 0;
+    const UTF16: u8 = 1 << 1;
+    const EFFECTS: u8 = 1 << 2;
+    const ARENA: u8 = 1 << 3;
+    const NUMERIC: u8 = 1 << 4;
+    const POSIX: u8 = 1 << 5;
+
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    pub fn mark_rc(&mut self) {
+        self.0 |= Self::RC;
+    }
+
+    pub fn mark_utf16(&mut self) {
+        self.0 |= Self::RC | Self::UTF16;
+    }
+
+    pub fn mark_posix(&mut self) {
+        self.0 |= Self::POSIX;
+    }
+
+    #[must_use]
+    pub const fn has_rc(self) -> bool {
+        (self.0 & Self::RC) != 0
+    }
+
+    #[must_use]
+    pub const fn has_utf16(self) -> bool {
+        (self.0 & Self::UTF16) != 0
+    }
+
+    #[must_use]
+    pub const fn has_effects(self) -> bool {
+        (self.0 & Self::EFFECTS) != 0
+    }
+
+    #[must_use]
+    pub const fn has_arena(self) -> bool {
+        (self.0 & Self::ARENA) != 0
+    }
+
+    #[must_use]
+    pub const fn has_numeric(self) -> bool {
+        (self.0 & Self::NUMERIC) != 0
+    }
+
+    #[must_use]
+    pub const fn has_posix(self) -> bool {
+        (self.0 & Self::POSIX) != 0
+    }
+
+    /// True when the emitted LLVM module needs zero C99 runtime files.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether the emitted IR requires the `%flick_header` struct definition.
+    #[must_use]
+    pub const fn needs_header_type(self) -> bool {
+        self.has_rc() || self.has_utf16() || self.has_effects() || self.has_arena()
+    }
+
+    /// Embedded headers and C99 source files needed to compile and link this usage.
+    #[must_use]
+    pub fn selected_files(self) -> Vec<(&'static str, &'static str)> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        let mut files = vec![(
+            "runtime/include/flick_native.h",
+            include_str!("../runtime/include/flick_native.h"),
+        )];
+        if self.has_posix() {
+            files.push((
+                "runtime/include/flick_native_posix.h",
+                include_str!("../runtime/include/flick_native_posix.h"),
+            ));
+        }
+        if self.has_numeric() {
+            files.push((
+                "runtime/src/numeric.c",
+                include_str!("../runtime/src/numeric.c"),
+            ));
+        }
+        if self.needs_header_type() {
+            files.push(("runtime/src/rc.c", include_str!("../runtime/src/rc.c")));
+        }
+        if self.has_utf16() {
+            files.push((
+                "runtime/src/string_utf16.c",
+                include_str!("../runtime/src/string_utf16.c"),
+            ));
+        }
+        if self.has_effects() || self.has_arena() {
+            files.push((
+                "runtime/src/effects.c",
+                include_str!("../runtime/src/effects.c"),
+            ));
+        }
+        if self.has_arena() {
+            files.push((
+                "runtime/src/arena.c",
+                include_str!("../runtime/src/arena.c"),
+            ));
+        }
+        if self.has_posix() {
+            files.push((
+                "runtime/src/host_posix.c",
+                include_str!("../runtime/src/host_posix.c"),
+            ));
+        }
+        files
+    }
+}
