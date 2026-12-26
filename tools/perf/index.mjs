@@ -98,6 +98,7 @@ const main = async () => {
   try {
     if (want("compiler")) {
       values["repl.first_eval"] = replFirstEval(flick);
+      values["repl.first_eval.seeded"] = replFirstEval(flick, { seeded: true });
       values["repl.first_eval.cold"] = replFirstEval(flick, { cold: true });
 
       values["check.corpus"] = Math.round(checkCorpus(flick));

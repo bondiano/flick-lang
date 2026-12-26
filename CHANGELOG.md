@@ -36,6 +36,10 @@ break programs.
 - The playground answers its first check about 10 times sooner: its worker
   loads the checked interfaces of the built-in modules beside the compiler
   instead of checking those modules on every visit.
+- A release brings the checked built-in modules with it, so the first
+  `flick repl`, `flick check` or editor session after an install starts as
+  fast as a later one. The first `flick repl` took 0.8 seconds and now takes
+  0.08. The archive grows by 2 MB.
 - The browser REPL takes the first phrase at once and prepares the standard
   library behind it, in about half the time.
 - `check`, `build`, `test` and `prove` with `--watch`, and `dev`, start on a
