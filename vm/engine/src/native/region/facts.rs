@@ -76,7 +76,8 @@ impl RegionFacts {
             facts.return_facts.insert(code, None);
         }
 
-        for _ in 0..12 {
+        // a fact can be wrong until none changes, and each changes twice at most
+        loop {
             let mut changed = false;
             for &code in &plan.pure_funcs {
                 changed |= analyze_function(bytecode, plan, code, &mut facts, false);
@@ -369,6 +370,16 @@ fn step_instr(
             } else {
                 slots[*dst] = Some(ValueFact::Unknown);
             }
+        }
+        Instr::Loop {
+            dst,
+            code: target,
+            args,
+            ..
+        } => {
+            let arg_facts: Vec<FactOpt> = args.iter().map(|&s| slots[s].clone()).collect();
+            changed |= merge_param_facts(facts, *target, &arg_facts);
+            slots[*dst] = Some(ValueFact::Unknown);
         }
         Instr::Apply {
             dst,

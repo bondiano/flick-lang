@@ -6,6 +6,9 @@ break programs.
 
 ## Unreleased
 
+- Native code of the VM calls the right function in a loop whose body picks
+  one of several, as in `let apply = if doubles then (* 2) else other`. It
+  could call the first of them on every turn. 0.5.0 has this error too.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a

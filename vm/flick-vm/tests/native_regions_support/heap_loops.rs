@@ -8,7 +8,7 @@ use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
-module Regions.Loops exposing (counted, visited, left, nested, answered, written, drained)
+module Regions.Loops exposing (chosen, counted, visited, left, nested, answered, written, drained)
 
 import Host
 import Int
@@ -44,6 +44,14 @@ let rec visit limit items =
     last = next
     seen ++= [next]
   if limit > 6 then visit (limit - 1) (seen ++ [last]) else seen ++ [last] ++ items
+
+applied : Bool -> (Int -> Int)^{} -> List Int -> Int -> Int
+let rec applied doubles other items turns =
+  let mut sum = turns
+  for item <- items do
+    let apply = if doubles then (fun x -> x * 2 + 1) else other
+    sum += apply item + apply (item + 1)
+  if turns > 0 then applied doubles other items (turns - 1) else sum
 
 pairs : Int -> List Point -> List (Point, Point) -> List (Point, Point)
 let rec pairs turns items acc =
@@ -96,6 +104,12 @@ let rec rest n items =
     | [] -> left = []
   if n > 2 then rest (n - 1) (taken ++ left) else taken
 
+chosen : Int ->{IO} (Int, Int)
+let chosen n =
+  Host.raw_stdout_line "run"
+  let items = [n, n + 1]
+  (applied true (100 -) items n, applied false (100 -) items n)
+
 counted : Int ->{IO} ((Int, List Int, String), Int)
 let counted n =
   Host.raw_stdout_line "run"
@@ -146,7 +160,7 @@ fn loops_run_in_place() {
     }
     let module = "Regions.Loops";
     let functions = [
-        "counted", "visited", "left", "nested", "answered", "written", "drained",
+        "chosen", "counted", "visited", "left", "nested", "answered", "written", "drained",
     ];
     let program = lower_source(SRC, &functions.map(|function| Name::new(module, function)));
     for function in functions {
