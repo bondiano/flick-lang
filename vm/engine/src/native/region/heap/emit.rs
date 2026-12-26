@@ -23,7 +23,7 @@ use super::{GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, make};
 use crate::opcode::Instr;
 
 /// The count of slots in a header, the high half of its first four bytes.
-const SLOTS: u64 = 2;
+pub(super) const SLOTS: u64 = 2;
 /// A tag, shape, code or offset, by the kind of the object.
 pub(super) const AUX: u64 = 8;
 /// The ordinary fields of a constructor or the execution of a closure.

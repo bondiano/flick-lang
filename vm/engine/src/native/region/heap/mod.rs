@@ -11,6 +11,7 @@ mod dictionaries;
 mod direct;
 pub(super) mod emit;
 mod linear;
+mod lists;
 mod make;
 mod module;
 mod objects;
@@ -36,7 +37,7 @@ const IMP_TEXT: u32 = 5;
 const FN_NO_CODE: u32 = 6;
 /// The order of two strings.
 const FN_ORDER: u32 = 7;
-/// The functions of `objects` and `strings` that only a module that makes
+/// The functions of `objects`, `strings` and `lists` that only a module that makes
 /// objects has.
 const FN_ALLOC: u32 = 8;
 const FN_RELEASE: u32 = 9;
@@ -45,6 +46,7 @@ const FN_REUSE: u32 = 11;
 const FN_UNIQUE: u32 = 12;
 const FN_STRING: u32 = 13;
 const FN_JOIN: u32 = 14;
+const FN_APPEND: u32 = 15;
 
 /// The most fields of an object made here; the size of its block fits a class.
 const MOST_FIELDS: usize = 8000;

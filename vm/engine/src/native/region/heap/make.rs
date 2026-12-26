@@ -18,6 +18,7 @@ use super::emit::{
     AUX, FIRST_SLOT, META, bail_if, emit_constant, emit_expect_object, emit_field_slot,
     emit_has_tag, emit_view_of, set_slot,
 };
+use super::lists::emit_append;
 use super::patterns::{emit_bindings, is_covered};
 use super::strings::{self, emit_join, emit_literal, emit_show};
 use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS};
@@ -56,7 +57,17 @@ pub(super) fn makes_object(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         }
         Instr::Closure { captures, .. } => is_closure_size(captures),
         Instr::ClosureSpec(op) => op.hit_pc == 0 && is_closure_size(&op.captures),
-        Instr::Update { .. } => true,
+        Instr::Update { .. }
+        | Instr::Binary {
+            op: BinOp::ListConcat,
+            ..
+        }
+        | Instr::Compute {
+            op: BinOp::ListConcat,
+            left: ValueSource::Slot(_),
+            right: ValueSource::Slot(_),
+            ..
+        } => true,
         Instr::Dictionary { entries, .. } => dictionaries::is_covered(bytecode, entries),
         Instr::Match { pattern, .. } => is_covered(pattern),
         _ => strings::makes_string(instr),
@@ -139,6 +150,25 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             object,
             pattern,
         } => emit_bindings(em, *dst, *object, pattern),
+        Instr::Closure {
+            dst,
+            code,
+            captures,
+        } => emit_closure(em, *dst, *code, captures),
+        Instr::ClosureSpec(op) => {
+            // otherwise the closure is made after this
+            if op.hit_pc == 0 {
+                emit_closure(em, op.dst, op.base_code, &op.captures);
+            }
+        }
+        _ => return emit_text_or_list(em, instr),
+    }
+    true
+}
+
+/// Emits `instr` if it makes a string or joins lists.
+fn emit_text_or_list(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
+    match instr {
         Instr::String { dst, value } => emit_literal(em, *dst, value),
         Instr::HostIntrinsic {
             dst,
@@ -157,17 +187,18 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             left: ValueSource::Slot(left),
             right: ValueSource::Slot(right),
         } => emit_join(em, *dst, *left, *right),
-        Instr::Closure {
+        Instr::Binary {
             dst,
-            code,
-            captures,
-        } => emit_closure(em, *dst, *code, captures),
-        Instr::ClosureSpec(op) => {
-            // otherwise the closure is made after this
-            if op.hit_pc == 0 {
-                emit_closure(em, op.dst, op.base_code, &op.captures);
-            }
+            op: BinOp::ListConcat,
+            left,
+            right,
         }
+        | Instr::Compute {
+            dst,
+            op: BinOp::ListConcat,
+            left: ValueSource::Slot(left),
+            right: ValueSource::Slot(right),
+        } => emit_append(em, *dst, *left, *right),
         _ => return false,
     }
     true

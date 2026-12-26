@@ -5,7 +5,7 @@ use flick_vm_core::flat::{FlatVal, OBJ_CLOSURE, OBJ_RECORD, OBJ_REUSE_TOKEN, pac
 use wasm_encoder::{BlockType, Function, Instruction as I, MemArg, ValType};
 
 use super::super::arena::{GL_BAILOUT_CODE, mem0};
-use super::super::layout::BAILOUT_GUARD;
+use super::super::layout::{BAILOUT_GUARD, TAG_MASK, TAG_PTR, TAG_SHIFT};
 use super::counts::{COUNT, address, drop, dup, is_new, push};
 use super::strings::free_text;
 use super::{FN_ALLOC, FN_EMPTY, FN_RELEASE, GL_STATE, IMP_GROW, IMP_LOG_FULL};
@@ -79,6 +79,26 @@ pub(super) fn give_up(f: &mut Function, result: I<'_>) {
             I::Return,
         ],
     );
+}
+
+/// Bails out of a function that returns `result` then unless the local `value`
+/// points to an object, whose address goes to `object`.
+pub(super) fn expect_pointer(f: &mut Function, value: u32, object: u32, result: I<'_>) {
+    push(
+        f,
+        &[
+            I::LocalGet(value),
+            I::I64Const(i64::from(TAG_SHIFT)),
+            I::I64ShrU,
+            I::I64Const(((TAG_MASK >> TAG_SHIFT) | TAG_PTR).cast_signed()),
+            I::I64Ne,
+            I::If(EMPTY),
+        ],
+    );
+    give_up(f, result);
+    f.instruction(&I::End);
+    address(f, value);
+    f.instruction(&I::LocalSet(object));
 }
 
 /// Counts the size of a block of `cap` words, which goes into `bytes`, or gives

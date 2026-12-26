@@ -19,6 +19,9 @@ pub(super) struct HeapPlan {
     pub(super) regions: RegionPlan,
     /// The entries whose calls can make objects.
     pub(super) makers: BTreeSet<usize>,
+    /// The entries that neither read nor make objects. They gain only when they
+    /// pass on one, which the arena would copy.
+    pub(super) movers: BTreeSet<usize>,
     /// The functions that can meet new objects: those a maker can run.
     pub(super) counting: BTreeSet<usize>,
     /// The fields of dictionaries that can have a getter.
@@ -32,8 +35,9 @@ pub(super) fn plan(bytecode: &EnginePrepared) -> HeapPlan {
     let getters = getters(bytecode);
     let mut needed = BTreeSet::new();
     let mut makers = BTreeSet::new();
+    let mut movers = BTreeSet::new();
     let mut counting = BTreeSet::new();
-    plan.entries.retain(|entry| {
+    for entry in &plan.entries {
         let reached = reachable(bytecode, &plan.pure_funcs, &getters, entry.code);
         let any = |test: &dyn Fn(&Instr) -> bool| {
             (reached.iter()).any(|&code| bytecode.functions[code].instructions.iter().any(test))
@@ -43,19 +47,19 @@ pub(super) fn plan(bytecode: &EnginePrepared) -> HeapPlan {
             makers.insert(entry.code);
             counting.extend(reached.iter().copied());
         }
-        let gains = allocates || any(&reads_objects);
-        if gains {
-            needed.extend(reached);
+        if !allocates && !any(&reads_objects) {
+            movers.insert(entry.code);
         }
-        gains
-    });
-    plan.entry_by_code = (plan.entries.iter().enumerate())
-        .map(|(idx, entry)| (entry.code, idx))
-        .collect();
+        needed.extend(reached);
+    }
+    if movers.len() == plan.entries.len() {
+        plan.entries.clear();
+    }
     plan.pure_funcs = needed;
     HeapPlan {
         regions: plan,
         makers,
+        movers,
         counting,
         getters,
     }

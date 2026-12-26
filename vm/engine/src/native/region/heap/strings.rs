@@ -12,10 +12,10 @@ use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
 use super::super::arena::{GL_BAILOUT_CODE, mem0};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
-use super::super::layout::{TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT};
-use super::counts::{COUNT, NEW_POINTER, address, drop, is_new, push};
+use super::super::layout::{TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_SHIFT};
+use super::counts::{COUNT, NEW_POINTER, drop, is_new, push};
 use super::emit::{AUX, emit_expect_object, set_slot};
-use super::objects::give_up;
+use super::objects::{expect_pointer, give_up};
 use super::texts::op;
 use super::{FN_ALLOC, FN_JOIN, FN_ORDER, FN_STRING, IMP_TEXT};
 use crate::opcode::{Instr, ValueSource};
@@ -46,25 +46,11 @@ const EMPTY: BlockType = BlockType::Empty;
 
 /// Gives up unless the local `value` is a string, whose address goes to `object`.
 fn expect_string(f: &mut Function, value: u32, object: u32, result: I<'_>) {
-    let pointer = ((TAG_MASK >> TAG_SHIFT) | TAG_PTR).cast_signed();
+    expect_pointer(f, value, object, result.clone());
     push(
         f,
         &[
-            I::LocalGet(value),
-            I::I64Const(i64::from(TAG_SHIFT)),
-            I::I64ShrU,
-            I::I64Const(pointer),
-            I::I64Ne,
-            I::If(EMPTY),
-        ],
-    );
-    give_up(f, result.clone());
-    f.instruction(&I::End);
-    address(f, value);
-    push(
-        f,
-        &[
-            I::LocalTee(object),
+            I::LocalGet(object),
             I::I32Load8U(mem0(0, 0)),
             I::I32Const(i32::from(OBJ_STRING)),
             I::I32Ne,
@@ -252,7 +238,7 @@ pub(super) fn free_text(f: &mut Function, object: u32) {
 }
 
 /// Returns when a function that was called gave up.
-fn emit_return_after_bailout(em: &mut FnEmitter<'_, '_>) {
+pub(super) fn emit_return_after_bailout(em: &mut FnEmitter<'_, '_>) {
     em.f.instruction(&I::GlobalGet(GL_BAILOUT_CODE));
     em.push_if(EMPTY);
     push_ops(em, &[I::I64Const(0), I::Return]);

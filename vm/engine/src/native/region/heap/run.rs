@@ -122,9 +122,12 @@ impl HeapRegions {
         }))
     }
 
-    /// The place of the entry of `code`, for `run`.
-    pub(crate) fn entry(&self, code: usize) -> Option<usize> {
-        self.plan.regions.entry_by_code.get(&code).copied()
+    /// The place of the entry of `code`, for `run`. `None` when a call with
+    /// `args` does not gain from the heap.
+    pub(crate) fn entry(&self, code: usize, args: &[FlatVal]) -> Option<usize> {
+        let entry = self.plan.regions.entry_by_code.get(&code)?;
+        let gains = !self.plan.movers.contains(&code) || args.iter().any(|arg| arg.is_ptr());
+        gains.then_some(*entry)
     }
 
     /// Runs `entry` on `args`, which stay with the caller.
