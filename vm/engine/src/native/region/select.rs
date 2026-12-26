@@ -230,8 +230,7 @@ fn compute_escaped_loop_exits(
     bytecode: &EnginePrepared,
     pure_funcs: &BTreeSet<usize>,
 ) -> BTreeMap<usize, BTreeSet<usize>> {
-    let mut escaped: BTreeMap<usize, BTreeSet<usize>> =
-        pure_funcs.iter().map(|&c| (c, BTreeSet::new())).collect();
+    let mut escaped: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     let mut local_loops: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for &code in pure_funcs {
         let mut loops = BTreeSet::new();
