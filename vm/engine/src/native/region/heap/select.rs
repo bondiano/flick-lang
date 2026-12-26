@@ -206,7 +206,7 @@ fn reachable(
 ) -> BTreeSet<usize> {
     let mut reached = BTreeSet::from([code]);
     let mut work = vec![code];
-    let mut applied = false;
+    let mut any_closure = false;
     while let Some(code) = work.pop() {
         let mut found = Vec::new();
         for instr in &bytecode.functions[code].instructions {
@@ -218,8 +218,8 @@ fn reachable(
             match instr {
                 Instr::Call { code, .. } | Instr::TailCall { code, .. } => found.push(*code),
                 Instr::Global { global, .. } => found.push(bytecode.globals[*global]),
-                _ if applies && !applied => {
-                    applied = true;
+                _ if applies && !any_closure => {
+                    any_closure = true;
                     let is_closure = |&code: &usize| bytecode.functions[code].params.len() == 2;
                     found.extend(functions.iter().copied().filter(is_closure));
                 }

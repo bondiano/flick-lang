@@ -9,7 +9,7 @@ use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
-module Regions.Dictionaries exposing (nested, above, passed, held)
+module Regions.Dictionaries exposing (nested, above, passed, held, known)
 
 import Host
 
@@ -93,6 +93,16 @@ let held n =
   Host.raw_stdout_line "run"
   let one = sizer 2 (n, 5)
   (one (3, n), one (n, n))
+
+// the pool has the dictionary of this type
+level : Int -> Int
+let level n = weight_of (nest 1 ((n, 1), (2, n))) 3
+
+known : Int ->{IO} Int
+let known n =
+  Host.raw_stdout_line "run"
+  let one = level n
+  one + level (n + 1)
 "#;
 
 #[test]
@@ -100,10 +110,9 @@ fn dictionaries_are_made_and_read_in_place() {
     if !native::is_native_regions_enabled() {
         return;
     }
-    let functions = ["nested", "above", "passed", "held"];
     let module = "Regions.Dictionaries";
-    let entries = functions.map(|function| Name::new(module, function));
-    let program = lower_source(SRC, &entries);
+    let functions = ["nested", "above", "passed", "held", "known"];
+    let program = lower_source(SRC, &functions.map(|function| Name::new(module, function)));
     for function in functions {
         for n in 1..=4 {
             let counters = run_program(&program, module, &mut Heap::new(), function, n);
