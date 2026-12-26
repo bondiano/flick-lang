@@ -13,7 +13,7 @@ use super::super::layout::{GL_BAILOUT_CODE, GL_STACK_BUDGET, mem0};
 use super::super::layout::{
     TAG_BOOL, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_SMALL_NUM,
 };
-use super::counts::{address, push};
+use super::counts::{address, charge_items, push};
 use super::emit::{AUX, FIRST_SLOT, INLINE_KIND, META, SLOTS};
 use super::objects::give_up;
 use super::strings::{emit_return_after_bailout, push_texts};
@@ -105,6 +105,7 @@ pub(super) fn equal() -> Body {
         find_fields(&mut f, parts, kind);
     }
     return_for_shapes(&mut f, left, right);
+    charge_items(&mut f, left.len);
     push(&mut f, &[I::I32Const(0), I::LocalSet(at)]);
     return_for_fields(&mut f, left, right, at, next);
     push(&mut f, &[I::Br(0), I::End, I::Unreachable, I::End]);

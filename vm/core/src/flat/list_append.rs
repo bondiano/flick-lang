@@ -3,8 +3,8 @@
 
 use super::heap::{FlatHeap, FlatId};
 use super::layout::{
-    HEADER_WORDS, OBJ_LIST, OBJ_LIST_SLICE, block_size, object_slots, pack_word1, with_aux,
-    word0_kind, word0_refcount, word1_aux_id, word1_cap_words,
+    HEADER_WORDS, OBJ_LIST, OBJ_LIST_SLICE, block_class, block_size, object_slots, pack_word1,
+    with_aux, word0_kind, word0_refcount, word1_aux_id, word1_cap_words,
 };
 use super::val::FlatVal;
 use crate::heap::Error;
@@ -25,8 +25,18 @@ impl FlatHeap {
         (self.byte_limit).is_none_or(|cap| self.live_bytes.saturating_add(bytes) <= cap)
     }
 
+    /// Whether there is a free block of `words`, or the memory and the addresses
+    /// for a new one.
+    fn can_take_block(&mut self, words: usize) -> bool {
+        if self.free.get(block_class(words)).is_some_and(|&it| it != 0) {
+            return true;
+        }
+        let end = self.words.len().checked_add(words);
+        end.is_some_and(|end| u32::try_from(end).is_ok()) && self.words.try_reserve(words)
+    }
+
     pub(super) fn reserve_growth_bytes(&mut self, extra_bytes: usize) -> Result<(), Error> {
-        if !self.has_room_for(extra_bytes) {
+        if !self.has_room_for(extra_bytes) || !self.can_take_block(extra_bytes.div_ceil(8)) {
             self.byte_limit_exceeded = true;
             return Err(Error::LimitExceeded(LimitKind::HeapMemory));
         }

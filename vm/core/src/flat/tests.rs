@@ -1,6 +1,7 @@
 use std::mem::size_of;
 
 use super::*;
+use crate::LimitKind;
 use crate::heap::{Error, Heap, Value};
 
 #[test]
@@ -504,4 +505,35 @@ fn lists_are_equal_by_their_items() {
     flat.drop_values(vec![list, same, shorter, slice, tuple])
         .expect("drop");
     flat.finish().expect("no leaks");
+}
+
+#[test]
+fn a_long_list_gives_its_block_to_nothing_smaller() {
+    let mut heap = FlatHeap::new();
+    let items: Vec<_> = (0..100_000).map(|n| heap.from_int64(n)).collect();
+    let list = heap.construct_tagged(TAG_LIST, items.len(), &items);
+    heap.set_drop_budget(Some(1_000));
+    assert!(heap.drop_reuse(list).expect("drop").is_reuse_null());
+    // the items go in slices, the last ones too
+    let mut freed = 0;
+    loop {
+        let now = heap.stats().frees;
+        assert!(now - freed <= 1_000, "{} at once", now - freed);
+        freed = now;
+        if !heap.has_pending_drops() {
+            break;
+        }
+        heap.drain_drops(1_000).expect("drain");
+    }
+    heap.finish().expect("no leaks");
+}
+
+#[test]
+fn a_list_that_no_memory_is_left_for_is_an_error() {
+    let mut heap = FlatHeap::new();
+    let error = heap
+        .reserve_growth_bytes(usize::MAX - 7)
+        .expect_err("too much");
+    assert!(matches!(error, Error::LimitExceeded(LimitKind::HeapMemory)));
+    assert!(heap.reserve_growth_bytes(1 << 20).is_ok());
 }
