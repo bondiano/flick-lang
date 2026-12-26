@@ -36,6 +36,10 @@ break programs.
 - The playground answers its first check about 10 times sooner: its worker
   loads the checked interfaces of the built-in modules beside the compiler
   instead of checking those modules on every visit.
+- [`flick store gc`](docs/src/content/docs/reference/vm.md#collecting-a-store)
+  removes from a store what none of its pinned programs needs, and
+  `--unpin <root>` gives a program up. It removes nothing while a build or a
+  run uses the store.
 - The browser REPL takes the first phrase at once and prepares the standard
   library behind it, in about half the time.
 - `check`, `build`, `test` and `prove` with `--watch`, and `dev`, start on a

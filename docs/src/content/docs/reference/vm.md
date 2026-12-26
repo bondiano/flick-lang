@@ -57,6 +57,22 @@ flick build --target vm --store ../pins      # Main.answer 01010501…:0
 flick run --target vm --store ../pins --code 01010501…:0 -- 41
 ```
 
+### Collecting a store
+
+A store keeps every program pinned in it until you give one up. `flick store gc --store <dir>` removes what no pinned program needs, such as the objects of a build that was cut short, and prints a `<root> <Module>` line for each program that stays. `--unpin <root>` gives a program up first: its objects go unless another program shares them, and its images go with it. When two programs share pinned code, `--code` keeps working while either stays.
+
+```sh
+flick store gc --store ../pins --unpin 01010f01…
+# 01010f01… Main
+# kept 412 objects, 1830211 bytes; removed 9 objects, 40112 bytes
+```
+
+`--max-size <bytes>` sets a limit for what stays. A pinned program is never removed to meet it: the command removes the rest, says how much the programs take and exits with 1.
+
+Nothing is removed while another process uses the store. A build with `--store` holds the store from its first object to its last record, and a run holds it until the program is loaded. The command then says that the store is in use and exits with 1 without waiting. The operating system ends the hold of a process that crashes or is killed, so there is nothing to clean up by hand and no time limit. A program that already runs has everything in memory.
+
+Nothing is removed either when a pinned program does not read whole, or when the store holds files of another version of Flick. The error is a `FLICK-P012` that names the program: build it again with `--store`, or give it up. Collect a store only when every Flick that uses it is newer than 0.5.0, since older ones do not hold it. A store on a network filesystem needs one that supports file locks between machines.
+
 ### Choosing a runtime
 
 The `--runtime` flag overrides `runtime` in the `[target.vm]` table of `flick.toml`. The default is `dev`. The runtime limits the available services and acceleration. Select the build profile, execution tier and sandbox grants separately.

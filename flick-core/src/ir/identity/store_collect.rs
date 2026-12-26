@@ -58,7 +58,7 @@ pub enum CollectError {
     /// A root to unpin that no program of the store has.
     Unpinned(ManifestHash),
     /// A pinned program whose closure does not read.
-    Program(ManifestHash, ProgramError),
+    Program(ManifestHash, Box<ProgramError>),
     /// A manifest that does not read, so nothing says what it pins.
     Manifest(ManifestHash, StoreError),
     /// A file another version of flick may have written.
@@ -136,7 +136,7 @@ impl Collector {
             }
             let closure = manifest
                 .closure(&self.store, DecodeLimits::DEFAULT)
-                .map_err(|error| CollectError::Program(root, error))?;
+                .map_err(|error| CollectError::Program(root, Box::new(error)))?;
             live.insert(*id);
             live.extend(closure.objects.into_keys());
             programs.push((root, manifest));
@@ -198,7 +198,7 @@ impl Collector {
                 found,
                 ..
             }))) if OTHER_MANIFESTS.contains(&found.as_str()) => Ok(None),
-            Err(error) => Err(CollectError::Program(address, error)),
+            Err(error) => Err(CollectError::Program(address, Box::new(error))),
         }
     }
 
