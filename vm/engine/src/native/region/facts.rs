@@ -28,24 +28,26 @@ pub(crate) enum ValueFact {
 }
 
 impl ValueFact {
-    /// What is known when the interpreter may have made the value.
-    fn of_interpreter(self, specialized: &BTreeSet<usize>) -> Self {
-        let each = |fact: Self| fact.of_interpreter(specialized);
+    /// Forgets what is not so when the interpreter made the value.
+    fn forget_closures(&mut self, specialized: &BTreeSet<usize>) {
         match self {
-            Self::Closure { code } if specialized.contains(&code) => Self::Unknown,
-            Self::Tagged { tag, fields } => Self::Tagged {
-                tag,
-                fields: fields.into_iter().map(each).collect(),
-            },
-            Self::Record(fields) => {
-                Self::Record((fields.into_iter().map(|(name, fact)| (name, each(fact)))).collect())
+            Self::Closure { code } if specialized.contains(code) => *self = Self::Unknown,
+            Self::Tagged { fields, .. } => {
+                for fact in fields {
+                    fact.forget_closures(specialized);
+                }
             }
-            Self::Dict(entries) => Self::Dict(
-                (entries.into_iter())
-                    .map(|(id, (is_getter, fact))| (id, (is_getter, each(fact))))
-                    .collect(),
-            ),
-            fact => fact,
+            Self::Record(fields) => {
+                for (_, fact) in fields {
+                    fact.forget_closures(specialized);
+                }
+            }
+            Self::Dict(entries) => {
+                for (_, fact) in entries.values_mut() {
+                    fact.forget_closures(specialized);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -375,12 +377,12 @@ fn step_instr(
             });
         }
         Instr::Global { dst, global } => {
-            slots[*dst] = bytecode
-                .globals
-                .get(*global)
+            let init = bytecode.globals.get(*global);
+            let mut fact = init
                 .and_then(|init| facts.return_facts.get(init).cloned().flatten())
-                .map(|fact| fact.of_interpreter(&facts.specialized))
-                .or(Some(ValueFact::Unknown));
+                .unwrap_or(ValueFact::Unknown);
+            fact.forget_closures(&facts.specialized);
+            slots[*dst] = Some(fact);
         }
         Instr::Call {
             dst,
