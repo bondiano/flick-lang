@@ -37,8 +37,8 @@ break programs.
   loads the checked interfaces of the built-in modules beside the compiler
   instead of checking those modules on every visit.
 - A release brings the checked built-in modules with it, so the first
-  `flick repl` outside a project after an install starts in 0.08 seconds
-  instead of 0.8. The archive grows by 2 MB.
+  `flick repl`, `check` or `build` after an install starts as fast as a later
+  one: `flick repl` in 0.08 seconds instead of 0.8. The archive grows by 4 MB.
 - The first command that builds or runs code with a new compiler or a new
   `std` checks the built-in modules once instead of twice.
 - The browser REPL takes the first phrase at once and prepares the standard

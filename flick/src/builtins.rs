@@ -72,23 +72,27 @@ fn stored(stages_by_class: bool, extension: &str, kind: &str) -> Option<Vec<u8>>
     })
 }
 
-/// Writes the files a release brings for this binary to `dir`, so its first
-/// run reads the built-in modules instead of checking them.
+/// Writes the files a release brings for this binary to `dir`, for both ways
+/// to check, so a first run reads the built-in modules instead of checking
+/// them.
 pub fn write_seed(dir: &Path) -> Result<(), String> {
-    build::builtin_bundle_of(false);
-    build::builtin_preflight_of(false);
-    let name = seed_name(false).ok_or("cannot read the executable of flick")?;
-    for (extension, kind) in [
-        (INTERFACES, INTERFACES_RECORD),
-        (PREFLIGHT, PREFLIGHT_RECORD),
-        (MODULES, MODULES_RECORD),
-    ] {
-        let name = name.with_extension(extension);
-        let bytes = stored(false, extension, kind)
-            .ok_or_else(|| format!("`{}` was not saved to the cache", name.display()))?;
-        let path = dir.join(&name);
-        verified::write(&path, kind, &name.to_string_lossy(), bytes)
-            .map_err(|e| format!("cannot write `{}`: {e}", path.display()))?;
+    for stages_by_class in [false, true] {
+        prepare_to_lower(stages_by_class).map_err(|problem| problem.message)?;
+        build::builtin_bundle_of(stages_by_class);
+        build::builtin_preflight_of(stages_by_class);
+        let name = seed_name(stages_by_class).ok_or("cannot read the executable of flick")?;
+        for (extension, kind) in [
+            (INTERFACES, INTERFACES_RECORD),
+            (PREFLIGHT, PREFLIGHT_RECORD),
+            (MODULES, MODULES_RECORD),
+        ] {
+            let name = name.with_extension(extension);
+            let bytes = stored(stages_by_class, extension, kind)
+                .ok_or_else(|| format!("`{}` was not saved to the cache", name.display()))?;
+            let path = dir.join(&name);
+            verified::write(&path, kind, &name.to_string_lossy(), bytes)
+                .map_err(|e| format!("cannot write `{}`: {e}", path.display()))?;
+        }
     }
     Ok(())
 }
