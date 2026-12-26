@@ -10,11 +10,9 @@ use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
 use super::super::arena::mem0;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
-use super::super::layout::TAG_INT;
 use super::counts::{COUNT, NEW_POINTER, address, drop, dup, is_new, push};
-use super::emit::{AUX, FIRST_SLOT, META, SLOTS, bail_if, emit_has_tag, emit_view_of, set_slot};
+use super::emit::{AUX, FIRST_SLOT, META, SLOTS, set_slot};
 use super::objects::{expect_pointer, give_up};
-use super::patterns::emit_rest;
 use super::strings::emit_return_after_bailout;
 use super::{FN_ALLOC, FN_APPEND, FN_RELEASE};
 
@@ -459,54 +457,4 @@ pub(super) fn emit_append(em: &mut FnEmitter<'_, '_>, dst: usize, left: usize, r
     );
     set_slot(em, dst);
     emit_return_after_bailout(em);
-}
-
-/// `List.drop count list`.
-pub(super) fn emit_rest_of(em: &mut FnEmitter<'_, '_>, dst: usize, count: usize, list: usize) {
-    let (count, list, items, place) = (em.slot(count), em.slot(list), em.s_i64_0, em.s_i64_1);
-    let (first, len) = (em.s_i32_2, em.s_i32_3);
-    em.f.instruction(&I::LocalGet(count));
-    emit_has_tag(em, TAG_INT);
-    em.f.instruction(&I::I32Eqz);
-    bail_if(em);
-    em.f.instruction(&I::LocalGet(list));
-    emit_view_of(em);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i64_2),
-            I::LocalSet(items),
-            // at least none of them and at most all
-            I::LocalGet(count),
-            I::I32WrapI64,
-            I::LocalTee(em.s_i32_0),
-            I::I32Const(0),
-            I::LocalGet(em.s_i32_0),
-            I::I32Const(0),
-            I::I32GtS,
-            I::Select,
-            I::LocalTee(em.s_i32_0),
-            I::LocalGet(len),
-            I::LocalGet(em.s_i32_0),
-            I::LocalGet(len),
-            I::I32LtU,
-            I::Select,
-            I::LocalTee(em.s_i32_0),
-            I::LocalGet(first),
-            I::I32Add,
-            I::I64ExtendI32U,
-            I::LocalGet(len),
-            I::LocalGet(em.s_i32_0),
-            I::I32Sub,
-            I::I64ExtendI32U,
-            I::I64Const(32),
-            I::I64Shl,
-            I::I64Or,
-            I::LocalSet(place),
-        ],
-    );
-    emit_rest(em, items, place);
-    em.drop_value(list);
-    em.f.instruction(&I::LocalGet(items));
-    set_slot(em, dst);
 }

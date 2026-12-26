@@ -16,7 +16,7 @@ use wasmtime::{
 use super::super::facts::RegionFacts;
 use super::super::layout::{val_initializing, val_uninit};
 use super::select::{HeapPlan, plan};
-use super::{direct, module, texts};
+use super::{Tables, direct, module, numbers, texts};
 use crate::machine_state::GlobalState;
 use crate::native::entry_call::EntryCall;
 use crate::opcode::Prepared as EnginePrepared;
@@ -107,12 +107,12 @@ impl HeapRegions {
             return Ok(None);
         }
         let facts = RegionFacts::analyze(bytecode, &plan.regions);
-        let (wasm, literals) = module::encode(bytecode, &plan, &facts)?;
+        let (wasm, tables) = module::encode(bytecode, &plan, &facts)?;
         let engine = heap_engine()?;
         let module = Module::new(engine, wasm).map_err(|err| err.to_string())?;
         // otherwise the first run does this, and takes memory for it
         (module.initialize_copy_on_write_image()).map_err(|err| err.to_string())?;
-        let instance = linker(engine, bytecode, literals)
+        let instance = linker(engine, bytecode, tables)
             .and_then(|linker| linker.instantiate_pre(&module))
             .map_err(|err| err.to_string())?;
         Ok(Some(Self {
@@ -215,7 +215,7 @@ impl HeapRegions {
 fn linker(
     engine: &Engine,
     bytecode: &EnginePrepared,
-    literals: Vec<String>,
+    Tables { literals, ops }: Tables,
 ) -> wasmtime::Result<Linker<FlatHeap>> {
     let mut linker = Linker::new(engine);
     linker.func_wrap("flick_vm", "field_slot", |shape: i32, field: i32| -> i32 {
@@ -254,6 +254,16 @@ fn linker(
         "text",
         move |mut caller: Caller<'_, FlatHeap>, op: i32, a: i64, b: i64| -> i32 {
             texts::run(caller.data_mut(), &literals, op, a, b)
+        },
+    )?;
+    linker.func_wrap(
+        "flick_vm",
+        "number",
+        move |mut caller: Caller<'_, FlatHeap>, op: i32, a: i64, b: i64| -> i64 {
+            let [a, b] = [a, b].map(|raw| FlatVal::from_raw(raw.cast_unsigned()));
+            numbers::run(caller.data_mut(), ops[op.cast_unsigned() as usize], a, b)
+                .raw()
+                .cast_signed()
         },
     )?;
     let codes = bytecode.code_indices.clone();

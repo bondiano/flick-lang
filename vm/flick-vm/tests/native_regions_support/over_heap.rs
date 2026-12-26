@@ -23,6 +23,7 @@ import Host
 import Int
 import List
 import Option
+import String
 
 type Shape = Circle Int | Rect Int Int | Empty
 type Color = Red | Green | Blue
@@ -201,10 +202,18 @@ let equal_text n =
   Host.raw_stdout_line "run"
   (same_name 3 p { ...p; name = "3" }, same_name 3 p p, same_color 3 c Green, same_color 3 c Red)
 
+// there is no code over the heap that tells these two apart
+untagged type Part = Whole Int | Text String
+
+size : Part -> Int
+let size part = match part with
+  | Whole n -> n
+  | Text text -> String.length text
+
 elsewhere : Int ->{IO} (Int, Int, Int)
 let elsewhere n =
   let add = fun m -> m * 3 + n
-  let square = fun m -> m ** 2 % 7 + m
+  let square = fun m -> size (if m > 40 then Whole (m % 7 + n) else Text (show m))
   Host.raw_stdout_line "run"
   (call_times 4 add 1, call_times 4 square n, call_times 4 add 2)
 

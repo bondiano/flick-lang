@@ -81,57 +81,60 @@ impl FlatHeap {
                 _ => Err(Error::ExpectedString),
             },
             OBJ_STRING => {
-                let cap_limit = self.byte_limit;
-                let cur_live = self.live_bytes;
-                let mut exceeded = false;
-                let extra_bytes = match self.cold_get_mut(aux) {
-                    Some(ColdObject::String {
-                        text,
-                        ascii,
-                        utf16_cache,
-                    }) => {
-                        if *ascii == AsciiState::Unknown && text.is_ascii() {
-                            *ascii = AsciiState::Ascii;
-                            0
-                        } else if *ascii != AsciiState::Ascii && utf16_cache.is_none() {
-                            *ascii = AsciiState::NonAscii;
-                            let units: Box<[u16]> = text.encode_utf16().collect();
-                            let bytes = units.len().saturating_mul(2);
-                            if let Some(cap) = cap_limit
-                                && cur_live.saturating_add(bytes) > cap
-                            {
-                                exceeded = true;
-                                0
-                            } else {
-                                *utf16_cache = Some(units);
-                                bytes
-                            }
-                        } else {
-                            0
-                        }
-                    }
-                    _ => return Err(Error::ExpectedString),
-                };
-                if exceeded {
+                let room =
+                    (self.byte_limit).map_or(usize::MAX, |cap| cap.saturating_sub(self.live_bytes));
+                let Some(bytes) = self.make_units(aux, room)? else {
                     self.byte_limit_exceeded = true;
                     return Err(Error::LimitExceeded(LimitKind::HeapMemory));
+                };
+                if bytes > 0 {
+                    self.add_live_bytes(bytes);
                 }
-                if extra_bytes > 0 {
-                    self.add_live_bytes(extra_bytes);
-                }
-                match self.cold_get(aux) {
-                    Some(ColdObject::String {
-                        text,
-                        ascii: AsciiState::Ascii,
-                        ..
-                    }) => Ok(StringUnits::Ascii(text.as_bytes())),
-                    Some(ColdObject::String {
-                        utf16_cache: Some(units),
-                        ..
-                    }) => Ok(StringUnits::Utf16(units)),
-                    _ => Err(Error::ExpectedString),
-                }
+                self.units_of_text(aux)
             }
+            _ => Err(Error::ExpectedString),
+        }
+    }
+
+    /// Finds out whether the text `idx` is ASCII and makes the UTF-16 units of one
+    /// that is not. Tells the bytes they take, or `None` when that is over `room`.
+    pub(super) fn make_units(&mut self, idx: u32, room: usize) -> Result<Option<usize>, Error> {
+        let Some(ColdObject::String {
+            text,
+            ascii,
+            utf16_cache,
+        }) = self.cold_get_mut(idx)
+        else {
+            return Err(Error::ExpectedString);
+        };
+        if *ascii == AsciiState::Unknown && text.is_ascii() {
+            *ascii = AsciiState::Ascii;
+        }
+        if *ascii == AsciiState::Ascii || utf16_cache.is_some() {
+            return Ok(Some(0));
+        }
+        *ascii = AsciiState::NonAscii;
+        let units: Box<[u16]> = text.encode_utf16().collect();
+        let bytes = units.len().saturating_mul(2);
+        if bytes > room {
+            return Ok(None);
+        }
+        *utf16_cache = Some(units);
+        Ok(Some(bytes))
+    }
+
+    /// The units of the text `idx`, which [`Self::make_units`] has seen.
+    pub(super) fn units_of_text(&self, idx: u32) -> Result<StringUnits<'_>, Error> {
+        match self.cold_get(idx) {
+            Some(ColdObject::String {
+                text,
+                ascii: AsciiState::Ascii,
+                ..
+            }) => Ok(StringUnits::Ascii(text.as_bytes())),
+            Some(ColdObject::String {
+                utf16_cache: Some(units),
+                ..
+            }) => Ok(StringUnits::Utf16(units)),
             _ => Err(Error::ExpectedString),
         }
     }

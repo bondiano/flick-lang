@@ -1,13 +1,16 @@
 //! The functions that manage the blocks of new objects.
 
 use flick_vm_core::flat::native_objects::{LISTED_WORDS, state};
-use flick_vm_core::flat::{FlatVal, OBJ_CLOSURE, OBJ_RECORD, OBJ_REUSE_TOKEN, pack_word0};
+use flick_vm_core::flat::{
+    FlatVal, OBJ_CLOSURE, OBJ_RECORD, OBJ_REUSE_TOKEN, SCALAR64_WORDS, pack_word0,
+};
 use wasm_encoder::{BlockType, Function, Instruction as I, MemArg, ValType};
 
 use super::super::arena::{GL_BAILOUT_CODE, mem0};
 use super::super::layout::{BAILOUT_GUARD, TAG_MASK, TAG_PTR, TAG_SHIFT};
 use super::counts::{COUNT, address, drop, dup, is_new, push};
 use super::strings::free_text;
+use super::wide::is_wide_kind;
 use super::{FN_ALLOC, FN_EMPTY, FN_RELEASE, GL_STATE, IMP_GROW, IMP_LOG_FULL};
 
 /// The count of slots, in the first word.
@@ -349,11 +352,22 @@ pub(super) fn release() -> Function {
         &mut f,
         &[
             I::LocalGet(object),
-            I::I64Const(0),
-            I::I64Store(mem0(0, 3)),
+            I::I32Load8U(mem0(0, 0)),
+            I::LocalSet(count),
+            I::I32Const(SCALAR64_WORDS as i32),
             I::LocalGet(object),
             I::I32Load16U(mem0(CAP, 1)),
+        ],
+    );
+    is_wide_kind(&mut f, count);
+    push(
+        &mut f,
+        &[
+            I::Select,
             I::LocalSet(count),
+            I::LocalGet(object),
+            I::I64Const(0),
+            I::I64Store(mem0(0, 3)),
         ],
     );
     find_lists(&mut f, count, lists, child);
@@ -362,8 +376,13 @@ pub(super) fn release() -> Function {
         &[
             I::LocalGet(object),
             I::LocalGet(lists),
-            I::I32Load(of_state(state::OWN_FREE)),
-            I::I32Store(mem0(NEXT, 2)),
+            I::I64Load32U(of_state(state::OWN_FREE)),
+            I::LocalGet(count),
+            I::I64ExtendI32U,
+            I::I64Const(32),
+            I::I64Shl,
+            I::I64Or,
+            I::I64Store(mem0(NEXT, 3)),
             I::LocalGet(lists),
             I::LocalGet(object),
             I::I32Const(3),

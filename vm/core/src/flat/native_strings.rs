@@ -8,7 +8,7 @@
 use super::cold::ColdObject;
 use super::heap::FlatHeap;
 use super::native_objects::state;
-use crate::heap::AsciiState;
+use crate::heap::{AsciiState, StringUnits};
 
 /// The texts of the running native call.
 #[derive(Default)]
@@ -46,6 +46,29 @@ impl FlatHeap {
             ColdObject::String { text, .. } => Some(text),
             _ => None,
         }
+    }
+
+    /// The UTF-16 units of the text `idx`, which a new string has or an older one.
+    /// `None` when there is no room for them.
+    pub fn text_units(&mut self, idx: u32, is_new: bool) -> Option<StringUnits<'_>> {
+        if is_new {
+            let left = self.words[self.native.state + state::LEFT];
+            let bytes = self.make_units(idx, usize::try_from(left).ok()?).ok()??;
+            self.take_new_bytes(bytes)?;
+        } else {
+            let room =
+                (self.byte_limit).map_or(usize::MAX, |cap| cap.saturating_sub(self.live_bytes));
+            let bytes = self.make_units(idx, room).ok()??;
+            if bytes > 0 {
+                self.add_live_bytes(bytes);
+                // a call that makes nothing may have no state
+                if self.native.state != 0 {
+                    let left = self.native.state + state::LEFT;
+                    self.words[left] = self.words[left].saturating_sub(bytes as u64);
+                }
+            }
+        }
+        self.units_of_text(idx).ok()
     }
 
     /// Appends the text `more` to the text `idx`, which one new string has.

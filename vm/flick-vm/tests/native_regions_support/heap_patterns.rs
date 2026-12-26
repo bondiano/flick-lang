@@ -9,13 +9,21 @@ use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
-module Regions.Patterns exposing (pairs, nested, lists, records, choices, numbers, kept)
+module Regions.Patterns exposing (pairs, nested, lists, records, choices, numbers, kept, bare)
 
 import Host
 
 type Shape = Dot | Box Int Int | Group Shape Shape
 
 type alias Point = { x : Int; y : Int }
+
+// the values of these are the field and the literals
+
+unboxed type Minutes = Minutes Int
+
+untagged type Method = Get = "GET" | Post = "POST" | Delete = "DELETE"
+
+untagged type Level = Low = 1 | High = 20
 
 pair_of : Int -> Shape -> Shape -> Int
 let rec pair_of turns a b =
@@ -103,6 +111,16 @@ let rec whole turns shape =
     | ((Group left _ as all), 0) -> (all, left)
     | (all, _) -> (all, all)
 
+spent : Int -> List Minutes -> Method -> Level -> Int
+let rec spent acc times method level =
+  match (times, method, level) with
+  | ([], Get, _) -> acc
+  | ([], Post, Low) -> acc + 1
+  | ([], _, _) -> acc + 2
+  | ([Minutes 0, ...rest], Delete, High) -> spent (acc + 5) rest Get level
+  | ([Minutes n, ...rest], _, High) -> spent (acc + n) rest Delete level
+  | ([Minutes n, ...rest], _, Low) -> spent (acc * 2 + n) rest method High
+
 pairs : Int ->{IO} (Int, Int, Int, Int)
 let pairs n =
   Host.raw_stdout_line "run"
@@ -142,6 +160,12 @@ let kept n =
   let made = shape (n + 3)
   Host.raw_stdout_line "run"
   (whole 2 made, whole 1 (Group (Box n n) made))
+
+bare : Int ->{IO} (Int, Int, Int)
+let bare n =
+  let times = [Minutes n, Minutes 0, Minutes 7]
+  Host.raw_stdout_line "run"
+  (spent 0 times Get Low, spent n [Minutes 0] Delete High, spent n [] Post Low)
 "#;
 
 #[test]
@@ -150,7 +174,7 @@ fn every_form_of_pattern_matches_in_place() {
         return;
     }
     let functions = [
-        "pairs", "nested", "lists", "records", "choices", "numbers", "kept",
+        "pairs", "nested", "lists", "records", "choices", "numbers", "kept", "bare",
     ];
     let module = "Regions.Patterns";
     let entries = functions.map(|function| Name::new(module, function));

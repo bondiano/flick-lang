@@ -15,6 +15,7 @@ use super::super::emit_ops_arith::push_ops;
 use super::super::layout::BAILOUT_GUARD;
 use super::emit::set_slot;
 use super::linear::held_after;
+use super::wide::is_number;
 use crate::opcode::{Instr, Prepared as EnginePrepared};
 
 /// The value of `GL_UNWIND_LOOP` while no loop is being left.
@@ -113,7 +114,9 @@ fn emit_unwinding(em: &mut FnEmitter<'_, '_>) {
 /// Drops what the slots still hold after the instruction at `pc`, and returns.
 fn emit_leave(em: &mut FnEmitter<'_, '_>, pc: usize) {
     for slot in held_after(&em.ctx.bytecode.functions[em.code], pc) {
-        em.drop_value(em.slot(slot));
+        if !is_number(em, slot) {
+            em.drop_value(em.slot(slot));
+        }
     }
     push_ops(em, &[I::I64Const(0), I::Return]);
 }

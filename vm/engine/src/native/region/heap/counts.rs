@@ -116,7 +116,7 @@ impl FnEmitter<'_, '_> {
     }
 
     /// Drops the pointer in the local `value`. Clobbers `s_i32_0` and `s_i32_3`.
-    pub(super) fn drop_value(&mut self, value: u32) {
+    pub(in super::super) fn drop_value(&mut self, value: u32) {
         if self.counts() {
             drop(&mut self.f, value, self.s_i32_0, self.s_i32_3);
             self.note_stores(1);

@@ -14,12 +14,14 @@ use super::super::emit_call_ops::emit_global_load;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
 use super::super::layout::{
-    BAILOUT_GUARD, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_STATIC_CLOSURE,
+    BAILOUT_GUARD, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_STATIC_CLOSURE,
 };
 use super::dictionaries::emit_method;
 use super::patterns::emit_match;
-use super::strings::{emit_length, emit_ordering};
-use super::{GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make};
+use super::strings::{self, emit_ordering};
+use super::{
+    GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make, numbers, reads, wide,
+};
 use crate::opcode::Instr;
 
 /// The count of slots in a header, the high half of its first four bytes.
@@ -37,11 +39,15 @@ pub(super) const INLINE_KIND: i32 = 0xFF | (OBJ_FLAG_COLD_PAYLOAD as i32) << 8;
 /// Emits `instr` if its code differs over the heap.
 pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -> bool {
     match instr {
+        Instr::Dup { dst, src } | Instr::Move { dst, src } if wide::is_number(em, *src) => {
+            wide::emit_copy(em, *dst, *src);
+        }
         Instr::Dup { dst, src } => {
             let value = em.slot(*src);
             em.f.instruction(&I::LocalGet(value));
             set_copy(em, *dst);
         }
+        Instr::Drop { src } if wide::is_number(em, *src) => {}
         Instr::Drop { src } => {
             let value = em.slot(*src);
             em.drop_value(value);
@@ -96,16 +102,6 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
         }
         Instr::Primitive {
             dst,
-            kind: Intrinsic::NumberToFloat,
-            args,
-        } => emit_to_float(em, *dst, args[0]),
-        Instr::Primitive {
-            dst,
-            kind: Intrinsic::StringLength,
-            args,
-        } => emit_length(em, *dst, args[0]),
-        Instr::Primitive {
-            dst,
             kind: Intrinsic::PrimitiveCompare,
             args,
         } => emit_ordering(em, *dst, args[0], args[1]),
@@ -132,52 +128,12 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
         _ => {
             return loops::emit_instr(em, pc, instr)
                 || cells::emit_instr(em, pc, instr)
-                || make::emit_instr(em, instr);
+                || make::emit_instr(em, instr)
+                || numbers::emit_instr(em, instr)
+                || reads::emit_instr(em, instr);
         }
     }
     true
-}
-
-/// Sets `dst` to the float an `Int` or a float stands for.
-fn emit_to_float(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
-    let value = em.slot(value);
-    let int = ((TAG_MASK >> TAG_SHIFT) | TAG_INT).cast_signed();
-    push_ops(
-        em,
-        &[
-            I::LocalGet(value),
-            I::I64Const(i64::from(TAG_SHIFT)),
-            I::I64ShrU,
-            I::I64Const(int),
-            I::I64Eq,
-        ],
-    );
-    em.push_if(BlockType::Result(ValType::I64));
-    push_ops(
-        em,
-        &[
-            I::LocalGet(value),
-            I::I32WrapI64,
-            I::F64ConvertI32S,
-            I::I64ReinterpretF64,
-        ],
-    );
-    em.push_else();
-    let tag = TAG_MASK.cast_signed();
-    push_ops(
-        em,
-        &[
-            I::LocalGet(value),
-            I::I64Const(tag),
-            I::I64And,
-            I::I64Const(tag),
-            I::I64Eq,
-        ],
-    );
-    bail_if(em);
-    em.f.instruction(&I::LocalGet(value));
-    em.pop_end();
-    set_slot(em, dst);
 }
 
 /// Goes to `then_pc` when the condition on the stack holds.
@@ -240,7 +196,7 @@ pub(super) fn emit_has_tag(em: &mut FnEmitter<'_, '_>, tag: u64) {
 /// Turns the value on the stack into the address of its object, kept in
 /// `s_i32_1`, and leaves the kind of the object, kept in `s_i32_2`. Bails out
 /// when the value points to no object.
-fn emit_object_kind(em: &mut FnEmitter<'_, '_>) {
+pub(super) fn emit_object_kind(em: &mut FnEmitter<'_, '_>) {
     let value = em.s_i64_2;
     push_ops(em, &[I::LocalTee(value)]);
     emit_has_tag(em, TAG_PTR);
@@ -344,6 +300,9 @@ fn emit_project(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: us
 
 fn emit_field(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: &str) {
     let object = em.slot(object);
+    if field == strings::NAME_FIELD {
+        return strings::emit_name(em, dst, object);
+    }
     em.f.instruction(&I::LocalGet(object));
     emit_expect_object(em, OBJ_RECORD);
     emit_field_slot(em, FieldId::intern(field));

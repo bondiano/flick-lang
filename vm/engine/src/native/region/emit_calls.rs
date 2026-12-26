@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use flick_core::ir::memory::Intrinsic;
 use wasm_encoder::{BlockType, Function, Instruction, ValType};
 
 use super::arena::{
@@ -168,10 +169,11 @@ fn new_fn_emitter<'a, 'b>(
                 && ctx.facts.devirtualized_apply.get(&(code, pc)) == Some(&code))
     });
 
-    let has_list_cb = func
-        .instructions
-        .iter()
-        .any(|i| matches!(i, Instr::ListCb { .. }));
+    let has_list_cb = func.instructions.iter().any(|instr| match instr {
+        Instr::ListCb { .. } => true,
+        Instr::Primitive { kind, .. } => matches!(kind, Intrinsic::List(_) | Intrinsic::ListRange),
+        _ => false,
+    });
     let extra_i64: u32 = if has_list_cb { 4 } else { 0 };
     let extra_i32: u32 = if has_list_cb { 4 } else { 0 };
     let i64_scratches = 3 + extra_i64;
