@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { ready, replaceSource } from "./helpers.ts";
+import { replaceSource } from "./helpers.ts";
 
+/** A task starts with an error, so its status never names the version `ready` waits for. */
+const loaded = async (page: Page): Promise<void> => {
+  await expect(page.locator(".fp-status")).not.toHaveClass(/fp-status-loading/, { timeout: 60_000 });
+  await expect(page.locator(".fp-cm .cm-content")).toBeVisible();
+};
 const lesson = (page: Page) => page.locator(".fp-lesson");
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const done = (page: Page): Promise<string | null> => page.evaluate(() => localStorage.getItem("flick.lesson.signatures.01.done"));
@@ -12,7 +17,7 @@ const endless = `  let mut i = 0\n  while i >= 0 do i = 0\n${right}`;
 
 test("an error the starter does not have is named as another one", async ({ page }) => {
   await page.goto("/tour/signatures/");
-  await ready(page);
+  await loaded(page);
   await replaceSource(page, answer("  missing ()\n"));
   await button(page, "Check answer").click();
   await expect(lesson(page)).toContainText("This is not the error the task starts with.", { timeout: 30_000 });
@@ -21,7 +26,7 @@ test("an error the starter does not have is named as another one", async ({ page
 
 test("a second press, an edit and the deadline each end an endless check, and the next one passes", async ({ page }) => {
   await page.goto("/tour/signatures/");
-  await ready(page);
+  await loaded(page);
   await replaceSource(page, answer(endless));
   await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });
 
@@ -50,7 +55,7 @@ test("a second press, an edit and the deadline each end an endless check, and th
 
 test("an answer made for the shown inputs prints the output and fails the hidden tests", async ({ page }) => {
   await page.goto("/ru/tour/green/");
-  await ready(page);
+  await loaded(page);
   await replaceSource(page, readFileSync(new URL("../exercises/testing/01/overfit.fl", import.meta.url), "utf8"));
   await button(page, "Проверить").click();
   await expect(lesson(page)).toContainText("Вывод совпадает, но тесты не проходят.", { timeout: 40_000 });
