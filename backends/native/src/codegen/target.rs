@@ -11,6 +11,11 @@ pub const LINUX_X86_64_TRIPLE: &str = "x86_64-unknown-linux-gnu";
 pub const LINUX_X86_64_DATALAYOUT: &str =
     "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
 
+/// Exact LLVM 23.1.3 Linux `aarch64` data layout recorded in `docs/backends/native-profile.md`.
+pub const LINUX_AARCH64_TRIPLE: &str = "aarch64-unknown-linux-gnu";
+pub const LINUX_AARCH64_DATALAYOUT: &str =
+    "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32";
+
 /// Exact LLVM 23.1.3 freestanding core `wasm32` data layout recorded in `docs/backends/native-profile.md`.
 pub const WASM32_TRIPLE: &str = "wasm32-unknown-unknown";
 pub const WASM32_DATALAYOUT: &str =
@@ -29,6 +34,7 @@ pub enum TailStrategy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetKind {
     LinuxX86_64,
+    LinuxAarch64,
     Wasm32,
 }
 
@@ -59,6 +65,21 @@ impl TargetProfile {
         }
     }
 
+    /// Linux `aarch64` AAPCS64 profile (cross-codegen slice under `#494`; requires native
+    /// `aarch64` execution before declaring full platform support).
+    #[must_use]
+    pub const fn linux_aarch64() -> Self {
+        Self {
+            kind: TargetKind::LinuxAarch64,
+            platform: "linux-aarch64",
+            triple: LINUX_AARCH64_TRIPLE,
+            datalayout: LINUX_AARCH64_DATALAYOUT,
+            pointer_bits: 64,
+            tail_strategy: TailStrategy::MustTail,
+            supports_posix_host: true,
+        }
+    }
+
     /// Freestanding core `wasm32` profile validated by `#489` and `#2533`.
     #[must_use]
     pub const fn wasm32() -> Self {
@@ -80,10 +101,11 @@ impl TargetProfile {
     pub fn resolve(platform: &str, explicit_triple: Option<&str>) -> Result<Self, CodegenError> {
         let base = match platform {
             "" | "linux-x86_64" | "native" => Self::linux_x86_64(),
+            "linux-aarch64" => Self::linux_aarch64(),
             "wasm32" => Self::wasm32(),
             other => {
                 return Err(CodegenError::program(format!(
-                    "unsupported native platform `{other}`; supported platforms are `linux-x86_64` and `wasm32`"
+                    "unsupported native platform `{other}`; supported platforms are `linux-x86_64`, `linux-aarch64`, and `wasm32`"
                 )));
             }
         };
@@ -92,14 +114,15 @@ impl TargetProfile {
         };
         let requested = match triple {
             LINUX_X86_64_TRIPLE => Self::linux_x86_64(),
+            LINUX_AARCH64_TRIPLE => Self::linux_aarch64(),
             WASM32_TRIPLE => Self::wasm32(),
             other => {
                 return Err(CodegenError::program(format!(
-                    "unsupported LLVM target triple `{other}`; supported triples are `{LINUX_X86_64_TRIPLE}` and `{WASM32_TRIPLE}`"
+                    "unsupported LLVM target triple `{other}`; supported triples are `{LINUX_X86_64_TRIPLE}`, `{LINUX_AARCH64_TRIPLE}`, and `{WASM32_TRIPLE}`"
                 )));
             }
         };
-        if platform == "wasm32" && requested.kind != base.kind {
+        if matches!(platform, "wasm32" | "linux-aarch64") && requested.kind != base.kind {
             return Err(CodegenError::program(format!(
                 "LLVM target triple `{triple}` does not match platform `{platform}`"
             )));

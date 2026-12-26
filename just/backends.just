@@ -118,3 +118,11 @@ conformance-cross-engine *args:
     cargo build -p flick
     node --test tools/backend-conformance/cross_engine.test.mjs
     node tools/backend-conformance/cross_engine.mjs target/debug/flick {{args}}
+
+# Shared native backend conformance harness (#494 / N5): cross-engine suite,
+# foreign C99 ABI/boundary consumers, debug/release/offline/cache parity, T2
+# profiles, toolchain error diagnostics, and AArch64 cross-codegen check.
+conformance-native *args:
+    cargo build -p flick
+    node --test tools/backend-conformance/native.test.mjs
+    node tools/backend-conformance/native.mjs target/debug/flick {{args}}

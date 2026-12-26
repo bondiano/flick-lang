@@ -14,8 +14,10 @@ use super::tests_fixtures::build_scalar_suite_program;
 #[test]
 fn target_profile_rejects_unsupported_triples_and_mismatches() {
     assert!(TargetProfile::resolve("linux-x86_64", None).is_ok());
+    assert!(TargetProfile::resolve("linux-aarch64", None).is_ok());
     assert!(TargetProfile::resolve("wasm32", None).is_ok());
     assert!(TargetProfile::resolve("linux-x86_64", Some(target::LINUX_X86_64_TRIPLE)).is_ok());
+    assert!(TargetProfile::resolve("linux-aarch64", Some(target::LINUX_AARCH64_TRIPLE)).is_ok());
     assert!(TargetProfile::resolve("wasm32", Some(target::WASM32_TRIPLE)).is_ok());
 
     let bad = TargetProfile::resolve("linux-x86_64", Some("riscv64-unknown-none"))
@@ -26,6 +28,84 @@ fn target_profile_rejects_unsupported_triples_and_mismatches() {
     let mismatch = TargetProfile::resolve("wasm32", Some(target::LINUX_X86_64_TRIPLE))
         .expect_err("platform/triple mismatch must fail");
     assert!(mismatch.message.contains("does not match platform"));
+
+    let arch_mismatch = TargetProfile::resolve("linux-aarch64", Some(target::LINUX_X86_64_TRIPLE))
+        .expect_err("aarch64/x86_64 mismatch must fail");
+    assert!(arch_mismatch.message.contains("does not match platform"));
+}
+
+#[test]
+fn aarch64_profile_emits_verified_ir_and_elf64_object() {
+    let program = build_scalar_suite_program();
+    let roots = vec![
+        ("Suite".into(), "numeric_edges".into()),
+        ("Suite".into(), "sum_down".into()),
+        ("Suite".into(), "score".into()),
+    ];
+    let sources = SourceIndex::new(&[("suite.fl".into(), String::new())]);
+    let emitted = emit(
+        &program,
+        &roots,
+        TargetProfile::linux_aarch64(),
+        &sources,
+        false,
+    )
+    .expect("aarch64 emit");
+    assert!(emitted.runtime_usage.is_empty());
+    assert!(emitted.llvm_ir.contains(target::LINUX_AARCH64_TRIPLE));
+    assert!(emitted.llvm_ir.contains(target::LINUX_AARCH64_DATALAYOUT));
+    assert!(emitted.llvm_ir.contains("musttail call tailcc"));
+
+    if Command::new("opt").arg("--version").output().is_err()
+        || Command::new("llc").arg("--version").output().is_err()
+    {
+        return;
+    }
+    let tmp = env::temp_dir().join(format!("flick-native-aarch64-{}", process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("create temp dir");
+    let ll = tmp.join("suite.ll");
+    let bc = tmp.join("suite.bc");
+    let obj = tmp.join("suite.o");
+    fs::write(&ll, &emitted.llvm_ir).expect("write aarch64 ll");
+    assert!(
+        Command::new("opt")
+            .args([
+                "-passes=verify,default<O2>",
+                ll.to_str().expect("utf8"),
+                "-o",
+                bc.to_str().expect("utf8"),
+            ])
+            .status()
+            .expect("opt")
+            .success()
+    );
+    assert!(
+        Command::new("llc")
+            .args([
+                &format!("-mtriple={}", target::LINUX_AARCH64_TRIPLE),
+                "-relocation-model=pic",
+                "-O2",
+                "-filetype=obj",
+                bc.to_str().expect("utf8"),
+                "-o",
+                obj.to_str().expect("utf8"),
+            ])
+            .status()
+            .expect("llc")
+            .success()
+    );
+    let bytes = fs::read(&obj).expect("read aarch64 obj");
+    // ELF64 little-endian header: magic 0x7f ELF, EI_CLASS=2 (64-bit), e_machine=183 (EM_AARCH64).
+    assert!(bytes.len() >= 20, "ELF64 object too short");
+    assert_eq!(&bytes[0..4], b"\x7fELF");
+    assert_eq!(bytes[4], 2, "expected ELF64");
+    assert_eq!(
+        u16::from_le_bytes([bytes[18], bytes[19]]),
+        183,
+        "expected EM_AARCH64"
+    );
+    let _ = fs::remove_dir_all(&tmp);
 }
 
 #[test]
