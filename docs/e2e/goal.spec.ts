@@ -67,7 +67,7 @@ test("a todo in a signature is T024, and neither its error nor the solution comp
   expect(await page.evaluate(() => localStorage.getItem("flick.lesson.values.03.done"))).toBeNull();
 });
 
-test("a todo in an expression type-checks with T022 but fails the check when it runs", async ({ page }) => {
+test("a todo in an expression type-checks with T022, a warning the check rejects", async ({ page }) => {
   await page.goto("/course/values-01/");
   await ready(page);
   const goal = page.locator(".fp-goal");
@@ -76,7 +76,7 @@ test("a todo in an expression type-checks with T022 but fails the check when it 
   await expect(goal).toContainText("A todo in an expression takes the type its place needs", { timeout: 30_000 });
   await expect(page.locator(".fp-status")).toContainText("Type-checked");
   await page.getByRole("button", { name: "Check answer", exact: true }).click();
-  await expect(page.locator(".fp-lesson")).toContainText("The output does not match the task.", { timeout: 30_000 });
+  await expect(page.locator(".fp-lesson")).toContainText("Replace the todo with your answer.", { timeout: 30_000 });
   await expect(page.locator(".fp-lesson")).not.toContainText("Lesson completed");
   expect(await page.evaluate(() => localStorage.getItem("flick.lesson.values.01.done"))).toBeNull();
 });

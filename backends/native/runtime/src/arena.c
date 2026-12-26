@@ -85,6 +85,17 @@ flick_owner_state_t flick_scope_state(const flick_scope_t *scope) {
     return scope != NULL ? scope->state : FLICK_OWNER_CLOSED;
 }
 
+uint64_t flick_scope_generation(const flick_scope_t *scope) {
+    return scope != NULL ? scope->generation : 0u;
+}
+
+bool flick_scope_generation_live(const flick_scope_t *scope, uint64_t generation) {
+    if (scope == NULL || generation == 0u) {
+        return false;
+    }
+    return scope->state < FLICK_OWNER_FINALIZING && scope->generation == generation;
+}
+
 flick_error_t flick_scope_on_close(flick_scope_t *scope, flick_hook_fn hook, void *user_data) {
     if (scope == NULL || hook == NULL) {
         return flick_error_make(FLICK_ERR_INVALID_ARG, 1, "null scope or hook");

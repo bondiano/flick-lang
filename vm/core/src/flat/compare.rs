@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use crate::bigint_norm::bigint_order;
+use crate::bigint_norm::{bigint_order, is_plain};
 use crate::heap::StringRef;
 
 use super::cold::ColdObject;
@@ -47,9 +47,6 @@ impl FlatHeap {
         let ColdObject::BigInt(text) = self.cold_get(idx)? else {
             return None;
         };
-        let digits = text.strip_prefix('-').unwrap_or(text);
-        let plain = digits.bytes().all(|digit| digit.is_ascii_digit())
-            && (text == "0" || !digits.is_empty() && !digits.starts_with('0'));
-        plain.then_some(text)
+        is_plain(text).then_some(text)
     }
 }

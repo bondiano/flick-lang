@@ -1,13 +1,10 @@
-//! Kernel-facing `FlatHeap` runtime operations for lazy thunks, sequences,
-//! and iterators.
-
-use std::mem;
+//! Kernel-facing `FlatHeap` runtime operations for lazy thunks and sequences.
 
 use flick_core::ir::memory::CodeId;
 
-use super::cold::{ColdObject, FlatIteratorState, FlatLazyState, FlatSeqData};
+use super::cold::{ColdObject, FlatLazyState, FlatSeqData};
 use super::heap::{FlatCause, FlatHeap, FlatId};
-use super::layout::{OBJ_LAZY, OBJ_LIST_ITER, OBJ_SEQ, word0_kind, word1_aux_id};
+use super::layout::{OBJ_LAZY, OBJ_SEQ, word0_kind, word1_aux_id};
 use super::val::FlatVal;
 use crate::heap::Error;
 
@@ -295,147 +292,5 @@ impl FlatHeap {
             RawSeq::List(inner) => FlatSeqKind::ListBacking(self.dup(inner)?),
             RawSeq::Gen(code, limit) => FlatSeqKind::Generator { code, limit },
         })
-    }
-
-    pub fn advance_iter(
-        &mut self,
-        execution: usize,
-        iter_val: FlatVal,
-    ) -> Result<FlatSeqNext, Error> {
-        enum Step {
-            Project(FlatVal, usize),
-            Gen(usize),
-            Done,
-        }
-        let ptr = self
-            .check_ptr(iter_val)
-            .map_err(|_| Error::ExpectedIterator)?;
-        if word0_kind(self.word0(ptr)) != OBJ_LIST_ITER {
-            return Err(Error::ExpectedIterator);
-        }
-        let cold_idx = word1_aux_id(self.word1(ptr));
-        let step = match self.cold_get_mut(cold_idx) {
-            Some(ColdObject::Iterator {
-                execution: ex,
-                state,
-            }) => {
-                if *ex != execution {
-                    return Err(Error::ForeignIterator);
-                }
-                match state {
-                    FlatIteratorState::List { backing, next, end } => {
-                        if *next < *end {
-                            let idx = *next;
-                            *next += 1;
-                            Step::Project(*backing, idx)
-                        } else {
-                            Step::Done
-                        }
-                    }
-                    FlatIteratorState::Generator { id } => Step::Gen(*id),
-                    FlatIteratorState::Exhausted => Step::Done,
-                }
-            }
-            _ => return Err(Error::ExpectedIterator),
-        };
-        Ok(match step {
-            Step::Project(backing, idx) => FlatSeqNext::Element(self.project(backing, idx)?),
-            Step::Gen(id) => FlatSeqNext::DriveGenerator(id),
-            Step::Done => FlatSeqNext::Exhausted,
-        })
-    }
-
-    /// Fast-path list-iterator step for `Instr::SeqNextBranch` (`#2112`):
-    /// advances in place without allocating an `Option` (and without touching
-    /// element refcounts when `!need_elem`), returning `Fallback` untouched for
-    /// generators, foreign executions, or non-iterators.
-    pub fn advance_list_iter_branch(
-        &mut self,
-        execution: usize,
-        iter_val: FlatVal,
-        need_elem: bool,
-    ) -> Result<FlatListIterBranch, Error> {
-        let Ok(ptr) = self.check_ptr(iter_val) else {
-            return Ok(FlatListIterBranch::Fallback);
-        };
-        if word0_kind(self.word0(ptr)) != OBJ_LIST_ITER {
-            return Ok(FlatListIterBranch::Fallback);
-        }
-        let cold_idx = word1_aux_id(self.word1(ptr));
-        let proj = match self.cold_get_mut(cold_idx) {
-            Some(ColdObject::Iterator {
-                execution: ex,
-                state,
-            }) if *ex == execution => match state {
-                FlatIteratorState::List { backing, next, end } => {
-                    if *next < *end {
-                        let idx = *next;
-                        *next += 1;
-                        if need_elem {
-                            Some((*backing, idx))
-                        } else {
-                            return Ok(FlatListIterBranch::Element(None));
-                        }
-                    } else {
-                        return Ok(FlatListIterBranch::Exhausted);
-                    }
-                }
-                FlatIteratorState::Exhausted => return Ok(FlatListIterBranch::Exhausted),
-                FlatIteratorState::Generator { .. } => return Ok(FlatListIterBranch::Fallback),
-            },
-            _ => return Ok(FlatListIterBranch::Fallback),
-        };
-        let (backing, idx) = proj.expect("checked project");
-        Ok(FlatListIterBranch::Element(Some(
-            self.project(backing, idx)?,
-        )))
-    }
-
-    pub fn close_iter(&mut self, execution: usize, iter_val: FlatVal) -> Result<(), Error> {
-        let ptr = self
-            .check_ptr(iter_val)
-            .map_err(|_| Error::ExpectedIterator)?;
-        if word0_kind(self.word0(ptr)) != OBJ_LIST_ITER {
-            return Err(Error::ExpectedIterator);
-        }
-        let cold_idx = word1_aux_id(self.word1(ptr));
-        let old = match self.cold_get_mut(cold_idx) {
-            Some(ColdObject::Iterator {
-                execution: ex,
-                state,
-            }) => {
-                if *ex != execution {
-                    return Err(Error::ForeignIterator);
-                }
-                mem::replace(state, FlatIteratorState::Exhausted)
-            }
-            _ => return Err(Error::ExpectedIterator),
-        };
-        if let FlatIteratorState::List { backing, .. } = old {
-            self.drop_val(backing)?;
-        }
-        Ok(())
-    }
-
-    pub fn detach_iter(&mut self, root: FlatVal) -> Option<usize> {
-        let Ok(ptr) = self.check_ptr(root) else {
-            return None;
-        };
-        if word0_kind(self.word0(ptr)) != OBJ_LIST_ITER {
-            return None;
-        }
-        let cold_idx = word1_aux_id(self.word1(ptr));
-        let Some(ColdObject::Iterator { state, .. }) = self.cold_get_mut(cold_idx) else {
-            return None;
-        };
-        let prev = mem::replace(state, FlatIteratorState::Exhausted);
-        match prev {
-            FlatIteratorState::List { backing, .. } => {
-                let _ = self.drop_val(backing);
-                None
-            }
-            FlatIteratorState::Generator { id } => Some(id),
-            FlatIteratorState::Exhausted => None,
-        }
     }
 }

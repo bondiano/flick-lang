@@ -55,19 +55,6 @@ pub enum FlatSeqData {
     },
 }
 
-#[derive(Clone, Debug)]
-pub enum FlatIteratorState {
-    List {
-        backing: FlatVal,
-        next: usize,
-        end: usize,
-    },
-    Generator {
-        id: usize,
-    },
-    Exhausted,
-}
-
 #[derive(Clone, Copy, Debug)]
 pub enum FlatExitData {
     Success(FlatVal),
@@ -191,10 +178,6 @@ pub enum ColdObject {
         execution: usize,
         fields: Vec<FlatVal>,
     },
-    Cell {
-        execution: usize,
-        contents: Option<FlatVal>,
-    },
     Arena {
         execution: usize,
         contents: Vec<FlatVal>,
@@ -206,9 +189,10 @@ pub enum ColdObject {
         local_owner: Option<usize>,
         state: Option<FlatLazyState>,
     },
+    /// The iterator of the generator `id`, `None` once it was closed.
     Iterator {
         execution: usize,
-        state: FlatIteratorState,
+        id: Option<usize>,
     },
     Seq(FlatSeqData),
     Exit(FlatExitData),
@@ -356,10 +340,6 @@ impl ColdObject {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "exhaustive ColdObject child slot traversal"
-    )]
     pub fn each_child(&self, visit: &mut impl FnMut(FlatVal)) {
         match self {
             Self::LocalArray { fields, .. }
@@ -367,7 +347,6 @@ impl ColdObject {
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. } => fields.iter().copied().for_each(visit),
             Self::CStruct(data) => data.boxed.iter().copied().for_each(visit),
-            Self::Cell { contents, .. } => contents.iter().copied().for_each(visit),
             Self::Arena { contents, .. } => contents.iter().copied().for_each(visit),
             Self::Lazy {
                 state: Some(st), ..
@@ -377,10 +356,6 @@ impl ColdObject {
                 | FlatLazyState::DoneCause(v) => visit(*v),
                 FlatLazyState::Running { task, .. } => visit(*task),
                 FlatLazyState::RunningLocal { task } => task.iter().copied().for_each(visit),
-            },
-            Self::Iterator { state, .. } => match state {
-                FlatIteratorState::List { backing, .. } => visit(*backing),
-                FlatIteratorState::Generator { .. } | FlatIteratorState::Exhausted => {}
             },
             Self::Seq(seq) => match seq {
                 FlatSeqData::FromList(v) => visit(*v),

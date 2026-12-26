@@ -20,7 +20,7 @@ use super::{
 use crate::diagnostics::Severity;
 use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::ir::tests::lower_text;
-use crate::project::config::{Build, Config, Kind};
+use crate::project::config::{Build, Config, Kind, TestConfig};
 use crate::project::{Compilation, Host, Project, SidecarOptions, compile};
 use crate::source::SourceMap;
 use crate::types::Thresholds;
@@ -96,6 +96,7 @@ pub(super) fn project_at(root: &Path, sources: &mut SourceMap) -> Project {
             thresholds: Thresholds::default(),
             plugins: BTreeMap::new(),
             tools: BTreeMap::new(),
+            test: TestConfig::default(),
         },
     }
 }

@@ -74,6 +74,21 @@ impl FnLower<'_> {
                 ));
                 Ok(LlvmVal::new(sig.ret, res))
             }
+            // Direct one-shot `resume(arg)` inside a selective-CPS handler arm (`#2532`):
+            // invokes `flick_cps_frame_drive` directly with zero closure heap allocation!
+            SpecExprKind::Local(name)
+                if args.len() == 1 && self.resume_handles.contains_key(name) =>
+            {
+                let handle = self.resume_handles[name].clone();
+                let raw_arg = match &args[0].kind {
+                    SpecExprKind::Box { expr: inner, .. } => inner.as_ref(),
+                    _ => args[0],
+                };
+                let arg_val = self.lower_expr_live(raw_arg, live_after)?;
+                Ok(super::cps_handle::lower_resume_call(
+                    self, &handle, &arg_val,
+                ))
+            }
             // Non-escaping scalar-replaced local closure (`#2534`): direct register call!
             SpecExprKind::Local(name)
                 if self

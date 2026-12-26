@@ -20,7 +20,7 @@ pub(super) fn run(
         BigIntIntrinsic::ToSafeNumber => to_safe_number(heap, &args[0], fuel),
         BigIntIntrinsic::ToString => {
             let text = heap.bigint(&args[0])?;
-            let normalized = normalize_bigint(text, |work| charge(fuel, work))?;
+            let normalized = normalize_bigint(text, &mut |work| charge(fuel, work))?;
             heap.literal(&Lit::String(normalized))
         }
         BigIntIntrinsic::Parse => parse_bigint(heap, &args[0], false, fuel),
@@ -64,7 +64,7 @@ pub(super) fn run(
 
 pub(super) fn parse_operand(heap: &Heap, value: &Value, fuel: Fuel<'_>) -> Result<BigInt, Error> {
     let text = heap.bigint(value)?;
-    let normalized = normalize_bigint(text, |work| charge(fuel, work))?;
+    let normalized = normalize_bigint(text, &mut |work| charge(fuel, work))?;
     BigInt::parse_bytes(normalized.as_bytes(), 10)
         .ok_or_else(|| Error::InvalidBigInt(text.to_owned()))
 }

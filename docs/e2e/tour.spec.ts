@@ -27,7 +27,7 @@ for (const [id, exercise] of [["guards", "guarantees/01"], ["cache", "laziness/0
     const fixture = loadExercise(exercise);
     await page.goto(`/tour/${id}/`);
     await ready(page);
-    await expect(page.locator(".fp-problems-panel")).toContainText(fixture.starter_error, { timeout: 30_000 });
+    await expect(page.locator(".fp-problems-panel")).toContainText(fixture.check.starter_error, { timeout: 30_000 });
     await page.getByRole("button", { name: "Check answer", exact: true }).click();
     await expect(page.locator(".fp-lesson")).toContainText("Fix the compiler errors first.", { timeout: 30_000 });
     await replaceSource(page, readFileSync(new URL(`../exercises/${exercise}/broken.fl`, import.meta.url), "utf8"));

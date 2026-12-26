@@ -21,7 +21,7 @@ use super::{
 };
 use crate::diagnostics::{Code, Severity};
 use crate::implicit_packages::IMPLICIT_PACKAGES;
-use crate::project::config::{Build, Config, Kind};
+use crate::project::config::{Build, Config, Kind, TestConfig};
 use crate::project::{Compilation, Host, Project, SidecarOptions, check, compile};
 use crate::source::SourceMap;
 use crate::types::Thresholds;
@@ -110,6 +110,7 @@ pub(super) fn project_at(root: &Path, sources: &mut SourceMap) -> Project {
             thresholds: Thresholds::default(),
             plugins: BTreeMap::new(),
             tools: BTreeMap::new(),
+            test: TestConfig::default(),
         },
     }
 }

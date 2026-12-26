@@ -386,6 +386,7 @@ executable (`--target go`), with the same names and reports on each.
 | `--timeout <duration>` | the time of each case without a `timeout` of its own: `500ms`, `5s`, `2m` or milliseconds |
 | `--reporter human\|json` | lines per case and a summary, or one JSON object |
 | `--watch` | run again when a file of the project changes |
+| `--no-cache` | run the cases even if the same run has [passed before](#repeated-runs) |
 
 CI passes `--forbid-only`, so a `test.only` left in a commit fails the
 build instead of skipping the rest:
@@ -402,6 +403,46 @@ entries (omitted for passing and skipped cases). The summary counts the
 skipped cases, and the JSON report has a `skipped` count when there are any.
 The exit code is `0` when every case that ran passed, `1` otherwise, and
 `130` after SIGINT; skipped cases fail nothing.
+
+### Repeated runs
+
+There are two caches. The build cache restores the compiled tests, and the
+cases still run. A run that passed is also recorded: when everything it
+depends on is the same, `flick test` prints `Reusing test verdict` and what
+that run wrote, and runs no case. A failure, a timeout and a cancelled run are
+never recorded. This works with `--target go` and on Flick's own runtime
+(`--runtime rt`); the tests of other targets run each time.
+
+A run depends on the built tests with their pinned runner and runtime, the
+options of the command, the directory it starts in, and what the cases read:
+
+| The cases reach | The same run is reused when |
+| - | - |
+| pure code, `Host.Console` | always |
+| `Test.property` | `--seed` is given |
+| files | `[test] inputs` lists them |
+| environment variables | `[test] env` lists them |
+| time and `sleep`, also in a `clock_test`, randomness, the network, other processes, your own `foreign` code | never |
+
+```toml
+[test]
+inputs = ["test/fixtures", "schema.json"]
+env = ["DATABASE_URL"]
+```
+
+`inputs` are files and directories, from the project's root; the run is made
+again when a byte in them changes. Flick does not watch what the tests open: a
+file they read that is not listed does not count, and files they write are not
+written again by a reused run. An empty list says they read nothing but what
+they write.
+
+With `env`, the tests get only the listed variables and those that a process
+needs, such as `PATH` and `HOME`. A variable that is not listed is absent, on
+every run. Without `env` they get the whole environment.
+
+`--timings` says why the tests ran, for example ``The tests ran: the tests
+reach `App.Clock.now`, which is the global `Date.now` ``. The records are in
+`.flick/verdicts/`; `flick clean --cache` removes them.
 
 ## Diagnostics
 

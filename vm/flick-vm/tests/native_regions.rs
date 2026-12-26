@@ -4,6 +4,8 @@
 
 #[path = "native_regions_support/bailouts.rs"]
 mod bailouts;
+#[path = "native_regions_support/heap_bigs.rs"]
+mod heap_bigs;
 #[path = "native_regions_support/heap_builds.rs"]
 mod heap_builds;
 #[path = "native_regions_support/heap_dictionaries.rs"]
@@ -12,6 +14,8 @@ mod heap_dictionaries;
 mod heap_equality;
 #[path = "native_regions_support/heap_lists.rs"]
 mod heap_lists;
+#[path = "native_regions_support/heap_loop_entries.rs"]
+mod heap_loop_entries;
 #[path = "native_regions_support/heap_loops.rs"]
 mod heap_loops;
 #[path = "native_regions_support/heap_numbers.rs"]
@@ -24,6 +28,8 @@ mod heap_patterns;
 mod heap_raise;
 #[path = "native_regions_support/heap_reads.rs"]
 mod heap_reads;
+#[path = "native_regions_support/heap_refs.rs"]
+mod heap_refs;
 #[path = "native_regions_support/heap_strings.rs"]
 mod heap_strings;
 #[path = "native_regions_support/heap_wide.rs"]

@@ -9,7 +9,7 @@ use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
-module Regions.Patterns exposing (pairs, nested, lists, records, choices, numbers, kept, bare)
+module Regions.Patterns exposing (pairs, nested, lists, records, choices, numbers, kept, bare, certain)
 
 import Host
 
@@ -121,6 +121,13 @@ let rec spent acc times method level =
   | ([Minutes n, ...rest], _, High) -> spent (acc + n) rest Delete level
   | ([Minutes n, ...rest], _, Low) -> spent (acc * 2 + n) rest method High
 
+widths : Int -> List Shape -> Int
+let rec widths acc shapes =
+  match shapes with
+  | [Box w _] -> acc + w
+  | [Box w _, ...rest] -> widths (acc * 2 + w) rest
+  | _ -> todo "other shapes"
+
 pairs : Int ->{IO} (Int, Int, Int, Int)
 let pairs n =
   Host.raw_stdout_line "run"
@@ -166,6 +173,12 @@ let bare n =
   let times = [Minutes n, Minutes 0, Minutes 7]
   Host.raw_stdout_line "run"
   (spent 0 times Get Low, spent n [Minutes 0] Delete High, spent n [] Post Low)
+
+certain : Int ->{IO} Int
+let certain n =
+  let boxes = [Box n 1, Box 2 n, Box 3 3]
+  Host.raw_stdout_line "run"
+  widths n boxes
 "#;
 
 #[test]
@@ -174,7 +187,7 @@ fn every_form_of_pattern_matches_in_place() {
         return;
     }
     let functions = [
-        "pairs", "nested", "lists", "records", "choices", "numbers", "kept", "bare",
+        "pairs", "nested", "lists", "records", "choices", "numbers", "kept", "bare", "certain",
     ];
     let module = "Regions.Patterns";
     let entries = functions.map(|function| Name::new(module, function));

@@ -74,6 +74,10 @@ jobs:
             echo "The inputs of the threads are \`fuzz-input-*.fl\` in the artifact; one of them"
             echo "stopped the run: \`flick check\` each."
           } >> "$GITHUB_STEP_SUMMARY"
+      # the frame budget of deferred drops holds only without debug assertions,
+      # and the fuzz run above has built the VM that way
+      - if: ${{ !cancelled() }}
+        run: cargo test --release -p flick-vm --test bounded_drops
 
   # the Lean certificates of a run of generated programs
   # (`docs/formal/certificates.md`), each checked by Lean; the pull requests

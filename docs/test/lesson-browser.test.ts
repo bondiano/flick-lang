@@ -9,26 +9,39 @@ test("lesson timeout and compiler errors never persist completion", async (t) =>
   let writes = 0;
   Object.assign(globalThis, {
     Worker: WorkerHarness,
-    document: { getElementById: () => ({ textContent: JSON.stringify({ check: { export: "size_of", argument_types: ["string"], return_type: "number", output: "6" } }) }) },
+    document: { getElementById: () => ({ textContent: JSON.stringify({ check: { export: "size_of", argument_types: ["string"], return_type: "number", output: "6", starter_error: "FLICK-T003" } }) }) },
     localStorage: { setItem: () => { writes += 1; } },
   });
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     WorkerHarness.instances = [];
-    const { checkLesson } = await import("../src/playground/lesson.ts");
-    const timedOut = checkLesson("busy");
+    const { cancelLesson, checkLesson } = await import("../src/playground/lesson.ts");
+    const timedOut = checkLesson("busy", new AbortController().signal);
     t.mock.timers.tick(10_001);
-    assert.equal(await timedOut, "failed");
+    assert.equal(await timedOut, "timeout");
     const worker = WorkerHarness.instances[0];
     assert.ok(worker);
     const first = worker.messages[0];
     assert.ok(first);
     worker.reply(first.id, []);
-    const errors = checkLesson("broken");
+    const errors = checkLesson("broken", new AbortController().signal);
     const latest = worker.messages.at(-1);
     assert.ok(latest);
-    worker.reply(latest.id, [{ severity: "error" }]);
+    worker.reply(latest.id, [{ severity: "error", code: "FLICK-T003" }]);
     assert.equal(await errors, "fix-errors");
+    // Stop, an edit and a newer check each end the one that runs, whatever it answers later
+    const stop = new AbortController();
+    const stopped = checkLesson("stopped", stop.signal);
+    stop.abort();
+    assert.equal(await stopped, "stopped");
+    const edited = checkLesson("edited", new AbortController().signal);
+    cancelLesson();
+    assert.equal(await edited, "stopped");
+    const replaced = checkLesson("replaced", new AbortController().signal);
+    const crashed = checkLesson("crashed", new AbortController().signal);
+    assert.equal(await replaced, "stopped");
+    WorkerHarness.instances.at(-1)?.crash();
+    assert.equal(await crashed, "failed");
     assert.equal(writes, 0);
   } finally {
     for (const worker of WorkerHarness.instances) worker.crash();
@@ -60,20 +73,20 @@ class LessonWorker {
 for (const scenario of [
   { outcome: "passed", compilationMs: 6_000 },
   { outcome: "passed", compilationMs: 6_900 },
-  { outcome: "output", compilationMs: 6_000 },
+  { outcome: "run-timeout", compilationMs: 6_000 },
   { outcome: "type", compilationMs: 6_000 },
   { outcome: "prepare-timeout", compilationMs: 7_001 },
 ] as const) {
   const { outcome, compilationMs } = scenario;
   const title = {
     passed: "a re-export lesson executes its declaration build once within the original deadline",
-    output: "the ten-second execution deadline terminates a lesson after preparation",
+    "run-timeout": "the ten-second execution deadline terminates a lesson after preparation",
     "prepare-timeout": "lesson preparation still times out at ten seconds and ignores a late emit",
     type: "a rejected lesson signature leaves the existing preview alone",
   }[outcome];
   test(outcome === "passed" && compilationMs === 6_900 ? "slow lesson preparation leaves a full execution budget" : title, async (t) => {
     const original = { Worker: globalThis.Worker, document: globalThis.document };
-    const rules = { export: "length", argument_types: ["string"], return_type: outcome === "type" ? "string" : "number", output: "5" };
+    const rules = { export: "length", argument_types: ["string"], return_type: outcome === "type" ? "string" : "number", output: "5", starter_error: "FLICK-T003" };
     let previewCloses = 0;
     Object.assign(globalThis, {
       Worker: LessonWorker,
@@ -86,7 +99,7 @@ for (const scenario of [
     let pending: Promise<string> | undefined;
     try {
       const { checkLesson } = await import("../src/playground/lesson.ts");
-      pending = checkLesson("re-export source");
+      pending = checkLesson("re-export source", new AbortController().signal);
       const compiler = LessonWorker.instances[0]!;
       const checking = compiler.request();
       assert.equal(checking.action, "check");
@@ -97,7 +110,7 @@ for (const scenario of [
       assert.equal(compiling.action, "compile");
       const built = { files: { "main.js": "export const main = () => console.log(5);" }, entry: "main.js", diagnostics: [] };
       t.mock.timers.tick(compilationMs);
-      if (outcome === "prepare-timeout") assert.equal(await pending, "failed");
+      if (outcome === "prepare-timeout") assert.equal(await pending, "timeout");
       compiler.reply({ id: compiling.id, result: {
         code: built.files["main.js"],
         dts: 'export { length } from "./String.js";',
@@ -109,7 +122,7 @@ for (const scenario of [
       await setImmediate();
       assert.equal(compiler.messages.length, 2, "declaration compilation must not be followed by a second build");
       if (outcome === "type" || outcome === "prepare-timeout") {
-        assert.equal(await pending, outcome === "type" ? "type" : "failed");
+        assert.equal(await pending, outcome === "type" ? "type" : "timeout");
         assert.equal(LessonWorker.instances.length, 1);
         assert.equal(previewCloses, 0);
         return;
@@ -127,7 +140,7 @@ for (const scenario of [
         t.mock.timers.tick(9_999);
         assert.equal(runtime.terminated, false, "preparation must not shorten the runtime deadline");
         t.mock.timers.tick(2);
-        assert.equal(await pending, "output");
+        assert.equal(await pending, "timeout");
       }
       assert.equal(runtime.terminated, true);
     } finally {

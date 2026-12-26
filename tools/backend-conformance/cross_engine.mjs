@@ -206,6 +206,8 @@ function runLlvmWasmCase(flickBin, wasmFile, checks, tmpDir, profile, env, hasWa
       "--allow-tool",
       "llc",
       "--allow-tool",
+      "clang",
+      "--allow-tool",
       "wasm-ld",
     ],
     { cwd: repoRoot, env, encoding: "utf8", maxBuffer: 16 << 20 },

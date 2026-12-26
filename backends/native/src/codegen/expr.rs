@@ -8,6 +8,8 @@ use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecializedProgr
 use flick_ir::{Program, Span, StorageOp};
 
 use super::CodegenError;
+use super::cps_analyze::CpsPlan;
+use super::cps_handle::ResumeHandle;
 use super::escape::DirectClosure;
 use super::ir_writer::{FuncWriter, ModuleWriter};
 use super::numeric::LlvmVal;
@@ -53,6 +55,7 @@ pub struct FnLower<'a> {
     pub sigs: &'a BTreeMap<SymbolId, FnSig>,
     pub tail_plan: &'a TailPlan,
     pub registry: &'a TypeRegistry,
+    pub cps_plan: &'a CpsPlan,
     pub catalog: &'a mut UnboxedCatalog,
     pub mw: &'a mut ModuleWriter,
     pub rt: &'a mut RuntimeEmitter,
@@ -70,6 +73,8 @@ pub struct FnLower<'a> {
     pub loop_outer_owned: Vec<BTreeSet<String>>,
     /// Guaranteed-consumed Perceus `DropReuse` token inside a matched heap-ADT arm.
     pub pending_reuse: Option<LlvmVal>,
+    /// Active direct one-shot `resume` handles inside selective-CPS handler arms.
+    pub resume_handles: BTreeMap<String, ResumeHandle>,
     pub tail_ctx: TailContext,
     pub(super) loops: BTreeMap<String, LoopTarget>,
     pub(super) inline_handlers: BTreeMap<(String, String), InlineOpArm>,
@@ -86,6 +91,7 @@ impl<'a> FnLower<'a> {
         sigs: &'a BTreeMap<SymbolId, FnSig>,
         tail_plan: &'a TailPlan,
         registry: &'a TypeRegistry,
+        cps_plan: &'a CpsPlan,
         catalog: &'a mut UnboxedCatalog,
         mw: &'a mut ModuleWriter,
         rt: &'a mut RuntimeEmitter,
@@ -97,6 +103,7 @@ impl<'a> FnLower<'a> {
             sigs,
             tail_plan,
             registry,
+            cps_plan,
             catalog,
             mw,
             rt,
@@ -108,6 +115,7 @@ impl<'a> FnLower<'a> {
             var_scopes: Vec::new(),
             loop_outer_owned: Vec::new(),
             pending_reuse: None,
+            resume_handles: BTreeMap::new(),
             tail_ctx,
             loops: BTreeMap::new(),
             inline_handlers: BTreeMap::new(),
