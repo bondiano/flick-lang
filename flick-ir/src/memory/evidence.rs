@@ -6,9 +6,7 @@ use super::{
     ArenaIntrinsic, Error, Exit, Instruction, Intrinsic, LocalArrayIntrinsic as Array, Operation,
     Program,
 };
-use crate::{MemoryProperty, StorageOp};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::{OwnershipEvidence, OwnershipFact, OwnershipSite};
+use crate::{MemoryProperty, OwnershipEvidence, OwnershipFact, OwnershipSite, StorageOp};
 
 impl Program {
     /// Check all sites, including unselected branches and image fragments
@@ -84,8 +82,7 @@ impl Program {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn validate_memory_ownership(
+pub(super) fn validate_memory_ownership(
     instruction: &Instruction,
     claim: &OwnershipEvidence,
 ) -> Result<(), &'static str> {
