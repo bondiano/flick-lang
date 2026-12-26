@@ -11,6 +11,7 @@
 use std::env;
 use std::fmt;
 use std::fs;
+use std::path::Path;
 use std::process::{self, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -161,51 +162,51 @@ fn compile_llvm_ir_to_wasm32(llvm_ir: &str) -> Result<Vec<u8>, String> {
     let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
     let dir = env::temp_dir().join(format!("flick-vm-llvm-{}-{seq}", process::id()));
     fs::create_dir_all(&dir).map_err(|err| format!("create llvm tmp dir: {err}"))?;
+    let result = compile_llvm_ir_in_dir(&dir, llvm_ir);
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+fn compile_llvm_ir_in_dir(dir: &Path, llvm_ir: &str) -> Result<Vec<u8>, String> {
     let ir_path = dir.join("loop.ll");
     let opt_path = dir.join("loop.opt.ll");
     let obj_path = dir.join("loop.o");
     let wasm_path = dir.join("loop.wasm");
-
-    let result = (|| -> Result<Vec<u8>, String> {
-        fs::write(&ir_path, llvm_ir).map_err(|err| format!("write loop.ll: {err}"))?;
-        run_tool(
-            "opt",
-            &[
-                "-passes=verify,default<O2>",
-                "-S",
-                ir_path.to_str().ok_or("non-utf8 ir path")?,
-                "-o",
-                opt_path.to_str().ok_or("non-utf8 opt path")?,
-            ],
-        )?;
-        run_tool(
-            "llc",
-            &[
-                "-mtriple=wasm32-unknown-unknown",
-                "-O2",
-                "-filetype=obj",
-                opt_path.to_str().ok_or("non-utf8 opt path")?,
-                "-o",
-                obj_path.to_str().ok_or("non-utf8 obj path")?,
-            ],
-        )?;
-        run_tool(
-            "wasm-ld",
-            &[
-                "--no-entry",
-                "--export=flick_vm_loop_run",
-                "--export-memory",
-                "--initial-memory=131072",
-                obj_path.to_str().ok_or("non-utf8 obj path")?,
-                "-o",
-                wasm_path.to_str().ok_or("non-utf8 wasm path")?,
-            ],
-        )?;
-        fs::read(&wasm_path).map_err(|err| format!("read loop.wasm: {err}"))
-    })();
-
-    let _ = fs::remove_dir_all(&dir);
-    result
+    fs::write(&ir_path, llvm_ir).map_err(|err| format!("write loop.ll: {err}"))?;
+    run_tool(
+        "opt",
+        &[
+            "-passes=verify,default<O2>",
+            "-S",
+            ir_path.to_str().ok_or("non-utf8 ir path")?,
+            "-o",
+            opt_path.to_str().ok_or("non-utf8 opt path")?,
+        ],
+    )?;
+    run_tool(
+        "llc",
+        &[
+            "-mtriple=wasm32-unknown-unknown",
+            "-O2",
+            "-filetype=obj",
+            opt_path.to_str().ok_or("non-utf8 opt path")?,
+            "-o",
+            obj_path.to_str().ok_or("non-utf8 obj path")?,
+        ],
+    )?;
+    run_tool(
+        "wasm-ld",
+        &[
+            "--no-entry",
+            "--export=flick_vm_loop_run",
+            "--export-memory",
+            "--initial-memory=131072",
+            obj_path.to_str().ok_or("non-utf8 obj path")?,
+            "-o",
+            wasm_path.to_str().ok_or("non-utf8 wasm path")?,
+        ],
+    )?;
+    fs::read(&wasm_path).map_err(|err| format!("read loop.wasm: {err}"))
 }
 
 fn run_tool(tool: &str, args: &[&str]) -> Result<(), String> {
