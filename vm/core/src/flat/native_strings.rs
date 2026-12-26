@@ -173,6 +173,11 @@ impl FlatHeap {
         true
     }
 
+    /// Leaves for native code what the call of an import used up.
+    pub fn set_native_work(&mut self, work: usize) {
+        self.words[self.native.state + state::WORK] = work as u64;
+    }
+
     fn take_new_bytes(&mut self, bytes: usize) -> Option<()> {
         let left = self.native.state + state::LEFT;
         self.words[left] = self.words[left].checked_sub(bytes as u64)?;
@@ -219,3 +224,7 @@ fn string_of_units(units: Vec<u16>) -> (ColdObject, TextKind) {
         Err(_) => (ColdObject::Utf16(units), TextKind::Utf16),
     }
 }
+
+#[cfg(test)]
+#[path = "native_strings_tests.rs"]
+mod tests;

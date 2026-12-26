@@ -11,7 +11,7 @@ use super::native_regions_support::lower_source;
 const MODULE: &str = "Regions.Loops";
 
 const SRC: &str = r#"
-module Regions.Loops exposing (counted, listed, left, nested, failed, long, mixed, endless)
+module Regions.Loops exposing (chosen, counted, listed, left, nested, failed, long, mixed, endless)
 
 import Std.Base exposing (into)
 import BigInt
@@ -57,6 +57,19 @@ let left n =
       found = steps * 2
       break
   (steps, found)
+
+applied : Bool -> (Int -> Int)^{} -> Int ->{IO} Int
+let applied doubles other n =
+  Host.raw_stdout_line "run"
+  let mut sum = 0
+  for item <- List.range 1 n do
+    let apply = if doubles then (fun y -> y * 2 + 1) else other
+    sum += apply item + apply (item + 1)
+  sum
+
+chosen : Int ->{IO} (Int, Int)
+let chosen n =
+  (applied true (100 -) n, applied false (100 -) n)
 
 // the loop outside prints, the one inside is native
 nested : Int ->{IO, State} (List Int, Int)
@@ -134,7 +147,7 @@ fn loops_are_entered_in_place() {
     if !native::is_native_regions_enabled() {
         return;
     }
-    let functions = ["counted", "listed", "left", "nested", "failed"];
+    let functions = ["chosen", "counted", "listed", "left", "nested", "failed"];
     let program = program(&functions);
     for function in functions {
         for n in [3, 8, 15] {

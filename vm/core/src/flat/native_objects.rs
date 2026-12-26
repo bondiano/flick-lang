@@ -28,7 +28,7 @@ use super::heap::{EXACT_FREE_MAX_WORDS, FREE_CLASSES, FlatHeap, LARGE_BUCKETS};
 #[cfg(debug_assertions)]
 use super::layout::word0_refcount;
 use super::layout::{
-    HEADER_WORDS, OBJ_CELL, OBJ_FREE, OBJ_STRING, OBJ_UTF16, pack_word1, word0_kind,
+    HEADER_WORDS, OBJ_BIGINT, OBJ_CELL, OBJ_FREE, OBJ_STRING, OBJ_UTF16, pack_word1, word0_kind,
     word0_slot_count, word1_aux_id,
 };
 use super::native_cells::NO_CELL;
@@ -92,8 +92,10 @@ pub mod state {
     pub const WRITTEN: usize = 7;
     /// The fuel below which a loop goes back to the machine.
     pub const PAUSE: usize = 8;
+    /// The fuel that the last import call used up.
+    pub const WORK: usize = 9;
     /// The first free block of each list among the new objects.
-    pub const OWN_FREE: usize = 9;
+    pub const OWN_FREE: usize = 10;
     /// The first free block of each list that the heap still offers.
     pub const HEAP_FREE: usize = OWN_FREE + LISTS;
     /// The free blocks taken from the heap, a word each.
@@ -330,7 +332,7 @@ impl FlatHeap {
         self.stats.allocations += 1;
         self.stats.live_objects += 1;
         self.stats.peak_live_objects = self.stats.peak_live_objects.max(self.stats.live_objects);
-        let outside = if matches!(word0_kind(w0), OBJ_STRING | OBJ_UTF16) {
+        let outside = if matches!(word0_kind(w0), OBJ_STRING | OBJ_UTF16 | OBJ_BIGINT) {
             self.flat_stats.string_allocations += usize::from(word0_kind(w0) == OBJ_STRING);
             (self.cold_get(word1_aux_id(self.words[ptr + 1]))).map_or(0, ColdObject::byte_size)
         } else {

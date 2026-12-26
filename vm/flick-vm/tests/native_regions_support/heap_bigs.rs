@@ -1,14 +1,14 @@
 //! Regions over the heap compute with `BigInt`.
 
 use flick_core::ir::memory::Name;
-use flick_vm::engine::native;
-use flick_vm::reference::Heap;
+use flick_vm::engine::native::{self, RegionBailoutHook, RegionBailoutKind};
+use flick_vm::reference::{Heap, HostMode, ProgramOutcome, Value};
 
 use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
-module Regions.Bigs exposing (computed, ordered, matched, kept, shown, dropped, parsed, huge)
+module Regions.Bigs exposing (computed, ordered, matched, kept, shown, dropped, parsed, worked, written, huge)
 
 import Std.Base exposing (into)
 import BigInt
@@ -76,7 +76,7 @@ let rec lost n x =
     List.length unused + lost (n - 1) (x + 2n)
 
 power : Int -> BigInt
-let power n = (into n + 10n) ** 400n % 1000000007n
+let power n = (into n + 10n) ** 4000n % 1000000007n
 
 computed : Int ->{IO} List BigInt
 let computed n =
@@ -115,6 +115,26 @@ let parsed n =
   Host.raw_stdout_line "run"
   [BigInt.parse ("-9007199254740993" ++ text), BigInt.parse text, BigInt.parse "+x"]
 
+masks : Int -> List BigInt -> List BigInt
+let rec masks n acc =
+  if n <= 0 then acc
+  else masks (n - 1) (acc ++ [if n % 2 == 0 then 0xffn else -0b101n])
+
+mixed : Int -> BigInt -> BigInt -> BigInt
+let rec mixed n x by =
+  if n <= 0 then x
+  else mixed (n - 1) ((x * by) % 99999999999999999999999999999999999999999999999999999989n) by
+
+worked : Int ->{IO} BigInt
+let worked n =
+  Host.raw_stdout_line "run"
+  mixed n 3n 77777777777777777777777777777777777777777777777777777n
+
+written : Int ->{IO} List BigInt
+let written n =
+  Host.raw_stdout_line "run"
+  masks n [0o17n]
+
 huge : Int ->{IO} BigInt
 let huge n =
   Host.raw_stdout_line "run"
@@ -129,7 +149,7 @@ fn big_integers_are_computed_in_place() {
         return;
     }
     let functions = [
-        "computed", "ordered", "matched", "kept", "shown", "dropped", "parsed",
+        "computed", "ordered", "matched", "kept", "shown", "dropped", "parsed", "written",
     ];
     let program = lower_source(SRC, &functions.map(|function| Name::new(MODULE, function)));
     for function in functions {
@@ -149,4 +169,32 @@ fn long_work_goes_back_to_the_interpreter() {
     let program = lower_source(SRC, &[Name::new(MODULE, "huge")]);
     let counters = run_program(&program, MODULE, &mut Heap::new(), "huge", 3);
     assert!(counters.region_bailouts > 0, "{counters:?}");
+}
+
+/// Runs `worked` with this much fuel and tells how it ended.
+fn ends(fuel: u64, hook: RegionBailoutHook) -> (bool, u64) {
+    let program = lower_source(SRC, &[Name::new(MODULE, "worked")]);
+    let prepared = native::prepare(&program, &Name::new(MODULE, "worked")).expect("prepare");
+    let args = vec![Value::Int(300)];
+    let mode = HostMode::Deterministic;
+    let mut heap = Heap::new();
+    let run =
+        native::execute_prepared_with_region_hook(&mut heap, &prepared, args, fuel, mode, hook);
+    let returned = matches!(run.report.outcome, ProgramOutcome::Returned(_));
+    (returned, run.counters.region_completed)
+}
+
+#[test]
+fn the_work_of_big_integers_takes_fuel() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let interpreted = RegionBailoutHook::ForceBeforeCall(RegionBailoutKind::Guard);
+    let mut fuel = 1000;
+    while !ends(fuel, interpreted).0 {
+        fuel *= 2;
+    }
+    assert!(fuel > 100_000, "{fuel}");
+    assert_eq!(ends(fuel, RegionBailoutHook::None), (true, 1));
+    assert!(!ends(fuel / 4, RegionBailoutHook::None).0);
 }

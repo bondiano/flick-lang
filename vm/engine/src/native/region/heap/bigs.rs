@@ -7,6 +7,7 @@ use flick_core::ir::BinOp;
 use flick_core::ir::memory::{BigIntIntrinsic, FixedWidthIntrinsic, Intrinsic};
 use flick_core::numeric::{Arith, Num};
 use flick_vm_core::bigint_norm::{bigint_order, bigint_text, plain_text};
+use flick_vm_core::flat::native_objects::state;
 use flick_vm_core::flat::native_strings::NewText;
 use flick_vm_core::flat::{FlatHeap, FlatVal, OBJ_BIGINT};
 use flick_vm_core::heap::Error;
@@ -15,7 +16,8 @@ use wasm_encoder::Instruction as I;
 
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
-use super::super::layout::mem0;
+use super::super::layout::{GL_STATE, mem0};
+use super::builds::emit_charge;
 use super::emit::{AUX, emit_expect_object, set_slot};
 use super::strings::{emit_ask, emit_return_after_bailout, emit_string, emit_text_of, number_of};
 use super::texts::{op, wide_text};
@@ -31,9 +33,9 @@ const OPERATORS: [Arith; 6] = [
     Arith::Pow,
 ];
 
-/// The work one operation may take. The interpreter does what takes longer, as it
-/// counts the work.
-const MOST_WORK: usize = 1 << 14;
+/// The work one operation may take, a few milliseconds of it. The interpreter does
+/// what takes longer.
+const MOST_WORK: usize = 1 << 20;
 
 pub(super) const fn is_covered_op(op: BinOp) -> bool {
     matches!(op, BinOp::Arith(_, Num::BigInt))
@@ -118,6 +120,9 @@ fn emit_made(em: &mut FnEmitter<'_, '_>, op: i32, values: &[u32]) {
     for &value in values {
         em.drop_value(value);
     }
+    let work = I::I32Load(mem0(state::WORK as u64 * 8, 2));
+    push_ops(em, &[I::GlobalGet(GL_STATE), work, I::LocalSet(em.s_i32_2)]);
+    emit_charge(em, em.s_i32_2);
     push_ops(
         em,
         &[I::LocalGet(answer), I::Call(FN_STRING), I::LocalSet(made)],
@@ -153,6 +158,7 @@ pub(super) fn run(heap: &mut FlatHeap, op: i32, first: u32, second: u32) -> Opti
             bigint_arithmetic(*arith, digits, heap.digits(second)?, count)
         }
     };
+    heap.set_native_work(*work);
     if op == op::BIG_SHOW {
         heap.new_text(made.ok()?)
     } else {
