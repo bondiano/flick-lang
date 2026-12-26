@@ -6,14 +6,28 @@
 mod bailouts;
 #[path = "native_regions_support/copies.rs"]
 mod copies;
+#[path = "native_regions_support/heap_builds.rs"]
+mod heap_builds;
 #[path = "native_regions_support/heap_dictionaries.rs"]
 mod heap_dictionaries;
+#[path = "native_regions_support/heap_equality.rs"]
+mod heap_equality;
+#[path = "native_regions_support/heap_lists.rs"]
+mod heap_lists;
+#[path = "native_regions_support/heap_loops.rs"]
+mod heap_loops;
+#[path = "native_regions_support/heap_numbers.rs"]
+mod heap_numbers;
 #[path = "native_regions_support/heap_objects.rs"]
 mod heap_objects;
 #[path = "native_regions_support/heap_patterns.rs"]
 mod heap_patterns;
+#[path = "native_regions_support/heap_reads.rs"]
+mod heap_reads;
 #[path = "native_regions_support/heap_strings.rs"]
 mod heap_strings;
+#[path = "native_regions_support/heap_wide.rs"]
+mod heap_wide;
 #[path = "native_regions_support/int64.rs"]
 mod int64;
 #[path = "native_regions_support/mtl.rs"]
@@ -412,7 +426,7 @@ fn retaining_over_64mib_live_triggers_natural_arena_limit_bailout_and_replays() 
         &prepared,
         vec![Value::Int(count)],
         50_000_000,
-        RegionBailoutHook::None,
+        RegionBailoutHook::OnlyArena,
     );
     assert_eq!(t2, t0);
     if native::is_native_regions_enabled() {

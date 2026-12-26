@@ -177,4 +177,6 @@ pub enum RegionBailoutHook {
     ForceWasmGuard,
     /// Force the 64 MiB linear-memory arena allocator to hit [`RegionBailoutKind::ArenaLimit`].
     ForceArenaLimit,
+    /// Force nothing, but run every region with an arena and none over the heap.
+    OnlyArena,
 }

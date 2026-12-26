@@ -66,8 +66,8 @@ impl Lower<'_> {
                 .op_ownership
                 .insert((code, emits[*emit]), claim.clone());
         }
-        self.record_debug_names(code, &spanned.body.names, &emits);
         self.program.functions.insert(code, function);
+        self.record_debug_names(code, &spanned.body.names, &emits);
         Ok(())
     }
 
@@ -125,6 +125,19 @@ impl Lower<'_> {
             name: name.clone(),
             initializer: code,
         });
+        if let Some(collector) = &mut self.typed {
+            match &item.kind {
+                ItemKind::Value { ty: Some(ty), .. } => {
+                    collector.record_global_type(name.clone(), ty.clone());
+                }
+                ItemKind::Destructure { binder_types, .. } => {
+                    if let Some((_, ty)) = binder_types.iter().find(|(b, _)| b == &name.name) {
+                        collector.record_global_type(name.clone(), ty.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
         let mut block = Code::new(vec![]);
         let entry = matches!(&item.kind, ItemKind::Value { dicts, body, .. }
             if dicts.is_empty() && matches!(body.kind, ExprKind::Lambda { .. }));

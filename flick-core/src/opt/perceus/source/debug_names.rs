@@ -1,16 +1,76 @@
 //! Source names of functions and values for a debugger (`Program::debug`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::mem;
 
 use crate::ir::memory::{
-    CodeId, DebugFunction, DebugFunctionKind, DebugLocal, DebugSite, MemorySpan, Name,
+    Block, CellLayout, CodeId, CodeIdentity, DebugFunction, DebugFunctionKind, DebugLocal,
+    DebugSite, Exit, GlobalType, Instruction, Local, LocalFact, MemorySpan, Name, Operation,
+    TypedFunctionSig, TypedParam, ValueRep,
 };
 use crate::ir::{Pat, TypeRef};
 use crate::source::Span;
 
 use super::code_builder::{Code, NameSite};
 use super::{Env, Lower};
+
+/// Sidecar collector populated when lowering into a [`flick_ir::memory::TypedMemoryProgram`].
+#[derive(Default)]
+pub(super) struct TypedCollector {
+    pub(super) global_types: Vec<GlobalType>,
+    pub(super) signatures: BTreeMap<CodeId, TypedFunctionSig>,
+    pub(super) code_identities: BTreeMap<CodeId, CodeIdentity>,
+    pub(super) local_facts: BTreeMap<(CodeId, Local), LocalFact>,
+    owner_ordinals: HashMap<Name, u32>,
+}
+
+impl TypedCollector {
+    pub(super) fn record_global_type(&mut self, name: Name, ty: TypeRef) {
+        if self.global_types.iter().all(|entry| entry.name != name) {
+            self.global_types.push(GlobalType { name, ty });
+        }
+    }
+
+    fn next_ordinal(&mut self, owner: &Name) -> u32 {
+        let entry = self.owner_ordinals.entry(owner.clone()).or_insert(0);
+        let ordinal = *entry;
+        *entry = entry.saturating_add(1);
+        ordinal
+    }
+}
+
+fn operation_rep_layout(op: &Operation) -> (ValueRep, Option<CellLayout>) {
+    match op {
+        Operation::Construct { rep, layout, .. }
+        | Operation::ConstructWithDicts { rep, layout, .. } => (*rep, layout.clone()),
+        Operation::Record { rep, .. } | Operation::Project { rep, .. } => (*rep, None),
+        Operation::UnboxBorrow { .. } | Operation::UnboxConsume { .. } => {
+            (ValueRep::Aggregate, None)
+        }
+        _ => (ValueRep::Cell, None),
+    }
+}
+
+fn preorder_let_at(block: &Block, target: usize) -> Option<(Local, &Operation)> {
+    let mut stack = vec![block];
+    let mut index = 0usize;
+    while let Some(current) = stack.pop() {
+        for instr in &current.instructions {
+            if index == target {
+                return match instr {
+                    Instruction::Let { binding, value } => Some((*binding, value)),
+                    Instruction::Dup(_) | Instruction::Drop(_) => None,
+                };
+            }
+            index += 1;
+        }
+        if let Exit::Branch { then_, else_, .. } = &current.exit {
+            stack.push(else_);
+            stack.push(then_);
+        }
+    }
+    None
+}
 
 /// The source name a unique local name stands for: lowering numbers a
 /// shadowing binder `x$1`.
@@ -66,7 +126,7 @@ impl Lower<'_> {
             return;
         };
         for (site, unique) in names {
-            let site = match *site {
+            let debug_site = match *site {
                 NameSite::Param(local) => DebugSite::Param(local),
                 NameSite::Emit(emit) => match emits.get(emit) {
                     Some(&index) => DebugSite::Let(index),
@@ -77,25 +137,87 @@ impl Lower<'_> {
             if name.is_empty() {
                 continue;
             }
+            let checked_ty = self.debug_types.get(unique).cloned();
             self.program
                 .debug
                 .locals
-                .entry((code, site))
+                .entry((code, debug_site))
                 .or_insert_with(|| DebugLocal {
                     name: name.to_owned(),
-                    ty: self.debug_types.get(unique).map(ToString::to_string),
+                    ty: checked_ty.as_ref().map(ToString::to_string),
                 });
+            if let Some(collector) = &mut self.typed {
+                let local_and_rep = match *site {
+                    NameSite::Param(local) => Some((local, ValueRep::Cell, None)),
+                    NameSite::Emit(emit) => emits.get(emit).and_then(|&idx| {
+                        self.program
+                            .functions
+                            .get(&code)
+                            .and_then(|func| preorder_let_at(&func.body, idx))
+                            .map(|(binding, op)| {
+                                let (rep, layout) = operation_rep_layout(op);
+                                (binding, rep, layout)
+                            })
+                    }),
+                };
+                if let Some((local, rep, layout)) = local_and_rep {
+                    collector
+                        .local_facts
+                        .entry((code, local))
+                        .or_insert_with(|| LocalFact {
+                            name: Some(name.to_owned()),
+                            ty: checked_ty,
+                            rep,
+                            layout,
+                        });
+                }
+            }
         }
         self.program
             .debug
             .functions
             .entry(code)
             .or_insert(DebugFunction {
-                name: owner,
+                name: owner.clone(),
                 kind: DebugFunctionKind::Helper,
                 span: None,
                 result: None,
             });
+        if let Some(collector) = &mut self.typed {
+            let ordinal = collector.next_ordinal(&owner);
+            collector
+                .code_identities
+                .entry(code)
+                .or_insert(CodeIdentity {
+                    owner,
+                    kind: DebugFunctionKind::Helper,
+                    ordinal,
+                    span: None,
+                });
+            if let Some(func) = self.program.functions.get(&code) {
+                let params = func
+                    .params
+                    .iter()
+                    .map(|&local| {
+                        let fact = collector.local_facts.get(&(code, local));
+                        TypedParam {
+                            local,
+                            name: fact.and_then(|f| f.name.clone()),
+                            ty: fact.and_then(|f| f.ty.clone()),
+                            rep: fact.map_or(ValueRep::Cell, |f| f.rep),
+                        }
+                    })
+                    .collect();
+                collector
+                    .signatures
+                    .entry(code)
+                    .or_insert(TypedFunctionSig {
+                        params,
+                        result: None,
+                        result_rep: ValueRep::Cell,
+                    });
+            }
+        }
     }
 
     /// Marks `code` as a source function rather than a generated helper.
@@ -106,14 +228,24 @@ impl Lower<'_> {
         span: Option<Span>,
         result: Option<TypeRef>,
     ) {
+        let memory_span = span.map(|span| MemorySpan {
+            file: span.file.index(),
+            start: span.start,
+            end: span.end,
+        });
         if let Some(function) = self.program.debug.functions.get_mut(&code) {
             function.kind = kind;
-            function.span = span.map(|span| MemorySpan {
-                file: span.file.index(),
-                start: span.start,
-                end: span.end,
-            });
-            function.result = result.map(|ty| ty.to_string());
+            function.span = memory_span;
+            function.result = result.as_ref().map(ToString::to_string);
+        }
+        if let Some(collector) = &mut self.typed {
+            if let Some(identity) = collector.code_identities.get_mut(&code) {
+                identity.kind = kind;
+                identity.span = memory_span;
+            }
+            if let Some(sig) = collector.signatures.get_mut(&code) {
+                sig.result = result;
+            }
         }
     }
 

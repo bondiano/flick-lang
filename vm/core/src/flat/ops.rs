@@ -7,8 +7,9 @@ use super::interners::{TAG_LIST, TAG_TUPLE, TagId};
 use super::layout::{
     HEADER_WORDS, LIST_SLICE_WORDS, OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CLOSURE, OBJ_COLD,
     OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_I64, OBJ_LIST_SLICE, OBJ_RECORD,
-    OBJ_REUSE_TOKEN, OBJ_SEQ, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL, VAR_CELL_WORDS, word0_flags,
-    word0_kind, word0_refcount, word0_slot_count, word0_with_refcount, word1_aux_id, word1_meta,
+    OBJ_REUSE_TOKEN, OBJ_SEQ, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL, VAR_CELL_WORDS, inline_slots,
+    word0_flags, word0_kind, word0_refcount, word0_slot_count, word0_with_refcount, word1_aux_id,
+    word1_meta,
 };
 use super::val::FlatVal;
 use crate::heap::{Error, ObjectId};
@@ -133,9 +134,7 @@ impl FlatHeap {
         } else {
             0
         };
-        if let (Ok(sc), Ok(ord)) = (u16::try_from(fields.len()), u16::try_from(ordinary_fields))
-            && sc < u16::MAX
-        {
+        if let (Some(sc), Ok(ord)) = (inline_slots(fields.len()), u16::try_from(ordinary_fields)) {
             let total_words = HEADER_WORDS + sc as usize;
             let val = self.alloc_inline_header(OBJ_TAGGED, flags, sc, tag.raw(), total_words, ord);
             let ptr = val.ptr_word_idx().expect("inline tagged ptr");

@@ -4,13 +4,14 @@
 
 use flick_core::ir::BinOp;
 use flick_core::numeric::{Arith, Num};
+use flick_vm_core::flat::FlatVal;
 use wasm_encoder::{BlockType, Instruction, ValType};
 
 use super::arena::{GL_BAILOUT_CODE, mem0};
 use super::emit_calls::FnEmitter;
 use super::emit_ops_cmp::{emit_bool_logic, emit_fast_compare, emit_i64_cmp_i32};
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-use super::heap::strings::emit_compare as emit_string_compare;
+use super::heap::numbers::emit_operator;
 use super::layout::{
     BAILOUT_GUARD, OBJ_BOXED_F64, OBJ_I64, OBJ_KIND_MASK, OBJ_U64, OBJ_VAR_CELL, SMALL_FLOAT32,
     SMALL_INT8, SMALL_INT16, SMALL_UINT8, SMALL_UINT16, SMALL_UINT32, TAG_BOOL, TAG_INT, TAG_MASK,
@@ -39,6 +40,15 @@ pub(crate) fn emit_load_immediate(em: &mut FnEmitter<'_, '_>, imm: Immediate) {
         }
         Immediate::Int(v) => {
             em.f.instruction(&Instruction::I64Const(val_int(v) as i64));
+        }
+        // an arena keeps the sign in the other bits too
+        Immediate::Int8(v) if em.ctx.reads_heap() => {
+            let value = FlatVal::from_int8(v);
+            (em.f).instruction(&Instruction::I64Const(value.raw().cast_signed()));
+        }
+        Immediate::Int16(v) if em.ctx.reads_heap() => {
+            let value = FlatVal::from_int16(v);
+            (em.f).instruction(&Instruction::I64Const(value.raw().cast_signed()));
         }
         Immediate::Int8(v) => {
             em.f.instruction(&Instruction::I64Const(
@@ -94,6 +104,11 @@ pub(crate) fn emit_alloc_word_obj(em: &mut FnEmitter<'_, '_>, kind: u32, word: u
 /// (`OBJ_I64`, `OBJ_U64`, `OBJ_BOXED_F64`, or `OBJ_BOXED_AGG`). Clobbers `s_i64_2` and `s_i32_0`.
 pub(crate) fn emit_box_word_obj(em: &mut FnEmitter<'_, '_>, kind: u32) {
     if em.ctx.reads_heap() {
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        if matches!(kind, OBJ_I64 | OBJ_U64) {
+            super::heap::wide::emit_make(em, kind);
+            return;
+        }
         emit_no_arena(em);
         return;
     }
@@ -161,6 +176,17 @@ pub(crate) fn emit_unbox_i64(em: &mut FnEmitter<'_, '_>) {
     em.f.instruction(&Instruction::I64Load(mem0(8, 3)));
 }
 
+/// Drops the operand in the local `value` after its number was read. Only the
+/// objects of the heap have counts.
+#[cfg_attr(
+    not(all(feature = "native-regions", not(target_arch = "wasm32"))),
+    expect(unused_variables, reason = "there is only the arena")
+)]
+pub(crate) fn emit_taken(em: &mut FnEmitter<'_, '_>, value: u32) {
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    em.drop_value(value);
+}
+
 pub(crate) fn is_int64_source(em: &FnEmitter<'_, '_>, src: ValueSource) -> bool {
     matches!(src, ValueSource::Immediate(Immediate::Int64(_)))
         || matches!(src, ValueSource::Slot(slot) if em.ctx.facts.is_unboxed_i64(em.code, slot))
@@ -182,6 +208,7 @@ pub(crate) fn emit_load_i64_source(em: &mut FnEmitter<'_, '_>, src: ValueSource)
             let s = em.slot(slot);
             em.f.instruction(&Instruction::LocalGet(s));
             emit_unbox_i64(em);
+            emit_taken(em, s);
         }
         ValueSource::Cell(var_slot) => {
             let s = em.slot(var_slot);
@@ -313,7 +340,7 @@ pub(crate) fn emit_binary_compute_into(
 pub(crate) fn emit_prim_binary_fallback(em: &mut FnEmitter<'_, '_>, op: BinOp) {
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     if em.ctx.reads_heap() {
-        if emit_string_compare(em, op).is_none() {
+        if emit_operator(em, op).is_none() {
             emit_no_arena(em);
         }
         return;
@@ -519,6 +546,12 @@ fn emit_float_arith(em: &mut FnEmitter<'_, '_>, arith: Arith) {
         Arith::Div => Instruction::F64Div,
         _ => unreachable!(),
     });
+    emit_box_float(em);
+    em.pop_end();
+}
+
+/// Makes a value of the float on the stack.
+pub(super) fn emit_box_float(em: &mut FnEmitter<'_, '_>) {
     em.f.instruction(&Instruction::I64ReinterpretF64);
     em.f.instruction(&Instruction::LocalTee(em.s_i64_2));
     em.f.instruction(&Instruction::I64Const(TAG_MASK as i64));
@@ -529,6 +562,5 @@ fn emit_float_arith(em: &mut FnEmitter<'_, '_>, arith: Arith) {
     em.f.instruction(&Instruction::I64Const(f64::NAN.to_bits() as i64));
     em.push_else();
     em.f.instruction(&Instruction::LocalGet(em.s_i64_2));
-    em.pop_end();
     em.pop_end();
 }

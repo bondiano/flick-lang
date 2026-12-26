@@ -56,6 +56,8 @@ break programs.
   the limit that ran out, and its notes point at the calls that spent it.
 - `flick check` no longer hangs on a type whose argument doubles on each level,
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
+- The VM no longer stops on a list of exactly 65,534 items, or overwrites the
+  object after it.
 
 ## 0.5.0 — 2026-12-25
 

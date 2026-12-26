@@ -30,9 +30,11 @@ mod dictionaries;
 mod direct;
 mod eff_combinators;
 mod entry_points;
+use entry_points::lower_in;
 pub use entry_points::{
-    lower_roots_for_attach_client, lower_roots_with_declarations_without_list_fuse,
-    lower_roots_with_foreign_bridge, lower_roots_with_stdlib_bridge,
+    lower_roots_for_attach_client, lower_roots_typed,
+    lower_roots_with_declarations_without_list_fuse, lower_roots_with_foreign_bridge,
+    lower_roots_with_stdlib_bridge,
 };
 mod expr_builder;
 mod failures;
@@ -431,7 +433,8 @@ fn global_sources<'a>(
     Ok(sources)
 }
 
-fn lower_in<'a>(
+#[allow(clippy::too_many_arguments)]
+fn lower_in_with_typed<'a>(
     modules: impl IntoIterator<Item = &'a Module>,
     roots: &[&Name],
     declarations: Option<scalar_context::ScalarContext<'a>>,
@@ -439,7 +442,8 @@ fn lower_in<'a>(
     module_dirs: BTreeMap<String, String>,
     external_globals: BTreeSet<Name>,
     aggregates: AggregatePolicy,
-) -> Result<Program, LowerError> {
+    collect_typed: bool,
+) -> Result<(Program, Option<debug_names::TypedCollector>), LowerError> {
     let LowerFlags {
         allow_foreign_bridge,
         stdlib_foreign_only,
@@ -523,6 +527,7 @@ fn lower_in<'a>(
         debug_owner: None,
         debug_types: HashMap::new(),
         debug_entry: false,
+        typed: collect_typed.then(debug_names::TypedCollector::default),
     };
     for root in roots {
         lower.enqueue_global(root, None);
@@ -533,7 +538,7 @@ fn lower_in<'a>(
     }
     memory::validate_program_with_externals(&lower.program, &lower.external_globals)
         .map_err(LowerError::Program)?;
-    Ok(lower.program)
+    Ok((lower.program, lower.typed))
 }
 
 #[expect(
@@ -580,6 +585,8 @@ struct Lower<'a> {
     debug_types: HashMap<String, TypeRef>,
     /// Whether the next lambda is the function `debug_owner` binds.
     debug_entry: bool,
+    /// Optional structured typed metadata collector (`#2526`).
+    typed: Option<debug_names::TypedCollector>,
 }
 
 use code_builder::{Code, Saturation, SpannedBlock, SpannedFunction};

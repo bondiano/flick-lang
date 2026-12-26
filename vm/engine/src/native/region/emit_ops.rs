@@ -14,8 +14,9 @@ use super::emit_ops_arith::{
     emit_binary_compute_into, emit_box_i64, emit_expect_tag_ptr_kind, emit_load_immediate,
     emit_unbox_i64,
 };
+use super::emit_ops_bits::emit_int_bit_into;
 use super::emit_ops_cmp::{emit_compare_branch, emit_neg_or_not};
-use super::emit_ops_conv::{emit_fixed_width_intrinsic, emit_int_bit_into, is_inline_fixed_width};
+use super::emit_ops_conv::{emit_fixed_width_intrinsic, is_inline_fixed_width};
 use super::emit_ops_data::{
     emit_construct, emit_field, emit_field_slot, emit_project, emit_record,
 };
