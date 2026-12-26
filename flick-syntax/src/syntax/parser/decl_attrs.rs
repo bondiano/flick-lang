@@ -68,7 +68,7 @@ pub(super) fn attribute_with(p: &mut Parser, stop: AttrStop) {
         // Keep malformed mode lists on the attribute so its validator diagnoses
         // them without consuming the declaration on the following line.
         if matches!(p.current(), K::String | K::Number | K::BigInt)
-            || (optimize && matches!(p.current(), K::LParen | K::RParen))
+            || (optimize && matches!(p.current(), K::LParen | K::RParen | K::Eq))
         {
             p.bump();
         } else if p.at(K::Minus) && matches!(p.nth(1), K::Number | K::BigInt) {
