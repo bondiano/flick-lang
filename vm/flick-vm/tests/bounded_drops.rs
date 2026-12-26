@@ -1,6 +1,7 @@
 //! Integration tests for bounded deferred drop work per frame (#1827):
-//! - 1,000,000-element list and linked-chain drops keep the longest single
-//!   slice well inside an 8.3 ms frame budget on both `Heap` and `FlatHeap`.
+//! - 1,000,000-element list and linked-chain drops free no more than a slice
+//!   allows, and in a release build keep the longest single slice well inside
+//!   an 8.3 ms frame budget, on both `Heap` and `FlatHeap`.
 //! - Exact deterministic counters (`allocations`, `frees`, `drops`) match
 //!   unbounded eager freeing and `finish()` proves zero leaked slots.
 //! - C0-C6 finalizer and dropped-continuation LIFO order stays unchanged even
@@ -24,6 +25,18 @@ use flick_vm_core::{Data, ProgramOutcome};
 
 const FRAME_BUDGET: Duration = Duration::from_micros(8_300);
 
+/// Fails when the longest slice is over the frame budget, in a release build
+/// only: with debug assertions the time says more about the runner than about
+/// the heap. The nightly `fuzz` job runs the release build.
+fn assert_within_frame_budget(what: &str, longest: Duration) {
+    if !cfg!(debug_assertions) {
+        assert!(
+            longest < FRAME_BUDGET,
+            "{what} longest slice {longest:?} exceeded {FRAME_BUDGET:?}"
+        );
+    }
+}
+
 #[test]
 fn million_element_linked_chain_drops_within_frame_budget_on_heap_and_flat_heap() {
     const N: usize = 1_000_000;
@@ -46,6 +59,8 @@ fn million_element_linked_chain_drops_within_frame_budget_on_heap_and_flat_heap(
     let t0 = Instant::now();
     heap.drop_value(node).expect("bounded initial drop");
     max_pause = max_pause.max(t0.elapsed());
+    let mut freed = heap.stats().frees;
+    assert!(freed <= SLICE, "the first slice freed {freed} objects");
     assert!(
         heap.pending_drop_count() > 0,
         "1M chain must defer remaining nodes"
@@ -57,16 +72,16 @@ fn million_element_linked_chain_drops_within_frame_budget_on_heap_and_flat_heap(
         let drained = heap.drain_drops(SLICE).expect("bounded drain");
         max_pause = max_pause.max(t.elapsed());
         assert!(drained > 0 && drained <= SLICE);
+        let frees = heap.stats().frees;
+        assert!(frees - freed <= SLICE, "a slice freed {}", frees - freed);
+        freed = frees;
         slices += 1;
     }
     assert!(
         slices > 100,
         "expected incremental draining, got {slices} slices"
     );
-    assert!(
-        max_pause < FRAME_BUDGET,
-        "Heap 1M linked-chain longest slice {max_pause:?} exceeded {FRAME_BUDGET:?}"
-    );
+    assert_within_frame_budget("Heap 1M linked-chain", max_pause);
     let stats = heap.finish().expect("zero leaks on Heap");
     assert_eq!(stats.allocations, N);
     assert_eq!(stats.frees, N);
@@ -90,6 +105,11 @@ fn million_element_linked_chain_drops_within_frame_budget_on_heap_and_flat_heap(
     let t0 = Instant::now();
     flat.drop_val(fnode).expect("bounded flat drop");
     flat_max_pause = flat_max_pause.max(t0.elapsed());
+    let mut flat_freed = flat.stats().frees;
+    assert!(
+        flat_freed <= SLICE,
+        "the first flat slice freed {flat_freed} objects"
+    );
     assert!(
         flat.pending_drop_count() > 0,
         "1M flat chain must defer remaining nodes"
@@ -101,13 +121,17 @@ fn million_element_linked_chain_drops_within_frame_budget_on_heap_and_flat_heap(
         let drained = flat.drain_drops(SLICE).expect("bounded flat drain");
         flat_max_pause = flat_max_pause.max(t.elapsed());
         assert!(drained > 0 && drained <= SLICE);
+        let frees = flat.stats().frees;
+        assert!(
+            frees - flat_freed <= SLICE,
+            "a flat slice freed {}",
+            frees - flat_freed
+        );
+        flat_freed = frees;
         flat_slices += 1;
     }
     assert!(flat_slices > 100);
-    assert!(
-        flat_max_pause < FRAME_BUDGET,
-        "FlatHeap 1M linked-chain longest slice {flat_max_pause:?} exceeded {FRAME_BUDGET:?}"
-    );
+    assert_within_frame_budget("FlatHeap 1M linked-chain", flat_max_pause);
     let fstats = flat.finish().expect("zero leaks on FlatHeap");
     assert_eq!(fstats.allocations, N);
     assert_eq!(fstats.frees, N);
@@ -119,6 +143,8 @@ fn million_element_linked_chain_drops_within_frame_budget_on_heap_and_flat_heap(
 fn million_element_flat_list_drops_within_frame_budget_with_exact_counters() {
     const N: usize = 1_000_000;
     const SLICE: usize = 4_096;
+    // an element takes two steps: its entry goes, then the object it names
+    const SHARE: usize = SLICE / 2;
 
     // 1M-element `$list` of boxed objects on `FlatHeap`.
     let mut flat = FlatHeap::new();
@@ -133,6 +159,8 @@ fn million_element_flat_list_drops_within_frame_budget_with_exact_counters() {
     let t0 = Instant::now();
     flat.drop_val(list).expect("bounded list drop");
     max_pause = max_pause.max(t0.elapsed());
+    let mut freed = flat.stats().frees;
+    assert!(freed <= SHARE, "the first slice freed {freed} objects");
     assert!(flat.pending_drop_count() > 900_000);
 
     while flat.pending_drop_count() > 0 {
@@ -140,11 +168,11 @@ fn million_element_flat_list_drops_within_frame_budget_with_exact_counters() {
         let drained = flat.drain_drops(SLICE).expect("bounded list drain");
         max_pause = max_pause.max(t.elapsed());
         assert!(drained > 0 && drained <= SLICE);
+        let frees = flat.stats().frees;
+        assert!(frees - freed <= SHARE, "a slice freed {}", frees - freed);
+        freed = frees;
     }
-    assert!(
-        max_pause < FRAME_BUDGET,
-        "FlatHeap 1M list longest slice {max_pause:?} exceeded {FRAME_BUDGET:?}"
-    );
+    assert_within_frame_budget("FlatHeap 1M list", max_pause);
     let stats = flat.finish().expect("zero leaks on FlatHeap 1M list");
     assert_eq!(stats.allocations, N + 1);
     assert_eq!(stats.frees, N + 1);
