@@ -278,6 +278,30 @@ fn roots_are_looked_up_again_after_a_change() {
     fs::remove_dir_all(root).expect("remove fixture");
 }
 
+/// A save empties `flick.toml` before it writes it: roots found in between
+/// miss a library that the build after it reads.
+#[test]
+fn roots_come_from_the_configuration_once_it_is_written() {
+    let root = fixture("half");
+    let (config, library) = (root.join("flick.toml"), root.join("lib"));
+    fs::create_dir(&library).expect("root");
+    fs::write(&config, "").expect("truncate");
+    let find = || {
+        if fs::read(&config).expect("read").is_empty() {
+            fs::write(&config, "lib").expect("the rest of the save");
+            return None;
+        }
+        Some(vec![config.clone(), library.clone()])
+    };
+    let mut watcher = Watcher::new(find, vec![config.clone()]);
+    let seen = watcher.settled();
+    assert!(!watcher.changed(&seen));
+    fs::write(library.join("Lib.fl"), "lib").expect("write");
+    assert!(finds(&mut watcher, &seen, Duration::from_secs(5)));
+    drop(watcher);
+    fs::remove_dir_all(root).expect("remove fixture");
+}
+
 /// The directory of `flick.toml` is followed for that file alone: a log
 /// written there, such as this command's own, must not keep the loop busy.
 #[test]
