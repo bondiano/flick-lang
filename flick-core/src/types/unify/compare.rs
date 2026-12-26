@@ -82,6 +82,15 @@ impl Checker<'_> {
         self.borrowed_head_observing(t, false, &mut |_, _| true)
     }
 
+    /// [`Self::bound_head`] without the copy of a type that does not reduce.
+    pub(in crate::types) fn borrowed_bound_head<'a>(&'a self, t: &'a Type) -> Cow<'a, Type> {
+        let head = self.borrowed_head(t);
+        if matches!(*head, Type::Bounded { .. } | Type::Captured { .. }) {
+            return Cow::Owned(self.bound_head(t));
+        }
+        head
+    }
+
     /// [`Self::witness_head`] without the copy of a type that does not reduce.
     pub(in crate::types) fn borrowed_witness_head<'a>(&'a self, ty: &'a Type) -> Cow<'a, Type> {
         self.borrowed_head_observing(ty, true, &mut |_, _| true)

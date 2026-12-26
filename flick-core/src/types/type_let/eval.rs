@@ -6,6 +6,7 @@
 //! own, for what it needs to be known. A call in tail position continues the
 //! loop of its caller, so a long recursion takes steps, not stack.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::logic::conversion::Step;
@@ -19,7 +20,7 @@ pub(in crate::types) use fuel::{DiagTrace, Fuel, Stop};
 use matching::Matched;
 use memo::{MemoKey, MemoProbe, store_memo};
 pub(in crate::types) use ops::NAT;
-use ops::truth;
+use ops::{succ, truth};
 use profile::Frame;
 pub use profile::{CallCost, CostPlace, CostReport, MAX_CALLS};
 
@@ -88,7 +89,14 @@ impl Checker<'_> {
     fn index_normal_parts(&self, ty: &Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
         fuel.check_cancelled()?;
         let mut memo_key = None;
-        let head = self.index_forced_with_memo(ty.clone(), fuel, &mut memo_key)?;
+        // a copy of each value would make a long chain take quadratic time
+        let head = if computes(ty) {
+            Cow::Owned(self.index_forced_with_memo(ty.clone(), fuel, &mut memo_key)?)
+        } else {
+            fuel.enter_depth()?;
+            fuel.leave_depth();
+            Cow::Borrowed(ty)
+        };
         fuel.run_parts();
         let mut stop = None;
         let mut part = |t: &Type| {
@@ -103,11 +111,11 @@ impl Checker<'_> {
                 }
             }
         };
-        let normal = match head {
-            Type::Index(index) => match *index {
+        let normal = match &*head {
+            Type::Index(index) => match &**index {
                 Index::Cons(head, tail) => {
-                    let h = part(&head);
-                    let t = part(&tail);
+                    let h = part(head);
+                    let t = part(tail);
                     if stop.is_none() {
                         match cons(h, t, fuel) {
                             Ok(v) => v,
@@ -121,7 +129,7 @@ impl Checker<'_> {
                     }
                 }
                 Index::Succ(inner) => {
-                    let inner = part(&inner);
+                    let inner = part(inner);
                     if stop.is_none() {
                         succ(inner, fuel).unwrap_or_else(|e| {
                             stop.get_or_insert(e);
@@ -133,7 +141,7 @@ impl Checker<'_> {
                 }
                 // a function or a call that waits keeps its arguments as
                 // they are: one it never uses is never computed
-                apply @ Index::Apply { .. } => Type::Index(Box::new(apply)),
+                Index::Apply { .. } => head.into_owned(),
                 other => Type::Index(Box::new(other.map_types(&mut part))),
             },
             other => other.map_children(&mut part),
@@ -414,6 +422,15 @@ fn applied(fun: Fun) -> Type {
     })
 }
 
+/// Whether the head of `ty` may reduce or stand for another type.
+fn computes(ty: &Type) -> bool {
+    match ty {
+        Type::Meta(_) | Type::Skolem(_) => true,
+        Type::Index(index) => matches!(**index, Index::Apply { .. }),
+        _ => false,
+    }
+}
+
 /// The value of a term that computes nothing: a name, a literal, a type
 /// or a function.
 fn at_hand(term: &Term, env: &[Type], fuel: &mut Fuel<'_>) -> Result<Option<Type>, Stop> {
@@ -482,26 +499,6 @@ fn suspend(term: &Term, env: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop>
         env: env::prune_env(term, 0, env),
         term: Arc::new(term.clone()),
     }))
-}
-
-fn succ(n: Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
-    Ok(match n {
-        Type::Index(i) if matches!(*i, Index::Int(_)) => {
-            let Index::Int(n) = *i else {
-                unreachable!("a number")
-            };
-            let next = n
-                .checked_add(1)
-                .ok_or_else(|| ops::too_large(&format!("Succ {n}")))?;
-            let next = fuel.check_int_bits(next)?;
-            fuel.charge_nodes(1)?;
-            index(Index::Int(next))
-        }
-        other => {
-            fuel.charge_nodes(1)?;
-            index(Index::Succ(Box::new(other)))
-        }
-    })
 }
 
 fn cons(head: Type, tail: Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {

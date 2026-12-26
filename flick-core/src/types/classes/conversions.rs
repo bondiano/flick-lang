@@ -78,7 +78,7 @@ impl Checker<'_> {
     /// Aliases expanded and qualifiers dropped only where they hold nothing,
     /// so a value that may capture never matches.
     pub(in crate::types) fn conversion_type(&self, ty: &Type) -> Type {
-        self.expand_all(ty, &|t| self.bound_head(&self.zonk(t)), &mut Vec::new())
+        self.expand_all_borrowed(&self.zonk(ty), &Self::borrowed_bound_head, &mut Vec::new())
     }
 
     /// Reverse the head once, retaining the already checked premises. There is
