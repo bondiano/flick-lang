@@ -18,9 +18,9 @@ use super::super::layout::{BAILOUT_GUARD, RegionTables, val_uninit};
 use super::super::select::RegionPlan;
 use super::select::HeapPlan;
 use super::{
-    FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_JOIN, FN_NO_CODE, FN_ORDER, FN_RELEASE, FN_REUSE,
+    FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_NO_CODE, FN_RELEASE, FN_REUSE,
     FN_STRING, FN_UNIQUE, GL_EVALUATED, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW,
-    IMP_LOG_FULL, IMP_METHOD, IMP_TEXT, lists, objects, strings,
+    IMP_LOG_FULL, IMP_METHOD, IMP_TEXT, equality, lists, objects, strings,
 };
 use crate::opcode::Prepared as EnginePrepared;
 
@@ -59,7 +59,7 @@ pub(super) fn encode(
     } else {
         helpers()
     };
-    let first = index(FN_ORDER + 1, helpers.len());
+    let first = index(FN_EQUAL + 1, helpers.len());
     let mut types = fixed_types();
     let mut type_by_arity = BTreeMap::from([(2, TY_APPLY)]);
     let mut type_of = |types: &mut TypeSection, arity: usize| {
@@ -73,7 +73,10 @@ pub(super) fn encode(
     };
 
     let mut functions = FunctionSection::new();
-    functions.function(TY_APPLY).function(TY_ORDER);
+    functions
+        .function(TY_APPLY)
+        .function(TY_ORDER)
+        .function(TY_ORDER);
     for (_, ty, _) in &helpers {
         functions.function(*ty);
     }
@@ -90,15 +93,6 @@ pub(super) fn encode(
     functions.function(TY_RESET);
 
     let (tables, elements) = closure_table(bytecode, &func_index_by_code);
-    let mut memories = MemorySection::new();
-    memories.memory(MemoryType {
-        minimum: 0,
-        maximum: Some(HEAP_PAGES),
-        memory64: false,
-        shared: false,
-        page_size_log2: None,
-    });
-
     let global_slot_by_idx: BTreeMap<usize, u32> = (plan.referenced_globals.iter().enumerate())
         .map(|(at, &global)| (global, index(GL_CACHE_BASE, at)))
         .collect();
@@ -107,6 +101,7 @@ pub(super) fn encode(
     let mut code = CodeSection::new();
     code.function(&no_code());
     code.function(&strings::order(!helpers.is_empty()));
+    code.function(&equality::equal());
     for (_, _, helper) in &helpers {
         code.function(helper);
     }
@@ -124,6 +119,7 @@ pub(super) fn encode(
             next_cache: first_cache,
             counting: &heap_plan.counting,
             getters: &heap_plan.getters,
+            leaving: &heap_plan.leaving,
             stores: 0,
             literals: Vec::new(),
         }),
@@ -147,7 +143,7 @@ pub(super) fn encode(
         .section(&imports())
         .section(&functions)
         .section(&tables)
-        .section(&memories)
+        .section(&heap_memory())
         .section(&globals(plan.referenced_globals.len(), heap.next_cache))
         .section(&exports)
         .section(&elements)
@@ -156,8 +152,20 @@ pub(super) fn encode(
     Validator::new()
         .validate_all(&bytes)
         .map_err(|err| format!("generated heap region is invalid: {err}"))?;
-    expect_stores(&bytes, helpers.len() + 2, heap.stores)?;
+    expect_stores(&bytes, helpers.len() + 3, heap.stores)?;
     Ok((bytes, heap.literals))
+}
+
+fn heap_memory() -> MemorySection {
+    let mut memories = MemorySection::new();
+    memories.memory(MemoryType {
+        minimum: 0,
+        maximum: Some(HEAP_PAGES),
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    memories
 }
 
 fn imports() -> ImportSection {

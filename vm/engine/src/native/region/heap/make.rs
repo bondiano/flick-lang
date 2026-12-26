@@ -1,7 +1,7 @@
 //! Code that makes objects in the VM heap and takes them apart.
 
 use flick_core::ir::BinOp;
-use flick_core::ir::memory::{Intrinsic, ListIntrinsic, ValueRep};
+use flick_core::ir::memory::{FloatIntrinsic, Intrinsic, ListIntrinsic, ValueRep};
 use flick_vm_core::flat::{
     FieldId, FlatHeap, FlatVal, HEADER_WORDS, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_ORDINARY_TAG,
     OBJ_RECORD, OBJ_TAGGED, TAG_NONE, TAG_SOME, TagId, UNKNOWN_TABLE_IDX, pack_word0, pack_word1,
@@ -21,7 +21,7 @@ use super::emit::{
 };
 use super::lists::{emit_append, emit_rest_of};
 use super::patterns::{emit_bindings, is_covered};
-use super::strings::{self, emit_join, emit_literal, emit_show};
+use super::strings::{self, emit_join, emit_literal, emit_number, emit_show};
 use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS};
 use crate::flat_tables::compile_record_names;
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
@@ -181,6 +181,11 @@ fn emit_text_or_list(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             kind: Intrinsic::Show,
             src,
         } => emit_show(em, *dst, *src),
+        Instr::Primitive {
+            dst,
+            kind: Intrinsic::Float(FloatIntrinsic::ToString),
+            args,
+        } => emit_number(em, *dst, args[0]),
         Instr::Binary {
             dst,
             op: BinOp::Concat,

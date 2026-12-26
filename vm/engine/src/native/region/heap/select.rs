@@ -8,8 +8,10 @@ use flick_core::numeric::{Arith, Num};
 
 use super::super::layout::TAG_MASK;
 use super::super::select::RegionPlan;
+use super::cells::split;
 use super::dictionaries::getters;
 use super::linear::is_linear;
+use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
 use super::patterns;
 use crate::opcode::{Immediate, Instr, Prepared as EnginePrepared, ValueSource};
@@ -24,6 +26,8 @@ pub(super) struct HeapPlan {
     pub(super) movers: BTreeSet<usize>,
     /// The functions that can meet new objects: those a maker can run.
     pub(super) counting: BTreeSet<usize>,
+    /// The functions that can leave a loop they do not run.
+    pub(super) leaving: BTreeSet<usize>,
     /// The fields of dictionaries that can have a getter.
     pub(super) getters: BTreeSet<usize>,
 }
@@ -56,8 +60,10 @@ pub(super) fn plan(bytecode: &EnginePrepared) -> HeapPlan {
         plan.entries.clear();
     }
     plan.pure_funcs = needed;
+    let leaving = leaving(bytecode, &plan.pure_funcs);
     HeapPlan {
         regions: plan,
+        leaving,
         makers,
         movers,
         counting,
@@ -66,18 +72,27 @@ pub(super) fn plan(bytecode: &EnginePrepared) -> HeapPlan {
 }
 
 fn makes(bytecode: &EnginePrepared, instr: &Instr) -> bool {
+    if let Some(split) = split(instr, 0) {
+        return makes(bytecode, &split.instr);
+    }
     makes_object(bytecode, instr)
         || matches!(
             instr,
-            Instr::Primitive {
-                kind: Intrinsic::List(ListIntrinsic::Get),
-                ..
-            }
+            Instr::VarMake { .. }
+                | Instr::SeqOpen { .. }
+                | Instr::SeqNext { .. }
+                | Instr::Primitive {
+                    kind: Intrinsic::List(ListIntrinsic::Get),
+                    ..
+                }
         )
 }
 
 /// Whether there is code over the heap for `instr`.
 fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
+    if let Some(split) = split(instr, 0) {
+        return admits(bytecode, &split.instr);
+    }
     match instr {
         Instr::Dup { .. }
         | Instr::Move { .. }
@@ -97,6 +112,16 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::Global { .. }
         | Instr::Method { .. }
         | Instr::LoadPool { .. }
+        | Instr::Loop { .. }
+        | Instr::LoopExit { .. }
+        | Instr::VarMake { .. }
+        | Instr::VarGet { .. }
+        | Instr::VarSet { .. }
+        | Instr::ReadCell { .. }
+        | Instr::WriteCell { .. }
+        | Instr::SeqOpen { .. }
+        | Instr::SeqNext { .. }
+        | Instr::SeqNextBranch { .. }
         | Instr::DropReuse { .. }
         | Instr::Project { .. }
         | Instr::ProjectOwned { .. }
@@ -225,7 +250,9 @@ fn reachable(
                 _ => false,
             };
             match instr {
-                Instr::Call { code, .. } | Instr::TailCall { code, .. } => found.push(*code),
+                Instr::Call { code, .. }
+                | Instr::TailCall { code, .. }
+                | Instr::Loop { code, .. } => found.push(*code),
                 Instr::Global { global, .. } => found.push(bytecode.globals[*global]),
                 _ if applies && !any_closure => {
                     any_closure = true;

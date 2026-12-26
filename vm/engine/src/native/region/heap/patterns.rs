@@ -229,13 +229,22 @@ pub(super) fn emit_bindings(em: &mut FnEmitter<'_, '_>, dst: usize, object: usiz
 /// Turns the pointer to the items of a list in the local `items` into the list
 /// of those at `place`: the first of them in the low half, their count above.
 pub(super) fn emit_rest(em: &mut FnEmitter<'_, '_>, items: u32, place: u32) {
-    let cap = u16::try_from(LIST_SLICE_WORDS).expect("a small block");
-    let count = [I::LocalGet(place), I::I64Const(32), I::I64ShrU];
-    push_ops(em, &count);
-    em.f.instruction(&I::I64Eqz);
+    push_ops(
+        em,
+        &[I::LocalGet(place), I::I64Const(32), I::I64ShrU, I::I64Eqz],
+    );
     em.push_if(BlockType::Empty);
     emit_constructor(em, TAG_LIST, 0, &[]);
     em.push_else();
+    emit_slice(em, items, place);
+    em.pop_end();
+    push_pointer(em);
+    em.f.instruction(&I::LocalSet(items));
+}
+
+/// Makes a slice of the items at `place`, whose address goes to `s_i32_1`.
+pub(super) fn emit_slice(em: &mut FnEmitter<'_, '_>, items: u32, place: u32) {
+    let cap = u16::try_from(LIST_SLICE_WORDS).expect("a small block");
     em.dup_value(items);
     push_ops(em, &[I::I32Const(i32::from(cap)), I::Call(FN_ALLOC)]);
     keep_block(em);
@@ -258,12 +267,13 @@ pub(super) fn emit_rest(em: &mut FnEmitter<'_, '_>, items: u32, place: u32) {
         I::LocalGet(items),
         I::I64Store(mem0(FIRST_SLOT, 3)),
     ]);
-    em.f.instruction(&I::LocalGet(em.s_i32_1));
-    push_ops(em, &count);
-    em.heap_store(&[I::I64Store(mem0(FIRST_SLOT + 8, 3))]);
-    em.pop_end();
-    push_pointer(em);
-    em.f.instruction(&I::LocalSet(items));
+    em.heap_store(&[
+        I::LocalGet(em.s_i32_1),
+        I::LocalGet(place),
+        I::I64Const(32),
+        I::I64ShrU,
+        I::I64Store(mem0(FIRST_SLOT + 8, 3)),
+    ]);
 }
 
 /// Goes on when the local `value` matches `pattern`, and otherwise leaves the

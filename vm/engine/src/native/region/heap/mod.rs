@@ -7,12 +7,15 @@
 //! `flick_vm_core::flat::native_objects` says how the heap takes them over.
 
 mod callbacks;
+mod cells;
 mod counts;
 mod dictionaries;
 mod direct;
 pub(super) mod emit;
+mod equality;
 mod linear;
 mod lists;
+pub(super) mod loops;
 mod make;
 mod module;
 mod objects;
@@ -25,6 +28,7 @@ mod texts;
 use std::collections::BTreeSet;
 
 use super::arena::{GL_ARENA_END, GL_HOOK_FLAGS};
+use crate::opcode::CompiledFunction;
 
 /// Imports of a module over the heap, in the order of their indices.
 const IMP_FIELD_SLOT: u32 = 0;
@@ -38,17 +42,24 @@ const IMP_TEXT: u32 = 5;
 const FN_NO_CODE: u32 = 6;
 /// The order of two strings.
 const FN_ORDER: u32 = 7;
+/// Whether two values are equal.
+const FN_EQUAL: u32 = 8;
 /// The functions of `objects`, `strings` and `lists` that only a module that makes
 /// objects has.
-const FN_ALLOC: u32 = 8;
-const FN_RELEASE: u32 = 9;
-const FN_EMPTY: u32 = 10;
-const FN_REUSE: u32 = 11;
-const FN_UNIQUE: u32 = 12;
-const FN_STRING: u32 = 13;
-const FN_JOIN: u32 = 14;
-const FN_APPEND: u32 = 15;
-const FN_ADD: u32 = 16;
+const FN_ALLOC: u32 = 9;
+const FN_RELEASE: u32 = 10;
+const FN_EMPTY: u32 = 11;
+const FN_REUSE: u32 = 12;
+const FN_UNIQUE: u32 = 13;
+const FN_STRING: u32 = 14;
+const FN_JOIN: u32 = 15;
+const FN_APPEND: u32 = 16;
+const FN_ADD: u32 = 17;
+
+/// The locals `function` needs over the heap besides those it has.
+pub(super) fn locals(function: &CompiledFunction) -> usize {
+    patterns::locals(function) + cells::locals(function)
+}
 
 /// The most fields of an object made here; the size of its block fits a class.
 const MOST_FIELDS: usize = 8000;
@@ -66,6 +77,8 @@ pub(crate) struct HeapContext<'a> {
     counting: &'a BTreeSet<usize>,
     /// The fields of dictionaries that can have a getter.
     getters: &'a BTreeSet<usize>,
+    /// The functions that can leave a loop they do not run.
+    leaving: &'a BTreeSet<usize>,
     /// The stores into the heap emitted so far.
     stores: usize,
     /// The strings the code makes or tests for.

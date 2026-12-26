@@ -2,7 +2,7 @@
 //! with it, while native code keeps and counts the object that tells its index.
 
 use flick_core::ir::BinOp;
-use flick_core::ir::memory::Intrinsic;
+use flick_core::ir::memory::{FloatIntrinsic, Intrinsic};
 use flick_vm_core::flat::interners::{TAG_ORDERING_EQ, TAG_ORDERING_GT, TAG_ORDERING_LT};
 use flick_vm_core::flat::{
     FlatVal, HEADER_WORDS, OBJ_FLAG_STRING_ASCII, OBJ_STRING, pack_word0, pack_word1,
@@ -12,9 +12,10 @@ use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
 use super::super::arena::{GL_BAILOUT_CODE, mem0};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
-use super::super::layout::{TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_SHIFT};
+use super::super::layout::{TAG_INT, TAG_MASK, TAG_SHIFT};
 use super::counts::{COUNT, NEW_POINTER, drop, is_new, push};
 use super::emit::{AUX, emit_expect_object, set_slot};
+use super::equality::emit_equal;
 use super::objects::{expect_pointer, give_up};
 use super::texts::op;
 use super::{FN_ALLOC, FN_JOIN, FN_ORDER, FN_STRING, IMP_TEXT};
@@ -27,6 +28,10 @@ pub(super) const fn makes_string(instr: &Instr) -> bool {
         Instr::String { .. }
             | Instr::HostIntrinsic {
                 kind: Intrinsic::Show,
+                ..
+            }
+            | Instr::Primitive {
+                kind: Intrinsic::Float(FloatIntrinsic::ToString),
                 ..
             }
             | Instr::Binary {
@@ -130,7 +135,7 @@ fn store_flags(f: &mut Function, object: u32, answer: u32) {
 }
 
 /// The two texts of the strings at `first` and `second`.
-fn push_texts(f: &mut Function, first: u32, second: u32) {
+pub(super) fn push_texts(f: &mut Function, first: u32, second: u32) {
     push(
         f,
         &[
@@ -275,6 +280,12 @@ pub(super) fn emit_show(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
     emit_string(em, dst, op::SHOW, &I::LocalGet(value));
 }
 
+/// `Int.to_string` and `Float.to_string`.
+pub(super) fn emit_number(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
+    let value = em.slot(value);
+    emit_string(em, dst, op::NUMBER, &I::LocalGet(value));
+}
+
 /// `left ++ right`.
 pub(super) fn emit_join(em: &mut FnEmitter<'_, '_>, dst: usize, left: usize, right: usize) {
     let (left, right) = (em.slot(left), em.slot(right));
@@ -385,31 +396,29 @@ pub(super) fn emit_ordering(em: &mut FnEmitter<'_, '_>, dst: usize, left: usize,
     set_slot(em, dst);
 }
 
-/// Leaves what the comparison `op` gives for `s_i64_0` and `s_i64_1`, which are
-/// strings or, in an equality, constructors without fields; `None` when it is no
-/// comparison.
+/// Leaves what the comparison `op` gives for `s_i64_0` and `s_i64_1`: any values
+/// in an equality, and strings otherwise. `None` when it is no comparison.
 pub(in super::super) fn emit_compare(em: &mut FnEmitter<'_, '_>, op: BinOp) -> Option<()> {
+    let (left, right) = (em.s_i64_0, em.s_i64_1);
     let test = match op {
-        BinOp::Eq | BinOp::Same => I::I32Eq,
-        BinOp::NotEq | BinOp::NotSame => I::I32Ne,
+        BinOp::Eq | BinOp::Same => {
+            emit_equal(em, left, right);
+            emit_box_bool(em);
+            return Some(());
+        }
+        BinOp::NotEq | BinOp::NotSame => {
+            emit_equal(em, left, right);
+            em.f.instruction(&I::I32Eqz);
+            emit_box_bool(em);
+            return Some(());
+        }
         BinOp::Lt => I::I32LtS,
         BinOp::Le => I::I32LeS,
         BinOp::Gt => I::I32GtS,
         BinOp::Ge => I::I32GeS,
         _ => return None,
     };
-    let (left, right) = (em.s_i64_0, em.s_i64_1);
-    let is_equality = matches!(test, I::I32Eq | I::I32Ne);
-    if is_equality {
-        both_have_tag(em, left, right, TAG_NOMINAL);
-        em.push_if(BlockType::Result(ValType::I32));
-        push_ops(em, &[I::LocalGet(left), I::LocalGet(right), I::I64Ne]);
-        em.push_else();
-    }
     emit_order(em, left, right);
-    if is_equality {
-        em.pop_end();
-    }
     push_ops(em, &[I::I32Const(0), test]);
     emit_box_bool(em);
     Some(())
