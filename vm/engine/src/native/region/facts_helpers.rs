@@ -102,6 +102,17 @@ pub(super) fn collect_escaping_closures(
     escaping
 }
 
+/// The functions that get a specialized copy for some of their closures.
+pub(super) fn specialized(bytecode: &EnginePrepared) -> BTreeSet<usize> {
+    let instructions = (bytecode.functions.iter()).flat_map(|function| &function.instructions);
+    instructions
+        .filter_map(|instr| match instr {
+            Instr::ClosureSpec(op) => Some(op.base_code),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) fn build_cfg_blocks(
     instructions: &[Instr],
 ) -> (Vec<(usize, usize)>, BTreeMap<usize, usize>) {

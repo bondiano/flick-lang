@@ -16,11 +16,15 @@ pub(super) fn is_linear(function: &CompiledFunction) -> bool {
     walk(function, |_, _, _| {})
 }
 
-/// The slots that hold something before an instruction, by its place.
-pub(in super::super) fn held_before(function: &CompiledFunction) -> BTreeMap<usize, Held> {
+/// The slots that hold something before an instruction, by its place, unless
+/// there are more than `most`.
+pub(in super::super) fn held_before(
+    function: &CompiledFunction,
+    most: usize,
+) -> BTreeMap<usize, Held> {
     let mut found = BTreeMap::new();
     walk(function, |pc, when, held| {
-        if when == When::Before {
+        if when == When::Before && held.len() <= most {
             found.insert(pc, held.clone());
         }
     });
