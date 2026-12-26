@@ -16,6 +16,7 @@ use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::TAG_MASK;
 use super::super::layout::mem0;
+use super::bigs::emit_is_big;
 use super::counts::address;
 use super::emit::{
     FIRST_SLOT, bail_if, emit_expect_object, emit_field_slot, emit_tag, emit_view_of,
@@ -36,8 +37,10 @@ fn is_tested(pattern: &Pat) -> bool {
         Pat::Wild | Pat::Bind(_) => true,
         Pat::As(inner, _) => is_tested(inner),
         Pat::Lit(lit) => {
-            matches!(lit, Lit::String(_) | Lit::Int64(_) | Lit::UInt64(_))
-                || constant(lit).is_some()
+            matches!(
+                lit,
+                Lit::String(_) | Lit::BigInt(_) | Lit::Int64(_) | Lit::UInt64(_)
+            ) || constant(lit).is_some()
         }
         Pat::Or(items) | Pat::Tuple(items) => items.iter().all(is_tested),
         Pat::List(items, rest) => {
@@ -251,20 +254,8 @@ fn test<'p>(
             em.f.instruction(&I::Br(failed));
             em.pop_end();
         }
-        Pat::Lit(Lit::String(text)) => {
-            emit_is_literal(em, value, text);
-            fail_unless(em, failed);
-        }
-        Pat::Lit(Lit::Int64(number)) => {
-            emit_is(em, value, OBJ_I64, number.cast_unsigned());
-            fail_unless(em, failed);
-        }
-        Pat::Lit(Lit::UInt64(number)) => {
-            emit_is(em, value, OBJ_U64, *number);
-            fail_unless(em, failed);
-        }
         Pat::Lit(lit) => {
-            test_constant(em, value, constant(lit).expect("a covered literal"));
+            test_literal(em, value, lit);
             fail_unless(em, failed);
         }
         Pat::Tuple(items) if items.is_empty() => {
@@ -477,6 +468,17 @@ fn constant(lit: &Lit) -> Option<Constant> {
         Lit::Float32(value) => return Some(Constant::Float32(value)),
         Lit::Int64(_) | Lit::UInt64(_) | Lit::BigInt(_) | Lit::String(_) => return None,
     }))
+}
+
+/// Leaves whether the local `value` is `literal`.
+fn test_literal(em: &mut FnEmitter<'_, '_>, value: u32, literal: &Lit) {
+    match literal {
+        Lit::String(text) => emit_is_literal(em, value, text),
+        Lit::BigInt(digits) => emit_is_big(em, value, digits),
+        Lit::Int64(number) => emit_is(em, value, OBJ_I64, number.cast_unsigned()),
+        Lit::UInt64(number) => emit_is(em, value, OBJ_U64, *number),
+        _ => test_constant(em, value, constant(literal).expect("a covered literal")),
+    }
 }
 
 /// Leaves whether the local `value` is `constant`.

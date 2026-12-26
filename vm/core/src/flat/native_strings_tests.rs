@@ -1,5 +1,7 @@
-use super::super::native_objects::state;
+use super::super::layout::{OBJ_BIGINT, pack_word0, pack_word1};
+use super::super::native_objects::{NEW_OBJECT_GEN, state};
 use super::*;
+use crate::flat::FlatVal;
 
 fn left(heap: &FlatHeap) -> u64 {
     heap.words[heap.native.state + state::LEFT]
@@ -25,7 +27,10 @@ fn abandoned_texts_leave_the_heap_as_it_was() {
     assert_eq!(heap.text(one), Some("oneд"));
     heap.free_text(two);
     // the place of a text that is gone is taken again
-    assert_eq!(heap.new_text("three".to_owned()), Some((two, TextKind::Ascii)));
+    assert_eq!(
+        heap.new_text("three".to_owned()),
+        Some((two, TextKind::Ascii))
+    );
     for idx in [one, two] {
         heap.free_text(idx);
     }
@@ -46,7 +51,8 @@ fn only_texts_that_stay_are_counted() {
     heap.begin_new_objects().expect("a pinned heap");
     let (one, _) = heap.new_text("one".to_owned()).expect("room");
     heap.free_text(one);
-    heap.adopt_new_objects(&mut []).expect("no roots");
+    heap.adopt_new_objects(&mut [], &mut Vec::new())
+        .expect("no roots");
     assert_eq!(heap.flat_stats.cold_objects_allocated, 0);
     let kept = heap.alloc_string("kept".to_owned());
     assert_eq!(heap.text(one), Some("kept"));
@@ -89,5 +95,32 @@ fn halves_of_a_pair_become_a_text_together() {
     }
     assert_eq!(left(&heap), before);
     heap.abandon_new_objects();
+    heap.finish().expect("no leaks");
+}
+
+#[test]
+fn the_digits_of_new_numbers_take_bytes() {
+    let mut heap = heap();
+    let before = (heap.live_bytes(), heap.flat_stats.string_allocations);
+    heap.begin_new_objects().expect("a pinned heap");
+    let (idx, _) = heap.new_digits("9".repeat(100)).expect("room");
+    let tail = heap.native.state + state::TAIL;
+    let new = u32::try_from(heap.words[tail] / 8).expect("a word of the heap");
+    let ptr = new as usize;
+    heap.words[tail] += 16;
+    let len = heap.words.len();
+    heap.words.extend_committed(len.max(ptr + 2));
+    heap.words[ptr] = pack_word0(OBJ_BIGINT, 0, 0, 1);
+    heap.words[ptr + 1] = pack_word1(idx, 2, 0);
+    heap.words.resize(len, 0);
+    let mut roots = [FlatVal::ptr(new, NEW_OBJECT_GEN)];
+    heap.adopt_new_objects(&mut roots, &mut Vec::new())
+        .expect("one root");
+    assert!(heap.live_bytes() > before.0 + 124);
+    heap.drop_values(roots.to_vec()).expect("drop");
+    assert_eq!(
+        (heap.live_bytes(), heap.flat_stats.string_allocations),
+        before
+    );
     heap.finish().expect("no leaks");
 }

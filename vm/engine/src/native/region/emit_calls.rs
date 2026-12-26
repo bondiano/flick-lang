@@ -133,7 +133,7 @@ fn new_fn_emitter<'a, 'b>(
     });
 
     let has_list_cb = func.instructions.iter().any(|instr| match instr {
-        Instr::ListCb { .. } | Instr::Try { .. } => true,
+        Instr::ListCb { .. } | Instr::Try { .. } | Instr::RefModify { .. } => true,
         Instr::Primitive { kind, .. } => matches!(kind, Intrinsic::List(_) | Intrinsic::ListRange),
         _ => false,
     });

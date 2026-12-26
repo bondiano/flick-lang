@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use flick_core::ir::BinOp;
-use flick_core::ir::memory::{Intrinsic, ListIntrinsic, ValueRep};
+use flick_core::ir::memory::{DebugIntrinsic, Intrinsic, ListIntrinsic, ValueRep};
 
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::hot::HotSet;
@@ -15,10 +15,11 @@ use super::cells::split;
 use super::dictionaries::getters;
 use super::direct::take_direct_calls;
 use super::linear::is_linear;
+use super::loop_entries::{LoopEntries, add_loops};
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
 use super::raise::raising;
-use super::{numbers, patterns, wide};
+use super::{bigs, numbers, patterns, wide};
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 
 /// The regions of a program.
@@ -26,8 +27,13 @@ pub(crate) struct HeapPlan {
     /// The program with its direct calls taken.
     pub(super) bytecode: Arc<EnginePrepared>,
     pub(crate) regions: RegionPlan,
+    pub(crate) loops: LoopEntries,
+    /// The first of the functions for `loops`.
+    pub(super) first_loop: usize,
     /// The entries whose calls can make objects.
     pub(super) makers: BTreeSet<usize>,
+    /// The entries whose calls can make a `Ref`.
+    pub(super) ref_makers: BTreeSet<usize>,
     /// The functions that can meet new objects: those a maker can run.
     pub(super) counting: BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.
@@ -52,7 +58,9 @@ impl HeapPlan {
         program: &Arc<EnginePrepared>,
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))] hot: &HotSet,
     ) -> Self {
-        let taken = take_direct_calls(program);
+        let mut taken = take_direct_calls(program);
+        let first_loop = taken.functions.len();
+        let loops = add_loops(&mut taken);
         let bytecode = &*taken;
         let covers = |instr: &Instr| {
             #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -71,16 +79,23 @@ impl HeapPlan {
         let getters = getters(bytecode);
         let mut needed = BTreeSet::new();
         let mut makers = BTreeSet::new();
+        let mut ref_makers = BTreeSet::new();
         let mut counting = BTreeSet::new();
         for entry in &regions.entries {
             let reached = reachable(bytecode, &regions.pure_funcs, &getters, entry.code);
-            let allocates = |code: &usize| {
-                let instructions = &bytecode.functions[*code].instructions;
-                instructions.iter().any(|instr| makes(bytecode, instr))
+            let has = |is_wanted: &dyn Fn(&Instr) -> bool| {
+                (reached.iter()).any(|&code| {
+                    let instructions = &bytecode.functions[code].instructions;
+                    instructions.iter().any(is_wanted)
+                })
             };
-            if reached.iter().any(allocates) {
+            // the state of a call also has the share of the fuel a loop may take
+            if entry.code >= first_loop || has(&|instr| makes(bytecode, instr)) {
                 makers.insert(entry.code);
                 counting.extend(reached.iter().copied());
+            }
+            if has(&|instr| matches!(instr, Instr::RefMake { .. })) {
+                ref_makers.insert(entry.code);
             }
             needed.extend(reached);
         }
@@ -90,7 +105,10 @@ impl HeapPlan {
         Self {
             bytecode: taken,
             regions,
+            loops,
+            first_loop,
             makers,
+            ref_makers,
             counting,
             leaving,
             raising,
@@ -99,16 +117,24 @@ impl HeapPlan {
     }
 }
 
+/// Whether `instr` needs the state the heap keeps for a call: it can make an
+/// object or write to a cell.
 fn makes(bytecode: &EnginePrepared, instr: &Instr) -> bool {
     if let Some(split) = split(instr, 0) {
-        return makes(bytecode, &split.instr);
+        return split.updated.is_some() || makes(bytecode, &split.instr);
     }
     makes_object(bytecode, instr)
         || matches!(
             instr,
             Instr::VarMake { .. }
+                | Instr::VarSet { .. }
+                | Instr::WriteCell { .. }
+                | Instr::RefMake { .. }
+                | Instr::RefSet { .. }
+                | Instr::RefModify { .. }
                 | Instr::SeqOpen { .. }
                 | Instr::SeqNext { .. }
+                | Instr::SeqNextBranch { .. }
                 | Instr::Primitive {
                     kind: Intrinsic::List(ListIntrinsic::Get),
                     ..
@@ -152,6 +178,11 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::VarSet { .. }
         | Instr::ReadCell { .. }
         | Instr::WriteCell { .. }
+        | Instr::RefMake { .. }
+        | Instr::RefGet { .. }
+        | Instr::RefSet { .. }
+        | Instr::RefModify { .. }
+        | Instr::RefSame { .. }
         | Instr::SeqOpen { .. }
         | Instr::SeqNext { .. }
         | Instr::SeqNextBranch { .. }
@@ -169,6 +200,7 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
             kind:
                 Intrinsic::StringLength
                 | Intrinsic::PrimitiveCompare
+                | Intrinsic::Debug(DebugIntrinsic::Todo | DebugIntrinsic::Assert)
                 | Intrinsic::List(ListIntrinsic::Length | ListIntrinsic::Get),
             ..
         } => true,
@@ -220,7 +252,7 @@ const fn is_inline_op(op: BinOp) -> bool {
         | BinOp::Le
         | BinOp::Gt
         | BinOp::Ge => true,
-        _ => numbers::is_number_op(op) || wide::is_covered_op(op),
+        _ => numbers::is_number_op(op) || wide::is_covered_op(op) || bigs::is_covered_op(op),
     }
 }
 
@@ -241,6 +273,7 @@ fn reachable(
                 Instr::Apply { .. }
                 | Instr::TailApply { .. }
                 | Instr::ListCb { .. }
+                | Instr::RefModify { .. }
                 | Instr::Try { .. } => true,
                 Instr::Method { field, .. } => getters.contains(field),
                 _ => false,

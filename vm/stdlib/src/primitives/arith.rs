@@ -68,7 +68,7 @@ fn arith_binary(
         }
         Num::BigInt => {
             // Standalone execute deliberately has no fuel or automatic cleanup.
-            return bigint_binary(heap, op, left, right, |_| Ok(()));
+            return bigint_binary(heap, op, left, right, &mut |_| Ok(()));
         }
     })
 }

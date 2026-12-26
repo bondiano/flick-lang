@@ -5,11 +5,13 @@
 //! code builds objects in free blocks of the heap and past its last word. A
 //! pointer to such an object carries [`NEW_OBJECT_GEN`], which no other pointer
 //! has, so telling the two kinds apart reads no memory. New objects have exact
-//! counts. Native code changes no older object: its caller holds the arguments,
-//! and with them everything older that the code can reach.
+//! counts. Of the older ones native code changes only cells, as
+//! [`super::native_cells`] describes: its caller holds the arguments, and with
+//! them everything older that the code can reach.
 //!
-//! Undoing a call is therefore cheap: the heap forgets the words past its end
-//! and links the free blocks that were taken again. Those are the only traces.
+//! Undoing a call is therefore cheap: the heap forgets the words past its end,
+//! links the free blocks that were taken again and restores the cells. Those are
+//! the only traces.
 //!
 //! What native code needs to know lives in one block of the heap, laid out by
 //! [`state`]. It has the header of a free block, but no list names it.
@@ -26,9 +28,10 @@ use super::heap::{EXACT_FREE_MAX_WORDS, FREE_CLASSES, FlatHeap, LARGE_BUCKETS};
 #[cfg(debug_assertions)]
 use super::layout::word0_refcount;
 use super::layout::{
-    HEADER_WORDS, OBJ_FREE, OBJ_STRING, OBJ_UTF16, pack_word1, word0_kind, word0_slot_count,
-    word1_aux_id,
+    HEADER_WORDS, OBJ_BIGINT, OBJ_CELL, OBJ_FREE, OBJ_STRING, OBJ_UTF16, pack_word1, word0_kind,
+    word0_slot_count, word1_aux_id,
 };
+use super::native_cells::NO_CELL;
 use super::val::FlatVal;
 use crate::heap::Error;
 
@@ -85,8 +88,14 @@ pub mod state {
     pub const LOG_END: usize = 5;
     /// The bytes that new objects may still take from the heap.
     pub const LEFT: usize = 6;
+    /// The address of the older cell that was written last.
+    pub const WRITTEN: usize = 7;
+    /// The fuel below which a loop goes back to the machine.
+    pub const PAUSE: usize = 8;
+    /// The fuel that the last import call used up.
+    pub const WORK: usize = 9;
     /// The first free block of each list among the new objects.
-    pub const OWN_FREE: usize = 7;
+    pub const OWN_FREE: usize = 10;
     /// The first free block of each list that the heap still offers.
     pub const HEAP_FREE: usize = OWN_FREE + LISTS;
     /// The free blocks taken from the heap, a word each.
@@ -139,10 +148,23 @@ impl FlatHeap {
         self.words[at + state::LOG_NEXT] = log;
         self.words[at + state::LOG_END] = log + address(state::LOG_ENTRIES);
         self.words[at + state::LEFT] = u32::try_from(left).unwrap_or(u32::MAX).into();
+        self.words[at + state::WRITTEN] = NO_CELL;
+        self.native.read = 0;
         for (&list, &free) in LIST_OF_CLASS.iter().zip(&self.free) {
             self.words[at + state::HEAP_FREE + list] = free.into();
         }
         u32::try_from(address(at)).ok()
+    }
+
+    /// Lets new objects take no more than `bytes` from the heap.
+    pub fn limit_new_objects(&mut self, bytes: u32) {
+        let left = &mut self.words[self.native.state + state::LEFT];
+        *left = (*left).min(bytes.into());
+    }
+
+    /// Sets the fuel below which a loop that native code entered pauses.
+    pub fn pause_loops_below(&mut self, fuel: i64) {
+        self.words[self.native.state + state::PAUSE] = fuel.cast_unsigned();
     }
 
     /// Makes room for `cap` more words at the end. `false` when there is none.
@@ -177,6 +199,7 @@ impl FlatHeap {
     /// Forgets every new object.
     pub fn abandon_new_objects(&mut self) {
         let next = self.native.state + state::HEAP_FREE;
+        self.restore_cells();
         self.take_log();
         // the last block taken goes back first, which restores each list
         while let Some(ptr) = self.native.taken.pop() {
@@ -201,12 +224,18 @@ impl FlatHeap {
     }
 
     /// Makes the new objects ordinary ones, and `roots` pointers the caller owns.
+    /// Another pointer to each new `Ref` goes to `refs`.
     ///
     /// # Errors
     ///
     /// When a root is no value of this heap.
-    pub fn adopt_new_objects(&mut self, roots: &mut [FlatVal]) -> Result<(), Error> {
+    pub fn adopt_new_objects(
+        &mut self,
+        roots: &mut [FlatVal],
+        refs: &mut Vec<FlatVal>,
+    ) -> Result<(), Error> {
         let at = self.native.state;
+        let written: Vec<_> = self.written_cells().collect();
         let start = self.words.len();
         let tail = self.words[at + state::TAIL] as usize / 8;
         self.take_log();
@@ -216,11 +245,24 @@ impl FlatHeap {
             #[cfg(debug_assertions)]
             self.word_gens.resize(tail, 0);
             #[cfg(debug_assertions)]
-            self.check_new_counts(start, roots);
+            {
+                let contents = (written.iter())
+                    .map(|&cell| FlatVal::from_raw(self.words[cell + HEADER_WORDS]));
+                let roots: Vec<_> = roots.iter().copied().chain(contents).collect();
+                self.check_new_counts(start, &roots);
+            }
 
             let mut end = start;
             self.each_new_block(start, |heap, ptr| {
-                if heap.adopt(ptr) && ptr >= start {
+                if !heap.adopt(ptr) {
+                    return;
+                }
+                if word0_kind(heap.words[ptr]) == OBJ_CELL {
+                    heap.stats.cells_allocated += 1;
+                    heap.inc_rc(ptr as u32);
+                    refs.push(heap.settled(FlatVal::ptr(ptr as u32, NEW_OBJECT_GEN)));
+                }
+                if ptr >= start {
                     end = ptr + heap.block_words(ptr) as usize;
                 }
             });
@@ -239,13 +281,28 @@ impl FlatHeap {
             self.native.taken.clear();
         }
         for root in roots {
-            *root = if root.is_new_object() {
-                self.settled(*root)
-            } else {
-                self.dup(*root)?
-            };
+            *root = self.owned(*root)?;
         }
-        Ok(())
+        if written.is_empty() {
+            return Ok(());
+        }
+        let before = self.keep_cells(&written);
+        for cell in written {
+            let contents = self.owned(FlatVal::from_raw(self.words[cell + HEADER_WORDS]))?;
+            self.words[cell + HEADER_WORDS] = contents.raw();
+        }
+        // only now, as this can free a cell that was written
+        self.drop_values(before)
+    }
+
+    /// A pointer the heap counts for `value`, which native code counted itself
+    /// if it is a new object.
+    fn owned(&mut self, value: FlatVal) -> Result<FlatVal, Error> {
+        if value.is_new_object() {
+            Ok(self.settled(value))
+        } else {
+            self.dup(value)
+        }
     }
 
     /// Runs `visit` with each block native code took, live or free. Those at the
@@ -282,7 +339,7 @@ impl FlatHeap {
         self.stats.allocations += 1;
         self.stats.live_objects += 1;
         self.stats.peak_live_objects = self.stats.peak_live_objects.max(self.stats.live_objects);
-        let outside = if matches!(word0_kind(w0), OBJ_STRING | OBJ_UTF16) {
+        let outside = if matches!(word0_kind(w0), OBJ_STRING | OBJ_UTF16 | OBJ_BIGINT) {
             self.flat_stats.string_allocations += usize::from(word0_kind(w0) == OBJ_STRING);
             (self.cold_get(word1_aux_id(self.words[ptr + 1]))).map_or(0, ColdObject::byte_size)
         } else {
