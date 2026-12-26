@@ -96,6 +96,8 @@ break programs.
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
 - The VM no longer stops on a list of exactly 65,534 items, or overwrites the
   object after it.
+- On the VM, `timeout` stops a task that computes without a pause, also when
+  its code already runs natively. Such a task could hang the program.
 
 - **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
   say why they refuse a range: they return a `Result` with a
