@@ -9,6 +9,8 @@ break programs.
 - Native code of the VM calls the right function in a loop whose body picks
   one of several, as in `let apply = if doubles then (* 2) else other`. It
   could call the first of them on every turn. 0.5.0 has this error too.
+- `flick prove` reports an import of a package that `flick.toml` does not
+  declare (`FLICK-R021`). In a module with a contract it crashed.
 - Checking a function between type-level lists whose rest is a type variable,
   as in `Tag (Onto 150 rest)`, takes time in proportion to their length. 60
   such functions took 74 seconds and now take half a second.

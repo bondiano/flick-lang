@@ -265,6 +265,10 @@ impl Loader<'_> {
             interfaces: vec![None; self.modules.len()],
             comparable: vec![None; self.modules.len()],
             digests: vec![None; self.modules.len()],
+            unloaded: (self.diagnostics.iter())
+                .filter(|d| d.severity == Severity::Error)
+                .filter_map(|d| d.span.map(|span| span.file))
+                .collect(),
         };
         if let Some(cache) = &mut self.cache {
             cache.reasons.clear();
@@ -278,7 +282,7 @@ impl Loader<'_> {
             return known.interfaces;
         };
         for level in levels {
-            let checking = self.checking();
+            let checking = self.checking(&known);
             let outputs = parallel(&level, |i| {
                 checking.module(i, &known.interfaces, &known.comparable, &known.digests)
             });
@@ -304,13 +308,13 @@ impl Loader<'_> {
             self.resolve_one(j, edges, known, visiting);
         }
         let output =
-            self.checking()
+            self.checking(known)
                 .module(i, &known.interfaces, &known.comparable, &known.digests);
         self.apply(i, output, known);
         visiting[i] = false;
     }
 
-    fn checking(&self) -> Checking<'_> {
+    fn checking<'a>(&'a self, known: &'a Known) -> Checking<'a> {
         Checking {
             modules: &self.modules,
             sources: self.sources,
@@ -363,6 +367,7 @@ impl Loader<'_> {
             #[cfg(not(feature = "ide"))]
             cached_ir: CachedIr::Kept,
             lower_packages_only: self.lower_packages_only,
+            unloaded: &known.unloaded,
             precompiled: &self.precompiled,
             cache: self.cache.as_deref(),
             privates: &self.privates,
@@ -449,6 +454,8 @@ struct Known {
     /// The digest of each one that importers' keys in a store take; only
     /// with a store.
     digests: Vec<Option<String>>,
+    /// [`Checking::unloaded`].
+    unloaded: HashSet<FileId>,
 }
 
 /// A module's output, the key to keep it by in memory, the digest its

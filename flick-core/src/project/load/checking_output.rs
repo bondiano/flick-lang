@@ -30,6 +30,9 @@ struct Checking<'a> {
     verified_contracts: &'a [Vec<ir::ProvenContract>],
     cached_ir: CachedIr,
     lower_packages_only: bool,
+    /// The files whose loading found an error, as an import of a module
+    /// that is not there: names of theirs have no meaning.
+    unloaded: &'a HashSet<FileId>,
     precompiled: &'a Precompiled,
     cache: Option<&'a ModuleCache>,
     /// The plugins that watch names of every module.

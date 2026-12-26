@@ -127,6 +127,7 @@ fn check_file_with(
         verified_contracts: &[],
         cached_ir: CachedIr::Dropped,
         lower_packages_only: false,
+        unloaded: &HashSet::new(),
         precompiled: &precompiled,
         cache: None,
         watching: &watching,

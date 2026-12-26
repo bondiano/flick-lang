@@ -200,7 +200,9 @@ impl Checking<'_> {
             });
         }
         diagnostics.extend(checked);
-        // a module that checked is the only one whose proofs or contracts are about something
+        // a module that loaded and checked is the only one whose proofs or contracts are
+        // about something
+        let whole = clean && !self.unloaded.contains(&loaded.file);
         let mut proofs = Vec::new();
         let mut verified_contracts = Vec::new();
         #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
@@ -214,7 +216,7 @@ impl Checking<'_> {
         #[cfg(target_arch = "wasm32")]
         let recovering_proofs = false;
         let proof_reads = self.proof_recorder(loaded);
-        if clean || recovering_proofs {
+        if whole || recovering_proofs {
             use crate::project::builtins::builtin_laws;
             let stages = self.stages_by_class;
             let lowered = |name: &str| self.lowered.get(*self.by_name.get(name)?)?.as_ref();
@@ -245,7 +247,7 @@ impl Checking<'_> {
             let search = self
                 .cache
                 .and_then(|cache| cache.proof_search(&loaded.path));
-            if clean {
+            if whole {
                 let record = |kind, module: &str, name: &str, item: Option<&ir::Item>| {
                     if let Some(recorder) = &proof_reads {
                         recorder.borrow_mut().record(kind, module, name, item);
@@ -269,10 +271,10 @@ impl Checking<'_> {
                 diagnostics.extend(ir::replay_certificates(&certified, &run));
             }
             #[cfg(not(target_arch = "wasm32"))]
-            if !clean && let Some(evidence) = evidence {
+            if !whole && let Some(evidence) = evidence {
                 ir::observe_proofs(&module, &typing, &run, &diagnostics, evidence, search);
             }
-            if clean && self.proves_contracts(loaded) {
+            if whole && self.proves_contracts(loaded) {
                 let (contract_diags, summaries) = ir::check_contracts(&module, &typing, &run);
                 diagnostics.extend(contract_diags);
                 verified_contracts = summaries;
@@ -289,7 +291,7 @@ impl Checking<'_> {
             loaded,
             &module,
             &typing,
-            clean && interface.parameterized.is_none(),
+            whole && interface.parameterized.is_none(),
             &mut declarations,
             &mut diagnostics,
         );
