@@ -16,10 +16,14 @@ import (
 )
 
 type stats struct {
-	Stdout       string  `json:"stdout"`
-	CPUMinMs     float64 `json:"cpuMinMs"`
-	WallMinMs    float64 `json:"wallMinMs"`
-	WallMedianMs float64 `json:"wallMedianMs"`
+	Stdout        string    `json:"stdout"`
+	CPUMinMs      float64   `json:"cpuMinMs"`
+	WallMinMs     float64   `json:"wallMinMs"`
+	WallMedianMs  float64   `json:"wallMedianMs"`
+	WallMaxMs     float64   `json:"wallMaxMs"`
+	WallSpreadMs  float64   `json:"wallSpreadMs"`
+	WallSamplesMs []float64 `json:"wallSamplesMs,omitempty"`
+	MaxRssKb      int64     `json:"maxRssKb"`
 }
 
 type pairReport struct {
@@ -45,7 +49,7 @@ func withEnv(gogc string) []string {
 	return append(out, "GOGC="+gogc)
 }
 
-func runOnce(bin string, args []string, env []string) ([]byte, float64, float64, error) {
+func runOnce(bin string, args []string, env []string) ([]byte, float64, float64, int64, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(bin, args...)
 	cmd.Env = env
@@ -55,32 +59,45 @@ func runOnce(bin string, args []string, env []string) ([]byte, float64, float64,
 	err := cmd.Run()
 	wall := time.Since(started)
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("%s %s failed (%v):\n%s", bin, strings.Join(args, " "), err, stderr.String())
+		return nil, 0, 0, 0, fmt.Errorf("%s %s failed (%v):\n%s", bin, strings.Join(args, " "), err, stderr.String())
 	}
 	cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
-	return stdout.Bytes(), float64(cpu.Nanoseconds()) / 1e6, float64(wall.Nanoseconds()) / 1e6, nil
+	rss := maxRssKiB(cmd.ProcessState)
+	return stdout.Bytes(), float64(cpu.Nanoseconds()) / 1e6, float64(wall.Nanoseconds()) / 1e6, rss, nil
 }
 
-func summarize(stdout []byte, cpu, wall []float64) stats {
+func summarize(stdout []byte, cpu, wall []float64, rss []int64) stats {
+	rawWall := slices.Clone(wall)
 	slices.Sort(cpu)
 	slices.Sort(wall)
+	var peakRss int64
+	for _, r := range rss {
+		if r > peakRss {
+			peakRss = r
+		}
+	}
 	return stats{
-		Stdout:       string(stdout),
-		CPUMinMs:     cpu[0],
-		WallMinMs:    wall[0],
-		WallMedianMs: wall[len(wall)/2],
+		Stdout:        string(stdout),
+		CPUMinMs:      cpu[0],
+		WallMinMs:     wall[0],
+		WallMedianMs:  wall[len(wall)/2],
+		WallMaxMs:     wall[len(wall)-1],
+		WallSpreadMs:  wall[len(wall)-1] - wall[0],
+		WallSamplesMs: rawWall,
+		MaxRssKb:      peakRss,
 	}
 }
 
 func measureSingle(bin string, args []string, runs int, env []string) (stats, error) {
-	want, _, _, err := runOnce(bin, args, env)
+	want, _, _, _, err := runOnce(bin, args, env)
 	if err != nil {
 		return stats{}, err
 	}
 	cpu := make([]float64, 0, runs)
 	wall := make([]float64, 0, runs)
+	rss := make([]int64, 0, runs)
 	for i := 0; i < runs; i++ {
-		got, c, w, err := runOnce(bin, args, env)
+		got, c, w, r, err := runOnce(bin, args, env)
 		if err != nil {
 			return stats{}, err
 		}
@@ -89,26 +106,29 @@ func measureSingle(bin string, args []string, runs int, env []string) (stats, er
 		}
 		cpu = append(cpu, c)
 		wall = append(wall, w)
+		rss = append(rss, r)
 	}
-	return summarize(want, cpu, wall), nil
+	return summarize(want, cpu, wall, rss), nil
 }
 
 func measurePair(goBin, nativeBin string, args []string, runs int, env []string) (pairReport, error) {
-	goWant, _, _, err := runOnce(goBin, args, env)
+	goWant, _, _, _, err := runOnce(goBin, args, env)
 	if err != nil {
 		return pairReport{}, err
 	}
-	nativeWant, _, _, err := runOnce(nativeBin, args, env)
+	nativeWant, _, _, _, err := runOnce(nativeBin, args, env)
 	if err != nil {
 		return pairReport{}, err
 	}
 	goCPU := make([]float64, 0, runs)
 	goWall := make([]float64, 0, runs)
+	goRss := make([]int64, 0, runs)
 	nativeCPU := make([]float64, 0, runs)
 	nativeWall := make([]float64, 0, runs)
+	nativeRss := make([]int64, 0, runs)
 
-	step := func(bin string, want []byte, cpu, wall *[]float64) error {
-		got, c, w, err := runOnce(bin, args, env)
+	step := func(bin string, want []byte, cpu, wall *[]float64, rss *[]int64) error {
+		got, c, w, r, err := runOnce(bin, args, env)
 		if err != nil {
 			return err
 		}
@@ -117,29 +137,30 @@ func measurePair(goBin, nativeBin string, args []string, runs int, env []string)
 		}
 		*cpu = append(*cpu, c)
 		*wall = append(*wall, w)
+		*rss = append(*rss, r)
 		return nil
 	}
 
 	for i := 0; i < runs; i++ {
 		if i%2 == 0 {
-			if err := step(goBin, goWant, &goCPU, &goWall); err != nil {
+			if err := step(goBin, goWant, &goCPU, &goWall, &goRss); err != nil {
 				return pairReport{}, err
 			}
-			if err := step(nativeBin, nativeWant, &nativeCPU, &nativeWall); err != nil {
+			if err := step(nativeBin, nativeWant, &nativeCPU, &nativeWall, &nativeRss); err != nil {
 				return pairReport{}, err
 			}
 		} else {
-			if err := step(nativeBin, nativeWant, &nativeCPU, &nativeWall); err != nil {
+			if err := step(nativeBin, nativeWant, &nativeCPU, &nativeWall, &nativeRss); err != nil {
 				return pairReport{}, err
 			}
-			if err := step(goBin, goWant, &goCPU, &goWall); err != nil {
+			if err := step(goBin, goWant, &goCPU, &goWall, &goRss); err != nil {
 				return pairReport{}, err
 			}
 		}
 	}
 	return pairReport{
-		Go:     summarize(goWant, goCPU, goWall),
-		Native: summarize(nativeWant, nativeCPU, nativeWall),
+		Go:     summarize(goWant, goCPU, goWall, goRss),
+		Native: summarize(nativeWant, nativeCPU, nativeWall, nativeRss),
 	}, nil
 }
 
@@ -151,23 +172,25 @@ func measureGroup(cmds [][]string, runs int, env []string) (groupReport, error) 
 	wants := make([][]byte, k)
 	cpus := make([][]float64, k)
 	walls := make([][]float64, k)
+	rsses := make([][]int64, k)
 	for idx, cmd := range cmds {
 		if len(cmd) == 0 {
 			return groupReport{}, fmt.Errorf("empty command at index %d", idx)
 		}
-		want, _, _, err := runOnce(cmd[0], cmd[1:], env)
+		want, _, _, _, err := runOnce(cmd[0], cmd[1:], env)
 		if err != nil {
 			return groupReport{}, err
 		}
 		wants[idx] = want
 		cpus[idx] = make([]float64, 0, runs)
 		walls[idx] = make([]float64, 0, runs)
+		rsses[idx] = make([]int64, 0, runs)
 	}
 	for r := 0; r < runs; r++ {
 		for offset := 0; offset < k; offset++ {
 			idx := (r + offset) % k
 			cmd := cmds[idx]
-			got, c, w, err := runOnce(cmd[0], cmd[1:], env)
+			got, c, w, m, err := runOnce(cmd[0], cmd[1:], env)
 			if err != nil {
 				return groupReport{}, err
 			}
@@ -176,11 +199,12 @@ func measureGroup(cmds [][]string, runs int, env []string) (groupReport, error) 
 			}
 			cpus[idx] = append(cpus[idx], c)
 			walls[idx] = append(walls[idx], w)
+			rsses[idx] = append(rsses[idx], m)
 		}
 	}
 	items := make([]stats, k)
 	for idx := range cmds {
-		items[idx] = summarize(wants[idx], cpus[idx], walls[idx])
+		items[idx] = summarize(wants[idx], cpus[idx], walls[idx], rsses[idx])
 	}
 	return groupReport{Items: items}, nil
 }

@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "name": "numeric_edges",
+      "file": "numeric_edges.fl",
+      "wasmFile": "numeric_edges_wasm.fl",
+      "expectedStdout": "-2147483648\n0\n-2147483648\n0\n-3\n-1\n0\n",
+      "wasmChecks": [
+        { "export": "wrap_max", "args": [], "expected": -2147483648 },
+        { "export": "div_zero", "args": [], "expected": 0 },
+        { "export": "min_div_neg1", "args": [], "expected": -2147483648 },
+        { "export": "min_rem_neg1", "args": [], "expected": 0 },
+        { "export": "neg_div", "args": [], "expected": -3 },
+        { "export": "neg_rem", "args": [], "expected": -1 }
+      ]
+    },
+    {
+      "name": "tail_calls",
+      "file": "tail_calls.fl",
+      "wasmFile": "tail_calls_wasm.fl",
+      "expectedStdout": "50000\n1\n",
+      "wasmChecks": [
+        { "export": "count_down", "args": [50000, 0], "expected": 50000 },
+        { "export": "is_even_i32", "args": [50000], "expected": 1 },
+        { "export": "is_even_i32", "args": [50001], "expected": 0 }
+      ]
+    },
+    {
+      "name": "control_probe",
+      "file": "control_probe.fl",
+      "wasmFile": "control_probe_wasm.fl",
+      "expectedStdout": "-99\n13872\n54639\n",
+      "wasmChecks": [
+        { "export": "score", "args": [0, -99], "expected": -99 },
+        { "export": "score", "args": [1, 0], "expected": 13872 },
+        { "export": "score", "args": [256, 12345], "expected": 54639 },
+        { "export": "score", "args": [1048576, 12345], "expected": 15158 }
+      ]
+    },
+    {
+      "name": "strings_adt_closure",
+      "file": "strings_adt_closure.fl",
+      "wasmFile": null,
+      "expectedStdout": "4\n44\n",
+      "wasmChecks": []
+    },
+    {
+      "name": "cleanup_order",
+      "file": "cleanup_order.fl",
+      "wasmFile": null,
+      "expectedStdout": "enter\nstep-1\nstep-2\nleave\n",
+      "wasmChecks": []
+    }
+  ],
+  "expectedRefusals": [
+    {
+      "name": "unsupported_triple",
+      "file": "numeric_edges_wasm.fl",
+      "triple": "riscv64-unknown-none",
+      "expectedDiagnostic": "FLICK-P012"
+    }
+  ]
+}

@@ -99,3 +99,16 @@ kernel: e2e-compiler
     done
     cargo test -p flick-vm --test kernel_primitives
     cargo test -p flick-model --test model memory_kernel -- --nocapture
+
+# Opt-in Go vs LLVM vs VM benchmark lane (#2527); run inside `nix develop .#llvm` for native LLVM rows.
+bench-llvm runs="5" *args:
+    cargo build --release -p flick
+    node --test tools/bench/llvm_lane.test.mjs
+    node tools/bench/llvm_lane.mjs target/release/flick --runs {{runs}} {{args}}
+
+# Cross-engine independent semantic oracles and fault-injection checks (#2528);
+# run inside `nix develop .#llvm` to exercise native ELF and freestanding wasm32 rows.
+conformance-cross-engine *args:
+    cargo build -p flick
+    node --test tools/backend-conformance/cross_engine.test.mjs
+    node tools/backend-conformance/cross_engine.mjs target/debug/flick {{args}}
