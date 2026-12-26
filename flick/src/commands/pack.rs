@@ -342,7 +342,7 @@ fn check_for_pack(
             diagnostics: vec![problem],
         };
     }
-    if let Err(diagnostic) = builtins::prepare_in(stages_by_class) {
+    if let Err(diagnostic) = builtins::prepare_to_lower(stages_by_class) {
         return Outcome {
             sources,
             diagnostics: vec![diagnostic],

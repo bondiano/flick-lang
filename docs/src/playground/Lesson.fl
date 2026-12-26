@@ -3,13 +3,14 @@ module Lesson exposing (view)
 import Actions exposing (
   check_lesson,
   choose_answer,
+  finish_local_step,
   reset_lesson,
   reveal_lesson_hint,
   show_lesson_solution,
 )
 import Dom exposing (safe_text)
 import Icons
-import State exposing (Model, tr)
+import State exposing (Model, TestCase, tr)
 import Atom
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
@@ -153,6 +154,44 @@ let check_button model m =
           ),
       ])
 
+/// A step that only the learner's machine can check says so, in place of the check.
+local_note : Model -> Ui
+let local_note m = ui {
+  Ui.with_host { ...Ui.host; class_name = Some "fp-lesson-task" }
+    paragraph
+      text
+        (tr
+          m.locale
+          "The browser does not check this step. Download the project, run flick test --target vm in its folder, and mark the step as done when the tests pass."
+          "Браузер не проверяет этот шаг. Скачайте проект, выполните flick test --target vm в его папке и отметьте шаг пройденным, когда тесты пройдут.")
+}
+
+done_button : Atom.Writable Model -> Model -> Ui
+let done_button model m =
+  Ui.with_host
+    { ...Ui.host; class_name = Some "fp-primary" }
+    (Ui.button
+      { disabled = false; on_click = Ui.Event.exhaust (fun _ -> task { finish_local_step model }) }
+      [Icons.check_circle, Ui.text (tr m.locale "Mark as done" "Отметить пройденным")])
+
+case_row : TestCase -> Ui
+let case_row case = ui {
+  item
+    span { class_name = if case.passed then "fp-test-pass" else "fp-test-fail" }
+      text ((if case.passed then "✓ " else "✗ ") ++ case.name)
+    if case.message == "" then empty else pre { class_name = "fp-case-message" } (text case.message)
+}
+
+/// Every test of the step's suite, with what a failing one expected and got.
+cases_view : Model -> Ui
+let cases_view m =
+  if m.lesson_cases == [] then
+    Ui.fragment []
+  else
+    Ui.with_host
+      { ...Ui.host; role = Some "group"; aria_label = Some (tr m.locale "Tests" "Тесты") }
+      (Ui.div { class_name = "fp-lesson-cases" } [Ui.list (List.map case_row m.lesson_cases)])
+
 is_ok_feedback : Model -> Bool
 let is_ok_feedback m =
   String.starts_with "Correct" m.lesson_result || String.starts_with "Верно" m.lesson_result
@@ -183,6 +222,35 @@ let next_cta m =
         (Ui.link { href = url } [Ui.text caption, Icons.arrow_right])
     | None -> Ui.fragment []
 
+actions_view : Atom.Writable Model -> Model -> Ui
+let actions_view model m = ui {
+  div { class_name = "fp-lesson-actions" }
+    if m.lesson_local then done_button model m else check_button model m
+    hint_button model m
+    button {
+      disabled = false
+      on_click = Ui.Event.exhaust (fun _ -> task { show_lesson_solution model })
+    }
+      Icons.eye
+      text (tr m.locale "Show solution" "Показать решение")
+    button {
+      disabled = false
+      on_click = Ui.Event.exhaust (fun _ -> task { reset_lesson model })
+    }
+      Icons.reset
+      text
+        (
+          if m.files == [] then
+            tr m.locale "Reset" "Сбросить"
+          else
+            tr m.locale "Start from the reference" "Начать с эталона"
+        )
+    if m.lesson_local then
+      empty
+    else
+      span { class_name = "fp-shortcut-note fp-kbd" } (text "Ctrl+Enter")
+}
+
 view : Atom.Writable Model -> Model -> Ui
 let view model m = ui {
   div { class_name = if m.lesson_done then "fp-lesson fp-lesson-done" else "fp-lesson" }
@@ -198,24 +266,10 @@ let view model m = ui {
       paragraph (text (tr m.locale m.lesson_task m.lesson_task_ru))
     goal_view m
     question_view model m
-    div { class_name = "fp-lesson-actions" }
-      check_button model m
-      hint_button model m
-      button {
-        disabled = false
-        on_click = Ui.Event.exhaust (fun _ -> task { show_lesson_solution model })
-      }
-        Icons.eye
-        text (tr m.locale "Show solution" "Показать решение")
-      button {
-        disabled = false
-        on_click = Ui.Event.exhaust (fun _ -> task { reset_lesson model })
-      }
-        Icons.reset
-        text (tr m.locale "Reset" "Сбросить")
-      span { class_name = "fp-shortcut-note fp-kbd" } (text "Ctrl+Enter")
-
+    if m.lesson_local then local_note m else empty
+    actions_view model m
     hints_view m
+    cases_view m
     if m.lesson_result != "" then
       Ui.with_host
         {

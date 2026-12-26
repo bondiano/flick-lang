@@ -38,25 +38,80 @@ export const withSuite = (answer: string, suite: string): string => {
   return `${answer.replace(/^import /m, () => `${suite.slice(0, tests).trimEnd()}\nimport `)}\n${suite.slice(tests)}`;
 };
 
-/** A clean compile or empty/skipped suite is not evidence that an answer passes. */
-export const evaluateTestSuites = (execution: TestExecution): string => {
-  if (execution.status !== "exit" || execution.detail !== "0") return "tests";
+/** One test of a hidden suite, as `--reporter json` gives it. */
+export interface TestCase {
+  readonly name: string;
+  readonly passed: boolean;
+  /** What the matcher expected and got; empty for a test that passed. */
+  readonly message: string;
+}
+
+/** The tests a run reported, without the name of their module; none when it did not get to report. */
+export const testCases = (execution: TestExecution): ReadonlyArray<TestCase> => {
   try {
     const output = execution.lines.filter((line) => line.stream === "stdout").map((line) => line.text).join("").trim();
     const report: unknown = JSON.parse(output.slice(output.lastIndexOf("\n") + 1));
-    if (typeof report !== "object" || report === null || !("tests" in report) || !Array.isArray(report.tests)) return "tests";
-    const tests: Array<unknown> = report.tests;
-    if (tests.length === 0 || !tests.every((test) => typeof test === "object" && test !== null && "name" in test && typeof test.name === "string" && "status" in test && test.status === "passed")) return "tests";
-    return "passed";
-  } catch { return "tests"; }
+    if (typeof report !== "object" || report === null || !("tests" in report) || !Array.isArray(report.tests)) return [];
+    return report.tests.map((test: unknown) => {
+      if (typeof test !== "object" || test === null || !("name" in test) || typeof test.name !== "string" || !("status" in test)) throw new Error("not a test");
+      return { name: test.name.replace(/^\w+ > /, ""), passed: test.status === "passed", message: "message" in test && typeof test.message === "string" ? test.message : "" };
+    });
+  } catch { return []; }
+};
+
+/** A clean compile or empty/skipped suite is not evidence that an answer passes. */
+export const evaluateTestSuites = (execution: TestExecution): string => {
+  const cases = testCases(execution);
+  return execution.status === "exit" && execution.detail === "0" && cases.length > 0 && cases.every((test) => test.passed) ? "passed" : "tests";
+};
+
+/** The outcome of diagnostics that stop a check, or `undefined`. */
+const refused = (problems: ReadonlyArray<{ readonly severity: string; readonly code: string }>, starterError: string): string | undefined => {
+  const errors = problems.filter((problem) => problem.severity === "error");
+  if (errors.length > 0) return errors.every((error) => error.code === starterError) ? "fix-errors" : "other-errors";
+  // Other warnings are advice on style, which the compiler's own fixes can leave in a right answer.
+  return problems.some((problem) => problem.code === "FLICK-T022") ? "todo" : undefined;
+};
+
+export interface StepProblem {
+  readonly severity: string;
+  readonly code: string;
+  readonly message: string;
+  /** The file it is in; empty for the hidden suite, which the learner does not see. */
+  readonly file: string;
+}
+export interface StepOperations {
+  /** The diagnostics of every module of the project. */
+  check(): Promise<ReadonlyArray<StepProblem>>;
+  /** Runs `suite` against the project, or says why it does not compile. */
+  tests(suite: string): Promise<TestExecution & { readonly problems: ReadonlyArray<StepProblem> }>;
+}
+export interface StepResult {
+  readonly outcome: string;
+  /** The first problem that stopped the check, with its file; empty without one. */
+  readonly detail: string;
+  readonly cases: ReadonlyArray<TestCase>;
+}
+
+/** A step of a project course passes when its modules compile, hold no `todo`, and every test of its suite passes. */
+export const evaluateStep = async (rules: ExerciseCheck, operations: StepOperations): Promise<StepResult> => {
+  const first = (problems: ReadonlyArray<StepProblem>): string => {
+    const error = problems.find((problem) => problem.severity === "error" || problem.code === "FLICK-T022");
+    if (error === undefined) return "";
+    return error.file === "" ? error.message : `${error.file}: ${error.message}`;
+  };
+  const problems = await operations.check();
+  const outcome = refused(problems, rules.starter_error);
+  if (outcome !== undefined) return { outcome, detail: first(problems), cases: [] };
+  const execution = await operations.tests(rules.suite ?? "");
+  // the suite names what the step asks for: an error in it says what the project lacks
+  if (execution.problems.some((problem) => problem.severity === "error")) return { outcome: "missing", detail: first(execution.problems), cases: [] };
+  return { outcome: evaluateTestSuites(execution), detail: "", cases: testCases(execution) };
 };
 
 export const evaluateExercise = async (rules: ExerciseCheck, operations: ExerciseOperations): Promise<string> => {
-  const problems = await operations.check();
-  const errors = problems.filter((problem) => problem.severity === "error");
-  if (errors.length > 0) return errors.every((error) => error.code === rules.starter_error) ? "fix-errors" : "other-errors";
-  // Other warnings are advice on style, which the compiler's own fixes can leave in a right answer.
-  if (problems.some((problem) => problem.code === "FLICK-T022")) return "todo";
+  const stopped = refused(await operations.check(), rules.starter_error);
+  if (stopped !== undefined) return stopped;
   const generated = await operations.compile();
   const args = rules.argument_types.map((type) => `\\(\\s*[$\\w]+:\\s*${escape(type)}\\s*\\)\\s*=>\\s*`).join("");
   const value = escape(rules.return_type === "void" ? "undefined" : rules.return_type);

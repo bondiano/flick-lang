@@ -1,0 +1,11 @@
+module Suite exposing (tests)
+
+import FileSystem
+import Main
+import Test exposing (expect, to)
+
+suite "prices" {
+  test "come from the file" {
+    provide FileSystem.node { expect (Main.prices "prices.txt") |> to.equal [250, 120] }
+  }
+}

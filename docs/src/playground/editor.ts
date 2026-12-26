@@ -15,12 +15,12 @@ export const loadEditor = async (): Promise<void> => {
   editor = loaded;
 };
 
-/** Opens CodeMirror on `text` in `#fp-cm`; each edit clicks the hidden `#fp-edit`. */
-export const mountEditor = (text: string, label: string): void => {
+/** Opens CodeMirror on `text` in `#fp-cm`; each edit clicks the hidden `#fp-edit`. A text that is not `writable` is only read. */
+export const mountEditor = (text: string, label: string, writable: boolean): void => {
   const parent = document.getElementById("fp-cm");
   if (parent === null || editor === undefined) throw new Error("The editor has not loaded");
   view?.destroy();
-  view = editor.create(parent, text, label, "fp-source-hint", () => notify("fp-edit"));
+  view = editor.create(parent, text, label, "fp-source-hint", () => notify("fp-edit"), !writable);
 };
 
 export const editorText = (): string => view?.state.doc.toString() ?? "";

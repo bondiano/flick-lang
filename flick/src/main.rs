@@ -7,7 +7,7 @@ use flick_core::source::SourceMap;
 
 use crate::args::{
     CheckArguments, CommandArguments, Commands, GlobalArguments, MigrateArguments, Migration,
-    ProveArguments,
+    ProveArguments, StoreCommand,
 };
 use crate::command::{Command, Outcome, finish as report, run_command};
 use crate::commands::{
@@ -131,8 +131,15 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
             return report(outcome, &args.global);
         }
     }
+    let prepare = match &args.cmd {
+        // its first phrase runs beside the lowered modules
+        Commands::Repl(_) | Commands::PrepareBuiltins { seed: Some(_) } => {
+            builtins::prepare_to_lower
+        }
+        _ => builtins::prepare_in,
+    };
     if needs_upfront_builtins(&args.cmd)
-        && let Err(diagnostic) = builtins::prepare()
+        && let Err(diagnostic) = prepare(false)
     {
         let outcome = Outcome {
             sources: SourceMap::default(),
@@ -175,6 +182,7 @@ fn needs_upfront_std(cmd: &Commands) -> bool {
             | Commands::New(_)
             | Commands::Init(_)
             | Commands::Clean(_)
+            | Commands::Store(_)
             | Commands::Install(_)
             | Commands::Add(_)
             | Commands::Remove(_)
@@ -198,6 +206,7 @@ fn needs_upfront_builtins(cmd: &Commands) -> bool {
             | Commands::New(_)
             | Commands::Init(_)
             | Commands::Clean(_)
+            | Commands::Store(_)
             | Commands::Build(_)
             | Commands::Check(_)
             | Commands::Prove(_)
@@ -300,6 +309,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
         Commands::Run(options) => commands::run(&options, global),
         Commands::Dev(options) => commands::dev(&options, global),
         Commands::Clean(options) => report(commands::clean(&options, global), global),
+        Commands::Store(StoreCommand::Gc(o)) => report(vm::collect_store(&o), global),
         Commands::Add(o) if o.source().is_some() => {
             run_command(&AddLibraryCommand::new(&o, global), global)
         }
@@ -321,7 +331,14 @@ fn dispatch(args: CommandArguments) -> ExitCode {
         Commands::Inspect(o) => report(commands::inspect(&o, project), global),
         Commands::InspectBatch(o) => report(commands::inspect_batch(&o), global),
         // every command prepares them before it is dispatched
-        Commands::PrepareBuiltins => ExitCode::SUCCESS,
+        Commands::PrepareBuiltins { seed: None } => ExitCode::SUCCESS,
+        Commands::PrepareBuiltins { seed: Some(dir) } => match builtins::write_seed(&dir) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(problem) => {
+                eprintln!("flick: {problem}");
+                ExitCode::FAILURE
+            }
+        },
         Commands::Lsp(_) => lsp::serve(),
         Commands::Repl(o) => commands::repl(&o, global),
         Commands::External(words) => external(&words, global),

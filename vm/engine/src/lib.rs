@@ -131,6 +131,7 @@ mod opt_seq_next;
 mod opt_short_apply;
 mod opt_short_body;
 mod opt_slots;
+mod opt_suspension;
 mod opt_switch_tag;
 mod opt_synth;
 mod opt_tagged_return;

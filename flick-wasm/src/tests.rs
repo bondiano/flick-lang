@@ -1,6 +1,38 @@
 use super::Session;
 use serde_json::Value;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn populate_test_ui(virtual_pkgs: &mut crate::VirtualPackages) {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use flick_core::plugin::Native;
+
+    fn collect(root: &Path, dir: &Path) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for entry in fs::read_dir(dir).expect("read packages/ui/src") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                out.extend(collect(root, &path));
+            } else if path.extension().and_then(|e| e.to_str()) == Some("fl") {
+                let rel = path
+                    .strip_prefix(root)
+                    .expect("relative")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(rel, fs::read_to_string(&path).expect("read .fl"));
+            }
+        }
+        out
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src");
+    virtual_pkgs.register_package("ui", collect(&root, &root));
+    virtual_pkgs.register_plugin("ui", Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin)));
+}
+
 #[test]
 fn playground_compiles_and_queries_an_inline_module() {
     let source = "module Main exposing (main)\n\nimport Host\nimport Platform\nmodule Child exposing (answer) =\n  let answer = 42\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show Child.answer)\n";

@@ -29,7 +29,7 @@ impl BuildCommand {
             return Ok(());
         }
         SHOWN.call_once(|| progress.stage("Preparing compiler"));
-        builtins::prepare_in(stages_by_class).map_err(|diagnostic| Outcome {
+        builtins::prepare_to_lower(stages_by_class).map_err(|diagnostic| Outcome {
             sources: SourceMap::default(),
             diagnostics: vec![diagnostic],
         })

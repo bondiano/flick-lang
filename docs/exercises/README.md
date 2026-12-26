@@ -42,6 +42,62 @@ The running `effects/01` exercise is also tested with both emitted runtime
 forms and in the browser: errors, wrong output, then a correct answer. The Docs workflow runs these
 checks before publishing.
 
+## Steps of a project
+
+A topic can build one program over several steps, as `till/` does, the fixture
+of these rules. Its numbered directories hold directories in place of the
+single files, and each keeps only the files it adds or changes, by their paths
+in the project:
+
+| Path | Holds |
+| - | - |
+| `starter/` | files the step gives: `src/Receipt.fl`, `prices.txt` |
+| `solution/` | the learner's files as the reference answer writes them |
+| `broken/` | the learner's files of an answer that compiles and fails the suite |
+| `suite.fl` | the hidden tests, a whole module `Suite exposing (tests)` |
+| `check.toml` | the texts above, and the fields below |
+
+The files of a step are the answer to the step before, without those in
+`remove`, with `starter/` over them. Nothing is patched: a changed file is
+written out in full.
+
+| Field | Means | Accepted | Rejected |
+| - | - | - | - |
+| `edit` | the files the learner writes; the page shows the rest as read-only | `["src/Price.fl"]` | `["src/None.fl"]`, which the step does not have |
+| `remove` | files of the step before that this one starts without | `["src/Receipt.fl"]` | `["src/Receipt.fl"]` in the first step |
+| `starter` | the outcome of a check where the learner starts: `todo`, `fix-errors`, `other-errors`, `missing` or `tests` | `"todo"` | no value |
+| `starter_error` | as above; a step with a starter that compiles leaves it out | `"FLICK-R004"` | |
+| `local` | the browser cannot check the step | `true` | `"yes"` |
+
+`export`, `argument_types`, `return_type` and `output` are not read. A step
+passes when every module of the project compiles, none holds a `todo`, and
+every test of the suite passes. An error in one of the learner's modules or in
+a given one is `fix-errors` or `other-errors`, as for one file; when only the
+suite does not compile, the project lacks what the task asks for, and the
+answer is `missing`. The page lists each test, with what the matcher of a
+failing one expected and got.
+
+A step that needs a clock, files or a server gets a fake from its own suite,
+which provides the layer: no check reaches a live service. `starter/` may not
+hold a file that an earlier step let the learner write, since the learner's
+own code takes its place.
+
+The next step starts from the code that passed the one before. **Start from
+the reference** puts the reference answer in its place, and **Show solution**
+the answer to this step; neither completes the step. A draft is kept for each
+file the learner writes, so a change of the files a step gives does not lose
+it.
+
+A `local` step says that the browser does not check it. The learner downloads
+the project with the suite in `test/`, runs `flick test --target vm`, and marks
+the step as done. CI runs that suite as it does every other.
+
+`test/steps.test.ts` builds every step from the first and checks its start,
+reference and broken answer; `e2e/project-course.spec.ts` checks the same
+answers in a browser.
+
+## Pages
+
 A page of the tour mounts an exercise through `tour/index.json`, with
 `{ "id": "<page>", "exercise": "signatures/02" }`; other pages can use
 `<Playground locale="en" lesson="signatures/02" />` (and a corresponding

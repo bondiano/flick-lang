@@ -169,6 +169,8 @@ pub use builtins::{
     install_builtins, install_builtins_of_both, official_modules_named, sees_module, std_prelude,
     try_builtins,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use builtins::{check_builtins_interface_only, problem_of};
 pub use class_members::class_defaults;
 use classes::capability::unreviewed_claims;
 pub(crate) use classes::capability::{is_storage_capability_name, kind_supports_capability};

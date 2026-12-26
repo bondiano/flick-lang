@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 
+import type { StepResult } from "../src/playground/exercise.ts";
 import { WorkerHarness } from "./helpers/compiler-worker.ts";
 
 test("lesson timeout and compiler errors never persist completion", async (t) => {
@@ -18,7 +19,7 @@ test("lesson timeout and compiler errors never persist completion", async (t) =>
     const { cancelLesson, checkLesson } = await import("../src/playground/lesson.ts");
     const timedOut = checkLesson("busy", new AbortController().signal);
     t.mock.timers.tick(10_001);
-    assert.equal(await timedOut, "timeout");
+    assert.equal((await timedOut).outcome, "timeout");
     const worker = WorkerHarness.instances[0];
     assert.ok(worker);
     const first = worker.messages[0];
@@ -28,20 +29,20 @@ test("lesson timeout and compiler errors never persist completion", async (t) =>
     const latest = worker.messages.at(-1);
     assert.ok(latest);
     worker.reply(latest.id, [{ severity: "error", code: "FLICK-T003" }]);
-    assert.equal(await errors, "fix-errors");
+    assert.equal((await errors).outcome, "fix-errors");
     // Stop, an edit and a newer check each end the one that runs, whatever it answers later
     const stop = new AbortController();
     const stopped = checkLesson("stopped", stop.signal);
     stop.abort();
-    assert.equal(await stopped, "stopped");
+    assert.equal((await stopped).outcome, "stopped");
     const edited = checkLesson("edited", new AbortController().signal);
     cancelLesson();
-    assert.equal(await edited, "stopped");
+    assert.equal((await edited).outcome, "stopped");
     const replaced = checkLesson("replaced", new AbortController().signal);
     const crashed = checkLesson("crashed", new AbortController().signal);
-    assert.equal(await replaced, "stopped");
+    assert.equal((await replaced).outcome, "stopped");
     WorkerHarness.instances.at(-1)?.crash();
-    assert.equal(await crashed, "failed");
+    assert.equal((await crashed).outcome, "failed");
     assert.equal(writes, 0);
   } finally {
     for (const worker of WorkerHarness.instances) worker.crash();
@@ -96,7 +97,7 @@ for (const scenario of [
     });
     LessonWorker.instances = [];
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    let pending: Promise<string> | undefined;
+    let pending: Promise<StepResult> | undefined;
     try {
       const { checkLesson } = await import("../src/playground/lesson.ts");
       pending = checkLesson("re-export source", new AbortController().signal);
@@ -110,7 +111,7 @@ for (const scenario of [
       assert.equal(compiling.action, "compile");
       const built = { files: { "main.js": "export const main = () => console.log(5);" }, entry: "main.js", diagnostics: [] };
       t.mock.timers.tick(compilationMs);
-      if (outcome === "prepare-timeout") assert.equal(await pending, "timeout");
+      if (outcome === "prepare-timeout") assert.equal((await pending).outcome, "timeout");
       compiler.reply({ id: compiling.id, result: {
         code: built.files["main.js"],
         dts: 'export { length } from "./String.js";',
@@ -122,7 +123,7 @@ for (const scenario of [
       await setImmediate();
       assert.equal(compiler.messages.length, 2, "declaration compilation must not be followed by a second build");
       if (outcome === "type" || outcome === "prepare-timeout") {
-        assert.equal(await pending, outcome === "type" ? "type" : "timeout");
+        assert.equal((await pending).outcome, outcome === "type" ? "type" : "timeout");
         assert.equal(LessonWorker.instances.length, 1);
         assert.equal(previewCloses, 0);
         return;
@@ -135,12 +136,12 @@ for (const scenario of [
         t.mock.timers.tick(500);
         runtime.reply({ stream: "stdout", text: "5\n" });
         runtime.reply({ stream: "exit", code: 0 });
-        assert.equal(await pending, "passed");
+        assert.equal((await pending).outcome, "passed");
       } else {
         t.mock.timers.tick(9_999);
         assert.equal(runtime.terminated, false, "preparation must not shorten the runtime deadline");
         t.mock.timers.tick(2);
-        assert.equal(await pending, "timeout");
+        assert.equal((await pending).outcome, "timeout");
       }
       assert.equal(runtime.terminated, true);
     } finally {
