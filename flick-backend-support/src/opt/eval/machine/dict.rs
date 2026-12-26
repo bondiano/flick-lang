@@ -185,7 +185,7 @@ impl<'a> Machine<'a, '_> {
         method: &'a str,
         expected: Option<&flick_ir::TypeRef>,
     ) -> Result<Control<'a>, StopReason> {
-        let Some((_, dicts, body, export_safe)) = self.defs.value(module, name) else {
+        let Some((_, dicts, body, copying)) = self.defs.value(module, name) else {
             return Err(StopReason::UnknownOp);
         };
         if !dicts.is_empty() {
@@ -205,7 +205,7 @@ impl<'a> Machine<'a, '_> {
         let def_env = Env::for_def(Vec::new());
         #[cfg(not(feature = "typed-ir"))]
         let def_env = Env::for_def();
-        self.enter_global(body, def_env, export_safe)
+        self.enter_global(body, def_env, copying)
     }
 
     pub(super) fn eval_value_super_for_method(
@@ -225,7 +225,7 @@ impl<'a> Machine<'a, '_> {
                     cur = dict;
                 }
                 DictValue::Value { module, name } => {
-                    let Some((_, dicts, body, export_safe)) = self.defs.value(module, name) else {
+                    let Some((_, dicts, body, copying)) = self.defs.value(module, name) else {
                         return Err(StopReason::UnknownOp);
                     };
                     if !dicts.is_empty() {
@@ -248,7 +248,7 @@ impl<'a> Machine<'a, '_> {
                     let def_env = Env::for_def(Vec::new());
                     #[cfg(not(feature = "typed-ir"))]
                     let def_env = Env::for_def();
-                    return self.enter_global(body, def_env, export_safe);
+                    return self.enter_global(body, def_env, copying);
                 }
                 _ => return Err(StopReason::UnknownOp),
             }

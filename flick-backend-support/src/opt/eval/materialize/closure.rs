@@ -11,7 +11,9 @@ use super::MaterializeContext;
 use super::subst::{collect_internal_binders, scan_free_uses};
 use crate::opt::eval::StopReason;
 use crate::opt::eval::defs::join_nul;
-use crate::opt::eval::value::{DictValue, Env, Value, each_expr_pat, find_field, walk_pat};
+use crate::opt::eval::value::{
+    Copying, DictValue, Env, Value, each_expr_pat, find_field, walk_pat,
+};
 #[cfg(feature = "typed-ir")]
 use crate::opt::types::{all_free_type_vars_in, subst_types};
 use crate::opt::walk::{rename, respan};
@@ -142,7 +144,7 @@ pub(super) fn prepare_closure<'v>(
     params: &[Param],
     body: &Expr,
     rec_group: &[Stmt],
-    export_safe: bool,
+    copying: Copying,
     span: Span,
     ctx: &MaterializeContext<'_>,
     cctx: &mut ClosureContext<'_>,
@@ -151,7 +153,9 @@ pub(super) fn prepare_closure<'v>(
     if !dict_params.is_empty() || !rec_group.is_empty() || params.is_empty() {
         return Err(StopReason::Unmaterializable);
     }
-    if !export_safe && !body_is_visible(body, ctx, cctx) {
+    if copying == Copying::Never
+        || copying == Copying::WhereVisible && !body_is_visible(body, ctx, cctx)
+    {
         return Err(StopReason::Unmaterializable);
     }
 
