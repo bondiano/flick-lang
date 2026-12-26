@@ -1,0 +1,282 @@
+//! Expression evaluation dispatch (`lower_expr` / `lower_expr_live`) for `FnLower`.
+
+use std::collections::BTreeSet;
+
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
+use flick_ir::{BinOp, IrType, Lang, Lit, StorageOp};
+
+use super::CodegenError;
+use super::closure::{emit_partial_application, lower_lambda};
+use super::expr::FnLower;
+use super::expr_ctrl::expr_kind_name;
+use super::numeric::{LlvmVal, emit_binary_scalar, emit_neg, emit_not, emit_scalar_lit};
+use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
+use super::pattern::aggregate_field_types;
+use super::types::{LlvmType, lang_of, num_of_type};
+use super::unboxed::{emit_box_value, emit_extract_unboxed_field, emit_unbox_value};
+
+impl FnLower<'_> {
+    /// Lowers an expression assuming no outer locals are live afterwards.
+    pub fn lower_expr(&mut self, expr: &SpecExpr) -> Result<LlvmVal, CodegenError> {
+        let empty = BTreeSet::new();
+        self.lower_expr_live(expr, &empty)
+    }
+
+    /// Lowers an expression to an owned SSA [`LlvmVal`] given the set of locals
+    /// still live after this expression completes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "expression dispatch across Flick specialized IR variants"
+    )]
+    pub fn lower_expr_live(
+        &mut self,
+        expr: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
+        match &expr.kind {
+            SpecExprKind::Lit(Lit::String(s)) => {
+                Ok(self.rt.emit_utf16_literal(self.mw, &mut self.fw, s))
+            }
+            SpecExprKind::Lit(lit) => emit_scalar_lit(lit, expr.span)?
+                .ok_or_else(|| CodegenError::at(expr.span, "unsupported literal on native target")),
+            SpecExprKind::Local(name) => self.use_local_owned(name, live_after, expr.span),
+            SpecExprKind::Var(name) => {
+                let Some((slot, ty)) = self.vars.get(name).cloned() else {
+                    return Err(CodegenError::at(
+                        expr.span,
+                        format!("unresolved mutable variable `{name}`"),
+                    ));
+                };
+                let reg = self.fw.fresh_reg("var");
+                self.fw
+                    .emit(&format!("{reg} = load {}, ptr {slot}", ty.ir_name()));
+                let val = LlvmVal::new(ty, reg);
+                if self.catalog.is_managed(ty) {
+                    emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
+                }
+                Ok(val)
+            }
+            SpecExprKind::Block(stmts, tail) => {
+                self.lower_block_impl(stmts, tail, live_after, None)
+            }
+            SpecExprKind::If(cond, then_br, else_br) => {
+                self.lower_if(cond, then_br, else_br, expr, live_after)
+            }
+            SpecExprKind::Binary(BinOp::And, lhs, rhs) => {
+                self.lower_short_circuit(lhs, rhs, true, live_after)
+            }
+            SpecExprKind::Binary(BinOp::Or, lhs, rhs) => {
+                self.lower_short_circuit(lhs, rhs, false, live_after)
+            }
+            SpecExprKind::Binary(BinOp::Concat, lhs, rhs) => {
+                let mut lhs_live = live_after.clone();
+                collect_used_locals(rhs, &self.direct_closures, &mut lhs_live);
+                let (l, rel_l) = self.borrow_expr(lhs, &lhs_live)?;
+                let (r, rel_r) = self.borrow_expr(rhs, live_after)?;
+                let out = self.rt.emit_utf16_concat(self.mw, &mut self.fw, &l, &r);
+                if rel_r {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
+                }
+                if rel_l {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &l);
+                }
+                Ok(out)
+            }
+            SpecExprKind::Binary(op, lhs, rhs) => {
+                let mut lhs_live = live_after.clone();
+                collect_used_locals(rhs, &self.direct_closures, &mut lhs_live);
+                if matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::Same | BinOp::NotSame)
+                    && self.is_string_expr(lhs)
+                {
+                    let (l, rel_l) = self.borrow_expr(lhs, &lhs_live)?;
+                    let (r, rel_r) = self.borrow_expr(rhs, live_after)?;
+                    let negate = matches!(op, BinOp::NotEq | BinOp::NotSame);
+                    let out = self.rt.emit_utf16_eq(self.mw, &mut self.fw, &l, &r, negate);
+                    if rel_r {
+                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
+                    }
+                    if rel_l {
+                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &l);
+                    }
+                    return Ok(out);
+                }
+                let l = self.lower_expr_live(lhs, &lhs_live)?;
+                let r = self.lower_expr_live(rhs, live_after)?;
+                let operand_num = lhs.ty.as_ref().and_then(|t| num_of_type(self.program, t));
+                emit_binary_scalar(&mut self.fw, *op, &l, &r, operand_num, expr.span)
+            }
+            SpecExprKind::Neg(num, inner) => {
+                let v = self.lower_expr_live(inner, live_after)?;
+                emit_neg(&mut self.fw, *num, &v, expr.span)
+            }
+            SpecExprKind::Not(inner) => {
+                let v = self.lower_expr_live(inner, live_after)?;
+                Ok(emit_not(&mut self.fw, &v))
+            }
+            SpecExprKind::Ignore(inner) => {
+                let v = self.lower_expr_live(inner, live_after)?;
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+                Ok(LlvmVal::unit())
+            }
+            SpecExprKind::Loop { condition, body } => self.lower_while(condition, body, live_after),
+            SpecExprKind::ControlLoop {
+                id,
+                condition,
+                body,
+                ..
+            } => self.lower_control_loop(id, condition.as_deref(), body, expr, live_after),
+            SpecExprKind::LoopExit { id, value } => {
+                self.lower_loop_exit(id, value.as_deref(), expr)
+            }
+            SpecExprKind::Match(scrut, arms) => self.lower_match(scrut, arms, expr, live_after),
+            SpecExprKind::Tuple(elems) => self.lower_tuple(elems, expr.ty.as_ref(), live_after),
+            SpecExprKind::Record { fields, .. } => {
+                self.lower_record(fields, expr.ty.as_ref(), live_after)
+            }
+            SpecExprKind::FieldOffset { record, index, .. } => {
+                let (rec, rel_rec) = self.borrow_expr(record, live_after)?;
+                let out = match rec.ty {
+                    LlvmType::Agg(agg_id) => {
+                        let extracted = emit_extract_unboxed_field(
+                            self.catalog,
+                            &mut self.fw,
+                            &rec,
+                            agg_id,
+                            0,
+                            *index,
+                        );
+                        if self.catalog.is_managed(extracted.ty) {
+                            emit_retain_val(
+                                self.catalog,
+                                self.mw,
+                                self.rt,
+                                &mut self.fw,
+                                &extracted,
+                            );
+                        }
+                        extracted
+                    }
+                    LlvmType::Ptr => {
+                        let ftypes =
+                            aggregate_field_types(self.program, self.catalog, record.ty.as_ref())
+                                .ok_or_else(|| {
+                                CodegenError::at(
+                                    expr.span,
+                                    "cannot resolve record layout for field read",
+                                )
+                            })?;
+                        let loaded = self.rt.emit_load_aggregate_field(
+                            &mut self.fw,
+                            self.catalog,
+                            &rec,
+                            &ftypes,
+                            *index,
+                        );
+                        if self.catalog.is_managed(loaded.ty) {
+                            emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &loaded);
+                        }
+                        loaded
+                    }
+                    _ => {
+                        return Err(CodegenError::at(
+                            expr.span,
+                            "field projection on non-aggregate value",
+                        ));
+                    }
+                };
+                if rel_rec {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &rec);
+                }
+                Ok(out)
+            }
+            SpecExprKind::Construct { ctor, .. } => {
+                self.lower_nullary_ctor(ctor, expr.ty.as_ref(), expr.span)
+            }
+            SpecExprKind::CallDirect { target, dicts } => {
+                if !dicts.is_empty() {
+                    return Err(CodegenError::at(
+                        expr.span,
+                        "runtime dictionary specialization calls are not yet supported on native",
+                    ));
+                }
+                let sig = self
+                    .sigs
+                    .get(target)
+                    .ok_or_else(|| {
+                        CodegenError::at(expr.span, format!("unknown direct target `{target}`"))
+                    })?
+                    .clone();
+                if sig.params.is_empty() {
+                    let reg = self.fw.fresh_reg("call");
+                    self.fw.emit(&format!(
+                        "{reg} = call {} @{}()",
+                        sig.ret.ir_name(),
+                        sig.llvm_name
+                    ));
+                    Ok(LlvmVal::new(sig.ret, reg))
+                } else {
+                    Ok(emit_partial_application(self, &sig, &[]))
+                }
+            }
+            SpecExprKind::App { .. } => self.lower_app(expr, live_after),
+            SpecExprKind::Lambda { params, body } => {
+                lower_lambda(self, params, body, expr, live_after)
+            }
+            SpecExprKind::Handle(handler) => self.lower_handle(handler, expr.span, live_after),
+            SpecExprKind::Storage(StorageOp::AtOnce, args, _) if args.len() == 1 => {
+                self.lower_expr_live(&args[0], live_after)
+            }
+            SpecExprKind::Box { expr: inner, .. } => {
+                let v = self.lower_expr_live(inner, live_after)?;
+                Ok(emit_box_value(
+                    self.catalog,
+                    self.mw,
+                    self.rt,
+                    &mut self.fw,
+                    &v,
+                ))
+            }
+            SpecExprKind::Unbox {
+                expr: inner, to_ty, ..
+            } => {
+                let v = self.lower_expr_live(inner, live_after)?;
+                let target = self.catalog.resolve_type(self.program, to_ty);
+                if v.ty == target {
+                    Ok(v)
+                } else {
+                    Ok(emit_unbox_value(
+                        self.catalog,
+                        self.mw,
+                        self.rt,
+                        &mut self.fw,
+                        &v,
+                        target,
+                        true,
+                    ))
+                }
+            }
+            SpecExprKind::Lift(inner, _) => self.lower_expr_live(inner, live_after),
+            _ => Err(CodegenError::at(
+                expr.span,
+                format!(
+                    "expression form `{}` is not yet supported on native target `{}`",
+                    expr_kind_name(&expr.kind),
+                    self.rt.profile.triple
+                ),
+            )),
+        }
+    }
+
+    fn is_string_expr(&self, expr: &SpecExpr) -> bool {
+        if matches!(expr.kind, SpecExprKind::Lit(Lit::String(_))) {
+            return true;
+        }
+        expr.ty.as_ref().is_some_and(|ty| {
+            matches!(
+                &**ty,
+                IrType::Named { module, name, .. }
+                    if lang_of(self.program, module, name) == Some(Lang::String)
+            )
+        })
+    }
+}

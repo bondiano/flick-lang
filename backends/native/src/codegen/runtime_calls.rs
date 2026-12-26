@@ -1,18 +1,23 @@
-//! Lazy C99 runtime declarations and unboxed aggregate/closure/UTF-16 emitters.
+//! Lazy C99 runtime declarations and heap aggregate/closure/UTF-16 emitters.
 //!
 //! Each helper marks the exact `RuntimeUsage` slice it touches so pure scalar
-//! modules emit zero runtime declarations and link zero C99 files.
+//! and unboxed-aggregate modules emit zero runtime declarations and link zero
+//! C99 files.
 
-use std::fmt::Write as _;
+use std::collections::BTreeMap;
 
 use crate::runtime_assets::RuntimeUsage;
 
 use super::ir_writer::{FuncWriter, ModuleWriter};
 use super::numeric::LlvmVal;
+use super::ownership::emit_release_val;
 use super::target::TargetProfile;
 use super::types::LlvmType;
+use super::unboxed::UnboxedCatalog;
 
 /// C99 `flick_tag_t` discriminants matching `runtime/include/flick_native.h`.
+pub const TAG_BOX: u16 = 1;
+pub const TAG_UTF16: u16 = 2;
 pub const TAG_CLOSURE: u16 = 3;
 pub const TAG_ADT: u16 = 4;
 
@@ -21,15 +26,17 @@ pub struct RuntimeEmitter {
     pub profile: TargetProfile,
     pub usage: RuntimeUsage,
     next_drop_id: u32,
+    drop_helpers: BTreeMap<String, String>,
 }
 
 impl RuntimeEmitter {
     #[must_use]
-    pub const fn new(profile: TargetProfile) -> Self {
+    pub fn new(profile: TargetProfile) -> Self {
         Self {
             profile,
             usage: RuntimeUsage::empty(),
             next_drop_id: 0,
+            drop_helpers: BTreeMap::new(),
         }
     }
 
@@ -84,23 +91,19 @@ impl RuntimeEmitter {
         mw.declare_extern("flick_posix_exit", "declare void @flick_posix_exit(i32)");
     }
 
-    /// Emits a Perceus RC UTF-16 string literal allocated from an interned global code-unit table.
+    /// Emits a static `FLICK_FLAG_STATIC` UTF-16 string literal global (zero malloc/free).
     pub fn emit_utf16_literal(
         &mut self,
         mw: &mut ModuleWriter,
-        fw: &mut FuncWriter,
+        _fw: &mut FuncWriter,
         text: &str,
     ) -> LlvmVal {
         self.require_utf16(mw);
-        let (global, len) = mw.intern_utf16(text);
-        let out = fw.fresh_reg("str");
-        fw.emit(&format!(
-            "{out} = call ptr @flick_utf16_from_units(ptr {global}, i32 {len})"
-        ));
-        LlvmVal::new(LlvmType::Ptr, out)
+        let global = mw.intern_static_utf16(text, self.profile.header_bytes());
+        LlvmVal::new(LlvmType::Ptr, global)
     }
 
-    /// Emits UTF-16 string concatenation.
+    /// Emits UTF-16 string concatenation (borrows `lhs` and `rhs`, returns owned string).
     pub fn emit_utf16_concat(
         &mut self,
         mw: &mut ModuleWriter,
@@ -117,7 +120,7 @@ impl RuntimeEmitter {
         LlvmVal::new(LlvmType::Ptr, out)
     }
 
-    /// Emits UTF-16 string length (in UTF-16 code units).
+    /// Emits UTF-16 string length (borrows `str_val`).
     pub fn emit_utf16_len(
         &mut self,
         mw: &mut ModuleWriter,
@@ -133,7 +136,7 @@ impl RuntimeEmitter {
         LlvmVal::new(LlvmType::I32, out)
     }
 
-    /// Emits UTF-16 string equality (`==` / `!=`).
+    /// Emits UTF-16 string equality (`==` / `!=`, borrows both inputs).
     pub fn emit_utf16_eq(
         &mut self,
         mw: &mut ModuleWriter,
@@ -157,29 +160,77 @@ impl RuntimeEmitter {
         }
     }
 
-    /// Emits an unboxed heap aggregate layout (`%flick_header`, `i32 ctor_tag`, fields...)
-    /// allocated via `flick_rc_alloc` with a type-specialized drop callback for pointer fields.
+    /// Emits a Perceus heap aggregate layout (`%flick_header`, `i32 ctor_tag`, fields...)
+    /// allocated via `flick_rc_alloc` with a type-specialized drop callback.
     pub fn emit_heap_aggregate(
         &mut self,
         mw: &mut ModuleWriter,
         fw: &mut FuncWriter,
+        catalog: &UnboxedCatalog,
         tag_kind: u16,
         ctor_tag: u32,
         fields: &[LlvmVal],
     ) -> LlvmVal {
+        self.emit_heap_aggregate_with_reuse(
+            mw,
+            fw,
+            catalog,
+            None,
+            tag_kind,
+            &ctor_tag.to_string(),
+            fields,
+        )
+    }
+
+    /// Emits a Perceus heap aggregate with a dynamic SSA `i32` tag operand.
+    pub fn emit_heap_aggregate_dynamic_tag(
+        &mut self,
+        mw: &mut ModuleWriter,
+        fw: &mut FuncWriter,
+        catalog: &UnboxedCatalog,
+        tag_kind: u16,
+        ctor_tag_repr: &str,
+        fields: &[LlvmVal],
+    ) -> LlvmVal {
+        self.emit_heap_aggregate_with_reuse(mw, fw, catalog, None, tag_kind, ctor_tag_repr, fields)
+    }
+
+    /// Emits a Perceus heap aggregate using `flick_rc_reuse` when `reuse_token` is
+    /// provided, or `flick_rc_alloc` otherwise.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared allocation/reuse emitter for ADTs, closures, and boxes"
+    )]
+    pub fn emit_heap_aggregate_with_reuse(
+        &mut self,
+        mw: &mut ModuleWriter,
+        fw: &mut FuncWriter,
+        catalog: &UnboxedCatalog,
+        reuse_token: Option<&LlvmVal>,
+        tag_kind: u16,
+        ctor_tag_repr: &str,
+        fields: &[LlvmVal],
+    ) -> LlvmVal {
         self.require_rc(mw);
         let field_types: Vec<LlvmType> = fields.iter().map(|f| f.ty).collect();
-        let (struct_ty, total_bytes) = self.aggregate_llvm_type(&field_types);
-        let drop_fn = self.emit_drop_helper(mw, &struct_ty, &field_types);
+        let (struct_ty, total_bytes) = self.aggregate_llvm_type(catalog, &field_types);
+        let drop_fn = self.emit_drop_helper(mw, catalog, &struct_ty, &field_types);
         let obj = fw.fresh_reg("agg");
-        fw.emit(&format!(
-            "{obj} = call ptr @flick_rc_alloc(i32 {total_bytes}, i16 {tag_kind}, ptr {drop_fn})"
-        ));
+        if let Some(tok) = reuse_token {
+            fw.emit(&format!(
+                "{obj} = call ptr @flick_rc_reuse(ptr {}, i32 {total_bytes}, i16 {tag_kind}, ptr {drop_fn})",
+                tok.repr
+            ));
+        } else {
+            fw.emit(&format!(
+                "{obj} = call ptr @flick_rc_alloc(i32 {total_bytes}, i16 {tag_kind}, ptr {drop_fn})"
+            ));
+        }
         let tag_ptr = fw.fresh_reg("tagp");
         fw.emit(&format!(
             "{tag_ptr} = getelementptr inbounds {struct_ty}, ptr {obj}, i32 0, i32 1"
         ));
-        fw.emit(&format!("store i32 {ctor_tag}, ptr {tag_ptr}"));
+        fw.emit(&format!("store i32 {ctor_tag_repr}, ptr {tag_ptr}"));
         for (idx, field) in fields.iter().enumerate() {
             let fptr = fw.fresh_reg("fldp");
             fw.emit(&format!(
@@ -212,11 +263,12 @@ impl RuntimeEmitter {
     pub fn emit_load_aggregate_field(
         &self,
         fw: &mut FuncWriter,
+        catalog: &UnboxedCatalog,
         obj: &LlvmVal,
         field_types: &[LlvmType],
         field_index: usize,
     ) -> LlvmVal {
-        let (struct_ty, _) = self.aggregate_llvm_type(field_types);
+        let (struct_ty, _) = self.aggregate_llvm_type(catalog, field_types);
         let fty = field_types[field_index];
         let ptr = fw.fresh_reg("afldp");
         let val = fw.fresh_reg("afld");
@@ -260,51 +312,134 @@ impl RuntimeEmitter {
         ));
     }
 
-    fn aggregate_llvm_type(&self, field_types: &[LlvmType]) -> (String, u32) {
+    /// Computes the LLVM struct syntax and aligned total byte size for a heap aggregate.
+    #[must_use]
+    pub fn aggregate_llvm_type(
+        &self,
+        catalog: &UnboxedCatalog,
+        field_types: &[LlvmType],
+    ) -> (String, u32) {
         let mut s = String::from("{ %flick_header, i32");
         let mut offset = self.profile.header_bytes() + 4;
-        for &ft in field_types {
-            let align = ft.slot_bytes(self.profile.pointer_bits).max(1);
-            offset = (offset + align - 1) & !(align - 1);
-            offset += align;
-            s.push_str(", ");
-            s.push_str(ft.ir_name());
-        }
-        s.push_str(" }");
-        let max_align = if self.profile.pointer_bits == 32 {
+        let mut max_align = if self.profile.pointer_bits == 32 {
             4
         } else {
             8
         };
+        for &ft in field_types {
+            let align = catalog.align_of(ft).max(1);
+            max_align = max_align.max(align);
+            offset = (offset + align - 1) & !(align - 1);
+            offset = offset.saturating_add(catalog.byte_size(ft));
+            s.push_str(", ");
+            s.push_str(&ft.ir_name());
+        }
+        s.push_str(" }");
         let total = (offset + max_align - 1) & !(max_align - 1);
         (s, total)
+    }
+
+    /// Emits (or reuses) a type-specialized drop callback releasing every managed field
+    /// inside a heap aggregate (skipping slot 0 for closures where slot 0 is a function pointer).
+    pub fn emit_closure_heap_aggregate(
+        &mut self,
+        mw: &mut ModuleWriter,
+        fw: &mut FuncWriter,
+        catalog: &UnboxedCatalog,
+        entry_fn: &LlvmVal,
+        captures: &[LlvmVal],
+    ) -> LlvmVal {
+        self.require_rc(mw);
+        let mut field_types = Vec::with_capacity(1 + captures.len());
+        field_types.push(LlvmType::Ptr); // entry fn pointer (non-RC!)
+        for c in captures {
+            field_types.push(c.ty);
+        }
+        let (struct_ty, total_bytes) = self.aggregate_llvm_type(catalog, &field_types);
+        let drop_fn = self.emit_drop_helper_from(mw, catalog, &struct_ty, &field_types, 1);
+        let obj = fw.fresh_reg("clobj");
+        fw.emit(&format!(
+            "{obj} = call ptr @flick_rc_alloc(i32 {total_bytes}, i16 {TAG_CLOSURE}, ptr {drop_fn})"
+        ));
+        let tag_ptr = fw.fresh_reg("tagp");
+        fw.emit(&format!(
+            "{tag_ptr} = getelementptr inbounds {struct_ty}, ptr {obj}, i32 0, i32 1"
+        ));
+        fw.emit(&format!("store i32 0, ptr {tag_ptr}"));
+        let entry_ptr = fw.fresh_reg("entp");
+        fw.emit(&format!(
+            "{entry_ptr} = getelementptr inbounds {struct_ty}, ptr {obj}, i32 0, i32 2"
+        ));
+        fw.emit(&format!("store ptr {}, ptr {entry_ptr}", entry_fn.repr));
+        for (idx, cap) in captures.iter().enumerate() {
+            let fptr = fw.fresh_reg("capp");
+            fw.emit(&format!(
+                "{fptr} = getelementptr inbounds {struct_ty}, ptr {obj}, i32 0, i32 {}",
+                idx + 3
+            ));
+            fw.emit(&format!(
+                "store {} {}, ptr {fptr}",
+                cap.ty.ir_name(),
+                cap.repr
+            ));
+        }
+        LlvmVal::new(LlvmType::Ptr, obj)
     }
 
     fn emit_drop_helper(
         &mut self,
         mw: &mut ModuleWriter,
+        catalog: &UnboxedCatalog,
         struct_ty: &str,
         field_types: &[LlvmType],
     ) -> String {
-        if !field_types.iter().any(|t| t.is_ptr()) {
+        self.emit_drop_helper_from(mw, catalog, struct_ty, field_types, 0)
+    }
+
+    fn emit_drop_helper_from(
+        &mut self,
+        mw: &mut ModuleWriter,
+        catalog: &UnboxedCatalog,
+        struct_ty: &str,
+        field_types: &[LlvmType],
+        start_index: usize,
+    ) -> String {
+        if !field_types
+            .iter()
+            .skip(start_index)
+            .any(|&t| catalog.is_managed(t))
+        {
             return "null".into();
+        }
+        let cache_key = format!("{start_index}:{struct_ty}");
+        if let Some(existing) = self.drop_helpers.get(&cache_key) {
+            return existing.clone();
         }
         let id = self.next_drop_id;
         self.next_drop_id += 1;
         let name = format!("@__flick_drop_{id}");
-        let mut body = format!("define internal void {name}(ptr %obj) {{\nentry:\n");
-        for (idx, &ft) in field_types.iter().enumerate() {
-            if ft.is_ptr() {
-                let _ = writeln!(
-                    body,
-                    "  %p.{idx} = getelementptr inbounds {struct_ty}, ptr %obj, i32 0, i32 {}",
+        self.drop_helpers.insert(cache_key, name.clone());
+
+        let mut drop_fw = FuncWriter::new();
+        drop_fw.start_block("entry");
+        for (idx, &ft) in field_types.iter().enumerate().skip(start_index) {
+            if catalog.is_managed(ft) {
+                let p = drop_fw.fresh_reg("dp");
+                let v = drop_fw.fresh_reg("dv");
+                drop_fw.emit(&format!(
+                    "{p} = getelementptr inbounds {struct_ty}, ptr %obj, i32 0, i32 {}",
                     idx + 2
-                );
-                let _ = writeln!(body, "  %v.{idx} = load ptr, ptr %p.{idx}");
-                let _ = writeln!(body, "  call void @flick_rc_release(ptr %v.{idx})");
+                ));
+                drop_fw.emit(&format!("{v} = load {}, ptr {p}", ft.ir_name()));
+                let val = LlvmVal::new(ft, v);
+                emit_release_val(catalog, mw, self, &mut drop_fw, &val);
             }
         }
-        body.push_str("  ret void\n}");
+        drop_fw.emit_term("ret void");
+        let body = format!(
+            "define internal void {name}(ptr %obj) {{\n{}}}",
+            drop_fw.buf
+        );
         mw.push_function(&body);
         name
     }
@@ -317,7 +452,6 @@ impl RuntimeEmitter {
         {
             return;
         }
-        // Record sentinel so helper is emitted at most once.
         mw.source_map.push(super::ir_writer::SourceMapEntry {
             symbol: "__flick_println_utf16".into(),
             file: "<runtime>".into(),

@@ -1,0 +1,296 @@
+//! Lexical block, statement, shadowing, and non-escaping closure SROA lowering for `FnLower`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecPat, SpecStmt};
+
+use super::CodegenError;
+use super::closure::lower_direct_lambda;
+use super::escape::closure_escapes_in_block;
+use super::expr::{FnLower, expand_direct_closure_captures};
+use super::numeric::LlvmVal;
+use super::ownership::{compute_block_liveness, emit_release_val};
+use super::pattern::collect_pat_binders;
+use super::types::{LlvmType, llvm_type_of_rep_unboxed};
+
+impl FnLower<'_> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "block statement loop coordinating SROA closures, shadowing, liveness, and var scopes"
+    )]
+    pub(super) fn lower_block_impl(
+        &mut self,
+        stmts: &[SpecStmt],
+        tail: &SpecExpr,
+        live_after: &BTreeSet<String>,
+        tail_ret: Option<LlvmType>,
+    ) -> Result<LlvmVal, CodegenError> {
+        let saved_locals = self.locals.clone();
+        let saved_direct = self.direct_closures.clone();
+        let saved_vars = self.vars.clone();
+        let mut shadowed_owned: BTreeMap<String, LlvmVal> = BTreeMap::new();
+        let mut block_locals: Vec<String> = Vec::new();
+        self.var_scopes.push(Vec::new());
+
+        let stmt_liveness = compute_block_liveness(stmts, tail, live_after, &self.direct_closures);
+
+        for (idx, stmt) in stmts.iter().enumerate() {
+            let after_stmt = &stmt_liveness[idx];
+            // Check for non-escaping local closure binding (`let f = \...` or `fun f = \...`).
+            let direct_lambda = match stmt {
+                SpecStmt::Let {
+                    pat: SpecPat::Bind(name),
+                    value,
+                    ..
+                } => match &value.kind {
+                    SpecExprKind::Lambda { params, body }
+                        if !closure_escapes_in_block(
+                            name,
+                            params.len(),
+                            &stmts[idx + 1..],
+                            tail,
+                        ) =>
+                    {
+                        Some((name.clone(), params, body.as_ref(), value))
+                    }
+                    _ => None,
+                },
+                SpecStmt::Fun {
+                    name,
+                    rec: false,
+                    dicts,
+                    value,
+                    ..
+                } if dicts.is_empty() => match &value.kind {
+                    SpecExprKind::Lambda { params, body }
+                        if !closure_escapes_in_block(
+                            name,
+                            params.len(),
+                            &stmts[idx + 1..],
+                            tail,
+                        ) =>
+                    {
+                        Some((name.clone(), params, body.as_ref(), value))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+
+            if let Some((name, params, body, whole)) = direct_lambda {
+                let dc = lower_direct_lambda(self, params, body, whole)?;
+                self.direct_closures.insert(name, dc);
+                // Recompute nothing needed for captures: `compute_block_liveness` below uses
+                // exact `after_stmt` expanded on demand for remaining statements.
+                continue;
+            }
+
+            // Recompute exact live_after for this statement taking newly registered
+            // `direct_closures` captures into account!
+            let mut exact_after = after_stmt.clone();
+            expand_direct_closure_captures(&mut exact_after, &self.direct_closures);
+
+            self.lower_stmt_live(
+                stmt,
+                &exact_after,
+                live_after,
+                &mut shadowed_owned,
+                &mut block_locals,
+            )?;
+            if self.fw.terminated {
+                let _ = self.var_scopes.pop();
+                self.locals = saved_locals;
+                self.direct_closures = saved_direct;
+                self.vars = saved_vars;
+                for (k, v) in shadowed_owned {
+                    self.owned.insert(k, v);
+                }
+                let ty = tail_ret.unwrap_or_else(|| {
+                    llvm_type_of_rep_unboxed(
+                        self.program,
+                        self.catalog,
+                        &tail.rep,
+                        tail.ty.as_ref(),
+                    )
+                });
+                return Ok(LlvmVal::new(ty, ty.zero_lit()));
+            }
+            // Immediately release any dead local whose last use was in this statement.
+            let mut keep_now = exact_after;
+            for b in &block_locals {
+                if !keep_now.contains(b) && self.owned.contains_key(b) {
+                    // Already dead; will be trimmed below.
+                }
+            }
+            expand_direct_closure_captures(&mut keep_now, &self.direct_closures);
+            self.trim_owned(&keep_now);
+        }
+
+        let res = if let Some(expected_ret) = tail_ret {
+            self.lower_tail(tail, expected_ret)?;
+            LlvmVal::new(expected_ret, expected_ret.zero_lit())
+        } else {
+            let mut tail_live = live_after.clone();
+            expand_direct_closure_captures(&mut tail_live, &self.direct_closures);
+            self.lower_expr_live(tail, &tail_live)?
+        };
+
+        // Release any block-local variables still owned and any `var` slots declared in this block.
+        let declared_vars = self.var_scopes.pop().unwrap_or_default();
+        if self.fw.terminated {
+            for b in &block_locals {
+                self.owned.remove(b);
+            }
+        } else {
+            for b in block_locals.iter().rev() {
+                if let Some(val) = self.owned.remove(b) {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
+                }
+            }
+            for vname in declared_vars.iter().rev() {
+                self.emit_release_var_slot(vname);
+            }
+        }
+
+        for (k, v) in shadowed_owned {
+            self.owned.insert(k, v);
+        }
+        self.locals = saved_locals;
+        self.direct_closures = saved_direct;
+        self.vars = saved_vars;
+        Ok(res)
+    }
+
+    fn lower_stmt_live(
+        &mut self,
+        stmt: &SpecStmt,
+        after_stmt: &BTreeSet<String>,
+        after_block: &BTreeSet<String>,
+        shadowed_owned: &mut BTreeMap<String, LlvmVal>,
+        block_locals: &mut Vec<String>,
+    ) -> Result<(), CodegenError> {
+        match stmt {
+            SpecStmt::Let { pat, value, .. } => {
+                // Any outer variable shadowed by `pat` is NOT live after this statement
+                // unless referenced inside `value` (and if live after the block, we preserve it).
+                let mut binders = Vec::new();
+                collect_pat_binders(pat, &mut binders);
+                let mut val_live = after_stmt.clone();
+                for b in &binders {
+                    if !after_block.contains(*b) {
+                        val_live.remove(*b);
+                    }
+                }
+                let val = self.lower_expr_live(value, &val_live)?;
+                for b in &binders {
+                    self.stash_shadowed_local(b, after_block, shadowed_owned);
+                    block_locals.push((*b).to_owned());
+                }
+                self.bind_irrefutable_pat(pat, val, value.ty.as_ref(), after_stmt, value.span)
+            }
+            SpecStmt::Var { name, rep, value } => {
+                let val = self.lower_expr_live(value, after_stmt)?;
+                let ty =
+                    llvm_type_of_rep_unboxed(self.program, self.catalog, rep, value.ty.as_ref());
+                let coerced = self.coerce(val, ty);
+                let slot = self.fw.fresh_reg(&format!("slot_{name}"));
+                self.fw.emit(&format!("{slot} = alloca {}", ty.ir_name()));
+                self.fw.emit(&format!(
+                    "store {} {}, ptr {slot}",
+                    ty.ir_name(),
+                    coerced.repr
+                ));
+                self.vars.insert(name.clone(), (slot, ty));
+                if let Some(scope) = self.var_scopes.last_mut() {
+                    scope.push(name.clone());
+                }
+                Ok(())
+            }
+            SpecStmt::Assign(name, value) => {
+                let val = self.lower_expr_live(value, after_stmt)?;
+                let Some((slot, ty)) = self.vars.get(name).cloned() else {
+                    return Err(CodegenError::at(
+                        value.span,
+                        format!("assignment to unknown mutable variable `{name}`"),
+                    ));
+                };
+                let coerced = self.coerce(val, ty);
+                if self.catalog.is_managed(ty) {
+                    let old_reg = self.fw.fresh_reg("oldvar");
+                    self.fw
+                        .emit(&format!("{old_reg} = load {}, ptr {slot}", ty.ir_name()));
+                    self.fw.emit(&format!(
+                        "store {} {}, ptr {slot}",
+                        ty.ir_name(),
+                        coerced.repr
+                    ));
+                    let old_val = LlvmVal::new(ty, old_reg);
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &old_val);
+                } else {
+                    self.fw.emit(&format!(
+                        "store {} {}, ptr {slot}",
+                        ty.ir_name(),
+                        coerced.repr
+                    ));
+                }
+                Ok(())
+            }
+            SpecStmt::Expr(expr) => {
+                let v = self.lower_expr_live(expr, after_stmt)?;
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+                Ok(())
+            }
+            SpecStmt::Fun {
+                name,
+                rec: false,
+                dicts,
+                value,
+                ..
+            } if dicts.is_empty() => {
+                let val = self.lower_expr_live(value, after_stmt)?;
+                self.stash_shadowed_local(name, after_block, shadowed_owned);
+                block_locals.push(name.clone());
+                self.bind_local_owned(name.clone(), val, after_stmt);
+                Ok(())
+            }
+            SpecStmt::Fun { value, .. } => Err(CodegenError::at(
+                value.span,
+                "recursive or polymorphic local function definitions are not yet supported on native",
+            )),
+        }
+    }
+
+    fn stash_shadowed_local(
+        &mut self,
+        name: &str,
+        after_block: &BTreeSet<String>,
+        shadowed_owned: &mut BTreeMap<String, LlvmVal>,
+    ) {
+        if let Some(old_val) = self.owned.remove(name) {
+            if after_block.contains(name) || self.is_protected_outer(name) {
+                shadowed_owned.entry(name.to_owned()).or_insert(old_val);
+            } else {
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &old_val);
+            }
+        }
+    }
+
+    pub(super) fn bind_local_owned(
+        &mut self,
+        name: String,
+        val: LlvmVal,
+        live_after: &BTreeSet<String>,
+    ) {
+        if self.catalog.is_managed(val.ty) {
+            if live_after.contains(&name) {
+                self.owned.insert(name.clone(), val.clone());
+                self.locals.insert(name, val);
+            } else {
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
+                self.locals.insert(name, val);
+            }
+        } else {
+            self.locals.insert(name, val);
+        }
+    }
+}

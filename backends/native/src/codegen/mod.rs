@@ -3,17 +3,25 @@
 
 pub mod closure;
 mod emit;
+pub mod escape;
 pub mod expr;
+mod expr_block;
 mod expr_ctrl;
+mod expr_eval;
 mod expr_foreign;
 mod expr_match;
+mod expr_pat;
 pub mod ir_writer;
 pub mod numeric;
+pub mod ownership;
 pub mod pattern;
 pub mod runtime_calls;
 pub mod tail_trampoline;
 pub mod target;
 pub mod types;
+pub mod unboxed;
+mod unboxed_emit;
+mod unboxed_util;
 
 #[cfg(test)]
 mod tests;
@@ -21,6 +29,12 @@ mod tests;
 mod tests_fixtures;
 #[cfg(test)]
 mod tests_managed;
+#[cfg(test)]
+mod tests_rc_fixtures;
+#[cfg(test)]
+mod tests_unboxed;
+#[cfg(test)]
+mod tests_unboxed_fixtures;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt, mem, result};
@@ -40,7 +54,8 @@ use self::pattern::{TypeRegistry, collect_pat_binders, simple_param_name};
 use self::runtime_calls::RuntimeEmitter;
 use self::tail_trampoline::{FnSig, TailMode, TailPlan};
 use self::target::TargetProfile;
-use self::types::{LlvmType, llvm_type_of_ref, llvm_type_of_rep, split_fun_type};
+use self::types::{LlvmType, llvm_type_of_ref_unboxed, llvm_type_of_rep_unboxed, split_fun_type};
+use self::unboxed::UnboxedCatalog;
 
 /// A target limitation or invalid input anchored to a Flick source span when known.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,8 +137,9 @@ pub fn emit(
     emit_debug: bool,
 ) -> Result<EmittedModule> {
     let specialized = specialize_for_target(program, roots, profile)?;
-    let registry = TypeRegistry::build(program);
-    let sigs = build_signatures(program, &specialized)?;
+    let mut catalog = UnboxedCatalog::build(program, profile);
+    let registry = TypeRegistry::build(program, &mut catalog);
+    let sigs = build_signatures(program, &specialized, &mut catalog)?;
 
     let bodies: BTreeMap<SymbolId, &SpecExpr> = specialized
         .definitions
@@ -146,6 +162,7 @@ pub fn emit(
                 &sigs,
                 &tail_plan,
                 &registry,
+                &mut catalog,
                 &mut mw,
                 &mut rt,
                 scc,
@@ -162,6 +179,7 @@ pub fn emit(
             &sigs,
             &tail_plan,
             &registry,
+            &mut catalog,
             &mut mw,
             &mut rt,
             sources,
@@ -172,12 +190,13 @@ pub fn emit(
         )?;
     }
 
-    let exports = emit_host_exports(program, &specialized, &sigs, &mut mw);
+    let exports = emit_host_exports(program, &specialized, &sigs, &catalog, &mut mw, &mut rt);
     let has_main_entry = emit_main_wrapper(roots, &specialized, &sigs, profile, &mut mw)?;
 
     let emit_header = rt.usage.needs_header_type();
+    let agg_defs = catalog.format_type_defs();
     let source_map = mw.source_map.clone();
-    let llvm_ir = mw.finish(sources, emit_header);
+    let llvm_ir = mw.finish(sources, emit_header, &agg_defs);
 
     Ok(EmittedModule {
         profile,
@@ -243,6 +262,7 @@ fn join_lambdas(body: &mut SpecExpr) {
 fn build_signatures(
     program: &Program,
     specialized: &SpecializedProgram,
+    catalog: &mut UnboxedCatalog,
 ) -> Result<BTreeMap<SymbolId, FnSig>> {
     let mut sigs = BTreeMap::new();
     for (sym, def) in &specialized.definitions {
@@ -267,20 +287,23 @@ fn build_signatures(
             let mut out_params = Vec::with_capacity(params.len());
             for (idx, p) in params.iter().enumerate() {
                 let pname = simple_param_name(&p.pat, idx);
-                let pty = llvm_type_of_rep(program, &p.rep, fun_param_tys.get(idx));
+                let pty =
+                    llvm_type_of_rep_unboxed(program, catalog, &p.rep, fun_param_tys.get(idx));
                 out_params.push((pname, pty));
             }
             let ret_ty = match &body.rep {
-                ValueRep::Unboxed(t) => llvm_type_of_ref(program, t),
+                ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(program, catalog, t),
                 ValueRep::Boxed => body
                     .ty
                     .as_ref()
                     .or(fun_ret_ty.as_ref())
-                    .map_or(LlvmType::I32, |t| llvm_type_of_ref(program, t)),
+                    .map_or(LlvmType::I32, |t| {
+                        llvm_type_of_ref_unboxed(program, catalog, t)
+                    }),
             };
             (out_params, ret_ty)
         } else {
-            let ret_ty = llvm_type_of_rep(program, &def.rep, def.ty.as_ref());
+            let ret_ty = llvm_type_of_rep_unboxed(program, catalog, &def.rep, def.ty.as_ref());
             (Vec::new(), ret_ty)
         };
         sigs.insert(
