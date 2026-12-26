@@ -1,8 +1,8 @@
 //! Compiles the regions and calls them.
 
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use std::sync::{Arc, OnceLock};
 use std::{fmt, iter};
 
 use flick_vm_core::Error;
@@ -15,6 +15,9 @@ use super::select::HeapPlan;
 use crate::machine_state::GlobalState;
 use crate::native::backend::{
     RegionBackend, RegionExecution, RegionInstance, RegionModule, RegionStart,
+};
+use crate::native::plan_descriptor::{
+    RegionSiteId, SafepointMapping, ValidatedRegionPlan, active_boundary_descriptor,
 };
 
 /// The fuel after which the machine gets a loop back, a few milliseconds of it.
@@ -89,28 +92,70 @@ struct Loaded {
 }
 
 impl HeapRegions {
-    /// Encodes and compiles the regions of `plan`.
+    /// Hands the validated `plan` to `backend` before emitting Wasm bytes,
+    /// preserving lazy Wasm encoding for backends that consume [`RegionImage`].
     pub(crate) fn compile(backend: &dyn RegionBackend, plan: &HeapPlan) -> Result<Self, String> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-        let image = encode(plan);
-        debug_assert!(image.is_ok(), "{image:?}");
-        let image = image?;
-        let globals = image.globals.clone();
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
+        let globals = plan.regions.referenced_globals.clone();
         let entries = (plan.regions.entries.iter())
             .map(|entry| Entry {
                 makes: plan.makers.contains(&entry.code),
                 makes_refs: plan.ref_makers.contains(&entry.code),
                 globals: (globals.iter().enumerate())
-                    .filter(|(_, id)| entry.referenced_globals.contains(id))
+                    .filter(|(_, gid)| entry.referenced_globals.contains(gid))
                     .map(|(at, _)| at)
                     .collect(),
             })
             .collect();
-        Ok(Self {
-            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        let sites: Vec<RegionSiteId> = plan
+            .regions
+            .entries
+            .iter()
+            .map(|entry| RegionSiteId {
+                function_code: entry.code,
+                loop_pc: None,
+                generation: id,
+            })
+            .collect();
+        let safepoints: Vec<SafepointMapping> = plan
+            .regions
+            .entries
+            .iter()
+            .map(|entry| SafepointMapping {
+                pc: 0,
+                live_slots: (0..u16::try_from(entry.param_count).unwrap_or(0)).collect(),
+                owner_active: false,
+            })
+            .collect();
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        let captured_wasm: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
+        let emit_wasm = || {
+            let image = encode(plan);
+            debug_assert!(image.is_ok(), "{image:?}");
+            let image = image?;
             #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-            wasm: Arc::clone(&image.wasm),
-            module: backend.compile_regions(image)?,
+            let _ = captured_wasm.set(Arc::clone(&image.wasm));
+            Ok(image)
+        };
+        let req = ValidatedRegionPlan {
+            sites,
+            abi: active_boundary_descriptor(),
+            entries: &plan.regions.entries,
+            globals: &globals,
+            makers: &plan.makers,
+            safepoints,
+            generation: id,
+            emit_wasm: &emit_wasm,
+        };
+        let module = backend.compile_region_plan(&req)?;
+        Ok(Self {
+            id,
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+            wasm: captured_wasm
+                .into_inner()
+                .unwrap_or_else(|| Arc::new(Vec::new())),
+            module,
             globals,
             entries,
         })

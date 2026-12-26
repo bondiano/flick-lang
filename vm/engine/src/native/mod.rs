@@ -18,6 +18,10 @@ pub mod compiled;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 mod entry_call;
 mod hooks;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+pub mod llvm_backend;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+pub mod llvm_loop_ir;
 mod measured;
 #[cfg(feature = "wasm-region-emit")]
 pub(crate) mod period;
@@ -25,6 +29,8 @@ pub(crate) mod period;
 pub(crate) mod plan;
 #[cfg(feature = "wasm-region-emit")]
 pub(crate) mod plan_branch;
+#[cfg(feature = "wasm-region-emit")]
+pub mod plan_descriptor;
 #[cfg(feature = "vm-plugins")]
 mod plugins;
 #[cfg(feature = "wasm-region-emit")]
@@ -49,6 +55,8 @@ use flick_vm_stdlib::{ConsoleSink, HostCallbacks, HostMode};
 use crate::{self as engine, PrepareError, Prepared as EnginePrepared, PreparedStats};
 
 pub use compile::{compile_prepared, compile_prepared_in_background};
+#[cfg(feature = "wasm-region-emit")]
+pub use compile::{compile_prepared_best_effort_with_backend, compile_prepared_with_backend};
 pub use hooks::{
     BailoutHook, BailoutKind, ExecutionCounters, RegionBailoutHook, RegionBailoutKind,
 };
