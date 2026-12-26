@@ -1,0 +1,128 @@
+// Two folds over one list run in one loop in release. Answers, the first
+// defect and the order of effects are those of two passes over the list.
+module App.Main exposing (main)
+
+import Effect
+import Flick.Defect
+import Host
+import Platform
+
+type alias Sums = { all : Int; large : Int }
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+note : String -> Int ->{Host.Console} Int
+let note label value =
+  Platform.stdout_line (label ++ " " ++ show value)
+  value
+
+/// `n`, unless it is `bad`.
+except : String -> Int -> Int -> Int
+let except label bad n =
+  if n == bad then Flick.Defect.defect (label ++ " refuses " ++ show n) else n
+
+summarize : List Int -> (Int, Int)
+let summarize xs =
+  let prices = List.map (* 2) xs
+  (List.sum prices, List.count_by (> 100) prices)
+
+average : List Int -> Int
+let average xs =
+  let positive = List.filter (> 0) xs
+  let total = List.sum positive
+  let count = List.length positive
+  if count == 0 then 0 else total / count
+
+// neither fold commutes, so each has to meet the elements from the left
+digits : Int -> (Int, String)
+let digits n =
+  let squares = List.map (fun x -> x * x) (List.range 0 n)
+  (
+    List.fold_left (fun a x -> a * 10 + x) 0 squares,
+    List.fold_left (fun a x -> a ++ show x ++ ".") "" squares,
+  )
+
+sums : List Int -> Sums
+let sums xs =
+  let ys = List.filter_map (fun x -> if x > 0 then Some (x + 1) else None) xs
+  { all = List.length ys; large = List.count_by (> 9) ys }
+
+pairs : List Int -> List Int -> (Int, Int)
+let pairs xs ys =
+  let both = List.zip xs ys
+  (
+    List.fold_left (fun a (x, y) -> a + x * y) 0 both,
+    List.count_by (fun (x, y) -> x < y) both,
+  )
+
+first : Int -> List Int -> (Int, Int)
+let first n xs =
+  let ys = List.take n (List.map (+ 1) xs)
+  (List.sum ys, List.length ys)
+
+// kept in two passes: the list itself, a fold that needs the other's result,
+// an effect between them and a fold that may stop early
+escaping : List Int -> (Int, List Int)
+let escaping xs =
+  let ys = List.map (* 2) xs
+  (List.sum ys, ys)
+
+above_total : List Int -> Int
+let above_total xs =
+  let ys = List.map (* 2) xs
+  let total = List.sum ys
+  List.count_by (fun x -> x * 2 > total) ys
+
+between : List Int ->{Host.Console} Int
+let between xs =
+  let ys = List.map (* 2) xs
+  let total = note "sum" (List.sum ys)
+  let count = note "length" (List.length ys)
+  total * 10 + count
+
+early : List Int -> (Int, Bool)
+let early xs =
+  let ys = List.map (* 2) xs
+  (List.sum ys, List.any (> 4) ys)
+
+// each part refuses its own element: the list comes first, then the folds
+refusing : Int -> Int -> Int -> List Int -> (Int, Int)
+let refusing in_list in_first in_second xs =
+  let ys = List.map (except "list" in_list) xs
+  (
+    List.fold_left (fun a x -> a + except "first" in_first x) 0 ys,
+    List.count_by (fun x -> except "second" in_second x > 1) ys,
+  )
+
+only_second : Int -> List Int -> (Int, Int)
+let only_second bad xs =
+  let ys = List.map (+ 1) xs
+  (List.sum ys, List.fold_left (fun a x -> a * 2 + except "second" bad x) 0 ys)
+
+outcome : (Unit -> (Int, Int)) -> String
+let outcome run =
+  let exit = Effect.exit (task { run () })
+  match Exit.find_defect exit with
+  | Ok text -> text
+  | Err _ -> show (Exit.value exit)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  say (show (summarize [50, 51, -2], summarize []))
+  say (show (average [3, -9, 4, 8], average [-1]))
+  say (show (digits 4))
+  say (show (sums [1, -5, 9, 20]))
+  say (show (pairs [1, 5, 3] [2, 4, 9, 7]))
+  say (show (first 2 [10, 20, 30], first 0 [10], first 9 [10]))
+  say (show (escaping [1, 2]))
+  say (show (above_total [1, 2, 9]))
+  say (show (between [4, 5]))
+  say (show (early [1, 2, 3]))
+  let xs = [1, 2, 3, 4]
+  say (outcome (fun () -> refusing 4 1 1 xs))
+  say (outcome (fun () -> refusing 0 4 1 xs))
+  say (outcome (fun () -> refusing 0 0 3 xs))
+  say (outcome (fun () -> refusing 0 0 0 xs))
+  say (outcome (fun () -> only_second 3 xs))
+  say (outcome (fun () -> only_second 0 xs))

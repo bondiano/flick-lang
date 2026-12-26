@@ -18,7 +18,7 @@ use crate::ir::tests::check_text;
 use crate::types::builtins;
 use flick_backend_support::opt::eval::{EvalConfig, ReviewedPrimitives};
 
-const HEAD: &str = "module App exposing (..)\n\nimport Host\nimport Platform\nimport Int\nimport List\n\ntype error Boom = Boom String\n\n\
+pub(super) const HEAD: &str = "module App exposing (..)\n\nimport Host\nimport Platform\nimport Int\nimport List\n\ntype error Boom = Boom String\n\n\
 note : Int ->{Host.Console} Int\nlet note n =\n  Platform.stdout_line (show n)\n  n\n\n\
 boom : String ->{; Boom} Int\nlet boom label = Fail.fail (Boom label)\n\n\
 spin : Int -> Int\nlet rec spin n = spin n\n\n";
@@ -36,7 +36,7 @@ fn js_prims() -> ReviewedPrimitives {
     )
 }
 
-fn js(decls: &str) -> String {
+pub(super) fn js(decls: &str) -> String {
     emit_js_with_reviewed_primitives(&format!("{HEAD}{decls}"), &EvalConfig::default()).0
 }
 
@@ -92,7 +92,7 @@ fn js_rt_release(text: &str) -> String {
 }
 
 #[cfg(feature = "native-project")]
-fn go_release_of(text: &str) -> String {
+pub(super) fn go_release_of(text: &str) -> String {
     use crate::build::go::bindings;
     use crate::codegen::go;
     use crate::ir::Module;
@@ -247,23 +247,26 @@ let any_mapped_diverging xs = List.any (fun x -> x > 10) (List.map (fun i -> if 
 }
 
 #[test]
-fn list_multi_use_binding_not_fused_and_single_use_let_chain_fuses() {
+fn list_that_escapes_is_not_fused_and_single_use_let_chain_fuses() {
     let src = "\
-shared_map : List Int -> (Int, Int)\n\
-let shared_map xs =\n  let ys = List.map (fun i -> i + 1) xs\n  (List.length ys, List.sum ys)\n\n\
+escaping_map : List Int -> (Int, List Int)\n\
+let escaping_map xs =\n  let ys = List.map (fun i -> i + 1) xs\n  (List.sum ys, ys)\n\n\
 single_let_chain : List Int -> Int\n\
 let single_let_chain xs =\n  let ys = List.map (fun i -> i + 1) xs\n  let zs = List.filter (fun x -> x > 0) ys\n  List.sum zs\n";
     let ir = validated(&format!("{HEAD}{src}"));
-    assert!(ir.contains("List.map"), "multi-use map must stay:\n{ir}");
+    assert!(
+        ir.contains("List.map"),
+        "a list that escapes must stay:\n{ir}"
+    );
     assert!(
         !ir.contains("List.Core.filter"),
         "single-use filter+sum should fuse in IR:\n{ir}"
     );
     let out = js(src);
-    let shared = decl(&out, "shared_map");
+    let escaping = decl(&out, "escaping_map");
     assert!(
-        shared.contains("map"),
-        "multi-use map must remain in JS:\n{shared}"
+        escaping.contains("map"),
+        "a list that escapes must remain in JS:\n{escaping}"
     );
     let single = decl(&out, "single_let_chain");
     for forbidden in ["map", "filter", "sum", "Cons("] {

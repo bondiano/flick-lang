@@ -46,6 +46,7 @@ codegen/call_site
 codegen/category_classes
 codegen/classes
 codegen/closures
+codegen/shared_folds
 codegen/use_callbacks
 codegen/counted_failures
 codegen/counted_patterns

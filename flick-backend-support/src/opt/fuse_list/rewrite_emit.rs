@@ -1,5 +1,7 @@
 //! Per-element pipeline emission inside a fused `List` loop body.
 
+use std::slice;
+
 use super::rewrite::{ChainTypes, PreparedStep};
 use super::zip::StepFn1;
 use crate::ir::{
@@ -35,6 +37,9 @@ fn emit_pipeline_ctx(steps: &[PreparedStep], elem: Expr, ctx: &mut EmitCtx<'_>) 
         return Expr::with_ty(ExprKind::Yield(Box::new(elem)), span, ctx.tys.unit.clone());
     }
     let (step, rest) = (&steps[0], &steps[1..]);
+    if step.is_fold() && !rest.is_empty() {
+        return emit_shared_folds(step, rest, elem, ctx, span);
+    }
     match step {
         PreparedStep::Map(func) => emit_map_step(func, rest, elem, ctx, span),
         PreparedStep::Filter(pred) => emit_filter_step(pred, rest, elem, ctx, span),
@@ -112,6 +117,39 @@ fn emit_map_step(
     )
 }
 
+/// `elem` as a local that can be read twice, with the binding it needs.
+fn named(elem: Expr, fresh: &mut usize, span: Span) -> (Option<Stmt>, Expr) {
+    if matches!(elem.kind, ExprKind::Local(_)) {
+        return (None, elem);
+    }
+    let v = fresh_name(fresh);
+    let e_ty = elem.ty.clone();
+    let bt = e_ty.clone().map_or_default(|t| vec![(v.clone(), t)]);
+    let r = Expr::with_ty(ExprKind::Local(v.clone()), span, e_ty);
+    (Some(Stmt::let_typed(Pat::Bind(v), bt, elem)), r)
+}
+
+/// Hands one element to `fold`, then to the folds in `rest`.
+fn emit_shared_folds(
+    fold: &PreparedStep,
+    rest: &[PreparedStep],
+    elem: Expr,
+    ctx: &mut EmitCtx<'_>,
+    span: Span,
+) -> Expr {
+    let (bind_stmt, elem_ref) = named(elem, ctx.fresh, span);
+    let mut stmts = Vec::from_iter(bind_stmt);
+    for steps in [slice::from_ref(fold), rest] {
+        let fed = emit_pipeline_ctx(steps, elem_ref.clone(), ctx);
+        stmts.push(Stmt::Expr(fed));
+    }
+    Expr::with_ty(
+        ExprKind::Block(stmts, Box::new(ctx.tys.unit_expr(span))),
+        span,
+        ctx.tys.unit.clone(),
+    )
+}
+
 fn emit_filter_step(
     pred: &StepFn1,
     rest: &[PreparedStep],
@@ -119,15 +157,7 @@ fn emit_filter_step(
     ctx: &mut EmitCtx<'_>,
     span: Span,
 ) -> Expr {
-    let (bind_stmt, elem_ref) = if matches!(elem.kind, ExprKind::Local(_)) {
-        (None, elem)
-    } else {
-        let v = fresh_name(ctx.fresh);
-        let e_ty = elem.ty.clone();
-        let bt = e_ty.clone().map_or_default(|t| vec![(v.clone(), t)]);
-        let r = Expr::with_ty(ExprKind::Local(v.clone()), span, e_ty);
-        (Some(Stmt::let_typed(Pat::Bind(v), bt, elem)), r)
-    };
+    let (bind_stmt, elem_ref) = named(elem, ctx.fresh, span);
     let test = pred.apply(elem_ref.clone());
     let next = emit_pipeline_ctx(rest, elem_ref, ctx);
     let cond = Expr::with_ty(
