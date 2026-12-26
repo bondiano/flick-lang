@@ -1,12 +1,16 @@
 // Builds the release `seed/` directory containing official standard library
 // packages and `seed.json` with canonical tree hashes matching Rust's
-// `flick::fetch::seed::strict_tree_hash` / `download::tree_hash`.
+// `flick::fetch::seed::strict_tree_hash` / `download::tree_hash`. With the
+// released binary it also holds what that binary saves of the built-in
+// modules, so its first run does not check them.
 //
 // Usage:
-//   node tools/release/seed.mjs --out <dir> [--packages-dir <packages>]
+//   node tools/release/seed.mjs --out <dir> [--packages-dir <packages>] [--flick <binary>]
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -146,9 +150,24 @@ export function buildSeed({ packagesDir, outDir, packages = OFFICIAL_PACKAGES })
   return manifest;
 }
 
+/** Adds the built-in modules as `flick` saves them, checked from the package `std`. */
+export function seedBuiltins({ flick, seedDir, std = path.join(seedDir, "packages/std") }) {
+  const work = fs.mkdtempSync(path.join(tmpdir(), "flick-seed-"));
+  try {
+    execFileSync(flick, ["prepare-builtins", "--seed", path.join(seedDir, "builtins")], {
+      cwd: work,
+      stdio: "inherit",
+      env: { ...process.env, XDG_CACHE_HOME: path.join(work, "cache"), FLICK_STD_PATH: std },
+    });
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
 function main(argv) {
   const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
   let outDir = "";
+  let flick = "";
   let packagesDir = path.join(repoRoot, "packages");
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--out" && argv[i + 1]) {
@@ -157,14 +176,18 @@ function main(argv) {
     } else if (argv[i] === "--packages-dir" && argv[i + 1]) {
       packagesDir = path.resolve(argv[i + 1]);
       i += 1;
+    } else if (argv[i] === "--flick" && argv[i + 1]) {
+      flick = path.resolve(argv[i + 1]);
+      i += 1;
     } else {
       throw new Error(`unexpected argument: ${argv[i]}`);
     }
   }
   if (!outDir) {
-    throw new Error("usage: node tools/release/seed.mjs --out <dir> [--packages-dir <dir>]");
+    throw new Error("usage: node tools/release/seed.mjs --out <dir> [--packages-dir <dir>] [--flick <binary>]");
   }
   const manifest = buildSeed({ packagesDir, outDir });
+  if (flick) seedBuiltins({ flick, seedDir: outDir });
   console.log(`Seeded ${manifest.packages.length} official packages into ${outDir}`);
 }
 

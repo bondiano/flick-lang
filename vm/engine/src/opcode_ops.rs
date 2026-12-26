@@ -183,6 +183,7 @@ pub struct PrepareOpts {
     pub hamt_get_fuse: bool,
     pub switch_tag: bool,
     pub tagged_sum_returns: bool,
+    pub shared_tail_resume: bool,
 }
 
 impl Default for PrepareOpts {
@@ -214,6 +215,7 @@ impl PrepareOpts {
             hamt_get_fuse: true,
             switch_tag: true,
             tagged_sum_returns: true,
+            shared_tail_resume: true,
         }
     }
 
@@ -239,6 +241,7 @@ impl PrepareOpts {
             hamt_get_fuse: false,
             switch_tag: false,
             tagged_sum_returns: false,
+            shared_tail_resume: false,
         }
     }
 

@@ -129,7 +129,7 @@ export function formatMarkdownSummary(report) {
   return lines.join("\n");
 }
 
-function runWorkload(flickBin, rusageBin, tmpDir, workload, runs, rule, env, hasLlvm) {
+function runWorkload(flickBin, rusageBin, tmpDir, workload, runs, rule, env, hasLlvm, rangeOpt) {
   const workDir = path.join(tmpDir, workload.name);
   mkdirSync(workDir, { recursive: true });
   const flickFile = path.join(llvmBenchDir, workload.flick);
@@ -197,6 +197,8 @@ function runWorkload(flickBin, rusageBin, tmpDir, workload, runs, rule, env, has
         "llc",
         "--allow-tool",
         "clang",
+        "--range-opt",
+        rangeOpt ? "true" : "false",
       ],
       repoRoot,
       env,
@@ -278,12 +280,19 @@ function runWorkload(flickBin, rusageBin, tmpDir, workload, runs, rule, env, has
 }
 
 function parseArgs(argv) {
-  const opts = { flickBin: null, runs: 5, out: path.join(repoRoot, "target/bench-llvm.json"), only: null };
+  const opts = {
+    flickBin: null,
+    runs: 5,
+    out: path.join(repoRoot, "target/bench-llvm.json"),
+    only: null,
+    rangeOpt: true,
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--runs") opts.runs = Number.parseInt(argv[++i], 10);
     else if (arg === "--out") opts.out = path.resolve(argv[++i]);
     else if (arg === "--only") opts.only = new Set(argv[++i].split(",").filter(Boolean));
+    else if (arg === "--range-opt") opts.rangeOpt = argv[++i] !== "false";
     else if (!opts.flickBin) opts.flickBin = path.resolve(arg);
   }
   if (!opts.flickBin) opts.flickBin = path.join(repoRoot, "target/debug/flick");
@@ -311,7 +320,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       ? manifest.workloads.filter((w) => opts.only.has(w.name))
       : manifest.workloads;
     const rows = workloads.map((w) =>
-      runWorkload(opts.flickBin, rusageBin, tmpDir, w, opts.runs, manifest.uncertaintyRule, env, hasLlvm),
+      runWorkload(opts.flickBin, rusageBin, tmpDir, w, opts.runs, manifest.uncertaintyRule, env, hasLlvm, opts.rangeOpt),
     );
     const report = {
       schemaVersion: 1,
@@ -326,6 +335,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         llvmClang: clangVer,
         gogc: "100",
         runs: opts.runs,
+        rangeOpt: opts.rangeOpt,
       },
       uncertaintyRule: manifest.uncertaintyRule,
       rows,

@@ -270,6 +270,7 @@ test("playground WASM hashFiles key covers every crate, build script, package, a
     "tools/wasm-dedup/index.test.mjs",
     "backends/js/package/component.wasm",
     "backends/js/package/backend.json",
+    "backends/native/package/backend.json",
     "docs/scripts/bundle-ui-package.mjs",
     "docs/scripts/save-builtin-interfaces.mjs",
     "packages/ui/plugin/component.wasm",

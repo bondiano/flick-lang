@@ -2,6 +2,7 @@
 //! escaping closure invocation, and checked built-in foreign binding lowering.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
 use flick_ir::Span;
@@ -221,7 +222,7 @@ impl FnLower<'_> {
             }
             SpecExprKind::Perform { effect, op, .. } => {
                 let key = (effect.clone(), op.clone());
-                let Some(inline_arm) = self.inline_handlers.get(&key).cloned() else {
+                let Some(inline_arm) = self.inline_handlers.get(&key).map(Rc::clone) else {
                     return Err(CodegenError::at(
                         expr.span,
                         format!("unhandled or non-inlineable effect perform `{effect}.{op}`"),

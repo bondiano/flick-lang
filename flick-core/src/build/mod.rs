@@ -4,13 +4,13 @@
 
 mod abi;
 mod bridge_select;
-#[cfg(not(target_arch = "wasm32"))]
-pub use crate::project::builtins::builtin_preflight_of;
 pub use crate::project::builtins::{
     BuiltinModules, BuiltinSource, BuiltinStore, LoweredBuiltin, builtin_bundle_of,
     builtin_declarations, builtin_module_at, builtin_module_of, builtin_modules,
     builtin_modules_of, keep_builtin_modules,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::project::builtins::{builtin_preflight_of, try_builtin_bundle};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::project::target_preflight::BuiltinPreflight;
 #[cfg(all(test, not(target_arch = "wasm32"), feature = "native-js"))]

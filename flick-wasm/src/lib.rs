@@ -76,6 +76,10 @@ pub struct Session {
     prepared: RefCell<Option<Box<PreparedEmit>>>,
     /// Contiguous packed `program` + declared inputs blob awaiting `take_prepared_blob`.
     prepared_blob: RefCell<Option<Vec<u8>>>,
+    /// The most recent prepared isolated Wasm export request awaiting `finish_wasm_export_with_bytes`.
+    prepared_wasm: RefCell<Option<Box<PreparedEmit>>>,
+    /// Contiguous packed `program` + typed-memory inputs blob awaiting `take_prepared_wasm_blob`.
+    prepared_wasm_blob: RefCell<Option<Vec<u8>>>,
 }
 
 impl Default for Session {
@@ -111,6 +115,8 @@ impl Session {
             emitted: RefCell::new(None),
             prepared: RefCell::new(None),
             prepared_blob: RefCell::new(None),
+            prepared_wasm: RefCell::new(None),
+            prepared_wasm_blob: RefCell::new(None),
         }
     }
 
@@ -208,6 +214,56 @@ impl Session {
     /// from the most recent `"ready"` [`Self::prepare_emit`] call.
     pub fn take_prepared_blob(&self) -> Vec<u8> {
         self.prepared_blob.borrow_mut().take().unwrap_or_default()
+    }
+
+    /// Prepares a `flick:backend@0.1.0` `BuildRequest` and packed binary blob
+    /// for the pinned official `flick/native` (`wasm32`) backend carrying a
+    /// validated `#2526` `TypedMemoryProgram` projection (`#2538`).
+    pub fn prepare_wasm_export(&self, profile: &str) -> String {
+        let mut emitted = self.emitted_mut();
+        let Emitted {
+            analysis, sources, ..
+        } = &mut *emitted;
+        let (reply_json, state) =
+            component::prepare_wasm_export_json(profile, analysis, sources, |s, d| {
+                self.diagnostics(s, d)
+            });
+        let (prepared, blob) = match state {
+            Some((p, b)) => (Some(Box::new(p)), Some(b)),
+            None => (None, None),
+        };
+        *self.prepared_wasm.borrow_mut() = prepared;
+        *self.prepared_wasm_blob.borrow_mut() = blob;
+        reply_json
+    }
+
+    /// Returns and clears the packed binary blob from the most recent `"ready"`
+    /// [`Self::prepare_wasm_export`] call.
+    pub fn take_prepared_wasm_blob(&self) -> Vec<u8> {
+        self.prepared_wasm_blob
+            .borrow_mut()
+            .take()
+            .unwrap_or_default()
+    }
+
+    /// Validates a narrow binary/IR `flick:backend@0.1.0` reply returned by the
+    /// isolated browser Wasm export worker (`#2538`).
+    pub fn finish_wasm_export_with_bytes(
+        &self,
+        profile: &str,
+        result_json: &str,
+        artifact_blob: &[u8],
+    ) -> String {
+        let prepared = self.prepared_wasm.borrow_mut().take();
+        *self.prepared_wasm_blob.borrow_mut() = None;
+        let emitted = self.emitted_mut();
+        component::finish_wasm_export_json(
+            prepared.as_deref(),
+            profile,
+            result_json,
+            artifact_blob,
+            |d| self.diagnostics(&emitted.sources, d),
+        )
     }
 
     /// Validates the `flick:backend@0.1.0` `BuildResult` (or error diagnostics)
@@ -358,6 +414,8 @@ impl Session {
         self.emitted = RefCell::new(None);
         self.prepared = RefCell::new(None);
         self.prepared_blob = RefCell::new(None);
+        self.prepared_wasm = RefCell::new(None);
+        self.prepared_wasm_blob = RefCell::new(None);
         let host = Demo::new(&self.text, &self.packages, &self.virtual_pkgs);
         let mut cache = self.cache.borrow_mut();
         self.analysis =
@@ -402,46 +460,7 @@ pub fn explain(code: &str) -> String {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod test_ui_support {
-    use std::collections::BTreeMap;
-    use std::fs;
-    use std::path::Path;
-    use std::sync::Arc;
-
-    use flick_core::plugin::Native;
-
-    use crate::VirtualPackages;
-
-    pub(crate) fn populate_test_ui(virtual_pkgs: &mut VirtualPackages) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src");
-        let files = collect_test_fl_files(&root, &root);
-        virtual_pkgs.register_package("ui", files);
-        virtual_pkgs.register_plugin("ui", Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin)));
-    }
-
-    fn collect_test_fl_files(root: &Path, dir: &Path) -> BTreeMap<String, String> {
-        let mut out = BTreeMap::new();
-        for entry in fs::read_dir(dir).expect("read packages/ui/src") {
-            let entry = entry.expect("dir entry");
-            let path = entry.path();
-            if path.is_dir() {
-                out.extend(collect_test_fl_files(root, &path));
-            } else if path.extension().and_then(|e| e.to_str()) == Some("fl") {
-                let rel = path
-                    .strip_prefix(root)
-                    .expect("relative")
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let text = fs::read_to_string(&path).expect("read .fl");
-                out.insert(rel, text);
-            }
-        }
-        out
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) use test_ui_support::populate_test_ui;
+pub(crate) use tests::populate_test_ui;
 
 #[cfg(test)]
 mod tests;

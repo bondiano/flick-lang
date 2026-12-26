@@ -158,7 +158,7 @@ pub(super) fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCod
         }
     }
     progress.stage("Preparing compiler");
-    if let Err(diagnostic) = builtins::prepare_in(false) {
+    if let Err(diagnostic) = builtins::prepare_to_lower(false) {
         drop(progress);
         return fail(&sources, vec![diagnostic]);
     }

@@ -10,6 +10,8 @@ use tracing::debug;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::clock::{micros, timed};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::diagnostics::Diagnostic;
 use crate::iface::Interface;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::plugin::derive::builtin_expansion;
@@ -278,12 +280,31 @@ pub fn builtin_bundle_of(stages_by_class: bool) -> &'static BuiltinModules {
         if let Some(kept) = store.and_then(|store| (store.load)(stages_by_class)) {
             return kept;
         }
+        #[cfg(target_arch = "wasm32")]
         let modules = lower_builtins(stages_by_class);
+        #[cfg(not(target_arch = "wasm32"))]
+        let modules = lower_builtins(stages_by_class).unwrap_or_else(|problem| panic!("{problem}"));
         if let Some(store) = store {
             (store.save)(stages_by_class, &modules);
         }
         modules
     })
+}
+
+/// [`types::try_builtins`] for a run that goes on to read the bundle: one
+/// full check of each module both finds what is wrong with it and lowers it.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn try_builtin_bundle(stages_by_class: bool) -> Result<&'static [Interface], String> {
+    let interfaces = types::check_builtins_interface_only(stages_by_class);
+    types::install_builtins(stages_by_class, interfaces);
+    let bundle = lower_builtins(stages_by_class)?;
+    MODULES[usize::from(stages_by_class)].get_or_init(|| {
+        if let Some(store) = MODULE_STORE.get() {
+            (store.save)(stages_by_class, &bundle);
+        }
+        bundle
+    });
+    Ok(types::builtins_of(stages_by_class))
 }
 
 /// How a host keeps the lowered bundle between runs. The project layer
@@ -368,19 +389,23 @@ struct Lowered {
 }
 
 /// Checks each built-in module against the interfaces before it, on the
-/// available cores, and lowers it.
+/// available cores, and lowers it; or what the first one that does not check
+/// says.
 #[cfg(not(target_arch = "wasm32"))]
-fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
+fn lower_builtins(stages_by_class: bool) -> Result<BuiltinModules, String> {
     let (bundle, elapsed) = timed(|| {
         let interfaces = types::builtins_of(stages_by_class);
-        let checked = types::check_after(interfaces, stages_by_class, false, &|module, typing| {
+        let lower = |module: &resolve::Module, typing: &types::Typing, found: &[Diagnostic]| {
+            if !found.is_empty() {
+                return None;
+            }
             let (module_ir, local_schemes) =
                 ir::lower_with_local_schemes(module, typing).expect("built-in modules compile");
             let mut declarations = typing.declarations.clone();
             if !local_schemes.is_empty() {
                 Arc::make_mut(&mut declarations).local_schemes = local_schemes;
             }
-            Lowered {
+            Some(Lowered {
                 file: module.file,
                 source: BuiltinSource {
                     name: format!("<builtin>/{}.fl", module.name),
@@ -390,26 +415,24 @@ fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
                 alternatives: ir::native_alternatives(module, typing)
                     .expect("built-in modules compile"),
                 declarations,
-            }
-        });
+            })
+        };
+        let checked = types::check_after(interfaces, stages_by_class, false, &lower);
         let mut modules = Vec::with_capacity(checked.len());
         let mut sources = Vec::with_capacity(checked.len());
         let mut all_alternatives = Vec::with_capacity(checked.len());
         let mut all_declarations = Vec::with_capacity(checked.len());
-        for (i, checked) in checked.into_iter().enumerate() {
+        for (i, mut checked) in checked.into_iter().enumerate() {
+            if let Some(problem) = types::problem_of(i, &mut checked.diagnostics, interfaces) {
+                return Err(problem);
+            }
             let Lowered {
                 file: checked_in,
                 source,
                 mut module,
                 mut alternatives,
                 declarations,
-            } = checked.value;
-            assert!(
-                checked.diagnostics.is_empty(),
-                "built-in module {} does not check: {:?}",
-                module.name,
-                checked.diagnostics
-            );
+            } = checked.value.expect("a module without errors lowers");
             let file = FileId::new(u32::try_from(i).expect("built-in source count fits u32"));
             let mut relocate = |span: &mut flick_ir::Span| {
                 assert_eq!(
@@ -432,20 +455,21 @@ fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
             all_alternatives.push(alternatives);
             all_declarations.push(declarations);
         }
-        BuiltinModules {
+        Ok(BuiltinModules {
             modules,
             sources,
             alternatives: all_alternatives,
             declarations: LazyLock::new(Box::new(move || all_declarations)),
-        }
+        })
     });
+    let bundle: BuiltinModules = bundle?;
     debug!(
         modules = bundle.modules.len(),
         ?elapsed,
         micros = micros(elapsed),
         "built-in modules lowered"
     );
-    bundle
+    Ok(bundle)
 }
 
 #[cfg(test)]
