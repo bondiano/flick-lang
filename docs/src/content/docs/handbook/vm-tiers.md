@@ -471,15 +471,26 @@ GitHub-hosted runners) are published at
 | Flick VM (`engine --native on`) | `751.9 ms` (`494.7×`) | `4095.9 ms` (`330.2×`) | `2405.8 ms` (`276.4×`) | `356.1×` |
 | Flick VM baseline (`09be0b43b`, interp) | `2128×` | `3703×` | `1837×` | `2437×` |
 
-### Why native code accelerates pure loops while `Ref`-heavy benchmarks stay interpreted
+### What runs as native code and what stays interpreted
 
-The three `flick-bench` `fast` implementations mutate `List (Ref Int)` arrays
-inside effectful loops. Because `Ref.get` and `Ref.set` mutate heap cells
-outside a pure region, those outer loops stay in the bytecode interpreter while
-`--native on` eagerly compiles small pure helpers via Cranelift (`52,171` to
-`86,115` region calls with `21` to `78` zero-leak bailouts and adaptive
-backoff), adding roughly 4–13% compilation and boundary-marshaling overhead on
-those three tasks.
+A function runs as native code when nothing in it performs an effect. Mutable
+variables, `Ref`, typed errors under `try` and iterators over lists are part of
+native code. So is a loop of a function that performs effects itself, as long as
+the turns of the loop do not: the Engine enters the loop natively and gets it
+back about every million units of fuel, which keeps interruption prompt.
+
+These stay in the interpreter:
+
+- code that performs effects, and the bodies of generators and comprehensions;
+- functions that compute with `BigInt`;
+- lists of more than 65,533 items;
+- functions so small that entering native code costs more than they do.
+
+The table above was measured before native code covered `Ref` and such loops.
+Now native code takes 92 ms instead of 614 ms for `aoc2024-d06` and 189 ms
+instead of 2,219 ms for `mt-histogram` (`fast`, `small`, 2026-12-26, a machine
+under load). `render-keyed-diff` works on lists of 80,401 items and gains less:
+1,969 ms instead of 3,164 ms.
 
 On pure computational loops and the in-repo VM workloads (`vm/bench/perf/`),
 the split across all three execution modes shows where each tier pays off:

@@ -16,6 +16,10 @@ break programs.
   no `NATIVE_REGION_ARENA_LIMIT`.
 - Functions that raise typed errors or catch them with `try` also run as
   native code of the VM.
+- So do functions that read and write `Ref`, and the loops of functions that
+  perform effects, when the turns of a loop perform none. The
+  [handbook](docs/src/content/docs/handbook/vm-tiers.md) lists what stays
+  interpreted.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
