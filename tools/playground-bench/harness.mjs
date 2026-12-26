@@ -1,18 +1,10 @@
 // Worker wrappers, HTTP asset routes, and Chromium/Node evaluation runner for playground-bench.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire, stripTypeScriptTypes } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker as NodeWorker } from "node:worker_threads";
-
-const backendModuleFiles = [
-  "backend.worker.ts",
-  "backend-component.ts",
-  "component-abi.ts",
-  "component-codecs.ts",
-  "component-types.ts",
-];
 
 export const PRELUDE_FIXTURE = [
   "// Prelude-only program with zero official-package dependencies.",
@@ -29,10 +21,18 @@ export const PRELUDE_FIXTURE = [
   "",
 ].join("\n");
 
+const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
+
 export function createHarness({ root, playgroundDir, wasmDirectory, workerSource, engine }) {
   let worker = stripTypeScriptTypes(workerSource);
   const wasmUrl = pathToFileURL(path.join(wasmDirectory, "flick_wasm.js")).href;
-  if (engine === "node") worker = worker.replace('"./wasm/flick_wasm.js"', JSON.stringify(wasmUrl));
+  const savedPath = path.join(wasmDirectory, "builtin-interfaces.json");
+  if (engine === "node") {
+    worker = worker
+      .replace('"./wasm/flick_wasm.js"', JSON.stringify(wasmUrl))
+      // the preamble installs the saved interfaces
+      .replace('import { loadCompiler } from "./builtin-interfaces.ts";', "const loadCompiler = (init) => init();");
+  }
   const wasmBytes = readFileSync(path.join(wasmDirectory, "flick_wasm_bg.wasm"));
   const backendAssetPath = (name) => {
     const local = path.join(wasmDirectory, name);
@@ -67,35 +67,28 @@ globalThis.postMessage = (message, options) => {
   const transfer = Array.isArray(options) ? options : options?.transfer;
   parentPort.postMessage(message, transfer);
 };
-parentPort.on("message", (data) => globalThis.onmessage?.({ data }));
+parentPort.on("message", ({ message, ports }) => globalThis.onmessage?.({ data: message, ports }));
 await import(${JSON.stringify(backendWorkerPath)});
 `;
 
   // The production worker still handles every request. This wrapper observes
   // exported WASM calls and its reply; it does not implement a mock compiler.
   const preamble = engine === "node" ? `
-import { parentPort, Worker as ThreadWorker } from "node:worker_threads";
-import { readFileSync } from "node:fs";
-import init, { Session } from ${JSON.stringify(wasmUrl)};
-const backendWrapperUrl = new URL(${JSON.stringify(`data:text/javascript;base64,${Buffer.from(nodeBackendWrapper).toString("base64")}`)});
-globalThis.Worker = class {
-  constructor() {
-    this.worker = new ThreadWorker(backendWrapperUrl);
-    this.worker.on("message", (data) => this.onmessage?.({ data }));
-    this.worker.on("error", (error) => this.onerror?.({ error, message: error.message }));
-  }
-  postMessage(message, transfer) { this.worker.postMessage(message, transfer); }
-  terminate() { return this.worker.terminate(); }
-};
+import { parentPort } from "node:worker_threads";
+import { existsSync, readFileSync } from "node:fs";
+import * as compiler from ${JSON.stringify(wasmUrl)};
+const { default: init, Session } = compiler;
 globalThis.onmessage = null;
 globalThis.onmessageerror = null;
 globalThis.postMessage = (message) => parentPort.postMessage(message);
-parentPort.on("message", (data) => globalThis.onmessage({ data }));
+parentPort.on("message", ({ message, ports }) => globalThis.onmessage({ data: message, ports }));
 const wasm = await init({ module_or_path: readFileSync(${JSON.stringify(path.join(wasmDirectory, "flick_wasm_bg.wasm"))}) });
+const saved = ${JSON.stringify(savedPath)};
+if (existsSync(saved)) compiler.install_builtin_interfaces?.(readFileSync(saved));
 ` : `import init, { Session } from "/wasm/flick_wasm.js"; const wasm = await init();`;
 
   const workerUrl = engine === "node"
-    ? `data:text/javascript;base64,${Buffer.from(worker.replace('new URL("./backend.worker.ts", import.meta.url)', '"./backend.worker.ts"')).toString("base64")}`
+    ? dataUrl(worker)
     : "/compiler.worker.js";
   const wrapper = `${preamble}
 let calls = [];
@@ -150,15 +143,19 @@ send({ ready: true });
     ["/compiler.worker.js", ["text/javascript", worker]],
     ["/wasm/flick_wasm.js", ["text/javascript", readFileSync(path.join(wasmDirectory, "flick_wasm.js"))]],
     ["/wasm/flick_wasm_bg.wasm", ["application/wasm", wasmBytes]],
+    ...(existsSync(savedPath)
+      ? [["/wasm/builtin-interfaces.json", ["application/json", readFileSync(savedPath)]]]
+      : []),
     ["/wasm/backend.json", ["application/json", backendPinBytes]],
     ["/wasm/component.wasm", ["application/wasm", backendWasmBytes]],
-    ...backendModuleFiles.map((file) => [
-      `/${file}`,
-      ["text/javascript", stripTypeScriptTypes(readFileSync(path.join(playgroundDir, file), "utf8"))],
-    ]),
   ]);
+  const modules = new Set(readdirSync(playgroundDir).filter((file) => file.endsWith(".ts")).map((file) => `/${file}`));
+  const moduleRoute = (url) => modules.has(url)
+    ? ["text/javascript", stripTypeScriptTypes(readFileSync(path.join(playgroundDir, url), "utf8"))]
+    : undefined;
   const server = createServer((request, response) => {
-    const route = routes.get(new URL(request.url, "http://localhost").pathname);
+    const { pathname } = new URL(request.url, "http://localhost");
+    const route = routes.get(pathname) ?? moduleRoute(pathname);
     if (!route) { response.writeHead(404); response.end(); return; }
     response.writeHead(200, { "Content-Type": route[0], "Cache-Control": "no-store" });
     response.end(route[1]);
@@ -167,12 +164,12 @@ send({ ready: true });
   async function openSession() {
     if (engine === "node") {
       globalThis.Worker = class {
-        constructor() {
-          this.worker = new NodeWorker(new URL(`data:text/javascript;base64,${Buffer.from(wrapper).toString("base64")}`));
+        constructor(url) {
+          this.worker = new NodeWorker(new URL(dataUrl(url === "/backend.worker.ts" ? nodeBackendWrapper : wrapper)));
           this.worker.on("message", (data) => this.onmessage?.({ data }));
           this.worker.on("error", (error) => this.onerror?.({ message: error.message }));
         }
-        postMessage(message) { this.worker.postMessage(message); }
+        postMessage(message, ports = []) { this.worker.postMessage({ message, ports }, ports); }
         terminate() { return this.worker.terminate(); }
       };
       return {

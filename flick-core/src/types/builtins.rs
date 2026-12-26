@@ -392,6 +392,16 @@ pub fn install_builtins(stages_by_class: bool, interfaces: Vec<Interface>) -> bo
     slot.get().is_none() && slot.set(Vec::leak(interfaces)).is_ok()
 }
 
+/// [`install_builtins`] for both modes at once, for a host whose built-in
+/// modules have the same interfaces in both; false once either is in use.
+pub fn install_builtins_of_both(interfaces: Vec<Interface>) -> bool {
+    if BUILTINS.iter().any(|slot| slot.get().is_some()) {
+        return false;
+    }
+    let interfaces: &'static [Interface] = Vec::leak(interfaces);
+    BUILTINS.iter().all(|slot| slot.set(interfaces).is_ok())
+}
+
 /// The mode of the built-in modules [`builtins_of`] holds, if `interfaces` are
 /// those, without checking them when they are not checked yet.
 pub(super) fn are_builtins(interfaces: &[Interface]) -> Option<bool> {

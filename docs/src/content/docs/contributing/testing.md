@@ -16,7 +16,7 @@ cargo install cargo-machete --version 0.9.2 --locked
 | `just language` | the language tests of `tests/language` on Node and as a Go executable, which must pass with the same report |
 | `just bench` | release builds of `tools/bench/*.fl` on rt, Effect and Go, against hand-written JS in `tools/bench/native-js/<name>.mjs` and hand-written Go in `tools/bench/native/<name>/main.go`; fails when stdout differs or a `rt / native` or `Go / native` CPU-time ratio exceeds its budget in `tools/bench/budgets.json` |
 | `just bundle-size` | release builds of `tools/bundle-size/pure.fl`, `tests/run/ui/counter.fl`, `tests/run/ui/atoms.fl` and the playground, bundled for the browser with rolldown; fails when a gzip size exceeds its budget in `tools/bundle-size/programs.mjs` |
-| `just wasm` | `wasm-opt -Oz` builds of `flick_wasm.wasm` (playground compiler and `ReplSession`) and `flick_vm_wasm.wasm` (browser VM), printing and enforcing raw and gzipped byte budgets in `justfile` |
+| `just wasm` | `wasm-opt -Oz` builds of `flick_wasm.wasm` (playground compiler and `ReplSession`) and `flick_vm_wasm.wasm` (browser VM), printing and enforcing raw and gzipped byte budgets in `justfile`; the compiler then saves the checked interfaces of its built-in modules to `builtin-interfaces.json` for the browser workers |
 
 Snapshot tests use [`insta`](https://insta.rs); review changes with
 `cargo insta review` or accept them with `INSTA_UPDATE=always cargo test`.

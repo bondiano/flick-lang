@@ -29,6 +29,7 @@ jobs:
               'backends/js/package/component.wasm',
               'backends/js/package/backend.json',
               'docs/scripts/bundle-ui-package.mjs',
+              'docs/scripts/save-builtin-interfaces.mjs',
               'packages/ui/plugin/component.wasm',
               'flick-wasm/Cargo.toml',
               'flick-wasm/src/**',

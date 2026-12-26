@@ -14,6 +14,7 @@ import initVm, {
   image_compiler_hash,
   image_memory_ir_hash,
 } from "../playground/wasm/flick_vm_wasm.js";
+import { loadCompiler } from "../playground/builtin-interfaces.ts";
 import { createBrowserVmHost } from "./browser-host.ts";
 import type {
   BytecodeResult,
@@ -102,7 +103,7 @@ const ensureInit = async (
   packages?: ReadonlyArray<string>,
 ): Promise<void> => {
   if (!wasmLoaded) {
-    await Promise.all([initCompiler(), initVm()]);
+    await Promise.all([loadCompiler(initCompiler), initVm()]);
     wasmLoaded = true;
   }
   if (interruptBuffer !== undefined) {

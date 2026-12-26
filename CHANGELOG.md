@@ -20,6 +20,9 @@ break programs.
   and work with the slot by itself. The slot stays taken until
   `complete_lease`, also when the program stops waiting or closes the arena.
   `EmbedValue` and `EmbedError` have a new variant each.
+- The playground answers its first check about 10 times sooner: its worker
+  loads the checked interfaces of the built-in modules beside the compiler
+  instead of checking those modules on every visit.
 - `check`, `build`, `test` and `prove` with `--watch`, and `dev`, start on a
   notification of the file system instead of walking the project every
   200 ms; where none come, they walk it as before. A path dependency added
