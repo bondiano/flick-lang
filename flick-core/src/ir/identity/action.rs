@@ -216,6 +216,21 @@ impl<H: StoreHost + ActionHost> ContentStore<H> {
     /// left as it is: a later publication replaces the record and keeps
     /// what is missing.
     pub fn resolve_action(&self, action: ActionKey) -> Result<ActionHit, ActionError> {
+        let (manifest, result) = self.recorded(action)?;
+        let mut outputs = BTreeMap::new();
+        for (name, id) in result.outputs {
+            let object = self.part(ActionPart::Output(name.clone()), id)?;
+            outputs.insert(name, object);
+        }
+        Ok(ActionHit { manifest, outputs })
+    }
+
+    /// The result manifest recorded for `action` and its address, without
+    /// the outputs it names.
+    pub(super) fn recorded(
+        &self,
+        action: ActionKey,
+    ) -> Result<(ManifestHash, ActionResult), ActionError> {
         let record = (self.host().read_action(action))
             .map_err(|error| ActionError::Store(ActionPart::Record, error.into()))?
             .ok_or(ActionError::Unrecorded)?;
@@ -224,12 +239,7 @@ impl<H: StoreHost + ActionHost> ContentStore<H> {
         let object = self.part(ActionPart::Manifest, manifest.into())?;
         let result = ActionResult::from_object(&object, DecodeLimits::DEFAULT)
             .map_err(|error| ActionError::Invalid(ActionPart::Manifest, error))?;
-        let mut outputs = BTreeMap::new();
-        for (name, id) in result.outputs {
-            let object = self.part(ActionPart::Output(name.clone()), id)?;
-            outputs.insert(name, object);
-        }
-        Ok(ActionHit { manifest, outputs })
+        Ok((manifest, result))
     }
 
     fn part(&self, part: ActionPart, id: ContentId) -> Result<VerifiedObject, ActionError> {

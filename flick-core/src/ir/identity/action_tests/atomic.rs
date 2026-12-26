@@ -28,13 +28,13 @@ use crate::ir::identity::{ActionError, ContentStore, DirectoryHost, StoreError, 
 const WRITER: &str = "FLICK_STORE_WRITER";
 const ROOT: &str = "FLICK_STORE_ROOT";
 /// The exit code of a writer killed at its point.
-const KILLED: i32 = 86;
+pub(super) const KILLED: i32 = 86;
 /// What a paused writer prints before it waits for a line on its input.
 const PAUSED: &str = "flick-store-writer: paused";
 
 /// Three outputs of the result `label`, one of them large enough that a
 /// reader overlaps its write.
-fn result(label: &str) -> BTreeMap<String, VerifiedObject> {
+pub(super) fn result(label: &str) -> BTreeMap<String, VerifiedObject> {
     [16, 64 << 10, 1 << 20]
         .into_iter()
         .enumerate()
@@ -47,7 +47,7 @@ fn result(label: &str) -> BTreeMap<String, VerifiedObject> {
 
 /// Publishes as [`WRITER`] says if this process is a writer, and then
 /// returns `true`.
-fn writer() -> bool {
+pub(super) fn writer() -> bool {
     let Ok(spec) = env::var(WRITER) else {
         return false;
     };
@@ -78,7 +78,9 @@ fn writer() -> bool {
         }
     });
     let root = PathBuf::from(env::var_os(ROOT).expect("a root"));
-    let store = ContentStore::new(DirectoryHost::new(&root));
+    let host = DirectoryHost::new(&root);
+    host.create().expect("a store");
+    let store = ContentStore::new(host.leased());
     store
         .publish_action(action(label), &result(outputs))
         .expect("published");
@@ -86,7 +88,7 @@ fn writer() -> bool {
 }
 
 /// This test again, as a writer publishing into `root` as `spec` says.
-fn spawn_writer(root: &Path, spec: &str) -> Command {
+pub(super) fn spawn_writer(root: &Path, spec: &str) -> Command {
     let mut command = Command::new(env::current_exe().expect("the test program"));
     command
         .args([
@@ -101,7 +103,7 @@ fn spawn_writer(root: &Path, spec: &str) -> Command {
 }
 
 /// A writer that pauses, with its input and output piped.
-fn paused_writer(root: &Path, spec: &str) -> (Child, Lines<BufReader<ChildStdout>>) {
+pub(super) fn paused_writer(root: &Path, spec: &str) -> (Child, Lines<BufReader<ChildStdout>>) {
     let mut child = (spawn_writer(root, spec))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -112,7 +114,7 @@ fn paused_writer(root: &Path, spec: &str) -> (Child, Lines<BufReader<ChildStdout
 }
 
 /// Waits until the writer printing `lines` pauses.
-fn wait_paused(lines: &mut Lines<BufReader<ChildStdout>>) {
+pub(super) fn wait_paused(lines: &mut Lines<BufReader<ChildStdout>>) {
     for line in lines.by_ref() {
         if line.expect("a line") == PAUSED {
             return;
@@ -121,7 +123,7 @@ fn wait_paused(lines: &mut Lines<BufReader<ChildStdout>>) {
     panic!("the writer exited before it paused");
 }
 
-fn go_on(child: &mut Child) {
+pub(super) fn go_on(child: &mut Child) {
     writeln!(child.stdin.as_mut().expect("piped"), "go").expect("the writer goes on");
 }
 

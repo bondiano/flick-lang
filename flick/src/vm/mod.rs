@@ -11,6 +11,8 @@ mod descriptor;
 #[cfg(feature = "vm")]
 pub(crate) mod extensions;
 #[cfg(feature = "vm")]
+mod gc;
+#[cfg(feature = "vm")]
 mod literal;
 #[cfg(feature = "vm")]
 pub(crate) mod lower;
@@ -61,8 +63,9 @@ pub(crate) use descriptor::descriptor;
 #[cfg(feature = "vm")]
 pub(crate) use remote::configure as configure_remote_store;
 
-use crate::args::{GlobalArguments, RunArguments, TestArguments};
+use crate::args::{GcArguments, GlobalArguments, RunArguments, TestArguments};
 use crate::backends::options;
+use crate::command::Outcome;
 use crate::commands::build::{BuildPlan, Emission};
 #[cfg(not(feature = "vm"))]
 use crate::report;
@@ -364,6 +367,21 @@ pub(crate) fn build_artifacts(
             artifacts: Vec::new(),
             diagnostics: vec![disabled_diagnostic()],
         }
+    }
+}
+
+/// Removes what no pinned program of a store needs.
+pub(crate) fn collect_store(options: &GcArguments) -> Outcome {
+    #[cfg(feature = "vm")]
+    let diagnostics = gc::gc(options).err().into_iter().collect();
+    #[cfg(not(feature = "vm"))]
+    let diagnostics = {
+        let _ = options;
+        vec![disabled_diagnostic()]
+    };
+    Outcome {
+        sources: SourceMap::default(),
+        diagnostics,
     }
 }
 

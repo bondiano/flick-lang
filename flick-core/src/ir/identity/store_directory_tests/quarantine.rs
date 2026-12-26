@@ -60,22 +60,31 @@ fn a_read_sets_bad_bytes_aside_for_a_week() {
     assert_eq!(store.get(object.id()).ok().flatten(), Some(object));
 }
 
-/// A peer that publishes the object between a read of bad bytes and their
-/// move: the valid object goes back to its place and nothing stays held.
+/// A peer publishes the object between a read of bad bytes and their move:
+/// the object stays, and no other reader misses it meanwhile.
 #[test]
-fn a_replacement_caught_by_the_move_goes_back() {
+fn a_replacement_is_never_moved() {
     let root = TempDir::new("quarantine-peer");
-    let store = ContentStore::new(DirectoryHost::new(&root.0));
+    let host = DirectoryHost::new(&root.0);
     let object = type_object(b"replaced");
     let mut bad = object.bytes().to_vec();
     bad[4] ^= 1;
-    store.put(&object).expect("the peer's object");
-    store
-        .host()
-        .quarantine(object.id(), &bad)
-        .expect("a move and back");
+    ContentStore::new(host.clone())
+        .put(&object)
+        .expect("the peer's object");
+    thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            let store = ContentStore::new(host.clone());
+            (0..2000)
+                .filter(|_| !matches!(store.get(object.id()), Ok(Some(_))))
+                .count()
+        });
+        while !reader.is_finished() {
+            host.quarantine(object.id(), &bad).expect("nothing to move");
+        }
+        assert_eq!(reader.join().expect("the reader"), 0, "misses");
+    });
     assert_eq!(held(&root.0), Vec::<PathBuf>::new());
-    assert_eq!(store.get(object.id()).ok().flatten(), Some(object));
 }
 
 /// A reader of bad bytes racing a writer that repairs them: every read is

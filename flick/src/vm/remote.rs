@@ -109,7 +109,11 @@ pub(super) fn store(dir: &Path) -> ContentStore<LayeredHost<DirectoryHost, HttpH
     let (host, upload) = REMOTE.get().map_or((None, Vec::new()), |remote| {
         (Some(remote.host.clone()), remote.upload.clone())
     });
-    ContentStore::new(LayeredHost::new(DirectoryHost::new(dir), host, upload))
+    ContentStore::new(LayeredHost::new(
+        DirectoryHost::new(dir).leased(),
+        host,
+        upload,
+    ))
 }
 
 impl HttpHost {
