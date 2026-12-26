@@ -19,7 +19,7 @@ use super::super::layout::{
 use super::dictionaries::emit_method;
 use super::patterns::emit_match;
 use super::strings::{emit_length, emit_ordering};
-use super::{GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make, numbers};
+use super::{GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make, numbers, wide};
 use crate::opcode::Instr;
 
 /// The count of slots in a header, the high half of its first four bytes.
@@ -37,11 +37,15 @@ pub(super) const INLINE_KIND: i32 = 0xFF | (OBJ_FLAG_COLD_PAYLOAD as i32) << 8;
 /// Emits `instr` if its code differs over the heap.
 pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -> bool {
     match instr {
+        Instr::Dup { dst, src } | Instr::Move { dst, src } if wide::is_number(em, *src) => {
+            wide::emit_copy(em, *dst, *src);
+        }
         Instr::Dup { dst, src } => {
             let value = em.slot(*src);
             em.f.instruction(&I::LocalGet(value));
             set_copy(em, *dst);
         }
+        Instr::Drop { src } if wide::is_number(em, *src) => {}
         Instr::Drop { src } => {
             let value = em.slot(*src);
             em.drop_value(value);
@@ -194,7 +198,7 @@ pub(super) fn emit_has_tag(em: &mut FnEmitter<'_, '_>, tag: u64) {
 /// Turns the value on the stack into the address of its object, kept in
 /// `s_i32_1`, and leaves the kind of the object, kept in `s_i32_2`. Bails out
 /// when the value points to no object.
-fn emit_object_kind(em: &mut FnEmitter<'_, '_>) {
+pub(super) fn emit_object_kind(em: &mut FnEmitter<'_, '_>) {
     let value = em.s_i64_2;
     push_ops(em, &[I::LocalTee(value)]);
     emit_has_tag(em, TAG_PTR);

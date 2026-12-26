@@ -104,6 +104,11 @@ pub(crate) fn emit_alloc_word_obj(em: &mut FnEmitter<'_, '_>, kind: u32, word: u
 /// (`OBJ_I64`, `OBJ_U64`, `OBJ_BOXED_F64`, or `OBJ_BOXED_AGG`). Clobbers `s_i64_2` and `s_i32_0`.
 pub(crate) fn emit_box_word_obj(em: &mut FnEmitter<'_, '_>, kind: u32) {
     if em.ctx.reads_heap() {
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        if matches!(kind, OBJ_I64 | OBJ_U64) {
+            super::heap::wide::emit_make(em, kind);
+            return;
+        }
         emit_no_arena(em);
         return;
     }
@@ -171,6 +176,17 @@ pub(crate) fn emit_unbox_i64(em: &mut FnEmitter<'_, '_>) {
     em.f.instruction(&Instruction::I64Load(mem0(8, 3)));
 }
 
+/// Drops the operand in the local `value` after its number was read. Only the
+/// objects of the heap have counts.
+#[cfg_attr(
+    not(all(feature = "native-regions", not(target_arch = "wasm32"))),
+    expect(unused_variables, reason = "there is only the arena")
+)]
+pub(crate) fn emit_taken(em: &mut FnEmitter<'_, '_>, value: u32) {
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    em.drop_value(value);
+}
+
 pub(crate) fn is_int64_source(em: &FnEmitter<'_, '_>, src: ValueSource) -> bool {
     matches!(src, ValueSource::Immediate(Immediate::Int64(_)))
         || matches!(src, ValueSource::Slot(slot) if em.ctx.facts.is_unboxed_i64(em.code, slot))
@@ -192,6 +208,7 @@ pub(crate) fn emit_load_i64_source(em: &mut FnEmitter<'_, '_>, src: ValueSource)
             let s = em.slot(slot);
             em.f.instruction(&Instruction::LocalGet(s));
             emit_unbox_i64(em);
+            emit_taken(em, s);
         }
         ValueSource::Cell(var_slot) => {
             let s = em.slot(var_slot);

@@ -26,6 +26,7 @@ pub(crate) mod run;
 pub(super) mod select;
 pub(super) mod strings;
 mod texts;
+pub(super) mod wide;
 
 use std::collections::BTreeSet;
 
@@ -59,6 +60,7 @@ const FN_STRING: u32 = FN_UNIQUE + 1;
 const FN_JOIN: u32 = FN_STRING + 1;
 const FN_APPEND: u32 = FN_JOIN + 1;
 const FN_ADD: u32 = FN_APPEND + 1;
+const FN_WIDE: u32 = FN_ADD + 1;
 
 /// The locals `function` needs over the heap besides those it has.
 pub(super) fn locals(function: &CompiledFunction) -> usize {

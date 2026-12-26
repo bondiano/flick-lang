@@ -16,6 +16,7 @@ use super::emit::{AUX, FIRST_SLOT, INLINE_KIND, META, SLOTS};
 use super::objects::give_up;
 use super::strings::{emit_return_after_bailout, push_texts};
 use super::texts::op;
+use super::wide::is_wide_kind;
 use super::{FN_EQUAL, IMP_TEXT};
 
 const EMPTY: BlockType = BlockType::Empty;
@@ -96,6 +97,7 @@ pub(super) fn equal() -> Function {
         );
     }
     return_for_strings(&mut f, left, right);
+    return_for_wide(&mut f, left, right);
     for parts in [left, right] {
         push(&mut f, &[I::LocalGet(parts.name), I::LocalSet(kind)]);
         find_fields(&mut f, parts, kind);
@@ -349,6 +351,27 @@ fn return_for_strings(f: &mut Function, left: Parts, right: Parts) {
     push(f, &[I::I32And, I::If(EMPTY), I::I32Const(op::ORDER)]);
     push_texts(f, left.object, right.object);
     push(f, &[I::Call(IMP_TEXT), I::I32Eqz, I::Return, I::End]);
+}
+
+fn return_for_wide(f: &mut Function, left: Parts, right: Parts) {
+    is_wide_kind(f, left.name);
+    push(
+        f,
+        &[
+            I::LocalGet(left.name),
+            I::LocalGet(right.name),
+            I::I32Eq,
+            I::I32And,
+            I::If(EMPTY),
+            I::LocalGet(left.object),
+            I::I64Load(mem0(AUX, 3)),
+            I::LocalGet(right.object),
+            I::I64Load(mem0(AUX, 3)),
+            I::I64Eq,
+            I::Return,
+            I::End,
+        ],
+    );
 }
 
 /// Finds the fields of a constructor, a list or a record of the given `kind`.

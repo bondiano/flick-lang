@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use flick_core::opt::js_number;
 use flick_vm_core::flat::native_strings::NewText;
-use flick_vm_core::flat::{FlatHeap, FlatVal};
+use flick_vm_core::flat::{FlatHeap, FlatVal, OBJ_I64, OBJ_U64};
 
 /// What the import `text` does with its two operands, texts by their indices
 /// unless told otherwise. One that makes a text answers twice its index, plus
@@ -16,7 +16,8 @@ pub(super) mod op {
     pub(in super::super) const JOIN: i32 = 1;
     /// Appends the second text to the first.
     pub(in super::super) const EXTEND: i32 = 2;
-    /// Makes the text of a value, or answers -1 when that is an object.
+    /// Makes the text of a scalar. The second operand is the kind of a 64-bit
+    /// integer, whose number comes first, or zero.
     pub(in super::super) const SHOW: i32 = 3;
     /// Counts the UTF-16 units.
     pub(in super::super) const LENGTH: i32 = 4;
@@ -46,7 +47,12 @@ pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: 
         op::JOIN => join(heap, first, second),
         op::EXTEND => made(heap.extend_text(first, second)),
         op::SHOW => {
-            shown(FlatVal::from_raw(a.cast_unsigned())).and_then(|text| made(heap.new_text(text)))
+            let text = match u8::try_from(b) {
+                Ok(OBJ_I64) => Some(a.to_string()),
+                Ok(OBJ_U64) => Some(a.cast_unsigned().to_string()),
+                _ => shown(FlatVal::from_raw(a.cast_unsigned())),
+            };
+            text.and_then(|text| made(heap.new_text(text)))
         }
         op::NUMBER => {
             number(FlatVal::from_raw(a.cast_unsigned())).and_then(|text| made(heap.new_text(text)))

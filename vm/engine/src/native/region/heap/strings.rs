@@ -12,12 +12,13 @@ use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
 use super::super::arena::{GL_BAILOUT_CODE, mem0};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
-use super::super::layout::{TAG_INT, TAG_MASK, TAG_SHIFT};
+use super::super::layout::{TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT};
 use super::counts::{COUNT, NEW_POINTER, drop, is_new, push};
-use super::emit::{AUX, emit_expect_object, set_slot};
+use super::emit::{AUX, emit_expect_object, emit_has_tag, set_slot};
 use super::equality::emit_equal;
 use super::objects::{expect_pointer, give_up};
 use super::texts::op;
+use super::wide::{emit_wide, return_order};
 use super::{FN_ALLOC, FN_JOIN, FN_ORDER, FN_STRING, IMP_TEXT};
 use crate::opcode::{Instr, ValueSource};
 
@@ -203,11 +204,13 @@ pub(super) fn join() -> Function {
     f
 }
 
-/// Takes two strings and returns their order: -1, 0 or 1. New ones are only
+/// Takes two strings or 64-bit integers and returns their order: -1, 0 or 1. New ones are only
 /// there when the module `makes` objects.
 pub(super) fn order(makes: bool) -> Function {
     let (left, right, first, second, answer, count) = (0, 1, 2, 3, 4, 5);
-    let mut f = Function::new([(4, ValType::I32)]);
+    let mut f = Function::new([(4, ValType::I32), (2, ValType::I64)]);
+    let places = [first, second, answer, count];
+    return_order(&mut f, [left, right], places, [6, 7], makes);
     expect_string(&mut f, left, first, I::I32Const(0));
     expect_string(&mut f, right, second, I::I32Const(0));
     f.instruction(&I::I32Const(op::ORDER));
@@ -277,7 +280,29 @@ pub(super) fn emit_literal(em: &mut FnEmitter<'_, '_>, dst: usize, text: &str) {
 
 pub(super) fn emit_show(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
     let value = em.slot(value);
-    emit_string(em, dst, op::SHOW, &I::LocalGet(value));
+    let (number, kind) = (em.s_i64_0, em.s_i64_1);
+    // the text of a 64-bit integer is made from its number
+    push_ops(em, &[I::LocalGet(value), I::LocalSet(number)]);
+    push_ops(em, &[I::I64Const(0), I::LocalSet(kind)]);
+    em.f.instruction(&I::LocalGet(value));
+    emit_has_tag(em, TAG_PTR);
+    em.push_if(EMPTY);
+    emit_wide(em, value);
+    push_ops(em, &[I::LocalSet(kind), I::LocalSet(number)]);
+    em.drop_value(value);
+    em.pop_end();
+    push_ops(
+        em,
+        &[
+            I::I32Const(op::SHOW),
+            I::LocalGet(number),
+            I::LocalGet(kind),
+            I::Call(IMP_TEXT),
+            I::Call(FN_STRING),
+        ],
+    );
+    set_slot(em, dst);
+    emit_return_after_bailout(em);
 }
 
 /// `Int.to_string` and `Float.to_string`.

@@ -21,7 +21,7 @@ use super::emit::{
 use super::lists::emit_append;
 use super::patterns::{emit_bindings, is_covered};
 use super::strings::{self, emit_join, emit_literal, emit_number, emit_show};
-use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS, builds, callbacks};
+use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS, builds, callbacks, wide};
 use crate::flat_tables::compile_record_names;
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 
@@ -69,10 +69,10 @@ pub(super) fn makes_object(bytecode: &EnginePrepared, instr: &Instr) -> bool {
             right: ValueSource::Slot(_),
             ..
         } => true,
-        Instr::Primitive { kind, .. } if builds::is_covered(*kind) => true,
+        Instr::Primitive { kind, .. } if builds::is_covered(*kind) || wide::is_show(*kind) => true,
         Instr::Dictionary { entries, .. } => dictionaries::is_covered(bytecode, entries),
         Instr::Match { pattern, .. } => is_covered(pattern),
-        _ => strings::makes_string(instr),
+        _ => strings::makes_string(instr) || wide::makes_wide(instr),
     }
 }
 
@@ -177,6 +177,9 @@ fn emit_text_or_list(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             kind: Intrinsic::Show,
             src,
         } => emit_show(em, *dst, *src),
+        Instr::Primitive { dst, kind, args } if wide::is_show(*kind) => {
+            emit_show(em, *dst, args[0]);
+        }
         Instr::Primitive {
             dst,
             kind: Intrinsic::Float(FloatIntrinsic::ToString),

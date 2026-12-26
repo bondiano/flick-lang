@@ -4,7 +4,7 @@
 //! memory, and native code has no second meaning for them.
 
 use flick_core::ir::BinOp;
-use flick_core::ir::memory::{FixedWidthIntrinsic, FloatIntrinsic, IntIntrinsic, Intrinsic};
+use flick_core::ir::memory::{FloatIntrinsic, IntIntrinsic, Intrinsic};
 use flick_core::numeric::Num;
 use flick_vm_core::Unmetered;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
@@ -18,6 +18,7 @@ use super::super::layout::{TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT};
 use super::IMP_NUMBER;
 use super::emit::{bail_if, set_slot};
 use super::strings::emit_compare;
+use super::wide;
 use crate::flat_cold_boundary::flat_eval_cold_to_val;
 use crate::flat_scalar::eval_scalar_binary;
 use crate::opcode::Instr;
@@ -44,10 +45,14 @@ pub(super) const fn is_number_op(op: BinOp) -> bool {
     matches!(op, BinOp::Arith(_, num) if is_word(num))
 }
 
-/// Whether there is code for `instr`, which has only numbers.
+/// Whether there is code for `instr`, one on numbers.
 pub(super) const fn is_covered(instr: &Instr) -> bool {
     match instr {
-        Instr::Neg { num, .. } => is_word(*num),
+        Instr::Neg { num, .. } => is_word(*num) || matches!(num, Num::Int64),
+        Instr::Primitive {
+            kind: Intrinsic::FixedWidth(op),
+            ..
+        } => wide::is_covered_primitive(*op),
         Instr::Primitive { kind, .. } => is_number_primitive(*kind),
         _ => false,
     }
@@ -63,17 +68,6 @@ const fn is_number_primitive(kind: Intrinsic) -> bool {
         | Intrinsic::IntUnsafeRem
         | Intrinsic::Int(_) => true,
         Intrinsic::Float(op) => !matches!(op, FloatIntrinsic::ToString),
-        Intrinsic::FixedWidth(op) => matches!(
-            op,
-            FixedWidthIntrinsic::ToInt8
-                | FixedWidthIntrinsic::ToInt16
-                | FixedWidthIntrinsic::ToInt32
-                | FixedWidthIntrinsic::ToUInt8
-                | FixedWidthIntrinsic::ToUInt16
-                | FixedWidthIntrinsic::ToUInt32
-                | FixedWidthIntrinsic::ToFloat32
-                | FixedWidthIntrinsic::ToFloat64
-        ),
         _ => false,
     }
 }
@@ -90,7 +84,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             return true;
         }
         // the others have code of their own
-        Instr::Neg { dst, num, src } if !matches!(num, Num::Int | Num::Float) => {
+        Instr::Neg { dst, num, src } if !matches!(num, Num::Int | Num::Int64 | Num::Float) => {
             (*dst, NumberOp::Negate(*num), &[*src][..])
         }
         Instr::Primitive { dst, kind, args } if is_number_primitive(*kind) => {
@@ -215,6 +209,9 @@ fn emit_to_float(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
 pub(in super::super) fn emit_operator(em: &mut FnEmitter<'_, '_>, op: BinOp) -> Option<()> {
     let (left, right) = (em.s_i64_0, em.s_i64_1);
     match op {
+        BinOp::Arith(arith, Num::UInt64) if wide::is_covered_op(op) => {
+            wide::emit_unsigned(em, arith);
+        }
         BinOp::Arith(..) if is_number_op(op) => {
             emit_number(em, NumberOp::Binary(op), left, right);
         }

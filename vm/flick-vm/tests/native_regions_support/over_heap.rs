@@ -205,8 +205,8 @@ let equal_text n =
 elsewhere : Int ->{IO} (Int, Int, Int)
 let elsewhere n =
   let add = fun m -> m * 3 + n
-  // there is no code over the heap for `Int64`
-  let square = fun m -> if Int64.from_int m * 3i64 > 40i64 then m % 7 + n else m * 2
+  // there is no code over the heap for a power of `Int64`
+  let square = fun m -> if Int64.from_int m ** 2i64 > 40i64 then m % 7 + n else m * 2
   Host.raw_stdout_line "run"
   (call_times 4 add 1, call_times 4 square n, call_times 4 add 2)
 

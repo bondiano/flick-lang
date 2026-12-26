@@ -24,6 +24,8 @@ mod heap_objects;
 mod heap_patterns;
 #[path = "native_regions_support/heap_strings.rs"]
 mod heap_strings;
+#[path = "native_regions_support/heap_wide.rs"]
+mod heap_wide;
 #[path = "native_regions_support/int64.rs"]
 mod int64;
 #[path = "native_regions_support/mtl.rs"]

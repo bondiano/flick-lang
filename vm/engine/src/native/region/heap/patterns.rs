@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use flick_core::ir::{Lit, Pat, Rep};
 use flick_core::types::Constructor;
 use flick_vm_core::flat::{
-    FieldId, FlatVal, LIST_SLICE_WORDS, OBJ_LIST_SLICE, OBJ_RECORD, TAG_LIST, TAG_MATCH, TAG_TUPLE,
-    TagId, pack_word0, pack_word1,
+    FieldId, FlatVal, LIST_SLICE_WORDS, OBJ_I64, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_U64, TAG_LIST,
+    TAG_MATCH, TAG_TUPLE, TagId, pack_word0, pack_word1,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -24,6 +24,7 @@ use super::emit::{
 };
 use super::make::{emit_constructor, keep_block, push_pointer, set_pointer};
 use super::strings::emit_is_literal;
+use super::wide::emit_is;
 use crate::opcode::{CompiledFunction, Instr};
 
 /// Whether there is code for `pattern`.
@@ -35,7 +36,10 @@ fn is_tested(pattern: &Pat) -> bool {
     match pattern {
         Pat::Wild | Pat::Bind(_) => true,
         Pat::As(inner, _) => is_tested(inner),
-        Pat::Lit(lit) => matches!(lit, Lit::String(_)) || constant(lit).is_some(),
+        Pat::Lit(lit) => {
+            matches!(lit, Lit::String(_) | Lit::Int64(_) | Lit::UInt64(_))
+                || constant(lit).is_some()
+        }
         Pat::Or(items) | Pat::Tuple(items) => items.iter().all(is_tested),
         Pat::List(items, rest) => {
             let is_whole = |rest: &Pat| matches!(rest, Pat::Wild | Pat::Bind(_));
@@ -308,6 +312,14 @@ fn test<'p>(
         }
         Pat::Lit(Lit::String(text)) => {
             emit_is_literal(em, value, text);
+            fail_unless(em, failed);
+        }
+        Pat::Lit(Lit::Int64(number)) => {
+            emit_is(em, value, OBJ_I64, number.cast_unsigned());
+            fail_unless(em, failed);
+        }
+        Pat::Lit(Lit::UInt64(number)) => {
+            emit_is(em, value, OBJ_U64, *number);
             fail_unless(em, failed);
         }
         Pat::Lit(lit) => {

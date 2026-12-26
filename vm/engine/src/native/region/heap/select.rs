@@ -12,7 +12,7 @@ use super::dictionaries::getters;
 use super::linear::is_linear;
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
-use super::{numbers, patterns};
+use super::{numbers, patterns, wide};
 use crate::opcode::{Immediate, Instr, Prepared as EnginePrepared, ValueSource};
 
 /// The regions of `bytecode` that read or make objects.
@@ -143,9 +143,7 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::CompareBranch {
             op, left, right, ..
         } if is_inline_op(*op) => is_plain(*left) && is_plain(*right),
-        Instr::IntBit {
-            op, left, right, ..
-        } => !op.is_int64() && is_plain(*left) && right.is_none_or(is_plain),
+        Instr::IntBit { left, right, .. } => is_plain(*left) && right.is_none_or(is_plain),
         // the name of the constructor is a new string
         Instr::Field { field, .. } | Instr::FieldSlot { field, .. } => field != "_tag",
         Instr::MatchFlag { pattern, .. } | Instr::MatchBranch { pattern, .. } => {
@@ -174,7 +172,6 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
 
 const fn is_immediate(value: Immediate) -> bool {
     match value {
-        Immediate::Int64(_) | Immediate::UInt64(_) => false,
         Immediate::Float(float) => (float.to_bits() & TAG_MASK) != TAG_MASK,
         _ => true,
     }
@@ -200,7 +197,7 @@ const fn is_inline_op(op: BinOp) -> bool {
         | BinOp::Le
         | BinOp::Gt
         | BinOp::Ge => true,
-        _ => numbers::is_number_op(op),
+        _ => numbers::is_number_op(op) || wide::is_covered_op(op),
     }
 }
 

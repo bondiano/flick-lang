@@ -19,8 +19,9 @@ use super::super::select::RegionPlan;
 use super::select::HeapPlan;
 use super::{
     FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_NO_CODE, FN_RELEASE, FN_REUSE,
-    FN_STRING, FN_UNIQUE, GL_EVALUATED, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW,
-    IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, Tables, equality, lists, objects, strings,
+    FN_STRING, FN_UNIQUE, FN_WIDE, GL_EVALUATED, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
+    IMP_GROW, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, Tables, equality, lists, objects,
+    strings, wide,
 };
 use crate::opcode::Prepared as EnginePrepared;
 
@@ -37,7 +38,8 @@ const TY_TEXT: u32 = 8;
 const TY_ORDER: u32 = 9;
 const TY_STRING: u32 = 10;
 const TY_NUMBER_OP: u32 = 11;
-const TYPES: u32 = 12;
+const TY_WIDE: u32 = 12;
+const TYPES: u32 = 13;
 
 /// The heap commits its own pages, so the module may reach all of them.
 const HEAP_PAGES: u64 = 1 << 16;
@@ -224,6 +226,9 @@ fn fixed_types() -> TypeSection {
         .ty()
         .function([ValType::I32, ValType::I64, ValType::I64], [ValType::I64]);
     types
+        .ty()
+        .function([ValType::I64, ValType::I32], [ValType::I64]);
+    types
 }
 
 /// The functions that manage blocks: the index, the type and the body of each.
@@ -238,6 +243,7 @@ fn helpers() -> Vec<(u32, u32, Function)> {
         (FN_JOIN, TY_APPLY, strings::join()),
         (FN_APPEND, TY_APPLY, lists::append()),
         (FN_ADD, TY_APPLY, lists::add()),
+        (FN_WIDE, TY_WIDE, wide::wide()),
     ];
     debug_assert!(
         (FN_ALLOC..)
