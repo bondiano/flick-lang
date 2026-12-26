@@ -216,7 +216,8 @@ pub(crate) const fn embed_error_to_status(err: &EmbedError) -> FlickStatus {
         EmbedError::UnboundHostFunction { .. }
         | EmbedError::MissingService { .. }
         | EmbedError::IncompleteService { .. }
-        | EmbedError::UnknownHostTask(_) => FlickStatus::ErrInvalidArg,
+        | EmbedError::UnknownHostTask(_)
+        | EmbedError::StaleLease => FlickStatus::ErrInvalidArg,
         EmbedError::ArityMismatch { .. } | EmbedError::TypeMismatch { .. } => {
             FlickStatus::ErrTypeMismatch
         }

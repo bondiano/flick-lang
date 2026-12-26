@@ -29,6 +29,7 @@ impl Heap {
             drop_budget: None,
             live_eager_finalizers: 0,
             ref_schedule: RefSchedule::default(),
+            closed_blocks: Vec::new(),
         }
     }
 

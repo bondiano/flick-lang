@@ -24,6 +24,8 @@ pub struct Block {
     pub buffers: BTreeMap<usize, Buffer>,
     /// Each pool, by the object of its handle.
     pub pools: BTreeMap<usize, Pool>,
+    /// The generation of the last host operation. None is used again.
+    pub generation: u64,
 }
 
 /// Slots of a pool: the handles of their buffers and the region holding each.
@@ -46,6 +48,8 @@ pub struct Holder {
 pub struct Buffer {
     pub start: i64,
     pub elements: Vec<Term>,
+    /// The generation of the host operation that works with it now.
+    pub flight: Option<u64>,
 }
 
 impl Block {
@@ -135,6 +139,7 @@ impl Machine<'_> {
                     requests: 0,
                     buffers: BTreeMap::new(),
                     pools: BTreeMap::new(),
+                    generation: 0,
                 };
                 self.lambda
                     .arenas
@@ -249,7 +254,11 @@ impl Machine<'_> {
         };
         self.lambda.views.insert(handle_id, id);
         let elements = vec![fill.clone(); usize::try_from(count).expect("a count")];
-        let buffer = Buffer { start, elements };
+        let buffer = Buffer {
+            start,
+            elements,
+            flight: None,
+        };
         self.block(owner, id)?.buffers.insert(handle_id, buffer);
         Ok(Some(Term::Cap(p.clone(), Some(owner), handle_id)))
     }

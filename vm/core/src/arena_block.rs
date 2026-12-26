@@ -59,6 +59,17 @@ pub struct ArenaBlock {
     offset: usize,
     requests: usize,
     buffers: Vec<BufferDesc>,
+    /// The host operations that work with a slot now.
+    flights: Vec<Flight>,
+    /// The generation of the last operation. None is ever used again.
+    generation: u64,
+}
+
+/// A host operation that works with the slot of a lease by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Flight {
+    slot: usize,
+    generation: u64,
 }
 
 impl ArenaBlock {
@@ -80,6 +91,8 @@ impl ArenaBlock {
             offset: 0,
             requests: 0,
             buffers,
+            flights: Vec::new(),
+            generation: 0,
         })
     }
 

@@ -429,8 +429,9 @@ impl KernelHeap for Heap {
         else {
             return Err(Error::ExpectedArena);
         };
-        *block = None;
+        let block = block.take();
         detached.extend(mem::take(contents));
+        self.close_block(id, block);
         Ok(())
     }
     fn k_pool_reclaim(&mut self, slot: &Value, owner: usize) -> Result<(), Error> {

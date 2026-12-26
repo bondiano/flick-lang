@@ -513,6 +513,14 @@ let reuse () = scope {
 }
 ```
 
+A Rust host that embeds the VM may work with a leased slot by itself, as a
+device does. The slot then stays taken until the host says that it stopped,
+also when the lease went back before, by `release`, by cancellation or with
+its scope. Until then `free` does not count the slot and `acquire` does not
+lend it. See [embedding the VM](../vm/#embedding-the-vm).
+On the other targets an external function has the lease only for the time of
+its call.
+
 Pools run on the VM, JavaScript and Go. Direct Wasm refuses them with
 `FLICK-P012` at build time, as it refuses arenas.
 

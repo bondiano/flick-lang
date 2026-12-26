@@ -94,3 +94,63 @@ mod service_tag_tests {
         heap.finish().expect("no hidden tag owner");
     }
 }
+
+#[cfg(test)]
+mod lease_tests {
+    use super::*;
+    use crate::heap_snap::HeapSnapper;
+    use flick_core::ir::memory::Name;
+
+    /// An arena of `execution` 0 with a pool of one slot, leased and in the
+    /// hands of the host.
+    fn in_flight(heap: &mut Heap) -> (Value, ArenaView, u64) {
+        let (id, _, root) = heap.alloc_placed_arena(0, 64).expect("arena");
+        let arena = ArenaHandle::from_raw(id, 0);
+        let (block, _) = heap.arena_block_mut(0, &arena).expect("open");
+        let slot = block.reserve_pool(1, 0, 2, 1).expect("fits");
+        assert_eq!(block.pool_acquire(slot, 0), Some(Some(slot)));
+        let lease = ArenaView::from_raw(arena, slot);
+        let (generation, bytes) = heap.hand_over_lease(&lease).expect("leased");
+        assert_eq!(bytes, [0, 0]);
+        (root, lease, generation)
+    }
+
+    #[test]
+    fn a_closed_arena_keeps_its_block_until_the_host_is_done() {
+        let mut heap = Heap::new();
+        let (root, lease, generation) = in_flight(&mut heap);
+        assert_eq!(heap.hand_over_lease(&lease), None, "the host has it");
+        heap.detach_mutable_root(lease.arena.id, &mut Vec::new())
+            .expect("closed");
+        heap.drop_value(root).expect("released");
+        let kept = heap.live_bytes();
+        assert!(kept >= 64, "{kept} bytes are still charged");
+        assert!(!heap.complete_lease(&lease, generation + 1, &[]));
+        assert_eq!(heap.live_bytes(), kept);
+        assert!(heap.complete_lease(&lease, generation, &[1]));
+        assert_eq!(heap.live_bytes(), 0);
+        assert!(!heap.complete_lease(&lease, generation, &[1]));
+        heap.finish().expect("no hidden arena");
+    }
+
+    #[test]
+    fn a_lease_of_another_heap_ends_nothing() {
+        let (mut old, mut heap) = (Heap::new(), Heap::new());
+        let (_, stale, old_generation) = in_flight(&mut old);
+        let (_, lease, generation) = in_flight(&mut heap);
+        assert_eq!(old_generation, generation);
+        assert_eq!(stale.arena.id.index, lease.arena.id.index);
+        assert!(!heap.complete_lease(&stale, generation, &[9]));
+        assert!(!heap.lease_in_flight(&stale, generation));
+        assert!(heap.lease_in_flight(&lease, generation));
+    }
+
+    #[test]
+    fn a_snapshot_refuses_a_lease_in_the_hands_of_the_host() {
+        let mut heap = Heap::new();
+        let (_, lease, _) = in_flight(&mut heap);
+        let global = Name::new("Main", "lease");
+        let refused = HeapSnapper::new(&heap).snapshot_root(&global, &Value::ArenaView(lease));
+        assert!(refused.is_err());
+    }
+}

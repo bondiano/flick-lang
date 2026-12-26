@@ -320,8 +320,8 @@ signature and golden certificates.
   (`closeLifecycle_idempotent`), and closed owners/arenas reject admission
   (`closed_rejects_make/alloc/get`) across success, failure, and cancellation
   outcomes. `Formal/MemoryMachine.lean` (`MemoryMachine/{Syntax,State,Unwind,
-  UnwindProofs,StepBase,StepIntrinsics,StepOpsData,StepOps,Step,Progress,
-  Properties,Trace}.lean`) mechanizes the full operational semantics of
+  UnwindProofs,StepBase,StepIntrinsics,StepOpsData,StepOps,Step,HostLease,
+  Progress,Properties,Trace}.lean`) mechanizes the full operational semantics of
   `flick_ir::memory` (`#979`): all 50 `Operation` variants, `Dup`/`Drop`,
   `Return`/`Branch`, `Intrinsic` classes, one-shot `tail`/`abort`/`control`
   effect handlers (with `ResumeTwice` defect and discontinuation),
@@ -333,6 +333,9 @@ signature and golden certificates.
   finalization strictly before arena retirement across all four exit paths
   (`closeOwner_c0_c6_lifo`, `finalization_lifo_exact_once_all_exits`),
   clearing marked buffer slots on owner close (`ArenaBlock.reclaim_zeroed`),
+  keeping a pool slot a host operation works with from being leased until that
+  operation ends, once (`ArenaBlock.acquire_not_in_flight`,
+  `ArenaBlock.ended_forever`, `retire_block`),
   one-shot continuation defect/discontinuation (`control_resume_twice_defects`,
   `control_discontinue_triggers_discard`), exhaustive op/instruction rule
   coverage (`every_memOp_has_rule`, `every_instr_has_rule`, cross-checked in

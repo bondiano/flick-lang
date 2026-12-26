@@ -74,6 +74,21 @@ static flick_host_action_t host_may_fail(
     return FLICK_HOST_TYPED_ERROR;
 }
 
+static flick_host_action_t host_exchange(
+    void *userdata,
+    size_t argc,
+    const flick_val_t *const *argv,
+    flick_val_t **out_result,
+    uint64_t *out_task_id
+) {
+    (void)argc;
+    (void)argv;
+    (void)out_result;
+    (void)out_task_id;
+    *(int *)userdata += 1;
+    return FLICK_HOST_SUSPEND;
+}
+
 static flick_val_t *make_turn(int32_t score, int32_t points) {
     flick_val_t *rec = flick_val_record_new();
     flick_val_t *s = flick_val_int(score);
@@ -116,6 +131,11 @@ int main(int argc, char **argv) {
         CHECK(
             flick_vm_register_host_fn(vm, "host", "may_fail", "Int ->{IO} Int", host_may_fail, NULL) == FLICK_OK,
             "register may_fail"
+        );
+        int exchanges = 0;
+        CHECK(
+            flick_vm_register_host_fn(vm, "host:radio", "exchange", "forall t m n. Lease t m n UInt8 ->{Async, IO} Unit", host_exchange, &exchanges) == FLICK_OK,
+            "register exchange"
         );
         CHECK(flick_vm_load_image_file(vm, image_path) == FLICK_OK, "load_image_file");
 
@@ -181,6 +201,18 @@ int main(int argc, char **argv) {
         flick_val_free(err_val);
         flick_val_free(zero);
         flick_fn_free(may_fail_fn);
+
+        /* C has no way to end the use of a lease, so it never gets one. */
+        flick_fn_t *send_area = NULL;
+        CHECK(flick_vm_lookup_export(vm, "Game.Score", "send_area", &send_area) == FLICK_OK, "lookup send_area");
+        flick_val_t *unit = flick_val_unit();
+        const flick_val_t *unit_argv[1] = { unit };
+        flick_val_t *send_out = NULL;
+        CHECK(flick_vm_call(vm, send_area, 1, unit_argv, &send_out) == FLICK_ERR_INTERNAL, "a lease is refused");
+        CHECK(exchanges == 0, "the callback did not run");
+        flick_val_free(unit);
+        flick_val_free(send_out);
+        flick_fn_free(send_area);
 
         /* Step interleaving: step(25) yields multiple times and completes. */
         flick_fn_t *work_fn = NULL;

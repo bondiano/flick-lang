@@ -85,6 +85,42 @@ model theorems in `Formal/Axioms/MemoryModel.lean`; imported by
 #guard_msgs in
 #print axioms Flick.MemoryMachine.ArenaBlock.reclaim_then_acquire
 
+/-- info: 'Flick.MemoryMachine.ArenaBlock.acquire_not_in_flight' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.acquire_not_in_flight
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.Transition.keeps_flight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.Transition.keeps_flight
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.ended_forever' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.ended_forever
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.flight_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.flight_le
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.complete_returned' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.complete_returned
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.complete_then_acquire' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.complete_then_acquire
+
+/-- info: 'Flick.MemoryMachine.ArenaRecord.complete_other' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaRecord.complete_other
+
+/-- info: 'Flick.MemoryMachine.retire_block' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.retire_block
+
+/-- info: 'Flick.MemoryMachine.ArenaRecord.complete_closed' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaRecord.complete_closed
+
 /-- info: 'Flick.MemoryMachine.State.reclaimLeases_holder' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.MemoryMachine.State.reclaimLeases_holder

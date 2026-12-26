@@ -197,6 +197,7 @@ fn write(out: &mut String, value: &EmbedValue, nested: bool) -> fmt::Result {
             }
             out.push_str(if parens { ")" } else { "" });
         }
+        EmbedValue::Lease(_) => out.push_str("<lease>"),
     }
     Ok(())
 }
