@@ -19,7 +19,7 @@ use crate::resolve::{ItemKind, declarations, module_syntax};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-pub use eval::{BudgetKind, EvalBudget, EvalStats};
+pub use eval::{BudgetKind, CallCost, CostPlace, CostReport, EvalBudget, EvalStats, MAX_CALLS};
 pub(super) use eval::{Fuel, Stop};
 use index::Elab;
 pub(super) use obligations::{Obligations, row_call, waits};
@@ -351,6 +351,7 @@ impl Checker<'_> {
                 at: Some([decl_at.start, decl_at.end]),
                 #[cfg(not(target_arch = "wasm32"))]
                 branches: cx.branches,
+                calls: cx.calls,
             };
             let clean = self.diagnostics.len() == before && !cx.broken;
             // a cycle, or a recursion that may not end, keeps its calls
@@ -496,6 +497,8 @@ pub(crate) mod termination;
 
 #[cfg(test)]
 mod cost_tests;
+#[cfg(test)]
+mod profile_tests;
 #[cfg(test)]
 #[path = "type_let_tests.rs"]
 mod tests;

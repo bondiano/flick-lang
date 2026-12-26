@@ -7,7 +7,7 @@ use crate::dict_labels::DictLabelId;
 use crate::heap::Error;
 
 use super::heap::FlatHeap;
-use super::layout::{HEADER_WORDS, OBJ_DICT, word0_kind, word1_aux_id};
+use super::layout::{HEADER_WORDS, OBJ_DICT, inline_slots, word0_kind, word1_aux_id};
 use super::val::FlatVal;
 
 /// The labels of a dictionary in the order of its values, each with whether its
@@ -61,10 +61,7 @@ impl FlatHeap {
     /// When there are too many for one object. They are dropped then.
     pub fn alloc_dict(&mut self, shape: DictShapeId, values: &[FlatVal]) -> Result<FlatVal, Error> {
         debug_assert_eq!(shape.entries().len(), values.len());
-        let Some(count) = u16::try_from(values.len())
-            .ok()
-            .filter(|&count| count < u16::MAX)
-        else {
+        let Some(count) = inline_slots(values.len()) else {
             self.drop_values(values.to_vec())?;
             let what = format!("a dictionary of {} entries", values.len());
             return Err(Error::UnsupportedPrimitive(what));

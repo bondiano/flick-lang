@@ -248,6 +248,7 @@ fn read_body(t: &Type) -> Option<Body> {
             term: read_term(t)?,
             at: None,
             branches: Vec::new(),
+            calls: Vec::new(),
         }),
         ("Body", [params, t, at, branches]) => Some(Body {
             params: many(params, read_pat)?,
@@ -258,6 +259,7 @@ fn read_body(t: &Type) -> Option<Body> {
                 Some(read_span_text(at)?)
             },
             branches: many(branches, read_span_text)?,
+            calls: Vec::new(),
         }),
         _ => None,
     }
@@ -271,6 +273,7 @@ fn read_body(t: &Type) -> Option<Body> {
             params: many(params, read_pat)?,
             term: read_term(t)?,
             at: None,
+            calls: Vec::new(),
         }),
         _ => None,
     }
@@ -514,6 +517,7 @@ mod tests {
             term,
             at: Some([10, 14]),
             branches: vec![[20, 30], [31, 40]],
+            calls: Vec::new(),
         };
         let json = serde_json::to_string(&body(&written)).expect("a type");
         let back: Type = serde_json::from_str(&json).expect("a type");

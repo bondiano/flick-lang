@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use flick_core::ir::memory::Intrinsic;
 use wasm_encoder::{BlockType, Function, Instruction, ValType};
 
 use super::arena::{
@@ -101,6 +102,11 @@ impl FnEmitter<'_, '_> {
     }
 
     pub(crate) fn emit_check_bail_or_unwind(&mut self) {
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        if self.ctx.reads_heap() {
+            heap::loops::emit_check_call(self);
+            return;
+        }
         self.f.instruction(&Instruction::GlobalGet(GL_BAILOUT_CODE));
         self.f.instruction(&Instruction::GlobalGet(GL_UNWIND_LOOP));
         self.f.instruction(&Instruction::I32Const(0));
@@ -163,10 +169,11 @@ fn new_fn_emitter<'a, 'b>(
                 && ctx.facts.devirtualized_apply.get(&(code, pc)) == Some(&code))
     });
 
-    let has_list_cb = func
-        .instructions
-        .iter()
-        .any(|i| matches!(i, Instr::ListCb { .. }));
+    let has_list_cb = func.instructions.iter().any(|instr| match instr {
+        Instr::ListCb { .. } => true,
+        Instr::Primitive { kind, .. } => matches!(kind, Intrinsic::List(_) | Intrinsic::ListRange),
+        _ => false,
+    });
     let extra_i64: u32 = if has_list_cb { 4 } else { 0 };
     let extra_i32: u32 = if has_list_cb { 4 } else { 0 };
     let i64_scratches = 3 + extra_i64;
@@ -175,7 +182,7 @@ fn new_fn_emitter<'a, 'b>(
     let i32_locals = 6 + lc + extra_i32;
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     let pattern_locals = if ctx.reads_heap() {
-        u32::try_from(heap::patterns::locals(func)).expect("locals fit u32")
+        u32::try_from(heap::locals(func)).expect("locals fit u32")
     } else {
         0
     };
@@ -376,11 +383,16 @@ fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<
     (blocks, bb_of_pc)
 }
 
-#[allow(clippy::too_many_lines)]
 fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize) {
     let instr = em.ctx.bytecode.functions[em.code].instructions[pc].clone();
+    emit_plain(em, pc, instr);
+}
+
+/// Emits `instr` in the place of the one at `pc`.
+#[allow(clippy::too_many_lines)]
+pub(super) fn emit_plain(em: &mut FnEmitter<'_, '_>, pc: usize, instr: Instr) {
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    if em.ctx.reads_heap() && heap::emit::emit_instr(em, &instr) {
+    if em.ctx.reads_heap() && heap::emit::emit_instr(em, pc, &instr) {
         return;
     }
     match instr {

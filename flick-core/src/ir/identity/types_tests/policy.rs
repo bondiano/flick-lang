@@ -99,6 +99,7 @@ fn rejects_all_non_canonical_meta_skolem_and_error_nodes() {
                 ),
                 at: None,
                 branches: Vec::new(),
+                calls: Vec::new(),
             })),
             recursive: false,
         },

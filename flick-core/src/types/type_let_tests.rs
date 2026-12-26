@@ -208,6 +208,7 @@ fn a_callback_result_cannot_capture_the_argument_of_a_type_function() {
                         at: None,
                         #[cfg(not(target_arch = "wasm32"))]
                         branches: Vec::new(),
+                        calls: Vec::new(),
                     })),
                 },
             ),

@@ -226,7 +226,7 @@ pub(crate) const fn hot_call<'a>(
     None
 }
 
-fn compute_escaped_loop_exits(
+pub(super) fn compute_escaped_loop_exits(
     bytecode: &EnginePrepared,
     pure_funcs: &BTreeSet<usize>,
 ) -> BTreeMap<usize, BTreeSet<usize>> {

@@ -133,7 +133,9 @@ impl Checker<'_> {
             fuel.step()?;
             fuel.record_memo_hit();
             fuel.charge_nodes(entry.nodes)?;
+            fuel.stats.memo_nodes += entry.nodes;
             fuel.charge_symbol_bytes(0, entry.symbol_bytes)?;
+            fuel.stats.memo_symbol_bytes += entry.symbol_bytes;
             return Ok(MemoProbe::Hit(entry.value));
         }
         fuel.record_memo_miss();

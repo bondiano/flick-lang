@@ -465,3 +465,24 @@ fn large_closure_high_execution_marshal_roundtrips() {
     out_st.drain_owned(&mut cold).expect("drain");
     cold.finish().expect("cold finish");
 }
+
+#[test]
+fn the_largest_objects_do_not_run_into_the_next() {
+    for count in 65_532..=65_535_i32 {
+        let mut flat = FlatHeap::new();
+        let items: Vec<_> = (0..count).map(FlatVal::from_int).collect();
+        let list = flat.construct_tagged_boxed(TAG_LIST, items.len(), &items);
+        let closure = flat.alloc_closure(0, 0, &items);
+        let aggregate = flat.alloc_aggregate(TAG_LIST, items.len(), &items);
+        let next = flat.construct_tagged_boxed(TAG_SOME, 1, &[FlatVal::from_int(7)]);
+
+        for object in [list, aggregate] {
+            let item = flat.project(object, items.len() - 1).expect("an item");
+            assert_eq!(item.as_int(), Some(count - 1), "{count}");
+        }
+        assert_eq!(flat.project(next, 0).expect("a field").as_int(), Some(7));
+        flat.drop_values(vec![list, closure, aggregate, next])
+            .expect("drop");
+        flat.finish().expect("no leaks");
+    }
+}

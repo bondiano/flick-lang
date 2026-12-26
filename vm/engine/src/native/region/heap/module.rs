@@ -18,9 +18,10 @@ use super::super::layout::{BAILOUT_GUARD, RegionTables, val_uninit};
 use super::super::select::RegionPlan;
 use super::select::HeapPlan;
 use super::{
-    FN_ALLOC, FN_EMPTY, FN_JOIN, FN_NO_CODE, FN_ORDER, FN_RELEASE, FN_REUSE, FN_STRING, FN_UNIQUE,
-    GL_EVALUATED, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW, IMP_LOG_FULL,
-    IMP_METHOD, IMP_TEXT, objects, strings,
+    FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_NO_CODE, FN_RELEASE, FN_REUSE,
+    FN_STRING, FN_UNIQUE, FN_WIDE, GL_EVALUATED, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
+    IMP_GROW, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, Tables, equality, lists, objects,
+    strings, wide,
 };
 use crate::opcode::Prepared as EnginePrepared;
 
@@ -36,13 +37,14 @@ const TY_UNIQUE: u32 = 7;
 const TY_TEXT: u32 = 8;
 const TY_ORDER: u32 = 9;
 const TY_STRING: u32 = 10;
-const TYPES: u32 = 11;
+const TY_NUMBER_OP: u32 = 11;
+const TY_WIDE: u32 = 12;
+const TYPES: u32 = 13;
 
 /// The heap commits its own pages, so the module may reach all of them.
 const HEAP_PAGES: u64 = 1 << 16;
 
-/// Encodes `plan`, whose `facts` were found. The second result is the literals
-/// the import `text` knows by their numbers.
+/// Encodes `plan`, whose `facts` were found.
 ///
 /// # Errors
 ///
@@ -52,14 +54,14 @@ pub(super) fn encode(
     bytecode: &EnginePrepared,
     heap_plan: &HeapPlan,
     facts: &RegionFacts,
-) -> Result<(Vec<u8>, Vec<String>), String> {
+) -> Result<(Vec<u8>, Tables), String> {
     let plan = &heap_plan.regions;
     let helpers = if heap_plan.makers.is_empty() {
         Vec::new()
     } else {
         helpers()
     };
-    let first = index(FN_ORDER + 1, helpers.len());
+    let first = index(FN_EQUAL + 1, helpers.len());
     let mut types = fixed_types();
     let mut type_by_arity = BTreeMap::from([(2, TY_APPLY)]);
     let mut type_of = |types: &mut TypeSection, arity: usize| {
@@ -73,7 +75,10 @@ pub(super) fn encode(
     };
 
     let mut functions = FunctionSection::new();
-    functions.function(TY_APPLY).function(TY_ORDER);
+    functions
+        .function(TY_APPLY)
+        .function(TY_ORDER)
+        .function(TY_ORDER);
     for (_, ty, _) in &helpers {
         functions.function(*ty);
     }
@@ -89,16 +94,7 @@ pub(super) fn encode(
     let reset = index(entry_base, plan.entries.len());
     functions.function(TY_RESET);
 
-    let (tables, elements) = closure_table(bytecode, &func_index_by_code);
-    let mut memories = MemorySection::new();
-    memories.memory(MemoryType {
-        minimum: 0,
-        maximum: Some(HEAP_PAGES),
-        memory64: false,
-        shared: false,
-        page_size_log2: None,
-    });
-
+    let (table, elements) = closure_table(bytecode, &func_index_by_code);
     let global_slot_by_idx: BTreeMap<usize, u32> = (plan.referenced_globals.iter().enumerate())
         .map(|(at, &global)| (global, index(GL_CACHE_BASE, at)))
         .collect();
@@ -107,6 +103,7 @@ pub(super) fn encode(
     let mut code = CodeSection::new();
     code.function(&no_code());
     code.function(&strings::order(!helpers.is_empty()));
+    code.function(&equality::equal());
     for (_, _, helper) in &helpers {
         code.function(helper);
     }
@@ -124,8 +121,9 @@ pub(super) fn encode(
             next_cache: first_cache,
             counting: &heap_plan.counting,
             getters: &heap_plan.getters,
+            leaving: &heap_plan.leaving,
             stores: 0,
-            literals: Vec::new(),
+            tables: Tables::default(),
         }),
     };
     for &function in &plan.pure_funcs {
@@ -146,8 +144,8 @@ pub(super) fn encode(
         .section(&types)
         .section(&imports())
         .section(&functions)
-        .section(&tables)
-        .section(&memories)
+        .section(&table)
+        .section(&heap_memory())
         .section(&globals(plan.referenced_globals.len(), heap.next_cache))
         .section(&exports)
         .section(&elements)
@@ -156,14 +154,26 @@ pub(super) fn encode(
     Validator::new()
         .validate_all(&bytes)
         .map_err(|err| format!("generated heap region is invalid: {err}"))?;
-    expect_stores(&bytes, helpers.len() + 2, heap.stores)?;
-    Ok((bytes, heap.literals))
+    expect_stores(&bytes, helpers.len() + 3, heap.stores)?;
+    Ok((bytes, heap.tables))
+}
+
+fn heap_memory() -> MemorySection {
+    let mut memories = MemorySection::new();
+    memories.memory(MemoryType {
+        minimum: 0,
+        maximum: Some(HEAP_PAGES),
+        memory64: false,
+        shared: false,
+        page_size_log2: None,
+    });
+    memories
 }
 
 fn imports() -> ImportSection {
     debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE), (0, 1));
     debug_assert_eq!((IMP_GROW, IMP_LOG_FULL), (2, 3));
-    debug_assert_eq!((IMP_METHOD, IMP_TEXT), (4, 5));
+    debug_assert_eq!((IMP_METHOD, IMP_TEXT, IMP_NUMBER), (4, 5, 6));
     let mut imports = ImportSection::new();
     for (name, ty) in [
         ("field_slot", TY_FIELD_SLOT),
@@ -172,6 +182,7 @@ fn imports() -> ImportSection {
         ("log_full", TY_NUMBER),
         ("method", TY_FIELD_SLOT),
         ("text", TY_TEXT),
+        ("number", TY_NUMBER_OP),
     ] {
         imports.import("flick_vm", name, EntityType::Function(ty));
     }
@@ -212,6 +223,12 @@ fn fixed_types() -> TypeSection {
         .function([ValType::I64, ValType::I64], [ValType::I32]);
     types.ty().function([ValType::I32], [ValType::I64]);
     types
+        .ty()
+        .function([ValType::I32, ValType::I64, ValType::I64], [ValType::I64]);
+    types
+        .ty()
+        .function([ValType::I64, ValType::I32], [ValType::I64]);
+    types
 }
 
 /// The functions that manage blocks: the index, the type and the body of each.
@@ -224,6 +241,9 @@ fn helpers() -> Vec<(u32, u32, Function)> {
         (FN_UNIQUE, TY_UNIQUE, objects::unique()),
         (FN_STRING, TY_STRING, strings::string()),
         (FN_JOIN, TY_APPLY, strings::join()),
+        (FN_APPEND, TY_APPLY, lists::append()),
+        (FN_ADD, TY_APPLY, lists::add()),
+        (FN_WIDE, TY_WIDE, wide::wide()),
     ];
     debug_assert!(
         (FN_ALLOC..)

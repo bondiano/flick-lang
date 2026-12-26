@@ -162,7 +162,7 @@ fn nested_loop_callee_lazy_global_unused_diverging_and_arena_limit() {
         &prep_limit,
         vec![Value::Int(350)],
         50_000_000,
-        RegionBailoutHook::None,
+        RegionBailoutHook::OnlyArena,
     );
     assert_eq!(t2, t0);
     if native::is_native_regions_enabled() {

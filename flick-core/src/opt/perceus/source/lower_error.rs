@@ -38,6 +38,7 @@ pub enum LowerError {
         span: Span,
     },
     Program(memory::Error),
+    TypedProgram(memory::TypedMemoryError),
 }
 
 impl fmt::Display for LowerError {
@@ -74,6 +75,7 @@ impl fmt::Display for LowerError {
                 write!(f, "invalid memory source pattern at {span:?}: {error}")
             }
             Self::Program(error) => error.fmt(f),
+            Self::TypedProgram(error) => error.fmt(f),
         }
     }
 }

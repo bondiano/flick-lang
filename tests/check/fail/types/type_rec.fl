@@ -87,7 +87,7 @@ let unequal t = t
 //~ FLICK-T103 @41:31-41:37 `Forged` calls itself here without a smaller argument: pass a part a `
 //~ FLICK-T104 @44:14-44:18 `Even` is recursive with `Odd`: a `type let rec` may call only itself
 //~ FLICK-T104 @50:14-50:17 `Odd` is recursive with `Even`: a `type let rec` may call only itself
-//~ FLICK-T100 @67:8-67:23 reducing `Counted 1000000` takes more than 100000 steps, or nests too dee
+//~ FLICK-T100 @67:8-67:23 reducing `Counted 1000000` takes more than 100000 steps: compute less
 //~ FLICK-T096 @71:14-71:20 `Pred 0` does not reduce: `0 - 1` is below 0, and a `Nat` subtraction s
 //~ FLICK-T101 @76:15-76:16 whether `Loop (fun …)` is `3` waits for a type that stays unknown
 //~ FLICK-T003 @80:17-80:18 expected `Tag 1`, found `Tag 0`: `0` is not `1`

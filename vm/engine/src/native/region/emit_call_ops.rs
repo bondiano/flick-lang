@@ -17,7 +17,7 @@ use super::layout::{
     TAG_STATIC_CLOSURE, UNKNOWN_TABLE_IDX, val_initializing, val_static_closure, val_uninit,
 };
 
-fn emit_stack_enter(em: &mut FnEmitter<'_, '_>) {
+pub(super) fn emit_stack_enter(em: &mut FnEmitter<'_, '_>) {
     em.f.instruction(&Instruction::GlobalGet(GL_STACK_BUDGET));
     em.f.instruction(&Instruction::I32Const(1));
     em.f.instruction(&Instruction::I32Sub);
@@ -30,7 +30,7 @@ fn emit_stack_enter(em: &mut FnEmitter<'_, '_>) {
     em.pop_end();
 }
 
-fn emit_stack_leave(em: &mut FnEmitter<'_, '_>) {
+pub(super) fn emit_stack_leave(em: &mut FnEmitter<'_, '_>) {
     em.f.instruction(&Instruction::GlobalGet(GL_STACK_BUDGET));
     em.f.instruction(&Instruction::I32Const(1));
     em.f.instruction(&Instruction::I32Add);

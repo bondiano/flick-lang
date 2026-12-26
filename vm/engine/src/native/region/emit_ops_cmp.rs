@@ -194,6 +194,11 @@ const fn equality(op: BinOp) -> BinOp {
 }
 
 fn emit_ptr_word_compare_or_fallback(em: &mut FnEmitter<'_, '_>, op: BinOp) {
+    if em.ctx.reads_heap() {
+        // which also takes the operands
+        emit_prim_binary_fallback(em, op);
+        return;
+    }
     let ptr_tag = ((0x3FFF << 4) | TAG_PTR) as i64;
     push_ops(
         em,

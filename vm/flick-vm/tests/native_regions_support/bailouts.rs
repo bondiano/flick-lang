@@ -174,7 +174,7 @@ fn natural_guard_and_unrepresentable_value_bailouts_replay_cleanly() {
         assert!(counters.region_bailouts_of(RegionBailoutKind::Guard) >= 1);
     }
 
-    // 2. UnrepresentableValue: pass an Int64 value into a pure region with an arena, which text needs.
+    // 2. UnrepresentableValue: pass an Int64 value into a pure region with an arena.
     let src = r"
 module Regions.Unrep exposing (pair_with_computed)
 import Int
@@ -193,7 +193,7 @@ let pair_with_computed x n =
         vec![Value::Int64(123_456), Value::Int(10)],
         100_000,
         HostMode::Deterministic,
-        RegionBailoutHook::None,
+        RegionBailoutHook::OnlyArena,
     );
     let ProgramOutcome::Returned(val) = res.report.outcome else {
         let desc = format!("{:?}", res.report.outcome);

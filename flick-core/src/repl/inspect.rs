@@ -176,6 +176,7 @@ impl Session {
             local_vars: &[],
             budget,
             cancelled: None,
+            calls: 0,
         };
         evaluate_type_query(
             trimmed,

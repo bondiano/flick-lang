@@ -27,7 +27,6 @@ use super::heap::{EXACT_FREE_MAX_WORDS, FlatHeap, LARGE_BUCKETS, UNBOUNDED_CLASS
 use super::layout::word0_refcount;
 use super::layout::{
     HEADER_WORDS, OBJ_FREE, OBJ_STRING, pack_word1, word0_kind, word0_slot_count, word1_aux_id,
-    word1_cap_words,
 };
 use super::val::FlatVal;
 use crate::heap::Error;
@@ -181,7 +180,7 @@ impl FlatHeap {
         // the last block taken goes back first, which restores each list
         while let Some(ptr) = self.native.taken.pop() {
             let ptr = ptr as usize;
-            let cap = word1_cap_words(self.words[ptr + 1]);
+            let cap = self.block_words(ptr);
             let first = next + list_of(cap.into());
             self.words[ptr] = 0;
             self.words[ptr + 1] = pack_word1(word1_aux_id(self.words[first]), cap, 0);
@@ -221,7 +220,7 @@ impl FlatHeap {
             let mut end = start;
             self.each_new_block(start, |heap, ptr| {
                 if heap.adopt(ptr) && ptr >= start {
-                    end = ptr + word1_cap_words(heap.words[ptr + 1]) as usize;
+                    end = ptr + heap.block_words(ptr) as usize;
                 }
             });
             for (&list, free) in LIST_OF_CLASS.iter().zip(&mut self.free) {
@@ -230,7 +229,7 @@ impl FlatHeap {
             self.forget_own_free();
             self.each_new_block(start, |heap, ptr| {
                 if ptr < end && word0_kind(heap.words[ptr]) == OBJ_FREE {
-                    heap.free_block(ptr as u32, word1_cap_words(heap.words[ptr + 1]));
+                    heap.free_block(ptr as u32, heap.block_words(ptr));
                 }
             });
             self.words.resize(end, 0);
@@ -257,8 +256,12 @@ impl FlatHeap {
         let mut ptr = start;
         while ptr < self.words.len() {
             visit(self, ptr);
-            ptr += word1_cap_words(self.words[ptr + 1]) as usize;
+            ptr += self.block_words(ptr) as usize;
         }
+    }
+
+    fn block_words(&self, ptr: usize) -> u16 {
+        Self::block_cap_words(self.words[ptr], self.words[ptr + 1])
     }
 
     /// Takes in the object at `ptr`; `false` when the block is free.
@@ -285,7 +288,7 @@ impl FlatHeap {
             self.flat_stats.inline_objects_allocated += 1;
             0
         };
-        self.add_live_bytes(word1_cap_words(self.words[ptr + 1]) as usize * 8 + outside);
+        self.add_live_bytes(self.block_words(ptr) as usize * 8 + outside);
         true
     }
 

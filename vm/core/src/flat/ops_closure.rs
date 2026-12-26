@@ -8,8 +8,9 @@ use flick_core::ir::memory::CodeId;
 use super::cold::ColdObject;
 use super::heap::{FlatHeap, FlatId};
 use super::layout::{
-    HEADER_WORDS, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, pack_word0, pack_word1, word0_flags,
-    word0_kind, word0_refcount, word0_slot_count, word1_aux_id, word1_cap_words, word1_meta,
+    HEADER_WORDS, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, inline_slots, pack_word0, pack_word1,
+    word0_flags, word0_kind, word0_refcount, word0_slot_count, word1_aux_id, word1_cap_words,
+    word1_meta,
 };
 use super::val::FlatVal;
 use crate::heap::Error;
@@ -45,15 +46,14 @@ impl FlatHeap {
             .unwrap_or(code_idx)
     }
 
-    /// Allocates an inline (up to `u16::MAX - 1` captures) or cold closure.
+    /// Allocates an inline or cold closure.
     pub fn alloc_closure(
         &mut self,
         execution: usize,
         code: CodeId,
         captures: &[FlatVal],
     ) -> FlatVal {
-        if let Ok(sc) = u16::try_from(captures.len())
-            && sc < u16::MAX
+        if let Some(sc) = inline_slots(captures.len())
             && let Ok(exec16) = u16::try_from(execution)
         {
             let val = self.alloc_inline_header(

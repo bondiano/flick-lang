@@ -20,11 +20,14 @@ use matching::Matched;
 use memo::{MemoKey, MemoProbe, store_memo};
 pub(in crate::types) use ops::NAT;
 use ops::truth;
+use profile::Frame;
+pub use profile::{CallCost, CostPlace, CostReport, MAX_CALLS};
 
 mod env;
 mod fuel;
 mod matching;
 mod memo;
+mod profile;
 
 impl Checker<'_> {
     /// The checked body of a `type let`, of this module or from the
@@ -75,7 +78,9 @@ impl Checker<'_> {
         fuel: &mut Fuel<'_>,
     ) -> Result<Type, Stop> {
         fuel.enter_depth()?;
+        let outer = fuel.enter_frame();
         let result = self.index_normal_parts(ty, fuel);
+        fuel.leave_frame(outer);
         fuel.leave_depth();
         result
     }
@@ -84,6 +89,7 @@ impl Checker<'_> {
         fuel.check_cancelled()?;
         let mut memo_key = None;
         let head = self.index_forced_with_memo(ty.clone(), fuel, &mut memo_key)?;
+        fuel.run_parts();
         let mut stop = None;
         let mut part = |t: &Type| {
             if stop.is_some() {
@@ -153,7 +159,9 @@ impl Checker<'_> {
         memo_key: &mut Option<MemoKey>,
     ) -> Result<Type, Stop> {
         fuel.enter_depth()?;
-        let result = self.index_head(ty, fuel, memo_key);
+        let outer = fuel.enter_frame();
+        let result = self.index_head(ty, outer, fuel, memo_key);
+        fuel.leave_frame(outer);
         fuel.leave_depth();
         result
     }
@@ -163,6 +171,7 @@ impl Checker<'_> {
     fn index_head(
         &self,
         mut ty: Type,
+        outer: Frame,
         fuel: &mut Fuel<'_>,
         outer_memo: &mut Option<MemoKey>,
     ) -> Result<Type, Stop> {
@@ -190,6 +199,7 @@ impl Checker<'_> {
             if args.len() < arity {
                 return Ok(ty);
             }
+            fuel.run_call(fun, outer);
             let (now, rest) = args.split_at(arity);
             if rest.is_empty() {
                 match self.probe_memo(fun, now, local_memo.is_none(), fuel)? {
@@ -253,6 +263,7 @@ impl Checker<'_> {
         match fun {
             Fun::Let { module, name } => {
                 let body = self.let_body(module, name).ok_or(Stop::Stuck)?;
+                fuel.run_body(module, name, &body, *module == self.env.module);
                 if fuel.trace.is_some() {
                     fuel.push_step(Step::Call {
                         module: module.clone(),
@@ -295,6 +306,7 @@ impl Checker<'_> {
     /// argument computes waits for its use.
     fn index_eval(&self, term: &Term, env: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
         fuel.check_cancelled()?;
+        fuel.made(None);
         if let Some(value) = at_hand(term, env, fuel)? {
             return Ok(value);
         }
@@ -323,6 +335,7 @@ impl Checker<'_> {
                 let f = self.index_eval(f, env, fuel)?;
                 let arg = suspend(arg, env, fuel)?;
                 fuel.charge_nodes(1)?;
+                fuel.made(Some(term));
                 Type::app(f, arg)
             }
             Term::If(condition, yes, no) => {
