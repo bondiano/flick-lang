@@ -12,28 +12,31 @@ use sha2::{Digest, Sha256};
 
 use super::stamps;
 
+#[path = "tools_llvm.rs"]
+mod llvm;
+
 /// What the host knows of one tool.
-struct Adapter {
-    id: &'static str,
+pub(super) struct Adapter {
+    pub(super) id: &'static str,
     /// The arguments that print its version.
-    version: &'static [&'static str],
+    pub(super) version: &'static [&'static str],
     /// Whether the version may be on stderr, after what stdout has: Lua
     /// 5.1 writes it there.
-    version_on_stderr: bool,
-    parse: fn(&str) -> Option<String>,
+    pub(super) version_on_stderr: bool,
+    pub(super) parse: fn(&str) -> Option<String>,
     /// Variables a step inherits from the environment of `flick`.
-    inherit: &'static [&'static str],
+    pub(super) inherit: &'static [&'static str],
     /// Variables a step may set.
-    settable: &'static [&'static str],
+    pub(super) settable: &'static [&'static str],
     /// Variables a launch may set on this runtime.
-    launch_settable: &'static [&'static str],
+    pub(super) launch_settable: &'static [&'static str],
     /// Runtime flags a launch may pass before its artifact.
-    validate_launch_args: fn(&[String]) -> Result<(), String>,
+    pub(super) validate_launch_args: fn(&[String]) -> Result<(), String>,
     /// Variables the host pins for this tool on every run, version query included.
-    fixed: &'static [(&'static str, &'static str)],
+    pub(super) fixed: &'static [(&'static str, &'static str)],
 }
 
-fn no_launch_args(args: &[String]) -> Result<(), String> {
+pub(super) fn no_launch_args(args: &[String]) -> Result<(), String> {
     match args.first() {
         Some(arg) => Err(format!("launch refuses runtime argument `{arg}`")),
         None => Ok(()),
@@ -255,6 +258,14 @@ fn semver_after(out: &str, prefix: &str) -> Option<String> {
     .then(|| version.to_owned())
 }
 
+fn all_adapters() -> impl Iterator<Item = &'static Adapter> {
+    ADAPTERS.iter().chain(llvm::LLVM_ADAPTERS.iter())
+}
+
+fn adapter_by_id(id: &str) -> Option<&'static Adapter> {
+    all_adapters().find(|a| a.id == id)
+}
+
 pub(crate) struct Tool {
     pub pin: Toolchain,
     path: PathBuf,
@@ -271,8 +282,7 @@ impl Tool {
     }
 
     fn on_path(id: &str, paths: &OsStr, expected: Option<&Toolchain>) -> Result<Self, String> {
-        let adapter = (ADAPTERS.iter())
-            .find(|a| a.id == id)
+        let adapter = adapter_by_id(id)
             .ok_or_else(|| format!("the host has no adapter for the tool `{id}`"))?;
         let names: Vec<String> = if cfg!(windows) {
             vec![format!("{id}.exe"), format!("{id}.cmd")]
@@ -382,7 +392,7 @@ impl Tool {
 
     #[cfg(test)]
     pub(crate) fn at_path(id: &str, path: &Path) -> Result<Self, String> {
-        let adapter = ADAPTERS.iter().find(|a| a.id == id).expect("an adapter");
+        let adapter = adapter_by_id(id).expect("an adapter");
         Self::at(path, adapter, None)
     }
 
@@ -420,7 +430,7 @@ impl Tool {
 
 /// The variables the steps of any tool may set.
 pub(crate) fn settable() -> Vec<String> {
-    (ADAPTERS.iter())
+    all_adapters()
         .flat_map(|a| a.settable)
         .map(|&name| name.to_owned())
         .collect()
@@ -428,14 +438,12 @@ pub(crate) fn settable() -> Vec<String> {
 
 /// A step sets only the variables of its own tool's adapter.
 pub(crate) fn authorize(step: &ToolchainStep) -> Result<(), String> {
-    let adapter = (ADAPTERS.iter())
-        .find(|a| a.id == step.toolchain.id)
-        .ok_or_else(|| {
-            format!(
-                "the host has no adapter for the tool `{}`",
-                step.toolchain.id
-            )
-        })?;
+    let adapter = adapter_by_id(&step.toolchain.id).ok_or_else(|| {
+        format!(
+            "the host has no adapter for the tool `{}`",
+            step.toolchain.id
+        )
+    })?;
     match (step.environment.iter()).find(|v| !adapter.settable.contains(&v.key.as_str())) {
         Some(v) => Err(format!(
             "step `{}` sets `{}`, which `{}` does not take",
@@ -472,8 +480,7 @@ pub(crate) fn authorize_launch_parts(
         }
         return Ok(());
     };
-    let adapter = (ADAPTERS.iter())
-        .find(|a| a.id == runtime.id)
+    let adapter = adapter_by_id(&runtime.id)
         .ok_or_else(|| format!("the host has no adapter for the tool `{}`", runtime.id))?;
     (adapter.validate_launch_args)(runtime_arguments)?;
     match (environment.iter()).find(|v| !adapter.launch_settable.contains(&v.key.as_str())) {
@@ -503,3 +510,7 @@ fn executable(path: &Path) -> bool {
 #[cfg(all(test, unix))]
 #[path = "tools_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "tools_llvm_tests.rs"]
+mod llvm_tests;
