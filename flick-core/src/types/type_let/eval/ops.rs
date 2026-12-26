@@ -177,6 +177,26 @@ fn symbol(op: Op) -> &'static str {
     }
 }
 
+pub(super) fn succ(n: Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
+    Ok(match n {
+        Type::Index(i) if matches!(*i, Index::Int(_)) => {
+            let Index::Int(n) = *i else {
+                unreachable!("a number")
+            };
+            let next = n
+                .checked_add(1)
+                .ok_or_else(|| too_large(&format!("Succ {n}")))?;
+            let next = fuel.check_int_bits(next)?;
+            fuel.charge_nodes(1)?;
+            index(Index::Int(next))
+        }
+        other => {
+            fuel.charge_nodes(1)?;
+            index(Index::Succ(Box::new(other)))
+        }
+    })
+}
+
 /// `Yes` or `No`, by the name of the member.
 pub(super) fn truth(value: &Type) -> Option<bool> {
     match value {

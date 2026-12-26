@@ -83,6 +83,35 @@ Edit latencies include the LSP worker's 15 ms analysis debounce. Peak and retain
 | `lsp_edits` — dependent `Helper` edit + updated hover | 17.2 | 0.25 | 17.8 | 541.8 / 541.8 |
 | `lsp_edits` — cancelled live edit (`JoinAcc` + `$/cancelRequest`) | 0.25 | 0.05 | 0.48 | 541.8 / 541.8 |
 
+## Comparing by the outer constructor (#2631)
+
+Measured on 2026-12-26 on the host above. Each workload is one module of 60 functions, `f : A -> B` with `let f x = x`, where `A` and `B` are lists of 150–156 numbers that a `type let rec` builds. Native times are the fastest of eight `flick check` runs with a warm cache, both binaries built with one profile. Wasm times are the fastest of three `Session.update` calls in Node. The slow baseline ran once.
+
+| Workload | Native before | Native after | Wasm before | Wasm after |
+| --- | ---: | ---: | ---: | ---: |
+| short, `Add 2 3` against `5` | 34 ms | 33 ms | 10 ms | 13 ms |
+| equal lists | 175 ms | 158 ms | 189 ms | 200 ms |
+| a list against `[]` | 97 ms | 94 ms | 91 ms | 105 ms |
+| the first item differs | 152 ms | 146 ms | 166 ms | 162 ms |
+| the last item differs | 152 ms | 147 ms | 165 ms | 167 ms |
+| the rest is a variable | 75,360 ms | 520 ms | 73,257 ms | 372 ms |
+
+In the rows that differ, the lists are arguments of an alias that ignores them, so the module is accepted. With an empty cache, a module without such lists takes about 1.5 s with either binary.
+
+**Merged: no copies of what follows a constructor.** A list whose rest is unknown stays a chain of `Cons`. Normalizing it copied the rest at every constructor, and the comparison normalized the rest again at every constructor, which took cubic time. Both now borrow the rest and reduce only its end. The passes that expand aliases, name type variables and publish interfaces copied the rest in the same way and no longer do. Peak memory of the last row stays at 111 MiB. The pinned steps, depth and nodes of `cost_tests` and `wasm-parity.mjs` do not change.
+
+**Not merged**, for lack of a benefit. These prototypes also ran on six workloads whose calls wait for a variable of the function until it is used.
+
+| Prototype | Result |
+| --- | --- |
+| Reduce each side once per comparison instead of twice | no measurable difference |
+| Compare the outer constructors first and stop when they differ | no measurable difference: the rest of the check takes the time |
+| Keep the values of closed calls for the whole module | one workload of 13 improves, 410 → 147 ms |
+
+The own modules of `advent-of-typescript-2023`, `type-level-records` and `type-recursion` check in the same time with the baseline, the merged change plus the first prototype, and the third prototype (537, 52 and 44 ms).
+
+The controls of the issue hold: with `Down (Pred 0)`, a recursive `Down` and one that matches its argument report `FLICK-T096`, and `type let Down _ = 0` passes.
+
 ## WASM bundle and repository gates
 
 - **`just wasm` / `just docs-wasm`**: passed (`flick_wasm.wasm`: **8,309,454 bytes raw** ≤ 10,000,000, **2,989,867 bytes gzipped** ≤ 2,990,000; `flick_vm_wasm.wasm`: **7,227,000 bytes raw** ≤ 7,260,000, **2,170,320 bytes gzipped** ≤ 2,200,000)

@@ -195,17 +195,16 @@ impl Index {
     /// arguments and the values a closure or a thunk keeps.
     #[must_use]
     pub fn map_types(&self, f: &mut dyn FnMut(&Type) -> Type) -> Index {
-        let mut all = |ts: &[Type]| ts.iter().map(&mut *f).collect::<Vec<_>>();
         match self {
             Index::Int(_) | Index::Char(_) => self.clone(),
-            Index::List(items) => Index::List(all(items)),
+            Index::List(items) => Index::List(items.iter().map(f).collect()),
             Index::Cons(head, tail) => {
-                let mut parts = all(&[(**head).clone(), (**tail).clone()]).into_iter();
-                let (head, tail) = (parts.next().expect("head"), parts.next().expect("tail"));
-                Index::Cons(Box::new(head), Box::new(tail))
+                let head = f(head);
+                Index::Cons(Box::new(head), Box::new(f(tail)))
             }
             Index::Succ(inner) => Index::Succ(Box::new(f(inner))),
             Index::Apply { fun, args } => {
+                let mut all = |ts: &[Type]| ts.iter().map(&mut *f).collect::<Vec<_>>();
                 let fun = match fun {
                     Fun::Closure { lam, env } => Fun::Closure {
                         lam: lam.clone(),

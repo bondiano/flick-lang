@@ -167,8 +167,8 @@ impl Checker<'_> {
             }
         }
         t.visit(&mut |ty| {
-            if let Type::Skolem(s) = self.store.resolve(ty) {
-                used.insert(self.store.skolem_name(s).to_owned());
+            if let Type::Skolem(s) = &*self.store.head(ty) {
+                used.insert(self.store.skolem_name(*s).to_owned());
             }
         });
         used

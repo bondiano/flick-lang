@@ -327,6 +327,8 @@ fn long_program(lines: usize) -> String {
 
 #[path = "scaling/adt.rs"]
 mod adt;
+#[path = "scaling/indices.rs"]
+mod indices;
 
 /// A stage of a build after checking, timed on a compiled module.
 type Stage = fn(&Compilation, &SourceMap) -> Duration;

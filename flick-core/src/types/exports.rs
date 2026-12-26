@@ -473,6 +473,11 @@ impl Checker<'_> {
         } else {
             t
         };
+        self.settle_arrow_stages(&self.without_aliases(&t))
+    }
+
+    /// `t`, whose arrows are settled, with its transparent aliases expanded.
+    fn without_aliases(&self, t: &Type) -> Type {
         let (head, args) = t.spine();
         if let Type::Con { module, name } = head
             && let Some(Form::Alias {
@@ -490,7 +495,7 @@ impl Checker<'_> {
             let rest = args[params.len()..].iter().map(|a| (*a).clone());
             return self.exported(&Type::apps(body.substitute(&subst), rest));
         }
-        let mapped = match t.map_children(&mut |c| self.exported(c)) {
+        match t.map_children(&mut |c| self.without_aliases(c)) {
             Type::Captured {
                 ty,
                 captures,
@@ -507,7 +512,6 @@ impl Checker<'_> {
                 captures: Box::new(self.exported_capture_bound(&captures)),
             },
             other => other,
-        };
-        self.settle_arrow_stages(&mapped)
+        }
     }
 }

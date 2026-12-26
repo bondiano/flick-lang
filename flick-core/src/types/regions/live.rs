@@ -358,8 +358,8 @@ impl Checker<'_> {
                 if matches!(unfold, Unfold::Again) {
                     return other.clone();
                 }
-                let expanded = self.qualified_head(other);
-                let elided = if matches!(expanded, Type::Fun { .. }) {
+                let expanded = self.borrowed_head(other);
+                let elided = if matches!(*expanded, Type::Fun { .. }) {
                     self.elide(&expanded, held, kinds, path)
                 } else {
                     other.map_children(&mut |c| self.elide(c, &none, kinds, path))
