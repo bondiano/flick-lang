@@ -7,7 +7,7 @@ use super::super::body::Body;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::mem0;
-use super::counts::{COUNT, NEW_POINTER, address, drop, dup, is_new, push};
+use super::counts::{COUNT, NEW_POINTER, address, charge_items, drop, dup, is_new, push};
 use super::emit::{AUX, FIRST_SLOT, set_slot};
 use super::objects::{expect_pointer, find_cap, give_up};
 use super::strings::emit_return_after_bailout;
@@ -252,6 +252,7 @@ pub(super) fn append() -> Body {
             I::LocalSet(to),
         ],
     );
+    charge_items(&mut f, right_len);
     copy_items(&mut f, right_first, to, right_len, item, scratch);
     set_len(&mut f, object, total);
     drop(&mut f, right, scratch, count);
@@ -268,6 +269,7 @@ pub(super) fn append() -> Body {
             I::LocalSet(to),
         ],
     );
+    charge_items(&mut f, total);
     copy_items(&mut f, left_first, to, left_len, item, scratch);
     copy_items(&mut f, right_first, to, right_len, item, scratch);
     drop(&mut f, left, scratch, count);

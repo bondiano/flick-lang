@@ -7,20 +7,24 @@ use std::mem;
 use super::cold::ColdObject;
 use super::heap::FlatHeap;
 use super::layout::{
-    HEADER_WORDS, OBJ_CELL, inline_slots, object_slots, with_aux, word0_kind, word0_refcount,
-    word0_with_refcount,
+    HEADER_WORDS, OBJ_CELL, OBJ_LIST, inline_slots, object_slots, with_aux, word0_kind,
+    word0_refcount, word0_with_refcount, word1_cap_words,
 };
 use super::val::FlatVal;
 use crate::heap::{Data, Error};
 
-/// The length of a list with so many items that dropping it takes more than a
-/// step.
-const fn long_list(w0: u64, w1: u64) -> Option<usize> {
-    let slots = object_slots(w0, w1);
-    if inline_slots(slots).is_none() {
-        Some(slots)
+/// Whether an object is a list whose items take a step each when it is dropped.
+/// The size of the block tells, as the length goes down on the way.
+pub(super) const fn is_long_list(w0: u64, w1: u64) -> bool {
+    word0_kind(w0) == OBJ_LIST && inline_slots(word1_cap_words(w1) - HEADER_WORDS).is_none()
+}
+
+/// The items such a list still has.
+const fn waiting_items(w0: u64, w1: u64) -> usize {
+    if is_long_list(w0, w1) {
+        object_slots(w0, w1)
     } else {
-        None
+        0
     }
 }
 
@@ -54,7 +58,7 @@ impl FlatHeap {
             let entries = Self::cold_idx_of_header(w0, w1)
                 .and_then(|idx| self.cold_get(idx))
                 .and_then(ColdObject::entries);
-            count += 1 + entries.map_or_else(|| long_list(w0, w1).unwrap_or(0), Vec::len);
+            count += 1 + entries.map_or_else(|| waiting_items(w0, w1), Vec::len);
             ptr = word0_refcount(w0);
         }
         count
@@ -118,8 +122,9 @@ impl FlatHeap {
                 return Ok(steps);
             }
         }
-        if let Some(len) = long_list(w0, w1) {
-            return self.release_items(ptr, len, budget);
+        let items = waiting_items(w0, w1);
+        if items > 0 {
+            return self.release_items(ptr, items, budget);
         }
         self.dead = word0_refcount(w0);
         for slot in 0..object_slots(w0, w1) {

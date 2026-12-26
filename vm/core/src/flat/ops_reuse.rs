@@ -5,6 +5,7 @@ use std::mem;
 use flick_core::ir::memory::{self, LocalArrayIntrinsic};
 
 use super::cold::ColdObject;
+use super::deferred_drop::is_long_list;
 use super::heap::FlatHeap;
 use super::interners::{ShapeId, TAG_LIST, TagId};
 use super::layout::{
@@ -42,7 +43,10 @@ impl FlatHeap {
         } else {
             ReuseKind::Tagged
         };
-        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
+        // a long list goes in slices, and what takes its place needs less room
+        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0
+            || is_long_list(w0, self.words[ptr as usize + 1])
+        {
             self.drop_val(val)?;
             return Ok(FlatVal::REUSE_NULL);
         }
