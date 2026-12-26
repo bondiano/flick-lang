@@ -271,6 +271,7 @@ test("playground WASM hashFiles key covers every crate, build script, package, a
     "backends/js/package/component.wasm",
     "backends/js/package/backend.json",
     "docs/scripts/bundle-ui-package.mjs",
+    "docs/scripts/save-builtin-interfaces.mjs",
     "packages/ui/plugin/component.wasm",
   ]) {
     assert.ok(existsSync(path.join(repoRoot, required)), `expected input file to exist: ${required}`);

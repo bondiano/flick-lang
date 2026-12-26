@@ -63,12 +63,23 @@ try {
         worker.onerror = (event) => { clearTimeout(timeout); reject(new Error(event.message)); };
       });
       const workerReadyMs = performance.now() - openedAt;
+      // The page connects the backend worker, as playground/compiler.ts does.
+      let backend;
+      const connectBackend = (backendPortReady) => {
+        backend = new Worker("/backend.worker.ts", { type: "module" });
+        backend.onerror = (event) => worker.postMessage({ backendPortError: event.message });
+        const { port1, port2 } = new MessageChannel();
+        backend.postMessage({ action: "attach_port", id: 0 }, [port2]);
+        worker.postMessage({ backendPortReady }, [port1]);
+      };
+      const close = () => Promise.all([worker.terminate(), backend?.terminate()]);
       let id = 0;
       const request = (operation) => new Promise((resolve, reject) => {
         const at = performance.now();
         const expected = ++id;
         const timeout = setTimeout(() => reject(new Error(`${operation.action} timed out`)), 120_000);
         worker.onmessage = (event) => {
+          if ("backendPortRequest" in event.data) return connectBackend(event.data.backendPortRequest);
           clearTimeout(timeout);
           if (event.data.error) reject(new Error(event.data.error));
           else if (event.data.id !== expected) reject(new Error("stale worker reply"));
@@ -77,12 +88,12 @@ try {
         worker.onerror = (event) => { clearTimeout(timeout); reject(new Error(event.message)); };
         worker.postMessage({ ...operation, id: expected });
       });
-      return { worker, request, workerReadyMs };
+      return { close, request, workerReadyMs };
     };
     // Measure cold worker startup + load + first check + first debug build per fixture.
     const cold = [];
     for (const fixture of fixtures) {
-      const { worker, request, workerReadyMs } = await open();
+      const { close, request, workerReadyMs } = await open();
       const loaded = await request({ action: "load" });
       const firstCheck = await request({ action: "check", source: fixture.source, packages });
       if (firstCheck.result.some((d) => d.severity === "error")) {
@@ -92,7 +103,7 @@ try {
       if (!firstBuild.result.files || !firstBuild.result.entry) {
         throw new Error(`cold build failed for ${fixture.name}: ${JSON.stringify(firstBuild.result)}`);
       }
-      await worker.terminate();
+      await close();
       cold.push({
         fixture: fixture.name,
         packages,
@@ -113,7 +124,7 @@ try {
     const results = [];
     for (const fixture of fixtures) {
       for (const scenario of ["diagnostics-only", "edit-first-emit", "checked-first-emit", "unchanged-profile", "check-after-direct-run", "large-check-small-run"]) {
-        const { worker, request } = await open();
+        const { close, request } = await open();
         const loaded = await request({ action: "load" });
         const observations = [];
         let peak = loaded.measurement.linearMemoryBytes;
@@ -146,7 +157,7 @@ try {
           peak = Math.max(peak, measured.measurement.linearMemoryBytes);
           if (i >= 0) observations.push({ roundTripMs: measured.roundTripMs, ...measured.measurement });
         }
-        await worker.terminate();
+        await close();
         results.push({ fixture: fixture.name, packages, scenario, compilerVersion: loaded.result,
           initialLinearMemoryBytes: loaded.measurement.linearMemoryBytes, peakLinearMemoryBytes: peak, observations });
       }
@@ -155,7 +166,7 @@ try {
     // timing. Hash the complete payload, including JS, declarations, file
     // map, entry and diagnostics, for exact baseline/candidate comparison.
     const validation = [];
-    const { worker, request } = await open();
+    const { close, request } = await open();
     const original = 'module Main exposing (answer, main)\n\nimport Host\nimport Platform\n// привет 😀\nanswer : String\nlet answer = "first"\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line answer\n';
     const revisions = [original, original.replace('"first"', '"second 🎉"'), original.replace('"first"', '42'), original.replace('"first"', '"fixed"'), "", original];
     for (let revision = 0; revision < revisions.length; ++revision) {
@@ -179,7 +190,7 @@ try {
         validation.push({ revision, profile, sha256: Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("") });
       }
     }
-    await worker.terminate();
+    await close();
     return { cold, runs: results, validation };
   }, { fixtures, packages: selectedPackages, samples, warmup });
   const distribution = (values) => {

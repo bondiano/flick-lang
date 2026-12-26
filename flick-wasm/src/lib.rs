@@ -28,6 +28,7 @@ use flick_core::types::EvalBudget;
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
 
+mod builtins;
 mod component;
 mod format;
 mod ide;
@@ -37,6 +38,7 @@ mod repl;
 mod session_support;
 mod utf16;
 
+pub use builtins::{builtin_interfaces, install_builtin_interfaces};
 pub use format::format;
 
 pub use packages::offered_packages;
