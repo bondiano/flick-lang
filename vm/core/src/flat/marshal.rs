@@ -10,11 +10,12 @@ use crate::heap::{
     ArenaView, Data, DictionaryValue, Error, Heap, ObjectId, OwnerHandle, RecordFields, Value,
 };
 
-use super::cold::{ColdObject, FlatDictVal};
+use super::cold::ColdObject;
+use super::dictionaries::DictShapeId;
 use super::heap::{FlatCause, FlatHeap, FlatId};
 use super::interners::{FieldId, ShapeId, TagId};
 use super::layout::{
-    OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CELL, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64,
+    OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CELL, OBJ_CLOSURE, OBJ_DICT, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64,
     OBJ_LIST_SLICE, OBJ_RECORD, OBJ_TAGGED, OBJ_U64, OBJ_UTF16, OBJ_VAR_CELL, word0_flags,
     word0_kind, word0_slot_count, word1_aux_id, word1_meta,
 };
@@ -237,19 +238,14 @@ pub(crate) fn import_object_id(
             flat.alloc_boxed_agg(v, layout.clone())
         }
         Data::Dictionary(entries) => {
-            let mut out_entries = Vec::with_capacity(entries.len());
-            for (lbl, dv) in entries {
-                let fdv = match dv {
-                    DictionaryValue::Value(v) => {
-                        FlatDictVal::Value(import_value(cold, flat, &v.representation(), state)?)
-                    }
-                    DictionaryValue::Getter(v) => {
-                        FlatDictVal::Getter(import_value(cold, flat, &v.representation(), state)?)
-                    }
-                };
-                out_entries.push((*lbl, fdv));
+            let mut labels = Vec::with_capacity(entries.len());
+            let mut values = Vec::with_capacity(entries.len());
+            for (label, entry) in entries {
+                labels.push((*label, matches!(entry, DictionaryValue::Getter(_))));
+                let (DictionaryValue::Value(value) | DictionaryValue::Getter(value)) = entry;
+                values.push(import_value(cold, flat, &value.representation(), state)?);
             }
-            flat.alloc_dict(out_entries)
+            flat.alloc_dict(DictShapeId::intern(&labels), &values)?
         }
         Data::Var {
             execution,
@@ -478,6 +474,19 @@ pub(crate) fn export_ptr(
                     captures: caps,
                 })
             }
+        }
+        OBJ_DICT => {
+            let entries = DictShapeId::from_raw(word1_aux_id(w1)).entries();
+            let values = export_ptr_slots(flat, cold, ptr, entries.len(), state)?;
+            let entries = entries.iter().zip(values).map(|(&(label, getter), value)| {
+                let entry = if getter {
+                    DictionaryValue::Getter(value)
+                } else {
+                    DictionaryValue::Value(value)
+                };
+                (label, entry)
+            });
+            cold.allocate(Data::Dictionary(entries.collect()))
         }
         OBJ_VAR_CELL => {
             let exec = word1_aux_id(w1) as usize;

@@ -13,8 +13,7 @@ use crate::native::backend::ArenaHost;
 use crate::native::hooks::RegionBailoutKind;
 use crate::opcode::Prepared as EnginePrepared;
 use flick_vm_core::DictLabelId;
-use flick_vm_core::flat::cold::FlatDictVal;
-use flick_vm_core::flat::{FieldId, FlatHeap, FlatVal, TagId};
+use flick_vm_core::flat::{DictShapeId, FieldId, FlatHeap, FlatVal, TagId};
 
 pub(crate) fn unmarshal_reg(
     host: &dyn ArenaHost,
@@ -179,19 +178,13 @@ fn unmarshal_val(
             UnmarshalWork::BuildDict { entries } => {
                 let start = results.len() - entries.len();
                 let vals: Vec<FlatVal> = results.drain(start..).collect();
-                let dict_entries: Vec<(DictLabelId, FlatDictVal)> = entries
-                    .into_iter()
-                    .zip(vals)
-                    .map(|((name, is_getter), val)| {
-                        let dv = if is_getter {
-                            FlatDictVal::Getter(val)
-                        } else {
-                            FlatDictVal::Value(val)
-                        };
-                        (DictLabelId::intern(&name), dv)
-                    })
+                let entries: Vec<_> = (entries.iter())
+                    .map(|(name, getter)| (DictLabelId::intern(name), *getter))
                     .collect();
-                results.push(heap.alloc_dict(dict_entries));
+                let Ok(dict) = heap.alloc_dict(DictShapeId::intern(&entries), &vals) else {
+                    return Err(fail(heap, results, RegionBailoutKind::UnrepresentableValue));
+                };
+                results.push(dict);
             }
             UnmarshalWork::BuildListSlice { offset, len } => {
                 let backing = results.pop().expect("backing list");

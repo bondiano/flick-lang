@@ -3,13 +3,12 @@
 
 use crate::causes::{CauseData, DefectSpec, StoredReason};
 use crate::heap::{
-    ArenaHandle, Data, DictionaryValue, Error, GraphData, GraphEdge, GraphNode, GraphWalkerData,
-    Heap, IteratorState, LayerData, LazyState, RecordFields, SeqData, Value,
+    ArenaHandle, Data, Error, GraphData, GraphEdge, GraphNode, GraphWalkerData, Heap,
+    IteratorState, LayerData, LazyState, RecordFields, SeqData, Value,
 };
 
 use super::cold::{
-    ColdObject, FlatDictVal, FlatIteratorState, FlatLayerData, FlatLazyState, FlatSeqData,
-    FlatStoredReason,
+    ColdObject, FlatIteratorState, FlatLayerData, FlatLazyState, FlatSeqData, FlatStoredReason,
 };
 use super::heap::FlatHeap;
 use super::marshal::{MarshalOutState, alloc_cold_tagged, export_val_slice, export_value};
@@ -301,21 +300,6 @@ pub(crate) fn export_cold(
                 services: sv,
                 refs: rv,
             })
-        }
-        ColdObject::Dictionary { entries } => {
-            let mut out = Vec::with_capacity(entries.len());
-            for (lbl, fdv) in entries {
-                let dv = match fdv {
-                    FlatDictVal::Value(v) => {
-                        DictionaryValue::Value(export_value(flat, cold, *v, state)?)
-                    }
-                    FlatDictVal::Getter(v) => {
-                        DictionaryValue::Getter(export_value(flat, cold, *v, state)?)
-                    }
-                };
-                out.push((*lbl, dv));
-            }
-            cold.allocate(Data::Dictionary(out))
         }
         ColdObject::BoxedAgg { layout, value } => {
             let v = export_value(flat, cold, *value, state)?;

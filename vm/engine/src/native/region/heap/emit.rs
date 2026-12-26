@@ -1,11 +1,10 @@
 //! Code that reads the objects of the VM heap, laid out as
 //! `flick_vm_core::flat::layout` describes them.
 
-use flick_core::ir::Pat;
 use flick_core::ir::memory::{Intrinsic, ListIntrinsic};
 use flick_vm_core::flat::{
     FieldId, FlatVal, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST_SLICE,
-    OBJ_RECORD, OBJ_TAGGED, TAG_LIST, TagId,
+    OBJ_RECORD, OBJ_TAGGED, TAG_LIST,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -14,10 +13,11 @@ use super::super::emit::emit_fuel_tick;
 use super::super::emit_call_ops::emit_global_load;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
-use super::super::emit_ops_match::emit_match_flag;
 use super::super::layout::{
     BAILOUT_GUARD, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_STATIC_CLOSURE,
 };
+use super::dictionaries::emit_method;
+use super::patterns::emit_match;
 use super::{GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, make};
 use crate::opcode::Instr;
 
@@ -86,7 +86,8 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) ->
             args,
         } => {
             let kept = keep_value(em, args[0]);
-            emit_list_view(em, args[0]);
+            em.f.instruction(&I::LocalGet(kept));
+            emit_view_of(em);
             em.f.instruction(&I::LocalGet(em.s_i32_3));
             emit_box_i32(em);
             set_slot(em, *dst);
@@ -107,6 +108,11 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) ->
             make::emit_list_find(em, *dst, *index, *list);
             emit_two_ways(em, *some_pc, *none_pc);
         }
+        Instr::Method {
+            dst,
+            dictionary,
+            field,
+        } => emit_method(em, *dst, *dictionary, *field),
         _ => return make::emit_instr(em, instr),
     }
     true
@@ -308,7 +314,7 @@ pub(super) fn emit_field_slot(em: &mut FnEmitter<'_, '_>, field: FieldId) {
 /// Replaces the key on the stack with what `lookup` answers for it. Each place
 /// remembers its last answer, and an answer never changes: a shape keeps its
 /// fields, and a module belongs to one image. Clobbers `s_i32_2` and `s_i32_3`.
-fn emit_cached(em: &mut FnEmitter<'_, '_>, lookup: impl FnOnce(&mut FnEmitter<'_, '_>)) {
+pub(super) fn emit_cached(em: &mut FnEmitter<'_, '_>, lookup: impl FnOnce(&mut FnEmitter<'_, '_>)) {
     let heap = em.ctx.heap.as_mut().expect("a module over the heap");
     let cache = heap.next_cache;
     heap.next_cache += 1;
@@ -347,54 +353,9 @@ fn emit_cached(em: &mut FnEmitter<'_, '_>, lookup: impl FnOnce(&mut FnEmitter<'_
     em.pop_end();
 }
 
-/// Leaves whether `object` matches a simple pattern.
-pub(super) fn emit_match(em: &mut FnEmitter<'_, '_>, object: usize, pattern: &Pat) {
-    match pattern {
-        Pat::Con(con, _) => {
-            let tag = TagId::intern(&format!("{}.{}.{}", con.module, con.ty, con.name));
-            emit_tag(em, object);
-            push_ops(
-                em,
-                &[
-                    I::LocalGet(em.s_i32_1),
-                    I::I32Const(tag.raw().cast_signed()),
-                    I::I32Eq,
-                ],
-            );
-            em.push_if(BlockType::Result(ValType::I32));
-            let ordinary = i32::try_from(con.arity).expect("arity fits i32");
-            let total = i32::try_from(con.arity + con.dicts).expect("fields fit i32");
-            push_ops(
-                em,
-                &[
-                    I::LocalGet(em.s_i32_2),
-                    I::I32Const(ordinary),
-                    I::I32Ne,
-                    I::LocalGet(em.s_i32_3),
-                    I::I32Const(total),
-                    I::I32Ne,
-                    I::I32Or,
-                ],
-            );
-            bail_if(em);
-            em.f.instruction(&I::I32Const(1));
-            em.push_else();
-            em.f.instruction(&I::I32Const(0));
-            em.pop_end();
-        }
-        Pat::List(..) => {
-            emit_list_view(em, object);
-            push_ops(em, &[I::LocalGet(em.s_i32_3), I::I32Eqz]);
-        }
-        // the others look at no object
-        _ => emit_match_flag(em, object, pattern),
-    }
-}
-
-/// Reads the constructor in `object`: `s_i32_1` is its tag, `s_i32_2` the count
-/// of its ordinary fields and `s_i32_3` that of all its fields.
-pub(in super::super) fn emit_tag(em: &mut FnEmitter<'_, '_>, object: usize) {
-    let object = em.slot(object);
+/// Reads the constructor in the local `object`: `s_i32_1` is its tag, `s_i32_2`
+/// the count of its ordinary fields and `s_i32_3` that of all its fields.
+pub(in super::super) fn emit_tag(em: &mut FnEmitter<'_, '_>, object: u32) {
     em.f.instruction(&I::LocalGet(object));
     emit_has_tag(em, TAG_NOMINAL);
     em.push_if(BlockType::Empty);
@@ -433,16 +394,10 @@ pub(in super::super) fn emit_tag(em: &mut FnEmitter<'_, '_>, object: usize) {
     em.pop_end();
 }
 
-/// Reads the list in `source`: `s_i32_1` is the address of the object with its
-/// items, `s_i32_2` the index of the first of them and `s_i32_3` their count.
-pub(super) fn emit_list_view(em: &mut FnEmitter<'_, '_>, source: usize) {
-    let source = em.slot(source);
-    em.f.instruction(&I::LocalGet(source));
-    emit_view_of(em);
-}
-
-/// Like [`emit_list_view`], for the value on the stack. Clobbers `s_i64_2`.
-fn emit_view_of(em: &mut FnEmitter<'_, '_>) {
+/// Reads the list on the stack: `s_i64_2` points to the object with its items,
+/// whose address is `s_i32_1`, `s_i32_2` is the index of the first of them and
+/// `s_i32_3` their count.
+pub(super) fn emit_view_of(em: &mut FnEmitter<'_, '_>) {
     emit_object_kind(em);
     push_ops(em, &[I::I32Const(i32::from(OBJ_LIST_SLICE)), I::I32Eq]);
     em.push_if(BlockType::Empty);

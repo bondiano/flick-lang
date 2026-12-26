@@ -2,7 +2,6 @@
 //! for native `FlatHeap` HAMT execution.
 
 use flick_core::ir::BinOp;
-use flick_vm_core::Error;
 use flick_vm_core::accounting::Unmetered;
 use flick_vm_core::bigint_norm::{bigint_text, normalize_bigint};
 use flick_vm_core::flat::cold::ColdObject;
@@ -14,6 +13,7 @@ use flick_vm_core::flat::layout::{
 use flick_vm_core::flat::{
     FlatHeap, FlatVal, TAG_LIST, TAG_NONE, TAG_SOME, TAG_TUPLE, TagId, intern_tag,
 };
+use flick_vm_core::{DictLabelId, Error};
 use flick_vm_stdlib::primitives::{
     binary_metered, hash_combine as combine, hash_mix as mix, hash_number,
     hash_optimize as optimize, hash_signed as signed, hash_unsigned as unsigned, hash_utf16_units,
@@ -262,16 +262,8 @@ pub(super) fn fallback_equal_cold(
 }
 
 pub(super) fn is_prim_dict(heap: &FlatHeap, dict: FlatVal) -> bool {
-    let Ok(ptr) = heap.check_ptr(dict) else {
-        return false;
-    };
-    let Some(ColdObject::Dictionary { entries }) = heap.cold_get(word1_aux_id(heap.word1(ptr)))
-    else {
-        return false;
-    };
-    entries
-        .iter()
-        .any(|(label, _)| label.as_str() == PRIM_HASH_DICT_KEY)
+    let is_primitive = |(label, _): &(DictLabelId, bool)| label.as_str() == PRIM_HASH_DICT_KEY;
+    (heap.dictionary(dict)).is_ok_and(|(_, entries)| entries.iter().any(is_primitive))
 }
 
 pub(super) fn is_prim_hash_map(heap: &FlatHeap, val: FlatVal) -> bool {

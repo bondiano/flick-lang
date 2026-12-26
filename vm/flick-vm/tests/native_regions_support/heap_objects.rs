@@ -339,7 +339,7 @@ fn run_in(heap: &mut Heap, function: &str, n: i32) -> ExecutionCounters {
     run_program(&PROGRAM, "Regions.Objects", heap, function, n)
 }
 
-fn run_program(
+pub fn run_program(
     program: &Program,
     module: &str,
     heap: &mut Heap,
@@ -372,7 +372,7 @@ fn run(function: &str, n: i32) -> ExecutionCounters {
     run_in(&mut Heap::new(), function, n)
 }
 
-fn is_in_place(counters: &ExecutionCounters) -> bool {
+pub fn is_in_place(counters: &ExecutionCounters) -> bool {
     counters.region_heap_calls > 0
         && counters.region_heap_calls == counters.region_calls
         && (counters.region_copies, counters.region_bailouts) == (0, 0)

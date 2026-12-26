@@ -4,8 +4,7 @@
 use std::mem;
 
 use flick_vm_core::Error;
-use flick_vm_core::flat::cold::{ColdObject, FlatDictVal};
-use flick_vm_core::flat::{FlatVal, OBJ_DICT, UNKNOWN_TABLE_IDX, word0_kind, word1_aux_id};
+use flick_vm_core::flat::{FlatVal, UNKNOWN_TABLE_IDX};
 
 use super::machine::{GlobalState, GuardMode, Machine};
 use super::opcode::{PoolVal, SpecCaptureSource};
@@ -83,23 +82,14 @@ impl Machine<'_, '_> {
                 } else {
                     hoisted_reps.get(src_idx - captures.len()).copied()
                 };
-                let Some(ptr) = dict_val.and_then(|v| self.heap.check_ptr(v).ok()) else {
-                    guards_ok = false;
-                    break;
-                };
-                if word0_kind(self.heap.word0(ptr)) != OBJ_DICT {
-                    guards_ok = false;
-                    break;
-                }
-                let Some(ColdObject::Dictionary { entries }) =
-                    self.heap.cold_get(word1_aux_id(self.heap.word1(ptr)))
+                let Some((ptr, entries)) = dict_val.and_then(|v| self.heap.dictionary(v).ok())
                 else {
                     guards_ok = false;
                     break;
                 };
                 let mut found_val = None;
                 let mut fuel_ok = true;
-                for (name, entry) in entries {
+                for (at, (name, getter)) in entries.iter().enumerate() {
                     if charge(
                         &mut self.fuel,
                         name.byte_len()
@@ -112,9 +102,7 @@ impl Machine<'_, '_> {
                         break;
                     }
                     if *name == target {
-                        if let FlatDictVal::Value(v) = entry {
-                            found_val = Some(*v);
-                        }
+                        found_val = (!getter).then(|| self.heap.slot(ptr, at));
                         break;
                     }
                 }

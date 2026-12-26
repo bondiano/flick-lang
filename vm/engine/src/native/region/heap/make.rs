@@ -1,33 +1,29 @@
 //! Code that makes objects in the VM heap and takes them apart.
 
-use flick_core::ir::Pat;
 use flick_core::ir::memory::ValueRep;
 use flick_vm_core::flat::{
     FieldId, FlatHeap, FlatVal, HEADER_WORDS, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_ORDINARY_TAG,
-    OBJ_RECORD, OBJ_TAGGED, TAG_MATCH, TAG_NONE, TAG_SOME, TagId, UNKNOWN_TABLE_IDX, pack_word0,
-    pack_word1,
+    OBJ_RECORD, OBJ_TAGGED, TAG_NONE, TAG_SOME, TagId, UNKNOWN_TABLE_IDX, pack_word0, pack_word1,
 };
 use wasm_encoder::{BlockType, Instruction as I};
 
 use super::super::arena::{GL_EXECUTION, mem0};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
-use super::super::emit_ops_match::is_simple_flag_pattern;
 use super::super::layout::{TAG_INT, TAG_PTR};
 use super::counts::{NEW_POINTER, address};
+use super::dictionaries::{self, emit_dictionary};
 use super::emit::{
     AUX, FIRST_SLOT, META, bail_if, emit_constant, emit_expect_object, emit_field_slot,
-    emit_has_tag, emit_list_view, emit_match, set_slot,
+    emit_has_tag, emit_view_of, set_slot,
 };
-use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE};
+use super::patterns::{emit_bindings, is_covered};
+use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS};
 use crate::flat_tables::compile_record_names;
-use crate::opcode::Instr;
-
-/// The most fields of an object made here; the size of its block fits a class.
-const MOST_FIELDS: usize = 8000;
+use crate::opcode::{Instr, Prepared as EnginePrepared};
 
 /// Whether `instr` makes an object, which the code here can do.
-pub(super) fn makes_object(tags: &[String], instr: &Instr) -> bool {
+pub(super) fn makes_object(bytecode: &EnginePrepared, instr: &Instr) -> bool {
     match instr {
         Instr::Construct {
             tag,
@@ -45,7 +41,7 @@ pub(super) fn makes_object(tags: &[String], instr: &Instr) -> bool {
             ..
         } => {
             let count = fields.len() + dicts.len();
-            count <= MOST_FIELDS && !is_nominal(&tags[*tag], count)
+            count <= MOST_FIELDS && !is_nominal(&bytecode.tags[*tag], count)
         }
         Instr::Record {
             fields,
@@ -59,7 +55,8 @@ pub(super) fn makes_object(tags: &[String], instr: &Instr) -> bool {
         Instr::Closure { captures, .. } => is_closure_size(captures),
         Instr::ClosureSpec(op) => op.hit_pc == 0 && is_closure_size(&op.captures),
         Instr::Update { .. } => true,
-        Instr::Match { pattern, .. } => is_simple_flag_pattern(pattern),
+        Instr::Dictionary { entries, .. } => dictionaries::is_covered(bytecode, entries),
+        Instr::Match { pattern, .. } => is_covered(pattern),
         _ => false,
     }
 }
@@ -134,6 +131,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             labels,
             values,
         } => emit_update(em, *dst, *object, labels, values),
+        Instr::Dictionary { dst, entries } => emit_dictionary(em, *dst, entries),
         Instr::Match {
             dst,
             object,
@@ -163,7 +161,7 @@ fn emit_block(em: &mut FnEmitter<'_, '_>, fields: usize) {
 }
 
 /// Keeps the address on the stack in `s_i32_1`, or returns after a bailout.
-fn keep_block(em: &mut FnEmitter<'_, '_>) {
+pub(super) fn keep_block(em: &mut FnEmitter<'_, '_>) {
     push_ops(em, &[I::LocalTee(em.s_i32_1), I::I32Eqz]);
     em.push_if(BlockType::Empty);
     push_ops(em, &[I::I64Const(0), I::Return]);
@@ -171,7 +169,7 @@ fn keep_block(em: &mut FnEmitter<'_, '_>) {
 }
 
 /// Makes an object of the locals `values`, whose address goes to `s_i32_1`.
-fn emit_object(
+pub(super) fn emit_object(
     em: &mut FnEmitter<'_, '_>,
     kind: u8,
     flags: u8,
@@ -210,7 +208,12 @@ fn emit_fields(em: &mut FnEmitter<'_, '_>, values: &[u32]) {
 }
 
 /// Sets `dst` to a pointer to the new object at `s_i32_1`.
-fn set_pointer(em: &mut FnEmitter<'_, '_>, dst: usize) {
+pub(super) fn set_pointer(em: &mut FnEmitter<'_, '_>, dst: usize) {
+    push_pointer(em);
+    set_slot(em, dst);
+}
+
+pub(super) fn push_pointer(em: &mut FnEmitter<'_, '_>) {
     push_ops(
         em,
         &[
@@ -222,10 +225,16 @@ fn set_pointer(em: &mut FnEmitter<'_, '_>, dst: usize) {
             I::I64Or,
         ],
     );
-    set_slot(em, dst);
 }
 
-fn emit_constructor(em: &mut FnEmitter<'_, '_>, tag: TagId, ordinary: usize, values: &[u32]) {
+/// Makes a constructor of the locals `values`, the first `ordinary` of which are
+/// its fields. Its address goes to `s_i32_1`.
+pub(super) fn emit_constructor(
+    em: &mut FnEmitter<'_, '_>,
+    tag: TagId,
+    ordinary: usize,
+    values: &[u32],
+) {
     let flags = ordinary_flag(ordinary, values.len());
     let meta = u16::try_from(ordinary).expect("fields fit u16");
     emit_object(em, OBJ_TAGGED, flags, tag.raw(), meta, values);
@@ -372,59 +381,6 @@ fn emit_update(
     set_pointer(em, dst);
 }
 
-/// Makes what `Instr::Match` gives: whether `pattern` matches, then the fields
-/// it binds, ordered by their names.
-fn emit_bindings(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, pattern: &Pat) {
-    let mut bound = Vec::new();
-    if let Pat::Con(_, fields) = pattern {
-        for (at, field) in (0..).zip(fields) {
-            if let Pat::Bind(name) = field {
-                bound.push((name.as_str(), at));
-            }
-        }
-        bound.sort_unstable();
-    }
-    let (field, value) = (em.s_i64_0, em.slot(object));
-    emit_match(em, object, pattern);
-    em.push_if(BlockType::Empty);
-    emit_match_object(em, true, bound.len());
-    for (at, (_, bound)) in (1..).zip(bound) {
-        address(&mut em.f, value);
-        push_ops(
-            em,
-            &[
-                I::I64Load(mem0(FIRST_SLOT + 8 * bound, 3)),
-                I::LocalSet(field),
-            ],
-        );
-        em.dup_value(field);
-        em.heap_store(&[
-            I::LocalGet(em.s_i32_1),
-            I::LocalGet(field),
-            I::I64Store(mem0(FIRST_SLOT + 8 * at, 3)),
-        ]);
-    }
-    em.push_else();
-    emit_match_object(em, false, 0);
-    em.pop_end();
-    set_pointer(em, dst);
-}
-
-fn emit_match_object(em: &mut FnEmitter<'_, '_>, matches: bool, bound: usize) {
-    let count = u16::try_from(1 + bound).expect("fields fit u16");
-    let cap = FlatHeap::rounded_words(HEADER_WORDS + 1 + bound);
-    emit_block(em, 1 + bound);
-    emit_header(em, OBJ_TAGGED, OBJ_FLAG_ORDINARY_TAG, 1 + bound);
-    let rest = pack_word1(TAG_MATCH.raw(), cap, count);
-    for (at, word) in [(AUX, rest), (FIRST_SLOT, FlatVal::from_bool(matches).raw())] {
-        em.heap_store(&[
-            I::LocalGet(em.s_i32_1),
-            I::I64Const(word.cast_signed()),
-            I::I64Store(mem0(at, 3)),
-        ]);
-    }
-}
-
 /// Leaves whether the item at `index` of `list` is there, with the list in
 /// `s_i64_0` and the address of the item, short of a header, in `s_i32_1`.
 fn emit_find_item(em: &mut FnEmitter<'_, '_>, index: usize, list: usize) {
@@ -433,7 +389,8 @@ fn emit_find_item(em: &mut FnEmitter<'_, '_>, index: usize, list: usize) {
     emit_has_tag(em, TAG_INT);
     em.f.instruction(&I::I32Eqz);
     bail_if(em);
-    emit_list_view(em, list);
+    em.f.instruction(&I::LocalGet(value));
+    emit_view_of(em);
     push_ops(
         em,
         &[

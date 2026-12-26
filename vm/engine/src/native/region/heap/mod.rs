@@ -7,12 +7,14 @@
 //! `flick_vm_core::flat::native_objects` says how the heap takes them over.
 
 mod counts;
+mod dictionaries;
 mod direct;
 pub(super) mod emit;
 mod linear;
 mod make;
 mod module;
 mod objects;
+pub(super) mod patterns;
 pub(crate) mod run;
 pub(super) mod select;
 
@@ -25,15 +27,19 @@ const IMP_FIELD_SLOT: u32 = 0;
 const IMP_CLOSURE_CODE: u32 = 1;
 const IMP_GROW: u32 = 2;
 const IMP_LOG_FULL: u32 = 3;
+const IMP_METHOD: u32 = 4;
 
 /// What a closure without code here runs.
-const FN_NO_CODE: u32 = 4;
+const FN_NO_CODE: u32 = 5;
 /// The functions of `objects`, which only a module that makes objects has.
-const FN_ALLOC: u32 = 5;
-const FN_RELEASE: u32 = 6;
-const FN_EMPTY: u32 = 7;
-const FN_REUSE: u32 = 8;
-const FN_UNIQUE: u32 = 9;
+const FN_ALLOC: u32 = 6;
+const FN_RELEASE: u32 = 7;
+const FN_EMPTY: u32 = 8;
+const FN_REUSE: u32 = 9;
+const FN_UNIQUE: u32 = 10;
+
+/// The most fields of an object made here; the size of its block fits a class.
+const MOST_FIELDS: usize = 8000;
 
 /// The address of the block native code keeps its state in.
 const GL_STATE: u32 = GL_ARENA_END;
@@ -46,6 +52,8 @@ pub(crate) struct HeapContext<'a> {
     next_cache: u32,
     /// The functions that can meet new objects.
     counting: &'a BTreeSet<usize>,
+    /// The fields of dictionaries that can have a getter.
+    getters: &'a BTreeSet<usize>,
     /// The stores into the heap emitted so far.
     stores: usize,
 }

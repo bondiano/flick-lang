@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fmt, iter};
 
 use flick_vm_core::Error;
-use flick_vm_core::flat::{FieldId, FlatHeap, FlatVal, ShapeId};
+use flick_vm_core::flat::{DictShapeId, FieldId, FlatHeap, FlatVal, ShapeId};
 use flick_vm_core::record_shapes::RecordShapeConfig;
 use flick_vm_heap::native::{HeapInstance, use_heap_memory};
 use flick_wasmtime_host::{EngineSpec, OptLevel, build_engine_with};
@@ -232,6 +232,16 @@ fn linker(engine: &Engine, bytecode: &EnginePrepared) -> wasmtime::Result<Linker
             caller.data_mut().take_log().cast_signed()
         },
     )?;
+    let labels = bytecode.dictionary_label_ids.clone();
+    linker.func_wrap("flick_vm", "method", move |shape: i32, field: i32| -> i32 {
+        let label = labels[field.cast_unsigned() as usize];
+        let entries = DictShapeId::from_raw(shape.cast_unsigned()).entries();
+        let Some(at) = entries.iter().position(|&(name, _)| name == label) else {
+            return -1;
+        };
+        // the lowest bit tells a getter
+        i32::try_from(at * 2).map_or(-1, |place| place | i32::from(entries[at].1))
+    })?;
     let codes = bytecode.code_indices.clone();
     linker.func_wrap("flick_vm", "closure_code", move |code: i32| -> i32 {
         (codes.get(&code.cast_unsigned()))

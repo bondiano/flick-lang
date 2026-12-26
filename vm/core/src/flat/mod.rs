@@ -6,6 +6,7 @@ pub mod c_struct;
 pub mod cold;
 mod compare;
 mod deferred_drop;
+pub mod dictionaries;
 pub mod heap;
 pub mod interners;
 pub mod layout;
@@ -48,6 +49,7 @@ mod c_struct_tests;
 #[cfg(test)]
 mod tests;
 
+pub use dictionaries::{DictEntries, DictShapeId};
 pub use heap::{FlatCause, FlatHeap, FlatId, FlatStats, HeapIdentity};
 pub use interners::{
     FieldId, FlatRecordShape, ShapeId, TAG_ERR, TAG_LIST, TAG_MATCH, TAG_NONE, TAG_OK,

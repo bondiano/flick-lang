@@ -6,9 +6,9 @@ use std::mem;
 use flick_core::ir::memory::{CellLayout, ValueRep};
 
 use flick_vm_core::Error;
-use flick_vm_core::flat::cold::{ColdObject, FlatDictVal};
+use flick_vm_core::flat::cold::ColdObject;
 use flick_vm_core::flat::{
-    FlatVal, OBJ_DICT, OBJ_FLAG_COLD_PAYLOAD, OBJ_RECORD, OBJ_TAGGED, ShapeId, TAG_TUPLE, TagId,
+    DictShapeId, FlatVal, OBJ_FLAG_COLD_PAYLOAD, OBJ_RECORD, OBJ_TAGGED, ShapeId, TAG_TUPLE, TagId,
     UNKNOWN_TABLE_IDX, intern_field, intern_tag, word0_flags, word0_kind, word1_aux_id,
 };
 use flick_vm_core::record_shapes::RecordShapeConfig;
@@ -28,6 +28,7 @@ impl Machine<'_, '_> {
         &mut self,
         dst: usize,
         entries: &[(usize, usize, bool)],
+        shape: DictShapeId,
     ) -> Result<(), Error> {
         for (idx, &(field_id, _, _)) in entries.iter().enumerate() {
             let label = self.image.dictionary_label_ids[field_id];
@@ -53,19 +54,7 @@ impl Machine<'_, '_> {
         }
         self.heap.admit_ordinary_slice(&self.scratch)?;
         let values = mem::take(&mut self.scratch);
-        let built = entries
-            .iter()
-            .zip(values)
-            .map(|(&(field_id, _, is_getter), value)| {
-                let entry = if is_getter {
-                    FlatDictVal::Getter(value)
-                } else {
-                    FlatDictVal::Value(value)
-                };
-                (self.image.dictionary_label_ids[field_id], entry)
-            })
-            .collect();
-        let val = self.heap.alloc_dict(built);
+        let val = self.heap.alloc_dict(shape, &values)?;
         self.store_raw(dst, val);
         Ok(())
     }
@@ -78,17 +67,9 @@ impl Machine<'_, '_> {
     ) -> Result<(), Error> {
         let target = self.image.dictionary_label_ids[field_id];
         let receiver = self.peek_value_rep(dictionary)?;
-        let ptr = self.heap.check_ptr(receiver)?;
-        if word0_kind(self.heap.word0(ptr)) != OBJ_DICT {
-            return Err(Error::ExpectedDictionary);
-        }
-        let Some(ColdObject::Dictionary { entries }) =
-            self.heap.cold_get(word1_aux_id(self.heap.word1(ptr)))
-        else {
-            return Err(Error::ExpectedDictionary);
-        };
+        let (ptr, entries) = self.heap.dictionary(receiver)?;
         let mut selected = None;
-        for (name, entry) in entries {
+        for (at, (name, getter)) in entries.iter().enumerate() {
             charge(
                 &mut self.fuel,
                 name.byte_len()
@@ -96,7 +77,7 @@ impl Machine<'_, '_> {
                     .saturating_add(1),
             )?;
             if *name == target {
-                selected = Some((*entry.val(), matches!(entry, FlatDictVal::Getter(_))));
+                selected = Some((self.heap.slot(ptr, at), *getter));
                 break;
             }
         }
@@ -268,29 +249,20 @@ impl Machine<'_, '_> {
                     .alloc_closure(self.execution, self.image.ir_codes[code], &built))
             }
             PoolNodeKind::Dictionary { entries } => {
+                let mut labels = Vec::with_capacity(entries.len());
                 let mut built = Vec::with_capacity(entries.len());
                 for (field_id, is_getter, val) in &entries {
                     let v = match self.eval_pool_val(val) {
                         Ok(v) => v,
                         Err(e) => {
-                            let vals = built
-                                .into_iter()
-                                .map(|(_, dv): (_, FlatDictVal)| match dv {
-                                    FlatDictVal::Value(v) | FlatDictVal::Getter(v) => v,
-                                })
-                                .collect();
-                            let _ = self.heap.drop_values(vals);
+                            let _ = self.heap.drop_values(built);
                             return Err(e);
                         }
                     };
-                    let dv = if *is_getter {
-                        FlatDictVal::Getter(v)
-                    } else {
-                        FlatDictVal::Value(v)
-                    };
-                    built.push((self.image.dictionary_label_ids[*field_id], dv));
+                    labels.push((self.image.dictionary_label_ids[*field_id], *is_getter));
+                    built.push(v);
                 }
-                Ok(self.heap.alloc_dict(built))
+                self.heap.alloc_dict(DictShapeId::intern(&labels), &built)
             }
             PoolNodeKind::Tagged {
                 tag,

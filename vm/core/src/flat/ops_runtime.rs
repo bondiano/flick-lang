@@ -6,19 +6,17 @@ use flick_core::ir::Lit;
 use flick_core::ir::memory::{self, MemorySpan};
 
 use super::cold::{
-    ColdObject, FlatCauseData, FlatDictVal, FlatExitData, FlatIteratorState, FlatLazyState,
-    FlatStoredReason,
+    ColdObject, FlatCauseData, FlatExitData, FlatIteratorState, FlatLazyState, FlatStoredReason,
 };
 use super::heap::{FlatCause, FlatHeap, FlatId};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_ARENA, OBJ_BIGINT, OBJ_BYTES, OBJ_CAUSE, OBJ_CELL, OBJ_COLD,
-    OBJ_CONTEXT, OBJ_DICT, OBJ_EXIT, OBJ_FLAG_STRING_ASCII, OBJ_LAZY, OBJ_LIST_ITER, OBJ_RECOVERY,
+    OBJ_CONTEXT, OBJ_EXIT, OBJ_FLAG_STRING_ASCII, OBJ_LAZY, OBJ_LIST_ITER, OBJ_RECOVERY,
     OBJ_REUSE_TOKEN, OBJ_SERVICE_TAG, OBJ_STRING, word0_kind, word1_aux_id,
 };
 use super::val::FlatVal;
 use crate::arena_block::ArenaBlock;
 use crate::causes::DefectSpec;
-use crate::dict_labels::DictLabelId;
 use crate::heap::{AsciiState, Error};
 use crate::plugins_buffers::ByteBuf;
 
@@ -125,26 +123,6 @@ impl FlatHeap {
             Lit::BigInt(s) => self.alloc_bigint(s.clone()),
             Lit::String(s) => self.alloc_string(s.clone()),
         })
-    }
-
-    pub fn alloc_dict(&mut self, entries: Vec<(DictLabelId, FlatDictVal)>) -> FlatVal {
-        self.alloc_cold(OBJ_DICT, 0, ColdObject::Dictionary { entries })
-    }
-
-    pub fn dict_entry(&self, dict: FlatVal, label: DictLabelId) -> Result<&FlatDictVal, Error> {
-        let ptr = self.check_ptr(dict)?;
-        if word0_kind(self.word0(ptr)) != OBJ_DICT {
-            return Err(Error::ExpectedDictionary);
-        }
-        let cold_idx = word1_aux_id(self.word1(ptr));
-        let Some(ColdObject::Dictionary { entries }) = self.cold_get(cold_idx) else {
-            return Err(Error::ExpectedDictionary);
-        };
-        entries
-            .iter()
-            .find(|(id, _)| *id == label)
-            .map(|(_, val)| val)
-            .ok_or_else(|| Error::MissingMethod(label.as_str().to_owned()))
     }
 
     pub fn alloc_cell(&mut self, execution: usize, val: FlatVal) -> (FlatId, FlatVal) {
