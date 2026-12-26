@@ -13,38 +13,66 @@ use super::make::{emit_constructor, push_pointer};
 use super::strings::emit_return_after_bailout;
 use super::{FN_ADD, FN_APPEND};
 
-/// The locals of a call. The closure and the list stay in their slots.
+/// The locals of a list function. Its arguments stay in their slots.
 #[derive(Clone, Copy)]
-struct Locals {
-    closure: u32,
+pub(super) struct Locals {
     /// What a fold has so far, or the list that is made.
-    acc: u32,
-    /// The items `List.partition` refuses.
-    others: u32,
-    item: u32,
-    result: u32,
+    pub(super) acc: u32,
+    /// The other list that is made.
+    pub(super) others: u32,
+    pub(super) item: u32,
+    pub(super) result: u32,
     /// The address of the first item.
-    first: u32,
-    len: u32,
-    at: u32,
+    pub(super) first: u32,
+    pub(super) len: u32,
+    pub(super) at: u32,
+    /// The address of the first item of another list.
+    pub(super) second: u32,
+}
+
+impl Locals {
+    pub(super) fn of(em: &FnEmitter<'_, '_>) -> Self {
+        let [others, acc, item, result, first, len, at, second] = em
+            .cb_locals
+            .expect("a function with a list function has them");
+        Self {
+            acc,
+            others,
+            item,
+            result,
+            first,
+            len,
+            at,
+            second,
+        }
+    }
 }
 
 pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, op: Op, args: &[usize]) {
+    let closure = em.slot(args[0]);
     let list = em.slot(*args.last().expect("a list"));
-    let [others, acc, item, result, first, len, at, _] =
-        em.cb_locals.expect("a function with a callback has them");
-    let l = Locals {
-        closure: em.slot(args[0]),
-        acc,
-        others,
-        item,
-        result,
-        first,
-        len,
-        at,
-    };
-    let is_backward = op == Op::FoldRight;
+    let l = Locals::of(em);
+    emit_find(em, list, &l);
+    emit_start(em, op, &l, args);
 
+    // an answer found early leaves the block
+    em.push_block(BlockType::Empty);
+    emit_times(em, &l, op == Op::FoldRight, |em| {
+        emit_item(em, l.first, l.at, l.item);
+        emit_apply(em, op, &l, closure);
+        emit_step(em, op, &l);
+    });
+    emit_end(em, op, &l);
+    em.pop_end();
+    em.drop_value(closure);
+    em.drop_value(list);
+    em.f.instruction(&I::LocalGet(l.result));
+    set_slot(em, dst);
+}
+
+/// Sets `l.first` and `l.len` to where the items of the local `list` are and
+/// their count.
+pub(super) fn emit_find(em: &mut FnEmitter<'_, '_>, list: u32, l: &Locals) {
     em.f.instruction(&I::LocalGet(list));
     emit_view_of(em);
     push_ops(
@@ -58,68 +86,66 @@ pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, op: Op, args: &[usize
             I::LocalSet(l.first),
             I::LocalGet(em.s_i32_3),
             I::LocalSet(l.len),
-            if is_backward {
-                I::LocalGet(l.len)
-            } else {
-                I::I32Const(0)
-            },
-            I::LocalSet(l.at),
         ],
     );
-    emit_start(em, op, &l, args);
+}
 
-    // an answer found early leaves the outer block
-    em.push_block(BlockType::Empty);
-    em.push_block(BlockType::Empty);
-    em.push_loop(BlockType::Empty);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(l.at),
-            if is_backward {
-                I::I32Const(0)
-            } else {
-                I::LocalGet(l.len)
-            },
-            I::I32Eq,
-            I::BrIf(1),
-        ],
-    );
+/// Runs `body` with `l.at` at every index below `l.len`, in a block and a loop
+/// of its own.
+pub(super) fn emit_times(
+    em: &mut FnEmitter<'_, '_>,
+    l: &Locals,
+    is_backward: bool,
+    body: impl FnOnce(&mut FnEmitter<'_, '_>),
+) {
+    let (start, end) = if is_backward {
+        (I::LocalGet(l.len), I::I32Const(0))
+    } else {
+        (I::I32Const(0), I::LocalGet(l.len))
+    };
     let step = [
         I::LocalGet(l.at),
         I::I32Const(if is_backward { -1 } else { 1 }),
         I::I32Add,
         I::LocalSet(l.at),
     ];
+    push_ops(em, &[start, I::LocalSet(l.at)]);
+    em.push_block(BlockType::Empty);
+    em.push_loop(BlockType::Empty);
+    push_ops(em, &[I::LocalGet(l.at), end, I::I32Eq, I::BrIf(1)]);
     if is_backward {
         push_ops(em, &step);
     }
-    push_ops(
-        em,
-        &[
-            I::LocalGet(l.first),
-            I::LocalGet(l.at),
-            I::I32Const(3),
-            I::I32Shl,
-            I::I32Add,
-            I::I64Load(mem0(FIRST_SLOT, 3)),
-            I::LocalSet(l.item),
-        ],
-    );
-    emit_apply(em, op, &l);
-    emit_step(em, op, &l);
+    body(em);
     if !is_backward {
         push_ops(em, &step);
     }
     em.f.instruction(&I::Br(0));
     em.pop_end();
     em.pop_end();
-    emit_end(em, op, &l);
-    em.pop_end();
-    em.drop_value(l.closure);
-    em.drop_value(list);
-    em.f.instruction(&I::LocalGet(l.result));
-    set_slot(em, dst);
+}
+
+/// Sets the local `to` to the item at `at` of those that start at `first`.
+pub(super) fn emit_item(em: &mut FnEmitter<'_, '_>, first: u32, at: u32, to: u32) {
+    push_ops(
+        em,
+        &[
+            I::LocalGet(first),
+            I::LocalGet(at),
+            I::I32Const(3),
+            I::I32Shl,
+            I::I32Add,
+            I::I64Load(mem0(FIRST_SLOT, 3)),
+            I::LocalSet(to),
+        ],
+    );
+}
+
+/// Sets the local `list` to a new list, which a closure or a step fills.
+pub(super) fn emit_empty(em: &mut FnEmitter<'_, '_>, list: u32) {
+    emit_constructor(em, TAG_LIST, 0, &[]);
+    push_pointer(em);
+    em.f.instruction(&I::LocalSet(list));
 }
 
 fn emit_start(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, args: &[usize]) {
@@ -134,37 +160,35 @@ fn emit_start(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, args: &[usize]) {
         Op::Find | Op::FindIndex | Op::Any | Op::All => &[],
     };
     for &list in lists {
-        emit_constructor(em, TAG_LIST, 0, &[]);
-        push_pointer(em);
-        em.f.instruction(&I::LocalSet(list));
+        emit_empty(em, list);
     }
 }
 
 /// Applies the closure to the item, which the list keeps, for `l.result`.
-fn emit_apply(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
-    em.dup_value(l.closure);
+fn emit_apply(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure: u32) {
+    em.dup_value(closure);
     match op {
         Op::MapIndexed => {
             em.f.instruction(&I::LocalGet(l.at));
             emit_box_i32(em);
             em.f.instruction(&I::LocalSet(l.result));
-            emit_indirect_apply(em, l.result, l.closure, l.result, false);
+            emit_indirect_apply(em, l.result, closure, l.result, false);
             em.dup_value(l.item);
             emit_indirect_apply(em, l.result, l.result, l.item, false);
         }
         Op::Fold => {
-            emit_indirect_apply(em, l.result, l.closure, l.acc, false);
+            emit_indirect_apply(em, l.result, closure, l.acc, false);
             em.dup_value(l.item);
             emit_indirect_apply(em, l.result, l.result, l.item, false);
         }
         Op::FoldRight => {
             em.dup_value(l.item);
-            emit_indirect_apply(em, l.result, l.closure, l.item, false);
+            emit_indirect_apply(em, l.result, closure, l.item, false);
             emit_indirect_apply(em, l.result, l.result, l.acc, false);
         }
         _ => {
             em.dup_value(l.item);
-            emit_indirect_apply(em, l.result, l.closure, l.item, false);
+            emit_indirect_apply(em, l.result, closure, l.item, false);
         }
     }
 }
@@ -183,13 +207,28 @@ fn if_answered(em: &mut FnEmitter<'_, '_>, l: &Locals, expected: bool) {
 }
 
 /// Adds the local `item`, which this takes, to the new list in the local `list`.
-fn emit_add(em: &mut FnEmitter<'_, '_>, list: u32, item: u32) {
+pub(super) fn emit_add(em: &mut FnEmitter<'_, '_>, list: u32, item: u32) {
     push_ops(
         em,
         &[
             I::LocalGet(list),
             I::LocalGet(item),
             I::Call(FN_ADD),
+            I::LocalSet(list),
+        ],
+    );
+    emit_return_after_bailout(em);
+}
+
+/// Adds the items of the local `items`, a list this takes, to the one in the
+/// local `list`.
+pub(super) fn emit_add_all(em: &mut FnEmitter<'_, '_>, list: u32, items: u32) {
+    push_ops(
+        em,
+        &[
+            I::LocalGet(list),
+            I::LocalGet(items),
+            I::Call(FN_APPEND),
             I::LocalSet(list),
         ],
     );
@@ -204,18 +243,7 @@ fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
             push_ops(em, &[I::LocalGet(l.result), I::LocalSet(l.acc)]);
         }
         Op::MapIndexed => emit_add(em, l.acc, l.result),
-        Op::FlatMap => {
-            push_ops(
-                em,
-                &[
-                    I::LocalGet(l.acc),
-                    I::LocalGet(l.result),
-                    I::Call(FN_APPEND),
-                    I::LocalSet(l.acc),
-                ],
-            );
-            emit_return_after_bailout(em);
-        }
+        Op::FlatMap => emit_add_all(em, l.acc, l.result),
         Op::Filter => {
             if_answered(em, l, true);
             em.dup_value(l.item);

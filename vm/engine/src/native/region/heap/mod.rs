@@ -6,6 +6,7 @@
 //! New objects are counted exactly, which [`linear`] makes sure of.
 //! `flick_vm_core::flat::native_objects` says how the heap takes them over.
 
+mod builds;
 mod callbacks;
 mod cells;
 mod counts;

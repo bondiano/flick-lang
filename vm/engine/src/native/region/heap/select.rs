@@ -127,6 +127,7 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::SwitchTag(_)
         | Instr::ListGetBranch { .. }
         | Instr::CompareOrdBranch { .. }
+        | Instr::StringPredicate { .. }
         | Instr::Primitive {
             kind:
                 Intrinsic::StringLength
@@ -213,6 +214,7 @@ fn reads_objects(instr: &Instr) -> bool {
         | Instr::SwitchTag(_)
         | Instr::ListGetBranch { .. }
         | Instr::Primitive { .. }
+        | Instr::StringPredicate { .. }
         | Instr::Method { .. }
         | Instr::Apply { .. }
         | Instr::TailApply { .. }

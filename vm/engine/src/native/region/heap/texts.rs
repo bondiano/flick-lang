@@ -27,6 +27,10 @@ pub(super) mod op {
     pub(in super::super) const FREE: i32 = 7;
     /// Makes the text of a number, which keeps the sign of zero.
     pub(in super::super) const NUMBER: i32 = 8;
+    /// Tells whether the first text starts the second: 1 or 0.
+    pub(in super::super) const STARTS: i32 = 9;
+    /// Tells whether the first text is in the second: 1 or 0.
+    pub(in super::super) const IS_IN: i32 = 10;
 }
 
 /// Runs the import `text`.
@@ -57,6 +61,8 @@ pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: 
         }),
         op::ORDER => order(heap, first, second).map(|order| order as i32),
         op::IS_LITERAL => (heap.text(first)).map(|text| (text == literals[second as usize]).into()),
+        op::STARTS => tell(heap, first, second, |part, text| text.starts_with(part)),
+        op::IS_IN => tell(heap, first, second, |part, text| text.contains(part)),
         op::FREE => {
             heap.free_text(first);
             Some(0)
@@ -77,6 +83,10 @@ fn made(text: Option<NewText>) -> Option<i32> {
 fn join(heap: &mut FlatHeap, first: u32, second: u32) -> Option<i32> {
     let text = [heap.text(first)?, heap.text(second)?].concat();
     made(heap.new_text(text))
+}
+
+fn tell(heap: &FlatHeap, a: u32, b: u32, is_so: fn(&str, &str) -> bool) -> Option<i32> {
+    Some(is_so(heap.text(a)?, heap.text(b)?).into())
 }
 
 fn order(heap: &FlatHeap, first: u32, second: u32) -> Option<Ordering> {

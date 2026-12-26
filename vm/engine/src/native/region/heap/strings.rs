@@ -328,6 +328,32 @@ pub(super) fn emit_length(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) 
     em.drop_value(kept);
 }
 
+/// `String.starts_with` and `String.contains`.
+pub(super) fn emit_test(
+    em: &mut FnEmitter<'_, '_>,
+    dst: usize,
+    kind: Intrinsic,
+    part: usize,
+    text: usize,
+) {
+    let (values, answer) = ([em.slot(part), em.slot(text)], em.s_i32_1);
+    let is_start = kind == Intrinsic::StringStartsWith;
+    let op = if is_start { op::STARTS } else { op::IS_IN };
+    em.f.instruction(&I::I32Const(op));
+    for value in values {
+        em.f.instruction(&I::LocalGet(value));
+        emit_expect_object(em, OBJ_STRING);
+        push_ops(em, &[I::LocalGet(em.s_i32_1), I::I64Load32U(mem0(AUX, 2))]);
+    }
+    push_ops(em, &[I::Call(IMP_TEXT), I::LocalSet(answer)]);
+    for value in values {
+        em.drop_value(value);
+    }
+    em.f.instruction(&I::LocalGet(answer));
+    emit_box_bool(em);
+    set_slot(em, dst);
+}
+
 /// Leaves the order of the strings in the locals `left` and `right`.
 pub(in super::super) fn emit_order(em: &mut FnEmitter<'_, '_>, left: u32, right: u32) {
     let order = em.s_i32_1;
