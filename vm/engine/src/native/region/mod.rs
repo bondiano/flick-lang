@@ -135,6 +135,7 @@ mod enabled {
     use wasmparser::Validator;
 
     use super::RegionEntryMeta;
+    use super::heap::loop_entries::LoopEntries;
     use super::heap::run::HeapRegions;
     use super::heap::select::HeapPlan;
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -155,6 +156,7 @@ mod enabled {
     pub struct CompiledRegionModule {
         entries: Vec<RegionEntryMeta>,
         entry_by_code: BTreeMap<usize, usize>,
+        loops: LoopEntries,
         all_deps: BTreeSet<Name>,
         /// The compiled regions, once there are any; `None` if compiling them
         /// failed. Shared with the thread that compiles them in the background.
@@ -214,6 +216,7 @@ mod enabled {
             let mut module = Self {
                 entries: plan.regions.entries.clone(),
                 entry_by_code: plan.regions.entry_by_code.clone(),
+                loops: plan.loops.clone(),
                 all_deps: plan.regions.all_deps.clone(),
                 ..Self::default()
             };
@@ -247,6 +250,12 @@ mod enabled {
         #[must_use]
         pub fn has_entry(&self, code: usize) -> bool {
             self.entry_by_code.contains_key(&code)
+        }
+
+        /// The function that runs the loop `id`, whose turns call `code`.
+        #[must_use]
+        pub(crate) fn loop_entry(&self, code: usize, id: usize) -> Option<usize> {
+            self.loops.get(&(code, id)).copied()
         }
 
         /// Whether the module still compiles in the background.

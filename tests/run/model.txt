@@ -117,6 +117,7 @@ runtime/arena_finalizers
 runtime/arena_budget
 runtime/arena_budget_release
 runtime/buffer_pool
+runtime/buffer_ranges
 runtime/static_area
 runtime/static_table
 codegen/loops_state

@@ -48,6 +48,7 @@ A refused range gives a `Buffer.RangeError` with the numbers of the call:
 | `NegativeRange { start; count }` | A number is below zero. |
 | `RangeOutOfBounds { start; count; length }` | The range ends after the `length` elements of the view, or slots of the buffer. |
 | `RangeLeavesGap { start; length }` | A write starts after the first `length` elements, the initialized ones. |
+| `RangesOverlap { shared }` | `shared` elements are both in the source and in the target of a copy. |
 
 `Buffer.fin` checks `0 <= i < n`, so it never produces a `Fin 0`.
 Even across module boundaries, `Buffer.read` can skip the sign check in
@@ -68,6 +69,67 @@ nothing. A copy takes only the visible elements of its source.
 `freeze` returns an independent, shallow list of the initialized prefix.
 `build` confines the writer to its region and returns a fresh managed buffer.
 Here `built` contains two sevens and has room for four elements.
+
+## Ranges in place
+
+`Buffer.slice` gives a view of an immutable buffer. The view may be kept, and
+it keeps the whole buffer it came from. Storage that can change lends a range
+to a callback instead:
+
+| Function | What it lends |
+| - | - |
+| `LocalBuffer.lend b start count body` | A `Range` of the initialized elements |
+| `Arena.lend b start count body` | A `Range` |
+| `BufferPool.lend slot start count body` | A `Range` |
+| `BufferPool.lend_writer slot start count body` | A `Writer` |
+
+All of them return `Result RangeError`, and `body` does not run when the range
+is refused. One function over a `Range` reads the elements of every owner, also
+from another module. Only a leased slot is lent to write.
+
+```flick
+import Buffer exposing (Managed, RangeError(..))
+import Buffer.Range as Range exposing (Range, Writer)
+import BufferPool exposing (Lease)
+
+sum : Range u Int ->{mut u} Int
+let sum range =
+  let rec go i total =
+    match Range.get range i with
+    | Some x -> go (i + 1) (total + x)
+    | None -> total
+  go 0 0
+
+frame : Writer u Int ->{mut u} Result RangeError Int
+let frame w =
+  Range.split w 2 (fun header body ->
+    Range.fill body 7
+    ignore (Range.set header 0 1)
+    sum (Range.view body)
+  )
+
+send : Lease t Managed 8 Int ->{State} Result RangeError (Result RangeError Int)
+let send lease =
+  let sent = BufferPool.borrow lease (BufferPool.lend_writer _ 0 8 frame)
+  BufferPool.release lease
+  sent
+```
+
+`Range.slice`, `get` and `to_list` read. `Range.set`, `fill` and `write_from`
+write through a `Writer`, and `Range.view` reads it. `Range.split` lends the
+two parts of a writer to one callback. `Range.read_into` copies between parts
+of one loan. When they share elements, it copies nothing and returns
+`RangesOverlap`.
+
+A range ends with its callback, and the compiler rejects the rest:
+
+- a range that leaves its callback;
+- the writer while its parts are lent, or the slot or buffer while a range of
+  it is lent, under any name;
+- a second loan of the lease (`FLICK-T135`).
+
+To keep the elements, copy them with `to_list`. `Aligned` evidence is for the
+start of its own buffer, so a range does not have it.
 
 ## Binary formats
 

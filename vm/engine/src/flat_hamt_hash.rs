@@ -129,7 +129,7 @@ pub(super) fn flat_hash(heap: &FlatHeap, val: FlatVal, fuel: &mut u64) -> Result
             let Some(ColdObject::BigInt(text)) = heap.cold_get(word1_aux_id(w1)) else {
                 return Err(Error::ExpectedBigInt);
             };
-            let decimal = normalize_bigint(text, |work| flat_charge(fuel, work))?;
+            let decimal = normalize_bigint(text, &mut |work| flat_charge(fuel, work))?;
             Ok(signed(hash_string(&decimal, fuel)?))
         }
         OBJ_TAGGED => {

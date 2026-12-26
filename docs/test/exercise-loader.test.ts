@@ -27,8 +27,8 @@ test("empty expected stdout is a valid contract", () => {
 
 test("a starter fails with T003 unless its exercise names another code", () => {
   const source = readFileSync(new URL("../exercises/signatures/01/check.toml", import.meta.url), "utf8");
-  assert.equal(parseExerciseMetadata(source, "test").starter_error, "FLICK-T003");
-  assert.equal(parseExerciseMetadata(`${source}starter_error = "FLICK-T009"\n`, "test").starter_error, "FLICK-T009");
+  assert.equal(parseExerciseMetadata(source, "test").check.starter_error, "FLICK-T003");
+  assert.equal(parseExerciseMetadata(`${source}starter_error = "FLICK-T009"\n`, "test").check.starter_error, "FLICK-T009");
   assert.throws(() => parseExerciseMetadata(`${source}starter_error = "T009"\n`, "test"), /starter_error/);
 });
 

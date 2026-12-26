@@ -22,7 +22,7 @@ use super::{LIBRARY, show};
 use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::plugin::source::BlockSource;
 use crate::plugin::{Expander, Failure, Native};
-use crate::project::config::{Build, Config, Dependency, Kind, Source};
+use crate::project::config::{Build, Config, Dependency, Kind, Source, TestConfig};
 use crate::project::load::check;
 #[cfg(feature = "ide")]
 use crate::project::load::{ModuleCache, analyze, analyze_with};
@@ -357,6 +357,7 @@ fn project_with(sources: &mut SourceMap, deps: &[&str]) -> Project {
             thresholds: Thresholds::default(),
             plugins: BTreeMap::new(),
             tools: BTreeMap::new(),
+            test: TestConfig::default(),
         },
     }
 }

@@ -1,0 +1,177 @@
+# What a binding of the official packages does to the result of a test, for
+# `flick test` to know which runs may stand for the next one. The first lines
+# answer for whole specifiers; those under a `[specifier]`, for its exports.
+#
+#   same          the result depends on the arguments alone
+#   files         reads or writes files, which `[test] inputs` declares
+#   environment   reads the environment, which `[test] env` declares
+#   seed          draws from the seed of the run, which `--seed` fixes
+#   varies        time, randomness, the network, another process, a host
+#                 library or a device: such a test always runs
+#
+# A binding that is not here varies, and a test asks for its line.
+
+same flick:Array flick:BigDecimal flick:BigInt flick:Boolean flick:ByteSize flick:Cause
+same flick:ChannelSchema flick:Chunk flick:Combiner flick:Context flick:Deferred flick:Differ
+same flick:Duration flick:Exit flick:Fiber flick:FiberHandle flick:FiberMap flick:FiberSet
+same flick:Filter flick:Formatter flick:Function flick:Graph flick:Hash flick:HashMap
+same flick:HashSet flick:Inspectable flick:Iterable flick:JsonPatch flick:JsonPointer
+same flick:JsonSchema flick:Latch flick:LogLevel flick:Number flick:Option
+same flick:PartitionedSemaphore flick:Path flick:Predicate flick:PubSub flick:Queue flick:RcRef
+same flick:Record flick:Reducer flick:RegExp flick:Request flick:Result flick:Schema flick:Scope
+same flick:ScopedRef flick:Semaphore flick:Struct flick:SubscriptionRef flick:SynchronizedRef
+same flick:Tuple flick:Tx flick:TxChunk flick:TxDeferred flick:TxHashMap flick:TxHashSet
+same flick:TxPriorityQueue flick:TxPubSub flick:TxQueue flick:TxReentrantLock flick:TxRef
+same flick:TxSemaphore flick:TxSubscriptionRef flick:http/Headers flick:http/HttpBody
+same flick:http/HttpClientRequest flick:http/Mime flick:http/Url flick:http/UrlParams
+same flick:storage
+files flick:FileSystem
+varies flick:Cache flick:ChildProcess flick:Clock flick:Config flick:ConfigProvider flick:Cron
+varies flick:ErrorReporter flick:ExecutionPlan flick:LayerMap flick:LayerRef flick:Logger
+varies flick:Metric flick:Net flick:Pool flick:RcMap flick:References flick:RequestResolver
+varies flick:Resource flick:Schedule flick:Scheduler flick:SchemaHttp flick:ScopedCache flick:Stdio
+varies flick:Terminal flick:Tracer flick:Version flick:cli flick:devtools/DevTools
+varies flick:devtools/DevToolsNode flick:http-api/HttpApi flick:http/Cookies flick:http/Etag
+varies flick:http/FetchHttpClient flick:http/HttpClient flick:http/HttpClientResponse
+varies flick:http/HttpMiddleware flick:http/HttpPlatform flick:http/HttpRouter
+varies flick:http/HttpServer flick:http/HttpServerRequest flick:http/HttpServerResponse
+varies flick:http/HttpStaticServer flick:http/HttpTraceContext flick:http/HttpWebSocket
+varies flick:http/Multipart flick:observability/Otlp flick:observability/PrometheusMetrics
+varies flick:reactivity/AsyncResult flick:reactivity/Atom flick:rpc/Rpc flick:rpc/RpcNode
+varies flick:runner/browser flick:runner/cloudflare flick:runner/node flick:server/Functions
+varies flick:server/FunctionsNode flick:sql flick:ui flick:ui/html flick:ui/react flick:ui/server
+varies flick:ui/tracing flick:vm/Graphics flick:vm/Host flick:vm/Input flick:vm/Sqlite
+varies flick:vm/Window
+
+[flick:Arbitrary]
+same Constant all filter filterMap flatMap flickArray flickFormatCheckFailure flickSchema
+same flickZip2 flickZip3 flickZip4 map schema
+varies flickCheckEffect flickSampleEffect
+
+[flick:Channel]
+same DefaultChunkSize catch concat concatWith drain empty end endSync ensuring fail failSync
+same filter filterArray filterArrayEffect filterEffect filterMap filterMapArray
+same filterMapArrayEffect filterMapEffect flatMap flatten flattenArray flickAcquireRelease
+same flickAcquireUseRelease flickBuffer flickBufferArray flickCallback flickCallbackArray
+same flickCatchCause flickDecodeText flickEncodeText flickFailCause flickFailCauseSync
+same flickFromListChunked flickMerge flickMergeAll flickMkUint8Array flickOnError flickOnExit
+same flickRunIntoPubSub flickRunIntoPubSubArray flickTapCause flickToPubSub flickToPubSubArray
+same flickToQueue flickToQueueArray forever fromArray fromChunk fromEffect fromEffectDone
+same fromEffectDrain fromPubSub fromPubSubArray fromQueue fromQueueArray fromSubscription
+same fromSubscriptionArray haltWhen identity ignore ignoreCause interruptWhen map mapAccum
+same mapDone mapDoneEffect mapEffect mapError mapInput mapInputError mergeEffect never onEnd
+same onFirst onStart orElseIfEmpty pipeTo pipeToOrFail provide provideService
+same provideServiceEffect runCollect runCount runDrain runFold runFoldEffect runForEach
+same runForEachWhile runHead runIntoQueue runIntoQueueArray runLast scan scanEffect splitLines
+same succeed suspend switchMap sync tap tapError unwrap updateService
+varies flickWithSpan fromAsyncIterable fromAsyncIterableArray fromReadableStream fromSchedule
+varies fromTransformStream fromWritableStream repeat retry schedule
+
+[flick:Crypto]
+same flickBase64UrlDecode flickBase64UrlEncode flickDigest flickPbkdf2 flickUtf8Decode
+same flickUtf8Encode
+varies flickRandom flickRandomBetween flickRandomBoolean flickRandomBytes flickRandomInt
+varies flickRandomIntBetween flickRandomShuffle flickRandomUlid flickRandomUuidV4 flickRandomUuidV7
+
+[flick:DateTime]
+same addDuration between clamp flickAdd flickCompare flickDistance flickEndOf flickFormatIsoZoned
+same flickFormatUtc flickFromEpochSeconds flickFromParts flickJsonUtc flickJsonUtcMillis
+same flickJsonZone flickJsonZoneNamed flickJsonZoneOffset flickJsonZoned flickMake flickMakeZoned
+same flickMakeZonedFromString flickNearest flickSetParts flickSetPartsUtc flickSetZone
+same flickSetZoneNamed flickSetZoneOffset flickStartOf flickSubtract flickUnsafeFromEpochMillis
+same flickZoneFromString flickZoneMakeNamed flickZonedOffset flickZonedOffsetIso formatIso
+same formatIsoDate formatIsoDateUtc formatIsoOffset isGreaterThan isGreaterThanOrEqualTo
+same isLessThan isLessThanOrEqualTo isUtc isZoned mapEpochMillis match max min removeTime
+same subtractDuration toEpochMillis toEpochSeconds toParts toPartsUtc toUtc zoneMakeOffset
+same zoneToString
+varies flickFormat flickFormatIntl flickFormatLocal zoneMakeLocal
+
+[flick:Effect]
+same annotateCurrentSpan annotateLogs annotateLogsScoped annotateSpans cached die ensuring
+same eventually filterMapOrElse filterMapOrFail filterOrElse filterOrFail findFirst
+same findFirstFilter firstSuccessOf flickAddFinalizer flickAll flickCatchCause
+same flickCatchCauseFilter flickCatchCauseIf flickCatchDefect flickCurrentParentSpan
+same flickCurrentSpan flickExit flickFailCauseSync flickFiberId flickFilter flickFilterMapEffect
+same flickForEach flickHead flickIgnore flickIgnoreCause flickInterrupt flickLinkSpans
+same flickLogWithLevel flickMatchCause flickMatchCauseEager flickMatchCauseEffect
+same flickMatchCauseEffectEager flickNever flickOnError flickOnErrorFilter flickOnErrorIf
+same flickOnExit flickOnExitFilter flickOnExitIf flickOnExitPrimitive flickOnInterrupt
+same flickPartition flickReduce flickReplicateEffect flickSpanLinksNow flickTapCause
+same flickTapCauseFilter flickTapCauseIf flickTapDefect flickTrack flickTrackDefects
+same flickValidate flickWithErrorReporting flickYieldNow forever interruptible interruptibleMask
+same log logDebug logError logFatal logInfo logTrace logWarning orDie raceAll raceAllFirst
+same replicate trackErrors trackSuccesses tx uninterruptible uninterruptibleMask void when
+same withLogger withParentSpan yieldNowWith zip zipWith
+varies cachedInvalidateWithTTL cachedWithTTL delay flickMakeSpan flickMakeSpanScoped
+varies flickResourceAuto flickTimeoutOrElse flickTracer flickUseSpan flickWithExecutionPlan
+varies flickWithSpanScoped repeat repeatOrElse retry retryOrElse schedule scheduleFrom sleep timed
+varies trackDuration withLogSpan
+
+[flick:Layer]
+same build catch effect effectContext effectDiscard empty flatMap flickBuildWithMemoMap
+same flickCatchCause flickCurrentMemoMap flickFromBuild flickFromBuildMemo flickMakeMemoMap
+same flickMergeAll flickTapCause forkMemoMap fresh launch orDie parentSpan provide provideMerge
+same succeedContext suspend sync syncContext tap tapError unwrap updateService withParentSpan
+varies flickSpan flickWithSpan
+
+[flick:Random]
+same withSeed
+varies flickNext
+
+[flick:Sink]
+same as catch collect count drain ensuring every fail failSync find findEffect flatMap
+same flickCatchCause flickFailCause flickFailCauseSync flickFromChannel flickFromEffectEnd
+same flickMake flickMapEffectEnd flickMapEnd flickOnExit flickToChannel fold foldArray foldUntil
+same forEach forEachArray forEachWhile forEachWhileArray fromEffect fromPubSub fromQueue head
+same ignoreLeftover last map mapEffect mapError mapInput mapInputArray mapInputArrayEffect
+same mapInputEffect mapLeftover never orElse provideService reduce reduceArray reduceEffect
+same reduceWhile reduceWhileArray reduceWhileArrayEffect reduceWhileEffect some succeed sum
+same summarized suspend sync take takeUntil takeUntilEffect takeWhile takeWhileEffect
+same takeWhileFilter takeWhileFilterEffect unwrap
+varies fromWritableStream timed withDuration
+
+[flick:Stream]
+same DefaultChunkSize accumulate as catch catchFilter catchIf changes changesWith
+same changesWithEffect chunks collect concat cross crossWith drain drainFork drop dropRight
+same dropUntil dropUntilEffect dropWhile dropWhileEffect dropWhileFilter empty ensuring fail
+same filter filterEffect filterMap filterMapEffect flatMap flatten flattenArray flattenEffect
+same flattenIterable flickBroadcast flickBroadcastN flickBuffer flickBufferArray flickCallback
+same flickCatchCause flickCatchCauseFilter flickCatchCauseIf flickCatchDefect flickDecodeText
+same flickDie flickEncodeText flickFailCause flickFlatMapPar flickLimitBytes flickMapAccum
+same flickMapAccumArray flickMapAccumArrayEffect flickMapAccumEffect flickMapEffectPar
+same flickMergeAll flickMergeWith flickMkBytes flickOnError flickOnExit flickOrElseIfEmpty
+same flickReadFile flickRunFold flickRunFoldEffect flickScan flickScanEffect flickStdin
+same flickTapCause flickTapDefect flickToPubSub flickToQueue flickUnfold flickUnwrap flickWatch
+same flickWatchWith forever fromArray fromArrayEffect fromArrays fromChannel fromEffect
+same fromEffectDrain fromEffectRepeat fromIterable fromIterableEffectRepeat fromPubSub fromQueue
+same fromSubscription groupAdjacentBy groupBy groupByKey grouped haltWhen ignore ignoreCause
+same interleave interleaveWith interruptWhen intersperse intersperseAffixes iterate make map
+same mapArray mapArrayEffect mapBoth mapEffect mapError merge mergeEffect mergeLeft mergeResult
+same mergeRight mkString never onEnd onFirst onStart orDie orElseSucceed paginate partition
+same partitionEffect partitionQueue peel pipeThrough pipeThroughChannel pipeThroughChannelOrFail
+same prepend provide race raceAll range rechunk result run runCollect runCount runDrain
+same runForEach runForEachArray runForEachWhile runHead runIntoPubSub runIntoQueue runLast runSum
+same sliding slidingSize split splitLines succeed suspend switchMap take takeRight takeUntil
+same takeUntilEffect takeWhile takeWhileEffect takeWhileFilter tap tapBoth tapError tapSink
+same toChannel transduce updateService when zip zipFlatten zipLatest zipLatestAll zipLatestWith
+same zipLeft zipRight zipWith zipWithArray zipWithIndex zipWithNext zipWithPrevious
+same zipWithPreviousAndNext
+varies aggregate aggregateWithin debounce flickFromAsyncIterable flickFromEffectSchedule
+varies flickFromEventListener flickFromReadableStream flickShare flickStreamWithExecutionPlan
+varies flickThrottle flickThrottleEffect flickTimeoutOrElse fromSchedule groupedWithin repeat
+varies repeatElements retry schedule tick timeout withSpan
+
+[flick:String]
+same ReducerConcat camelCase camelToSnake capitalize configCase constantCase flickAt flickCharAt
+same flickCharCodeAt flickCodePointAt flickEndsWith flickIncludes flickIndexOf flickLastIndexOf
+same flickLines flickLinesWithSeparators flickNormalize flickPadEnd flickPadStart flickRepeat
+same flickReplace flickSearch flickSlice flickSplit flickStartsWith flickStripMarginWith
+same flickSubstring flickTakeLeft flickTakeRight isNonEmpty kebabCase kebabToSnake length noCase
+same pascalCase pascalToSnake snakeCase snakeToCamel snakeToKebab snakeToPascal stripMargin
+same toLowerCase toUpperCase trim trimEnd trimStart uncapitalize
+varies flickLocaleCompare flickToLocaleLowerCase flickToLocaleUpperCase
+
+[global]
+same BigInt Infinity Math.PI Math.abs Math.ceil Math.floor Math.log Math.round Math.sqrt
+same Math.trunc NaN Number Number.isFinite Number.isInteger Number.isNaN Number.isSafeInteger
+same String

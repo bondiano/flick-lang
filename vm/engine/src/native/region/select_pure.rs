@@ -121,6 +121,10 @@ pub(super) fn is_entry_worthy(instructions: &[Instr], _is_apply: bool) -> bool {
                 | Instr::ReadCell { .. }
                 | Instr::WriteCell { .. }
                 | Instr::UpdateCell { .. }
+                | Instr::RefMake { .. }
+                | Instr::RefGet { .. }
+                | Instr::RefSet { .. }
+                | Instr::RefModify { .. }
                 | Instr::RefSame { .. }
                 | Instr::SeqOpen { .. }
                 | Instr::SeqNext { .. }
@@ -245,7 +249,13 @@ pub(super) fn entry_applies_impure_closure(
                     impure_slots.remove(dst);
                 }
             }
-            Instr::Apply { dst, function, .. } | Instr::TailApply { dst, function, .. } => {
+            Instr::Apply { dst, function, .. }
+            | Instr::TailApply { dst, function, .. }
+            | Instr::RefModify {
+                dst,
+                func: function,
+                ..
+            } => {
                 if impure_slots.contains(function) {
                     return true;
                 }

@@ -106,10 +106,16 @@ impl RegionPlan {
             if !is_entry_worthy(&func.instructions, is_apply) || !escaped_loops[&code].is_empty() {
                 continue;
             }
-            let read = |image| collect_transitive_deps(image, code, &pure_funcs, &global_by_init);
-            let (mut deps, referenced_globals) = read(bytecode);
+            let read =
+                |image, code| collect_transitive_deps(image, code, &pure_funcs, &global_by_init);
+            let (mut deps, referenced_globals) = read(bytecode, code);
+            // `program` has no functions for loops
+            let turn = match &func.instructions[0] {
+                Instr::Loop { code: turn, .. } if code >= program.functions.len() => Some(*turn),
+                _ => None,
+            };
             if !ptr::eq(bytecode, program) {
-                deps = read(program).0;
+                deps = read(program, turn.unwrap_or(code)).0;
             }
             all_deps.extend(deps.iter().cloned());
             all_referenced_globals.extend(referenced_globals.iter().copied());
@@ -120,7 +126,12 @@ impl RegionPlan {
             } else {
                 RegionEntryKind::Call
             };
-            let integer_loop_candidates = direct_loop_targets(&func.instructions);
+            // the machine enters a loop turn by turn, and only when no numeric
+            // loop took it
+            let integer_loop_candidates = match turn {
+                Some(_) => Vec::new(),
+                None => direct_loop_targets(&func.instructions),
+            };
             let idx = entries.len();
             entry_by_code.insert(code, idx);
             entries.push(RegionEntryMeta {

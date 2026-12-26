@@ -18,6 +18,8 @@ use crate::iface::{Interface, Namespace};
 use crate::implicit_packages::IMPLICIT_PACKAGES;
 #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
 use crate::project::config::BackendEnvironment;
+#[cfg(all(feature = "ide", feature = "native-project"))]
+use crate::project::config::TestConfig;
 #[cfg(feature = "ide")]
 use crate::project::config::{Build, Config, Kind};
 #[cfg(feature = "ide")]
@@ -187,6 +189,8 @@ fn library(sources: &mut SourceMap) -> Project {
             plugins: BTreeMap::new(),
             #[cfg(feature = "native-project")]
             tools: BTreeMap::new(),
+            #[cfg(feature = "native-project")]
+            test: TestConfig::default(),
         },
     }
 }

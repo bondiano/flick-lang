@@ -6,7 +6,8 @@ use flick_core::ir::memory::{FloatIntrinsic, Intrinsic};
 use flick_vm_core::flat::interners::{TAG_ORDERING_EQ, TAG_ORDERING_GT, TAG_ORDERING_LT};
 use flick_vm_core::flat::native_strings::TextKind;
 use flick_vm_core::flat::{
-    FlatVal, HEADER_WORDS, OBJ_FLAG_STRING_ASCII, OBJ_STRING, OBJ_UTF16, pack_word0, pack_word1,
+    FlatVal, HEADER_WORDS, OBJ_BIGINT, OBJ_FLAG_STRING_ASCII, OBJ_STRING, OBJ_UTF16, pack_word0,
+    pack_word1,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -58,8 +59,9 @@ pub(super) fn makes_string(instr: &Instr) -> bool {
 
 const EMPTY: BlockType = BlockType::Empty;
 
-/// Leaves whether the object at the local `object` is a string of either kind.
-fn is_string(f: &mut Body, object: u32) {
+/// Leaves whether the object at the local `object` has a text: a string of either
+/// kind or a `BigInt`.
+fn has_text(f: &mut Body, object: u32) {
     push(
         f,
         &[
@@ -69,6 +71,11 @@ fn is_string(f: &mut Body, object: u32) {
             I::I32Sub,
             I::I32Const(i32::from(OBJ_UTF16 - OBJ_STRING)),
             I::I32LeU,
+            I::LocalGet(object),
+            I::I32Load8U(mem0(0, 0)),
+            I::I32Const(i32::from(OBJ_BIGINT)),
+            I::I32Eq,
+            I::I32Or,
         ],
     );
 }
@@ -76,7 +83,7 @@ fn is_string(f: &mut Body, object: u32) {
 /// Gives up unless the local `value` is a string, whose address goes to `object`.
 fn expect_string(f: &mut Body, value: u32, object: u32, result: I<'_>) {
     expect_pointer(f, value, object, result.clone());
-    is_string(f, object);
+    has_text(f, object);
     push(f, &[I::I32Eqz, I::If(EMPTY)]);
     give_up(f, result);
     f.instruction(&I::End);
@@ -114,6 +121,16 @@ pub(super) fn string() -> Body {
     push(
         &mut f,
         &[
+            I::LocalGet(answer),
+            I::I32Const(TextKind::Digits as i32),
+            I::I32And,
+            I::I32Const(TextKind::Digits as i32),
+            I::I32Eq,
+            I::If(EMPTY),
+            I::LocalGet(object),
+            I::I32Const(i32::from(OBJ_BIGINT)),
+            I::I32Store16(mem0(0, 1)),
+            I::End,
             I::LocalGet(object),
             I::LocalGet(answer),
             I::I32Const(2),
@@ -250,7 +267,7 @@ pub(super) fn order(makes: bool) -> Body {
 
 /// Frees the text of the object at the local `object` if that is a string.
 pub(super) fn free_text(f: &mut Body, object: u32) {
-    is_string(f, object);
+    has_text(f, object);
     push(
         f,
         &[
@@ -275,7 +292,7 @@ pub(super) fn emit_return_after_bailout(em: &mut FnEmitter<'_, '_>) {
 }
 
 /// The number the host knows the literal `text` by.
-fn number_of(em: &mut FnEmitter<'_, '_>, text: &str) -> i64 {
+pub(super) fn number_of(em: &mut FnEmitter<'_, '_>, text: &str) -> i64 {
     let literals = &mut em.ctx.heap.host.literals;
     let known = literals.iter().position(|known| known == text);
     let at = known.unwrap_or_else(|| {
@@ -286,7 +303,7 @@ fn number_of(em: &mut FnEmitter<'_, '_>, text: &str) -> i64 {
 }
 
 /// Sets `dst` to a new string, made by `op` of `operand`.
-fn emit_string(em: &mut FnEmitter<'_, '_>, dst: usize, op: i32, operand: &I<'_>) {
+pub(super) fn emit_string(em: &mut FnEmitter<'_, '_>, dst: usize, op: i32, operand: &I<'_>) {
     push_ops(em, &[I::I32Const(op)]);
     em.f.instruction(operand);
     push_ops(em, &[I::I64Const(0), I::Call(IMP_TEXT), I::Call(FN_STRING)]);
@@ -300,9 +317,14 @@ pub(super) fn emit_literal(em: &mut FnEmitter<'_, '_>, dst: usize, text: &str) {
 }
 
 pub(super) fn emit_show(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
+    emit_text_of(em, dst, op::SHOW, value);
+}
+
+/// Sets `dst` to what `op` makes of an integer or another scalar in the slot
+/// `value`.
+pub(super) fn emit_text_of(em: &mut FnEmitter<'_, '_>, dst: usize, op: i32, value: usize) {
     let value = em.slot(value);
-    let (number, kind) = (em.s_i64_0, em.s_i64_1);
-    // the text of a 64-bit integer is made from its number
+    let (number, kind, answer) = (em.s_i64_0, em.s_i64_1, em.s_i32_1);
     push_ops(em, &[I::LocalGet(value), I::LocalSet(number)]);
     push_ops(em, &[I::I64Const(0), I::LocalSet(kind)]);
     em.f.instruction(&I::LocalGet(value));
@@ -310,18 +332,19 @@ pub(super) fn emit_show(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
     em.push_if(EMPTY);
     emit_wide(em, value);
     push_ops(em, &[I::LocalSet(kind), I::LocalSet(number)]);
-    em.drop_value(value);
     em.pop_end();
     push_ops(
         em,
         &[
-            I::I32Const(op::SHOW),
+            I::I32Const(op),
             I::LocalGet(number),
             I::LocalGet(kind),
             I::Call(IMP_TEXT),
-            I::Call(FN_STRING),
+            I::LocalSet(answer),
         ],
     );
+    em.drop_value(value);
+    push_ops(em, &[I::LocalGet(answer), I::Call(FN_STRING)]);
     set_slot(em, dst);
     emit_return_after_bailout(em);
 }
@@ -344,7 +367,7 @@ pub(super) fn emit_join(em: &mut FnEmitter<'_, '_>, dst: usize, left: usize, rig
 }
 
 /// Leaves the answer of `op` for the string whose address is in `s_i32_1`.
-fn emit_ask(em: &mut FnEmitter<'_, '_>, op: i32, operand: i64) {
+pub(super) fn emit_ask(em: &mut FnEmitter<'_, '_>, op: i32, operand: i64) {
     push_ops(
         em,
         &[

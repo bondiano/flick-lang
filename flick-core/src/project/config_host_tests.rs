@@ -1,7 +1,33 @@
-//! Tests for `[tools]`, `[package] when`, and `[host]` manifest sections.
+//! Tests for `[test]`, `[tools]`, `[package] when`, and `[host]` manifest sections.
 
-use super::{manifest, parse_text};
+use super::{TestConfig, manifest, parse_text};
 use crate::diagnostics::codes;
+
+#[test]
+fn a_project_declares_what_its_tests_read() {
+    let parsed = |table: &str| {
+        parse_text(&format!(
+            "schema-version = 1\n[project]\nkind = \"lib\"\n{table}"
+        ))
+    };
+    let config = parsed("[test]\ninputs = [\"fixtures\"]\nenv = []\n").expect("valid");
+    assert_eq!(config.test.inputs, Some(vec!["fixtures".to_owned()]));
+    assert_eq!(config.test.env, Some(Vec::new()));
+    // none declared differs from an empty list
+    assert_eq!(parsed("").expect("valid").test, TestConfig::default());
+    let unknown = parsed("[test]\nfiles = []\n").expect_err("an unknown key");
+    assert_eq!(unknown.code, codes::P005);
+    let Err(root) =
+        manifest("schema-version = 1\n[workspace]\nmembers = [\"a\"]\n[test]\nenv = []\n")
+    else {
+        panic!("a workspace root has no tests");
+    };
+    assert!(
+        root.message.contains("`[test]` belongs to a project"),
+        "{}",
+        root.message
+    );
+}
 
 #[test]
 fn a_project_names_the_host_tools_each_backend_may_run() {

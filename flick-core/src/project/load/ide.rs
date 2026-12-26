@@ -336,7 +336,7 @@ mod keep_ir_tests {
     use std::sync::Arc;
 
     use super::{ModuleCache, analyze_rt_editor_with, analyze_rt_with, analyze_with};
-    use crate::project::config::{Build, Config, Kind};
+    use crate::project::config::{Build, Config, Kind, TestConfig};
     use crate::project::{Host, Project};
     use crate::source::SourceMap;
     use crate::types::Thresholds;
@@ -399,6 +399,8 @@ mod keep_ir_tests {
                 plugins: BTreeMap::new(),
                 #[cfg(feature = "native-project")]
                 tools: BTreeMap::new(),
+                #[cfg(feature = "native-project")]
+                test: TestConfig::default(),
             },
         }
     }

@@ -248,6 +248,21 @@ pub struct Config {
     /// run, by its id or package.
     #[cfg(feature = "native-project")]
     pub tools: BTreeMap<String, Vec<String>>,
+    /// `[test]`: what the tests read beside their code.
+    #[cfg(feature = "native-project")]
+    pub test: TestConfig,
+}
+
+/// `[test]`: with it `flick test` may show the result of a run that passed
+/// instead of running tests that read files or the environment.
+#[cfg(feature = "native-project")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestConfig {
+    /// The files and directories the tests read, from the project's root.
+    pub inputs: Option<Vec<String>>,
+    /// The variables the tests read; a run gets no others of the user's.
+    pub env: Option<Vec<String>>,
 }
 
 /// An entry point of an app: its name and the module whose `main` it runs.
@@ -443,6 +458,8 @@ impl Default for Config {
             plugins: BTreeMap::new(),
             #[cfg(feature = "native-project")]
             tools: BTreeMap::new(),
+            #[cfg(feature = "native-project")]
+            test: TestConfig::default(),
         }
     }
 }

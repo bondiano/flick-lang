@@ -422,6 +422,10 @@ pub struct TestArguments {
     #[arg(long)]
     pub watch: bool,
 
+    /// Run the tests even if a run with all the same inputs has passed.
+    #[arg(long)]
+    pub no_cache: bool,
+
     /// `debug` or `release`; by default `build.profile` of the project.
     #[arg(long, value_enum)]
     pub profile: Option<ProfileArgument>,
