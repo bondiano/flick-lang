@@ -314,13 +314,13 @@ fn each_limit_is_told_by_name_and_size() {
             10,
         ),
         (
-            "Sum 100",
+            "Sum 20",
             EvalBudget {
-                max_int_bits: 8,
+                max_int_bits: 6,
                 ..full
             },
             BudgetKind::IntBits,
-            8,
+            6,
         ),
     ] {
         let report = query(expr, budget, 1, None);
