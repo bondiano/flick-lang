@@ -10,6 +10,10 @@ use flick_core::project::{Compilation, Project, lock::LOCK_FILE, store};
 use super::Prepared;
 use crate::{cache::go_templates, component, fetch, toolchain};
 
+fn supports_templates(backend_id: &str) -> bool {
+    matches!(backend_id, "flick/go" | "flick/native")
+}
+
 impl Prepared {
     pub(super) fn go_templates(
         &mut self,
@@ -17,7 +21,7 @@ impl Prepared {
         compilation: &Compilation,
         descriptor: &Descriptor,
     ) {
-        if self.request.backend.identity.id != "flick/go"
+        if !supports_templates(&self.request.backend.identity.id)
             || !descriptor
                 .capabilities
                 .iter()
@@ -92,7 +96,7 @@ impl Prepared {
             Err(Failure::Rejected(ds)) => ds.iter().any(|d| d.code == "P013"),
             _ => false,
         };
-        if !resource_failure || self.request.backend.identity.id != "flick/go" {
+        if !resource_failure || !supports_templates(&self.request.backend.identity.id) {
             return result;
         }
         let count = self.request.inputs.len();
@@ -116,7 +120,8 @@ impl Prepared {
         &'a self,
         artifact: &'b Artifact,
     ) -> Option<(&'b str, &'a str)> {
-        if self.request.backend.identity.id != "flick/go" || artifact.kind != ArtifactKind::Metadata
+        if !supports_templates(&self.request.backend.identity.id)
+            || artifact.kind != ArtifactKind::Metadata
         {
             return None;
         }

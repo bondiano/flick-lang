@@ -306,6 +306,11 @@ impl Prepared {
             timings::timed("backend prepare: Go facts", || {
                 self.go(host, project, compilation, output, descriptor);
             });
+        } else if self.request.backend.identity.id == "flick/native"
+            && output.release
+            && let Some(project) = project
+        {
+            self.go_templates(project, compilation, descriptor);
         }
         if wants("flick.javascript") || wants("flick.typescript") {
             timings::timed("backend prepare: JavaScript facts", || {

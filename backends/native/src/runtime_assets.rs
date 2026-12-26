@@ -21,6 +21,10 @@ impl RuntimeUsage {
         Self(0)
     }
 
+    pub fn merge(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
     pub fn mark_rc(&mut self) {
         self.0 |= Self::RC;
     }

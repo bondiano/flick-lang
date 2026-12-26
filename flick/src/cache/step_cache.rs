@@ -1,0 +1,211 @@
+//! Verified content-addressed cache for hermetic backend `ToolchainStep` outputs
+//! (per-CGU `.bc`/`.o`, C99 runtime `.o`, and independently cached link steps, `#2556`).
+//!
+//! Each entry is keyed by the pinned tool identity (`id`, `version`, executable
+//! `sha256`), exact step arguments and environment, sorted cryptographic digests
+//! of every declared input file, and declared output paths/kinds. Records are
+//! integrity-framed via [`super::verified`] so damaged, truncated, or stale
+//! entries degrade safely to a cache miss and self-heal on the next write.
+
+use std::path::{Path, PathBuf};
+
+use flick_backend::{ArtifactKind, StepOutput, ToolchainStep};
+use flick_core::project::store;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tracing::debug;
+
+use super::verified;
+use crate::artifact::{Artifact, EXECUTABLE_CACHE_BYTES, file_size_limit};
+
+const KIND: &str = "toolchain-step-v1";
+
+#[derive(Serialize, Deserialize)]
+struct StoredOutput {
+    path: String,
+    kind: u8,
+    bytes: Vec<u8>,
+}
+
+/// Aggregated hit/miss telemetry for one `execute::run` invocation.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StepStats {
+    pub object_hits: usize,
+    pub object_misses: usize,
+    pub link_hits: usize,
+    pub link_misses: usize,
+}
+
+impl StepStats {
+    pub(crate) fn record_step(&mut self, step: &ToolchainStep, hit: bool) {
+        let is_link = step.id.contains("link")
+            || step
+                .outputs
+                .iter()
+                .any(|o| o.kind == ArtifactKind::Executable);
+        match (is_link, hit) {
+            (true, true) => self.link_hits += 1,
+            (true, false) => self.link_misses += 1,
+            (false, true) => self.object_hits += 1,
+            (false, false) => self.object_misses += 1,
+        }
+    }
+
+    pub(crate) fn emit_timings(self) {
+        if self.object_hits > 0 {
+            debug!(
+                counter = "step cache object hits",
+                count = self.object_hits as u64
+            );
+        }
+        if self.object_misses > 0 {
+            debug!(
+                counter = "step cache object misses",
+                count = self.object_misses as u64
+            );
+        }
+        if self.link_hits > 0 {
+            debug!(
+                counter = "step cache link hits",
+                count = self.link_hits as u64
+            );
+        }
+        if self.link_misses > 0 {
+            debug!(
+                counter = "step cache link misses",
+                count = self.link_misses as u64
+            );
+        }
+    }
+}
+
+/// Default user-wide verified step cache directory (`<cache_dir>/toolchain-step-v1`).
+pub(crate) fn default_dir() -> Option<PathBuf> {
+    Some(store::cache_dir()?.join(KIND))
+}
+
+fn kind_tag(kind: ArtifactKind) -> u8 {
+    match kind {
+        ArtifactKind::Source => 1,
+        ArtifactKind::Object => 2,
+        ArtifactKind::Executable => 3,
+        ArtifactKind::Metadata => 4,
+        ArtifactKind::SourceMap => 5,
+        ArtifactKind::Resource => 6,
+        ArtifactKind::Declaration => 7,
+    }
+}
+
+fn tag_kind(tag: u8) -> Option<ArtifactKind> {
+    match tag {
+        1 => Some(ArtifactKind::Source),
+        2 => Some(ArtifactKind::Object),
+        3 => Some(ArtifactKind::Executable),
+        4 => Some(ArtifactKind::Metadata),
+        5 => Some(ArtifactKind::SourceMap),
+        6 => Some(ArtifactKind::Resource),
+        7 => Some(ArtifactKind::Declaration),
+        _ => None,
+    }
+}
+
+/// Computes the deterministic SHA-256 content key for one hermetic `ToolchainStep`.
+pub(crate) fn action_key(step: &ToolchainStep, inputs: &[(String, &[u8])]) -> String {
+    let mut hash = Sha256::new();
+    let feed = |h: &mut Sha256, bytes: &[u8]| {
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(bytes);
+    };
+    feed(&mut hash, KIND.as_bytes());
+    feed(&mut hash, step.toolchain.id.as_bytes());
+    feed(&mut hash, step.toolchain.version.as_bytes());
+    feed(&mut hash, step.toolchain.sha256.as_bytes());
+    hash.update((step.arguments.len() as u64).to_le_bytes());
+    for arg in &step.arguments {
+        feed(&mut hash, arg.as_bytes());
+    }
+    let mut env_pairs: Vec<(&str, &str)> = step
+        .environment
+        .iter()
+        .map(|e| (e.key.as_str(), e.value.as_str()))
+        .collect();
+    env_pairs.sort_unstable();
+    hash.update((env_pairs.len() as u64).to_le_bytes());
+    for (k, v) in env_pairs {
+        feed(&mut hash, k.as_bytes());
+        feed(&mut hash, v.as_bytes());
+    }
+    let mut input_digests: Vec<(&str, [u8; 32])> = inputs
+        .iter()
+        .map(|(path, bytes)| {
+            let d: [u8; 32] = Sha256::digest(bytes).into();
+            (path.as_str(), d)
+        })
+        .collect();
+    input_digests.sort_unstable();
+    hash.update((input_digests.len() as u64).to_le_bytes());
+    for (path, digest) in input_digests {
+        feed(&mut hash, path.as_bytes());
+        hash.update(digest);
+    }
+    hash.update((step.outputs.len() as u64).to_le_bytes());
+    for out in &step.outputs {
+        feed(&mut hash, out.path.as_bytes());
+        hash.update([kind_tag(out.kind)]);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+fn entry_path(dir: &Path, action: &str) -> Option<PathBuf> {
+    if action.len() != 64 || !action.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(dir.join(&action[..2]).join(action))
+}
+
+/// Loads and validates cached outputs for `action`; returns `None` on miss or damage.
+pub(crate) fn load(dir: &Path, action: &str, expected: &[StepOutput]) -> Option<Vec<Artifact>> {
+    let path = entry_path(dir, action)?;
+    let raw = verified::read(&path, KIND, action, EXECUTABLE_CACHE_BYTES)?;
+    let stored: Vec<StoredOutput> = ciborium::from_reader(raw.as_slice()).ok()?;
+    if stored.len() != expected.len() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(stored.len());
+    for (item, decl) in stored.into_iter().zip(expected) {
+        let kind = tag_kind(item.kind)?;
+        if item.path != decl.path || kind != decl.kind {
+            return None;
+        }
+        if item.bytes.len() > file_size_limit(kind) {
+            return None;
+        }
+        out.push(Artifact {
+            path: item.path,
+            contents: item.bytes,
+            kind,
+        });
+    }
+    Some(out)
+}
+
+/// Atomically stores verified outputs for `action`; I/O errors degrade cleanly to uncached.
+pub(crate) fn store(dir: &Path, action: &str, outputs: &[Artifact]) {
+    let Some(path) = entry_path(dir, action) else {
+        return;
+    };
+    let stored: Vec<StoredOutput> = outputs
+        .iter()
+        .map(|a| StoredOutput {
+            path: a.path.clone(),
+            kind: kind_tag(a.kind),
+            bytes: a.contents.clone(),
+        })
+        .collect();
+    let mut payload = Vec::new();
+    if ciborium::into_writer(&stored, &mut payload).is_ok()
+        && payload.len() <= EXECUTABLE_CACHE_BYTES
+    {
+        let _ = verified::write(&path, KIND, action, payload);
+    }
+}

@@ -9,9 +9,13 @@ use std::collections::BTreeSet;
 use std::result;
 
 use flick_backend::{
-    Abi, Backend, BackendId, BuildRequest, BuildResult, CHECK_TARGET_CAPABILITY, Capability,
-    Descriptor, Diagnostic, Environment, Inputs, Mode, ModuleRole, NamedRange, OptionDescriptor,
-    Parameter, Profile, Severity, Span, TargetSupport, ValueKind, Verb, VersionRange, command,
+    Abi, Artifact, ArtifactKind, Backend, BackendId, BuildRequest, BuildResult,
+    CHECK_TARGET_CAPABILITY, Capability, Descriptor, Diagnostic, Environment, InputKind, Inputs,
+    Mode, ModuleRole, NamedRange, OptionDescriptor, Parameter, Profile, Severity, Span,
+    TargetSupport, ValueKind, Verb, VersionRange, command,
+};
+use flick_backend_support::specialize::templates::{
+    ARTIFACT_PREFIX, CAPABILITY as TEMPLATE_CAPABILITY, INPUT_PREFIX, MAX_TEMPLATE_BYTES, Templates,
 };
 use flick_ir::memory::{
     TYPED_MEMORY_IR_SCHEMA, TYPED_MEMORY_IR_VERSION, TypedMemoryProgram,
@@ -19,6 +23,7 @@ use flick_ir::memory::{
 };
 use flick_ir::{ItemKind, Program};
 
+use crate::codegen::cgu::CguMode;
 use crate::codegen::ir_writer::SourceIndex;
 use crate::codegen::target::{TargetKind, TargetProfile};
 use crate::codegen::{self, CodegenError};
@@ -89,6 +94,10 @@ impl Backend for Native {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "declares official flick/native descriptor capabilities and options in one place"
+    )]
     fn describe(&self) -> Descriptor {
         Descriptor {
             identity: BackendId {
@@ -118,17 +127,24 @@ impl Backend for Native {
             axes: Vec::new(),
             profiles: vec![Profile::Debug, Profile::Release],
             modes: vec![Mode::WholeProgram],
-            capabilities: [
-                CHECK_TARGET_CAPABILITY,
-                "storage.local",
-                "memory.no-alloc",
-                "flick.build-only.wasm32",
-            ]
-            .map(|name| Capability {
-                name: name.into(),
-                version: "0.1.0".into(),
-            })
-            .into(),
+            capabilities: {
+                let mut caps: Vec<Capability> = [
+                    CHECK_TARGET_CAPABILITY,
+                    "storage.local",
+                    "memory.no-alloc",
+                    "flick.build-only.wasm32",
+                ]
+                .map(|name| Capability {
+                    name: name.into(),
+                    version: "0.1.0".into(),
+                })
+                .into();
+                caps.push(Capability {
+                    name: TEMPLATE_CAPABILITY.into(),
+                    version: "1.0.0".into(),
+                });
+                caps
+            },
             options: {
                 let mut opts = vec![
                     OptionDescriptor {
@@ -170,6 +186,32 @@ impl Backend for Native {
                         choices: vec!["true".into(), "false".into()],
                         verbs: vec![Verb::Build, Verb::Run],
                     },
+                    OptionDescriptor {
+                        parameter: Parameter {
+                            name: "cgu-mode".into(),
+                            kind: ValueKind::Text,
+                            help: "LLVM codegen unit partitioning (`auto`, `module`, or `whole-program`).".into(),
+                            required: false,
+                            multiple: false,
+                        },
+                        default: Some("auto".into()),
+                        implicit_value: None,
+                        choices: ["auto", "module", "whole-program"].map(str::to_owned).into(),
+                        verbs: vec![Verb::Build, Verb::Run],
+                    },
+                    OptionDescriptor {
+                        parameter: Parameter {
+                            name: "strip".into(),
+                            kind: ValueKind::Flag,
+                            help: "Strip symbol tables during linking without rebuilding object files.".into(),
+                            required: false,
+                            multiple: false,
+                        },
+                        default: Some("false".into()),
+                        implicit_value: None,
+                        choices: Vec::new(),
+                        verbs: vec![Verb::Build, Verb::Run],
+                    },
                 ];
                 opts.extend(policy::option_descriptors());
                 opts
@@ -199,8 +241,9 @@ impl Backend for Native {
     ) -> Result<TargetSupport> {
         let (program, typed_memory, profile, sources) = prepare(request, inputs)?;
         let build_policy = policy::BuildPolicy::resolve(request, profile.kind)?;
+        let cgu_mode = resolve_cgu_mode(request)?;
         let roots = collect_roots(request, &program, profile)?;
-        let options = emit_options(request, &build_policy);
+        let options = emit_options(request, &build_policy).with_cgu_mode(cgu_mode);
         codegen::check_with_options(
             &program,
             typed_memory.as_ref(),
@@ -218,18 +261,40 @@ impl Backend for Native {
     fn generate(&self, request: &BuildRequest, inputs: &mut dyn Inputs) -> Result<BuildResult> {
         let (program, typed_memory, profile, sources) = prepare(request, inputs)?;
         let build_policy = policy::BuildPolicy::resolve(request, profile.kind)?;
+        let cgu_mode = resolve_cgu_mode(request)?;
+        let strip = flag(request, "strip");
+        let templates = read_templates(request, inputs, &program);
         let roots = collect_roots(request, &program, profile)?;
-        let options = emit_options(request, &build_policy);
-        let emitted = codegen::emit_with_options(
+        let options = emit_options(request, &build_policy).with_cgu_mode(cgu_mode);
+        let emitted = codegen::emit_with_templates(
             &program,
             typed_memory.as_ref(),
+            Some(&templates),
             &roots,
             profile,
             &sources,
             options,
         )
         .map_err(codegen_err)?;
-        steps::build_result(request, &emitted, &build_policy, flag(request, "ir-only"))
+        let mut result = steps::build_result(
+            request,
+            &emitted,
+            &build_policy,
+            flag(request, "ir-only"),
+            strip,
+        )?;
+        for page in templates.pages() {
+            let mut bytes = Vec::new();
+            ciborium::into_writer(&(ciborium::Value::Bytes(page.bytes), page.uses), &mut bytes)
+                .map_err(|e| failure(format!("cannot serialize specialization page: {e}")))?;
+            result.artifacts.push(Artifact {
+                id: format!("{ARTIFACT_PREFIX}{}", page.module),
+                path: format!(".flick-templates/{}.cbor", page.module),
+                kind: ArtifactKind::Metadata,
+                bytes,
+            });
+        }
+        Ok(result)
     }
 }
 
@@ -237,6 +302,34 @@ fn emit_options(request: &BuildRequest, policy: &policy::BuildPolicy) -> codegen
     let emit_debug = policy.debug_info.emit_llvm_debug();
     let range_opt = !matches!(option(request, "range-opt"), Some("false" | "0"));
     codegen::EmitOptions::new(emit_debug, range_opt)
+}
+
+fn resolve_cgu_mode(request: &BuildRequest) -> Result<CguMode> {
+    match option(request, "cgu-mode") {
+        None => Ok(CguMode::Auto),
+        Some(raw) => CguMode::parse(raw).ok_or_else(|| {
+            failure(format!(
+                "invalid `--cgu-mode {raw}`; expected auto, module, or whole-program"
+            ))
+        }),
+    }
+}
+
+fn read_templates(request: &BuildRequest, inputs: &mut dyn Inputs, program: &Program) -> Templates {
+    let mut templates = Templates::new(&program.lang);
+    for input in &request.inputs {
+        if input.kind == InputKind::Resource
+            && input.size <= MAX_TEMPLATE_BYTES as u64
+            && let Some((namespace, module)) = input
+                .id
+                .strip_prefix(INPUT_PREFIX)
+                .and_then(|id| id.split_once('/'))
+            && let Ok(bytes) = inputs.read(&input.id)
+        {
+            templates.open(module.to_owned(), namespace.to_owned(), &bytes);
+        }
+    }
+    templates
 }
 
 fn prepare(

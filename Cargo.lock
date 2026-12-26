@@ -1262,6 +1262,7 @@ dependencies = [
 name = "flick-backend-native"
 version = "0.5.0"
 dependencies = [
+ "ciborium",
  "flick-backend",
  "flick-backend-support",
  "flick-ir",

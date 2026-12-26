@@ -1,6 +1,8 @@
 //! Lower reachable, specialized Flick definitions into verified LLVM IR for
 //! native (`x86_64-unknown-linux-gnu`) and freestanding core `wasm32`.
 
+pub mod cgu;
+mod cgu_deps;
 pub mod closure;
 pub mod cps;
 pub mod cps_analyze;
@@ -34,6 +36,8 @@ mod unboxed_util;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_cgu;
+#[cfg(test)]
 mod tests_cps;
 #[cfg(test)]
 mod tests_cps_abort;
@@ -55,23 +59,23 @@ mod tests_unboxed_fixtures;
 use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt, mem, result};
 
+use flick_backend_support::specialize::templates::Templates;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, SymbolId, ValueRep, specialize,
+    specialize_with_templates,
 };
 use flick_ir::memory::TypedMemoryProgram;
 use flick_ir::{Lit, Program, Span};
 
 use crate::runtime_assets::RuntimeUsage;
 
+use self::cgu::{CguMode, CguUnit, emit_cgu_units};
 use self::cps_analyze::CpsPlan;
 
-use self::emit::{
-    emit_definition, emit_host_exports, emit_main_wrapper, emit_scc_trampoline, unwrap_lambda_body,
-};
-use self::ir_writer::{ModuleWriter, SourceIndex, SourceMapEntry, mangle_symbol};
+use self::emit::unwrap_lambda_body;
+use self::ir_writer::{SourceIndex, SourceMapEntry, mangle_symbol};
 use self::pattern::{TypeRegistry, collect_pat_binders, simple_param_name};
-use self::runtime_calls::RuntimeEmitter;
-use self::tail_trampoline::{FnSig, TailMode, TailPlan};
+use self::tail_trampoline::{FnSig, TailPlan};
 use self::target::TargetProfile;
 use self::types::{LlvmType, llvm_type_of_ref_unboxed, llvm_type_of_rep_unboxed, split_fun_type};
 use self::unboxed::UnboxedCatalog;
@@ -125,11 +129,15 @@ pub struct ExportedSymbol {
     pub ret: String,
 }
 
-/// Complete lowered LLVM IR output for one compilation unit.
+/// Complete lowered LLVM IR output for one or more compilation units.
 #[derive(Debug, Clone)]
 pub struct EmittedModule {
     pub profile: TargetProfile,
+    /// Combined or single-unit textual LLVM IR (preserved for whole-program callers & diagnostics).
     pub llvm_ir: String,
+    /// Lowered CGU units (`len() == 1` in whole-program mode, `>= 2` when partitioned by module/SCC).
+    pub cgus: Vec<CguUnit>,
+    pub cgu_mode: CguMode,
     pub exports: Vec<ExportedSymbol>,
     pub has_main_entry: bool,
     pub source_map: Vec<SourceMapEntry>,
@@ -147,11 +155,13 @@ pub fn check(
     emit(program, roots, profile, sources, emit_debug).map(drop)
 }
 
-/// Codegen toggles controlling debug metadata and `#2535` bounded `Int` loop proofs.
+/// Codegen toggles controlling debug metadata, `#2535` bounded `Int` loop proofs,
+/// and `#2556` CGU partitioning granularity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmitOptions {
     pub emit_debug: bool,
     pub range_opt: bool,
+    pub cgu_mode: CguMode,
 }
 
 impl EmitOptions {
@@ -160,7 +170,14 @@ impl EmitOptions {
         Self {
             emit_debug,
             range_opt,
+            cgu_mode: CguMode::WholeProgram,
         }
+    }
+
+    #[must_use]
+    pub const fn with_cgu_mode(mut self, cgu_mode: CguMode) -> Self {
+        self.cgu_mode = cgu_mode;
+        self
     }
 }
 
@@ -241,7 +258,29 @@ pub fn emit_with_options(
     sources: &SourceIndex,
     options: EmitOptions,
 ) -> Result<EmittedModule> {
-    let specialized = specialize_for_target(program, roots, profile)?;
+    emit_with_templates(
+        program,
+        typed_memory,
+        None,
+        roots,
+        profile,
+        sources,
+        options,
+    )
+}
+
+/// Emits deterministic textual LLVM IR with `#2529` suspension metadata, `#1412`
+/// specialization templates, `#2535` range proofs, and `#2556` CGU partitioning.
+pub fn emit_with_templates(
+    program: &Program,
+    typed_memory: Option<&TypedMemoryProgram>,
+    templates: Option<&Templates>,
+    roots: &[(String, String)],
+    profile: TargetProfile,
+    sources: &SourceIndex,
+    options: EmitOptions,
+) -> Result<EmittedModule> {
+    let specialized = specialize_for_target(program, roots, profile, templates)?;
     let mut catalog = UnboxedCatalog::build(program, profile);
     let registry = TypeRegistry::build(program, &mut catalog);
     let sigs = build_signatures(program, &specialized, &mut catalog)?;
@@ -255,68 +294,44 @@ pub fn emit_with_options(
         .collect();
     let tail_plan = TailPlan::build(&sigs, &bodies, profile.tail_strategy);
 
-    let mut mw = ModuleWriter::new(profile, options.emit_debug);
-    let mut rt = RuntimeEmitter::new(profile);
+    let (cgus, exports, has_main_entry) = emit_cgu_units(
+        program,
+        &specialized,
+        &sigs,
+        &tail_plan,
+        &registry,
+        &cps_plan,
+        &catalog,
+        roots,
+        profile,
+        sources,
+        options,
+    )?;
 
-    for scc in &tail_plan.sccs {
-        if matches!(
-            tail_plan.mode(&scc.members[0]),
-            TailMode::TrampolineScc { .. }
-        ) {
-            emit_scc_trampoline(
-                program,
-                &specialized,
-                &sigs,
-                &tail_plan,
-                &registry,
-                &cps_plan,
-                &mut catalog,
-                &mut mw,
-                &mut rt,
-                scc,
-                options.range_opt,
-            )?;
-        }
+    let mut runtime_usage = RuntimeUsage::default();
+    let mut source_map = Vec::new();
+    for unit in &cgus {
+        runtime_usage.merge(unit.runtime_usage);
+        source_map.extend(unit.source_map.iter().cloned());
     }
-
-    for (sym, def) in &specialized.definitions {
-        let sig = &sigs[sym];
-        let mode = tail_plan.mode(sym);
-        emit_definition(
-            program,
-            &specialized,
-            &sigs,
-            &tail_plan,
-            &registry,
-            &cps_plan,
-            &mut catalog,
-            &mut mw,
-            &mut rt,
-            sources,
-            sym,
-            def,
-            sig,
-            &mode,
-            options.range_opt,
-        )?;
-    }
-
-    let exports = emit_host_exports(program, &specialized, &sigs, &catalog, &mut mw, &mut rt);
-    let has_main_entry = emit_main_wrapper(roots, &specialized, &sigs, profile, &mut mw)?;
-
-    let emit_header = rt.usage.needs_header_type();
-    let emit_cps = rt.usage.has_effects();
-    let agg_defs = catalog.format_type_defs();
-    let source_map = mw.source_map.clone();
-    let llvm_ir = mw.finish(sources, emit_header, emit_cps, &agg_defs);
+    let llvm_ir = if cgus.len() == 1 {
+        cgus[0].llvm_ir.clone()
+    } else {
+        cgus.iter()
+            .map(|u| format!("; === {} ===\n{}", u.filename, u.llvm_ir))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
 
     Ok(EmittedModule {
         profile,
         llvm_ir,
+        cgus,
+        cgu_mode: options.cgu_mode,
         exports,
         has_main_entry,
         source_map,
-        runtime_usage: rt.usage,
+        runtime_usage,
     })
 }
 
@@ -324,13 +339,14 @@ fn specialize_for_target(
     program: &Program,
     roots: &[(String, String)],
     profile: TargetProfile,
+    templates: Option<&Templates>,
 ) -> Result<SpecializedProgram> {
-    let mut specialized = specialize(
-        program,
-        roots,
-        &profile.primitive_table(),
-        &SpecializeConfig::default(),
-    )
+    let primitives = profile.primitive_table();
+    let config = SpecializeConfig::default();
+    let mut specialized = match templates {
+        Some(cache) => specialize_with_templates(program, roots, &primitives, &config, cache),
+        None => specialize(program, roots, &primitives, &config),
+    }
     .map_err(|err| CodegenError::program(err.to_string()))?;
     for def in specialized.definitions.values_mut() {
         join_lambdas(&mut def.body);
