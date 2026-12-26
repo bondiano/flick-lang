@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clap::{Args, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
 
 use super::{DiagnosticsFormat, ProfileArgument};
 use crate::repl::config::parse_timeout;
@@ -301,6 +301,26 @@ pub struct CleanArguments {
     /// Also remove the project's Flick cache.
     #[arg(long)]
     pub cache: bool,
+}
+
+#[derive(Subcommand)]
+pub enum StoreCommand {
+    /// Remove what no pinned program of the store needs, and list the
+    /// programs that stay.
+    Gc(GcArguments),
+}
+
+#[derive(Args)]
+pub struct GcArguments {
+    /// The store `flick build --target vm --store` pinned programs in.
+    #[arg(long, value_name = "DIR")]
+    pub store: PathBuf,
+    /// Give up the program with this root.
+    #[arg(long, value_name = "ROOT")]
+    pub unpin: Vec<String>,
+    /// Fail when the programs that stay take more bytes than this.
+    #[arg(long, value_name = "BYTES")]
+    pub max_size: Option<u64>,
 }
 
 #[derive(Args)]

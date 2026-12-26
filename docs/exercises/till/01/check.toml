@@ -1,0 +1,8 @@
+edit = ["src/Price.fl"]
+starter = "todo"
+title = "Add up the prices"
+title_ru = "Сложите цены"
+task = "The till knows the price of each thing and cannot add them. Write Price.total: it gives the sum of the list. Main.fl already calls it."
+task_ru = "Касса знает цену каждого товара, но не умеет их складывать. Напишите Price.total: она возвращает сумму списка. Main.fl её уже вызывает."
+hints = ["The compiler lists what a module of std gives when you type List and a dot.", "List.sum adds up a list of numbers."]
+hints_ru = ["Наберите List и точку: компилятор покажет, что даёт модуль std.", "List.sum складывает список чисел."]

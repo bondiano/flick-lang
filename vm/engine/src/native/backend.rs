@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock};
 pub use flick_vm_core::flat::{FlatHeap, FlatVal};
 
 use super::MAX_INPUTS;
+use super::plan_descriptor::{ValidatedLoopPlan, ValidatedRegionPlan};
 pub use super::region::heap::host::RegionHost;
 
 /// Raw result of invoking an instantiated native integer loop export `"run"`.
@@ -100,8 +101,31 @@ pub trait RegionExecution {
     fn end(&mut self) -> RegionEnd;
 }
 
-/// Runs the WebAssembly modules of native loops and regions.
+/// Runs the compiled loops and regions of the VM Engine.
+///
+/// Compilation selection happens *before* target byte emission via
+/// [`Self::compile_loop_plan`] and [`Self::compile_region_plan`] (`#2539`);
+/// their default implementations invoke the lazy Wasm emitter and forward to
+/// [`Self::instantiate_loop`] / [`Self::compile_regions`].
 pub trait RegionBackend: fmt::Debug + Send + Sync {
+    /// Compiles a validated integer loop plan before any Wasm bytes are emitted.
+    fn compile_loop_plan(
+        &self,
+        plan: &ValidatedLoopPlan<'_>,
+    ) -> Result<Box<dyn LoopInstance>, String> {
+        let wasm = (plan.emit_wasm)()?;
+        self.instantiate_loop(&wasm)
+    }
+
+    /// Compiles validated pure regions before any Wasm bytes are emitted.
+    fn compile_region_plan(
+        &self,
+        plan: &ValidatedRegionPlan<'_>,
+    ) -> Result<Box<dyn RegionModule>, String> {
+        let image = (plan.emit_wasm)()?;
+        self.compile_regions(image)
+    }
+
     /// Compiles and instantiates a native integer loop Wasm module exporting `"run"`.
     fn instantiate_loop(&self, wasm_bytes: &[u8]) -> Result<Box<dyn LoopInstance>, String>;
 

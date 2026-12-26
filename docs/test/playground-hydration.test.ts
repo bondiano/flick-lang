@@ -12,7 +12,7 @@ import type { Ui } from "@flick-lang/runtime/ui/react/nodes";
 import { JSDOM } from "jsdom";
 import { renderToString } from "react-dom/server";
 
-import { parseExerciseMetadata } from "../exercises/load.ts";
+import { loadExercise, parseExerciseMetadata } from "../exercises/load.ts";
 import { lessonConfiguration } from "../src/playground/lesson-config.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -40,7 +40,7 @@ test("the playground hydrates the markup its page renders on the server", async 
   const playground = await compile();
   // as `Playground.astro` renders it
   const markup = renderToString(
-    uiRenderStatic(await runPromise<Ui>(() => playground.initial_view({ locale: "en", examples }))),
+    uiRenderStatic(await runPromise<Ui>(() => playground.initial_view({ locale: "en", examples, ...lessonConfiguration(undefined) }))),
   );
   const dom = new JSDOM(
     `<!doctype html><html><body><div id="flick-playground" data-locale="en" data-flick-ssr>${markup}</div>` +
@@ -82,4 +82,21 @@ test("an exercise's goal renders from its check, and a page without an exercise 
   assert.deepEqual(rows(await goal({ ...lesson, ...exercise, locale: "ru" })), ["Экспорт (.d.ts)total: (string) => (number) => Effect<number, never, never>", "Ожидаемый выводничего"]);
   // a page whose playground holds no exercise has empty metadata
   assert.equal(await goal({ ...lesson, ...lessonConfiguration(undefined) }), null);
+});
+
+test("a step of a project shows its files, and a local one says that the browser does not check it", async () => {
+  const playground = await compile();
+  const render = async (id: string, locale: string): Promise<Document> => {
+    const config = { locale, examples, lesson: true, solution: "", done: false, autorun: false, ...lessonConfiguration(loadExercise(id)) };
+    return new JSDOM(renderToString(uiRenderStatic(await runPromise<Ui>(() => playground.initial_view(config))))).window.document;
+  };
+  const step = await render("till/02", "en");
+  assert.deepEqual([...step.querySelectorAll(".fp-source .fp-choice")].map((tab) => [tab.textContent, tab.getAttribute("aria-pressed")]), [
+    ["src/Price.fl", "true"], ["src/Main.fl", "false"], ["src/Receipt.fl", "false"],
+  ]);
+  assert.match(step.querySelector(".fp-lesson-actions")?.textContent ?? "", /Check answer.*Start from the reference/);
+  const local = await render("till/04", "ru");
+  assert.match(local.querySelector(".fp-lesson")?.textContent ?? "", /Браузер не проверяет этот шаг/);
+  assert.match(local.querySelector(".fp-lesson-actions")?.textContent ?? "", /Отметить пройденным/);
+  assert.equal(local.querySelector("#fp-check"), null);
 });

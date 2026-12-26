@@ -13,6 +13,8 @@ use crate::vm::{VM_TIERS, flick_no_path, stderr, stdout};
 
 #[path = "vm_pinned/code.rs"]
 mod code;
+#[path = "vm_pinned/gc.rs"]
+mod gc;
 #[path = "vm_pinned/remote.rs"]
 mod remote;
 #[path = "vm_pinned/repl.rs"]

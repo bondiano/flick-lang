@@ -106,6 +106,12 @@ bench-llvm runs="5" *args:
     node --test tools/bench/llvm_lane.test.mjs
     node tools/bench/llvm_lane.mjs target/release/flick --runs {{runs}} {{args}}
 
+# Paired source-to-executable build-speed benchmark: `flick build --target native` vs `go build` (#2547).
+bench-build-pairs rounds="3" *args:
+    cargo build --release -p flick
+    node --test tools/perf/build-pairs/index.test.mjs
+    node tools/perf/build-pairs/run.mjs --flick target/release/flick --rounds {{rounds}} {{args}}
+
 # Cross-engine independent semantic oracles and fault-injection checks (#2528);
 # run inside `nix develop .#llvm` to exercise native ELF and freestanding wasm32 rows.
 conformance-cross-engine *args:

@@ -1,0 +1,8 @@
+module Main exposing (main)
+
+import Host
+import Platform
+import Price
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line "Total: \{show (Price.total [250, 120])}"
