@@ -54,6 +54,12 @@ break programs.
 - `flick check` no longer hangs on a type whose argument doubles on each level,
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
 
+- **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
+  say why they refuse a range: they return a `Result` with a
+  [`Buffer.RangeError`](docs/src/content/docs/reference/buffers.md) instead of
+  an `Option` or a `Bool`. Match on `Ok` and `Err`, or drop the reason with
+  `Result.to_option` and `Result.is_ok`.
+
 ## 0.5.0 — 2026-12-25
 
 The fifth release: [CHANGELOG-0.5.md](CHANGELOG-0.5.md).
