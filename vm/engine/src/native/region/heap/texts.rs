@@ -2,9 +2,13 @@
 
 use std::cmp::Ordering;
 
+use flick_core::ir::memory::StringIntrinsic;
 use flick_core::opt::js_number;
 use flick_vm_core::flat::native_strings::NewText;
-use flick_vm_core::flat::{FlatHeap, FlatVal, OBJ_I64, OBJ_U64};
+use flick_vm_core::flat::{FlatHeap, FlatVal, OBJ_I64, OBJ_U64, TagId};
+use flick_vm_core::heap::Data;
+
+use crate::flat_string::part;
 
 /// What the import `text` does with its two operands, texts by their indices
 /// unless told otherwise. One that makes a text answers twice its index, plus
@@ -32,7 +36,33 @@ pub(super) mod op {
     pub(in super::super) const STARTS: i32 = 9;
     /// Tells whether the first text is in the second: 1 or 0.
     pub(in super::super) const IS_IN: i32 = 10;
+    /// Makes the name of the constructor with this tag.
+    pub(in super::super) const NAME: i32 = 11;
+    /// Tells the UTF-16 unit at the first number. For this one and the next three
+    /// see [`super::NEW_TEXT`]. A second number other than zero makes a negative
+    /// one count from the end. The answer is [`super::NOTHING`] when the text ends
+    /// before that.
+    pub(in super::super) const UNIT: i32 = 12;
+    /// Tells the code point that starts there.
+    pub(in super::super) const POINT: i32 = 13;
+    /// Makes the text of the UTF-16 unit there.
+    pub(in super::super) const CHAR: i32 = 14;
+    /// Makes what one of [`super::PARTS`] takes for the two numbers. This is the
+    /// first of them.
+    pub(in super::super) const PART: i32 = 15;
 }
+
+/// A bit next to the index of a text: its string is one of the running call. The
+/// other operand is then two numbers, the first in the lower half.
+pub(super) const NEW_TEXT: i64 = 1 << 32;
+/// What there is after the end of a text.
+pub(super) const NOTHING: i32 = -2;
+pub(super) const PARTS: [StringIntrinsic; 4] = [
+    StringIntrinsic::TakeLeft,
+    StringIntrinsic::TakeRight,
+    StringIntrinsic::Slice,
+    StringIntrinsic::Substring,
+];
 
 /// Runs the import `text`.
 pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: i64) -> i32 {
@@ -54,6 +84,7 @@ pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: 
             };
             text.and_then(|text| made(heap.new_text(text)))
         }
+        op::NAME => made(heap.new_text(TagId::from_raw(first).as_str().to_owned())),
         op::NUMBER => {
             number(FlatVal::from_raw(a.cast_unsigned())).and_then(|text| made(heap.new_text(text)))
         }
@@ -73,7 +104,7 @@ pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: 
             heap.free_text(first);
             Some(0)
         }
-        _ => None,
+        _ => read(heap, op, a, b),
     };
     result.unwrap_or(-1)
 }
@@ -89,6 +120,41 @@ fn made(text: Option<NewText>) -> Option<i32> {
 fn join(heap: &mut FlatHeap, first: u32, second: u32) -> Option<i32> {
     let text = [heap.text(first)?, heap.text(second)?].concat();
     made(heap.new_text(text))
+}
+
+/// Runs the operations on the UTF-16 units of `text`.
+fn read(heap: &mut FlatHeap, op: i32, text: i64, numbers: i64) -> Option<i32> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the halves of an operand"
+    )]
+    let (idx, first, second) = (text as u32, numbers as i32, (numbers >> 32) as i32);
+    let units = heap.text_units(idx, text & NEW_TEXT != 0)?;
+    if op >= op::PART {
+        let op = PARTS[usize::try_from(op - op::PART).ok()?];
+        let part = part(op, [first, second], units.len());
+        return match units.slice_to_data(part.start, part.end).0 {
+            Data::String(text) => made(heap.new_text(text)),
+            _ => None,
+        };
+    }
+    let mut at = i64::from(first);
+    if second != 0 && at < 0 {
+        at += i64::try_from(units.len()).ok()?;
+    }
+    let Some(at) = usize::try_from(at).ok().filter(|&at| at < units.len()) else {
+        return Some(NOTHING);
+    };
+    match op {
+        op::UNIT => units.get(at).map(i32::from),
+        op::POINT => units.code_point_at(at),
+        // half of a pair has no text of its own
+        _ => {
+            let unit = char::from_u32(units.get(at)?.into())?;
+            made(heap.new_text(unit.to_string()))
+        }
+    }
 }
 
 fn tell(heap: &FlatHeap, a: u32, b: u32, is_so: fn(&str, &str) -> bool) -> Option<i32> {

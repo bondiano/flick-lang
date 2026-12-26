@@ -124,6 +124,14 @@ fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
             list,
             some_pc,
             none_pc,
+        }
+        | Instr::StringCharCodeAtBranch {
+            dst,
+            index,
+            string: list,
+            some_pc,
+            none_pc,
+            ..
         } => {
             if !take(&[*index, *list]) {
                 return Next::Wrong;

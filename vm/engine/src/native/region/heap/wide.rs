@@ -15,6 +15,7 @@ use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::counts::{NEW_POINTER, drop, push};
 use super::emit::{AUX, bail_if, emit_expect_object, emit_object_kind, set_slot};
+use super::numbers::{NumberOp, emit_call};
 use super::objects::{expect_pointer, give_up};
 use super::strings::emit_return_after_bailout;
 use super::{FN_ALLOC, FN_WIDE};
@@ -24,7 +25,7 @@ const EMPTY: BlockType = BlockType::Empty;
 
 /// Whether there is code for `op`, if it is one on 64-bit integers.
 pub(super) const fn is_covered_op(op: BinOp) -> bool {
-    matches!(op, BinOp::Arith(arith, Num::Int64 | Num::UInt64) if !matches!(arith, Arith::Pow))
+    matches!(op, BinOp::Arith(_, Num::Int64 | Num::UInt64))
 }
 
 /// Whether there is code for the conversion or the operation on bits `op`.
@@ -139,16 +140,20 @@ pub(super) fn emit_copy(em: &mut FnEmitter<'_, '_>, dst: usize, src: usize) {
     set_slot(em, dst);
 }
 
-/// Leaves what `arith` gives for the `UInt64`s in `s_i64_0` and `s_i64_1`.
-pub(super) fn emit_unsigned(em: &mut FnEmitter<'_, '_>, arith: Arith) {
+/// Leaves what `arith` gives for the integers in `s_i64_0` and `s_i64_1`. Only
+/// powers of `Int64` come here, the rest has code shared with the arena.
+pub(super) fn emit_arith(em: &mut FnEmitter<'_, '_>, arith: Arith, num: Num) {
     let (left, right) = (em.s_i64_0, em.s_i64_1);
+    let kind = if num == Num::Int64 { OBJ_I64 } else { OBJ_U64 };
     for value in [left, right] {
-        emit_load(em, value, OBJ_U64);
+        emit_load(em, value, kind);
         em.drop_value(value);
         em.f.instruction(&I::LocalSet(value));
     }
     let operands = [I::LocalGet(left), I::LocalGet(right)];
-    if matches!(arith, Arith::Div | Arith::Rem) {
+    if arith == Arith::Pow {
+        emit_call(em, NumberOp::Power(num), left, right);
+    } else if matches!(arith, Arith::Div | Arith::Rem) {
         push_ops(em, &[I::LocalGet(right), I::I64Eqz]);
         em.push_if(BlockType::Result(ValType::I64));
         em.f.instruction(&I::I64Const(0));
@@ -168,7 +173,7 @@ pub(super) fn emit_unsigned(em: &mut FnEmitter<'_, '_>, arith: Arith) {
             _ => &I::I64Mul,
         });
     }
-    emit_make(em, OBJ_U64.into());
+    emit_make(em, kind.into());
 }
 
 /// Leaves the number of the integer in the local `value`.

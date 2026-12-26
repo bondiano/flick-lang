@@ -8,7 +8,7 @@ use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
-module Regions.Wide exposing (hashed, unsigned, bits, converted, ordered, matched, kept, shown, looped)
+module Regions.Wide exposing (powers, hashed, unsigned, bits, converted, ordered, matched, kept, shown, looped)
 
 import Host
 import Int
@@ -120,6 +120,16 @@ let total n = mut {
   sum
 }
 
+raised : Int -> Int64 -> UInt64 -> List (Int64, UInt64) -> List (Int64, UInt64)
+let rec raised n a b acc =
+  if n < (-2) then acc
+  else raised (n - 1) (a - 3i64) (b + 5u64) (acc ++ [(a ** Int64.from_int n, b ** UInt64.wrapping_from_int n)])
+
+powers : Int ->{IO} List (Int64, UInt64)
+let powers n =
+  Host.raw_stdout_line "run"
+  raised (n + 1) 7i64 4u64 []
+
 hashed : Int ->{IO} (Int64, Int64)
 let hashed n =
   Host.raw_stdout_line "run"
@@ -167,7 +177,8 @@ let looped n =
   total n
 "#;
 
-const FUNCTIONS: [&str; 9] = [
+const FUNCTIONS: [&str; 10] = [
+    "powers",
     "hashed",
     "unsigned",
     "bits",

@@ -14,7 +14,7 @@ use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
 use super::super::layout::{TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT};
 use super::counts::{COUNT, NEW_POINTER, drop, is_new, push};
-use super::emit::{AUX, emit_expect_object, emit_has_tag, set_slot};
+use super::emit::{AUX, emit_expect_object, emit_has_tag, emit_tag, set_slot};
 use super::equality::emit_equal;
 use super::objects::{expect_pointer, give_up};
 use super::texts::op;
@@ -22,8 +22,14 @@ use super::wide::{emit_wide, return_order};
 use super::{FN_ALLOC, FN_JOIN, FN_ORDER, FN_STRING, IMP_TEXT};
 use crate::opcode::{Instr, ValueSource};
 
+/// The field that stands for the name of the constructor.
+pub(super) const NAME_FIELD: &str = "_tag";
+
 /// Whether `instr` makes a string.
-pub(super) const fn makes_string(instr: &Instr) -> bool {
+pub(super) fn makes_string(instr: &Instr) -> bool {
+    if let Instr::Field { field, .. } | Instr::FieldSlot { field, .. } = instr {
+        return field == NAME_FIELD;
+    }
     matches!(
         instr,
         Instr::String { .. }
@@ -351,6 +357,24 @@ pub(super) fn emit_length(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) 
     emit_box_i32(em);
     set_slot(em, dst);
     em.drop_value(kept);
+}
+
+/// Sets `dst` to the name of the constructor in the local `object`.
+pub(super) fn emit_name(em: &mut FnEmitter<'_, '_>, dst: usize, object: u32) {
+    emit_tag(em, object);
+    push_ops(
+        em,
+        &[
+            I::I32Const(op::NAME),
+            I::LocalGet(em.s_i32_1),
+            I::I64ExtendI32U,
+            I::I64Const(0),
+            I::Call(IMP_TEXT),
+            I::Call(FN_STRING),
+        ],
+    );
+    set_slot(em, dst);
+    emit_return_after_bailout(em);
 }
 
 /// `String.starts_with` and `String.contains`.

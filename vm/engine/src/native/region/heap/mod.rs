@@ -22,6 +22,7 @@ mod module;
 pub(super) mod numbers;
 mod objects;
 pub(super) mod patterns;
+mod reads;
 pub(crate) mod run;
 pub(super) mod select;
 mod slices;

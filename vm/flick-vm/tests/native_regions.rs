@@ -22,6 +22,8 @@ mod heap_numbers;
 mod heap_objects;
 #[path = "native_regions_support/heap_patterns.rs"]
 mod heap_patterns;
+#[path = "native_regions_support/heap_reads.rs"]
+mod heap_reads;
 #[path = "native_regions_support/heap_strings.rs"]
 mod heap_strings;
 #[path = "native_regions_support/heap_wide.rs"]

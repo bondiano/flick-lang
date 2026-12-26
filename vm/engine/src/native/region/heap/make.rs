@@ -21,7 +21,7 @@ use super::emit::{
 use super::lists::emit_append;
 use super::patterns::{emit_bindings, is_covered};
 use super::strings::{self, emit_join, emit_literal, emit_number, emit_show};
-use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS, builds, callbacks, wide};
+use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS, builds, callbacks, reads, wide};
 use crate::flat_tables::compile_record_names;
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 
@@ -72,7 +72,7 @@ pub(super) fn makes_object(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         Instr::Primitive { kind, .. } if builds::is_covered(*kind) || wide::is_show(*kind) => true,
         Instr::Dictionary { entries, .. } => dictionaries::is_covered(bytecode, entries),
         Instr::Match { pattern, .. } => is_covered(pattern),
-        _ => strings::makes_string(instr) || wide::makes_wide(instr),
+        _ => strings::makes_string(instr) || reads::makes_object(instr) || wide::makes_wide(instr),
     }
 }
 

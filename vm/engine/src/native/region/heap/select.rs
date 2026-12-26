@@ -124,8 +124,11 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::DropReuse { .. }
         | Instr::Project { .. }
         | Instr::ProjectOwned { .. }
+        | Instr::Field { .. }
+        | Instr::FieldSlot { .. }
         | Instr::SwitchTag(_)
         | Instr::ListGetBranch { .. }
+        | Instr::StringCharCodeAtBranch { .. }
         | Instr::CompareOrdBranch { .. }
         | Instr::StringPredicate { .. }
         | Instr::Primitive {
@@ -144,8 +147,6 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
             op, left, right, ..
         } if is_inline_op(*op) => is_plain(*left) && is_plain(*right),
         Instr::IntBit { left, right, .. } => is_plain(*left) && right.is_none_or(is_plain),
-        // the name of the constructor is a new string
-        Instr::Field { field, .. } | Instr::FieldSlot { field, .. } => field != "_tag",
         Instr::MatchFlag { pattern, .. } | Instr::MatchBranch { pattern, .. } => {
             patterns::is_covered(pattern)
         }
@@ -210,6 +211,7 @@ fn reads_objects(instr: &Instr) -> bool {
         | Instr::FieldSlot { .. }
         | Instr::SwitchTag(_)
         | Instr::ListGetBranch { .. }
+        | Instr::StringCharCodeAtBranch { .. }
         | Instr::Primitive { .. }
         | Instr::StringPredicate { .. }
         | Instr::Method { .. }

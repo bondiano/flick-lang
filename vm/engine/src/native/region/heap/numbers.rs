@@ -5,7 +5,7 @@
 
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{FloatIntrinsic, IntIntrinsic, Intrinsic};
-use flick_core::numeric::Num;
+use flick_core::numeric::{Arith, Num, int64_arith, uint64_arith};
 use flick_vm_core::Unmetered;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
 use flick_vm_stdlib::primitives::metered_primitive;
@@ -31,6 +31,9 @@ const NOTHING: FlatVal = FlatVal::INITIALIZING;
 pub(super) enum NumberOp {
     Binary(BinOp),
     Negate(Num),
+    /// Of 64-bit integers of this type, whose operands and answer are the bits of
+    /// the numbers and not values.
+    Power(Num),
     /// With this many arguments.
     Primitive(Intrinsic, usize),
 }
@@ -209,9 +212,7 @@ fn emit_to_float(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
 pub(in super::super) fn emit_operator(em: &mut FnEmitter<'_, '_>, op: BinOp) -> Option<()> {
     let (left, right) = (em.s_i64_0, em.s_i64_1);
     match op {
-        BinOp::Arith(arith, Num::UInt64) if wide::is_covered_op(op) => {
-            wide::emit_unsigned(em, arith);
-        }
+        BinOp::Arith(arith, num) if wide::is_covered_op(op) => wide::emit_arith(em, arith, num),
         BinOp::Arith(..) if is_number_op(op) => {
             emit_number(em, NumberOp::Binary(op), left, right);
         }
@@ -244,6 +245,21 @@ fn is_pointer(em: &mut FnEmitter<'_, '_>, value: u32) {
 
 /// Leaves what `op` gives for the numbers in the locals `left` and `right`.
 pub(super) fn emit_number(em: &mut FnEmitter<'_, '_>, op: NumberOp, left: u32, right: u32) {
+    emit_call(em, op, left, right);
+    push_ops(
+        em,
+        &[
+            I::LocalTee(em.s_i64_2),
+            I::I64Const(NOTHING.raw().cast_signed()),
+            I::I64Eq,
+        ],
+    );
+    bail_if(em);
+    em.f.instruction(&I::LocalGet(em.s_i64_2));
+}
+
+/// Leaves what the import answers.
+pub(super) fn emit_call(em: &mut FnEmitter<'_, '_>, op: NumberOp, left: u32, right: u32) {
     let ops = &mut em
         .ctx
         .heap
@@ -266,17 +282,15 @@ pub(super) fn emit_number(em: &mut FnEmitter<'_, '_>, op: NumberOp, left: u32, r
             I::LocalGet(left),
             I::LocalGet(right),
             I::Call(IMP_NUMBER),
-            I::LocalTee(em.s_i64_2),
-            I::I64Const(NOTHING.raw().cast_signed()),
-            I::I64Eq,
         ],
     );
-    bail_if(em);
-    em.f.instruction(&I::LocalGet(em.s_i64_2));
 }
 
 /// Runs the import `number`.
 pub(super) fn run(heap: &mut FlatHeap, op: NumberOp, left: FlatVal, right: FlatVal) -> FlatVal {
+    if let NumberOp::Power(num) = op {
+        return FlatVal::from_raw(power(num, left.raw(), right.raw()));
+    }
     if left.is_ptr() || right.is_ptr() {
         return NOTHING;
     }
@@ -286,8 +300,17 @@ pub(super) fn run(heap: &mut FlatHeap, op: NumberOp, left: FlatVal, right: FlatV
     result
 }
 
+fn power(num: Num, base: u64, exponent: u64) -> u64 {
+    if num == Num::Int64 {
+        int64_arith(Arith::Pow, base.cast_signed(), exponent.cast_signed()).cast_unsigned()
+    } else {
+        uint64_arith(Arith::Pow, base, exponent)
+    }
+}
+
 fn compute(heap: &mut FlatHeap, op: NumberOp, left: FlatVal, right: FlatVal) -> Option<FlatVal> {
     match op {
+        NumberOp::Power(_) => None,
         NumberOp::Binary(op) => eval_scalar_binary(heap, op, left, right).or_else(|| {
             flat_eval_cold_to_val(heap, &[left, right], |cold, args| {
                 eval_binary(cold, op, &args[0], &args[1], &mut Unmetered)

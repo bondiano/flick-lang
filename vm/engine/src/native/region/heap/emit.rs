@@ -18,8 +18,10 @@ use super::super::layout::{
 };
 use super::dictionaries::emit_method;
 use super::patterns::emit_match;
-use super::strings::{emit_length, emit_ordering};
-use super::{GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make, numbers, wide};
+use super::strings::{self, emit_ordering};
+use super::{
+    GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make, numbers, reads, wide,
+};
 use crate::opcode::Instr;
 
 /// The count of slots in a header, the high half of its first four bytes.
@@ -100,11 +102,6 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
         }
         Instr::Primitive {
             dst,
-            kind: Intrinsic::StringLength,
-            args,
-        } => emit_length(em, *dst, args[0]),
-        Instr::Primitive {
-            dst,
             kind: Intrinsic::PrimitiveCompare,
             args,
         } => emit_ordering(em, *dst, args[0], args[1]),
@@ -132,7 +129,8 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
             return loops::emit_instr(em, pc, instr)
                 || cells::emit_instr(em, pc, instr)
                 || make::emit_instr(em, instr)
-                || numbers::emit_instr(em, instr);
+                || numbers::emit_instr(em, instr)
+                || reads::emit_instr(em, instr);
         }
     }
     true
@@ -302,6 +300,9 @@ fn emit_project(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: us
 
 fn emit_field(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: &str) {
     let object = em.slot(object);
+    if field == strings::NAME_FIELD {
+        return strings::emit_name(em, dst, object);
+    }
     em.f.instruction(&I::LocalGet(object));
     emit_expect_object(em, OBJ_RECORD);
     emit_field_slot(em, FieldId::intern(field));

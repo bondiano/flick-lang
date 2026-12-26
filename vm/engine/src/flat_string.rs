@@ -1,6 +1,8 @@
 //! Native `FlatHeap` fast paths for O(1) string length/indexing/predicates
 //! and linear UTF-8/UTF-16 slicing, lines, and split without cold-heap clones.
 
+use std::ops::Range;
+
 use flick_core::ir::memory::{Intrinsic, StringIntrinsic};
 use flick_vm_core::flat::{FlatHeap, FlatVal};
 use flick_vm_core::{AsciiState, Data, Error, StringRef, StringUnits};
@@ -110,10 +112,10 @@ fn try_eval_string_op(
         StringIntrinsic::CharAt => eval_char_at(heap, args[0], args[1], false),
         StringIntrinsic::CharCodeAt => eval_char_code_at(heap, args[0], args[1]),
         StringIntrinsic::CodePointAt => eval_code_point_at(heap, args[0], args[1]),
-        StringIntrinsic::TakeLeft => eval_take(heap, args[0], args[1], true, fuel),
-        StringIntrinsic::TakeRight => eval_take(heap, args[0], args[1], false, fuel),
-        StringIntrinsic::Slice => eval_slice(heap, args[0], args[1], args[2], true, fuel),
-        StringIntrinsic::Substring => eval_slice(heap, args[0], args[1], args[2], false, fuel),
+        StringIntrinsic::TakeLeft
+        | StringIntrinsic::TakeRight
+        | StringIntrinsic::Slice
+        | StringIntrinsic::Substring => eval_part(heap, op, args, fuel),
         StringIntrinsic::EndsWith => eval_ends_with(heap, args[0], args[1], fuel),
         StringIntrinsic::Lines => eval_lines(heap, args[0], false, fuel),
         StringIntrinsic::LinesWithSeparators => eval_lines(heap, args[0], true, fuel),
@@ -234,28 +236,6 @@ fn eval_code_point_at(
     option_int_flat(heap, found)
 }
 
-fn eval_take(
-    heap: &mut FlatHeap,
-    first: FlatVal,
-    second: FlatVal,
-    from_left: bool,
-    fuel: &mut u64,
-) -> Result<FlatVal, Error> {
-    let raw = first.as_int().ok_or(Error::ExpectedInt)?;
-    let (data, state) = {
-        let units = heap.string_units(second)?;
-        let len = units.len();
-        let count = usize::try_from(raw.max(0)).unwrap_or(0).min(len);
-        flat_charge(fuel, count)?;
-        if from_left {
-            units.slice_to_data(0, count)
-        } else {
-            units.slice_to_data(len - count, len)
-        }
-    };
-    heap.alloc_string_slice_data(data, state)
-}
-
 fn clamp_slice_idx(raw: i32, len: usize) -> usize {
     let len_i64 = i64::try_from(len).unwrap_or(i64::MAX);
     let idx = if raw < 0 {
@@ -266,32 +246,38 @@ fn clamp_slice_idx(raw: i32, len: usize) -> usize {
     usize::try_from(idx).unwrap_or(len)
 }
 
-fn eval_slice(
+/// The units of a text of `len` that `op` takes, given its one or two numbers.
+pub(super) fn part(op: StringIntrinsic, [first, second]: [i32; 2], len: usize) -> Range<usize> {
+    let bound = |raw: i32| usize::try_from(raw).unwrap_or(0).min(len);
+    match op {
+        StringIntrinsic::TakeLeft => 0..bound(first),
+        StringIntrinsic::TakeRight => len - bound(first)..len,
+        StringIntrinsic::Slice => {
+            let start = clamp_slice_idx(first, len);
+            start..clamp_slice_idx(second, len).max(start)
+        }
+        _ => {
+            let (first, second) = (bound(first), bound(second));
+            first.min(second)..first.max(second)
+        }
+    }
+}
+
+fn eval_part(
     heap: &mut FlatHeap,
-    start_val: FlatVal,
-    end_val: FlatVal,
-    subject: FlatVal,
-    allow_negative: bool,
+    op: StringIntrinsic,
+    args: &[FlatVal],
     fuel: &mut u64,
 ) -> Result<FlatVal, Error> {
-    let start_i = start_val.as_int().ok_or(Error::ExpectedInt)?;
-    let end_i = end_val.as_int().ok_or(Error::ExpectedInt)?;
-    let (data, state) = {
-        let units = heap.string_units(subject)?;
-        let len = units.len();
-        if allow_negative {
-            let s = clamp_slice_idx(start_i, len);
-            let e = clamp_slice_idx(end_i, len);
-            flat_charge(fuel, e.saturating_sub(s))?;
-            units.slice_to_data(s, e)
-        } else {
-            let s = usize::try_from(start_i.max(0)).unwrap_or(0).min(len);
-            let e = usize::try_from(end_i.max(0)).unwrap_or(0).min(len);
-            let (lo, hi) = if s <= e { (s, e) } else { (e, s) };
-            flat_charge(fuel, hi - lo)?;
-            units.slice_to_data(lo, hi)
-        }
-    };
+    let (&subject, numbers) = args.split_last().ok_or(Error::ExpectedString)?;
+    let mut ints = [0; 2];
+    for (int, number) in ints.iter_mut().zip(numbers) {
+        *int = number.as_int().ok_or(Error::ExpectedInt)?;
+    }
+    let units = heap.string_units(subject)?;
+    let part = part(op, ints, units.len());
+    flat_charge(fuel, part.len())?;
+    let (data, state) = units.slice_to_data(part.start, part.end);
     heap.alloc_string_slice_data(data, state)
 }
 
