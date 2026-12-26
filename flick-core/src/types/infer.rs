@@ -654,13 +654,15 @@ impl<'c> Checker<'c> {
         if let Some(parts) = parts(&head) {
             return Some(parts);
         }
-        if matches!(head, Type::Forall { .. } | Type::Fun { .. })
-            || !self.productive_type_head(&head)
-        {
+        if matches!(head, Type::Forall { .. } | Type::Fun { .. }) {
+            return None;
+        }
+        let mut next = self.whnf(&head);
+        // most types end here: only a head that still reduces needs the certificate
+        if next == head || !self.productive_type_head(&head) {
             return None;
         }
         loop {
-            let next = self.whnf(&head);
             if let Some(parts) = parts(&next) {
                 return Some(parts);
             }
@@ -668,6 +670,7 @@ impl<'c> Checker<'c> {
                 return None;
             }
             head = next;
+            next = self.whnf(&head);
         }
     }
 

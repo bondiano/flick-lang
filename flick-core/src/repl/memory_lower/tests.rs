@@ -206,15 +206,15 @@ fn repl_schema_redacted_and_datetime_lower_with_demand_driven_builtins() {
 /// must find every module it reaches among them.
 #[test]
 fn a_plain_phrase_reaches_only_prepared_builtins() {
-    prepare_builtins();
-    let prepared: Vec<String> = reachable_builtins(&[], &[], &[], &[])
-        .into_iter()
-        .map(|b| b.module.name.clone())
-        .collect();
+    let steps = CORE_SEED_BUILTINS.len();
+    assert!((0..steps).all(prepare_builtin), "each is a built-in module");
+    assert!(!prepare_builtin(steps));
     let mut session = Session::new();
     let accepted = session.enter("1 + 2").expect("1 + 2 checks");
     let reached = reachable_builtin_names_for_compilation(&accepted.compilation);
-    let missing: Vec<&String> = reached.iter().filter(|n| !prepared.contains(n)).collect();
+    let missing: Vec<&String> = (reached.iter())
+        .filter(|name| !CORE_SEED_BUILTINS.contains(&name.as_str()))
+        .collect();
     assert!(missing.is_empty(), "not prepared: {missing:?}");
 }
 
