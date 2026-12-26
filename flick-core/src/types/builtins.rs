@@ -160,15 +160,30 @@ fn check_builtins_on_cores(
     // a std that does not check leaks them once, before its command stops
     let interfaces: &'static [Interface] =
         Vec::leak(check_builtins_interface_only(stages_by_class));
-    let checked = check_after(interfaces, stages_by_class, true, &|_, _| ());
+    let checked = check_after(interfaces, stages_by_class, true, &|_, _, _| ());
     let reports = (checked.into_iter().enumerate())
-        .map(|(i, mut checked)| {
+        .map(|(i, checked)| {
             let (name, text) = modules[i];
-            explain_later_modules(&mut checked.diagnostics, text, modules, &interfaces[..i]);
-            (name, checked.diagnostics)
+            let mut diagnostics = checked.diagnostics;
+            explain_later_modules(&mut diagnostics, text, modules, &interfaces[..i]);
+            (name, diagnostics)
         })
         .collect();
     (interfaces, reports)
+}
+
+/// What `diagnostics`, the full check of the built-in module `i`, mean for
+/// a run, as [`try_builtins`] says it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn problem_of(
+    i: usize,
+    diagnostics: &mut [Diagnostic],
+    interfaces: &[Interface],
+) -> Option<String> {
+    let modules = builtin_sources();
+    let (name, text) = modules[i];
+    explain_later_modules(diagnostics, text, modules, &interfaces[..i]);
+    unfit(name, diagnostics)
 }
 
 /// Checks pre-validated built-in modules for their exported interfaces only,

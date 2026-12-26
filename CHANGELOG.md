@@ -54,6 +54,11 @@ break programs.
   removes from a store what none of its pinned programs needs, and
   `--unpin <root>` gives a program up. It removes nothing while a build or a
   run uses the store.
+- A release brings the checked built-in modules with it, so the first
+  `flick repl`, `check` or `build` after an install starts as fast as a later
+  one: `flick repl` in 0.08 seconds instead of 0.8. The archive grows by 4 MB.
+- The first command that builds or runs code with a new compiler or a new
+  `std` checks the built-in modules once instead of twice.
 - The browser REPL takes the first phrase at once and prepares the standard
   library behind it, in about half the time.
 - `check`, `build`, `test` and `prove` with `--watch`, and `dev`, start on a

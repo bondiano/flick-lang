@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::num::NonZeroU64;
+use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
@@ -90,7 +91,11 @@ pub enum Commands {
     /// Check the built-in modules and save their interfaces, for a language
     /// server that starts without them.
     #[command(name = PREPARE_COMMAND, hide = true)]
-    PrepareBuiltins,
+    PrepareBuiltins {
+        /// Also write what a release brings of them to this directory.
+        #[arg(long)]
+        seed: Option<PathBuf>,
+    },
     /// Run the language server.
     Lsp(LspArguments),
     /// Start an interactive Flick REPL session.

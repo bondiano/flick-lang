@@ -234,7 +234,8 @@ fn collect_strict(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<
     Ok(())
 }
 
-fn seed_dirs() -> Vec<PathBuf> {
+/// The directories a release may keep its `seed` in.
+pub fn dirs() -> Vec<PathBuf> {
     if let Some(explicit) = env::var_os("FLICK_SEED_DIR").filter(|v| !v.is_empty()) {
         return vec![PathBuf::from(explicit)];
     }
@@ -270,7 +271,7 @@ fn find_seed_entry(
     version: &str,
     source_key: &str,
 ) -> Result<Option<(PathBuf, SeedEntry)>, String> {
-    for dir in seed_dirs() {
+    for dir in dirs() {
         let manifest_path = dir.join(SEED_MANIFEST);
         let Ok(meta) = fs::symlink_metadata(&manifest_path) else {
             continue;

@@ -229,7 +229,7 @@ fn prepare(
         return Ok(runner);
     }
     progress.stage("Preparing compiler");
-    if let Err(diagnostic) = builtins::prepare_in(stages_by_class) {
+    if let Err(diagnostic) = builtins::prepare_to_lower(stages_by_class) {
         drop(progress);
         return fail(&sources, vec![diagnostic]);
     }
