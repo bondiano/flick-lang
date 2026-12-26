@@ -88,7 +88,7 @@ pub(super) fn emit_method(em: &mut FnEmitter<'_, '_>, dst: usize, dictionary: us
         em.push_if(BlockType::Empty);
         em.dup_value(method);
         em.dup_value(dictionary);
-        emit_indirect_apply(em, method, method, dictionary, false);
+        emit_indirect_apply(em, method, method, dictionary);
         em.push_else();
         em.dup_value(method);
         em.pop_end();

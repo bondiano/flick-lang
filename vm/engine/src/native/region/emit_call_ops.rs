@@ -33,6 +33,7 @@ pub(super) fn emit_stack_leave(em: &mut FnEmitter<'_, '_>) {
 
 pub(crate) fn emit_direct_call(
     em: &mut FnEmitter<'_, '_>,
+    pc: usize,
     dst: usize,
     target_code: usize,
     args: &[usize],
@@ -48,7 +49,9 @@ pub(crate) fn emit_direct_call(
     let d = em.slot(dst);
     em.f.instruction(&Instruction::LocalSet(d));
     emit_stack_leave(em);
-    heap::loops::emit_check_call(em);
+    let raises = heap::raise::raises(em, Some(target_code));
+    heap::raise::emit_check_raised(em, pc, d, raises, &[]);
+    heap::loops::emit_check_unwound(em);
 }
 
 pub(crate) fn emit_tail_call(em: &mut FnEmitter<'_, '_>, target_code: usize, args: &[usize]) {
@@ -94,17 +97,31 @@ pub(crate) fn emit_apply(
             emit_tail_call(em, target_code, &[function, argument]);
             return;
         }
-        emit_direct_call(em, dst, target_code, &[function, argument]);
+        emit_direct_call(em, pc, dst, target_code, &[function, argument]);
         return;
     }
 
     let d = em.slot(dst);
     let f = em.slot(function);
     let a = em.slot(argument);
-    emit_indirect_apply(em, d, f, a, is_tail);
+    emit_indirect_call(em, d, f, a, is_tail);
+    if !is_tail {
+        let raises = heap::raise::raises(em, None);
+        heap::raise::emit_check_raised(em, pc, d, raises, &[]);
+        heap::loops::emit_check_unwound(em);
+    }
 }
 
-pub(crate) fn emit_indirect_apply(
+/// Applies a closure in the middle of an instruction, which goes on only when
+/// the call returned.
+pub(crate) fn emit_indirect_apply(em: &mut FnEmitter<'_, '_>, dst: u32, closure: u32, arg: u32) {
+    emit_indirect_call(em, dst, closure, arg, false);
+    heap::loops::emit_check_call(em);
+}
+
+/// Applies the closure in a local. Whoever emits this looks at how the call
+/// ended.
+pub(crate) fn emit_indirect_call(
     em: &mut FnEmitter<'_, '_>,
     dst_local: u32,
     fn_local: u32,
@@ -141,7 +158,6 @@ pub(crate) fn emit_indirect_apply(
         });
         em.f.instruction(&Instruction::LocalSet(dst_local));
         emit_stack_leave(em);
-        heap::loops::emit_check_call(em);
     }
 }
 

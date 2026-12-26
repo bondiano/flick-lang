@@ -4,11 +4,14 @@
 
 use std::sync::atomic::Ordering;
 
-use super::machine::{Machine, RegVal, SliceBudget};
+use flick_vm_core::Error;
+use flick_vm_core::sandbox::WallDeadline;
+use flick_vm_kernel::value::KernelValue;
+
+use super::machine::{End, Machine, RegVal, SliceBudget};
 use crate::native::region::heap::run::{Call, HeapRun};
 use crate::native::region::layout::{HOOK_FORCE_GUARD, HOOK_FORCE_TRAP};
 use crate::native::{BailoutHook, RegionBailoutHook, RegionBailoutKind};
-use flick_vm_core::sandbox::WallDeadline;
 
 /// Consecutive native bailouts before a region entry is disabled for the run.
 const CONSECUTIVE_BAILOUT_LIMIT: u32 = 3;
@@ -114,6 +117,9 @@ const NATIVE_REGION_WALL_FUEL_PER_MS: u64 = 20_000;
 /// across small cooperative slices.
 const COOP_REGION_MIN_FUEL: u64 = 2_000_000;
 
+/// What a region returned, or the error it raised.
+pub(super) type RegionResult = Result<RegVal, RegVal>;
+
 impl Machine<'_, '_> {
     #[inline]
     pub(super) fn has_native_region(&self, code: usize) -> bool {
@@ -159,7 +165,7 @@ impl Machine<'_, '_> {
     /// core WebAssembly module.
     ///
     /// On `Some(result)`, `self.fuel` is reduced by the consumed fuel; caller
-    /// must release `args` via `Heap::drop_values`.
+    /// must go on with `finish_native_region`.
     /// On `None`, `self.fuel`, `self.heap`, and `args` remain untouched so the Engine
     /// replays the call with its original unmodified inputs.
     #[expect(
@@ -171,7 +177,7 @@ impl Machine<'_, '_> {
         code: usize,
         args: &[RegVal],
         added_frames: usize,
-    ) -> Option<RegVal> {
+    ) -> Option<RegionResult> {
         if self.debug_blocks_native() || self.sandbox.abort.is_some() {
             return None;
         }
@@ -248,7 +254,8 @@ impl Machine<'_, '_> {
             },
         };
         let (result, left) = match regions.run(entry, self.heap, &mut call) {
-            HeapRun::Completed(result, left) => (result, left),
+            HeapRun::Completed(result, left) => (Ok(result), left),
+            HeapRun::Raised(error, left) => (Err(error), left),
             failed => {
                 let kind = if matches!(failed, HeapRun::Trap) {
                     RegionBailoutKind::Trap
@@ -279,5 +286,32 @@ impl Machine<'_, '_> {
             *remaining = remaining.saturating_sub(consumed);
         }
         Some(result)
+    }
+
+    /// Goes on after a region that had `args`: with `end`, or with that of the
+    /// frame when the region took its place.
+    pub(super) fn finish_native_region(
+        &mut self,
+        result: RegionResult,
+        args: Vec<RegVal>,
+        end: Option<End>,
+    ) -> Result<(), Error> {
+        let mut roots = Vec::new();
+        for arg in args {
+            KernelValue::push_roots(arg, &mut roots);
+        }
+        self.heap.drop_values(roots)?;
+        match (result, end) {
+            (Ok(value), Some(end)) => {
+                self.pending = Some(value);
+                self.deliver_end(end)
+            }
+            (Ok(value), None) => self.return_reg(value),
+            (Err(error), end) => {
+                self.scratch.push(error);
+                self.raise_ordinary()?;
+                end.map_or(Ok(()), |end| self.fail_end(end))
+            }
+        }
     }
 }

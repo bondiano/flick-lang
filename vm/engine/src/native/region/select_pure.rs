@@ -205,9 +205,14 @@ pub(super) fn entry_applies_impure_closure(
     let mut pc = 0;
     while pc < first_target {
         let instr = &instrs[pc];
-        if let Instr::GuardInlined { miss_pc, .. } = instr {
-            pc = *miss_pc;
-            continue;
+        match instr {
+            Instr::GuardInlined { miss_pc: next, .. } | Instr::Jump { target: next }
+                if *next > pc =>
+            {
+                pc = *next;
+                continue;
+            }
+            _ => {}
         }
         match instr {
             Instr::Closure {
@@ -242,6 +247,16 @@ pub(super) fn entry_applies_impure_closure(
             }
             Instr::Apply { dst, function, .. } | Instr::TailApply { dst, function, .. } => {
                 if impure_slots.contains(function) {
+                    return true;
+                }
+                impure_slots.remove(dst);
+            }
+            Instr::Try {
+                dst,
+                body,
+                selector,
+            } => {
+                if impure_slots.contains(body) || impure_slots.contains(selector) {
                     return true;
                 }
                 impure_slots.remove(dst);

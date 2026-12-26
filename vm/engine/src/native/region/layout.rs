@@ -25,6 +25,8 @@ pub(crate) const OBJ_BOXED_F64: u32 = flat_layout::OBJ_BOXED_F64 as u32;
 pub(crate) const OBJ_KIND_MASK: u32 = 0xFF;
 
 pub(crate) const BAILOUT_GUARD: i32 = 1;
+/// The call raised the error it returned.
+pub(crate) const BAILOUT_RAISE: i32 = 2;
 
 pub(crate) const HOOK_FORCE_TRAP: i32 = 1 << 0;
 pub(crate) const HOOK_FORCE_GUARD: i32 = 1 << 1;

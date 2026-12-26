@@ -172,23 +172,23 @@ fn emit_apply(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure: u32) {
             em.f.instruction(&I::LocalGet(l.at));
             emit_box_i32(em);
             em.f.instruction(&I::LocalSet(l.result));
-            emit_indirect_apply(em, l.result, closure, l.result, false);
+            emit_indirect_apply(em, l.result, closure, l.result);
             em.dup_value(l.item);
-            emit_indirect_apply(em, l.result, l.result, l.item, false);
+            emit_indirect_apply(em, l.result, l.result, l.item);
         }
         Op::Fold => {
-            emit_indirect_apply(em, l.result, closure, l.acc, false);
+            emit_indirect_apply(em, l.result, closure, l.acc);
             em.dup_value(l.item);
-            emit_indirect_apply(em, l.result, l.result, l.item, false);
+            emit_indirect_apply(em, l.result, l.result, l.item);
         }
         Op::FoldRight => {
             em.dup_value(l.item);
-            emit_indirect_apply(em, l.result, closure, l.item, false);
-            emit_indirect_apply(em, l.result, l.result, l.acc, false);
+            emit_indirect_apply(em, l.result, closure, l.item);
+            emit_indirect_apply(em, l.result, l.result, l.acc);
         }
         _ => {
             em.dup_value(l.item);
-            emit_indirect_apply(em, l.result, closure, l.item, false);
+            emit_indirect_apply(em, l.result, closure, l.item);
         }
     }
 }

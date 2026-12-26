@@ -226,12 +226,20 @@ pub(super) fn compute_escaped_loop_exits(
         for &code in pure_funcs {
             let mut next = escaped[&code].clone();
             let my_loops = &local_loops[&code];
-            for instr in &bytecode.functions[code].instructions {
-                if let Instr::Call { code: target, .. }
-                | Instr::TailCall { code: target, .. }
-                | Instr::Loop { code: target, .. } = instr
-                    && let Some(t_exits) = escaped.get(target)
-                {
+            let instructions = &bytecode.functions[code].instructions;
+            // `try` runs closures made next to it
+            let runs_closures = (instructions.iter())
+                .any(|instr| matches!(instr, Instr::Try { .. } | Instr::Recovery { .. }));
+            for instr in instructions {
+                let target = match instr {
+                    Instr::Call { code, .. }
+                    | Instr::TailCall { code, .. }
+                    | Instr::Loop { code, .. } => code,
+                    Instr::Closure { code, .. } if runs_closures => code,
+                    Instr::ClosureSpec(op) if runs_closures => &op.base_code,
+                    _ => continue,
+                };
+                if let Some(t_exits) = escaped.get(target) {
                     for &id in t_exits {
                         if !my_loops.contains(&id) {
                             changed |= next.insert(id);
