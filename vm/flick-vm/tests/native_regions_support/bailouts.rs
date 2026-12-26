@@ -17,7 +17,7 @@ use flick_vm::session::render_value;
 
 use super::heap_objects::Case;
 use super::native_regions_support::{
-    lower_source, run_native_prepared_rendered, run_reference_rendered,
+    lower_source, lower_source_with_std, run_native_prepared_rendered, run_reference_rendered,
 };
 
 const BAILOUT_SRC: &str = r"
@@ -303,4 +303,40 @@ fn code_does_not_grow_with_the_square_of_what_is_held() {
     };
     let (few, many) = (size(50), size(200));
     assert!(many < 6 * few, "{few} bytes, then {many}");
+}
+
+/// The code of a task starts before the timer that ends it.
+#[test]
+fn a_timeout_ends_a_task_in_native_code() {
+    let src = r#"
+module Regions.Endless exposing (ended)
+import Host
+ended : Int ->{IO} (Option Int)
+let ended _n =
+  Host.raw_stdout_line "run"
+  timeout_option 5 (task {
+    let mut at = { x = 3; y = 1 }
+    while at.x >= 0 do
+      at = { ...at; x = (at.x * 3 + at.y) % 1009 }
+    at.x
+  })
+"#;
+    let entry = Name::new("Regions.Endless", "ended");
+    let program = lower_source_with_std(src, slice::from_ref(&entry));
+    let prepared = native::prepare(&program, &entry).expect("prepare");
+    let mut heap = Heap::new();
+    let run = native::execute_prepared_with_region_hook(
+        &mut heap,
+        &prepared,
+        vec![Value::Int(1)],
+        200_000_000,
+        HostMode::LiveOs,
+        RegionBailoutHook::None,
+    );
+    let ProgramOutcome::Returned(value) = run.report.outcome else {
+        panic!("{:?}", run.report.outcome);
+    };
+    assert_eq!(render_value(&heap, &value).expect("render"), "None");
+    heap.drop_value(value).expect("drop");
+    heap.finish().expect("no leaks");
 }
