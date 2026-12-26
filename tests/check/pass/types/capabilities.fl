@@ -87,3 +87,15 @@ let sent_frozen x = need_send x
 // A given for a part covers that part in a larger value.
 shared_pair : Share a => a -> Unit
 let shared_pair x = need_share (x, Box x, [x])
+
+// Reading a value whose type grows on each level asks for no capability.
+type Twice a = Last a | Next (Twice (a, a))
+
+is_last : Twice a -> Bool
+let is_last twice =
+  match twice with
+  | Last _ -> true
+  | Next _ -> false
+
+same_twice : Twice Int -> Twice Int -> Bool
+let same_twice a b = a == b

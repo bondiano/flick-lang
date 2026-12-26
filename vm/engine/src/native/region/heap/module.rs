@@ -18,8 +18,9 @@ use super::super::layout::{BAILOUT_GUARD, RegionTables, val_uninit};
 use super::super::select::RegionPlan;
 use super::select::HeapPlan;
 use super::{
-    FN_ALLOC, FN_EMPTY, FN_NO_CODE, FN_RELEASE, FN_REUSE, FN_UNIQUE, GL_EVALUATED, HeapContext,
-    IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW, IMP_LOG_FULL, IMP_METHOD, objects,
+    FN_ALLOC, FN_EMPTY, FN_JOIN, FN_NO_CODE, FN_ORDER, FN_RELEASE, FN_REUSE, FN_STRING, FN_UNIQUE,
+    GL_EVALUATED, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW, IMP_LOG_FULL,
+    IMP_METHOD, IMP_TEXT, objects, strings,
 };
 use crate::opcode::Prepared as EnginePrepared;
 
@@ -32,12 +33,16 @@ const TY_RELEASE: u32 = 4;
 const TY_EMPTY: u32 = 5;
 const TY_REUSE: u32 = 6;
 const TY_UNIQUE: u32 = 7;
-const TYPES: u32 = 8;
+const TY_TEXT: u32 = 8;
+const TY_ORDER: u32 = 9;
+const TY_STRING: u32 = 10;
+const TYPES: u32 = 11;
 
 /// The heap commits its own pages, so the module may reach all of them.
 const HEAP_PAGES: u64 = 1 << 16;
 
-/// Encodes `plan`, whose `facts` were found.
+/// Encodes `plan`, whose `facts` were found. The second result is the literals
+/// the import `text` knows by their numbers.
 ///
 /// # Errors
 ///
@@ -47,14 +52,14 @@ pub(super) fn encode(
     bytecode: &EnginePrepared,
     heap_plan: &HeapPlan,
     facts: &RegionFacts,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, Vec<String>), String> {
     let plan = &heap_plan.regions;
     let helpers = if heap_plan.makers.is_empty() {
         Vec::new()
     } else {
         helpers()
     };
-    let first = index(FN_NO_CODE + 1, helpers.len());
+    let first = index(FN_ORDER + 1, helpers.len());
     let mut types = fixed_types();
     let mut type_by_arity = BTreeMap::from([(2, TY_APPLY)]);
     let mut type_of = |types: &mut TypeSection, arity: usize| {
@@ -68,7 +73,7 @@ pub(super) fn encode(
     };
 
     let mut functions = FunctionSection::new();
-    functions.function(TY_APPLY);
+    functions.function(TY_APPLY).function(TY_ORDER);
     for (_, ty, _) in &helpers {
         functions.function(*ty);
     }
@@ -101,6 +106,7 @@ pub(super) fn encode(
 
     let mut code = CodeSection::new();
     code.function(&no_code());
+    code.function(&strings::order(!helpers.is_empty()));
     for (_, _, helper) in &helpers {
         code.function(helper);
     }
@@ -119,6 +125,7 @@ pub(super) fn encode(
             counting: &heap_plan.counting,
             getters: &heap_plan.getters,
             stores: 0,
+            literals: Vec::new(),
         }),
     };
     for &function in &plan.pure_funcs {
@@ -149,13 +156,14 @@ pub(super) fn encode(
     Validator::new()
         .validate_all(&bytes)
         .map_err(|err| format!("generated heap region is invalid: {err}"))?;
-    expect_stores(&bytes, helpers.len() + 1, heap.stores)?;
-    Ok(bytes)
+    expect_stores(&bytes, helpers.len() + 2, heap.stores)?;
+    Ok((bytes, heap.literals))
 }
 
 fn imports() -> ImportSection {
     debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE), (0, 1));
-    debug_assert_eq!((IMP_GROW, IMP_LOG_FULL, IMP_METHOD), (2, 3, 4));
+    debug_assert_eq!((IMP_GROW, IMP_LOG_FULL), (2, 3));
+    debug_assert_eq!((IMP_METHOD, IMP_TEXT), (4, 5));
     let mut imports = ImportSection::new();
     for (name, ty) in [
         ("field_slot", TY_FIELD_SLOT),
@@ -163,6 +171,7 @@ fn imports() -> ImportSection {
         ("grow", TY_NUMBER),
         ("log_full", TY_NUMBER),
         ("method", TY_FIELD_SLOT),
+        ("text", TY_TEXT),
     ] {
         imports.import("flick_vm", name, EntityType::Function(ty));
     }
@@ -196,6 +205,13 @@ fn fixed_types() -> TypeSection {
         .function([ValType::I64, ValType::I32], [ValType::I32]);
     types.ty().function([ValType::I64], [ValType::I32]);
     types
+        .ty()
+        .function([ValType::I32, ValType::I64, ValType::I64], [ValType::I32]);
+    types
+        .ty()
+        .function([ValType::I64, ValType::I64], [ValType::I32]);
+    types.ty().function([ValType::I32], [ValType::I64]);
+    types
 }
 
 /// The functions that manage blocks: the index, the type and the body of each.
@@ -206,6 +222,8 @@ fn helpers() -> Vec<(u32, u32, Function)> {
         (FN_EMPTY, TY_EMPTY, objects::empty()),
         (FN_REUSE, TY_REUSE, objects::reuse()),
         (FN_UNIQUE, TY_UNIQUE, objects::unique()),
+        (FN_STRING, TY_STRING, strings::string()),
+        (FN_JOIN, TY_APPLY, strings::join()),
     ];
     debug_assert!(
         (FN_ALLOC..)

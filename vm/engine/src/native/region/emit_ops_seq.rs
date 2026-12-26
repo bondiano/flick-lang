@@ -10,6 +10,8 @@ use super::emit::emit_fuel_tick;
 use super::emit_calls::FnEmitter;
 use super::emit_ops_arith::{IMP_PRIM_INTRINSIC, emit_expect_tag_ptr_kind, push_ops};
 use super::emit_ops_data::emit_construct_by_tag_id;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::heap::strings::emit_order;
 use super::layout::{
     BAILOUT_GUARD, OBJ_KIND_MASK, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_TAGGED, RegionIntrinsic,
     SCRATCH_ARGS_ADDR, TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT,
@@ -195,6 +197,27 @@ pub(crate) fn emit_list_get_branch(
     em.pop_end();
 }
 
+/// Goes on where the order of `s_i32_0` and `s_i32_1` says.
+fn emit_three_ways(em: &mut FnEmitter<'_, '_>, lt_pc: usize, eq_pc: usize, gt_pc: usize) {
+    let both = [
+        Instruction::LocalGet(em.s_i32_0),
+        Instruction::LocalGet(em.s_i32_1),
+    ];
+    push_ops(em, &both);
+    em.f.instruction(&Instruction::I32LtS);
+    em.push_if(BlockType::Empty);
+    em.jump_to_pc(lt_pc);
+    em.push_else();
+    push_ops(em, &both);
+    em.f.instruction(&Instruction::I32GtS);
+    em.push_if(BlockType::Empty);
+    em.jump_to_pc(gt_pc);
+    em.push_else();
+    em.jump_to_pc(eq_pc);
+    em.pop_end();
+    em.pop_end();
+}
+
 /// Emits a 3-way fused `CompareOrdBranch` inline for `TAG_INT`, falling back to
 /// `IMP_PRIM_INTRINSIC(PrimitiveCompare)` for non-`Int` values.
 #[expect(
@@ -237,33 +260,27 @@ pub(crate) fn emit_compare_ord_branch(
         &[
             Instruction::LocalGet(em.s_i64_0),
             Instruction::I32WrapI64,
-            Instruction::LocalTee(em.s_i32_0),
+            Instruction::LocalSet(em.s_i32_0),
             Instruction::LocalGet(em.s_i64_1),
             Instruction::I32WrapI64,
-            Instruction::LocalTee(em.s_i32_1),
-            Instruction::I32LtS,
+            Instruction::LocalSet(em.s_i32_1),
         ],
     );
-    em.push_if(BlockType::Empty);
-    em.jump_to_pc(lt_pc);
+    emit_three_ways(em, lt_pc, eq_pc, gt_pc);
     em.push_else();
-    push_ops(
-        em,
-        &[
-            Instruction::LocalGet(em.s_i32_0),
-            Instruction::LocalGet(em.s_i32_1),
-            Instruction::I32GtS,
-        ],
-    );
-    em.push_if(BlockType::Empty);
-    em.jump_to_pc(gt_pc);
-    em.push_else();
-    em.jump_to_pc(eq_pc);
-    em.pop_end();
-    em.pop_end();
-    em.push_else();
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     if em.ctx.reads_heap() {
-        em.emit_bail(BAILOUT_GUARD);
+        emit_order(em, em.s_i64_0, em.s_i64_1);
+        push_ops(
+            em,
+            &[
+                Instruction::LocalSet(em.s_i32_0),
+                Instruction::I32Const(0),
+                Instruction::LocalSet(em.s_i32_1),
+            ],
+        );
+        emit_fuel_tick(&mut em.f);
+        emit_three_ways(em, lt_pc, eq_pc, gt_pc);
         em.pop_end();
         return;
     }

@@ -157,3 +157,48 @@ fn optimize_only_edits_change_the_cached_callers_policy() {
         assert_eq!(warm.contains("Lib.mix("), mode != "speed", "{mode}: {warm}");
     }
 }
+
+/// Only the callee's mode changes. The dynamic call has no cross-module
+/// `@inline` hint, so it stays in every mode. A projection and a call on
+/// a constant can still disappear unless the callee requests `none`.
+#[test]
+fn optimize_provider_edits_invalidate_projections_and_constant_evaluation() {
+    let app = "module App exposing (result, known)
+
+import Lib
+
+@optimize(speed)
+result : Int -> Int
+let result n = Lib.inc n + Lib.score { score = n }
+
+known : Int
+let known = Lib.inc 41
+";
+    let mut cache = ModuleCache::default();
+    cache.keep_ir(true);
+    for mode in ["speed", "none", "size", "none", "speed"] {
+        let lib = format!(
+            "module Lib exposing (inc, score)
+
+@optimize({mode})
+inc : Int -> Int
+let inc n = n + 1
+
+@optimize({mode})
+score : {{ score : Int }} -> Int
+let score row = row.score
+"
+        );
+        let js = emit_release_js_with_cache(&lib, app, Some(&mut cache));
+        assert_eq!(js, emit_release_js_with_cache(&lib, app, None), "{mode}");
+        let keep = mode == "none";
+        assert!(js.contains("Lib.inc(n)"), "{mode}: {js}");
+        assert_eq!(js.contains("Lib.inc(41)"), keep, "{mode}: {js}");
+        assert_eq!(js.contains("Lib.score("), keep, "{mode}: {js}");
+        assert_eq!(
+            js.contains("export const known = 42;"),
+            !keep,
+            "{mode}: {js}"
+        );
+    }
+}

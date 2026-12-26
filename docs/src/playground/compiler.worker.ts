@@ -3,6 +3,7 @@
 // `flick/js` WebAssembly component (`backend.worker.ts`), spawned lazily on the
 // main thread on first emit and connected directly via a transferred MessagePort.
 import init, { Session, compiler_version, offered_packages } from "./wasm/flick_wasm.js";
+import { loadCompiler } from "./builtin-interfaces.ts";
 import type { BackendPin, BuildRequest } from "./backend-component.ts";
 import type { BackendWorkerPayload, BackendWorkerReply, BackendWorkerRequest } from "./backend.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
@@ -347,7 +348,7 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
   }
   const request = data;
   try {
-    const version = await (ready ??= init().then(() => compiler_version()));
+    const version = await (ready ??= loadCompiler(init).then(() => compiler_version()));
     let result: Result;
     switch (request.action) {
       case "load":

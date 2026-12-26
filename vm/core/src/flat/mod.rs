@@ -20,6 +20,8 @@ pub mod marshal_export_cold;
 mod native;
 #[cfg(all(feature = "native-heap", not(target_arch = "wasm32")))]
 pub mod native_objects;
+#[cfg(all(feature = "native-heap", not(target_arch = "wasm32")))]
+pub mod native_strings;
 pub mod ops;
 pub mod ops_arena_block;
 pub mod ops_closure;

@@ -26,3 +26,8 @@ class Sized a =
 half : Int -> Int
 let half x = x / 2
 //~ FLICK-S034 @25:1-25:18 `@optimize` takes one mode, `speed`, `size` or `none`
+
+@optimize(size = 5)
+named : Int -> Int
+let named x = x + 1
+//~ FLICK-S034 @30:1-30:20 `@optimize` takes one mode, `speed`, `size` or `none`

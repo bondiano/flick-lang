@@ -100,18 +100,22 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::ListGetBranch { .. }
         | Instr::CompareOrdBranch { .. }
         | Instr::Primitive {
-            kind: Intrinsic::List(ListIntrinsic::Length | ListIntrinsic::Get),
+            kind:
+                Intrinsic::StringLength
+                | Intrinsic::NumberToFloat
+                | Intrinsic::PrimitiveCompare
+                | Intrinsic::List(ListIntrinsic::Length | ListIntrinsic::Get),
             ..
         } => true,
         Instr::Literal { value, .. } => is_immediate(*value),
         Instr::Neg { num, .. } => matches!(num, Num::Int | Num::Float),
-        Instr::Binary { op, .. } => is_inline_op(*op),
+        Instr::Binary { op, .. } if is_inline_op(*op) => true,
         Instr::Compute {
             op, left, right, ..
         }
         | Instr::CompareBranch {
             op, left, right, ..
-        } => is_inline_op(*op) && is_plain(*left) && is_plain(*right),
+        } if is_inline_op(*op) => is_plain(*left) && is_plain(*right),
         Instr::IntBit {
             op, left, right, ..
         } => !op.is_int64() && is_plain(*left) && right.is_none_or(is_plain),

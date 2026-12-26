@@ -4,13 +4,9 @@ use crate::repl::Session;
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn vm_release_respects_optimize_none_beside_optimized_functions() {
-    use crate::ir::Lit;
-    use memory::{DebugFunctionKind, Instruction, Operation};
-
-    let mut session = Session::new();
-    let accepted = session
-        .enter(
-            r"@optimize(none)
+    assert_vm_optimize_modes(
+        memory::DebugFunctionKind::Entry,
+        r"@optimize(none)
 inspect : { a : Int; score : Int } -> Int
 let inspect row = row.score + (1 + 2)
 
@@ -25,7 +21,42 @@ let compact row = row.score + (1 + 2)
 ordinary : { a : Int; score : Int } -> Int
 let ordinary row = row.score + (1 + 2)
 ",
-        )
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn vm_escaping_lambdas_inherit_their_owners_optimize_mode() {
+    // Returning the closure in a record keeps it separate from its owner.
+    // Only the captured row's reader contains the field access and addition.
+    assert_vm_optimize_modes(
+        memory::DebugFunctionKind::Lambda,
+        r"@optimize(none)
+inspect : { a : Int; score : Int } -> { run : Int -> Int }
+let inspect row = { run = fun x -> row.score + x + (1 + 2) }
+
+@optimize(speed)
+fast : { a : Int; score : Int } -> { run : Int -> Int }
+let fast row = { run = fun x -> row.score + x + (1 + 2) }
+
+@optimize(size)
+compact : { a : Int; score : Int } -> { run : Int -> Int }
+let compact row = { run = fun x -> row.score + x + (1 + 2) }
+
+ordinary : { a : Int; score : Int } -> { run : Int -> Int }
+let ordinary row = { run = fun x -> row.score + x + (1 + 2) }
+",
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn assert_vm_optimize_modes(kind: memory::DebugFunctionKind, source: &str) {
+    use crate::ir::Lit;
+    use memory::{Instruction, Operation};
+
+    let mut session = Session::new();
+    let accepted = session
+        .enter(source)
         .expect("checked function declarations");
     let entries = accepted.phrase.value_globals();
     assert_eq!(entries.len(), 4);
@@ -37,12 +68,13 @@ let ordinary row = row.score + (1 + 2)
             let program = lowered.expect("VM lowering").program;
             assert_eq!(memory::validate_program(&program), Ok(()));
             for entry in &entries {
-                let (&code, _) = program
+                let mut matching = program
                     .debug
                     .functions
                     .iter()
-                    .find(|(_, f)| f.name == *entry && f.kind == DebugFunctionKind::Entry)
-                    .expect("named VM function");
+                    .filter(|(_, f)| f.name == *entry && f.kind == kind);
+                let (&code, _) = matching.next().expect("named VM function");
+                assert!(matching.next().is_none(), "multiple {kind:?} for {entry:?}");
                 let mut reads = Vec::new();
                 let mut literals = Vec::new();
                 for instruction in &program.functions[&code].body.instructions {

@@ -397,10 +397,10 @@ fn any_value_can_be_put_into_an_object() {
         return;
     }
     let counters = run("any_value", 3);
-    // the conversions before run with an arena, which copies what they give
+    // the conversion to `Int64` runs with an arena, which copies what it gives
     assert_eq!(
         (counters.region_heap_calls, counters.region_copies),
-        (2, 2),
+        (3, 1),
         "{counters:?}"
     );
     assert_eq!(counters.region_bailouts, 0, "{counters:?}");

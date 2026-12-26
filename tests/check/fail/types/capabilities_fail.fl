@@ -100,6 +100,12 @@ instance Send Counter =
 type BadDeriveShare = BadDeriveShare Int
   deriving Share
 
+// An argument that doubles on each level gives up as early.
+type Twice a = Last a | Next (Twice (a, a))
+
+frozen_twice : Twice String -> Unit
+let frozen_twice twice = need_frozen twice
+
 //~ FLICK-T122 @34:24-34:35 `Tree (Ref Int)` is not `DeepImmutable`: `Ref Int` is a cell that other bindings can alias, reached through constructor `Node` field 2
 //~ FLICK-T120 @37:21-37:30 `{ cell : Ref Int; id : Int }` is not `Send`: `Ref Int` is a cell that other bindings can alias, reached through field `cell`
 //~ FLICK-T121 @40:24-40:34 `Ref Int` is not `Share`: it is a cell that other bindings can alias
@@ -117,3 +123,4 @@ type BadDeriveShare = BadDeriveShare Int
 //~ FLICK-T122 @94:24-94:35 `Nest String` is not `DeepImmutable`: its parts unfold into ever larger types, as when an argument grows on each level, and the check gives up
 //~ FLICK-C012 @97:1-98:14 `Send` is compiler-derived and sealed: the compiler derives it from what a value of the type can reach
 //~ FLICK-C012 @101:3-101:17 `Share` is derived automatically by the compiler and cannot be listed in `deriving`
+//~ FLICK-T122 @107:26-107:37 `Twice String` is not `DeepImmutable`: its parts unfold into ever larger types, as when an argument grows on each level, and the check gives up

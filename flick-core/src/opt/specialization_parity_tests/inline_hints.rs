@@ -450,3 +450,130 @@ let main () =
         assert_eq!(run_emitted_go(&go, &["x"]), "48\n");
     }
 }
+
+/// A callback keeps its defining function's policy even when a function
+/// with a different policy executes it. Test both a captured closure that
+/// escapes in a record and a callback passed directly across the module boundary.
+#[test]
+fn optimize_reaches_returned_and_directly_passed_closures() {
+    let lib = "module Lib exposing (mix, apply)
+
+@inline
+mix : Int -> Int
+let mix x = x * 3 + x * 5 + x * 7
+
+@optimize(none)
+apply : (Int -> Int) -> Int -> Int
+let apply f n = f n
+";
+    let app = "module App exposing (fast, compact, trace, direct, main)
+
+import Host
+import Lib
+import List
+import Platform
+
+@optimize(speed)
+fast : Int -> { run : Int -> Int }
+let fast k = { run = fun x -> Lib.mix x + (2 * 3) + k }
+
+@optimize(size)
+compact : Int -> { run : Int -> Int }
+let compact k = { run = fun x -> Lib.mix x + (2 * 3) + k }
+
+@optimize(none)
+trace : Int -> { run : Int -> Int }
+let trace k = { run = fun x -> Lib.mix x + (2 * 3) + k }
+
+@optimize(speed)
+direct : Int -> Int
+let direct n = Lib.apply (fun x -> Lib.mix x + (2 * 3)) n
+
+main : Unit ->{Host.Arguments, Host.Console} Unit
+let main () =
+  let n = List.length (Platform.args ())
+  Platform.stdout_line (show ((fast n).run n, (compact n).run n, (trace n).run n, direct n))
+";
+    let files = [("src/Lib.fl", lib), ("src/App.fl", app)];
+    for release in [false, true] {
+        let (js, go) = build_project("App", "src/App.fl", &files, release);
+        let js_app = find_artifact(&js, "_flick/App.js");
+        let go_app = find_artifact(&go, "go/main/m_App.go");
+        for name in ["fast", "compact", "trace", "direct"] {
+            let js_body = js_export(js_app, name);
+            let go_body = go_fn(go_app, name);
+            let keeps_call = !release || matches!(name, "compact" | "trace");
+            let folds = release && name != "trace";
+            assert_eq!(js_body.contains("Lib.mix("), keeps_call, "{js_body}");
+            assert_eq!(go_body.contains("F_Lib__mix("), keeps_call, "{go_body}");
+            assert_eq!(js_body.contains("Math.imul(2, 3)"), !folds, "{js_body}");
+            assert_eq!(go_body.contains("int32(6)"), folds, "{go_body}");
+        }
+        assert!(
+            js_export(js_app, "direct").contains("Lib.apply("),
+            "{js_app}"
+        );
+        assert!(
+            go_fn(go_app, "direct").contains("F_Lib__apply("),
+            "{go_app}"
+        );
+        assert_eq!(run_emitted_go(&go, &["x", "y"]), "(38, 38, 38, 36)\n");
+    }
+}
+
+/// A full call can bypass the curried wrapper in release. The importing
+/// module must agree with the exporting module about which workers exist.
+#[test]
+fn optimize_callee_controls_the_worker_and_its_imported_call() {
+    let lib = "module Lib exposing (fast, compact, trace)
+
+@optimize(speed)
+@inline never
+fast : Int -> Int -> Int
+let fast x y = x * 10 + y
+
+@optimize(size)
+@inline never
+compact : Int -> Int -> Int
+let compact x y = x * 10 + y
+
+@optimize(none)
+trace : Int -> Int -> Int
+let trace x y = x * 10 + y
+";
+    let app = "module App exposing (total, main)
+
+import Host
+import Lib
+import List
+import Platform
+
+@optimize(speed)
+total : Int -> Int
+let total n = Lib.fast n 4 + Lib.compact n 4 + Lib.trace n 4
+
+main : Unit ->{Host.Arguments, Host.Console} Unit
+let main () =
+  let n = List.length (Platform.args ())
+  Platform.stdout_line (show (total n))
+";
+    let files = [("src/Lib.fl", lib), ("src/App.fl", app)];
+    for release in [false, true] {
+        let (js, go) = build_project("App", "src/App.fl", &files, release);
+        let exports = find_artifact(&js, "Lib.js");
+        let body = js_export(find_artifact(&js, "_flick/App.js"), "total");
+        for name in ["fast", "compact", "trace"] {
+            let worker = release && name == "fast";
+            assert_eq!(
+                exports.contains(&format!("export const {name}$2 ")),
+                worker,
+                "{exports}"
+            );
+            assert_eq!(body.contains(&format!("Lib.{name}$2(")), worker, "{body}");
+            assert_eq!(body.contains(&format!("Lib.{name}(")), !worker, "{body}");
+        }
+        let total = go_fn(find_artifact(&go, "go/main/m_App.go"), "total");
+        assert!(total.contains("F_Lib__trace("), "{total}");
+        assert_eq!(run_emitted_go(&go, &["x", "y"]), "72\n");
+    }
+}

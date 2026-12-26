@@ -14,10 +14,11 @@ use super::super::emit_call_ops::emit_global_load;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
 use super::super::layout::{
-    BAILOUT_GUARD, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_STATIC_CLOSURE,
+    BAILOUT_GUARD, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_STATIC_CLOSURE,
 };
 use super::dictionaries::emit_method;
 use super::patterns::emit_match;
+use super::strings::{emit_length, emit_ordering};
 use super::{GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, make};
 use crate::opcode::Instr;
 
@@ -95,6 +96,21 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) ->
         }
         Instr::Primitive {
             dst,
+            kind: Intrinsic::NumberToFloat,
+            args,
+        } => emit_to_float(em, *dst, args[0]),
+        Instr::Primitive {
+            dst,
+            kind: Intrinsic::StringLength,
+            args,
+        } => emit_length(em, *dst, args[0]),
+        Instr::Primitive {
+            dst,
+            kind: Intrinsic::PrimitiveCompare,
+            args,
+        } => emit_ordering(em, *dst, args[0], args[1]),
+        Instr::Primitive {
+            dst,
             kind: Intrinsic::List(ListIntrinsic::Get),
             args,
         } => make::emit_list_get(em, *dst, args[0], args[1]),
@@ -116,6 +132,48 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) ->
         _ => return make::emit_instr(em, instr),
     }
     true
+}
+
+/// Sets `dst` to the float an `Int` or a float stands for.
+fn emit_to_float(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
+    let value = em.slot(value);
+    let int = ((TAG_MASK >> TAG_SHIFT) | TAG_INT).cast_signed();
+    push_ops(
+        em,
+        &[
+            I::LocalGet(value),
+            I::I64Const(i64::from(TAG_SHIFT)),
+            I::I64ShrU,
+            I::I64Const(int),
+            I::I64Eq,
+        ],
+    );
+    em.push_if(BlockType::Result(ValType::I64));
+    push_ops(
+        em,
+        &[
+            I::LocalGet(value),
+            I::I32WrapI64,
+            I::F64ConvertI32S,
+            I::I64ReinterpretF64,
+        ],
+    );
+    em.push_else();
+    let tag = TAG_MASK.cast_signed();
+    push_ops(
+        em,
+        &[
+            I::LocalGet(value),
+            I::I64Const(tag),
+            I::I64And,
+            I::I64Const(tag),
+            I::I64Eq,
+        ],
+    );
+    bail_if(em);
+    em.f.instruction(&I::LocalGet(value));
+    em.pop_end();
+    set_slot(em, dst);
 }
 
 /// Goes to `then_pc` when the condition on the stack holds.

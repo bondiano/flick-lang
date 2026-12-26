@@ -121,7 +121,7 @@ pub struct FlatHeap {
     /// its second word, so freeing asks for no memory.
     pub(super) free: [u32; FREE_CLASSES],
     pub(crate) cold: Vec<Option<ColdObject>>,
-    cold_free: Vec<u32>,
+    pub(super) cold_free: Vec<u32>,
     pub(crate) arena_views: Vec<FlatArenaView>,
     pub(crate) owner_contexts: Vec<(u64, usize)>,
     pub(crate) owners_overflow: Vec<(u64, usize, usize)>,

@@ -32,7 +32,8 @@ Use the pinned Rust, Node, wasm-bindgen and Binaryen versions described in
 `CONTRIBUTING.md` and `rust-toolchain.toml`. After `pnpm install`, install
 Chromium with `pnpm -C docs exec playwright install chromium`, or set
 `CHROMIUM` to a system Chromium. The existing `just docs-wasm` recipe creates
-the default input directory.
+the default input directory. A directory without `builtin-interfaces.json`
+measures the start that checks the built-in modules.
 
 ```sh
 just docs-wasm
