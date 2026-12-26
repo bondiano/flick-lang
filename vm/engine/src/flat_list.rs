@@ -43,6 +43,15 @@ fn dup_vals(heap: &mut FlatHeap, vals: &[FlatVal]) -> Result<Vec<FlatVal>, Error
     Ok(out)
 }
 
+/// The items of `list`, which this takes.
+#[cfg(feature = "wasm-region-emit")]
+pub(super) fn take_items(heap: &mut FlatHeap, list: FlatVal) -> Result<Vec<FlatVal>, Error> {
+    let items = slice_vals(heap, list)?;
+    let items = dup_vals(heap, &items)?;
+    heap.drop_val(list)?;
+    Ok(items)
+}
+
 pub(super) fn make_slice(
     heap: &mut FlatHeap,
     backing_ptr: u32,

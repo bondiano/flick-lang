@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use flick_core::ir::memory::Name;
 
+use super::heap::generators::yielding;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::hot::{HotFunction, HotSet};
 use super::select_pure::{collect_transitive_deps, entry_applies_impure_closure, is_entry_worthy};
@@ -61,7 +62,10 @@ impl RegionPlan {
                         .all(|instr| match instr {
                             Instr::Call { code: target, .. }
                             | Instr::TailCall { code: target, .. }
-                            | Instr::Loop { code: target, .. } => pure_funcs.contains(target),
+                            | Instr::Loop { code: target, .. }
+                            | Instr::GenerateStrict { code: target, .. } => {
+                                pure_funcs.contains(target)
+                            }
                             Instr::Global { global, .. } => bytecode
                                 .globals
                                 .get(*global)
@@ -96,6 +100,7 @@ impl RegionPlan {
         }
 
         let escaped_loops = compute_escaped_loop_exits(bytecode, &pure_funcs);
+        let yielding = yielding(bytecode, &pure_funcs);
 
         let mut entries = Vec::new();
         let mut entry_by_code = BTreeMap::new();
@@ -103,7 +108,10 @@ impl RegionPlan {
         for &code in &pure_funcs {
             let func = &bytecode.functions[code];
             let is_apply = !global_by_init.contains_key(&code) && func.params.len() == 2;
-            if !is_entry_worthy(&func.instructions, is_apply) || !escaped_loops[&code].is_empty() {
+            if !is_entry_worthy(&func.instructions, is_apply)
+                || !escaped_loops[&code].is_empty()
+                || yielding.contains(&code)
+            {
                 continue;
             }
             let read =
@@ -208,63 +216,51 @@ pub(crate) const fn hot_call<'a>(
     None
 }
 
+/// The loops that each function can leave without running them. A loop inside of
+/// another can have the same number, so only the loop an exit comes to counts.
 pub(super) fn compute_escaped_loop_exits(
     bytecode: &EnginePrepared,
     pure_funcs: &BTreeSet<usize>,
 ) -> BTreeMap<usize, BTreeSet<usize>> {
-    let mut escaped: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    let mut local_loops: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    for &code in pure_funcs {
-        let mut loops = BTreeSet::new();
-        let mut exits = BTreeSet::new();
-        for instr in &bytecode.functions[code].instructions {
-            match instr {
-                Instr::Loop { id, .. } => {
-                    loops.insert(*id);
-                }
-                Instr::LoopExit { id, .. } => {
-                    exits.insert(*id);
-                }
-                _ => {}
-            }
-        }
-        exits.retain(|id| !loops.contains(id));
-        local_loops.insert(code, loops);
-        escaped.insert(code, exits);
-    }
+    let mut escaped: BTreeMap<usize, BTreeSet<usize>> = pure_funcs
+        .iter()
+        .map(|&code| (code, BTreeSet::new()))
+        .collect();
     loop {
         let mut changed = false;
         for &code in pure_funcs {
             let mut next = escaped[&code].clone();
-            let my_loops = &local_loops[&code];
             let instructions = &bytecode.functions[code].instructions;
             // `try` runs closures made next to it
             let runs_closures = (instructions.iter())
                 .any(|instr| matches!(instr, Instr::Try { .. } | Instr::Recovery { .. }));
             for instr in instructions {
-                let target = match instr {
+                let (target, stopped) = match instr {
+                    Instr::LoopExit { id, .. } => {
+                        next.insert(*id);
+                        continue;
+                    }
+                    Instr::Loop { code, id, .. } => (code, Some(id)),
                     Instr::Call { code, .. }
                     | Instr::TailCall { code, .. }
-                    | Instr::Loop { code, .. } => code,
-                    Instr::Closure { code, .. } if runs_closures => code,
-                    Instr::ClosureSpec(op) if runs_closures => &op.base_code,
+                    | Instr::GenerateStrict { code, .. } => (code, None),
+                    Instr::Closure { code, .. } if runs_closures => (code, None),
+                    Instr::ClosureSpec(op) if runs_closures => (&op.base_code, None),
                     _ => continue,
                 };
-                if let Some(t_exits) = escaped.get(target) {
-                    for &id in t_exits {
-                        if !my_loops.contains(&id) {
-                            changed |= next.insert(id);
-                        }
-                    }
+                if let Some(exits) = escaped.get(target) {
+                    next.extend(exits.iter().filter(|&id| Some(id) != stopped));
                 }
             }
-            escaped.insert(code, next);
+            if next != escaped[&code] {
+                escaped.insert(code, next);
+                changed = true;
+            }
         }
         if !changed {
-            break;
+            return escaped;
         }
     }
-    escaped
 }
 
 fn direct_loop_targets(instructions: &[Instr]) -> Vec<usize> {
