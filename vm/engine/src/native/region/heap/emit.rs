@@ -176,6 +176,7 @@ pub(in super::super) fn bail_if(em: &mut FnEmitter<'_, '_>) {
         em.f.instruction(&I::BrIf(label));
         return;
     }
+    em.f.hint_unlikely();
     em.push_if(BlockType::Empty);
     em.emit_bail(BAILOUT_GUARD);
     em.pop_end();

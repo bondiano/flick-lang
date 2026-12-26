@@ -1,4 +1,4 @@
-//! native pure-region dispatch and zero-leak Engine bailout replay.
+//! Calls of native regions, and what the Engine does with one that ends early.
 
 #![cfg(feature = "wasm-region-emit")]
 

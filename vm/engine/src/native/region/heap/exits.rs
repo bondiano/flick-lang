@@ -166,25 +166,28 @@ pub(in super::super) fn emit_exits(em: &mut FnEmitter<'_, '_>) {
         let place = &em.ctx.heap.places[at];
         let (slots, waits) = (place.slots.clone(), place.waits);
         let number = i32::try_from(at).expect("places fit i32");
-        for first in (0..slots.len().max(1)).step_by(2) {
-            if first > 0 {
-                em.f.instruction(&I::Drop);
-            }
-            em.f.instruction(&I::I32Const(number));
-            for at in [first, first + 1] {
-                em.f.instruction(&match slots.get(at) {
-                    Some(&(slot, _)) => I::LocalGet(em.slot(slot)),
-                    None => I::I64Const(0),
-                });
-            }
-            em.f.instruction(&I::Call(IMP_KEEP));
-        }
         // a call that was left, or forgotten, said so itself
         if waits == Waits::Nothing {
             let ops = [I::I32Const(BAILOUT_LEAVE), I::GlobalSet(GL_BAILOUT_CODE)];
             push_ops(em, &ops);
         }
-        em.f.instruction(&I::Return);
+        let last = slots.len().saturating_sub(1) / 2;
+        for pair in 0..=last {
+            em.f.instruction(&I::I32Const(number));
+            for at in [2 * pair, 2 * pair + 1] {
+                em.f.instruction(&match slots.get(at) {
+                    Some(&(slot, _)) => I::LocalGet(em.slot(slot)),
+                    None => I::I64Const(0),
+                });
+            }
+            // the last one takes the place of the function, so that one without
+            // other calls needs no frame
+            if pair == last {
+                em.f.instruction(&I::ReturnCall(IMP_KEEP));
+            } else {
+                push_ops(em, &[I::Call(IMP_KEEP), I::Drop]);
+            }
+        }
     }
 }
 

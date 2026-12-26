@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use flick_vm_core::flat::UNKNOWN_TABLE_IDX;
 use wasm_encoder::{
-    CodeSection, ConstExpr, ElementSection, Elements, EntityType, ExportKind, ExportSection,
-    Function, FunctionSection, GlobalSection, GlobalType, ImportSection, Instruction,
-    MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection, ValType,
+    BranchHints, CodeSection, ConstExpr, ElementSection, Elements, EntityType, ExportKind,
+    ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
+    Instruction, MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection,
+    ValType,
 };
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::{Operator, Parser, Payload, Validator};
@@ -148,8 +149,11 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
             host: RegionHost::new(bytecode),
         },
     };
-    for &function in &plan.pure_funcs {
-        code.raw(&emit_function_body(&mut ctx, function).finish());
+    let mut hints = BranchHints::new();
+    for (at, &function) in plan.pure_funcs.iter().enumerate() {
+        let body = emit_function_body(&mut ctx, function);
+        hints.function_hints(index(first, at), body.hints());
+        code.raw(&body.finish());
     }
     let heap = ctx.heap;
     for entry in &plan.entries {
@@ -184,6 +188,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         .section(&globals(plan.referenced_globals.len(), heap.next_cache))
         .section(&exports)
         .section(&elements)
+        .section(&hints)
         .section(&code);
     let wasm = module.finish();
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]

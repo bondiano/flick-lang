@@ -124,7 +124,7 @@ Flick separates those responsibilities over one shared semantic foundation:
   <text class="arch-muted" x="616" y="261">Regions work in the FlatHeap itself</text>
   <rect class="arch-box-sandbox" x="294" y="288" width="552" height="58"/>
   <text class="arch-title" x="308" y="308">Zero-Leak Bailout &amp; Adaptive Backoff</text>
-  <text class="arch-sub" x="308" y="325">Guard miss, trap, fuel/stack limit, or scheduler replays in the Engine</text>
+  <text class="arch-sub" x="308" y="325">The Engine goes on from a guard miss or fuel limit, replays after a trap</text>
   <text class="arch-muted" x="308" y="339">Repeated bailouts or too little work per call back off for the run</text>
   <rect class="arch-box" x="14" y="362" width="832" height="80"/>
   <rect class="arch-bar-cobalt" x="14" y="362" width="4" height="80"/>
@@ -143,10 +143,17 @@ Flick separates those responsibilities over one shared semantic foundation:
 
 Native code never changes an object that existed before the call. It counts
 references only to the objects it makes, in free blocks and past the end of the
-heap. Whenever a runtime guard misses, a WebAssembly trap occurs, the stack cap
-fills, a fuel slice expires, or the cooperative scheduler requires attention,
-the heap forgets those objects with zero leaks, and the exact call replays on
-the interpreted Engine.
+heap.
+
+When a runtime guard misses or a fuel slice expires, native code stops where it
+is. Each function from there up to the first one keeps what its registers hold,
+the heap takes over the new objects, and the interpreted Engine goes on with a
+frame of each function. Nothing runs twice.
+
+Some places cannot be handed over: a WebAssembly trap, a full stack, or the
+middle of an instruction that already changed something. There the heap forgets
+the new objects, older variables and `Ref`s get back what they held, and the
+interpreted Engine runs the call again with its original inputs.
 
 To prevent native calls from slowing down small functions, `RegionBackoffTable`
 (`vm/engine/src/machine_native_region.rs`) tracks per-entry bailouts and fuel

@@ -152,6 +152,7 @@ pub(in super::super) fn emit_check_raised(
     args: &[u32],
 ) {
     em.f.instruction(&I::GlobalGet(GL_BAILOUT_CODE));
+    em.f.hint_unlikely();
     em.push_if(BlockType::Empty);
     if raises {
         emit_is_raised(em);

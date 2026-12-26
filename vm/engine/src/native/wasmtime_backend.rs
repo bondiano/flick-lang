@@ -57,7 +57,10 @@ fn region_engine() -> Result<&'static Engine, String> {
                     tail_call: Some(true),
                     ..EngineSpec::default()
                 },
-                use_heap_memory,
+                |config| {
+                    use_heap_memory(config);
+                    config.wasm_branch_hinting(true);
+                },
             )
         })
         .as_ref()

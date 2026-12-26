@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use wasm_encoder::{BlockType, Encode, Function, Instruction as I, ValType};
+use wasm_encoder::{BlockType, BranchHint, Encode, Function, Instruction as I, ValType};
 
 use super::heap::reads_only;
 use super::layout::GL_HEAP_BASE;
@@ -24,6 +24,8 @@ pub(crate) struct Body {
     depth: u32,
     /// How many blocks around the whole body wait for [`Self::close_exit`].
     exits: usize,
+    /// Where the branches are that are hardly ever taken.
+    unlikely: Vec<usize>,
     /// The locals whose values an exit passes on.
     pub(crate) slots: Range<u32>,
     /// Whether the instruction that is emitted has changed nothing so far.
@@ -55,6 +57,7 @@ impl Body {
             scratch,
             depth: 0,
             exits: 0,
+            unlikely: Vec::new(),
             slots: 0..0,
             is_clean: false,
         }
@@ -73,6 +76,7 @@ impl Body {
                 self.is_clean = false;
             }
             I::End => self.depth = self.depth.wrapping_sub(1),
+            I::BrIf(label) if *label >= self.depth => self.hint_unlikely(),
             I::LocalSet(local) | I::LocalTee(local) if self.slots.contains(local) => {
                 self.is_clean = false;
             }
@@ -83,6 +87,26 @@ impl Body {
         }
         self.function.instruction(instruction);
         self
+    }
+
+    /// Tells the compiler that the condition before the next branch hardly ever
+    /// holds.
+    pub(crate) fn hint_unlikely(&mut self) {
+        self.unlikely.push(self.function.byte_len());
+    }
+
+    /// The places of these branches in the bytes of the function.
+    #[expect(clippy::cast_possible_truncation, reason = "a function is that small")]
+    pub(crate) fn hints(&self) -> Vec<BranchHint> {
+        let mut block = Vec::new();
+        I::Block(BlockType::Empty).encode(&mut block);
+        let blocks = self.exits * block.len();
+        (self.unlikely.iter())
+            .map(|&at| BranchHint {
+                branch_func_offset: (at + blocks) as u32,
+                branch_hint_value: 0,
+            })
+            .collect()
     }
 
     /// Adds a block around the whole body and returns its number. The code after

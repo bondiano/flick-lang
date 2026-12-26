@@ -7,9 +7,9 @@
 //! (emitting `wasmparser`-validated core WebAssembly importing only from `"flick_vm"`,
 //! with zero `unsafe`). Regions read and make objects in the words of the `FlatHeap`.
 //!
-//! Any guard failure, trap, active scheduler state, or fuel boundary bails out cleanly:
-//! the heap forgets the new objects and the Engine replays the call with the original
-//! unmodified inputs.
+//! Where a guard fails or fuel runs out, the Engine goes on from the same place. After a
+//! trap, or where the place cannot be handed over, the heap forgets the new objects and
+//! the Engine replays the call with the original unmodified inputs.
 
 #[cfg(feature = "wasm-region-emit")]
 pub mod backend;

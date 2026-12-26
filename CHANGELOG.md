@@ -36,6 +36,8 @@ break programs.
 - The VM keeps a list of any length in one block of its heap, so native code
   works on long lists too. It left those of more than 65,533 items to the
   interpreter.
+- Where native code of the VM cannot go on, the interpreter continues from the
+  same place. It used to run the whole call again.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
