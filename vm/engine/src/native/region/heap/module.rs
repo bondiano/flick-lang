@@ -18,9 +18,9 @@ use super::super::layout::{BAILOUT_GUARD, RegionTables, val_uninit};
 use super::super::select::RegionPlan;
 use super::select::HeapPlan;
 use super::{
-    FN_ALLOC, FN_APPEND, FN_EMPTY, FN_JOIN, FN_NO_CODE, FN_ORDER, FN_RELEASE, FN_REUSE, FN_STRING,
-    FN_UNIQUE, GL_EVALUATED, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW, IMP_LOG_FULL,
-    IMP_METHOD, IMP_TEXT, lists, objects, strings,
+    FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_JOIN, FN_NO_CODE, FN_ORDER, FN_RELEASE, FN_REUSE,
+    FN_STRING, FN_UNIQUE, GL_EVALUATED, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW,
+    IMP_LOG_FULL, IMP_METHOD, IMP_TEXT, lists, objects, strings,
 };
 use crate::opcode::Prepared as EnginePrepared;
 
@@ -225,6 +225,7 @@ fn helpers() -> Vec<(u32, u32, Function)> {
         (FN_STRING, TY_STRING, strings::string()),
         (FN_JOIN, TY_APPLY, strings::join()),
         (FN_APPEND, TY_APPLY, lists::append()),
+        (FN_ADD, TY_APPLY, lists::add()),
     ];
     debug_assert!(
         (FN_ALLOC..)

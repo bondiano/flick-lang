@@ -6,6 +6,7 @@
 //! New objects are counted exactly, which [`linear`] makes sure of.
 //! `flick_vm_core::flat::native_objects` says how the heap takes them over.
 
+mod callbacks;
 mod counts;
 mod dictionaries;
 mod direct;
@@ -47,6 +48,7 @@ const FN_UNIQUE: u32 = 12;
 const FN_STRING: u32 = 13;
 const FN_JOIN: u32 = 14;
 const FN_APPEND: u32 = 15;
+const FN_ADD: u32 = 16;
 
 /// The most fields of an object made here; the size of its block fits a class.
 const MOST_FIELDS: usize = 8000;

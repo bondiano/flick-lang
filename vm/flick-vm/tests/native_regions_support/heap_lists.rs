@@ -1,4 +1,4 @@
-//! Regions over the heap join lists.
+//! Regions over the heap join lists and apply closures to their items.
 
 use flick_core::ir::memory::Name;
 use flick_vm::engine::native;
@@ -8,7 +8,9 @@ use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
-module Regions.Lists exposing (grown, prepended, shared, viewed, nested)
+module Regions.Lists exposing (
+  grown, prepended, shared, viewed, nested, mapped, kept, searched, folded, flattened, dropped
+)
 
 import Host
 import List
@@ -75,6 +77,88 @@ nested : Int ->{IO} List Int
 let nested n =
   Host.raw_stdout_line "run"
   leaves (tree (n * 2))
+
+numbers : Int -> List Int -> List Int
+let rec numbers n items = if n <= 0 then items else numbers (n - 1) (items ++ [n])
+
+map_all : Int -> List Point -> List Point
+let rec map_all turns items =
+  if turns <= 0 then items
+  else map_all (turns - 1) (List.map_indexed (fun index point -> { ...point; x = point.x + index * turns }) items)
+
+keep : Int -> List Point -> List Point -> (List Point, List Point, List Point, List Int)
+let rec keep turns items acc =
+  if turns > 0 then keep (turns - 1) items (List.filter (fun point -> point.x % turns != 1) (acc ++ items))
+  else
+    let (low, high) = List.partition (_.x < 4) acc
+    (acc, low, high, List.filter_map (fun point -> if point.y == 1 then Some point.x else None) items)
+
+search : Int -> List Point -> List (Option Point, Option Int, Bool, Bool) -> List (Option Point, Option Int, Bool, Bool)
+let rec search n points acc =
+  if n < 0 then acc
+  else
+    let found = List.find (_.x == n) points
+    let place = List.find_index (_.x == n) points
+    let some = List.any (_.x == n) points
+    let every = List.all (_.x != n) points
+    search (n - 1) points (acc ++ [(found, place, some, every)])
+
+folds : Int -> List Point -> (List Int, List Int, Int)
+let rec folds turns items =
+  if turns > 0 then folds (turns - 1) (items ++ [{ x = turns; y = turns }])
+  else (
+    List.fold_left (fun acc point -> acc ++ [point.x]) [] items,
+    List.fold_right (fun point acc -> acc ++ [point.y]) [] items,
+    List.fold_left (fun sum point -> sum * 3 + point.x) 0 items
+  )
+
+flat : Int -> List Point -> List Point
+let rec flat turns items =
+  if turns <= 0 then items
+  else flat (turns - 1) (List.flat_map (fun point -> if point.x % 5 == 0 then [] else [point, { ...point; x = point.x + 1 }]) items)
+
+drops : Int -> List Point -> List (List Point) -> List (List Point)
+let rec drops n items acc =
+  if n < -1 then acc else drops (n - 1) items (acc ++ [List.drop n items, List.drop 1 (List.drop n items)])
+
+points : Int -> List Point
+let points n = List.map (fun x -> { x = x; y = x % 2 }) (numbers n [])
+
+mapped : Int ->{IO} (List Point, List Point, List Point)
+let mapped n =
+  let items = points (n * 9)
+  Host.raw_stdout_line "run"
+  (map_all n items, items, map_all n [])
+
+kept : Int ->{IO} ((List Point, List Point, List Point, List Int), (List Point, List Point, List Point, List Int))
+let kept n =
+  let items = points (n * 4)
+  Host.raw_stdout_line "run"
+  (keep 3 items [], keep 1 [] [])
+
+searched : Int ->{IO} (List (Option Point, Option Int, Bool, Bool), List (Option Point, Option Int, Bool, Bool))
+let searched n =
+  let items = points n
+  Host.raw_stdout_line "run"
+  (search (n + 2) items [], search 0 [] [])
+
+folded : Int ->{IO} ((List Int, List Int, Int), (List Int, List Int, Int))
+let folded n =
+  let items = points n
+  Host.raw_stdout_line "run"
+  (folds n items, folds 0 [])
+
+flattened : Int ->{IO} (List Point, List Point)
+let flattened n =
+  let items = points n
+  Host.raw_stdout_line "run"
+  (flat 3 items, flat 1 [])
+
+dropped : Int ->{IO} (List (List Point), List (List Point))
+let dropped n =
+  let items = points n
+  Host.raw_stdout_line "run"
+  (drops (n + 2) items [], drops 1 [] [])
 "#;
 
 #[test]
@@ -83,7 +167,19 @@ fn lists_are_joined_in_place() {
         return;
     }
     let module = "Regions.Lists";
-    let functions = ["grown", "prepended", "shared", "viewed", "nested"];
+    let functions = [
+        "grown",
+        "prepended",
+        "shared",
+        "viewed",
+        "nested",
+        "mapped",
+        "kept",
+        "searched",
+        "folded",
+        "flattened",
+        "dropped",
+    ];
     let program = lower_source(SRC, &functions.map(|function| Name::new(module, function)));
     for function in functions {
         for n in 1..=4 {

@@ -107,6 +107,9 @@ fn step(instr: &Instr, slots: usize, held: &mut Held) -> Next {
         Instr::LoadPool { .. } | Instr::UnpackOwned { .. } => return Next::Falls,
         Instr::ClosureSpec(op) if op.hit_pc != 0 => return Next::Falls,
         Instr::Global { dst, .. } => return falls(held.insert(*dst)),
+        Instr::ListCb { dst, args, .. } => {
+            return falls(take(args) && held.insert(*dst));
+        }
         Instr::HostIntrinsic { dst, src, .. } => {
             return falls(take(&[*src]) && held.insert(*dst));
         }

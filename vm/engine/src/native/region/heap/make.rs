@@ -1,7 +1,7 @@
 //! Code that makes objects in the VM heap and takes them apart.
 
 use flick_core::ir::BinOp;
-use flick_core::ir::memory::{Intrinsic, ValueRep};
+use flick_core::ir::memory::{Intrinsic, ListIntrinsic, ValueRep};
 use flick_vm_core::flat::{
     FieldId, FlatHeap, FlatVal, HEADER_WORDS, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_ORDINARY_TAG,
     OBJ_RECORD, OBJ_TAGGED, TAG_NONE, TAG_SOME, TagId, UNKNOWN_TABLE_IDX, pack_word0, pack_word1,
@@ -12,13 +12,14 @@ use super::super::arena::{GL_EXECUTION, mem0};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::{TAG_INT, TAG_PTR};
+use super::callbacks;
 use super::counts::{NEW_POINTER, address};
 use super::dictionaries::{self, emit_dictionary};
 use super::emit::{
     AUX, FIRST_SLOT, META, bail_if, emit_constant, emit_expect_object, emit_field_slot,
     emit_has_tag, emit_view_of, set_slot,
 };
-use super::lists::emit_append;
+use super::lists::{emit_append, emit_rest_of};
 use super::patterns::{emit_bindings, is_covered};
 use super::strings::{self, emit_join, emit_literal, emit_show};
 use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS};
@@ -58,6 +59,11 @@ pub(super) fn makes_object(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         Instr::Closure { captures, .. } => is_closure_size(captures),
         Instr::ClosureSpec(op) => op.hit_pc == 0 && is_closure_size(&op.captures),
         Instr::Update { .. }
+        | Instr::ListCb { .. }
+        | Instr::Primitive {
+            kind: Intrinsic::List(ListIntrinsic::Drop),
+            ..
+        }
         | Instr::Binary {
             op: BinOp::ListConcat,
             ..
@@ -199,6 +205,12 @@ fn emit_text_or_list(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             left: ValueSource::Slot(left),
             right: ValueSource::Slot(right),
         } => emit_append(em, *dst, *left, *right),
+        Instr::ListCb { dst, op, args } => callbacks::emit(em, *dst, *op, args),
+        Instr::Primitive {
+            dst,
+            kind: Intrinsic::List(ListIntrinsic::Drop),
+            args,
+        } => emit_rest_of(em, *dst, args[0], args[1]),
         _ => return false,
     }
     true

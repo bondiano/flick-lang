@@ -228,7 +228,7 @@ pub(super) fn emit_bindings(em: &mut FnEmitter<'_, '_>, dst: usize, object: usiz
 
 /// Turns the pointer to the items of a list in the local `items` into the list
 /// of those at `place`: the first of them in the low half, their count above.
-fn emit_rest(em: &mut FnEmitter<'_, '_>, items: u32, place: u32) {
+pub(super) fn emit_rest(em: &mut FnEmitter<'_, '_>, items: u32, place: u32) {
     let cap = u16::try_from(LIST_SLICE_WORDS).expect("a small block");
     let count = [I::LocalGet(place), I::I64Const(32), I::I64ShrU];
     push_ops(em, &count);

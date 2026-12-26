@@ -197,7 +197,8 @@ fn reads_objects(instr: &Instr) -> bool {
         | Instr::Primitive { .. }
         | Instr::Method { .. }
         | Instr::Apply { .. }
-        | Instr::TailApply { .. } => true,
+        | Instr::TailApply { .. }
+        | Instr::ListCb { .. } => true,
         Instr::MatchFlag { pattern, .. } | Instr::MatchBranch { pattern, .. } => {
             patterns::reads_objects(pattern)
         }
@@ -219,7 +220,7 @@ fn reachable(
         let mut found = Vec::new();
         for instr in &bytecode.functions[code].instructions {
             let applies = match instr {
-                Instr::Apply { .. } | Instr::TailApply { .. } => true,
+                Instr::Apply { .. } | Instr::TailApply { .. } | Instr::ListCb { .. } => true,
                 Instr::Method { field, .. } => getters.contains(field),
                 _ => false,
             };
