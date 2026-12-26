@@ -16,6 +16,7 @@ use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
 use super::super::layout::{
     BAILOUT_GUARD, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_STATIC_CLOSURE,
 };
+use super::dictionaries::emit_method;
 use super::patterns::emit_match;
 use super::{GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, make};
 use crate::opcode::Instr;
@@ -107,6 +108,11 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) ->
             make::emit_list_find(em, *dst, *index, *list);
             emit_two_ways(em, *some_pc, *none_pc);
         }
+        Instr::Method {
+            dst,
+            dictionary,
+            field,
+        } => emit_method(em, *dst, *dictionary, *field),
         _ => return make::emit_instr(em, instr),
     }
     true
@@ -308,7 +314,7 @@ pub(super) fn emit_field_slot(em: &mut FnEmitter<'_, '_>, field: FieldId) {
 /// Replaces the key on the stack with what `lookup` answers for it. Each place
 /// remembers its last answer, and an answer never changes: a shape keeps its
 /// fields, and a module belongs to one image. Clobbers `s_i32_2` and `s_i32_3`.
-fn emit_cached(em: &mut FnEmitter<'_, '_>, lookup: impl FnOnce(&mut FnEmitter<'_, '_>)) {
+pub(super) fn emit_cached(em: &mut FnEmitter<'_, '_>, lookup: impl FnOnce(&mut FnEmitter<'_, '_>)) {
     let heap = em.ctx.heap.as_mut().expect("a module over the heap");
     let cache = heap.next_cache;
     heap.next_cache += 1;

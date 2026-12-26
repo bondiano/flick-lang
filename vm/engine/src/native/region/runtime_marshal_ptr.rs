@@ -11,13 +11,13 @@ use crate::native::backend::ArenaHost;
 use crate::native::hooks::RegionBailoutKind;
 use crate::opcode::Prepared as EnginePrepared;
 use flick_vm_core::AsciiState;
-use flick_vm_core::flat::cold::{ColdObject, FlatDictVal};
+use flick_vm_core::flat::cold::ColdObject;
 use flick_vm_core::flat::{
-    FlatHeap, FlatVal, OBJ_AGGREGATE, OBJ_BOXED_AGG as F_BOXED_AGG, OBJ_BOXED_F64 as F_BOXED_F64,
-    OBJ_CELL, OBJ_CLOSURE as F_CLOSURE, OBJ_DICT as F_DICT, OBJ_FLAG_COLD_PAYLOAD,
-    OBJ_LIST_SLICE as F_LIST_SLICE, OBJ_RECORD as F_RECORD, OBJ_STRING as F_STRING,
-    OBJ_TAGGED as F_TAGGED, OBJ_UTF16 as F_UTF16, ShapeId, TagId, word0_flags, word0_kind,
-    word0_slot_count, word1_aux_id, word1_meta,
+    DictShapeId, FlatHeap, FlatVal, OBJ_AGGREGATE, OBJ_BOXED_AGG as F_BOXED_AGG,
+    OBJ_BOXED_F64 as F_BOXED_F64, OBJ_CELL, OBJ_CLOSURE as F_CLOSURE, OBJ_DICT as F_DICT,
+    OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST_SLICE as F_LIST_SLICE, OBJ_RECORD as F_RECORD,
+    OBJ_STRING as F_STRING, OBJ_TAGGED as F_TAGGED, OBJ_UTF16 as F_UTF16, ShapeId, TagId,
+    word0_flags, word0_kind, word0_slot_count, word1_aux_id, word1_meta,
 };
 
 #[expect(
@@ -234,11 +234,9 @@ pub(super) fn marshal_ptr(
             }
         }
         F_DICT => {
-            let Some(ColdObject::Dictionary { entries }) = heap.cold_get(word1_aux_id(w1)) else {
-                return Err(RegionBailoutKind::UnrepresentableValue);
-            };
+            let entries = DictShapeId::from_raw(word1_aux_id(w1)).entries();
             let mut meta = Vec::with_capacity(entries.len());
-            for (name_id, entry) in entries {
+            for &(name_id, is_getter) in entries {
                 let name = name_id.as_str();
                 let Some(fid) = host
                     .host_data()
@@ -249,12 +247,11 @@ pub(super) fn marshal_ptr(
                 else {
                     return Err(RegionBailoutKind::UnrepresentableValue);
                 };
-                let is_getter = matches!(entry, FlatDictVal::Getter(_));
                 meta.push((fid as u32, is_getter));
             }
             work.push(MarshalWork::BuildDict { entries: meta });
-            for (_, entry) in entries.iter().rev() {
-                work.push(MarshalWork::Visit(*entry.val()));
+            for at in (0..entries.len()).rev() {
+                work.push(MarshalWork::Visit(heap.slot(ptr, at)));
             }
         }
         F_BOXED_AGG => {

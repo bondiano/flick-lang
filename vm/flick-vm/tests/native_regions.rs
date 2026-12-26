@@ -6,6 +6,8 @@
 mod bailouts;
 #[path = "native_regions_support/copies.rs"]
 mod copies;
+#[path = "native_regions_support/heap_dictionaries.rs"]
+mod heap_dictionaries;
 #[path = "native_regions_support/heap_objects.rs"]
 mod heap_objects;
 #[path = "native_regions_support/heap_patterns.rs"]

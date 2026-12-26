@@ -8,6 +8,7 @@ use flick_core::numeric::{Arith, Num};
 
 use super::super::layout::TAG_MASK;
 use super::super::select::RegionPlan;
+use super::dictionaries::getters;
 use super::linear::is_linear;
 use super::make::{is_nominal, makes_object};
 use super::patterns;
@@ -20,17 +21,20 @@ pub(super) struct HeapPlan {
     pub(super) makers: BTreeSet<usize>,
     /// The functions that can meet new objects: those a maker can run.
     pub(super) counting: BTreeSet<usize>,
+    /// The fields of dictionaries that can have a getter.
+    pub(super) getters: BTreeSet<usize>,
 }
 
 pub(super) fn plan(bytecode: &EnginePrepared) -> HeapPlan {
     let mut plan = RegionPlan::analyze_heap(bytecode, |function| {
         (function.instructions.iter()).all(|instr| admits(bytecode, instr)) && is_linear(function)
     });
+    let getters = getters(bytecode);
     let mut needed = BTreeSet::new();
     let mut makers = BTreeSet::new();
     let mut counting = BTreeSet::new();
     plan.entries.retain(|entry| {
-        let reached = reachable(bytecode, &plan.pure_funcs, entry.code);
+        let reached = reachable(bytecode, &plan.pure_funcs, &getters, entry.code);
         let any = |test: &dyn Fn(&Instr) -> bool| {
             (reached.iter()).any(|&code| bytecode.functions[code].instructions.iter().any(test))
         };
@@ -53,11 +57,12 @@ pub(super) fn plan(bytecode: &EnginePrepared) -> HeapPlan {
         regions: plan,
         makers,
         counting,
+        getters,
     }
 }
 
 fn makes(bytecode: &EnginePrepared, instr: &Instr) -> bool {
-    makes_object(&bytecode.tags, instr)
+    makes_object(bytecode, instr)
         || matches!(
             instr,
             Instr::Primitive {
@@ -86,6 +91,7 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::Apply { .. }
         | Instr::TailApply { .. }
         | Instr::Global { .. }
+        | Instr::Method { .. }
         | Instr::LoadPool { .. }
         | Instr::DropReuse { .. }
         | Instr::Project { .. }
@@ -131,7 +137,7 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
             layout: None,
             ..
         } if is_nominal(&bytecode.tags[*tag], fields.len() + dicts.len()) => true,
-        _ => makes_object(&bytecode.tags, instr),
+        _ => makes_object(bytecode, instr),
     }
 }
 
@@ -181,6 +187,7 @@ fn reads_objects(instr: &Instr) -> bool {
         | Instr::SwitchTag(_)
         | Instr::ListGetBranch { .. }
         | Instr::Primitive { .. }
+        | Instr::Method { .. }
         | Instr::Apply { .. }
         | Instr::TailApply { .. } => true,
         Instr::MatchFlag { pattern, .. } | Instr::MatchBranch { pattern, .. } => {
@@ -194,6 +201,7 @@ fn reads_objects(instr: &Instr) -> bool {
 fn reachable(
     bytecode: &EnginePrepared,
     functions: &BTreeSet<usize>,
+    getters: &BTreeSet<usize>,
     code: usize,
 ) -> BTreeSet<usize> {
     let mut reached = BTreeSet::from([code]);
@@ -202,10 +210,15 @@ fn reachable(
     while let Some(code) = work.pop() {
         let mut found = Vec::new();
         for instr in &bytecode.functions[code].instructions {
+            let applies = match instr {
+                Instr::Apply { .. } | Instr::TailApply { .. } => true,
+                Instr::Method { field, .. } => getters.contains(field),
+                _ => false,
+            };
             match instr {
                 Instr::Call { code, .. } | Instr::TailCall { code, .. } => found.push(*code),
                 Instr::Global { global, .. } => found.push(bytecode.globals[*global]),
-                Instr::Apply { .. } | Instr::TailApply { .. } if !applied => {
+                _ if applies && !applied => {
                     applied = true;
                     let is_closure = |&code: &usize| bytecode.functions[code].params.len() == 2;
                     found.extend(functions.iter().copied().filter(is_closure));

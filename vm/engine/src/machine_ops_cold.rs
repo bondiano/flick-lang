@@ -4,7 +4,7 @@
 //! loops stay compact in L1i cache and share one copy of cold opcode handling
 //! across `step_at` and `exec_batch_instr`.
 
-use flick_vm_core::flat::{FlatVal, patterns as flat_patterns};
+use flick_vm_core::flat::{DictShapeId, FlatVal, patterns as flat_patterns};
 use flick_vm_core::{Data, Error};
 
 use super::machine::Machine;
@@ -167,7 +167,10 @@ impl Machine<'_, '_> {
                 code: task_code,
                 captures,
             } => self.exec_task(*dst, *task_code, captures)?,
-            Instr::Dictionary { dst, entries } => self.exec_dictionary(*dst, entries)?,
+            Instr::Dictionary { dst, entries } => {
+                let shape = self.flat_tables().fn_aux[code][pc];
+                self.exec_dictionary(*dst, entries, DictShapeId::from_raw(shape))?;
+            }
             Instr::Structure {
                 dst,
                 object,

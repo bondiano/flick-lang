@@ -4,9 +4,12 @@
 
 use std::sync::Arc;
 
+use flick_vm_core::DictLabelId;
 use flick_vm_core::flat::c_struct::{self, CLayout};
 use flick_vm_core::flat::patterns::CompiledFlatPat;
-use flick_vm_core::flat::{FieldId, ShapeId, TagId, intern_field, intern_shape, intern_tag};
+use flick_vm_core::flat::{
+    DictShapeId, FieldId, ShapeId, TagId, intern_field, intern_shape, intern_tag,
+};
 use flick_vm_core::record_shapes::canonical_record_key_cmp;
 
 use super::opcode::{Instr, PoolNodeKind, Prepared, SwitchTagOp};
@@ -214,6 +217,9 @@ impl FlatPreparedTables {
                         tables.records.push(compile_record_names(&names));
                         idx
                     }
+                    Instr::Dictionary { entries, .. } => {
+                        dictionary_shape(entries, &prepared.dictionary_label_ids).raw()
+                    }
                     Instr::Update { labels, .. } => {
                         let idx = u32::try_from(tables.updates.len()).expect("aux overflow");
                         tables
@@ -245,6 +251,16 @@ impl FlatPreparedTables {
         }
         tables
     }
+}
+
+pub(super) fn dictionary_shape(
+    entries: &[(usize, usize, bool)],
+    labels: &[DictLabelId],
+) -> DictShapeId {
+    let entries: Vec<_> = (entries.iter())
+        .map(|&(field, _, getter)| (labels[field], getter))
+        .collect();
+    DictShapeId::intern(&entries)
 }
 
 pub(super) fn compile_record_names(names: &[&str]) -> CompiledRecordSpec {

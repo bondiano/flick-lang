@@ -12,20 +12,18 @@ use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::{TAG_INT, TAG_PTR};
 use super::counts::{NEW_POINTER, address};
+use super::dictionaries::{self, emit_dictionary};
 use super::emit::{
     AUX, FIRST_SLOT, META, bail_if, emit_constant, emit_expect_object, emit_field_slot,
     emit_has_tag, emit_view_of, set_slot,
 };
 use super::patterns::{emit_bindings, is_covered};
-use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE};
+use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS};
 use crate::flat_tables::compile_record_names;
-use crate::opcode::Instr;
-
-/// The most fields of an object made here; the size of its block fits a class.
-const MOST_FIELDS: usize = 8000;
+use crate::opcode::{Instr, Prepared as EnginePrepared};
 
 /// Whether `instr` makes an object, which the code here can do.
-pub(super) fn makes_object(tags: &[String], instr: &Instr) -> bool {
+pub(super) fn makes_object(bytecode: &EnginePrepared, instr: &Instr) -> bool {
     match instr {
         Instr::Construct {
             tag,
@@ -43,7 +41,7 @@ pub(super) fn makes_object(tags: &[String], instr: &Instr) -> bool {
             ..
         } => {
             let count = fields.len() + dicts.len();
-            count <= MOST_FIELDS && !is_nominal(&tags[*tag], count)
+            count <= MOST_FIELDS && !is_nominal(&bytecode.tags[*tag], count)
         }
         Instr::Record {
             fields,
@@ -57,6 +55,7 @@ pub(super) fn makes_object(tags: &[String], instr: &Instr) -> bool {
         Instr::Closure { captures, .. } => is_closure_size(captures),
         Instr::ClosureSpec(op) => op.hit_pc == 0 && is_closure_size(&op.captures),
         Instr::Update { .. } => true,
+        Instr::Dictionary { entries, .. } => dictionaries::is_covered(bytecode, entries),
         Instr::Match { pattern, .. } => is_covered(pattern),
         _ => false,
     }
@@ -132,6 +131,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             labels,
             values,
         } => emit_update(em, *dst, *object, labels, values),
+        Instr::Dictionary { dst, entries } => emit_dictionary(em, *dst, entries),
         Instr::Match {
             dst,
             object,
@@ -169,7 +169,7 @@ pub(super) fn keep_block(em: &mut FnEmitter<'_, '_>) {
 }
 
 /// Makes an object of the locals `values`, whose address goes to `s_i32_1`.
-fn emit_object(
+pub(super) fn emit_object(
     em: &mut FnEmitter<'_, '_>,
     kind: u8,
     flags: u8,

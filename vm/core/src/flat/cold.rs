@@ -10,7 +10,6 @@ use super::val::FlatVal;
 use crate::arena_block::ArenaBlock;
 use crate::causes::DefectSpec;
 use crate::cli_data::CliMultiplicity;
-use crate::dict_labels::DictLabelId;
 use crate::heap::{AsciiState, Data, QueueStrategy, ReuseKind};
 use crate::plugins_buffers::ByteBuf;
 
@@ -178,22 +177,6 @@ pub struct FlatGraphWalkerData {
     pub values: Vec<FlatVal>,
 }
 
-#[derive(Clone, Debug)]
-pub enum FlatDictVal {
-    Value(FlatVal),
-    Getter(FlatVal),
-}
-
-impl FlatDictVal {
-    #[inline]
-    #[must_use]
-    pub const fn val(&self) -> &FlatVal {
-        match self {
-            Self::Value(v) | Self::Getter(v) => v,
-        }
-    }
-}
-
 #[derive(Debug)]
 pub enum ColdObject {
     String {
@@ -263,9 +246,6 @@ pub enum ColdObject {
     CapturedEnv {
         services: Vec<FlatVal>,
         refs: crate::StringMap<FlatVal>,
-    },
-    Dictionary {
-        entries: Vec<(DictLabelId, FlatDictVal)>,
     },
     BoxedAgg {
         layout: Option<memory::CellLayout>,
@@ -445,13 +425,6 @@ impl ColdObject {
             Self::CapturedEnv { services, refs } => {
                 services.iter().copied().for_each(&mut *visit);
                 refs.values().copied().for_each(&mut *visit);
-            }
-            Self::Dictionary { entries } => {
-                for (_, val) in entries {
-                    match val {
-                        FlatDictVal::Value(v) | FlatDictVal::Getter(v) => visit(*v),
-                    }
-                }
             }
             Self::BoxedAgg { value, .. } => visit(*value),
             Self::HamtLeaf { entries, .. } => {
