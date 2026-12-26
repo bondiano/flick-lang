@@ -1,0 +1,15 @@
+module Price exposing (discounted, of_items, total)
+
+import Item exposing (Item)
+
+/// What the goods with these prices cost together.
+total : List Int -> Int
+let total prices = List.sum prices
+
+/// `sum` after `percent` of it is taken off.
+discounted : Int -> Int -> Int
+let discounted percent sum = sum - sum * percent / 100
+
+/// What the items cost together, each as many times as it is taken.
+of_items : List Item -> Int
+let of_items items = total (List.map .price items)

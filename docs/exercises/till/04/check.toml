@@ -1,0 +1,9 @@
+edit = ["src/Main.fl"]
+local = true
+starter = "missing"
+title = "Read the prices from a file"
+title_ru = "Прочитайте цены из файла"
+task = "The prices are in prices.txt, one on a line. Export prices from Main.fl: it reads the file it is given and gives the list. Then make main print the total."
+task_ru = "Цены лежат в prices.txt, по одной в строке. Экспортируйте из Main.fl функцию prices: она читает файл с указанным именем и возвращает список. Затем пусть main печатает общую сумму."
+hints = ["File.read_text gives the whole text of a file.", "String.lines splits the text, and String.to_int gives None for what is not a number."]
+hints_ru = ["File.read_text возвращает весь текст файла.", "String.lines делит текст на строки, а String.to_int возвращает None, если это не число."]
