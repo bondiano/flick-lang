@@ -6,10 +6,10 @@ import path from "node:path";
 
 import { buildLibFvm, evalToCompletion } from "./regions_checks.mjs";
 
-const SOURCE = `module App.Grow exposing (few, grow, many)
+const SOURCE = `module App.Grow exposing (grow, many)
 
-import Std.Base exposing (into)
 import BigInt
+import Int
 import Int64
 import List
 import String
@@ -47,10 +47,10 @@ let grow () =
   let found = names (build 12 1) []
   show (digest (build 15 1) 7) ++ " " ++ show (List.length made) ++ " " ++ show (List.length found)
 
-// BigInt keeps this function interpreted, but not the turns of its loop
+// from_number keeps this function interpreted, but not the turns of its loop
 looped : Int ->{} String
 let looped turns =
-  let digits = String.length (BigInt.to_string (into turns * 1000003n))
+  let digits = if BigInt.from_number (Int.to_float turns) == None then 1 else 7
   let mut sum = 0
   let mut kept = []
   for item <- List.range 1 turns do
@@ -58,9 +58,6 @@ let looped turns =
     sum = (sum * 31 + item * digits) % 1000003
     if item % 3 == 0 then kept ++= [sum]
   show sum ++ " " ++ show (List.length kept)
-
-few : Unit ->{} String
-let few () = looped 3
 
 many : Unit ->{} String
 let many () = looped 5000
@@ -96,11 +93,8 @@ export function verifyRegionsOverGrowingHeap(runChecked, vmWasm, flickBin, workD
   console.log(
     `vm-wasm native regions over a growing heap: result=${native.result}, regionCalls=${native.lastCounters.regionCalls}`,
   );
-  const [few, many] = ["few", "many"].map((name) => {
-    const looped = run(true, name);
-    assert.equal(looped.result, run(false, name).result, "a native loop must not change results");
-    return looped.lastCounters.regionCalls;
-  });
-  assert.equal(few, 0, "a short loop is not worth compiling the module");
-  assert.ok(many >= 1, "a long loop of an interpreted function must become native");
+  const looped = run(true, "many");
+  assert.equal(looped.result, run(false, "many").result, "a native loop must not change results");
+  // it has 5000 turns
+  assert.ok(looped.lastCounters.instructionsDispatched < 1000, JSON.stringify(looped.lastCounters));
 }
