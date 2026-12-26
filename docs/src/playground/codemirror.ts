@@ -250,12 +250,13 @@ const pressCheckOrRun = (): boolean => {
   return true;
 };
 
-export const create = (parent: HTMLElement, text: string, label: string, describedBy: string, changed: () => void): EditorView =>
+export const create = (parent: HTMLElement, text: string, label: string, describedBy: string, changed: () => void, readOnly = false): EditorView =>
   new EditorView({
     parent,
     state: EditorState.create({
       doc: text,
       extensions: [
+        EditorState.readOnly.of(readOnly),
         lineNumbers(),
         history(),
         colors,

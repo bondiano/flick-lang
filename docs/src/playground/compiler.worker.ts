@@ -7,7 +7,7 @@ import { loadCompiler } from "./builtin-interfaces.ts";
 import type { BackendPin, BuildRequest } from "./backend-component.ts";
 import type { BackendWorkerPayload, BackendWorkerReply, BackendWorkerRequest } from "./backend.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
-import { diagnostics, type Diagnostic, type DiagnosticEvent } from "./diagnostics.ts";
+import { diagnostics, PROJECT, type Diagnostic, type DiagnosticEvent } from "./diagnostics.ts";
 import { PluginComponent } from "./plugin-component.ts";
 
 export type { Diagnostic, Edit, Fix } from "./diagnostics.ts";
@@ -115,9 +115,13 @@ export type Operation =
 /**
  * Each request names the official packages its module sees, so that a
  * respawned worker sees them too; one that names none, as a caller from before
- * the picker, sees `std`.
+ * the picker, sees `std`. `modules` are the other modules of a project, by path.
  */
-export type Request = Operation & { readonly id: number; readonly packages?: ReadonlyArray<string> };
+export type Request = Operation & {
+  readonly id: number;
+  readonly packages?: ReadonlyArray<string>;
+  readonly modules?: Readonly<Record<string, string>>;
+};
 export type Result =
   | string
   | Array<Diagnostic>
@@ -248,6 +252,8 @@ const invokeBackend = async (
 
 // the selection the session has, as the requests name it
 let selected = "std";
+// and the modules around the analysed one
+let around = "{}";
 
 interface BundledPluginAssets {
   readonly sourcesJson: string;
@@ -336,6 +342,14 @@ const generated = async (source: string, packages: ReadonlyArray<string> | undef
     : generated;
 };
 
+/** Gives the session the modules a project's module can import: they are a package of their own to it. */
+const surround = (modules: Readonly<Record<string, string>> = {}): void => {
+  const next = JSON.stringify(modules);
+  if (next === around) return;
+  (session ??= new Session()).register_package(PROJECT, next);
+  around = next;
+};
+
 onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
   const data = event.data;
   if ("backendPortReady" in data) {
@@ -349,6 +363,7 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
   const request = data;
   try {
     const version = await (ready ??= loadCompiler(init).then(() => compiler_version()));
+    surround(request.modules);
     let result: Result;
     switch (request.action) {
       case "load":

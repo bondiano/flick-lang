@@ -4,6 +4,7 @@ import Actions exposing (
   choose,
   discard_draft,
   download,
+  download_project,
   format,
   open_in_repl,
   run_program,
@@ -27,6 +28,7 @@ import State exposing (
   errors,
   has_tests,
   tr,
+  writable,
 )
 import WasmExport exposing (build_wasm)
 import Ui exposing (Ui, plugin ui)
@@ -390,7 +392,14 @@ let lesson_utils model m fmt_disabled = ui {
     labeled_button (tr m.locale "Format" "Форматировать") Icons.format fmt_disabled (fun () ->
       format model
     )
-    more_menu_view model m true
+    if m.files == [] then
+      more_menu_view model m true
+    else
+      labeled_button
+        tr m.locale "Download the project" "Скачать проект"
+        Icons.download
+        false
+        (fun () -> download_project model)
 }
 
 tour_utils : Atom.Writable Model -> Model -> Bool -> Ui
@@ -416,14 +425,14 @@ let tour_utils model m fmt_disabled = ui {
 view : Atom.Writable Model -> Model -> Ui
 let view model m =
   let is_gallery = List.length m.examples > 1
-  let fmt_disabled = m.version == "" || m.running
+  let fmt_disabled = m.version == "" || m.running || not (writable m)
   ui {
     div { class_name = "fp-toolbar" }
       div { class_name = "fp-toolbar-main" }
         if is_gallery then examples_view model m else empty
         run_button model m
         if has_tests m then modes_view model m else empty
-        if List.is_empty m.offered then empty else packages_view model m
+        if List.is_empty m.offered || m.files != [] then empty else packages_view model m
       if is_gallery then
         gallery_utils model m fmt_disabled
       else if m.lesson then
