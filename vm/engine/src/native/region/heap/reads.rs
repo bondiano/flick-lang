@@ -1,7 +1,7 @@
 //! Reads strings by index and takes parts of them.
 
 use flick_core::ir::memory::{Intrinsic, StringIntrinsic};
-use flick_vm_core::flat::{FlatVal, OBJ_STRING, TAG_NONE, TAG_SOME};
+use flick_vm_core::flat::{FlatVal, TAG_NONE, TAG_SOME};
 use wasm_encoder::{BlockType, Instruction as I};
 
 use super::super::emit_calls::FnEmitter;
@@ -9,7 +9,7 @@ use super::super::emit_ops_arith::{emit_box_i32, push_ops};
 use super::super::layout::TAG_INT;
 use super::super::layout::mem0;
 use super::counts::is_new;
-use super::emit::{AUX, bail_if, emit_expect_object, emit_has_tag, emit_two_ways, set_slot};
+use super::emit::{AUX, bail_if, emit_expect_text, emit_has_tag, emit_two_ways, set_slot};
 use super::make::{emit_constructor, push_pointer};
 use super::strings::{emit_length, emit_return_after_bailout};
 use super::texts::{NEW_TEXT, NOTHING, PARTS, op};
@@ -162,7 +162,7 @@ fn emit_text_call(
         bail_if(em);
     }
     em.f.instruction(&I::LocalGet(string));
-    emit_expect_object(em, OBJ_STRING);
+    emit_expect_text(em);
     push_ops(em, &[I::I32Const(op), I::LocalGet(em.s_i32_1)]);
     em.f.instruction(&I::I64Load32U(mem0(AUX, 2)));
     push_ops(em, &[I::I64Const(NEW_TEXT), I::I64Const(0)]);

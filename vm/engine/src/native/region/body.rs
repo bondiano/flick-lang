@@ -92,17 +92,17 @@ fn access(instruction: &I<'_>) -> Option<Access> {
         I::I32Store(_) | I::I32Store8(_) | I::I32Store16(_) => Access::StoreI32,
         I::I64Store(_) => Access::StoreI64,
         I::MemoryCopy { .. } => Access::Copy,
-        other => {
+        _ => {
             #[cfg(debug_assertions)]
             {
                 let mut code = Vec::new();
-                other.encode(&mut code);
+                instruction.encode(&mut code);
                 assert!(
                     !matches!(
                         code[..],
                         [0x28..=0x40 | 0xFD | 0xFE, ..] | [0xFC, 8..=11, ..]
                     ),
-                    "{other:?} uses the memory"
+                    "{instruction:?} uses the memory"
                 );
             }
             return None;

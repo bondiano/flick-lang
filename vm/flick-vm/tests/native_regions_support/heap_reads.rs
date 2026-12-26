@@ -119,11 +119,18 @@ let ends n =
   Host.raw_stdout_line "run"
   (each_end ("ab" ++ show n) 1 "", each_end ("abc" ++ show n) (-1) "", each_end "żółć" (-2) "")
 
-halves : Int ->{IO} List (List String)
+// the pair in the last text falls into halves, which join again
+split : String -> (List String, String, List Bool)
+let split text =
+  let chars = each_char text 0 []
+  let joined = List.fold_left (++) "" chars
+  (chars, joined, List.map (< "\u{E000}") chars)
+
+halves : Int ->{IO} List (List String, String, List Bool)
 let halves n =
   let made = texts n
   Host.raw_stdout_line "run"
-  List.map (each_char _ 0 []) made
+  List.map split made
 
 present : Int ->{IO} List Int
 let present n =
@@ -171,13 +178,7 @@ fn strings_are_read_by_index_in_place() {
     for function in functions {
         for n in [6, 41] {
             let counters = run_program(&program, module, &mut Heap::new(), function, n);
-            // half of a pair is no text a region can make
-            let expected = function != "halves";
-            assert_eq!(
-                is_in_place(&counters),
-                expected,
-                "{function} {n}: {counters:?}"
-            );
+            assert!(is_in_place(&counters), "{function} {n}: {counters:?}");
         }
     }
 }

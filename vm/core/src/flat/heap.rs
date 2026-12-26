@@ -31,12 +31,10 @@ use super::val::FlatVal;
 static NEXT_FLAT_HEAP_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(super) const EXACT_FREE_MAX_WORDS: usize = 16;
-pub(super) const LARGE_BUCKETS: [usize; 14] = [
-    24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 1024, 2048, 4096, 8192,
+pub(super) const LARGE_BUCKETS: [usize; 17] = [
+    24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 1024, 2048, 4096, 8192, 16_384, 32_768, 65_535,
 ];
-/// The class of blocks above every bucket, which differ in size.
-pub(super) const UNBOUNDED_CLASS: usize = EXACT_FREE_MAX_WORDS - 1 + LARGE_BUCKETS.len();
-const FREE_CLASSES: usize = UNBOUNDED_CLASS + 1;
+pub(super) const FREE_CLASSES: usize = EXACT_FREE_MAX_WORDS - 1 + LARGE_BUCKETS.len();
 
 /// Opaque identity of a [`FlatHeap`] instance for cross-heap checks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -271,7 +269,7 @@ impl FlatHeap {
                 return cap as u16;
             }
         }
-        u16::try_from(min_words).unwrap_or(u16::MAX)
+        u16::MAX
     }
 
     fn free_class(cap_words: u16) -> usize {
@@ -280,36 +278,15 @@ impl FlatHeap {
             return cap - 2;
         }
         let bucket = LARGE_BUCKETS.iter().position(|&words| words == cap);
-        bucket.map_or(UNBOUNDED_CLASS, |at| EXACT_FREE_MAX_WORDS - 1 + at)
-    }
-
-    /// Unlinks a free block of exactly `cap_words`; only the last class has to
-    /// look past its first block.
-    fn take_free_block(&mut self, cap_words: u16) -> Option<u32> {
-        let class = Self::free_class(cap_words);
-        let mut prev = 0;
-        let mut ptr = self.free[class];
-        while ptr != 0 {
-            let link = self.words[ptr as usize + 1];
-            let next = word1_aux_id(link);
-            if word1_cap_words(link) == cap_words {
-                if prev == 0 {
-                    self.free[class] = next;
-                } else {
-                    let cap = word1_cap_words(self.words[prev as usize + 1]);
-                    self.words[prev as usize + 1] = pack_word1(next, cap, 0);
-                }
-                return Some(ptr);
-            }
-            prev = ptr;
-            ptr = next;
-        }
-        None
+        EXACT_FREE_MAX_WORDS - 1 + bucket.expect("a size of blocks")
     }
 
     pub(crate) fn alloc_block(&mut self, cap_words: u16) -> u32 {
-        if let Some(ptr) = self.take_free_block(cap_words) {
-            return ptr;
+        let class = Self::free_class(cap_words);
+        let free = self.free[class];
+        if free != 0 {
+            self.free[class] = word1_aux_id(self.words[free as usize + 1]);
+            return free;
         }
         let ptr = u32::try_from(self.words.len()).expect("FlatHeap 32-bit word limit exceeded");
         self.words.resize(self.words.len() + cap_words as usize, 0);

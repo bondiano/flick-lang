@@ -157,6 +157,16 @@ fn round_up(f: &mut Body, words: u32, power: u32) {
             I::I32Clz,
             I::I32Sub,
             I::I32Shl,
+            I::LocalTee(power),
+            // the largest block is a word short of one
+            I::LocalGet(power),
+            I::I32Const(16),
+            I::I32ShrU,
+            I::LocalGet(words),
+            I::I32Const(LISTED_WORDS.1 as i32),
+            I::I32LeU,
+            I::I32And,
+            I::I32Sub,
             I::LocalSet(power),
             // or the size halfway to it
             I::LocalGet(power),

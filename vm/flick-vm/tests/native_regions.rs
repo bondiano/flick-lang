@@ -202,7 +202,7 @@ fn seq_take_from_matches_reference_without_hanging() {
 }
 
 #[test]
-fn standalone_wasm_validates_strictly_flick_vm_imports_and_64mib_cap() {
+fn standalone_wasm_validates_strictly_flick_vm_imports() {
     let entries = [
         Name::new("Regions.Test", "curried_state_pipeline"),
         Name::new("Regions.Test", "nominal_wrapper_roundtrip"),

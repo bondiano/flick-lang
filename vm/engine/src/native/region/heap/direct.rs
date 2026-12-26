@@ -1,4 +1,4 @@
-//! Calls without the closures of their curried form.
+//! Calls without the checks of their guards.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -7,8 +7,8 @@ use crate::opcode::{DirectCallOp, Instr, Prepared as EnginePrepared};
 use crate::opt_pc::compact_reachable;
 use crate::opt_scalar_pass::match_static_global_closure;
 
-/// `bytecode` with every direct call taken. The curried calls it falls back to
-/// build closures, and a region cannot.
+/// `bytecode` with every direct call taken, or the calls it falls back to when
+/// the guards may not hold or the function returns several values at once.
 pub(super) fn take_direct_calls(bytecode: &Arc<EnginePrepared>) -> Arc<EnginePrepared> {
     let mut taken = Arc::clone(bytecode);
     let constants = (bytecode.dict_pool.iter())
@@ -58,7 +58,9 @@ fn direct(
             }])
         }
         // the body is here already, and nothing but a debugger refuses it
-        Instr::GuardInlined { callee: None, .. } => Some(vec![Instr::Jump { target: pc + 1 }]),
+        Instr::CallDirect(_)
+        | Instr::TailCallDirect(_)
+        | Instr::GuardInlined { callee: None, .. } => Some(vec![Instr::Jump { target: pc + 1 }]),
         _ => None,
     }
 }

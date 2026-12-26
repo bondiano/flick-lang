@@ -4,8 +4,9 @@
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{FloatIntrinsic, Intrinsic};
 use flick_vm_core::flat::interners::{TAG_ORDERING_EQ, TAG_ORDERING_GT, TAG_ORDERING_LT};
+use flick_vm_core::flat::native_strings::TextKind;
 use flick_vm_core::flat::{
-    FlatVal, HEADER_WORDS, OBJ_FLAG_STRING_ASCII, OBJ_STRING, pack_word0, pack_word1,
+    FlatVal, HEADER_WORDS, OBJ_FLAG_STRING_ASCII, OBJ_STRING, OBJ_UTF16, pack_word0, pack_word1,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -15,7 +16,7 @@ use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
 use super::super::layout::{GL_BAILOUT_CODE, mem0};
 use super::super::layout::{TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT};
 use super::counts::{COUNT, NEW_POINTER, drop, is_new, push};
-use super::emit::{AUX, emit_expect_object, emit_has_tag, emit_tag, set_slot};
+use super::emit::{AUX, emit_expect_object, emit_expect_text, emit_has_tag, emit_tag, set_slot};
 use super::equality::emit_equal;
 use super::objects::{expect_pointer, give_up};
 use super::texts::op;
@@ -57,19 +58,26 @@ pub(super) fn makes_string(instr: &Instr) -> bool {
 
 const EMPTY: BlockType = BlockType::Empty;
 
-/// Gives up unless the local `value` is a string, whose address goes to `object`.
-fn expect_string(f: &mut Body, value: u32, object: u32, result: I<'_>) {
-    expect_pointer(f, value, object, result.clone());
+/// Leaves whether the object at the local `object` is a string of either kind.
+fn is_string(f: &mut Body, object: u32) {
     push(
         f,
         &[
             I::LocalGet(object),
             I::I32Load8U(mem0(0, 0)),
             I::I32Const(i32::from(OBJ_STRING)),
-            I::I32Ne,
-            I::If(EMPTY),
+            I::I32Sub,
+            I::I32Const(i32::from(OBJ_UTF16 - OBJ_STRING)),
+            I::I32LeU,
         ],
     );
+}
+
+/// Gives up unless the local `value` is a string, whose address goes to `object`.
+fn expect_string(f: &mut Body, value: u32, object: u32, result: I<'_>) {
+    expect_pointer(f, value, object, result.clone());
+    is_string(f, object);
+    push(f, &[I::I32Eqz, I::If(EMPTY)]);
     give_up(f, result);
     f.instruction(&I::End);
 }
@@ -102,13 +110,13 @@ pub(super) fn string() -> Body {
             I::I64Store(mem0(0, 3)),
         ],
     );
-    store_flags(&mut f, object, answer);
+    store_kind(&mut f, object, answer);
     push(
         &mut f,
         &[
             I::LocalGet(object),
             I::LocalGet(answer),
-            I::I32Const(1),
+            I::I32Const(2),
             I::I32ShrU,
             I::I64ExtendI32U,
             I::I64Const(pack_word1(0, cap, 0).cast_signed()),
@@ -126,18 +134,27 @@ pub(super) fn string() -> Body {
     f
 }
 
-/// Sets the flags of the string at `object`, whose text gave `answer`.
-fn store_flags(f: &mut Body, object: u32, answer: u32) {
+/// Sets the kind and the flags of the string at `object`, whose text gave `answer`.
+fn store_kind(f: &mut Body, object: u32, answer: u32) {
+    const { assert!(OBJ_UTF16 == OBJ_STRING + 1 && TextKind::Utf16 as i32 == 2) };
     push(
         f,
         &[
             I::LocalGet(object),
             I::LocalGet(answer),
             I::I32Const(1),
+            I::I32ShrU,
+            I::I32Const(1),
             I::I32And,
-            I::I32Const(i32::from(OBJ_FLAG_STRING_ASCII)),
+            I::I32Const(i32::from(OBJ_STRING)),
+            I::I32Add,
+            I::LocalGet(answer),
+            I::I32Const(TextKind::Ascii as i32),
+            I::I32And,
+            I::I32Const(i32::from(OBJ_FLAG_STRING_ASCII) << 8),
             I::I32Mul,
-            I::I32Store8(mem0(1, 0)),
+            I::I32Or,
+            I::I32Store16(mem0(0, 1)),
         ],
     );
 }
@@ -192,7 +209,7 @@ pub(super) fn join() -> Body {
     );
     give_up(&mut f, I::I64Const(0));
     f.instruction(&I::End);
-    store_flags(&mut f, first, answer);
+    store_kind(&mut f, first, answer);
     push(&mut f, &[I::Else, I::I32Const(op::JOIN)]);
     push_texts(&mut f, first, second);
     push(&mut f, &[I::Call(IMP_TEXT), I::LocalSet(answer)]);
@@ -233,13 +250,10 @@ pub(super) fn order(makes: bool) -> Body {
 
 /// Frees the text of the object at the local `object` if that is a string.
 pub(super) fn free_text(f: &mut Body, object: u32) {
+    is_string(f, object);
     push(
         f,
         &[
-            I::LocalGet(object),
-            I::I32Load8U(mem0(0, 0)),
-            I::I32Const(i32::from(OBJ_STRING)),
-            I::I32Eq,
             I::If(EMPTY),
             I::I32Const(op::FREE),
             I::LocalGet(object),
@@ -329,10 +343,8 @@ pub(super) fn emit_join(em: &mut FnEmitter<'_, '_>, dst: usize, left: usize, rig
     emit_return_after_bailout(em);
 }
 
-/// Leaves the answer of `op` for the string in the local `value`.
-fn emit_ask(em: &mut FnEmitter<'_, '_>, op: i32, value: u32, operand: i64) {
-    em.f.instruction(&I::LocalGet(value));
-    emit_expect_object(em, OBJ_STRING);
+/// Leaves the answer of `op` for the string whose address is in `s_i32_1`.
+fn emit_ask(em: &mut FnEmitter<'_, '_>, op: i32, operand: i64) {
     push_ops(
         em,
         &[
@@ -348,13 +360,17 @@ fn emit_ask(em: &mut FnEmitter<'_, '_>, op: i32, value: u32, operand: i64) {
 /// Leaves whether the string in the local `value` is the literal `text`.
 pub(super) fn emit_is_literal(em: &mut FnEmitter<'_, '_>, value: u32, text: &str) {
     let literal = number_of(em, text);
-    emit_ask(em, op::IS_LITERAL, value, literal);
+    em.f.instruction(&I::LocalGet(value));
+    emit_expect_object(em, OBJ_STRING);
+    emit_ask(em, op::IS_LITERAL, literal);
 }
 
 pub(super) fn emit_length(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
     let (value, kept) = (em.slot(value), em.s_i64_0);
     push_ops(em, &[I::LocalGet(value), I::LocalSet(kept)]);
-    emit_ask(em, op::LENGTH, kept, 0);
+    em.f.instruction(&I::LocalGet(kept));
+    emit_expect_text(em);
+    emit_ask(em, op::LENGTH, 0);
     emit_box_i32(em);
     set_slot(em, dst);
     em.drop_value(kept);

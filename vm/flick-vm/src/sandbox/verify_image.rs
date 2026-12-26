@@ -12,8 +12,8 @@
 //!   memory-IR function bodies, all `CodeId`/global indices and call arities,
 //!   `op_spans` bounds, heap snapshot indices/tags/field counts/acyclicity,
 //!   and embedded Engine prepared bytecode metadata when present
-//! - future native regions compile only from [`super::verify_bytecode`]-verified
-//!   bytecode under [`super::NATIVE_REGION_ARENA_LIMIT`] (64 MiB).
+//! - native regions compile only from [`super::verify_bytecode`]-verified
+//!   bytecode.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt};
