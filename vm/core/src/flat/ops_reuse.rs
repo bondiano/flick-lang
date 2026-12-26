@@ -10,8 +10,8 @@ use super::interners::{ShapeId, TAG_LIST, TagId};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_BOXED_AGG, OBJ_FLAG_AGGREGATE, OBJ_FLAG_COLD_PAYLOAD,
     OBJ_FLAG_ORDINARY_TAG, OBJ_FLAG_REUSE_ELIGIBLE, OBJ_LOCAL_ARRAY, OBJ_RECORD, OBJ_REUSE_TOKEN,
-    OBJ_TAGGED, pack_word0, pack_word1, word0_flags, word0_kind, word0_refcount, word0_slot_count,
-    word0_with_flags, word1_aux_id, word1_cap_words, word1_meta,
+    OBJ_TAGGED, inline_slots, pack_word0, pack_word1, word0_flags, word0_kind, word0_refcount,
+    word0_slot_count, word0_with_flags, word1_aux_id, word1_cap_words, word1_meta,
 };
 use super::val::FlatVal;
 use crate::heap::{Error, ReuseKind};
@@ -464,9 +464,7 @@ impl FlatHeap {
         ordinary_fields: usize,
         fields: &[FlatVal],
     ) -> FlatVal {
-        if let (Ok(sc), Ok(ord)) = (u16::try_from(fields.len()), u16::try_from(ordinary_fields))
-            && sc < u16::MAX
-        {
+        if let (Some(sc), Ok(ord)) = (inline_slots(fields.len()), u16::try_from(ordinary_fields)) {
             let val = self.alloc_inline_header(
                 OBJ_AGGREGATE,
                 OBJ_FLAG_AGGREGATE,
