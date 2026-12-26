@@ -1,5 +1,5 @@
 /** Build/CI-only TOML decoding. Only normalized exercise data reaches the browser. */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "smol-toml";
 import type { ExerciseCheck } from "../src/playground/exercise.ts";
@@ -13,8 +13,6 @@ export interface ExerciseMetadata {
   /** Shown one at a time, in order; none for an exercise to solve alone. */
   readonly hints: ReadonlyArray<string>;
   readonly hints_ru: ReadonlyArray<string>;
-  /** The one error code the starter has; CI checks it, the browser only asks to fix errors. */
-  readonly starter_error: string;
   /** A question to answer as well, by the index of its right choice. */
   readonly question?: Question;
   /** Pin to `"main"` when the exercise requires unreleased features. */
@@ -65,10 +63,9 @@ export const parseExerciseMetadata = (source: string, id: string): ExerciseMetad
   const compiler = config.compiler;
   if (compiler !== undefined && compiler !== "main") throw new Error(`${id}: invalid compiler`);
   return {
-    check: { export: exported, argument_types: args, return_type: result, output: text("output", true), ...(runs ? { runs } : {}) },
+    check: { export: exported, argument_types: args, return_type: result, output: text("output", true), ...(runs ? { runs } : {}), starter_error: starterError },
     title: text("title"), title_ru: text("title_ru"), task: text("task"), task_ru: text("task_ru"),
     hints, hints_ru: hintsRu,
-    starter_error: starterError,
     ...(question ? { question } : {}),
     ...(compiler ? { compiler } : {}),
   };
@@ -81,8 +78,11 @@ export interface Exercise extends ExerciseMetadata {
 export const loadExercise = (id: string): Exercise => {
   if (!/^[a-z-]+\/\d+$/.test(id)) throw new Error(`Invalid exercise ID: ${id}`);
   const dir = path.join(root, id);
+  const metadata = parseExerciseMetadata(readFileSync(path.join(dir, "check.toml"), "utf8"), id);
+  const suite = path.join(dir, "suite.fl");
   return {
-    ...parseExerciseMetadata(readFileSync(path.join(dir, "check.toml"), "utf8"), id),
+    ...metadata,
+    check: { ...metadata.check, ...(existsSync(suite) ? { suite: readFileSync(suite, "utf8") } : {}) },
     starter: readFileSync(path.join(dir, "starter.fl"), "utf8"),
     solution: readFileSync(path.join(dir, "solution.fl"), "utf8"),
   };
