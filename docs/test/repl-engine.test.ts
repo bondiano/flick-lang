@@ -459,6 +459,45 @@ test("ReplSessionHost switches :backend js/vm, transfers plain-data let!, report
   host.dispose();
 });
 
+test("an interrupt waits for the phrase it stops, not for the one sent right after it", async () => {
+  let spawns = 0;
+  let stopPhrase = (): void => {};
+  const makeVmWorker = (): WorkerPort<VmWorkerRequest, VmWorkerEvent> => {
+    spawns++;
+    const port: WorkerPort<VmWorkerRequest, VmWorkerEvent> = {
+      onmessage: null,
+      onerror: null,
+      terminate() {},
+      postMessage(req: VmWorkerRequest) {
+        const reply = (result: unknown): void => {
+          port.onmessage?.({ data: { id: req.id, ok: true, result } } as MessageEvent<VmWorkerEvent>);
+        };
+        if (req.action === "submit") {
+          stopPhrase = () => reply({ outcome: { kind: "interrupted", stdout: "", stderr: "" }, warnings: [] });
+          return;
+        }
+        if (req.action === "interrupt") stopPhrase();
+        queueMicrotask(() => reply({ ready: true }));
+      },
+    };
+    return port;
+  };
+  const host = new ReplSessionHost({ interruptGraceMs: 60, createVmWorker: makeVmWorker });
+  await host.ready();
+
+  const first = host.submit("spin ()");
+  await new Promise((r) => setTimeout(r, 5));
+  const stopping = host.interrupt();
+  assert.equal((await first).kind, "interrupted");
+  const second = host.submit("spin ()");
+  assert.equal((await stopping).restarted, false);
+  assert.equal(spawns, 1);
+
+  await host.interrupt();
+  assert.equal((await second).kind, "interrupted");
+  host.dispose();
+});
+
 test("excerpt.ts builds render_human carets, applies safe fixes, and folds large lists/records", () => {
   const source = "let x = 1\nx + \"hi\"";
   const diags = toDiagnosticViews(source, [
