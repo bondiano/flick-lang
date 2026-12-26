@@ -49,7 +49,10 @@ typedef enum flick_error_kind {
     FLICK_ERR_CYCLE_POLICY = 7,
     FLICK_ERR_INVALID_ARG = 8,
     FLICK_ERR_OOM = 9,
-    FLICK_ERR_ARITHMETIC = 10
+    FLICK_ERR_ARITHMETIC = 10,
+    FLICK_ERR_ABI_MISMATCH = 11,
+    FLICK_ERR_LAYOUT_MISMATCH = 12,
+    FLICK_ERR_UNSUPPORTED_CAP = 13
 } flick_error_kind_t;
 
 typedef struct flick_error {
@@ -414,6 +417,8 @@ typedef struct flick_callback_handle {
 
 flick_scope_t *flick_scope_open(flick_scope_t *parent);
 flick_owner_state_t flick_scope_state(const flick_scope_t *scope);
+uint64_t flick_scope_generation(const flick_scope_t *scope);
+bool flick_scope_generation_live(const flick_scope_t *scope, uint64_t generation);
 flick_error_t flick_scope_on_close(flick_scope_t *scope, flick_hook_fn hook, void *user_data);
 flick_cause_t flick_scope_defer(flick_scope_t *scope, flick_finalizer_fn fin, void *user_data);
 flick_error_t flick_scope_spawn(
@@ -477,6 +482,9 @@ int32_t flick_f64_compare_total(double a, double b);
 
 /* Compact selective-CPS one-shot continuation frames (#2532). */
 #include "flick_native_cps.h"
+
+/* Versioned VM / native / standalone library ABI boundary (#2531). */
+#include "flick_native_boundary.h"
 
 #ifdef __cplusplus
 }
