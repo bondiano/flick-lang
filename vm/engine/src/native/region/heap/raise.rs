@@ -141,7 +141,7 @@ fn emit_from_result(em: &mut FnEmitter<'_, '_>, pc: usize, dst: usize, src: usiz
     set_slot(em, dst);
 }
 
-/// Returns when the call at `pc`, which gave the local `result`, gave up or
+/// Returns when the call at `pc`, which gave the local `result`, was left or
 /// raised an error. An error `raises` only from some functions, and then the
 /// locals `args` are still there as well.
 pub(in super::super) fn emit_check_raised(
@@ -153,16 +153,22 @@ pub(in super::super) fn emit_check_raised(
 ) {
     em.f.instruction(&I::GlobalGet(GL_BAILOUT_CODE));
     em.push_if(BlockType::Empty);
-    if raises && (em.left_over.contains_key(&pc) || !args.is_empty()) {
+    if raises {
         emit_is_raised(em);
         em.push_if(BlockType::Empty);
         for &arg in args {
             em.drop_value(arg);
         }
         emit_drops(em, pc);
+        push_ops(em, &[I::LocalGet(result), I::Return]);
         em.pop_end();
     }
-    push_ops(em, &[I::LocalGet(result), I::Return]);
+    match em.way_out_after(pc) {
+        Some(label) => {
+            em.f.instruction(&I::Br(label));
+        }
+        None => em.emit_bail(BAILOUT_GUARD),
+    }
     em.pop_end();
 }
 
@@ -194,7 +200,7 @@ fn emit_try(em: &mut FnEmitter<'_, '_>, pc: usize, dst: usize, body: usize, sele
     // `dst` can be the slot of an operand
     push_ops(em, &[I::LocalGet(em.slot(selector)), I::LocalSet(kept)]);
     push_ops(em, &unit);
-    emit_indirect_call(em, result, em.slot(body), error, false);
+    emit_indirect_call(em, result, em.slot(body), error, None);
     let raises = raises(em, None);
     if raises {
         emit_is_raised(em);
@@ -209,7 +215,7 @@ fn emit_try(em: &mut FnEmitter<'_, '_>, pc: usize, dst: usize, body: usize, sele
             ],
         );
         em.dup_value(error);
-        emit_indirect_call(em, result, kept, error, false);
+        emit_indirect_call(em, result, kept, error, None);
         emit_check_raised(em, pc, result, raises, &[error]);
         push_ops(em, &[I::LocalGet(result), I::I64Const(NOT_TAKEN), I::I64Eq]);
         em.push_if(BlockType::Empty);
@@ -217,7 +223,7 @@ fn emit_try(em: &mut FnEmitter<'_, '_>, pc: usize, dst: usize, body: usize, sele
         em.pop_end();
         em.drop_value(error);
         push_ops(em, &unit);
-        emit_indirect_call(em, result, result, error, false);
+        emit_indirect_call(em, result, result, error, None);
         emit_check_raised(em, pc, result, raises, &[]);
         emit_pass_unwound(em, pc, &[]);
         em.push_else();

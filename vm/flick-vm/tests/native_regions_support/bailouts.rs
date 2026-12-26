@@ -1,5 +1,5 @@
 //! Forced and natural bailout coverage for every [`RegionBailoutKind`] variant,
-//! verifying Engine replay with original unmodified inputs and `heap.finish()` zero leaks.
+//! verifying that the Engine gives the same result and `heap.finish()` finds no leaks.
 
 use std::collections::BTreeMap;
 use std::slice;
@@ -13,6 +13,7 @@ use flick_vm::engine::native::{self, RegionBailoutHook, RegionBailoutKind};
 use flick_vm::reference::{Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::session::render_value;
 
+use super::heap_objects::Case;
 use super::native_regions_support::{
     lower_source, run_native_prepared_rendered, run_reference_rendered,
 };
@@ -159,8 +160,8 @@ fn forced_and_natural_bailouts_cover_all_region_bailout_kinds_with_zero_leaks() 
 }
 
 #[test]
-fn a_natural_guard_bailout_replays_cleanly_and_a_generic_value_passes_through() {
-    // 1. Natural runtime type Guard inside Wasm -> replays cleanly on the Engine and fails identically to Reference.
+fn the_engine_goes_on_from_a_natural_guard_and_a_generic_value_passes_through() {
+    // 1. Natural runtime type Guard inside Wasm -> the Engine goes on from there and fails identically to Reference.
     let (guard_prog, guard_entry) = build_synthetic_guard_mismatch_program();
     let (t0_out, _) = run_reference_rendered(&guard_prog, &guard_entry, vec![], 100_000);
     let prepared = native::prepare(&guard_prog, &guard_entry).expect("prepare guard_bail");
@@ -168,7 +169,7 @@ fn a_natural_guard_bailout_replays_cleanly_and_a_generic_value_passes_through() 
         run_native_prepared_rendered(&prepared, vec![], 100_000, RegionBailoutHook::None);
     assert_eq!(t2_out, t0_out);
     if native::is_native_regions_enabled() {
-        assert!(counters.region_bailouts_of(RegionBailoutKind::Guard) >= 1);
+        assert!(counters.region_bailouts_of(RegionBailoutKind::Left) >= 1);
     }
 
     // 2. A region passes on a value of any type.
@@ -211,4 +212,32 @@ let pair_with_computed x n =
         assert!(res.counters.region_completed >= 1, "{:?}", res.counters);
         assert_eq!(res.counters.region_bailouts, 0, "{:?}", res.counters);
     }
+}
+
+#[test]
+fn a_call_that_is_left_does_not_start_again() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let src = r#"
+module Regions.Left exposing (counted)
+import Host
+count : Int -> Int -> Int
+let rec count n acc = if n <= 0 then acc else count (n - 1) ((acc * 3 + n) % 1009)
+counted : Int ->{IO} Int
+let counted n =
+  Host.raw_stdout_line "run"
+  count n 0
+"#;
+    let program = lower_source(src, &[Name::new("Regions.Left", "counted")]);
+    let case = Case::new(&program, "Regions.Left", "counted", 100_000);
+    let run = |hook| case.run(&mut Heap::new(), hook);
+    let whole = run(RegionBailoutHook::None);
+    // the interpreter makes one turn, and the next call goes on from there
+    let parts = run(RegionBailoutHook::LimitFuel(30_000));
+    assert!(parts.region_bailouts_of(RegionBailoutKind::Left) >= 3);
+    assert_eq!(parts.region_bailouts_of(RegionBailoutKind::Guard), 0);
+    assert_eq!(parts.region_calls, parts.region_bailouts + 1);
+    let more = parts.instructions_dispatched - whole.instructions_dispatched;
+    assert!(more <= 40 * parts.region_bailouts, "{more} instructions");
 }

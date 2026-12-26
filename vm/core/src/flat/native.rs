@@ -6,6 +6,7 @@ use std::any::Any;
 use flick_vm_heap::{HeapWords, native::WordHeap};
 
 use super::heap::FlatHeap;
+use super::native_objects::Kept;
 use super::native_strings::NewTexts;
 
 /// Compiled code instantiated over this heap. Creating an instance costs more
@@ -22,6 +23,8 @@ pub(crate) struct NativeSlot {
     pub(super) texts: NewTexts,
     /// The bytes of texts that the running call had the host read.
     pub(super) read: usize,
+    /// What the functions that the running call left kept.
+    pub(super) kept: Vec<Kept>,
 }
 
 #[cfg(all(feature = "wasmtime-heap", not(target_arch = "wasm32")))]

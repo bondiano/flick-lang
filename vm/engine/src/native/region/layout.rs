@@ -27,6 +27,8 @@ pub(crate) const OBJ_KIND_MASK: u32 = 0xFF;
 pub(crate) const BAILOUT_GUARD: i32 = 1;
 /// The call raised the error it returned.
 pub(crate) const BAILOUT_RAISE: i32 = 2;
+/// Each function kept its slots, and the interpreter goes on from there.
+pub(crate) const BAILOUT_LEAVE: i32 = 3;
 
 pub(crate) const HOOK_FORCE_TRAP: i32 = 1 << 0;
 pub(crate) const HOOK_FORCE_GUARD: i32 = 1 << 1;
@@ -37,10 +39,14 @@ pub(crate) const GL_EXECUTION: u32 = 0;
 pub(crate) const GL_STATE: u32 = 1;
 pub(crate) const GL_BAILOUT_CODE: u32 = 2;
 pub(crate) const GL_FUEL: u32 = 3;
-/// What a test forces at the entry. After that, whether the code evaluated a VM
-/// global itself.
+/// What a test forces at the entry. After that, the `NOTE_` bits.
 pub(crate) const GL_HOOK_FLAGS: u32 = 4;
-pub(crate) const GL_EVALUATED: u32 = GL_HOOK_FLAGS;
+pub(crate) const GL_NOTES: u32 = GL_HOOK_FLAGS;
+/// The code evaluated a VM global itself.
+pub(crate) const NOTE_EVALUATED: i32 = 1 << 0;
+/// A variable may have no value, as an error came between giving it away and the
+/// next write.
+pub(crate) const NOTE_TAKEN: i32 = 1 << 1;
 pub(crate) const GL_UNWIND_LOOP: u32 = 5;
 pub(crate) const GL_UNWIND_HAS_VAL: u32 = 6;
 pub(crate) const GL_UNWIND_VAL: u32 = 7;

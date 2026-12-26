@@ -1,17 +1,21 @@
 //! Calls without the checks of their guards.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::opcode::{DirectCallOp, Instr, Prepared as EnginePrepared};
 use crate::opt_pc::compact_reachable;
 use crate::opt_scalar_pass::match_static_global_closure;
 
+/// Where each instruction of a changed function was before, by its code.
+pub(super) type Origins = BTreeMap<usize, Vec<usize>>;
+
 /// `bytecode` with every direct call taken, or the calls it falls back to when
 /// the guards may not hold or the function returns several values at once. A call
 /// under `try` always takes those.
-pub(super) fn take_direct_calls(bytecode: &Arc<EnginePrepared>) -> Arc<EnginePrepared> {
+pub(super) fn take_direct_calls(bytecode: &Arc<EnginePrepared>) -> (Arc<EnginePrepared>, Origins) {
     let mut taken = Arc::clone(bytecode);
+    let mut origins = Origins::new();
     let constants = (bytecode.dict_pool.iter())
         .flat_map(|entry| entry.guard_globals.iter().copied())
         .collect();
@@ -28,9 +32,9 @@ pub(super) fn take_direct_calls(bytecode: &Arc<EnginePrepared>) -> Arc<EnginePre
                 function.instructions[at] = instr;
             }
         }
-        compact_reachable(function);
+        origins.insert(code, compact_reachable(function));
     }
-    taken
+    (taken, origins)
 }
 
 /// What replaces `instr` at `pc` and the fallback after it.

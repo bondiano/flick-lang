@@ -117,7 +117,7 @@ struct Exports {
     bailout: Global,
     unwind_loop: Global,
     fuel: Global,
-    evaluated: Global,
+    notes: Global,
     globals: Vec<Global>,
     entries: Vec<EntryCall>,
 }
@@ -138,7 +138,7 @@ impl Regions {
         let reset = instance.get_typed_func(&mut *store, "__reset_state").ok()?;
         let mut global = |name: &str| instance.get_global(&mut *store, name);
         let (bailout, unwind_loop) = (global("__bailout_code")?, global("__unwind_loop")?);
-        let (fuel, evaluated) = (global("__fuel")?, global("__evaluated")?);
+        let (fuel, notes) = (global("__fuel")?, global("__notes")?);
         let globals = (self.globals.iter())
             .map(|id| global(&format!("__g_{id}")))
             .collect::<Option<_>>()?;
@@ -150,7 +150,7 @@ impl Regions {
             bailout,
             unwind_loop,
             fuel,
-            evaluated,
+            notes,
             globals,
             entries,
         })
@@ -221,7 +221,7 @@ impl RegionExecution for Entered<'_> {
             bailout: read(&exports.bailout).unwrap_i32(),
             unwind_loop: read(&exports.unwind_loop).unwrap_i32(),
             fuel: read(&exports.fuel).unwrap_i64(),
-            evaluated: read(&exports.evaluated).unwrap_i32(),
+            notes: read(&exports.notes).unwrap_i32(),
         }
     }
 }
@@ -254,6 +254,10 @@ fn linker(engine: &Engine, host: RegionHost) -> wasmtime::Result<Linker<FlatHeap
     let number =
         move |mut heap: Heap<'_>, op: i32, a: i64, b: i64| host.number(heap.data_mut(), op, a, b);
     linker.func_wrap(MODULE, "number", number)?;
+    let keep = |mut heap: Heap<'_>, place: i32, a: i64, b: i64| {
+        RegionHost::keep(heap.data_mut(), place, a, b)
+    };
+    linker.func_wrap(MODULE, "keep", keep)?;
     Ok(linker)
 }
 

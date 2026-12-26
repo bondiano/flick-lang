@@ -8,12 +8,11 @@ use flick_vm_core::flat::{
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use super::super::emit::emit_fuel_tick;
 use super::super::emit_call_ops::emit_global_load;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
 use super::super::layout::{
-    BAILOUT_GUARD, GL_EVALUATED, GL_EXECUTION, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT,
+    BAILOUT_GUARD, GL_EXECUTION, GL_NOTES, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT,
     TAG_STATIC_CLOSURE, mem0,
 };
 use super::dictionaries::emit_method;
@@ -140,11 +139,9 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
 /// Goes to `then_pc` when the condition on the stack holds.
 pub(super) fn emit_two_ways(em: &mut FnEmitter<'_, '_>, then_pc: usize, else_pc: usize) {
     em.push_if(BlockType::Empty);
-    emit_fuel_tick(&mut em.f);
-    em.jump_to_pc(then_pc);
+    em.go_to(then_pc);
     em.push_else();
-    emit_fuel_tick(&mut em.f);
-    em.jump_to_pc(else_pc);
+    em.go_to(else_pc);
     em.pop_end();
 }
 
@@ -174,7 +171,11 @@ pub(super) fn emit_constant(em: &mut FnEmitter<'_, '_>, dst: usize, value: FlatV
 }
 
 /// Bails out when the condition on the stack holds.
-pub(super) fn bail_if(em: &mut FnEmitter<'_, '_>) {
+pub(in super::super) fn bail_if(em: &mut FnEmitter<'_, '_>) {
+    if let Some(label) = em.way_out() {
+        em.f.instruction(&I::BrIf(label));
+        return;
+    }
     em.push_if(BlockType::Empty);
     em.emit_bail(BAILOUT_GUARD);
     em.pop_end();
@@ -255,9 +256,15 @@ fn emit_no_constructor(em: &mut FnEmitter<'_, '_>) {
     );
 }
 
-/// Notes that the VM can take over a global from this call.
-pub(in super::super) fn emit_evaluated(em: &mut FnEmitter<'_, '_>) {
-    push_ops(em, &[I::I32Const(1), I::GlobalSet(GL_EVALUATED)]);
+/// Notes something about the call for the VM.
+pub(in super::super) fn emit_note(em: &mut FnEmitter<'_, '_>, note: i32) {
+    let ops = [
+        I::GlobalGet(GL_NOTES),
+        I::I32Const(note),
+        I::I32Or,
+        I::GlobalSet(GL_NOTES),
+    ];
+    push_ops(em, &ops);
 }
 
 fn emit_project(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: usize) {

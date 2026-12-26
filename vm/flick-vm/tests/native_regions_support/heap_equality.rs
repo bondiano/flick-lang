@@ -1,10 +1,10 @@
 //! Regions over the heap compare values of any type.
 
 use flick_core::ir::memory::Name;
-use flick_vm::engine::native;
+use flick_vm::engine::native::{self, RegionBailoutHook};
 use flick_vm::reference::Heap;
 
-use super::heap_objects::{is_in_place, run_program};
+use super::heap_objects::{Case, is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
@@ -79,10 +79,12 @@ fn values_are_compared_in_place() {
     let module = "Regions.Equality";
     let functions = ["values", "long_chains"];
     let program = lower_source(SRC, &functions.map(|function| Name::new(module, function)));
-    for function in functions {
-        for n in 1..=3 {
-            let counters = run_program(&program, module, &mut Heap::new(), function, n);
-            assert!(is_in_place(&counters), "{function} {n}: {counters:?}");
-        }
+    for n in 1..=3 {
+        let counters = run_program(&program, module, &mut Heap::new(), "values", n);
+        assert!(is_in_place(&counters), "{n}: {counters:?}");
+        // the interpreter has no stack for these
+        let chains = Case::new(&program, module, "long_chains", n);
+        let counters = chains.run(&mut Heap::new(), RegionBailoutHook::None);
+        assert!(is_in_place(&counters), "{n}: {counters:?}");
     }
 }

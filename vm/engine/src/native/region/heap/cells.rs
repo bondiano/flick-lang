@@ -5,6 +5,7 @@
 //! until the machine looks for such cells. An iterator is a cell with the index
 //! of the next item.
 
+use std::collections::BTreeSet;
 use std::iter;
 
 use flick_vm_core::flat::native_cells::TAKEN;
@@ -114,7 +115,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
         Instr::VarGet { dst, var } => emit_get(em, OBJ_VAR_CELL, dst, var),
         Instr::RefGet { dst, cell } => emit_get(em, OBJ_CELL, dst, cell),
         Instr::ReadCell { dst, var } => {
-            let gives = is_replaced(&em.ctx.bytecode.functions[em.code], pc, var);
+            let gives = replaced_at(&em.ctx.bytecode.functions[em.code], pc, var).is_some();
             emit_read(em, OBJ_VAR_CELL, em.slot(dst), em.slot(var), gives);
         }
         Instr::VarSet { dst, var, value } => {
@@ -210,34 +211,48 @@ fn emit_split(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -> bool {
     true
 }
 
-/// Whether nothing can look at the cell in `var` between its read at `pc` and
-/// the write that replaces the value. The cell then gives its value away, so
+/// The places where a cell can be without its value, from the one after a read
+/// that gives it away to the write. The interpreter cannot go on there.
+pub(in super::super) fn without_value(function: &CompiledFunction) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    for (pc, instr) in function.instructions.iter().enumerate() {
+        if let Instr::ReadCell { var, .. } = *instr
+            && let Some(write) = replaced_at(function, pc, var)
+        {
+            found.extend(pc + 1..=write);
+        }
+    }
+    found
+}
+
+/// Where the value of the cell in `var` is replaced, if nothing can look at the
+/// cell between its read at `pc` and that write. The cell then gives its value away, so
 /// that whatever comes next can change it in place. Should another slot have
 /// the same cell, a read of it finds [`TAKEN`] and bails out, and so does a call
 /// that an error leaves before the write.
-fn is_replaced(function: &CompiledFunction, pc: usize, var: usize) -> bool {
-    for instr in &function.instructions[pc + 1..] {
+fn replaced_at(function: &CompiledFunction, pc: usize, var: usize) -> Option<usize> {
+    for (at, instr) in function.instructions.iter().enumerate().skip(pc + 1) {
         match instr {
             Instr::WriteCell { var: written, .. } | Instr::VarSet { var: written, .. }
                 if *written == var =>
             {
-                return true;
+                return Some(at);
             }
             Instr::Return { .. }
             | Instr::ReturnUnit
             | Instr::TailCall { .. }
             | Instr::TailApply { .. }
             | Instr::MatchFail
-            | Instr::LoopExit { .. } => return false,
+            | Instr::LoopExit { .. } => return None,
             _ => {}
         }
         let mut goes = false;
         instr.for_each_pc_target(|_| goes = true);
         if goes || instr_reads_slot(instr, var) || instr_writes_slot(instr, var) {
-            return false;
+            return None;
         }
     }
-    false
+    None
 }
 
 /// Sets the slot `dst` to a new cell with the value of the slot `src`.
