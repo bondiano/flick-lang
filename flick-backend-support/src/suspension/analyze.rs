@@ -2,6 +2,7 @@
 //! per-site classification over [`TypedMemoryProgram`].
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 use flick_ir::memory::{
@@ -25,9 +26,13 @@ use super::{
 /// Runs cold conservative suspension analysis over `typed`, updating
 /// `typed.suspension_sites` and returning the full decision report.
 pub fn analyze(typed: &mut TypedMemoryProgram, config: &SuspensionConfig) -> SuspensionReport {
+    #[cfg(not(target_arch = "wasm32"))]
     let started = Instant::now();
     let report = run_analysis(typed, config, BTreeSet::new());
+    #[cfg(not(target_arch = "wasm32"))]
     let elapsed_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    #[cfg(target_arch = "wasm32")]
+    let elapsed_micros = 0;
     SuspensionReport {
         elapsed_micros,
         ..report
@@ -44,6 +49,7 @@ pub fn analyze_incremental(
     cache: &mut IncrementalCache,
     config: &SuspensionConfig,
 ) -> SuspensionReport {
+    #[cfg(not(target_arch = "wasm32"))]
     let started = Instant::now();
     let new_hashes: BTreeMap<CodeId, u64> = typed
         .program
@@ -97,7 +103,14 @@ pub fn analyze_incremental(
     cache.hashes = new_hashes;
     cache.callers_of = fresh_callers;
     cache.last_summaries = report.summaries.clone();
-    report.elapsed_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        report.elapsed_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        report.elapsed_micros = 0;
+    }
     report
 }
 

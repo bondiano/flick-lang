@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 use flick_ir::Lit;
@@ -32,11 +33,16 @@ pub fn rewrite_tail_resumes(
     typed: &mut TypedMemoryProgram,
     config: &TailResumeConfig,
 ) -> (SuspensionReport, RewriteMetrics) {
+    #[cfg(not(target_arch = "wasm32"))]
     let started = Instant::now();
     let original_instructions = count_program_instructions(&typed.program);
     let initial_report = analyze(typed, &config.analysis);
 
     if !config.enabled || initial_report.tail_resume_candidates.is_empty() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let elapsed_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        #[cfg(target_arch = "wasm32")]
+        let elapsed_micros = 0;
         return (
             initial_report,
             RewriteMetrics {
@@ -45,7 +51,7 @@ pub fn rewrite_tail_resumes(
                 synthesized_helpers: 0,
                 original_instructions,
                 rewritten_instructions: original_instructions,
-                elapsed_micros: u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+                elapsed_micros,
             },
         );
     }
@@ -64,13 +70,17 @@ pub fn rewrite_tail_resumes(
 
     let final_report = analyze(typed, &config.analysis);
     let rewritten_instructions = count_program_instructions(&typed.program);
+    #[cfg(not(target_arch = "wasm32"))]
+    let elapsed_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    #[cfg(target_arch = "wasm32")]
+    let elapsed_micros = 0;
     let metrics = RewriteMetrics {
         rewritten_performs,
         eliminated_handles,
         synthesized_helpers,
         original_instructions,
         rewritten_instructions,
-        elapsed_micros: u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+        elapsed_micros,
     };
     (final_report, metrics)
 }

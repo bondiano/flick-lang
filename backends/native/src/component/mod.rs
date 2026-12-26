@@ -155,6 +155,19 @@ impl Backend for Native {
                     choices: Vec::new(),
                     verbs: vec![Verb::Build],
                 },
+                OptionDescriptor {
+                    parameter: Parameter {
+                        name: "range-opt".into(),
+                        kind: ValueKind::Text,
+                        help: "Enable proved bounded-Int loop specialization (urem + justified no-wrap) with signed fallback.".into(),
+                        required: false,
+                        multiple: false,
+                    },
+                    default: Some("true".into()),
+                    implicit_value: None,
+                    choices: vec!["true".into(), "false".into()],
+                    verbs: vec![Verb::Build, Verb::Run],
+                },
             ],
             launch_runtimes: Vec::new(),
             host_tools: ["opt", "llc", "clang", "wasm-ld", "llvm-ar"]
@@ -181,14 +194,14 @@ impl Backend for Native {
     ) -> Result<TargetSupport> {
         let (program, typed_memory, profile, sources) = prepare(request, inputs)?;
         let roots = collect_roots(request, &program, profile)?;
-        let emit_debug = request.target.profile == Profile::Debug;
-        codegen::check_with_memory(
+        let options = emit_options(request);
+        codegen::check_with_options(
             &program,
             typed_memory.as_ref(),
             &roots,
             profile,
             &sources,
-            emit_debug,
+            options,
         )
         .map_err(codegen_err)?;
         Ok(TargetSupport {
@@ -199,18 +212,24 @@ impl Backend for Native {
     fn generate(&self, request: &BuildRequest, inputs: &mut dyn Inputs) -> Result<BuildResult> {
         let (program, typed_memory, profile, sources) = prepare(request, inputs)?;
         let roots = collect_roots(request, &program, profile)?;
-        let emit_debug = request.target.profile == Profile::Debug;
-        let emitted = codegen::emit_with_memory(
+        let options = emit_options(request);
+        let emitted = codegen::emit_with_options(
             &program,
             typed_memory.as_ref(),
             &roots,
             profile,
             &sources,
-            emit_debug,
+            options,
         )
         .map_err(codegen_err)?;
         steps::build_result(request, &emitted, flag(request, "ir-only"))
     }
+}
+
+fn emit_options(request: &BuildRequest) -> codegen::EmitOptions {
+    let emit_debug = request.target.profile == Profile::Debug;
+    let range_opt = !matches!(option(request, "range-opt"), Some("false" | "0"));
+    codegen::EmitOptions::new(emit_debug, range_opt)
 }
 
 fn prepare(

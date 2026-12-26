@@ -48,6 +48,7 @@ pub(super) fn emit_definition(
     def: &SpecializedDef,
     sig: &FnSig,
     mode: &TailMode,
+    range_opt: bool,
 ) -> Result<()> {
     let _sp = mw.register_subprogram(&sig.llvm_name, def.span, sources);
     let body = unwrap_lambda_body(&def.body);
@@ -64,6 +65,7 @@ pub(super) fn emit_definition(
             rt,
             TailContext::None,
         );
+        lower.range_opt_enabled = range_opt;
         return emit_cps_definition(&mut lower, sig, body);
     }
     let param_sig = format_param_sig(&sig.params);
@@ -82,6 +84,7 @@ pub(super) fn emit_definition(
                 rt,
                 TailContext::None,
             );
+            lower.range_opt_enabled = range_opt;
             lower.fw.start_block("entry");
             for (idx, (pname, pty)) in sig.params.iter().enumerate() {
                 lower.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
@@ -108,6 +111,7 @@ pub(super) fn emit_definition(
                 rt,
                 TailContext::MustTail { scc_id: *scc_id },
             );
+            lower.range_opt_enabled = range_opt;
             lower.fw.start_block("entry");
             for (idx, (pname, pty)) in sig.params.iter().enumerate() {
                 lower.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
@@ -154,6 +158,7 @@ pub(super) fn emit_definition(
                 rt,
                 ctx,
             );
+            lower.range_opt_enabled = range_opt;
             lower.fw.start_block("entry");
             for (idx, (slot, pty)) in param_slots.iter().enumerate() {
                 lower.fw.emit(&format!("{slot} = alloca {}", pty.ir_name()));
@@ -211,6 +216,7 @@ pub(super) fn emit_scc_trampoline(
     mw: &mut ModuleWriter,
     rt: &mut RuntimeEmitter,
     scc: &TailScc,
+    range_opt: bool,
 ) -> Result<()> {
     let mut param_slots = Vec::with_capacity(scc.param_types.len());
     for (idx, &pty) in scc.param_types.iter().enumerate() {
@@ -234,6 +240,7 @@ pub(super) fn emit_scc_trampoline(
         rt,
         ctx,
     );
+    lower.range_opt_enabled = range_opt;
     lower.fw.start_block("entry");
     lower.fw.emit("%scc.tag = alloca i32");
     lower.fw.emit("store i32 %entry.tag, ptr %scc.tag");

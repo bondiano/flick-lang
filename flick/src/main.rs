@@ -131,8 +131,15 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
             return report(outcome, &args.global);
         }
     }
+    let prepare = match &args.cmd {
+        // its first phrase runs beside the lowered modules
+        Commands::Repl(_) | Commands::PrepareBuiltins { seed: Some(_) } => {
+            builtins::prepare_to_lower
+        }
+        _ => builtins::prepare_in,
+    };
     if needs_upfront_builtins(&args.cmd)
-        && let Err(diagnostic) = builtins::prepare()
+        && let Err(diagnostic) = prepare(false)
     {
         let outcome = Outcome {
             sources: SourceMap::default(),
@@ -321,7 +328,14 @@ fn dispatch(args: CommandArguments) -> ExitCode {
         Commands::Inspect(o) => report(commands::inspect(&o, project), global),
         Commands::InspectBatch(o) => report(commands::inspect_batch(&o), global),
         // every command prepares them before it is dispatched
-        Commands::PrepareBuiltins => ExitCode::SUCCESS,
+        Commands::PrepareBuiltins { seed: None } => ExitCode::SUCCESS,
+        Commands::PrepareBuiltins { seed: Some(dir) } => match builtins::write_seed(&dir) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(problem) => {
+                eprintln!("flick: {problem}");
+                ExitCode::FAILURE
+            }
+        },
         Commands::Lsp(_) => lsp::serve(),
         Commands::Repl(o) => commands::repl(&o, global),
         Commands::External(words) => external(&words, global),
