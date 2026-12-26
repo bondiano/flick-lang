@@ -1,0 +1,51 @@
+// Independent `#2532` cross-engine non-tail suspension, sync fast-path, abort, and return-clause oracle.
+module CrossEngine.SuspendNontail exposing (main, run, fast_sync, ret_clause, run_abort)
+
+import Host
+import Int
+
+effect Accum =
+  control step : Int -> Int
+
+maybe_step : Int ->{Accum} Int
+let maybe_step flag =
+  if flag == 0 then 42 else Accum.step 10
+
+run : Int -> Int
+let run n =
+  let mut i = 0
+  let mut total = 0
+  while i < n do
+    let d =
+      try Accum.step (i % 13) with
+      | Accum.step v -> resume (v + 1) + 1
+    total = total + d
+    i = i + 1
+  total
+
+fast_sync : Int -> Int
+let fast_sync flag =
+  try maybe_step flag with
+  | Accum.step v -> resume (v + 1) + 1
+
+ret_clause : Int -> Int
+let ret_clause x =
+  try Accum.step x with
+  | return r -> r * 10
+  | Accum.step v -> resume (v + 1) + 1
+
+run_abort : Int -> Int
+let run_abort x =
+  try
+    let y = Accum.step x
+    y + 100
+  with
+  | Accum.step v -> v * 3
+
+main : Unit ->{IO} Unit
+let main () =
+  let _ = Host.raw_stdout_line (Int.to_string (run 4096))
+  let _ = Host.raw_stdout_line (Int.to_string (fast_sync 0))
+  let _ = Host.raw_stdout_line (Int.to_string (fast_sync 1))
+  let _ = Host.raw_stdout_line (Int.to_string (ret_clause 5))
+  Host.raw_stdout_line (Int.to_string (run_abort 7))

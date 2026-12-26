@@ -53,7 +53,7 @@
       "flick": "workloads/suspend_pressure.fl",
       "goDir": "go/suspend_pressure",
       "expectedStdout": "32762\n",
-      "llvmExpected": "refused"
+      "llvmExpected": "pass"
     }
   ]
 }

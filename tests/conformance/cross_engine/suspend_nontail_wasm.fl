@@ -1,0 +1,40 @@
+// Freestanding wasm32 counterpart for `#2532` non-tail suspension oracle (0 imports).
+module CrossEngine.SuspendNontailWasm exposing (run, fast_sync, ret_clause, run_abort)
+
+effect Accum =
+  control step : Int -> Int
+
+maybe_step : Int ->{Accum} Int
+let maybe_step flag =
+  if flag == 0 then 42 else Accum.step 10
+
+run : Int -> Int
+let run n =
+  let mut i = 0
+  let mut total = 0
+  while i < n do
+    let d =
+      try Accum.step (i % 13) with
+      | Accum.step v -> resume (v + 1) + 1
+    total = total + d
+    i = i + 1
+  total
+
+fast_sync : Int -> Int
+let fast_sync flag =
+  try maybe_step flag with
+  | Accum.step v -> resume (v + 1) + 1
+
+ret_clause : Int -> Int
+let ret_clause x =
+  try Accum.step x with
+  | return r -> r * 10
+  | Accum.step v -> resume (v + 1) + 1
+
+run_abort : Int -> Int
+let run_abort x =
+  try
+    let y = Accum.step x
+    y + 100
+  with
+  | Accum.step v -> v * 3

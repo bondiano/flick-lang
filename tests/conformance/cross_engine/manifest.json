@@ -51,6 +51,19 @@
       "wasmFile": null,
       "expectedStdout": "enter\nstep-1\nstep-2\nleave\n",
       "wasmChecks": []
+    },
+    {
+      "name": "suspend_nontail",
+      "file": "suspend_nontail.fl",
+      "wasmFile": "suspend_nontail_wasm.fl",
+      "expectedStdout": "32762\n42\n12\n61\n21\n",
+      "wasmChecks": [
+        { "export": "run", "args": [4096], "expected": 32762 },
+        { "export": "fast_sync", "args": [0], "expected": 42 },
+        { "export": "fast_sync", "args": [1], "expected": 12 },
+        { "export": "ret_clause", "args": [5], "expected": 61 },
+        { "export": "run_abort", "args": [7], "expected": 21 }
+      ]
     }
   ],
   "expectedRefusals": [

@@ -8,6 +8,8 @@ use flick_backend_support::specialize::{
 };
 use flick_ir::Program;
 
+use super::cps::emit_cps_definition;
+use super::cps_analyze::CpsPlan;
 use super::expr::{FnLower, TailContext};
 use super::ir_writer::{FuncWriter, ModuleWriter, SourceIndex};
 use super::numeric::LlvmVal;
@@ -37,6 +39,7 @@ pub(super) fn emit_definition(
     sigs: &BTreeMap<SymbolId, FnSig>,
     tail_plan: &TailPlan,
     registry: &TypeRegistry,
+    cps_plan: &CpsPlan,
     catalog: &mut UnboxedCatalog,
     mw: &mut ModuleWriter,
     rt: &mut RuntimeEmitter,
@@ -48,6 +51,21 @@ pub(super) fn emit_definition(
 ) -> Result<()> {
     let _sp = mw.register_subprogram(&sig.llvm_name, def.span, sources);
     let body = unwrap_lambda_body(&def.body);
+    if cps_plan.fn_may_suspend(sym) {
+        let mut lower = FnLower::new(
+            program,
+            specialized,
+            sigs,
+            tail_plan,
+            registry,
+            cps_plan,
+            catalog,
+            mw,
+            rt,
+            TailContext::None,
+        );
+        return emit_cps_definition(&mut lower, sig, body);
+    }
     let param_sig = format_param_sig(&sig.params);
 
     match mode {
@@ -58,6 +76,7 @@ pub(super) fn emit_definition(
                 sigs,
                 tail_plan,
                 registry,
+                cps_plan,
                 catalog,
                 mw,
                 rt,
@@ -83,6 +102,7 @@ pub(super) fn emit_definition(
                 sigs,
                 tail_plan,
                 registry,
+                cps_plan,
                 catalog,
                 mw,
                 rt,
@@ -128,6 +148,7 @@ pub(super) fn emit_definition(
                 sigs,
                 tail_plan,
                 registry,
+                cps_plan,
                 catalog,
                 mw,
                 rt,
@@ -185,6 +206,7 @@ pub(super) fn emit_scc_trampoline(
     sigs: &BTreeMap<SymbolId, FnSig>,
     tail_plan: &TailPlan,
     registry: &TypeRegistry,
+    cps_plan: &CpsPlan,
     catalog: &mut UnboxedCatalog,
     mw: &mut ModuleWriter,
     rt: &mut RuntimeEmitter,
@@ -206,6 +228,7 @@ pub(super) fn emit_scc_trampoline(
         sigs,
         tail_plan,
         registry,
+        cps_plan,
         catalog,
         mw,
         rt,

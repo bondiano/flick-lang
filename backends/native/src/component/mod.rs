@@ -179,21 +179,36 @@ impl Backend for Native {
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
     ) -> Result<TargetSupport> {
-        let (program, profile, sources) = prepare(request, inputs)?;
+        let (program, typed_memory, profile, sources) = prepare(request, inputs)?;
         let roots = collect_roots(request, &program, profile)?;
         let emit_debug = request.target.profile == Profile::Debug;
-        codegen::check(&program, &roots, profile, &sources, emit_debug).map_err(codegen_err)?;
+        codegen::check_with_memory(
+            &program,
+            typed_memory.as_ref(),
+            &roots,
+            profile,
+            &sources,
+            emit_debug,
+        )
+        .map_err(codegen_err)?;
         Ok(TargetSupport {
             capabilities: self.describe().capabilities,
         })
     }
 
     fn generate(&self, request: &BuildRequest, inputs: &mut dyn Inputs) -> Result<BuildResult> {
-        let (program, profile, sources) = prepare(request, inputs)?;
+        let (program, typed_memory, profile, sources) = prepare(request, inputs)?;
         let roots = collect_roots(request, &program, profile)?;
         let emit_debug = request.target.profile == Profile::Debug;
-        let emitted =
-            codegen::emit(&program, &roots, profile, &sources, emit_debug).map_err(codegen_err)?;
+        let emitted = codegen::emit_with_memory(
+            &program,
+            typed_memory.as_ref(),
+            &roots,
+            profile,
+            &sources,
+            emit_debug,
+        )
+        .map_err(codegen_err)?;
         steps::build_result(request, &emitted, flag(request, "ir-only"))
     }
 }
@@ -201,7 +216,12 @@ impl Backend for Native {
 fn prepare(
     request: &BuildRequest,
     inputs: &mut dyn Inputs,
-) -> Result<(Program, TargetProfile, SourceIndex)> {
+) -> Result<(
+    Program,
+    Option<TypedMemoryProgram>,
+    TargetProfile,
+    SourceIndex,
+)> {
     let profile = TargetProfile::resolve(
         &request.target.environment.platform,
         option(request, "triple"),
@@ -211,7 +231,8 @@ fn prepare(
     let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
     flick_backend::check_storage(request, &program, &["storage.local", "memory.no-alloc"])?;
 
-    // Validate the typed Memory IR projection whenever attached by the host (#2526).
+    // Validate and forward the typed Memory IR projection whenever attached by the host (#2526/#2529).
+    let mut typed_memory = None;
     if let Some(proj) = request
         .projections
         .iter()
@@ -224,6 +245,7 @@ fn prepare(
             .map_err(|e| failure(format!("invalid typed memory IR projection: {e}")))?;
         validate_typed_memory_program(&typed)
             .map_err(|e| failure(format!("typed memory IR validation failed: {e}")))?;
+        typed_memory = Some(typed);
     }
 
     let mut source_texts = Vec::with_capacity(request.sources.len());
@@ -235,7 +257,12 @@ fn prepare(
             .unwrap_or_default();
         source_texts.push((src.name.clone(), text));
     }
-    Ok((program, profile, SourceIndex::new(&source_texts)))
+    Ok((
+        program,
+        typed_memory,
+        profile,
+        SourceIndex::new(&source_texts),
+    ))
 }
 
 fn collect_roots(

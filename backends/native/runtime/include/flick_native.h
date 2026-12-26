@@ -475,6 +475,9 @@ int32_t flick_f32_compare_total(float a, float b);
 bool flick_f64_same_value_zero(double a, double b);
 int32_t flick_f64_compare_total(double a, double b);
 
+/* Compact selective-CPS one-shot continuation frames (#2532). */
+#include "flick_native_cps.h"
+
 #ifdef __cplusplus
 }
 #endif
