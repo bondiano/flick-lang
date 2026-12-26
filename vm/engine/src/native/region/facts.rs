@@ -1,13 +1,13 @@
 //! Sound intra- and inter-procedural CFG value-fact propagation and curried
 //! application devirtualization for native pure regions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{FixedWidthIntrinsic as Fw, Intrinsic, ListIntrinsic};
 use flick_core::numeric::Num;
 
-use super::facts_helpers::{build_cfg_blocks, collect_escaping_closures};
+use super::facts_helpers::{build_cfg_blocks, collect_escaping_closures, specialized};
 use super::select::RegionPlan;
 use super::select_pure::{compute_unboxed_i64, is_unboxed_i64_producer_fw};
 use crate::opcode::{Immediate, Instr, Prepared as EnginePrepared};
@@ -25,6 +25,29 @@ pub(crate) enum ValueFact {
     Tagged { tag: usize, fields: Vec<ValueFact> },
     Record(Vec<(String, ValueFact)>),
     Dict(BTreeMap<usize, (bool, ValueFact)>),
+}
+
+impl ValueFact {
+    /// What is known when the interpreter may have made the value.
+    fn of_interpreter(self, specialized: &BTreeSet<usize>) -> Self {
+        let each = |fact: Self| fact.of_interpreter(specialized);
+        match self {
+            Self::Closure { code } if specialized.contains(&code) => Self::Unknown,
+            Self::Tagged { tag, fields } => Self::Tagged {
+                tag,
+                fields: fields.into_iter().map(each).collect(),
+            },
+            Self::Record(fields) => {
+                Self::Record((fields.into_iter().map(|(name, fact)| (name, each(fact)))).collect())
+            }
+            Self::Dict(entries) => Self::Dict(
+                (entries.into_iter())
+                    .map(|(id, (is_getter, fact))| (id, (is_getter, each(fact))))
+                    .collect(),
+            ),
+            fact => fact,
+        }
+    }
 }
 
 type FactOpt = Option<ValueFact>;
@@ -47,6 +70,8 @@ pub(crate) struct RegionFacts {
     pub(crate) param_facts: BTreeMap<usize, Vec<FactOpt>>,
     pub(crate) return_facts: BTreeMap<usize, FactOpt>,
     pub(crate) unboxed_i64: BTreeMap<usize, Vec<bool>>,
+    /// The functions whose closures the interpreter gives other code.
+    specialized: BTreeSet<usize>,
 }
 
 impl RegionFacts {
@@ -59,7 +84,10 @@ impl RegionFacts {
     }
 
     pub(crate) fn analyze(bytecode: &EnginePrepared, plan: &RegionPlan) -> Self {
-        let mut facts = Self::default();
+        let mut facts = Self {
+            specialized: specialized(bytecode),
+            ..Self::default()
+        };
         let escaping = collect_escaping_closures(bytecode, plan);
 
         for &code in &plan.pure_funcs {
@@ -351,6 +379,7 @@ fn step_instr(
                 .globals
                 .get(*global)
                 .and_then(|init| facts.return_facts.get(init).cloned().flatten())
+                .map(|fact| fact.of_interpreter(&facts.specialized))
                 .or(Some(ValueFact::Unknown));
         }
         Instr::Call {

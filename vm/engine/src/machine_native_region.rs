@@ -114,8 +114,8 @@ impl RegionBackoffTable {
 }
 
 /// Maximum fuel granted to one pure-region Wasm invocation while a wall-clock
-/// deadline is active (~5-20 ms in native/browser Wasm), so wall deadlines are
-/// observed promptly without disabling native code under default sandboxes.
+/// deadline is active or another fiber waits (~5-20 ms in native/browser Wasm), so
+/// that deadlines, timers and other fibers are not kept waiting for long.
 const NATIVE_REGION_WALL_MAX_FUEL: u64 = 2_000_000;
 
 /// Fuel allowance per remaining wall-clock millisecond so tight deadlines
@@ -245,6 +245,9 @@ impl Machine<'_, '_> {
                 .saturating_mul(NATIVE_REGION_WALL_FUEL_PER_MS)
                 .min(NATIVE_REGION_WALL_MAX_FUEL);
             region_fuel = region_fuel.min(wall_cap);
+        }
+        if !self.parked_fibers.is_empty() {
+            region_fuel = region_fuel.min(NATIVE_REGION_WALL_MAX_FUEL);
         }
         if let RegionBailoutHook::LimitFuel(most) = hook {
             region_fuel = region_fuel.min(most);
